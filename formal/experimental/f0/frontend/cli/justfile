@@ -16,3 +16,7 @@ corpus binary out cold_workers="4" other_workers="4":
 # Run only these models, given as file::model, and replace their rows in corpus.tsv. Fresh output directory.
 corpus-some binary out workers +models:
     python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(workers)}} some {{models}}
+
+# The same without a change to corpus.tsv: run these models and compare each with the ledgers and the ordinary check.
+corpus-compare binary out workers +models:
+    python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(workers)}} compare {{models}}

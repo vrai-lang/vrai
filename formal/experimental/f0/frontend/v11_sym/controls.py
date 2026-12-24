@@ -59,12 +59,35 @@ def why(hyps: str, goal: str, reason: str, ds: str = "[ints, ints]", tables: str
     return f"Why.check {tables} (ctx {ds} [] {hyps}) {goal} {reason}"
 
 
+def framed(facts: str) -> str:
+    """The successor by a frame with a fact, in a context that has these facts."""
+    return (f"Why.check fields [above positiveCell] (ctx [ints, ints] {facts} [says .model 0 {OLD}]) "
+            f".model 0 true {NEW} (.same 0 0 {CELLS})")
+
+
 def holes(subs: str, ranges: str, cert: str) -> str:
     return f"runs (ctx []) [] {ONE} {cert} (fills {subs} {ranges})"
 
 
 def fault(e: str, facts: str) -> str:
     return f"match sev model ⟨[.int], {facts}⟩ 64 [.cell 0] {e} with | .fault => true | _ => false"
+
+
+# Facts of `ends`: cell 2 is the half of the sum from below and from above, and the ends are not negative and small,
+# as is the half, which is checked for overflow like any other result.
+HALF = ["⟨0, [(-1, 0), (-1, 1), (2, 2)]⟩", "⟨-1, [(1, 0), (1, 1), (-2, 2)]⟩", "⟨0, [(-1, 0)]⟩", "⟨0, [(-1, 1)]⟩",
+        "⟨-9, [(1, 0)]⟩", "⟨-8, [(1, 1)]⟩", "⟨0, [(-1, 2)]⟩", "⟨-9, [(1, 2)]⟩"]
+
+
+def middle(without: int | None = None, by: int = 2) -> str:
+    facts = ", ".join(f for i, f in enumerate(HALF) if i != without)
+    return f"yields [{facts}] (half (add (.var 0) (.var 1)) {by}) (.lin 0 [(1, 2)])"
+
+
+def ranging(low: tuple[int, int], high: tuple[int, int], e: str, want: str = "true") -> str:
+    """The Boolean that a quantifier gives, with cell 0 and cell 1 within these bounds."""
+    bounds = (f"⟨{a}, [(-1, {i})]⟩, ⟨{-b}, [(1, {i})]⟩" for i, (a, b) in enumerate((low, high)))
+    return f"yields [{', '.join(bounds)}] {e} (.val (.bool {want}))"
 
 
 # Label, check, value.
@@ -198,7 +221,7 @@ CHECKS = [
      "runs (ctx [ints] [] [says .model 0 (.cell 1)]) [.cell 0] (.any (.lit (.list [.int 1])) (.ret (.var 0))) "
      "(.fresh (.done (.case (.move (.split 1) [.leaf ()]))))", False),
     ("a bound on an integer cell", "(Move.open T (ctx [ints]) (.ask ⟨0, [(1, 0)]⟩)).isSome", True),
-    ("a bound on a Boolean cell", "(Move.open T (ctx [bools]) (.ask ⟨0, [(1, 0)]⟩)).isSome", False),
+    ("a bound on a Boolean cell, which counts as 0 or 1", "(Move.open T (ctx [bools]) (.ask ⟨0, [(1, 0)]⟩)).isSome", True),
     ("a bound on an unknown cell", "(Move.open T (ctx [.any]) (.ask ⟨0, [(1, 0)]⟩)).isSome", False),
     ("a bound on an undeclared cell", "(Move.open T (ctx [ints]) (.ask ⟨0, [(1, 1)]⟩)).isSome", False),
     ("a split of an undeclared cell", "(Move.open T (ctx [ints]) (.split 1)).isSome", False),
@@ -309,6 +332,85 @@ CHECKS = [
      why(f"[says .hint 0 {OLD}]", f".hint 0 true {NEW}", f"(.same 0 0 {CELLS})", tables="fields [shown]"), False),
     ("a hypothesis of the hint for a frame of the model",
      why(f"[says .hint 0 {OLD}]", f".model 0 true {NEW}", f"(.same 0 0 {CELLS})", tables="fields [shown]"), False),
+    ("a frame with a fact that rules out a case", "Frame.decides fields (above positiveCell)", True),
+    ("the same frame without the fact", "Frame.decides fields (above [])", False),
+    ("a frame whose fact holds before and after", framed("positiveCell"), True),
+    ("a frame whose fact may be false", framed("[]"), False),
+    # Marks: cells that say whether another cell holds one of some values. `asked` has them.
+    ("two marks of a cell that exclude each other", "asked.entails ⟨-1, [(1, 2), (1, 3)]⟩", True),
+    ("the marks of two cells", "asked.entails ⟨-1, [(1, 2), (1, 4)]⟩", False),
+    ("two marks of a cell with a value in common", "asked.entails ⟨-1, [(1, 2), (1, 5)]⟩", False),
+    ("a mark is at most the sum of its parts", "asked.entails ⟨0, [(1, 5), (-1, 2), (-1, 3)]⟩", True),
+    ("a mark and one of its parts", "asked.entails ⟨0, [(1, 5), (-1, 2)]⟩", False),
+    ("a member is the mark for it", "turns asked .mem [.cell 0, exactly [1]] (.cell 2)", True),
+    ("the values of a mark in another order", "turns asked .mem [.cell 0, exactly [2, 1]] (.cell 5)", True),
+    ("the mark of other values", "turns asked .mem [.cell 0, exactly [1]] (.cell 3)", False),
+    ("the mark of another cell", "turns asked .mem [.cell 1, exactly [2]] (.cell 3)", False),
+    ("a member without a mark", "turns asked .mem [.cell 1, exactly [1]] (.cell 4)", False),
+    ("a count of marks", "turns asked .len [.pick [.cell 2, .cell 4] (items [1, 2])] (.lin 0 [(1, 2), (1, 4)])", True),
+    ("a count that forgets a mark", "turns asked .len [.pick [.cell 2, .cell 4] (items [1, 2])] (.lin 0 [(1, 2)])", False),
+    ("a count of a cell that is no Boolean",
+     "turns asked .len [.pick [.cell 2, .cell 0] (items [1, 2])] (.lin 0 [(1, 2), (1, 0)])", False),
+    ("a set of two unknown elements", "among [.any [2, 4], .any [3, 5]]", True),
+    ("the same set with an element of only one of them", "among [.cell 2, .any [3, 5]]", False),
+    ("the same set with the marks of other values", "among [.any [3, 5], .any [2, 4]]", False),
+    ("the same set as a list of both", "turns twice .toSet [.list [.cell 0, .cell 1]] (.list [.cell 0, .cell 1])", False),
+    ("a comprehension with a condition", "sieve isOne (.list []) (.pick [.cell 2] (items [7]))", True),
+    ("the same with the bit of another condition", "sieve isOne (.list []) (.pick [.cell 3] (items [7]))", False),
+    ("the same as if the condition held", "sieve isOne (.list []) (exactly [7])", False),
+    ("a condition that is false gives something else", "sieve isOne (.list [.int 8]) (.pick [.cell 2] (items [7]))", False),
+    ("a condition that is no Boolean", "sieve (.var 1) (.list []) (.pick [.cell 0] (items [7]))", False),
+    ("the cases of a mark", "tells (.move (.split 5) [.leaf (), .leaf ()])", True),
+    ("the cases of a mark with one left out", "tells (.move (.split 5) [.leaf ()])", False),
+    ("the cases of another mark", "tells (.move (.split 2) [.leaf (), .leaf ()])", False),
+    ("a state with its marks", "seated 1 2 [true, false, true, true]", True),
+    ("a state with a mark that is wrong", "seated 1 2 [true, false, true, false]", False),
+    ("a state with marks that it does not mean", "seated 0 2 [true, false, true, true]", False),
+    # The half of a linear form.
+    ("the half of a sum", middle(), True),
+    ("the half without its upper bound", middle(0), False),
+    ("the half without its lower bound", middle(1), False),
+    ("the half of a sum that can be negative", middle(2), False),
+    ("division rounds toward zero", "match eval model 64 [] (half (int (-3))) with | .ok (.int z) => z == -1 | _ => false",
+     True),
+    ("the half of a sum that can overflow", middle(4), False),
+    ("a half that can overflow", middle(7), False),
+    ("a third in place of the half", middle(by=3), False),
+    # An element at an unknown place.
+    ("an element at a place that the facts give", "yields [⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩] third (.val (.int 8))", True),
+    ("the element before it", "yields [⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩] third (.val (.int 7))", False),
+    ("an element at a place that is one of two", "yields [⟨1, [(-1, 0)]⟩, ⟨-2, [(1, 0)]⟩] third (.val (.int 8))", False),
+    ("an element at a place below zero", "faults [⟨1, [(1, 0)]⟩] third", True),
+    ("an element past the end", "faults [⟨3, [(-1, 0)]⟩] third", True),
+    ("an element at the last place", "faults [⟨2, [(-1, 0)]⟩, ⟨-2, [(1, 0)]⟩] third", False),
+    # A quantifier over a range with unknown ends.
+    ("some integer of a range that has it", ranging((1, 5), (5, 8), "(.exists_ span is5)"), True),
+    ("some integer of a range that can start after it", ranging((1, 6), (5, 8), "(.exists_ span is5)"), False),
+    ("some integer of a range that can end before it", ranging((1, 5), (4, 8), "(.exists_ span is5)"), False),
+    ("some integer of a range that ends just before it", ranging((1, 5), (5, 8), "(.exists_ (span false) is5)"), False),
+    ("some integer of a range that can be empty", ranging((1, 5), (0, 8), "(.exists_ span (bool true))"), False),
+    ("no integer of a range", ranging((1, 4), (1, 4), "(.exists_ span is5)", "false"), True),
+    ("all integers of a range", ranging((1, 9), (0, 8), "(.all span (upTo 8))"), True),
+    ("all but the last integer of a range", ranging((1, 9), (0, 8), "(.all span (upTo 7))"), False),
+    ("the same without the last", ranging((1, 9), (0, 8), "(.all (span false) (upTo 7))"), True),
+    ("a range with a body that can fault", ranging((0, 9), (0, 8), "(.all span tenOver)"), False),
+    ("the same range from one on", ranging((1, 9), (0, 8), "(.all span tenOver)"), True),
+    ("a range that can be long", ranging((1, 9), (0, 100), "(.all span (upTo 100))"), False),
+    # A set by kinds of element.
+    ("the kinds of sorted sequences", "Nat.beq (kinds 3) 3", True),
+    ("the same with too little fuel", "Nat.beq (kinds 3 10) 0", True),
+    ("a sequence with a repeat", "ofKind 2 [1, 1, 3]", True),
+    ("a sequence of another length", "ofKind 1 [1, 1, 3]", False),
+    ("a sequence that is not sorted", "ofKind 2 [1, 3, 1]", False),
+    ("a sequence with another value", "ofKind 2 [1, 1, 4]", False),
+    ("all sequences are sorted", "covers 1 [.done (), .done (), .done ()]", True),
+    ("the same with a kind left out", "covers 1 [.done (), .done ()]", False),
+    ("the same with a kind too many", "covers 1 [.done (), .done (), .done (), .done ()]", False),
+    ("the same where there are cells", "covers 1 [.done (), .done (), .done ()] [ints]", False),
+    ("all sequences rise, which a repeat does not", "covers 2 [.done (), .done (), .done ()]", False),
+    ("a sequence that is there", "reaches 0 [1]", True),
+    ("another sequence in its place", "reaches 0 [2]", False),
+    ("a sequence that is not known to be there", "reaches 9 [1]", False),
 ]
 
 LIMIT = LIMITS["relay"]
@@ -392,6 +494,8 @@ RELAY = [
     ("the source state with a wrong second piece", step(halves("own", "own [.case exclusive]")), False),
     ("a source state that cannot be", step("own := .off"), False),
     ("no reason for one invariant of the model", step("own := own [.case exclusive]"), False),
+    ("the reasons for two invariants exchanged", step("own := own [yes, .case exclusive]"), False),
+    ("the source state without its range", step("own := (match own with | .arms ks => .arms ks.tail | t => t)"), False),
     ("no frame", step("frames := []"), False),
     ("a reason with the cells of its landing", step(short(1)), True),
     ("the same with a frame that reads a changed cell", step(short(2)), False),

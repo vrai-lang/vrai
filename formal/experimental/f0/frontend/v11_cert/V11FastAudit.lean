@@ -9,7 +9,7 @@ addition no dependence on the module that writes hints.
 
 open Lean F0029.B0.V1.Inventory
 
-def hintModules : List Name := [`V11Hint, `V11Search]
+def hintModules : List Name := [`V11Hint, `V11Search, `V11RefineSearch]
 
 def hintNames : List Name := [`F0.V11.Hint, `F0.V11.Search]
 

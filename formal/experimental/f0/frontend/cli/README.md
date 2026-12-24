@@ -12,10 +12,10 @@ No installation, signed statement or production issuer is involved.
 
 | Result | Exit | Meaning |
 | --- | ---: | --- |
-| verified-full | 0 | State safety, and every step property if the model sets them. Nothing is omitted and the model has no state constraints |
+| verified-full | 0 | State safety, every step property and every refinement that the model sets. Nothing is omitted and the model has no state constraints |
 | verified-full-constrained | 0 | Nothing is omitted, but safety holds only within the listed `constraints` |
 | verified-projected | 0 | State safety without the listed settings, under explicit `--experimental-allow-projection` consent |
-| refuted | 1 | Checked violation of a state or a step, with scope, diagnosis and trace length |
+| refuted | 1 | Checked violation of a state, a step or a refinement, with scope, diagnosis and trace length |
 | unverified | 15 | No conclusion, with reason, and with scope once the model is linked |
 
 Clap syntax errors retain exit 2. `scope` lists `omitted`, `constraints` and
@@ -30,12 +30,26 @@ nothing is said about whether the properties hold. If Lean cannot judge one of t
 symbolic and its registry row does not ask about steps, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the
 details and the 41 results that this changed.
 
+If the model has `refines` and the proof lists states, the result has every request under `refinements`, in the order
+of the source:
+
+```json
+{"position": 3, "index": 0, "spec": ["spock/specs/lock.spock#main"], "map": ["State", "as_lock"], "standing": "selected", "open": false}
+```
+
+`position` is that of the setting and `index` the place in its list, so two equal requests differ. The proof judges a
+request whose `standing` is `selected`. One with a `fair` spec, or `{"unsupported": why}`, stays open. A counterexample
+decides the request that it names and no other. Every open request is in `pending` too, and as long as there is one,
+`omitted` lists `refines` and the result needs consent. A result without `refinements` judges none, and all of them are
+pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the corpus.
+
 `semantics` names the Lean definitions that the theorem is stated in:
 
 | Semantics | Statement | Used for |
 | --- | --- | --- |
 | `v1.1` | [`SourceStatementV11.Claim`](../statement_v11/README.md) | Every replay and every registered symbolic proof, with or without `constraints` |
 | `v1.1` | [`StepStatementV11.Claim`](../statement_v11/README.md) | The same for a claim that covers step properties. It names them |
+| `v1.1` | [`RefineStatementV11.Claim`](../v11/TASKS_REFINE.md) | Every replay of a model with `refines`. It names each request with its standing |
 
 It names the omitted settings, the constraints and the open refinements, so
 the theorem itself says what the JSON says. No other value is accepted. The
@@ -54,10 +68,11 @@ unverified with the reason `engine refused: ...`, and Lean does not start.
 Its reading of the model must also agree with Lean's on whether there are
 constraints.
 
-Then the engine looks for a counterexample to state safety or to a listed step
-property among at most 131,072 states. It ignores fairness, temporal properties
-and refinements, which no verdict covers. A failed refinement is reported like a step
-property, and is not taken for one. If it finds none and the model has at most 2,000 states, the same
+Then the engine looks for a counterexample to state safety, to a listed step
+property or to a refinement of a spec without fairness, among at most 131,072 states.
+It ignores fairness and temporal properties, which no verdict covers. The front end turns a
+refinement into a property, a step property and a check of each image. The binary finds
+those by the indices that `spock_types` hands over, never by their names. If it finds none and the model has at most 2,000 states, the same
 search hands over every reachable state. For that it leaves out the model's
 symmetry and view, which would thin the set. If the budget then runs out, a
 second search with both looks for a counterexample only. For a model with
@@ -75,7 +90,8 @@ The answer has two uses, and neither is evidence:
   Lean searches as if there were none.
 * If the engine finds a violation and Lean proves safety, or the other way
   round, the result is unverified with the reason `engine disagrees: ...`.
-  This happens for no model in the corpus.
+  This happens for no model in the corpus. If Lean leaves a refinement open that the engine
+  checked, the engine is asked again about the others, so that both speak of the same ones.
 
 One v1.0.1 outcome is lost to the first rule. `order_pipeline::unchecked_discount`
 was refuted before, although the ordinary check always refused that file.
@@ -84,7 +100,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 78 shared modules, up to four at a time, under
+The first invocation builds 85 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -124,11 +140,14 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | The same within constraints | `F0.V11.replayedC` | The same spans, and the constraints admit every state of the trace |
 | Any other closure or trace | `closed_safe`, `closedC` or `broken_sound` | A search tree, or the trace in one piece |
 | Any closure, with step properties | Also `safeS` or `safeSC` | [`V11StepFast`](../v11_cert/README.md): the same table, and every step out of its states |
+| Any closure of a model with `refines` | Also `safeR` | [`V11RefineFast`](../v11_cert/README.md): the same table, every raw start, every state and every raw step out of one |
+| Trace that ends where a refinement fails | `F0.V11.violationR` | [`V11RefineCert`](../v11/TASKS_REFINE.md): the trace in one piece, in `map.json` |
 | Trace whose last step fails | `F0.V11.violationS` | [`V11StepCert`](../v11/TASKS.md): the trace in one piece, in `edge.json` instead of `cert.json` |
 | No states at all | `F0.V11.Sym.safe` | [`SymInduct`](../v11_sym/README.md): an invariant over symbolic states |
 | The same with step properties | Also `F0.V11.Sym.safeS` | [`SymEdge`](../v11_sym/README.md): every step out of the invariant, on the table that the loader links for the properties |
 
-All of them end in `SourceStatementV11.Claim`, or in `StepStatementV11.Claim` if step properties are covered. The threshold of 32 is
+All of them end in `SourceStatementV11.Claim`, in `StepStatementV11.Claim` if step properties are covered, or in
+`RefineStatementV11.Claim` if a replayed model has `refines`. The threshold of 32 is
 measured. Below it both ways cost the same. At 129 states slots took 22 CPU
 seconds and 0.8 GB against 26 seconds and 5.3 GB.
 
@@ -151,8 +170,9 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
 
 Library modules have 45 seconds of CPU time and 4096 MiB each. The proposal,
 the proof modules and the audit have 120 seconds and 8192 MiB. A proposal with a
-symbolic hint has 900 seconds, because it computes the certificate in Lean's
-interpreter. CPU time keeps a
+symbolic hint has 1800 seconds, because it computes the certificate in Lean's
+interpreter. That is not enough for `barriers::six` and `binary_search::five_values`, which
+end in `resource timeout`. CPU time keeps a
 busy host from changing a result. Twenty times as much elapsed time ends a
 process that hangs. The limits are per
 process, so a divided job can take much longer in total. `SPOCK_SOURCE_TIMEOUT_MS` can
@@ -215,7 +235,8 @@ formats work, for models with and without constraints:
 
 `failure` is null for a closure, whose states may come in any order. A trace
 lists its last state first. A trace whose last step fails has `"step": ["false", 0]`, or
-`"fault"`, in place of `failure`. A certificate has at most 2,000 states and is not
+`"fault"`, in place of `failure`. One that ends where a refinement fails has `"refinement": ["step", 3, 0]`, or `"start"`,
+with the position and the index of the request. A certificate has at most 2,000 states and is not
 subject to a lower `--experimental-source-limit`. It is never believed: the kernel recomputes
 every successor and predicate. A hint that does not check gives unverified with
 `hint rejected: ...`, and no search replaces it.
@@ -244,8 +265,8 @@ Each worker can start twelve Lean processes. Use 1 for both on a small machine.
   [symbolic proofs](../v11_sym/results.tsv): status, omitted settings,
   constraints, diagnosis and trace length. A conclusion about a model that none
   of them decides is reported as such. Those ledgers are about states. If the CLI covers
-  the step properties, that omission is gone, and a step may fail where every state is
-  safe. Nothing else may differ.
+  the step properties or decides a refinement, that omission is gone, and a step or a refinement may fail where
+  every state is safe. Nothing else may differ.
   Every v1.0.1 outcome must still hold unless the engine refuses the source.
 * The report then asks the ordinary check of the same binary about every
   conclusion and every `engine refused` row, and requires agreement. It also
@@ -254,7 +275,8 @@ Each worker can start twelve Lean processes. Use 1 for both on a small machine.
 The three JSONL files preserve raw results. [corpus.tsv](corpus.tsv) gives one
 row per identity. A run may leave out models of the remaining corpus if
 `OUT/deferred.tsv` names them, with the columns `entry` and `model`. The report
-counts them as `not-run`, apart from every result. A dash for a scope column means that no scope was available.
+counts them as `not-run`, apart from every result. `just corpus-some` replaces the rows of a few models, and
+`just corpus-compare` puts them through the same checks without a change to the file. A dash for a scope column means that no scope was available.
 An empty list means that the scope was read.
 
 Run `just exercise BINARY DUMP` with absolute paths to that binary and
@@ -284,7 +306,8 @@ The CLI parses files directly.
 * **Step properties.** A false and a faulting property are refuted with the right slot, also if a
   constraint excludes the target, and a state that fails comes first. An empty setting is covered. A
   property that Lean cannot judge is an omission, with consent only. If the engine finds that it
-  fails, the claim is withheld. A failed refinement is no step failure, alone or beside one.
+  fails, the claim is withheld. A failed refinement is no step failure, alone or beside one, though the engine
+  calls it one.
 * **Failing steps.** The kernel rejects another slot, a fault for a false property and a trace without its last,
   middle or first state. The audit rejects a packet that drops or renames the property, lists it as covered
   and omitted, or changes the failure or the length. It also refuses two certificates and
@@ -292,7 +315,20 @@ The CLI parses files directly.
 * **Safe steps.** A closure that is right for one model is rejected for three others with the same states whose steps
   fail. A proof about states alone is refused as a claim about steps. It passes if it lists the
   omission and has consent. `Verify` does not compile if a slice says nothing about its steps.
-* **Cap.** A model with 2,000 states verifies, with and without a constraint or a step property. With
+* **Refinements.** 33 small models have the expected outcome for each request: equal requests, a fair or an unsupported
+  sibling, an excluded start or target whose image is wrong, an illegal step to a state that is known, and a
+  state or a step property that fails first. Whenever a request stays open there is no result without consent. A map
+  or a spec without a value gives no verdict. With a changed map, spec step or spec start the outcome changes, and
+  with two maps or two specs swapped there is none.
+* **Failing refinements.** The kernel rejects the sibling's index, one past the list, another position, a start for a
+  step and a trace without its last, middle or first state. For two equal requests it accepts only the first index.
+  The audit rejects a packet with a missing, repeated, reordered or renamed request, with an open one called closed,
+  or with a scope that hides one.
+* **Safe refinements.** The theorem of a model with a fair request is refused as `Full`, with both requests selected, with one
+  missing, repeated or out of order, with nothing pending and for the other route. A proof about states and steps
+  alone is refused for a model with requests, and so is the theorem of a model whose requests differ only in
+  number or in the name of a map. `Verify` does not compile if a slice, a part or the starts say nothing about the requests.
+* **Cap.** A model with 2,000 states verifies, with and without a constraint, a step property or a refinement. With
   2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
   or the largest that the option takes. The same holds for a request sent
   to `check.py` directly, for a hint, and for a certificate handed to
@@ -372,45 +408,57 @@ No control issues a receipt.
 
 ## Measured results
 
-The CLI reaches 186 conclusions on the 294 identities, with the default limits. The rows
-come from two runs. 286 are from a run of all 294 models at `10a5e4b1a`. The other
-eight got a registered hint after that, and `just corpus-some` replaced their rows at
-`c02205f01`: `voucher_transaction::{redeem,cancel,transfer,issue}`, `nbacc_ray97::two`,
-`fifo::three_messages` and `coffee_can::{hundred_beans,thousand_beans}`. All eight were
-`limit: state count` before.
+The CLI reaches 187 conclusions on the 294 identities, with the default limits. The rows
+come from several runs, and only the first was of all models:
+
+* 273 are from the run of all 294 at `10a5e4b1a`.
+* 8 got a registered hint after that, and their rows are from `c02205f01`:
+  `voucher_transaction::{redeem,cancel,transfer,issue}`, `nbacc_ray97::two`,
+  `fifo::three_messages` and `coffee_can::{hundred_beans,thousand_beans}`.
+* 13 are from `098e7fe94`: the nine with a refinement that the proof judges
+  ([TASKS_W12C.md](TASKS_W12C.md) has them), `barriers::six`, `readers_writers::three`,
+  `binary_search::five_values`, and `ewd998::five` with its new option.
+
+The checker of symbolic proofs changed before the last run. The 17 other corpus models with a hint
+ran again with it. Their results are the same, and their rows are not replaced.
 
 | Result | Count |
 | --- | ---: |
-| verified-full | 45 |
+| verified-full | 48 |
 | verified-full-constrained | 3 |
-| verified-projected | 94 |
-| refuted | 44 |
-| unverified | 108 |
+| verified-projected | 91 |
+| refuted | 45 |
+| unverified | 107 |
 
-All 186 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md),
-except that 39 also cover step properties, which the ledger's rows omit. Of those 20
+All 187 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md),
+except that some cover more than its rows, which are about states. Nine decide refinements: in
+eight all of them hold, and in `increment_racy::two_threads` one fails. 39 cover step properties. Of those 20
 hold, 6 list none, in 7 a step fails and in 6 a state fails first. 13 projected claims
 became full by this and 7 became refuted. [TASKS_W11C.md](TASKS_W11C.md) has each of them.
-18 are symbolic proofs, 19 are about models with constraints. The ordinary
-check by the same binary agrees with 182: 149 outright, 7 on the step property that
-fails, 23 where it fails a setting that the result lists as omitted, and 3 where it counts
+19 are symbolic proofs, 19 are about models with constraints. The ordinary
+check by the same binary agrees with 183: 150 outright, 7 on the step property and 1 on the
+refinement that fails, 22 where it fails a setting that the result lists as omitted, and 3 where it counts
 fewer states because it reduces by symmetry. It was not asked about the other four, the
 models of `ewd998`, whose states are over a million or were never counted.
 
-The ledger has 222 outcomes. The other 36 have no conclusion here:
+The ledger has 225 outcomes. The other 38 have no conclusion here:
 
 * 31 are closures of more than 2,000 states, which this version does not replay.
   The ledger marks them `kept`, like seven more that now have a symbolic proof.
 * Four are those of `order_pipeline` and `escrow_ghost`, which the engine refuses.
 * `bcast_byz::no_bcast` reaches a resource limit. `v11_cert` proves it by
   loading it in pieces, which the CLI does not do.
+* `barriers::six` and `binary_search::five_values` have a symbolic proof, but the
+  search for the certificate runs out of its 1,800 CPU seconds. Lean interprets it here. Compiled, as
+  `v11_sym/prove.py` runs it, it takes 102 and 386. For `barriers::six` 2,900 were not
+  enough in the interpreter.
 
-The unverified identities comprise 75 state limits, 23 unsupported sources, 7
-engine refusals, 2 resource limits and 1 timeout. Another run on a quiet host
-might decide the timeout, `coffee_can::three_thousand_beans`, differently.
+The unverified identities comprise 72 state limits, 23 unsupported sources, 7
+engine refusals, 2 resource limits and 3 timeouts. Two of these are those above. Another run on a
+quiet host might decide the third, `coffee_can::three_thousand_beans`, differently.
 
-The measurement before, of `2a30d4940`, had 178 conclusions. No status, scope, failure or
-length of those changed but for the step properties.
+An earlier measurement, of `2a30d4940`, had 178 conclusions. No status, scope, failure or
+length of those changed but for the step properties and the refinements.
 
 Of the 52 v1.0.1 outcomes 51 are kept. The other is
 `order_pipeline::unchecked_discount`. No verdict flipped.
@@ -484,10 +532,12 @@ needs 2 and 8:
 | `bakery::two_procs` | verified-full | 134.3 | 225.6 |
 | `ewd998::five` | verified-projected | 728.6 | 1242.9 |
 
+The rules for `binary_search::five_values` made the certificate of `ewd998::five` dearer. A later run took 2,315 CPU
+seconds, 975 of them for the writer, at a load near 100.
 
 #### Cold and warm in the last sweep
 
-The sweep above took 65 minutes at a load of 85 to 165. The 47 reviewed models had a
+The run of all 294 models took 65 minutes at a load of 85 to 165. The 47 reviewed models had a
 warm p50 of 4.9 seconds and a p95 of 11.1. A cold run, which builds the library
 first, had a p50 of 100.0 seconds and a p95 of 206.8, with four models at a time.
 Before the v1.0.1 rules and their modules were deleted it was 308.5 and 427.0, at another load.

@@ -4,9 +4,9 @@
     python3 -B p1.py BUILD --write    write the list
 
 P1 is the whole import closure of SourceStatementV11, in p1.json. StepStatementV11 adds step properties to
-it and has a list of its own, p1_step.json, so that p1.json does not change with it. A file is `reused-P0`
-if v1.0.1 pins it and `new` if not. The v1.0.1 inputs outside the closure are listed as `P0`. A packet
-pins all of them.
+it and has a list of its own, p1_step.json, so that p1.json does not change with it. RefineStatementV11 adds
+refinement maps to that, with p1_refine.json. A file is `reused-P0` if v1.0.1 pins it and `new` if not. The
+v1.0.1 inputs outside the closure are listed as `P0`. A packet pins all of them.
 """
 import hashlib
 import json
@@ -16,7 +16,8 @@ from pathlib import Path
 from build import closure, locate
 from pins import PINS, ROOT
 
-LISTS = {"SourceStatementV11": "p1.json", "StepStatementV11": "p1_step.json"}
+LISTS = {"SourceStatementV11": "p1.json", "StepStatementV11": "p1_step.json",
+         "RefineStatementV11": "p1_refine.json"}
 STATEMENTS = Path(__file__).resolve().parent.parent / "statement_v11"
 
 

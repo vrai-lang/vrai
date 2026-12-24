@@ -35,6 +35,10 @@ SEATS = "spock/examples/seat_reservations.spock"
 IDIOMS = "spock/specs/history_idioms.spock"
 STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
 REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
+MAPS = "formal/experimental/f0/frontend/v11/controls/refine/low.spock"
+PETERSON = "spock/specs/peterson.spock"
+LOCKED = "spock/specs/increment_locked.spock"
+RACY = "spock/specs/increment_racy.spock"
 BEANS = "spock/specs/coffee_can.spock"
 FIFO = "spock/specs/fifo.spock"
 VOUCHER = "spock/specs/voucher_transaction.spock"
@@ -48,6 +52,13 @@ FRAMES_SCOPE = dict(omitted=[], constraints=[["constraints", 2]], pending=[])
 SLOT = {"predicateFalse": {"slot": 0}}
 STEP_SLOT = {"stepPropertyFalse": {"slot": 0}}
 SEATS_KEPT = dict(position=5, names=["bookings_kept"])
+
+
+def failing(kind: str, position: int, index: int = 0) -> dict:
+    """A request of `refines` that fails at a start or on a step, by its occurrence."""
+    return {f"refinement{kind}": dict(position=position, index=index)}
+
+
 # The shared gate for each kind of claim. Its counts must equal the CLI's.
 GATES = {"v1.1": ("V11Audit", '#eval auditRoot ``Job.verified [``F0.V11.readC] "gate"'),
          "symbolic": ("SymAudit", '#eval auditSym ``Job.verified [] "gate"')}
@@ -63,6 +74,11 @@ BAD_HOUR = ("else { 1 }", "else { 0 }")
 # Instances of two sources with more states than a replay may hold: 70,001 for the ledger.
 EIGHT = ("const N = 5;", "const N = 8;")
 SEVENTY = ("const STOCK = 2;", "const STOCK = 70000;")
+# How a Lean snippet hands the certificate `c` of its job to the last step of a proposal.
+CERTIFY = """  let g ← Report.input
+  let (plan, filters) ← Report.plan
+  let .ok context := F0.V11.readC g c.model | throwError "context"
+  Select.certify { graph := g, model := c.model, plan, filters, context, steps := none } c """
 COUNTER = """
 struct State {{ credit: Int }}
 impl State {{
@@ -179,12 +195,8 @@ class Exercise:
         demo = run(str(check.HERE.relative_to(ROOT) / "projected.spock"), "demo",
                    "verified-projected", CONSENT)
         assert demo["scope"] == dict(omitted=[["refines", 3]], constraints=[],
-                                     pending=[[3, ["base"], ["State", "observe"]]])
-        racy = run("spock/specs/increment_racy.spock", "two_threads", "verified-projected", CONSENT)
-        assert racy["scope"] == dict(omitted=[["refines", 2]], constraints=[], pending=[
-            [2, ["spock/specs/increment_abstract.spock#main"], ["State", "as_abstract"]]])
-        # v1.0.1 could not read this model.
-        run("spock/specs/increment_locked.spock", "two_threads", "verified-projected", CONSENT)
+                                     pending=[[3, ["fair_base"], ["State", "observe"]]])
+        assert [e["standing"] for e in demo["refinements"]] == ["fair"]
         floats = run("spock/examples/fp_drift_vs_rational.spock", "exact_rational_sum", "unverified", CONSENT)
         assert floats["reason"].startswith("unsupported source: ")
         assert run("spock/specs/lock.spock", "two_procs", "unverified", "--experimental-source-limit",
@@ -571,7 +583,7 @@ class Exercise:
         cert = json.loads((job / "cert.json").read_text())
         (job / "cert.json").write_text(json.dumps(dict(cert, states=cert["states"][1:])))
         (job / "One.lean").write_text("import Select\nrun_cmd do\n  let c \u2190 F0.V11.certificate \"cert.json\"\n"
-                                      "  Select.certify \u27e8[],[],[]\u27e9 c 0\n")
+                                      + CERTIFY + "0\n")
         self.rejected("incomplete set in one slice", "One failed", check.compile_module, self.lean, self.lib, job, "One")
         assert (job / "refusal").exists() and check.UNPROVED.fullmatch((job / "refusal").read_text())
         # A slow sample asks for the deepest split. The table has a name for each of its slices only
@@ -584,8 +596,8 @@ run_cmd do
     let depth := Select.depthFor n (10 ^ 12)
     unless depth == 0 || (n + 1) / 2 ^ (depth - 1) - 1 > grain do
       throwError "{n} states do not fill {depth} levels"
-  Select.certify \u27e8[],[],[]\u27e9 (\u2190 F0.V11.certificate "cert.json") (10 ^ 12)
-""")
+  let c ← F0.V11.certificate "cert.json"
+""" + CERTIFY + "(10 ^ 12)\n")
         check.compile_module(self.lean, self.lib, job, "Deep")
         assert json.loads((job / "plan.json").read_text())["depth"] == 4
         check.prove(self.lean, self.lib, job, inputs)
@@ -631,10 +643,10 @@ run_cmd do
         """2,000 states are replayed and 2,001 are not, at each way in and whatever the user asks for."""
         limit = "--experimental-source-limit"
         for model, status in [("at_cap", "verified-full"), ("held_at_cap", "verified-full-constrained"),
-                              ("steady_at_cap", "verified-full")]:
+                              ("steady_at_cap", "verified-full"), ("mapped_at_cap", "verified-full")]:
             for args in ((), (limit, "60000")):
                 assert self.run(CAPPED, model, status, *args)["engine"] == "finite"
-        for model in ("past_cap", "held_past_cap", "steady_past_cap"):
+        for model in ("past_cap", "held_past_cap", "steady_past_cap", "mapped_past_cap"):
             for args in ((), (limit, "2001"), (limit, "60000"), (limit, str(2 ** 32 - 1))):
                 assert self.run(CAPPED, model, "unverified", *args)["reason"] == "limit: state count", (model, args)
         nodes = self.exported(CAPPED, "at_cap", limit, "60000")["certificate"]["nodes"]
@@ -644,7 +656,7 @@ run_cmd do
         graph = self.graph(CAPPED)
         extra = json.loads(json.dumps(nodes[0]).replace("0", "2000"))
         assert extra not in nodes
-        for model in ("past_cap", "held_past_cap", "steady_past_cap"):
+        for model in ("past_cap", "held_past_cap", "steady_past_cap", "mapped_past_cap"):
             for engine in (None, dict(certificate=dict(nodes=[*nodes, extra]))):
                 asked = check.check(dict(graph=graph, model=model, consent=True, limit=60000, engine=engine))
                 assert asked["reason"] == "limit: state count", (model, asked)
@@ -657,16 +669,19 @@ run_cmd do
                                      ("held_at_cap", 2000, "verified-full-constrained"),
                                      ("held_past_cap", 2001, "unverified"),
                                      ("steady_at_cap", 2000, "verified-full"),
-                                     ("steady_past_cap", 2001, "unverified")]:
+                                     ("steady_past_cap", 2001, "unverified"),
+                                     ("mapped_at_cap", 2000, "verified-full"),
+                                     ("mapped_past_cap", 2001, "unverified")]:
             file = self.home / f"cap-{model}.json"
             file.write_text(json.dumps(dict(cert, model=model, states=states[:count])))
             result = self.run(CAPPED, model, status, HINT, str(file), limit, "60000")
             assert status != "unverified" or result["reason"] == "hint rejected: too many states", result
-        # A certificate of a failing step is no closure, but one from outside has the same limit.
-        file = self.home / "cap-step.json"
-        file.write_text(json.dumps(dict(policy=cert["policy"], model="steady_past_cap", step=["false", 0], states=states)))
-        result = self.run(CAPPED, "steady_past_cap", "unverified", HINT, str(file))
-        assert result["reason"] == "hint rejected: too many states", result
+        # A certificate of a failing step or request is no closure, but one from outside has the same limit.
+        for model, failure in [("steady_past_cap", dict(step=["false", 0])), ("mapped_past_cap", dict(refinement=["step", 4, 0]))]:
+            file = self.home / f"cap-failing-{model}.json"
+            file.write_text(json.dumps(dict(failure, policy=cert["policy"], model=model, states=states)))
+            result = self.run(CAPPED, model, "unverified", HINT, str(file))
+            assert result["reason"] == "hint rejected: too many states", result
         # The last gate, which every closure passes on its way to the kernel.
         job, _ = self.job("over-cap", CAPPED, "past_cap", propose=False)
         shutil.copyfile(self.home / "cap-past_cap.json", job / "over.json")
@@ -674,8 +689,7 @@ run_cmd do
 run_cmd do
   let c ← F0.V11.certificate "over.json"
   unless c.states.length == 2001 do throwError "length"
-  Select.certify ⟨[],[],[]⟩ c 0
-""")
+""" + CERTIFY + "0\n")
         self.rejected("closure over the cap", "Over failed", check.compile_module, self.lean, self.lib, job, "Over")
         assert (job / "refusal").read_text() == "limit: state count" and not (job / "cert.json").exists()
 
@@ -741,14 +755,16 @@ run_cmd do
         # Here the engine finds a step that breaks the omitted properties, so even that claim is withheld.
         assert run(STEPS, "wide_last", "unverified", CONSENT)["reason"] == "engine disagrees: it found a violation"
 
-        # The engine reports a failed refinement as a step property. It is none, whether or not there are others.
+        # The engine reports a step that a spec does not have as a step property. Here it is none.
         for model, names in [("refined", ["turns"]), ("unrefined", ["turns"]), ("unlisted", [])]:
             assert (self.report(REFINING, model)["outcome"]["kind"] == "step_property") == (model != "refined")
-            found = run(REFINING, model, "verified-projected", CONSENT)
-            assert found["scope"]["omitted"] == [["refines", 4]] and len(found["scope"]["pending"]) == 1, found
+            found = run(REFINING, model, "verified-full" if model == "refined" else "refuted")
             assert found["step_properties"] == dict(position=3, names=names), found
+            assert model == "refined" or (found["failure"], found["states"]) == (failing("Step", 4), 4), found
+        # Both fail on one step. The property comes first, and then nothing is said about the refinement.
         both = run(REFINING, "both", "refuted", CONSENT)
         assert (both["failure"], both["states"]) == (STEP_SLOT, 4), both
+        assert both["scope"]["omitted"] == [["refines", 4]] and both["refinements"][0]["open"], both
 
     def step_traces(self) -> None:
         """The engine's trace of a failing step, and a certificate of one, are only proposals."""
@@ -768,10 +784,6 @@ run_cmd do
                                 ("past the failure", [*trace, trace[0]]), ("empty", [])]:
                 assert ask(dict(report, trace=steps))["reason"] == "limit: state count", (model, name)
                 print("engine trace of a step,", name, "ignored", flush=True)
-        # A failed refinement has a trace as well, and its last step breaks no listed property.
-        report = self.report(REFINING, "unrefined")
-        assert report["trace"] and check.check(dict(graph=self.graph(REFINING), model="unrefined", consent=True, limit=1,
-                                                    engine=report))["reason"] == "limit: state count"
 
         def hinted(name: str, data: dict, model: str, status: str, *args: str) -> dict:
             path = self.home / f"step-{name}.json"
@@ -896,6 +908,411 @@ run_cmd do
             (proved / "Forged.lean").write_text(f"import Verify\nexample : {text} := Job.verified\n")
             self.rejected(f"a claim of steps, {name}", "Forged failed", check.compile_module, self.lean, self.lib, proved, "Forged")
             assert "mismatch" in (proved / "Forged.log").read_text().lower()
+
+    def maps(self) -> None:
+        """Every request of `refines` has an occurrence, a standing, and an outcome or an omission."""
+        run = self.run
+        entry = lambda position, index, spec, name: dict(  # noqa: E731
+            position=position, index=index, spec=[spec], map=["State", name], standing="selected", open=False)
+        specs = "spock/specs"
+        assert run(PETERSON, "two_procs", "verified-full") == dict(
+            status="verified-full", engine="finite", semantics="v1.1",
+            refinements=[entry(3, 0, f"{specs}/lock.spock#main", "as_lock")])
+        assert run(LOCKED, "two_threads", "verified-full")["refinements"] == [
+            entry(2, 0, f"{specs}/increment_abstract.spock#main", "as_abstract"),
+            entry(2, 1, f"{specs}/increment_racy.spock#main", "as_racy")]
+        # The lost update: both threads read 0, and then both write 1. Every state is safe.
+        racy = run(RACY, "two_threads", "refuted")
+        assert racy == dict(status="refuted", engine="finite", semantics="v1.1", failure=failing("Step", 2), states=5,
+                            scope=dict(omitted=[], constraints=[], pending=[]),
+                            refinements=[entry(2, 0, f"{specs}/increment_abstract.spock#main", "as_abstract")])
+        states = [s["state"] for s in self.report(RACY, "two_threads")["trace"]]
+        assert [s["counter"] for s in states] == [0, 0, 0, 1, 1], states
+
+        holds, fails, left = "selected", "selected", "selected open"
+        fair, huge = "fair open", "unsupported open"
+        step, start = (lambda k=0: failing("Step", 3, k)), (lambda k=0: failing("Start", 3, k))
+        full, held, less = "verified-full", "verified-full-constrained", "verified-projected"
+        for model, status, failure, length, requests in [
+                ("capped", full, None, 0, [holds]), ("stutters", full, None, 0, [holds]),
+                ("ranged", full, None, 0, [holds]), ("no_fairness", full, None, 0, [holds]),
+                ("renamed", full, None, 0, [holds, holds]),
+                # Equal requests are two. Each has an occurrence, and a failure names the first.
+                ("twice", full, None, 0, [holds, holds]),
+                ("twice_illegal", "refuted", step(), 5, [fails, left]),
+                ("first", "refuted", step(), 5, [fails, left]), ("second", "refuted", step(1), 5, [left, fails]),
+                # The proof judges the sibling of a fair request, and of one that Lean cannot read.
+                ("one_fair", less, None, 0, [holds, fair]), ("one_fair_illegal", "refuted", step(1), 5, [fair, fails]),
+                ("unsupported", less, None, 0, [huge, holds]),
+                # A constraint excludes the start or the target, and the request is about them anyway.
+                ("bad_start", "refuted", start(), 1, [fails]), ("excluded_start", "refuted", start(), 1, [fails]),
+                ("excluded_step", "refuted", step(), 5, [fails]), ("excluded_step_by_step", "refuted", step(), 5, [fails]),
+                ("early_outside", held, None, 0, [holds]),
+                # The state is known when the illegal step to it is found.
+                ("shared", "refuted", step(), 3, [fails]),
+                # A state and a step property come first.
+                ("invariant_first", "refuted", SLOT, 5, [left]), ("property_first", "refuted", STEP_SLOT, 5, [left]),
+                ("early_state", "refuted", SLOT, 3, [left]), ("early_property", "refuted", STEP_SLOT, 3, [left]),
+                ("property_holds", "refuted", step(), 5, [fails])]:
+            open_ = [i for i, said in enumerate(requests) if said.endswith(" open")]
+            if open_:
+                denied = run(MAPS, model, "unverified")
+                assert denied["reason"] == "projection consent required", denied
+                assert ["refines", 3] in denied["scope"]["omitted"] and denied["scope"]["pending"], denied
+            found = run(MAPS, model, status, *([CONSENT] if open_ else []))
+            said = [("unsupported" if isinstance(e["standing"], dict) else e["standing"]) + " open" * e["open"]
+                    for e in found["refinements"]]
+            assert said == requests and [e["index"] for e in found["refinements"]] == list(range(len(said))), found
+            scope = found.get("scope", dict(omitted=[], pending=[]))
+            assert (["refines", 3] in scope["omitted"]) == bool(open_) and len(scope["pending"]) == len(open_), found
+            assert (found.get("failure"), found.get("states", 0)) == (failure, length), found
+        # Without a value of a map or of a spec there is no verdict, not even one that leaves the request open.
+        for model, why in [("undefined", "a map or a spec faults"), ("undefined_outside", "a map or a spec faults"),
+                           ("undefined_second", "a map or a spec faults"), ("faulting_branch", "a map or a spec faults"),
+                           ("faulting_outside", "a map or a spec faults"), ("faulting_start", "a map or a spec faults"),
+                           ("too_wide", "set budget")]:
+            lost = run(MAPS, model, "unverified", CONSENT)
+            assert lost["reason"] == f"unsupported refinement: {why}" and lost["scope"]["pending"], lost
+        for model, why in [("unanswered", "unsupported: constraint faults"), ("excluded_start_bad", "hidden: ")]:
+            assert run(MAPS, model, "unverified", CONSENT)["reason"].startswith(why)
+        assert "refinements" not in run(MAPS, "none", "verified-full")
+
+    def variant(self, folder: str, extra: str = "", *edits: tuple[str, str], source: str = "low") -> str:
+        """The controls of the refinement maps in a folder of their own, with some text changed or added."""
+        place = self.home / folder
+        place.mkdir()
+        for path in (ROOT / MAPS).parent.glob("*.spock"):
+            text = path.read_text()
+            if path.stem == source:
+                for old, new in edits:
+                    assert text.count(old) == 1, old
+                    text = text.replace(old, new)
+            (place / path.name).write_text(text + (extra if path.stem == "low" else ""))
+        return f"{folder}/low.spock"
+
+    def map_sources(self) -> None:
+        """A changed map, spec or owner changes the outcome, or there is none."""
+        run, home = self.run, self.home
+
+        def changed(folder: str, source: str, *edits: tuple[str, str], entry: str) -> str:
+            place = home / folder / "spock/specs"
+            place.mkdir(parents=True)
+            for path in (ROOT / "spock/specs").glob("*.spock"):
+                shutil.copyfile(path, place / path.name)
+            text = (place / source).read_text()
+            for old, new in edits:
+                assert text.count(old) == 1, old
+                text = text.replace(old, new)
+            (place / source).write_text(text)
+            return f"spock/specs/{entry}"
+
+        for name, source, edits, entry, model, failure in [
+                ("map-body", "peterson.spock", [("A4 => L2,", "A4 => L0,")], "peterson.spock", "two_procs", failing("Step", 3)),
+                ("spec-step", "increment_abstract.spock", [("counter: self.counter + 1", "counter: self.counter + 2")],
+                 "increment_locked.spock", "two_threads", failing("Step", 2)),
+                ("spec-start", "lock.spock", [("pc: { p -> L0 for p: Proc }, lock: 1", "pc: { p -> L0 for p: Proc }, lock: 0")],
+                 "peterson.spock", "two_procs", failing("Start", 3)),
+                ("second-map", "increment_locked.spock", [("Done => increment_racy::Pc::Done", "Done => increment_racy::Pc::Start")],
+                 "increment_locked.spock", "two_threads", failing("Step", 2, 1))]:
+            path = changed(name, source, *edits, entry=entry)
+            assert run(path, model, "refuted", CONSENT, cwd=home / name)["failure"] == failure
+        # The two maps, or the two specs, change places. The engine refuses that, and so does Lean behind it.
+        abstract, racy = "increment_abstract::main via State::as_abstract", "increment_racy::main via State::as_racy"
+        for name, edits in [("swapped-maps", [(abstract, "increment_abstract::main via State::as_racy"),
+                                              (racy, "increment_racy::main via State::as_abstract")]),
+                            ("swapped-specs", [(abstract, racy.replace("State::as_racy", "State::as_abstract")),
+                                               (racy, abstract.replace("State::as_abstract", "State::as_racy"))])]:
+            text = (ROOT / LOCKED).read_text()
+            for i, (old, _) in enumerate(edits):
+                assert text.count(old) == 1, old
+                text = text.replace(old, f"@{i}")
+            path = changed(name, "increment_locked.spock", entry="increment_locked.spock")
+            for i, (_, new) in enumerate(edits):
+                text = text.replace(f"@{i}", new)
+            (home / name / path).write_text(text)
+            assert run(path, "two_threads", "unverified", CONSENT, cwd=home / name)["reason"].startswith("engine refused: ")
+            behind = check.check(dict(graph=self.graph(path, home / name), model="two_threads", consent=True, limit=2000))
+            assert behind["reason"].startswith("unsupported source: ") and "map signature" in behind["reason"], behind
+
+        # Lean has no verdict on the step property, and a request is about the same steps. The claim leaves both out.
+        wide = ("    fn capped(self) -> high::State {",
+                "    fn wide(self, next: State) -> Bool { (0..13).subsets().len() > 0 }\n"
+                "    fn capped(self) -> high::State {")
+        path = self.variant("maps-wide", """
+model wide { ..capped; step_properties = [State::wide]; }
+model wide_illegal { ..illegal; step_properties = [State::wide]; }
+model huge_illegal { ..capped; refines = [high::huge via State::same, high::count via State::capped]; }
+""", wide)
+        assert run(path, "wide", "unverified", cwd=home)["reason"].startswith("unsupported step property: ")
+        narrow = run(path, "wide", "verified-projected", CONSENT, cwd=home)
+        assert [name for name, _ in narrow["scope"]["omitted"]] == ["refines", "step_properties"], narrow
+        assert len(narrow["scope"]["pending"]) == 1 and not {"refinements", "step_properties"} & set(narrow), narrow
+        # The engine finds that the request fails, so the claim that leaves it out is withheld too.
+        assert run(path, "wide_illegal", "unverified", CONSENT, cwd=home)["reason"] == "engine disagrees: it found a violation"
+        # Here Lean names the request that it cannot read, with the reason. The engine is asked about the other.
+        assert self.engine_outcome(path, "huge_illegal")["kind"] == "step_property"
+        other = run(path, "huge_illegal", "verified-projected", CONSENT, cwd=home)
+        assert [e["open"] for e in other["refinements"]] == [True, False], other
+
+    def engine_outcome(self, source: str, model: str) -> dict:
+        proc = subprocess.run([self.binary, "check", source, "--model", model, "--json", "--no-cache"],
+                              cwd=self.home, stdout=subprocess.PIPE, timeout=60)
+        return json.loads(proc.stdout)["outcome"]
+
+    def map_traces(self) -> None:
+        """The engine's trace to a request that fails, and a certificate of one, are only proposals."""
+        for source, model, failure in [(RACY, "two_threads", failing("Step", 2)), (MAPS, "second", failing("Step", 3, 1)),
+                                       (MAPS, "excluded_step", failing("Step", 3)), (MAPS, "excluded_start", failing("Start", 3))]:
+            graph, report = self.graph(source), self.report(source, model)
+            # A search of one state finds nothing past the starts, so a verdict comes from the trace.
+            ask = lambda engine: check.check(dict(  # noqa: E731
+                graph=graph, model=model, consent=True, limit=1, engine=engine))
+            found, trace = ask(report), report["trace"]
+            assert (found["failure"], found["states"]) == (failure, len(trace)), found
+            assert ask(dict(trace=trace, outcome=dict(kind="ok"))) == found
+            if len(trace) > 1:
+                for name, steps in [("cut", trace[:-1]), ("skipped", trace[:1] + trace[2:]), ("headless", trace[1:]),
+                                    ("past the failure", [*trace, trace[0]]), ("empty", [])]:
+                    assert ask(dict(report, trace=steps))["reason"] == "limit: state count", (model, name)
+                    print("engine trace of a request,", name, "ignored", flush=True)
+
+        def hinted(name: str, data: dict, model: str, status: str, *args: str) -> dict:
+            path = self.home / f"map-{name}.json"
+            path.write_text(json.dumps(data))
+            return self.run(MAPS, model, status, HINT, str(path), CONSENT, *args)
+        limit = ("--experimental-source-limit", "1")
+        good = json.loads((self.job("map-hint", MAPS, "second")[0] / "map.json").read_text())
+        assert good["refinement"] == ["step", 3, 1] and len(good["states"]) == 5, good
+        assert hinted("good", good, "second", "refuted", *limit)["failure"] == failing("Step", 3, 1)
+        states = good["states"]
+        for name, data in [("cut", dict(states=states[1:])), ("skipped", dict(states=[states[0], *states[2:]])),
+                           ("headless", dict(states=states[:-1])), ("empty", dict(states=[])),
+                           ("sibling", dict(refinement=["step", 3, 0])), ("index", dict(refinement=["step", 3, 2])),
+                           ("position", dict(refinement=["step", 2, 1])), ("start", dict(refinement=["start", 3, 1]))]:
+            assert hinted(name, dict(good, **data), "second", "unverified")["reason"] == "hint rejected: no proof", name
+        for name, data, why in [("model", dict(model="first"), "another model"),
+                                ("shape", dict(refinement=["step", 3]), "refinement failure"),
+                                ("negative", dict(refinement=["step", 3, -1]), "refinement failure"),
+                                ("policy", dict(policy="canonical-finite/1"), "certificate policy")]:
+            reason = hinted(name, dict(good, **data), "second", "unverified")["reason"]
+            assert reason.startswith("hint rejected: ") and why in reason, reason
+        # Equal requests fail together, and the failure is that of the first.
+        same = json.loads((self.job("map-equal", MAPS, "twice_illegal")[0] / "map.json").read_text())
+        assert hinted("twice", same, "twice_illegal", "refuted", *limit)["failure"] == failing("Step", 3)
+        assert hinted("twice-second", dict(same, refinement=["step", 3, 1]), "twice_illegal",
+                      "unverified")["reason"] == "hint rejected: no proof"
+        # A model without requests, and one whose requests hold, have none that fails.
+        for model in ("none", "capped"):
+            assert hinted(f"in-{model}", dict(good, model=model), model, "unverified")["reason"] == "hint rejected: no proof"
+        # A closure that holds every state, offered for models with the same states in which a request fails.
+        closed = json.loads((self.job("map-closure", MAPS, "capped")[0] / "cert.json").read_text())
+        assert hinted("closed", closed, "capped", "verified-full", *limit)["refinements"][0]["open"] is False
+        for model in ("illegal", "second", "twice_illegal", "undefined", "faulting_branch", "faulting_start", "bad_start"):
+            assert hinted(f"closed-{model}", dict(closed, model=model), model,
+                          "unverified")["reason"] == "hint rejected: no proof"
+
+    def map_boundary(self) -> None:
+        """Break the evidence about requests of `refines`, and what the packet says of them."""
+        prove = lambda job, inputs: check.prove(self.lean, self.lib, job, inputs)  # noqa: E731
+        inspect = lambda job, inputs: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
+
+        def refused(name: str, job: Path, inputs: dict, why: str) -> None:
+            self.rejected(name, "Audit failed", inspect, job, inputs)
+            log = (job / "Audit.log").read_text()
+            assert why in log.lower(), (name, log[:2000])
+            (job / "audited.json").unlink(missing_ok=True)
+
+        def write(job: Path, data: dict) -> None:
+            (job / "packet.json").write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+
+        def packet(job: Path) -> dict:
+            return json.loads((job / "packet.json").read_text())
+
+        def gated(job: Path) -> None:
+            """The shared audit counts what the CLI's does."""
+            module, gate = GATES["v1.1"]
+            (job / "Gate.lean").write_text(f"import Verify\nimport {module}\n{gate}\n")
+            check.compile_module(self.lean, self.lib, job, "Gate")
+            count = r"Job.verified: \d+ constants .*"
+            log = (job / "Audit.log").read_text()
+            assert log.count("(0 banned)") == 2 and re.findall(count, (job / "Gate.log").read_text()) == re.findall(count, log)
+
+        # The second of two requests fails. The kernel sees every altered trace, without a proposal in the way.
+        job, inputs = self.job("map-edge", MAPS, "second", engine=self.report(MAPS, "second"))
+        assert json.loads((job / "plan.json").read_text())["route"] == "map" and not (job / "cert.json").exists()
+        prove(job, inputs)
+        good = json.loads((job / "map.json").read_text())
+        states = good["states"]
+        for name, edit in [("the request that holds", dict(refinement=["step", 3, 0])), ("no such request", dict(refinement=["step", 3, 2])),
+                           ("another setting", dict(refinement=["step", 4, 1])), ("a start", dict(refinement=["start", 3, 1])),
+                           ("no last state", dict(states=states[1:])), ("no middle state", dict(states=[states[0], *states[2:]])),
+                           ("no first state", dict(states=states[:-1])), ("a repeated state", dict(states=[states[0], *states]))]:
+            (job / "map.json").write_text(json.dumps(dict(good, **edit)))
+            (job / "Verify.olean").unlink(missing_ok=True)
+            self.rejected(f"failing request, {name}", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+            assert "(kernel)" in (job / "Verify.log").read_text(), (job / "Verify.log").read_text()
+        (job / "map.json").write_text(json.dumps(good))
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        said = packet(job)
+        held, failed = said["refinements"]
+        closed = dict(said["scope"], omitted=[], pending=[])
+        for name, edit in [
+                ("no requests", dict(refinements=None)), ("a missing request", dict(refinements=[failed])),
+                ("a repeated request", dict(refinements=[held, failed, failed])), ("other order", dict(refinements=[failed, held])),
+                ("an open request called closed", dict(refinements=[dict(held, open=False), failed])),
+                ("a scope without the open request", dict(scope=closed)),
+                ("both", dict(scope=closed, refinements=[dict(held, open=False), failed])),
+                ("another occurrence", dict(refinements=[held, dict(failed, index=2)])),
+                ("another map", dict(refinements=[held, dict(failed, map=["State", "capped"])])),
+                ("another failure", dict(failure=failing("Step", 3))), ("a failing step", dict(failure=STEP_SLOT)),
+                ("no failure", dict(failure=None)), ("another length", dict(states=4))]:
+            write(job, dict(said, **edit))
+            refused(f"failing request, {name}", job, inputs, "evidence drift")
+        write(job, said)
+        shutil.copyfile(job / "map.json", job / "edge.json")
+        refused("two certificates of failures", job, inputs, "two certificates")
+        (job / "edge.json").unlink()
+        assert inspect(job, inputs)["failure"] == failing("Step", 3, 1)
+        gated(job)
+
+        # One request holds and the other is fair. No packet and no statement calls that Full.
+        fair, inputs = self.job("map-fair", MAPS, "one_fair")
+        prove(fair, inputs)
+        said = packet(fair)
+        kept, left = said["refinements"]
+        closed = dict(said["scope"], omitted=[], pending=[])
+        for name, edit in [("called selected", dict(refinements=[kept, dict(left, standing="selected")])),
+                           ("called closed", dict(refinements=[kept, dict(left, open=False)])),
+                           ("not pending", dict(scope=dict(said["scope"], pending=[]))), ("no omission", dict(scope=closed)),
+                           ("nowhere", dict(scope=closed, refinements=[kept]))]:
+            write(fair, dict(said, **edit))
+            scope = (fair / "scope.json").read_text()
+            (fair / "scope.json").write_text(json.dumps(dict(said, **edit)["scope"]))
+            refused(f"fair request, {name}", fair, inputs, "evidence drift")
+            (fair / "scope.json").write_text(scope)
+        write(fair, said)
+        assert inspect(fair, inputs)["status"] == "verified-projected"
+        (fair / "audited.json").unlink()
+        denied = dict(inputs, consent=b"no")
+        (fair / "consent").write_bytes(b"no")
+        self.rejected("a fair request without consent", "projection consent required", inspect, fair, denied)
+        (fair / "consent").write_bytes(b"yes")
+        (fair / "audited.json").unlink(missing_ok=True)
+        whole = '(.Projected ("refines", 3) [])'
+        entry = lambda *said: "[" + ", ".join(f"(⟨3, {i}⟩, .{s})" for i, s in said) + "]"  # noqa: E731
+        open_ = "(RefineStatementV11.pendingOf Job.subject Job.model .finite .safe)"
+        for name, route, scope, requests, pending in [
+                ("true", "finite", whole, entry((0, "selected"), (1, "fair")), open_),
+                ("full", "finite", ".Full", entry((0, "selected"), (1, "fair")), open_),
+                ("both-selected", "finite", whole, entry((0, "selected"), (1, "selected")), open_),
+                ("missing", "finite", whole, entry((0, "selected")), open_),
+                ("twice", "finite", whole, entry((0, "selected"), (0, "selected"), (1, "fair")), open_),
+                ("reordered", "finite", whole, entry((1, "fair"), (0, "selected")), open_),
+                ("none-open", "finite", whole, entry((0, "selected"), (1, "fair")), "[]"),
+                ("other-route", "states", whole, entry((0, "unasked"), (1, "unasked")),
+                 "(RefineStatementV11.pendingOf Job.subject Job.model .states .safe)")]:
+            text = f"RefineStatementV11.Claim Job.subject Job.model .{route} {scope} [] none {requests} {pending} .safe"
+            (fair / "Forged.lean").write_text(f"import Verify\nexample : {text} := Job.verified\n")
+            if name == "true":
+                check.compile_module(self.lean, self.lib, fair, "Forged")
+                continue
+            self.rejected(f"a claim of requests, {name}", "Forged failed", check.compile_module, self.lean, self.lib, fair, "Forged")
+            assert "mismatch" in (fair / "Forged.log").read_text().lower()
+
+        # A proof about the states and the steps alone is no proof about the requests, and the packet cannot
+        # choose the older claim: the source has requests, and the proof lists states.
+        less, inputs = self.job("map-less", MAPS, "capped")
+        said = packet(less)
+        plan = json.loads((less / "plan.json").read_text())
+        (less / "plan.json").write_text(json.dumps(dict(plan, maps=False, steps=False)))
+        entry = said["refinements"][0]
+        scope = dict(said["scope"], omitted=[["refines", 3]], pending=[[3, [entry["spec"], entry["map"]]]])
+        write(less, dict(said, refinements=None, scope=scope))
+        (less / "scope.json").write_text(json.dumps(scope))
+        try:
+            prove(less, inputs)
+        except check.Refusal as error:
+            assert str(error) == "Verify failed", error
+            print("an older claim of a model with requests rejected:", error, flush=True)
+        else:
+            refused("an older claim of a model with requests", less, inputs, "mismatch")
+
+        # Theorems and evidence of one model do not serve another. All of these have the same states.
+        jobs = {}
+        for name in ("renamed", "twice", "capped"):
+            jobs[name] = self.job(f"map-{name}", MAPS, name)
+            prove(*jobs[name])
+            assert inspect(*jobs[name])["status"] == "verified-full"
+            (jobs[name][0] / "audited.json").unlink()
+        gated(jobs["renamed"][0])
+        for name, donor in [("renamed", "twice"), ("twice", "capped"), ("capped", "renamed")]:
+            target, inputs = self.job(f"map-{donor}-for-{name}", MAPS, name)
+            shutil.copyfile(jobs[donor][0] / "Verify.olean", target / "Verify.olean")
+            refused(f"the proof of {donor} for {name}", target, inputs, "mismatch")
+
+    def map_slices(self) -> None:
+        """The requests are judged in the pieces of the closure. None may be left out."""
+        job, inputs = self.job("map-slices", PETERSON, "two_procs")
+        plan = json.loads((job / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["maps"] and plan["states"] == 42, plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        part = (job / "Part01.lean").read_text()
+        assert part.count('mapslice "01"\n') == 1
+        # A slice that says nothing about its requests, and one that says it of other states.
+        for name, text in [("without its requests", ""), ("with those of another", 'mapslice "00"\n')]:
+            (job / "Part01.lean").write_text(part.replace('mapslice "01"\n', text))
+            for module in ("Part01", "Verify"):
+                (job / f"{module}.olean").unlink(missing_ok=True)
+            check.compile_module(self.lean, self.lib, job, "Part01")
+            self.rejected(f"a slice {name}", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+            assert "m_01" in (job / "Verify.log").read_text() or "m_00" in (job / "Verify.log").read_text()
+        (job / "Part01.lean").write_text(part)
+        for module in ("Part01", "Verify"):
+            (job / f"{module}.olean").unlink(missing_ok=True)
+        check.compile_module(self.lean, self.lib, job, "Part01")
+        # The starts are a check of their own.
+        verify = (job / "Verify.lean").read_text()
+        assert verify.count(check.OPENS) == 1
+        (job / "Verify.lean").write_text(verify.replace(check.OPENS, ""))
+        self.rejected("a closure without its starts", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+        assert "opens" in (job / "Verify.log").read_text()
+
+        # A search tree in parts.
+        job, inputs = self.job("map-parts", LOCKED, "two_threads")
+        plan = json.loads((job / "plan.json").read_text())
+        assert plan["route"] == "whole" and plan["states"] == 9, plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, ms=2 * check.PART_SECONDS / check.KERNEL_RATE)))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert len(list(job.glob("Part*.olean"))) == 2
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        part = (job / "Part1.lean").read_text()
+        cut = re.sub(r"theorem m1 .*\n", "", part)
+        assert cut != part
+        (job / "Part1.lean").write_text(cut)
+        for module in ("Part1", "Verify"):
+            (job / f"{module}.olean").unlink()
+        check.compile_module(self.lean, self.lib, job, "Part1")
+        self.rejected("a part without its requests", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+        assert "m1" in (job / "Verify.log").read_text()
+
+        # By slot within a constraint, which excludes the step from 70 to 71. The requests judge it anyway.
+        text = COUNTER.format(step="if self.credit < 90 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
+        text = text.replace("<= 8", "<= 70").replace("    fn low", """    fn same(self) -> State { self }
+    action climb(self) -> State { require self.credit < {top}; Self { ..self, credit: self.credit + 1 } }
+    fn low""").replace("model counter", "spec climbing { init = State::init; next = State::climb; }\nmodel counter")
+        text = text.replace("deadlock = false;", "constraints = [State::low]; refines = [climbing via State::same];"
+                            " deadlock = false;")
+        for name, top in (("climbing", "80"), ("stopped", "70")):
+            (self.home / f"{name}.spock").write_text(text.replace("{top}", top))
+        job, _ = self.job("held-maps", "climbing.spock", "counter", self.home)
+        assert json.loads((job / "plan.json").read_text())["route"] == "slotsC"
+        held = self.run("climbing.spock", "counter", "verified-full-constrained", cwd=self.home)
+        assert held["scope"] == dict(omitted=[], constraints=[["constraints", 3]], pending=[]), held
+        assert [e["open"] for e in held["refinements"]] == [False], held
+        stopped = self.run("stopped.spock", "counter", "refuted", cwd=self.home)
+        assert (stopped["failure"], stopped["states"]) == (failing("Step", 4), 65), stopped
 
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""
@@ -1145,10 +1562,13 @@ run_cmd do
         other, _ = self.job("inductive-other", self.added(SIMPLE), "eight", self.home,
                             symbolic=self.hinted("simple.spock", self.home))
         foreign = json.loads((other / "sym.json").read_text())
+        # A hint is its shape, its facts, its predicate, the predicates that this one calls, and more.
+        head, called, tail = cert["hint"][:4], cert["hint"][4], cert["hint"][5:]
+        assert called, cert["hint"]
 
         for name, edit in [("another model's certificate", foreign),
                            ("another model's step", dict(cert, step=foreign["step"])),
-                           ("no predicates", dict(cert, hint=[*cert["hint"][:-2], [], cert["hint"][-1]]))]:
+                           ("no predicates", dict(cert, hint=[*head, [], *tail]))]:
             broken, given = self.job(f"broken {name}".replace(" ", "-"), stock, "large", self.home, symbolic=hint)
             (broken / "sym.json").write_text(json.dumps(edit))
             try:
@@ -1262,7 +1682,7 @@ example : Report.eligible "m" [] none = false := by decide
         self.rejected("a claim about the steps under a packet that omits them", "Audit failed", inspect)
         assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
         at = verify.index("theorem verified")
-        narrow = verify[:at] + check.claimed(dict(steps=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
+        narrow = verify[:at] + check.claimed(dict(steps=False, maps=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
         (job / "Verify.lean").write_text(narrow)
         inputs["Verify.lean"] = narrow.encode()
         check.compile_module(self.lean, self.lib, job, "Verify")
@@ -1274,7 +1694,7 @@ example : Report.eligible "m" [] none = false := by decide
         """Every row names a source of this checkout by its present bytes, and hints that exist."""
         lines = [line.split("\t") for line in (check.HERE / "symbolic.tsv").read_text().splitlines()]
         rows = [dict(zip(lines[0], line, strict=True)) for line in lines[1:]]
-        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 20
+        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 23
         for row in rows:
             text = "\n".join([(ROOT / row["entry"]).read_text(),
                               *((HINTS / row["adds"]).read_text() for _ in range(row["adds"] != "-"))])
@@ -1433,6 +1853,7 @@ def main(binary: Path, dump: Path) -> None:
                   exercise.engine_traces, exercise.symbolic, exercise.outcomes, exercise.sources,
                   exercise.shared_names, exercise.parts,
                   exercise.steps, exercise.step_traces, exercise.step_boundary, exercise.step_slices,
+                  exercise.maps, exercise.map_sources, exercise.map_traces, exercise.map_boundary, exercise.map_slices,
                   exercise.slots, exercise.held_slots, exercise.spans, exercise.held_spans, exercise.induction,
                   exercise.collisions, exercise.symbolic_boundary, exercise.symbolic_steps, exercise.registry, exercise.state_sets,
                   exercise.constrained_sets, exercise.cap]

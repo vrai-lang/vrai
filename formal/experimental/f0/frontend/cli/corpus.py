@@ -121,19 +121,46 @@ def step_failure(result: dict) -> tuple[str, int] | None:
     return None
 
 
+def map_failure(result: dict) -> tuple[str, dict] | None:
+    """How a request of `refines` fails, and its occurrence. No proof ledger has one either."""
+    for kind, value in (result.get("failure") or {}).items() if isinstance(result.get("failure"), dict) else ():
+        if kind in ("refinementStart", "refinementStep"):
+            return kind, value
+    return None
+
+
+def judged(want: dict, result: dict) -> dict:
+    """The omissions of the ledger without the requests that the outcome decides. It has every request of the
+    source, and all are pending there. One that is open must have a reason."""
+    entries, failed = result["refinements"], map_failure(result)
+    assert [[e["position"], e["spec"], e["map"]] for e in entries] == want["pending"], (want, result)
+    assert [e["index"] for e in entries] == list(range(len(entries))), result
+    for e in entries:
+        decided = (e["standing"] == "selected" if result["status"] != "refuted" else
+                   failed is not None and failed[1] == dict(position=e["position"], index=e["index"]))
+        assert e["open"] != decided and (e["standing"] in ("selected", "fair") or "unsupported" in e["standing"]), result
+    pending = [[e["position"], e["spec"], e["map"]] for e in entries if e["open"]]
+    omitted = [entry for entry in want["omitted"] if entry[0] != "refines" or pending]
+    return dict(want, omitted=omitted, pending=pending)
+
+
 def widened(want: dict, result: dict) -> dict:
-    """The ledger's conclusion for a claim that covers the step properties, which its proofs omit. The
-    setting is then no omission, and a step may fail although every state is safe. Nothing else changes."""
+    """The ledger's conclusion for a claim that covers the step properties or judges requests of `refines`,
+    which its proofs omit. What is covered is then no omission, and a step or a request may fail although
+    every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None:
+    if steps is None and "refinements" not in result:
         return want
-    setting = ["step_properties", steps["position"]]
-    assert setting in want["omitted"], (want, result)
-    omitted = [entry for entry in want["omitted"] if entry != setting]
+    if steps is not None:
+        setting = ["step_properties", steps["position"]]
+        assert setting in want["omitted"], (want, result)
+        want = dict(want, omitted=[entry for entry in want["omitted"] if entry != setting])
+    if "refinements" in result:
+        want = judged(want, result)
     full = "verified-full-constrained" if want["constraints"] else "verified-full"
-    status = "refuted" if want["failure"] else "verified-projected" if omitted else full
-    want = dict(want, omitted=omitted, status=status)
-    if step_failure(result) and not want["failure"]:
+    status = "refuted" if want["failure"] else "verified-projected" if want["omitted"] else full
+    want = dict(want, status=status)
+    if (step_failure(result) or map_failure(result)) and not want["failure"]:
         want.update(status="refuted", failure=result["failure"], states=result["states"])
     return want
 
@@ -172,6 +199,23 @@ def stock_step(key: Key, result: dict) -> str:
     return "agrees on the step property"
 
 
+def stock_map(key: Key, result: dict) -> str:
+    """The same for a request of `refines`. The ordinary check names it by its spec and its map, and puts one that
+    fails on a step among the step properties and one that fails at a start among the properties."""
+    kind, at = map_failure(result)
+    proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
+                          capture_output=True, timeout=60)
+    answer = json.loads(proc.stdout)
+    outcome, entry = answer["outcome"], result["refinements"][at["index"]]
+    spec, mapping = entry["spec"][-1].split("#")[-1], entry["map"][-1]
+    form = rf"refines (\S+::)?{re.escape(spec)} via (\S+::)?{re.escape(mapping)}"
+    form += ": initial states" if kind == "refinementStart" else ""
+    same = (outcome["kind"], len(answer["trace"])) == (
+        "property" if kind == "refinementStart" else "step_property", result["states"])
+    assert same and re.fullmatch(form, outcome["name"]), (key, outcome, result)
+    return "agrees on the refinement"
+
+
 def stock(key: Key, result: dict) -> str:
     """Compare one result with the ordinary check by the same binary."""
     row = dict(entry=key[0], model=key[1], outcome="safe", states="0", exclusions="-")
@@ -187,6 +231,8 @@ def stock(key: Key, result: dict) -> str:
         return "engine refuses"
     if step_failure(result):
         return stock_step(key, result)
+    if map_failure(result):
+        return stock_map(key, result)
     want = expected(key)
     if result["engine"] == "induction":
         assert want, (key, "a symbolic proof that no ledger has")
@@ -245,20 +291,26 @@ def cells(key: Key, row: dict, cold_ms: int | str) -> list:
 
 
 def chosen(names: list[str]) -> list[Key]:
-    """Models by `file::model`. Those that a full run also measures cold are not for a partial one."""
+    """Models by `file::model`. A partial run measures none of them cold, so its rows have no cold time."""
     keys = [key for key in ALL if f"{Path(key[0]).stem}::{key[1]}" in names]
-    assert names and len(keys) == len(set(names)) and not EXPECTED.keys() & set(keys), keys
+    assert names and len(keys) == len(set(names)), keys
     return keys
 
 
-def update(keys: list[Key]) -> None:
-    """Replace the rows of these models in the corpus.tsv beside this file. The others stay as the last
-    full run left them. Every new row passes the checks of a full run."""
+def compared(keys: list[Key]) -> dict[Key, dict]:
+    """The results of a partial run, once each has passed the checks of a full one."""
     pinned()
     runs = read_run("some", set(keys))
     asked = [key for key in keys if runs[key]["result"]["status"] != "unverified" or refused(runs[key]["result"])]
     with ThreadPoolExecutor(6) as pool:
         print("ordinary check", Counter(pool.map(lambda key: stock(key, runs[key]["result"]), asked)))
+    print("compared", len(runs), "models", Counter(r["result"]["status"] for r in runs.values()))
+    return runs
+
+
+def update(runs: dict[Key, dict]) -> None:
+    """Replace the rows of these models in the corpus.tsv beside this file. The others stay as the last
+    full run left them."""
     ledger_ = check.HERE / "corpus.tsv"
     with ledger_.open() as stream:
         head, *rows = csv.reader(stream, delimiter="\t")
@@ -269,7 +321,7 @@ def update(keys: list[Key]) -> None:
         for row in rows:
             key = (row[0], row[1])
             writer.writerow(cells(key, runs[key], "-") if key in runs else row)
-    print("replaced", len(runs), "of", len(rows), "rows", Counter(r["result"]["status"] for r in runs.values()))
+    print("replaced", len(runs), "of", len(rows), "rows")
 
 
 def pinned() -> None:
@@ -304,8 +356,8 @@ def report() -> None:
         if refused(result):
             lost.append("::".join(key))
         else:
-            # Those outcomes are about states. A step that fails says nothing against a safe one.
-            broken = result["status"] == "refuted" and not step_failure(result)
+            # Those outcomes are about states. A step or a refinement that fails says nothing against a safe one.
+            broken = result["status"] == "refuted" and not step_failure(result) and not map_failure(result)
             assert broken == (outcome == "violation"), (key, outcome, result)
             assert result["status"] != "unverified", (key, outcome, result)
     print(f"v1.0.1 outcomes kept {len(old) - len(lost)}/{len(old)}, engine refused or not run {lost}")
@@ -326,6 +378,10 @@ def report() -> None:
     print("step properties covered", len(steps), Counter(
         "a step fails" if step_failure(r) else "a state fails" if r["status"] == "refuted" else
         "hold" if r["step_properties"]["names"] else "none listed" for r in steps))
+    maps = [(row["result"], e) for row in runs.values() for e in row["result"].get("refinements", [])]
+    print("requests of refines", len(maps), Counter(
+        "pending, " + (e["standing"] if isinstance(e["standing"], str) else "unsupported") if e["open"] else
+        "fails" if map_failure(r) else "holds" for r, e in maps))
     counts, reasons = Counter(), Counter()
     with (OUT / "corpus.tsv").open("w") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
@@ -358,23 +414,25 @@ def main(mode: str, names: list[str]) -> None:
         keys = list(EXPECTED)
         order = [key for i in range(WORKERS) for key in keys[i::WORKERS]]
         batch("cold", order, cold, WORKERS)
-    elif mode in ("warm", "other", "some"):
+    elif mode in ("warm", "other", "some", "compare"):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             os.environ["HOME"] = tmp
             check.library(check.compiler())
             if mode == "warm":
                 batch(mode, EXPECTED, lambda key: invoke(key, home, mode), 1)
-            elif mode == "some":
-                batch(mode, chosen(names), lambda key: invoke(key, home, mode), WORKERS)
+            elif mode in ("some", "compare"):
+                batch("some", chosen(names), lambda key: invoke(key, home, mode), WORKERS)
             else:
                 # What the v1.1 ledger could not decide takes longest, so it goes last.
                 other = sorted((key for key in ALL if key not in EXPECTED),
                                key=lambda key: CURRENT[key]["outcome"] == "loaded")
                 batch(mode, other, lambda key: invoke(key, home, mode), WORKERS)
             assert not list(home.rglob("verified.json"))
-        if mode == "some":
-            update(chosen(names))
+        if mode in ("some", "compare"):
+            runs = compared(chosen(names))
+            if mode == "some":
+                update(runs)
     elif mode == "report":
         report()
     else:

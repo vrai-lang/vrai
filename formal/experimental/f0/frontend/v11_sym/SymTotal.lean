@@ -68,12 +68,6 @@ theorem nth_mem {α} {xs : List α} {i x} (h : nth xs i = some x) : x ∈ xs := 
 
 /-! ## Reading a hypothesis -/
 
-def beqBool : Bool → Bool → Bool
-  | true, true | false, false => true
-  | _, _ => false
-
-theorem beqBool_iff {a b} : beqBool a b = true ↔ a = b := by cases a <;> cases b <;> simp [beqBool]
-
 /-- The term faults here, or gives the other Boolean. -/
 def Hyp.refuted (T : Tables) (c : Cube) (h : Hyp) : Bool :=
   match (sev (T h.table) c h.fuel h.env h.body).bind (Sv.truth c) with
@@ -285,7 +279,7 @@ theorem part_sound {T c ρ} {h g : Hyp} {i} (sat : c.Sat ρ) (e : h.part T c i =
 /-! ## Moves -/
 
 inductive Move where
-  /-- One case for each value of a finite domain, in order. -/
+  /-- One case for each value of a finite domain, in order. For a mark that is `true` and then `false`. -/
   | split (cell : Nat)
   /-- The form is at most 0, or it is at least 1. -/
   | ask (a : Atom)
@@ -299,14 +293,13 @@ inductive Move where
   operators that have no rule on a linear form, such as a remainder. -/
   | pin (cell : Nat) (lo : Int) (n : Nat)
 
-def Cube.fix (c : Cube) (i : Nat) (v : V) : Cube := { c with doms := c.doms.set i (.fin [v]) }
 def Cube.know (c : Cube) (a : Atom) : Cube := { c with facts := a :: c.facts }
 
 /-- The contexts that a move leaves to check. `none` refuses the move. -/
 def Move.open (T : Tables) (x : Ctx) : Move → Option (List Ctx)
-  | .split i => match nth x.cube.doms i with
-    | some (.fin vs) => some (vs.map fun v => { x with cube := x.cube.fix i v })
-    | _ => none
+  | .split i => match x.cube.casesOf i with
+    | some ds => some (ds.map fun d => { x with cube := d.2 })
+    | none => none
   | .ask a => if x.cube.terms a.ts then
       some [{ x with cube := x.cube.know a }, { x with cube := x.cube.know a.neg }] else none
   | .vacuous i => match nth x.hyps i with
@@ -322,16 +315,6 @@ def Move.open (T : Tables) (x : Ctx) : Move → Option (List Ctx)
     | some .int => if x.cube.entails ⟨lo, [(-1, i)]⟩ && x.cube.entails ⟨1 - (lo + Int.ofNat n), [(1, i)]⟩ then
         some ((List.range n).map fun k => { x with cube := x.cube.fix i (.int (lo + Int.ofNat k)) }) else none
     | _ => none
-
-theorem sat_fix {c : Cube} {ρ i} (sat : c.Sat ρ) : (c.fix i (ρ i)).Sat ρ := by
-  refine ⟨fun j d e => ?_, sat.2⟩
-  simp only [Cube.fix, nth_get, List.getElem?_set] at e
-  split at e
-  · rename_i ij
-    split at e <;> cases e
-    subst ij
-    exact List.mem_singleton.mpr rfl
-  · exact sat.1 j d (by rw [nth_get]; exact e)
 
 theorem sat_know {c : Cube} {ρ a} (sat : c.Sat ρ) (h : a.Holds ρ) : (c.know a).Sat ρ :=
   ⟨sat.1, fun b m => (List.mem_cons.mp m).elim (fun e => e ▸ h) (sat.2 b)⟩
@@ -359,8 +342,9 @@ theorem open_sound {T ρ} {x : Ctx} {m : Move} {xs} (h : m.open T x = some xs) (
   | split i =>
     simp only [Move.open] at h
     split at h <;> cases h
-    rename_i vs d
-    exact ⟨_, List.mem_map_of_mem (v.sat.1 i _ d), sat_fix v.sat, v.hyps⟩
+    rename_i ds e
+    obtain ⟨d, m⟩ := casesOf_has v.sat e
+    exact ⟨_, List.mem_map_of_mem m, casesOf_sat v.sat e m, v.hyps⟩
   | ask a =>
     simp only [Move.open] at h
     split at h <;> cases h
@@ -483,6 +467,7 @@ def Sv.boolean (c : Cube) (s : Sv) : Bool :=
   | .val v => isBool v
   | .cell i => match nth c.doms i with
     | some (.fin vs) => vs.all isBool
+    | some (.mark ..) => true
     | _ => false
   | _ => false
 
@@ -499,6 +484,9 @@ theorem boolean_sound {c : Cube} {ρ s} (sat : c.Sat ρ) (h : Sv.boolean c s = t
     · rename_i vs d
       rw [e]
       exact isBool_iff.mp (List.all_eq_true.mp h _ (sat.1 i _ d))
+    · rename_i d
+      rw [e]
+      exact ⟨_, sat.1 i _ d⟩
     · cases h
   · cases h
 

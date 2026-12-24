@@ -22,7 +22,7 @@ DONE = {"safe", "violation"}
 CONCLUDED = {"safe": {"verified-full", "verified-full-constrained", "verified-projected"}, "violation": {"refuted"}}
 LANES = ("v11", "v11_cert", "v11_sym")
 FIELDS = ("entry model outcome scope exclusions constraints states failure proved_by over_cap v10_agreement "
-          "cli cli_steps detail").split()
+          "cli cli_steps cli_refines detail").split()
 Key = tuple[str, str]
 Row = dict[str, str]
 
@@ -72,6 +72,28 @@ def steps_of(cli: Row) -> str:
     return "unsettled" if failure else "holds" if json.loads(cli["steps"])["names"] else "empty"
 
 
+def refines_of(key: Key, cli: Row, exclusions: str) -> str:
+    """What the CLI's claim says about the requests of `refines`, all of which the row lists as exclusions: `holds` if it
+    judges every one, `start:p.i` or `step:p.i` for the occurrence that fails, and `open` if all are pending.
+    A dash means that the model has none, or that the CLI has no conclusion."""
+    asked = [int(at) for at in re.findall(r"(?:^|,)refines@(\d+):", exclusions)]
+    if not asked or cli["status"] in ("unverified", "not-run"):
+        return "-"
+    left = [at for at, _, _ in json.loads(cli["pending"])]
+    if (left != []) != any(name == "refines" for name, _ in json.loads(cli["omitted"])):
+        raise SystemExit(f"the CLI omits refines and has none pending, or the reverse: {key}")
+    failure = json.loads(cli["failure"]) or {}
+    for kind, name in (("start", "refinementStart"), ("step", "refinementStep")):
+        if name in failure:
+            at = failure[name]
+            if at["position"] not in asked or len(left) != len(asked) - 1:
+                raise SystemExit(f"the CLI refutes a request that the row does not list: {key}")
+            return f"{kind}:{at['position']}.{at['index']}"
+    if left and left != asked:
+        raise SystemExit(f"the CLI judges some requests and not others, which this ledger cannot say: {key}")
+    return "open" if left else "holds"
+
+
 def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Row:
     sym, judged = about_states(key, sym)
     proofs = {lane: row for lane, row in zip(LANES, (admit, cert, sym)) if row.get("outcome") in DONE}
@@ -95,8 +117,10 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Ro
     if judged and cli["status"] not in ("unverified", "not-run") and (
             steps not in ("holds", "empty") or json.loads(cli["steps"]) != judged):
         raise SystemExit(f"v11_sym proves {judged} and the CLI says {steps} of {cli['steps']}: {key}")
-    # The outcome is about states. A step can fail although every state is safe.
-    wider = outcome == "safe" and cli["status"] == "refuted" and steps.startswith(("false:", "fault:"))
+    refines = refines_of(key, cli, first["exclusions"])
+    # The outcome is about states. A step or a refinement can fail although every state is safe.
+    wider = outcome == "safe" and cli["status"] == "refuted" and (
+        steps.startswith(("false:", "fault:")) or refines.startswith(("start:", "step:")))
     if cli["status"] not in ("unverified", "not-run") and not wider and cli["status"] not in CONCLUDED.get(outcome, ()):
         raise SystemExit(f"the CLI says {cli['status']}: {key}")
     # A trace is no closure, and a model that is refused has no states to replay.
@@ -107,7 +131,7 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Ro
     return dict(entry=key[0], model=key[1], outcome=outcome, scope=first["scope"], exclusions=first["exclusions"],
                 constraints=first["constraints"], states=states, failure=first.get("failure", "-"),
                 proved_by="+".join(proofs) or "-", over_cap=over, v10_agreement=admit["agreement"],
-                cli=cli["status"], cli_steps=steps, detail="-" if proofs else said)
+                cli=cli["status"], cli_steps=steps, cli_refines=refines, detail="-" if proofs else said)
 
 
 def merged() -> list[Row]:
@@ -133,6 +157,8 @@ def report(rows: list[Row]) -> None:
     print("C10", len(concluded), dict(Counter(r["cli"] for r in rows)))
     print("step properties", dict(Counter(r["cli_steps"].partition(":")[0] for r in rows if r["cli_steps"] != "-")),
           "of", sum("step_properties@" in r["exclusions"] for r in rows))
+    print("refines", dict(Counter(r["cli_refines"].partition(":")[0] for r in rows if r["cli_refines"] != "-")),
+          "of", sum("refines@" in r["exclusions"] for r in rows))
     print("R10", sum(r["outcome"] == "refused" for r in rows))
     print("over the cap", dict(Counter(r["over_cap"] for r in rows if r["over_cap"] != "-")),
           "and the CLI concluded", dict(Counter(r["over_cap"] for r in concluded if r["over_cap"] != "-")))

@@ -4,8 +4,8 @@ use clap::{CommandFactory, parser::ValueSource};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
-use spock_engine::{ErrorKind, Options, Outcome};
-use spock_types::{Constants, Disk, Entry, SourceRoot};
+use spock_engine::{Ending, ErrorKind, Options, Outcome};
+use spock_types::{Constants, Disk, Entry, RefinementRequest, SourceRoot};
 use std::io::Write;
 use std::process::{Command, ExitCode, Stdio};
 
@@ -25,7 +25,36 @@ struct Steps {
     names: Vec<String>,
 }
 
+/// One entry of `refines`, by its occurrence: the position of the setting in the model, and its place in
+/// the list from 0. Equal entries differ in nothing else.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Refinement {
+    position: usize,
+    index: usize,
+    spec: Vec<String>,
+    map: Vec<String>,
+    standing: Standing,
+    /// The outcome does not decide this one, so the scope lists it as pending.
+    open: bool,
+}
+
+/// What the proof makes of an entry. Only a selected one is judged.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Standing {
+    Selected,
+    /// The spec has a fairness condition, for which there is no proof.
+    Fair,
+    /// Lean has no meaning for something that the map or the spec reaches.
+    Unsupported(String),
+    /// A symbolic proof judges no refinement.
+    Unasked,
+}
+
 /// `step_properties` is there if the claim covers them. Then the scope does not list them as omitted.
+/// `refinements` is there if the claim says what became of each entry of `refines`. Without it all of
+/// them are pending.
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case", deny_unknown_fields)]
 enum Disposition {
@@ -34,6 +63,8 @@ enum Disposition {
         semantics: Semantics,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step_properties: Option<Steps>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refinements: Option<Vec<Refinement>>,
     },
     /// Nothing is omitted, but the claim holds only within the listed state constraints.
     VerifiedFullConstrained {
@@ -42,6 +73,8 @@ enum Disposition {
         scope: Scope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step_properties: Option<Steps>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refinements: Option<Vec<Refinement>>,
     },
     VerifiedProjected {
         engine: Engine,
@@ -49,6 +82,8 @@ enum Disposition {
         scope: Scope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step_properties: Option<Steps>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refinements: Option<Vec<Refinement>>,
     },
     Refuted {
         engine: Engine,
@@ -56,6 +91,8 @@ enum Disposition {
         scope: Scope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step_properties: Option<Steps>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refinements: Option<Vec<Refinement>>,
         failure: serde_json::Value,
         states: usize,
     },
@@ -63,6 +100,48 @@ enum Disposition {
         reason: String,
         scope: Option<Scope>,
     },
+}
+
+/// What a conclusion says beside its outcome.
+struct Claimed<'a> {
+    steps: Option<&'a Steps>,
+    refinements: Option<&'a [Refinement]>,
+    scope: Option<&'a Scope>,
+}
+
+impl Disposition {
+    /// None for no conclusion.
+    fn claimed(&self) -> Option<Claimed<'_>> {
+        let (steps, refinements, scope) = match self {
+            Self::VerifiedFull { step_properties, refinements, .. } => {
+                (step_properties, refinements, None)
+            }
+            Self::VerifiedFullConstrained { step_properties, refinements, scope, .. }
+            | Self::VerifiedProjected { step_properties, refinements, scope, .. }
+            | Self::Refuted { step_properties, refinements, scope, .. } => {
+                (step_properties, refinements, Some(scope))
+            }
+            Self::Unverified { .. } => return None,
+        };
+        Some(Claimed { steps: steps.as_ref(), refinements: refinements.as_deref(), scope })
+    }
+
+    /// The refinements that the proof judges, by their place in the list. None if the conclusion says
+    /// nothing about them, or if there is none.
+    fn selected(&self) -> Option<Vec<usize>> {
+        let selected = self
+            .claimed()?
+            .refinements?
+            .iter()
+            .filter(|entry| entry.standing == Standing::Selected);
+        Some(selected.map(|entry| entry.index).collect())
+    }
+}
+
+impl Claimed<'_> {
+    fn omits(&self, setting: &str) -> bool {
+        self.scope.is_some_and(|scope| scope.omitted.iter().any(|(name, _)| name == setting))
+    }
 }
 
 /// The Lean definitions that the theorem is stated in.
@@ -83,12 +162,12 @@ fn closure_limit(asked: Option<u32>) -> u32 {
     asked.map_or(LIMIT, |asked| asked.min(LIMIT))
 }
 
-/// What the engine says about the states and the step properties. It never decides a verdict, but it
-/// can withhold one.
+/// What the engine says about the states, the step properties and the refinements that it was asked
+/// about. It never decides a verdict, but it can withhold one.
 enum Answer {
     Safe,
-    /// The states of a counterexample, as `spock check --json` writes them. If a step property is
-    /// false the last one is the target of the step. If it faults the last one is the source.
+    /// The states of a counterexample, as `spock check --json` writes them. If a step is wrong the
+    /// last one is the target of the step. If a check of it faults the last one is the source.
     Unsafe(serde_json::Value),
     /// Safe, with every state that the search kept ([`spock_engine::StateSet`]). Under constraints
     /// those are the states that they admit.
@@ -101,27 +180,72 @@ enum Answer {
     Unknown,
 }
 
-/// The step properties that the source lists. The front end adds one for every refinement, with the
-/// refinement's name. Lean has those as open requests, so they are none of the properties here.
-fn listed(program: &spock_ir::Program) -> Vec<spock_ir::FnId> {
-    let model = &program.model;
-    let refines = |f: &spock_ir::FnId| {
-        model.refinements.iter().any(|r| r.name == program.fns[f.index()].name)
-    };
-    model.step_properties.iter().copied().filter(|f| !refines(f)).collect()
+/// A model as the engine reads it, with the entries of its `refines` and the checks made for each.
+struct Model {
+    program: spock_ir::Program,
+    requests: Vec<RefinementRequest>,
 }
 
-/// Asks the engine for a counterexample to the invariants or the listed step properties, and for the
-/// states it kept if there is none. Everything else that the model asks for is dropped, so it can't
-/// hide a failure that a claim is about. One search answers both, unless a reduction is needed to
-/// finish it.
-fn hunt(program: &spock_ir::Program, limit: usize) -> Answer {
+impl Model {
+    /// The step properties that the source lists. The front end adds one for every refinement.
+    fn listed(&self) -> Vec<spock_ir::FnId> {
+        let made = |f: &spock_ir::FnId| self.requests.iter().any(|r| r.step == *f);
+        self.program.model.step_properties.iter().copied().filter(|f| !made(f)).collect()
+    }
+
+    fn name(&self, f: spock_ir::FnId) -> &str {
+        &self.program.fns[f.index()].name
+    }
+
+    fn names(&self) -> Vec<&str> {
+        self.listed().into_iter().map(|f| self.name(f)).collect()
+    }
+
+    /// The entries of `refines`, in the order of the list.
+    fn entries(&self) -> Vec<Expected<'_>> {
+        self.requests
+            .iter()
+            .map(|r| Expected { spec: &r.target, map: self.name(r.map), fair: self.fair(r) })
+            .collect()
+    }
+
+    fn fair(&self, request: &RefinementRequest) -> bool {
+        !self.program.model.refinements[request.occurrence].fairness.is_empty()
+    }
+
+    /// The refinements that a proof may cover, by occurrence. Fairness has no proof.
+    fn coverable(&self) -> Vec<usize> {
+        self.requests.iter().filter(|r| !self.fair(r)).map(|r| r.occurrence).collect()
+    }
+
+    /// The model with the listed step properties and these refinements. Everything else that it asks
+    /// for is dropped, so it can't hide a failure that a claim is about. A refinement is checked on the
+    /// starts by a property, on the steps by a step property, and at each image by its entry.
+    fn asking(&self, covered: &[usize]) -> spock_ir::Program {
+        let mut program = self.program.clone();
+        let kept: Vec<&RefinementRequest> =
+            self.requests.iter().filter(|r| covered.contains(&r.occurrence)).collect();
+        let m = &mut program.model;
+        m.step_properties = self.listed();
+        m.step_properties.extend(kept.iter().map(|r| r.step));
+        m.properties =
+            kept.iter().map(|r| self.program.model.properties[r.init_property].clone()).collect();
+        m.refinements =
+            kept.iter().map(|r| self.program.model.refinements[r.occurrence].clone()).collect();
+        m.fairness.clear();
+        for r in &mut m.refinements {
+            r.fairness.clear();
+        }
+        program
+    }
+}
+
+/// Asks the engine for a counterexample to the invariants, the listed step properties or the
+/// `covered` refinements, and for the states it kept if there is none. One search answers both, unless
+/// a reduction is needed to finish it.
+fn hunt(model: &Model, covered: &[usize], limit: usize) -> Answer {
     let limit = limit.min(LIMIT as usize);
-    let mut program = program.clone();
-    program.model.properties.clear();
-    program.model.step_properties = listed(&program);
-    program.model.fairness.clear();
-    program.model.refinements.clear();
+    let program = model.asking(covered);
     let options =
         Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
     // Lean replays every state, so the engine may not skip those that a symmetry or a view
@@ -154,19 +278,17 @@ fn hunt(program: &spock_ir::Program, limit: usize) -> Answer {
     }
 }
 
-/// What an outcome says about the states and the listed step properties. A failed refinement has the
-/// outcome of a step property too, but a name that the source doesn't list, and says nothing here.
+/// What an outcome says about a program that asks only for what a claim covers ([`Model::asking`]). A
+/// start that maps to no start of the spec is a prefix that no behavior mends. Every other ending is
+/// about whole behaviors, which no claim here is.
 fn verdict(program: &spock_ir::Program, outcome: &Outcome) -> Answer {
     match outcome {
         Outcome::Ok => Answer::Safe,
         Outcome::InvariantViolated { trace, .. }
         | Outcome::Deadlock { trace }
+        | Outcome::PropertyViolated { trace, .. }
+        | Outcome::TemporalViolated { trace, ending: Ending::Prefix, .. }
         | Outcome::Error { trace, kind: ErrorKind::Undefined, .. } => {
-            Answer::Unsafe(spock_report::json::trace_json(program, trace))
-        }
-        Outcome::PropertyViolated { name, trace }
-            if listed(program).iter().any(|f| program.fns[f.index()].name == *name) =>
-        {
             Answer::Unsafe(spock_report::json::trace_json(program, trace))
         }
         _ => Answer::Unknown,
@@ -232,7 +354,7 @@ fn registered(source: &str, model: &str) -> anyhow::Result<Option<Registered>> {
 
 /// Loads the model as `spock check` does and gives what it says when it won't check it. Lean
 /// accepts some programs that the engine refuses, and those must not get a verdict.
-fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<spock_ir::Program> {
+fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
     let loaded = spock_types::load_entry(entry, Some(model), Constants::Bound).map_err(|all| {
         let why = all.first().map_or("the model didn't load", |d| d.message.as_str());
         anyhow::anyhow!("engine refused: {why}")
@@ -240,7 +362,21 @@ fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<spock_ir::Program> {
     if let Some(why) = crate::suite::run::view_refusal(&loaded.program) {
         anyhow::bail!("engine refused: {why}");
     }
-    Ok(loaded.program)
+    let (program, requests) = (loaded.program, loaded.refinement_requests);
+    // Each request is found by its indices from here on, so they must fit the lowered model.
+    let fits = |(i, r): (usize, &RefinementRequest)| {
+        let m = &program.model;
+        r.occurrence == i
+            && m.step_properties.contains(&r.step)
+            && m.refinements[i].map == r.map
+            && m.refinements[i].images == Some(r.images)
+            && m.properties.get(r.init_property).is_some_and(|p| p.span == r.span)
+    };
+    anyhow::ensure!(
+        requests.len() == program.model.refinements.len() && requests.iter().enumerate().all(fits),
+        "refinement inventory drift"
+    );
+    Ok(Model { program, requests })
 }
 
 /// Compiles the model and finds what the engine doesn't support. One state is enough for that,
@@ -300,13 +436,13 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     );
     let source = std::fs::read_to_string(path)?;
     let root = SourceRoot::infer_on_disk(entry)?;
-    let program = load(Entry { path: entry, source: &source, root: &root, files: &Disk }, model)?;
+    let read = load(Entry { path: entry, source: &source, root: &root, files: &Disk }, model)?;
     // A supplied hint comes first. No symbolic rule covers a step constraint.
-    let symbolic = match hint.is_null() && program.model.step_constraints.is_empty() {
+    let symbolic = match hint.is_null() && read.program.model.step_constraints.is_empty() {
         true => registered(&source, model)?,
         false => None,
     };
-    admit(&program, symbolic.is_none())?;
+    admit(&read.program, symbolic.is_none())?;
     let ast = spock_syntax::parse(&source).map_err(|e| anyhow::anyhow!("{}", e.message))?;
     let used = spock_types::used_files(&ast, entry, &root, &Disk)
         .map_err(|e| anyhow::anyhow!("{}", e.message))?;
@@ -343,7 +479,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     // which agrees with everything and proves nothing.
     let answer = match symbolic {
         Some(_) => Answer::Unknown,
-        None => hunt(&program, limit as usize),
+        None => hunt(&read, &read.coverable(), limit as usize),
     };
     let found = match &answer {
         Answer::Unsafe(trace) => json!({"trace":trace}),
@@ -366,12 +502,10 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     anyhow::ensure!(output.status.success(), "checker failed");
     let result: Disposition = serde_json::from_slice(&output.stdout)?;
     // The engine's own reading of the model says whether it is constrained.
-    let constrained =
-        !program.model.constraints.is_empty() || !program.model.step_constraints.is_empty();
-    let expected = listed(&program);
-    let expected: Vec<&str> =
-        expected.iter().map(|f| program.fns[f.index()].name.as_str()).collect();
-    anyhow::ensure!(accounted(&result, &expected), "step property drift");
+    let m = &read.program.model;
+    let constrained = !m.constraints.is_empty() || !m.step_constraints.is_empty();
+    anyhow::ensure!(accounted(&result, &read.names()), "step property drift");
+    anyhow::ensure!(inventoried(&result, &read.entries()), "refinement drift");
     match &result {
         Disposition::VerifiedFull { .. } => {
             anyhow::ensure!(!constrained, "constraint drift");
@@ -401,24 +535,27 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
         }
         Disposition::Unverified { .. } => {}
     }
-    if let Some(why) = contradiction(&result, &answer) {
+    if let Some(why) = contradiction(&result, &same_scope(&result, answer, &read, limit as usize)) {
         anyhow::bail!("engine disagrees: {why}");
     }
     Ok(result)
 }
 
+/// The engine's answer about the refinements that the proof judges. Lean may have no meaning for one that
+/// the engine checked first, and then the engine is asked again without it. A claim that says nothing about
+/// the refinements gets the first answer, so a failure of one still withholds it.
+fn same_scope(result: &Disposition, answer: Answer, model: &Model, limit: usize) -> Answer {
+    match result.selected() {
+        Some(judged) if judged != model.coverable() => hunt(model, &judged, limit),
+        _ => answer,
+    }
+}
+
 /// Whether a conclusion names the step properties that the engine reads, or lists them as omitted. Lean
 /// names a function without its type. An empty setting is one that the engine does not see.
 fn accounted(result: &Disposition, expected: &[&str]) -> bool {
-    let (covered, scope) = match result {
-        Disposition::VerifiedFull { step_properties, .. } => (step_properties, None),
-        Disposition::VerifiedFullConstrained { step_properties, scope, .. }
-        | Disposition::VerifiedProjected { step_properties, scope, .. }
-        | Disposition::Refuted { step_properties, scope, .. } => (step_properties, Some(scope)),
-        Disposition::Unverified { .. } => return true,
-    };
-    let omitted =
-        scope.is_some_and(|scope| scope.omitted.iter().any(|(name, _)| name == "step_properties"));
+    let Some(claimed) = result.claimed() else { return true };
+    let (covered, omitted) = (claimed.steps, claimed.omits("step_properties"));
     // A step can only fail in a listed place of a covered setting.
     let failing = match result {
         Disposition::Refuted { failure, .. } => {
@@ -428,7 +565,7 @@ fn accounted(result: &Disposition, expected: &[&str]) -> bool {
     };
     let placed = failing.is_none_or(|step| {
         let slot = step["slot"].as_u64().and_then(|slot| usize::try_from(slot).ok());
-        covered.as_ref().zip(slot).is_some_and(|(steps, slot)| slot < steps.names.len())
+        covered.zip(slot).is_some_and(|(steps, slot)| slot < steps.names.len())
     });
     if !placed {
         return false;
@@ -445,6 +582,72 @@ fn accounted(result: &Disposition, expected: &[&str]) -> bool {
         }
         None => omitted || expected.is_empty(),
     }
+}
+
+/// An entry of `refines` as the engine reads it: its spec, its map, and whether the spec is fair.
+struct Expected<'a> {
+    spec: &'a str,
+    map: &'a str,
+    fair: bool,
+}
+
+/// The last name of a path. Lean writes the module of a spec before a `#`.
+fn last(path: &str) -> &str {
+    path.rsplit(['#', ':']).next().unwrap_or(path)
+}
+
+/// Whether a conclusion says what became of every entry of `refines`, in the order of the list, and
+/// its scope lists as pending the ones that it does not decide and no others.
+fn inventoried(result: &Disposition, expected: &[Expected<'_>]) -> bool {
+    let Some(claimed) = result.claimed() else { return true };
+    let omitted = claimed.omits("refines");
+    let pending = claimed.scope.map_or(&[][..], |scope| scope.pending.as_slice());
+    let failing = match result {
+        Disposition::Refuted { failure, .. } => {
+            failure.get("refinementStart").or_else(|| failure.get("refinementStep"))
+        }
+        _ => None,
+    };
+    let Some(entries) = claimed.refinements else {
+        // An older statement judges none, and says so.
+        return failing.is_none()
+            && pending.len() == expected.len()
+            && omitted != expected.is_empty();
+    };
+    let named =
+        |path: &[String], name: &str| path.last().is_some_and(|found| last(found) == last(name));
+    let known = entries.len() == expected.len()
+        && entries.iter().zip(expected).enumerate().all(|(i, (entry, read))| {
+            entry.index == i
+                && entry.position == entries[0].position
+                && named(&entry.spec, read.spec)
+                && named(&entry.map, read.map)
+                && match entry.standing {
+                    Standing::Selected => !read.fair,
+                    Standing::Fair => read.fair,
+                    Standing::Unsupported(_) => true,
+                    // Only a symbolic proof asks for none, and it has the older statement.
+                    Standing::Unasked => false,
+                }
+        });
+    // A safe model decides all that were selected. A counterexample decides at most the one that fails.
+    let decided = |entry: &Refinement| {
+        entry.standing == Standing::Selected
+            && match (result, failing) {
+                (Disposition::Refuted { .. }, None) => false,
+                (_, None) => true,
+                (_, Some(at)) => *at == json!({"position":entry.position,"index":entry.index}),
+            }
+    };
+    let open: Vec<&Refinement> = entries.iter().filter(|entry| entry.open).collect();
+    known
+        && entries.iter().all(|entry| entry.open != decided(entry))
+        && (failing.is_none() || open.len() + 1 == entries.len())
+        && omitted != open.is_empty()
+        && pending.len() == open.len()
+        && open.iter().zip(pending).all(|(e, (position, spec, map))| {
+            (e.position, &e.spec, &e.map) == (*position, spec, map)
+        })
 }
 
 /// Two readings of one model that contradict each other support no verdict. That includes a claim that
@@ -488,31 +691,32 @@ mod tests {
         Scope { omitted: vec![], constraints: vec![], pending: vec![] }
     }
 
-    fn program(source: &str, model: &str) -> spock_ir::Program {
+    fn program(source: &str, model: &str) -> Model {
         at(&format!("spock/specs/{source}"), model)
     }
 
     /// A model of the Lean controls.
-    fn control(source: &str, model: &str) -> spock_ir::Program {
+    fn control(source: &str, model: &str) -> Model {
         at(&format!("formal/experimental/f0/frontend/{source}"), model)
     }
 
     /// A model of a file, named from the repository root.
-    fn at(source: &str, model: &str) -> spock_ir::Program {
+    fn at(source: &str, model: &str) -> Model {
         let path = format!("{}/../../../{source}.spock", env!("CARGO_MANIFEST_DIR"));
         let text = std::fs::read_to_string(&path).unwrap();
         let root = SourceRoot::infer_on_disk(&path).unwrap();
         ready(Entry { path: &path, source: &text, root: &root, files: &Disk }, model)
     }
 
-    fn ready(entry: Entry<'_>, model: &str) -> spock_ir::Program {
+    fn ready(entry: Entry<'_>, model: &str) -> Model {
         let program = load(entry, model).unwrap();
-        admit(&program, true).unwrap();
+        admit(&program.program, true).unwrap();
         program
     }
 
-    fn names(program: &spock_ir::Program) -> Vec<&str> {
-        listed(program).iter().map(|f| program.fns[f.index()].name.as_str()).collect()
+    /// Everything that a proof may cover, as `check` asks for it.
+    fn search(model: &Model, limit: usize) -> Answer {
+        hunt(model, &model.coverable(), limit)
     }
 
     /// One field of every state of a counterexample.
@@ -543,14 +747,14 @@ mod tests {
     fn the_exported_set_is_the_whole_reachable_set() {
         let plain = program("two_phase", "three_rms");
         let options = Options { workers: 1, progress: false, ..Options::default() };
-        let distinct = spock_engine::check(&plain, &options).distinct;
-        assert_eq!(states(hunt(&plain, LIMIT as usize)) as u64, distinct);
+        let distinct = spock_engine::check(&plain.program, &options).distinct;
+        assert_eq!(states(search(&plain, LIMIT as usize)) as u64, distinct);
 
         // Under a symmetry the check keeps one state of each class. The export keeps them all.
         let reduced = program("voting", "three_acceptors");
-        assert!(!reduced.model.symmetry.is_empty());
-        let classes = spock_engine::check(&reduced, &options).distinct;
-        assert_eq!(states(hunt(&reduced, LIMIT as usize)), 599);
+        assert!(!reduced.program.model.symmetry.is_empty());
+        let classes = spock_engine::check(&reduced.program, &options).distinct;
+        assert_eq!(states(search(&reduced, LIMIT as usize)), 599);
         assert!(classes < 599, "{classes}");
     }
 
@@ -561,13 +765,17 @@ mod tests {
             [("two_phase", "three_rms", false), ("find_highest", "mc", true)]
         {
             let program = program(source, model);
-            assert_eq!(!program.model.constraints.is_empty(), bounded, "{source}");
-            let answer = hunt(&program, LIMIT as usize);
+            assert_eq!(!program.program.model.constraints.is_empty(), bounded, "{source}");
+            let answer = search(&program, LIMIT as usize);
             assert_eq!(constrained(&answer), bounded, "{source}");
             let all = states(answer);
-            assert_eq!(all as u64, spock_engine::check(&program, &options).distinct, "{source}");
-            assert_eq!(states(hunt(&program, all)), all, "{source}");
-            assert!(matches!(hunt(&program, all - 1), Answer::Large { safe: true }), "{source}");
+            assert_eq!(
+                all as u64,
+                spock_engine::check(&program.program, &options).distinct,
+                "{source}"
+            );
+            assert_eq!(states(search(&program, all)), all, "{source}");
+            assert!(matches!(search(&program, all - 1), Answer::Large { safe: true }), "{source}");
         }
     }
 
@@ -578,21 +786,24 @@ mod tests {
             ("spock/specs/history_idioms", "ship_held_step", 5),
         ] {
             let program = at(source, model);
-            assert!(!listed(&program).is_empty(), "{model}");
-            let Answer::Unsafe(found) = hunt(&program, LIMIT as usize) else {
+            assert!(!program.listed().is_empty(), "{model}");
+            let Answer::Unsafe(found) = search(&program, LIMIT as usize) else {
                 panic!("{model}: expected a counterexample");
             };
             assert_eq!(found.as_array().unwrap().len(), length, "{model}");
         }
         // The same machine without the bad step hands over its states.
         assert_eq!(
-            states(hunt(&at("spock/examples/seat_reservations", "first_booking_wins"), usize::MAX)),
+            states(search(
+                &at("spock/examples/seat_reservations", "first_booking_wins"),
+                usize::MAX
+            )),
             9
         );
         // An empty setting asks for nothing, and an invariant that fails comes first.
-        assert_eq!(states(hunt(&control("v11/controls/step_props", "empty"), usize::MAX)), 5);
+        assert_eq!(states(search(&control("v11/controls/step_props", "empty"), usize::MAX)), 5);
         let broken = control("v11/controls/step_props", "bad_source");
-        assert_eq!(trace(hunt(&broken, usize::MAX), "x"), [0, 1]);
+        assert_eq!(trace(search(&broken, usize::MAX), "x"), [0, 1]);
     }
 
     #[test]
@@ -601,30 +812,250 @@ mod tests {
             [("false_first", vec![0, 3, 4]), ("faulting", vec![0, 3]), ("fault_first", vec![0, 3])]
         {
             let program = control("v11/controls/step_props", model);
-            assert_eq!(trace(hunt(&program, usize::MAX), "x"), states, "{model}");
+            assert_eq!(trace(search(&program, usize::MAX), "x"), states, "{model}");
+        }
+    }
+
+    /// A control of the refinement maps. The states are 0 to 4.
+    fn refining(model: &str) -> Model {
+        control("v11/controls/refine/low", model)
+    }
+
+    #[test]
+    fn a_request_is_known_by_its_occurrence_and_not_by_its_label() {
+        for (model, count) in [("none", 0), ("capped", 1), ("twice", 2), ("renamed", 2)] {
+            let read = refining(model);
+            assert_eq!(read.requests.len(), count, "{model}");
+            assert!(read.names().is_empty(), "{model}");
+            assert_eq!(read.coverable(), (0..count).collect::<Vec<_>>(), "{model}");
+            // Each has a property, a step property and an image check of its own, equal entries too.
+            let all: Vec<usize> = (0..count).collect();
+            let asked = read.asking(&all);
+            let m = &asked.model;
+            assert_eq!(
+                [m.properties.len(), m.step_properties.len(), m.refinements.len()],
+                [count; 3],
+                "{model}"
+            );
+        }
+        // A listed property stays when no request does.
+        let read = refining("property_holds");
+        assert_eq!(read.names(), ["State::rises"]);
+        let asked = read.asking(&[]);
+        let m = &asked.model;
+        assert_eq!(m.step_properties, read.listed());
+        assert!(m.properties.is_empty() && m.refinements.is_empty());
+    }
+
+    #[test]
+    fn a_step_that_a_spec_does_not_have_is_a_counterexample() {
+        for (model, states) in [
+            ("illegal", vec![0, 1, 2, 3, 4]),
+            ("second", vec![0, 1, 2, 3, 4]),
+            ("twice_illegal", vec![0, 1, 2, 3, 4]),
+            ("shared", vec![0, 2, 4]),
+            ("excluded_step", vec![0, 1, 2, 3, 4]),
+            ("excluded_step_by_step", vec![0, 1, 2, 3, 4]),
+            ("early", vec![0, 1, 2]),
+        ] {
+            assert_eq!(trace(search(&refining(model), usize::MAX), "x"), states, "{model}");
+        }
+        for model in ["capped", "stutters", "twice", "renamed", "no_fairness", "property_holds"] {
+            let read = refining(model);
+            let answer =
+                hunt(&read, if model == "property_holds" { &[] } else { &[0] }, usize::MAX);
+            assert_eq!(states(answer), 5, "{model}");
         }
     }
 
     #[test]
-    fn a_failed_refinement_is_not_a_step_property() {
+    fn a_start_that_is_none_of_the_spec_is_a_counterexample() {
+        assert_eq!(trace(search(&refining("bad_start"), usize::MAX), "x"), [1]);
+        // A constraint excludes this one, which the spec says nothing about.
+        assert_eq!(trace(search(&refining("excluded_start"), usize::MAX), "x"), [9]);
+        assert_eq!(states(hunt(&refining("bad_start"), &[], usize::MAX)), 4);
+    }
+
+    #[test]
+    fn only_a_prefix_is_a_counterexample_to_a_temporal_check() {
+        let read = refining("bad_start");
         let options = Options { workers: 1, progress: false, ..Options::default() };
-        for (model, property) in [("unrefined", vec!["State::turns"]), ("unlisted", vec![])] {
-            let program = control("cli/refining", model);
-            // The front end lists the refinement among the step properties, and it is what fails.
-            assert_eq!(program.model.step_properties.len(), property.len() + 1, "{model}");
-            assert_eq!(names(&program), property, "{model}");
-            let outcome = spock_engine::check(&program, &options).outcome;
-            assert!(
-                matches!(&outcome, Outcome::PropertyViolated { name, .. } if name.starts_with("refines ")),
-                "{model}"
-            );
-            assert!(matches!(verdict(&program, &outcome), Answer::Unknown), "{model}");
-            assert_eq!(states(hunt(&program, usize::MAX)), 3, "{model}");
+        let Outcome::TemporalViolated { name, trace, ending } =
+            spock_engine::check(&read.program, &options).outcome
+        else {
+            panic!("expected a temporal violation");
+        };
+        assert!(matches!(ending, Ending::Prefix));
+        let ends =
+            |ending| Outcome::TemporalViolated { name: name.clone(), trace: trace.clone(), ending };
+        assert!(matches!(verdict(&read.program, &ends(Ending::Prefix)), Answer::Unsafe(_)));
+        for other in [Ending::Stutters, Ending::Back { to: 0, step: trace[0].clone() }] {
+            assert!(matches!(verdict(&read.program, &ends(other)), Answer::Unknown));
         }
-        // Both fail on one step. Only the property is reported.
-        let both = control("cli/refining", "both");
-        assert_eq!(names(&both), ["State::climbs"]);
-        assert_eq!(trace(hunt(&both, usize::MAX), "n"), [0, 1, 2, 0]);
+    }
+
+    #[test]
+    fn a_map_or_a_spec_without_a_value_is_no_safe_answer() {
+        for model in ["undefined", "undefined_outside", "faulting_outside", "faulting_start"] {
+            let read = refining(model);
+            assert!(matches!(search(&read, usize::MAX), Answer::Unsafe(_)), "{model}");
+            assert!(matches!(hunt(&read, &[], usize::MAX), Answer::Closed(_)), "{model}");
+        }
+    }
+
+    #[test]
+    fn a_fair_sibling_is_left_out_with_its_fairness() {
+        let safe = refining("one_fair");
+        assert_eq!(safe.coverable(), [0]);
+        assert_eq!(states(search(&safe, usize::MAX)), 5);
+        let broken = refining("one_fair_illegal");
+        assert_eq!(broken.coverable(), [1]);
+        assert_eq!(trace(search(&broken, usize::MAX), "x"), [0, 1, 2, 3, 4]);
+        // The fair one holds on every step. Asked for by mistake, it brings no fairness with it.
+        assert!(broken.asking(&[0]).model.refinements[0].fairness.is_empty());
+        assert_eq!(states(hunt(&broken, &[0], usize::MAX)), 5);
+    }
+
+    #[test]
+    fn only_the_refinements_of_a_claim_are_compared_with_it() {
+        let read = refining("second");
+        assert_eq!(states(hunt(&read, &[0], usize::MAX)), 5);
+        assert_eq!(trace(hunt(&read, &[1], usize::MAX), "x"), [0, 1, 2, 3, 4]);
+        // The refinement and the listed property fail on one step, or only the refinement does.
+        for (model, covered) in
+            [("both", &[][..]), ("both", &[0]), ("unlisted", &[0]), ("unrefined", &[0])]
+        {
+            let read = control("cli/refining", model);
+            assert_eq!(trace(hunt(&read, covered, usize::MAX), "n"), [0, 1, 2, 0], "{model}");
+        }
+        for (model, listed) in [("unrefined", vec!["State::turns"]), ("unlisted", vec![])] {
+            let read = control("cli/refining", model);
+            assert_eq!(read.names(), listed, "{model}");
+            assert_eq!(states(hunt(&read, &[], usize::MAX)), 3, "{model}");
+        }
+    }
+
+    #[test]
+    fn a_failure_withholds_a_claim_unless_the_claim_leaves_that_refinement_open() {
+        // The first of the two holds and the second does not.
+        let read = refining("second");
+        let claim = |standings: Option<[Standing; 2]>| Disposition::VerifiedProjected {
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope: scope(),
+            step_properties: None,
+            refinements: standings.map(|all| {
+                let entry = |(index, standing): (usize, Standing)| Refinement {
+                    position: 3,
+                    index,
+                    spec: vec![],
+                    map: vec![],
+                    open: standing != Standing::Selected,
+                    standing,
+                };
+                all.into_iter().enumerate().map(entry).collect()
+            }),
+        };
+        let withheld = |claim: &Disposition| {
+            let answer = search(&read, usize::MAX);
+            contradiction(claim, &same_scope(claim, answer, &read, usize::MAX)).is_some()
+        };
+        let unsupported = || Standing::Unsupported("binder budget".into());
+        assert!(withheld(&claim(Some([Standing::Selected, Standing::Selected]))));
+        assert!(withheld(&claim(Some([unsupported(), Standing::Selected]))));
+        assert!(!withheld(&claim(Some([Standing::Selected, unsupported()]))));
+        // This one does not say why it leaves them out.
+        assert!(withheld(&claim(None)));
+    }
+
+    #[test]
+    fn a_conclusion_accounts_for_every_refinement() {
+        let expected = |fair: [bool; 2]| {
+            fair.map(|fair| Expected { spec: "high::count", map: "State::same", fair })
+        };
+        let entry = |index, standing, open| Refinement {
+            position: 3,
+            index,
+            spec: vec!["controls/refine/high.spock#count".into()],
+            map: vec!["State".into(), "same".into()],
+            standing,
+            open,
+        };
+        let scope_of = |entries: &[Refinement]| {
+            let open: Vec<&Refinement> = entries.iter().filter(|e| e.open).collect();
+            Scope {
+                omitted: open
+                    .first()
+                    .map(|e| ("refines".to_string(), e.position))
+                    .into_iter()
+                    .collect(),
+                pending: open.iter().map(|e| (e.position, e.spec.clone(), e.map.clone())).collect(),
+                ..scope()
+            }
+        };
+        let safe = |entries: Vec<Refinement>, scope| Disposition::VerifiedProjected {
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope,
+            step_properties: None,
+            refinements: Some(entries),
+        };
+        let refuted = |entries: Vec<Refinement>, failure| Disposition::Refuted {
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope: scope_of(&entries),
+            step_properties: None,
+            refinements: Some(entries),
+            failure,
+            states: 2,
+        };
+        use Standing::{Fair, Selected, Unasked, Unsupported};
+        let good = |entries: Vec<Refinement>, fair| {
+            let scope = scope_of(&entries);
+            inventoried(&safe(entries, scope), &expected(fair))
+        };
+        let both = [false; 2];
+        assert!(good(vec![entry(0, Selected, false), entry(1, Selected, false)], both));
+        assert!(good(vec![entry(0, Selected, false), entry(1, Fair, true)], [false, true]));
+        assert!(good(
+            vec![entry(0, Unsupported("why".into()), true), entry(1, Selected, false)],
+            both
+        ));
+        // Missing, doubled, reordered, of the wrong standing, open and judged, and closed without a proof.
+        assert!(!good(vec![entry(0, Selected, false)], both));
+        assert!(!good(vec![entry(0, Selected, false), entry(0, Selected, false)], both));
+        assert!(!good(vec![entry(1, Selected, false), entry(0, Selected, false)], both));
+        assert!(!good(vec![entry(0, Selected, false), entry(1, Selected, false)], [false, true]));
+        assert!(!good(vec![entry(0, Selected, false), entry(1, Fair, true)], both));
+        assert!(!good(vec![entry(0, Selected, false), entry(1, Unasked, true)], both));
+        assert!(!good(vec![entry(0, Selected, false), entry(1, Selected, true)], both));
+        assert!(!good(vec![entry(0, Selected, false), entry(1, Fair, false)], [false, true]));
+        // A map or a spec of another name, and a scope that hides what is open.
+        let mut renamed = entry(1, Selected, false);
+        renamed.map = vec!["State".into(), "capped".into()];
+        assert!(!good(vec![entry(0, Selected, false), renamed], both));
+        let fair = vec![entry(0, Selected, false), entry(1, Fair, true)];
+        assert!(!inventoried(&safe(fair, scope()), &expected([false, true])));
+        // No word on the refinements is only right if there are none, or if all are pending.
+        let silent = Disposition::VerifiedFull {
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            step_properties: None,
+            refinements: None,
+        };
+        assert!(inventoried(&silent, &[]) && !inventoried(&silent, &expected(both)));
+
+        // The one that fails is decided. The other stays open, and so do both when something else fails.
+        let at = |index| json!({"refinementStep":{"position":3,"index":index}});
+        let failing = || vec![entry(0, Selected, true), entry(1, Selected, false)];
+        assert!(inventoried(&refuted(failing(), at(1)), &expected(both)));
+        assert!(!inventoried(&refuted(failing(), at(0)), &expected(both)));
+        assert!(!inventoried(&refuted(failing(), at(2)), &expected(both)));
+        assert!(!inventoried(&refuted(failing(), json!("deadlock")), &expected(both)));
+        let open = vec![entry(0, Selected, true), entry(1, Selected, true)];
+        assert!(!inventoried(&refuted(open, at(1)), &expected(both)));
+        let open = vec![entry(0, Selected, true), entry(1, Selected, true)];
+        assert!(inventoried(&refuted(open, json!("deadlock")), &expected(both)));
     }
 
     #[test]
@@ -636,6 +1067,7 @@ mod tests {
             engine: Engine::Finite,
             semantics: Semantics::Current,
             step_properties,
+            refinements: None,
         };
         let projected = |step_properties, omitted: &[&str]| Disposition::VerifiedProjected {
             engine: Engine::Finite,
@@ -645,6 +1077,7 @@ mod tests {
                 ..scope()
             },
             step_properties,
+            refinements: None,
         };
         let refuted = |step_properties, omitted: &[&str], failure| Disposition::Refuted {
             engine: Engine::Finite,
@@ -654,6 +1087,7 @@ mod tests {
                 ..scope()
             },
             step_properties,
+            refinements: None,
             failure,
             states: 3,
         };
@@ -687,7 +1121,7 @@ mod tests {
     }
 
     /// A model that counts through `states` states and starts again.
-    fn counter(states: u32) -> spock_ir::Program {
+    fn counter(states: u32) -> Model {
         let source = format!(
             "struct State {{ n: Int }}
 impl State {{
@@ -734,7 +1168,7 @@ model counter {{
         let root = SourceRoot::infer_on_disk(&path).unwrap();
         let program =
             load(Entry { path: &path, source: &text, root: &root, files: &Disk }, "two_procs");
-        admit(&program.unwrap(), false).unwrap();
+        admit(&program.unwrap().program, false).unwrap();
     }
 
     #[test]
@@ -743,6 +1177,7 @@ model counter {{
             engine: Engine::Induction,
             semantics: Semantics::Current,
             step_properties: None,
+            refinements: None,
         };
         assert!(contradiction(&safe, &Answer::Unknown).is_none());
         assert!(contradiction(&safe, &Answer::Unsafe(json!([]))).is_some());
@@ -765,8 +1200,8 @@ model counter {{
     #[test]
     fn a_set_is_exported_at_the_limit_and_not_one_state_past_it() {
         for asked in [LIMIT as usize, usize::MAX] {
-            assert_eq!(states(hunt(&counter(LIMIT), asked)), LIMIT as usize);
-            assert!(matches!(hunt(&counter(LIMIT + 1), asked), Answer::Large { safe: true }));
+            assert_eq!(states(search(&counter(LIMIT), asked)), LIMIT as usize);
+            assert!(matches!(search(&counter(LIMIT + 1), asked), Answer::Large { safe: true }));
         }
     }
 
@@ -778,18 +1213,21 @@ model counter {{
                 engine: engine(),
                 semantics: semantics(),
                 step_properties: None,
+                refinements: None,
             },
             Disposition::VerifiedFullConstrained {
                 engine: engine(),
                 semantics: semantics(),
                 scope: scope(),
                 step_properties: None,
+                refinements: None,
             },
             Disposition::VerifiedProjected {
                 engine: engine(),
                 semantics: semantics(),
                 scope: scope(),
                 step_properties: None,
+                refinements: None,
             },
         ];
         let refuted = Disposition::Refuted {
@@ -797,6 +1235,7 @@ model counter {{
             semantics: semantics(),
             scope: scope(),
             step_properties: None,
+            refinements: None,
             failure: json!("deadlock"),
             states: 1,
         };

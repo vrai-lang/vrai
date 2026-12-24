@@ -747,7 +747,7 @@ MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System",
 
 
 def statement() -> list[tuple[str, str, str]]:
-    """Neither statement rests on a proof checker, and the check notices one that is added."""
+    """No statement rests on a proof checker, and the check notices one that is added."""
     d = OUT / "statement"
     d.mkdir()
 
@@ -806,6 +806,15 @@ run_cmd
     code, out = check("WithV11StepCert", "import V11StepCert\n", *steps)
     seen = "the statement rests on" in out and "V11StepCert" in out
     rows.append(("the step statement with V11StepCert", "ok" if code and seen else "FAILED", line(out, "rests on")))
+    maps = ("RefineStatementV11", [*MEANING, "V11Step", "V11Refine"])
+    code, out = check("RefineStatement", "", *maps)
+    rows.append(("the refinement statement rests on no proof checker", "ok" if code == 0 else "FAILED",
+                 line(out, "rests on")))
+    for module in ("V11RefineCert", "V11RefineSearch"):
+        code, out = check(f"With{module}", f"import {module}\n", *maps)
+        seen = "the statement rests on" in out and module in out
+        rows.append((f"the refinement statement with {module}", "ok" if code and seen else "FAILED",
+                     line(out, "rests on")))
     return rows
 
 

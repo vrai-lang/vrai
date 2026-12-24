@@ -68,7 +68,7 @@ def many (n : Nat) : List V := (List.range n).map fun i => .int (Int.ofNat i)
 /-- The pattern hides cell 0 and shows cell 1. Function 0 reads the first field of a pair. -/
 def fields : Tables := fun _ => ⟨[.op (.rel .gt) [.op (.proj 0) [.var 0], int 0]], [], []⟩
 def frame (a b : Dom) : Frame := ⟨.model, 0, [a, b], .con 0 [.cell 0, .cell 1],
-  .move (.split 0) [.leaf (), .leaf (), .leaf ()]⟩
+  .move (.split 0) [.leaf (), .leaf (), .leaf ()], []⟩
 def shown : Frame := frame ints .any
 def pair (a b : Sv) : Sv := .con 0 [a, b]
 
@@ -111,5 +111,97 @@ def decides (r : Sx Bool) (b : Bool) : Bool :=
 def room : Sv := .pick [.cell 0, .cell 1] [.cell 2, .cell 3]
 def holding (a b : Bool) (x y : Int) (zs : List Int) : Bool :=
   Cube.fits ⟨[], []⟩ [.val (.bool a), .val (.bool b), .val (.int x), .val (.int y)] room (exactly zs)
+
+/-- Cells 0 and 1 hold an integer up to 2. The others say: cell 0 is one, it is two, cell 1 is two, cell 0 is one or two. -/
+def asked : Cube := ⟨[ints, ints, .mark 0 [.int 1], .mark 0 [.int 2], .mark 1 [.int 2], .mark 0 [.int 1, .int 2]], []⟩
+/-- Two cells that hold one or two, and which of these each holds. -/
+def twice : Cube := ⟨[.fin [.int 1, .int 2], .fin [.int 1, .int 2],
+  .mark 0 [.int 1], .mark 0 [.int 2], .mark 1 [.int 1], .mark 1 [.int 2]], []⟩
+
+def turns (c : Cube) (o : Op) (ss : List Sv) (want : Sv) : Bool :=
+  match sapply c o ss with
+  | .ok s => c.equal s want
+  | _ => false
+
+def alike : Bit → Bit → Bool
+  | .lit a, .lit b => beqBool a b
+  | .cell i, .cell j => Nat.beq i j
+  | .any is, .any js => zipAll Nat.beq is js
+  | _, _ => false
+/-- The set of the two cells of `twice` is one and two, each there if its bit is set. -/
+def among (gs : List Bit) : Bool :=
+  match sapply twice .toSet [.list [.cell 0, .cell 1]] with
+  | .ok (.pick hs us) => zipAll alike hs gs && twice.equal (.list us) (exactly [1, 2])
+  | _ => false
+
+/-- What a comprehension over the one element 7 makes of this condition on cell 0, and what else it gives. -/
+def sieve (cond : Core) (other : V) (want : Sv) : Bool :=
+  match sev model asked 64 [.cell 0] (.collect (.lit (.list [.int 7])) (.ite cond (.list [.var 0]) (.lit other))) with
+  | .ok s => asked.equal s want
+  | _ => false
+def isOne : Core := .op .mem [.var 1, .lit (.list [.int 1])]
+
+/-- These cases decide whether cell 0 is one or two. -/
+def tells (t : Case Unit) : Bool :=
+  Case.check T (fun x _ => known x.cube (sapply x.cube .mem [.cell 0, exactly [1, 2]])) 64 ⟨asked, []⟩ t
+
+/-- These values are an assignment of `asked`. -/
+def seated (a b : Int) (marks : List Bool) : Bool :=
+  Cube.seats ⟨[], []⟩ ([val a, val b] ++ marks.map fun m => .val (.bool m)) asked
+
+/-- The frame `shown`, with only the cases above zero. -/
+def above (facts : List Atom) : Frame :=
+  { shown with tree := .move (.split 0) [.move (.absurd [1]) [], .leaf (), .leaf ()], facts }
+def positiveCell : List Atom := [⟨1, [(-1, 0)]⟩]
+
+/-- Cells 0 and 1 are the ends of a range. The facts can make cell 2 the half of their sum. -/
+def ends (facts : List Atom) : Cube := ⟨[.int, .int, .int], facts⟩
+/-- The expression has this term as its value, in which variables 0 and 1 are the ends. -/
+def yields (facts : List Atom) (e : Core) (want : Sv) : Bool :=
+  match sev model (ends facts) 64 [.cell 0, .cell 1] e with
+  | .ok s => (ends facts).equal s want
+  | _ => false
+def faults (facts : List Atom) (e : Core) : Bool :=
+  match sev model (ends facts) 64 [.cell 0, .cell 1] e with
+  | .fault => true
+  | _ => false
+def half (a : Core) (by_ : Int := 2) : Core := .op (.arith .div true 64) [a, int by_]
+def third : Core := .op .at [.lit (.list [.int 7, .int 8, .int 9]), .var 0]
+def span (inclusive : Bool := true) : Core := .op (.range inclusive) [.var 0, .var 1]
+def is5 : Core := .op .eq [.var 0, int 5]
+def upTo (z : Int) : Core := .op (.rel .le) [.var 0, int z]
+def tenOver : Core := .op (.rel .gt) [.op (.arith .div true 64) [int 10, .var 0], int 0]
+
+/-- 0: the sorted sequences of 1, 2 and 3 up to this length. 1: a sequence is sorted. 2: it rises everywhere. -/
+def growing : Prog := ⟨[
+  .ite (.op .eq [.var 0, int 1]) (.op .toSet [.collect (.lit (.list (many 4).tail)) (.list [.list [.var 0]])])
+    (.let_ (.call 0 [sub (.var 0) (int 1)]) (.op .union [.var 0, .op .toSet [.collect (.var 0)
+      (.collect (.lit (.list (many 4).tail)) (.ite (.op (.rel .le) [.op .at [.var 1, sub (.op .len [.var 1]) (int 1)], .var 0])
+        (.list [.op .push [.var 1, .var 0]]) (.lit (.list []))))]])),
+  .all (.op (.range false) [int 1, .op .len [.var 0]])
+    (.op (.rel .le) [.op .at [.var 1, sub (.var 0) (int 1)], .op .at [.var 1, .var 0]]),
+  .all (.op (.range false) [int 1, .op .len [.var 0]])
+    (.op (.rel .lt) [.op .at [.var 1, sub (.var 0) (int 1)], .op .at [.var 1, .var 0]])], [], []⟩
+
+def kinds (n : Int) (fuel : Nat := 64) : Nat :=
+  match cover growing 64 ⟨[], []⟩ [] fuel [] (.call 0 [int n]) with
+  | some k => k.fams.length
+  | none => 0
+/-- Kind `i` of the sequences up to length 3 has this one. -/
+def ofKind (i : Nat) (zs : List Int) : Bool :=
+  match cover growing 64 ⟨[], []⟩ [] 64 [] (.call 0 [int 3]) with
+  | some k => match nth k.fams i with
+    | some f => let σ := items zs
+      Cube.seats ⟨[], []⟩ σ f.cube && Cube.fits ⟨[], []⟩ σ f.term (exactly zs)
+    | none => false
+  | none => false
+/-- Every sequence up to length 3 satisfies function `f`, by these certificates. -/
+def covers (f : Nat) (kids : List (Cert Unit)) (ds : List Dom := []) : Bool :=
+  check (fun _ => growing) (fun x s _ => known x.cube (sev growing x.cube 64 [s] (.call f [.var 0]))) noHoles
+    64 (ctx ds) [] 64 [] (.any (.call 0 [int 3]) (.ret (.var 0))) (.cover kids)
+def reaches (i : Nat) (zs : List Int) : Bool :=
+  match follow growing ⟨[], []⟩ 64 [] 64 [] (.any (.call 0 [int 3]) (.ret (.var 0))) [.member i] with
+  | some s => Cube.equal ⟨[], []⟩ s (exactly zs)
+  | none => false
 
 end Rules
