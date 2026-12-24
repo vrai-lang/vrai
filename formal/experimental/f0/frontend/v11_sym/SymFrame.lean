@@ -25,7 +25,7 @@ def assign (σ : List Sv) (ρ : Nat → V) : Nat → V := fun i =>
 def Cube.formOf (c : Cube) (σ : List Sv) (k : Int) : List (Int × Nat) → Option Atom
   | [] => some (.const k)
   | (a, i) :: ts => match nth σ i with
-    | some s => match s.form c, c.formOf σ k ts with
+    | some s => match s.measure c, c.formOf σ k ts with
       | some x, some y => some ((x.scale a).add y)
       | _, _ => none
     | none => none
@@ -39,7 +39,7 @@ theorem formOf_sound {c : Cube} {ρ σ k} (sat : c.Sat ρ) : ∀ {ts x}, c.formO
     rename_i s e
     split at h <;> cases h
     rename_i x y hx hy
-    have : num (assign σ ρ i) = x.eval ρ := by simp only [assign, e, form_sound sat hx, num]
+    have : num (assign σ ρ i) = x.eval ρ := by simp only [assign, e, measure_sound sat hx]
     simp only [add_eval, scale_eval, tsum, this, formOf_sound sat hy]
     omega
 
@@ -88,6 +88,7 @@ def Bit.seated (c : Cube) (σ : List Sv) : Bit → Option Bit
       | .val v => some (.lit (isYes v))
       | _ => none
     | none => none
+  | .any _ => none
 
 theorem seated_sound {ρ σ} {p s : Sv} (h : p.seated σ = some s) : s.inst ρ = p.inst (assign σ ρ) := by
   unfold Sv.seated at h
@@ -109,6 +110,7 @@ theorem bitSeated_sound {c : Cube} {ρ σ} (sat : c.Sat ρ) {g b : Bit} (h : g.s
       rename_i k
       rw [k] at same
       simp only [Bit.inst, assign, e, ← same, Sv.inst]
+  · cases h
 
 mutual
 /-- The pattern with `σ` for its cells is this term. -/
@@ -182,8 +184,26 @@ theorem fitAll_sound {c : Cube} {ρ σ} (sat : c.Sat ρ) : ∀ {ps ss : List Sv}
     simp only [insts, fits_sound sat h.1, fitAll_sound sat h.2]
 end
 
-/-- Every value that the term can have is in the domain. -/
-def Cube.inDom (c : Cube) (d : Dom) (s : Sv) : Bool :=
+/-- Whether a term is one of `vs`, as a term. -/
+def Cube.marks (c : Cube) (t : Sv) (vs : List V) : Option Sv :=
+  match t.head c with
+  | .cell i => c.member i vs
+  | t => match t.known c with
+    | some v => some (.val (.bool (mem v vs)))
+    | none => none
+
+theorem marks_sound {c : Cube} {ρ t vs s} (sat : c.Sat ρ) (h : c.marks t vs = some s) :
+    s.inst ρ = .bool (mem (t.inst ρ) vs) := by
+  rw [← head_inst (s := t) sat]
+  unfold Cube.marks at h
+  split at h
+  · rename_i e; rw [e]; exact member_sound sat h
+  · split at h <;> cases h
+    rename_i e
+    rw [known_sound sat e]; rfl
+
+/-- Every value that the term can have is in the domain. A mark must say what the term for its cell says. -/
+def Cube.inDom (c : Cube) (σ : List Sv) (d : Dom) (s : Sv) : Bool :=
   match d with
   | .any => true
   | .int => (s.form c).isSome
@@ -194,8 +214,14 @@ def Cube.inDom (c : Cube) (d : Dom) (s : Sv) : Bool :=
     | s => match s.known c with
       | some v => mem v vs
       | none => false
+  | .mark i vs => match nth σ i with
+    | some t => match c.marks t vs with
+      | some r => c.equal s r
+      | none => false
+    | none => false
 
-theorem inDom_sound {c : Cube} {ρ d s} (sat : c.Sat ρ) (h : c.inDom d s = true) : d.Has (s.inst ρ) := by
+theorem inDom_sound {c : Cube} {ρ σ d s} (sat : c.Sat ρ) (h : c.inDom σ d s = true) :
+    d.Has (assign σ ρ) (s.inst ρ) := by
   unfold Cube.inDom at h
   split at h
   · trivial
@@ -214,10 +240,16 @@ theorem inDom_sound {c : Cube} {ρ d s} (sat : c.Sat ρ) (h : c.inDom d s = true
         rw [known_sound sat e]
         exact mem_iff.mp h
       · cases h
+  · split at h <;> try contradiction
+    rename_i t e
+    split at h <;> try contradiction
+    rename_i r k
+    simp only [Dom.Has, assign, e]
+    rw [equal_sound sat h, marks_sound sat k]
 
 /-- The terms satisfy the pattern's cube: one for each cell, in its domain, and every fact holds. -/
 def Cube.seats (c : Cube) (σ : List Sv) (pat : Cube) : Bool :=
-  zipAll c.inDom pat.doms σ && pat.facts.all fun a => match c.formOf σ a.k a.ts with
+  zipAll (c.inDom σ) pat.doms σ && pat.facts.all fun a => match c.formOf σ a.k a.ts with
     | some x => c.entails x
     | none => false
 
@@ -237,7 +269,7 @@ theorem seats_sound {c pat : Cube} {ρ σ} (sat : c.Sat ρ) (h : c.seats σ pat 
   constructor
   · intro i d e
     obtain ⟨s, k, m⟩ := zipAll_nth h.1 e
-    simp only [assign, k]
+    rw [show assign σ ρ i = s.inst ρ by simp only [assign, k]]
     exact inDom_sound sat m
   · intro a m
     have := h.2 a m
@@ -258,8 +290,10 @@ structure Frame where
   doms : List Dom
   pat : Sv
   tree : Case Unit
+  /-- What the tree may take for granted. Both states have to satisfy it. -/
+  facts : List Atom := []
 
-def Frame.cube (r : Frame) : Cube := ⟨r.doms, []⟩
+def Frame.cube (r : Frame) : Cube := ⟨r.doms, r.facts⟩
 
 /-- The evaluator gives a known value or a fault. -/
 def known (c : Cube) (r : Sr) : Bool :=
@@ -283,10 +317,32 @@ theorem agree_tsum {c : Cube} {ρ ρ'} (agree : Agree c ρ ρ') : ∀ {ts}, c.te
     simp only [Cube.terms, Bool.and_eq_true] at h
     have : nth c.doms i ≠ some .any := fun e => by
       have := h.1
-      unfold Cube.int at this
+      unfold Cube.read at this
       rw [e] at this
       cases this
     simp only [tsum, agree i this, agree_tsum agree h.2]
+
+/-- A case leaves `any` cells as they are. -/
+theorem casesOf_any {c : Cube} {i j ds v d} (h : c.casesOf i = some ds) (m : (v, d) ∈ ds)
+    (a : nth c.doms j = some .any) : nth d.doms j = some .any := by
+  have keep : ∀ k vs us, nth c.doms k = some (.fin us) → nth (c.narrow k vs).doms j = some .any := by
+    intro k vs us e
+    have ne : k ≠ j := fun kj => by rw [← kj, e] at a; cases a
+    simp only [Cube.narrow, nth_get, List.getElem?_set, ne, ite_false]
+    rw [← nth_get, a]
+  unfold Cube.casesOf at h
+  split at h
+  · rename_i vs e
+    cases h
+    obtain ⟨w, _, q⟩ := List.mem_map.mp m
+    injection q with _ q
+    exact q ▸ keep i _ _ e
+  · split at h <;> cases h
+    rename_i us k
+    rcases List.mem_cons.mp m with m | m
+    · injection m with _ q; exact q ▸ keep _ _ _ k
+    · injection List.mem_singleton.mp m with _ q; exact q ▸ keep _ _ _ k
+  · cases h
 
 /-- Both assignments go to the same case. -/
 theorem open_same {T ρ ρ'} {c : Cube} {m : Move} {xs} (h : m.open T ⟨c, []⟩ = some xs)
@@ -296,15 +352,12 @@ theorem open_same {T ρ ρ'} {c : Cube} {m : Move} {xs} (h : m.open T ⟨c, []�
   | split i =>
     simp only [Move.open] at h
     split at h <;> cases h
-    rename_i vs d
-    have same : ρ i = ρ' i := agree i (by rw [d]; simp)
-    refine ⟨c.fix i (ρ i), List.mem_map_of_mem (f := fun v => (⟨c.fix i v, []⟩ : Ctx)) (sat.1 i _ d),
-      sat_fix sat, same ▸ sat_fix sat', fun j k => ?_⟩
-    by_cases ij : i = j
-    · exact ij ▸ same
-    · refine agree j fun e => k ?_
-      simp only [Cube.fix, nth_get, List.getElem?_set, ij, ite_false]
-      rw [← nth_get, e]
+    rename_i ds e
+    have same : ρ i = ρ' i := agree i fun d => by simp [Cube.casesOf, d] at e
+    obtain ⟨d, m⟩ := casesOf_has sat e
+    refine ⟨d, List.mem_map_of_mem (f := fun d : V × Cube => (⟨d.2, []⟩ : Ctx)) m, casesOf_sat sat e m,
+      casesOf_sat sat' e (same ▸ m), fun j k => agree j fun a => k ?_⟩
+    exact casesOf_any e m a
   | ask a =>
     simp only [Move.open] at h
     split at h <;> cases h
@@ -329,7 +382,7 @@ theorem open_same {T ρ ρ'} {c : Cube} {m : Move} {xs} (h : m.open T ⟨c, []�
     · by_cases ij : i = j
       · exact ij ▸ same
       · refine agree j fun e => k ?_
-        simp only [Cube.fix, nth_get, List.getElem?_set, ij, ite_false]
+        simp only [Cube.fix, Cube.narrow, nth_get, List.getElem?_set, ij, ite_false]
         rw [← nth_get, e]
   | vacuous i => cases h
   | «absurd» ws =>

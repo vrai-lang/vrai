@@ -115,7 +115,7 @@ def live : Case Live := .move (.split 2) [
 
 /-- The source state by itself. -/
 def own (invs : List Why := [.case exclusive, yes]) (live : Case Live := live) : Cert (Case Own) :=
-  .done (.leaf ⟨by2 2 ok ok, invs, live⟩)
+  .arms (.done (.leaf (.range (by2 2 ok ok))) :: .done (.leaf (.live live)) :: invs.map fun w => .done (.leaf (.inv w)))
 
 def stepCert (limit : Int) : StepCert where
   frames := [turnOnly]

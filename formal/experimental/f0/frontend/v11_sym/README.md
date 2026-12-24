@@ -17,6 +17,7 @@ The toy model in `controls/` has a certificate written by hand.
 | `SymSound` | `sev_ok`, `sev_fault`, and `eval_mono`, `run_mono` for more fuel |
 | `SymTotal` | The three tables, hypotheses, case splits (`open_sound`), `Total` (`total_sound`) |
 | `SymFrame` | `frame_sound`, and why a predicate holds of a term (`why_sound`) |
+| `SymCover` | `cover`: the kinds of element of a set that a function builds, `cover_sound` |
 | `SymCert` | The checker of actions, `check_sound`, `maps_cells` |
 | `SymStart` | `Hint.Inv`, `Enters`, `init_sound`, `contextStub%` |
 | `SymInduct` | `stepCheck`, `inductionC`, `Sym.safe`, and `covers`: the invariant holds within the constraints |
@@ -47,12 +48,70 @@ The toy model in `controls/` has a certificate written by hand.
 - `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
   elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
   `diff_agrees`, `mem_agrees` and `sameSet_tells` are the rules, against the canonical operators.
-- What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action that
-  returns the state.
+- What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action `duties`.
 - `Why.full` puts the cells of a landing into a `same` that lists none. It is applied before the check, so
   soundness does not depend on it.
 - `begun` is the result about the starts alone: they are those of the source, there is one, and each
   enters the invariant or is excluded.
+
+## Marks: counting without states
+
+`Dom.mark i vs` is a cell that nothing in the state holds. Its value is whether cell `i` has one of the values
+`vs`, so it is known once cell `i` is, and a certificate cannot choose it (`Dom.Has`, `Cube.seats`).
+
+- A Boolean cell counts as 0 or 1 in a linear form. So `{p for p in Proc if self.pc[p] in S}.len()` is the
+  sum of one mark for each process, and a step that changes one `pc` changes one term of the sum.
+- `overAll` bounds the marks of one cell together: exactly one value holds. That gives a partition (the marks of
+  all the values sum to 1) and that two marks without a common value are not both true.
+- `Move.split` on a mark leaves the cell with the values that the mark allows (`Cube.casesOf`).
+- `Bit.any is` is the disjunction of the marks `is`. `toSet` of a list with unknown elements (`toSet_agrees`) gives each
+  possible element such a bit, so an element that is there twice is in the set once.
+- A comprehension evaluates its condition once for each element (`sTest`, `test_splits`), and then takes the cases
+  of the bit. `gather_agrees` says that this agrees with `interp`.
+- A `Frame` may have linear facts about its cells. `Frame.facts` is checked where the frame is used, like its domains.
+- `duties` returns the source state once for each thing that it owes, with a number, so that each can be a
+  theorem of its own. `owed_stands` needs all of them.
+
+The writer decides which marks there are. It looks for a refutation with floating-point numbers and then finds exact
+weights for the facts that it used. The kernel sees only the weights.
+
+`just mutants` breaks a gate of `barriers` in two ways and the guard of the writer in `readers_writers`. For each the
+kernel proves that no certificate for the steps passes with the hint, and replays a trace of a small model to a
+state that fails an invariant. The small model of the source as it stands has none. `controls/queue.spock` lets a
+request wait twice and an actor wait with both kinds.
+
+For `binary_search` it reads the value at another place than the midpoint, and lets the lower end pass over an element. The
+kernel also refuses the certificate of the starts without any one of its 8 kinds, and the whole one for a source that starts
+from sequences in any order.
+
+## Halves, places and ranges
+
+These are for an index that a proof does not know, such as the midpoint of a search.
+
+- `x / 2` for a linear form `x` is a cell `q` with `2 * q <= x <= 2 * q + 1` (`Cube.half`, `sHalf`). The rule asks for `0 <= x`,
+  because `/` rounds toward zero, and `half_agrees` is about the canonical `tdiv`. The sum and the half are
+  checked for 64 bits like any other result. Another divisor has no rule.
+- `Hint.halves` lists the forms that get such a cell in the source state. `Hint.room` adds the cells and their facts, and
+  `room_sat` shows that every state of the hint has them, so this assumes nothing.
+- An element at an unknown place (`sPlace`) asks for `0 <= i`, then `i <= 0`, `i <= 1` and so on. An index below zero or
+  past the end is a fault, as in `interp`.
+- A quantifier over `a..=b` with unknown ends (`sOver`, `sSpan`) goes through the integers from the least `a` to the greatest
+  `b`, at most 64. Whether an integer is in the range matters only where the body would end the quantifier.
+  `span_agrees` compares this with the list that `rangeSet` makes.
+
+## Sets by kinds of element
+
+`cover` (`SymCover`) follows an expression that builds a set, such as the recursive `sorted_seqs`, and lists its kinds of
+element: terms over cells of their own, with domains and linear facts. The 1,286 sorted sequences up to length 8 are
+8 kinds, one for each length, and with the value they give 6,430 starts that nothing lists.
+
+- `cover_sound`: at this fuel the evaluation gives a list, every element is of one of the kinds, and the elements in `has`
+  are there. A kind may allow more than the set has, which makes a proof harder and not wrong.
+- `tidy` renames the cells of a kind and drops facts, so that the same kind found twice counts once. It checks its result by
+  `Cube.seats` and `Cube.fits`.
+- `Cert.cover` has one certificate for each kind. The checker computes the kinds itself, so one that is left out is
+  refused. It works only where there are no cells yet, which is so in `init`.
+- `Pick.member` names one of the elements in `has`. That is how the path to a start goes through such a set.
 
 ## Step properties
 
@@ -90,7 +149,10 @@ A hint costs least when it is a conjunction of small clauses, because a case the
 `ewd998` Safra's invariant is one clause for each place of the token. That took `small` from 506 CPU
 seconds to 64. Options (`edges` and `pin` are above): `span` is the longest range whose values are listed, and `piece` the weight of one
 theorem. `each` is the number of theorems in a process. `cap` is the most values that a cell lists: a set with
-more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state.
+more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
+may add, and 0 without it. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
+clause of an invariant of the model is tried in up to N cases, and the writer first asks what the hypotheses
+answer, which makes the answers facts. `sets=1` follows the starts by kinds of element.
 
 A file in `templates/` has predicates and no model. Its first line names them, and a row asks for them with
 `::template`. `prove.py` then makes the hint model from the model of the row, so another target of the same
@@ -126,6 +188,13 @@ full invariant.
 - `coffee_can`: Projected. The two step properties are covered: each step takes a bean out or changes nothing,
   and the number of white beans keeps its parity. Fairness and the temporal properties are left out, so nothing
   is said about termination. Every state of the model is a start.
+- `barriers::six`: Projected. Deadlock is checked, so the claim includes that some process can always move. The
+  refinement of `barrier` by `as_barrier` is left out and stays an open request.
+- `readers_writers::three`: Projected. Fairness and liveness are left out, so nothing is said about whether a
+  request is ever served. Neither `safety` nor the claim says that the queue is bounded. The hint does, by
+  `once`: no request waits twice.
+- `binary_search::five_values`: Projected. `result_correct`, `type_ok` and `inv` hold for every sorted sequence of 1 to 8 values
+  from 1 to 5. Fairness and `termination` are left out, so nothing is said about whether the search ends.
 - `stock_ledger::large` and `simple::eight` are not in the corpus. Their models are in `models/`.
 
 ## Open
@@ -151,7 +220,7 @@ and 2 GB for a process.
 
 ## Commands
 
-`just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges` and `just prove`. The justfile says what
+`just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges`, `just mutants` and `just prove`. The justfile says what
 each takes. The toy model is
 `controls/relay.spock`, and its certificate `controls/Relay.lean`. The same certificate, up to one
 number, proves the model with a limit of 10 and of 1,000,000.

@@ -1,0 +1,43 @@
+// The value is not below `low` and not above `high`, one clause for each position. These stay true once it is found.
+impl State {
+    fn ordered(self) -> Bool {
+        all i in 1..self.seq.len() { self.seq[i - 1] <= self.seq[i] }
+    }
+
+    fn ranged(self) -> Bool {
+        1 <= self.seq.len()
+        && 1 <= self.low
+        && self.low <= self.high + 1
+        && 0 <= self.high
+        && self.high <= self.seq.len()
+        && 0 <= self.result
+        && self.result <= self.seq.len()
+        && 1 <= self.val
+        && self.val <= 5
+        // The sum of facts above gives these too, but a range from `low` to `high` needs an end that one fact gives.
+        && self.low <= 9
+        && self.high <= 8
+        && self.result <= 8
+    }
+
+    fn lower(self) -> Bool {
+        all i in 1..=self.seq.len() { i < self.low ==> self.seq[i - 1] < self.val }
+    }
+
+    fn upper(self) -> Bool {
+        all i in 1..=self.seq.len() { i > self.high ==> self.val < self.seq[i - 1] }
+    }
+
+    fn hit(self) -> Bool {
+        all i in 1..=self.seq.len() { self.result == i ==> self.seq[i - 1] == self.val }
+    }
+
+    fn finished(self) -> Bool {
+        self.pc == Done && self.result == 0 ==> self.high < self.low
+    }
+}
+
+model hint {
+    ..five_values;
+    invariants = [State::ranged, State::ordered, State::lower, State::upper, State::hit, State::finished];
+}
