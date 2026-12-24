@@ -1,0 +1,18 @@
+# Absolute paths: `build` is the library of `../justfile build`, `out` is a directory to create, `lean` is stock Lean 4.37.0,
+# `dump` is surface_ast_dump, and `tools` is what `native` made.
+
+# Compile the writer of v11_sym and the probe of this lane into OUT.
+native build out lean:
+    python3 -B native.py "{{build}}" "{{out}}" "{{lean}}"
+
+# Propose a strengthening for models of ../targets.tsv or ../open.tsv, prove and audit it. Writes OUT/receipts.tsv.
+synth build out lean dump tools +models:
+    python3 -B synth.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{tools}}" {{models}}
+
+# All controls, or those named: writer refutes silent blockers stale corrupted exhausted withheld finite.
+controls build out lean dump tools *names:
+    python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{tools}}" {{names}}
+
+# Only files of this directory differ from the reviewed base.
+scope base="d89657cd6":
+    git -C "$(git rev-parse --show-toplevel)" diff --no-ext-diff --name-only "{{base}}..HEAD" | awk '!/^formal\/experimental\/f0\/frontend\/v11_sym\/synthesis\// {print; bad = 1} END {exit bad}'
