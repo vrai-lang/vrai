@@ -29,6 +29,10 @@ diagnose build out lean dump writer:
 edges build out lean dump writer:
     python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
 
+# Break the source of targets that count. No certificate may pass, and a small model must reach a failure.
+mutants build out lean dump writer *models:
+    python3 -B mutants.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
+
 # Prove and audit every model of targets.tsv, one after the other. Writes OUT/results.tsv.
 # JOBS=n checks n pieces of a model at a time.
 prove build out lean dump writer:

@@ -47,12 +47,37 @@ The toy model in `controls/` has a certificate written by hand.
 - `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
   elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
   `diff_agrees`, `mem_agrees` and `sameSet_tells` are the rules, against the canonical operators.
-- What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action that
-  returns the state.
+- What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action `duties`.
 - `Why.full` puts the cells of a landing into a `same` that lists none. It is applied before the check, so
   soundness does not depend on it.
 - `begun` is the result about the starts alone: they are those of the source, there is one, and each
   enters the invariant or is excluded.
+
+## Marks: counting without states
+
+`Dom.mark i vs` is a cell that nothing in the state holds. Its value is whether cell `i` has one of the values
+`vs`, so it is known once cell `i` is, and a certificate cannot choose it (`Dom.Has`, `Cube.seats`).
+
+- A Boolean cell counts as 0 or 1 in a linear form. So `{p for p in Proc if self.pc[p] in S}.len()` is the
+  sum of one mark for each process, and a step that changes one `pc` changes one term of the sum.
+- `overAll` bounds the marks of one cell together: exactly one value holds. That gives a partition (the marks of
+  all the values sum to 1) and that two marks without a common value are not both true.
+- `Move.split` on a mark leaves the cell with the values that the mark allows (`Cube.casesOf`).
+- `Bit.any is` is the disjunction of the marks `is`. `toSet` of a list with unknown elements (`toSet_agrees`) gives each
+  possible element such a bit, so an element that is there twice is in the set once.
+- A comprehension evaluates its condition once for each element (`sTest`, `test_splits`), and then takes the cases
+  of the bit. `gather_agrees` says that this agrees with `interp`.
+- A `Frame` may have linear facts about its cells. `Frame.facts` is checked where the frame is used, like its domains.
+- `duties` returns the source state once for each thing that it owes, with a number, so that each can be a
+  theorem of its own. `owed_stands` needs all of them.
+
+The writer decides which marks there are. It looks for a refutation with floating-point numbers and then finds exact
+weights for the facts that it used. The kernel sees only the weights.
+
+`just mutants` breaks a gate of `barriers` in two ways and the guard of the writer in `readers_writers`. For each the
+kernel proves that no certificate for the steps passes with the hint, and replays a trace of a small model to a
+state that fails an invariant. The small model of the source as it stands has none. `controls/queue.spock` lets a
+request wait twice and an actor wait with both kinds.
 
 ## Step properties
 
@@ -90,7 +115,8 @@ A hint costs least when it is a conjunction of small clauses, because a case the
 `ewd998` Safra's invariant is one clause for each place of the token. That took `small` from 506 CPU
 seconds to 64. Options (`edges` and `pin` are above): `span` is the longest range whose values are listed, and `piece` the weight of one
 theorem. `each` is the number of theorems in a process. `cap` is the most values that a cell lists: a set with
-more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state.
+more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
+may add, and 0 without it.
 
 A file in `templates/` has predicates and no model. Its first line names them, and a row asks for them with
 `::template`. `prove.py` then makes the hint model from the model of the row, so another target of the same
@@ -126,6 +152,11 @@ full invariant.
 - `coffee_can`: Projected. The two step properties are covered: each step takes a bean out or changes nothing,
   and the number of white beans keeps its parity. Fairness and the temporal properties are left out, so nothing
   is said about termination. Every state of the model is a start.
+- `barriers::six`: Projected. Deadlock is checked, so the claim includes that some process can always move. The
+  refinement of `barrier` by `as_barrier` is left out and stays an open request.
+- `readers_writers::three`: Projected. Fairness and liveness are left out, so nothing is said about whether a
+  request is ever served. Neither `safety` nor the claim says that the queue is bounded. The hint does, by
+  `once`: no request waits twice.
 - `stock_ledger::large` and `simple::eight` are not in the corpus. Their models are in `models/`.
 
 ## Open
@@ -152,7 +183,7 @@ and 2 GB for a process.
 
 ## Commands
 
-`just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges` and `just prove`. The justfile says what
+`just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges`, `just mutants` and `just prove`. The justfile says what
 each takes. The toy model is
 `controls/relay.spock`, and its certificate `controls/Relay.lean`. The same certificate, up to one
 number, proves the model with a limit of 10 and of 1,000,000.

@@ -1,21 +1,23 @@
 entry	model	outcome	scope	exclusions	constraints	states	cells	facts	predicates	parts	hint_s	kernel_s	cpu_s	peak_mb	cert_kb	audit_roots	detail
-spock/specs/acp_sb.spock	three_participants	safe	projected	fairness@3	-	54944	27	0	0	4	0.1	10.6	12.7	1058	22	1	-
-spock/specs/acp_sb.spock	decision_reached_no_fault	safe	projected	fairness@3,properties@4	-	54944	27	0	0	4	0.1	11.0	13.0	1061	22	1	-
-spock/specs/acp_sb.spock	ac5	safe	projected	fairness@3,properties@4	-	54944	27	0	0	4	0.1	10.9	12.8	1065	22	1	-
-spock/examples/stock_ledger.spock	large	safe	full	-	-	70001	2	2	1	4	0.0	4.2	6.2	557	2	1	-
-spock/specs/chameneos.spock	four	safe	full	-	-	34534	10	13	2	20	0.5	45.9	47.9	1177	132	1	-
-spock/specs/simple.spock	eight	safe	full	-	-	-	24	0	10	8	0.1	12.8	14.4	994	27	1	-
-spock/specs/simple_regular.spock	eight	safe	full	-	-	277726	24	0	26	42	1.7	47.8	51.3	997	102	1	-
-spock/specs/ewd998.spock	small	safe	projected	fairness@5,inductive@8	constraints@9	1520618	15	19	6	22	0.7	66.4	69.1	1314	52	1	-
-spock/specs/ewd998.spock	small_live	safe	projected	fairness@5,inductive@8,properties@11,rankings@13,refines@12:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	1520618	15	19	6	22	0.7	66.3	68.8	1314	52	1	-
-spock/specs/ewd998.spock	four	safe	projected	fairness@5,inductive@8,properties@10,rankings@12,refines@11:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	219000000	19	22	10	60	7.0	239.0	247.4	1651	148	1	-
-spock/specs/ewd998.spock	five	safe	projected	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	-	23	26	15	162	36.2	686.1	724.1	1927	433	1	-
-spock/specs/bakery.spock	two_procs	safe	full	-	-	655200	12	0	20	63	1.6	172.7	176.0	1455	175	1	-
-spock/specs/voucher_transaction.spock	redeem	safe	full	-	-	4199	23	0	30	198	1.2	361.9	364.7	1293	465	1	-
-spock/specs/voucher_transaction.spock	cancel	safe	full	-	-	4199	23	0	30	198	1.0	382.5	385.6	1295	465	1	-
-spock/specs/voucher_transaction.spock	transfer	safe	full	-	-	4197	23	0	30	196	1.2	392.6	395.9	1292	457	1	-
-spock/specs/nbacc_ray97.spock	two	safe	full	-	-	3016	16	0	0	165	0.4	175.4	177.8	1134	1573	1	-
-spock/specs/fifo.spock	three_messages	safe	full	-	constraints@4	3864	12	0	0	5	0.0	5.6	7.5	600	24	1	-
-spock/specs/voucher_transaction.spock	issue	safe	projected	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	-	4199	23	0	30	198	1.3	415.4	418.7	1310	465	1	-
-spock/specs/coffee_can.spock	hundred_beans	safe	projected	fairness@5,properties@6	-	5150	2	6	0	5	0.1	7.4	9.7	799	5	1	covers step_properties@4: monotonic_decrease loop_invariant
-spock/specs/coffee_can.spock	thousand_beans	safe	projected	fairness@5,properties@6	-	501500	2	6	0	7	0.2	28.3	30.6	1705	23	1	covers step_properties@4: monotonic_decrease loop_invariant
+spock/specs/acp_sb.spock	three_participants	safe	projected	fairness@3	-	54944	27	0	0	4	0.0	6.1	7.2	1057	22	1	-
+spock/specs/acp_sb.spock	decision_reached_no_fault	safe	projected	fairness@3,properties@4	-	54944	27	0	0	4	0.0	6.2	7.5	1062	22	1	-
+spock/specs/acp_sb.spock	ac5	safe	projected	fairness@3,properties@4	-	54944	27	0	0	4	0.0	6.8	8.1	1062	22	1	-
+spock/examples/stock_ledger.spock	large	safe	full	-	-	70001	2	2	1	4	0.0	3.3	4.8	562	2	1	-
+spock/specs/chameneos.spock	four	safe	full	-	-	34534	10	13	2	20	0.4	36.2	37.9	1188	132	1	-
+spock/specs/simple.spock	eight	safe	full	-	-	-	24	0	10	8	0.1	10.8	12.3	1002	28	1	-
+spock/specs/simple_regular.spock	eight	safe	full	-	-	277726	24	0	26	28	0.4	33.8	35.5	934	76	1	-
+spock/specs/ewd998.spock	small	safe	projected	fairness@5,inductive@8	constraints@9	1520618	15	19	6	22	0.5	56.7	58.6	1563	52	1	-
+spock/specs/ewd998.spock	small_live	safe	projected	fairness@5,inductive@8,properties@11,rankings@13,refines@12:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	1520618	15	19	6	22	0.5	52.3	53.9	1563	52	1	-
+spock/specs/ewd998.spock	four	safe	projected	fairness@5,inductive@8,properties@10,rankings@12,refines@11:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	219000000	19	22	10	59	4.0	172.8	177.9	1750	148	1	-
+spock/specs/ewd998.spock	five	safe	projected	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	-	23	26	15	436	37.1	906.8	945.0	1273	826	1	-
+spock/specs/bakery.spock	two_procs	safe	full	-	-	655200	12	0	20	65	1.2	134.2	136.5	1475	181	1	-
+spock/specs/voucher_transaction.spock	redeem	safe	full	-	-	4199	23	0	30	198	0.8	294.5	296.4	1292	466	1	-
+spock/specs/voucher_transaction.spock	cancel	safe	full	-	-	4199	23	0	30	198	0.8	293.8	295.8	1291	466	1	-
+spock/specs/voucher_transaction.spock	transfer	safe	full	-	-	4197	23	0	30	196	0.7	276.2	278.0	1289	457	1	-
+spock/specs/nbacc_ray97.spock	two	safe	full	-	-	3016	16	0	0	165	0.2	126.3	127.6	1131	1574	1	-
+spock/specs/fifo.spock	three_messages	safe	full	-	constraints@4	3864	12	2	0	3	0.0	2.5	3.6	619	17	1	-
+spock/specs/voucher_transaction.spock	issue	safe	projected	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	-	4199	23	0	30	198	0.8	315.2	317.4	1307	467	1	-
+spock/specs/coffee_can.spock	hundred_beans	safe	projected	fairness@5,properties@6	-	5150	2	6	0	5	0.1	5.6	7.2	800	5	1	covers step_properties@4: monotonic_decrease loop_invariant
+spock/specs/coffee_can.spock	thousand_beans	safe	projected	fairness@5,properties@6	-	501500	2	6	0	7	0.1	21.3	23.0	1709	23	1	covers step_properties@4: monotonic_decrease loop_invariant
+spock/specs/barriers.spock	six	safe	projected	refines@6:spock/specs/barrier.spock#main:State::as_barrier	-	29279	82	6	4	196	80.9	377.6	459.9	1462	792	1	-
+spock/specs/readers_writers.spock	three	safe	projected	fairness@4,properties@5	-	21527	50	5	8	900	20.2	578.5	600.2	1674	904	1	-
