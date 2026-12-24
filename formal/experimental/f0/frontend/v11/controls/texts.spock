@@ -1,4 +1,4 @@
-// Strings, characters, whole floats and tables with several keys. A model that ends in `_bad`
+// Strings, characters, floats and tables with several keys. A model that ends in `_bad`
 // is violated. A model under "No verdict" uses something v1.1 has no rule for.
 
 type Key = | A | B | C;
@@ -176,6 +176,11 @@ model grids_bad { init = State::init; next = State::next; invariants = [State::g
 model stairs { init = State::init; next = State::next; invariants = [State::stairs]; deadlock = false; }
 model stairs_bad { init = State::init; next = State::next; invariants = [State::stairs_bad]; deadlock = false; }
 model triple { init = State::init; next = State::next; invariants = [State::triple]; deadlock = false; }
+model half { init = State::init; next = State::next; invariants = [State::half]; deadlock = false; }
+model exponent { init = State::init; next = State::next; invariants = [State::exponent]; deadlock = false; }
+model melt { init = State::init; next = State::melt; invariants = [State::always]; deadlock = false; }
+model square { init = State::init; next = State::square; invariants = [State::always]; }
+model flip { init = State::init; next = State::flip; invariants = [State::always]; }
 
 // No verdict.
 model words_order { init = State::init; next = State::next; invariants = [State::words_order]; deadlock = false; }
@@ -183,9 +188,4 @@ model words_joined { init = State::init; next = State::next; invariants = [State
 model words_set { init = State::init; next = State::next; invariants = [State::words_set]; deadlock = false; }
 model heat_set { init = State::init; next = State::next; invariants = [State::heat_set]; deadlock = false; }
 model mark_less { init = State::init; next = State::next; invariants = [State::mark_less]; deadlock = false; }
-model half { init = State::init; next = State::next; invariants = [State::half]; deadlock = false; }
-model exponent { init = State::init; next = State::next; invariants = [State::exponent]; deadlock = false; }
-model melt { init = State::init; next = State::melt; invariants = [State::always]; deadlock = false; }
 model halve { init = State::init; next = State::halve; invariants = [State::always]; }
-model square { init = State::init; next = State::square; invariants = [State::always]; }
-model flip { init = State::init; next = State::flip; invariants = [State::always]; }

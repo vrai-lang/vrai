@@ -1,0 +1,58 @@
+// Where the engine compares floats by IEEE 754 and where by their bits. Every assumption holds.
+
+struct Point {
+    x: f32,
+}
+
+type Shape =
+    | Dot(f32)
+    | Empty
+
+fn id(a: f32) -> f32 {
+    a
+}
+
+fn equal(zero: f32, nan: f32) -> Bool {
+    zero == -zero && !(zero != -zero) && nan != nan && !(nan == nan)
+}
+
+// Inside a value, the zeros differ and NaN is NaN.
+fn inside(zero: f32, nan: f32) -> Bool {
+    Point { x: zero } != Point { x: -zero } && Point { x: nan } == Point { x: nan }
+        && (zero, 1) != (-zero, 1) && (nan, 1) == (nan, 1)
+        && [zero] != [-zero] && [nan] == [nan]
+        && Some(zero) != Some(-zero) && Some(nan) == Some(nan)
+        && Dot(zero) != Dot(-zero) && Dot(nan) == Dot(nan)
+}
+
+fn in_sets(zero: f32, nan: f32) -> Bool {
+    {zero, -zero}.len() == 2 && {nan, nan}.len() == 1 && !(-zero in {zero}) && nan in {nan}
+}
+
+fn is_zero(a: f32) -> Bool {
+    match a {
+        0.0f32 => true,
+        _ => false,
+    }
+}
+
+fn scalars() -> Bool {
+    equal(id(0.0f32), id(f32::nan()))
+}
+
+fn values() -> Bool {
+    inside(id(0.0f32), id(f32::nan()))
+}
+
+fn sets() -> Bool {
+    in_sets(id(0.0f32), id(f32::nan()))
+}
+
+// A pattern compares bits too.
+fn patterns() -> Bool {
+    is_zero(id(0.0f32)) && !is_zero(-id(0.0f32))
+}
+
+model equality {
+    assumptions = [scalars, values, sets, patterns];
+}

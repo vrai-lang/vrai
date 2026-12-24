@@ -44,6 +44,18 @@ FIFO = "spock/specs/fifo.spock"
 VOUCHER = "spock/specs/voucher_transaction.spock"
 HINTS = check.HERE.parent / "v11_sym"
 CAPPED = "formal/experimental/f0/frontend/v11_cert/controls/cap.spock"
+COUNTERS = "spock/examples/effects/init_order.spock"
+LOGS = "spock/examples/effects/keyed_log.spock"
+RING = "spock/examples/effects/token_ring.spock"
+MATHS = "spock/specs/simple_math.spock"
+SUMS = "spock/specs/sums_even.spock"
+BATCH = "spock/examples/generic_pipeline.spock"
+CLOSURES = "formal/experimental/f0/frontend/v11/controls/generic/closures.spock"
+DRIFT = "spock/examples/fp_drift_vs_rational.spock"
+FLOATS = "formal/experimental/f0/frontend/v11/controls/floats.spock"
+MEANING = "formal/experimental/f0/frontend/v11/controls/float/meaning.spock"
+ASSUMED = "formal/experimental/f0/frontend/v11/controls/assume/assume.spock"
+UNBOUNDED = "formal/experimental/f0/frontend/v11/controls/assume/unbounded.spock"
 CONSENT = "--experimental-allow-projection"
 HINT = "--experimental-source-hint"
 CLAIMS = ("verified-full", "verified-full-constrained", "verified-projected", "refuted")
@@ -114,7 +126,7 @@ class Exercise:
         print(f"{source} {model} {perf_counter() - start:.3f}s", result, flush=True)
         assert record == dict(model=model, experimental=True, unsigned=True)
         assert result["status"] == status
-        assert proc.returncode == {"refuted": 1, "unverified": 15}.get(status, 0)
+        assert proc.returncode == {"refuted": 1, "assumptions-refuted": 1, "unverified": 15}.get(status, 0)
         if status == "unverified":
             assert set(result) == {"status", "reason", "scope"}
         return result
@@ -197,8 +209,7 @@ class Exercise:
         assert demo["scope"] == dict(omitted=[["refines", 3]], constraints=[],
                                      pending=[[3, ["fair_base"], ["State", "observe"]]])
         assert [e["standing"] for e in demo["refinements"]] == ["fair"]
-        floats = run("spock/examples/fp_drift_vs_rational.spock", "exact_rational_sum", "unverified", CONSENT)
-        assert floats["reason"].startswith("unsupported source: ")
+        assert run(MEANING, "divided", "unverified", CONSENT)["reason"].startswith("unsupported source: gap: operator")
         assert run("spock/specs/lock.spock", "two_procs", "unverified", "--experimental-source-limit",
                    "1")["reason"] == "limit: state count"
         assert run(LOST, "one_proc", "unverified",
@@ -438,7 +449,7 @@ class Exercise:
         for name, text, why in [
                 ("hint module imported", "import V11Hint\n" + verify, "second reader or search under"),
                 ("hint function used", "import V11Hint\n" + verify.replace(
-                    "  claim (coverage", "  have _ := F0.V11.Hint.number\n  claim (coverage"), "search 1/2")]:
+                    "  claim (coverage", "  have _ := F0.V11.Hint.number\n  claim (coverage"), "search 1/3")]:
             assert text != verify
             (job / "Verify.lean").write_text(text)
             inputs["Verify.lean"] = text.encode()
@@ -1690,6 +1701,286 @@ example : Report.eligible "m" [] none = false := by decide
         self.rejected("a claim about the states under a packet that covers the steps", "Audit failed", inspect)
         assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
 
+    def handlers(self) -> None:
+        """A model that binds effects is proved on its normal form, and the claim is about the source."""
+        run, home = self.run, self.home
+        bound = [dict(position=0, effect="Log", handler="Tail")]
+        full = dict(status="verified-full", engine="finite", semantics="v1.1")
+        assert run(LOGS, "tail", "verified-full") == dict(full, handlers=bound)
+        assert run(LOGS, "mem", "verified-full")["handlers"][0]["handler"] == "Mem"
+        assert run(COUNTERS, "m", "verified-full")["handlers"] == [dict(position=0, effect="Counter", handler="Cell")]
+        assert run(RING, "bag", "unverified")["reason"] == "unsupported source: effects in several files"
+        # Settings keep the places of the source, where the binding is one of them. The normal form lacks it.
+        method = ("    action write(self, k: Node)", """    fn low(self) -> Bool { self.round < 3 }
+    fn most(self) -> Bool { self.round <= 3 }
+    action write(self, k: Node)""")
+
+        def extended(name: str, *settings: str) -> str:
+            old = "    type Log = Tail;\n    init = State::init;\n    next = State::next;\n"
+            return self.mutate(name, LOGS, method, (old, old + "".join(f"    {s};\n" for s in settings)))
+
+        low = extended("handled_low.spock", "invariants = [State::low]", "expect = invariant(State::low)")
+        denied = run(low, "tail", "unverified", cwd=home)
+        scope = dict(omitted=[["expect", 4]], constraints=[], pending=[])
+        assert denied["reason"] == "projection consent required" and denied["scope"] == scope
+        # The keys of the maps have a range, and its check is slot 0. The invariant is slot 1.
+        first = {"predicateFalse": {"slot": 1}}
+        bad = run(low, "tail", "refuted", CONSENT, cwd=home)
+        assert (bad["failure"], bad["states"], bad["scope"], bad["handlers"]) == (first, 4, scope, bound)
+        held = run(extended("handled_held.spock", "invariants = [State::most]", "constraints = [State::low]"), "tail",
+                   "verified-full-constrained", cwd=home)
+        assert held["scope"] == dict(omitted=[], constraints=[["constraints", 4]], pending=[])
+        # The handler decides what an operation does.
+        swapped = self.mutate("handled_swapped.spock", LOGS, method, ("Tail { last: x }", "Tail { last: x + 5 }"),
+                              ("    type Log = Tail;\n", "    type Log = Tail;\n    invariants = [State::short];\n"),
+                              ("    fn low(self)", "    fn short(self) -> Bool { all k: Node { self.seen[k] < 5 } }\n    fn low(self)"))
+        assert run(swapped, "tail", "refuted", cwd=home)["failure"] == first
+
+        job, inputs = self.job("handled", LOGS, "tail")
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        source = "SourceStatementV11.Claim Job.origin Job.model .Full [] (SourceStatementV11.pendingOf Job.origin Job.model) .safe"
+        claim = "LanguageStatementV11.Claim {} Job.model (.handled [⟨{}⟩] .Full [] .safe)"
+        for name, text, proof in [
+                ("a claim about the normal form as one about the source", source, "inner"),
+                ("a claim about the source as an ordinary one", source, "verified"),
+                ("another handler", claim.format("Job.origin", '"Log", "Mem", 0'), "verified"),
+                ("another place", claim.format("Job.origin", '"Log", "Tail", 1'), "verified"),
+                ("the normal form for the source", claim.format("Job.subject", '"Log", "Tail", 0'), "verified")]:
+            (job / "Forged.lean").write_text(f"import Verify\nexample : {text} := Job.{proof}\n")
+            self.rejected(name, "Forged failed", check.compile_module, self.lean, self.lib, job, "Forged")
+            assert "type mismatch" in (job / "Forged.log").read_text().lower(), (job / "Forged.log").read_text()
+        packet = json.loads((job / "packet.json").read_text())
+        for name, edit in [("no handlers", None), ("other handlers", [dict(bound[0], handler="Mem")])]:
+            (job / "packet.json").write_text(json.dumps(dict(packet, handlers=edit), separators=(",", ":")))
+            self.rejected(name, "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
+            assert "evidence drift" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+        other, stage = self.job("handled-crossed", LOGS, "mem")
+        shutil.copyfile(job / "Verify.olean", other / "Verify.olean")
+        self.rejected("the proof for another handler", "Audit failed", check.inspect_job, self.lean, self.lib, other, stage)
+        assert "type mismatch" in (other / "Audit.log").read_text().lower(), (other / "Audit.log").read_text()
+
+    def assumptions(self) -> None:
+        """A model without states gets an outcome of its own, and never one that is about states."""
+        run, home = self.run, self.home
+        keys = {"status", "semantics", "assumptions", "omitted"}
+        checked = run(SUMS, "mc", "assumptions-checked")
+        assert set(checked) == keys and checked["omitted"] == []
+        assert [e["name"] for e in checked["assumptions"]] == ["max_nat_is_natural", "t1"]
+        for source, model, failure in [
+                (ASSUMED, "false_third", {"false": 2}), (ASSUMED, "false_twice", {"false": 1}),
+                (ASSUMED, "fault_second", {"undefined": 1}), (ASSUMED, "fault_choose", {"undefined": 2}),
+                (UNBOUNDED, "last_false", {"false": 1}), (UNBOUNDED, "last_divides", {"undefined": 0}),
+                (UNBOUNDED, "tables_first", {"undefined": 0})]:
+            found = run(source, model, "assumptions-refuted")
+            assert set(found) == keys | {"failure"} and found["failure"] == failure, found
+        for source, model in [(ASSUMED, "checked"), (ASSUMED, "repeated"), (ASSUMED, "past_range"),
+                              (UNBOUNDED, "doubles")]:
+            run(source, model, "assumptions-checked")
+        # One place of a corpus source changes, and the outcome with it.
+        line = "fn a_disjunction_is_no_conjunction() -> Bool {\n"
+        for name, more, failure in [("false", "    1 == 2 && ", {"false": 1}), ("fault", "    1 / 0 == 1 && ", {"undefined": 1})]:
+            mutant = self.mutate(f"maths_{name}.spock", MATHS, (line, line + more))
+            assert run(mutant, "seven_values", "assumptions-refuted", cwd=home)["failure"] == failure
+        # No claim covers `expect`, whatever it expects.
+        assert run(ASSUMED, "expects_false", "unverified")["reason"] == "projection consent required"
+        assert run(ASSUMED, "expects_false", "assumptions-refuted", CONSENT)["omitted"] == [["expect", 4]]
+        assert run(ASSUMED, "past_budget", "unverified")["reason"] == "unsupported: set budget"
+        assert run(UNBOUNDED, "far", "unverified")["reason"].startswith("engine refused: ")
+        (home / "none.json").write_text("{}")
+        assert run(ASSUMED, "checked", "unverified", HINT, str(home / "none.json"))["reason"] == \
+            "hint rejected: a model without states"
+        # What the engine says saves work and proves nothing. Lean says the same without it, or if it is wrong.
+        graph = self.graph(ASSUMED)
+        for engine in (None, {"assumptions": "checked"}, {"assumptions": "undefined", "index": 3}, {"assumptions": "false", "index": 0}):
+            answer = check.check(dict(graph=graph, model="false_third", consent=False, limit=2000, engine=engine))
+            assert (answer["status"], answer["failure"]) == ("assumptions-refuted", {"false": 2}), (engine, answer)
+
+        job, inputs = self.job("assumed", ASSUMED, "false_third")
+        check.prove(self.lean, self.lib, job, inputs)
+        audit = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
+        assert audit()["status"] == "assumptions-refuted"
+        # The theorem is about no state, so it is none of the claims about states.
+        listed = 'AssumeStatementV11.Claim Job.subject Job.model [(⟨3, 0⟩, "yes")] [] '
+        for name, claim in [
+                ("safety", "F0.V11.SafeC Job.subject Job.model .full"),
+                ("a full claim", "SourceStatementV11.Claim Job.subject Job.model .Full [] [] .safe"),
+                ("a language claim", "LanguageStatementV11.Claim Job.subject Job.model (.source .Full [] [] .safe)"),
+                ("a shorter list", listed + "(.assumptionFalse 2)"),
+                ("another outcome", "∃ xs, AssumeStatementV11.Claim Job.subject Job.model xs [] .assumptionsChecked")]:
+            proof = "⟨_, Job.verified⟩" if claim.startswith("∃") else "Job.verified"
+            (job / "Forged.lean").write_text(f"import Verify\nimport Report\nexample : {claim} := {proof}\n")
+            self.rejected(name, "Forged failed", check.compile_module, self.lean, self.lib, job, "Forged")
+            assert "mismatch" in (job / "Forged.log").read_text().lower(), (job / "Forged.log").read_text()
+        packet, found = ((job / f"{name}.json").read_text() for name in ("packet", "assume"))
+        for name, file, text, why in [
+                ("a checked packet", "packet", packet.replace('{"false":2}', '"checked"'), "evidence drift"),
+                ("another place", "packet", packet.replace('{"false":2}', '{"false":1}'), "evidence drift"),
+                ("other evidence", "assume", found.replace('"outcome":"false"', '"outcome":"checked"'), "type mismatch"),
+                ("another kind", "assume", found.replace('"outcome":"false"', '"outcome":"undefined"'), "type mismatch"),
+                ("states beside it", "cert", "{}", "states of a model without any")]:
+            assert text not in (packet, found), name
+            (job / f"{file}.json").write_text(text)
+            self.rejected(name, "Audit failed", audit)
+            assert why in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
+            (job / "cert.json").unlink(missing_ok=True)
+            (job / "packet.json").write_text(packet)
+            (job / "assume.json").write_text(found)
+        assert audit()["failure"] == {"false": 2}
+        # A plan is untrusted. This one says that the false entry is true.
+        job, inputs = self.job("assumed-true", ASSUMED, "false_third")
+        plan, found = (json.loads((job / f"{name}.json").read_text()) for name in ("plan", "assume"))
+        found["plans"][2], found["outcome"] = json.loads(json.dumps(found["plans"][2]).replace("false", "true")), "checked"
+        (job / "assume.json").write_text(json.dumps(found))
+        (job / "plan.json").write_text(json.dumps(dict(plan, outcome="checked")))
+        self.unproved("a false assumption", job, inputs)
+        # A quantifier over both Booleans in pieces: with both of them, and without the last.
+        for name, values in [("whole", 2), ("short", 1)]:
+            job, inputs = self.job(f"assumed-{name}", MATHS, "seven_values")
+            plan, found = (json.loads((job / f"{file}.json").read_text()) for file in ("plan", "assume"))
+            assert all(set(entry) == {"leaf"} for entry in found["plans"]), found
+            for entry in found["plans"][1:]:
+                entry["leaf"]["id"] += 1
+            split = dict(dom=dict(leaf=dict(id=0, result=[False, True])), result=True,
+                         steps=[[values, dict(leaf=dict(id=1, result=True))]])
+            found["plans"][0] = dict(onward=dict(first=[], body=dict(values=split)))
+            (job / "assume.json").write_text(json.dumps(found))
+            (job / "plan.json").write_text(json.dumps(dict(plan, micros=[0, *plan["micros"]])))
+            if values == 1:
+                self.unproved("a value that is left out", job, inputs)
+                continue
+            check.prove(self.lean, self.lib, job, inputs)
+            assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "assumptions-checked"
+
+    def generics(self) -> None:
+        """Generic functions and closures are proved on copies of them, and the claim is about the source."""
+        run, home = self.run, self.home
+        copies = dict(copies=[dict(function="map_seq", name="map_seq<Int, Int>")], idle=[])
+        full = dict(status="verified-full", engine="finite", semantics="v1.1")
+        assert run(BATCH, "calibrated_batch", "verified-full") == dict(full, generics=copies)
+        scope = dict(omitted=[["expect", 4]], constraints=[], pending=[])
+        denied = run(BATCH, "unclipped_gain", "unverified")
+        assert denied["reason"] == "projection consent required" and denied["scope"] == scope
+        bad = run(BATCH, "unclipped_gain", "refuted", CONSENT)
+        assert (bad["failure"], bad["states"], bad["scope"], bad["generics"]) == (SLOT, 4, scope, copies)
+        assert self.exported(BATCH, "unclipped_gain")["trace"][-1]["state"]["readings"] == [4, 8, 12]
+        # What the closure does decides, and so does what it captures.
+        clamp = "clamp_reading(v * g, 10)"
+        for name, new in [("limit", "clamp_reading(v * g, 11)"), ("capture", "clamp_reading(v * g, 10 * g)")]:
+            changed = self.mutate(f"generic_{name}.spock", BATCH, (clamp, new))
+            assert run(changed, "calibrated_batch", "refuted", cwd=home)["failure"] == SLOT
+        fault = run(CLOSURES, "faults", "refuted")
+        assert (fault["failure"], fault["states"]) == ({"predicateFault": {"slot": 0}}, 1)
+        # A claim about copies says nothing about step properties or refinements.
+        bounded = run(CLOSURES, "bounded", "verified-projected", CONSENT)
+        assert (bounded["scope"]["omitted"], bounded["scope"]["constraints"]) == ([["properties", 5]], [["constraints", 3]])
+
+        job, inputs = self.job("generic", BATCH, "calibrated_batch")
+        check.prove(self.lean, self.lib, job, inputs)
+        audit = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
+        assert audit() == dict(full, generics=copies)
+        pending = "(SourceStatementV11.pendingOf Job.subject Job.model)"
+        source = f"SourceStatementV11.Claim Job.origin Job.model .Full [] {pending} .safe"
+        claim = "LanguageStatementV11.Claim {} Job.model (.generic {} {} .Full [] " + pending + " .safe)"
+        made = '[⟨"map_seq", [.int, .int], "map_seq<Int, Int>"⟩]'
+
+        def forge(text: str, proof: str) -> None:
+            (job / "Forged.lean").write_text(f"import Verify\nexample : {text} := Job.{proof}\n")
+            check.compile_module(self.lean, self.lib, job, "Forged")
+
+        forge(claim.format("Job.origin", made, "[]"), "verified")
+        for name, text, proof in [
+                ("a claim about the copies as one about the source", source, "inner"),
+                ("a claim with copies as an ordinary one", source, "verified"),
+                ("no copies", claim.format("Job.origin", "[]", "[]"), "verified"),
+                ("a copy for other types", claim.format("Job.origin", made.replace(".int, .int]", ".int, .bool]"), "[]"), "verified"),
+                ("a function that is not idle", claim.format("Job.origin", made, '["map_seq"]'), "verified"),
+                ("the first-order form for the source", claim.format("Job.subject", made, "[]"), "verified")]:
+            self.rejected(name, "Forged failed", forge, text, proof)
+            assert "type mismatch" in (job / "Forged.log").read_text().lower(), (job / "Forged.log").read_text()
+        packet = (job / "packet.json").read_text()
+        for name, edit in [("no generics", None), ("other copies", dict(copies, copies=[])),
+                           ("an idle function", dict(copies, idle=["map_seq"]))]:
+            (job / "packet.json").write_text(json.dumps(dict(json.loads(packet), generics=edit), separators=(",", ":")))
+            self.rejected(name, "Audit failed", audit)
+            assert "evidence drift" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+        # The same verdict and the same copies, from another closure.
+        lower = self.mutate("generic_lower.spock", BATCH, (clamp, "clamp_reading(v * g, 9)"))
+        other, stage = self.job("generic-crossed", lower, "calibrated_batch", cwd=home)
+        shutil.copyfile(job / "Verify.olean", other / "Verify.olean")
+        self.rejected("the proof for another closure", "Audit failed", check.inspect_job, self.lean, self.lib, other, stage)
+        assert "type mismatch" in (other / "Audit.log").read_text().lower(), (other / "Audit.log").read_text()
+
+    def floats(self) -> None:
+        """IEEE 754 by its bits, from the engine's wires to the kernel. No JSON number stands for a float."""
+        run = self.run
+        assert run(DRIFT, "exact_rational_sum", "verified-full") == dict(
+            status="verified-full", engine="finite", semantics="v1.1")
+        scope = dict(omitted=[["expect", 4]], constraints=[], pending=[])
+        for model, states in [("f32_accumulation_drift", 11), ("f16_overflow_nan", 13)]:
+            assert run(DRIFT, model, "unverified")["reason"] == "projection consent required"
+            bad = run(DRIFT, model, "refuted", CONSENT)
+            assert (bad["failure"], bad["states"], bad["scope"]) == (SLOT, states, scope)
+        assert run(FLOATS, "nan_bad", "refuted")["states"] == 2
+        assert run(FLOATS, "zeros_bad", "refuted")["failure"] == {"predicateFalse": {"slot": 1}}
+        assert len(run(MEANING, "meaning", "assumptions-checked")["assumptions"]) == 4
+        assert run(MEANING, "unequal", "assumptions-refuted")["failure"] == {"false": 1}
+
+        # Under a budget of one state only the engine's answer can give a verdict.
+        def answer(source: str, model: str, engine: dict) -> dict:
+            return check.check(dict(graph=self.graph(source), model=model, consent=True, limit=1, engine=engine))
+
+        for source, model, field, last, changes in [
+                (DRIFT, "f32_accumulation_drift", "fp_sum", [32, 0x3F800001],
+                 dict(bit=[32, 0x3F800000], width=[64, 0x3F800001], number=1.0000001192092896, large=[32, 1 << 32])),
+                (DRIFT, "f16_overflow_nan", "gain_f16", [16, 0x7C00],
+                 dict(bit=[16, 0x7BFF], width=[32, 0x7C00], text="Infinity", sign=[16, 0xFC00])),
+                (FLOATS, "nan_bad", "a", [32, 0x7FC00000],
+                 dict(payload=[32, 0x7FC00001], sign=[32, 0xFFC00000], text="NaN", width=[16, 0x7E00]))]:
+            engine = self.exported(source, model)
+            state = engine["trace"][-1]["state"]
+            assert state[field] == last, state
+            assert answer(source, model, engine)["status"] == "refuted"
+            for name, value in changes.items():
+                state[field] = value
+                assert answer(source, model, engine)["reason"] == "limit: state count", (model, name)
+                print("a float with another", name, "ignored", flush=True)
+        engine = self.exported(FLOATS, "zeros")
+        nodes = engine["certificate"]["nodes"]
+        zeros = sorted((node["Struct"][1][0]["Float"] for node in nodes), key=lambda f: f[1])
+        assert zeros == [[32, 0], [32, 1 << 31]]
+        assert answer(FLOATS, "zeros", engine)["status"] == "verified-full"
+        minus = next(node["Struct"][1] for node in nodes if node["Struct"][1][0]["Float"][1])
+        for name, value in dict(sign=[32, 0], width=[64, 1 << 63], number=-0.0).items():
+            minus[0] = {"Float": value}
+            assert answer(FLOATS, "zeros", engine)["reason"] == "limit: state count", name
+            print("a zero with another", name, "ignored", flush=True)
+        # The report of an ordinary check has numbers for floats, so it is no hint here.
+        (self.home / "drift.json").write_text(json.dumps(self.report(DRIFT, "f32_accumulation_drift")))
+        assert run(DRIFT, "f32_accumulation_drift", "unverified", CONSENT, HINT,
+                   str(self.home / "drift.json"))["reason"].startswith("hint rejected: ")
+        # Past the reader, the kernel compares every bit.
+        job, inputs = self.job("float-bit", DRIFT, "f32_accumulation_drift")
+        cert = (job / "cert.json").read_text()
+        assert cert.count(str(0x3F800001)) == 1
+        (job / "cert.json").write_text(cert.replace(str(0x3F800001), str(0x3F800002)))
+        try:
+            check.prove(self.lean, self.lib, job, inputs)
+        except check.Refusal as error:
+            failed = re.fullmatch(r"(Part\d+|Verify) failed", str(error))
+            assert failed and "(kernel)" in (job / f"{failed[1]}.log").read_text(), error
+        else:
+            raise AssertionError("another bit")
+
+    def unproved(self, name: str, job: Path, inputs: dict) -> None:
+        try:
+            check.prove(self.lean, self.lib, job, inputs)
+        except check.Refusal as error:
+            assert re.fullmatch(r"(Leaf\d+|Verify) failed", str(error)), error
+            print(name, "rejected:", error, flush=True)
+        else:
+            raise AssertionError(name)
+
     def registry(self) -> None:
         """Every row names a source of this checkout by its present bytes, and hints that exist."""
         lines = [line.split("\t") for line in (check.HERE / "symbolic.tsv").read_text().splitlines()]
@@ -1856,7 +2147,8 @@ def main(binary: Path, dump: Path) -> None:
                   exercise.maps, exercise.map_sources, exercise.map_traces, exercise.map_boundary, exercise.map_slices,
                   exercise.slots, exercise.held_slots, exercise.spans, exercise.held_spans, exercise.induction,
                   exercise.collisions, exercise.symbolic_boundary, exercise.symbolic_steps, exercise.registry, exercise.state_sets,
-                  exercise.constrained_sets, exercise.cap]
+                  exercise.constrained_sets, exercise.cap, exercise.handlers, exercise.assumptions,
+                  exercise.generics, exercise.floats]
         # Groups share only the sealed library and the budgets. The last two controls change those.
         with ThreadPoolExecutor(5) as pool:
             for group in [pool.submit(g) for g in groups]:

@@ -16,27 +16,44 @@ that depends on either.
 namespace F0.V11.Hint
 open Lean Fast
 
-/-- Values of `spock check --certificate`, which carry tags. -/
-partial def value (j : Json) : Except String V := do
+/-- Values of `spock check --certificate`, which carry tags, against their declared type. A float is
+`[width, bits]`, and another width than the declared one is refused. -/
+partial def value (env : Env) (t : Ty) (j : Json) : Except String V := do
   let .obj fields := j | throw "engine value"
   let [(tag, x)] := fields.toList | throw "engine value"
-  let all := fun (j : Json) => do (← j.getArr?).toList.mapM value
-  match tag, x with
-  | "Bool", .bool b => pure (.bool b)
-  | "Int", .num ⟨z, 0⟩ => pure (.int z)
-  | "Atom", .arr #[_, i] => pure (.con (← fromJson? i) [])
-  | "Ctor", .arr #[_, i, vs] => pure (.con (← fromJson? i) (← all vs))
-  | "Struct", .arr #[_, vs] => pure (.con 0 (← all vs))
-  | "Tuple", vs => pure (.con 0 (← all vs))
-  | "Set", vs => pure (.list (← all vs))
-  | "Seq", vs => pure (.list (← all vs))
-  | "Map", .arr entries => .list <$> entries.toList.mapM fun
-    | .arr #[k, v] => do pure (.con 0 [← value k, ← value v])
+  let all := fun (t : Ty) (j : Json) => do (← j.getArr?).toList.mapM (value env t)
+  let row := fun (ts : List Ty) (j : Json) => do
+    let js := (← j.getArr?).toList
+    unless ts.length == js.length do throw "arity"
+    (ts.zip js).mapM fun (t, j) => value env t j
+  let payload := fun (d i : Nat) (j : Json) => do
+    let some fs := nth (← typed (signature env d)) i | throw "constructor"
+    row (fs.map (·.2)) j
+  match t, tag, x with
+  | .bool, "Bool", .bool b => pure (.bool b)
+  | .int, "Int", .num ⟨z, 0⟩ | .nat, "Int", .num ⟨z, 0⟩ | .range .., "Int", .num ⟨z, 0⟩ => pure (.int z)
+  | .float w, "Float", j => readFloat w j
+  | .rat, "Rational", j => do
+    pure (.con 0 [.int (← j.getObjValAs? Int "num"), .int (← j.getObjValAs? Int "den")])
+  | .opt _, "Ctor", .arr #[_, .num 0, vs] => do pure (.con 0 (← row [] vs))
+  | .opt t, "Ctor", .arr #[_, .num 1, vs] => do pure (.con 1 (← row [t] vs))
+  | .res t _, "Ctor", .arr #[_, .num 0, vs] => do pure (.con 0 (← row [t] vs))
+  | .res _ e, "Ctor", .arr #[_, .num 1, vs] => do pure (.con 1 (← row [e] vs))
+  | .data _, "Atom", .arr #[_, i] => pure (.con (← fromJson? i) [])
+  | .data d, "Ctor", .arr #[_, i, vs] => do
+    let i ← fromJson? i
+    pure (.con i (← payload d i vs))
+  | .data d, "Struct", .arr #[_, vs] => do pure (.con 0 (← payload d 0 vs))
+  | .tuple ts, "Tuple", vs => do pure (.con 0 (← row ts vs))
+  | .set t, "Set", vs | .seq t, "Seq", vs => do pure (.list (← all t vs))
+  | .map k v, "Map", .arr entries => .list <$> entries.toList.mapM fun
+    | .arr #[a, b] => do pure (.con 0 [← value env k a, ← value env v b])
     | _ => throw "map entry"
-  | _, _ => throw s!"engine value {tag}"
+  | _, _, _ => throw s!"engine value {tag}"
 
-def engineStates (j : Json) : Except String (List V) := do
-  (← (← (← j.getObjVal? "certificate").getObjVal? "nodes").getArr?).toList.mapM value
+def engineStates (g : Surface.Graph) (m : String) (j : Json) : Except String (List V) := do
+  let (env, t) ← stateType g m
+  (← (← (← j.getObjVal? "certificate").getObjVal? "nodes").getArr?).toList.mapM (value env t)
 
 /-- The slot of every state, in table order. -/
 partial def number (low bit : Nat) : Tree → List (V × Nat)
@@ -48,7 +65,7 @@ of initial states and the milliseconds that a sample of states took. -/
 def writeTable (graph model engine : String) : IO UInt32 := do
   let c ← load graph model
   let p := c.base
-  let states ← IO.ofExcept (Json.parse (← IO.FS.readFile engine) >>= engineStates)
+  let states ← IO.ofExcept (Json.parse (← IO.FS.readFile engine) >>= engineStates (← graphFile graph) model)
   let states := (states.toArray.qsort fun v w => v.cmp w == .lt).toList
   let cert : Certificate := ⟨model, none, states⟩
   IO.FS.writeFile "cert.json" (cert.toJson.compress ++ "\n")
@@ -76,10 +93,8 @@ where
       String.intercalate "," (excluded.map (fun (k, i) => s!"{k}@{i}") ++
         pending.map fun (i, a, b) => s!"refines@{i}:{path a}:{path b}")
 
-/-- `slots <graph> <model> <depth> <first> <count>` writes the hints of some slices, and with
-the first slice those of the initial states. -/
-def writeSlots (graph model : String) (depth first count : Nat) : IO UInt32 := do
-  let c ← writeTable.load graph model
+/-- The hints of some slices of `cert.json`, and with the first slice those of the initial states. -/
+def writeSlotsOf (c : Context) (depth first count : Nat) : IO Unit := do
   let p := c.base
   let all := build (← certificate "cert.json").states
   let seats := number 0 1 all
@@ -104,6 +119,10 @@ def writeSlots (graph model : String) (depth first count : Nat) : IO UInt32 := d
       | .leaf => throw (.userError "separator")
     let hints : Hints := { count := states.length, slots := ← states.mapM hint, after }
     IO.FS.writeFile s!"slots_{at_}.json" (toJson hints).compress
+
+/-- `slots <graph> <model> <depth> <first> <count>` does so for a model of an exported graph. -/
+def writeSlots (graph model : String) (depth first count : Nat) : IO UInt32 := do
+  writeSlotsOf (← writeTable.load graph model) depth first count
   return 0
 
 /-- `trace <graph> <model> <report.json>` writes the engine's trace as `cert.json` and the place

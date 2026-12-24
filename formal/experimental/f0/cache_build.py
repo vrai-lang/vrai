@@ -78,13 +78,19 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/census/induction", "CanonicalInduction"),
     ),
     "v11": (
-        ("frontend/v11", "V11Value V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain "
+        ("frontend/v11", "V11Value V11Float V11FloatRound V11FloatWider V11FloatCodec V11FloatLiteral V11FloatWire "
+                         "V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain "
                          "V11ConstrainCert V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Refuse "
-                         "V11Step V11StepCert V11StepQuote V11Refine V11RefineCert V11RefineQuote V11RefineSearch"),
-        ("frontend/statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11"),
+                         "V11Step V11StepCert V11StepQuote V11Refine V11RefineCert V11RefineQuote V11RefineSearch "
+                         "V11Handle V11HandleCommit V11HandleRead V11HandleCert V11HandleQuote V11HandleSearch "
+                         "V11AssumeEval V11Assume V11AssumeCert V11AssumeRules V11AssumeQuote V11AssumeSearch "
+                         "V11Specialize V11SpecializeRead V11SpecializeCert V11SpecializeQuote V11SpecializeSearch"),
+        ("frontend/statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
+                                   "LanguageStatementV11"),
     ),
     "v11-cert": (
-        ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit"),
+        ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
+                                "V11AssumeFast V11AssumeHint"),
     ),
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "

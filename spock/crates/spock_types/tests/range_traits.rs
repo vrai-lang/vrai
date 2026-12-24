@@ -423,7 +423,7 @@ fn an_inferred_parameter_cannot_erase_a_mixed_component() {
         }",
     );
     let error = load_single(&src).unwrap_err();
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-generic-functions") {
         assert_eq!(error, "unsupported generic functions");
         return;
     }
@@ -790,7 +790,7 @@ fn generic_callback_inference_preserves_declared_interfaces() {
         fn apply<T>(x: any Cell<0..3>, f: fn(any Cell<0..3>) -> T) -> T { f(x) }
         impl S { fn probe(&self) -> Bool { apply(self.a, fn(x) { x.v }) }",
     );
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-generic-functions") {
         assert_eq!(load_single(&src).unwrap_err(), "unsupported generic functions");
         return;
     }

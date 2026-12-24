@@ -4,7 +4,7 @@ exercise binary dump:
 
 # Optimized, at spock/target/gate/spock. A debug build spends seconds on a large state set.
 build:
-    cd ../../../../../spock && cargo build --profile gate -p spock-cli --features experimental-source-certificate
+    cd ../../../../../spock && cargo build --profile gate -p spock-cli --features experimental-source-certificate,experimental-generic-functions
 
 # All 294 identities. Absolute path to a feature-enabled binary, fresh output directory.
 corpus binary out cold_workers="4" other_workers="4":
