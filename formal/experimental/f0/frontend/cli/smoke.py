@@ -23,6 +23,12 @@ CONSENT = "--experimental-allow-projection"
 MAPS, EDGES = "maps=5", "edges=7"
 
 
+def need(ok: bool, seen: object) -> None:
+    """A check that PYTHONOPTIMIZE cannot strip, as it strips an assert."""
+    if not ok:
+        raise SystemExit(f"smoke failed: {seen}")
+
+
 def check(binary: str, source: str, model: str, *flags: str) -> dict:
     """What the binary claims, with an exit code that fits the status."""
     command = [binary, "check", source, "--model", model, "--experimental-source-certificate", *flags]
@@ -32,22 +38,23 @@ def check(binary: str, source: str, model: str, *flags: str) -> dict:
     result = record.pop("result")
     print(f"{source} {model} {' '.join(flags)} {perf_counter() - start:.1f}s exit {done.returncode}: "
           f"{json.dumps(result)}", flush=True)
-    assert record == dict(model=model, experimental=True, unsigned=True), record
-    assert done.returncode == {"refuted": 1, "unverified": 15}.get(result["status"], 0), done.returncode
+    need(record == dict(model=model, experimental=True, unsigned=True), record)
+    need(done.returncode == {"refuted": 1, "unverified": 15}.get(result["status"], 0),
+         f"exit {done.returncode} with {result}")
     return result
 
 
 def fair_refinement(binary: str) -> None:
     found = check(binary, FAIRLY, "arrives")
-    assert (found["status"], found["engine"]) == ("verified-full", "finite"), found
-    assert [(e["standing"], e["open"]) for e in found["refinements"]] == [("fair", False)], found
+    need(found["status"] == "verified-full" and found["engine"] == "finite", found)
+    need([(e["standing"], e["open"]) for e in found["refinements"]] == [("fair", False)], found)
 
 
 def wrong_map(binary: str) -> None:
     """With consent, so that the refusal is the step and not a missing permission."""
     found = check(binary, FAIRLY, "wrong_step", CONSENT)
-    assert found["status"] == "refuted", found
-    assert found["failure"] == dict(refinementStep=dict(position=3, index=0)), found
+    need(found["status"] == "refuted", found)
+    need(found["failure"] == dict(refinementStep=dict(position=3, index=0)), found)
 
 
 def steps_and_maps(binary: str) -> None:
@@ -61,14 +68,14 @@ def steps_and_maps(binary: str) -> None:
 
     try:
         full = asked(f"{MAPS} {EDGES}")
-        assert (full["status"], full["engine"]) == ("verified-full", "induction"), full
-        assert full["step_properties"]["names"] == ["at_rest"], full
-        assert [e["open"] for e in full["refinements"]] == [False], full
+        need(full["status"] == "verified-full" and full["engine"] == "induction", full)
+        need(full["step_properties"]["names"] == ["at_rest"], full)
+        need([e["open"] for e in full["refinements"]] == [False], full)
         for alone, lost in ((MAPS, "step_properties"), (EDGES, "refines")):
             found = asked(alone, CONSENT)
             # Projected and not merely "not Full", so that a proof that broke for another reason cannot pass.
-            assert found["status"] == "verified-projected", (alone, found)
-            assert lost in [kind for kind, _ in found["scope"]["omitted"]], (alone, found)
+            need(found["status"] == "verified-projected", (alone, found))
+            need(lost in [kind for kind, _ in found["scope"]["omitted"]], (alone, found))
     finally:
         REGISTRY.write_bytes(kept)
 
