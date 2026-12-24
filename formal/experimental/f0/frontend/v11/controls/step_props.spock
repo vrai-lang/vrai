@@ -33,6 +33,10 @@ impl State {
         self.x <= 4
     }
 
+    fn not_one(self) -> Bool {
+        self.x != 1
+    }
+
     fn below_four(self) -> Bool {
         self.x < 4
     }
@@ -171,6 +175,13 @@ model bad_outside {
     ..climbs;
     invariants = [State::below_four];
     constraints = [State::below_four];
+    step_properties = [State::never_four];
+}
+
+// 1 breaks the invariant, so no trace goes on from it.
+model bad_source {
+    ..climbs;
+    invariants = [State::not_one];
     step_properties = [State::never_four];
 }
 

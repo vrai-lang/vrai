@@ -487,6 +487,8 @@ SOURCES += [
 CLIMBS = "    step_properties = [State::rises];\n}\n\n// Holds: no property"
 
 
+# The shared validator refuses all of these before v1.1 reads the setting. `listing_checks` in
+# V11StepControls.lean asks the reader of the setting by itself.
 def owed(name: str, setting: str, why: str = "invalid or unsupported: step_properties") -> tuple:
     return (name, CONTROLS / "step_props.spock", "climbs", CLIMBS,
             CLIMBS.replace("step_properties = [State::rises];", setting), why)

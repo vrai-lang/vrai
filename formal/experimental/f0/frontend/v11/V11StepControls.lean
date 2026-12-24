@@ -40,6 +40,7 @@ def falseFirst : StepContext := steps% "step_props.json" "false_first"
 def badState : StepContext := steps% "step_props.json" "bad_state"
 def badOutside : StepContext := steps% "step_props.json" "bad_outside"
 def unanswered : StepContext := steps% "step_props.json" "unanswered"
+def badSource : StepContext := steps% "step_props.json" "bad_source"
 def tooWide : StepContext := steps% "step_props.json" "too_wide"
 def wideLast : StepContext := steps% "step_props.json" "wide_last"
 def free : StepContext := steps% "step_props.json" "free"
@@ -65,6 +66,7 @@ theorem badOutsideBound : BoundS subject "bad_outside" unread badOutside :=
   ⟨kernel_rfl%, kernel_rfl%⟩
 theorem unansweredBound : BoundS subject "unanswered" unread unanswered :=
   ⟨kernel_rfl%, kernel_rfl%⟩
+theorem badSourceBound : BoundS subject "bad_source" unread badSource := ⟨kernel_rfl%, kernel_rfl%⟩
 theorem tooWideBound : BoundS subject "too_wide" unread tooWide := ⟨kernel_rfl%, kernel_rfl%⟩
 theorem wideLastBound : BoundS subject "wide_last" unread wideLast := ⟨kernel_rfl%, kernel_rfl%⟩
 theorem freeBound : BoundS subject "free" .full free := ⟨kernel_rfl%, kernel_rfl%⟩
@@ -238,7 +240,8 @@ theorem first_listed :
 theorem gap_silent :
     (tooWide.judge (step 0 1) matches .gap _) = true ∧
     (wideLast.judge (step 1 4) matches .gap _) = true ∧
-    wideLast.table.holds 8 [at' 1, at' 4] = .ok false := by decide +kernel
+    wideLast.table.scan (step 1 4) (wideLast.properties.take 1) = .ok (some (.stepPropertyFalse 0)) := by
+  decide +kernel
 
 theorem gap_no_safe : ¬ SafeS subject "too_wide" unread := by
   rintro ⟨s, b, safe⟩
@@ -303,7 +306,45 @@ theorem trace_refused :
     falling.judge (step 1 4) = .ok (some (.stepPropertyFalse 0)) ∧
     brokenS falling [at' 4, at' 1, at' 0] (.stepPropertyFalse 0) = false := by decide +kernel
 
+/-- The check only refuses to say. These two traces are no violation, by what a violation is. The step
+from 0 to 1 fails already, so the one from 1 to 4 is not the first. -/
+theorem earlier_step {f} : ¬ falling.Violation [at' 4, at' 1, at' 0] f := by
+  intro w
+  have := w.quiet.1
+  rw [show falling.judge ⟨at' 0, at' 1⟩ = .ok (some (.stepPropertyFalse 0)) by decide +kernel] at this
+  cases this
+
+/-- 1 breaks the invariant, so a trace may not go through it. The step from 2 is a counterexample. -/
+theorem earlier_state {f} : ¬ badSource.Violation [at' 4, at' 1, at' 0] f ∧
+    badSource.Violation [at' 4, at' 2, at' 0] (.stepPropertyFalse 0) := by
+  refine ⟨fun w => ?_, brokenS_sound kernel_rfl%⟩
+  have := w.clean (at' 1) (by simp)
+  rw [show badSource.context.base.diagnostic (at' 1) = .ok (some (.predicateFalse 0)) by
+    decide +kernel] at this
+  cases this
+
 /-! ## The program is that of the source -/
+
+/-- What `listing` makes of a model of `subject` whose step property setting has the value of another
+setting. The validator refuses such a source before `listing` sees it, so this goes around it. -/
+def relisted (m key : String) : Except String (Option Listing) :=
+  match prepare subject m with
+  | .error e => .error e
+  | .ok (p, _) =>
+    match p.view.metadata.excluded.find? (isStepSetting ·.1),
+        p.view.metadata.checked.find? (sets [key] ·.1) with
+    | some (.set k _ s, i), some (.set _ v _, _) =>
+      listing { p with view := { p.view with metadata :=
+        { p.view.metadata with excluded := [(.set k v s, i)] } } } m
+    | _, _ => .error "no such setting"
+
+/-- `listing` checks each signature itself: it takes a predicate of two states and refuses one of a
+single state. -/
+theorem listing_checks :
+    relisted "outside_step" "step_constraints" = .ok (some ⟨3, ["never_four"]⟩) ∧
+    relisted "climbs" "invariants" = .error "method signature" ∧
+    relisted "outside" "constraints" = .error "method signature" :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
 
 /-- Leaving a property out, putting them in another order or running another function gives something
 that `readS` does not. -/

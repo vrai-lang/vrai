@@ -35,6 +35,7 @@ STEPS = {
     "unanswered": ("error", None, [0, 3]),
     "bad_state": ("invariant", "below_four", [0, 1, 4]),
     "bad_outside": ("invariant", "below_four", [0, 1, 4]),
+    "bad_source": ("invariant", "not_one", [0, 1]),
     # v1.1 has a gap on these two, so it says nothing.
     "too_wide": ("ok", None, []), "wide_last": ("step_property", "never_four", [0, 1, 4]),
 }

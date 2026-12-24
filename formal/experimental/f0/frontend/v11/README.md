@@ -336,14 +336,17 @@ terminal state, a certificate that stops at one, and a program without the
 predicate. It also shows that no claim can leave out an empty list or
 `rankings`. Each is refuted by a theorem. `V11StepControls.lean` does this for
 step properties: a step that stutters, one to an excluded state, two steps to one
-state, the two states swapped, a wrong slot, and false, fault and gap.
+state, the two states swapped, a wrong slot, an earlier failure on the trace, and
+false, fault and gap. The changed sources with a malformed `step_properties` test
+the shared validator, which refuses them first. `listing_checks` tests v1.1's own
+check of the signatures.
 
 The corpus does not reach every corner of the language. `edges` runs the
 search and the Rust engine on 289 small models of overflow, division signs,
 `Nat` boundaries, shadowing, imports, guards, choice, deadlock, terminal states,
 constraints, omitted settings,
 strings, floats and the order of values. The search reads no step property, so for
-the 18 models of `controls/step_props.spock` `edges` compares the engine with a
+the 19 models of `controls/step_props.spock` `edges` compares the engine with a
 table, and `V11StepControls.lean` proves the v1.1 side.
 
 Earlier versions gave false `Safe` results that no corpus identity exposed.
