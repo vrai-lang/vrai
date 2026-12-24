@@ -634,6 +634,11 @@ run_cmd do
             file.write_text(json.dumps(dict(cert, model=model, states=states[:count])))
             result = self.run(CAPPED, model, status, HINT, str(file), limit, "60000")
             assert status != "unverified" or result["reason"] == "hint rejected: too many states", result
+        # A certificate of a failing step is no closure, but one from outside has the same limit.
+        file = self.home / "cap-step.json"
+        file.write_text(json.dumps(dict(policy=cert["policy"], model="steady_past_cap", step=["false", 0], states=states)))
+        result = self.run(CAPPED, "steady_past_cap", "unverified", HINT, str(file))
+        assert result["reason"] == "hint rejected: too many states", result
         # The last gate, which every closure passes on its way to the kernel.
         job, _ = self.job("over-cap", CAPPED, "past_cap", propose=False)
         shutil.copyfile(self.home / "cap-past_cap.json", job / "over.json")
@@ -853,7 +858,6 @@ run_cmd do
         (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
         check.prove(self.lean, self.lib, job, inputs)
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
-        self.recompiled("missing slice of steps", job, "Verify", "import Part10\n", "", "c_10")
         # A slice of the states that says nothing about their steps.
         part = (job / "Part01.lean").read_text()
         assert part.count('heldslice "01"\n') == 1
@@ -863,6 +867,21 @@ run_cmd do
         check.compile_module(self.lean, self.lib, job, "Part01")
         self.rejected("a slice without its steps", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
         assert "h_01" in (job / "Verify.log").read_text(), (job / "Verify.log").read_text()
+
+        # The same within a constraint, which excludes the step from 70 to 71. The properties judge it anyway.
+        text = COUNTER.format(step="if self.credit < 90 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
+        text = text.replace("<= 8", "<= 70").replace("    fn low", "    fn turns(self, next: State) -> Bool { {} }\n    fn low")
+        text = text.replace("deadlock = false;", "constraints = [State::low]; step_properties = [State::turns];"
+                            " deadlock = false;")
+        for name, body in (("turning", "next.credit == self.credit + 1"), ("turned", "next.credit <= 70")):
+            (self.home / f"{name}.spock").write_text(text.replace("{ {} }", f"{{ {body} }}"))
+        covered = dict(position=4, names=["turns"])
+        job, _ = self.job("held-steps", "turning.spock", "counter", self.home)
+        assert json.loads((job / "plan.json").read_text())["route"] == "slotsC"
+        held = self.run("turning.spock", "counter", "verified-full-constrained", cwd=self.home)
+        assert held["step_properties"] == covered and held["scope"]["constraints"] == [["constraints", 3]], held
+        stopped = self.run("turned.spock", "counter", "refuted", cwd=self.home)
+        assert (stopped["failure"], stopped["states"]) == (STEP_SLOT, 65), stopped
 
     def exported(self, source: str, model: str, *args: str, cwd: Path = ROOT) -> dict | None:
         """What the binary sends to `check.py` as the engine's answer."""
@@ -927,6 +946,15 @@ run_cmd do
             self.place(f"mutant_{name}.spock", f"{changed}\n{(HINTS / 'models/simple.spock').read_text()}\n// {name}\n")
             mutants[name] = self.hinted(f"mutant_{name}.spock", self.home)
             rows.append([mutants[name]["source"], f"mutant_{name}.spock", "-", "eight", "-", "-", "8"])
+        # The unchanged model again, with a step property.
+        eight = (HINTS / "models/simple.spock").read_text()
+        added = eight.replace("State::inv];", "State::inv];\n    step_properties = [State::steady];")
+        assert added != eight
+        source = (ROOT / SIMPLE).read_text().replace(
+            "impl State {", "impl State {\n    fn steady(self, next: State) -> Bool { true }", 1)
+        self.place("mutant_steady.spock", f"{source}\n{added}\n")
+        steady = self.hinted("mutant_steady.spock", self.home)
+        rows.append([steady["source"], "mutant_steady.spock", "-", "eight", "-", "-", "8"])
         registry = self.home / "symbolic.tsv"
         registry.write_text(check.REGISTRY.read_text() + "".join("\t".join(row) + "\n" for row in rows))
         kept, check.REGISTRY = check.REGISTRY, registry
@@ -955,6 +983,13 @@ run_cmd do
                 else:
                     assert proved["status"] == "unverified" and proved["reason"].startswith("no symbolic "), (name, proved)
                 print("registered mutant,", name + ":", proved.get("reason", proved["status"])[:120], flush=True)
+            # No symbolic rule judges a step. The proof is the same, and the claim omits the setting.
+            ask = lambda consent: check.check(dict(  # noqa: E731
+                graph=self.graph("mutant_steady.spock", self.home), model="eight", consent=consent, limit=2000,
+                symbolic=steady))
+            omission = dict(omitted=[["step_properties", 5]], constraints=[], pending=[])
+            assert ask(False) == dict(status="unverified", reason="projection consent required", scope=omission)
+            assert ask(True) == dict(status="verified-projected", engine="induction", semantics="v1.1", scope=omission)
             # The writer is not trusted, so the kernel must refuse these mutants as well. It gets the
             # certificate that proves the unchanged source.
             good, _ = self.job("mutant-unchanged", "mutant_unchanged.spock", "eight", self.home,

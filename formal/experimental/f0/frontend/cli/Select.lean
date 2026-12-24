@@ -66,7 +66,8 @@ def slots (model : String) (depth first count : Nat) : IO Unit := do
   try discard <| F0.V11.Hint.writeSlots "graph.json" model depth first count
   catch e => refuse s!"no closure: {e}"
 
-/-- Every closure and every trace leaves through here, so the cap holds for all of them. -/
+/-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
+    state. A trace is no closure and has no cap. -/
 def certify (scope : Report.Scope) (cert : Certificate) (ms : Nat)
     (steps : Option F0.V11.Listing := none) : IO Unit := do
   let n := cert.states.length
@@ -216,6 +217,7 @@ def replay (s : Subject) (limit : Nat) (hint found : Json) (narrower : String â†
       else if (hint.getObjVal? "step").isOk then pure do
         let cert â† StepCertificate.ofJson hint
         unless cert.model == s.model do throw "another model"
+        if cert.states.length > replayable then throw "too many states"
         return .step cert
       -- Without a search there is no time to go by. Two milliseconds a state is typical.
       else pure ((certificate s.model replayable hint).map fun cert => .states cert (2 * cert.states.length))

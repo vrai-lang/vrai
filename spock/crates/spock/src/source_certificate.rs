@@ -402,6 +402,20 @@ fn accounted(result: &Disposition, expected: &[&str]) -> bool {
     };
     let omitted =
         scope.is_some_and(|scope| scope.omitted.iter().any(|(name, _)| name == "step_properties"));
+    // A step can only fail in a listed place of a covered setting.
+    let failing = match result {
+        Disposition::Refuted { failure, .. } => {
+            failure.get("stepPropertyFalse").or_else(|| failure.get("stepPropertyFault"))
+        }
+        _ => None,
+    };
+    let placed = failing.is_none_or(|step| {
+        let slot = step["slot"].as_u64().and_then(|slot| usize::try_from(slot).ok());
+        covered.as_ref().zip(slot).is_some_and(|(steps, slot)| slot < steps.names.len())
+    });
+    if !placed {
+        return false;
+    }
     match covered {
         Some(steps) => {
             !omitted
@@ -615,7 +629,32 @@ mod tests {
             },
             step_properties,
         };
+        let refuted = |step_properties, omitted: &[&str], failure| Disposition::Refuted {
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope: Scope {
+                omitted: omitted.iter().map(|name| (name.to_string(), 5)).collect(),
+                ..scope()
+            },
+            step_properties,
+            failure,
+            states: 3,
+        };
         let expected = ["State::kept", "State::turns"];
+        // A failing step has its place in the setting. A failing state needs none.
+        for (kind, slot, placed) in [
+            ("stepPropertyFalse", 1, true),
+            ("stepPropertyFault", 0, true),
+            ("stepPropertyFalse", 2, false),
+            ("stepPropertyFault", 7, false),
+            ("predicateFalse", 7, true),
+        ] {
+            let failure = json!({ kind: { "slot": slot } });
+            let result = refuted(steps(&["kept", "turns"]), &[], failure.clone());
+            assert_eq!(accounted(&result, &expected), placed, "{kind} {slot}");
+            let left_out = refuted(None, &["step_properties"], failure);
+            assert_eq!(accounted(&left_out, &expected), kind == "predicateFalse", "{kind} {slot}");
+        }
         assert!(accounted(&full(steps(&["kept", "turns"])), &expected));
         assert!(accounted(&full(None), &[]) && accounted(&full(steps(&[])), &[]));
         assert!(accounted(&projected(None, &["step_properties"]), &expected));
