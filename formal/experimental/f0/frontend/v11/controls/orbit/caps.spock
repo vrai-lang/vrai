@@ -1,0 +1,89 @@
+// State sets on both sides of the cap of 2000 concrete states. Representatives alone never reach it.
+
+type Item;
+const LEVELS: Int;
+const HOLD: Int;
+const LAST: Int;
+
+struct State {
+    level: Map<Item, Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { level: { i -> 0 for i: Item } }
+    }
+
+    action raise(self) -> State {
+        any i: Item {
+            require self.level[i] + 1 < LEVELS;
+            Self { level: self.level.update(i, self.level[i] + 1) }
+        }
+    }
+
+    fn low(self) -> Bool {
+        all i: Item { self.level[i] < LEVELS }
+    }
+}
+
+struct Lane {
+    on: Option<Item>,
+    at: Int,
+}
+
+impl Lane {
+    action start() -> Lane {
+        Lane { on: None, at: 0 }
+    }
+
+    // Two states for each step after HOLD, one for each of the two items.
+    action go(self) -> Lane {
+        require self.at < LAST;
+        any i: Item {
+            require self.on == None || self.on == Some(i);
+            Self { on: if self.at < HOLD { None } else { Some(i) }, at: self.at + 1 }
+        }
+    }
+
+    fn bounded(self) -> Bool {
+        self.at <= LAST
+    }
+}
+
+// 6^4 = 1296 states.
+model within {
+    type Item = {a, b, c, d};
+    const LEVELS = 6;
+    const HOLD = 0;
+    const LAST = 0;
+    init = State::init;
+    next = State::raise;
+    invariants = [State::low];
+    deadlock = false;
+    symmetry = [Item];
+}
+
+// 7^4 = 2401 states of 210 orbits.
+model beyond {
+    ..within;
+    const LEVELS = 7;
+}
+
+// 2 + 2 * 999 = 2000 states of 1001 orbits.
+model exactly {
+    type Item = {a, b};
+    const LEVELS = 1;
+    const HOLD = 1;
+    const LAST = 1000;
+    init = Lane::start;
+    next = Lane::go;
+    invariants = [Lane::bounded];
+    deadlock = false;
+    symmetry = [Item];
+}
+
+// 1 + 2 * 1000 = 2001 states of 1001 orbits.
+model one_more {
+    ..exactly;
+    const HOLD = 0;
+}

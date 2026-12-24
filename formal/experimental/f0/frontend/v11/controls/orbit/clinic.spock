@@ -1,0 +1,64 @@
+// Tables, sequences, comprehensions and quantifiers over a symmetric type.
+
+type Patient;
+
+type Phase = | Out | Waiting | Seen(Bool)
+
+struct State {
+    phase: Map<Patient, Phase>,
+    queue: Seq<Patient>,
+}
+
+impl State {
+    action init() -> State {
+        State { phase: { p -> Out for p: Patient }, queue: [] }
+    }
+
+    action arrive(self) -> State {
+        any p: Patient {
+            require self.phase[p] == Out;
+            Self { phase: self.phase.update(p, Waiting), queue: self.queue.push(p) }
+        }
+    }
+
+    action call(self) -> State {
+        require !self.queue.is_empty();
+        let p = self.queue.head();
+        any well: Bool {
+            Self { phase: self.phase.update(p, Seen(well)), queue: self.queue.tail() }
+        }
+    }
+
+    action next(self) -> State {
+        any { self.arrive(), self.call() }
+    }
+
+    fn waiting(self) -> Set<Patient> {
+        { p for p: Patient if self.phase[p] == Waiting }
+    }
+
+    fn queued(self) -> Bool {
+        self.waiting().len() == self.queue.len()
+            && all p in self.waiting() { exists q: Patient { q == p && !self.gone(q) } }
+    }
+
+    fn gone(self, p: Patient) -> Bool {
+        match self.phase[p] {
+            Seen(_) => true,
+            Out | Waiting => false,
+        }
+    }
+
+    fn all_known(self) -> Bool {
+        self.phase.keys() == { p for p: Patient }
+    }
+}
+
+model clinic {
+    type Patient = {ada, bea, cy};
+    init = State::init;
+    next = State::next;
+    invariants = [State::queued, State::all_known];
+    deadlock = false;
+    symmetry = [Patient];
+}
