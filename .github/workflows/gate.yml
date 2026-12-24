@@ -537,9 +537,9 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
-  # Heavy 14-model benchmark (sharded 2x7): runs in merge_group and on pushes to main
-  # (plus nightly.yml and workflow_dispatch). Decoupled from spock-bins so upstream and
-  # head build immediately in parallel instead of waiting for corpus dumpers.
+  # Heavy 14-model benchmark: runs in merge_group and on pushes to main (plus nightly.yml
+  # and workflow_dispatch). Decoupled from spock-bins so upstream and head build immediately
+  # in parallel instead of waiting for corpus dumpers.
   spock-perf:
     needs: changes
     if: github.event_name != 'pull_request' && needs.changes.outputs.spock-perf == 'true'
@@ -589,12 +589,12 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
-  # Cold experimental fragment build: runs in merge_group and on pushes to main when
-  # fragment inputs changed (plus unconditional nightly schedule + workflow_dispatch in
-  # fragment.yml), avoiding 18-21m cold Lean builds on pull_request and non-fragment MQ entries.
+  # Cold experimental fragment build: runs on pushes to main when fragment inputs changed
+  # (plus unconditional nightly schedule + workflow_dispatch in fragment.yml), avoiding
+  # 18-21m cold Lean builds on pull_request and merge_group.
   fragment:
     needs: changes
-    if: github.event_name != 'pull_request' && needs.changes.outputs.fragment == 'true' && (github.event_name != 'merge_group' || !needs.changes.outputs.fragment-reuse)
+    if: github.event_name == 'push' && needs.changes.outputs.fragment == 'true'
     # The scan reads job logs and the build pulls the pinned GHCR image.
     permissions:
       contents: read
@@ -613,14 +613,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
-      # A skip needs independent evidence on a fresh runner. The checkout
-      # provides both trees, and only the base classifier runs here.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        if: github.event_name == 'merge_group' && needs.changes.outputs.fragment == 'true' && needs.fragment.result == 'skipped'
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Verify exact fragment build or queue input equality and all suite results
+      - name: Verify exact fragment build on main pushes and all suite results
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_NO_REPLACE_OBJECTS: "1"
@@ -631,15 +624,11 @@ jobs:
         run: |
           set -eo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$NEEDS" | jq -e --arg head "$EXPECTED" --arg event "$EVENT" --arg base "$BASE" '
+          echo "$NEEDS" | jq -e --arg head "$EXPECTED" --arg event "$EVENT" '
             ($head | test("^[0-9a-f]{40}$")) and
-            (($event == "pull_request" and (.fragment.result == "skipped" or (.fragment.result == "success" and .fragment.outputs.checked == $head))) or
-              ($event != "pull_request" and .changes.outputs["fragment"] == "false" and .fragment.result == "skipped") or
-              (.fragment.result == "success" and .fragment.outputs.checked == $head) or
-              ($event == "merge_group" and .changes.outputs["fragment"] == "true" and .fragment.result == "skipped" and
-               ($base | test("^[0-9a-f]{40}$")) and
-               (.changes.outputs["fragment-reuse"] // "" |
-                test("^" + $base + ":" + $head + ":[1-9][0-9]*$")))) and
+            (($event != "push" and (.fragment.result == "skipped" or (.fragment.result == "success" and .fragment.outputs.checked == $head))) or
+              ($event == "push" and .changes.outputs["fragment"] == "false" and .fragment.result == "skipped") or
+              (.fragment.result == "success" and .fragment.outputs.checked == $head)) and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and
             .changes.result == "success" and
@@ -649,14 +638,6 @@ jobs:
               (.changes.outputs["spec-freeze"] == "true" and .["spec-freeze"].result == "success")) and
             all(.[]; .result == "success" or .result == "skipped")
           ' > /dev/null
-          fragment_result=$(jq -er '.fragment.result' <<< "$NEEDS")
-          fragment_changed=$(jq -r '.changes.outputs["fragment"] // ""' <<< "$NEEDS")
-          if [[ "$EVENT" == merge_group && "$fragment_changed" == true && "$fragment_result" == skipped ]]; then
-            test "$GITHUB_SHA" = "$EXPECTED"
-            proof=$(jq -er '.changes.outputs["fragment-reuse"]' <<< "$NEEDS")
-            git cat-file blob "$BASE:ci/fragment_inputs.py" > "$RUNNER_TEMP/fragment_inputs.py"
-            python3 -I "$RUNNER_TEMP/fragment_inputs.py" verify "$proof"
-          fi
 
   # Records each suite that ran and passed, so a later run on the same inputs skips it
   # (ci/memo.py). Not a need of `required`: a failed upload costs a rerun, never a merge.

@@ -1,7 +1,7 @@
 # The complete build uses the same file set as the queue input comparison.
 name: experimental-fragment
 on:
-  # Nightly on main, by hand for debugging, and from Gate for merge_group / pushes to main.
+  # Nightly on main, by hand for debugging, and from Gate for pushes to main.
   schedule:
     - cron: "0 8 * * *"
   workflow_dispatch:

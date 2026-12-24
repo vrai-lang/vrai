@@ -91,27 +91,25 @@ class FragmentGate(unittest.TestCase):
     def test_no_missing_or_skipped_fragment(self):
         for result in (None, "skipped", "pending", "in_progress", "failure", "cancelled"):
             with self.subTest(result=result):
-                self.assertFalse(self.required(result))
+                self.assertFalse(self.required(result, event="push"))
 
-    def test_fragment_may_skip_on_pull_request_or_non_fragment_merge_group(self):
+    def test_fragment_may_skip_on_pull_request_merge_group_or_non_fragment_push(self):
         self.assertTrue(self.required("skipped", event="pull_request", frag_changed="true"))
         self.assertTrue(self.required("skipped", event="pull_request", frag_changed="false"))
+        self.assertTrue(self.required("skipped", event="merge_group", frag_changed="true"))
         self.assertTrue(self.required("skipped", event="merge_group", frag_changed="false"))
         self.assertTrue(self.required("skipped", event="push", frag_changed="false"))
         # A failed fragment still blocks required on any event.
         self.assertFalse(self.required("failure", event="pull_request", frag_changed="false"))
         self.assertFalse(self.required("failure", event="merge_group", frag_changed="false"))
+        self.assertFalse(self.required("failure", event="push", frag_changed="false"))
 
-    def test_unverified_queue_proof_cannot_replace_a_skipped_build(self):
+    def test_unverified_queue_proof_cannot_replace_a_skipped_build_on_main_push(self):
         proof = f"{OTHER}:{HEAD}:123"
-        self.assertFalse(self.required("skipped", reuse=proof))
-        for event in ("push", "workflow_dispatch"):
-            self.assertFalse(self.required("skipped", event=event, reuse=proof))
+        self.assertFalse(self.required("skipped", event="push", reuse=proof))
         for result in (None, "failure", "cancelled"):
-            self.assertFalse(self.required(result, reuse=proof))
-        for stale in (f"{HEAD}:{HEAD}:123", f"{OTHER}:{OTHER}:123", f"{OTHER}:{HEAD}:", "true"):
-            self.assertFalse(self.required("skipped", reuse=stale))
-        self.assertFalse(self.required("skipped", reuse=proof, other="failure"))
+            self.assertFalse(self.required(result, event="push", reuse=proof))
+        self.assertFalse(self.required("skipped", event="push", reuse=proof, other="failure"))
 
     def test_no_empty_or_stale_success(self):
         for sha in ("", OTHER):
