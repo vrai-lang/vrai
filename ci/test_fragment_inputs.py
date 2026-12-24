@@ -104,7 +104,7 @@ class FragmentInputs(unittest.TestCase):
     def workflow(self, script, head, run_id):
         proof = f"{self.base}:{head}:{run_id}"
         needs = {"changes": {"result": "success", "outputs": {
-                     "spec-freeze": "false", "fragment-reuse": proof}},
+                     "spec-freeze": "false", "fragment": "true", "fragment-reuse": proof}},
                  "fragment": {"result": "skipped"}}
         env = dict(os.environ, BASE=self.base, GITHUB_SHA=head, EXPECTED=head, EVENT="merge_group",
                    NEEDS=json.dumps(needs), GITHUB_OUTPUT=str(Path("output").resolve()),

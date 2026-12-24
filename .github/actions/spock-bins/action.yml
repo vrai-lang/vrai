@@ -31,20 +31,29 @@ runs:
           spock/target/release/examples/walk_dump
         key: ${{ steps.key.outputs.key }}
     - if: steps.restore.outputs.cache-hit != 'true'
+      name: install Rust 1.97 toolchain
+      shell: bash
+      run: rustup toolchain install 1.97 --profile minimal
+    - if: steps.restore.outputs.cache-hit != 'true'
       uses: Swatinem/rust-cache@v2
+      env:
+        RUSTUP_TOOLCHAIN: "1.97"
       with:
         workspaces: spock
         key: spock-bins
+        shared-key: spock-bins
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - if: steps.restore.outputs.cache-hit != 'true'
       name: build spock and the dumpers
       working-directory: spock
       shell: bash
       run: |
-        rustup toolchain install 1.97 --profile minimal
         cargo +1.97 build -q --release --locked --bin spock
-        cargo +1.97 build -q --release --locked -p spock_types --example ir_dump --example ast_dump
-        cargo +1.97 build -q --release --locked -p spock_engine --example walk_dump
+        cargo +1.97 build -q --profile gate --locked \
+          -p spock_types --example ir_dump --example ast_dump \
+          -p spock_engine --example walk_dump
+        mkdir -p target/release/examples
+        cp target/gate/examples/ir_dump target/gate/examples/ast_dump target/gate/examples/walk_dump target/release/examples/
     - if: steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:

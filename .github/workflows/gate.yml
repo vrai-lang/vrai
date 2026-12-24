@@ -49,6 +49,7 @@ jobs:
       pull-requests: read
       actions: read
     outputs:
+      fragment: ${{ steps.pathspecs.outputs.fragment }}
       fragment-reuse: ${{ steps.fragment.outputs.reuse }}
       diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
@@ -195,6 +196,23 @@ jobs:
             ci/experimental/invocation \
             .github/actions/lean \
             .github/workflows/invocation-cover.yml \
+            .github/workflows/gate.yml
+          check_suite fragment \
+            formal/Pipeline \
+            formal/Surface \
+            formal/SpockIR \
+            formal/Composed \
+            formal/TypedTLA \
+            formal/Cert \
+            spock/crates/spock_types \
+            spock/crates/spock_syntax \
+            spock/crates/spock_ir \
+            spock/Cargo.toml \
+            spock/Cargo.lock \
+            spock/specs \
+            ':(glob)ci/fragment*' \
+            justfile \
+            .github/workflows/fragment.yml \
             .github/workflows/gate.yml
           check_suite spock-perf \
             spock/crates \
@@ -417,7 +435,6 @@ jobs:
     if: >-
       (needs.changes.outputs.diffo == 'true' && needs.changes.outputs.diffo-hit != 'true') ||
       (needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true') ||
-      (github.event_name != 'pull_request' && needs.changes.outputs.spock-perf == 'true') ||
       (needs.changes.outputs.spockir == 'true' && needs.changes.outputs.spockir-hit != 'true') ||
       (needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true') ||
       (needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true') ||
@@ -500,18 +517,31 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
+  spock-rust-tests:
+    needs: changes
+    if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
+    permissions: *scan-permissions
+    uses: ./.github/workflows/spock.yml
+    with:
+      mode: rust-tests
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+
   spock:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/spock.yml
+    with:
+      mode: bins
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
-  # Heavy 14-model benchmark: runs in merge_group and on pushes to main (plus nightly.yml
-  # and workflow_dispatch), avoiding a 2x benchmark run on pull_request + merge_group.
+  # Heavy 14-model benchmark (sharded 2x7): runs in merge_group and on pushes to main
+  # (plus nightly.yml and workflow_dispatch). Decoupled from spock-bins so upstream and
+  # head build immediately in parallel instead of waiting for corpus dumpers.
   spock-perf:
-    needs: [changes, spock-bins]
+    needs: changes
     if: github.event_name != 'pull_request' && needs.changes.outputs.spock-perf == 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/spock-perf.yml
@@ -559,11 +589,12 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
-  # A push result can be superseded while the other suites run. Every PR,
-  # including same-repository lanes, builds its exact head within this Gate.
+  # Cold experimental fragment build: runs in merge_group and on pushes to main when
+  # fragment inputs changed (plus unconditional nightly schedule + workflow_dispatch in
+  # fragment.yml), avoiding 18-21m cold Lean builds on pull_request and non-fragment MQ entries.
   fragment:
     needs: changes
-    if: github.event_name != 'merge_group' || !needs.changes.outputs.fragment-reuse
+    if: github.event_name != 'pull_request' && needs.changes.outputs.fragment == 'true' && (github.event_name != 'merge_group' || !needs.changes.outputs.fragment-reuse)
     # The scan reads job logs and the build pulls the pinned GHCR image.
     permissions:
       contents: read
@@ -578,14 +609,14 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
       # A skip needs independent evidence on a fresh runner. The checkout
       # provides both trees, and only the base classifier runs here.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        if: github.event_name == 'merge_group' && needs.fragment.result == 'skipped'
+        if: github.event_name == 'merge_group' && needs.changes.outputs.fragment == 'true' && needs.fragment.result == 'skipped'
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -602,8 +633,10 @@ jobs:
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e --arg head "$EXPECTED" --arg event "$EVENT" --arg base "$BASE" '
             ($head | test("^[0-9a-f]{40}$")) and
-            ((.fragment.result == "success" and .fragment.outputs.checked == $head) or
-              ($event == "merge_group" and .fragment.result == "skipped" and
+            (($event == "pull_request" and (.fragment.result == "skipped" or (.fragment.result == "success" and .fragment.outputs.checked == $head))) or
+              ($event != "pull_request" and .changes.outputs["fragment"] == "false" and .fragment.result == "skipped") or
+              (.fragment.result == "success" and .fragment.outputs.checked == $head) or
+              ($event == "merge_group" and .changes.outputs["fragment"] == "true" and .fragment.result == "skipped" and
                ($base | test("^[0-9a-f]{40}$")) and
                (.changes.outputs["fragment-reuse"] // "" |
                 test("^" + $base + ":" + $head + ":[1-9][0-9]*$")))) and
@@ -617,7 +650,8 @@ jobs:
             all(.[]; .result == "success" or .result == "skipped")
           ' > /dev/null
           fragment_result=$(jq -er '.fragment.result' <<< "$NEEDS")
-          if [[ "$fragment_result" == skipped ]]; then
+          fragment_changed=$(jq -r '.changes.outputs["fragment"] // ""' <<< "$NEEDS")
+          if [[ "$EVENT" == merge_group && "$fragment_changed" == true && "$fragment_result" == skipped ]]; then
             test "$GITHUB_SHA" = "$EXPECTED"
             proof=$(jq -er '.changes.outputs["fragment-reuse"]' <<< "$NEEDS")
             git cat-file blob "$BASE:ci/fragment_inputs.py" > "$RUNNER_TEMP/fragment_inputs.py"
@@ -628,7 +662,7 @@ jobs:
   # (ci/memo.py). Not a need of `required`: a failed upload costs a rerun, never a merge.
   remember:
     if: always() && needs.changes.result == 'success'
-    needs: [changes, diffo, discipline, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
+    needs: [changes, diffo, discipline, parser-roundtrip, spock-rust-tests, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
@@ -651,7 +685,7 @@ jobs:
           name: memo-parser-roundtrip-${{ needs.changes.outputs.parser-roundtrip-key }}
           path: memo.txt
           retention-days: 90
-      - if: needs.spock.result == 'success'
+      - if: needs.spock.result == 'success' && needs.spock-rust-tests.result == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-spock-${{ needs.changes.outputs.spock-key }}
@@ -690,7 +724,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
     permissions:
       actions: read
       contents: read

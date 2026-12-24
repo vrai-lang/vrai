@@ -22,18 +22,22 @@ class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
                  cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
                  queue: str | None = None, event: str = "merge_group",
-                 reuse: str = "") -> bool:
+                 reuse: str = "", frag_changed: str = "true") -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
         needs = {"changes": {"result": "success"}, "spock": {"result": other}}
         if decision is not None:
-            needs["changes"]["outputs"] = {"spec-freeze": decision, "fragment-reuse": reuse}
+            needs["changes"]["outputs"] = {
+                "spec-freeze": decision,
+                "fragment": frag_changed,
+                "fragment-reuse": reuse,
+            }
         if cover is not None:
             needs["changes"]["outputs"]["invocation-cover"] = "true"
             needs["invocation-cover"] = {"result": cover}
         if freeze is not None:
-            needs["changes"]["outputs"] = {"spec-freeze": "true"}
+            needs["changes"]["outputs"] = {"spec-freeze": "true", "fragment": frag_changed}
             if freeze:
                 needs["spec-freeze"] = {"result": freeze}
         if queue is not None:
@@ -89,10 +93,19 @@ class FragmentGate(unittest.TestCase):
             with self.subTest(result=result):
                 self.assertFalse(self.required(result))
 
+    def test_fragment_may_skip_on_pull_request_or_non_fragment_merge_group(self):
+        self.assertTrue(self.required("skipped", event="pull_request", frag_changed="true"))
+        self.assertTrue(self.required("skipped", event="pull_request", frag_changed="false"))
+        self.assertTrue(self.required("skipped", event="merge_group", frag_changed="false"))
+        self.assertTrue(self.required("skipped", event="push", frag_changed="false"))
+        # A failed fragment still blocks required on any event.
+        self.assertFalse(self.required("failure", event="pull_request", frag_changed="false"))
+        self.assertFalse(self.required("failure", event="merge_group", frag_changed="false"))
+
     def test_unverified_queue_proof_cannot_replace_a_skipped_build(self):
         proof = f"{OTHER}:{HEAD}:123"
         self.assertFalse(self.required("skipped", reuse=proof))
-        for event in ("pull_request", "push", "workflow_dispatch"):
+        for event in ("push", "workflow_dispatch"):
             self.assertFalse(self.required("skipped", event=event, reuse=proof))
         for result in (None, "failure", "cancelled"):
             self.assertFalse(self.required(result, reuse=proof))
@@ -115,11 +128,14 @@ class FragmentBuild(unittest.TestCase):
         self.assertIn("ref: ${{ github.event.merge_group.head_sha }}", gate)
         expected, = re.findall(r"EXPECTED: (.*)", gate)
         self.assertIn("github.event.merge_group.head_sha", expected)
-        for name in ("gate", "fragment", "spec-freeze", "invocation-cover"):
+        for name in ("gate", "spec-freeze", "invocation-cover"):
             workflow = (workflows / f"{name}.yml").read_text()
             self.assertIn(f"SOURCE: {expected}", workflow, name)
             if name in ("gate", "spec-freeze"):
                 self.assertRegex(workflow, r"BASE: .*github.event.merge_group.base_sha")
+        fragment_wf = (workflows / "fragment.yml").read_text()
+        self.assertIn("github.event.merge_group.head_sha", fragment_wf)
+        self.assertIn("schedule", fragment_wf)
 
     def test_lean_queue_job_runs_in_merge_groups_behind_the_paths_filter(self):
         gate = Path(".github/workflows/gate.yml").read_text()
@@ -150,7 +166,7 @@ class FragmentBuild(unittest.TestCase):
         workflow = Path(".github/workflows/fragment.yml").read_text()
         self.assertIn("workflow_dispatch:", workflow)
         source, = re.findall(r"SOURCE: (.*)", workflow)
-        self.assertRegex(source, r"\"workflow_dispatch\"\]'\), github\.event_name\) && github\.sha")
+        self.assertRegex(source, r"\"workflow_dispatch\"(?:,\"schedule\")?\]'\), github\.event_name\) && github\.sha")
 
     def test_gate_waits_for_its_own_build_even_on_lane_prs(self):
         gate = Path(".github/workflows/gate.yml").read_text()
