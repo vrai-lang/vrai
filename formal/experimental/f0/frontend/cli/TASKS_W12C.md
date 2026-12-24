@@ -63,18 +63,19 @@ requests, and 8 more with 8 requests. The five other corpus models with `refines
 | holds | 11 | 0 |
 | fails | 1 | 0 |
 | open, its spec is fair | 4 | 0 |
-| open, the model is over the cap | 5 | 5 |
-| open, proved by symbolic induction, which lists no states | 1 | 3 |
+| open, the model is over the cap | 5 | 4 |
+| open, proved by symbolic induction, which lists no states | 1 | 4 |
 
 - Three rows go from projected to full, and one from projected to refuted. Five stay projected for other omissions,
   and no longer omit `refines`. The other 18 have the status and the scope that they had.
 - The refutation of `increment_racy` contradicts no earlier claim. That one said that the states are safe, which still
   holds, and listed the refinement as omitted.
 - `just corpus-compare` ran these rows. It compares each with the ledger, request by request, and the refutation with the
-  ordinary check. [corpus.tsv](corpus.tsv) and the ledger are not updated here. That is left to the integration, and
-  `just corpus-some` does it.
+  ordinary check. [corpus.tsv](corpus.tsv) has the new rows, and the column `cli_refines` of the
+  [ledger](../ledger/README.md) says what the CLI decides.
+- `barriers::six` got a symbolic proof afterwards, from `v11_sym`. The CLI cannot find its certificate in time.
 
-`States` are those of the ledger, `Before` is the status in `corpus.tsv`, and a request is `position.index`.
+`States` are those of the ledger, `Before` is the status before refinement maps, and a request is `position.index`.
 
 | Model | States | Before | Now | Requests | Other omissions |
 | --- | ---: | --- | --- | --- | --- |
@@ -97,7 +98,7 @@ requests, and 8 more with 8 requests. The five other corpus models with `refines
 | `voting::three_acceptors` | 599 | verified-projected | verified-projected | `8.0` consensus via `as_consensus`: holds | symmetry@9 |
 | `voting::three_ballots` | 6752 | unverified | unverified | `8.0` consensus via `as_consensus`: open, over the cap | - |
 | `voucher_transaction::issue` | 4199 | verified-projected | verified-projected | `10.0` voucher_life_cycle via `as_life_cycle`: open, no states listed | - |
-| `barriers::six` | 29279 | unverified | unverified | `6.0` barrier via `as_barrier`: open, over the cap | - |
+| `barriers::six` | 29279 | unverified | unverified | `6.0` barrier via `as_barrier`: open, no states listed | - |
 | `ewd998::small_live` | >9002 | verified-projected | verified-projected | `12.0` async_termination_detection via `as_td`: open, no states listed | fairness@5, inductive@8, properties@11, rankings@13 |
 | `ewd998::four` | >9002 | verified-projected | verified-projected | `11.0` async_termination_detection via `as_td`: open, no states listed | fairness@5, inductive@8, properties@10, rankings@12 |
 | `ewd998::five` | >9006 | verified-projected | verified-projected | `10.0` async_termination_detection via `as_td`: open, no states listed | fairness@5, inductive@8, properties@11, rankings@12 |

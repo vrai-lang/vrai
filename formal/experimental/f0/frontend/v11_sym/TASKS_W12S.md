@@ -9,7 +9,7 @@ targets do not depend on `binary_search`, whose rules have commits of their own.
 | `2b0d1a27f` | `barriers::six` and `readers_writers::three`: hints, rows, broken sources, results |
 | `3a0e0e97a` | The rules for an unknown index: halves, places, ranges with unknown ends |
 | `9fd30485d` | The rule for `sorted_seqs`: a set by its kinds of element (`SymCover`) |
-| the next one | `binary_search::five_values`: hint, row, broken sources, results of all targets |
+| `ffeb5b7d1` | `binary_search::five_values`: hint, row, broken sources, results of all targets |
 
 New trusted code, for the review:
 
@@ -49,7 +49,7 @@ binary_search::five_values  properties@6, fairness@7
 - **Audit** of each: `axioms [propext, Classical.choice, Quot.sound], legacy 0/0, search 0/0`, `HINTS 0/0`, `closures 0`.
 - **Command**: `just prove-some BUILD OUT LEAN DUMP WRITER barriers::six readers_writers::three binary_search::five_values`,
   with `JOBS=n`.
-- **One new module**: `SymCover`, which `SymCert` imports. `cli/check.py` and `cache_build.py` need it beside the others.
+- **One new module**: `SymCover`, which `SymCert` imports. `cli/check.py` and `cache_build.py` have it beside the others.
 
 What the hints say:
 
