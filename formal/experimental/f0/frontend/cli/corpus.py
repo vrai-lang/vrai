@@ -113,6 +113,31 @@ def expected(key: Key) -> dict | None:
     return dict(found, status=status, failure=failure, states=int(row["states"]) if row["states"].isdigit() else None)
 
 
+def step_failure(result: dict) -> tuple[str, int] | None:
+    """The kind and the slot of a failing step. No proof ledger has one: their proofs are about states."""
+    for kind, value in (result.get("failure") or {}).items() if isinstance(result.get("failure"), dict) else ():
+        if kind in ("stepPropertyFalse", "stepPropertyFault"):
+            return kind, value["slot"]
+    return None
+
+
+def widened(want: dict, result: dict) -> dict:
+    """The ledger's conclusion for a claim that covers the step properties, which its proofs omit. The
+    setting is then no omission, and a step may fail although every state is safe. Nothing else changes."""
+    steps = result.get("step_properties")
+    if steps is None:
+        return want
+    setting = ["step_properties", steps["position"]]
+    assert setting in want["omitted"], (want, result)
+    omitted = [entry for entry in want["omitted"] if entry != setting]
+    full = "verified-full-constrained" if want["constraints"] else "verified-full"
+    status = "refuted" if want["failure"] else "verified-projected" if omitted else full
+    want = dict(want, omitted=omitted, status=status)
+    if step_failure(result) and not want["failure"]:
+        want.update(status="refuted", failure=result["failure"], states=result["states"])
+    return want
+
+
 def refused(result: dict) -> bool:
     return result["status"] == "unverified" and result["reason"].startswith("engine refused: ")
 
@@ -122,11 +147,29 @@ def parity(key: Key, result: dict) -> None:
     want = expected(key)
     if result["status"] == "unverified" or not want:
         return
+    want = widened(want, result)
     assert result["status"] == want["status"], (key, want, result)
     if want["failure"]:
         assert (result["failure"], result["states"]) == (want["failure"], want["states"]), (key, result)
     scope = result.get("scope", {"omitted": [], "constraints": [], "pending": []})
     assert scope == {name: want[name] for name in scope}, (key, scope, want)
+
+
+def stock_step(key: Key, result: dict) -> str:
+    """The ordinary check must report the same property, after a trace of the same length. If the property
+    faults, its trace ends at the source of the step."""
+    kind, slot = step_failure(result)
+    proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
+                          capture_output=True, timeout=60)
+    answer = json.loads(proc.stdout)
+    outcome, length = answer["outcome"], len(answer["trace"])
+    if kind == "stepPropertyFalse":
+        same = (outcome["kind"], length) == ("step_property", result["states"])
+        same = same and outcome["name"].split("::")[-1] == result["step_properties"]["names"][slot]
+    else:
+        same = (outcome["kind"], length) == ("error", result["states"] - 1)
+    assert same, (key, outcome, length, result)
+    return "agrees on the step property"
 
 
 def stock(key: Key, result: dict) -> str:
@@ -142,6 +185,8 @@ def stock(key: Key, result: dict) -> str:
             return "engine cannot search it, SMT obligations only"
         assert answer["outcome"]["kind"] == "error" and proc.returncode, (key, answer)
         return "engine refuses"
+    if step_failure(result):
+        return stock_step(key, result)
     want = expected(key)
     if result["engine"] == "induction" and not (want and want["states"] and want["states"] <= SEARCHABLE):
         return "symbolic, too large for the ordinary check"
@@ -210,7 +255,9 @@ def report() -> None:
         if refused(result):
             lost.append("::".join(key))
         else:
-            assert (result["status"] == "refuted") == (outcome == "violation"), (key, outcome, result)
+            # Those outcomes are about states. A step that fails says nothing against a safe one.
+            broken = result["status"] == "refuted" and not step_failure(result)
+            assert broken == (outcome == "violation"), (key, outcome, result)
             assert result["status"] != "unverified", (key, outcome, result)
     print(f"v1.0.1 outcomes kept {len(old) - len(lost)}/{len(old)}, engine refused or not run {lost}")
     claimed = [key for key, row in runs.items() if row["result"]["status"] != "unverified"]
@@ -226,15 +273,19 @@ def report() -> None:
             print("not run", *key, (expected(key) or {}).get("status", "in no proof ledger"))
         elif expected(key) and key not in claimed:
             print("no conclusion", *key, expected(key)["status"], runs[key]["result"]["reason"])
+    steps = [row["result"] for row in runs.values() if "step_properties" in row["result"]]
+    print("step properties covered", len(steps), Counter(
+        "a step fails" if step_failure(r) else "a state fails" if r["status"] == "refuted" else
+        "hold" if r["step_properties"]["names"] else "none listed" for r in steps))
     counts, reasons = Counter(), Counter()
     with (OUT / "corpus.tsv").open("w") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
         writer.writerow(["entry", "model", "status", "engine", "semantics", "omitted", "constraints", "pending",
-                         "failure", "states", "reason", "warm_ms", "cold_ms"])
+                         "steps", "failure", "states", "reason", "warm_ms", "cold_ms"])
         for key in ALL:
             if key in skipped:
                 counts["not-run"] += 1
-                writer.writerow([*key, "not-run", *["-"] * 10])
+                writer.writerow([*key, "not-run", *["-"] * 11])
                 continue
             row = runs[key]
             result = row["result"]
@@ -246,6 +297,7 @@ def report() -> None:
             writer.writerow([*key, result["status"], result.get("engine", "-"), result.get("semantics", "-"),
                              *(json.dumps(scope.get(k, [])) if available else "-"
                                for k in ("omitted", "constraints", "pending")),
+                             json.dumps(result["step_properties"]) if "step_properties" in result else "-",
                              json.dumps(result.get("failure")), result.get("states", "-"),
                              result.get("reason", "-"), row["ms"], cold_runs.get(key, {}).get("ms", "-")])
     print(len(claimed), "conclusions", counts, reasons)

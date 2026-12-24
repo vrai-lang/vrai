@@ -12,10 +12,10 @@ No installation, signed statement or production issuer is involved.
 
 | Result | Exit | Meaning |
 | --- | ---: | --- |
-| verified-full | 0 | State safety. Nothing is omitted and the model has no state constraints |
+| verified-full | 0 | State safety, and every step property if the model sets them. Nothing is omitted and the model has no state constraints |
 | verified-full-constrained | 0 | Nothing is omitted, but safety holds only within the listed `constraints` |
 | verified-projected | 0 | State safety without the listed settings, under explicit `--experimental-allow-projection` consent |
-| refuted | 1 | Checked violation with scope, diagnosis and trace length |
+| refuted | 1 | Checked violation of a state or a step, with scope, diagnosis and trace length |
 | unverified | 15 | No conclusion, with reason, and with scope once the model is linked |
 
 Clap syntax errors retain exit 2. `scope` lists `omitted`, `constraints` and
@@ -24,11 +24,18 @@ inheritance. Pending refinements also give the target and mapping paths. A
 projected or refuted result can list constraints too. No omitted request is
 discharged, and `expect` never supplies evidence.
 
+If the claim covers the model's `step_properties`, the result has their position and names under that
+key, and `omitted` does not list them. The names can be empty. If the result is `refuted` by a state,
+nothing is said about whether the properties hold. If Lean cannot judge one of them, or
+the proof is symbolic, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the
+details and the 41 results that this changed.
+
 `semantics` names the Lean definitions that the theorem is stated in:
 
 | Semantics | Statement | Used for |
 | --- | --- | --- |
 | `v1.1` | [`SourceStatementV11.Claim`](../statement_v11/README.md) | Every replay and every registered symbolic proof, with or without `constraints` |
+| `v1.1` | [`StepStatementV11.Claim`](../statement_v11/README.md) | The same for a claim that covers step properties. It names them |
 
 It names the omitted settings, the constraints and the open refinements, so
 the theorem itself says what the JSON says. No other value is accepted. The
@@ -47,9 +54,10 @@ unverified with the reason `engine refused: ...`, and Lean does not start.
 Its reading of the model must also agree with Lean's on whether there are
 constraints.
 
-Then the engine looks for a counterexample to state safety among at most
-131,072 states. It ignores fairness and temporal properties, which no verdict
-covers. If it finds none and the model has at most 2,000 states, the same
+Then the engine looks for a counterexample to state safety or to a listed step
+property among at most 131,072 states. It ignores fairness, temporal properties
+and refinements, which no verdict covers. A failed refinement is reported like a step
+property, and is not taken for one. If it finds none and the model has at most 2,000 states, the same
 search hands over every reachable state. For that it leaves out the model's
 symmetry and view, which would thin the set. If the budget then runs out, a
 second search with both looks for a counterexample only. For a model with
@@ -76,7 +84,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 72 shared modules, up to four at a time, under
+The first invocation builds 77 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -115,9 +123,11 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Trace of more than one state | `F0.V11.replayed` | [`V11Span`](../v11_cert/README.md): spans of consecutive steps, joined end to end |
 | The same within constraints | `F0.V11.replayedC` | The same spans, and the constraints admit every state of the trace |
 | Any other closure or trace | `closed_safe`, `closedC` or `broken_sound` | A search tree, or the trace in one piece |
+| Any closure, with step properties | Also `safeS` or `safeSC` | [`V11StepFast`](../v11_cert/README.md): the same table, and every step out of its states |
+| Trace whose last step fails | `F0.V11.violationS` | [`V11StepCert`](../v11/TASKS.md): the trace in one piece, in `edge.json` instead of `cert.json` |
 | No states at all | `F0.V11.Sym.safe` | [`SymInduct`](../v11_sym/README.md): an invariant over symbolic states |
 
-All of them end in the same `SourceStatementV11.Claim`. The threshold of 32 is
+All of them end in `SourceStatementV11.Claim`, or in `StepStatementV11.Claim` if step properties are covered. The threshold of 32 is
 measured. Below it both ways cost the same. At 129 states slots took 22 CPU
 seconds and 0.8 GB against 26 seconds and 5.3 GB.
 
@@ -196,7 +206,8 @@ formats work, for models with and without constraints:
 ```
 
 `failure` is null for a closure, whose states may come in any order. A trace
-lists its last state first. A certificate has at most 2,000 states and is not
+lists its last state first. A trace whose last step fails has `"step": ["false", 0]`, or
+`"fault"`, in place of `failure`. A certificate has at most 2,000 states and is not
 subject to a lower `--experimental-source-limit`. It is never believed: the kernel recomputes
 every successor and predicate. A hint that does not check gives unverified with
 `hint rejected: ...`, and no search replaces it.
@@ -224,7 +235,9 @@ Each worker can start twelve Lean processes. Use 1 for both on a small machine.
   [ledger of large models](../v11_cert/v11_cert_coverage.tsv) or that of the
   [symbolic proofs](../v11_sym/results.tsv): status, omitted settings,
   constraints, diagnosis and trace length. A conclusion about a model that none
-  of them decides is reported as such.
+  of them decides is reported as such. Those ledgers are about states. If the CLI covers
+  the step properties, that omission is gone, and a step may fail where every state is
+  safe. Nothing else may differ.
   Every v1.0.1 outcome must still hold unless the engine refuses the source.
 * The report then asks the ordinary check of the same binary about every
   conclusion and every `engine refused` row, and requires agreement. It also
@@ -260,7 +273,19 @@ The CLI parses files directly.
   unreachable state that is closed and clean. A set without one of its states,
   the set of the same machine without its constraint, and a set whose flag is
   wrong or missing are ignored.
-* **Cap.** A model with 2,000 states verifies, with and without a constraint. With
+* **Step properties.** A false and a faulting property are refuted with the right slot, also if a
+  constraint excludes the target, and a state that fails comes first. An empty setting is covered. A
+  property that Lean cannot judge is an omission, with consent only. If the engine finds that it
+  fails, the claim is withheld. A failed refinement is no step failure, alone or beside one.
+* **Failing steps.** The kernel rejects another slot, a fault for a false property and a trace without its last,
+  middle or first state. The audit rejects a packet that drops or renames the property, lists it as covered
+  and omitted, or changes the failure or the length. It also refuses two certificates and
+  the failing step of another model. The engine's traces and hints of this kind are altered in the same ways.
+* **Safe steps.** A closure that is right for one model is rejected for three others with the same states whose steps
+  fail. A proof about states alone is refused as a claim about steps. It passes if it lists the
+  omission and has consent. `Verify` does not compile if a slice says nothing about its steps. A symbolic
+  proof of a model with a step property is projected, and unverified without consent.
+* **Cap.** A model with 2,000 states verifies, with and without a constraint or a step property. With
   2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
   or the largest that the option takes. The same holds for a request sent
   to `check.py` directly, for a hint, and for a certificate handed to
@@ -318,7 +343,7 @@ The CLI parses files directly.
   same ring the other way round, and it is proved like the unchanged source.
 * **Past the cap without a row.** Copies of `simple` with N = 8 and of `stock_ledger`
   with 70,000 units, whose text no row matches, get `limit: state count`.
-* **Gates.** On five roots the counts of `Release` equal those of the shared
+* **Gates.** On seven roots, two with step properties, the counts of `Release` equal those of the shared
   audit.
 
 No control issues a receipt.
@@ -335,21 +360,24 @@ No control issues a receipt.
 ## Measured results
 
 The CLI reaches 178 conclusions on the 294 identities. This is a run of
-`2a30d4940` with the default limits, and no model was left out.
+`10a5e4b1a` with the default limits, and no model was left out.
 
 | Result | Count |
 | --- | ---: |
-| verified-full | 28 |
+| verified-full | 41 |
 | verified-full-constrained | 2 |
-| verified-projected | 111 |
-| refuted | 37 |
+| verified-projected | 91 |
+| refuted | 44 |
 | unverified | 116 |
 
-All 178 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md).
+All 178 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md),
+except that 37 also cover step properties, which the ledger's proofs omit. Of those 18
+hold, 6 list none, in 7 a step fails and in 6 a state fails first. 13 projected claims
+became full by this and 7 became refuted. [TASKS_W11C.md](TASKS_W11C.md) has each of them.
 Ten are symbolic proofs, 18 are about models with constraints. The ordinary
-check by the same binary agrees with 174: 141 outright, 30 where it fails a
-setting that the result lists as omitted, and 3 where it counts fewer states
-because it reduces by symmetry. It was not asked about the other four, the
+check by the same binary agrees with 174: 141 outright, 7 on the step property that
+fails, 23 where it fails a setting that the result lists as omitted, and 3 where it counts
+fewer states because it reduces by symmetry. It was not asked about the other four, the
 models of `ewd998`, whose states are over a million or were never counted.
 
 The ledger has 221 outcomes. The other 43 have no conclusion here:
@@ -364,9 +392,8 @@ The unverified identities comprise 83 state limits, 23 unsupported sources, 7
 engine refusals, 2 resource limits and 1 timeout. Another run on a quiet host
 might decide the timeout, `coffee_can::three_thousand_beans`, differently.
 
-The last measurement, of `7820a257d` with a limit of 20,000 states, had 148
-conclusions. 20 of them were closures over the present cap and are gone. The
-other 128 have the same status, and 50 are new.
+The last measurement, of `2a30d4940`, had the same 178 conclusions. No status, scope,
+failure or length changed but for the step properties.
 
 Of the 52 v1.0.1 outcomes 51 are kept. The other is
 `order_pipeline::unchecked_discount`. No verdict flipped.

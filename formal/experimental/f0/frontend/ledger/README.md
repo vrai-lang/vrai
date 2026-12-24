@@ -11,7 +11,7 @@ run to make it. Each row repeats what a lane established and names the lane.
 | `v11_cert`, states and traces of the engine | [v11_cert](../v11_cert/v11_cert_coverage.tsv) | `1ef08dce4` | `04cf3e96025f01b92f1efbad0b539c0d957b1ef8501a8e18ea311b50274d67e4` |
 | the same, the 7 models that `just prove` still runs | | `2a30d4940` | `06720dac13764a102df3b17e2a1d9c25fc8900de14153a7ad71618c15da93315` |
 | `v11_sym`, symbolic induction | [results](../v11_sym/results.tsv) | `d5fcf8d68` | see [its README](../v11_sym/README.md) |
-| the CLI | [corpus](../cli/corpus.tsv) | `2a30d4940` | see [its README](../cli/README.md#measured-results) |
+| the CLI | [corpus](../cli/corpus.tsv) | `10a5e4b1a` | see [its README](../cli/README.md#measured-results) |
 
 | Count | Value | Wave 9 | Meaning |
 |---|---:|---:|---|
@@ -23,6 +23,20 @@ run to make it. Each row repeats what a lane established and names the lane.
 The other 46 only load (41) or exhaust memory or stack (5). All 52 outcomes of v1.0.1 hold, each with
 a proof of agreement. Where two lanes decided the same model, their outcomes, state counts and
 failures are equal, and no conclusion of the CLI contradicts Lean. `merge.py` stops otherwise.
+
+Every proof of the three lanes is about states and leaves `step_properties` out. The CLI covers them. So where a model
+sets them, its claim says more than the row, and `cli_steps` says what:
+
+| `cli_steps` | Rows | Meaning |
+|---|---:|---|
+| `holds` | 18 | Every step satisfies the properties |
+| `empty` | 6 | The setting lists none |
+| `false:n`, `fault:n` | 7, 0 | The property at place `n` fails on a step. The row stays `safe`, because every state is, and `cli` says `refuted` |
+| `unsettled` | 6 | A state fails first |
+
+With them the CLI has 43 conclusions that leave out no setting, 13 more than before: 41 without and 2 with constraints.
+`F10` counts proofs of the lanes, so it did not change. `merge.py` stops if the CLI covers step properties that a row does
+not omit, or refutes a safe row for any reason but a step.
 
 `v11_sym` has two more proofs, `stock_ledger::large` and `simple::eight`. Their models are not among
 the 294, so they do not count here.
