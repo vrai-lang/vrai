@@ -3,6 +3,7 @@ use crate::{CheckArgs, Cli};
 use clap::{CommandFactory, parser::ValueSource};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest as _, Sha256};
 use spock_engine::{ErrorKind, Options, Outcome};
 use spock_types::{Constants, Disk, Entry, SourceRoot};
 use std::io::Write;
@@ -51,7 +52,7 @@ enum Disposition {
 enum Semantics {
     #[serde(rename = "v1.1")]
     Current,
-    /// Symbolic rules only. They have no v1.1 counterpart yet.
+    /// The older symbolic rules only.
     #[serde(rename = "v1.0.1")]
     Frozen,
 }
@@ -146,9 +147,41 @@ struct Scope {
     pending: Vec<(usize, Vec<String>, Vec<String>)>,
 }
 
+/// The source reader and the registry of symbolic hints, in this checkout.
+const FRONTEND: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../../../formal/experimental/f0/frontend");
+
+/// What the registry has for this very source and model: nothing, or the text and the model of a
+/// hint. Without a text the model's own invariants are the hint. It chooses which proof Lean
+/// attempts, never what the model means.
+struct Registered {
+    source: String,
+    hint: Option<(String, String)>,
+}
+
+fn registered(source: &str, model: &str) -> anyhow::Result<Option<Registered>> {
+    let digest = format!("{:x}", Sha256::digest(source));
+    let table = std::fs::read_to_string(format!("{FRONTEND}/cli/symbolic.tsv"))?;
+    for row in table.lines().skip(1) {
+        let row: Vec<&str> = row.split('\t').collect();
+        let [of, _, _, name, hint, _, _] = row[..] else { anyhow::bail!("symbolic registry") };
+        if (of, name) == (digest.as_str(), model) {
+            let hint = match hint.split_once("::") {
+                Some((file, name)) => {
+                    let text = std::fs::read_to_string(format!("{FRONTEND}/v11_sym/{file}"))?;
+                    Some((text, name.to_owned()))
+                }
+                None => None,
+            };
+            return Ok(Some(Registered { source: digest, hint }));
+        }
+    }
+    Ok(None)
+}
+
 /// Loads the model as `spock check` does and gives what it says when it won't check it. Lean
 /// accepts some programs that the engine refuses, and those must not get a verdict.
-fn admit(entry: Entry<'_>, model: &str) -> anyhow::Result<spock_ir::Program> {
+fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<spock_ir::Program> {
     let loaded = spock_types::load_entry(entry, Some(model), Constants::Bound).map_err(|all| {
         let why = all.first().map_or("the model didn't load", |d| d.message.as_str());
         anyhow::anyhow!("engine refused: {why}")
@@ -156,17 +189,25 @@ fn admit(entry: Entry<'_>, model: &str) -> anyhow::Result<spock_ir::Program> {
     if let Some(why) = crate::suite::run::view_refusal(&loaded.program) {
         anyhow::bail!("engine refused: {why}");
     }
-    // One state is enough to compile the model and to find what the engine doesn't support.
-    // Any answer about the model itself is ignored here.
+    Ok(loaded.program)
+}
+
+/// Compiles the model and finds what the engine doesn't support. One state is enough for that,
+/// but `init` runs in full. A model that will not be searched is only compiled, so its starts may
+/// be too many to list. Any answer about the model itself is ignored here.
+fn admit(program: &spock_ir::Program, search: bool) -> anyhow::Result<()> {
     let options =
         Options { workers: 1, progress: false, max_distinct: Some(1), ..Options::default() };
-    if let Outcome::Error { message, kind, .. } =
-        spock_engine::check(&loaded.program, &options).outcome
+    let outcome = match search {
+        true => spock_engine::check(program, &options).outcome,
+        false => spock_engine::compiles(program, &options),
+    };
+    if let Outcome::Error { message, kind, .. } = outcome
         && matches!(kind, ErrorKind::Internal | ErrorKind::Limit | ErrorKind::EmptyInit)
     {
         anyhow::bail!("engine refused: {message}");
     }
-    Ok(loaded.program)
+    Ok(())
 }
 
 fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
@@ -208,7 +249,13 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     );
     let source = std::fs::read_to_string(path)?;
     let root = SourceRoot::infer_on_disk(entry)?;
-    let program = admit(Entry { path: entry, source: &source, root: &root, files: &Disk }, model)?;
+    let program = load(Entry { path: entry, source: &source, root: &root, files: &Disk }, model)?;
+    // A supplied hint comes first. No symbolic rule covers a step constraint.
+    let symbolic = match hint.is_null() && program.model.step_constraints.is_empty() {
+        true => registered(&source, model)?,
+        false => None,
+    };
+    admit(&program, symbolic.is_none())?;
     let ast = spock_syntax::parse(&source).map_err(|e| anyhow::anyhow!("{}", e.message))?;
     let used = spock_types::used_files(&ast, entry, &root, &Disk)
         .map_err(|e| anyhow::anyhow!("{}", e.message))?;
@@ -221,8 +268,32 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     // No translation results are supplied to the source reader.
     let graph =
         json!({"entry":entry,"root":root.dir_path(),"files":files,"models":models,"lowered":{}});
+    let symbolic = symbolic
+        .map(|found| -> anyhow::Result<_> {
+            let hinted = match found.hint {
+                None => serde_json::Value::Null,
+                // The hint is a model that is added to the source. The claim is about `graph` alone.
+                Some((text, name)) => {
+                    let ast = spock_syntax::parse(&format!("{source}\n{text}"))
+                        .map_err(|e| anyhow::anyhow!("symbolic hint: {}", e.message))?;
+                    let models = spock_types::models(&ast);
+                    anyhow::ensure!(models.contains(&name), "symbolic hint: unknown model");
+                    let mut hinted = graph.clone();
+                    hinted["files"][0]["ast"] = serde_json::to_value(ast)?;
+                    hinted["models"] = json!(models);
+                    hinted
+                }
+            };
+            Ok(json!({"source":found.source,"graph":hinted}))
+        })
+        .transpose()?;
     let limit = closure_limit(args.experimental_source_limit);
-    let answer = hunt(&program, limit as usize);
+    // A symbolic proof is for a model that is too large to search. The engine then has no answer,
+    // which agrees with everything and proves nothing.
+    let answer = match symbolic {
+        Some(_) => Answer::Unknown,
+        None => hunt(&program, limit as usize),
+    };
     let found = match &answer {
         Answer::Unsafe(trace) => json!({"trace":trace}),
         Answer::Closed(set) => json!({"certificate":set}),
@@ -230,16 +301,9 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
         Answer::Safe | Answer::Unknown => serde_json::Value::Null,
     };
     let request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
-        "limit":limit,"hint":hint,"engine":found});
+        "limit":limit,"hint":hint,"engine":found,"symbolic":symbolic});
     let mut child = Command::new("python3")
-        .args([
-            "-I",
-            "-B",
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../../formal/experimental/f0/frontend/cli/check.py"
-            ),
-        ])
+        .args(["-I", "-B", &format!("{FRONTEND}/cli/check.py")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -332,7 +396,13 @@ mod tests {
         let path = format!("{}/../../specs/{source}.spock", env!("CARGO_MANIFEST_DIR"));
         let text = std::fs::read_to_string(&path).unwrap();
         let root = SourceRoot::infer_on_disk(&path).unwrap();
-        admit(Entry { path: &path, source: &text, root: &root, files: &Disk }, model).unwrap()
+        ready(Entry { path: &path, source: &text, root: &root, files: &Disk }, model)
+    }
+
+    fn ready(entry: Entry<'_>, model: &str) -> spock_ir::Program {
+        let program = load(entry, model).unwrap();
+        admit(&program, true).unwrap();
+        program
     }
 
     fn states(answer: Answer) -> usize {
@@ -399,7 +469,30 @@ model counter {{
         );
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/counter.spock");
         let root = SourceRoot::infer_on_disk(path).unwrap();
-        admit(Entry { path, source: &source, root: &root, files: &Disk }, "counter").unwrap()
+        ready(Entry { path, source: &source, root: &root, files: &Disk }, "counter")
+    }
+
+    #[test]
+    fn the_registry_knows_a_source_by_its_bytes_and_its_model() {
+        let path = format!("{}/../../specs/bakery.spock", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let found = registered(&text, "two_procs").unwrap().expect("a hint");
+        assert_eq!(found.hint.expect("a text").1, "hint");
+        assert!(registered(&text, "another").unwrap().is_none());
+        assert!(registered(&format!("{text}\n"), "two_procs").unwrap().is_none());
+        // The starts of this model are too many for a search in a test. It still compiles.
+        let root = SourceRoot::infer_on_disk(&path).unwrap();
+        let program =
+            load(Entry { path: &path, source: &text, root: &root, files: &Disk }, "two_procs");
+        admit(&program.unwrap(), false).unwrap();
+    }
+
+    #[test]
+    fn an_absent_answer_withholds_nothing_and_a_known_one_still_does() {
+        let safe =
+            Disposition::VerifiedFull { engine: Engine::Induction, semantics: Semantics::Current };
+        assert!(contradiction(&safe, &Answer::Unknown).is_none());
+        assert!(contradiction(&safe, &Answer::Unsafe(json!([]))).is_some());
     }
 
     #[test]

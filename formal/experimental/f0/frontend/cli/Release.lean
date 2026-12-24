@@ -1,6 +1,8 @@
 import Pilot
 import V11Slice
 import V11Span
+import V11FastC
+import SymInduct
 import B0V1Inventory
 import Lean.Util.CollectAxioms
 
@@ -15,10 +17,10 @@ def banned : List Name := [``SourceSem.load, ``SourceSem.readFrame, ``F0.Loading
   ``SemSystemV2.lower, `Frontend.Expanded.select, `SourceSem.reach, `SourceSem.findTrace,
   `SourceSem.search, `SourceSem.explore, `Frontend.Finite.propose, `Frontend.Expanded.propose,
   `Frontend.Expanded.search, `Frontend.BoundFinite.bfs, `Frontend.BoundFinite.propose,
-  `F0.V11.Search, `F0.V11.engineTrace, `F0.V11.decodeValue, `F0.V11.Hint, `Select]
+  `F0.V11.Search, `F0.V11.engineTrace, `F0.V11.decodeValue, `F0.V11.Hint, `F0.V11.Sym.Make, `Select]
 
 def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11Search,
-  `V11Witness, `V11Hint, `LimitScan, `Witness, `Select]
+  `V11Witness, `V11Hint, `SymHint, `LimitScan, `Witness, `Select]
 
 def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
   let env ← getEnv
@@ -51,6 +53,15 @@ def engine : Pilot.Strategy → Name
   | .scatter => ``TupleProof.Scatter.establish
   | .timer => ``TupleProof.Timer.establish
 
+/-- What a symbolic proof goes through: the source around its unlisted starts, those starts, and the
+    step. -/
+def symbolicNeeds : List Name := [``F0.V11.Sym.safe, ``F0.V11.Sym.init_sound, ``F0.V11.Sym.check_sound,
+  ``F0.V11.Sym.step_sound, ``F0.V11.Loads.AroundC, ``F0.V11.Loads.boundC]
+
+/-- Proofs by a list of states. A symbolic proof has none of them under it. -/
+def closures : List Name := [``F0.V11.closed_safe, ``F0.V11.safe, ``F0.V11.closedC, ``F0.V11.safeC,
+  ``F0.V11.Fast.safe, ``F0.V11.FastC.closed, ``F0.V11.FastC.safe]
+
 /-- What the packet file says it is. Nothing trusts it before `release`. -/
 def field (name : String) : IO String := do
   IO.ofExcept (Json.parse (← IO.FS.readFile "packet.json") >>= (·.getObjValAs? String name))
@@ -59,7 +70,10 @@ def field (name : String) : IO String := do
 elab "claim%" : term => do
   let stx ← match ← field "semantics" with
     | "v1.1" => do
-      let out ← match (← F0.V11.certificate "cert.json").failure with
+      let failure ← match ← Report.evidence with
+        | .replay => pure (← F0.V11.certificate "cert.json").failure
+        | .symbolic => pure none
+      let out ← match failure with
         | none => `(.safe)
         | some _ => `(.violation (trace% "cert.json") (failure% "cert.json"))
       `(SourceStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots%
@@ -78,15 +92,27 @@ def release (root : Name) : Inspect Unit := do
   let scope := Report.scope plan filters
   let (packet,needs,excluded) : Report.Packet × List Name × List Name ← match ← field "semantics" with
     | "v1.1" => do
-      let c ← F0.V11.certificate "cert.json"
-      let replay := match Report.route scope c.failure c.states.length, c.failure, filters with
-        | .slots, _, _ => ``F0.V11.Fast.safe
-        | .spans, _, _ => ``F0.V11.replayed
-        | .whole, some _, _ => ``F0.V11.broken_sound
-        | .whole, none, [] => ``F0.V11.closed_safe
-        | .whole, none, _ => ``F0.V11.closedC
-      pure (⟨model,"v1.1","replay",scope,c.failure,c.states.length⟩,
-        [``SourceStatementV11.claim, ``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look, replay], [])
+      let evidence ← Report.evidence
+      let (strategy,failure,states) ← match evidence with
+        | .replay => do
+          let c ← F0.V11.certificate "cert.json"
+          pure ("replay", c.failure, c.states.length)
+        | .symbolic => do
+          unless Report.eligible model filters (← Report.attempt) do
+            throwError "no certificate, and no symbolic proof for this source"
+          pure ("symbolic", none, 0)
+      let needs := match Report.route evidence scope failure states, failure, filters with
+        | .slots, _, _ => [``F0.V11.Fast.safe]
+        | .slotsC, _, _ => [``F0.V11.FastC.safe]
+        | .spans, _, _ => [``F0.V11.replayed]
+        | .spansC, _, _ => [``F0.V11.replayedC]
+        | .symbolic, _, _ => symbolicNeeds
+        | .whole, some _, _ => [``F0.V11.broken_sound]
+        | .whole, none, [] => [``F0.V11.closed_safe]
+        | .whole, none, _ => [``F0.V11.closedC]
+      pure (⟨model,"v1.1",strategy,scope,failure,states⟩,
+        [``SourceStatementV11.claim, ``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs,
+        match evidence with | .symbolic => closures | .replay => [])
     | _ => do
       let some s := Pilot.strategy (← Pilot.select) | throwError "no symbolic rule"
       pure (⟨model,"v1.0.1",s.name,scope,none,0⟩,

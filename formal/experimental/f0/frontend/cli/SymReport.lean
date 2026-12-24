@@ -1,0 +1,19 @@
+import Report
+import V11Load
+import SymStart
+
+/-! Literals for a symbolic proof. None of them runs `init`, which may have too many results to
+list. The kernel checks each against its own reading of the graph (`AroundC`). -/
+namespace Report
+open Lean Elab Term
+
+private def name : TermElabM (TSyntax `str) := return Syntax.mkStrLit (← model)
+
+/-- The program and its constraints, without starts. -/
+elab "stubOf%" : term => do elabTerm (← `(contextStub% "graph.json" $(← name):str)) none
+/-- The place of `init` among the actions. -/
+elab "initOf%" : term => do elabTerm (← `(initPlace% "graph.json" $(← name):str)) none
+/-- The constraints as the source names them. -/
+elab "askedOf%" : term => do elabTerm (← `(asked% "graph.json" $(← name):str)) none
+
+end Report

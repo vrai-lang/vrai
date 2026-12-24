@@ -1,6 +1,7 @@
 import Pilot
 import V11Search
 import V11Hint
+import SymHint
 
 /-! Untrusted proposals. The audit rejects a proof that imports this module. -/
 namespace Select
@@ -58,13 +59,12 @@ def certify (scope : Report.Scope) (cert : Certificate) (ms : Nat) : IO Unit := 
   let n := cert.states.length
   if cert.failure.isNone && n > replayable then refuse "limit: state count"
   write "cert.json" cert.toJson
-  let route := Report.route scope cert.failure n
+  let route := Report.route .replay scope cert.failure n
   let finish := fun ms more => finish ⟨cert.model,"v1.1","replay",scope,cert.failure,n⟩ ms
     (("route",toJson route.name) :: more)
   match route with
-  | .whole => finish ms []
-  | .spans => finish ms []
-  | .slots =>
+  | .whole | .spans | .spansC | .symbolic => finish ms []
+  | .slots | .slotsC =>
     let depth := depthFor n ms
     -- One slice needs no process of its own for its hints.
     if depth == 0 then slots cert.model 0 0 1
@@ -81,17 +81,13 @@ def certificate (model : String) (most : Nat) (j : Json) : Except String Certifi
   return { c with states := (c.states.foldl (·.insert · none) (∅ : F0.V11.Search.Seen)).keys }
 
 /-- The trace in a report of the Rust engine, and the milliseconds to look at its states. Only
-    its states are read. Without constraints only the last one is examined here, because the
-    kernel takes every step anyway. -/
+    its states are read. The last one is examined here, and whether the constraints admit them all.
+    The kernel takes every step anyway. -/
 def engine (g : Surface.Graph) (model path : String) (c : F0.V11.Context) :
     IO (Except String (Certificate × Nat)) := do
   try
     let tr ← F0.V11.engineTrace g model path
-    if !c.filters.isEmpty then
-      match F0.V11.Search.follow c tr with
-      | .failed tr f _ => return .ok (⟨model,some f,tr⟩, 0)
-      | .gap why _ => return .error (F0.V11.Search.gapText why)
-      | _ => return .error "no failure"
+    unless c.constraints.isEmpty || c.passes tr do return .error "the constraints stop the trace"
     let v :: rest := tr | return .error "empty trace"
     let .ok (_, some f) := c.base.look v | return .error "the trace does not end in a failure"
     let some ms ← sample c.base rest.toArray 4 | return .error "the trace goes past a failure"
@@ -104,18 +100,25 @@ def engine (g : Surface.Graph) (model path : String) (c : F0.V11.Context) :
 def reached (model : String) (scope : Report.Scope) (c : F0.V11.Context) (j : Json) :
     IO (Option (Certificate × Nat)) := do
   let .ok states := F0.V11.Hint.engineStates j | return none
-  let bounded := (j.getObjVal? "certificate" >>= (·.getObjValAs? Bool "constrained")).toOption.getD false
-  if bounded == c.filters.isEmpty then return none
+  let held := (j.getObjVal? "certificate" >>= (·.getObjValAs? Bool "constrained")).toOption.getD false
+  if held == c.constraints.isEmpty then return none
   if states.isEmpty || states.length > replayable then return none
-  let states := if Report.route scope none states.length == .slots then states.toArray
-    else states.toArray.qsort fun v w => v.cmp w == .lt
+  let states := if Report.route .replay scope none states.length == .whole
+    then states.toArray.qsort fun v w => v.cmp w == .lt else states.toArray
   return (← sample c.base states).map (⟨model,none,states.toList⟩, ·)
 
-/-- **Transitional.** Two exercises outside the corpus have too many states to replay and no v1.1
-    proof yet: `stock_ledger` with 70,000 units, and `simple` with eight processes. Until v1.1 has
-    symbolic induction, a v1.0.1 rule may prove a model that is past the cap, and the packet says
-    v1.0.1. A lower limit that the user asks for does not lead here, so no model that v1.1 can
-    replay gets a v1.0.1 claim. -/
+/-- A certificate of `SymHint`, for the kernel to check. Neither `init` nor the model is run on
+    concrete states, so the number of either does not matter. -/
+def symbolic (scope : Report.Scope) (a : Report.Attempt) : IO Unit := do
+  let files := ["graph.json", a.model, "hint_graph.json", a.hint, "sym.json"]
+  try discard <| F0.V11.Sym.Make.main (files ++ a.options)
+  catch e => refuse s!"no symbolic certificate: {e}"
+  finish ⟨a.model,"v1.1","symbolic",scope,none,0⟩ 0
+    [("route",toJson (Report.route .symbolic scope none 0).name)]
+
+/-- **Transitional.** A v1.0.1 rule may prove a model that is past the cap and has no symbolic hint,
+    and the packet says v1.0.1. No model of the corpus gets here. A lower limit that the user asks
+    for does not lead here, so no model that v1.1 can replay gets a v1.0.1 claim. -/
 def past (g : Surface.Graph) (model : String) (scope : Report.Scope) (limit : Nat) : IO Unit := do
   let rule := if limit < replayable then none
     else (F0.Canonical.read g model).toOption.bind Pilot.strategy
@@ -134,8 +137,18 @@ def propose : IO Unit := do
   if !scope.omitted.isEmpty && (← IO.FS.readFile "consent") != "yes" then
     refuse "projection consent required"
   let some limit := (← IO.FS.readFile "limit").toNat? | throw (IO.userError "missing budget")
-  let context := F0.V11.readC g model
   let hint ← IO.ofExcept (Json.parse (← IO.FS.readFile "hint.json"))
+  let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
+  let attempt ← Report.attempt
+  -- `readC` lists every start. A symbolic proof must not need that, so it is chosen before. A
+  -- trace is worth it: a violation comes before any proof of safety.
+  if let some a := attempt then
+    if hint.isNull && Report.eligible model filters attempt then
+      if (found.getObjVal? "trace").isOk then
+        if let .ok c := F0.V11.readC g model then
+          if let .ok (cert,ms) ← engine g model "engine.json" c then return ← certify scope cert ms
+      return ← symbolic scope a
+  let context := F0.V11.readC g model
   if !hint.isNull then
     let c ← match context with
       | .ok c => pure c
@@ -147,7 +160,6 @@ def propose : IO Unit := do
     | .ok (cert,ms) => return ← try certify scope cert ms
         catch _ => refuse "hint rejected: no proof"
     | .error why => refuse s!"hint rejected: {why}"
-  let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
   -- The engine's own trace saves a search. If it is no trace, search. If the kernel finds that
   -- out, `check.py` asks again without it.
   if let .ok c := context then

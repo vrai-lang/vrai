@@ -710,6 +710,9 @@ enum Mode<'r> {
         limit: usize,
         found: &'r Mutex<Option<crate::StateSet>>,
     },
+    /// Explore nothing, and don't run `init` either ([`crate::compiles`]).
+    #[cfg(feature = "experimental-state-set")]
+    Compile,
     /// Explore nothing: walk from an initial state at random ([`crate::walk`]).
     Walk(&'r crate::walk::Walk),
     /// Explore nothing: take many walks, one after another ([`crate::walks`]).
@@ -753,6 +756,12 @@ pub(crate) fn certify(
         stop_after_graph: false,
     };
     checked(program, options, backend, mode, None, false).0
+}
+
+/// [`crate::compiles`]: what the check says before it looks at a state.
+#[cfg(feature = "experimental-state-set")]
+pub(crate) fn compiles(program: &Program, options: &Options, backend: Backend) -> Outcome {
+    checked(program, options, backend, Mode::Compile, None, true).0.outcome
 }
 
 /// [`crate::check_states`]: the check, and if it passes, the states it kept.
@@ -1947,6 +1956,11 @@ fn run(
     if matches!(mode, Mode::Replay(_, ReplayKind::Refusal { .. })) {
         compiled.symmetry = None;
         compiled.view = None;
+    }
+    // Everything that the engine refuses without looking at a state is refused by now.
+    #[cfg(feature = "experimental-state-set")]
+    if matches!(mode, Mode::Compile) {
+        return (report(0, 0, 0, Outcome::Ok), false, None);
     }
     let vars = compiled.vars;
     let seen = seen_set(program, &compiled, &store, workers, options.expected_distinct);
