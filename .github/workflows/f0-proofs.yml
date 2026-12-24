@@ -48,7 +48,7 @@ permissions:
   contents: read
 
 env:
-  RUN: ${{ inputs.run || 'stock_ledger::large fifo::three_messages chameneos::four bakery::two_procs ewd998::four ewd998::five toy' }}
+  RUN: ${{ inputs.run || 'all suites' }}
 
 jobs:
   build:
