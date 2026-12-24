@@ -4,7 +4,6 @@ import V11TemporalSearch
 import V11FairRefineSearch
 import V11Hint
 import V11AssumeHint
-import SymHint
 
 /-! Untrusted proposals. The audit rejects a proof that imports this module. -/
 namespace Select
@@ -286,15 +285,13 @@ def explore (s : Subject) (limit : Nat) : Found :=
     | .ok (next, seen) => bfs judge limit next.reverse [] seen
     | .error found => .states found
 
-/-- A certificate of `SymHint`, for the kernel to check. Neither `init` nor the model is run on
-    concrete states, so the number of either does not matter. `steps` are the step properties that it is
+/-- A symbolic proof, for the kernel to check. `check.py` gets its certificate from the compiled `SymHint` after
+    this, by the route in the plan. Neither `init` nor the model is run on concrete states, so the number of either does
+    not matter. `steps` are the step properties that it is
     about, and `scope` lists them as omitted if there are none. `asked` has every request of `refines` if it is
     about those, and else `scope` leaves all of them open. -/
 def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (asked : Option (List Obligation))
     (a : Report.Attempt) : IO Unit := do
-  let files := ["graph.json", a.model, "hint_graph.json", a.hint, "sym.json"]
-  try discard <| F0.V11.Sym.Make.main (files ++ a.options)
-  catch e => refuse s!"no symbolic certificate: {e}"
   finish ⟨a.model,"v1.1","symbolic",scope,none,none,steps,Report.refinements asked none,none,none,none,0⟩ 0
     [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name)]
 
