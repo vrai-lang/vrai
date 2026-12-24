@@ -815,6 +815,20 @@ run_cmd
         seen = "the statement rests on" in out and module in out
         rows.append((f"the refinement statement with {module}", "ok" if code and seen else "FAILED",
                      line(out, "rests on")))
+    assumed = [*maps[1], "V11AssumeEval", "V11Assume"]
+    normal = ["V11Handle", "V11HandleCommit", "V11HandleRead", "V11Specialize", "V11SpecializeRead"]
+    for what, root, meaning, checkers in (
+            ("assumption", "AssumeStatementV11", assumed, ("V11AssumeCert", "V11AssumeSearch")),
+            ("language", "LanguageStatementV11", [*assumed, *normal],
+             ("V11HandleCert", "V11HandleSearch", "V11SpecializeCert", "V11AssumeRules"))):
+        code, out = check(f"{what}Alone", "", root, meaning)
+        rows.append((f"the {what} statement rests on no proof checker", "ok" if code == 0 else "FAILED",
+                     line(out, "rests on")))
+        for module in checkers:
+            code, out = check(f"{what}With{module}", f"import {module}\n", root, meaning)
+            seen = "the statement rests on" in out and module in out
+            rows.append((f"the {what} statement with {module}", "ok" if code and seen else "FAILED",
+                         line(out, "rests on")))
     return rows
 
 

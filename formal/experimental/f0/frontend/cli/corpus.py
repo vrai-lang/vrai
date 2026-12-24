@@ -40,7 +40,7 @@ CURRENT = ledger("ledger/coverage.tsv")
 # The ordinary check lists every state. A symbolic proof may be of a model with more than this.
 SEARCHABLE = 1_000_000
 EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected": 0,
-        "refuted": 1, "unverified": 15}
+        "refuted": 1, "unverified": 15, "assumptions-checked": 0, "assumptions-refuted": 1}
 
 
 def invoke(key: Key, home: Path, mode: str) -> dict:
@@ -59,6 +59,10 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     assert proc.returncode == EXIT[status]
     if status == "unverified":
         assert result["reason"] and set(result) == {"status", "scope", "reason"}
+    elif stateless(result):
+        # A claim about assumptions is about no state, so it has no scope, no trace and no engine.
+        assert result["semantics"] == "v1.1" and result["assumptions"]
+        assert set(result) - {"failure"} == {"status", "semantics", "assumptions", "omitted"}
     else:
         assert (result["engine"], result["semantics"]) in (
             ("finite", "v1.1"), ("induction", "v1.1"))
@@ -165,6 +169,10 @@ def widened(want: dict, result: dict) -> dict:
     return want
 
 
+def stateless(result: dict) -> bool:
+    return result["status"].startswith("assumptions-")
+
+
 def refused(result: dict) -> bool:
     return result["status"] == "unverified" and result["reason"].startswith("engine refused: ")
 
@@ -216,6 +224,24 @@ def stock_map(key: Key, result: dict) -> str:
     return "agrees on the refinement"
 
 
+def stock_assumptions(key: Key, result: dict) -> str:
+    """The ordinary check must say the same of the assumptions, without any trace. It names one that is false, and
+    not one that is undefined."""
+    proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
+                          capture_output=True, timeout=600)
+    answer = json.loads(proc.stdout)
+    outcome, failure = answer["outcome"], result.get("failure")
+    if failure is None:
+        same = outcome["kind"] == "ok"
+    elif "false" in failure:
+        name = result["assumptions"][failure["false"]]["name"]
+        same = outcome["kind"] == "assumption" and outcome["name"].split("::")[-1] == name.split("::")[-1]
+    else:
+        same = (outcome["kind"], outcome.get("cause")) == ("error", "undefined")
+    assert same and not answer["trace"], (key, outcome, result)
+    return "agrees on the assumptions"
+
+
 def stock(key: Key, result: dict) -> str:
     """Compare one result with the ordinary check by the same binary."""
     row = dict(entry=key[0], model=key[1], outcome="safe", states="0", exclusions="-")
@@ -229,6 +255,8 @@ def stock(key: Key, result: dict) -> str:
             return "engine cannot search it, SMT obligations only"
         assert answer["outcome"]["kind"] == "error" and proc.returncode, (key, answer)
         return "engine refuses"
+    if stateless(result):
+        return stock_assumptions(key, result)
     if step_failure(result):
         return stock_step(key, result)
     if map_failure(result):
@@ -282,7 +310,7 @@ COLUMNS = ["entry", "model", "status", "engine", "semantics", "omitted", "constr
 def cells(key: Key, row: dict, cold_ms: int | str) -> list:
     """The row of corpus.tsv for one result."""
     result = row["result"]
-    scope = result.get("scope") or {}
+    scope = result.get("scope") or {k: result[k] for k in ("omitted",) if k in result}
     available = result["status"] != "unverified" or bool(scope)
     return [*key, result["status"], result.get("engine", "-"), result.get("semantics", "-"),
             *(json.dumps(scope.get(k, [])) if available else "-" for k in ("omitted", "constraints", "pending")),
