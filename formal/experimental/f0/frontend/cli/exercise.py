@@ -1205,7 +1205,7 @@ example : Report.eligible "m" [] none = false := by decide
         assert self.run(BEANS, "thousand_beans", "verified-projected", CONSENT) == dict(
             status="verified-projected", engine="induction", semantics="v1.1", scope=scope, step_properties=covered)
 
-        job, inputs = self.job("beans", BEANS, "thousand_beans", symbolic=self.hinted(BEANS, ROOT, "coffee_can.spock"))
+        job, inputs = self.job("symbolic-beans", BEANS, "thousand_beans", symbolic=self.hinted(BEANS, ROOT, "coffee_can.spock"))
         packet = json.loads((job / "packet.json").read_text())
         assert (packet["strategy"], packet["states"], packet["steps"]) == ("symbolic", 0, covered), packet
         check.prove(self.lean, self.lib, job, inputs)
