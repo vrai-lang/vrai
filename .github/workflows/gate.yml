@@ -319,6 +319,7 @@ jobs:
               - "ci/range/**"
               - "ci/vacuous/**"
               - "ci/determinism.py"
+              - "ci/rust_test_select.py"
               - ".github/workflows/spock.yml"
               - ".github/actions/spock-bins/**"
               - ".github/actions/forge/**"
