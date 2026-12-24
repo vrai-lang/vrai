@@ -1,0 +1,132 @@
+// Controls of the generic functions and closures. Each model asks for one invariant of the same state machine.
+
+fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> {
+    xs.map(f)
+}
+
+fn map_rec<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> {
+    if xs.len() == 0 { [] } else { [f(xs.head())] ++ map_rec(xs.tail(), f) }
+}
+
+fn twice<A>(f: fn(A) -> A, x: A) -> A {
+    f(f(x))
+}
+
+fn tagged<A, B>(xs: Seq<A>, k: B, f: fn(A) -> B) -> Seq<(B, B)> {
+    xs.map(fn(x: A) { (f(x), k) })
+}
+
+fn same<T>(a: T, b: T) -> Bool {
+    a == b
+}
+
+fn nothing<T>() -> Option<T> {
+    None
+}
+
+fn size<T>() -> Int {
+    1
+}
+
+fn unused<T>(x: T) -> T {
+    x
+}
+
+fn double(x: Int) -> Int {
+    x * 2
+}
+
+struct State {
+    n: Int,
+    out: Seq<Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { n: 1, out: [] }
+    }
+
+    action step(self) -> State {
+        require self.n < 3;
+        let g = self.n;
+        State { n: self.n + 1, out: map_seq([1, 2, 3], fn(v) { v * g }) }
+    }
+
+    // Three call sites share map_seq<Int, Int>, each with what it captures.
+    fn captures(self) -> Bool {
+        let g = self.n;
+        let h = 10 * g;
+        map_seq([1, 2], fn(v) { v * g }) == [g, 2 * g]
+            && map_seq([1, 2], fn(v) { v + h }) == [1 + h, 2 + h]
+            && map_seq([1, 2], fn(v) { v + self.n + g }) == [1 + 2 * g, 2 + 2 * g]
+    }
+
+    fn kinds(self) -> Bool {
+        let g = self.n;
+        map_seq([1, 2], fn(v) { v > g }) == [1 > g, 2 > g]
+            && map_seq([true, false], fn(b) { if b { g } else { 0 } }) == [g, 0]
+            && map_seq::<Int, Int>([1, 2], double) == [2, 4]
+    }
+
+    fn shadows(self) -> Bool {
+        let v = self.n;
+        let g = 1;
+        let first = map_seq([5, 6], fn(x) { x * g });
+        let g = 100;
+        let second = map_seq([5, 6], fn(v) { let g = v + 1; g });
+        first == [5, 6] && second == [6, 7] && v == self.n && g == 100
+    }
+
+    fn order(self) -> Bool {
+        [1, 2, 3].fold(self.n, fn(acc, v) { 10 * acc + v }) == 1000 * self.n + 123
+    }
+
+    fn stops(self) -> Bool {
+        !([self.n, 9, 0].all(fn(v) { 10 / v > 1 }))
+    }
+
+    fn faults(self) -> Bool {
+        [self.n, 0, 9].all(fn(v) { 10 / v > 1 })
+    }
+
+    fn nested(self) -> Bool {
+        let g = self.n;
+        map_rec([1, 2, 3], fn(x) { x + g }) == [1 + g, 2 + g, 3 + g]
+            && twice(fn(x: Int) { x * g }, 3) == 3 * g * g
+            && tagged([1, 2], g, fn(x) { x * g }) == [(g, g), (2 * g, g)]
+            && [1, 2].map(fn(x) { [10, 20].map(fn(y) { x * y + g }) }) == [[10 + g, 20 + g], [20 + g, 40 + g]]
+    }
+
+    fn inferred(self) -> Bool {
+        let o: Option<Int> = nothing();
+        o == None && same(self.n, self.n) && same([true], [true]) && size::<Bool>() == 1
+    }
+
+    fn small(self) -> Bool {
+        self.out.all(fn(v) { v < 4 })
+    }
+
+    // A formula is for the reader, and it reads no property.
+    fn grows() -> Temporal {
+        eventually(fn(s: State) { s.out.all(fn(v: Int) { v > 1 }) })
+    }
+}
+
+model captures { init = State::init; next = State::step; deadlock = false; invariants = [State::captures]; }
+model kinds { init = State::init; next = State::step; deadlock = false; invariants = [State::kinds]; }
+model shadows { init = State::init; next = State::step; deadlock = false; invariants = [State::shadows]; }
+model order { init = State::init; next = State::step; deadlock = false; invariants = [State::order]; }
+model stops { init = State::init; next = State::step; deadlock = false; invariants = [State::stops]; }
+model faults { init = State::init; next = State::step; deadlock = false; invariants = [State::faults]; }
+model nested { init = State::init; next = State::step; deadlock = false; invariants = [State::nested]; }
+model inferred { init = State::init; next = State::step; deadlock = false; invariants = [State::inferred]; }
+
+// A constraint that uses a closure, and an entry that is not read.
+model bounded {
+    init = State::init;
+    next = State::step;
+    deadlock = false;
+    constraints = [State::small];
+    invariants = [State::captures];
+    properties = [State::grows];
+}
