@@ -254,9 +254,11 @@ def chosen(names: list[str]) -> list[Key]:
 def update(keys: list[Key]) -> None:
     """Replace the rows of these models in the corpus.tsv beside this file. The others stay as the last
     full run left them. Every new row passes the checks of a full run."""
+    pinned()
     runs = read_run("some", set(keys))
+    asked = [key for key in keys if runs[key]["result"]["status"] != "unverified" or refused(runs[key]["result"])]
     with ThreadPoolExecutor(6) as pool:
-        print("ordinary check", Counter(pool.map(lambda key: stock(key, runs[key]["result"]), keys)))
+        print("ordinary check", Counter(pool.map(lambda key: stock(key, runs[key]["result"]), asked)))
     ledger_ = check.HERE / "corpus.tsv"
     with ledger_.open() as stream:
         head, *rows = csv.reader(stream, delimiter="\t")
@@ -270,14 +272,18 @@ def update(keys: list[Key]) -> None:
     print("replaced", len(runs), "of", len(rows), "rows", Counter(r["result"]["status"] for r in runs.values()))
 
 
-def report() -> None:
-    # Check the profile read-only. The CLI itself has no ledger dependency.
+def pinned() -> None:
+    """Check the profile read-only. The CLI itself has no ledger dependency."""
     pins = json.loads((check.HERE.parent / "review/pins.json").read_text())
     for name, digest in pins["inputs"].items():
         assert check.digest(ROOT / name) == digest, name
     for name, digest in pins["frozen"].items():
         assert check.digest(ROOT / "formal/experimental/b0dep/b0-v1-source" / name) == digest, name
     print(len(pins["inputs"]), "pinned inputs unchanged")
+
+
+def report() -> None:
+    pinned()
     cold_runs = read_run("cold", set(EXPECTED))
     warm = read_run("warm", set(EXPECTED))
     skipped = not_run()

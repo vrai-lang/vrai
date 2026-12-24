@@ -366,6 +366,28 @@ class Exercise:
         file.write_text(text)
         check.compile_module(self.lean, self.lib, job, module)
 
+    def detour(self, job: Path, inputs: dict, module: str, theorem: str, inspect) -> None:
+        """Prove the same claim by a copy of `theorem` under another name. The kernel takes it. Only the list
+        of what a route must go through refuses it."""
+        verify = (job / "Verify.lean").read_text()
+        source = (HINTS / f"{module}.lean").read_text()
+        copy = source[source.index(f"theorem {theorem} {{"):]
+        copy = copy[:min(at for end in ("\n\n/-", "\n\nend ", "\n\ntheorem ") if (at := copy.find(end)) > 0)]
+        copy = re.sub(r"(?<!\.)\btable\b", "table_", copy)  # a keyword here, by `V11Slice`
+        at = verify.index("theorem verified")
+        assert verify.count(f"(Sym.{theorem} hint", at) == 1, verify[at:]
+        text = (f"{verify[:at]}end Job\nnamespace F0.V11.Sym\n{copy.replace(f'theorem {theorem} ', 'theorem copied ', 1)}\n"
+                "end F0.V11.Sym\nnamespace Job\nopen F0.V11 SourceStatementV11 F0.V11.Sym F0.V11.Loads\n"
+                + verify[at:].replace(f"(Sym.{theorem} hint", "(Sym.copied hint"))
+        (job / "Verify.lean").write_text(text)
+        inputs["Verify.lean"] = text.encode()
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        self.rejected(f"a copy of Sym.{theorem}", "Audit failed", inspect)
+        assert f"missing proof dependency F0.V11.Sym.{theorem}" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+        (job / "Verify.lean").write_text(verify)
+        inputs["Verify.lean"] = verify.encode()
+        check.compile_module(self.lean, self.lib, job, "Verify")
+
     def slots(self) -> None:
         """A closure by slot: every slot, slice and import that the proof rests on, broken in turn."""
         job, inputs = self.job("slots", PHASES, "three_rms")
@@ -1163,6 +1185,8 @@ run_cmd do
         inputs["Verify.lean"] = verify.encode()
         check.compile_module(self.lean, self.lib, job, "Verify")
 
+        self.detour(job, inputs, "SymInduct", "safe", inspect)
+
         # What the job says about itself.
         true = (job / "packet.json").read_text()
         for name, edit, why in [("a symbolic proof called a replay", dict(strategy="replay"), "evidence drift"),
@@ -1228,6 +1252,8 @@ example : Report.eligible "m" [] none = false := by decide
                         "type mismatch")
         edges = next(p.stem for p in job.glob("Part*.lean") if "theorem edge0 " in p.read_text())
         self.recompiled("missing piece of the steps", job, "Verify", f"import {edges}\n", "", "edge0")
+
+        self.detour(job, inputs, "SymEdge", "safeS", inspect)
 
         # That proof fits the claim that omits them. The audit takes neither proof for the other claim.
         true = (job / "packet.json").read_text()

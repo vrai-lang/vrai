@@ -318,7 +318,8 @@ The CLI parses files directly.
   properties are proved, from the binary to the release. With a property that asks for more, or a step that takes
   no bean out, the same row gives no proof, and the kernel rejects the real certificate for the first of these. A
   proof about the states alone does not compile as this claim. The audit refuses either claim under
-  the packet of the other. A row without `edges=N` gives a projected claim that lists the setting.
+  the packet of the other. It also refuses a copy of `Sym.safe` or `Sym.safeS` under another name, although the
+  kernel takes it. A row without `edges=N` gives a projected claim that lists the setting.
 * **Trace and symbolic hint.** An unsafe model with a row of its own is refuted
   from its trace, and unverified without one. A trace that is none does not stop
   the proof of a safe model.
