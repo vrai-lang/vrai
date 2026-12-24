@@ -39,8 +39,8 @@ GROUPS = (
                          "LanguageStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint"),
-    ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct SymEdge "
-                   "SymRead SymAudit SymHint"),
+    ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
+                   "SymEdge SymRead SymAudit SymHint"),
     (".", "Report SymReport Select Release"),
 )
 # Which sources get a symbolic proof, and from which hint.
@@ -53,7 +53,7 @@ SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
 LIBRARY_SECONDS, JOB_SECONDS = 45, 120
 # The same for a proposal with a symbolic hint, or for a model without states. The one searches for a certificate and
 # the other evaluates the assumptions, both in the interpreter.
-WRITER_SECONDS = 900
+WRITER_SECONDS = 1800
 # At most this many Lean processes at once, for the library and for parts of a search tree.
 WORKERS = min(4, os.cpu_count() or 1)
 # Slices and spans stay below 1 GB each, so more of them fit. This leaves some cores alone.

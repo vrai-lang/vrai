@@ -93,7 +93,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                                 "V11AssumeFast V11AssumeHint"),
     ),
     "v11-sym": (
-        ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct "
+        ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
                              "SymEdge SymRead SymAudit SymHint"),
     ),
     "cli": (

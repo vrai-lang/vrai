@@ -136,7 +136,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 108 shared modules, up to four at a time, under
+The first invocation builds 109 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -206,8 +206,9 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
 
 Library modules have 45 seconds of CPU time and 4096 MiB each. The proposal,
 the proof modules and the audit have 120 seconds and 8192 MiB. A proposal with a
-symbolic hint has 900 seconds, because it computes the certificate in Lean's
-interpreter. CPU time keeps a
+symbolic hint has 1800 seconds, because it computes the certificate in Lean's
+interpreter. That is not enough for `barriers::six` and `binary_search::five_values`, which
+end in `resource timeout`. CPU time keeps a
 busy host from changing a result. Twenty times as much elapsed time ends a
 process that hangs. The limits are per
 process, so a divided job can take much longer in total. `SPOCK_SOURCE_TIMEOUT_MS` can
@@ -460,50 +461,61 @@ No control issues a receipt.
 
 ## Measured results
 
-The sweep below is older than refinement maps, and so is [corpus.tsv](corpus.tsv). Nine of its rows differ now, those
-of the replayed models with a refinement that the proof judges. [TASKS_W12C.md](TASKS_W12C.md) has them. Both are older than handlers, assumptions, generic functions and floats too.
+The results below and [corpus.tsv](corpus.tsv) are older than handlers, assumptions, generic functions and floats.
 16 models without a conclusion here have one now: 6 verified-full, 3 refuted and 7 assumptions-checked.
 [TASKS_W13C.md](TASKS_W13C.md) has them.
 
-The CLI reaches 186 conclusions on the 294 identities, with the default limits. The rows
-come from two runs. 286 are from a run of all 294 models at `10a5e4b1a`. The other
-eight got a registered hint after that, and `just corpus-some` replaced their rows at
-`c02205f01`: `voucher_transaction::{redeem,cancel,transfer,issue}`, `nbacc_ray97::two`,
-`fifo::three_messages` and `coffee_can::{hundred_beans,thousand_beans}`. All eight were
-`limit: state count` before.
+The CLI reaches 187 conclusions on the 294 identities, with the default limits. The rows
+come from several runs, and only the first was of all models:
+
+* 273 are from the run of all 294 at `10a5e4b1a`.
+* 8 got a registered hint after that, and their rows are from `c02205f01`:
+  `voucher_transaction::{redeem,cancel,transfer,issue}`, `nbacc_ray97::two`,
+  `fifo::three_messages` and `coffee_can::{hundred_beans,thousand_beans}`.
+* 13 are from `098e7fe94`: the nine with a refinement that the proof judges
+  ([TASKS_W12C.md](TASKS_W12C.md) has them), `barriers::six`, `readers_writers::three`,
+  `binary_search::five_values`, and `ewd998::five` with its new option.
+
+The checker of symbolic proofs changed before the last run. The 17 other corpus models with a hint
+ran again with it. Their results are the same, and their rows are not replaced.
 
 | Result | Count |
 | --- | ---: |
-| verified-full | 45 |
+| verified-full | 48 |
 | verified-full-constrained | 3 |
-| verified-projected | 94 |
-| refuted | 44 |
-| unverified | 108 |
+| verified-projected | 91 |
+| refuted | 45 |
+| unverified | 107 |
 
-All 186 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md),
-except that 39 also cover step properties, which the ledger's rows omit. Of those 20
+All 187 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md),
+except that some cover more than its rows, which are about states. Nine decide refinements: in
+eight all of them hold, and in `increment_racy::two_threads` one fails. 39 cover step properties. Of those 20
 hold, 6 list none, in 7 a step fails and in 6 a state fails first. 13 projected claims
 became full by this and 7 became refuted. [TASKS_W11C.md](TASKS_W11C.md) has each of them.
-18 are symbolic proofs, 19 are about models with constraints. The ordinary
-check by the same binary agrees with 182: 149 outright, 7 on the step property that
-fails, 23 where it fails a setting that the result lists as omitted, and 3 where it counts
+19 are symbolic proofs, 19 are about models with constraints. The ordinary
+check by the same binary agrees with 183: 150 outright, 7 on the step property and 1 on the
+refinement that fails, 22 where it fails a setting that the result lists as omitted, and 3 where it counts
 fewer states because it reduces by symmetry. It was not asked about the other four, the
 models of `ewd998`, whose states are over a million or were never counted.
 
-The ledger has 222 outcomes. The other 36 have no conclusion here:
+The ledger has 225 outcomes. The other 38 have no conclusion here:
 
 * 31 are closures of more than 2,000 states, which this version does not replay.
   The ledger marks them `kept`, like seven more that now have a symbolic proof.
 * Four are those of `order_pipeline` and `escrow_ghost`, which the engine refuses.
 * `bcast_byz::no_bcast` reaches a resource limit. `v11_cert` proves it by
   loading it in pieces, which the CLI does not do.
+* `barriers::six` and `binary_search::five_values` have a symbolic proof, but the
+  search for the certificate runs out of its 1,800 CPU seconds. Lean interprets it here. Compiled, as
+  `v11_sym/prove.py` runs it, it takes 102 and 386. For `barriers::six` 2,900 were not
+  enough in the interpreter.
 
-The unverified identities comprise 75 state limits, 23 unsupported sources, 7
-engine refusals, 2 resource limits and 1 timeout. Another run on a quiet host
-might decide the timeout, `coffee_can::three_thousand_beans`, differently.
+The unverified identities comprise 72 state limits, 23 unsupported sources, 7
+engine refusals, 2 resource limits and 3 timeouts. Two of these are those above. Another run on a
+quiet host might decide the third, `coffee_can::three_thousand_beans`, differently.
 
-The measurement before, of `2a30d4940`, had 178 conclusions. No status, scope, failure or
-length of those changed but for the step properties.
+An earlier measurement, of `2a30d4940`, had 178 conclusions. No status, scope, failure or
+length of those changed but for the step properties and the refinements.
 
 Of the 52 v1.0.1 outcomes 51 are kept. The other is
 `order_pipeline::unchecked_discount`. No verdict flipped.
@@ -577,10 +589,12 @@ needs 2 and 8:
 | `bakery::two_procs` | verified-full | 134.3 | 225.6 |
 | `ewd998::five` | verified-projected | 728.6 | 1242.9 |
 
+The rules for `binary_search::five_values` made the certificate of `ewd998::five` dearer. A later run took 2,315 CPU
+seconds, 975 of them for the writer, at a load near 100.
 
 #### Cold and warm in the last sweep
 
-The sweep above took 65 minutes at a load of 85 to 165. The 47 reviewed models had a
+The run of all 294 models took 65 minutes at a load of 85 to 165. The 47 reviewed models had a
 warm p50 of 4.9 seconds and a p95 of 11.1. A cold run, which builds the library
 first, had a p50 of 100.0 seconds and a p95 of 206.8, with four models at a time.
 Before the v1.0.1 rules and their modules were deleted it was 308.5 and 427.0, at another load.

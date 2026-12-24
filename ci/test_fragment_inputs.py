@@ -192,6 +192,18 @@ esac
         self.assertTrue(helper.exists())
         self.assertEqual(self.git("diff", "--no-ext-diff", "--exit-code", "HEAD"), "")
 
+    def test_f0_and_source_certificate_are_omitted_and_reusable(self):
+        f0 = Path("formal/experimental/f0/frontend/v11/Main.lean")
+        cert = Path("spock/crates/spock/src/source_certificate.rs")
+        self.write(f0, "-- f0\n")
+        self.write(cert, "// cert\n")
+        head = self.commit()
+        self.assertEqual(fragment_inputs.reuse(self.base, head), f"{self.base}:{head}:42")
+        fragment_inputs.prepare()
+        self.assertFalse(f0.exists())
+        self.assertFalse(cert.exists())
+        self.assertEqual(self.skill.read_text(), "embedded")
+
 
 class CertificationJobs(unittest.TestCase):
     def test_both_independent_recipes_run_on_the_checked_head(self):

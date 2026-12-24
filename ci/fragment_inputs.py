@@ -7,13 +7,15 @@ records for Gate on main or its queue count. Never trust artifact names,
 branch writers, PR runs, or a previous skip. Gate loads this policy from
 the immutable queue base and checks the selected run again in required.
 
-The only omitted inputs are regular 100644 design files (docs/FNNNN-*.md)
-and direct docs/research/*.md notes with the conservative names in PROSE.
+The only omitted inputs are regular 100644 design files (docs/FNNNN-*.md),
+direct docs/research/*.md notes with the conservative names in PROSE, and
+isolated F0 frontend experimental files (formal/experimental/f0/** and
+spock/crates/spock/src/source_certificate.rs) in OMITTED_NON_INPUT.
 Require UTF-8, no NUL, no LFS pointer and no Git attributes at that revision.
 All other Markdown, including Rust imports and review records, stays in the
-key and checkout. Removing or renaming prose also forces a fresh build.
+key and checkout. Removing or renaming omitted files also forces a fresh build.
 Sparse checkout removes worktree files, but Git objects remain available.
-Before reading an excluded document (including via Git), narrow PROSE.
+Before reading an excluded file (including via Git), narrow PROSE or OMITTED_NON_INPUT.
 """
 
 import hashlib
@@ -26,6 +28,9 @@ import sys
 
 
 PROSE = re.compile(rb"docs/(?:F[0-9]{4}-|research/)[a-z0-9][a-z0-9-]*\.md")
+OMITTED_NON_INPUT = re.compile(
+    rb"(?:formal/experimental/f0/[A-Za-z0-9._/-]+|spock/crates/spock/src/source_certificate\.rs)"
+)
 COMPLETE = "Check complete experimental fragment"
 
 
@@ -52,7 +57,8 @@ def inputs(revision: str) -> tuple[str, set[bytes]]:
         if not entry:
             continue
         metadata, path = entry.split(b"\t", 1)
-        if (metadata.startswith(b"100644 blob ") and PROSE.fullmatch(path)
+        if (metadata.startswith(b"100644 blob ")
+                and (PROSE.fullmatch(path) or OMITTED_NON_INPUT.fullmatch(path))
                 and plain_prose(revision, path, metadata.split()[2])):
             prose.add(path)
         else:

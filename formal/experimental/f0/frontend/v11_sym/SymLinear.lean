@@ -139,31 +139,34 @@ theorem tighter_sound {x : Int} {p q} (hp : ∀ h, p = some h → x ≤ h) (hq :
     · exact hp _ rfl
     · exact hq _ rfl
 
-/-- The greatest `a · z` over a domain of integers. -/
-def overDomain (a : Int) : List V → Option Int
-  | [.int z] => some (a * z)
-  | .int z :: vs => match overDomain a vs with
-    | some h => some (imax (a * z) h)
-    | none => none
-  | _ => none
+/-- The greatest value of `f` on a list. -/
+def overBy (f : V → Int) : List V → Option Int
+  | [] => none
+  | v :: vs => match overBy f vs with
+    | some h => some (imax (f v) h)
+    | none => match vs with
+      | [] => some (f v)
+      | _ => none
 
-theorem overDomain_sound {a v} : ∀ {vs h}, overDomain a vs = some h → v ∈ vs → a * num v ≤ h
+theorem overBy_sound {f v} : ∀ {vs h}, overBy f vs = some h → v ∈ vs → f v ≤ h
   | [], _, h, _ => by cases h
   | w :: vs, h, e, m => by
-    unfold overDomain at e
+    unfold overBy at e
     split at e
-    · rename_i z k
-      cases k; cases e
-      cases List.mem_singleton.mp m
-      exact Int.le_refl _
-    · rename_i z ws _ k
-      cases k
-      split at e <;> cases e
-      rename_i h' e'
+    · rename_i h' e'
+      cases e
       rcases List.mem_cons.mp m with rfl | m
       · exact imax_le.1
-      · exact Int.le_trans (overDomain_sound e' m) imax_le.2
-    · cases e
+      · exact Int.le_trans (overBy_sound e' m) imax_le.2
+    · split at e <;> cases e
+      cases List.mem_singleton.mp m
+      exact Int.le_refl _
+
+/-- The greatest `a · z` over a domain. -/
+def overDomain (a : Int) (vs : List V) : Option Int := overBy (fun v => a * num v) vs
+
+theorem overDomain_sound {a v vs h} (e : overDomain a vs = some h) (m : v ∈ vs) : a * num v ≤ h :=
+  overBy_sound (f := fun v => a * num v) e m
 
 /-- An upper bound of `a · cell i` from the facts `k + cell i ≤ 0` and `k - cell i ≤ 0`. -/
 def overFacts (a : Int) (i : Nat) : List Atom → Option Int
@@ -226,26 +229,93 @@ theorem overTerm_sound {c : Cube} {ρ a i} (sat : c.Sat ρ) : ∀ h, c.overTerm 
     exact tighter_sound (fun h e => overDomain_sound e (sat.1 i _ d)) (overFacts_sound sat.2) h e
   · exact overFacts_sound sat.2 h e
 
-def Cube.overTerms (c : Cube) : List (Int × Nat) → Option Int
-  | [] => some 0
-  | (a, i) :: ts => match c.overTerm a i with
-    | some h => match c.overTerms ts with
-      | some s => some (h + s)
-      | none => none
-    | none => none
+/-- The marks of cell `i` in a form, and the rest of the form. -/
+def Cube.marksOf (c : Cube) (i : Nat) : List (Int × Nat) → List (Int × List V) × List (Int × Nat)
+  | [] => ([], [])
+  | (a, n) :: ts => match c.marksOf i ts with
+    | (ms, rest) => match nth c.doms n with
+      | some (.mark j vs) => if Nat.beq i j then ((a, vs) :: ms, rest) else (ms, (a, n) :: rest)
+      | _ => (ms, (a, n) :: rest)
 
-theorem overTerms_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ts h}, c.overTerms ts = some h →
+/-- What these marks count for if the cell holds `v`. -/
+def marksAt (v : V) : List (Int × List V) → Int
+  | [] => 0
+  | (a, vs) :: ms => if mem v vs then a + marksAt v ms else marksAt v ms
+
+theorem marksAt_cons {v a vs ms} : marksAt v ((a, vs) :: ms) = a * num (.bool (mem v vs)) + marksAt v ms := by
+  simp only [marksAt]
+  cases mem v vs <;> simp [num]
+
+theorem marksOf_sound {c : Cube} {ρ i} (sat : c.Sat ρ) : ∀ {ts ms rest}, c.marksOf i ts = (ms, rest) →
+    tsum ρ ts = marksAt (ρ i) ms + tsum ρ rest
+  | [], _, _, h => by cases h; rfl
+  | (a, n) :: ts, _, _, h => by
+    unfold Cube.marksOf at h
+    split at h
+    rename_i ms rest e
+    have ih := marksOf_sound sat e
+    have plain : tsum ρ ((a, n) :: ts) = marksAt (ρ i) ms + tsum ρ ((a, n) :: rest) := by
+      simp only [tsum, ih]; omega
+    split at h
+    · rename_i j vs d
+      split at h <;> cases h
+      · rename_i ij
+        cases Nat.eq_of_beq_eq_true ij
+        rw [marksAt_cons, tsum, ih, show ρ n = _ from sat.1 n _ d]
+        omega
+      · exact plain
+    · cases h; exact plain
+
+/-- The marks of one cell are bounded together, over the values that it can have. By themselves two of them
+could both count, even where no value is in both. -/
+def Cube.overAll (c : Cube) : Nat → List (Int × Nat) → Option Int
+  | _, [] => some 0
+  | 0, _ :: _ => none
+  | n + 1, (a, i) :: ts => match nth c.doms i with
+    | some (.mark j vs) => match nth c.doms j, c.marksOf j ts with
+      | some (.fin us), (ms, rest) => match overBy (fun v => marksAt v ((a, vs) :: ms)) us with
+        | some h => match c.overAll n rest with
+          | some s => some (h + s)
+          | none => none
+        | none => none
+      | _, _ => none
+    | _ => match c.overTerm a i with
+      | some h => match c.overAll n ts with
+        | some s => some (h + s)
+        | none => none
+      | none => none
+
+theorem overAll_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {n ts h}, c.overAll n ts = some h →
     tsum ρ ts ≤ h
-  | [], _, h => by cases h; exact Int.le_refl _
-  | (a, i) :: ts, _, h => by
-    unfold Cube.overTerms at h
-    split at h <;> try contradiction
-    rename_i e
-    split at h <;> cases h
-    rename_i e'
-    have := overTerm_sound sat _ e
-    have := overTerms_sound sat e'
-    simp only [tsum]; omega
+  | _, [], _, h => by unfold Cube.overAll at h; cases h; exact Int.le_refl _
+  | 0, _ :: _, _, h => by cases h
+  | n + 1, (a, i) :: ts, _, h => by
+    unfold Cube.overAll at h
+    split at h
+    · rename_i j vs d
+      split at h <;> try contradiction
+      rename_i us ms rest k e
+      split at h <;> try contradiction
+      rename_i b
+      split at h <;> cases h
+      rename_i e'
+      have := overBy_sound (f := fun v => marksAt v ((a, vs) :: ms)) b (sat.1 j _ k)
+      simp only [marksAt_cons] at this
+      have := overAll_sound sat e'
+      rw [tsum, marksOf_sound sat e, show ρ i = _ from sat.1 i _ d]
+      omega
+    · split at h <;> try contradiction
+      rename_i e
+      split at h <;> cases h
+      rename_i e'
+      have := overTerm_sound sat _ e
+      have := overAll_sound sat e'
+      simp only [tsum]; omega
+
+def Cube.overTerms (c : Cube) (ts : List (Int × Nat)) : Option Int := c.overAll ts.length ts
+
+theorem overTerms_sound {c : Cube} {ρ} (sat : c.Sat ρ) {ts h} (e : c.overTerms ts = some h) : tsum ρ ts ≤ h :=
+  overAll_sound sat e
 
 def sameTerms : List (Int × Nat) → List (Int × Nat) → Bool
   | [], [] => true
@@ -346,6 +416,23 @@ theorem form_sound {c : Cube} {ρ s a} (sat : c.Sat ρ) (h : Sv.form c s = some 
     rw [int_cell sat k]
     simp [num]
   · cases h
+
+/-- What a term counts for in a linear form, if that is known. A Boolean cell counts as it does in `num`. -/
+def Sv.measure (c : Cube) (s : Sv) : Option Atom :=
+  match s.head c with
+  | .val v => some (.const (num v))
+  | .lin k ts => some ⟨k, ts⟩
+  | .cell i => some ⟨0, [(1, i)]⟩
+  | _ => none
+
+theorem measure_sound {c : Cube} {ρ s a} (sat : c.Sat ρ) (h : Sv.measure c s = some a) :
+    num (s.inst ρ) = a.eval ρ := by
+  rw [← head_inst sat]
+  unfold Sv.measure at h
+  split at h <;> cases h
+  · rename_i e; rw [e, const_eval]; rfl
+  · rename_i e; rw [e]; rfl
+  · rename_i e; rw [e]; simp [Sv.inst, Atom.eval, tsum]
 
 def Atom.term (a : Atom) : Sv :=
   match a.ts with

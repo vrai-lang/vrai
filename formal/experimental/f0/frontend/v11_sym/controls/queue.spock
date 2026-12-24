@@ -1,0 +1,51 @@
+// Text after readers_writers.spock: anyone may ask at any time, so a request can wait twice, and an actor can wait
+// to read and to write.
+impl State {
+    action ask(self, kind: Access, actor: Actor) -> State {
+        require self.waiting.len() < 3;
+        Self { ..self, waiting: self.waiting.push((kind, actor)) }
+    }
+
+    action serve(self) -> State {
+        require !self.waiting.is_empty();
+        Self { ..self, waiting: self.waiting.tail() }
+    }
+
+    action crowd(self) -> State {
+        any {
+            any kind: Access, actor: Actor { self.ask(kind, actor) },
+            self.serve(),
+        }
+    }
+
+    fn times(self, kind: Access, actor: Actor) -> Int {
+        {i for i in 0..self.waiting.len() if self.waiting[i] == (kind, actor)}.len()
+    }
+
+    // An actor is in the set if it is in the queue with this kind, however often.
+    fn listed(self) -> Bool {
+        all kind: Access, actor: Actor { (actor in self.waiting_to(kind)) == (self.times(kind, actor) >= 1) }
+    }
+
+    // The set has each actor once, so it can be smaller than the queue.
+    fn counted(self) -> Bool {
+        self.waiting_to(Read).len() + self.waiting_to(Write).len() <= self.waiting.len()
+    }
+
+    // False once a request waits twice.
+    fn unrepeated(self) -> Bool {
+        self.waiting_to(Read).len() + self.waiting_to(Write).len() == self.waiting.len()
+    }
+
+    // False once an actor waits with both kinds.
+    fn one_kind(self) -> Bool {
+        all actor: Actor { !(actor in self.waiting_to(Read) && actor in self.waiting_to(Write)) }
+    }
+}
+
+model queue {
+    const NUM_ACTORS = 2;
+    init = State::init;
+    next = State::crowd;
+    invariants = [State::listed, State::counted];
+}

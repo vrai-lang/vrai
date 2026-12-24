@@ -52,14 +52,14 @@ jobs:
       fragment-reuse: ${{ steps.fragment.outputs.reuse }}
       diffo: ${{ steps.filter.outputs.diffo }}
       discipline: ${{ steps.filter.outputs.discipline }}
-      invocation-cover: ${{ steps.filter.outputs.invocation-cover }}
+      invocation-cover: ${{ steps.pathspecs.outputs.invocation-cover }}
       lean: ${{ steps.filter.outputs.lean }}
       lean-queue: ${{ steps.filter.outputs.lean-queue }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       review: ${{ steps.filter.outputs.review }}
       spec-freeze: ${{ steps.freeze.outputs.changed }}
       spock: ${{ steps.filter.outputs.spock }}
-      spock-perf: ${{ steps.filter.outputs.spock-perf }}
+      spock-perf: ${{ steps.pathspecs.outputs.spock-perf }}
       spockir: ${{ steps.filter.outputs.spockir }}
       surface: ${{ steps.filter.outputs.surface }}
       tlc-certificates: ${{ steps.filter.outputs.tlc-certificates }}
@@ -152,6 +152,71 @@ jobs:
             test "$?" -eq 1
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
+      # dorny/paths-filter ORs patterns (predicate-quantifier: some), so `!` exclusions
+      # cannot be expressed there. Compute suites with exclusions via git pathspecs.
+      - name: Compare suites with git pathspec exclusions
+        id: pathspecs
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          start="$BASE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            start=$(git merge-base --all "$BASE" "$SOURCE")
+            [[ "$start" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          check_suite() {
+            local name="$1"
+            shift
+            if [[ ! "$start" =~ ^[0-9a-f]{40}$ ]] || [[ "$start" == "0000000000000000000000000000000000000000" ]]; then
+              echo "${name}=true" >> "$GITHUB_OUTPUT"
+              return
+            fi
+            if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- "$@"; then
+              echo "${name}=false" >> "$GITHUB_OUTPUT"
+            else
+              test "$?" -eq 1
+              echo "${name}=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          check_suite invocation-cover \
+            formal/Certificate273 \
+            formal/experimental \
+            ':(exclude)formal/experimental/f0' \
+            spock \
+            ':(exclude)spock/crates/spock/src/source_certificate.rs' \
+            formal/Pipeline \
+            formal/Cert \
+            formal/SpockIR \
+            formal/Composed \
+            formal/TypedTLA \
+            formal/Surface \
+            ci/experimental/invocation \
+            .github/actions/lean \
+            .github/workflows/invocation-cover.yml \
+            .github/workflows/gate.yml
+          check_suite spock-perf \
+            spock/crates \
+            ':(exclude,glob)spock/crates/*/tests/**' \
+            ':(exclude)spock/crates/spock/src/source_certificate.rs' \
+            ':(exclude)spock/crates/spock/src/certified_strict.rs' \
+            ':(exclude)spock/crates/spock/src/certified_strict' \
+            ':(exclude)spock/crates/spock/src/certified_run.py' \
+            ':(exclude)spock/crates/spock_wasm' \
+            ':(exclude)spock/crates/spock_oracle' \
+            ':(exclude)spock/crates/tear_spock' \
+            spock/Cargo.toml \
+            spock/Cargo.lock \
+            spock/specs \
+            spock/bench/perf \
+            research/upstream-parity/exact.spock \
+            .github/actions/spock-bins \
+            spock.toml \
+            .cargo/config.toml \
+            .cargo/config \
+            .github/workflows/spock-perf.yml \
+            .github/workflows/gate.yml
       - name: Verify the queue base fragment build and compare all inputs
         if: github.event_name == 'merge_group'
         id: fragment
@@ -210,20 +275,6 @@ jobs:
               - ".github/actions/lean/**"
               - "formal/TypedTLA/**"
               - ".github/workflows/gate.yml"
-            invocation-cover:
-              - "formal/Certificate273/**"
-              - "formal/experimental/**"
-              - "spock/**"
-              - "formal/Pipeline/**"
-              - "formal/Cert/**"
-              - "formal/SpockIR/**"
-              - "formal/Composed/**"
-              - "formal/TypedTLA/**"
-              - "formal/Surface/**"
-              - "ci/experimental/invocation/**"
-              - ".github/actions/lean/**"
-              - ".github/workflows/invocation-cover.yml"
-              - ".github/workflows/gate.yml"
             lean:
               - "formal/Composed/**"
               - "formal/TypedTLA/**"
@@ -274,15 +325,6 @@ jobs:
               - "spock.toml"
               - ".cargo/config.toml"
               - ".cargo/config"
-              - ".github/workflows/gate.yml"
-            spock-perf:
-              - "spock/crates/**"
-              - "spock/Cargo.toml"
-              - "spock/Cargo.lock"
-              - "spock/specs/**"
-              - "spock/bench/perf/**"
-              - "research/upstream-parity/exact.spock"
-              - ".github/workflows/spock-perf.yml"
               - ".github/workflows/gate.yml"
             spockir:
               - "formal/SpockIR/**"
@@ -375,6 +417,7 @@ jobs:
     if: >-
       (needs.changes.outputs.diffo == 'true' && needs.changes.outputs.diffo-hit != 'true') ||
       (needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true') ||
+      (github.event_name != 'pull_request' && needs.changes.outputs.spock-perf == 'true') ||
       (needs.changes.outputs.spockir == 'true' && needs.changes.outputs.spockir-hit != 'true') ||
       (needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true') ||
       (needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true') ||
@@ -465,9 +508,11 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
+  # Heavy 14-model benchmark: runs in merge_group and on pushes to main (plus nightly.yml
+  # and workflow_dispatch), avoiding a 2x benchmark run on pull_request + merge_group.
   spock-perf:
-    needs: changes
-    if: needs.changes.outputs.spock-perf == 'true'
+    needs: [changes, spock-bins]
+    if: github.event_name != 'pull_request' && needs.changes.outputs.spock-perf == 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/spock-perf.yml
     secrets:

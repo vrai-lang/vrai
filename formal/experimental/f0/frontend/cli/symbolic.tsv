@@ -9,7 +9,7 @@ eb93796cf016624e377fb2b9475278de1cd9b899af359c277a101717045c7393	spock/examples/
 f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	small	hints/ewd998.spock::hint_small	piece=600	1
 f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	small_live	hints/ewd998.spock::hint_small	piece=600	1
 f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	four	hints/ewd998.spock::hint_four	piece=600	1
-f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	five	hints/ewd998.spock::hint_five	piece=600	1
+f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	five	hints/ewd998.spock::hint_five	piece=300	1
 2ea0ad1b02e3d2f780818493a15c1d2230f08cf3f12353352ad45fe29fff67e9	spock/specs/bakery.spock	-	two_procs	hints/bakery.spock::hint	-	1
 5864555e567065a32ea527b7faf0edba88d11afb32f26ddbe84a8b6e38273c4f	spock/specs/voucher_transaction.spock	-	redeem	templates/two_phase_commit.spock::template	-	8
 5864555e567065a32ea527b7faf0edba88d11afb32f26ddbe84a8b6e38273c4f	spock/specs/voucher_transaction.spock	-	cancel	templates/two_phase_commit.spock::template	-	8
@@ -19,3 +19,6 @@ f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd
 5864555e567065a32ea527b7faf0edba88d11afb32f26ddbe84a8b6e38273c4f	spock/specs/voucher_transaction.spock	-	issue	templates/two_phase_commit.spock::template	-	8
 cb64efdfff295b86a75900dba2aa1ae52021b2d221c5b5f42ddb78a3b9e4e7c4	spock/specs/coffee_can.spock	-	hundred_beans	hints/coffee_can.spock::hint_hundred	edges=4 pin=101	8
 cb64efdfff295b86a75900dba2aa1ae52021b2d221c5b5f42ddb78a3b9e4e7c4	spock/specs/coffee_can.spock	-	thousand_beans	hints/coffee_can.spock::hint_thousand	edges=4 pin=1001	1
+5a385106d8ba21c38264161fcaea222b6baad3fd6bf328cf0d2275f842e2008b	spock/specs/barriers.spock	-	six	hints/barriers.spock::hint	marks=200 piece=600	4
+073db37529b3f641ee160b156d47cd8ffb57e67e4c8aad7b89799a7c802c5fc2	spock/specs/readers_writers.spock	-	three	hints/readers_writers.spock::hint	seq=6 marks=40 piece=250	4
+91da6dea5b800f01733e669302f9f0e8d25a533ab99d7bacdcf9d9a4f704aa7e	spock/specs/binary_search.spock	-	five_values	hints/binary_search.spock::hint	seq=8 ints=5 pin=9 piece=600 guards=200 own=8000 sets=1	4

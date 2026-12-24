@@ -1,0 +1,42 @@
+// The barrier fills or it empties. While it fills, the second gate still lets out those who passed the barrier
+// before, and while it empties, the first gate lets in those who wait at it.
+impl State {
+    // The lock is free, or one process has it.
+    fn held(self) -> Bool {
+        self.lock + self.count_in({A2, A3, A4, A5, A8, A9, A10, A11}) == 1
+    }
+
+    fn counted(self) -> Bool {
+        self.rdv == self.count_in({A3, A4, A5, A6, A7, A8})
+    }
+
+    // A process opens the first gate when all are in, and the second when all are out.
+    fn opened(self) -> Bool {
+        N * self.count_in({A4}) <= self.rdv && self.rdv <= N - N * self.count_in({A10})
+    }
+
+    // Someone is still to arrive, or will open the first gate.
+    fn filling(self) -> Bool {
+        self.gate_1 == 0
+            && self.gate_2 == self.count_in({A11, A12})
+            && self.count_in({A7, A8, A9, A10}) == 0
+            && self.rdv < N + self.count_in({A3, A4})
+    }
+
+    // Someone is still to leave, or will open the second gate.
+    fn emptying(self) -> Bool {
+        self.gate_2 == 0
+            && self.gate_1 == self.count_in({A5, A6})
+            && self.count_in({A0, A1, A2, A3, A4}) == 0
+            && 1 - self.count_in({A9, A10}) <= self.rdv
+    }
+
+    fn phase(self) -> Bool {
+        self.filling() || self.emptying()
+    }
+}
+
+model hint {
+    ..six;
+    invariants = [State::held, State::counted, State::opened, State::phase];
+}
