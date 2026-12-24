@@ -98,24 +98,7 @@ class MemoTest(unittest.TestCase):
             "README.md", "docs/readme/lost_update_run.jsonl", "tools/spock/ir_dump.rs", "justfile",
         ], ["formal/Pipeline/Pipeline.lean", "ci/elabdiff.py", "docs/STATUS.md"])
 
-    def test_pathspec_and_formal_memos(self):
-        self.check_keys("gate", "invocation-cover", [
-            "formal/experimental/certified/controls.py",
-            "spock/crates/spock_engine/src/lib.rs",
-            "formal/Pipeline/Pipeline.lean",
-            ".github/actions/forge/action.yml",
-        ], [
-            "formal/experimental/f0/F0Audit.lean",
-            "spock/crates/spock/src/source_certificate.rs",
-            "spock/crates/spock_wasm/src/lib.rs",
-            "spock/plugins/crosscheck.py",
-            "README.md",
-        ])
-        self.check_keys("gate", "spec-freeze", [
-            "formal/Pipeline/Pipeline.lean",
-            "ci/spec_freeze.py",
-            ".github/workflows/spec-freeze.yml",
-        ], ["spock/crates/spock_engine/src/lib.rs", "README.md"])
+    def test_lean_and_review_memos(self):
         self.check_keys("gate", "lean", [
             "formal/Composed/Composed.lean",
             "ci/lean_axioms.py",
@@ -124,6 +107,25 @@ class MemoTest(unittest.TestCase):
             "formal/Pipeline/Pipeline.lean",
             "REVIEW.md",
         ], ["spock/crates/spock_engine/src/lib.rs", "README.md"])
+
+    def test_gate_never_memoizes_base_dependent_or_source_checkout_suites(self):
+        # spec-freeze depends on BASE, and both spec-freeze and invocation-cover
+        # check out $SOURCE rather than HEAD; memoizing them on HEAD would poison merges.
+        gate = Path(".github/workflows/gate.yml").read_text()
+        for suite in ("spec-freeze", "invocation-cover"):
+            self.assertNotIn(f"--suite {suite}", gate)
+            self.assertNotIn(f"memo-{suite}-", gate)
+
+    def test_spock_memo_never_recorded_from_pull_request(self):
+        # spock-rust-tests runs crate-selected subsets on pull_request, so memo-spock-*
+        # must only be uploaded from non-PR events where rust_test_select fails open.
+        from test_workflow_env import workflows
+        remember = workflows()[".github/workflows/gate.yml"]["jobs"]["remember"]["steps"]
+        spock_upload, = [
+            s for s in remember
+            if s.get("with", {}).get("name", "").startswith("memo-spock-")
+        ]
+        self.assertIn("github.event_name != 'pull_request'", spock_upload["if"])
 
     def test_proof_cert_inputs(self):
         # proof_certs.sh runs from spock/. Include sibling modules imported by

@@ -115,9 +115,13 @@ def select_for_paths(
             plugins = True
             matched_any_known = True
             continue
-        if path.startswith(("docs/", "paper/", "research/", "formal/")):
+        if path.startswith(("docs/", "paper/", "research/")):
             # Cannot affect Rust crates or spock-rust-tests.
             continue
+        if path.startswith("spock/crates/spock/tests/fixtures/"):
+            # Shared cross-crate fixtures read via include_str!/CARGO_MANIFEST_DIR
+            # by spock_smt, spock_trace, and spock_lint (invisible to cargo metadata).
+            return all_selected(f"shared-fixture:{path}")
 
         matched_crate = None
         for rel_dir, pkg in crate_dirs:

@@ -20,9 +20,7 @@ OTHER = "b" * 40
 
 class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
-                 cover: str | None = None, cover_hit: str | None = None,
-                 freeze: str | None = None, freeze_hit: str | None = None,
-                 decision: str | None = "false",
+                 cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
                  queue: str | None = None, event: str = "merge_group",
                  perf: str | None = None) -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
@@ -33,13 +31,9 @@ class FragmentGate(unittest.TestCase):
             needs["changes"]["outputs"] = {"spec-freeze": decision}
         if cover is not None:
             needs["changes"]["outputs"]["invocation-cover"] = "true"
-            if cover_hit is not None:
-                needs["changes"]["outputs"]["invocation-cover-hit"] = cover_hit
             needs["invocation-cover"] = {"result": cover}
         if freeze is not None:
             needs["changes"]["outputs"] = {"spec-freeze": "true"}
-            if freeze_hit is not None:
-                needs["changes"]["outputs"]["spec-freeze-hit"] = freeze_hit
             if freeze:
                 needs["spec-freeze"] = {"result": freeze}
         if queue is not None:
@@ -65,12 +59,9 @@ class FragmentGate(unittest.TestCase):
 
     def test_invocation_changes_require_the_cover_job(self):
         self.assertTrue(self.required("success", cover="success"))
-        self.assertTrue(self.required("success", cover="skipped", cover_hit="true"))
         for result in ("skipped", "failure", "cancelled"):
             with self.subTest(result=result):
                 self.assertFalse(self.required("success", cover=result))
-                self.assertFalse(self.required("success", cover=result, cover_hit="false"))
-        self.assertFalse(self.required("success", cover="failure", cover_hit="true"))
 
     def test_queue_groups_that_touch_formal_require_the_lean_build(self):
         self.assertTrue(self.required("success", queue="success"))
@@ -88,12 +79,9 @@ class FragmentGate(unittest.TestCase):
 
     def test_formal_changes_require_the_spec_freeze_job(self):
         self.assertTrue(self.required("success", freeze="success"))
-        self.assertTrue(self.required("success", freeze="skipped", freeze_hit="true"))
         for result in ("", "skipped", "failure", "cancelled"):
             with self.subTest(result=result):
                 self.assertFalse(self.required("success", freeze=result))
-                self.assertFalse(self.required("success", freeze=result, freeze_hit="false"))
-        self.assertFalse(self.required("success", freeze="failure", freeze_hit="true"))
 
     def test_missing_freeze_decision_blocks_required(self):
         for decision in (None, "", "unknown"):

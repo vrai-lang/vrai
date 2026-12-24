@@ -631,6 +631,7 @@ def compute_audit_key(
     expected: list[str],
     banned: list[str],
     banned_imports: list[str],
+    leaf_src: str,
     lib: Path,
 ) -> str:
     oleans = {
@@ -647,6 +648,7 @@ def compute_audit_key(
         "expected": list(expected),
         "banned": list(banned),
         "banned_imports": list(banned_imports),
+        "leaf_src_sha256": sha256(leaf_src.encode()).hexdigest(),
         "oleans": oleans,
     }
     return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -760,31 +762,6 @@ def audit_theorem(
     clean_ban_imp = [_check_ident(m, "ban-import") for m in (banned_imports or ())]
     flags = module_flags(memory_mb, stack_kb, warning_as_error=True)
 
-    audit_key: str | None = None
-    audit_cache_file: Path | None = None
-    if use_cache and cache_dir is not None:
-        audit_key = compute_audit_key(
-            lean_sha256=sha256_file(lean_bin),
-            flags=flags,
-            imports=clean_imports,
-            root=clean_root,
-            expected=clean_expect,
-            banned=clean_ban,
-            banned_imports=clean_ban_imp,
-            lib=lib,
-        )
-        audit_cache_file = cache_dir / "audits" / f"{audit_key}.json"
-        if audit_cache_file.is_file() and not audit_cache_file.is_symlink():
-            cached = json.loads(audit_cache_file.read_text())
-            if (
-                cached.get("schema") == CACHE_SCHEMA
-                and cached.get("key") == audit_key
-                and cached.get("root") == clean_root
-                and sha256(cached.get("output", "").encode()).hexdigest() == cached.get("output_sha256")
-            ):
-                return cached["output"]
-            raise CacheError(f"corrupt audit cache entry: {audit_cache_file}")
-
     def name_list(items: list[str]) -> str:
         return "[" + ", ".join(f"`{n}" for n in items) + "]"
 
@@ -815,6 +792,40 @@ def runAudit : Inspect Unit := do
 
 run_cmd runAudit
 """
+
+    audit_key: str | None = None
+    audit_cache_file: Path | None = None
+    if use_cache and cache_dir is not None:
+        ensure_no_symlinks(cache_dir)
+        audit_key = compute_audit_key(
+            lean_sha256=sha256_file(lean_bin),
+            flags=flags,
+            imports=clean_imports,
+            root=clean_root,
+            expected=clean_expect,
+            banned=clean_ban,
+            banned_imports=clean_ban_imp,
+            leaf_src=leaf_src,
+            lib=lib,
+        )
+        audit_cache_file = cache_dir / "audits" / f"{audit_key}.json"
+        if audit_cache_file.is_symlink():
+            raise CacheError(f"refusing symlinked audit cache entry: {audit_cache_file}")
+        if audit_cache_file.is_file():
+            try:
+                cached = json.loads(audit_cache_file.read_text())
+            except (OSError, ValueError) as exc:
+                raise CacheError(f"corrupt audit cache entry: {audit_cache_file}: {exc}") from exc
+            if (
+                isinstance(cached, dict)
+                and cached.get("schema") == CACHE_SCHEMA
+                and cached.get("key") == audit_key
+                and cached.get("root") == clean_root
+                and isinstance(cached.get("output"), str)
+                and sha256(cached["output"].encode()).hexdigest() == cached.get("output_sha256")
+            ):
+                return cached["output"]
+            raise CacheError(f"corrupt audit cache entry: {audit_cache_file}")
     # Place temp dir under /private/tmp so lane_lean.py's seatbelt profile allows writes.
     tmp_root = Path("/private/tmp") if Path("/private/tmp").is_dir() else None
     with tempfile.TemporaryDirectory(dir=tmp_root, prefix="vrai-f0-audit-") as tmp:
@@ -998,6 +1009,16 @@ def main(argv: list[str] | None = None) -> int:
                         text=True,
                     )
                     changed = [line for line in diff.splitlines() if line.strip()]
+                    if args.head == "HEAD":
+                        dirty = subprocess.check_output(
+                            ["git", "-C", str(repo_root), "status", "--porcelain", "--untracked-files=all"],
+                            text=True,
+                        )
+                        for entry in dirty.splitlines():
+                            if len(entry) > 3:
+                                path = entry[3:].split(" -> ")[-1].strip()
+                                if path and path not in changed:
+                                    changed.append(path)
                 except subprocess.CalledProcessError:
                     changed = []
             sel = select_affected(
