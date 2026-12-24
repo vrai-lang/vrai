@@ -193,6 +193,22 @@ struct Registered {
     hint: Option<(String, String)>,
 }
 
+/// The model of a hint in `v11_sym/templates`. The file itself has only predicates.
+const TEMPLATE: &str = "template";
+
+/// A template with the model that asks its predicates of `model`, as `v11_sym/prove.py` writes it. The
+/// first line of the file names them.
+fn instance(text: &str, model: &str) -> anyhow::Result<String> {
+    let invariants = text
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("// invariants: "))
+        .ok_or_else(|| anyhow::anyhow!("symbolic hint: the template names no invariants"))?;
+    Ok(format!(
+        "{text}\nmodel {TEMPLATE} {{\n    ..{model};\n    invariants = [{invariants}];\n}}\n"
+    ))
+}
+
 fn registered(source: &str, model: &str) -> anyhow::Result<Option<Registered>> {
     let digest = format!("{:x}", Sha256::digest(source));
     let table = std::fs::read_to_string(format!("{FRONTEND}/cli/symbolic.tsv"))?;
@@ -203,6 +219,7 @@ fn registered(source: &str, model: &str) -> anyhow::Result<Option<Registered>> {
             let hint = match hint.split_once("::") {
                 Some((file, name)) => {
                     let text = std::fs::read_to_string(format!("{FRONTEND}/v11_sym/{file}"))?;
+                    let text = if name == TEMPLATE { instance(&text, model)? } else { text };
                     Some((text, name.to_owned()))
                 }
                 None => None,
@@ -688,6 +705,21 @@ model counter {{
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/counter.spock");
         let root = SourceRoot::infer_on_disk(path).unwrap();
         ready(Entry { path, source: &source, root: &root, files: &Disk }, "counter")
+    }
+
+    #[test]
+    fn a_template_asks_its_predicates_of_the_model_under_proof() {
+        let path = format!("{}/../../specs/voucher_transaction.spock", env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        for model in ["redeem", "cancel", "transfer", "issue"] {
+            let (text, name) = registered(&source, model).unwrap().unwrap().hint.unwrap();
+            assert_eq!(name, TEMPLATE);
+            assert!(text.contains(&format!("model template {{\n    ..{model};\n")), "{text}");
+            // The binary sends the hint as one more model of the source.
+            let ast = spock_syntax::parse(&format!("{source}\n{text}")).unwrap();
+            assert!(spock_types::models(&ast).contains(&name));
+        }
+        assert!(instance("fn free() -> Bool { true }", "redeem").is_err());
     }
 
     #[test]

@@ -193,15 +193,19 @@ def explore (s : Subject) (limit : Nat) : Found :=
     | .ok (next, seen) => bfs judge limit next.reverse [] seen
     | .error found => .states found
 
+/-- Whether the registry asks for a proof about the steps as well. Without this option the writer
+    leaves the step properties alone, and the claim must list them as omitted. -/
+def judges (a : Report.Attempt) : Bool := a.options.any (·.startsWith "edges=")
+
 /-- A certificate of `SymHint`, for the kernel to check. Neither `init` nor the model is run on
-    concrete states, so the number of either does not matter. The rules for a step do not judge step
-    properties yet, so `scope` must list those of the model as omitted. -/
-def symbolic (scope : Report.Scope) (a : Report.Attempt) : IO Unit := do
+    concrete states, so the number of either does not matter. `steps` are the step properties that it is
+    about, and `scope` lists them as omitted if there are none. -/
+def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (a : Report.Attempt) : IO Unit := do
   let files := ["graph.json", a.model, "hint_graph.json", a.hint, "sym.json"]
   try discard <| F0.V11.Sym.Make.main (files ++ a.options)
   catch e => refuse s!"no symbolic certificate: {e}"
-  finish ⟨a.model,"v1.1","symbolic",scope,none,none,0⟩ 0
-    [("route",toJson (Report.route .symbolic scope false false 0).name)]
+  finish ⟨a.model,"v1.1","symbolic",scope,steps,none,0⟩ 0
+    [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name)]
 
 /-- Settles what the claim covers, before any work on it. An omission needs consent. -/
 def settle (scope : Report.Scope) : IO Unit := do
@@ -253,7 +257,8 @@ def propose : IO Unit := do
   let hint ← IO.ofExcept (Json.parse (← IO.FS.readFile "hint.json"))
   let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
   let attempt ← Report.attempt
-  let sets := F0.V11.listing plan model matches .ok (some _)
+  let listing := (F0.V11.listing plan model).toOption.join
+  let sets := listing.isSome
   let narrow := Report.scope plan filters false
   -- Loading can take long. Any claim below omits at least this much, so consent is asked for first, and
   -- a job that runs out of time still says what it was about.
@@ -270,9 +275,10 @@ def propose : IO Unit := do
           if let .ok proposal ← engine s "engine.json" then
             settle scope
             return ← proposal.certify s
-      -- The step properties of the model are an omission here. A rule for them belongs in this place.
-      settle narrow
-      return ← symbolic narrow a
+      let steps := if judges a then listing else none
+      let scope := Report.scope plan filters steps.isSome
+      settle scope
+      return ← symbolic scope steps a
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>

@@ -36,6 +36,8 @@ IDIOMS = "spock/specs/history_idioms.spock"
 STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
 REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
 BEANS = "spock/specs/coffee_can.spock"
+FIFO = "spock/specs/fifo.spock"
+VOUCHER = "spock/specs/voucher_transaction.spock"
 HINTS = check.HERE.parent / "v11_sym"
 CAPPED = "formal/experimental/f0/frontend/v11_cert/controls/cap.spock"
 CONSENT = "--experimental-allow-projection"
@@ -54,6 +56,9 @@ GATES = {"v1.1": ("V11Audit", '#eval auditRoot ``Job.verified [``F0.V11.readC] "
 WEAK = ("all i: Proc { self.pc[i] in {B, Done} ==> self.x[i] == 1 }", "true")
 BAD_WRITE = ("self.x.update(p, 1)", "self.x.update(p, 0)")
 BAD_ROUTE = ("(p + N - 1) % N", "(p + 1) % N")
+# Mutations of coffee_can::thousand_beans. One asks more of a step, the other takes no bean out.
+BAD_BEANS = {"greedy": ("next.bean_count() < self.bean_count()", "next.bean_count() + 1 < self.bean_count()"),
+             "lazy": ("white: self.white - 2", "white: self.white - 1")}
 BAD_HOUR = ("else { 1 }", "else { 0 }")
 # Instances of two sources with more states than a replay may hold: 70,001 for the ledger.
 EIGHT = ("const N = 5;", "const N = 8;")
@@ -936,6 +941,13 @@ run_cmd do
         assert sent["engine"] is None and sent["symbolic"]["graph"]["models"][-1] == "hint", sent["symbolic"]["source"]
         assert "hint" not in sent["graph"]["models"]
         assert run(BAKERY, "two_procs", "verified-full") == full
+        # 3,864 states within a constraint.
+        assert run(FIFO, "three_messages", "verified-full-constrained") == dict(
+            full, status="verified-full-constrained", scope=dict(omitted=[], constraints=[["constraints", 4]], pending=[]))
+        # The hint of these is a template, which the binary turns into a model for each.
+        sent = self.sent(VOUCHER, "transfer")
+        assert sent["engine"] is None and sent["symbolic"]["graph"]["models"][-1] == "template"
+        assert "template" not in sent["graph"]["models"]
         # One more byte and the registry does not know the source. The engine is asked, as for any other.
         (home / "longer.spock").write_text((home / stock).read_text() + "\n")
         sent = self.sent("longer.spock", "large", cwd=home)
@@ -975,6 +987,16 @@ run_cmd do
         self.place("mutant_steady.spock", f"{source}\n{added}\n")
         steady = self.hinted("mutant_steady.spock", self.home)
         rows.append([steady["source"], "mutant_steady.spock", "-", "eight", "-", "-", "8"])
+        # And under a row that asks for a proof about the steps.
+        self.place("mutant_judged.spock", f"{source}\n{added}\n// judged\n")
+        judged = self.hinted("mutant_judged.spock", self.home)
+        rows.append([judged["source"], "mutant_judged.spock", "-", "eight", "-", "edges=5", "8"])
+        beans = {}
+        for name, edit in BAD_BEANS.items():
+            self.mutate(f"beans_{name}.spock", BEANS, edit)
+            beans[name] = self.hinted(f"beans_{name}.spock", self.home, "coffee_can.spock")
+            rows.append([beans[name]["source"], f"beans_{name}.spock", "-", "thousand_beans",
+                         "hints/coffee_can.spock::hint_thousand", "edges=4 pin=1001", "1"])
         registry = self.home / "symbolic.tsv"
         registry.write_text(check.REGISTRY.read_text() + "".join("\t".join(row) + "\n" for row in rows))
         kept, check.REGISTRY = check.REGISTRY, registry
@@ -1003,13 +1025,40 @@ run_cmd do
                 else:
                     assert proved["status"] == "unverified" and proved["reason"].startswith("no symbolic "), (name, proved)
                 print("registered mutant,", name + ":", proved.get("reason", proved["status"])[:120], flush=True)
-            # No symbolic rule judges a step. The proof is the same, and the claim omits the setting.
+            # This row asks for no proof about the steps. The proof is the same, and the claim omits the setting.
             ask = lambda consent: check.check(dict(  # noqa: E731
                 graph=self.graph("mutant_steady.spock", self.home), model="eight", consent=consent, limit=2000,
                 symbolic=steady))
             omission = dict(omitted=[["step_properties", 5]], constraints=[], pending=[])
             assert ask(False) == dict(status="unverified", reason="projection consent required", scope=omission)
             assert ask(True) == dict(status="verified-projected", engine="induction", semantics="v1.1", scope=omission)
+            assert check.check(dict(graph=self.graph("mutant_judged.spock", self.home), model="eight", consent=False,
+                                    limit=2000, symbolic=judged)) == dict(
+                status="verified-full", engine="induction", semantics="v1.1",
+                step_properties=dict(position=5, names=["steady"]))
+            # Over the cap a step that breaks a property has no proof. The writer names the property.
+            for name, symbolic in beans.items():
+                lost = check.check(dict(graph=self.graph(f"beans_{name}.spock", self.home), model="thousand_beans",
+                                        consent=True, limit=2000, symbolic=symbolic))
+                assert lost["status"] == "unverified" and lost["reason"].startswith("no symbolic certificate"), lost
+                assert "monotonic_decrease" in lost["reason"], lost
+                print("registered mutant of 501,500 states,", name + ":", lost["reason"][:160], flush=True)
+            # Nor does the kernel take the certificate of the real source. For `greedy` only the steps are wrong.
+            real, given = self.job("beans-real", BEANS, "thousand_beans",
+                                   symbolic=self.hinted(BEANS, ROOT, "coffee_can.spock"))
+            forced, given = self.job("beans-greedy", "beans_greedy.spock", "thousand_beans", self.home, propose=False,
+                                     symbolic=beans["greedy"])
+            for file in ("plan.json", "packet.json", "scope.json", "sym.json"):
+                shutil.copyfile(real / file, forced / file)
+            try:
+                check.prove(self.lean, self.lib, forced, given)
+            except check.Refusal as error:
+                part = str(error).removesuffix(" failed")
+                print("a mutant of 501,500 states with a certificate rejected:", error, flush=True)
+            else:
+                raise AssertionError("greedy")
+            assert "edgeRun" in (forced / f"{part}.lean").read_text(), part
+            assert "(kernel)" in (forced / f"{part}.log").read_text() and not (forced / "Verify.olean").exists()
             # The writer is not trusted, so the kernel must refuse these mutants as well. It gets the
             # certificate that proves the unchanged source.
             good, given = self.job("mutant-unchanged", "mutant_unchanged.spock", "eight", self.home,
@@ -1077,7 +1126,7 @@ run_cmd do
 
         for name, edit in [("another model's certificate", foreign),
                            ("another model's step", dict(cert, step=foreign["step"])),
-                           ("no predicates", dict(cert, hint=[*cert["hint"][:-1], []]))]:
+                           ("no predicates", dict(cert, hint=[*cert["hint"][:-2], [], cert["hint"][-1]]))]:
             broken, given = self.job(f"broken {name}".replace(" ", "-"), stock, "large", self.home, symbolic=hint)
             (broken / "sym.json").write_text(json.dumps(edit))
             try:
@@ -1100,7 +1149,9 @@ run_cmd do
                 ("closure theorem used", verify.replace("  claim (coverage", "  have _ := @F0.V11.Fast.safe\n"
                                                         "  claim (coverage"), "enumeration F0.V11.Fast.safe"),
                 ("constrained closure theorem used", verify.replace(
-                    "  claim (coverage", "  have _ := @F0.V11.closedC\n  claim (coverage"), "enumeration F0.V11.closedC")]:
+                    "  claim (coverage", "  have _ := @F0.V11.closedC\n  claim (coverage"), "enumeration F0.V11.closedC"),
+                ("closure theorem of the steps used", verify.replace(
+                    "  claim (coverage", "  have _ := @F0.V11.safeS\n  claim (coverage"), "enumeration F0.V11.safeS")]:
             assert text != verify
             head = "import V11FastC\nimport V11ConstrainCert\n" if "closure" in name else ""
             (job / "Verify.lean").write_text(head + text)
@@ -1145,11 +1196,59 @@ example : Report.eligible "m" [] none = false := by decide
         check.compile_module(self.lean, self.lib, job, "Step")
         assert inspect()["status"] == "verified-full"
 
+    def symbolic_steps(self) -> None:
+        """Step properties of a model with 501,500 states, and a proof that says nothing about them."""
+        scope = dict(omitted=[["fairness", 5], ["properties", 6]], constraints=[], pending=[])
+        covered = dict(position=4, names=["monotonic_decrease", "loop_invariant"])
+        denied = self.run(BEANS, "thousand_beans", "unverified")
+        assert denied["reason"] == "projection consent required" and denied["scope"] == scope
+        assert self.run(BEANS, "thousand_beans", "verified-projected", CONSENT) == dict(
+            status="verified-projected", engine="induction", semantics="v1.1", scope=scope, step_properties=covered)
+
+        job, inputs = self.job("beans", BEANS, "thousand_beans", symbolic=self.hinted(BEANS, ROOT, "coffee_can.spock"))
+        packet = json.loads((job / "packet.json").read_text())
+        assert (packet["strategy"], packet["states"], packet["steps"]) == ("symbolic", 0, covered), packet
+        check.prove(self.lean, self.lib, job, inputs)
+        inspect = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
+        assert inspect()["step_properties"] == covered
+        log = (job / "Audit.log").read_text()
+        assert log.count("(0 banned)") == 2 and "legacy 0/0, search 0/0" in log, log
+        (job / "Gate.lean").write_text("import Verify\nimport SymAudit\n"
+                                       '#eval auditSym ``Job.verified (`StepStatementV11.claim :: edgeNeeds) "gate"\n')
+        check.compile_module(self.lean, self.lib, job, "Gate")
+        count = r"Job.verified: \d+ constants .*"
+        assert re.findall(count, (job / "Gate.log").read_text()) == re.findall(count, log), log
+        print("symbolic steps", log.strip(), flush=True)
+        (job / "audited.json").unlink()
+
+        # The claim names the properties, so a proof about the states alone is none.
+        verify = (job / "Verify.lean").read_text()
+        about = "Sym.safeS hint around same_scope starts steps anything properties numbers judged_starts rfl kept"
+        self.recompiled("a proof without its steps", job, "Verify", about, "Sym.safe hint around same_scope starts steps",
+                        "type mismatch")
+        edges = next(p.stem for p in job.glob("Part*.lean") if "theorem edge0 " in p.read_text())
+        self.recompiled("missing piece of the steps", job, "Verify", f"import {edges}\n", "", "edge0")
+
+        # That proof fits the claim that omits them. The audit takes neither proof for the other claim.
+        true = (job / "packet.json").read_text()
+        omitted = dict(packet, steps=None, scope=dict(scope, omitted=[["step_properties", 4], *scope["omitted"]]))
+        (job / "packet.json").write_text(json.dumps(omitted, separators=(",", ":")))
+        self.rejected("a claim about the steps under a packet that omits them", "Audit failed", inspect)
+        assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
+        at = verify.index("theorem verified")
+        narrow = verify[:at] + check.claimed(dict(steps=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
+        (job / "Verify.lean").write_text(narrow)
+        inputs["Verify.lean"] = narrow.encode()
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        (job / "packet.json").write_text(true)
+        self.rejected("a claim about the states under a packet that covers the steps", "Audit failed", inspect)
+        assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
+
     def registry(self) -> None:
         """Every row names a source of this checkout by its present bytes, and hints that exist."""
         lines = [line.split("\t") for line in (check.HERE / "symbolic.tsv").read_text().splitlines()]
         rows = [dict(zip(lines[0], line, strict=True)) for line in lines[1:]]
-        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 12
+        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 20
         for row in rows:
             text = "\n".join([(ROOT / row["entry"]).read_text(),
                               *((HINTS / row["adds"]).read_text() for _ in range(row["adds"] != "-"))])
@@ -1309,7 +1408,7 @@ def main(binary: Path, dump: Path) -> None:
                   exercise.shared_names, exercise.parts,
                   exercise.steps, exercise.step_traces, exercise.step_boundary, exercise.step_slices,
                   exercise.slots, exercise.held_slots, exercise.spans, exercise.held_spans, exercise.induction,
-                  exercise.collisions, exercise.symbolic_boundary, exercise.registry, exercise.state_sets,
+                  exercise.collisions, exercise.symbolic_boundary, exercise.symbolic_steps, exercise.registry, exercise.state_sets,
                   exercise.constrained_sets, exercise.cap]
         # Groups share only the sealed library and the budgets. The last two controls change those.
         with ThreadPoolExecutor(5) as pool:

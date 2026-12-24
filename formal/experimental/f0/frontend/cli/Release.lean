@@ -3,7 +3,7 @@ import V11Slice
 import V11Span
 import V11FastC
 import V11StepFast
-import SymInduct
+import SymEdge
 import B0V1Inventory
 import Lean.Util.CollectAxioms
 
@@ -52,9 +52,16 @@ def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
 def symbolicNeeds : List Name := [``F0.V11.Sym.safe, ``F0.V11.Sym.init_sound, ``F0.V11.Sym.check_sound,
   ``F0.V11.Sym.step_sound, ``F0.V11.Loads.AroundC, ``F0.V11.Loads.boundC]
 
+/-- The same about the steps. The properties are a second load, on a table of their own, so neither the
+    binding of that load nor the reading of a step may be missing. -/
+def symbolicStepNeeds : List Name := [``F0.V11.Sym.safeS, ``F0.V11.Sym.edge_sound, ``F0.V11.Sym.AroundS,
+  ``F0.V11.Sym.boundS, ``F0.V11.Sym.covers, ``F0.V11.readS_of, ``F0.V11.StepContext.judge,
+  ``F0.V11.StepContext.judge_starts, ``F0.V11.StepContext.holds_within]
+
 /-- Proofs by a list of states. A symbolic proof has none of them under it. -/
 def closures : List Name := [``F0.V11.closed_safe, ``F0.V11.safe, ``F0.V11.closedC, ``F0.V11.safeC,
-  ``F0.V11.Fast.safe, ``F0.V11.FastC.closed, ``F0.V11.FastC.safe, ``F0.V11.StepContext.holds_tree]
+  ``F0.V11.Fast.safe, ``F0.V11.FastC.closed, ``F0.V11.FastC.safe, ``F0.V11.safeS,
+  ``F0.V11.StepContext.holds_tree, ``F0.V11.insideC, ``F0.V11.inside, ``F0.V11.Held]
 
 /-- The theorems that a proof of this route goes through. -/
 def needs (steps constrained failed : Bool) : Report.Route → List Name
@@ -63,7 +70,7 @@ def needs (steps constrained failed : Bool) : Report.Route → List Name
   | .spans => [``F0.V11.replayed]
   | .spansC => [``F0.V11.replayedC]
   | .edge => [``F0.V11.brokenS_sound, ``F0.V11.violationS]
-  | .symbolic => symbolicNeeds
+  | .symbolic => if steps then symbolicNeeds ++ symbolicStepNeeds else symbolicNeeds
   | .whole => match failed, constrained with
     | true, _ => [``F0.V11.broken_sound]
     | false, false => if steps then [``F0.V11.closed_safe, ``F0.V11.Tree.safeS] else [``F0.V11.closed_safe]
@@ -113,8 +120,6 @@ def release (root : Name) : Inspect Unit := do
     | .symbolic => do
       unless Report.eligible model filters (← Report.attempt) do
         throwError "no certificate, and no symbolic proof for this source"
-      -- No symbolic rule judges a step, so such a claim lists the properties as omitted.
-      if steps.isSome then throwError "no symbolic proof covers step properties"
       pure "symbolic"
   let needs := needs steps.isSome (!filters.isEmpty) failure.isSome
     (Report.route evidence scope steps.isSome failure.isSome states)

@@ -33,8 +33,8 @@ GROUPS = (
                "V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Step V11StepCert V11StepQuote"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11Load V11Hint V11FastAudit"),
-    ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct SymRead "
-                   "SymAudit SymHint"),
+    ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct SymEdge "
+                   "SymRead SymAudit SymHint"),
     (".", "Report SymReport Select Release"),
 )
 # Which sources get a symbolic proof, and from which hint.
@@ -353,14 +353,31 @@ def neighbours(lemma: str, names: list[str]) -> str:
     return whole
 
 
-def symbolic(cert: dict, each: int) -> dict[str, tuple[set[str], str]]:
-    """A proof that lists no state: the source around its starts, then the pieces of the two checks.
-    `cert` says where to cut. The joins hold only if the pieces cover everything."""
+# What `SymSubject.lean` has besides if the claim covers step properties. The writer's hint has no table for
+# them, so it gets the one that the source gives.
+SYM_HINT = 'def hint : Hint := sym% "sym.json" "hint"\n'
+SYM_STEPPED = """def judged : Judged := judgedOf%
+def hint : Hint := { (sym% "sym.json" "hint" : Hint) with steps := judged.table.prog }
+def edges : EdgeCert := sym% "sym.json" "edges"
+def judgedStart : Cert Landing := sym% "sym.json" "table"
+def judgedSubs : Subs Landing := sym% "sym.json" "tableSubs"
+def judgedPick : List Pick := sym% "sym.json" "tablePick"
+"""
+SYM_BOUND = """theorem properties : AroundS subject model judged := fun _ => kernel_rfl%
+theorem numbers : numbered 0 judged.setting.names judged.preds = some judged.properties := kernel_rfl%
+theorem first_judged : startRest judged.states judged.place judgedPick = true := kernel_rfl%
+"""
+
+
+def symbolic(plan: dict, cert: dict, each: int) -> dict[str, tuple[set[str], str]]:
+    """A proof that lists no state: the source around its starts, then the pieces of the two checks, and of
+    two more if the claim covers step properties. `cert` says where to cut. The joins hold only if the
+    pieces cover everything."""
     modules = {"Subject": (set(), ""), "Bound": ({"Subject"}, """theorem around : AroundC subject model context place :=
   aroundC asked kernel_rfl% fun _ => kernel_rfl%
 theorem same_scope : context.base.scope = scope := kernel_rfl%
 theorem first_start : startRest context place pick = true := kernel_rfl%
-""")}
+""" + (SYM_BOUND if plan["steps"] else ""))}
 
     def theorems(name: str, claims: list[str]) -> list[str]:
         texts = [f"theorem {name}{i} : {claim} = true := kernel_rfl%\n" for i, claim in enumerate(claims)]
@@ -384,12 +401,23 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
     done = (frames("frame", "step.frames", cert["frameParts"]),
             pieces("own", "stepOwn", "context hint step", cert["ownParts"]),
             pieces("step", "stepRun", "context hint step", cert["stepParts"]))
+    stepped, proof = "", "Sym.safe hint around same_scope starts steps"
+    if plan["steps"]:
+        # `init` must run through on the table of the properties too. Then every step out of the invariant.
+        begun_too = pieces("judge", "startRun", "judged.states anything judged.place [] judgedStart judgedSubs",
+                           cert["tableParts"])
+        kept = pieces("edge", "edgeRun", "context hint judged.properties edges", cert["edgeParts"])
+        stepped = f"""theorem judged_starts : startCheck judged.states anything judged.place [] judgedStart judgedPick judgedSubs = true :=
+  startCheck_of first_judged (k := 0) kernel_rfl% {begun_too} kernel_rfl%
+theorem kept : edgeCheck context hint judged.properties edges = true := edgeCheck_of {kept} kernel_rfl%
+"""
+        proof = "Sym.safeS hint around same_scope starts steps anything properties numbers judged_starts rfl kept"
     modules["Verify"] = (modules.keys() - {"Subject"}, f"""
 theorem starts : startCheck context hint place startFrames start pick startSubs = true :=
   startCheck_of first_start (k := {len(cert["startFrames"])}) {" ".join(begun)} kernel_rfl%
 theorem steps : stepCheck context hint step = true :=
   stepCheck_of (k := {len(cert["step"][1])}) {" ".join(done)} kernel_rfl%
-""" + CLAIM.format(outcome=".safe", proof="Sym.safe hint around same_scope starts steps"))
+""" + stepped + claimed(plan, ".safe", proof))
     return modules
 
 
@@ -425,8 +453,12 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         opened, workers = "", SMALL
         if plan["route"] == "symbolic":
             each = json.loads(inputs["symbolic.json"])["each"]
-            modules = symbolic(json.loads((job / "sym.json").read_bytes()), each)
+            modules = symbolic(plan, json.loads((job / "sym.json").read_bytes()), each)
             subject = (HERE / "SymSubject.lean").read_text()
+            if subject.count(SYM_HINT) != 1:
+                raise Refusal("subject template")
+            if plan["steps"]:
+                subject = subject.replace(SYM_HINT, SYM_STEPPED)
             opened, workers = "open F0.V11.Sym F0.V11.Loads\n", HEAVY
         else:
             modules = (slices(plan) if plan["route"].startswith("slots") else

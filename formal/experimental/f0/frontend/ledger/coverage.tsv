@@ -102,8 +102,8 @@ spock/specs/channel.spock	three_data	safe	full	-	-	12	-	v11	-	proved	verified-fu
 spock/specs/checkpoint_coordination.spock	three	loaded	projected	symmetry@8	constraints@7	>20000	-	-	deferred	-	unverified	-	search timeout
 spock/specs/checkpoint_coordination.spock	failure	violation	projected	symmetry@8	constraints@7	12	false:1	v11	-	-	refuted	-	-
 spock/specs/cigarette_smokers.spock	three_ingredients	safe	full	-	-	6	-	v11	-	-	verified-full	-	-
-spock/specs/coffee_can.spock	hundred_beans	safe	projected	step_properties@4,fairness@5,properties@6	-	5150	-	v11+v11_cert	kept	-	unverified	-	-
-spock/specs/coffee_can.spock	thousand_beans	resource	projected	step_properties@4,fairness@5,properties@6	-	>20000	-	-	deferred	-	unverified	-	Data: stack
+spock/specs/coffee_can.spock	hundred_beans	safe	projected	step_properties@4,fairness@5,properties@6	-	5150	-	v11+v11_cert+v11_sym	kept	-	unverified	-	-
+spock/specs/coffee_can.spock	thousand_beans	safe	projected	step_properties@4,fairness@5,properties@6	-	501500	-	v11_sym	symbolic	-	unverified	-	-
 spock/specs/coffee_can.spock	three_thousand_beans	refused	-	-	-	-	-	-	-	-	unverified	-	search timeout
 spock/specs/consensus.spock	inductive	safe	full	-	-	4	-	v11	-	-	verified-full	-	-
 spock/specs/consensus.spock	three_values	safe	full	-	-	4	-	v11	-	-	verified-full	-	-
@@ -152,7 +152,7 @@ spock/specs/fair_recovery.spock	ordinary	safe	projected	properties@3	-	4	-	v11	-
 spock/specs/fair_recovery.spock	fair	safe	projected	fairness@3,properties@4	-	4	-	v11	-	proved	verified-projected	-	-
 spock/specs/fair_recovery.spock	unfair_parking	safe	projected	fairness@3,properties@4,expect@5	-	4	-	v11	-	proved	verified-projected	-	-
 spock/specs/fast_paxos.spock	four_replicas	loaded	projected	step_properties@10,fairness@11,symmetry@12	-	>9001	-	-	deferred	-	unverified	-	large 9002
-spock/specs/fifo.spock	three_messages	safe	full	-	constraints@4	3864	-	v11	kept	-	unverified	-	-
+spock/specs/fifo.spock	three_messages	safe	full	-	constraints@4	3864	-	v11+v11_sym	kept	-	unverified	-	-
 spock/specs/find_highest.spock	mc	safe	full	-	constraints@6	742	-	v11	-	-	verified-full-constrained	-	-
 spock/specs/flash_with_mutex.spock	mc	safe	projected	symmetry@5	-	8096	-	v11+v11_cert	kept	-	unverified	-	-
 spock/specs/flash_with_mutex.spock	live	safe	projected	properties@4,fairness@5	-	8096	-	v11	kept	-	unverified	-	-
@@ -207,7 +207,7 @@ spock/specs/mc_reachability.spock	graph_7	loaded	projected	fairness@6,properties
 spock/specs/missionaries_and_cannibals.spock	three_each	violation	full	-	-	12	false:0	v11	-	-	refuted	-	-
 spock/specs/multi_paxos.spock	small	loaded	projected	symmetry@8	-	>9001	-	-	deferred	-	unverified	-	large 9002
 spock/specs/multi_paxos.spock	mc	loaded	projected	symmetry@8	-	>9001	-	-	deferred	-	unverified	-	large 9002
-spock/specs/nbacc_ray97.spock	two	safe	full	-	-	3016	-	v11+v11_cert	kept	-	unverified	-	-
+spock/specs/nbacc_ray97.spock	two	safe	full	-	-	3016	-	v11+v11_cert+v11_sym	kept	-	unverified	-	-
 spock/specs/nbacg_guer01.spock	three	safe	projected	properties@4,fairness@5	-	24922	-	v11_cert	kept	-	unverified	-	-
 spock/specs/packet_sequence.spock	wrapped	safe	full	-	-	3	-	v11	-	-	verified-full	-	-
 spock/specs/packet_sequence.spock	no_reuse	violation	projected	expect@4	-	3	false:2	v11	-	-	refuted	-	-
@@ -284,10 +284,10 @@ spock/specs/vote_proof.spock	three_acceptors	loaded	projected	refines@8:spock/sp
 spock/specs/voting.spock	three_acceptors	safe	projected	symmetry@9,refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	599	-	v11	-	-	verified-projected	-	-
 spock/specs/voting.spock	three_ballots	safe	projected	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	6752	-	v11+v11_cert	kept	-	unverified	-	-
 spock/specs/voucher_life_cycle.spock	three_vouchers	safe	full	-	-	64	-	v11	-	proved	verified-full	-	-
-spock/specs/voucher_transaction.spock	issue	safe	projected	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	-	4199	-	v11+v11_cert	kept	-	unverified	-	-
-spock/specs/voucher_transaction.spock	transfer	safe	full	-	-	4197	-	v11	kept	-	unverified	-	-
-spock/specs/voucher_transaction.spock	redeem	safe	full	-	-	4199	-	v11	kept	-	unverified	-	-
-spock/specs/voucher_transaction.spock	cancel	safe	full	-	-	4199	-	v11+v11_cert	kept	-	unverified	-	-
+spock/specs/voucher_transaction.spock	issue	safe	projected	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	-	4199	-	v11+v11_cert+v11_sym	kept	-	unverified	-	-
+spock/specs/voucher_transaction.spock	transfer	safe	full	-	-	4197	-	v11+v11_sym	kept	-	unverified	-	-
+spock/specs/voucher_transaction.spock	redeem	safe	full	-	-	4199	-	v11+v11_sym	kept	-	unverified	-	-
+spock/specs/voucher_transaction.spock	cancel	safe	full	-	-	4199	-	v11+v11_cert+v11_sym	kept	-	unverified	-	-
 spock/specs/write_through_cache.spock	two_procs	loaded	projected	refines@8:spock/specs/internal_memory.spock#main:State::as_internal	-	>2000	-	-	deferred	-	unverified	-	large 2001
 spock/specs/write_through_cache.spock	live	loaded	projected	fairness@7,refines@8:spock/specs/internal_memory.spock#live:State::as_internal,refines@8:spock/specs/internal_memory.spock#live_each:State::as_internal	-	>2000	-	-	deferred	-	unverified	-	large 2001
 spock/specs/yo_yo.spock	five_nodes	safe	projected	step_properties@5,properties@6,fairness@7	-	60	-	v11	-	-	verified-projected	holds	-

@@ -1,6 +1,6 @@
 import Report
 import V11Load
-import SymStart
+import SymEdge
 
 /-! Literals for a symbolic proof. None of them runs `init`, which may have too many results to
 list. The kernel checks each against its own reading of the graph (`AroundC`). -/
@@ -15,5 +15,7 @@ elab "stubOf%" : term => do elabTerm (← `(contextStub% "graph.json" $(← name
 elab "initOf%" : term => do elabTerm (← `(initPlace% "graph.json" $(← name):str)) none
 /-- The constraints as the source names them. -/
 elab "askedOf%" : term => do elabTerm (← `(asked% "graph.json" $(← name):str)) none
+/-- The step properties and the table that they run on, without its starts. -/
+elab "judgedOf%" : term => do elabTerm (← `(judged% "graph.json" $(← name):str)) none
 
 end Report

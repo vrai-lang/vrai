@@ -88,7 +88,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct "
-                             "SymRead SymAudit SymHint"),
+                             "SymEdge SymRead SymAudit SymHint"),
     ),
     "cli": (
         ("frontend/cli", "Report SymReport Select Release"),

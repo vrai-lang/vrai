@@ -45,8 +45,19 @@ def size(admit: Row, cert: Row, sym: Row, bound: Row) -> str:
     return f">{int(past[1]) - 1}" if past else bound.get("states", "-")
 
 
+def about_states(row: Row) -> tuple[Row, bool]:
+    """A symbolic row as a claim about the states, like those of the other lanes, and whether its proof also
+    covers the step properties. If so the setting is no exclusion there, and `detail` names it."""
+    covered = re.match(r"covers (step_properties@\d+): ", row.get("detail", ""))
+    if not covered:
+        return row, False
+    left = [] if row["exclusions"] == "-" else row["exclusions"].split(",")
+    left = sorted([*left, covered[1]], key=lambda x: int(re.search(r"@(\d+)", x)[1]))
+    return dict(row, scope="projected", exclusions=",".join(left)), True
+
+
 def steps_of(cli: Row) -> str:
-    """What the CLI's claim says about the step properties, which every proof lane omits: `holds`, `empty`
+    """What the CLI's claim says about the step properties, which the row lists as an exclusion: `holds`, `empty`
     for a setting that lists none, `false:n` or `fault:n` for the slot that fails, and `unsettled` if a state
     fails first. A dash means that the model sets none, or that the claim lists them as omitted."""
     if cli["steps"] == "-":
@@ -59,6 +70,7 @@ def steps_of(cli: Row) -> str:
 
 
 def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Row:
+    sym, judged = about_states(sym)
     proofs = {lane: row for lane, row in zip(LANES, (admit, cert, sym)) if row.get("outcome") in DONE}
     # A model that `v11` could not read has no scope there. The other lanes have one for every row.
     read = [row for row in (admit, cert, sym) if row and not (row is admit and row["scope"] == "-")]
@@ -77,6 +89,8 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Ro
     steps = steps_of(cli)
     if steps != "-" and "step_properties@" not in first["exclusions"]:
         raise SystemExit(f"the CLI covers step properties that no lane omits: {key}")
+    if judged and cli["status"] not in ("unverified", "not-run") and steps not in ("holds", "empty"):
+        raise SystemExit(f"v11_sym proves the step properties and the CLI says {steps}: {key}")
     # The outcome is about states. A step can fail although every state is safe.
     wider = outcome == "safe" and cli["status"] == "refuted" and steps.startswith(("false:", "fault:"))
     if cli["status"] not in ("unverified", "not-run") and not wider and cli["status"] not in CONCLUDED.get(outcome, ()):
