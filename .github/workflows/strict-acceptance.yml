@@ -1,22 +1,14 @@
 name: Strict installation acceptance
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/strict-acceptance.yml"
-      - ".github/actions/lean/**"
-      - "ci/baseline/**"
-      - "formal/experimental/**"
-      - "formal/Cert/**"
-      - "formal/Certificate273/**"
-      - "formal/Composed/**"
-      - "formal/Pipeline/**"
-      - "formal/SpockIR/**"
-      - "formal/Surface/**"
-      - "formal/TypedTLA/**"
-      - "spock/crates/**"
-      - "spock/.cargo/**"
-      - "spock/Cargo.*"
-      - "spock/rust-toolchain*"
+  merge_group:
+    types: [checks_requested]
+  workflow_call:
+    inputs:
+      shards:
+        description: Shard count (12 initially, increase for slower measured runs)
+        type: number
+        default: 12
+        required: false
   workflow_dispatch:
     inputs:
       shards:
@@ -44,7 +36,53 @@ env:
   PYTHON: python3
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      run: ${{ github.event_name != 'merge_group' || steps.filter.outputs.strict == 'true' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: github.event_name == 'merge_group'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        id: filter
+        if: github.event_name == 'merge_group'
+        with:
+          base: ${{ github.event.merge_group.base_sha }}
+          ref: ${{ github.event.merge_group.head_sha }}
+          filters: |
+            strict:
+              - ".github/workflows/strict-acceptance.yml"
+              - ".github/actions/lean/**"
+              - "ci/baseline/**"
+              - "formal/experimental/**"
+              - "!formal/experimental/f0/**"
+              - "formal/Cert/**"
+              - "formal/Certificate273/**"
+              - "formal/Composed/**"
+              - "formal/Pipeline/**"
+              - "formal/SpockIR/**"
+              - "formal/Surface/**"
+              - "formal/TypedTLA/**"
+              - "spock/crates/**"
+              - "!spock/crates/*/tests/**"
+              - "!spock/crates/spock/src/source_certificate.rs"
+              - "!spock/crates/spock_lsp/**"
+              - "!spock/crates/spock_wasm/**"
+              - "!spock/crates/spock_gpu/**"
+              - "!spock/crates/spock_migrate/**"
+              - "!spock/crates/spock_oracle/**"
+              - "!spock/crates/tear_spock/**"
+              - "spock/.cargo/**"
+              - "spock/Cargo.*"
+              - "spock/rust-toolchain*"
+
   build:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 130
     outputs:
@@ -113,8 +151,8 @@ jobs:
           retention-days: 7
 
   aggregate:
-    if: always()
-    needs: [build, verify]
+    if: always() && needs.changes.outputs.run == 'true'
+    needs: [changes, build, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -151,8 +189,8 @@ jobs:
         run: just -f ci/baseline/justfile hosted-accept
 
   scan-logs:
-    if: always()
-    needs: [build, verify, aggregate]
+    if: always() && contains(github.workflow_ref, '/.github/workflows/strict-acceptance.yml@')
+    needs: [changes, build, verify, aggregate]
     permissions:
       actions: read
       contents: read

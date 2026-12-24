@@ -89,15 +89,27 @@ jobs:
           ref: ${{ env.UPSTREAM_REF }}
           fetch-depth: 0
           path: spock
-      # Stock must be built from the pinned checkout even on a cache hit.
-      - name: Cache stock crate downloads only
+      # Reuse the release spock binary already built by Gate's spock-bins job (or build once on a miss).
+      - uses: ./.github/actions/spock-bins
+        if: matrix.build == 'head'
+      # Cache the compiled upstream baseline binary by UPSTREAM_REF + toolchain/OS.
+      # Only refs/heads/main writes to this cache, so PR branches cannot poison it.
+      - name: Restore cached upstream binary
+        id: upstream-cache
         if: matrix.build == 'upstream'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/upstream-cache
+          key: spock-perf-upstream-v1-rust1.97-${{ runner.os }}-${{ runner.arch }}-${{ env.UPSTREAM_REF }}-${{ hashFiles('spock/Cargo.lock') }}
+      # Fallback crate cache when upstream misses and must compile from source.
+      - name: Cache stock crate downloads only
+        if: matrix.build == 'upstream' && steps.upstream-cache.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cargo/registry/cache
           key: spock-perf-crates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('spock/Cargo.lock') }}
       - uses: Swatinem/rust-cache@v2
-        if: matrix.build != 'upstream'
+        if: matrix.build == 'before'
         with:
           workspaces: spock
           key: spock-perf-${{ matrix.build }}
@@ -105,14 +117,32 @@ jobs:
       - name: Build the pinned CLI and record its digest
         id: compile
         working-directory: spock
+        env:
+          UPSTREAM_CACHE_HIT: ${{ steps.upstream-cache.outputs.cache-hit }}
         run: |
+          set -euo pipefail
           target="$PWD/target"
           if [[ "${{ matrix.build }}" == upstream ]]; then
             test "$(git rev-parse HEAD)" = "$UPSTREAM_REF"
+            cached="$RUNNER_TEMP/upstream-cache"
+            if [[ "$UPSTREAM_CACHE_HIT" == "true" && -x "$cached/spock" && -f "$cached/PROVENANCE" ]] \
+              && test "$(head -1 "$cached/PROVENANCE")" = "$UPSTREAM_REF" \
+              && grep '  Cargo.lock$' "$cached/PROVENANCE" | sha256sum -c - >/dev/null \
+              && (cd "$cached" && grep '  spock$' PROVENANCE | sha256sum -c - >/dev/null); then
+              digest=$(sha256sum < "$cached/spock" | cut -d' ' -f1)
+              {
+                echo "release=$cached"
+                echo "digest=$digest"
+                echo "reused_upstream=true"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             target=$(mktemp -d "$RUNNER_TEMP/stock.XXXXXXXX")
           fi
           rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 build -q --release --locked -p spock-cli --bin spock --target-dir "$target"
+          if [[ "${{ matrix.build }}" != head || ! -x "$target/release/spock" ]]; then
+            cargo +1.97 build -q --release --locked -p spock-cli --bin spock --target-dir "$target"
+          fi
           digest=$(sha256sum < "$target/release/spock" | cut -d' ' -f1)
           echo "release=$target/release" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
@@ -122,6 +152,16 @@ jobs:
             sha256sum Cargo.lock
             printf '%s  spock\n' "$digest"
           } > "$target/release/PROVENANCE"
+          if [[ "${{ matrix.build }}" == upstream ]]; then
+            mkdir -p "$RUNNER_TEMP/upstream-cache"
+            cp "$target/release/spock" "$target/release/PROVENANCE" "$RUNNER_TEMP/upstream-cache/"
+          fi
+      - name: Save upstream binary cache on main
+        if: matrix.build == 'upstream' && steps.compile.outputs.reused_upstream != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/upstream-cache
+          key: spock-perf-upstream-v1-rust1.97-${{ runner.os }}-${{ runner.arch }}-${{ env.UPSTREAM_REF }}-${{ hashFiles('spock/Cargo.lock') }}
       - name: Verify the upload against the build and reject a substituted cache pair
         working-directory: spock
         env:

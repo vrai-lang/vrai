@@ -1,28 +1,8 @@
 name: B3 installed Rust search
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/b3.yml"
-      - "formal/experimental/f0029/**"
-      - "formal/experimental/certified/CertifiedRun/Driver.lean"
-      - "spock/crates/spock/src/certified_strict.rs"
-      - "spock/crates/spock_engine/src/cert.rs"
-      - "spock/crates/spock/src/certified_strict/order.rs"
-      - "spock/crates/spock/src/suite/run.rs"
-      - "spock/crates/spock/tests/fixtures/continuation*.spock"
-      - "spock/crates/spock/tests/fixtures/continuation_enabled/**"
-      - "formal/experimental/deadlock/**"
-      - "docs/research/f0029-rust-evidence.schema.json"
-      - "spock/crates/spock/src/certified_run.py"
-      - "spock/crates/spock_report/src/evidence.rs"
-      - "spock/crates/spock_report/src/evidence/**"
-      - "spock/specs/two_phase_handshake.spock"
-      - "ci/experimental/f0029/**"
-      - "spock/crates/spock/src/certified_strict/search*"
-      - "spock/crates/spock/src/certified_strict/search/**"
-      - "spock/crates/spock_engine/src/search.rs"
-      - "spock/specs/lost_update.spock"
-      - "spock/specs/tcommit.spock"
+  merge_group:
+    types: [checks_requested]
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
@@ -41,7 +21,50 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run: ${{ github.event_name != 'merge_group' || steps.filter.outputs.b3 == 'true' }}
+    steps:
+      - uses: actions/checkout@v5
+        if: github.event_name == 'merge_group'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        id: filter
+        if: github.event_name == 'merge_group'
+        with:
+          base: ${{ github.event.merge_group.base_sha }}
+          ref: ${{ github.event.merge_group.head_sha }}
+          filters: |
+            b3:
+              - ".github/workflows/b3.yml"
+              - "formal/experimental/f0029/**"
+              - "formal/experimental/certified/CertifiedRun/Driver.lean"
+              - "spock/crates/spock/src/certified_strict.rs"
+              - "spock/crates/spock_engine/src/cert.rs"
+              - "spock/crates/spock/src/certified_strict/order.rs"
+              - "spock/crates/spock/src/suite/run.rs"
+              - "spock/crates/spock/tests/fixtures/continuation*.spock"
+              - "spock/crates/spock/tests/fixtures/continuation_enabled/**"
+              - "formal/experimental/deadlock/**"
+              - "docs/research/f0029-rust-evidence.schema.json"
+              - "spock/crates/spock/src/certified_run.py"
+              - "spock/crates/spock_report/src/evidence.rs"
+              - "spock/crates/spock_report/src/evidence/**"
+              - "spock/specs/two_phase_handshake.spock"
+              - "ci/experimental/f0029/**"
+              - "spock/crates/spock/src/certified_strict/search*"
+              - "spock/crates/spock/src/certified_strict/search/**"
+              - "spock/crates/spock_engine/src/search.rs"
+              - "spock/specs/lost_update.spock"
+              - "spock/specs/tcommit.spock"
+
   installed:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -53,6 +76,11 @@ jobs:
         with:
           key: b3
           save: "off"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+          key: b3
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install toolchains
         run: |
           rustup toolchain install 1.97 --profile minimal
@@ -63,8 +91,8 @@ jobs:
         run: just -f formal/experimental/f0029/b3.just b3-tcommit-repeat "$RUNNER_TEMP/b3"
 
   scan-logs:
-    if: always()
-    needs: [installed]
+    if: always() && contains(github.workflow_ref, '/.github/workflows/b3.yml@')
+    needs: [changes, installed]
     permissions:
       actions: read
       contents: read

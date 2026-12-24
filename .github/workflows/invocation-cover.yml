@@ -75,6 +75,11 @@ jobs:
         with:
           key: pipeline
           save: "false"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+          key: invocation-cover
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Compile experimental.invocation.Proof and audit axioms
         working-directory: ci/experimental/invocation
         run: |
@@ -107,6 +112,11 @@ jobs:
         with:
           key: pipeline
           save: "false"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spock
+          key: invocation-cover
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Audit certified_run_sound and run ${{ matrix.recipe }} with the real checker
         working-directory: formal/experimental/certified
         run: |

@@ -213,7 +213,9 @@ jobs:
             invocation-cover:
               - "formal/Certificate273/**"
               - "formal/experimental/**"
+              - "!formal/experimental/f0/**"
               - "spock/**"
+              - "!spock/crates/spock/src/source_certificate.rs"
               - "formal/Pipeline/**"
               - "formal/Cert/**"
               - "formal/SpockIR/**"
@@ -276,12 +278,29 @@ jobs:
               - ".cargo/config"
               - ".github/workflows/gate.yml"
             spock-perf:
-              - "spock/crates/**"
+              - "spock/crates/spock/**"
+              - "spock/crates/spock_cache/**"
+              - "spock/crates/spock_check/**"
+              - "spock/crates/spock_engine/**"
+              - "spock/crates/spock_ir/**"
+              - "spock/crates/spock_report/**"
+              - "spock/crates/spock_smt/**"
+              - "spock/crates/spock_syntax/**"
+              - "spock/crates/spock_types/**"
+              - "!spock/crates/*/tests/**"
+              - "!spock/crates/spock/src/source_certificate.rs"
+              - "!spock/crates/spock/src/certified_strict.rs"
+              - "!spock/crates/spock/src/certified_strict/**"
+              - "!spock/crates/spock/src/certified_run.py"
               - "spock/Cargo.toml"
               - "spock/Cargo.lock"
               - "spock/specs/**"
               - "spock/bench/perf/**"
               - "research/upstream-parity/exact.spock"
+              - ".github/actions/spock-bins/**"
+              - "spock.toml"
+              - ".cargo/config.toml"
+              - ".cargo/config"
               - ".github/workflows/spock-perf.yml"
               - ".github/workflows/gate.yml"
             spockir:
@@ -375,6 +394,7 @@ jobs:
     if: >-
       (needs.changes.outputs.diffo == 'true' && needs.changes.outputs.diffo-hit != 'true') ||
       (needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true') ||
+      (github.event_name != 'pull_request' && needs.changes.outputs.spock-perf == 'true') ||
       (needs.changes.outputs.spockir == 'true' && needs.changes.outputs.spockir-hit != 'true') ||
       (needs.changes.outputs.surface == 'true' && needs.changes.outputs.surface-hit != 'true') ||
       (needs.changes.outputs.tlc-certificates == 'true' && needs.changes.outputs.tlc-certificates-hit != 'true') ||
@@ -465,9 +485,11 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
+  # Heavy 14-model benchmark: runs in merge_group and on pushes to main (plus nightly.yml
+  # and workflow_dispatch), avoiding a 2x benchmark run on pull_request + merge_group.
   spock-perf:
-    needs: changes
-    if: needs.changes.outputs.spock-perf == 'true'
+    needs: [changes, spock-bins]
+    if: github.event_name != 'pull_request' && needs.changes.outputs.spock-perf == 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/spock-perf.yml
     secrets:
