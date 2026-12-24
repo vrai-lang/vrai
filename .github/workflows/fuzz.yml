@@ -102,7 +102,7 @@ jobs:
           SPOCK: ${{ hashFiles('spock/**/*.rs', 'spock/**/Cargo.*', 'spock/rust-toolchain.toml', 'spock/.cargo/**', '.cargo/config*', 'spock.toml', '.github/actions/spock-bins/**', '.github/workflows/fuzz.yml') }}
         run: |
           echo "lean=fuzz-lean-v2-${ImageOS:-unknown}-${{ runner.arch }}-$LEAN" >> "$GITHUB_OUTPUT"
-          echo "exporter=fuzz-exporter-v2-rust1.97-${ImageOS:-unknown}-${{ runner.arch }}-$SPOCK" >> "$GITHUB_OUTPUT"
+          echo "exporter=fuzz-exporter-v2-rust1.100.1-${ImageOS:-unknown}-${{ runner.arch }}-$SPOCK" >> "$GITHUB_OUTPUT"
       - id: lean
         uses: actions/cache/restore@v4
         with:
@@ -138,7 +138,7 @@ jobs:
       - if: steps.exporter.outputs.cache-hit != 'true'
         name: build the graph exporter
         working-directory: spock
-        run: cargo +1.97 build -q --release --locked -p spock_types --example surface_ast_dump
+        run: cargo +1.100.1 build -q --release --locked -p spock_types --example surface_ast_dump
       - if: steps.exporter.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:

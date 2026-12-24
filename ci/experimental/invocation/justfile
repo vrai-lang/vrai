@@ -14,10 +14,10 @@ hosted: test
     export CARGO_TARGET_DIR="$work/target"
     git -C ../../.. diff --exit-code HEAD -- spock
     git -C ../../.. apply ci/experimental/invocation/observe.patch
-    rustup toolchain install 1.97 --profile minimal --no-self-update
-    rustc +1.97 -Vv > "$work/evidence/toolchain.txt"
-    cargo +1.97 -V >> "$work/evidence/toolchain.txt"
-    (cd ../../../spock && cargo +1.97 build --release --locked -p spock-cli --bin spock)
+    rustup toolchain install 1.100.1 --profile minimal --no-self-update
+    rustc +1.100.1 -Vv > "$work/evidence/toolchain.txt"
+    cargo +1.100.1 -V >> "$work/evidence/toolchain.txt"
+    (cd ../../../spock && cargo +1.100.1 build --release --locked -p spock-cli --bin spock)
     python3 -I -B capture.py
 
 # Only use independently acquired host records and the separately reviewed manifest.
@@ -45,8 +45,10 @@ recipient vault:
     openssl req -x509 -newkey rsa:3072 -nodes -days 3 -subj /CN=rebuild-273 -keyout recipient.key -out recipient.pem
     openssl x509 -in recipient.pem -outform DER | openssl base64 -A > recipient.b64
 
-compare vault directory plan head run attempt job artifact:
-    python3 -E -s -B compare.py {{quote(vault)}} {{quote(directory)}} {{quote(plan)}} {{quote(head)}} {{quote(run)}} {{quote(attempt)}} {{quote(job)}} {{quote(artifact)}}
+# Check a sealed rebuild against the digest of two earlier rebuild runs, recorded in compare.py.
+# A match does not show it is the binary that ran in historical run 49519565277.
+compare vault directory head run attempt job artifact:
+    python3 -E -s -B compare.py {{quote(vault)}} {{quote(directory)}} {{quote(head)}} {{quote(run)}} {{quote(attempt)}} {{quote(job)}} {{quote(artifact)}}
 
 # Offline replay with the private host records and the checked-in proof sources.
 stage-cover host out:

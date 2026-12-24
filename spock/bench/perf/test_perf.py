@@ -132,5 +132,118 @@ class EngineRoot(unittest.TestCase):
             self.assertFalse(perf.complete_exact(bad, self.MODEL["spec"], "x"), bad)
 
 
+class ShardedLoad(unittest.TestCase):
+    def test_merged_shards_enforce_global_geomean_and_reject_duplicates(self):
+        import json
+        import subprocess
+        import tempfile
+
+        engines = [{"name": "upstream"}, {"name": "head"}]
+        s0 = {"engines": engines, "points": [
+            {"model": "m0", "workers": 1, "engines": {"upstream": run(10.0, 100.0), "head": run(10.8, 100.0)}},
+            {"model": "m2", "workers": 1, "engines": {"upstream": run(10.0, 100.0), "head": run(10.8, 100.0)}},
+        ]}
+        s1 = {"engines": engines, "points": [
+            {"model": "m1", "workers": 1, "engines": {"upstream": run(10.0, 100.0), "head": run(10.8, 100.0)}},
+            {"model": "m3", "workers": 1, "engines": {"upstream": run(10.0, 100.0), "head": run(10.8, 100.0)}},
+        ]}
+        with tempfile.TemporaryDirectory() as tmp:
+            p0 = os.path.join(tmp, "s0.json")
+            p1 = os.path.join(tmp, "s1.json")
+            out = os.path.join(tmp, "merged.json")
+            with open(p0, "w") as f:
+                json.dump(s0, f)
+            with open(p1, "w") as f:
+                json.dump(s1, f)
+            base_cmd = [
+                sys.executable, "-B", os.path.join(os.path.dirname(__file__), "perf.py"),
+                "--engine", "upstream=/bin/true", "--engine", "head=/bin/true",
+                "--models", os.path.join(os.path.dirname(__file__), "models.txt"),
+            ]
+            # Global geomean (+8.0% > +5.0%) fails across merged shards and writes merged output.
+            res = subprocess.run(
+                base_cmd + ["--load", p0, "--load", p1, "--out", out, "--check", "--gate", "head"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+            self.assertIn("geomean +8.0%", res.stdout)
+            with open(out) as f:
+                self.assertEqual(len(json.load(f)["points"]), 4)
+            # Duplicate model across shards is rejected.
+            dup = subprocess.run(
+                base_cmd + ["--load", p0, "--load", p0, "--check", "--gate", "head"],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(dup.returncode, 0)
+            self.assertIn("duplicate point", dup.stderr)
+
+    def test_perf_check_workflow_step_layout(self):
+        """Exercise spock-perf.yml's perf-check step from spock/bench/perf against <ws>/shards."""
+        import json
+        import re
+        import shutil
+        import subprocess
+        import tempfile
+
+        here = os.path.dirname(os.path.abspath(__file__))
+        repo_root = os.path.abspath(os.path.join(here, "..", "..", ".."))
+        with open(os.path.join(repo_root, ".github", "workflows", "spock-perf.yml")) as f:
+            wf = f.read()
+        m = re.search(
+            r"name: Verify shard provenance and enforce 14-model regression gate\n"
+            r"        working-directory: spock/bench/perf\n"
+            r"        run: \|\n((?:          .*\n)+)",
+            wf,
+        )
+        self.assertIsNotNone(m, "perf-check step not found in spock-perf.yml")
+        script = "\n".join(line[10:] for line in m.group(1).splitlines())
+
+        with open(os.path.join(here, "models.txt")) as f:
+            models = [
+                line.split()[0]
+                for line in f
+                if line.strip() and not line.lstrip().startswith("#")
+            ]
+        self.assertEqual(len(models), 14)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            perf_dir = os.path.join(tmp, "spock", "bench", "perf")
+            os.makedirs(perf_dir)
+            for fname in ("perf.py", "models.txt", "justfile"):
+                shutil.copy(os.path.join(here, fname), os.path.join(perf_dir, fname))
+            engines = [{"name": "upstream"}, {"name": "head"}, {"name": "head-unpacked"}]
+            for shard in (0, 1):
+                sdir = os.path.join(tmp, "shards", f"spock-perf-shard-{shard}")
+                os.makedirs(sdir)
+                with open(os.path.join(sdir, "provenance.txt"), "w") as f:
+                    f.write("provenance-match\n")
+                pts = []
+                for i, model in enumerate(models):
+                    if i % 2 == shard:
+                        for w in (1, 4):
+                            pts.append({
+                                "model": model, "workers": w,
+                                "engines": {
+                                    "upstream": run(1.0, 50.0),
+                                    "head": run(1.0, 50.0),
+                                    "head-unpacked": run(1.0, 50.0),
+                                },
+                            })
+                with open(os.path.join(sdir, f"perf-shard-{shard}.json"), "w") as f:
+                    json.dump({"engines": engines, "points": pts}, f)
+
+            env = {k: v for k, v in os.environ.items() if k != "GITHUB_EVENT_NAME"}
+            res = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", script],
+                cwd=perf_dir, env=env, capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue(os.path.isfile(os.path.join(tmp, "spock", "provenance.txt")))
+            self.assertTrue(os.path.isfile(os.path.join(tmp, "spock", "perf.json")))
+            self.assertTrue(os.path.isfile(os.path.join(tmp, "spock", "perf.md")))
+            with open(os.path.join(tmp, "spock", "perf.json")) as f:
+                self.assertEqual(len(json.load(f)["points"]), 28)
+
+
 if __name__ == "__main__":
     unittest.main()

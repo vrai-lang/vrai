@@ -67,11 +67,11 @@ jobs:
           SPOCK_ROUNDTRIP_MUTANTS: "300000"
           SPOCK_ROUNDTRIP_TREES: "300000"
         run: |
-          rustup toolchain install 1.97 --profile minimal
+          rustup toolchain install 1.100.1 --profile minimal
           echo "seed $SPOCK_ROUNDTRIP_SEED"
           export SPOCK_ROUNDTRIP_DIRS="$PWD/ci:$PWD/formal"
           cd spock
-          cargo +1.97 test --release -p spock_syntax --test roundtrip -- --nocapture
+          cargo +1.100.1 test --release -p spock_syntax --test roundtrip -- --nocapture
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/parser-roundtrip.yml@')

@@ -26,3 +26,67 @@ exact:
     test "$(grep -Ec '^[^#[:space:]]' bench/perf/models.txt)" = 14
     python3 -B bench/perf/perf.py --exact "${engines[@]}" --models bench/perf/models.txt \
         --workers 1,4 --repeats 3 --out perf.json --table --check --gate head | tee perf.md
+
+# Run one interleaved shard (0-indexed out of TOTAL) of the 14-model exact corpus.
+exact-shard shard total:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../..
+    shard={{quote(shard)}}
+    total={{quote(total)}}
+    python3 -B -m unittest discover -s bench/perf -p test_perf.py
+    engines=(
+        --engine upstream=../bin/spock-perf-bin-upstream/spock
+        --engine head=../bin/spock-perf-bin-head/spock
+        --engine head-unpacked=../bin/spock-perf-bin-head/spock,SPOCK_PACK=0
+    )
+    if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+        engines+=(--engine before=../bin/spock-perf-bin-before/spock --vrai-015 before)
+    fi
+    if [[ "$shard" == "0" ]]; then
+        # A spare bit doubles this search. Agreement alone would miss shared reduction.
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        echo "spare $(realpath ../research/upstream-parity/exact.spock) exact" > "$tmp/models"
+        python3 -B bench/perf/perf.py --exact "${engines[@]}" --models "$tmp/models" \
+            --workers 1 --warmup no --repeats 1 --out "$tmp/control.json" --check --gate ''
+        jq -e 'all(.points[0].engines[].answer; [.distinct, .generated, .depth] == [4, 9, 3])' "$tmp/control.json"
+    fi
+    if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+        engines+=(--engine-root before=../before-src/spock)
+    fi
+    test "$(grep -Ec '^[^#[:space:]]' bench/perf/models.txt)" = 14
+    only=$(python3 -c '
+    import sys
+    shard, total = int(sys.argv[1]), int(sys.argv[2])
+    names = [l.split()[0] for l in open("bench/perf/models.txt") if l.strip() and not l.lstrip().startswith("#")]
+    picked = [n for i, n in enumerate(names) if i % total == shard]
+    assert picked, f"empty shard {shard}/{total}"
+    print(",".join(picked))
+    ' "$shard" "$total")
+    echo "Shard $shard/$total models: $only"
+    python3 -B bench/perf/perf.py --exact "${engines[@]}" --models bench/perf/models.txt \
+        --only "$only" --workers 1,4 --repeats 3 --out "perf-shard-${shard}.json"
+
+# Merge all shard JSONs and enforce the full 14-model per-model + geomean regression gate.
+exact-merge total:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd ../..
+    total={{quote(total)}}
+    engines=(
+        --engine upstream=../bin/spock-perf-bin-upstream/spock
+        --engine head=../bin/spock-perf-bin-head/spock
+        --engine head-unpacked=../bin/spock-perf-bin-head/spock,SPOCK_PACK=0
+    )
+    if [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+        engines+=(--engine before=../bin/spock-perf-bin-before/spock)
+    fi
+    loads=()
+    for ((i = 0; i < total; i++)); do
+        loads+=(--load "../shards/spock-perf-shard-${i}/perf-shard-${i}.json")
+    done
+    test "$(grep -Ec '^[^#[:space:]]' bench/perf/models.txt)" = 14
+    python3 -B bench/perf/perf.py "${engines[@]}" --models bench/perf/models.txt \
+        "${loads[@]}" --out perf.json --table --check --gate head | tee perf.md
+    jq -e '([.points[].model] | unique | length) == 14 and (.points | length) == 28' perf.json > /dev/null

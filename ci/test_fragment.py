@@ -22,13 +22,13 @@ class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
                  cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
                  queue: str | None = None, event: str = "merge_group",
-                 reuse: str = "") -> bool:
+                 perf: str | None = None) -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
         needs = {"changes": {"result": "success"}, "spock": {"result": other}}
         if decision is not None:
-            needs["changes"]["outputs"] = {"spec-freeze": decision, "fragment-reuse": reuse}
+            needs["changes"]["outputs"] = {"spec-freeze": decision}
         if cover is not None:
             needs["changes"]["outputs"]["invocation-cover"] = "true"
             needs["invocation-cover"] = {"result": cover}
@@ -40,6 +40,10 @@ class FragmentGate(unittest.TestCase):
             needs["changes"]["outputs"]["lean-queue"] = "true"
             if queue:
                 needs["lean-queue"] = {"result": queue}
+        if perf is not None:
+            needs["changes"]["outputs"]["spock-perf"] = "true"
+            if perf:
+                needs["spock-perf"] = {"result": perf}
         if result:
             needs["fragment"] = {"result": result, "outputs": {"checked": checked}}
         completed = subprocess.run(
@@ -84,21 +88,28 @@ class FragmentGate(unittest.TestCase):
             with self.subTest(decision=decision):
                 self.assertFalse(self.required("success", decision=decision))
 
-    def test_no_missing_or_skipped_fragment(self):
+    def test_no_missing_or_skipped_fragment_on_main_push(self):
         for result in (None, "skipped", "pending", "in_progress", "failure", "cancelled"):
             with self.subTest(result=result):
-                self.assertFalse(self.required(result))
+                self.assertFalse(self.required(result, event="push"))
 
-    def test_unverified_queue_proof_cannot_replace_a_skipped_build(self):
-        proof = f"{OTHER}:{HEAD}:123"
-        self.assertFalse(self.required("skipped", reuse=proof))
-        for event in ("pull_request", "push", "workflow_dispatch"):
-            self.assertFalse(self.required("skipped", event=event, reuse=proof))
-        for result in (None, "failure", "cancelled"):
-            self.assertFalse(self.required(result, reuse=proof))
-        for stale in (f"{HEAD}:{HEAD}:123", f"{OTHER}:{OTHER}:123", f"{OTHER}:{HEAD}:", "true"):
-            self.assertFalse(self.required("skipped", reuse=stale))
-        self.assertFalse(self.required("skipped", reuse=proof, other="failure"))
+    def test_fragment_may_skip_on_pull_request_and_merge_group(self):
+        self.assertTrue(self.required("skipped", event="pull_request"))
+        self.assertTrue(self.required("skipped", event="merge_group"))
+        # A failed fragment still blocks required on any event.
+        self.assertFalse(self.required("failure", event="pull_request"))
+        self.assertFalse(self.required("failure", event="merge_group"))
+        self.assertFalse(self.required("failure", event="push"))
+
+    def test_spock_perf_required_on_main_push_and_skippable_on_pr_and_queue(self):
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                self.assertTrue(self.required("skipped", event=event, perf="skipped"))
+                self.assertFalse(self.required("skipped", event=event, perf="failure"))
+        self.assertTrue(self.required("success", event="push", perf="success"))
+        for bad in ("", "skipped", "failure", "cancelled"):
+            with self.subTest(bad=bad):
+                self.assertFalse(self.required("success", event="push", perf=bad))
 
     def test_no_empty_or_stale_success(self):
         for sha in ("", OTHER):
@@ -115,11 +126,14 @@ class FragmentBuild(unittest.TestCase):
         self.assertIn("ref: ${{ github.event.merge_group.head_sha }}", gate)
         expected, = re.findall(r"EXPECTED: (.*)", gate)
         self.assertIn("github.event.merge_group.head_sha", expected)
-        for name in ("gate", "fragment", "spec-freeze", "invocation-cover"):
+        for name in ("gate", "spec-freeze", "invocation-cover"):
             workflow = (workflows / f"{name}.yml").read_text()
             self.assertIn(f"SOURCE: {expected}", workflow, name)
             if name in ("gate", "spec-freeze"):
                 self.assertRegex(workflow, r"BASE: .*github.event.merge_group.base_sha")
+        fragment_wf = (workflows / "fragment.yml").read_text()
+        self.assertIn("github.event.merge_group.head_sha", fragment_wf)
+        self.assertIn("schedule", fragment_wf)
 
     def test_lean_queue_job_runs_in_merge_groups_behind_the_paths_filter(self):
         gate = Path(".github/workflows/gate.yml").read_text()
@@ -150,7 +164,7 @@ class FragmentBuild(unittest.TestCase):
         workflow = Path(".github/workflows/fragment.yml").read_text()
         self.assertIn("workflow_dispatch:", workflow)
         source, = re.findall(r"SOURCE: (.*)", workflow)
-        self.assertRegex(source, r"\"workflow_dispatch\"\]'\), github\.event_name\) && github\.sha")
+        self.assertRegex(source, r"\"workflow_dispatch\"(?:,\"schedule\")?\]'\), github\.event_name\) && github\.sha")
 
     def test_gate_waits_for_its_own_build_even_on_lane_prs(self):
         gate = Path(".github/workflows/gate.yml").read_text()

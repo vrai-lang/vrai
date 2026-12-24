@@ -1,12 +1,18 @@
 """Exercise real encryption, ZIP and offline checks with synthetic bytes and host responses."""
 
 from base64 import b64encode
+from contextlib import redirect_stdout
+from io import StringIO
+import os
 from pathlib import Path
+import shutil
 import subprocess as sp
+import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from compare import collect, compare, historical, retain
+from compare import collect, compare, main, retain
 from provenance import Pins, canonical, sha
 from rebuild import (
     BASE,
@@ -27,14 +33,14 @@ from rebuild import (
 )
 from test_provenance import bundle, host
 
-TOOLS = """rustc 1.97.1 (8bab26f4f 2026-07-14)
+TOOLS = """rustc 1.100.1 (20ddd0171 2026-11-25)
 binary: rustc
-commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
-commit-date: 2026-07-14
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
 host: x86_64-unknown-linux-gnu
-release: 1.97.1
-LLVM version: 22.1.6
-cargo 1.97.1 (c980f4866 2026-06-30)
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
 """
 SAMPLE = b"synthetic\x00\xff\n"
 DRIVER = "a" * 40
@@ -114,6 +120,14 @@ class BuildTest(unittest.TestCase):
         p = collect(self.work, self.out, DRIVER, 15, 2, job, 41)
         return compare(retain(self.vault, self.out, p), sha(SAMPLE))
 
+    def arguments(self) -> list[str]:
+        """The compare command line for the archive, with a vault it has not written to."""
+        vault = self.work / "vault"
+        vault.mkdir(mode=0o700)
+        for name in ("recipient.pem", "recipient.key"):
+            shutil.copy(self.vault / name, vault / name)
+        return [str(vault), str(self.work), DRIVER, "15", "2", "31", "41"]
+
     def test_retains_exact_nonexecutable_bytes(self) -> None:
         self.archive()
         self.assertEqual(self.measure(), sha(SAMPLE))
@@ -140,7 +154,12 @@ class BuildTest(unittest.TestCase):
             check_source(self.source)
 
     def test_resealed_successor_revision_at_same_tree(self) -> None:
-        path = self.work / "release/build/spock-cli-1/output"
+        # Cargo 1.100: one hash directory per unit, and only the build script run has run/stdout.
+        units = self.work / "release/build/spock-cli"
+        for out in ("2b39c61df6bd7b20/out/spock", "4c20d65ef20aeab6/out/build_script_build"):
+            (units / out).parent.mkdir(parents=True)
+            (units / out).write_bytes(b"")
+        path = units / "c393437338309f0f/run/stdout"
         path.parent.mkdir(parents=True)
         path.write_text("cargo:rustc-env=SPOCK_COMMIT=0389f42-dirty\n")
         self.record["revision"] = label(self.work)
@@ -149,6 +168,17 @@ class BuildTest(unittest.TestCase):
             self.measure()
         path.write_text("cargo:rustc-env=SPOCK_COMMIT=9053209-dirty\n")
         self.assertEqual(label(self.work), LABEL)
+
+    def test_requires_one_build_script_run(self) -> None:
+        units = self.work / "release/build/spock-cli"
+        with self.assertRaisesRegex(ValueError, "build script output"):
+            label(self.work)
+        for unit in ("c393437338309f0f", "0000000000000000"):
+            path = units / unit / "run/stdout"
+            path.parent.mkdir(parents=True)
+            path.write_text("cargo:rustc-env=SPOCK_COMMIT=9053209-dirty\n")
+        with self.assertRaisesRegex(ValueError, "build script output"):
+            label(self.work)
 
     def test_crossed_job(self) -> None:
         self.archive()
@@ -187,11 +217,33 @@ class BuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory"):
             self.measure()
 
-    def test_rejects_submitted_plan(self) -> None:
-        plan = self.work / "plan.json"
-        plan.write_bytes(canonical(dict(instrumented_release_sha256=sha(SAMPLE))))
-        with self.assertRaisesRegex(ValueError, "historical plan"):
-            historical(plan)
+    def test_recipe_expects_recorded_rebuild_digest_without_a_plan(self) -> None:
+        self.archive()
+        result = sp.run(
+            ["just", "compare", *self.arguments()],
+            cwd=Path(__file__).parent,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            f"executable mismatch, measured {sha(SAMPLE)}, expected "
+            "4839e40ac0f1a1049e6b2de9d2acc980920859ee1d81f83ae9249ecd6d8f9bd3",
+            result.stderr,
+        )
+
+    def test_match_claims_only_a_reproduced_rebuild(self) -> None:
+        self.archive()
+        self.addCleanup(os.umask, os.umask(0o077))
+        # No synthetic bytes have the recorded digest, so substitute the sample's.
+        with (
+            patch("compare.EXPECTED", sha(SAMPLE)),
+            patch.object(sys, "argv", ["compare.py", *self.arguments()]),
+            redirect_stdout(StringIO()) as out,
+        ):
+            main()
+        self.assertIn(f"reproduces the recorded rebuild SHA256 {sha(SAMPLE)}", out.getvalue())
+        self.assertIn("does not show it is the binary that ran historically", out.getvalue())
 
     def test_invalid_public_input(self) -> None:
         for value in ("", "!", b64encode(b"junk").decode()):
