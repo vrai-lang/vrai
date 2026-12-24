@@ -1,0 +1,4 @@
+entry	model	ranking	property	outcome	scope	open	constraints	cells	facts	predicates	parts	rank_parts	hint_s	rank_hint_s	rank_kernel_s	cpu_s	peak_mb	cert_kb	rank_kb	audit_roots	detail
+spock/specs/ewd998.spock	small_live	1	liveness	ranked	projected	inductive@8,rankings@13,refines@12:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	15	19	6	29	7	0.8	0.4	14.7	105.7	1569	52	9	2	-
+spock/specs/ewd998.spock	four	1	liveness	ranked	projected	inductive@8,rankings@12,refines@11:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	19	22	10	70	11	8.5	0.8	26.6	324.7	1758	148	14	2	-
+spock/specs/ewd998.spock	five	1	liveness	ranked	projected	inductive@8,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	23	26	15	468	32	63.8	1.8	53.5	1468.5	1286	826	23	2	-
