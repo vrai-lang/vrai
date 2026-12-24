@@ -1,5 +1,6 @@
 """Offline only. Trust Delivery's separate API/log retrieval and pinned reviewed driver.
-A byte match does not prove historical execution, release identity or freshness.
+A byte match shows that a rebuild reproduces an earlier measured rebuild. It does not prove
+historical execution, release identity or freshness.
 """
 
 import argparse
@@ -15,9 +16,20 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from provenance import Pins, canonical, check_upload, fields, require, sha, unique
 from rebuild import BUILD, LABEL, MARKER, MAX_BINARY, ROOT, TOOLS, WORK, check_source, digest
 
-# Reviewed run 49519565277 attempt 1, artifact 16868163448. Never take the
-# expected executable digest from the rebuild, its logs or its uploader.
-PLAN = "7918a20f7b6586f090c8c62643ab5a6ed0449ab2ce3405ba14f8d24412ff5e8c"
+# EXPECTED was measured on the rebuild's own output, so it is not independent of the rebuild.
+# Two runs of the rebuild job (experimental-translator.yml on codex/execution-binding at
+# 66f89fc42b069d87b5c871e5c9ec54e378d9469c) built the same 94275112 bytes with Rust 1.100.1:
+#   run 51666309982 attempt 1, artifact 17800717781
+#   run 51668377398 attempt 1, artifact 17800374459
+# Trusted: that their binaries were retrieved and hashed correctly when this was recorded (nothing
+# here rechecks that), and the driver, toolchain and GitHub-hosted runners they used. The runs
+# share the driver and toolchain, so their agreement does not rule out a common fault. Comparing
+# either of them again only rechecks the record. Never replace EXPECTED with what a mismatching
+# run measured.
+#
+# A match says nothing about the binary that ran in historical run 49519565277. That one was
+# built with Rust 1.97, and its digest (BINARY in cover.py) is a different one.
+EXPECTED = "4839e40ac0f1a1049e6b2de9d2acc980920859ee1d81f83ae9249ecd6d8f9bd3"
 LIMIT = MAX_BINARY + (1 << 20)
 
 
@@ -26,12 +38,6 @@ def read(path: Path, limit: int) -> bytes:
         path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= limit, "input size/type"
     )
     return path.read_bytes()
-
-
-def historical(plan: Path) -> str:
-    raw = read(plan, 65536)
-    require(sha(raw) == PLAN, "historical plan")
-    return json.loads(raw, object_pairs_hook=unique)["instrumented_release_sha256"]
 
 
 def collect(
@@ -125,26 +131,26 @@ def retain(vault: Path, output: Path, pins: Pins) -> Path:
 
 def compare(binary: Path, expected: str) -> str:
     actual = digest(binary)
-    require(actual == expected, f"executable mismatch, measured {actual}, historical {expected}")
+    require(actual == expected, f"executable mismatch, measured {actual}, expected {expected}")
     return actual
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("vault", "directory", "plan"):
+    for name in ("vault", "directory"):
         parser.add_argument(name, type=Path)
     parser.add_argument("head")
     for name in ("run", "attempt", "job", "artifact"):
         parser.add_argument(name, type=int)
     args = parser.parse_args()
     os.umask(0o077)
-    expected = historical(args.plan)
     output = args.vault / "retained"
     output.mkdir(mode=0o700)
     pins = collect(args.directory, output, args.head, args.run, args.attempt, args.job, args.artifact)
     print("Bound archive", pins.archive, "sealed payload", pins.manifest, flush=True)
     binary = retain(args.vault, output, pins)
-    print("Instrumented build matches historical SHA256", compare(binary, expected))
+    print("Rebuild reproduces the recorded rebuild SHA256", compare(binary, EXPECTED))
+    print("This does not show it is the binary that ran historically.")
 
 
 if __name__ == "__main__":
