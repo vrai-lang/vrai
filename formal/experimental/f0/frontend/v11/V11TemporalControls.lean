@@ -364,7 +364,7 @@ theorem arrives_states : describes subject "arrives" (.Projected ("fairness", 2)
       (.states .safe) = false := by decide +kernel
 
 /-- What a claim of `twice` says of its three properties. -/
-def three_ : List (Occurrence × Asked) :=
+def three_ : List (Occurrence × AskedT) :=
   [(⟨3, 0⟩, .selected [.invariant]), (⟨3, 1⟩, .selected [.live]), (⟨3, 2⟩, .selected [.invariant])]
 
 /-- One that fails leaves the others open, and one that holds does too. Both settings stay. -/

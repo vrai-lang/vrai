@@ -16,8 +16,8 @@ deriving instance ToExpr for Form
 deriving instance ToExpr for Part
 deriving instance ToExpr for Clause
 deriving instance ToExpr for Fairness
-deriving instance ToExpr for Judged
-deriving instance ToExpr for Asked
+deriving instance ToExpr for JudgedT
+deriving instance ToExpr for AskedT
 deriving instance ToExpr for TemporalContext
 deriving instance ToExpr for Ending
 deriving instance ToExpr for Loop

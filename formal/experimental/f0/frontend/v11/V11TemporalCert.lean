@@ -296,11 +296,11 @@ theorem Form.table_sat {A l} {P : Nat → V → Prop} (same : ∀ i v, A i v = t
 /-! ## What a state says -/
 
 /-- Is the atom true? A fault and a gap are no truth, and `answered` refuses them. -/
-def Judged.reads (j : Judged) (i : Nat) (v : V) : Bool :=
+def JudgedT.reads (j : JudgedT) (i : Nat) (v : V) : Bool :=
   match j.truth i v with | .ok b => b | _ => false
 
-theorem Judged.reads_iff {j : Judged} {i v} : j.reads i v = true ↔ j.truth i v = .ok true := by
-  unfold Judged.reads
+theorem JudgedT.reads_iff {j : JudgedT} {i v} : j.reads i v = true ↔ j.truth i v = .ok true := by
+  unfold JudgedT.reads
   split
   · rename_i b e
     rw [e]
@@ -317,7 +317,7 @@ theorem isOk_iff {α} {r : Res α} : isOk r = true ↔ ∃ a, r = .ok a := by
   cases r <;> simp [isOk]
 
 /-- Every atom and every action of the fairness has a meaning at `v`. -/
-def TemporalContext.answered (c : TemporalContext) (j : Judged) (v : V) : Bool :=
+def TemporalContext.answered (c : TemporalContext) (j : JudgedT) (v : V) : Bool :=
   (j.form.atoms.all fun i => isOk (j.truth i v)) && c.fairness.clauses.all fun k => isOk (c.fairness.changes k v)
 
 theorem TemporalContext.answered_iff {c : TemporalContext} {j v} : c.answered j v = true ↔ c.Answers j v := by
@@ -406,7 +406,7 @@ def TemporalContext.still (c : TemporalContext) (v w : V) : Bool :=
   c.refined.steps.keeps v w && match c.refined.moves ⟨v, w⟩ with | .ok none => true | _ => false
 
 /-- Is the lasso a fair behavior of the model that breaks the property, and nothing else? -/
-def TemporalContext.refutes (c : TemporalContext) (j : Judged) (l : Loop V) : Bool :=
+def TemporalContext.refutes (c : TemporalContext) (j : JudgedT) (l : Loop V) : Bool :=
   mem (l.run 0) c.base.starts && l.states.all (legal.good' c.base) &&
     (match c.refined.opens (l.run 0) with | .ok none => true | _ => false) &&
     (l.steps.states.all fun e => c.still e.1 e.2) && l.states.all (c.answered j) && c.fairly l &&
@@ -434,12 +434,12 @@ theorem TemporalContext.refutes_sound {c : TemporalContext} {j l} (h : c.refutes
     split at k
     · assumption
     · cases k
-  · have := (Form.table_sat (fun i v => Judged.reads_iff)).mpr sat
+  · have := (Form.table_sat (fun i v => JudgedT.reads_iff)).mpr sat
     rw [this] at fails
     cases fails
 
 /-- The judged property at a place. -/
-def TemporalContext.at_ (c : TemporalContext) (k : Occurrence) : Option Judged :=
+def TemporalContext.at_ (c : TemporalContext) (k : Occurrence) : Option JudgedT :=
   c.judged.find? fun j => decide (j.at_ = k)
 
 theorem TemporalContext.at_some {c : TemporalContext} {k j} (h : c.at_ k = some j) : j ∈ c.judged ∧ j.at_ = k :=
@@ -767,7 +767,7 @@ def viable (A : Nat → Bool) (ps : List Plain) (bs : List Bool) : Bool :=
   ps.all fun p => !guess p ps bs || p.value A ps bs
 
 /-- A body always holds now if it holds now and always holds next. -/
-def follows (A : Nat → Bool) (ps : List Plain) (bs bs' : List Bool) : Bool :=
+def carries (A : Nat → Bool) (ps : List Plain) (bs bs' : List Bool) : Bool :=
   ps.all fun p => guess p ps bs == (p.value A ps bs && guess p ps bs')
 
 /-- Every list of `n` truth values. -/
@@ -822,9 +822,9 @@ theorem viable_truths {P σ n ps} {A : Nat → V → Bool} (same : ∀ i v, A i 
   · simp [h n (Nat.le_refl _)]
   · simp [h]
 
-theorem follows_truths {P σ n ps} {A : Nat → V → Bool} (same : ∀ i v, A i v = true ↔ P i v)
+theorem carries_truths {P σ n ps} {A : Nat → V → Bool} (same : ∀ i v, A i v = true ↔ P i v)
     (closed : ∀ p ∈ ps, ∀ q ∈ p.bodies, q ∈ ps) :
-    follows (A · (σ n)) ps (truths P σ ps n) (truths P σ ps (n + 1)) = true := by
+    carries (A · (σ n)) ps (truths P σ ps n) (truths P σ ps (n + 1)) = true := by
   refine List.all_eq_true.mpr fun p hp => ?_
   rw [guess_truths hp, guess_truths hp, value_truths same (closed p hp), beq_iff_eq, Bool.eq_iff_iff]
   simp only [decide_eq_true_eq, Bool.and_eq_true]
@@ -972,7 +972,7 @@ that is missing gives nothing. -/
 def Product.arcsTo (x : Product) (ns : Nodes) (v : V) (bs : List Bool) (i : Nat) (w : V) : Option (List Arc) :=
   let marks := x.marks v bs w
   joined (((vectors x.bodies.length).filter fun cs =>
-      follows (x.values · v) x.bodies bs cs && viable (x.values · w) x.bodies cs).map fun cs =>
+      carries (x.values · v) x.bodies bs cs && viable (x.values · w) x.bodies cs).map fun cs =>
     (ns.number w cs).map fun k => [⟨i, k, marks⟩])
 
 def Product.arcs (x : Product) (ns : Nodes) : Option (List Arc) :=
@@ -997,12 +997,12 @@ theorem Product.none {x : Product} {ns es p} {P : Nat → V → Prop} {σ : Nat 
     obtain ⟨ys, one, sub⟩ := joined_mem arcs (List.mem_flatMap.mpr ⟨_, Map.mem_of_find found,
       List.mem_flatMap.mpr ⟨_, numberOf_mem row, List.mem_map.mpr ⟨_, next, rfl⟩⟩⟩)
     have right : truths P σ x.bodies (n + 1) ∈ (vectors x.bodies.length).filter fun cs =>
-        follows (x.values · (σ n)) x.bodies (truths P σ x.bodies n) cs &&
+        carries (x.values · (σ n)) x.bodies (truths P σ x.bodies n) cs &&
           viable (x.values · (σ (n + 1))) x.bodies cs := by
       refine List.mem_filter.mpr ⟨?_, ?_⟩
       · have := @mem_vectors (truths P σ x.bodies (n + 1))
         rwa [show (truths P σ x.bodies (n + 1)).length = x.bodies.length by simp [truths]] at this
-      · rw [follows_truths same closed, viable_truths same closed, Bool.and_self]
+      · rw [carries_truths same closed, viable_truths same closed, Bool.and_self]
     obtain ⟨zs, z, sub'⟩ := joined_mem one (List.mem_map.mpr ⟨_, right, rfl⟩)
     cases there : ns.number (σ (n + 1)) (truths P σ x.bodies (n + 1)) with
     | none => rw [there] at z; cases z
@@ -1037,7 +1037,7 @@ theorem Product.none {x : Product} {ns es p} {P : Nat → V → Prop} {σ : Nat 
 /-! ## Every fair behavior satisfies a property -/
 
 /-- The product in which a behavior that breaks the property would run. -/
-def TemporalContext.product (c : TemporalContext) (j : Judged) : Product := ⟨c, j.reads, j.form.plain.bodies⟩
+def TemporalContext.product (c : TemporalContext) (j : JudgedT) : Product := ⟨c, j.reads, j.form.plain.bodies⟩
 
 /-- Each start is there with every guess by which the property may fail. -/
 def Product.begins (x : Product) (ns : Nodes) (f : Plain) : Bool :=
@@ -1051,7 +1051,7 @@ theorem sat_all {c : TemporalContext} {j ns es p} (first : (c.product j).begins 
   intro σ behaves fair
   refine Decidable.byContradiction fun no => ?_
   have same : ∀ i v, (c.product j).values i v = true ↔ (fun i v => j.truth i v = .ok true) i v :=
-    fun i v => Judged.reads_iff
+    fun i v => JudgedT.reads_iff
   have closed : ∀ p ∈ (c.product j).bodies, ∀ q ∈ p.bodies, q ∈ (c.product j).bodies :=
     fun p hp => Plain.bodies_closed hp
   refine Product.none same closed arcs dead behaves.2 fair ?_

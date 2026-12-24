@@ -257,7 +257,7 @@ def queries (p : Plan) : Except String (List Query) :=
 /-! ## Which properties are judged -/
 
 /-- What becomes of a property. Every other answer than `selected` leaves it open. -/
-inductive Asked where
+inductive AskedT where
   /-- It is judged, and these are its parts. -/
   | selected (parts : List Part)
   /-- The model has constraints of states or steps. -/
@@ -270,13 +270,13 @@ inductive Asked where
   | unsupported (why : Gap)
   deriving DecidableEq
 
-def Asked.judged : Asked → Bool
+def AskedT.judged : AskedT → Bool
   | .selected _ => true
   | _ => false
 
 /-- A judged property. Its atoms are functions of a table of its own, compiled against the declarations of the
 model, as for a refinement. -/
-structure Judged where
+structure JudgedT where
   at_ : Occurrence
   table : Prog
   form : Form Nat
@@ -297,20 +297,20 @@ def fairnessOf (env : Env) (defs : Defs) (state : Nat) (set : Option (Nat × Exp
     let t ← link env (ks.map (true, ·.act))
     pure ⟨{ t with defs }, ks⟩
 
-def judgedOf (env : Env) (defs : Defs) (state : Nat) (q : Query) : M Judged := do
+def judgedOfT (env : Env) (defs : Defs) (state : Nat) (q : Query) : M JudgedT := do
   let (f, extra) ← property env state q.written
   let t ← link { env with funcs := env.funcs ++ extra } (f.atoms.map (false, ·))
   pure ⟨q.at_, { t with defs }, f⟩
 
 structure Answer where
   query : Query
-  asked : Asked
-  judged : Option Judged
+  asked : AskedT
+  judged : Option JudgedT
 
-def Answer.brief (a : Answer) : Occurrence × Asked := (a.query.at_, a.asked)
+def Answer.brief (a : Answer) : Occurrence × AskedT := (a.query.at_, a.asked)
 
 def answerTo (env : Env) (defs : Defs) (state : Nat) (q : Query) : Answer :=
-  match judgedOf env defs state q with
+  match judgedOfT env defs state q with
   | .ok j => ⟨q, .selected j.form.parts, some j⟩
   | .error w => ⟨q, .unsupported w, .none⟩
 
@@ -338,9 +338,9 @@ structure TemporalContext where
   refined : RefineContext
   fairness : Fairness
   /-- Every property in source order, with what becomes of it. -/
-  standings : List (Occurrence × Asked)
+  standings : List (Occurrence × AskedT)
   /-- The judged ones, in the same order. -/
-  judged : List Judged
+  judged : List JudgedT
 
 /-- The entry point for a model whose properties are judged. -/
 def readT (g : Graph) (m : String) : Except Refusal TemporalContext :=
@@ -384,7 +384,7 @@ def Fairness.Keeps (f : Fairness) (σ : Nat → V) (k : Clause) : Prop :=
 /-- Every clause of the fairness is kept. -/
 def Fairness.Fair (f : Fairness) (σ : Nat → V) : Prop := ∀ k ∈ f.clauses, f.Keeps σ k
 
-def Judged.truth (j : Judged) (i : Nat) (v : V) : Res Bool :=
+def JudgedT.truth (j : JudgedT) (i : Nat) (v : V) : Res Bool :=
   match eval j.table budget [] (.call i [.lit v]) with
   | .ok (.bool b) => .ok b
   | .ok _ => .gap (.frame "predicate value")
@@ -393,12 +393,12 @@ def Judged.truth (j : Judged) (i : Nat) (v : V) : Res Bool :=
 
 /-- The property holds of a behavior. An atom that faults is not true, so `Answers` is asked as well wherever
 this is. -/
-def Judged.Sat (j : Judged) (σ : Nat → V) : Prop := j.form.Sat (fun i v => j.truth i v = .ok true) σ 0
+def JudgedT.Sat (j : JudgedT) (σ : Nat → V) : Prop := j.form.Sat (fun i v => j.truth i v = .ok true) σ 0
 
 abbrev TemporalContext.base (c : TemporalContext) : Program := c.refined.steps.context.base
 
 /-- Every predicate of the property and every action of the fairness has a meaning at `v`, without a fault. -/
-structure TemporalContext.Answers (c : TemporalContext) (j : Judged) (v : V) : Prop where
+structure TemporalContext.Answers (c : TemporalContext) (j : JudgedT) (v : V) : Prop where
   atoms : ∀ i ∈ j.form.atoms, ∃ b, j.truth i v = .ok b
   actions : ∀ k ∈ c.fairness.clauses, ∃ ws, c.fairness.changes k v = .ok ws
 
@@ -407,14 +407,14 @@ def TemporalContext.Continues (c : TemporalContext) (v : V) : Prop :=
   ∃ σ, σ 0 = v ∧ c.base.Runs σ ∧ c.fairness.Fair σ
 
 /-- The property holds. By `closed` it is about every reachable state. -/
-structure TemporalContext.Holds (c : TemporalContext) (j : Judged) : Prop where
+structure TemporalContext.Holds (c : TemporalContext) (j : JudgedT) : Prop where
   answers : ∀ v, Reached c.base v → c.Answers j v
   closed : ∀ v, Reached c.base v → c.Continues v
   sat : ∀ σ, c.base.Behaves σ → c.fairness.Fair σ → j.Sat σ
 
 /-- The behavior `σ` is fair and does not satisfy the property. Nothing else fails on it: no state, no step
 property and no refinement, which come first. -/
-structure TemporalContext.Refutes (c : TemporalContext) (j : Judged) (σ : Nat → V) : Prop where
+structure TemporalContext.Refutes (c : TemporalContext) (j : JudgedT) (σ : Nat → V) : Prop where
   behaves : c.base.Behaves σ
   clean : ∀ n, c.base.diagnostic (σ n) = .ok none
   opens : c.refined.opens (σ 0) = .ok none
@@ -538,7 +538,7 @@ theorem queries_distinct {p qs} (h : queries p = .ok qs) : (qs.map (·.at_)).Nod
 
 /-- `j` runs what `q` says, read against `env`: its atoms are the functions that the source names or writes in
 place, compiled into its table. -/
-structure Judged.Reads (j : Judged) (env : Env) (state : Nat) (q : Query) : Prop where
+structure JudgedT.Reads (j : JudgedT) (env : Env) (state : Nat) (q : Query) : Prop where
   place : j.at_ = q.at_
   form : ∃ extra, property env state q.written = .ok (j.form, extra) ∧ ∃ defs linked, defsOf env = .ok defs ∧
     link { env with funcs := env.funcs ++ extra } (j.form.atoms.map (false, ·)) = .ok linked ∧
@@ -558,9 +558,9 @@ def Answer.Fits (a : Answer) (plan : Plan) (m : String) (f : Fairness) : Prop :=
       declAt env owner = some state ∧ j.Reads env state a.query ∧ leftOut plan "fairness" = .ok fair ∧
       f.Reads env state fair
 
-theorem judgedOf_reads {env defs state q j} (types : defsOf env = .ok defs)
-    (h : judgedOf env defs state q = .ok j) : j.Reads env state q := by
-  simp only [judgedOf, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+theorem judgedOfT_reads {env defs state q j} (types : defsOf env = .ok defs)
+    (h : judgedOfT env defs state q = .ok j) : j.Reads env state q := by
+  simp only [judgedOfT, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   split at h <;> try contradiction
   rename_i x read
   obtain ⟨f, extra⟩ := x
@@ -599,12 +599,12 @@ theorem answers_fits {g m plan fs f as} (p : prepare g m = .ok (plan, fs)) (h : 
   · rename_i qs fair symmetry _ _ _ _
     have read : queries plan = .ok qs := by assumption
     have fairly : leftOut plan "fairness" = .ok fair := by assumption
-    have same : ∀ (x : Asked), (qs.map (Answer.mk · x .none)).map (·.query) = qs := by simp [Function.comp_def]
-    have fits : ∀ (x : Asked), x.judged = false → ∀ a ∈ qs.map (Answer.mk · x .none), a.Fits plan m f := by
+    have same : ∀ (x : AskedT), (qs.map (Answer.mk · x .none)).map (·.query) = qs := by simp [Function.comp_def]
+    have fits : ∀ (x : AskedT), x.judged = false → ∀ a ∈ qs.map (Answer.mk · x .none), a.Fits plan m f := by
       intro x no a ha
       obtain ⟨q, _, rfl⟩ := List.mem_map.mp ha
       exact no
-    have none : ∀ (x : Asked), (∃ a ∈ qs.map (Answer.mk · x .none), a.judged.isSome) → fs = [] := by simp
+    have none : ∀ (x : AskedT), (∃ a ∈ qs.map (Answer.mk · x .none), a.judged.isSome) → fs = [] := by simp
     split at h
     · cases h
       exact ⟨by rw [same]; exact read, fits _ rfl, none _⟩
@@ -631,7 +631,7 @@ theorem answers_fits {g m plan fs f as} (p : prepare g m = .ok (plan, fs)) (h : 
           unfold answerTo
           split
           · rename_i j e
-            exact ⟨rfl, env, owner, state, fair, reads, place, judgedOf_reads types e, fairly,
+            exact ⟨rfl, env, owner, state, fair, reads, place, judgedOfT_reads types e, fairly,
               fairnessOf_reads types fairness⟩
           · rfl
 
@@ -650,7 +650,7 @@ theorem answers_selected {plan m f} : ∀ {as : List Answer}, (∀ a ∈ as, a.F
     obtain ⟨yes, _, _, _, _, _, _, runs, _⟩ := h _ List.mem_cons_self
     have more := answers_selected fun a ha => h a (List.mem_cons_of_mem _ ha)
     dsimp only at yes runs
-    simp [Answer.brief, yes, Asked.judged, more, runs.place]
+    simp [Answer.brief, yes, AskedT.judged, more, runs.place]
 
 /-- **Every property of the source has one standing, in its order, and the judged ones are the selected ones.**
 Each has the formula that the source writes, under the fairness that the model sets, and is judged only

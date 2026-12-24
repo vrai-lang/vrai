@@ -49,25 +49,25 @@ def Outcome.older : Outcome → RefineStatementV11.Outcome
   | .refuted _ _ => .violation [] .deadlock
 
 /-- The properties that the outcome leaves open, in source order. -/
-def leaves (out : Outcome) (asked : List (Occurrence × Asked)) : List Occurrence :=
+def leaves (out : Outcome) (asked : List (Occurrence × AskedT)) : List Occurrence :=
   (asked.map (·.1)).filter (!out.decides ·)
 
 /-- Does the outcome cover the setting? `open_` are the properties that it leaves open, and `pending` the
 refinements: a fair one is about the fairness as well. -/
-def covers (asked : List (Occurrence × Asked)) (open_ : List Occurrence) (pending : List Request) (x : Setting) :
+def covers (asked : List (Occurrence × AskedT)) (open_ : List Occurrence) (pending : List Request) (x : Setting) :
     Bool :=
   (x.1 == "properties" && asked.any (·.1.position == x.2) && !open_.any (·.position == x.2)) ||
     (x.1 == "fairness" && !asked.isEmpty && open_.isEmpty && pending.isEmpty)
 
 /-- What the outcome does not cover. -/
 def retained (p : Plan) (requests : List (Occurrence × Standing)) (pending : List Request)
-    (asked : List (Occurrence × Asked)) (out : Outcome) : List Setting :=
+    (asked : List (Occurrence × AskedT)) (out : Outcome) : List Setting :=
   (RefineStatementV11.retained p requests pending).filter (!covers asked (leaves out asked) pending ·)
 
 /-- How a claim must describe the model that the source gives. `asked` has every property of the source in its
 order, with what becomes of it. The rest is as in `RefineStatementV11`, by the finite route. -/
 structure Describes (g : Graph) (m : String) (scope : Scope) (constraints : List Setting) (steps : Option Listing)
-    (requests : List (Occurrence × Standing)) (pending : List Request) (asked : List (Occurrence × Asked))
+    (requests : List (Occurrence × Standing)) (pending : List Request) (asked : List (Occurrence × AskedT))
     (out : Outcome) (plan : Plan) (filters : List Filter) : Prop where
   prepared : prepare g m = .ok (plan, filters)
   source : plan.source = g
@@ -85,7 +85,7 @@ def Verdict (g : Graph) (m : String) (scope : F0.Canonical.Coverage) : Outcome �
   | .refuted k l => ViolationT g m scope k l
 
 def Claim (g : Graph) (m : String) (scope : Scope) (constraints : List Setting) (steps : Option Listing)
-    (requests : List (Occurrence × Standing)) (pending : List Request) (asked : List (Occurrence × Asked))
+    (requests : List (Occurrence × Standing)) (pending : List Request) (asked : List (Occurrence × AskedT))
     (out : Outcome) : Prop :=
   ∃ plan filters, Describes g m scope constraints steps requests pending asked out plan filters ∧
     Verdict g m (coverageOf plan) out
@@ -313,7 +313,7 @@ def pendingOf (g : Graph) (m : String) (out : Outcome) : List Request :=
 
 /-- What the source must be asked before a proof is a claim. The kernel evaluates it. -/
 def describes (g : Graph) (m : String) (scope : Scope) (constraints : List Setting) (steps : Option Listing)
-    (requests : List (Occurrence × Standing)) (asked : List (Occurrence × Asked))
+    (requests : List (Occurrence × Standing)) (asked : List (Occurrence × AskedT))
     (coverage : F0.Canonical.Coverage) (out : Outcome) : Bool :=
   match prepare g m, placed g m .finite, answers g m with
   | .ok (plan, fs), .ok xs, .ok (_, as) =>

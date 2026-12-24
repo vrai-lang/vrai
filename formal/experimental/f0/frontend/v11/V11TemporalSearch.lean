@@ -114,7 +114,7 @@ where
     | some (v, bs) =>
       let next := (v :: legal.steps x.context.base v).flatMap fun w =>
         ((vectors x.bodies.length).filter fun cs =>
-          follows (x.values · v) x.bodies bs cs && viable (x.values · w) x.bodies cs).map (w, ·)
+          carries (x.values · v) x.bodies bs cs && viable (x.values · w) x.bodies cs).map (w, ·)
       let st := next.foldl add st
       let arcs := next.foldl (fun arcs (w, cs) =>
         match (st.2.getD w []).find? (·.1 == cs) with
@@ -194,7 +194,7 @@ def waysOf (c : TemporalContext) (states : List V) : Except (V × Option Proof) 
     let (_, order, p) := solve x.conds (List.range n.nodes.size) n.arcs
     .error (v, (n.finish x order).map fun (nodes, arcs) => ⟨.leaf, nodes, arcs, p 0⟩)
 
-def judge (c : TemporalContext) (states : List V) (ways : Except (V × Option Proof) (Map Way)) (j : Judged) : FoundT :=
+def judge (c : TemporalContext) (states : List V) (ways : Except (V × Option Proof) (Map Way)) (j : JudgedT) : FoundT :=
   match states.find? (!c.answered j ·) with
   | some v => .undefined v
   | none =>
@@ -227,7 +227,7 @@ partial def pathsOf (p : Program) : List (V × Option V) :=
     | v :: rest => go ((legal.steps p v).foldl (add · (some v)) st) rest
   go (p.starts.foldl (add · none) ([], ∅, [])) []
 
-def askedText : Asked → String
+def askedText : AskedT → String
   | .selected ps => "selected " ++ String.intercalate "," (ps.map fun
     | .initial => "initial" | .invariant => "invariant" | .live => "live")
   | .constrained => "constrained"

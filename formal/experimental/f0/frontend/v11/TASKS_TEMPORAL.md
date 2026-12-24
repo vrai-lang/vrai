@@ -41,8 +41,8 @@ just lasso WORK
 | `tide_ferry::recurring_windows` | `holds [⟨3, 0⟩]`, `Full` |
 | `consensus::live` | `holds [⟨5, 0⟩]`, `Full` |
 
-These are the only corpus models that this lane has judged. It has no census of the 128 models with `properties`
-or `fairness`: that belongs to 14C.
+These are the only corpus models that this lane has judged. 14C has the other models with
+`properties`: see [TASKS_W14C.md](../cli/TASKS_W14C.md).
 
 ## Checkpoint 1: the Lasso library
 
@@ -66,12 +66,12 @@ it every proof would load four packages. The product here needs no translation, 
 ```lean
 inductive Form (α)  | atom | not | and | or | implies | always | eventually | leadsTo
 structure Query     where at_ : Occurrence; written : Expr          -- of `properties`, in source order
-inductive Asked     | selected (parts : List Part) | constrained | reduced | unfair (why) | unsupported (why)
+inductive AskedT    | selected (parts : List Part) | constrained | reduced | unfair (why) | unsupported (why)
 structure Clause    where strong : Bool; act : Nat
 structure Fairness  where table : Prog; clauses : List Clause
-structure Judged    where at_ : Occurrence; table : Prog; form : Form Nat
+structure JudgedT   where at_ : Occurrence; table : Prog; form : Form Nat
 structure TemporalContext where
-  refined : RefineContext; fairness : Fairness; standings : List (Occurrence × Asked); judged : List Judged
+  refined : RefineContext; fairness : Fairness; standings : List (Occurrence × AskedT); judged : List JudgedT
 def readT (g : Graph) (m : String) : Except Refusal TemporalContext
 ```
 
@@ -101,7 +101,7 @@ def Program.Behaves (p) (σ : Nat → V) : Prop := σ 0 ∈ p.starts ∧ ∀ n, 
 def Fairness.Disabled (f) (k : Clause) (v : V) : Prop     -- the action gives no state but v
 def Fairness.Takes (f) (k : Clause) (v w : V) : Prop      -- the action gives w from v, and w ≠ v
 def Fairness.Fair (f) (σ : Nat → V) : Prop                -- every clause
-structure TemporalContext.Holds (c) (j : Judged) : Prop where
+structure TemporalContext.Holds (c) (j : JudgedT) : Prop where
   answers : ∀ v, Reached c.base v → c.Answers j v
   closed  : ∀ v, Reached c.base v → c.Continues v
   sat     : ∀ σ, c.base.Behaves σ → c.fairness.Fair σ → j.Sat σ
@@ -146,7 +146,7 @@ control has 28 nodes. Larger models have not been measured.
 inductive Outcome
   | states (out : RefineStatementV11.Outcome) | holds (ks : List Occurrence) | refuted (k : Occurrence) (l : Loop V)
 def Claim (g m) (scope : Scope) (constraints : List Setting) (steps : Option Listing)
-  (requests : List (Occurrence × Standing)) (pending : List Request) (asked : List (Occurrence × Asked))
+  (requests : List (Occurrence × Standing)) (pending : List Request) (asked : List (Occurrence × AskedT))
   (out : Outcome) : Prop
 ```
 
@@ -174,9 +174,10 @@ def Claim (g m) (scope : Scope) (constraints : List Setting) (steps : Option Lis
 6. An engine error of kind `Fairness` withholds every `holds`. A violation that was found before it stands.
 7. Name a property by its occurrence. The engine gives its text, and only for the first one that fails.
 
-At integration, add `TemporalStatementV11` and `p1_temporal.json` to `LISTS` in `p1.py`, `V11Temporal` to the modules that
-`controls.py` allows for this statement, and `V11TemporalSearch` to `searchModules` in `V11Audit.lean`. The audit
-catches it now only through `V11Search`, which it imports. Until then `controls/temporal` checks all three.
+14C has done all of this: see [TASKS_W14C.md](../cli/TASKS_W14C.md). `p1.py` has `p1_temporal.json`, `controls.py` allows
+`V11Temporal` for this statement, and `V11TemporalSearch` is in `searchModules` of `V11Audit.lean`. Four names of this lane
+changed when it met the others, and nothing else did: `Asked` is `AskedT` (`V11Assume` has an `Asked`), `Judged` is `JudgedT`
+and `judgedOf` is `judgedOfT` (`v11_sym` has both), and `follows` of the product is `carries` (`V11Span` has a `follows`).
 
 ## Where the engine differs
 
