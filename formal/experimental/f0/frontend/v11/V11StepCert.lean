@@ -154,6 +154,26 @@ theorem brokenS_sound {s : StepContext} {tr f} (h : brokenS s tr f = true) : s.V
 
 /-! ## Results about the source -/
 
+/-- `readS` by its parts, for a proof that does not evaluate a load. -/
+theorem readS_of {g m c plan fs l q is ks} (states : readC g m = .ok c)
+    (p : prepare g m = .ok (plan, fs)) (set : listing plan m = .ok (some l))
+    (table : loadWith plan m (l.names.map (FilterKind.step, ·)) = .ok (q, is))
+    (number : numbered 0 l.names is = some ks) : readS g m = .ok ⟨c, q, some l, ks⟩ := by
+  simp only [readS, states, p, set, table, number]
+
+theorem scan_starts {p : Program} {starts e} :
+    ∀ ks, Program.scan { p with starts } e ks = p.scan e ks
+  | [] => rfl
+  | k :: ks => by simp only [Program.scan, scan_starts ks]; rfl
+
+/-- The properties do not depend on the starts, of the table or of the states. So a proof about the
+steps may use placeholders for both. -/
+theorem StepContext.judge_starts {c : Context} {q : Program} {l ks a b e} :
+    (StepContext.mk { c with base := { c.base with starts := a } } { q with starts := b } l ks).judge e =
+      (StepContext.mk c q l ks).judge e := by
+  unfold StepContext.judge
+  simp only [scan_starts]
+
 def stepFree (g : Graph) (m : String) : Bool :=
   match prepare g m with
   | .ok (p, _) => match listing p m with | .ok none => true | _ => false

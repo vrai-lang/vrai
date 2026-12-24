@@ -63,7 +63,9 @@ theorem StepStatementV11.claim_exclusive (a : Claim g m scope ks ps pending .saf
 
 ## 11A: symbolic induction
 
-Keep the `SafeC` proof as it is. Add the steps, with the same invariant `I`:
+The statement about the states does not change. A `SafeS` proof needs three things more: the steps, that
+`I` holds of every admitted reachable state (`inductionC` proves that inside, and a finished `SafeC` proof
+does not give it back), and `BoundS`. For the steps, use the same invariant `I`:
 
 ```lean
 theorem StepContext.holds_within (I : V → Prop) (inside : ∀ v, s.context.Within v → I v)
@@ -72,6 +74,25 @@ theorem StepContext.holds_within (I : V → Prop) (inside : ∀ v, s.context.Wit
 
 Then `safeS_of_safeC bound states steps`. `step` ranges over raw successors, so it also covers those that a
 constraint excludes.
+
+`steps%` with `kernel_rfl%` lists the initial states, which this lane avoids. These two in `V11StepCert`
+are for a bound by parts:
+
+```lean
+theorem readS_of (states : readC g m = .ok c) (p : prepare g m = .ok (plan, fs))
+    (set : listing plan m = .ok (some l))
+    (table : loadWith plan m (l.names.map (FilterKind.step, ·)) = .ok (q, is))
+    (number : numbered 0 l.names is = some ks) : readS g m = .ok ⟨c, q, some l, ks⟩
+theorem StepContext.judge_starts :
+    (StepContext.mk { c with base := { c.base with starts := a } } { q with starts := b } l ks).judge e =
+      (StepContext.mk c q l ks).judge e
+```
+
+`states` comes from `Loads.boundC`. `table` is a second load with its own run of `init`, on a program
+linked with the properties. So the check of the starts (`startCheck`, `init_sound`) must run on that
+program too, to show that `init` gives states and no fault. The bridge from `AroundC` and a
+`loadR` equation for the table to `BoundS` was compiled against `V11Load` as a trial. It is not in this
+tree, because `v11/` does not import `v11_cert/`.
 
 ## 11C: certificates, search and the CLI
 
@@ -86,6 +107,9 @@ constraint excludes.
   `.violation` or `.stepViolation`. If a model sets the property, report this claim and not the first one.
 - For an engine trace, `PropertyViolated` has the target last, as here. The trace of a property that faults
   stops at the source, so the target must be found among its successors.
+- The engine also reports a failed refinement as `step_property`, as `refines SPEC via MAP`. That is no
+  entry of `step_properties` and has no slot, so it must not become a `StepFailure`. Match the reported name
+  against `setting`.
 
 Not done here: the search, the certificate format, the CLI and the ledger neither propose nor carry a
 `StepFailure`. `p1_step.json` is the list of files to sign for the new claim.
