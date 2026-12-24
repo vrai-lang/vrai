@@ -193,6 +193,8 @@ jobs:
             formal/Surface \
             ci/experimental/invocation \
             .github/actions/lean \
+            .github/actions/forge \
+            .github/actions/forge-save \
             .github/workflows/invocation-cover.yml \
             .github/workflows/gate.yml
           check_suite spock-perf \
