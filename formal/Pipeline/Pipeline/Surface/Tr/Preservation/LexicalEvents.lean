@@ -140,14 +140,14 @@ private theorem build {st : Check.St}
 
 /-- Decompose the very step retained by the request. No hypothesis
 about success of the initializer or any branch is needed. -/
-theorem retained (v : Valid (model es) "demo" src)
+theorem retained {req : InputFile} (v : Valid (modelFor req es) req.key src)
     (trace : Trace [lexicalLet] (choiceOf es) ps xs)
-    {t : TFull} (c : Corresponds (model es) src ps t) :
+    {t : TFull} (c : Corresponds (name := req.key) (modelFor req es) src ps t) :
     OrderedAt src.layout es t.model.M.cfg t.model.M.next := by
   obtain ⟨last,id,front,_,layout,reads,_,_,_,dispatch,locals,_⟩ := trace.front v
   obtain ⟨other,_,run,_,_,_,_,_,_,kept,ty,_⟩ := c
   obtain rfl := Except.ok.inj (front.symm.trans run)
-  have sel := Witness.select_methods (i := implementation [lexicalLet] (choiceOf es)) v
+  have sel := Witness.select_methods (i := implementation [lexicalLet] (choiceOf es)) (template v)
   have l : Layout src.layout id (Capture.stepCx last) "n" := by
     refine ⟨sel.fields,⟨layout.plain,?_⟩,rfl⟩
     rw [sel.state]
@@ -166,9 +166,9 @@ theorem retained (v : Valid (model es) "demo" src)
   rw [modelEq]
   exact parts
 
-structure Agreement (src : Source) (es : List SExpr) (w : LocalTail.Writes) (t : TFull) : Prop where
-  names : ∃ last, Front.run (model es) "demo" = .ok last ∧ Mixed.Names (Capture.stepCx last) w.names
-  accepted : Corresponds (model es) src (w.types ++ sumWrites) t
+structure Agreement (src : Source) (es : List SExpr) (w : LocalTail.Writes) (t : TFull) (req : InputFile := .demo) : Prop where
+  names : ∃ last, Front.run (modelFor req es) req.key = .ok last ∧ Mixed.Names (Capture.stepCx last) w.names
+  accepted : Corresponds (name := req.key) (modelFor req es) src (w.types ++ sumWrites) t
   ordered : OrderedAt src.layout es t.model.M.cfg t.model.M.next
   global : t.model.M.GlobalC
   paths : ReachTransport src t.model.M
@@ -177,10 +177,10 @@ structure Agreement (src : Source) (es : List SExpr) (w : LocalTail.Writes) (t :
 
 /-- The scan is syntactic. Validity provides arity, placement, scope and
 source typing. Reflection requires clean reachable expansions as before. -/
-theorem accepted {legacy w room}
+theorem accepted {req : InputFile} {legacy w room}
     (shape : choiceTrace legacy [("x",.int),("self",.state)] 15 es = some (w,room))
-    (v : Valid (model es) "demo" src) :
-    ∃ t, Agreement src es w t := by
+    (v : Valid (modelFor req es) req.key src) :
+    ∃ t, Agreement (req := req) src es w t := by
   obtain ⟨_,_,_,_,trace⟩ := (Supported.ofSyntax shape).trace v
   obtain ⟨t,c,global,paths,safety⟩ := trace.scalar_safety v
   exact ⟨t,(trace.resolved v).1,c,retained v trace c,global,paths,safety⟩
@@ -206,39 +206,15 @@ def writes : LocalTail.Writes :=
     (⟨143,153⟩,.state),(⟨150,151⟩,.number)],
    [(⟨205,206⟩,"x"),(⟨192,193⟩,"x"),(⟨179,180⟩,"x"),(⟨156,157⟩,"x")]⟩
 
-theorem action_accepted {q b : Int} (v : Valid (model (actionArms q b)) "demo" src) :
-    ∃ t, Agreement src (actionArms q b) writes t :=
+theorem action_accepted {req : InputFile} {q b : Int} (v : Valid (modelFor req (actionArms q b)) req.key src) :
+    ∃ t, Agreement (req := req) src (actionArms q b) writes t :=
   accepted (legacy := false) (room := 195 < 197 ∧ True) rfl v
 
-/-- The pure spelling needs a block as the left operand. The old
-evidence language cannot describe it, even at a valid input. -/
-theorem outside_trace {q b : Int} (v : Valid (model (pureArms q b)) "demo" src) :
-    ¬ Trace [lexicalLet] (choiceOf (pureArms q b)) ps xs := by
-  intro trace
-  obtain ⟨_,_,_,_,_,hits,_,_,_,disp,names,_⟩ := trace.front v
-  cases trace.form hits.1 disp names with
-  | bind _ _ _ _ _ _ _ _ arms =>
-    cases arms with
-    | any _ _ each =>
-      cases each _ (.tail _ (.head _)) with
-      | block _ _ branch =>
-        cases branch with
-        | require _ guard _ =>
-          cases guard with
-          | lt _ left _ _ _ => cases left
-
-/-- This is a gap in the proof grammar at an independently valid input.
-The block's x is 1. The return following the guard reads the outer 2. -/
-theorem block_boundary :
-    let es := pureArms (-1) 2
-    ∃ src, Valid (model es) "demo" src ∧
-      successors src (row "n" 0) = ([row "n" 1,row "n" 2,row "n" 2],false) ∧
-      ∀ ps xs, ¬ Trace [lexicalLet] (choiceOf es) ps xs := by
-  intro es
-  have start : observed (model es) 0 ([row "n" 1,row "n" 2,row "n" 2],false) := by
-    rw [observed_iff]; decide +kernel
-  obtain ⟨src,v,out⟩ := start
-  exact ⟨src,v,out,fun _ _ => outside_trace v⟩
+/-- The choiceTrace syntax scanner still excludes the scoped comparison.
+The stronger Body judgment can now supply Trace.form for it. -/
+theorem outside_trace (q b : Int) (legacy : Bool) :
+    choiceTrace legacy [("x",.int),("self",.state)] 15 (pureArms q b) = none := by
+  cases legacy <;> rfl
 
 /-- Isolate the three local resolutions used within this arm. The
 initializer at 156 and the return at 192 both read the outer x. Only
@@ -331,14 +307,14 @@ theorem OrderedFrom.snapshot {v s cfg step n events} (a : OrderedFrom v s es cfg
   obtain ⟨_,eq,h⟩ := a n
   exact eq.trans (congrArg some (unique h expected))
 
-theorem snapshot {es w t n events} (a : Agreement src es w t)
+theorem snapshot {req : InputFile} {es w t n events} (a : Agreement (req := req) src es w t)
     (expected : Paired (before src.layout es n) events) :
     after t.model.M.cfg n t.model.M.next = some events :=
   OrderedFrom.snapshot a.ordered expected
 
-private theorem layout {q b : Int} (v : Valid (model (actionArms q b)) "demo" src) :
+private theorem layout {req : InputFile} {q b : Int} (v : Valid (modelFor req (actionArms q b)) req.key src) :
     src.layout.fields = [("n",.int)] :=
-  (Witness.select_methods (i := implementation [lexicalLet] (choiceOf (actionArms q b))) v).fields
+  (Witness.select_methods (i := implementation [lexicalLet] (choiceOf (actionArms q b))) (template v)).fields
 
 open SpockIR (i64max)
 

@@ -62,3 +62,50 @@ fn main() {
         })
     );
 }
+
+/// Four independent workers alternate setting and clearing their own flag.
+/// Pin the actual expanded cuts, not the optimistic second pass or a timing.
+#[test]
+fn breadth_first_counts_every_independent_worker_cut() {
+    let spec = r#"
+struct State { a: Bool, b: Bool, c: Bool, d: Bool }
+impl State {
+    action init() -> State { State { a: false, b: false, c: false, d: false } }
+    action set_a(self) -> State { Self { ..self, a: true } }
+    action set_b(self) -> State { Self { ..self, b: true } }
+    action set_c(self) -> State { Self { ..self, c: true } }
+    action set_d(self) -> State { Self { ..self, d: true } }
+    action clear_a(self) -> State { Self { ..self, a: false } }
+    action clear_b(self) -> State { Self { ..self, b: false } }
+    action clear_c(self) -> State { Self { ..self, c: false } }
+    action clear_d(self) -> State { Self { ..self, d: false } }
+    action next(self) -> State {
+        any { self.set_a(), self.set_b(), self.set_c(), self.set_d(),
+              self.clear_a(), self.clear_b(), self.clear_c(), self.clear_d() }
+    }
+}
+model workers { init = State::init; next = State::next; deadlock = false; }
+"#;
+    let program = spock_types::load("workers.spock", spec, Some("workers")).unwrap();
+    let names = ["a", "b", "c", "d"];
+    let texts = names.map(|id| {
+        let mut text = String::from("{\"state\":{}}\n");
+        for op in ["set", "clear"].repeat(4) {
+            text += &format!("{{\"action\":\"State::{op}_{id}\"}}\n");
+        }
+        text
+    });
+    let files: Vec<_> = names
+        .into_iter()
+        .zip(&texts)
+        .map(|(name, text)| spock_types::LogFile { name, path: name, text })
+        .collect();
+    let (logs, _) = spock_types::logs(&program, &files, spock_types::Sends::Once).unwrap();
+    let result =
+        spock_engine::validate_logs_stats(&program, &logs, &Options::default(), Search::Breadth);
+    assert!(matches!(result.report.outcome, Outcome::Matches { .. }));
+    assert_eq!(result.report.matched, 36);
+    let stats = result.stats.unwrap();
+    // Nine positions per worker, excluding the terminal cut.
+    assert_eq!((stats.cuts, stats.pairs), (9usize.pow(4) - 1, 9usize.pow(4) - 1));
+}

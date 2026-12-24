@@ -1,0 +1,75 @@
+// Where the second linker follows a type into the arguments of a constructor, into the elements of a
+// set or a list, through a set operator, and out of `elements()`. `Black` is a constructor here and in
+// parts.spock, so only the expected type can tell which one is meant. The Rust engine and the v1.1
+// search must agree on every model: see edges.py.
+
+use parts;
+
+type Shade = | Black | Grey
+
+// The two arguments of `Both` have different types, and each type has a `Black`.
+type Note = | One(parts::Color) | Both(Shade, parts::Color) | Quiet
+
+struct State {
+    note: Note,
+    last: Option<Note>,
+    seen: Set<parts::Color>,
+    log: Seq<(parts::Color, Shade)>,
+}
+
+fn colors() -> Set<parts::Color> { {if k == 0 { Black } else { White } for k in {0, 1}} }
+fn dark() -> Set<parts::Color> { colors() - {White for k in {0}} }
+fn tokens() -> Set<parts::Token> {
+    {Held { color: Black, at } for at in {0, 1}} | {Held { color: White, at } for at in {0}}
+}
+fn shades() -> Seq<Shade> { [if k == 0 { Black } else { Grey } for k in [0, 1]] }
+
+impl State {
+    action init() -> State { State { note: Quiet, last: None, seen: {}, log: [] } }
+
+    action one(self) -> State {
+        require self.log.len() < 2;
+        Self { note: One(Black), last: Some(One(Black)), seen: self.seen | {Black}, log: self.log.push((Black, Grey)) }
+    }
+
+    action both(self) -> State {
+        require self.log.len() < 2;
+        Self { note: Both(Black, White), last: Some(self.note), seen: self.seen | {White}, log: self.log.push((White, Black)) }
+    }
+
+    action drop(self) -> State {
+        require !self.log.is_empty();
+        Self { note: Both(Black, Black), last: None, seen: self.seen - {Black}, log: self.log.tail() }
+    }
+
+    action next(self) -> State { any { self.one(), self.both(), self.drop() } }
+
+    // Every step writes a color and the other shade.
+    fn paired(self) -> Bool {
+        all (c, s) in self.log.elements() { (c == Black) == (s == Grey) }
+    }
+
+    fn noted(self) -> Bool {
+        match self.note {
+            One(Black) => self.last == Some(One(Black)) && exists c in self.seen { c == Black },
+            One(White) => false,
+            Both(Black, White) => exists c in self.seen { c == White },
+            Both(Black, Black) => self.last == None,
+            Both(Grey, _) => false,
+            Quiet => self.log.is_empty(),
+        }
+    }
+
+    fn built(self) -> Bool {
+        let left: Set<parts::Color> = dark();
+        let list: Seq<Shade> = shades();
+        left.len() == 1 && all c in left { c == Black } && tokens().len() == 3 && list.len() == 2 && list.head() == Black
+    }
+
+    fn never_black(self) -> Bool { !exists (c, _) in self.log.elements() { c == Black } }
+    fn never_both(self) -> Bool { self.note != Both(Black, Black) }
+}
+
+model steady { init = State::init; next = State::next; invariants = [State::paired, State::noted, State::built]; }
+model logged { init = State::init; next = State::next; invariants = [State::never_black]; }
+model dropped { init = State::init; next = State::next; invariants = [State::never_both]; }

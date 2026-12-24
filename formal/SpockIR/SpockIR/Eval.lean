@@ -406,6 +406,9 @@ order (`collect`, `firstOk`). -/
 abbrev Prog := Composed.Act Val Err Unit
 abbrev Outs := List (Option (Composed.Out Val Err Unit))
 
+/-- All observers reject an unlistable outcome with the same limit error. -/
+def unlistedErr : Err := .limit "an action whose outcomes cannot be listed"
+
 /-- The empty choice: no outcome. -/
 def Prog.none : Prog := Composed.Act.pick (.list [])
 
@@ -419,11 +422,20 @@ def Prog.lift {α : Type} (m : M α) (k : α → Prog) : Prog :=
 def Prog.oneOf {α : Type} (xs : List α) (k : α → Prog) : Prog :=
   Composed.Act.bind (Composed.Act.pick (.list xs)) k
 
+/-- Only a yield runs the continuation. A fault stays at its position in the choice. -/
+def Prog.resume (k : Val → Prog) : Option (Composed.Out Val Err Unit) → Prog
+  | some (.ok () v) => k v
+  | some (.err e _) => Composed.Act.fail e
+  | .none => Composed.Act.fail unlistedErr
+
+/-- Expand every callee event in order, before observing the combined result. -/
+def Prog.forward (xs : Outs) (k : Val → Prog) : Prog := Prog.oneOf xs (Prog.resume k)
+
 /-- The successors an action's outcomes list, in order: the first error is the answer
 (`search.rs:1832-1876`); a search that gave up (never, on these programs) is `limit`. -/
 def collect : Outs → M (List Val)
   | [] => pure []
-  | none :: _ => throw (.limit "an action whose outcomes cannot be listed")
+  | none :: _ => throw unlistedErr
   | some (.err e _) :: _ => throw e
   | some (.ok () s) :: rest => do return s :: (← collect rest)
 
@@ -431,7 +443,7 @@ def collect : Outs → M (List Val)
 is the answer, one after it is not raised. -/
 def firstOk : Outs → M Bool
   | [] => pure false
-  | none :: _ => throw (.limit "an action whose outcomes cannot be listed")
+  | none :: _ => throw unlistedErr
   | some (.err e _) :: _ => throw e
   | some (.ok () _) :: _ => pure true
 
@@ -444,12 +456,12 @@ have no loops), from any state. -/
 def outs (p : Prog) : Outs := Composed.Act.eval 0 p default
 
 /-- What a step's program needs from the expression layer: the meaning of expressions,
-domains and called actions (the callee's successors, in full) in an environment. -/
+domains and called actions (ordered yields and errors) in an environment. -/
 structure Sem where
   eval : Env → Expr → M Val
   evals : Env → List Expr → M (List Val)
   domain : Env → Domain → M (List Val)
-  call : ActionId → List Val → M (List Val)
+  call : ActionId → List Val → Outs
 
 /-- Either program: the outcomes of `p`, then those of `q`. -/
 def Prog.or (p q : Prog) : Prog := Prog.oneOf [true, false] fun b => if b then p else q
@@ -468,10 +480,8 @@ def stepD (S : Sem) (env : Env) : Step → Prog
       if b then stepD S env t else stepD S env f
   | .match_ s arms => Prog.lift (S.eval env s) fun v => armsD S env v arms
   | .bind l a args k => Prog.lift (S.evals env args) fun vals =>
-      -- The callee's successors are found in full first, as the engine does: its errors
-      -- come before any of the continuation's.
-      Prog.lift (S.call a vals) fun succs =>
-        Prog.oneOf succs fun s => stepD S (env.put l s) k
+      -- Each yield expands in place, so its continuation precedes later callee faults.
+      Prog.forward (S.call a vals) fun s => stepD S (env.put l s) k
   | .random l d o => Prog.lift (S.domain env d) fun xs =>
       Prog.lift (xs.mapM fun x => S.eval (env.put l x) o) fun vs =>
         Prog.oneOf vs Composed.Act.set
@@ -683,7 +693,7 @@ def outsF : Nat → Ctx → Nat → ActionId → List Val → Outs
   | 0, _, _, _, _ => [some (.err budgetErr default)]
   | n + 1, c, fuel, a, args =>
     outs (actionD { eval := evalF n c fuel, evals := evalsF n c fuel, domain := domainF n c fuel,
-                    call := fun a vals => collect (outsF n c fuel a vals) } c a args)
+                    call := outsF n c fuel } c a args)
 
 end
 
@@ -707,7 +717,7 @@ def combos (c : Ctx) (fuel : Nat) (env : Env) (bs : List (LocalId × Domain))
 /-- The meaning of expressions that step programs are built with, at budget `n`. -/
 def semAt (n : Nat) (c : Ctx) (fuel : Nat) : Sem :=
   { eval := evalF n c fuel, evals := evalsF n c fuel, domain := domainF n c fuel,
-    call := fun a vals => collect (outsF n c fuel a vals) }
+    call := outsF n c fuel }
 
 theorem outsF_succ (n : Nat) (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) :
     outsF (n + 1) c fuel a args = outs (actionD (semAt n c fuel) c a args) := by

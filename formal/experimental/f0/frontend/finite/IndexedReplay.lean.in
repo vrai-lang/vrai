@@ -1,0 +1,21 @@
+import BoundIndex
+
+namespace Job
+open Frontend.BoundFinite F0.Canonical
+set_option Elab.async false
+set_option maxRecDepth 65536
+set_option maxHeartbeats 8000000
+
+def subject : Surface.Graph := inputGraph% "graph.json"
+def model := "@model@"
+def scope : Coverage := @scope@
+def witness : Frontend.Finite.Witness := readCandidate%
+
+def slots : List (List Nat) := slots%
+theorem size : witness.states.length = @size@ := by decide +kernel
+#time theorem verified : @claim@ :=
+  canonical (w := witness) (checkedFast (slots := slots) (by decide +kernel))
+#time theorem rejects : (controls subject model scope witness &&
+    !fast subject model scope witness [] &&
+    !fast subject model scope witness ([witness.states.length] :: slots.drop 1)) = true := by decide +kernel
+end Job

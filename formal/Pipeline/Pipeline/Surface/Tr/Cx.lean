@@ -49,6 +49,11 @@ structure Cx where
   generic item's instance or a pure-trait copy, `check` records types and resolutions by it
   (`monoTy`, `monoRes`, `monoPat`, `monoWant`). -/
   key : String := ""
+  /-- Lexical depth of generated scopes, independent of the recursion allowance. -/
+  tempDepth : Nat := 0
+  /-- Variables needed when an enclosing action resumes. They constrain
+  allocation without making the caller's locals visible in the callee. -/
+  reserved : List Var := []
 
 mutual
 /-- Whether a type mentions `Nat` other than through a named type. -/
@@ -88,6 +93,55 @@ def wantAtRec (cx : Cx) (u : Nat) (sp : SSpan) : Option CTy :=
   (cx.st.monoWant.get? (cx.key, u, sp.lo, sp.hi)).orElse fun _ => cx.st.wantAt.get? (u, sp.lo, sp.hi)
 
 def name (cx : Cx) (x : String) : Var := cx.fn ++ "." ++ x
+
+/-- Targets a later argument or suspended continuation can still read. -/
+def live (cx : Cx) : List Var := cx.locals.map Prod.snd ++ cx.self.toList ++ cx.reserved
+
+/-- Reserve a whole namespace before inlining. Keep existing names when
+possible. On collision use more dollars than any live target contains.
+This depends on lexical scope alone, independently of translation fuel. -/
+def freshScope (cx : Cx) (base : String) : String :=
+  if cx.live.any (fun v => (base ++ ".").toList.isPrefixOf v.toList) then
+    let counts := cx.live.map (fun v => v.toList.count '$')
+    String.ofList (List.replicate ((0 :: counts).max (by simp) + 1) '$')
+  else base
+
+theorem freshScope_avoids (cx : Cx) (base x : String) :
+    cx.freshScope base ++ "." ++ x ∉ cx.live := by
+  unfold freshScope
+  split
+  · intro hit
+    have bound := List.le_max_of_mem (List.mem_cons_of_mem 0
+      (List.mem_map_of_mem (f := fun v : Var => v.toList.count '$') hit))
+    simp only [String.toList_append, String.toList_ofList, List.count_append,
+      List.count_replicate_self] at bound
+    omega
+  · next free =>
+    intro hit
+    exact free (List.any_eq_true.mpr ⟨_, hit, by simp⟩)
+
+/-- A shadow needs a fresh target. Unrelated binders retain their names. -/
+def quantVar (cx : Cx) (x : String) : Cx :=
+  { cx with fn := if cx.name x ∈ cx.live then cx.freshScope cx.fn else cx.fn }
+
+theorem quantVar_avoids (cx : Cx) (x : String) :
+    (cx.quantVar x).name x ∉ cx.live := by
+  by_cases h : cx.name x ∈ cx.live
+  · simp only [quantVar, h, ↓reduceIte]
+    exact cx.freshScope_avoids cx.fn x
+  · simp [quantVar, h]
+
+/-- Destructuring can bind several names, so reserve the whole prefix. -/
+def quantScope (cx : Cx) : _root_.Surface.Pattern → Cx
+  | .mk (.path ⟨[x], _⟩) _ => cx.quantVar x.text
+  | _ => { cx with fn := cx.freshScope cx.fn }
+
+/-- The dollar is outside the source identifier alphabet. Roles distinguish
+multiple temporaries introduced together. Siblings may reuse a slot. -/
+def temp (cx : Cx) (role : String) : Var :=
+  cx.name ("$" ++ role ++ toString cx.tempDepth)
+
+def deeper (cx : Cx) : Cx := { cx with tempDepth := cx.tempDepth + 1 }
 
 /-- The source local `x` as the variable `v`. -/
 def bindVar (cx : Cx) (x : String) (v : Var) : Cx := { cx with locals := (x, v) :: cx.locals }
@@ -182,7 +236,15 @@ def closedValues (cx : Cx) : CTy → Bool
 
 end Cx
 
-def fuelErr {α : Type} : E α := throw "translator: out of fuel"
+def exhausted := "translator: out of fuel"
+def fuelErr {α : Type} : E α := throw exhausted
+
+/-- Retry a refused strategy, never an unfinished one. A larger budget could
+otherwise turn the first attempt into a success with a different term. -/
+def tryTranslation {α β : Type} (x : E α) (ok : α → E β) (retry : String → E β) : E β :=
+  match x with
+  | .ok v => ok v
+  | .error msg => if msg = exhausted then fuelErr else retry msg
 
 /-- A term as a `Tm` of the type it has, or an error. -/
 def STm.at {Φ Γ} (t : STm Φ Γ) (τ : Ty) (what : String) : E (Tm Φ Γ τ) := t.tm.at? τ what
@@ -202,11 +264,22 @@ def seqLit {Φ Γ} (τ : Ty) : List (Tm Φ Γ τ) → Tm Φ Γ (.seq τ)
   | [] => Tm.seqEmpty τ
   | x :: xs => Tm.seqAppend (Tm.seqSingle x) (seqLit τ xs)
 
-/-- `Elab.rangeExcl`: `lo..<hi`. -/
+/-- Keep failed negations strict, even when another fold could bring the result
+back into range. The operand itself can be out of range in a supplied graph. -/
+def negIntLit {Φ Γ} (n : Int) : Tm Φ Γ .int :=
+  if inI64b n && inI64b (-n) then Tm.intLit (-n)
+  else Tm.sub (Tm.intLit 0) (Tm.intLit n)
+
+/-- A contextual literal must fit before BitVec.ofInt can truncate it. -/
+def checkedBvLit {Φ Γ} (s : Signedness) (w : IntWidth) (n : Int) : E (Tm Φ Γ (.bv s w)) := do
+  unless inBvBounds s w n do throw s!"translator: fixed-width literal out of range: {n}"
+  return Tm.bvLit s w n
+
+/-- An exclusive bound must itself be valid before replacing it by its predecessor. -/
 def rangeExcl {Φ Γ} (lo hi : Tm Φ Γ .int) : Tm Φ Γ (.set .int) :=
   match hi.e with
   | .intLit n =>
-    if TypedTLA.inI64b (n - 1) then Tm.rangeSet lo (Tm.intLit (n - 1))
+    if inI64b n && inI64b (n - 1) then Tm.rangeSet lo (Tm.intLit (n - 1))
     else Tm.setDiff (Tm.rangeSet lo hi) (setLit .int [hi])
   | _ => Tm.setDiff (Tm.rangeSet lo hi) (setLit .int [hi])
 
@@ -246,12 +319,19 @@ def closedElems {Φ Γ} (what : String) (τ : Ty) (d : TypedTLA.Expr) : E (List 
 
 /-- `Elab.exclBounds`: the inclusive bounds of `lo..<hi`. -/
 def exclBounds {Φ Γ} (lo hi : Tm Φ Γ .int) : Tm Φ Γ .int × Tm Φ Γ .int :=
-  let decr (h : Tm Φ Γ .int) : Tm Φ Γ .int := match h with
-    | ⟨.intLit n, _⟩ => Tm.intLit (n - 1)
-    | h => Tm.sub h (Tm.intLit 1)
+  let sub := Tm.sub hi (Tm.intLit 1)
   match TypedTLA.evalM elabCfg .empty (fun _ => none) hi.e with
-  | .ok (.int n) => if TypedTLA.inI64b (n - 1) then (lo, decr hi) else (Tm.intLit 1, Tm.intLit 0)
-  | _ => (lo, decr hi)
+  | .ok (.int n) =>
+    if !inI64b n then (lo, sub)
+    else if !inI64b (n - 1) then
+      -- Every range ending before MIN is empty, but its lower bound can still fail.
+      match TypedTLA.evalM elabCfg .empty (fun _ => none) lo.e with
+      | .ok (.int _) => (Tm.intLit 1, Tm.intLit 0)
+      | _ => (Tm.letIn "_" lo (Tm.intLit 1), Tm.intLit 0)
+    else match hi.e with
+      | .intLit _ => (lo, Tm.intLit (n - 1))
+      | _ => (lo, sub)
+  | _ => (lo, sub)
 
 /-- The terms of `xs` typed `ts`, as one record (`Layout.tup`). -/
 def tupOf {Φ Γ} (ts : List Ty) (xs : List (STm Φ Γ)) : E (Tm Φ Γ (Front.tupTy ts)) :=
@@ -275,37 +355,77 @@ def kindName : _root_.Surface.ExprKind → String
   | .closure .. => "a closure" | .bitVec _ => "a bit vector" | .hole => "a hole"
   | .quant .. => "this quantifier" | _ => "this expression"
 
+/-- A path in a payload slot may test a constructor of that slot's type.
+Keep those names with each field so the flat matcher can defer to matchPat. -/
+def Cx.patternField (cx : Cx) (f : _root_.Surface.Check.Field) : String × List String :=
+  (f.name, match cx.ctorInfo f.ty with
+    | .ok cs => cs.map Prod.fst
+    | .error _ => [])
+
+mutual
+
+/-- A bare name outside the scrutinee's constructors binds the entire value.
+Constructor-by-constructor dispatch would skip it. Use the ordered matcher
+instead, including when the binding occurs inside an alternative. -/
+def flatPattern (tags : List String) : _root_.Surface.Pattern → Bool
+  | .mk (.path ⟨[x], _⟩) _ => tags.contains x.text
+  | .mk (.or alts) _ => flatAlts tags alts
+  | _ => true
+termination_by structural p => p
+
+-- Structural recursion keeps closed matches reducible in the replay proofs.
+def flatAlts (tags : List String) : List _root_.Surface.Pattern → Bool
+  | [] => true
+  | p :: ps => flatPattern tags p && flatAlts tags ps
+termination_by structural ps => ps
+
+end
+
+def flatNames (tags : List String) (arms : List _root_.Surface.Arm) : Bool :=
+  arms.all fun (.mk pat _ _) => flatPattern tags pat
+
 /-- `Elab.patBinds`: whether a pattern is for the constructor `name` with fields `fields`,
 and the fields it binds, by index, to variables. -/
-def patBinds (name : String) (fields : List String) : Nat → _root_.Surface.Pattern →
+def patBinds (name : String) (fields : List (String × List String)) : Nat → _root_.Surface.Pattern →
     Option (E (List (Nat × String)))
-  | 0, _ => some (throw "translator: a pattern nested too deep")
+  | 0, _ => some fuelErr
   | fuel + 1, .mk k _ =>
     let isC (p : _root_.Surface.Path) := p.segments.getLast?.map (·.text) == some name
+    let bindField (i : Nat) (tags : List String) (x : String) : E (Option (Nat × String)) := do
+      if tags.contains x then throw "translator: nested constructor pattern"
+      pure (some (i, x))
     match k with
     | .wild => some (pure [])
     | .path p => if isC p then some (pure []) else none
     | .positional p pats =>
       if !isC p then none else some do
         if pats.length != fields.length then throw s!"translator: pattern {name}: wrong number of fields"
-        let bs ← pats.zipIdx.mapM fun
-          | (.mk .wild _, _) => pure none
-          | (.mk (.path ⟨[v], _⟩) _, i) => pure (some (i, v.text))
+        let bs ← (pats.zip fields).zipIdx.mapM fun
+          | ((.mk .wild _, _), _) => pure none
+          | ((.mk (.path ⟨[v], _⟩) _, (_, tags)), i) => bindField i tags v.text
           | _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .named p fs _ =>
       if !isC p then none else some do
         let bs ← fs.mapM fun (f, pat) => do
-          let some (_, i) := fields.zipIdx.find? (·.1 == f.text)
+          let some ((_, tags), i) := fields.zipIdx.find? (·.1.1 == f.text)
             | throw s!"translator: pattern {name}: no field {f.text}"
           match pat with
-          | none => pure (some (i, f.text))
+          | none => bindField i tags f.text
           | some (.mk .wild _) => pure none
-          | some (.mk (.path ⟨[v], _⟩) _) => pure (some (i, v.text))
+          | some (.mk (.path ⟨[v], _⟩) _) => bindField i tags v.text
           | some _ => throw "translator: not yet a nested pattern"
         pure (bs.filterMap id)
     | .or alts => alts.findSome? (patBinds name fields fuel)
     | _ => some (throw "translator: not yet a match on a literal or tuple pattern")
+
+/-- The first matching arm, keeping exhaustion distinct from no match. -/
+def ctorArm (name : String) (fields : List (String × List String)) (fuel : Nat)
+    (arms : List _root_.Surface.Arm) : E (List (Nat × String) × SExpr) := do
+  let some (binds, body) := arms.findSome? fun (.mk pat body _) =>
+      (patBinds name fields fuel pat).map (·, body)
+    | throw s!"translator: a match without an arm for {name}"
+  return (← binds, body)
 
 /-- The error of a call of `f` inside `f`, which makes `f` a `letRec`. -/
 def recErr (f : String) : String := s!"translator: {f} is recursive"

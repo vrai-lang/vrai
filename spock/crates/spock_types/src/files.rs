@@ -90,7 +90,33 @@ pub(crate) fn read_graph<'a>(
         },
     };
     reader.read_uses(file, path)?;
+    #[cfg(feature = "experimental-certified-run")]
+    if std::env::var_os("VRAI_CAPTURE").is_some() {
+        eprintln!("#273 edges {}", serde_json::json!(reader.graph.edges()));
+    }
     Ok(reader.graph)
+}
+
+impl Graph<'_> {
+    /// How each `use` resolved, sorted: the file it is in, its span, the file it resolved to,
+    /// and the item it names when it resolved to an item of that file rather than a module.
+    #[cfg(feature = "experimental-certified-run")]
+    pub(crate) fn edges(&self) -> Vec<(String, u32, u32, String, Option<String>)> {
+        let mut edges: Vec<_> = self
+            .by_use
+            .iter()
+            .filter_map(|((parent, span), target)| {
+                let item = match target {
+                    ResolvedUse::Item { item, .. } => Some(item.clone()),
+                    ResolvedUse::Module { .. } => None,
+                };
+                let source = self.sources.get(target.source())?;
+                Some((parent.clone(), span.lo, span.hi, source.path.clone(), item))
+            })
+            .collect();
+        edges.sort();
+        edges
+    }
 }
 
 /// A module being read, with the modules that led to it.
@@ -219,6 +245,10 @@ impl Reader<'_, '_> {
         identity: FileIdentity,
         text: String,
     ) -> Result<usize, Diagnostic> {
+        #[cfg(feature = "experimental-certified-run")]
+        if std::env::var_os("VRAI_CAPTURE").is_some() {
+            eprintln!("#273 imported {}", serde_json::json!([path, text]));
+        }
         let parsed = spock_syntax::parse(&text).map_err(|d| d.in_file(&path))?;
         self.chain.push(Link { module, identity: Some(identity.clone()) });
         let read = crate::grow_stack(|| self.read_uses(&parsed, &path));

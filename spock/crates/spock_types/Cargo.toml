@@ -7,6 +7,19 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+experimental-certified-run = []
+# The requests of `refines` with the checks made for each, for `spock check --experimental-source-certificate`.
+experimental-source-certificate = []
+# Ghost carriers and the `covers` setting, which the history family needs and nothing else.
+experimental-ghost-carriers = []
+# Struct patterns in `let`, the only upstream form the compatibility profile admits.
+experimental-struct-lets = []
+# Functions with type parameters, and nothing else that the comparison below admits.
+experimental-generic-functions = []
+# Development comparison only. Source agreement for these forms is pending.
+experimental-upstream = ["experimental-struct-lets", "experimental-generic-functions"]
+
 [dependencies]
 spock_ir = { workspace = true }
 spock_syntax = { workspace = true }

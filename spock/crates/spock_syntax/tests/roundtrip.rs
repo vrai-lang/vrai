@@ -1,6 +1,6 @@
 //! Parser round trips: every `.spock` file in the repository, and token-level mutants of them,
-//! parse to the same tree (spans aside) after (1) the formatter and (2) an independent printer
-//! of the tree (`roundtrip/unparse.rs`). A mismatch is a parser, formatter or printer bug.
+//! parse to the same tree (modulo spans and formatter migrations) after formatting and printing
+//! with an independent AST printer (`roundtrip/unparse.rs`).
 //!
 //! `SPOCK_ROUNDTRIP_MUTANTS` sets the number of mutants (default 3000) and
 //! `SPOCK_ROUNDTRIP_SEED` their seed; `SPOCK_ROUNDTRIP_DIRS` (`:`-separated) adds directories
@@ -8,6 +8,8 @@
 
 #[path = "roundtrip/generate.rs"]
 mod generate;
+// Use the same independent AST printer for all comparisons. The normal round
+// trip must preserve even legacy syntax. Only the formatter migrates pipes.
 #[path = "roundtrip/unparse.rs"]
 mod unparse;
 
@@ -44,7 +46,7 @@ impl Tally {
         let Ok(tree) = parse(source) else { return };
         self.parsed += 1;
         let before = tree.shape();
-        match unparse::file(&tree) {
+        match unparse::ORIGINAL.file(&tree) {
             Err(unparse::Unprintable(why)) => self.unprintable.push(format!("{name}: {why}")),
             Ok(printed) => match parse(&printed) {
                 Err(e) => self.mismatches.push(format!(
@@ -74,7 +76,7 @@ impl Tally {
                     .push(format!("{name}: formatted source doesn't parse: {}", e.message)),
                 Ok(again) => {
                     let after = again.shape();
-                    if after == before || flattened_choice(&before, &after) {
+                    if before == after || formatter_matches(&tree, &again) {
                         self.formatted += 1;
                     } else {
                         self.mismatches.push(format!(
@@ -108,10 +110,46 @@ impl Tally {
     }
 }
 
-/// The formatter's one tree change (RFD0019): `any x: X { any { a, b } }` written
-/// `any x: X { a, b }`. Not checked precisely: the trees differ only by `Any`s.
-fn flattened_choice(before: &str, after: &str) -> bool {
-    before.contains("Any {") && before.matches("Any {").count() > after.matches("Any {").count()
+// Spock 0.18 migrates pipes and may flatten choices in the same file.
+// Canonicalize both trees independently of fmt: a comment can keep a
+// redundant choice intact. Compare the full print, including every arm.
+fn formatter_matches(tree: &spock_syntax::ast::File, formatted: &spock_syntax::ast::File) -> bool {
+    match (unparse::MIGRATED.file(tree), unparse::FORMATTED.file(formatted)) {
+        (Ok(expected), Ok(actual)) => actual == expected,
+        (Err(unparse::Unprintable(reason)), _) | (_, Err(unparse::Unprintable(reason))) => {
+            eprintln!("could not print canonical tree: {reason}");
+            false
+        }
+    }
+}
+
+#[test]
+fn pipe_migration_preserves_parameters_blocks_and_context() {
+    let tree = parse("fn f() -> Bool { ok && test(|x: Int| || { let y = x; y > 0 }) }").unwrap();
+    let migrated = "fn f() -> Bool { ok && test(fn(x: Int) { fn() { let y = x; y > 0 } }) }";
+    let matches = |s: &str| formatter_matches(&tree, &parse(s).unwrap());
+    assert!(matches(migrated));
+    assert!(!formatter_matches(&parse(migrated).unwrap(), &tree));
+    for (from, to) in [
+        ("Int", "Bool"),
+        ("y > 0", "y > 1"),
+        ("ok", "false"),
+        ("&&", "||"),
+        ("let y = x; y > 0", "x > 0"),
+    ] {
+        assert!(!matches(&migrated.replace(from, to)), "accepted {from} changed to {to}");
+    }
+}
+
+#[test]
+fn migration_can_flatten_a_choice_without_changing_its_arms() {
+    let input = "action f() -> State { any x: Int { any { run(|n| n + x), stop() } } }";
+    let tree = parse(input).unwrap();
+    let flat = "action f() -> State { any x: Int { run(fn(n) { n + x }), stop() } }";
+    let matches = |s: &str| formatter_matches(&tree, &parse(s).unwrap());
+    assert!(matches(flat));
+    assert!(!matches(&flat.replace("stop()", "skip()")));
+    assert!(!matches(&flat.replace("n + x", "n - x")));
 }
 
 fn excerpt(s: &str, at: usize) -> String {
@@ -368,7 +406,7 @@ fn generated_trees_round_trip() {
         let mut unprintable = std::collections::BTreeMap::<String, usize>::new();
         for i in 0..count {
             let tree = generate::Gen { rng: &mut rng }.file();
-            let source = match unparse::file(&tree) {
+            let source = match unparse::ORIGINAL.file(&tree) {
                 Ok(source) => source,
                 Err(unparse::Unprintable(why)) => {
                     *unprintable.entry(why).or_default() += 1;
@@ -390,13 +428,13 @@ fn generated_trees_round_trip() {
                 Ok(_) => {}
             }
             // The formatter lays the printed source out again; the tree stays.
-            match format(&source).map(|f| parse(&f).map(|t| t.shape())) {
-                Ok(Ok(after)) if after == before || flattened_choice(&before, &after) => {
+            match format(&source).map(|f| parse(&f)) {
+                Ok(Ok(after)) if after.shape() == before || formatter_matches(&tree, &after) => {
                     formatted += 1
                 }
                 Ok(Ok(after)) => mismatches.push(format!(
                     "tree {seed}/{i}: formatter changed the tree\n{source}\n{}",
-                    first_difference(&before, &after)
+                    first_difference(&before, &after.shape())
                 )),
                 Ok(Err(e)) => mismatches.push(format!(
                     "tree {seed}/{i}: formatted source doesn't parse: {}\n{source}",

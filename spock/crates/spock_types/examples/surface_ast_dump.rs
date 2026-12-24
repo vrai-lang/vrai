@@ -11,6 +11,8 @@
 //! `--inventory` adds the resolved IR names for the property differential. Keep these
 //! separate from the parser tree and the model list, including synthesized refinements.
 //! A file that doesn't parse, or whose uses can't be read, gives `{"entry", "error"}`.
+mod graph;
+
 use serde_json::json;
 use spock_types::{Constants, Disk, Entry, SourceRoot};
 use std::path::Path;
@@ -96,6 +98,8 @@ fn dump(
         Ok(r) => r,
         Err(e) => return json!({"entry": entry, "error": e.to_string()}),
     };
+    #[cfg(feature = "experimental-certified-run")]
+    let root = if std::env::var_os("VRAI_CAPTURE").is_some() { SourceRoot::new(".") } else { root };
     let used = match spock_types::used_files(file, entry, &root, &Disk) {
         Ok(u) => u,
         Err(d) => return json!({"entry": entry, "error": d.message}),
@@ -116,6 +120,11 @@ fn dump(
                 if inventory {
                     let program = &loaded.program;
                     let m = &program.model;
+                    #[cfg(feature = "experimental-certified-run")]
+                    if std::env::var_os("VRAI_CAPTURE").is_some() {
+                        let bindings = json!([m.name, program.consts, program.types]);
+                        eprintln!("#273 bindings {bindings}");
+                    }
                     let names = |ids: &[spock_ir::FnId]| {
                         ids.iter()
                             .map(|id| program.fns.get(id.index()).map(|f| &f.name))
@@ -154,6 +163,8 @@ fn dump(
     }
     if rewritten {
         out["rewritten"] = json!(lifted);
+        graph::add_closure_names(&mut out["rewritten"]);
     }
+    graph::add_closure_names(&mut out["files"]);
     out
 }

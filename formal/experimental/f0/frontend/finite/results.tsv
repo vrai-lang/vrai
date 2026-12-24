@@ -1,0 +1,51 @@
+id	entry	model	scope	excluded	outcome	detail	states	search_ms	replay_ms	audit_ms	proof_ms	controls_ms
+0	spock/specs/lost_update.spock	two_procs	full	-	violation	"{""predicateFalse"":{""slot"":0}}"	5	501	2058	1697	856	693
+1	spock/specs/lost_update.spock	one_proc	full	-	safe	-	3	458	1527	1261	675	403
+2	spock/specs/die_hard.spock	die_hard	full	-	violation	"{""predicateFalse"":{""slot"":1}}"	7	385	2005	1344	908	673
+3	spock/specs/lock.spock	two_procs	full	-	unsupported	expression at 543..908	-	448	-	-	-	-
+4	spock/specs/history_idioms.spock	clean	projected	step_properties@10	unsupported	method at 3223..3265	-	671	-	-	-	-
+5	spock/specs/history_idioms.spock	skip_step	projected	step_properties@10,expect@11	unsupported	method at 3223..3265	-	826	-	-	-	-
+6	spock/specs/history_idioms.spock	revise_ready_step	projected	step_properties@10	unsupported	method at 3223..3265	-	713	-	-	-	-
+7	spock/specs/history_idioms.spock	ship_held_step	projected	step_properties@10,expect@11	unsupported	method at 3223..3265	-	658	-	-	-	-
+8	spock/specs/history_idioms.spock	unhold_ship_step	projected	step_properties@10	unsupported	method at 3223..3265	-	608	-	-	-	-
+9	spock/examples/stock_ledger.spock	conserved	projected	inductive@6	safe	-	3	453	3545	1525	1712	1326
+10	spock/examples/stock_ledger.spock	lost_unit	projected	inductive@6,expect@8	violation	"{""predicateFalse"":{""slot"":0}}"	3	446	1867	1249	768	640
+11	spock/examples/generic_pipeline.spock	calibrated_batch	full	-	unsupported	expression at 773..807	-	392	-	-	-	-
+12	spock/examples/generic_pipeline.spock	unclipped_gain	projected	expect@4	unsupported	expression at 1006..1021	-	393	-	-	-	-
+13	spock/examples/lease_deadline.spock	two_changes	projected	properties@2	unsupported	expression at 353..576	-	342	-	-	-	-
+14	spock/examples/lease_deadline.spock	one_change	projected	properties@2,expect@3	unsupported	expression at 353..576	-	346	-	-	-	-
+15	spock/examples/museum_capacity.spock	ticketed_entry	projected	symmetry@6	unsupported	set difference at 613..630	-	340	-	-	-	-
+16	spock/examples/museum_capacity.spock	open_door	projected	symmetry@6,expect@7	unsupported	set difference at 613..630	-	346	-	-	-	-
+17	spock/examples/recovery_routes.spock	every_site_recoverable	projected	properties@2	unsupported	expression at 423..662	-	400	-	-	-	-
+18	spock/examples/recovery_routes.spock	can_wait_forever	projected	properties@2	unsupported	expression at 423..662	-	390	-	-	-	-
+19	spock/examples/recovery_routes.spock	recovery_not_inevitable	projected	properties@2,expect@3	unsupported	expression at 423..662	-	440	-	-	-	-
+20	spock/examples/retry_delivery.spock	fair_coin	projected	properties@3	unsupported	expression at 474..530	-	446	-	-	-	-
+21	spock/examples/retry_delivery.spock	scheduler_can_refuse	projected	properties@3,expect@4	unsupported	expression at 474..530	-	403	-	-	-	-
+22	spock/examples/signed_release.spock	reviewed_release	projected	properties@3	unsupported	expression at 352..660	-	395	-	-	-	-
+23	spock/examples/signed_release.spock	unsigned_release	projected	properties@3,expect@4	unsupported	expression at 352..660	-	342	-	-	-	-
+24	spock/specs/ab_correctness.spock	two_data	projected	fairness@3	safe	-	20	450	2368	1399	1298	650
+25	spock/specs/asynch_interface.spock	three_data	full	-	safe	-	12	449	1368	1094	686	272
+26	spock/specs/dijkstra_mutex.spock	three	projected	properties@4,fairness@5	unsupported	set difference at 2866..2887	-	615	-	-	-	-
+27	spock/specs/dijkstra_mutex.spock	four	projected	fairness@4	unsupported	set difference at 2866..2887	-	662	-	-	-	-
+28	spock/specs/fair_recovery.spock	plant	full	-	unsupported	expression at 348..492	-	342	-	-	-	-
+29	spock/specs/fair_recovery.spock	ordinary	projected	properties@3	unsupported	expression at 348..492	-	395	-	-	-	-
+30	spock/specs/fair_recovery.spock	fair	projected	fairness@3,properties@4	unsupported	expression at 348..492	-	445	-	-	-	-
+31	spock/specs/fair_recovery.spock	unfair_parking	projected	fairness@3,properties@4,expect@5	unsupported	expression at 348..492	-	493	-	-	-	-
+32	spock/specs/hour_clock.spock	hc	full	-	safe	-	12	664	2890	3021	1357	898
+33	spock/specs/hour_clock.spock	hc2	projected	step_properties@2	safe	-	12	864	2376	1456	1249	478
+34	spock/specs/hour_clock.spock	live	projected	fairness@2,properties@3	safe	-	12	453	1909	1815	941	518
+35	spock/specs/increment_abstract.spock	two_threads	full	-	unsupported	bounded table key at 303..318	-	692	-	-	-	-
+36	spock/specs/pcr_clean.spock	five	projected	step_properties@5	safe	-	63	770	7739	1294	5904	1301
+37	spock/specs/recovery_choices.spock	recoverable	projected	properties@3	unsupported	expression at 367..665	-	400	-	-	-	-
+38	spock/specs/recovery_choices.spock	no_rollback	projected	properties@3,expect@5	unsupported	expression at 367..665	-	395	-	-	-	-
+39	spock/specs/recovery_choices.spock	may_retry_forever	projected	properties@3,expect@5	unsupported	expression at 367..665	-	390	-	-	-	-
+40	spock/specs/retrying_delivery.spock	retry	projected	properties@4	unsupported	expression at 472..592	-	401	-	-	-	-
+41	spock/specs/retrying_delivery.spock	may_park	projected	properties@4,expect@6	unsupported	expression at 472..592	-	403	-	-	-	-
+42	spock/specs/retrying_delivery.spock	may_lose	projected	properties@4,expect@6	unsupported	expression at 472..592	-	453	-	-	-	-
+43	spock/specs/shipping_history.spock	signed_orders	projected	properties@3	unsupported	expression at 305..603	-	450	-	-	-	-
+44	spock/specs/shipping_history.spock	missing_signoff	projected	properties@3,expect@5	unsupported	expression at 305..603	-	492	-	-	-	-
+45	spock/specs/simple_allocator.spock	three_clients	projected	fairness@4,properties@6	unsupported	binder type at 1403..1416	-	602	-	-	-	-
+46	spock/specs/tcommit.spock	three_rms	full	-	safe	-	34	619	7686	1239	6798	450
+47	spock/specs/two_phase_btm.spock	three_rms	projected	fairness@6	resource	Witness limit: state count	-	4947	-	-	-	-
+48	spock/specs/two_phase_handshake.spock	mc	full	-	safe	-	4	451	1258	1186	575	298
+49	spock/specs/voucher_life_cycle.spock	three_vouchers	full	-	unsupported	expression at 1870..2080	-	454	-	-	-	-

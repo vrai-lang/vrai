@@ -63,9 +63,10 @@ pub(crate) fn check(program: &Program, reads: &HashSet<String>) -> Result<(), Di
 /// about (F0014 rev 2.12). An action outside is in no behaviour, so the checks skip it.
 fn reached(p: &Program) -> HashSet<usize> {
     let m = &p.model;
-    let refinements = m.refinements.iter().flat_map(|r| {
-        [r.init, r.next].into_iter().chain(r.fairness.iter().map(|f| f.action))
-    });
+    let refinements = m
+        .refinements
+        .iter()
+        .flat_map(|r| [r.init, r.next].into_iter().chain(r.fairness.iter().map(|f| f.action)));
     let mut todo: Vec<usize> = [m.init, m.next]
         .into_iter()
         .chain(m.hidden.iter().copied())
@@ -120,6 +121,7 @@ impl DeclReach {
         .into_iter()
         .flatten()
         .copied()
+        .chain(m.covers.iter().map(|g| g.pred))
         .chain(m.view)
         .chain(m.terminal)
         .chain(m.refinements.iter().flat_map(|r| [Some(r.map), r.images]).flatten())
@@ -307,7 +309,15 @@ impl Check<'_> {
             Type::Set(t) | Type::Seq(t) => self.tainted_seen(*t, seen),
             Type::Map(k, v) => self.tainted_seen(*k, seen) || self.tainted_seen(*v, seen),
             Type::Tuple(ts) => ts.iter().any(|t| self.tainted_seen(*t, seen)),
-            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => false,
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::Range { .. }
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Rational
+            | Type::Char
+            | Type::String => false,
         }
     }
 
@@ -529,6 +539,13 @@ pub(crate) fn linear(
 /// A path to a handler inside a value, with the interface it implements when known.
 type Tagged = (Vec<u32>, Option<String>);
 
+/// A handler slot discovered inside a value: its field path, carrier interface, and whether it is keyed.
+struct HandlerPath {
+    path: Vec<u32>,
+    iface: Option<String>,
+    keyed: bool,
+}
+
 /// One handler a body holds: where it is, how often it was used, and the interface it
 /// implements (the carrier field it came from, or the operation that gave it).
 #[derive(Clone)]
@@ -559,7 +576,7 @@ impl Held {
         span: spock_ir::Span,
         from: &[Tagged],
     ) -> Result<(), Diagnostic> {
-        for (path, iface, keyed) in c.paths(ty, span)? {
+        for HandlerPath { path, iface, keyed } in c.paths(ty, span)? {
             // A handler keeps the interface it had under its old name.
             let old = from.iter().find(|(p, i)| *p == path && i.is_some());
             let iface = old.map_or(iface, |(_, i)| i.clone());
@@ -572,19 +589,15 @@ impl Held {
 impl Check<'_> {
     /// The paths to the handlers inside a value of `ty`, each with the interface of the carrier
     /// field that holds it.
-    fn paths(
-        &self,
-        ty: Ty,
-        span: spock_ir::Span,
-    ) -> Result<Vec<(Vec<u32>, Option<String>, bool)>, Diagnostic> {
+    fn paths(&self, ty: Ty, span: spock_ir::Span) -> Result<Vec<HandlerPath>, Diagnostic> {
         if self.is_handler(ty) {
-            return Ok(vec![(Vec::new(), None, false)]);
+            return Ok(vec![HandlerPath { path: Vec::new(), iface: None, keyed: false }]);
         }
         if let Type::Map(k, v) = self.p.ty(ty)
             && self.is_handler(*v)
             && !self.tainted(*k)
         {
-            return Ok(vec![(Vec::new(), None, true)]);
+            return Ok(vec![HandlerPath { path: Vec::new(), iface: None, keyed: true }]);
         }
         if !self.tainted(ty) {
             return Ok(Vec::new());
@@ -600,10 +613,12 @@ impl Check<'_> {
         let mut out = Vec::new();
         for (i, t) in parts.into_iter().enumerate() {
             let tag = owner.and_then(|o| self.tags.get(&(o, i as u32)).cloned());
-            for (mut p, iface, keyed) in self.paths(t, span)? {
-                let iface = if p.is_empty() { tag.clone() } else { iface };
-                p.insert(0, i as u32);
-                out.push((p, iface, keyed));
+            for mut slot in self.paths(t, span)? {
+                if slot.path.is_empty() {
+                    slot.iface = tag.clone();
+                }
+                slot.path.insert(0, i as u32);
+                out.push(slot);
             }
         }
         Ok(out)
@@ -779,12 +794,11 @@ impl Check<'_> {
                 return self
                     .refuse(span, "an instance taken from this per-key field isn't put back");
             }
-            if rest.is_empty() {
-                if let (Some(d), Some(i)) = (dest, &u.iface)
-                    && d != i
-                {
-                    return self.refuse(span, &format!("a handler of {i} goes where {d}'s is"));
-                }
+            if rest.is_empty()
+                && let (Some(d), Some(i)) = (dest, &u.iface)
+                && d != i
+            {
+                return self.refuse(span, &format!("a handler of {i} goes where {d}'s is"));
             }
             named.push((rest.to_vec(), u.iface.clone()));
         }
@@ -1072,7 +1086,15 @@ impl Decls<'_> {
             Type::Set(t) | Type::Seq(t) => self.mention(*t),
             Type::Map(k, v) => self.mention(*k).or_else(|| self.mention(*v)),
             Type::Tuple(ts) => ts.iter().find_map(|t| self.mention(*t)),
-            Type::Bool | Type::Int | Type::Nat | Type::Range { .. } | Type::BitVec(_) => None,
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::Range { .. }
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Rational
+            | Type::Char
+            | Type::String => None,
         }
     }
 
@@ -1264,7 +1286,7 @@ model m { type Net = Bag; init = State::init; next = State::step; }
             .replace("model m {", "model m { properties = [State::progress];")
             + FLAG
             + items
-            + " impl State { fn progress() -> Temporal { eventually(|s: State| ready()) } }"
+            + " impl State { fn progress() -> Temporal { eventually(fn(s: State) { ready() }) } }"
     }
 
     #[track_caller]

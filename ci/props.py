@@ -57,7 +57,7 @@ class Model:
     settings: str
     claims: dict
     census: dict
-    ir: dict
+    ir: dict | None
 
     @property
     def key(self):
@@ -122,14 +122,29 @@ def inventory(a, stem):
         ir = indexed(g["inventory"], "model", path)
         requests = indexed(src["requests"], "model", path)
         rewritten = unique(((m, i) for i, m in enumerate(g["models"])), path)
-        for label, names in [("rewrite", rewritten), ("lowering", g["lowered"]), ("IR", ir)]:
+        for label, names in [("rewrite", rewritten), ("lowering", g["lowered"])]:
             exact(f"{path} {label}", requests, names)
+        # The exporter emits one IR exactly when concrete lowering succeeded.
+        exact(f"{path} IR", [n for n, why in g["lowered"].items() if why is None], ir)
         for name in declared:
             require(name in requests, f"{path}: missing declared model {name}")
         laws = indexed(src["laws"], "alias", path)
         raw = (root / path).read_bytes()
         for name, request in requests.items():
             key = (path, name)
+            if name not in ir:
+                why = g["lowered"][name]
+                require(name in declared and not laws and key not in verdicts
+                        and why and why == request.get("rustRefusal") and request.get("leanRefusal"),
+                        f"{path} {name}: inconsistent concrete refusal")
+                claims = request["claims"]
+                require(all(q["kind"] in ("invariant", "step_property") and q["file"] == path
+                            for q in claims), f"{path} {name}: unsupported source-only request")
+                settings = "constrained" if request["constrained"] else ""
+                models[key] = Model(path, name, Path(a.ast) / filename, settings,
+                                    unique(((q["kind"] + " " + q["name"], q) for q in claims), key),
+                                    request, None)
+                continue
             require(key in verdicts, f"{path} {name}: missing Lean census")
             if laws and name in declared:
                 included = [alias for alias, law in laws.items() if name in law["included"]]
@@ -139,7 +154,7 @@ def inventory(a, stem):
             m = reconcile(path, Path(a.ast) / filename, raw, request, verdicts[key],
                           ir[name], declared, laws)
             models[key] = m
-    exact("Lean census", models, verdicts)
+    exact("Lean census", [k for k, m in models.items() if m.ir is not None], verdicts)
     require(models, "empty model inventory")
     print(f"Inventory: {len(paths)} entries, {len(models)} models, "
           f"{dict(Counter(q['kind'] for m in models.values() for q in m.claims.values()))}")
@@ -147,20 +162,13 @@ def inventory(a, stem):
 
 
 def lean_rows(where, aliases, pairs):
-    # propsOf appends translation errors in request order. Both trcensus and
-    # props print "?" for each inline refusal, after the translated properties.
-    # Consume one inline identity per refusal, never join on the placeholder.
-    inline = iter(a for a, q in aliases.items() if q.get("inline"))
-    rows = []
-    for alias, value in pairs:
-        if alias == "?":
-            alias = next(inline, None)
-            require(alias and value, f"{where}: unexpected anonymous property")
-        else:
-            require(not aliases.get(alias, {}).get("inline"), f"{where}: unexpected alias {alias}")
-        rows.append((alias, value))
-    result = unique(rows, where)
+    result = unique(pairs, where)
+    require("?" not in result, f"{where}: unexpected anonymous property")
     exact(where, aliases, result)
+    for alias, q in aliases.items():
+        if q.get("inline"):
+            require(alias == f"{q['name']}@{q['offset']}", f"{where}: wrong inline identity {alias}")
+            require(result[alias], f"{where}: missing refusal for {alias}")
     return result
 
 
@@ -317,6 +325,13 @@ def rust_results(m, result, aggregate, lean):
 
 
 def observe(a, m, policy):
+    if m.ir is None:
+        require(policy == "unlowered", f"{m.key}: no concrete IR")
+        yield "model", (policy + " " + m.settings).strip(), (
+            "unsupported:" + m.census["leanRefusal"]), "unsupported:" + m.census["rustRefusal"]
+        for key in m.claims:
+            yield key, "inventory", "unchecked:no concrete IR", "unchecked:no concrete IR"
+        return
     if policy == "run":
         require(m.census["ok"], f"{m.key}: translator refusal {m.census.get('error')}")
         lr = report([a.pipeline, "props", m.graph, m.name], None, m.key, "Lean")
@@ -379,7 +394,7 @@ SCOPES = {
     "C7": "trace examples (sensor_trace and ewd998_chan trace)",
     "C8": "pinned redb model",
     "C9": "pinned raft-rs models",
-    "C10": "pinned consensus, byte-identical to specs/consensus.spock",
+    "C10": "pinned consensus, exact 0.18 migration in specs/consensus.spock",
 }
 
 
@@ -557,6 +572,24 @@ def inventory_baseline(root, base):
     return dispositions(headline_inventory(base_ledger(), manifest, bootstrap=True)), {}
 
 
+def check_consensus(root: Path) -> None:
+    # The full testbed file is in the review packet. Keep its original byte pin.
+    packet = (root / "docs/review/headline-claims.md").read_bytes()
+    excerpt = packet.partition(b"<!-- item: paxos.consensus -->")[2]
+    pinned = excerpt.partition(b"```rust\n")[2].partition(b"```")[0]
+    require(sha256(pinned).hexdigest() == "82713e196e139caa6bf9f61c61a8f8daccdc093873489dd4236be6eff10086d9",
+            "C10: review excerpt differs from testbed@4fe6f53")
+
+    # Spock rejects pipe closures. Reproduce only this file's formatter edits so
+    # any additional change to the corpus, including whitespace, still fails.
+    migrated = pinned.replace(b"{ v for v: Value }", b"{v for v: Value}")
+    migrated = migrated.replace(b"any v: Value { State { chosen: {v} } }",
+                                b"any v: Value {\n            State { chosen: {v} }\n        }")
+    migrated = migrated.replace(b"|s: State| !s.chosen.is_empty()", b"fn(s: State) { !s.chosen.is_empty() }")
+    require((root / "spock/specs/consensus.spock").read_bytes() == migrated,
+            "C10: corpus copy differs from the migration of testbed@4fe6f53")
+
+
 def check_inventory(path, ledger, base, write=False):
     import tomllib
 
@@ -564,9 +597,7 @@ def check_inventory(path, ledger, base, write=False):
     manifest = tomllib.loads((root / ITEMS).read_text())
     generated = headline_inventory(ledger, manifest)
     if any(c["id"] == "C10" for c in manifest["claim"]):
-        digest = sha256((root / "spock/specs/consensus.spock").read_bytes()).hexdigest()
-        require(digest == "82713e196e139caa6bf9f61c61a8f8daccdc093873489dd4236be6eff10086d9",
-                "C10: corpus copy differs from testbed@4fe6f53")
+        check_consensus(root)
     if write:
         (root / INVENTORY).write_text(generated)
         return

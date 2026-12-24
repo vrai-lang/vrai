@@ -21,6 +21,9 @@
 //! requires a step that changes the state, or its `changes` view: whether it is enabled, and
 //! whether a step is one of its steps, as RFD0005 builds a refinement's steps.
 
+mod triggers;
+pub(crate) use triggers::{Trigger, nonvacuity};
+
 use std::borrow::Cow;
 
 use serde::Serialize;
@@ -159,10 +162,14 @@ impl Needs {
     }
 
     /// The setting of `program`'s model `spock check` refuses a property of this kind with,
-    /// if any: [`Needs::refused_by`], where symmetry renames something when the state has
+    /// if any. The ordinary CLI refuses a view quotient before liveness and branching.
+    /// Otherwise use [`Needs::refused_by`], where symmetry renames something when the state has
     /// fields. (The search asks its compiled symmetry, which a state of no slots lacks: one of
     /// maps over empty domains alone differs, and nothing checks such a state's liveness.)
     pub fn check_refuses(self, program: &Program) -> Option<Setting> {
+        if self != Needs::Past && program.model.view.is_some() {
+            return Some(Setting::View);
+        }
         self.refused_by(&program.model, !program.state_fields().is_empty())
     }
 
@@ -184,6 +191,7 @@ impl Needs {
             Needs::Liveness if symmetry && renames => Some(Setting::Symmetry),
             Needs::Liveness | Needs::Probability => None,
             Needs::Branching if symmetry => Some(Setting::Symmetry),
+            Needs::Branching if model.view.is_some() => Some(Setting::View),
             Needs::Branching if fairness && unfair_paths => Some(Setting::Fairness),
             Needs::Branching if constraints => Some(Setting::Constraints),
             Needs::Branching => None,
@@ -198,9 +206,8 @@ impl Needs {
 
 /// `unchecked`'s [`CheckRefuses`]: `spock check` refuses the whole model for the first
 /// refusal it meets, so every property of the list is undecided then, not only the one named.
-/// It meets them in this order: past properties (`past::product::check_model`), any view
-/// (`compile`), then liveness and branching properties (the search). It names the first
-/// property of the refused kind, or for a view the first one listed.
+/// Past safety comes first. A view then stops the ordinary CLI check for the
+/// entire model, before the engine's liveness and branching checks.
 fn refused_by_check(unchecked: &mut [Unchecked], program: &Program) {
     let kind = |needs: Needs| {
         let setting = needs.check_refuses(program)?;
@@ -209,8 +216,8 @@ fn refused_by_check(unchecked: &mut [Unchecked], program: &Program) {
     };
     let view = || {
         program.model.view.as_ref()?;
-        let u = unchecked.first()?;
-        Some(CheckRefuses { setting: Setting::View, property: u.name.clone() })
+        let property = unchecked.first()?.name.clone();
+        Some(CheckRefuses { setting: Setting::View, property })
     };
     let first = kind(Needs::Past)
         .or_else(view)
@@ -243,6 +250,8 @@ impl Lowered<'_> {
 /// What the liveness check runs (RFD0006).
 #[derive(Default)]
 pub(crate) struct Live {
+    pub triggers: Vec<Trigger>,
+    pub exhaustive_from: Option<usize>,
     pub properties: Vec<Liveness>,
     pub fairness: Vec<Fair>,
     /// The functions it runs with arguments: each with how many states it takes, and how many
@@ -581,6 +590,16 @@ pub(crate) fn fair_via(
     via: Option<(FnId, Ty)>,
     fns: &mut Vec<(FnId, usize, usize)>,
 ) -> Fair {
+    fair_predicates(program, fairness, via, fns, false)
+}
+
+fn fair_predicates(
+    program: &mut Program,
+    fairness: &Fairness,
+    via: Option<(FnId, Ty)>,
+    fns: &mut Vec<(FnId, usize, usize)>,
+    constrained: bool,
+) -> Fair {
     let span = fairness.span;
     let state = program.intern(Type::Def(program.state));
     let high = via.map_or(state, |(_, high)| high);
@@ -628,6 +647,16 @@ pub(crate) fn fair_via(
         let mut cond = binary(BinOp::Ne, view(program, t), view(program, 0));
         if states == 2 {
             cond = binary(BinOp::And, binary(BinOp::Eq, at(t), at(1)), cond);
+        } else if constrained {
+            // Enabled_C ranges over all changing action results that pass C,
+            // even outside Next. Taken already compares a legal pair.
+            let test = |f, args| Expr { kind: ExprKind::Call(f, args), ty: bool, span };
+            for &f in &program.model.constraints {
+                cond = binary(BinOp::And, cond, test(f, vec![at(t)]));
+            }
+            for &f in &program.model.step_constraints {
+                cond = binary(BinOp::And, cond, test(f, vec![at(0), at(t)]));
+            }
         }
         let mut args = vec![at(0)];
         args.extend(fairness.args.iter().map(|arg| {
@@ -891,6 +920,10 @@ fn shift(expr: &mut Expr, by: u32) {
         ExprKind::Bool(_)
         | ExprKind::Int(_)
         | ExprKind::BitVec(_)
+        | ExprKind::Float(_)
+        | ExprKind::Rational(_)
+        | ExprKind::Char(_)
+        | ExprKind::Str(_)
         | ExprKind::Atom(..)
         | ExprKind::Const(_) => {}
         ExprKind::Local(l) => local(l),
@@ -977,13 +1010,20 @@ fn shift_domain(domain: &mut Domain, by: u32) {
 fn shift_pattern(pattern: &mut Pattern, by: u32) {
     match pattern {
         Pattern::Bind(local) => local.0 += by,
-        Pattern::Ctor(_, _, patterns) | Pattern::Tuple(patterns) | Pattern::Or(patterns) => {
+        Pattern::Ctor(_, _, patterns)
+        | Pattern::Struct(_, patterns)
+        | Pattern::Tuple(patterns)
+        | Pattern::Or(patterns) => {
             patterns.iter_mut().for_each(|pattern| shift_pattern(pattern, by));
         }
         Pattern::Wild
         | Pattern::Bool(_)
         | Pattern::Int(_)
         | Pattern::BitVec(_)
+        | Pattern::Float(_)
+        | Pattern::Rational(_)
+        | Pattern::Char(_)
+        | Pattern::Str(_)
         | Pattern::Atom(..) => {}
     }
 }

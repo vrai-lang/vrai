@@ -1,0 +1,184 @@
+"""Join the ledgers of the three proof lanes and the CLI into one row for each of the 294 identities.
+
+    python3 -B merge.py write    write coverage.tsv and print its counts
+    python3 -B merge.py check    fail unless coverage.tsv is what `write` would produce
+
+Nothing is proved here. The rows repeat what each lane's kernel runs established, and name the
+lane. Any contradiction between the lanes stops the merge.
+"""
+import csv
+import io
+import json
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FRONTEND = HERE.parent
+LEDGER = HERE / "coverage.tsv"
+CAP = 2000  # states of a closure that may still be replayed
+DONE = {"safe", "violation"}
+CONCLUDED = {"safe": {"verified-full", "verified-full-constrained", "verified-projected"}, "violation": {"refuted"}}
+LANES = ("v11", "v11_cert", "v11_sym")
+FIELDS = ("entry model outcome scope exclusions constraints states failure proved_by over_cap v10_agreement "
+          "cli cli_steps cli_refines detail").split()
+Key = tuple[str, str]
+Row = dict[str, str]
+
+
+def table(path: str) -> dict[Key, Row]:
+    with (FRONTEND / path).open() as f:
+        rows = list(csv.DictReader(f, delimiter="\t"))
+    found = {(r["entry"], r["model"]): r for r in rows}
+    if len(found) != len(rows):
+        raise SystemExit(f"duplicate identity in {path}")
+    return found
+
+
+def size(admit: Row, cert: Row, sym: Row, bound: Row) -> str:
+    """The number of states, `>n` if only that many were counted, or `-` if nobody counted."""
+    for row in (admit, cert, sym):
+        if row.get("states", "-") != "-":
+            return row["states"]
+    past = re.fullmatch(r"large (\d+)", admit["detail"])
+    return f">{int(past[1]) - 1}" if past else bound.get("states", "-")
+
+
+def about_states(key: Key, row: Row) -> tuple[Row, dict | None]:
+    """A symbolic row as a claim about the states, like those of the other lanes, and the step properties
+    that its proof also covers. If there are any the setting is no exclusion there, and `detail` names it."""
+    covered = re.fullmatch(r"covers (step_properties@(\d+)): (.*)", row.get("detail", ""))
+    if not covered:
+        return row, None
+    if (row["scope"] == "full") != (row["exclusions"] == "-"):
+        raise SystemExit(f"scope and exclusions disagree: {key}")
+    left = [] if row["exclusions"] == "-" else row["exclusions"].split(",")
+    left = sorted([*left, covered[1]], key=lambda x: int(re.search(r"@(\d+)", x)[1]))
+    judged = dict(position=int(covered[2]), names=covered[3].split())
+    return dict(row, scope="projected", exclusions=",".join(left)), judged
+
+
+def steps_of(cli: Row) -> str:
+    """What the CLI's claim says about the step properties, which the row lists as an exclusion: `holds`, `empty`
+    for a setting that lists none, `false:n` or `fault:n` for the slot that fails, and `unsettled` if a state
+    fails first. A dash means that the model sets none, or that the claim lists them as omitted."""
+    if cli["steps"] == "-":
+        return "-"
+    failure = json.loads(cli["failure"])
+    for kind, name in (("false", "stepPropertyFalse"), ("fault", "stepPropertyFault")):
+        if failure and name in failure:
+            return f"{kind}:{failure[name]['slot']}"
+    return "unsettled" if failure else "holds" if json.loads(cli["steps"])["names"] else "empty"
+
+
+def refines_of(key: Key, cli: Row, exclusions: str) -> str:
+    """What the CLI's claim says about the requests of `refines`, all of which the row lists as exclusions: `holds` if it
+    judges every one, `start:p.i` or `step:p.i` for the occurrence that fails, and `open` if all are pending.
+    A dash means that the model has none, or that the CLI has no conclusion."""
+    asked = [int(at) for at in re.findall(r"(?:^|,)refines@(\d+):", exclusions)]
+    if not asked or cli["status"] in ("unverified", "not-run"):
+        return "-"
+    left = [at for at, _, _ in json.loads(cli["pending"])]
+    if (left != []) != any(name == "refines" for name, _ in json.loads(cli["omitted"])):
+        raise SystemExit(f"the CLI omits refines and has none pending, or the reverse: {key}")
+    failure = json.loads(cli["failure"]) or {}
+    for kind, name in (("start", "refinementStart"), ("step", "refinementStep")):
+        if name in failure:
+            at = failure[name]
+            if at["position"] not in asked or len(left) != len(asked) - 1:
+                raise SystemExit(f"the CLI refutes a request that the row does not list: {key}")
+            return f"{kind}:{at['position']}.{at['index']}"
+    if left and left != asked:
+        raise SystemExit(f"the CLI judges some requests and not others, which this ledger cannot say: {key}")
+    return "open" if left else "holds"
+
+
+def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Row:
+    sym, judged = about_states(key, sym)
+    proofs = {lane: row for lane, row in zip(LANES, (admit, cert, sym)) if row.get("outcome") in DONE}
+    # A model that `v11` could not read has no scope there. The other lanes have one for every row.
+    read = [row for row in (admit, cert, sym) if row and not (row is admit and row["scope"] == "-")]
+    for column in ("scope", "exclusions", "constraints"):
+        if len({row[column] for row in read}) > 1:
+            raise SystemExit(f"{column} differs: {key}")
+    # A symbolic proof counts no states and has no failure.
+    counted = [row for lane, row in proofs.items() if lane != "v11_sym"]
+    for column, rows in (("outcome", list(proofs.values())), ("states", counted), ("failure", counted)):
+        if len({row[column] for row in rows}) > 1:
+            raise SystemExit(f"two proofs differ in {column}: {key}")
+    if any(int(row["audit_roots"]) < 1 for row in proofs.values()):
+        raise SystemExit(f"no audited root: {key}")
+    first = next(iter(proofs.values()), admit)
+    outcome, states = first["outcome"], size(admit, cert, sym, bound)
+    steps = steps_of(cli)
+    if steps != "-" and "step_properties@" not in first["exclusions"]:
+        raise SystemExit(f"the CLI covers step properties that no lane omits: {key}")
+    if judged and cli["status"] not in ("unverified", "not-run") and (
+            steps not in ("holds", "empty") or json.loads(cli["steps"]) != judged):
+        raise SystemExit(f"v11_sym proves {judged} and the CLI says {steps} of {cli['steps']}: {key}")
+    refines = refines_of(key, cli, first["exclusions"])
+    # The outcome is about states. A step or a refinement can fail although every state is safe.
+    wider = outcome == "safe" and cli["status"] == "refuted" and (
+        steps.startswith(("false:", "fault:")) or refines.startswith(("start:", "step:")))
+    if cli["status"] not in ("unverified", "not-run") and not wider and cli["status"] not in CONCLUDED.get(outcome, ()):
+        raise SystemExit(f"the CLI says {cli['status']}: {key}")
+    # A trace is no closure, and a model that is refused has no states to replay.
+    large = states != "-" and int(states.lstrip(">")) + states.startswith(">") > CAP
+    over = ("-" if outcome in ("violation", "refused") else "symbolic" if proofs.keys() == {"v11_sym"} else
+            "-" if not large else "kept" if proofs else "deferred")
+    said = cert["detail"] if not proofs and cert else admit["detail"]
+    return dict(entry=key[0], model=key[1], outcome=outcome, scope=first["scope"], exclusions=first["exclusions"],
+                constraints=first["constraints"], states=states, failure=first.get("failure", "-"),
+                proved_by="+".join(proofs) or "-", over_cap=over, v10_agreement=admit["agreement"],
+                cli=cli["status"], cli_steps=steps, cli_refines=refines, detail="-" if proofs else said)
+
+
+def merged() -> list[Row]:
+    admit, cert = table("v11/v11_coverage.tsv"), table("v11_cert/v11_cert_coverage.tsv")
+    sym, targets = table("v11_sym/results.tsv"), table("v11_sym/targets.tsv")
+    cli, bounds = table("cli/corpus.tsv"), table("ledger/bounds.tsv")
+    if sym.keys() != targets.keys() or any(row["outcome"] != "safe" for row in sym.values()):
+        raise SystemExit("v11_sym has a target without a proof")
+    # A model that `v11_sym` adds to a source is no identity of the census.
+    sym = {key: row for key, row in sym.items() if targets[key]["adds"] == "-"}
+    if len(admit) != 294 or admit.keys() != cli.keys() or not cert.keys() | sym.keys() | bounds.keys() <= admit.keys():
+        raise SystemExit("not the 294 identities of the census")
+    return [merge(k, row, cert.get(k, {}), sym.get(k, {}), cli[k], bounds.get(k, {})) for k, row in admit.items()]
+
+
+def report(rows: list[Row]) -> None:
+    for outcome, scope in sorted({(r["outcome"], r["scope"]) for r in rows}):
+        print(outcome, scope, sum((r["outcome"], r["scope"]) == (outcome, scope) for r in rows))
+    done = [r for r in rows if r["outcome"] in DONE]
+    concluded = [r for r in rows if r["cli"] not in ("unverified", "not-run")]
+    print("L10", len(done), "of", len(rows), dict(Counter(r["proved_by"] for r in done)))
+    print("F10", sum(r["scope"] == "full" for r in done))
+    print("C10", len(concluded), dict(Counter(r["cli"] for r in rows)))
+    print("step properties", dict(Counter(r["cli_steps"].partition(":")[0] for r in rows if r["cli_steps"] != "-")),
+          "of", sum("step_properties@" in r["exclusions"] for r in rows))
+    print("refines", dict(Counter(r["cli_refines"].partition(":")[0] for r in rows if r["cli_refines"] != "-")),
+          "of", sum("refines@" in r["exclusions"] for r in rows))
+    print("R10", sum(r["outcome"] == "refused" for r in rows))
+    print("over the cap", dict(Counter(r["over_cap"] for r in rows if r["over_cap"] != "-")),
+          "and the CLI concluded", dict(Counter(r["over_cap"] for r in concluded if r["over_cap"] != "-")))
+    print("v1.0.1 agreements", sum(r["v10_agreement"] == "proved" for r in rows), "of",
+          sum(r["v10_agreement"] != "-" for r in rows))
+
+
+def main(mode: str) -> None:
+    rows, text = merged(), io.StringIO()
+    writer = csv.DictWriter(text, FIELDS, delimiter="\t", lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+    if mode == "write":
+        LEDGER.write_text(text.getvalue())
+    elif LEDGER.read_text() != text.getvalue():
+        raise SystemExit("coverage.tsv is stale")
+    report(rows)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] not in (["write"], ["check"]):
+        raise SystemExit(__doc__)
+    main(sys.argv[1])

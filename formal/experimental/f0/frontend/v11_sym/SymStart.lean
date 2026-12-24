@@ -1,0 +1,602 @@
+import SymCert
+import V11Load
+
+/-!
+# Where a state may go, and symbolic starts
+
+A `Hint` is an untrusted invariant: a skeleton with its cube, and predicates by table and place.
+`tables` binds the table `.model` to the program under proof and `.hint` to the hint's own program,
+so a hint cannot change the model. `Enters` is what induction asks of a start or successor: the
+constraints admit it and it satisfies the invariant, or they exclude it and it breaks no invariant
+of the model.
+
+`init_sound` is about every run of `init`, without listing one. The certificate covers every branch,
+with no hypothesis in scope at the start. `pick` follows one path to show that some start is
+admitted. A path alone says nothing about the other branches.
+-/
+
+namespace F0.V11.Sym
+open SourceSem (Res Gap)
+
+structure Hint where
+  shape : Sv
+  cube : Cube
+  q : Prog
+  /-- Native and external predicates. A place means nothing without its table. -/
+  preds : List (Table × Nat)
+  /-- What the step properties run on. `Sym.safeS` asks that it is the table which the source gives. -/
+  steps : Prog := ⟨[], [], []⟩
+  /-- Forms over the cells whose half gets a cell of its own while a step is followed. -/
+  halves : List Atom := []
+
+def tables (p : Prog) (h : Hint) : Tables
+  | .model => p
+  | .hint => h.q
+  | .steps => h.steps
+
+def Hint.Inv (T : Tables) (h : Hint) (v : V) : Prop :=
+  (∃ ρ, h.cube.Sat ρ ∧ h.shape.inst ρ = v) ∧ ∀ a ∈ h.preds, Tests T a.1 a.2 true v
+
+/-- Kept and invariant, or excluded and harmless. `c.lets` judges a start, or a step from a source. The
+checks below refuse a context with step constraints, so for them the source makes no difference. -/
+def Enters (c : Context) (I : V → Prop) (from_ : Option V) (w : V) : Prop :=
+  (c.lets from_ w = .ok true ∧ I w) ∨ (c.lets from_ w = .ok false ∧ c.base.sound w = true)
+
+/-! ## Constraints and slots from predicates -/
+
+theorem holds_of_tests {T : Tables} {p : Program} {f b w} (same : T .model = p.prog)
+    (h : Tests T .model f b w) : p.holds f [w] = .ok b := by
+  unfold Tests at h
+  rw [same] at h
+  simp only [Program.holds, List.map_cons, List.map_nil, h]
+
+theorem admits_true {T : Tables} {p : Program} {w} (same : T .model = p.prog) :
+    ∀ {ks : List Constraint}, (∀ k ∈ ks, Tests T .model k.pred true w) → p.admits ks w = .ok true
+  | [], _ => rfl
+  | k :: ks, h => by
+    simp only [Program.admits, Program.meets, holds_of_tests same (h k List.mem_cons_self)]
+    exact admits_true same fun j m => h j (List.mem_cons_of_mem _ m)
+
+theorem tests_of_admits {T : Tables} {p : Program} {w} (same : T .model = p.prog) :
+    ∀ {ks : List Constraint}, p.admits ks w = .ok true → ∀ k ∈ ks, Tests T .model k.pred true w
+  | [], _, _, m => by cases m
+  | j :: ks, h, k, m => by
+    simp only [Program.admits, Program.meets] at h
+    split at h
+    · rename_i e
+      rcases List.mem_cons.mp m with rfl | m
+      · simp only [Program.holds] at e
+        split at e <;> cases e
+        rename_i r
+        unfold Tests
+        rw [same]; exact r
+      · exact tests_of_admits same h k m
+    · rename_i no
+      exact absurd h (no · )
+
+/-- The range check and the invariants in `Program.slots`. -/
+theorem slots_hold {T : Tables} {p : Program} {w} (same : T .model = p.prog)
+    (range : p.bounded = true → within p.prog.defs typeDepth p.state w = .ok true)
+    (invs : ∀ f ∈ p.invariants, Tests T .model f true w) : ∀ q ∈ p.slots w, q = .verdict .holds := by
+  intro q m
+  simp only [Program.slots, List.mem_append, List.mem_map] at m
+  rcases m with m | ⟨f, m, rfl⟩
+  · split at m
+    · rename_i b
+      rw [List.mem_singleton.mp m, range b]; rfl
+    · cases m
+  · have := invs f m
+    unfold Tests at this
+    rw [same] at this
+    rw [this]; rfl
+
+theorem sound_of_slots {p : Program} {w} (h : ∀ q ∈ p.slots w, q = .verdict .holds) :
+    p.sound w = true := by
+  simp only [Program.sound, List.all_eq_true]
+  intro q m
+  rw [h q m]; rfl
+
+/-! ## What a certificate says of a state that is reached -/
+
+inductive Land where
+  /-- The constraints hold, in order. `cells` are the state's cells in the skeleton, and then each
+  predicate of the hint holds. -/
+  | keep (limits : List Why) (cells : List Sv) (preds : List Why)
+  /-- Some constraints hold and the next one is false. The range check and every invariant of the
+  model hold. The hint's predicates are not asked for. -/
+  | drop (before : List Why) (last : Why) (range : Case Unit) (invs : List Why)
+
+def allTrue (T : Tables) (frames : List Frame) (x : Ctx) (s : Sv) (fs : List (Table × Nat))
+    (ws : List Why) : Bool := zipAll (fun a w => w.check T frames x a.1 a.2 true s) fs ws
+
+theorem allTrue_sound {T : Tables} {frames x s fs ws ρ} (all : ∀ r ∈ frames, Frame.decides T r = true)
+    (v : x.Valid T ρ) (h : allTrue T frames x s fs ws = true) :
+    ∀ a ∈ fs, Tests T a.1 a.2 true (s.inst ρ) := fun a m =>
+  (zipAll_mem h a m).elim fun _ h => why_sound all v h
+
+def native (fs : List Nat) : List (Table × Nat) := fs.map (.model, ·)
+
+def limits (c : Context) : List (Table × Nat) := native (c.filters.map (·.pred))
+
+theorem of_native {T : Tables} {fs : List Nat} {w} (h : ∀ a ∈ native fs, Tests T a.1 a.2 true w) :
+    ∀ f ∈ fs, Tests T .model f true w := fun f m => h (.model, f) (List.mem_map_of_mem m)
+
+/-- The constraints before the first false one hold, and that one is false. -/
+def excluded (T : Tables) (frames : List Frame) (x : Ctx) (s : Sv) (last : Why) :
+    List Nat → List Why → Bool
+  | f :: fs, w :: ws => w.check T frames x .model f true s && excluded T frames x s last fs ws
+  | f :: _, [] => last.check T frames x .model f false s
+  | [], _ => false
+
+theorem excluded_sound {T : Tables} {p : Program} {frames x s last ρ} (same : T .model = p.prog)
+    (all : ∀ r ∈ frames, Frame.decides T r = true) (v : x.Valid T ρ) :
+    ∀ {ks : List Constraint} {ws}, excluded T frames x s last (ks.map (·.pred)) ws = true →
+      p.admits ks (s.inst ρ) = .ok false
+  | [], _, h => by cases h
+  | k :: ks, [], h => by
+    simp only [Program.admits, Program.meets, holds_of_tests same (why_sound all v h)]
+  | k :: ks, w :: ws, h => by
+    simp only [List.map_cons, excluded, Bool.and_eq_true] at h
+    simp only [Program.admits, Program.meets, holds_of_tests same (why_sound all v h.1)]
+    exact excluded_sound same all v h.2
+
+/-- The range check, where the state type states a bound. -/
+def inRange (T : Tables) (p : Program) (x : Ctx) (s : Sv) (t : Case Unit) : Bool :=
+  !p.bounded || Case.check T (fun x _ => isTrue (sWithin p.prog.defs x.cube typeDepth p.state s)) deep x t
+
+theorem inRange_sound {T : Tables} {p : Program} {x s t ρ} (v : x.Valid T ρ)
+    (h : inRange T p x s t = true) (b : p.bounded = true) :
+    within p.prog.defs typeDepth p.state (s.inst ρ) = .ok true := by
+  simp only [inRange, b, Bool.not_true, Bool.false_or] at h
+  refine case_sound (P := within p.prog.defs typeDepth p.state (s.inst ρ) = .ok true)
+    (fun y _ v h => ?_) v h
+  have := within_agrees (defs := p.prog.defs) (n := typeDepth) (t := p.state) (s := s) v.sat
+  rw [isTrue_iff.mp h] at this
+  exact this
+
+/-- `same` without cells stands for those of the whole state, which the landing has listed once. -/
+def Why.full (cells : List Sv) : Why → Why
+  | .same i j [] => .same i j (cells.zipIdx.map fun (s, k) => (.cell k, s))
+  | w => w
+
+def land (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) : Land → Bool
+  | .keep ls cells ps =>
+    let T := tables c.base.prog h
+    allTrue T frames x s (limits c) ls && (x.cube.seats cells h.cube &&
+      (x.cube.fits cells h.shape s && allTrue T frames x s h.preds (ps.map (Why.full cells))))
+  | .drop before last range invs =>
+    let T := tables c.base.prog h
+    excluded T frames x s last (c.filters.map (·.pred)) before &&
+      (inRange T c.base x s range && allTrue T frames x s (native c.base.invariants) invs)
+
+/-- Cases first, then one answer in each. -/
+abbrev Landing := Case Land
+
+def lands (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (t : Landing) : Bool :=
+  Case.check (tables c.base.prog h) (fun x l => land c h frames x s l) deep x t
+
+theorem lands_sound {c : Context} {h : Hint} {frames from_} (stepless : c.steps = [])
+    (all : ∀ r ∈ frames, Frame.decides (tables c.base.prog h) r = true) :
+    GoalSound (tables c.base.prog h) (lands c h frames)
+      (Enters c (h.Inv (tables c.base.prog h)) from_) := by
+  intro x s t ρ v ok
+  refine case_sound (P := Enters c (h.Inv (tables c.base.prog h)) from_ (s.inst ρ))
+    (fun y l v ok => ?_) v ok
+  cases l with
+  | keep ls cells ps =>
+    simp only [land, Bool.and_eq_true] at ok
+    obtain ⟨lim, seats, fits, ps⟩ := ok
+    refine .inl ⟨(Context.lets_stepless stepless _ _).trans
+      (admits_true (T := tables c.base.prog h) rfl fun k m => ?_), ?_, allTrue_sound all v ps⟩
+    · exact of_native (allTrue_sound all v lim) k.pred (List.mem_map_of_mem m)
+    · exact ⟨_, seats_sound v.sat seats, fits_sound v.sat fits⟩
+  | drop before last range invs =>
+    simp only [land, Bool.and_eq_true] at ok
+    obtain ⟨out, range, invs⟩ := ok
+    exact .inr ⟨(Context.lets_stepless stepless _ _).trans
+        (excluded_sound (T := tables c.base.prog h) rfl all v out),
+      sound_of_slots (slots_hold (T := tables c.base.prog h) rfl (inRange_sound v range)
+        (of_native (allTrue_sound all v invs)))⟩
+
+/-! ## One path through an action -/
+
+inductive Pick where
+  /-- A branch, or an element of a domain whose length is known. -/
+  | at (i : Nat)
+  /-- An element of `maps(keys, values)`: for each key the place of its value. -/
+  | map (is : List Nat)
+  /-- An element that `cover` knows to be there. -/
+  | member (i : Nat)
+
+def choose (vs : List V) : List Nat → Option (List V)
+  | [] => some []
+  | i :: is => match nth vs i, choose vs is with
+    | some v, some rest => some (v :: rest)
+    | _, _ => none
+
+/-- The map that a pick names, at the fuel `n` of the domain. -/
+def pickMap (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (d : Core) (is : List Nat) : Option V :=
+  match n, d with
+  | m + 1, .op .maps args => match sEvals (sev p c m env) args with
+    | .ok [k, v] => match values c k, values c v with
+      | some ks, some vs => match choose vs is with
+        | some xs => if Nat.beq xs.length ks.length then some (.list (List.zipWith pairOf ks xs)) else none
+        | none => none
+      | _, _ => none
+    | _ => none
+  | _, _ => none
+
+abbrev Follower := Stack → Nat → List Sv → Act → List Pick → Option Sv
+
+def followAct (p : Prog) (c : Cube) (rec : Follower) (s : Stack) (n : Nat) (env : List Sv)
+    (ps : List Pick) : Act → Option Sv
+  | .ret e => match sev p c n env e with
+    | .ok v => match s with
+      | [] => match ps with
+        | [] => some v
+        | _ => none
+      | (m, env', b) :: s => rec s m (v :: env') b ps
+    | _ => none
+  | .require e a => if isTrue ((sev p c n env e).bind (Sv.truth c)) then rec s n env a ps else none
+  | .let_ e a => match sev p c n env e with
+    | .ok v => rec s n (v :: env) a ps
+    | _ => none
+  | .ite e a b => match (sev p c n env e).bind (Sv.truth c) with
+    | .ok true => rec s n env a ps
+    | .ok false => rec s n env b ps
+    | _ => none
+  | .any d a => match ps with
+    | .at i :: ps => match sElements c (sev p c n env d) with
+      | .ok ss => match nth ss i with
+        | some e => rec s n (e :: env) a ps
+        | none => none
+      | _ => none
+    | .map is :: ps => match pickMap p c n env d is with
+      | some m => rec s n (.val m :: env) a ps
+      | none => none
+    | .member i :: ps => match cover p deep c [] n env d with
+      | some k => match nth k.has i with
+        | some v => rec s n (.val v :: env) a ps
+        | none => none
+      | none => none
+    | [] => none
+  | .arms as => match ps with
+    | .at i :: ps => match nth as i with
+      | some a => rec s n env a ps
+      | none => none
+    | _ => none
+  | .call f args => match sEvals (sev p c n env) args, nth p.acts f with
+    | .ok vs, some b => rec s n (sFrame vs []) b ps
+    | _, _ => none
+  | .bind a b => rec ((n, env, b) :: s) n env a ps
+  | .match_ _ e arms => match sev p c n env e with
+    | .ok v => match sSelect c (sev p c n) v env arms with
+      | .ok (some (env', b)) => rec s n env' b ps
+      | _ => none
+    | _ => none
+  | .unused => none
+
+/-- The state at the end of a path, if every guard on it is known to hold. -/
+def follow (p : Prog) (c : Cube) : Nat → Follower
+  | 0, _, _, _, _, _ => none
+  | k + 1, s, n, env, a, ps => match n with
+    | 0 => none
+    | n + 1 => followAct p c (follow p c k) s n env ps a
+
+/-- If the run goes through, one of its states satisfies `P`. -/
+def Gives (r : Run) (P : V → Prop) : Prop := ∀ ws f, r = .done ws f → ∃ w ∈ ws, P w
+
+theorem done_join {a b : Run} {ws f} (h : a.join b = .done ws f) :
+    ∃ us g vs g', a = .done us g ∧ b = .done vs g' ∧ ws = us ++ vs := by
+  cases a <;> cases b <;> simp only [Run.join, reduceCtorEq, Run.done.injEq] at h
+  exact ⟨_, _, _, _, rfl, rfl, h.1.symm⟩
+
+theorem gives_right {a b : Run} {P} (h : Gives b P) : Gives (a.join b) P := fun ws f e => by
+  obtain ⟨us, g, vs, g', rfl, rfl, rfl⟩ := done_join e
+  obtain ⟨w, m, p⟩ := h _ _ rfl
+  exact ⟨w, List.mem_append_right _ m, p⟩
+
+theorem gives_runs {α} {f : α → Run} {P a} : ∀ {as}, a ∈ as → Gives (f a) P → Gives (runs f as) P
+  | [], m, _ => by cases m
+  | b :: as, m, h => by
+    rcases List.mem_cons.mp m with rfl | m
+    · intro ws f e
+      obtain ⟨us, g, vs, g', eu, _, rfl⟩ := done_join e
+      obtain ⟨w, m, p⟩ := h _ _ eu
+      exact ⟨w, List.mem_append_left _ m, p⟩
+    · exact gives_right (gives_runs m h)
+
+theorem gives_bind {rn : Runner} {env b r P} (h : Gives r fun w => Gives (rn (w :: env) b) P) :
+    Gives (rnBind rn env b r) P := by
+  cases r with
+  | gap => intro _ _ e; cases e
+  | done ws f =>
+    obtain ⟨w, m, h⟩ := h _ _ rfl
+    exact gives_right (gives_runs m h)
+
+/-- The rest of the stack can take a result to `w`. -/
+def Leads (p : Prog) (ρ : Nat → V) (w : V) : Stack → V → Prop
+  | [], u => u = w
+  | (n, env, b) :: s, u => Gives (run p n (u :: env.map (Sv.inst ρ)) b) (Leads p ρ w s)
+
+def Follows (p : Prog) (c : Cube) (rec : Follower) : Prop :=
+  ∀ {s n env a ps r ρ}, c.Sat ρ → rec s n env a ps = some r →
+    Gives (run p n (env.map (Sv.inst ρ)) a) (Leads p ρ (r.inst ρ) s)
+
+theorem choose_mem {vs : List V} : ∀ {is xs}, choose vs is = some xs → ∀ x ∈ xs, x ∈ vs
+  | [], _, h, _, m => by cases h; cases m
+  | i :: is, _, h, x, m => by
+    unfold choose at h
+    split at h <;> cases h
+    rename_i e e'
+    rcases List.mem_cons.mp m with rfl | m
+    · exact nth_mem e
+    · exact choose_mem e' x m
+
+theorem pickMap_sound {p : Prog} {c : Cube} {ρ n env d is w} (sat : c.Sat ρ)
+    (h : pickMap p c n env d is = some w) : ∃ ks vs xs,
+      eval p n (env.map (Sv.inst ρ)) d = opMaps ks vs ∧ xs.length = ks.length ∧ (∀ x ∈ xs, x ∈ vs) ∧
+        w = .list (List.zipWith pairOf ks xs) := by
+  unfold pickMap at h
+  split at h <;> try contradiction
+  rename_i m args
+  split at h <;> try contradiction
+  rename_i k u r
+  split at h <;> try contradiction
+  rename_i ks vs hk hv
+  split at h <;> try contradiction
+  rename_i xs ch
+  split at h <;> cases h
+  rename_i len
+  refine ⟨ks, vs, xs, ?_, Nat.eq_of_beq_eq_true len, choose_mem ch, rfl⟩
+  have a' := evals_agrees (es := args) fun e => sev_agrees (p := p) (n := m) (env := env) (e := e) sat
+  rw [r] at a'
+  change (evals (eval p m _) args).bind (apply .maps) = _
+  rw [show evals _ _ = _ from a']
+  simp only [insts, values_sound sat hk, values_sound sat hv]
+  rfl
+
+theorem gives_maps {f : V → Run} {P ks vs xs} (len : xs.length = ks.length) (all : ∀ x ∈ xs, x ∈ vs)
+    (h : Gives (f (.list (List.zipWith pairOf ks xs))) P) :
+    Gives (Run.after (elements (opMaps ks vs)) (runs f)) P := by
+  cases o : opMaps ks vs with
+  | ok v =>
+    cases v with
+    | list ms => exact gives_runs ((maps_cells o).mpr ⟨xs, len, all, rfl⟩) h
+    | _ => unfold opMaps at o; split at o <;> cases o
+  | fault => unfold opMaps at o; split at o <;> cases o
+  | gap => intro _ _ e; cases e
+
+theorem followAct_sound {p : Prog} {c : Cube} {rec : Follower} (ih : Follows p c rec)
+    {s n env ps a r ρ} (sat : c.Sat ρ) (h : followAct p c rec s n env ps a = some r) :
+    Gives (run p (n + 1) (env.map (Sv.inst ρ)) a) (Leads p ρ (r.inst ρ) s) := by
+  cases a with
+  | ret e =>
+    simp only [followAct] at h
+    split at h <;> try contradiction
+    rename_i v k
+    change Gives (Run.after (eval p n _ e) _) _
+    rw [sev_ok sat k]
+    intro ws f e
+    cases e
+    refine ⟨_, List.mem_cons_self, ?_⟩
+    split at h
+    · split at h <;> cases h
+      exact rfl
+    · exact ih (env := v :: _) sat h
+  | require e a =>
+    simp only [followAct] at h
+    split at h <;> try contradiction
+    rename_i k
+    have one := truth_cases sat (sev_agrees (p := p) (n := n) (env := env) (e := e) sat)
+    rw [isTrue_iff.mp k] at one
+    change Gives (onBool (eval p n _ e) (fun _ => run p n _ a) (fun _ => .done [] false)
+      (.done [] true) .gap) _
+    rw [show eval _ _ _ _ = _ from one]
+    exact ih sat h
+  | let_ e a =>
+    simp only [followAct] at h
+    split at h <;> try contradiction
+    rename_i v k
+    change Gives (Run.after (eval p n _ e) _) _
+    rw [sev_ok sat k]
+    exact ih (env := v :: env) sat h
+  | ite e a b =>
+    simp only [followAct] at h
+    change Gives (onBool (eval p n _ e) (fun _ => run p n _ a) (fun _ => run p n _ b)
+      (.done [] true) .gap) _
+    have one := truth_cases sat (sev_agrees (p := p) (n := n) (env := env) (e := e) sat)
+    split at h <;> try contradiction
+    · rename_i k; rw [k] at one; rw [show eval _ _ _ _ = _ from one]; exact ih sat h
+    · rename_i k; rw [k] at one; rw [show eval _ _ _ _ = _ from one]; exact ih sat h
+  | any d a =>
+    simp only [followAct] at h
+    split at h <;> try contradiction
+    · split at h <;> try contradiction
+      rename_i ss k
+      split at h <;> try contradiction
+      rename_i e m
+      have d' := elements_agrees sat (sev_agrees (p := p) (n := n) (env := env) (e := d) sat)
+      rw [k] at d'
+      change Gives (Run.after (elements (eval p n _ d)) _) _
+      rw [show elements _ = _ from d']
+      exact gives_runs (a := e.inst ρ) (by rw [insts_map]; exact List.mem_map_of_mem (nth_mem m))
+        (ih (env := e :: env) sat h)
+    · split at h <;> try contradiction
+      rename_i m k
+      obtain ⟨ks, vs, xs, dom, len, all, rfl⟩ := pickMap_sound sat k
+      change Gives (Run.after (elements (eval p n _ d)) _) _
+      rw [dom]
+      exact gives_maps len all (ih (env := .val _ :: env) sat h)
+    · split at h <;> try contradiction
+      rename_i k found
+      split at h <;> try contradiction
+      rename_i v m
+      obtain ⟨ws, val, _, has⟩ := cover_sound sat (fun _ m => by cases m) found
+      change Gives (Run.after (elements (eval p n _ d)) _) _
+      rw [val]
+      exact gives_runs (has v (nth_mem m)) (ih (env := .val v :: env) sat h)
+  | arms as =>
+    simp only [followAct] at h
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    rename_i a m
+    exact gives_runs (nth_mem m) (ih sat h)
+  | call f args =>
+    simp only [followAct] at h
+    split at h <;> try contradiction
+    rename_i vs b k found
+    have a' := evals_agrees (es := args)
+      fun e => sev_agrees (p := p) (n := n) (env := env) (e := e) sat
+    rw [k] at a'
+    change Gives (Run.after (evals (eval p n _) args) _) _
+    rw [show evals _ _ = _ from a']
+    simp only [Run.after, found]
+    rw [show ([] : List V) = insts ρ [] from rfl, frame_insts, insts_map]
+    exact ih sat h
+  | bind a b => exact gives_bind (ih sat h)
+  | match_ part e arms =>
+    simp only [followAct] at h
+    split at h <;> try contradiction
+    rename_i v k
+    split at h <;> try contradiction
+    rename_i env' b l
+    have a' := select_agrees (β := Act) (f := eval p n) sat (mirror sat n).ev
+      (s := v) (env := env) (arms := arms)
+    rw [show sSelect c (sinterp p c n).ev v env arms = _ from l] at a'
+    change Gives (Run.after (eval p n _ e) fun v => Run.after (select (eval p n) v _ arms) _) _
+    rw [sev_ok sat k]
+    change Gives (Run.after (select (eval p n) _ _ arms) _) _
+    rw [← insts_map, show select _ _ _ _ = _ from a']
+    simp only [armOf, Option.map_some, Run.after]
+    rw [insts_map]
+    exact ih sat h
+  | unused => cases h
+
+theorem follow_sound {p : Prog} {c : Cube} : ∀ {k}, Follows p c (follow p c k)
+  | 0, _, _, _, _, _, _, _, _, h => by cases h
+  | k + 1, s, n, env, a, ps, r, _, sat, h => by
+    cases n with
+    | zero => cases h
+    | succ n =>
+      change followAct p c (follow p c k) s n env ps a = some r at h
+      exact followAct_sound (follow_sound (k := k)) sat h
+
+/-! ## Initialization -/
+
+/-- Nothing is assumed: no cell, no fact and no hypothesis. -/
+def nothing : Ctx := ⟨⟨[], []⟩, []⟩
+
+theorem nothing_valid {T ρ} : nothing.Valid T ρ :=
+  ⟨⟨fun _ _ h => (by cases h), fun _ m => (by cases m)⟩, fun _ m => (by cases m)⟩
+
+/-- The path `pick` ends in a state that the constraints admit. None of them judges a step. -/
+def startRest (c : Context) (i : Nat) (pick : List Pick) : Bool :=
+  c.steps.isEmpty &&
+    match follow c.base.prog nothing.cube deep [] budget [] (.call i []) pick with
+    | some s => match s.known nothing.cube with
+      | some v => holds (c.lets none v)
+      | none => false
+    | none => false
+
+/-- The frames from `a` up to `b` are what they say. -/
+def decided (T : Tables) : List Frame → Nat → Nat → Bool
+  | [], _, _ => true
+  | _ :: _, _, 0 => true
+  | r :: rs, 0, b + 1 => r.decides T && decided T rs 0 b
+  | _ :: rs, a + 1, b + 1 => decided T rs a b
+
+theorem decided_none {T : Tables} {rs a} : decided T rs a 0 = true := by cases rs <;> cases a <;> rfl
+
+theorem decided_join {T : Tables} : ∀ {rs a b d}, decided T rs a b = true → decided T rs b d = true →
+    decided T rs a d = true
+  | [], _, _, _, _, _ => rfl
+  | _ :: _, _, _, 0, _, _ => decided_none
+  | _ :: _, 0, 0, _ + 1, _, r => r
+  | _ :: _, 0, _ + 1, _ + 1, l, r => by
+    simp only [decided, Bool.and_eq_true] at *
+    exact ⟨l.1, decided_join l.2 r⟩
+  | _ :: _, _ + 1, 0, _ + 1, _, r => by
+    simp only [decided, Bool.and_eq_true] at *
+    exact decided_join decided_none r.2
+  | _ :: _, _ + 1, _ + 1, _ + 1, l, r => by
+    simp only [decided] at *
+    exact decided_join l r
+
+theorem decided_all {T : Tables} : ∀ {rs}, decided T rs 0 rs.length = true → ∀ r ∈ rs, Frame.decides T r = true
+  | [], _, _, m => by cases m
+  | _ :: _, h, _, m => by
+    simp only [List.length_cons, decided, Bool.and_eq_true] at h
+    cases m with
+    | head => exact h.1
+    | tail _ m => exact decided_all h.2 _ m
+
+/-- Every branch of action `i` enters the invariant. Of the certificates that fill its holes,
+the parts from `p` to `q` of the groups from `a` to `b` are checked. -/
+def startRun (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
+    (subs : Subs Landing) (a b p q : Nat) : Bool :=
+  let T := tables c.base.prog h
+  check T (lands c h frames) (filled T (lands c h frames) subs a b p q) deep nothing [] budget [] (.call i []) cert
+
+/-- Both. `subs` are the certificates for the holes of `cert`. -/
+def startCheck (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
+    (pick : List Pick) (subs : Subs Landing := []) : Bool :=
+  startRest c i pick && (decided (tables c.base.prog h) frames 0 frames.length &&
+    startRun c h i frames cert subs 0 subs.length 0 (longest subs))
+
+theorem startRun_groups {c h i frames cert subs a b d p q} (l : startRun c h i frames cert subs a b p q = true)
+    (r : startRun c h i frames cert subs b d p q = true) : startRun c h i frames cert subs a d p q = true :=
+  check_meet groups_join l r
+
+theorem startRun_parts {c h i frames cert subs a b p q r}
+    (l : startRun c h i frames cert subs a b p q = true) (m : startRun c h i frames cert subs a b q r = true) :
+    startRun c h i frames cert subs a b p r = true := check_meet parts_join l m
+
+theorem startCheck_of {c h i frames cert pick subs n m k} (rest : startRest c i pick = true)
+    (all : decided (tables c.base.prog h) frames 0 k = true) (run : startRun c h i frames cert subs 0 n 0 m = true)
+    (sizes : (Nat.beq frames.length k && (Nat.beq subs.length n && Nat.beq (longest subs) m)) = true) :
+    startCheck c h i frames cert pick subs = true := by
+  simp only [Bool.and_eq_true] at sizes
+  obtain ⟨a, b, d⟩ := sizes
+  cases Nat.eq_of_beq_eq_true a
+  cases Nat.eq_of_beq_eq_true b
+  cases Nat.eq_of_beq_eq_true d
+  simp only [startCheck, Bool.and_eq_true]
+  exact ⟨rest, all, run⟩
+
+theorem init_sound {c : Context} {h : Hint} {i frames cert pick subs}
+    (ok : startCheck c h i frames cert pick subs = true) :
+    ∃ raw, Loads.initial c.base.prog i = .done raw false ∧ raw ≠ [] ∧
+      (∀ v ∈ raw, Enters c (h.Inv (tables c.base.prog h)) none v) ∧
+      ∃ v ∈ raw, c.lets none v = .ok true := by
+  simp only [startCheck, startRest, Bool.and_eq_true, List.isEmpty_iff] at ok
+  obtain ⟨⟨stepless, path⟩, all, cover⟩ := ok
+  have good := filled_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound stepless (decided_all all))
+    (nothing_valid (ρ := fun _ => .bool false)) cover
+  obtain ⟨raw, ran, each⟩ := good
+  change run c.base.prog budget [] (.call i []) = _ at ran
+  split at path <;> try contradiction
+  rename_i s f
+  split at path <;> try contradiction
+  rename_i v k
+  have sat : nothing.cube.Sat fun _ => .bool false := (nothing_valid (T := tables c.base.prog h)).sat
+  obtain ⟨w, m, e⟩ := follow_sound (p := c.base.prog) sat f raw false ran
+  have e : w = v := Eq.trans e (known_sound sat k)
+  subst e
+  refine ⟨raw, ran, List.ne_nil_of_mem m, each, w, m, ?_⟩
+  unfold holds at path
+  split at path
+  · assumption
+  · cases path
+
+/-! ## A context without its starts -/
+
+open Lean Elab in
+/-- The context that `readC` gives, without starts. `init` is not run: `readCR` gets a run that
+answers at once. `AroundC` checks the rest. -/
+elab "contextStub% " path:str model:str : term => do
+  match Loads.readCR (fun _ _ => .done [.bool false] false) (← graphFile path.getString) model.getString with
+  | .ok c => pure (toExpr { c with base := { c.base with starts := [] } })
+  | .error _ => throwError "the model does not load"
+
+end F0.V11.Sym

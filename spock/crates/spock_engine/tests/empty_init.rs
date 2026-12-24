@@ -1,7 +1,9 @@
 //! An explicit check needs an initial state inside the search constraints (F0018).
 mod common;
 
-use spock_engine::{Backend, Options, Outcome, Report, Seed, check_on, cover_actions, seed};
+use spock_engine::{
+    Backend, ErrorKind, Options, Outcome, Report, Seed, check_on, cover_actions, seed,
+};
 
 const SPEC: &str = r#"
     struct State { x: Int }
@@ -11,7 +13,7 @@ const SPEC: &str = r#"
         action broken() -> State { State { x: 1 / 0 } }
         action next(self) -> State { require self.x < 4; State { x: self.x + 1 } }
         fn outside(self) -> Bool { self.x > 3 }
-        fn done() -> Temporal { eventually(|s: State| s.x == 4) }
+        fn done() -> Temporal { eventually(fn(s: State) { s.x == 4 }) }
     }
     fn yes() -> Bool { true }
     fn no() -> Bool { false }
@@ -28,7 +30,7 @@ const SPEC: &str = r#"
 
 fn assert_empty(report: Report, generated: u64, unchecked: &[&str]) {
     assert!(
-        matches!(&report.outcome, Outcome::Error { message, trace, .. }
+        matches!(&report.outcome, Outcome::Error { kind: ErrorKind::EmptyInit, message, trace, .. }
             if message.contains("no initial state") && trace.is_empty()),
         "{report:?}"
     );

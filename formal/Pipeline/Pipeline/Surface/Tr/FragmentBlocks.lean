@@ -29,9 +29,11 @@ def saveType (st : St) (key : String) (sp : Span) (t : Check.Ty) : St :=
 
 def saveLocal (st : St) (key : String) (sp : Span) (x : String) : St :=
   if st.synthetic then
-    {st with monoRes := st.monoRes.insertIfNew (key, st.cur, sp.lo, sp.hi) (.local_ x)}
+    {st with monoRes := st.monoRes.insertIfNew (key, st.cur, sp.lo, sp.hi) (.local_ x),
+             resClash := st.afterRes (some key) st.cur sp.lo sp.hi (.local_ x)}
   else
-    {st with resAt := st.resAt.insert (st.cur, sp.lo, sp.hi) (.local_ x)}
+    {st with resAt := st.resAt.insert (st.cur, sp.lo, sp.hi) (.local_ x),
+             resClash := st.afterRes none st.cur sp.lo sp.hi (.local_ x)}
 
 private theorem ok_bind {α β : Type} {x : α} {k : α → Except Check.Diag β} :
     (Except.ok x >>= k) = k x := rfl
@@ -792,22 +794,25 @@ theorem bare_tag (d : Nat) {st : St} {key sp id i name cs} (x : Ident) (p : Span
     (tag : cs[i]? = some (Check.Ctor.mk x.text [])) (fr : FreshType st key sp) :
     (exprAt (d + 5) (.mk (.path ⟨[x], p⟩) sp) none).run st =
       .ok ({ty := .def_ id}, saveType
-        {st with resAt := st.resAt.insert (0, p.lo, p.hi) (.ctor (.def_ id) i)}
+        {st with resAt := st.resAt.insert (0, p.lo, p.hi) (.ctor (.def_ id) i),
+                 resClash := st.afterRes none 0 p.lo p.hi (.ctor (.def_ id) i)}
         key sp (.def_ id)) := by
   obtain ⟨lt, slot⟩ := Array.getElem?_eq_some_iff.mp layout
   obtain ⟨bound, atI⟩ := List.getElem?_eq_some_iff.mp tag
   rw [exprAt, StateT.run_bind]
   suffices run : (exprInnerAt (d + 4) (.mk (.path ⟨[x], p⟩) sp) none).run st =
       .ok ({ty := .def_ id}, saveType
-        {st with resAt := st.resAt.insert (0, p.lo, p.hi) (.ctor (.def_ id) i)}
+        {st with resAt := st.resAt.insert (0, p.lo, p.hi) (.ctor (.def_ id) i),
+                 resClash := st.afterRes none 0 p.lo p.hi (.ctor (.def_ id) i)}
         key sp (.def_ id)) by rw [run, ok_bind]; rfl
   have fresh : FreshType
-      {st with resAt := st.resAt.insert (0, p.lo, p.hi) (.ctor (.def_ id) i)} key sp :=
+      {st with resAt := st.resAt.insert (0, p.lo, p.hi) (.ctor (.def_ id) i),
+               resClash := st.afterRes none 0 p.lo p.hi (.ctor (.def_ id) i)} key sp :=
     ⟨fr.record, fr.mono, fr.within, fr.span, fr.instanceKey⟩
   apply record_inner fresh
   rw [exprBodyAt.eq_def]
   simp only [Expr.k]
-  rw [pathExprAt, resolveCtorAt]
+  simp only [pathExprAt, resolveCtorAt]
   simp only [Check.lookup, scopedPath, scopedPath.go, StateT.run_bind, StateT.run_get,
     StateT.run_pure, pure_bind, free, plain.cur, plain.root, String.empty_append, empty,
     action, ctxIsModelConst, Bool.false_eq_true, ↓reduceIte, beq_eq_false_iff_ne.mpr other.1,
@@ -908,7 +913,7 @@ theorem comparison_body (r : FieldLt) (d : Nat) {st t id key k name fs}
   unfold term
   rw [exprBodyAt.eq_def]
   simp only [Expr.k]
-  rw [binaryAt, defaultBinaryAt] <;> try solve | simp
+  simp only [binaryAt.eq_def, defaultBinaryAt.eq_def]
   simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte, StateT.run_bind,
     r.pair d leaf layout found slots, ok_bind]
   rw [binaryValuesAt]

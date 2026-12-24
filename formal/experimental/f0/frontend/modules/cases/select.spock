@@ -1,0 +1,13 @@
+use numbers::{SEED as start};
+
+struct State { x: Int, }
+
+impl State {
+    action init() -> State { State { x: start } }
+    action next(self) -> State { self }
+}
+
+model selected {
+    init = State::init;
+    next = State::next;
+}

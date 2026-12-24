@@ -1,0 +1,71 @@
+# Fresh absolute output root and the same tools as the integrated census.
+cold out lane lean dump:
+    mkdir "{{out}}"
+    (cd ../integrated && just cold "{{out}}/induction" "{{lane}}" "{{lean}}" "{{dump}}")
+    just finish "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+# Resume after a fresh integrated run on an existing map-induction build.
+finish out lane lean dump:
+    just modules "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+    (cd ../../finite && just build "{{out}}/finite" "{{lean}}")
+    just loading "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+    python3 -B -m unittest test_unify
+    python3 -B unify.py "{{out}}/finite" "{{lean}}" "{{dump}}"
+    python3 -B expanded.py "{{out}}" "{{lean}}"
+    python3 -B join.py "{{out}}"
+    just bound "{{out}}" "{{lean}}" "{{dump}}"
+
+# Rebuild both current engines on the checked expanded input cohort.
+bound out lean dump:
+    (cd ../induction && just build "{{out}}/symbolic" "{{out}}/induction" "{{lean}}")
+    (cd ../induction && just prove "{{out}}/symbolic" "{{lean}}")
+    (cd ../../finite && just canonical "{{out}}/bound" "{{lean}}" "{{dump}}")
+    just reconcile "{{out}}/wave3.tsv" "{{out}}/symbolic" "{{out}}/bound" "{{out}}/unified.tsv"
+
+loading out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}/induction"
+    cp ../../loading/Loading*.lean Expanded.lean "$d/"
+    cp "{{out}}/modules/src/"{barriers,channel}.json "$d/"
+    (cd ../../loading && python3 -B fixtures.py "{{dump}}" "$d")
+    (
+        cd "$d"
+        for m in Loading{Plan,Frame,Bounds,Start,Controls,Audit} Expanded; do
+            python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M6000 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$m.log"
+        done
+    )
+    lib="{{out}}/finite/lib"
+    cp ../../loading/Loading{Plan,Frame,Bounds,Start}.lean LoadedFinite.lean "{{out}}/finite/src/"
+    cd "{{out}}/finite/src"
+    for m in Loading{Plan,Frame,Bounds,Start} LoadedFinite; do
+        LEAN_PATH="$lib" "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$lib/$m.olean" "$m.lean"
+    done
+
+# Exercise the resolver theorems against the exact integrated library.
+modules out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}/modules"
+    mkdir -p "$d/src"
+    (cd ../../../../../.. && python3 -B formal/experimental/f0/frontend/modules/export.py "{{dump}}" "$d")
+    cmp "$d/src/corpus" "{{out}}/induction/graphs"
+    cp "{{out}}/induction/Scan.log" "$d/src/"
+    python3 -B ../../modules/compare.py "$d/src"
+    cp ../../modules/Kernel*.lean "{{out}}/induction/consumer.json" "$d/src/"
+    (cd ../../modules && "{{dump}}" cases/paint.spock) > "$d/src/paint.json"
+    cd "$d/src"
+    for m in Kernel{Cases,Loads,Imports,Aliases,Options,Audit}; do
+        python3 -B "{{lane}}" --lean-path "{{out}}/induction/lib" "{{lean}}" -j1 -M6000 -s65536 -DwarningAsError=true -o "{{out}}/induction/lib/$m.olean" "$m.lean" | tee "$m.log"
+    done
+
+controls:
+    python3 -B -m unittest test_unify test_reconcile
+
+# Supply the expanded source ledger and the audited output directories.
+reconcile source induction finite dest: controls
+    python3 -B reconcile.py "{{source}}" "{{induction}}" "{{finite}}" "{{dest}}"
+
+# Keep the Wave 5 ledger consumed by review/cohort.py immutable.
+coverage induction finite dest: controls
+    python3 -B coverage_report.py "{{induction}}" "{{finite}}" "{{dest}}"

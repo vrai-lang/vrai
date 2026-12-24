@@ -9,28 +9,48 @@ inputs:
     description: names this job's cache; jobs that build different packages need different keys
     required: true
   save:
-    description: "'false' restores the cache but never saves it (lane branches: their entries would evict the gate's)"
+    description: "'false' restores the cache but never saves it, 'off' skips both restore and save"
     default: "true"
 runs:
   using: composite
   steps:
     - shell: bash
       run: |
-        curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+        set -euo pipefail
+        bootstrap=$(mktemp)
+        trap 'rm -f "$bootstrap"' EXIT
+        curl -fsSL https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh -o "$bootstrap"
+        echo "a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  $bootstrap" | shasum -a 256 -c -
+        sh "$bootstrap" -y --default-toolchain none
         echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+    # A proof edit may reuse compatible traces. A different compiler, package
+    # definition or dependency graph must miss even on a prefix restore.
+    - id: scope
+      if: inputs.save != 'off'
+      shell: bash
+      env:
+        PACKAGE: ${{ inputs.key }}
+      run: |
+        prefix="lake-$PACKAGE-"
+        if [[ "$PACKAGE" == pipeline ]]; then
+          config=$(git ls-files --stage -z -- 'formal/**/lean-toolchain' \
+            'formal/**/lakefile.*' 'formal/**/lake-manifest.json' | sha256sum | cut -d' ' -f1)
+          prefix="lake-v2-pipeline-$config-"
+        fi
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
     - if: inputs.save == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: |
           formal/*/.lake
           formal/Interop/*/.lake
-        key: lake-${{ inputs.key }}-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
-        restore-keys: lake-${{ inputs.key }}-
-    - if: inputs.save != 'true'
-      uses: actions/cache/restore@v4
+        key: ${{ steps.scope.outputs.prefix }}${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
+        restore-keys: ${{ steps.scope.outputs.prefix }}
+    - if: inputs.save != 'true' && inputs.save != 'off'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: |
           formal/*/.lake
           formal/Interop/*/.lake
-        key: lake-${{ inputs.key }}-${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
-        restore-keys: lake-${{ inputs.key }}-
+        key: ${{ steps.scope.outputs.prefix }}${{ hashFiles('formal/**/*.lean', 'formal/**/lakefile.*', 'formal/**/lake-manifest.json', 'formal/**/lean-toolchain', '!formal/**/.lake/**') }}
+        restore-keys: ${{ steps.scope.outputs.prefix }}

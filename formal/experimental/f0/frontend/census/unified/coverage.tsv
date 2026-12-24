@@ -1,0 +1,295 @@
+entry	model	stage	reason	exclusions	safety_scope	temporal_request	independent_replay	independent_replay_ms	starts	pending_refinements	graph_load	finite_detail	canonical_starts	induction_outcome	induction_input	induction_ms	finite_attempt	finite_claim	finite_closure_outcome	finite_refutation_outcome	table_result_outcome	overlap	distinct_canonical_outcome	distinct_graph_bound_outcome	finite_case	bound_detail	finite_states	finite_search_ms	finite_replay_ms	finite_audit_ms	finite_proof_ms	finite_controls_ms
+spock/examples/effects/init_order.spock	m	refused	unresolved model entry	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/effects/keyed_log.spock	mem	refused	unresolved model entry	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/effects/keyed_log.spock	tail	refused	unresolved model entry	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/effects/token_ring.spock	bag	refused	modules: unsupported declaration	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/effects/token_ring.spock	fifo	refused	modules: unsupported declaration	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/effects/token_ring.spock	lossy	refused	modules: unsupported declaration	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/effects/token_ring.spock	live	refused	modules: unsupported declaration	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/effects/two_counters.spock	m	refused	unresolved model entry	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/escrow_ghost.spock	conserved_escrow	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/escrow_ghost.spock	leaked_fee	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/fee_split_rational.spock	exact_split	gap	construct: call	inductive@3	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/fee_split_rational.spock	rounding_dust	gap	construct: call	expect@4	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/fp_drift_vs_rational.spock	exact_rational_sum	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/fp_drift_vs_rational.spock	f32_accumulation_drift	gap	construct: expression	expect@4	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/fp_drift_vs_rational.spock	f16_overflow_nan	gap	construct: expression	expect@4	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/generic_pipeline.spock	calibrated_batch	loaded	tuple: field Seq / map: schema	-	full	none	-	-	1	-	ready	expression at 773..807	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	15	expression at 773..807	-	557	-	-	-	-
+spock/examples/generic_pipeline.spock	unclipped_gain	loaded	tuple: field Seq / map: schema	expect@4	projected	none	-	-	1	-	ready	expression at 1006..1021	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	16	expression at 1006..1021	-	578	-	-	-	-
+spock/examples/lease_deadline.spock	two_changes	admitted	dispatch	properties@2	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	600	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	17	-	4	535	689	1113	152	106
+spock/examples/lease_deadline.spock	one_change	admitted	dispatch	properties@2,expect@3	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	673	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	18	-	4	456	686	1020	159	123
+spock/examples/museum_capacity.spock	ticketed_entry	loaded	tuple: field Set / map: schema	symmetry@6	projected	none	-	-	1	-	ready	set difference at 613..630	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	19	-	7	539	1440	1035	719	198
+spock/examples/museum_capacity.spock	open_door	loaded	tuple: field Set / map: schema	symmetry@6,expect@7	projected	none	-	-	1	-	ready	set difference at 613..630	1	unsupported	unsupported	-	violation	Violation	-	projected violation	-	-	violation	violation	20	"{""predicateFalse"":{""slot"":0}}"	4	480	1171	1168	390	398
+spock/examples/natural_stock.spock	two_units	gap	construct: Nat constant	inductive@4	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/natural_stock.spock	lost_unit	gap	construct: Nat constant	inductive@4,expect@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/order_pipeline.spock	validated_orders	loaded	expanded extraction refused	-	full	none	-	-	1	-	construct: record type	field read at 1081..1100	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	23	require let at 1354..1398	-	472	-	-	-	-
+spock/examples/order_pipeline.spock	unchecked_discount	loaded	expanded extraction refused	expect@4	projected	none	-	-	1	-	construct: record type	field read at 1081..1100	1	unsupported	unsupported	-	violation	Violation	-	projected violation	-	-	violation	violation	24	"{""predicateFalse"":{""slot"":0}}"	4	531	1323	934	423	446
+spock/examples/protocol_frames.spock	bounded_telemetry	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/protocol_frames.spock	unchecked_drift	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/quorum_rational.spock	supermajority_intersects	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/quorum_rational.spock	half_quorum_splits	gap	construct: expression	expect@4	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/recovery_routes.spock	every_site_recoverable	admitted	dispatch	properties@2	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	547	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	29	-	3	421	648	984	130	99
+spock/examples/recovery_routes.spock	can_wait_forever	admitted	dispatch	properties@2	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	561	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	30	-	3	465	779	1098	168	119
+spock/examples/recovery_routes.spock	recovery_not_inevitable	admitted	dispatch	properties@2,expect@3	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	591	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	31	-	3	419	751	957	162	124
+spock/examples/reset_cause.spock	one_reader	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/reset_cause.spock	same_open_reader	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/reset_cause.spock	seek_completion	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/reset_cause.spock	seek_withdrawal	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/retry_delivery.spock	fair_coin	loaded	tuple: field Bool / map: schema	properties@3	projected	excluded	-	-	1	-	ready	expression at 474..530	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	36	expression at 474..530	-	372	-	-	-	-
+spock/examples/retry_delivery.spock	scheduler_can_refuse	loaded	tuple: field Bool / map: schema	properties@3,expect@4	projected	excluded	-	-	1	-	ready	expression at 474..530	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	37	expression at 474..530	-	411	-	-	-	-
+spock/examples/seat_reservations.spock	first_booking_wins	gap	frame: value shape	step_properties@5	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/seat_reservations.spock	booking_overwritten	gap	frame: value shape	step_properties@5,expect@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/sensor_trace.spock	hidden_samples	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/sensor_trace.spock	stale_at_start	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/sequence_window.spock	wrap_safe	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/sequence_window.spock	clamped_sequence	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/signed_release.spock	reviewed_release	admitted	dispatch	properties@3	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	784	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	44	-	4	420	657	970	157	114
+spock/examples/signed_release.spock	unsigned_release	admitted	dispatch	properties@3,expect@4	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	747	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	45	-	4	400	708	1029	161	122
+spock/examples/snapshot_order.spock	two_views	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/snapshot_order.spock	both_orders_reachable	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/snapshot_order.spock	seek_capture_first	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/snapshot_order.spock	seek_publish_first	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/stock_ledger.spock	conserved	admitted	-	inductive@6	projected	none	-	-	1	-	ready	-	1	canonical	tuple	3666	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	50	-	3	465	864	935	233	159
+spock/examples/stock_ledger.spock	lost_unit	admitted	-	inductive@6,expect@8	projected	none	violation	753	1	-	ready	"{""predicateFalse"":{""slot"":0}}"	1	unresolved	tuple	3953	violation	Violation	-	projected violation	-	two replays	violation	violation	51	"{""predicateFalse"":{""slot"":0}}"	3	422	970	975	262	233
+spock/examples/tide_ferry.spock	recurring_windows	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/tide_ferry.spock	windows_missed	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/token_bucket_rational.spock	bounded_bucket	gap	construct: call	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/token_bucket_rational.spock	uncapped_burst	gap	construct: call	expect@4	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/wait_for_deadlock.spock	ordered_locks	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/wait_for_deadlock.spock	unordered_locks	gap	construct: expression	expect@5	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/write_options.spock	two_keys	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/write_options.spock	seek_equal	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/write_options.spock	seek_changed	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/write_options.spock	seek_quiet	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/examples/write_options.spock	seek_normal	refused	restricted: terminal	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ab_correctness.spock	two_data	loaded	tuple: field Bit / map: schema	fairness@3	projected	none	-	-	8	-	ready	-	8	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	63	-	20	445	1865	1108	1021	346
+spock/specs/aba_asyn_byz.spock	four	gap	construct: call	properties@7,fairness@8	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_nb.spock	two_participants	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_nb.spock	all_commit	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_nb.spock	all_abort	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_nb.spock	decision_reached_no_fault	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_nb.spock	abort_implies_no_vote	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_nb.spock	stronger_ac3_1	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_nb_wrong.spock	two_participants	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_sb.spock	three_participants	gap	construct: call	fairness@3	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_sb.spock	valid	gap	construct: call	fairness@3,properties@5	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_sb.spock	decision_reached_no_fault	gap	construct: call	fairness@3,properties@4	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_sb.spock	abort_implies_no_vote	gap	construct: call	fairness@3	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/acp_sb.spock	ac5	gap	construct: call	fairness@3,properties@4	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/allocator_implementation.spock	three_clients	loaded	expanded extraction refused	fairness@5,refines@6:spock/specs/scheduling_allocator.spock#main:State::as_scheduling	projected	none	-	-	1	refines@6:spock/specs/scheduling_allocator.spock#main:State::as_scheduling	frame: model entry	binder type at 5312..5325	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	77	binder type at 5312..5325	-	645	-	-	-	-
+spock/specs/alternating_bit.spock	two_data	refused	modules: unsupported destructuring	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/async_termination_detection.spock	four	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/asynch_interface.spock	three_data	admitted	-	-	full	none	-	-	6	-	ready	-	6	canonical	tuple	4629	safe	Safe	full safe	-	-	canonical+closure	safe	safe	80	-	12	482	915	1275	403	124
+spock/specs/bakery.spock	two_procs	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/barrier.spock	six	loaded	expanded extraction refused	step_properties@3	projected	none	-	-	1	-	construct: range bounds	bounded table key at 307..320	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	82	-	64	599	8613	1207	7732	381
+spock/specs/barriers.spock	six	loaded	expanded extraction refused	refines@6:spock/specs/barrier.spock#main:State::as_barrier	projected	none	-	-	1	refines@6:spock/specs/barrier.spock#main:State::as_barrier	match admission	match admission	0	gap: match admission	gap: match admission	-	refused	matchGap	-	-	-	-	-	-	83	canonical match admission	-	895	2266	663	1406	-
+spock/specs/bcast_byz.spock	four	gap	construct: expression	properties@7,fairness@8	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/bcast_byz.spock	no_bcast	gap	construct: expression	properties@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/bcast_folklore.spock	four	gap	construct: expression	properties@7,fairness@8	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/binary_search.spock	five_values	gap	construct: expression	properties@6,fairness@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/bosco.spock	four	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/boulanger.spock	three_procs	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/braf.spock	braf	gap	construct: method	step_properties@8,symmetry@10,refines@9:spock/specs/random_access_file.spock#main:State::as_raf	-	unassessed	-	-	0	refines@9:spock/specs/random_access_file.spock#main:State::as_raf	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/btree.spock	mc	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/car_talk_puzzle.spock	model_1	gap	frame: init	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/car_talk_puzzle.spock	model_2	gap	frame: init	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/cat.spock	odd_boxes	loaded	expanded extraction refused	properties@4,fairness@5	projected	excluded	-	-	30	-	construct: range bounds	call at 991..1035	30	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	94	call at 991..1035	-	485	-	-	-	-
+spock/specs/cat.spock	even_boxes	loaded	expanded extraction refused	properties@4,fairness@5	projected	excluded	-	-	48	-	construct: range bounds	call at 991..1035	48	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	95	call at 991..1035	-	497	-	-	-	-
+spock/specs/cf1s_folklore.spock	four_procs	gap	construct: call	fairness@6,properties@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/chameneos.spock	four	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/chang_roberts.spock	three	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/channel.spock	three_data	loaded	expanded extraction refused	-	full	none	-	-	6	-	construct: record type	field read at 590..603	6	unsupported	unsupported	-	safe	Safe	full safe	-	-	-	safe	safe	99	-	12	439	1389	1073	844	136
+spock/specs/checkpoint_coordination.spock	three	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/checkpoint_coordination.spock	failure	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/cigarette_smokers.spock	three_ingredients	gap	construct: set element	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/coffee_can.spock	hundred_beans	gap	frame: binder budget	step_properties@4,fairness@5,properties@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/coffee_can.spock	thousand_beans	gap	frame: binder budget	step_properties@4,fairness@5,properties@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/coffee_can.spock	three_thousand_beans	gap	frame: binder budget	step_properties@4,fairness@5,properties@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/consensus.spock	inductive	gap	construct: method	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/consensus.spock	three_values	gap	construct: method	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/consensus.spock	live	gap	construct: method	properties@5,fairness@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/crdt.spock	mc	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_monotone	gap	construct: expression	step_properties@7,properties@8,fairness@9	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_stateful	loaded	expanded extraction refused	step_properties@7,properties@8,fairness@9	projected	excluded	-	-	1	-	construct: record type	method at 4080..4093	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	111	method at 4158..4171	-	715	-	-	-	-
+spock/specs/ddmin.spock	ddmin_dual_minimal	loaded	expanded extraction refused	step_properties@7,properties@8,fairness@9	projected	excluded	-	-	1	-	construct: record type	method at 4080..4093	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	112	method at 4158..4171	-	753	-	-	-	-
+spock/specs/ddmin.spock	ddmin_tight_budget	gap	construct: expression	step_properties@7,properties@8,fairness@9	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_unbounded	refused	models: F0.Models.Error.missingConst	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_protocol	loaded	expanded extraction refused	step_properties@7	projected	none	-	-	1	-	construct: record type	Context limit: state count	1	unsupported	unsupported	-	resource	-	-	-	-	-	-	-	115	Witness limit: state count	-	8287	-	-	-	-
+spock/specs/ddmin.spock	ddmin_protocol_tight	loaded	expanded extraction refused	step_properties@7	projected	none	-	-	1	-	construct: record type	Context maximum recursion depth has been reached	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	116	-	30	664	17543	1568	13018	1781
+spock/specs/ddmin.spock	ddmin_protocol_singleton	loaded	expanded extraction refused	step_properties@7	projected	none	-	-	1	-	construct: record type	Context maximum recursion depth has been reached	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	117	-	1	535	5094	1427	1438	1334
+spock/specs/die_hard.spock	die_hard	loaded	tuple: choice arm with local / map: schema	-	full	none	-	-	1	-	ready	"{""predicateFalse"":{""slot"":1}}"	1	unsupported	unsupported	-	violation	Violation	-	full violation	-	-	violation	violation	118	"{""predicateFalse"":{""slot"":1}}"	7	489	1334	1166	432	424
+spock/specs/die_harder.spock	three_and_five	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/die_hardest.spock	five_three_three	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/dijkstra_mutex.spock	three	loaded	tuple: field Map / map: schema	properties@4,fairness@5	projected	excluded	-	-	3	-	ready	set difference at 2866..2887	3	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	121	require let at 3122..3162	-	1794	-	-	-	-
+spock/specs/dijkstra_mutex.spock	four	loaded	tuple: field Map / map: schema	fairness@4	projected	none	-	-	4	-	ready	set difference at 2866..2887	4	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	122	require let at 3122..3162	-	1294	-	-	-	-
+spock/specs/dining_philosophers.spock	five	gap	construct: expression	properties@5,fairness@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/dining_philosophers.spock	anim	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/dining_philosophers_pcal.spock	five	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/disruptor_mpmc.spock	mpmc	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/disruptor_mpmc.spock	mpmc_liveliness	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/disruptor_spmc.spock	spmc	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/dst/spock_cache_dst.spock	spock_cache_dst	gap	frame: declaration	step_properties@3	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/dst/spock_check_dst.spock	spock_check_dst	gap	frame: declaration	step_properties@3	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/echo.spock	three_nodes	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/elevator.spock	safety_small	gap	construct: expression	fairness@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/elevator.spock	liveness_medium	gap	construct: expression	properties@7,fairness@8	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/elevator.spock	safety_medium	gap	construct: expression	fairness@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/elevator.spock	safety_large	gap	construct: expression	fairness@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/elevator.spock	liveness_large	gap	construct: expression	properties@7,fairness@8	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd687a.spock	mc	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd840.spock	ring_of_3	gap	construct: expression	properties@7,fairness@8,refines@9:spock/specs/sync_termination_detection.spock#main:State::as_td	-	unassessed	-	-	0	refines@9:spock/specs/sync_termination_detection.spock#main:State::as_td	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd840.spock	json	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd998.spock	small	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd998.spock	small_live	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd998.spock	four	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd998.spock	five	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd998.spock	six	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd998_chan.spock	three	refused	modules: nested pattern	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd998_chan.spock	trace	refused	modules: nested pattern	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/ewd998_pcal.spock	three	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/fair_recovery.spock	plant	admitted	dispatch	-	full	none	-	-	1	-	ready	-	1	canonical	dispatch	568	safe	Safe	full safe	-	-	canonical+closure	safe	safe	148	-	4	605	871	1182	174	126
+spock/specs/fair_recovery.spock	ordinary	admitted	dispatch	properties@3	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	613	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	149	-	4	536	819	1160	151	133
+spock/specs/fair_recovery.spock	fair	admitted	dispatch	fairness@3,properties@4	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	645	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	150	-	4	529	829	1109	188	141
+spock/specs/fair_recovery.spock	unfair_parking	admitted	dispatch	fairness@3,properties@4,expect@5	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	794	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	151	-	4	508	838	1142	196	148
+spock/specs/fast_paxos.spock	four_replicas	gap	construct: set element	step_properties@10,fairness@11,symmetry@12	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/fifo.spock	three_messages	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/find_highest.spock	mc	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/flash_with_mutex.spock	mc	gap	construct: record type	symmetry@5	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/flash_with_mutex.spock	live	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/game_of_life.spock	four_by_four	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/german_cmp_with_mutex.spock	two_nodes	gap	name: None	symmetry@4	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/german_control.spock	two_nodes	gap	name: None	symmetry@5,refines@4:spock/specs/german_cmp_with_mutex.spock#main:State::as_cmp	-	unassessed	-	-	0	refines@4:spock/specs/german_cmp_with_mutex.spock#main:State::as_cmp	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/german_data.spock	two_nodes	gap	construct: record type	symmetry@6,refines@5:spock/specs/german_control.spock#main:State::as_control	-	unassessed	-	-	0	refines@5:spock/specs/german_control.spock#main:State::as_control	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/hanoi.spock	five_disks	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/hanoi.spock	three_disks	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_ghost_map.spock	clean	loaded	expanded extraction refused	step_properties@5	projected	none	-	-	1	-	construct: range bounds	bounded table key at 654..670	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	163	-	66	754	6111	995	5222	292
+spock/specs/history_ghost_map.spock	stale	loaded	expanded extraction refused	step_properties@5,expect@6	projected	none	-	-	1	-	construct: range bounds	bounded table key at 654..670	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	164	-	114	690	10343	1035	9417	323
+spock/specs/history_idioms.spock	clean	loaded	tuple: field Stage / map: schema	step_properties@10	projected	none	-	-	1	-	ready	method at 3223..3265	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	165	-	53	1009	12738	928	11157	744
+spock/specs/history_idioms.spock	clean_native	refused	invalid or unsupported: step_properties	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_idioms.spock	naive_prev_distinct	refused	invalid or unsupported: step_properties	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_idioms.spock	skip_native	refused	invalid or unsupported: step_properties	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_idioms.spock	skip_ghost	refused	invalid or unsupported: step_properties	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_idioms.spock	skip_step	loaded	tuple: field Stage / map: schema	step_properties@10,expect@11	projected	none	-	-	1	-	ready	method at 3223..3265	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	170	-	71	980	15822	985	13943	998
+spock/specs/history_idioms.spock	revise_ready_native	refused	invalid or unsupported: step_properties	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_idioms.spock	revise_ready_ghost	refused	invalid or unsupported: step_properties	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_idioms.spock	revise_ready_step	loaded	tuple: field Stage / map: schema	step_properties@10	projected	none	-	-	1	-	ready	method at 3223..3265	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	173	-	77	1089	17154	986	15244	958
+spock/specs/history_idioms.spock	ship_held_native	refused	invalid or unsupported: step_properties	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_idioms.spock	ship_held_ghost	refused	invalid or unsupported: step_properties	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_idioms.spock	ship_held_step	loaded	tuple: field Stage / map: schema	step_properties@10,expect@11	projected	none	-	-	1	-	ready	method at 3223..3265	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	176	-	56	930	12859	1073	10978	976
+spock/specs/history_idioms.spock	unhold_ship_native	refused	invalid or unsupported: step_properties	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_idioms.spock	unhold_ship_ghost	refused	invalid or unsupported: step_properties	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/history_idioms.spock	unhold_ship_step	loaded	tuple: field Stage / map: schema	step_properties@10	projected	none	-	-	1	-	ready	method at 3223..3265	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	179	-	59	1045	13457	941	11583	922
+spock/specs/history_read_index.spock	flat	loaded	expanded extraction refused	-	full	none	-	-	1	-	construct: record type	method at 792..808	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	180	method at 792..808	-	540	-	-	-	-
+spock/specs/hour_clock.spock	hc	admitted	-	-	full	none	-	-	12	-	ready	-	12	canonical	tuple	2867	safe	Safe	full safe	-	-	canonical+closure	safe	safe	181	-	12	426	749	884	250	99
+spock/specs/hour_clock.spock	hc2	admitted	-	step_properties@2	projected	none	-	-	12	-	ready	-	12	canonical	tuple	3491	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	182	-	12	375	759	824	251	98
+spock/specs/hour_clock.spock	live	admitted	-	fairness@2,properties@3	projected	excluded	-	-	12	-	ready	-	12	canonical	tuple	3431	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	183	-	12	423	820	869	282	121
+spock/specs/huang.spock	five	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/increment_abstract.spock	two_threads	loaded	tuple: field Map / map: schema	-	full	none	-	-	1	-	ready	bounded table key at 303..318	1	unsupported	unsupported	-	safe	Safe	full safe	-	-	-	safe	safe	185	-	4	365	873	1083	289	211
+spock/specs/increment_locked.spock	two_threads	gap	name: None	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract,refines@2:spock/specs/increment_racy.spock#main:State::as_racy	-	unassessed	-	-	0	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract,refines@2:spock/specs/increment_racy.spock#main:State::as_racy	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/increment_racy.spock	two_threads	loaded	expanded extraction refused	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract	projected	none	-	-	1	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract	frame: model entry	bounded table key at 490..505	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	187	-	13	489	1980	864	987	530
+spock/specs/increment_seq.spock	seq_threads	gap	name: None	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract,refines@2:spock/specs/increment_racy.spock#main:State::as_racy	-	unassessed	-	-	0	refines@2:spock/specs/increment_abstract.spock#main:State::as_abstract,refines@2:spock/specs/increment_racy.spock#main:State::as_racy	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/inner_sequential.spock	mc	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/inner_serial.spock	mc	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/internal_memory.spock	two_procs	refused	modules: duplicate declaration	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/internal_memory.spock	live	refused	modules: duplicate declaration	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/key_value_store.spock	small	gap	name: None	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/key_value_store.spock	medium	gap	name: None	symmetry@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/kvstore.spock	three_keys	gap	name: None	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/lamport_mutex.spock	three_procs	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/least_circular_substring.spock	small	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/least_circular_substring.spock	medium	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/lock.spock	two_procs	loaded	tuple: field Map / map: schema	-	full	none	-	-	1	-	ready	bounded table key at 354..367	1	unsupported	unsupported	-	safe	Safe	full safe	-	-	-	safe	safe	199	-	12	471	2155	998	1319	318
+spock/specs/lock_hs.spock	two_procs	loaded	expanded extraction refused	inductive@3,refines@4:spock/specs/lock.spock#main:State::as_lock,refines@4:spock/specs/peterson.spock#main:State::as_peterson	projected	none	-	-	1	refines@4:spock/specs/lock.spock#main:State::as_lock,refines@4:spock/specs/peterson.spock#main:State::as_peterson	match admission	match admission	0	gap: match admission	gap: match admission	-	refused	matchGap	-	-	-	-	-	-	200	canonical match admission	-	835	2676	711	1752	-
+spock/specs/lost_update.spock	two_procs	loaded	tuple: field Map / map: schema	-	full	none	-	-	1	-	ready	"{""predicateFalse"":{""slot"":0}}"	1	unsupported	unsupported	-	violation	Violation	-	full violation	-	-	violation	violation	201	"{""predicateFalse"":{""slot"":0}}"	5	438	1205	993	394	386
+spock/specs/lost_update.spock	one_proc	loaded	tuple: field Map / map: schema	-	full	none	-	-	1	-	ready	-	1	unsupported	unsupported	-	safe	Safe	full safe	-	-	-	safe	safe	202	-	3	435	882	995	245	170
+spock/specs/majority.spock	three_values	gap	construct: union	fairness@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/mc_reachability.spock	graph_7	refused	modules: unsupported destructuring	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/missionaries_and_cannibals.spock	three_each	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/multi_paxos.spock	small	gap	construct: method	symmetry@8	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/multi_paxos.spock	mc	gap	construct: method	symmetry@8	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/nbacc_ray97.spock	two	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/nbacg_guer01.spock	three	gap	construct: expression	properties@4,fairness@5	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/packet_sequence.spock	wrapped	gap	construct: field type	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/packet_sequence.spock	no_reuse	gap	construct: field type	expect@4	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/par_reach.spock	mc	gap	construct: expression	fairness@10,refines@11:spock/specs/reachable.spock#main:State::as_reachable	-	unassessed	-	-	0	refines@11:spock/specs/reachable.spock#main:State::as_reachable	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/paxos.spock	one_acceptor	gap	construct: method	symmetry@11,refines@10:spock/specs/voting.spock#main:State::as_voting	-	unassessed	-	-	0	refines@10:spock/specs/voting.spock#main:State::as_voting	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/paxos.spock	three_acceptors	gap	construct: set element	refines@10:spock/specs/voting.spock#main:State::as_voting	-	unassessed	-	-	0	refines@10:spock/specs/voting.spock#main:State::as_voting	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/paxos.spock	three_ballots	gap	construct: set element	refines@10:spock/specs/voting.spock#main:State::as_voting	-	unassessed	-	-	0	refines@10:spock/specs/voting.spock#main:State::as_voting	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/paxos_commit.spock	two_rms	gap	construct: set element	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/pcon_proof.spock	mc	gap	construct: set element	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/pcr_clean.spock	five	loaded	tuple: field Tee / map: schema	step_properties@5	projected	none	-	-	1	-	ready	-	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	218	-	63	536	6200	982	5141	498
+spock/specs/pcr_product.spock	five	loaded	expanded extraction refused	properties@9,fairness@10,refines@11:spock/specs/pcr_stages.spock#main:State::as_stages	projected	excluded	-	-	1	refines@11:spock/specs/pcr_stages.spock#main:State::as_stages	frame: model entry	Context timeout	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	219	-	305	1503	167052	1532	152227	3463
+spock/specs/pcr_stages.spock	five	loaded	expanded extraction refused	fairness@6,properties@8,refines@9:spock/specs/pcr_clean.spock#main:State::as_clean	projected	excluded	-	-	1	refines@9:spock/specs/pcr_clean.spock#main:State::as_clean	frame: model entry	83 states	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	220	-	83	639	6951	883	5231	1082
+spock/specs/peterson.spock	two_procs	loaded	expanded extraction refused	refines@3:spock/specs/lock.spock#main:State::as_lock	projected	none	-	-	1	refines@3:spock/specs/lock.spock#main:State::as_lock	match admission	match admission	1	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	221	-	42	756	6912	881	5564	755
+spock/specs/prisoner.spock	three	gap	construct: method	properties@5,fairness@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/prisoner.spock	three_light_unknown	gap	construct: method	properties@5,fairness@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/prisoner.spock	solo	gap	construct: method	properties@5,fairness@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/prisoner.spock	solo_light_unknown	gap	construct: method	properties@5,fairness@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/prisoners.spock	four	refused	invalid or unsupported: fairness	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/queens.spock	four	loaded	expanded extraction refused	-	full	none	-	-	1	-	construct: range bounds	expression at 1556..1631	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	227	expression at 1556..1631	-	465	-	-	-	-
+spock/specs/queens_pluscal.spock	four	loaded	expanded extraction refused	properties@5,fairness@6	projected	excluded	-	-	1	-	construct: range bounds	method at 1689..1709	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	228	expression at 1917..2072	-	480	-	-	-	-
+spock/specs/quicksort.spock	three_values	gap	construct: expression	properties@6,fairness@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/random_access_file.spock	small	loaded	expanded extraction refused	-	full	none	-	-	1	-	construct: range bounds	expression at 2396..2415	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	230	expression at 2396..2415	-	528	-	-	-	-
+spock/specs/reachability_test.spock	all_graphs	gap	frame: init	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/reachable.spock	mc	gap	construct: expression	fairness@5,properties@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/readers_writers.spock	three	gap	frame: field type	fairness@4,properties@5	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/real_time_hour_clock.spock	mc	loaded	expanded extraction refused	properties@6	projected	excluded	-	-	72	-	construct: range bounds	Context timeout	72	unsupported	unsupported	-	safe	Safe	projected safe	-	-	-	safe	safe	234	-	216	1049	36744	2194	34591	1042
+spock/specs/recovery_choices.spock	recoverable	admitted	dispatch	properties@3	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	794	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	235	-	4	375	672	892	154	120
+spock/specs/recovery_choices.spock	no_rollback	admitted	dispatch	properties@3,expect@5	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	886	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	236	-	3	405	648	793	137	115
+spock/specs/recovery_choices.spock	may_retry_forever	admitted	dispatch	properties@3,expect@5	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	803	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	237	-	4	406	757	867	172	138
+spock/specs/replicated_log.spock	mc	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/replicated_log.spock	exec_fair	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/replicated_log.spock	stuttering	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/replicated_log.spock	insufficiently_fair_a	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/replicated_log.spock	insufficiently_fair_b	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/replicated_log.spock	insufficiently_fair_c	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/replicated_log.spock	effectively_false_a	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/replicated_log.spock	effectively_false_b	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/retrying_delivery.spock	retry	loaded	tuple: field Status / map: schema	properties@4	projected	excluded	-	-	1	-	ready	expression at 472..592	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	246	expression at 472..592	-	376	-	-	-	-
+spock/specs/retrying_delivery.spock	may_park	loaded	tuple: field Status / map: schema	properties@4,expect@6	projected	excluded	-	-	1	-	ready	expression at 472..592	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	247	expression at 472..592	-	375	-	-	-	-
+spock/specs/retrying_delivery.spock	may_lose	loaded	tuple: field Status / map: schema	properties@4,expect@6	projected	excluded	-	-	1	-	ready	expression at 472..592	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	248	expression at 472..592	-	371	-	-	-	-
+spock/specs/sailfish.spock	three_nodes	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/scheduling_allocator.spock	three_clients	loaded	expanded extraction refused	fairness@4,properties@6	projected	excluded	-	-	1	-	construct: record type	binder type at 3000..3013	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	250	binder type at 3000..3013	-	696	-	-	-	-
+spock/specs/scheduling_allocator.spock	refinement	loaded	expanded extraction refused	fairness@4,refines@5:spock/specs/simple_allocator.spock#main:State::as_simple	projected	none	-	-	1	refines@5:spock/specs/simple_allocator.spock#main:State::as_simple	frame: model entry	binder type at 3000..3013	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	251	binder type at 3000..3013	-	691	-	-	-	-
+spock/specs/shipping_history.spock	signed_orders	admitted	dispatch	properties@3	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	714	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	252	-	4	380	572	783	143	101
+spock/specs/shipping_history.spock	missing_signoff	admitted	dispatch	properties@3,expect@5	projected	excluded	-	-	1	-	ready	-	1	canonical	dispatch	770	safe	Safe	projected safe	-	-	canonical+closure	safe	safe	253	-	4	366	604	818	148	113
+spock/specs/simple.spock	five	loaded	expanded extraction refused	-	full	none	-	-	1	-	construct: range bounds	bounded table key at 458..474	1	unsupported	unsupported	-	safe	Safe	full safe	-	-	-	safe	safe	254	-	723	7650	293886	1467	271864	498
+spock/specs/simple_allocator.spock	three_clients	loaded	tuple: field Map / map: schema	fairness@4,properties@6	projected	excluded	-	-	1	-	ready	binder type at 1403..1416	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	255	binder type at 1403..1416	-	510	-	-	-	-
+spock/specs/simple_math.spock	seven_values	gap	frame: init	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/simple_regular.spock	eight	loaded	expanded extraction refused	-	full	none	-	-	1	-	construct: range bounds	bounded table key at 557..578	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	257	method at 1862..1882	-	478	-	-	-	-
+spock/specs/simplified_paxos.spock	four_replicas	gap	construct: set element	step_properties@8,fairness@9,symmetry@10	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/single_lane_bridge.spock	two_each_way	gap	construct: expression	properties@9,fairness@10	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/sliding_puzzles.spock	klotski	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/slush.spock	small	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/slush.spock	medium	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/span_tree.spock	five_nodes	gap	construct: set element	properties@8,fairness@9	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/span_tree_test.spock	four_nodes	gap	construct: method	properties@7,fairness@8	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/spanning.spock	mc	gap	construct: destination type	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/stale_shrink.spock	patient	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/stale_shrink.spock	tie_break_cascade	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/stale_shrink.spock	patient_too_short	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/stale_shrink.spock	patient_waits_twice	gap	construct: expression	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/stones.spock	forty_pounds	gap	frame: init	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/sums_even.spock	mc	gap	frame: init	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/sync_termination_detection.spock	seven	gap	construct: expression	fairness@4,properties@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/tcommit.spock	three_rms	admitted	-	-	full	none	-	-	1	-	ready	-	1	canonical	map	5046	safe	Safe	full safe	-	-	canonical+closure	safe	safe	273	-	34	479	5892	924	5181	241
+spock/specs/tcp.spock	two_peers	refused	restricted: constraints	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/tlcmc.spock	graph_7	refused	modules: unsupported destructuring	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/token_ring.spock	six	gap	construct: call	fairness@5,properties@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/transitive_closure.spock	up_to_three	gap	frame: init	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/two_phase.spock	three_rms	loaded	expanded extraction refused	-	full	none	-	-	1	-	construct: record type	record type at 1196..1221	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	278	record type at 1196..1221	-	420	-	-	-	-
+spock/specs/two_phase_btm.spock	three_rms	loaded	tuple: field Map / map: schema	fairness@6	projected	none	-	-	1	-	ready	Witness limit: state count	1	unsupported	unsupported	-	resource	-	-	-	-	-	-	-	279	Replay timeout	1245	15593	200226	-	-	-
+spock/specs/two_phase_handshake.spock	mc	admitted	-	-	full	none	-	-	1	-	ready	-	1	canonical	tuple	3765	safe	Safe	full safe	-	-	canonical+closure	safe	safe	280	-	4	419	694	813	174	87
+spock/specs/vote_proof.spock	three_acceptors	gap	construct: set element	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	unassessed	-	-	0	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/voting.spock	three_acceptors	gap	construct: set element	symmetry@9,refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	unassessed	-	-	0	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/voting.spock	three_ballots	gap	construct: set element	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	unassessed	-	-	0	refines@8:spock/specs/consensus.spock#main:State::as_consensus	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/voucher_life_cycle.spock	three_vouchers	loaded	tuple: field Map / map: schema	-	full	none	-	-	1	-	ready	-	1	unsupported	unsupported	-	safe	Safe	full safe	-	-	-	safe	safe	284	-	64	555	10755	835	9790	473
+spock/specs/voucher_transaction.spock	issue	loaded	expanded extraction refused	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	projected	none	-	-	1	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	match admission	match admission	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	285	expression at 3201..3220	-	712	-	-	-	-
+spock/specs/voucher_transaction.spock	transfer	loaded	expanded extraction refused	-	full	none	-	-	1	-	match admission	match admission	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	286	expression at 3201..3220	-	657	-	-	-	-
+spock/specs/voucher_transaction.spock	redeem	loaded	expanded extraction refused	-	full	none	-	-	1	-	match admission	match admission	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	287	expression at 3201..3220	-	691	-	-	-	-
+spock/specs/voucher_transaction.spock	cancel	loaded	expanded extraction refused	-	full	none	-	-	1	-	match admission	match admission	1	unsupported	unsupported	-	unsupported	-	-	-	-	-	-	-	288	expression at 3201..3220	-	764	-	-	-	-
+spock/specs/write_through_cache.spock	two_procs	refused	modules: duplicate declaration	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/write_through_cache.spock	live	refused	modules: duplicate declaration	-	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/yo_yo.spock	five_nodes	gap	construct: expression	step_properties@5,properties@6,fairness@7	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/yo_yo_pruning.spock	five_nodes	gap	construct: expression	properties@5,fairness@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-
+spock/specs/yo_yo_pruning.spock	all_graphs	gap	construct: expression	properties@5,fairness@6	-	unassessed	-	-	0	-	-	-	-	not loaded	-	-	not loaded	-	-	-	-	-	-	-	-	-	-	-	-	-	-	-

@@ -1,0 +1,31 @@
+// The constant `Cs` is `Out`, and `labels::Pc` has a constructor `Cs`. The engine reads the
+// constant and reports a violation.
+
+use labels;
+
+const Cs: labels::Pc;
+
+struct State {
+    other: labels::Pc,
+}
+
+impl State {
+    action start() -> State {
+        State { other: labels::Pc::Cs }
+    }
+
+    action stay(self) -> State {
+        self
+    }
+
+    fn inv(self) -> Bool {
+        self.other == Cs
+    }
+}
+
+model shared {
+    const Cs = labels::Pc::Out;
+    init = State::start;
+    next = State::stay;
+    invariants = [State::inv];
+}

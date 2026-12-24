@@ -1,0 +1,21 @@
+// Looking up `Some(-1)` among `Option<Nat>`s crosses a `Nat` boundary, so it faults.
+// The Rust engine and the v1.1 search must agree on every model: see edges.py.
+
+struct S { s: Set<Option<Nat>>, m: Map<Option<Nat>, Int>, x: Int }
+impl S {
+    action init() -> S { S { s: {None}, m: {None -> 1}, x: 0 } }
+    action next(self) -> S { require self.x > -2; S { ..self, x: self.x - 1 } }
+    fn in1(self) -> Bool { !(Some(self.x) in self.s) }
+    fn ck(self) -> Bool { !self.m.contains_key(Some(self.x)) }
+    fn eq1(self) -> Bool { all o in self.s { o != Some(self.x) } }
+    fn sub1(self) -> Bool { (self.s - {Some(self.x)}).len() == 1 }
+    fn int1(self) -> Bool { (self.s & {Some(self.x)}).is_empty() }
+    fn rem1(self) -> Bool { self.m.remove(Some(self.x)).len() == 1 }
+    fn idx(self) -> Bool { self.m[Some(self.x)] == 1 || true }
+}
+model in1 { init = S::init; next = S::next; invariants = [S::in1]; deadlock = false; }
+model ck { init = S::init; next = S::next; invariants = [S::ck]; deadlock = false; }
+model eq1 { init = S::init; next = S::next; invariants = [S::eq1]; deadlock = false; }
+model sub1 { init = S::init; next = S::next; invariants = [S::sub1]; deadlock = false; }
+model int1 { init = S::init; next = S::next; invariants = [S::int1]; deadlock = false; }
+model rem1 { init = S::init; next = S::next; invariants = [S::rem1]; deadlock = false; }

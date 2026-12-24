@@ -27,14 +27,14 @@ from rebuild import (
 )
 from test_provenance import bundle, host
 
-TOOLS = """rustc 1.97.1 (8bab26f4f 2026-07-14)
+TOOLS = """rustc 1.100.1 (20ddd0171 2026-11-25)
 binary: rustc
-commit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452
-commit-date: 2026-07-14
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
 host: x86_64-unknown-linux-gnu
-release: 1.97.1
-LLVM version: 22.1.6
-cargo 1.97.1 (c980f4866 2026-06-30)
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
 """
 SAMPLE = b"synthetic\x00\xff\n"
 DRIVER = "a" * 40

@@ -7,7 +7,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+experimental-terminal-actions = ["spock_ir/experimental-terminal-actions"]
+keep-bridge = []
+experimental-history-goals = ["spock_types/experimental-ghost-carriers"]
+experimental-certified-run = ["dep:serde_json"]
+experimental-rust-evidence = ["experimental-certified-run"]
+experimental-state-set = []
+
 [dependencies]
+serde_json = { workspace = true, optional = true }
 # A fast hash for the symmetry's cache of renamed values, whose keys are words.
 rustc-hash = { workspace = true }
 # Reports serialize, so a cache can keep them (RFD0002).

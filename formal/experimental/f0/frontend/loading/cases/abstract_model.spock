@@ -1,0 +1,11 @@
+struct View { n: Int, }
+
+impl View {
+    action init() -> View { View { n: 2 } }
+    action next(self) -> View { self }
+}
+
+spec main {
+    init = View::init;
+    next = View::next;
+}

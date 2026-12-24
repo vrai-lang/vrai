@@ -1,0 +1,24 @@
+// Assumptions of a model that takes functions and a constant from another file. That constant comes first in
+// the canonical order of the entries.
+
+use facts { const LIMIT = 3; }
+
+const N: Int;
+
+fn doubles() -> Bool {
+    N * facts::two() == 8
+}
+
+fn halves() -> Bool {
+    N / facts::two() == 1
+}
+
+model across {
+    const N = 4;
+    assumptions = [facts::limit_is_small, doubles];
+}
+
+model across_false {
+    const N = 4;
+    assumptions = [facts::limit_is_small, doubles, halves];
+}

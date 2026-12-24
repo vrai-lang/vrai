@@ -23,6 +23,9 @@ import Cert.Explicit
 import Cert.ExplicitExamples
 import Cert.ExplicitComplete
 import Cert.ExplicitBehaviour
+-- Only the package audit below needs ex_renamed. Keep the example out
+-- of Cert.Spock, which is imported by the generic search verifier.
+import SpockIR.SymExample
 
 /-! CI checks the axioms of these theorems: only `propext`, `Classical.choice`, `Quot.sound`. -/
 #print axioms LeslieSim.CertOracle.refines_live

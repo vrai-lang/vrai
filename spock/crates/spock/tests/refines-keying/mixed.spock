@@ -1,0 +1,27 @@
+use abs;
+use abs::main;
+struct S { n: 0..=1 }
+impl S {
+    action init() -> S { S { n: 0 } }
+    action next(self) -> S { self }
+    fn one(self) -> abs::Abs { abs::Abs { n: self.n } }
+    fn two(self) -> abs::Abs { abs::Abs { n: 0 } }
+    fn ok(self) -> Bool { self.n <= 1 }
+    fn same(self, next: S) -> Bool { self.n == next.n }
+    fn live() -> Temporal { always(S::ok) }
+}
+spec fair { init = abs::Abs::init; next = abs::Abs::next; fairness = [weakly_fair(abs::Abs::next)]; }
+model base {
+    init = S::init;
+    next = S::next;
+    invariants = [S::ok];
+    step_properties = [S::same];
+    properties = [S::live];
+    refines = [
+        abs::main via S::one,
+        main via S::two,
+        fair via S::one,
+        abs::main via S::one,
+    ];
+}
+model inherited { ..base; }

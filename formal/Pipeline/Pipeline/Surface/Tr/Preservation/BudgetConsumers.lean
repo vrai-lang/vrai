@@ -1,3 +1,4 @@
+import Pipeline.Surface.Tr.Preservation.BodyBudget
 import Pipeline.Surface.Tr.Preservation.Reuse
 
 /-! # Experimental F0019 / #249, sufficient source and translation budgets
@@ -72,18 +73,18 @@ theorem construct (hits : Mixed.Reads id (Capture.stepCx st) keys) (disp : Dispa
 
 /-- The traversal still constructs Trace.form internally. Only the checker
 projections are consumed here. The model comes from the request pass. -/
-theorem budgetBody (v : Valid request "demo" src) :
-    ∃ last id t, Front.run request "demo" = .ok last ∧
+theorem budgetBody {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.key src) :
+    ∃ last id t, Front.run (graphAt req [] (choice steps)) req.key = .ok last ∧
       last.stateTy = some (.def_ id) ∧ Recorded id last keys ∧
       Witness.Action.Layout id (Capture.stepCx last) ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
-      accept request "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+      accept (graphAt req [] (choice steps)) req.key = .ok t ∧ t.model.M.Typed t.model.S ∧
       Retains src last t ∧ t.model.S = .int ∧
       ∀ d k, 7 ≤ d → 19 ≤ k → Body id "n" (Capture.stepCx last) Γ d k [] (choice steps) := by
   have shape := CheckedBranches.guard (w := fun _ => 1) 115 225 (.add 1 1)
     (.leaf (.shift 158 (-1)) (.leaf (.shift 178 (-2)) (.leaf (.shift 198 (-1)) .nil))) .nil
   have trace : Trace [] (choice steps) keys := checked_traversal shape v
   obtain ⟨last,id,front,state,layout,reads,terms,ty,acc,disp,_,_,_,requests⟩ := trace.front v
-  have sel := Witness.select_methods (i := implementation [] (choice steps)) v
+  have sel := Witness.select_methods (i := implementation [] (choice steps)) (template v)
   have l : Layout src.layout id (Capture.stepCx last) "n" := by
     refine ⟨sel.fields,⟨layout.plain,?_⟩,rfl⟩
     rw [sel.state]
@@ -101,9 +102,9 @@ def Agrees (s : Schema) (last : _root_.Surface.Check.St) (t : TFull) (d k : Nat)
       Same "n" (execute s d ρ [] (choice steps)) (evalActionM elabCfg η a.a) ∧
       evalActionM elabCfg η a.a = evalActionM t.model.M.cfg η t.model.M.next
 
-theorem caller (v : Valid request "demo" src) :
-    ∃ last id t, Front.run request "demo" = .ok last ∧ Recorded id last keys ∧
-      Layout src.layout id (Capture.stepCx last) "n" ∧ accept request "demo" = .ok t ∧
+theorem caller {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.key src) :
+    ∃ last id t, Front.run (graphAt req [] (choice steps)) req.key = .ok last ∧ Recorded id last keys ∧
+      Layout src.layout id (Capture.stepCx last) "n" ∧ accept (graphAt req [] (choice steps)) req.key = .ok t ∧
       t.model.M.Typed t.model.S ∧ Retains src last t ∧
       (∀ e ∈ steps, Body id "n" (Capture.stepCx last) Γ 15 998 [] e) ∧
       ∀ d k, 7 ≤ d → 19 ≤ k →
@@ -114,23 +115,20 @@ theorem caller (v : Valid request "demo" src) :
   · cases forms 16 1000 (by decide) (by decide) with
     | any _ _ arms => exact arms
   intro d k hd hk
-  have now := (forms d k hd hk).preserves l
-  refine ⟨now,?_⟩
-  obtain ⟨a,hit,agree⟩ := now
-  obtain ⟨b,built,fixed⟩ := (forms d 1000 hd (by decide)).preserves l
+  obtain ⟨a,hit,agree⟩ := (forms 7 19 (by decide) (by decide)).uniform l
+  refine ⟨⟨a,hit k hk,agree d hd⟩,?_⟩
   have decl := next_decl (ss := []) (e := choice steps) v
-  have picked : stepActOf last .int src.next.resolved Γ true = .ok b := by
+  have picked : stepActOf last .int src.next.resolved Γ true = .ok a := by
     rw [selected_block (st := last) (i := implementation [] (choice steps))
       (ss := []) (e := choice steps) (sp := ⟨112,233⟩) v (by rw [decl]; rfl)
       (by rw [decl]) layout.plain.effects]
-    exact built
-  refine ⟨a,hit,fun {ρ η} env => ⟨agree env,?_⟩⟩
+    exact hit 1000 (by decide)
+  refine ⟨a,hit k hk,fun {ρ η} env => ⟨agree d hd env,?_⟩⟩
   obtain ⟨i,n,p,r,_,matchNext,_,_,model,_⟩ := kept
   generalize t.model.S = S at ty i n p r matchNext model
   subst S
   obtain rfl := Except.ok.inj (matchNext.symm.trans picked)
-  rw [model]
-  exact uniqueTarget (agree env) (fixed env)
+  rw [model] <;> rfl
 
 open SpockIR (i64min)
 
@@ -214,7 +212,7 @@ theorem construct (hits : Mixed.Reads id (Capture.stepCx st) keys) (disp : Dispa
 -- checked_traversal also constructs its original form internally.
 -- Only the checker fields survive here. Reuse.retained_arms will consume
 -- our specialization at 16/1000, and its arms at 15/998.
-theorem rebuilt (v : Valid request "demo" src) : Trace [] (choice steps) keys := by
+theorem rebuilt {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.key src) : Trace [] (choice steps) keys := by
   have shape := CheckedBranches.leaf (w := fun _ => 1) (.lit 115 7)
     (.leaf (.shift 158 (-2)) (.leaf (.lit 178 2) (.leaf (.lit 188 7) (.leaf (.shift 198 (-1)) .nil))))
   have checked : Trace [] (choice steps) keys := checked_traversal shape v
@@ -222,12 +220,8 @@ theorem rebuilt (v : Valid request "demo" src) : Trace [] (choice steps) keys :=
     construct hits disp 16 1000 (by decide) (by decide)⟩
 
 theorem uniqueSource {x y : Raw} {a : List Val × Bool}
-    (hx : Same "n" x a) (hy : Same "n" y a) : x = y := by
-  obtain ⟨ns,r,s,f⟩ := hx
-  obtain ⟨ms,u,w,g⟩ := hy
-  have eq : ns = ms := (List.map_inj_right (f := Val.int) (by simp)).mp (s.symm.trans w)
-  subst ms
-  exact Prod.ext (r.trans u.symm) (f.trans g.symm)
+    (hx : Same "n" x a) (hy : Same "n" y a) : x = y :=
+  hx.uniqueSource hy
 
 -- One translated step per k works at every sufficient d. All source
 -- observations agree with depth 16 and all target observations agree
@@ -240,10 +234,10 @@ def Stable (s : Schema) (last : _root_.Surface.Check.St) (t : TFull) : Prop :=
         execute s d ρ [] (choice steps) = execute s 16 ρ [] (choice steps) ∧
         Same "n" (execute s d ρ [] (choice steps)) (evalActionM elabCfg η a.a)
 
-theorem caller (v : Valid request "demo" src) :
-    ∃ last id t as, Front.run request "demo" = .ok last ∧ last.stateTy = some (.def_ id) ∧
+theorem caller {req : InputFile} (v : Valid (graphAt req [] (choice steps)) req.key src) :
+    ∃ last id t as, Front.run (graphAt req [] (choice steps)) req.key = .ok last ∧ last.stateTy = some (.def_ id) ∧
       Recorded id last keys ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
-      accept request "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src last t ∧
+      accept (graphAt req [] (choice steps)) req.key = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src last t ∧
       t.model.M.next = .any as ∧ Reuse.Arms src.layout t.model.M.cfg steps as ∧
       (∀ d k, 5 ≤ d → 14 ≤ k → Body id "n" (Capture.stepCx last) Γ d k [] (choice steps)) ∧
       Stable src.layout last t := by
@@ -253,20 +247,20 @@ theorem caller (v : Valid request "demo" src) :
   obtain ⟨other,_,run,_,_,_,_,acc,typed,kept,ty,_⟩ := c
   have ident : other = last := Except.ok.inj (run.symm.trans front)
   subst other
-  have sel := Witness.select_methods (i := implementation [] (choice steps)) v
+  have sel := Witness.select_methods (i := implementation [] (choice steps)) (template v)
   have l : Layout src.layout id (Capture.stepCx last) "n" := by
     refine ⟨sel.fields,⟨layout.plain,?_⟩,rfl⟩
     rw [sel.state]
     exact layout.slot
   have forms := construct reads.1 disp
   refine ⟨last,id,t,as,front,state,reads,l,acc,typed,kept,next,arms,forms,?_⟩
-  obtain ⟨b,built,fixed⟩ := (forms 16 1000 (by decide) (by decide)).preserves l
+  obtain ⟨b,hit,agree⟩ := (forms 5 14 (by decide) (by decide)).uniform l
   have decl := next_decl (ss := []) (e := choice steps) v
   have picked : stepActOf last .int src.next.resolved Γ true = .ok b := by
     rw [selected_block (st := last) (i := implementation [] (choice steps))
       (ss := []) (e := choice steps) (sp := ⟨112,233⟩) v (by rw [decl]; rfl)
       (by rw [decl]) layout.plain.effects]
-    exact built
+    exact hit 1000 (by decide)
   obtain ⟨i,n,p,r,_,matchNext,_,_,model,_⟩ := kept
   generalize t.model.S = S at ty i n p r matchNext model
   subst S
@@ -275,16 +269,8 @@ theorem caller (v : Valid request "demo" src) :
   unfold Stable
   rw [model]
   intro k hk
-  obtain ⟨a,hit,atK⟩ := (forms 16 k (by decide) hk).preserves l
-  refine ⟨a,hit,fun {ρ η} env => ?_⟩
-  have eq := uniqueTarget (atK env) (fixed env)
-  refine ⟨eq,fun d hd => ?_⟩
-  obtain ⟨other,tr,atD⟩ := (forms d 1000 hd (by decide)).preserves l
-  have sameStep : other = b := Except.ok.inj (tr.symm.trans built)
-  subst other
-  refine ⟨uniqueSource (atD env) (fixed env),?_⟩
-  rw [eq]
-  exact atD env
+  refine ⟨b,hit k hk,fun {ρ η} env => ⟨rfl,fun d hd => ?_⟩⟩
+  exact ⟨uniqueSource (agree d hd env) (agree 16 (by decide) env),agree d hd env⟩
 
 open SpockIR (i64min)
 

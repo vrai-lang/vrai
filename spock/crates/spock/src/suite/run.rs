@@ -33,7 +33,14 @@ use super::{
 pub(crate) enum Engine {
     /// Explicit-state search; a model that leaves types or constants unbound is proved
     /// instead, when it has anything to prove.
-    Explicit { gpu: bool, max_distinct: Option<u64>, coi: bool, por: bool, proof: ProofSettings },
+    Explicit {
+        gpu: bool,
+        max_distinct: Option<u64>,
+        max_memory_bytes: Option<u64>,
+        coi: bool,
+        por: bool,
+        proof: ProofSettings,
+    },
     /// Bounded symbolic search.
     Symbolic(SymbolicSettings),
     /// An inductive proof of every model.
@@ -45,6 +52,7 @@ pub(crate) struct ProofSettings {
     pub(crate) solver: Solver,
     pub(crate) timeout: Duration,
     pub(crate) check_vacuity: bool,
+    pub(crate) require_nonvacuity: bool,
     pub(crate) dump_smt: bool,
     /// How many steps from `init` to look for each CTI's pre-state; 0 doesn't look.
     pub(crate) triage_depth: usize,
@@ -58,6 +66,7 @@ impl Default for ProofSettings {
             solver: defaults.solver,
             timeout: defaults.timeout,
             check_vacuity: defaults.check_vacuity,
+            require_nonvacuity: false,
             dump_smt: false,
             triage_depth: 0,
         }
@@ -131,15 +140,19 @@ pub(crate) fn run(cases: &[Case], config: &RunConfig, observer: &dyn Observer) -
         .then(|| config.cache.dir.clone().or_else(Cache::default_path))
         .flatten()
         .and_then(|path| Cache::open(&path));
+    let cache_session = cache.as_ref().map(Cache::session);
     let work = |index, share| {
         let case = &cases[index];
         observer.started(index, case, share);
         let context = Context { index, case, observer };
-        let run = run_case(&context, share, config, cache.as_ref());
+        let run = run_case(&context, share, config, cache_session.as_ref());
         observer.finished(index, case, &run);
         run
     };
     let scheduled = schedule(cases.len(), config.budget, &work);
+    if let Some(session) = cache_session {
+        session.commit();
+    }
     let runs = scheduled
         .slots
         .into_iter()
@@ -222,7 +235,7 @@ fn run_case(
     context: &Context<'_>,
     workers: NonZeroUsize,
     config: &RunConfig,
-    cache: Option<&Cache>,
+    cache: Option<&spock_check::Session<'_>>,
 ) -> CaseRun {
     let case = context.case;
     let model = match &case.subject {
@@ -234,6 +247,14 @@ fn run_case(
             Ok(loaded) => loaded,
             Err(problem) => return CaseRun::not_run(problem, NotRunCause::Source),
         };
+    #[cfg(feature = "experimental-certified-run")]
+    if std::env::var_os("VRAI_CAPTURE").is_some() {
+        let input = serde_json::json!({
+            "entry": case.spec, "source": case.source.as_ref(), "root": config.root,
+            "model": model,
+        });
+        eprintln!("#273 input {input}");
+    }
     match &config.engine {
         Engine::Proof(settings) => prove(loaded, workers, settings, &config.cache, context),
         Engine::Symbolic(settings) => symbolic(loaded, settings),
@@ -248,12 +269,13 @@ fn run_case(
                 Err(problem) => CaseRun::not_run(problem, NotRunCause::Source),
             }
         }
-        Engine::Explicit { gpu, max_distinct, coi, por, .. } => {
+        Engine::Explicit { gpu, max_distinct, max_memory_bytes, coi, por, .. } => {
             let options = Options {
                 workers: workers.get(),
                 progress: config.engine_progress,
                 max_distinct: *max_distinct,
                 expected_distinct: None,
+                max_memory_bytes: *max_memory_bytes,
                 coi: *coi,
                 por: *por,
             };
@@ -271,18 +293,77 @@ fn unbound_problem(case: &Case) -> FileProblem {
     FileProblem { detail: format!("{}: {message}\n", case.spec), message, location: None }
 }
 
-fn explicit(loaded: Loaded, options: &Options, cache: Option<&Cache>, gpu: bool) -> CaseRun {
+// Ordinary local checks promise a full-state result. The engine can also search
+// a view quotient, which need not preserve the model's properties. Pure-past
+// safety already refuses views with a more specific error before search.
+pub(crate) fn view_refusal(program: &Program) -> Option<&'static str> {
+    let model = &program.model;
+    model.view.as_ref()?;
+    if model.properties.iter().any(|p| p.formula.past_safety().is_some()) {
+        return None;
+    }
+    Some("spock check doesn't check views on the full state graph")
+}
+
+fn explicit(
+    loaded: Loaded,
+    options: &Options,
+    cache: Option<&spock_check::Session<'_>>,
+    gpu: bool,
+) -> CaseRun {
+    // The strict parent selects terminal expansion and compares the full executed IR.
+    #[cfg(feature = "experimental-p2-capture")]
+    let loaded = if std::env::var_os("VRAI_CAPTURE").is_some()
+        && std::env::var_os("VRAI_P2_TERMINAL").is_some()
+        && !gpu
+        && cache.is_none()
+    {
+        match loaded.program.terminal_choice() {
+            Ok(program) => Loaded { program, ..loaded },
+            Err(_) => loaded,
+        }
+    } else {
+        loaded
+    };
+    if let Some(message) = view_refusal(&loaded.program) {
+        let problem = FileProblem {
+            message: message.to_owned(),
+            detail: format!("{}: {message}\n", loaded.program.model.name),
+            location: None,
+        };
+        return CaseRun::not_run(problem, NotRunCause::Source);
+    }
     let mut notes = Vec::new();
     let gpu_report = if gpu { check_on_gpu(&loaded.program, options, &mut notes) } else { None };
     let (report, cached) = match gpu_report {
         Some(report) => (report, false),
         None => {
-            let checked = spock_check::check(&loaded.program, options, cache);
+            let checked = spock_check::check_in(&loaded.program, options, cache);
             notes.extend(checked.source.note().map(|note| format!("spock: {note}")));
             (checked.report, matches!(checked.source, Source::Cache { .. }))
         }
     };
-    let Loaded { program, expect, warnings } = loaded;
+    let Loaded { program, expect, warnings, .. } = loaded;
+    #[cfg(feature = "experimental-certified-run")]
+    if let Ok(run) = std::env::var("VRAI_CAPTURE") {
+        // Bind the returned witness to the program actually selected by the child.
+        let observed = serde_json::json!({
+            "run": run, "model": program.model.name, "files": program.files,
+            "settings": {
+                "gpu": gpu, "workers": options.workers, "progress": options.progress,
+                "max_distinct": options.max_distinct, "expected_distinct": options.expected_distinct,
+                "max_memory_bytes": options.max_memory_bytes, "coi": options.coi, "por": options.por,
+                "backend": format!("{:?}", spock_engine::Backend::default()),
+                "cache": cache.is_some()
+            },
+            "cached": cached, "report": report,
+            "continuation": crate::certified_strict::order::has_continuation(&program),
+        });
+        eprintln!("#273 result {observed}");
+        if let Ok(ir) = serde_json::to_string(&program) {
+            eprintln!("#273 ir {ir}");
+        }
+    }
     CaseRun {
         actual: Actual::Answered {
             program: Box::new(program),
@@ -313,18 +394,20 @@ fn check_on_gpu(
     let label = gpu_label();
     match spock_gpu::check(program, options, spock_gpu::Backend::Auto) {
         Ok(spock_gpu::GpuCheckResult::Checked { report, stats, int_bits, replayed_on_cpu }) => {
-            let words = if stats.state_words == 1 { "word" } else { "words" };
-            notes.push(if replayed_on_cpu {
-                format!(
-                    "spock: checked on {label} ({} {words}, {int_bits}b ints; replayed on CPU)",
-                    stats.state_words
-                )
-            } else {
-                format!(
-                    "spock: checked on {label} ({} {words}, {int_bits}b ints, jit {:.1} ms, bfs {:.1} ms)",
-                    stats.state_words, stats.compile_ms, stats.bfs_ms
-                )
-            });
+            if !report.outcome.is_out_of_memory() {
+                let words = if stats.state_words == 1 { "word" } else { "words" };
+                notes.push(if replayed_on_cpu {
+                    format!(
+                        "spock: checked on {label} ({} {words}, {int_bits}b ints; replayed on CPU)",
+                        stats.state_words
+                    )
+                } else {
+                    format!(
+                        "spock: checked on {label} ({} {words}, {int_bits}b ints, jit {:.1} ms, bfs {:.1} ms)",
+                        stats.state_words, stats.compile_ms, stats.bfs_ms
+                    )
+                });
+            }
             Some(report)
         }
         Ok(spock_gpu::GpuCheckResult::Ineligible(why)) => {
@@ -376,6 +459,10 @@ fn prove(
     let triage = triage(&loaded.program, &report, settings, context);
     let unchecked = spock_report::prove_unchecked(&loaded.program, &report);
     let assumed = spock_report::smt_assumed(&loaded.program);
+    // Keep this independent of the SMT cache and any claimed ranking.
+    let nonvacuity = settings.require_nonvacuity.then(|| {
+        Box::new(spock_engine::nonvacuity::check(&loaded.program, workers.get(), 100_000))
+    });
     let Loaded { program, expect, .. } = loaded;
     let answer = Answer::Proved {
         report,
@@ -383,6 +470,7 @@ fn prove(
         unchecked,
         assumed,
         checked_vacuity: settings.check_vacuity,
+        nonvacuity,
     };
     CaseRun {
         actual: Actual::Answered { program: Box::new(program), expect, answer },

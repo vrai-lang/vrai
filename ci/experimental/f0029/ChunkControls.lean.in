@@ -1,0 +1,29 @@
+open SourceSem.Chunks
+
+private def states :=
+  (sourceRows capture.1.program (rawRows capture.1.answer)).getD []
+
+private def check (cover : List SourceSem.Val) :=
+  checkAt capture.1.graph capture.1.id.model cover
+
+-- The first block actually has edges leaving that block.
+theorem crossesBoundary :
+    (states.take 9).all (check states) = true ∧
+    (states.take 9).all (check (states.take 9)) = false := by
+  constructor <;> decide +kernel
+
+-- Dropping the last successor leaves a passing prefix. Only the
+-- mandatory suffix discovers the missing successor.
+theorem missingTail :
+    (states.dropLast.take 9).all (check states.dropLast) = true ∧
+    (states.dropLast.drop 9).all (check states.dropLast) = false := by
+  constructor <;> decide +kernel
+
+-- An empty schedule and an undersized final width still prove the full list.
+example : [true, true].all id = true := by run_tac scanAll #[]
+example : [true, true, true].all id = true := by run_tac scanAll #[1,1]
+
+#print axioms crossesBoundary
+#print axioms missingTail
+
+end F0029.RustSearch.Kernel

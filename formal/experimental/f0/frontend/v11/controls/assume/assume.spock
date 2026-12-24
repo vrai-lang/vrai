@@ -1,0 +1,257 @@
+// Models that check only their assumptions, and models that look like them. V11AssumeControls.lean and run.py
+// say what each one means here, and run.py compares that with the Rust engine.
+
+type Color;
+
+const N: Int;
+
+const LOW: 0..=3;
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    action stay(self) -> State {
+        self
+    }
+
+    fn small(self) -> Bool {
+        self.x < 4
+    }
+
+    fn rises(self, next: State) -> Bool {
+        self.x <= next.x
+    }
+
+    fn holds() -> Bool {
+        true
+    }
+}
+
+fn yes() -> Bool {
+    N == 4
+}
+
+fn also() -> Bool {
+    N + 1 == 5
+}
+
+fn no() -> Bool {
+    N == 5
+}
+
+fn low() -> Bool {
+    LOW <= 3
+}
+
+fn divides() -> Bool {
+    1 / (N - 4) == 0
+}
+
+fn overflows() -> Bool {
+    9223372036854775807 + N > 0
+}
+
+fn chooses() -> Bool {
+    let x = choose x in 0..N { x > N };
+    x == 0
+}
+
+fn missing() -> Bool {
+    let m = { i -> i for i in 0..N };
+    m[N] == N
+}
+
+// The left side decides, so the division is not evaluated.
+fn guarded() -> Bool {
+    N == 4 || 1 / (N - 4) == 0
+}
+
+// 2^13 subsets, past the budget of 4096. The engine has no such budget.
+fn wide() -> Bool {
+    (0..13).subsets().len() == 8192
+}
+
+// 4097 numbers, one past the budget.
+fn long() -> Bool {
+    (0..4097).len() == 4097
+}
+
+// 4096 numbers, all that the budget has.
+fn longest() -> Bool {
+    (0..4096).len() == 4096
+}
+
+fn colors() -> Bool {
+    { c for c: Color }.len() == 2
+}
+
+fn every() -> Bool {
+    all x in 0..4 { x < N }
+}
+
+fn some() -> Bool {
+    exists x in 0..4 { x + 1 == N }
+}
+
+fn takes(x: Int) -> Bool {
+    x == N
+}
+
+fn counts() -> Int {
+    N
+}
+
+model checked {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [yes, also, low, guarded, colors, longest];
+}
+
+// Two entries of one name are two assumptions.
+model repeated {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [yes, yes, also, yes];
+}
+
+model false_first {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [no, yes, divides];
+}
+
+model false_third {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [yes, also, no, yes];
+}
+
+// The second of the two decides nothing.
+model false_twice {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [yes, no, no];
+}
+
+model fault_first {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [divides, no];
+}
+
+model fault_second {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [yes, divides, yes];
+}
+
+model fault_overflow {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [overflows];
+}
+
+model fault_choose {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [yes, yes, chooses];
+}
+
+model fault_key {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [missing];
+}
+
+model past_budget {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [yes, wide, no];
+}
+
+model past_range {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [long];
+}
+
+// The one that is false comes first, so the other is not evaluated.
+model false_before_budget {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [no, wide];
+}
+
+// V11AssumeControls.lean proves these two in pieces, as wide.py does for the corpus.
+model quantified {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [every, some];
+}
+
+// Settings of a base model count. This one takes its assumptions and all but one constant.
+model derived {
+    ..checked;
+    const N = 5;
+}
+
+model derived_list {
+    ..checked;
+    assumptions = [no];
+}
+
+// Rust reads an expression that is no list as a list of one.
+model single {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = yes;
+}
+
+model expects_ok {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [yes];
+    expect = ok;
+}
+
+// No result covers this. The assumption is false whatever a suite expects.
+model expects_false {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [yes, no];
+    expect = assumption(no);
+}
+
+// A model with states has assumptions too, and those are no claim of their own.
+model with_states {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    init = State::zero;
+    next = State::stay;
+    assumptions = [yes];
+    invariants = [State::small];
+}

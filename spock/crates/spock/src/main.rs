@@ -7,31 +7,41 @@
 mod arms;
 mod cases;
 mod certificate;
+#[cfg(feature = "experimental-certified-run")]
+mod certified_strict;
+mod cloud_cmd;
 mod config;
 mod contracts;
 mod cover_walks;
+mod daemon_cmd;
+mod dst_wasm;
 mod fmt_cmd;
 mod generate;
 mod init_cmd;
 mod inputs;
-mod lint_arms;
 mod lint_cmd;
-mod lint_guard;
+mod mcp_cmd;
+mod migrate_cmd;
 mod proof_progress;
 mod prove;
 mod reach_cmd;
 mod source;
+#[cfg(feature = "experimental-source-certificate")]
+mod source_certificate;
 mod specs;
 mod suite;
+mod test_cmd;
 mod trace;
 mod types_cmd;
 mod types_rust;
+mod ui;
 mod w60;
 mod walk_cmd;
+mod x_cmd;
 
 use std::{path::PathBuf, process::ExitCode};
 
-use clap::{CommandFactory as _, Parser as _};
+use clap::Parser as _;
 use spock_engine::{Options, Outcome};
 use spock_ir::Program;
 use spock_report::{Sources, json};
@@ -66,27 +76,41 @@ enum Command {
     Init(init_cmd::Args),
     /// Check every selected model against its expectation; defaults to recursive ./spec.
     ///
-    /// --ignore-expect gives raw actual-outcome exits. --symbolic runs bounded symbolic
-    /// checking via SMT; eligible abstract models are automatically proved otherwise.
+    /// Explicit search is unreduced by default. Use --coi or --por to opt in, or --reduce
+    /// for both. --exact overrides these flags.
+    /// Use --gpu for Metal/CUDA acceleration or --symbolic for bounded SMT checking.
+    /// Abstract models are proved automatically.
     Check(CheckArgs),
+    /// Prove every selected model by induction via SMT; defaults to recursive ./spec.
+    ///
+    /// Reports obligations, counterexamples-to-induction (CTIs), and assesses each model's
+    /// expectation.
+    Prove(prove::ProveArgs),
+    /// Experimental. Run `test name { .. }` blocks against real code (WASI DST or model-driven testing).
+    ///
+    /// Defaults to recursive `./spec`. Supports `mode = dst` (universal deterministic WASI P1/P2
+    /// simulation built into `spock` for Rust, Go, Python, Ruby, TypeScript, BEAM, Zig, and C,
+    /// plus native runtimes) and `mode = drive` (closed-loop model-driven testing over
+    /// JSON stdio with automatic ddmin counterexample shrinking).
+    Test(test_cmd::TestArgs),
+    /// Validate or generate implementation traces against a `.spock` model.
+    ///
+    /// Pass `spock trace <spec> <trace>` (or `-` for stdin) to validate NDJSON traces emitted
+    /// by your test suite, or `spock trace gen <spec>` to generate valid concrete traces.
+    /// Use `spock trace drive` for streamed testing. Validation runs locally.
+    Trace(trace::TraceCommand),
+    /// Find modeling bugs and state-space bloat, with concrete fixes and verification hints.
+    Lint(lint_cmd::LintArgs),
+    /// Migrate a TLA+ (.tla + .cfg) or Quint (.qnt) spec into statically typed `.spock`.
+    ///
+    /// Infers static types (atoms, enums, Option<T>, tagged variants, ranges), normalizes
+    /// relational actions into functional Spock actions, and applies semantics-preserving
+    /// optimizations.
+    Migrate(migrate_cmd::MigrateArgs),
     /// Format .spock files; without paths, recursively format ./spec.
     ///
     /// Use --check for CI, or - to format stdin to stdout. Invalid source is never written.
     Fmt(fmt_cmd::Args),
-    /// Prove every selected model by induction; defaults to recursive ./spec.
-    ///
-    /// Reports actual obligations, CTIs and unchecked requirements, and assesses each model's
-    /// expectation. --ignore-expect preserves raw proof outcome exits.
-    Prove(prove::ProveArgs),
-    /// Check a trace of a system's run against a model of a `.spock` file (RFD0008).
-    ///
-    /// The trace is JSON lines, as `spock check --json` writes a behavior's steps, or a
-    /// behavior as `spock check` prints one. What a state of the trace leaves out is unknown,
-    /// and so is `_` (`null` in JSON). Trace check exits 0 for a match,
-    /// 12 or 13 for an invariant or property failure, 14 for divergence, 16 for missed
-    /// coverage, 17 for a mapping error, 18 for excess inconclusive refusals and 150
-    /// for errors. Streamed drive exits 16 for no seeds and 150 for a broken reply.
-    Trace(trace::TraceCommand),
     /// Emit TypeScript types for the JSON trace of a model of a `.spock` file.
     Types(types_cmd::TypesArgs),
     /// Walk a model of a `.spock` file at random: from an initial state, at most `--steps`
@@ -102,34 +126,32 @@ enum Command {
     Cases(cases::CasesArgs),
     /// Discover model-derived test opportunities; search explicitly or select one ID.
     Generate(generate::Args),
-    /// List what in a model may make its answers wrong or its search needlessly large, each
-    /// with a fix, how to verify it, and what it breaks. `--measure N` checks each suggested
-    /// change against the model, both stopped at N distinct states. Exits 0 unless the spec
-    /// doesn't load.
-    Lint(lint_cmd::LintArgs),
-    /// Removed: `spock check` runs a suite. Parsed only so that `spock test ..` is a usage
-    /// error naming its replacement, not a suite path named `test`.
-    #[command(hide = true, disable_help_flag = true)]
-    Test {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<std::ffi::OsString>,
-    },
-    /// Print spock's skill for coding agents: how to write, check and trace specs.
-    ///
-    /// It is a SKILL.md, whose name and description tell an agent when to read it. To install
-    /// it: mkdir -p ~/.agents/skills/spock && spock skill > ~/.agents/skills/spock/SKILL.md
-    Skill,
-    /// Serve the language server on standard input and output (RFD0023).
-    ///
-    /// Speaks the Language Server Protocol for editing `.spock` files: the compiler's syntax
-    /// and type diagnostics, hover, inlay hints, formatting, symbols and go to definition.
-    /// It does not model-check or prove. Standard output is the protocol, and nothing else.
+    /// Manage the local Spock daemon (warm JIT cache, file-watching pre-warmer, OOM watchdog).
+    Daemon(daemon_cmd::DaemonArgs),
+    /// Serve the Model Context Protocol (MCP) over stdio, backed by the local daemon.
+    Mcp(mcp_cmd::McpArgs),
+    /// Serve the language server (LSP) on stdin/stdout for editor integration.
     Lsp,
+    /// Print Spock's SKILL.md guide for coding agents.
+    ///
+    /// Install: mkdir -p ~/.agents/skills/spock && spock skill > ~/.agents/skills/spock/SKILL.md
+    Skill,
+    /// Developer and diagnostic utilities (IR inspection, TS trace types, SMT dumps, host memory).
+    #[command(hide = true)]
+    X(x_cmd::XArgs),
+    /// Connect to and manage a remote `spock cloud` deployment.
+    #[command(hide = true)]
+    Cloud(cloud_cmd::CloudArgs),
 }
 
 /// What `spock check --cover` covers.
-#[derive(clap::ValueEnum, Clone, Copy)]
+#[derive(clap::ValueEnum, Clone, Copy, PartialEq, Eq)]
 enum Cover {
+    /// Experimental ordered ghost predicates. Requires --experimental-history-goals.
+    #[cfg(feature = "experimental-history-goals")]
+    History,
+    /// Experimental whole-action refusals. Requires --experimental-negated-guards.
+    NegatedGuards,
     /// Each guard of each action of `next` (`require`s, a conjunction's parts apart): a
     /// state where that guard alone disables an input (RFD0016). Unproven: the testbed eval
     /// (3c and its addendum) had too few targets to show its witnesses find bugs sooner than
@@ -143,25 +165,67 @@ enum Cover {
     Writes,
 }
 
+#[cfg(feature = "experimental-history-goals")]
+#[derive(clap::Args)]
+struct HistoryArgs {
+    /// Experimental. Enable --cover history for the model's ordered ghost predicates.
+    #[arg(long, requires = "cover")]
+    experimental_history_goals: bool,
+    /// Experimental. Maximum distinct witnesses retained per history stage (default 8).
+    #[arg(long, value_name = "K", requires = "experimental_history_goals")]
+    history_seeds: Option<std::num::NonZeroUsize>,
+    /// Experimental. Distinct-state budget per stage, checked between levels (defaults to --max-distinct).
+    #[arg(long, value_name = "N", requires = "experimental_history_goals")]
+    history_stage_max_distinct: Option<std::num::NonZeroU64>,
+}
+
 #[derive(clap::Args)]
 #[cfg_attr(feature = "experimental-diagnostics", command(group(
     clap::ArgGroup::new("diagnostic_output")
         .args(["diagnostics", "diagnostics_json"])
         .multiple(true)
-        .conflicts_with_all(["arms", "cover", "certificate", "ir", "ir_json", "symbolic"])
+        .conflicts_with_all(["arms", "cover", "certificate", "ir", "ir_json", "symbolic", "contract_feasibility"])
 )))]
 struct CheckArgs {
+    /// Experimental unsigned Lean source safety check. Requires one file and --model.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long)]
+    experimental_source_certificate: bool,
+    /// Consent to state safety with explicitly reported exclusions.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, requires = "experimental_source_certificate")]
+    experimental_allow_projection: bool,
+    /// Maximum states of a replayed closure and of a search in Lean. More than 2000, the default,
+    /// has no effect.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..))]
+    experimental_source_limit: Option<u32>,
+    /// Untrusted v1.1 certificate, or a report of `spock check --json` with a trace, for the
+    /// kernel to replay instead of searching.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, value_name = "FILE", requires = "experimental_source_certificate")]
+    experimental_source_hint: Option<std::path::PathBuf>,
     #[command(flatten)]
     suite: suite::SuiteArgs,
-    /// Experimental: enumerate contract admissions for one model (no state search).
-    #[arg(long, conflicts_with_all = ["symbolic", "gpu", "cover", "arms", "ir", "ir_json",
+    /// Experimental: check one local file and model, then certify the actual result with Lean.
+    #[cfg(feature = "experimental-certified-run")]
+    #[arg(long)]
+    experimental_certified_run: bool,
+    /// Experimental: with --experimental-certified-run, exit 0 only for a complete, accepted
+    /// certificate (1 certified violation, 15 incomplete, 150 any evidence failure).
+    #[cfg(feature = "experimental-certified-run")]
+    #[arg(long, requires = "experimental_certified_run")]
+    experimental_require_certification: bool,
+    /// Enumerate admitted byte inputs for one model instead of searching states.
+    #[arg(long, alias = "experimental-contract-feasibility",
+        conflicts_with_all = ["symbolic", "gpu", "cover", "arms", "ir", "ir_json",
         "certificate", "json", "quiet", "filter", "max_distinct", "coi", "por", "reduce"])]
-    experimental_contract_feasibility: bool,
-    /// Experimental: also check the body and postcondition on each admitted input.
-    #[arg(long, requires = "experimental_contract_feasibility")]
-    experimental_contract_provider: bool,
-    /// Experimental: check the first N byte inputs (0..=256).
-    #[arg(long, requires = "experimental_contract_feasibility", value_parser = clap::value_parser!(u16).range(0..=256))]
+    contract_feasibility: bool,
+    /// With --contract-feasibility, check the body and postcondition on each admitted input.
+    #[arg(long, alias = "experimental-contract-provider", requires = "contract_feasibility")]
+    contract_provider: bool,
+    /// Check the first N byte inputs (0..=256). A partial pass is inconclusive.
+    #[arg(long, requires = "contract_feasibility", value_parser = clap::value_parser!(u16).range(0..=256))]
     contract_limit: Option<u16>,
     /// After a check that passes, write a certificate that the model refines one of its
     /// `refines` specs to FILE (F0014): the reachable graph, each state's image, and a ranking
@@ -178,33 +242,38 @@ struct CheckArgs {
     refinement: usize,
     #[command(flatten)]
     config: config::Args,
+    #[command(flatten)]
+    cloud: cloud_cmd::CloudTargetArgs,
     /// Stop with an error once N distinct states are found.
     #[arg(long, value_name = "N")]
     max_distinct: Option<u64>,
     /// Print the selected models' IR instead of checking them.
     #[arg(long, conflicts_with_all = ["json", "quiet"])]
     ir: bool,
-    /// Run GPU-accelerated bit-packed exact-state model checking when eligible (RFD0010),
-    /// falling back to the CPU engine otherwise.
+    /// Stop cleanly with "Out of available memory" if memory exceeds SIZE (e.g. `16G`, `4096M`,
+    /// `75%`; host available-RAM safety reserve is always enforced).
+    #[arg(long, value_name = "SIZE")]
+    max_memory: Option<String>,
+    /// Run GPU-accelerated bit-packed model checking when eligible, falling back to CPU.
     #[arg(long, conflicts_with_all = ["symbolic", "no_gpu"])]
     gpu: bool,
     /// Use CPU checking even when spock.toml requests GPU acceleration.
     #[arg(long)]
     no_gpu: bool,
-    /// Run bounded symbolic model checking via SMT instead of explicit-state search (RFD0009).
+    /// Run bounded symbolic model checking via SMT instead of explicit-state search.
     #[arg(long)]
     symbolic: bool,
-    /// Maximum step depth for `--symbolic` [default: 10].
+    /// Maximum step depth for `--symbolic`.
     #[arg(long, value_name = "N", default_value_t = 10)]
     depth: usize,
     /// SMT solver for `--symbolic` (`z3` or `cvc5`).
     #[arg(long, value_enum, default_value_t = prove::SolverArg::Z3)]
     solver: prove::SolverArg,
-    /// Per-query solver timeout in seconds for `--symbolic` [default: 30].
+    /// Per-query solver timeout in seconds for `--symbolic`.
     #[arg(long, value_name = "SECS", default_value_t = 30)]
     timeout: u64,
     /// Print the SMT-LIB2 transcript when running `--symbolic`.
-    #[arg(long)]
+    #[arg(long, hide = true)]
     dump_smt: bool,
     /// After a check that passes, find a shortest behavior to each goal of the families
     /// listed, inputs for implementation tests (RFD0016), and list the actions no reachable
@@ -221,6 +290,12 @@ struct CheckArgs {
         conflicts_with_all = ["symbolic", "gpu"]
     )]
     cover: Vec<Cover>,
+    #[cfg(feature = "experimental-history-goals")]
+    #[command(flatten)]
+    history: HistoryArgs,
+    /// Experimental. Allow --cover negated-guards to search for concrete model refusals.
+    #[arg(long, requires = "cover")]
+    experimental_negated_guards: bool,
     /// With `--cover`, write each reached goal's case to DIR as `<goal id>.json`: its
     /// inputs, each expected taken or refused, for implementation tests; and the manifest
     /// `goals.json`, every goal with its status and case. A case already there is never
@@ -287,14 +362,36 @@ struct CheckArgs {
     /// Shorthand enabling both `--coi` and `--por` state-space reductions.
     #[arg(long, conflicts_with = "symbolic")]
     reduce: bool,
+    /// Keep explicit search unreduced (the default), overriding --coi, --por and --reduce.
+    #[arg(long, conflicts_with = "symbolic")]
+    exact: bool,
+    /// Disable Cone-of-Influence dead-field projection.
+    #[arg(long, hide = true, conflicts_with = "symbolic")]
+    no_coi: bool,
+    /// Disable BFS Ample-Set Partial-Order Reduction.
+    #[arg(long, hide = true, conflicts_with = "symbolic")]
+    no_por: bool,
+}
+
+impl CheckArgs {
+    /// Return (COI, POR). Each negative flag overrides only its own reduction.
+    fn reductions(&self) -> (bool, bool) {
+        let coi = (self.coi || self.reduce) && !self.no_coi && !self.exact;
+        let por = (self.por || self.reduce) && !self.no_por && !self.exact;
+        (coi, por)
+    }
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    #[cfg(feature = "experimental-compat-profile")]
+    eprintln!(
+        "warning: experimental upstream-compatible profile; struct patterns in `let` are admitted \
+         and execution under it is unverified"
+    );
     match cli.command {
         Some(Command::Init(args)) => init_cmd::run(args),
         Some(Command::Check(args)) => check(args),
-        Some(Command::Fmt(args)) => fmt_cmd::run(args),
         Some(Command::Prove(args)) => prove::run(args),
         Some(Command::Trace(args)) => trace::command(args),
         Some(Command::Types(args)) => types_cmd::run(args),
@@ -303,24 +400,20 @@ fn main() -> ExitCode {
         Some(Command::Lint(args)) => lint_cmd::run(args),
         Some(Command::Cases(args)) => cases::run(args),
         Some(Command::Generate(args)) => generate::run(args),
-        Some(Command::Test { .. }) => removed_test(),
+        Some(Command::Test(args)) => test_cmd::run(args),
+        Some(Command::Migrate(args)) => migrate_cmd::run(args),
+        Some(Command::Fmt(args)) => fmt_cmd::run(args),
+        Some(Command::Daemon(args)) => daemon_cmd::run(args),
+        Some(Command::Mcp(args)) => mcp_cmd::run(args),
+        Some(Command::Lsp) => spock_lsp::serve_stdio(),
         Some(Command::Skill) => {
             print!("{SKILL}");
             ExitCode::SUCCESS
         }
-        Some(Command::Lsp) => spock_lsp::serve_stdio(),
+        Some(Command::X(args)) => x_cmd::run(args),
+        Some(Command::Cloud(args)) => cloud_cmd::run(args),
         None => check(cli.check),
     }
-}
-
-/// `spock test` is gone (docs/migration.md): exit 2 with a usage error naming `spock check`.
-fn removed_test() -> ExitCode {
-    Cli::command()
-        .error(
-            clap::error::ErrorKind::InvalidSubcommand,
-            "`spock test` was removed; run `spock check` with the same arguments",
-        )
-        .exit()
 }
 
 /// A spec that didn't load: what to print for people, and the first error, for a report.
@@ -342,13 +435,24 @@ fn load_with_root(
     spec: &str,
     model: Option<&str>,
     root: Option<&std::path::Path>,
+    color: bool,
 ) -> Result<(String, Program), NotLoaded> {
-    load_with(spec, model, root, spock_types::Constants::Bound)
+    let mode = LoadMode::Ordinary(spock_types::Constants::Bound);
+    load_mode_with_color(spec, model, root, mode, color)
+        .map(|(source, program, _)| (source, program))
 }
 
 /// Prints a loaded model's warnings (a `symmetry` the code may break) to stderr.
 fn print_warnings(warnings: &[spock_types::Warning], spec: &str, source: &str) {
-    let color = in_color(&std::io::stderr());
+    print_warnings_with_color(warnings, spec, source, in_color(&std::io::stderr()));
+}
+
+fn print_warnings_with_color(
+    warnings: &[spock_types::Warning],
+    spec: &str,
+    source: &str,
+    color: bool,
+) {
     for warning in warnings {
         let one = std::slice::from_ref(&warning.diagnostic);
         eprint!("{}", spock_report::diagnostics(one, spec, source, color));
@@ -405,19 +509,37 @@ fn load_mode(
     root: Option<&std::path::Path>,
     mode: LoadMode,
 ) -> Result<(String, Program, Vec<spock_types::Contract>), NotLoaded> {
+    load_mode_with_color(spec, model, root, mode, in_color(&std::io::stderr()))
+}
+
+// RFD0020 infers imports from the invocation path, before resolving links.
+fn source_root(
+    spec: &str,
+    root: Option<&std::path::Path>,
+) -> Result<spock_types::SourceRoot, spock_types::SourceRootError> {
+    match root {
+        Some(dir) => Ok(spock_types::SourceRoot::new(dir)),
+        None => spock_types::SourceRoot::infer_on_disk(spec),
+    }
+}
+
+fn load_mode_with_color(
+    spec: &str,
+    model: Option<&str>,
+    root: Option<&std::path::Path>,
+    mode: LoadMode,
+    color: bool,
+) -> Result<(String, Program, Vec<spock_types::Contract>), NotLoaded> {
     let source = std::fs::read_to_string(spec).map_err(|err| NotLoaded {
         text: format!("{spec}: {err}\n"),
         message: err.to_string(),
         location: None,
     })?;
-    let root = match root {
-        Some(dir) => spock_types::SourceRoot::new(dir),
-        None => spock_types::SourceRoot::infer_on_disk(spec).map_err(|error| NotLoaded {
-            text: format!("{spec}: {error}\n"),
-            message: error.to_string(),
-            location: None,
-        })?,
-    };
+    let root = source_root(spec, root).map_err(|error| NotLoaded {
+        text: format!("{spec}: {error}\n"),
+        message: error.to_string(),
+        location: None,
+    })?;
     let entry =
         spock_types::Entry { path: spec, source: &source, root: &root, files: &spock_report::Disk };
     let loaded = match mode {
@@ -428,12 +550,12 @@ fn load_mode(
     };
     let diagnostics = match loaded {
         Ok((loaded, contracts)) => {
-            print_warnings(&loaded.warnings, spec, &source);
+            print_warnings_with_color(&loaded.warnings, spec, &source, color);
             return Ok((source, loaded.program, contracts));
         }
         Err(diagnostics) => diagnostics,
     };
-    let text = spock_report::diagnostics(&diagnostics, spec, &source, in_color(&std::io::stderr()));
+    let text = spock_report::diagnostics(&diagnostics, spec, &source, color);
     // A report has one outcome, the first error; the text has every one.
     let Some(first) = diagnostics.first() else {
         return Err(NotLoaded {
@@ -451,19 +573,102 @@ fn load_mode(
     Err(NotLoaded { text, message: first.message.clone(), location })
 }
 
+#[cfg(feature = "experimental-certified-run")]
+fn certified_run() -> ExitCode {
+    let result = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new("python3")
+            .args(["-I", "-B", "-c", include_str!("certified_run.py")])
+            .arg(exe)
+            .args(std::env::args_os().skip(1))
+            .status()
+    });
+    if let Ok(status) = &result
+        && let Some(code) = status.code().and_then(|n| u8::try_from(n).ok())
+    {
+        return ExitCode::from(code);
+    }
+    eprintln!("uncertified: collector failed {result:?}");
+    ExitCode::FAILURE
+}
+
 fn check(args: CheckArgs) -> ExitCode {
+    #[cfg(feature = "experimental-source-certificate")]
+    if args.experimental_source_certificate {
+        return source_certificate::run(&args);
+    }
+    #[cfg(feature = "experimental-certified-run")]
+    if args.experimental_certified_run {
+        #[cfg(feature = "experimental-rust-evidence")]
+        if args.experimental_require_certification {
+            return certified_strict::search::run(
+                &args.suite.paths,
+                args.suite.model.as_deref(),
+                args.suite.root.as_deref(),
+            );
+        }
+        if args.experimental_require_certification {
+            return certified_strict::run(
+                &args.suite.paths,
+                args.suite.model.as_deref(),
+                args.suite.root.as_deref(),
+            );
+        }
+        return certified_run();
+    }
+    #[cfg(feature = "experimental-history-goals")]
+    {
+        if args.cover.contains(&Cover::History) {
+            if !args.history.experimental_history_goals {
+                eprintln!("error: --cover history requires --experimental-history-goals");
+                return ExitCode::from(2);
+            }
+            if args.walk_seed.is_some() || args.walk_seeds.is_some() || args.walk_plans.is_some() {
+                eprintln!("error: --cover history does not support walks");
+                return ExitCode::from(2);
+            }
+        } else if args.history.experimental_history_goals {
+            eprintln!("error: --experimental-history-goals requires --cover history");
+            return ExitCode::from(2);
+        }
+    }
+    if args.cover.contains(&Cover::NegatedGuards) {
+        if !args.experimental_negated_guards {
+            eprintln!("error: --cover negated-guards requires --experimental-negated-guards");
+            return ExitCode::from(2);
+        }
+        if args.walk_seed.is_some() || args.walk_seeds.is_some() || args.walk_plans.is_some() {
+            eprintln!("error: --cover negated-guards does not support walks");
+            return ExitCode::from(2);
+        }
+    }
     let defaults = match config::load(&args.config) {
         Ok(defaults) => defaults,
         Err(error) => {
-            eprintln!("error: {error}");
+            if args.suite.json {
+                eprintln!("{}", json_stderr_error(&error.to_string()));
+            } else {
+                eprintln!("error: {error}");
+            }
             return ExitCode::from(SPEC_ERROR);
         }
     };
-    if args.experimental_contract_feasibility {
+    // Fork-only checks have no cloud request representation. A saved default
+    // must not turn them into an ordinary remote check.
+    if args.cloud.cloud
+        && (args.contract_feasibility
+            || !args.cover.is_empty()
+            || args.arms
+            || args.certificate.is_some()
+            || args.ir_json.is_some()
+            || args.ir)
+    {
+        return check_target_error(args.suite.json);
+    }
+    if args.contract_feasibility {
         return contracts::check(
             args.suite,
             args.contract_limit.unwrap_or(256),
-            args.experimental_contract_provider,
+            args.contract_provider,
         );
     }
     if !args.cover.is_empty() || args.arms || args.certificate.is_some() || args.ir_json.is_some() {
@@ -473,6 +678,42 @@ fn check(args: CheckArgs) -> ExitCode {
     if args.ir {
         return suite::inspect(args.suite, args.symbolic);
     }
+
+    match args.suite.resolve_target(args.cloud) {
+        Ok(cloud_cmd::Target::Cloud(cfg)) => {
+            if args.max_memory.is_some() {
+                return check_target_error(args.suite.json);
+            }
+            let (coi, por) = args.reductions();
+            return cloud_cmd::execute_check(
+                &cfg,
+                &args.suite,
+                cloud_cmd::CloudCheckOptions {
+                    max_distinct: args.max_distinct.or(defaults.max_distinct),
+                    symbolic: args.symbolic,
+                    depth: args.depth,
+                    solver: args.solver.as_str(),
+                    timeout: args.timeout,
+                    dump_smt: args.dump_smt,
+                    coi,
+                    por,
+                },
+            );
+        }
+        Ok(cloud_cmd::Target::Local) => {}
+        Err(error) => {
+            if args.suite.json {
+                eprintln!("{}", json_stderr_error(&error));
+            } else {
+                eprintln!("error: {error}");
+            }
+            return ExitCode::from(SPEC_ERROR);
+        }
+    }
+    let max_memory_bytes = match check_memory_limit(args.max_memory.as_deref(), args.suite.json) {
+        Ok(limit) => limit,
+        Err(exit) => return exit,
+    };
     let engine = if args.symbolic {
         suite::run::Engine::Symbolic(suite::run::SymbolicSettings {
             solver: args.solver.into(),
@@ -481,15 +722,38 @@ fn check(args: CheckArgs) -> ExitCode {
             dump_smt: args.dump_smt,
         })
     } else {
+        let (coi, por) = args.reductions();
         suite::run::Engine::Explicit {
             gpu: defaults.gpu(args.gpu, args.no_gpu, args.symbolic),
             max_distinct: args.max_distinct.or(defaults.max_distinct),
-            coi: args.coi || args.reduce,
-            por: args.por || args.reduce,
+            max_memory_bytes,
+            coi,
+            por,
             proof: suite::run::ProofSettings::default(),
         }
     };
     suite::execute(args.suite, engine, suite::CommandKind::Check)
+}
+
+fn check_target_error(json: bool) -> ExitCode {
+    let message = "this check requires local execution. Use --local instead of --cloud";
+    if json {
+        eprintln!("{}", json_stderr_error(message));
+    } else {
+        eprintln!("error: {message}");
+    }
+    ExitCode::from(SPEC_ERROR)
+}
+
+fn check_memory_limit(raw: Option<&str>, json: bool) -> Result<Option<u64>, ExitCode> {
+    raw.map(spock_engine::memory::parse_size).transpose().map_err(|error| {
+        if json {
+            eprintln!("{}", json_stderr_error(&error));
+        } else {
+            eprintln!("error: invalid --max-memory: {error}");
+        }
+        ExitCode::from(SPEC_ERROR)
+    })
 }
 
 /// `spock check --cover` and `--arms`: one model of one file, with raw exit codes. These
@@ -504,16 +768,6 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
     let Some(spec) = spec.to_str() else {
         eprintln!("spock check: the path isn't UTF-8");
         return ExitCode::from(SPEC_ERROR);
-    };
-    let defaults = Options::default();
-    let options = Options {
-        workers: suite.workers.map_or(defaults.workers, |n| n as usize),
-        progress: true,
-        max_distinct,
-        expected_distinct: None,
-        // `--cover`, `--arms` and `--certificate` search the model whole.
-        coi: false,
-        por: false,
     };
     let loaded = load_with(
         spec,
@@ -536,11 +790,22 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
     if let Some(path) = &args.ir_json {
         return certificate::ir_json(&program, path);
     }
-    if let Some(path) = &args.certificate {
-        return certificate::run(spec, &source, &program, &options, args.refinement, path);
-    }
+    let max_memory_bytes = match check_memory_limit(args.max_memory.as_deref(), suite.json) {
+        Ok(limit) => limit,
+        Err(exit) => return exit,
+    };
+    let defaults = Options::default();
+    let options = Options {
+        workers: suite.workers.map_or(defaults.workers, |n| n as usize),
+        progress: true,
+        max_distinct,
+        expected_distinct: None,
+        max_memory_bytes,
+        // `--cover`, `--arms` and `--certificate` search the model whole.
+        coi: false,
+        por: false,
+    };
     if !args.cover.is_empty() {
-        let cases = args.cases.as_deref();
         if args.walk_brief && args.walk_seed.is_some() {
             eprintln!("spock check: --walk-brief is for --walk-seeds and --walk-plans");
             return ExitCode::from(SPEC_ERROR);
@@ -568,7 +833,31 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
             };
             return cover_walks::run(spec, &source, &program, &options, &cover, &walks, out);
         }
-        return check_cover(spec, &source, &program, &options, &args.cover, cases, suite.json);
+    }
+    // Unlike IR export and sampled walks, each remaining mode prints a model verdict.
+    if let Some(message) = suite::run::view_refusal(&program) {
+        if suite.json {
+            println!("{}", json::spec_error(spec, Some(&program.model.name), message, None));
+        }
+        eprintln!("{message}");
+        return ExitCode::from(SPEC_ERROR);
+    }
+    if let Some(path) = &args.certificate {
+        return certificate::run(spec, &source, &program, &options, args.refinement, path);
+    }
+    if !args.cover.is_empty() {
+        let cases = args.cases.as_deref();
+        return check_cover(
+            spec,
+            &source,
+            &program,
+            &options,
+            &args.cover,
+            cases,
+            &suite,
+            #[cfg(feature = "experimental-history-goals")]
+            &args.history,
+        );
     }
     check_arms(spec, &source, &program, &options, suite.json)
 }
@@ -618,12 +907,29 @@ fn check_cover(
     options: &Options,
     cover: &[Cover],
     cases: Option<&std::path::Path>,
-    json_out: bool,
+    suite: &suite::SuiteArgs,
+    #[cfg(feature = "experimental-history-goals")] history: &HistoryArgs,
 ) -> ExitCode {
-    use spock_engine::cover::Family;
     let families = families(cover);
     let started = std::time::Instant::now();
-    let searched = spock_engine::cover::cover(program, options, &families);
+    let negated = cover.contains(&Cover::NegatedGuards);
+    #[cfg(feature = "experimental-history-goals")]
+    let searched = spock_engine::cover::with_history_budget(
+        program,
+        options,
+        &families,
+        negated,
+        history
+            .history_seeds
+            .unwrap_or(std::num::NonZeroUsize::new(8).unwrap_or(std::num::NonZeroUsize::MIN)),
+        history.history_stage_max_distinct.map(|n| n.get()).or(options.max_distinct),
+    );
+    #[cfg(not(feature = "experimental-history-goals"))]
+    let searched = if negated {
+        spock_engine::cover::negated_guards::cover(program, options, &families)
+    } else {
+        spock_engine::cover::cover(program, options, &families)
+    };
     let (report, covered) = match searched {
         // The goals' search failed: report it, as a failed check, with no coverage.
         (_, Some(spock_engine::cover::Covered { failure: Some(failed), .. })) => (failed, None),
@@ -640,17 +946,19 @@ fn check_cover(
             return ExitCode::from(SPEC_ERROR);
         }
     };
+    #[cfg(feature = "experimental-history-goals")]
+    let history_budget = covered.as_ref().and_then(|c| c.history.as_ref()).is_some_and(|stages| {
+        stages.iter().any(|s| {
+            s.distinct > 0 && matches!(s.status, spock_engine::Status::BudgetExhausted { .. })
+        })
+    });
     let mut written = None;
     if let (Some(dir), Some(c)) = (cases, &covered) {
-        let names: Vec<&str> = families
-            .iter()
-            .map(|f| match f {
-                Family::Actions => "action",
-                Family::Guards => "guard",
-                Family::Writes => "write",
-            })
-            .collect();
-        match cases::write(dir, spec, &program.model.name, &names, &value["coverage"]) {
+        let mut names: Vec<&str> = families.iter().map(|f| f.case_name()).collect();
+        if negated {
+            names.push("negated_guard");
+        }
+        match cases::write(dir, spec, suite.root.as_deref(), program, &names, &value["coverage"]) {
             Ok(w) => {
                 // A goal the budget didn't reach has no case yet; a larger budget adds it.
                 let missed = count_status(&value["coverage"], "budget_exhausted");
@@ -663,7 +971,7 @@ fn check_cover(
             }
         }
     }
-    if json_out {
+    if suite.json {
         if let (Some(w), Some(dir), Some(cov)) =
             (&written, cases, value.get_mut("coverage").and_then(|c| c.as_object_mut()))
         {
@@ -672,6 +980,27 @@ fn check_cover(
         println!("{}", serde_json::to_string(&value).expect("a report is JSON"));
     } else {
         print!("{}", cover_text(&sources, &report, covered.as_ref()));
+        if let Some(goals) = value["coverage"]["negated_guards"].as_array() {
+            let reached = goals.iter().filter(|g| g["status"] == "reached").count();
+            println!("experimental negated guards: {reached} of {} reached", goals.len());
+            for goal in goals {
+                let action = goal["action"].as_str().unwrap_or_default();
+                let status = goal["status"].as_str().unwrap_or_default();
+                print!("  {action}: {status}");
+                if let Some(reason) = goal["reason"].as_str() {
+                    print!(" ({reason})");
+                } else if let Some(depth) = goal["searched_depth"].as_u64() {
+                    print!(" (searched depth {depth})");
+                } else if let Some(trace) = goal["trace"].as_array() {
+                    print!(
+                        " (refused {} after {} steps)",
+                        goal["probe"]["args"],
+                        trace.len().saturating_sub(1)
+                    );
+                }
+                println!();
+            }
+        }
     }
     if let Some(w) = written.as_ref().filter(|w| !w.conflicts.is_empty()) {
         eprintln!(
@@ -684,17 +1013,24 @@ fn check_cover(
         );
         return ExitCode::from(cases::CASE_CONFLICT);
     }
+    #[cfg(feature = "experimental-history-goals")]
+    if history_budget && report.outcome == Outcome::Ok {
+        return ExitCode::from(20);
+    }
     ExitCode::from(u8::try_from(report.outcome.exit_code()).unwrap_or(SPEC_ERROR))
 }
 
-/// The families `--cover` asks for, in order, each once.
+/// Legacy families in engine order. Experimental refusals use a separate entry point.
 fn families(cover: &[Cover]) -> Vec<spock_engine::cover::Family> {
     use spock_engine::cover::Family;
     let mut families: Vec<Family> = cover
         .iter()
-        .map(|c| match c {
-            Cover::Guards => Family::Guards,
-            Cover::Writes => Family::Writes,
+        .filter_map(|c| match c {
+            #[cfg(feature = "experimental-history-goals")]
+            Cover::History => Some(Family::History),
+            Cover::Guards => Some(Family::Guards),
+            Cover::Writes => Some(Family::Writes),
+            Cover::NegatedGuards => None,
         })
         .collect();
     families.sort();
@@ -751,13 +1087,33 @@ fn cover_value(
             let text = json::writes_report(spec, program, report, actions, &entries, None);
             cov.insert("writes".into(), family(text, "writes"));
         }
+        if let Some(goals) = &c.negated_guards {
+            let mut entries = Vec::new();
+            for goal in goals {
+                let mut conditions = Vec::new();
+                for &span in &goal.spans {
+                    let condition = require_text(sources, span)
+                        .ok_or("missing source text for negated guard identity")?;
+                    conditions.push(serde_json::json!({
+                        "condition": condition, "at": span_location(sources, span)
+                    }));
+                }
+                entries.push(json::negated_guard(program, goal, conditions));
+            }
+            cov.insert("negated_guards".into(), entries.into());
+        }
+        #[cfg(feature = "experimental-history-goals")]
+        if let Some(stages) = &c.history {
+            cov.insert("history_searches".into(), c.history_searches.into());
+            cov.insert("history".into(), json::history(sources, stages)?.into());
+        }
         cov.insert("searches".into(), c.searches.into());
         cov.insert("seconds".into(), cover_seconds.into());
         cov.insert("truncated".into(), truncated_json(program, &c.truncated));
         let unsupported: Vec<serde_json::Value> = c
             .unsupported
             .iter()
-            .map(|(f, why)| serde_json::json!({"family": family_key(*f), "reason": why.as_str()}))
+            .map(|(f, why)| serde_json::json!({"family": f.report_key(), "reason": why.as_str()}))
             .collect();
         cov.insert("unsupported".into(), unsupported.into());
     }
@@ -790,32 +1146,49 @@ fn cover_text(
         for t in &c.truncated {
             let _ = writeln!(text, "{}", truncated_text(program, t));
         }
-        for (f, _) in &c.unsupported {
+        #[cfg(feature = "experimental-history-goals")]
+        if let Some(stages) = &c.history {
+            let reached = stages.iter().filter(|s| !s.witnesses.is_empty()).count();
+            let _ = writeln!(text, "experimental history: {reached} of {} reached", stages.len());
+            for s in stages {
+                let _ = writeln!(
+                    text,
+                    "  {}. {}: {} (depth {}, {} seeds, {} states, {} projected)",
+                    s.stage,
+                    s.goal.name,
+                    s.status.as_str(),
+                    s.depth,
+                    s.seeds.len(),
+                    s.distinct,
+                    s.projected_distinct
+                );
+            }
+        }
+        for (f, reason) in &c.unsupported {
+            if *reason != spock_engine::cover::Unsupported::StepConstraints {
+                let _ = writeln!(
+                    text,
+                    "coverage: {} unsupported under {}",
+                    f.report_key(),
+                    reason.as_str()
+                );
+                continue;
+            }
             let _ = writeln!(
                 text,
                 "coverage: {} unsupported under step constraints: a taken input's step \
                  isn't checked against them yet (F0005)",
-                family_key(*f)
+                f.report_key()
             );
         }
     }
     text
 }
 
-/// A family's key in a coverage report.
-fn family_key(f: spock_engine::cover::Family) -> &'static str {
-    use spock_engine::cover::Family;
-    match f {
-        Family::Actions => "actions",
-        Family::Guards => "guards",
-        Family::Writes => "writes",
-    }
-}
-
 /// How many goals of every family in a coverage report have `status`, with the actions
 /// the budget left unreached.
 fn count_status(coverage: &serde_json::Value, status: &str) -> usize {
-    let goals = ["guards", "writes"]
+    let goals = ["guards", "writes", "negated_guards", "history"]
         .iter()
         .flat_map(|k| coverage[*k].as_array().into_iter().flatten())
         .filter(|g| g["status"] == status)
@@ -1000,4 +1373,90 @@ fn in_color(stream: &impl std::io::IsTerminal) -> bool {
 
 fn location(path: &str, source: &str, span: Span) -> json::Location {
     json::Location::at(path, source, span.lo)
+}
+
+/// Structured single-line JSON records emitted on stderr when `--json` is active, so callers
+/// that merge stdout and stderr (such as BEAM ports) still receive valid JSON lines.
+pub(crate) fn json_stderr_error(message: &str) -> String {
+    serde_json::json!({
+        "version": 1,
+        "kind": "error",
+        "message": message,
+    })
+    .to_string()
+}
+
+pub(crate) fn json_stderr_note(spec: &str, model: Option<&str>, message: &str) -> String {
+    serde_json::json!({
+        "version": 1,
+        "kind": "note",
+        "spec": spec,
+        "model": model,
+        "message": message,
+    })
+    .to_string()
+}
+
+pub(crate) fn json_stderr_diagnostic(
+    spec: &str,
+    model: Option<&str>,
+    message: &str,
+    detail: &str,
+) -> String {
+    serde_json::json!({
+        "version": 1,
+        "kind": "diagnostic",
+        "spec": spec,
+        "model": model,
+        "message": message,
+        "detail": detail,
+    })
+    .to_string()
+}
+
+#[cfg(test)]
+mod reduction_tests {
+    use super::{Cli, Command};
+    use clap::{Parser as _, error::ErrorKind};
+
+    #[test]
+    fn bare_and_check_require_explicit_reductions() {
+        for prefix in [&["spock"][..], &["spock", "check"]] {
+            for (flags, expected) in [
+                (&[][..], (false, false)),
+                (&["--exact"], (false, false)),
+                (&["--no-coi"], (false, false)),
+                (&["--no-por"], (false, false)),
+                (&["--coi"], (true, false)),
+                (&["--por"], (false, true)),
+                (&["--reduce"], (true, true)),
+                (&["--coi", "--por"], (true, true)),
+                (&["--coi", "--no-coi"], (false, false)),
+                (&["--no-por", "--por"], (false, false)),
+                (&["--reduce", "--no-coi"], (false, true)),
+                (&["--no-por", "--reduce"], (true, false)),
+                (&["--reduce", "--exact"], (false, false)),
+                (&["--exact", "--coi", "--por"], (false, false)),
+            ] {
+                let argv = [prefix, flags].concat();
+                let cli = Cli::try_parse_from(&argv).unwrap();
+                let args = match cli.command {
+                    Some(Command::Check(args)) => args,
+                    None => cli.check,
+                    _ => panic!("unexpected command for {argv:?}"),
+                };
+                assert_eq!(args.reductions(), expected, "{argv:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn reduction_flags_are_incompatible_with_symbolic_search() {
+        for flag in ["--coi", "--por", "--reduce", "--no-coi", "--no-por", "--exact"] {
+            let Err(error) = Cli::try_parse_from(["spock", "check", "--symbolic", flag]) else {
+                panic!("accepted --symbolic with {flag}");
+            };
+            assert_eq!(error.kind(), ErrorKind::ArgumentConflict, "{flag}");
+        }
+    }
 }

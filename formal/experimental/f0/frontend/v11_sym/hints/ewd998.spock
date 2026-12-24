@@ -1,0 +1,52 @@
+impl State {
+    // Follows from `inv`, `type_ok`, `qb` and the constraint. Stated for each number by itself, it shows
+    // without a case that no sum overflows.
+    fn ranged(self) -> Bool {
+        all i: Node { self.counter[i] >= 0 - (N - 1) * 3 }
+            && self.token.q >= 0 - (N - 1) * (N - 1) * 3
+            && self.token.q <= (N - 1) * 3
+    }
+
+    // The token is at k, and none of P2, P3 and P4 holds.
+    fn quiet(self, k: Node) -> Bool {
+        self.token.pos == k
+            && self.token.color == White
+            && all i: Node { i <= k ==> self.color[i] == White }
+            && sum(self.counter, 0, k) + self.token.q <= 0
+    }
+
+    // `inv` in clauses: P0, and P1 wherever the others fail. A case then cites one small clause.
+    fn clauses(self) -> Bool {
+        sum(self.pending, 0, N - 1) == sum(self.counter, 0, N - 1)
+            && all k: Node { self.quiet(k) ==> self.token.q == sum(self.counter, k + 1, N - 1) }
+            && all k: Node { all i: Node { i > k ==> (self.quiet(k) ==> !self.active[i]) } }
+    }
+}
+
+model hint_small {
+    ..small;
+    invariants = [
+        State::state_constraint, State::type_ok, State::ranged, State::qb, State::clauses,
+    ];
+}
+
+model hint_four {
+    ..four;
+    invariants = [
+        State::state_constraint, State::type_ok, State::ranged, State::qb, State::clauses,
+    ];
+}
+
+model hint_five {
+    ..five;
+    invariants = [
+        State::ring_constraint, State::type_ok, State::ranged, State::qb, State::clauses,
+    ];
+}
+
+model hint_six {
+    ..six;
+    invariants = [
+        State::ring_constraint, State::type_ok, State::ranged, State::qb, State::clauses,
+    ];
+}

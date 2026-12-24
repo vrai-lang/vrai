@@ -1,0 +1,27 @@
+import ExpandedSearch
+
+namespace Start
+open Frontend.Expanded SourceSem
+set_option Elab.async false
+set_option maxRecDepth 16384
+set_option maxHeartbeats 8000000
+
+def subject : Surface.Graph := finiteGraph%
+def model := "@model@"
+
+-- A positive admission test even where a later step or predicate is unsupported.
+def admitted (g : Surface.Graph) (m : String) : Bool :=
+  match select g m with
+  | .error _ => false
+  | .ok s =>
+    let w : Frontend.Finite.Witness := ⟨Frontend.Expanded.policy,omitted s.plan,[],none⟩
+    !check s w && !check s {w with policy := Frontend.Finite.policy, states := s.starts} &&
+    !s.starts.isEmpty && s.starts.all fun v =>
+      match ExpandedSystem.generated s.ctx.frame v, step s.ctx v with
+      | .ok none, .done (_::_) false
+      | .ok (some (.verdict .holds)), .done (_::_) false => true
+      | _,_ => false
+
+#time theorem ready : admitted subject model = true := by
+  decide +kernel
+end Start

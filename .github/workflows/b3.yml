@@ -1,0 +1,101 @@
+name: B3 installed Rust search
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: >-
+    b3-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run: ${{ github.event_name != 'pull_request' || steps.filter.outputs.b3 == 'true' }}
+    steps:
+      - uses: actions/checkout@v5
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check B3 inputs via git pathspecs
+        id: filter
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SOURCE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          start=$(git merge-base --all "$BASE" "$SOURCE")
+          [[ "$start" =~ ^[0-9a-f]{40}$ ]]
+          if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- \
+            .github/workflows/b3.yml \
+            formal/experimental/f0029 \
+            formal/experimental/certified/CertifiedRun/Driver.lean \
+            spock/crates/spock/src/certified_strict.rs \
+            spock/crates/spock_engine/src/cert.rs \
+            spock/crates/spock/src/certified_strict/order.rs \
+            spock/crates/spock/src/suite/run.rs \
+            ':(glob)spock/crates/spock/tests/fixtures/continuation*.spock' \
+            spock/crates/spock/tests/fixtures/continuation_enabled \
+            formal/experimental/deadlock \
+            docs/research/f0029-rust-evidence.schema.json \
+            spock/crates/spock/src/certified_run.py \
+            spock/crates/spock_report/src/evidence.rs \
+            spock/crates/spock_report/src/evidence \
+            spock/specs/two_phase_handshake.spock \
+            ci/experimental/f0029 \
+            ':(glob)spock/crates/spock/src/certified_strict/search*' \
+            spock/crates/spock/src/certified_strict/search \
+            spock/crates/spock_engine/src/search.rs \
+            spock/specs/lost_update.spock \
+            spock/specs/tcommit.spock; then
+            echo 'b3=false' >> "$GITHUB_OUTPUT"
+          else
+            test "$?" -eq 1
+            echo 'b3=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  installed:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@v3
+      - uses: ./.github/actions/lean
+        with:
+          key: b3
+          save: "off"
+      - name: Install toolchains
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
+      - name: Check one deadlock receipt, four refusals and five historical proofs
+        run: just -f formal/experimental/f0029/b3.just b3-integration "$RUNNER_TEMP/b3"
+      - name: Require a fresh refusal on the 34-state tcommit closure
+        run: just -f formal/experimental/f0029/b3.just b3-tcommit-repeat "$RUNNER_TEMP/b3"
+
+  scan-logs:
+    if: always() && contains(github.workflow_ref, '/.github/workflows/b3.yml@')
+    needs: [changes, installed]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

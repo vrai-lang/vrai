@@ -80,22 +80,29 @@ class MemoTest(unittest.TestCase):
 
     def test_gate(self):
         self.check_keys("gate", "tree-sitter", [
-            "research/pure-traits/effect_attempt.spock", "docs/new.spock", "paper/new.spock",
+            "root.spock", "research/pure-traits/effect_attempt.spock", "docs/new.spock", "paper/new.spock",
         ], ["research/notes.md"])
+
+    def test_parser_roundtrip_includes_direct_and_nested_specs(self):
+        self.check_keys("gate", "parser-roundtrip", [
+            "ci/test.spock", "ci/a/test.spock",
+            "formal/test.spock", "formal/a/b/test.spock",
+            "spock/test.spock", "spock/a/test.spock",
+        ], ["test.spock", "docs/test.spock", "ci/test.spock.txt"])
 
     def test_gate_paths(self):
         # The spock suite reads only what its gate filter lists: another merge into main
         # that touches Lean leaves its key, and so its memo, as it was.
         self.check_keys("gate", "spock", [
             "spock/crates/spock_engine/src/lib.rs", "ci/determinism.py", ".github/workflows/spock.yml",
-            "README.md", "docs/readme/lost_update_run.jsonl", "tools/spock/ir_dump.rs",
+            "README.md", "docs/readme/lost_update_run.jsonl", "tools/spock/ir_dump.rs", "justfile",
         ], ["formal/Pipeline/Pipeline.lean", "ci/elabdiff.py", "docs/STATUS.md"])
 
     def test_proof_cert_inputs(self):
         # proof_certs.sh runs from spock/. Include sibling modules imported by
         # the dynamically selected ranking specs, not just literal filenames.
         script = Path("ci/proof_certs.sh")
-        inputs = {str(script)}
+        inputs = {str(script), "ci/rank/timing.sh"}
         for directory in re.findall(r"\.\./(ci/[\w/-]+)/[^\s]*\.spock", script.read_text()):
             inputs.update(str(path) for path in Path(directory).glob("*.spock"))
         self.assertIn("ci/rank/sfr.spock", inputs)

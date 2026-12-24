@@ -1,4 +1,5 @@
 import Surface
+import Surface.Check.StaticTest
 import Surface.Check.Contracts
 
 open Lean (Json)
@@ -47,7 +48,7 @@ def d0 (path : String) (min : Nat) : IO UInt32 := do
     | .error e => IO.eprintln s!"decode: {e}"; bad := bad + 1
     | .ok g =>
       for (m, rust) in g.lowered do
-        let lean := Surface.Check.checkModel g m
+        let lean := Surface.Check.checkStatic g m
         match rust, lean with
         | none, .ok _ => agree := agree + 1
         | some r, .error d =>
@@ -73,7 +74,7 @@ def why (path : String) : IO UInt32 := do
     let .ok j := Json.parse line | continue
     let .ok g := Surface.decodeGraph j | continue
     for (m, _) in g.lowered do
-      match Surface.Check.checkModel g m with
+      match Surface.Check.checkStatic g m with
       | .ok _ => IO.println s!"{g.entry} {m}: ok"
       | .error d => IO.println s!"{g.entry} {m}: {d.file.getD g.entry}:{d.span.lo}-{d.span.hi}: {d.msg}"
   return 0
@@ -95,7 +96,7 @@ def d05 (path : String) (min : Nat) : IO UInt32 := do
     let .ok g := Surface.decodeGraph j | broken := broken + 1
     for (m, rust) in g.lowered do
       if rust.isSome then continue
-      let .ok st := Surface.Check.checkModel g m (record := true) | broken := broken + 1
+      let .ok st := Surface.Check.checkStatic g m (record := true) | broken := broken + 1
       let .ok rs := (j.getObjValD "types").getObjValD m |>.getArr? | broken := broken + 1
       let mut ir : Std.HashMap (String × Nat × Nat) (List String) := {}
       for r in rs do
@@ -162,7 +163,7 @@ def mono (path : String) : IO UInt32 := do
     let .ok j := Json.parse line | continue
     let .ok g := Surface.decodeGraph j | continue
     for (m, _) in g.lowered do
-      let .ok st := Surface.Check.checkModel g m (record := true) | continue
+      let .ok st := Surface.Check.checkStatic g m (record := true) | continue
       if st.monoTy.isEmpty then continue
       let fns := (st.monoTy.toList.map (·.1.1)).eraseDups
       IO.println s!"{g.entry} {m}: {st.monoTy.size} types, {st.monoRes.size} names, {st.monoPat.size} patterns, {st.monoClash.size} clashes in {fns.length} instances"
@@ -170,17 +171,21 @@ def mono (path : String) : IO UInt32 := do
       for (k, u, lo, hi) in st.monoClash.toList do IO.println s!"  clash {k} unit {u} {lo}-{hi}"
   return 0
 
-/-- Experimental F0026 differential on one raw ast_dump graph. -/
+/-- F0026 contract differential on one raw ast_dump graph. -/
 def contracts (path model : String) (args : List String) : IO UInt32 := do
-  let provider := args.contains "--experimental-contract-provider"
-  let flags := args.erase "--experimental-contract-provider"
-  if provider && !flags.contains "--experimental-contract-feasibility" then
-    IO.eprintln "--experimental-contract-provider requires --experimental-contract-feasibility"
+  let args := args.map fun
+    | "--experimental-contract-feasibility" => "--contract-feasibility"
+    | "--experimental-contract-provider" => "--contract-provider"
+    | arg => arg
+  let provider := args.contains "--contract-provider"
+  let flags := args.erase "--contract-provider"
+  if provider && !flags.contains "--contract-feasibility" then
+    IO.eprintln "--contract-provider requires --contract-feasibility"
     return 2
   let (enabled, limit) ← match flags with
     | [] => pure (false, 256)
-    | ["--experimental-contract-feasibility"] => pure (true, 256)
-    | ["--experimental-contract-feasibility", "--contract-limit", n] =>
+    | ["--contract-feasibility"] => pure (true, 256)
+    | ["--contract-feasibility", "--contract-limit", n] =>
       pure (true, n.toNat?.getD 257)
     | _ => return 2
   let .ok j := Json.parse (← IO.FS.readFile path) | return 2
@@ -198,4 +203,4 @@ def main : List String → IO UInt32
   | ["why", path] => why path
   | ["d05", path] => d05 path 1
   | ["d05", path, min] => d05 path min.toNat!
-  | _ => do IO.eprintln "usage: surface (roundtrip | why) AST_JSONL | surface (d0 | d05) AST_JSONL [MIN]"; return 2
+  | _ => do IO.eprintln "usage: surface (roundtrip | why) AST_JSONL | surface (d0 | d05) AST_JSONL [MIN] | surface contracts GRAPH MODEL [--contract-feasibility [--contract-provider] [--contract-limit N]]"; return 2

@@ -1,0 +1,169 @@
+// One small model per v1.1 rule. The Rust engine accepts this file, and every model here is
+// proved. controls.py breaks each rule in turn.
+
+type Key;
+
+type Task = | Idle | Ready | Held { owner: Key, left: 0..=2 } | Done(Key)
+
+struct State {
+    task: Task,
+    seen: Set<Key>,
+    count: Map<Key, Int>,
+    log: Seq<Key>,
+}
+
+fn quiet(t: Task) -> Bool {
+    match t {
+        Idle | Ready | Done(_) => true,
+        Held { .. } => false,
+    }
+}
+
+fn owner(t: Task) -> Option<Key> {
+    match t {
+        Held { owner, left: _ } | Done(owner) => Some(owner),
+        Idle | Ready => None,
+    }
+}
+
+fn holder(t: Task) -> Result<Key, Int> {
+    match t {
+        Held { owner, left } if left > 0 => Ok(owner),
+        Held { left, .. } => Err(left),
+        _ => Err(-1),
+    }
+}
+
+fn holders(t: Task) -> Result<Set<Key>, Int> {
+    let k = holder(t)?;
+    Ok({k})
+}
+
+impl State {
+    action init() -> State {
+        State { task: Idle, seen: {}, count: { k -> 0 for k: Key }, log: [] }
+    }
+
+    fn total(self) -> Int {
+        sum k: Key { self.count[k] }
+    }
+
+    fn fresh(self) -> Set<Key> {
+        { k for k: Key if !(k in self.seen) }
+    }
+
+    // Grouped alternatives, and payloads by field name.
+    action grouped(self) -> State {
+        match self.task {
+            Idle | Ready => any k: Key { Self { ..self, task: Held { owner: k, left: 2 } } },
+            Held { owner, left } => if left == 0 {
+                Self { ..self, task: Done(owner) }
+            } else {
+                Self { ..self, task: Held { owner, left: left - 1 } }
+            },
+            Done(_) => Self { ..self, task: Idle },
+        }
+    }
+
+    // A pattern as a guard.
+    action guarded(self) -> State {
+        any {
+            { require self.task == Idle; Self { ..self, task: Ready } },
+            { require self.task == Ready; any k: Key { Self { ..self, task: Done(k) } } },
+            { require let Done(k) = self.task; Self { ..self, task: Idle, seen: self.seen | {k} } },
+        }
+    }
+
+    // Comprehensions and a binder over every subset.
+    action subsets(self) -> State {
+        any ks: Set<Key> {
+            require !ks.is_empty() && ks <= self.fresh();
+            Self { ..self, seen: self.seen | ks }
+        }
+    }
+
+    // Methods on the state, a map, a sequence and an integer.
+    action methods(self) -> State {
+        any k: Key {
+            require self.log.len() < 2 && self.total() < 2;
+            Self { ..self, log: self.log.push(k), count: self.count.update(k, self.count[k] + 1) }
+        }
+    }
+
+    action chosen(self) -> State {
+        let k = one_of(self.fresh());
+        Self { ..self, seen: self.seen | {k} }
+    }
+
+    // `?` leaves the function on `Err`.
+    action early(self) -> State {
+        any {
+            { require self.task == Idle; any k: Key { Self { ..self, task: Held { owner: k, left: 1 } } } },
+            { require let Ok(ks) = holders(self.task); Self { ..self, task: Ready, seen: self.seen | ks } },
+            { require let Err(-1) = holders(self.task); Self { ..self, task: Idle } },
+        }
+    }
+
+    fn ok(self) -> Bool {
+        (quiet(self.task) || owner(self.task) != None) && self.total() == self.log.len()
+    }
+
+    fn unseen(self) -> Bool {
+        self.seen.len() < 2
+    }
+}
+
+model grouped {
+    type Key = {a, b};
+    init = State::init;
+    next = State::grouped;
+    invariants = [State::ok];
+}
+
+model guarded {
+    type Key = {a, b};
+    init = State::init;
+    next = State::guarded;
+    invariants = [State::ok];
+}
+
+model subsets {
+    type Key = {a, b, c};
+    init = State::init;
+    next = State::subsets;
+    invariants = [State::ok];
+    deadlock = false;
+}
+
+model subsets_seen {
+    type Key = {a, b, c};
+    init = State::init;
+    next = State::subsets;
+    invariants = [State::ok, State::unseen];
+    deadlock = false;
+    expect = invariant(State::unseen);
+}
+
+model methods {
+    type Key = {a, b};
+    init = State::init;
+    next = State::methods;
+    invariants = [State::ok];
+    deadlock = false;
+}
+
+model early {
+    type Key = {a, b};
+    init = State::init;
+    next = State::early;
+    invariants = [State::ok];
+    deadlock = false;
+}
+
+model chosen {
+    type Key = {a, b};
+    init = State::init;
+    next = State::chosen;
+    invariants = [State::ok];
+    deadlock = false;
+}

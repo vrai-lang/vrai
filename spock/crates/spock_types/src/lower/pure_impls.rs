@@ -3,15 +3,15 @@
 //! Ts` for `type Ts = 0..=2;`), stamped out per receiver type on first use, and the bounds of
 //! generic impls (`impl<T: Crdt> Lww<T>`), which decide whether an impl applies to an instance.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use spock_ir::{self as ir, Ty, Type};
+use spock_ir::{self as ir, Ty};
 use spock_syntax::{
     Span,
     ast::{self, TypeExpr, TypeExprKind},
 };
 
-use super::{Body, Callable, Lowerer, R, generics::MonoBody};
+use super::{Arguments, Body, Callable, Lowerer, MethodCall, R, generics::MonoBody};
 
 /// Built-in type names an impl may name.
 const BUILTINS: [&str; 7] = ["Bool", "Int", "Nat", "Option", "Set", "Seq", "Map"];
@@ -61,8 +61,17 @@ impl<'a> Lowerer<'a> {
         }
         match self.callables.get(&key).cloned() {
             Some(Callable::Fn { id, params, ret }) if params.first() == Some(&recv.ty) => {
-                let mut lowered = vec![recv];
-                lowered.extend(self.call_args(b, args, &params[1..], &key, span)?);
+                let lowered = self.method_args(
+                    b,
+                    recv,
+                    args,
+                    MethodCall {
+                        params: &params,
+                        name: &key,
+                        span,
+                        signature: Arguments::Function(id),
+                    },
+                )?;
                 Ok(Ok(self.mk(ir::ExprKind::Call(id, lowered), ret, span)))
             }
             _ => Ok(Err((recv, None))),
@@ -90,7 +99,7 @@ impl<'a> Lowerer<'a> {
                         this.declare_mono_callable(key.clone(), owner, None, f)?;
                         this.pending_mono_bodies.push(MonoBody {
                             unit,
-                            owner_ty: owner,
+                            owner_ty: Some(owner),
                             key,
                             item: f,
                             subst: subst.clone(),
@@ -111,7 +120,6 @@ impl<'a> Lowerer<'a> {
         imp: &ast::ImplItem,
         ty: Ty,
     ) -> R<Option<HashMap<String, Ty>>> {
-        let params: HashSet<String> = imp.type_params.iter().map(|p| p.text.clone()).collect();
         let head = TypeExpr {
             kind: TypeExprKind::Path(
                 ast::Path { segments: vec![imp.ty.clone()], span: imp.ty.span },
@@ -119,65 +127,7 @@ impl<'a> Lowerer<'a> {
             ),
             span: imp.ty.span,
         };
-        let mut subst = HashMap::new();
-        if self.match_pattern(unit, &params, &head, ty, &mut subst)? && subst.len() == params.len()
-        {
-            Ok(Some(subst))
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn match_pattern(
-        &mut self,
-        unit: usize,
-        params: &HashSet<String>,
-        pat: &TypeExpr,
-        ty: Ty,
-        subst: &mut HashMap<String, Ty>,
-    ) -> R<bool> {
-        if let TypeExprKind::Path(p, args) = &pat.kind
-            && p.segments.len() == 1
-        {
-            let head = p.last().text.as_str();
-            if args.is_empty() && params.contains(head) {
-                return Ok(match subst.get(head) {
-                    Some(&prev) => prev == ty,
-                    None => {
-                        subst.insert(head.to_owned(), ty);
-                        true
-                    }
-                });
-            }
-            if mentions(pat, params) {
-                let parts: Option<Vec<Ty>> = match (head, self.program.ty(ty).clone()) {
-                    ("Set", Type::Set(t)) | ("Seq", Type::Seq(t)) => Some(vec![t]),
-                    ("Map", Type::Map(k, v)) => Some(vec![k, v]),
-                    ("Option", Type::Def(id)) => self.option_inner.get(&id).map(|&t| vec![t]),
-                    (_, Type::Def(id)) => match self.mono_origin.get(&id).cloned() {
-                        Some((base, tys))
-                            if base == self.in_unit(unit, |this| Ok(this.q(head)))? =>
-                        {
-                            Some(tys)
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                let Some(parts) = parts else { return Ok(false) };
-                if parts.len() != args.len() {
-                    return Ok(false);
-                }
-                for (a, t) in args.iter().zip(parts) {
-                    if !self.match_pattern(unit, params, a, t, subst)? {
-                        return Ok(false);
-                    }
-                }
-                return Ok(true);
-            }
-        }
-        let lowered = self.in_unit(unit, |this| this.ty(pat))?;
-        Ok(lowered == ty)
+        self.match_type_args(&imp.type_params, &[head], &[ty], unit)
     }
 
     /// Why `imp` doesn't apply under `subst`: the first bound `T: P` with no impl of `P` for
@@ -237,19 +187,5 @@ impl<'a> Lowerer<'a> {
             }
         }
         Ok(false)
-    }
-}
-
-/// Whether `t` names one of `params`.
-fn mentions(t: &TypeExpr, params: &HashSet<String>) -> bool {
-    match &t.kind {
-        TypeExprKind::Path(p, args) => {
-            (args.is_empty() && p.segments.len() == 1 && params.contains(&p.last().text))
-                || args.iter().any(|a| mentions(a, params))
-        }
-        TypeExprKind::AnyTrait(_, args) | TypeExprKind::Tuple(args) => {
-            args.iter().any(|a| mentions(a, params))
-        }
-        TypeExprKind::Range { .. } => false,
     }
 }

@@ -74,17 +74,26 @@ impl TraceCoverage {
             stutters,
         }
     }
+
+    /// Coverage of the caller's validated prefix. Both entry points count only
+    /// matched events, including observations of derived fields.
+    pub fn of_matched(program: &Program, trace: &Trace, behavior: &[Matched]) -> TraceCoverage {
+        Self::of(program, trace, behavior)
+    }
 }
 
 /// Lists every leaf field path on `State`, expanding nested structs as `p.a`, `p.b`
 /// (while keeping empty structs and non-struct fields as a single entry).
-fn state_field_paths(program: &Program) -> Vec<String> {
+pub fn state_field_paths(program: &Program) -> Vec<String> {
     fn walk(program: &Program, ty: Ty, prefix: &str, out: &mut Vec<String>) {
         if let Type::Def(id) = program.ty(ty)
             && let TypeDefKind::Struct(fields) = &program.def(*id).kind
             && !fields.is_empty()
         {
             for f in fields {
+                if f.is_ghost() {
+                    continue;
+                }
                 let path =
                     if prefix.is_empty() { f.name.clone() } else { format!("{prefix}.{}", f.name) };
                 walk(program, f.ty, &path, out);
@@ -98,6 +107,9 @@ fn state_field_paths(program: &Program) -> Vec<String> {
     let mut out = Vec::new();
     if let TypeDefKind::Struct(fields) = &program.def(program.state).kind {
         for f in fields {
+            if f.is_ghost() {
+                continue;
+            }
             walk(program, f.ty, &f.name, &mut out);
         }
     }
@@ -267,8 +279,8 @@ enum Kind<'a> {
     Error {
         message: &'a str,
         location: Option<Location>,
-        /// Why: `undefined` (a value the spec asked for doesn't exist), `limit` (more than
-        /// spock builds or searches) or `internal`. None for an error before any check ran.
+        /// The engine's error kind, including `empty_init` for a missing admitted root.
+        /// None for an error before any check ran.
         #[serde(skip_serializing_if = "Option::is_none")]
         cause: Option<&'static str>,
     },
@@ -519,6 +531,42 @@ pub fn requires_report(
     to_string(&json)
 }
 
+/// A concrete model refusal, or the reason no witness was produced.
+pub fn negated_guard(
+    program: &Program,
+    goal: &spock_engine::cover::negated_guards::NegatedGuardGoal,
+    conditions: Vec<serde_json::Value>,
+) -> serde_json::Value {
+    use spock_engine::cover::negated_guards::{Refusal, Unsupported};
+    let action = &program.actions[goal.action.index()].name;
+    let mut value = serde_json::json!({ "action": action, "conditions": conditions });
+    match &goal.result {
+        Refusal::Reached { prefix, probe } => {
+            value["trace"] = trace_json(program, prefix);
+            let args: Vec<_> = each(program, &probe.args).collect();
+            value["probe"] = serde_json::json!({
+                "action": action, "args": args, "expect": "refused"
+            });
+            set_status(&mut value, spock_engine::Status::Reached);
+        }
+        Refusal::Missed(status) => set_status(&mut value, *status),
+        Refusal::Planned => value["status"] = "planned".into(),
+        Refusal::Undefined => value["status"] = "undefined".into(),
+        Refusal::Unsupported(reason) => {
+            value["status"] = "unsupported".into();
+            value["reason"] = match reason {
+                Unsupported::EffectBeforeGuard => "operation before guard",
+                Unsupported::EffectInCaller => "operation in caller",
+                Unsupported::EffectInAlternative => {
+                    "refusal depends on an operation in an alternative"
+                }
+            }
+            .into();
+        }
+    }
+    value
+}
+
 /// A mutant of what an action writes, with its source text and place, for a report.
 pub struct WriteEntry<'a> {
     pub goal: &'a spock_engine::writes::WriteGoal,
@@ -763,6 +811,14 @@ enum ProveKind<'a> {
 }
 
 #[derive(Serialize)]
+struct NonvacuityJson<'a> {
+    policy: spock_engine::nonvacuity::Policy,
+    coverage: spock_engine::nonvacuity::Coverage,
+    #[serde(flatten)]
+    analysis: &'a spock_engine::nonvacuity::Analysis,
+}
+
+#[derive(Serialize)]
 struct ProveJson<'a> {
     version: u32,
     spec: &'a str,
@@ -780,6 +836,8 @@ struct ProveJson<'a> {
     /// For a model with rankings: what they certify, and machine closure (F0017 §7).
     #[serde(skip_serializing_if = "Option::is_none")]
     liveness: Option<&'a LivenessReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nonvacuity: Option<NonvacuityJson<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     failures: Vec<JsonFailure<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -873,6 +931,7 @@ pub fn prove_error_assessed(
         unchecked: Vec::new(),
         assumed: Vec::new(),
         liveness: None,
+        nonvacuity: None,
         failures: Vec::new(),
         unknowns: Vec::new(),
         assessment,
@@ -898,6 +957,19 @@ pub fn prove_report_assessed(
     triage: &[Option<CtiReachability>],
     location: Option<Location>,
     assessment: Option<&Assessment>,
+) -> String {
+    prove_report_with_nonvacuity(spec, program, report, triage, location, assessment, None)
+}
+
+/// A proof report with an optional, separately computed finite graph diagnostic.
+pub fn prove_report_with_nonvacuity(
+    spec: &str,
+    program: &Program,
+    report: &ProveReport,
+    triage: &[Option<CtiReachability>],
+    location: Option<Location>,
+    assessment: Option<&Assessment>,
+    nonvacuity: Option<&spock_engine::nonvacuity::Analysis>,
 ) -> String {
     fn map_unknowns(us: &[UnknownObligation]) -> Vec<JsonUnknown<'_>> {
         us.iter()
@@ -971,6 +1043,11 @@ pub fn prove_report_assessed(
         unchecked: crate::prove_unchecked(program, report),
         assumed: crate::smt_assumed(program),
         liveness: report.liveness.as_deref(),
+        nonvacuity: nonvacuity.map(|analysis| NonvacuityJson {
+            policy: analysis.policy(),
+            coverage: analysis.coverage(),
+            analysis,
+        }),
         failures,
         unknowns,
         assessment,
@@ -1015,6 +1092,64 @@ impl Serialize for Fields<'_> {
     }
 }
 
+/// The first witness at each F0027 stage. Hit offsets count real inputs from
+/// init, so several predicates can hold at the same offset (including zero).
+#[cfg(feature = "experimental-history-goals")]
+pub fn history(
+    sources: &crate::Sources<'_>,
+    goals: &[spock_engine::history::HistoryGoal],
+) -> Result<Vec<serde_json::Value>, String> {
+    use serde_json::json;
+    use spock_ir::CarrierPath;
+    let program = sources.program;
+    let mut entries = Vec::with_capacity(goals.len());
+    for g in goals {
+        let (CarrierPath::Field(i) | CarrierPath::Keyed(i)) = g.goal.carrier;
+        let field = &program.state_fields()[i as usize];
+        // Lowering gives a let chain the span of its tail. Recover the
+        // original block from the bound function, including every initializer.
+        let span = program.fns[g.goal.pred.index()].span;
+        let (_, source) = sources.source(span).ok_or("missing history predicate source")?;
+        let declaration = source
+            .get(span.lo as usize..span.hi as usize)
+            .ok_or("invalid history predicate span")?;
+        let parsed = spock_syntax::parse(declaration)
+            .map_err(|_| "cannot parse history predicate declaration")?;
+        let [spock_syntax::ast::Item::Fn(predicate)] = parsed.items.as_slice() else {
+            return Err("expected one history predicate declaration".into());
+        };
+        // Keep expression-only IDs stable. A block with statements needs its
+        // braces so the case canonicalizer parses the whole block as one expression.
+        let block = &predicate.body;
+        let body_span = if block.stmts.is_empty() { block.tail.span } else { block.span };
+        let body = declaration
+            .get(body_span.lo as usize..body_span.hi as usize)
+            .ok_or("invalid history predicate body span")?;
+        let mut entry = json!({
+            "goal": g.goal.name, "body": body, "carrier": field.name,
+            "keyed": matches!(g.goal.carrier, CarrierPath::Keyed(_)),
+            "stage": g.stage, "status": g.status.as_str(), "shortest": g.shortest,
+            "searched_depth": g.depth, "distinct": g.distinct,
+            "projected_distinct": g.projected_distinct,
+            "seeds": trace_json(program, &g.seeds),
+        });
+        if let Some(witness) = g.witnesses.first() {
+            let mut offset = 0;
+            let mut stages = Vec::new();
+            for (stage, hit) in goals.iter().zip(&witness.hits) {
+                offset += hit.depth;
+                let key = hit.key.as_ref().map(|k| value_json(program, k));
+                stages.push(json!({"goal": stage.goal.name, "input_index": offset, "depth": hit.depth, "key": key}));
+            }
+            entry["key"] = stages.last().map(|s| s["key"].clone()).unwrap_or_default();
+            entry["stages"] = stages.into();
+            entry["trace"] = trace_json(program, &witness.trace);
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
 /// A behavior as `spock check --json` writes a trace: each state with the action and
 /// arguments that reached it.
 pub fn trace_json(program: &Program, trace: &[State]) -> serde_json::Value {
@@ -1047,6 +1182,56 @@ pub fn value_json(program: &Program, value: &Value) -> serde_json::Value {
     serde_json::to_value(JsonValue { program, value }).expect("a value is JSON")
 }
 
+/// Encode a concrete [`State`] as a JSON object mapping each `State` field name to its wire value.
+/// When `include_ghost` is false, `#field` ghost state fields are omitted so generated traces
+/// match real-world implementation observations.
+pub fn state_json(
+    program: &Program,
+    state: &spock_engine::State,
+    include_ghost: bool,
+) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for (field, value) in program.state_fields().iter().zip(&state.fields) {
+        if field.is_ghost() && !include_ghost {
+            continue;
+        }
+        map.insert(field.name.clone(), value_json(program, value));
+    }
+    serde_json::Value::Object(map)
+}
+
+/// Encode a single trace event (`{"action": ..., "args": [...], "state": {...}}`) in Spock's
+/// canonical NDJSON trace format (RFD0008).
+pub fn trace_event_json(
+    program: &Program,
+    state: &spock_engine::State,
+    include_ghost: bool,
+) -> serde_json::Value {
+    let mut obj = serde_json::Map::new();
+    if let Some(action_id) = state.action {
+        let name = program
+            .actions
+            .get(action_id.index())
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| format!("action_{}", action_id.0));
+        obj.insert("action".into(), serde_json::Value::String(name));
+        if !state.args.is_empty() {
+            let args: Vec<serde_json::Value> =
+                state.args.iter().map(|v| value_json(program, v)).collect();
+            obj.insert("args".into(), serde_json::Value::Array(args));
+        }
+    } else {
+        let init_name = program
+            .actions
+            .get(program.model.init.index())
+            .map(|a| a.name.clone())
+            .unwrap_or_else(|| "init".into());
+        obj.insert("action".into(), serde_json::Value::String(init_name));
+    }
+    obj.insert("state".into(), state_json(program, state, include_ghost));
+    serde_json::Value::Object(obj)
+}
+
 /// A value as serde writes the Rust type it would be: a struct is an object, a tuple, a set or
 /// a sequence an array, a map an array of `[key, value]`, an atom or a constructor without
 /// fields its name, and a constructor with fields `{ "Name": payload }`. Fixed-width
@@ -1063,6 +1248,22 @@ impl Serialize for JsonValue<'_> {
             Value::Bool(b) => s.serialize_bool(*b),
             Value::Int(n) => s.serialize_i64(*n),
             Value::BitVec(bits) => bits.serialize(s),
+            Value::Float(f) => {
+                if f.is_nan() {
+                    s.serialize_str("NaN")
+                } else if f.is_infinite() {
+                    s.serialize_str(if f.to_f64().is_sign_negative() {
+                        "-Infinity"
+                    } else {
+                        "Infinity"
+                    })
+                } else {
+                    s.serialize_f64(f.to_f64())
+                }
+            }
+            Value::Char(c) => s.serialize_str(&c.to_string()),
+            Value::Rational(r) => s.serialize_str(&r.to_string()),
+            Value::String(text) => s.serialize_str(text),
             Value::Atom(ty, index) => {
                 let def = program.def(*ty);
                 match &def.kind {
@@ -1629,5 +1830,35 @@ impl Serialize for DifferenceJson<'_> {
         map.serialize_entry("seen", &seen)?;
         map.serialize_entry("spec", &spec)?;
         map.end()
+    }
+}
+
+#[test]
+fn matched_prefix_credits_a_derived_observation_but_not_the_diverging_state() {
+    let source = "struct State { x: Int, zero: Bool = self.x == 0 }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action next(self) -> State { State { x: self.x + 1 } }
+        }
+        model m { init = State::init; next = State::next; }";
+    let program = spock_types::load("counter.spock", source, Some("m")).unwrap();
+    let input = r#"{"state":{"zero":true}}
+{"state":{"x":42}}"#;
+    let trace = spock_types::trace(&program, "counter.jsonl", input).unwrap();
+    let mut session = trace::Session::open(&program, &trace::Options::default()).unwrap();
+    let report = session.validate(&trace);
+    let trace::Outcome::Diverges { behavior, .. } = &report.outcome else {
+        panic!("expected a valid initial state and divergence on the second event");
+    };
+    assert_eq!(behavior.len(), 1);
+    assert_eq!(behavior[0].event, Some(0));
+    for coverage in [
+        TraceCoverage::of(&program, &trace, behavior),
+        TraceCoverage::of_matched(&program, &trace, behavior),
+    ] {
+        assert_eq!(coverage.observed_fields, ["zero"]);
+        assert_eq!(coverage.missing_fields, ["x"]);
+        assert!(coverage.actions.is_empty());
+        assert_eq!(coverage.stutters, 0);
     }
 }

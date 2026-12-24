@@ -1,10 +1,18 @@
 import Lean
 import Surface.Json
+import Pipeline.Surface.Tr.Reading
 import Pipeline.Surface.Tr.FragmentComplete
 import Pipeline.Surface.Tr.FragmentReceiverWitness
 import Pipeline.Surface.Tr.FragmentReceiverConjunction
 import Pipeline.Surface.Tr.FragmentGuardSequence
 import Pipeline.Surface.Tr.FragmentReuse
+import Pipeline.Surface.Tr.FragmentAnySites
+import Pipeline.Surface.Tr.FragmentChoicePredicates
+import Pipeline.Surface.Tr.FragmentChoicePrefix
+import Pipeline.Surface.Tr.FragmentGuardChoice
+import Pipeline.Surface.Tr.Preservation.GuardedBuilder
+import Pipeline.Surface.Tr.Preservation.BodyBudget
+import Pipeline.Surface.Tr.Preservation.Witness
 
 /-! Experimental #248. Keep executable observations separate from the kernel proofs. -/
 
@@ -1049,6 +1057,809 @@ end WrongKey
 
 end Pipeline.Surface.Tr.Fragment.Reuse.Enclosed
 
+-- Nonempty literal choices, source refusals and the exact no-Sites contracts.
+namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.Examples
+open _root_.Surface Witness Witness.Compare
+def fileWith (ss : List IntRecord) : SourceFile :=
+  let f := FuelCases.file false
+  let items : List _root_.Surface.Item := f.ast.items.map fun
+    | .impl i => _root_.Surface.Item.impl {i with items := i.items.map fun m =>
+        if m.name.text == "step" then
+          {m with body := .mk [] (choice ss ⟨120,228⟩) ⟨112,233⟩}
+        else m}
+    | .spec _ => .spec ⟨ident "behavior" 320, [
+        .set (ident "init" 331) (methodRef "start" 338 346) ⟨331,347⟩,
+        .set (ident "next" 348) (methodRef "step" 353 363) ⟨348,363⟩], ⟨315,365⟩⟩
+    | i => i
+  {f with ast := ⟨items⟩}
+
+def graphWith (ss : List IntRecord) := {FuelCases.graph false with files := [fileWith ss]}
+def stepWith (ss : List IntRecord) := ((fileWith ss).ast.items.flatMap headers)[1]'(by change 1 < 4; decide)
+theorem selectedWith {ss : List IntRecord} {src : Source} (v : Valid (graphWith ss) "demo" src) :
+    src.next.resolved = ((stepWith ss).2,0,headerKey (stepWith ss)) := by
+  obtain ⟨f,_,_,_,_,_,id,_,p⟩ := Inventory.prepare v
+  have t := p.plan.targets
+  obtain ⟨o,mem,path⟩ := t.next.header
+  have arity := t.next.arity id
+  rw [ite_eq_right (mt beq_iff_eq.mp t.kinds.distinct)] at arity
+  have only : ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3],
+      h.2.kind = .action → parameterTypes id h.2 = [.def_ id] → h = stepWith ss := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ bad => by contradiction,fun _ _ => True.intro,fun bad => by contradiction,
+      fun bad => by contradiction,fun _ bad => bad.elim⟩
+  have eq : fileWith ss = f := List.singleton_inj.mp p.file
+  subst f
+  have chosen := only (o,src.next.decl) mem t.kinds.next arity
+  unfold Binding.resolved
+  rw [← path,chosen]
+  have key : "::".intercalate (headerPath (stepWith ss)) = headerKey (stepWith ss) := rfl
+  rw [key]
+  exact congrArg (fun d => (d,0,headerKey (stepWith ss))) (congrArg Prod.snd chosen)
+theorem other {ss src} (v : Valid (graphWith ss) "demo" src) :
+    Initialization src.init.decl.body ∧ Predicate src.constraint.decl.body ∧
+      Predicate src.invariant.decl.body := by
+  have hf : (graphWith ss).files = [fileWith ss] := rfl
+  obtain ⟨mo,sp,model,spec,_⟩ := request_paths v hf
+  have t := Inventory.targets v hf model spec
+  have pred : ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3],
+      h.2.kind = .fn → Predicate h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    refine ⟨fun bad => by contradiction,fun bad => by contradiction,fun _ => .inl ?_,
+      fun _ => .inl ?_,fun _ bad => bad.elim⟩
+    · exact ⟨.mk (.bool true) ⟨265,269⟩,⟨263,271⟩,_,rfl,.lit _ _⟩
+    · exact ⟨.mk (.block (.mk [] (FuelCases.negations 302 1) ⟨300,309⟩)) ⟨300,309⟩,
+        ⟨298,312⟩,_,rfl,.group _ _ (.neg _ (.lit _ _))⟩
+  have init : ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3],
+      parameterTypes 0 h.2 = [] → Initialization h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ => .inl ⟨Capture.init,⟨70,84⟩,rfl⟩,fun bad => by contradiction,
+      fun bad => by contradiction,fun bad => by contradiction,fun _ bad => bad.elim⟩
+  obtain ⟨o,mi,_⟩ := t.init.header
+  obtain ⟨c,mc,_⟩ := t.allow.header
+  obtain ⟨a,ma,_⟩ := t.safe.header
+  have arity := t.init.arity 0
+  rw [ite_eq_left (beq_iff_eq.mpr rfl)] at arity
+  exact ⟨init (o,src.init.decl) mi arity,
+    pred (c,src.constraint.decl) mc t.kinds.allow,pred (a,src.invariant.decl) ma t.kinds.safe⟩
+
+def arm (p : Nat) (i : Int) (field : String := "n") : IntRecord :=
+  ⟨ident "S" p,⟨p,p+1⟩,ident field (p+4),i,⟨p+7,p+8⟩,⟨p,p+10⟩⟩
+
+def single := [arm 128 3]
+def pair := [arm 128 3, arm 160 7]
+
+def Tested (rs : List IntRecord) (a : TypedTLA.Action) :=
+  ∃ src n st t, Valid (graphWith rs) "demo" src ∧
+    Front.run (graphWith rs) "demo" = .ok st ∧ trFull st = .ok t ∧
+    accept (graphWith rs) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+    Retains src st t ∧ ¬ Retains src st { t with invNames := [] } ∧
+    t.model.M.next = a ∧ CompareGuards.Recorded src.layout (n,src.next.decl) (marks rs) st
+
+theorem exercise {first rest}
+    (hit : (bounded (graphWith (first::rest)) "demo").isSome) :
+    Tested (first::rest) (action (first::rest)) := by
+  obtain ⟨src,ok⟩ := Option.isSome_iff_exists.mp hit
+  have v := bounded_iff.mp ok
+  have body : src.next.decl.body = .mk [] (choice (first::rest) ⟨120,228⟩) ⟨112,233⟩ :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  obtain ⟨init,allow,inv⟩ := other v
+  obtain ⟨n,st,t,front,full,accepted,typed,kept,_,eq,recorded⟩ :=
+    LiteralChoice.complete_of_valid v init allow inv body
+  exact ⟨src,n,st,t,v,front,full,accepted,typed,kept,dropped_invariant src st t,eq,recorded⟩
+
+theorem singleton : Tested single (.any [.ret (.intLit 3)]) := by
+  apply exercise (first := arm 128 3) (rest := [])
+  decide +kernel
+
+theorem ordered : Tested pair (.any [.ret (.intLit 3),.ret (.intLit 7)]) := by
+  apply exercise (first := arm 128 3) (rest := [arm 160 7])
+  decide +kernel
+
+theorem order_control :
+    action pair ≠ .any [.ret (.intLit 7),.ret (.intLit 3)] := by
+  decide +kernel
+
+theorem absent : (bounded (graphWith []) "demo").isNone := by decide +kernel
+theorem wrong_label :
+    (bounded (graphWith [arm 128 3,arm 160 7 "z"]) "demo").isNone := by decide +kernel
+
+-- Swapping whole arms preserves the fields but inverts the byte ranges.
+theorem reversed_sites : ¬ Sites ⟨120,228⟩ [arm 160 7,arm 128 3] := by
+  intro h
+  have impossible := (List.pairwise_cons.mp h.order).1 (arm 128 3) (.head _)
+  change 170 ≤ 128 at impossible
+  exact (by decide : ¬ 170 ≤ 128) impossible
+
+theorem reversed_source :
+    (bounded (graphWith [arm 160 7,arm 128 3]) "demo").isNone := by decide +kernel
+
+-- An invalid label has perfectly good locations. It must still fail wrong_label.
+theorem wrong_label_well_placed :
+    Sites ⟨120,228⟩ [arm 128 3,arm 160 7 "z"] := by
+  constructor <;> simp [arm,Syntax.Inside,List.pairwise_cons]
+
+end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.Examples
+
+namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
+open _root_.Surface
+
+theorem contract {g : Graph} {m : String} {src : Source} {sp outer : Span}
+    {first : IntRecord} {rest : List IntRecord}
+    (valid : Valid g m src) (initial : Initialization src.init.decl.body)
+    (constraint : Predicate src.constraint.decl.body) (invariant : Predicate src.invariant.decl.body)
+    (nextBody : src.next.decl.body = .mk [] (choice (first::rest) sp) outer) :
+    ∃ n final target, Front.run g m = .ok final ∧ trFull final = .ok target ∧
+      accept g m = .ok target ∧ target.model.M.Typed target.model.S ∧
+      Retains src final target ∧ target.model.S = .int ∧
+      target.model.M.next = action (first::rest) ∧
+      CompareGuards.Recorded src.layout (n,src.next.decl) (marks (first::rest)) final :=
+  complete_of_valid valid initial constraint invariant nextBody
+
+theorem locations_contract {g : Graph} {m : String} {src : Source} {outer sp : Span}
+    {rs : List IntRecord} (v : Valid g m src)
+    (shape : src.next.decl.body = .mk [] (choice rs sp) outer) : Sites sp rs :=
+  sites_of_valid v shape
+
+theorem weakened : True := True.intro
+open Lean in
+run_cmd do
+  let env ← getEnv
+  let some (.thmInfo value) := env.find? ``LiteralChoice.complete_of_valid | throwError "missing theorem"
+  let some (.thmInfo wanted) := env.find? ``contract | throwError "missing contract"
+  let some (.thmInfo bad) := env.find? ``weakened | throwError "missing control"
+  let some (.thmInfo old) := env.find? ``LiteralChoice.complete | throwError "missing parent"
+  let some (.thmInfo loc) := env.find? ``LiteralChoice.sites_of_valid | throwError "missing derivation"
+  let some (.thmInfo spec) := env.find? ``locations_contract | throwError "missing location contract"
+  unless loc.type == spec.type do throwError "location premises"
+  if old.type == wanted.type then throwError "still requires Sites"
+  unless value.type == wanted.type do throwError "wrong type"
+  if bad.type == wanted.type then throwError "accepted weakening"
+
+end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
+
+-- Scoped arithmetic and enum comparisons in the same selected model.
+namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.PredicateExamples
+open _root_.Surface Witness Witness.Compare
+def seed : Sequential.Binding :=
+  ⟨ident "x" 300,⟨300,301⟩,⟨300,301⟩,.mk (.int 1) ⟨302,303⟩,⟨299,303⟩⟩
+
+def enumTest : _root_.Surface.Block :=
+  .mk [] (.mk (.binary .eq (ref "A" 265) (ref "B" 268)) ⟨265,269⟩) ⟨263,271⟩
+
+def sumAt (x : String) : SExpr :=
+  .mk (.binary .add (ref x 304) (.mk (.int 1) ⟨306,307⟩)) ⟨304,307⟩
+
+def localTest (x : String) : _root_.Surface.Block :=
+  .mk [seed.stmt] (.mk (.binary .lt
+    (.mk (.block (.mk [] (sumAt x) ⟨304,308⟩)) ⟨304,308⟩)
+    (.mk (.int 2) ⟨309,310⟩)) ⟨304,310⟩) ⟨298,312⟩
+
+theorem enumBody : Comparison.Body enumTest :=
+  .inr ⟨[],.mk (.binary .eq (ref "A" 265) (ref "B" 268)) ⟨265,269⟩,⟨263,271⟩,rfl,
+    .eq ⟨265,269⟩ (.path (Witness.path "A" 265) ⟨265,266⟩)
+      (.path (Witness.path "B" 268) ⟨268,269⟩)⟩
+
+theorem localBody : Comparison.Body (localTest "x") :=
+  .inr ⟨[seed.stmt],.mk (.binary .lt
+    (.mk (.block (.mk [] (sumAt "x") ⟨304,308⟩)) ⟨304,308⟩)
+    (.mk (.int 2) ⟨309,310⟩)) ⟨304,310⟩,⟨298,312⟩,rfl,
+    .bind seed (.lit 1 ⟨302,303⟩)
+      (.lt ⟨304,310⟩ (.group ⟨304,308⟩ ⟨304,308⟩
+        (.add ⟨304,307⟩ (.ref (ident "x" 304) ⟨304,305⟩ ⟨304,305⟩ (.head _))
+          (.lit 1 ⟨306,307⟩))) (.lit 2 ⟨309,310⟩))⟩
+
+theorem strict_gain : ¬ Predicate (localTest "x") := by
+  rintro (⟨_,_,_,h,_⟩ | ⟨_,_,h⟩) <;> cases h
+
+def fileUsing (ss : List IntRecord) (x : String) : SourceFile :=
+  let f := FuelCases.file false
+  let items : List _root_.Surface.Item := f.ast.items.map fun
+    | .impl i => _root_.Surface.Item.impl {i with items := i.items.map fun m =>
+        if m.name.text == "step" then
+          {m with body := .mk [] (choice ss ⟨120,228⟩) ⟨112,233⟩}
+        else if m.name.text == "allowed" then {m with body := enumTest}
+        else if m.name.text == "safe" then {m with body := localTest x}
+        else m}
+    | .spec _ => .spec ⟨ident "behavior" 320, [
+        .set (ident "init" 331) (methodRef "start" 338 346) ⟨331,347⟩,
+        .set (ident "next" 348) (methodRef "step" 353 363) ⟨348,363⟩], ⟨315,365⟩⟩
+    | i => i
+  {f with ast := ⟨items⟩}
+
+def fileWith (ss : List IntRecord) := fileUsing ss "x"
+def graphWith (ss : List IntRecord) := {FuelCases.graph false with files := [fileWith ss]}
+def stepWith (ss : List IntRecord) := ((fileWith ss).ast.items.flatMap headers)[1]'(by change 1 < 4; decide)
+def allowWith (ss : List IntRecord) := ((fileWith ss).ast.items.flatMap headers)[2]'(by change 2 < 4; decide)
+def safeWith (ss : List IntRecord) := ((fileWith ss).ast.items.flatMap headers)[3]'(by change 3 < 4; decide)
+theorem selectedWith {ss : List IntRecord} {src : Source} (v : Valid (graphWith ss) "demo" src) :
+    src.next.resolved = ((stepWith ss).2,0,headerKey (stepWith ss)) := by
+  obtain ⟨f,_,_,_,_,_,id,_,p⟩ := Inventory.prepare v
+  have t := p.plan.targets
+  obtain ⟨o,mem,path⟩ := t.next.header
+  have arity := t.next.arity id
+  rw [ite_eq_right (mt beq_iff_eq.mp t.kinds.distinct)] at arity
+  have only : ∀ h ∈ [FuelCases.item false 0,stepWith ss,allowWith ss,safeWith ss],
+      h.2.kind = .action → parameterTypes id h.2 = [.def_ id] → h = stepWith ss := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ bad => by contradiction,fun _ _ => True.intro,fun bad => by contradiction,
+      fun bad => by contradiction,fun _ bad => bad.elim⟩
+  have eq : fileWith ss = f := List.singleton_inj.mp p.file
+  subst f
+  have chosen := only (o,src.next.decl) mem t.kinds.next arity
+  unfold Binding.resolved
+  rw [← path,chosen]
+  have key : "::".intercalate (headerPath (stepWith ss)) = headerKey (stepWith ss) := rfl
+  rw [key]
+  exact congrArg (fun d => (d,0,headerKey (stepWith ss))) (congrArg Prod.snd chosen)
+theorem other {ss src} (v : Valid (graphWith ss) "demo" src) :
+    Initialization src.init.decl.body ∧ Comparison.Body src.constraint.decl.body ∧
+      Comparison.Body src.invariant.decl.body := by
+  have hf : (graphWith ss).files = [fileWith ss] := rfl
+  obtain ⟨mo,sp,model,spec,_⟩ := request_paths v hf
+  have t := Inventory.targets v hf model spec
+  have pred : ∀ h ∈ [FuelCases.item false 0,stepWith ss,allowWith ss,safeWith ss],
+      h.2.kind = .fn → Comparison.Body h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun bad => by contradiction,fun bad => by contradiction,
+      fun _ => enumBody,fun _ => localBody,fun _ bad => bad.elim⟩
+  have init : ∀ h ∈ [FuelCases.item false 0,stepWith ss,allowWith ss,safeWith ss],
+      parameterTypes 0 h.2 = [] → Initialization h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ => .inl ⟨Capture.init,⟨70,84⟩,rfl⟩,fun bad => by contradiction,
+      fun bad => by contradiction,fun bad => by contradiction,fun _ bad => bad.elim⟩
+  obtain ⟨o,mi,_⟩ := t.init.header
+  obtain ⟨c,mc,_⟩ := t.allow.header
+  obtain ⟨a,ma,_⟩ := t.safe.header
+  have arity := t.init.arity 0
+  rw [ite_eq_left (beq_iff_eq.mpr rfl)] at arity
+  exact ⟨init (o,src.init.decl) mi arity,
+    pred (c,src.constraint.decl) mc t.kinds.allow,pred (a,src.invariant.decl) ma t.kinds.safe⟩
+
+open Examples (arm single pair)
+
+def Tested (rs : List IntRecord) (a : TypedTLA.Action) :=
+  ∃ src n st t, Valid (graphWith rs) "demo" src ∧
+    Front.run (graphWith rs) "demo" = .ok st ∧ trFull st = .ok t ∧
+    accept (graphWith rs) "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+    Retains src st t ∧ ¬ Retains src st { t with invNames := [] } ∧
+    t.model.M.next = a ∧ CompareGuards.Recorded src.layout (n,src.next.decl) (marks rs) st
+
+theorem exercise {first rest}
+    (hit : (bounded (graphWith (first::rest)) "demo").isSome) :
+    Tested (first::rest) (action (first::rest)) := by
+  obtain ⟨src,ok⟩ := Option.isSome_iff_exists.mp hit
+  have v := bounded_iff.mp ok
+  have body : src.next.decl.body = .mk [] (choice (first::rest) ⟨120,228⟩) ⟨112,233⟩ :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  obtain ⟨init,allow,inv⟩ := other v
+  obtain ⟨n,st,t,front,full,accepted,typed,kept,_,eq,recorded⟩ :=
+    LiteralChoice.complete_with_comparisons v init allow inv body
+  exact ⟨src,n,st,t,v,front,full,accepted,typed,kept,dropped_invariant src st t,eq,recorded⟩
+
+theorem singleton : Tested single (.any [.ret (.intLit 3)]) := by
+  apply exercise (first := arm 128 3) (rest := [])
+  decide +kernel
+
+theorem ordered : Tested pair (.any [.ret (.intLit 3),.ret (.intLit 7)]) := by
+  apply exercise (first := arm 128 3) (rest := [arm 160 7])
+  decide +kernel
+
+theorem absent : (bounded (graphWith []) "demo").isNone := by decide +kernel
+theorem wrong_label :
+    (bounded (graphWith [arm 128 3,arm 160 7 "z"]) "demo").isNone := by decide +kernel
+
+theorem reversed_source :
+    (bounded (graphWith [arm 160 7,arm 128 3]) "demo").isNone := by decide +kernel
+
+def missingLocal := {FuelCases.graph false with files := [fileUsing pair "z"]}
+
+theorem unbound :
+    wellFormed missingLocal = true ∧ (bounded missingLocal "demo").isNone := by decide +kernel
+
+end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.PredicateExamples
+
+namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
+open _root_.Surface
+
+theorem comparison_contract {g : Graph} {m : String} {src : Source} {sp outer : Span}
+    {first : IntRecord} {rest : List IntRecord}
+    (valid : Valid g m src) (initial : Initialization src.init.decl.body)
+    (constraint : Comparison.Body src.constraint.decl.body) (invariant : Comparison.Body src.invariant.decl.body)
+    (nextBody : src.next.decl.body = .mk [] (choice (first::rest) sp) outer) :
+    ∃ n final target, Front.run g m = .ok final ∧ trFull final = .ok target ∧
+      accept g m = .ok target ∧ target.model.M.Typed target.model.S ∧
+      Retains src final target ∧ target.model.S = .int ∧
+      target.model.M.next = action (first::rest) ∧
+      CompareGuards.Recorded src.layout (n,src.next.decl) (marks (first::rest)) final :=
+  complete_with_comparisons valid initial constraint invariant nextBody
+
+open Lean in
+run_cmd do
+  let env ← getEnv
+  let some (.thmInfo value) := env.find? ``LiteralChoice.complete_with_comparisons | throwError "missing theorem"
+  let some (.thmInfo wanted) := env.find? ``comparison_contract | throwError "missing contract"
+  let some (.thmInfo bad) := env.find? ``weakened | throwError "missing control"
+  let some (.thmInfo old) := env.find? ``LiteralChoice.complete_of_valid | throwError "missing parent"
+  if old.type == wanted.type then throwError "old predicate restriction"
+  unless value.type == wanted.type do throwError "wrong type"
+  if bad.type == wanted.type then throwError "accepted weakening"
+
+end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
+
+-- Source typing across a prefix, including reads from a later choice arm.
+namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.PrefixExamples
+open _root_.Surface Witness Witness.Compare
+def fileWith (ss : _root_.Surface.Block) : SourceFile :=
+  let f := FuelCases.file false
+  let items : List _root_.Surface.Item := f.ast.items.map fun
+    | .impl i => _root_.Surface.Item.impl {i with items := i.items.map fun m =>
+        if m.name.text == "step" then
+          {m with body := ss}
+        else m}
+    | .spec _ => .spec ⟨ident "behavior" 320, [
+        .set (ident "init" 331) (methodRef "start" 338 346) ⟨331,347⟩,
+        .set (ident "next" 348) (methodRef "step" 353 363) ⟨348,363⟩], ⟨315,365⟩⟩
+    | i => i
+  {f with ast := ⟨items⟩}
+
+def graphWith (ss : _root_.Surface.Block) := {FuelCases.graph false with files := [fileWith ss]}
+def stepWith (ss : _root_.Surface.Block) := ((fileWith ss).ast.items.flatMap headers)[1]'(by change 1 < 4; decide)
+theorem selectedWith {ss : _root_.Surface.Block} {src : Source} (v : Valid (graphWith ss) "demo" src) :
+    src.next.resolved = ((stepWith ss).2,0,headerKey (stepWith ss)) := by
+  obtain ⟨f,_,_,_,_,_,id,_,p⟩ := Inventory.prepare v
+  have t := p.plan.targets
+  obtain ⟨o,mem,path⟩ := t.next.header
+  have arity := t.next.arity id
+  rw [ite_eq_right (mt beq_iff_eq.mp t.kinds.distinct)] at arity
+  have only : ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3],
+      h.2.kind = .action → parameterTypes id h.2 = [.def_ id] → h = stepWith ss := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ bad => by contradiction,fun _ _ => True.intro,fun bad => by contradiction,
+      fun bad => by contradiction,fun _ bad => bad.elim⟩
+  have eq : fileWith ss = f := List.singleton_inj.mp p.file
+  subst f
+  have chosen := only (o,src.next.decl) mem t.kinds.next arity
+  unfold Binding.resolved
+  rw [← path,chosen]
+  have key : "::".intercalate (headerPath (stepWith ss)) = headerKey (stepWith ss) := rfl
+  rw [key]
+  exact congrArg (fun d => (d,0,headerKey (stepWith ss))) (congrArg Prod.snd chosen)
+
+open Examples (arm)
+
+def route (ss : List SStmt) (es : List SExpr) : _root_.Surface.Block :=
+  .mk ss (.mk (.any [] (.arms es)) ⟨170,228⟩) ⟨112,233⟩
+
+def localCheck (ann key : String) : List SStmt :=
+  [.let_ (.mk (.path (Witness.path "x" 123)) ⟨123,124⟩) (some (Witness.ty ann 126))
+    (.mk (.int 1) ⟨133,134⟩) ⟨120,135⟩,
+   .require (.mk (.binary .lt (Witness.ref key 145) (.mk (.int 2) ⟨149,150⟩))
+    ⟨145,150⟩) ⟨139,152⟩]
+
+def mixed (key : String) : List SExpr :=
+  [Witness.ret 180 191 (Witness.ref key 187), .mk .selfValue ⟨205,209⟩]
+
+def Derived (ss : List SStmt) (es : List SExpr) :=
+  ∃ src n σ cost, Valid (graphWith (route ss es)) "demo" src ∧
+    headerPath (n,src.next.decl) = src.next.path ∧
+    Prefix src.layout n.isSome (Sequential.locals (n,src.next.decl) []) ss σ cost ∧
+    ss.length ≤ cost ∧ cost ≤ 256 ∧
+    ∀ e ∈ es, ∃ a, expr src.layout n.isSome 15 σ true (some .state) e = some a ∧ a.ty = .state
+
+theorem derive {ss es} (ok : (bounded (graphWith (route ss es)) "demo").isSome) :
+    Derived ss es := by
+  obtain ⟨src,hit⟩ := Option.isSome_iff_exists.mp ok
+  have v := bounded_iff.mp hit
+  have shape : src.next.decl.body = route ss es := congrArg (fun x => x.1.body) (selectedWith v)
+  obtain ⟨_,_,_,n,σ,cost,t,path,line,_,cap,arms⟩ := prefix_of_valid
+    (ss := ss) (es := es) (bs := []) (sp := ⟨170,228⟩) (outer := ⟨112,233⟩) v shape
+  exact ⟨src,n,σ,cost,v,path,line,line.length_le,by omega,arms⟩
+
+theorem local_arm : Derived (localCheck "Int" "x") (mixed "x") := by
+  apply derive
+  decide +kernel
+
+theorem single_guard : Derived (Witness.Compare.guards .literal) [(arm 180 3).term] := by
+  apply derive
+  decide +kernel
+
+theorem strict_gain {e p} :
+    route (localCheck "Int" "x") (mixed "x") ≠ .mk [] e p := by
+  intro impossible
+  cases impossible
+
+def Rejected (ss : List SStmt) (es : List SExpr) : Bool :=
+  let g := graphWith (route ss es)
+  wellFormed g && (read g "demo").isNone
+
+theorem wrong_annotation : Rejected (localCheck "Bool" "x") (mixed "x") := by decide +kernel
+theorem unbound_guard : Rejected (localCheck "Int" "z") (mixed "x") := by decide +kernel
+theorem unbound_arm : Rejected (localCheck "Int" "x") (mixed "z") := by decide +kernel
+theorem wrong_field : Rejected (Witness.Compare.guards .literal) [(arm 180 3 "z").term] := by
+  decide +kernel
+theorem no_arms : Rejected (Witness.Compare.guards .literal) [] := by decide +kernel
+
+-- Reuse the empty-prefix fixture to check the list endpoint against the
+-- same ordered action and dropped invariant as the original theorem.
+theorem ordered : Examples.Tested Examples.pair (.any [.ret (.intLit 3),.ret (.intLit 7)]) := by
+  have hit : (bounded (Examples.graphWith Examples.pair) "demo").isSome := by decide +kernel
+  obtain ⟨src,ok⟩ := Option.isSome_iff_exists.mp hit
+  have v := bounded_iff.mp ok
+  have shape : src.next.decl.body = .mk [] (choice Examples.pair ⟨120,228⟩) ⟨112,233⟩ :=
+    congrArg (fun x => x.1.body) (Examples.selectedWith v)
+  obtain ⟨init,allow,inv⟩ := Examples.other v
+  obtain ⟨n,st,t,front,full,accepted,typed,kept,_,eq,recorded⟩ :=
+    complete_from_lists (bs := []) (rs := Examples.pair) (sp := ⟨120,228⟩) (outer := ⟨112,233⟩)
+      v init (Comparison.of_predicate allow) (Comparison.of_predicate inv) shape
+  exact ⟨src,n,st,t,v,front,full,accepted,typed,kept,dropped_invariant src st t,eq,recorded⟩
+end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.PrefixExamples
+
+-- The first guard binds x only inside its own block. The second reads
+-- the receiver, and the literal arms follow both guards in source order.
+namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.GuardExamples
+open _root_.Surface Witness LocalTail
+open PrefixExamples (fileWith graphWith stepWith selectedWith route)
+open Examples (arm)
+open Witness.ReceiverConjunction (localBlock localTree blockMarks test testTree testMarks)
+
+theorem other {ss src} (v : Valid (graphWith ss) "demo" src) :
+    Initialization src.init.decl.body ∧ Predicate src.constraint.decl.body ∧
+      Predicate src.invariant.decl.body := by
+  have hf : (graphWith ss).files = [fileWith ss] := rfl
+  obtain ⟨mo,sp,model,spec,_⟩ := request_paths v hf
+  have t := Inventory.targets v hf model spec
+  have pred : ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3],
+      h.2.kind = .fn → Predicate h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    refine ⟨fun bad => by contradiction,fun bad => by contradiction,fun _ => .inl ?_,
+      fun _ => .inl ?_,fun _ bad => bad.elim⟩
+    · exact ⟨.mk (.bool true) ⟨265,269⟩,⟨263,271⟩,_,rfl,.lit _ _⟩
+    · exact ⟨.mk (.block (.mk [] (FuelCases.negations 302 1) ⟨300,309⟩)) ⟨300,309⟩,
+        ⟨298,312⟩,_,rfl,.group _ _ (.neg _ (.lit _ _))⟩
+  have init : ∀ h ∈ [FuelCases.item false 0,stepWith ss,FuelCases.item false 2,FuelCases.item false 3],
+      parameterTypes 0 h.2 = [] → Initialization h.2.body := by
+    simp only [List.forall_mem_cons,List.not_mem_nil]
+    exact ⟨fun _ => .inl ⟨Capture.init,⟨70,84⟩,rfl⟩,fun bad => by contradiction,
+      fun bad => by contradiction,fun bad => by contradiction,fun _ bad => bad.elim⟩
+  obtain ⟨o,mi,_⟩ := t.init.header
+  obtain ⟨c,mc,_⟩ := t.allow.header
+  obtain ⟨a,ma,_⟩ := t.safe.header
+  have arity := t.init.arity 0
+  rw [ite_eq_left (beq_iff_eq.mpr rfl)] at arity
+  exact ⟨init (o,src.init.decl) mi arity,
+    pred (c,src.constraint.decl) mc t.kinds.allow,pred (a,src.invariant.decl) ma t.kinds.safe⟩
+
+def Outcome (ss : List SStmt) (rs : List IntRecord) (w : Writes) : Prop :=
+  let g := graphWith (route ss (rs.map IntRecord.term))
+  ∃ src n st t, Valid g "demo" src ∧ Front.run g "demo" = .ok st ∧
+    trFull st = .ok t ∧ accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧
+    Retains src st t ∧ ¬ Retains src st {t with invNames := []} ∧
+    LocalGuards.Recorded src.layout (n,src.next.decl) w st ∧
+    Emits (NamedLt.bound (n,src.next.decl) st) rs ss 1000 t.model.M.next
+
+theorem exercise {ss rs w k} (plan : Guards rs ss w k)
+    (ok : (bounded (graphWith (route ss (rs.map IntRecord.term))) "demo").isSome) :
+    Outcome ss rs w := by
+  obtain ⟨src,hit⟩ := Option.isSome_iff_exists.mp ok
+  have v := bounded_iff.mp hit
+  have decl : src.next.decl = (stepWith (route ss (rs.map IntRecord.term))).2 :=
+    congrArg (fun a => a.1) (selectedWith v)
+  have shape : src.next.decl.body = route ss (rs.map IntRecord.term) :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  have has : src.next.decl.selfParam.isSome = true := by
+    rw [decl]
+    rfl
+  obtain ⟨init,allow,inv⟩ := other v
+  obtain ⟨_,n,st,t,front,full,accepted,typed,kept,_,recorded,order⟩ :=
+    complete_guarded (bs := []) (rs := rs) (ss := ss) (sp := ⟨170,228⟩) (outer := ⟨112,233⟩)
+      v init (Comparison.of_predicate allow) (Comparison.of_predicate inv) has shape plan
+  exact ⟨src,n,st,t,v,front,full,accepted,typed,kept,dropped_invariant src st t,recorded,order⟩
+
+def oneGuard : List SStmt := [.require (.mk (.bool true) ⟨128,132⟩) ⟨120,133⟩]
+
+theorem singleton : Outcome oneGuard [arm 180 3]
+    ⟨[(⟨180,190⟩,.state),(⟨187,188⟩,.number),(⟨128,132⟩,.flag)],[]⟩ := by
+  apply exercise (k := 10)
+  · exact .guard (.grouped (.lit true ⟨128,132⟩) (by decide)) .done
+  · decide +kernel
+
+def two (c : SExpr) : List SStmt :=
+  [.require (localBlock 120) ⟨115,140⟩,.require c ⟨141,165⟩]
+
+def pair := [arm 180 3,arm 204 7]
+
+def schedule : Writes :=
+  (blockMarks 120).thenWrite ((testMarks 148 true).thenWrite ⟨marks pair,[]⟩)
+
+theorem scoped_guards : Outcome (two (test 148 true "n")) pair schedule := by
+  apply exercise (k := 12)
+  · exact .guard (localTree 120) (.guard (testTree 148 true "n") .done)
+  · decide +kernel
+
+theorem dropped_guard (cx : Cx) :
+    ¬ Emits cx pair oneGuard 1000 (action pair) := by
+  intro bad
+  unfold oneGuard action at bad
+  cases bad
+
+theorem wrong_order :
+    schedule.types ≠ (testMarks 148 true).types ++ marks pair ++ (blockMarks 120).types := by
+  intro eq
+  have first := congrArg (fun ps : TypeWrites => ps.head?.map (fun w => w.1.lo)) eq
+  change some 204 = some 148 at first
+  exact (by decide : (some 204 : Option Nat) ≠ some 148) first
+
+def rejected (ss : List SStmt) (rs : List IntRecord) : Bool :=
+  PrefixExamples.Rejected ss (rs.map IntRecord.term)
+
+theorem leakage : rejected (two (Witness.ref "x" 148)) pair := by decide +kernel
+theorem wrong_field : rejected (two (test 148 true "z")) pair := by decide +kernel
+theorem wrong_sort : rejected (two (.mk (.int 1) ⟨148,149⟩)) pair := by decide +kernel
+theorem wrong_arm : rejected oneGuard [arm 180 3 "z"] := by decide +kernel
+theorem empty_arms : rejected oneGuard [] := by decide +kernel
+
+open Preservation
+
+def Built (ss : List SStmt) (rs : List IntRecord) : Prop :=
+  let g := graphWith (route ss (rs.map IntRecord.term))
+  ∃ src last t, ∃ v : Valid g "demo" src, Front.run g "demo" = .ok last ∧
+    accept g "demo" = .ok t ∧ t.model.M.Typed t.model.S ∧ Retains src last t ∧
+    (Builder.fromValid v).isSome = true
+
+theorem exercise_builder {ss rs w k} (plan : Builder.Requirements rs ss w k)
+    (ok : (bounded (graphWith (route ss (rs.map IntRecord.term))) "demo").isSome) :
+    Built ss rs := by
+  obtain ⟨src,hit⟩ := Option.isSome_iff_exists.mp ok
+  have v := bounded_iff.mp hit
+  have shape : src.next.decl.body = route ss (rs.map IntRecord.term) :=
+    congrArg (fun x => x.1.body) (selectedWith v)
+  have has : src.next.decl.selfParam.isSome = true := by
+    rw [show src.next.decl = (stepWith (route ss (rs.map IntRecord.term))).2 from
+      congrArg (fun x => x.1) (selectedWith v)]
+    rfl
+  obtain ⟨init,allow,inv⟩ := other v
+  obtain ⟨yes,last,t,_,_,_,front,_,accepted,typed,kept,_⟩ :=
+    Builder.guarded_composed (bs := []) (sp := ⟨170,228⟩) (outer := ⟨112,233⟩)
+      v init (Comparison.of_predicate allow) (Comparison.of_predicate inv) has shape plan
+  exact ⟨src,last,t,v,front,accepted,typed,kept,yes⟩
+
+private theorem local_composed (i : Nat) :
+    Builder.Composed (localBlock i) (blockMarks i) (blockMarks i) 2 := by
+  let b : Sequential.Binding := ⟨ident "x" (i+1),⟨i+1,i+2⟩,⟨i+1,i+2⟩,
+    .mk (.bool true) ⟨i+7,i+11⟩,⟨i+1,i+11⟩⟩
+  exact .binding b (ident "x" (i+13)) ⟨i+13,i+14⟩ ⟨i+13,i+14⟩ ⟨i,i+19⟩ ⟨i,i+19⟩
+    (ann := some (ty "Bool" (i+2))) rfl rfl (.grouped (.lit true ⟨i+7,i+11⟩) (by decide))
+
+theorem scoped_positive : Built (two (test 148 true "n")) pair := by
+  apply exercise_builder (w := schedule) (k := 12)
+  · exact .guard (local_composed 120) (.guard (.grouped (.test _ (.inl rfl)
+      (.plain (.lit _ _)) (.plain (.field .receiver ⟨153,157⟩ (ident "n" 158) ⟨153,159⟩)))
+      (by decide)) .done)
+  · decide +kernel
+
+def conjunction : List SStmt :=
+  [.require (.mk (.binary .and (.mk (.bool true) ⟨123,127⟩)
+    (.mk (.bool false) ⟨130,135⟩)) ⟨123,135⟩) ⟨120,136⟩]
+
+theorem conjunction_positive : Built conjunction pair := by
+  refine exercise_builder (k := 10) (.guard (.conj ⟨123,135⟩
+    (.grouped (.lit true ⟨123,127⟩) (by decide))
+    (.grouped (.lit false ⟨130,135⟩) (by decide))) .done) ?_
+  decide +kernel
+
+theorem scoped_conjunction : Built [.require (.mk (.binary .and (localBlock 120)
+    (localBlock 144)) ⟨120,163⟩) ⟨115,164⟩] pair := by
+  refine exercise_builder (.guard (.conj _ (local_composed 120) (local_composed 144)) .done) ?_
+  decide +kernel
+
+def unused : List SStmt :=
+  [.require (.mk (.block (.mk
+    [NestedAnn.bind "x" "Bool" 121 131 (.mk (.bool true) ⟨127,131⟩)]
+    (.mk (.bool false) ⟨133,138⟩) ⟨120,139⟩)) ⟨120,139⟩) ⟨115,140⟩]
+
+private def localBinder (x : String) (p q : Nat) (arg : SExpr) : Sequential.Binding :=
+  ⟨ident x p,⟨p,p+1⟩,⟨p,p+1⟩,arg,⟨p,q⟩⟩
+
+theorem unused_positive : Built unused pair := by
+  let b := localBinder "x" 121 131 (.mk (.bool true) ⟨127,131⟩)
+  let u := Sorted.flagInfo ⟨[(⟨127,131⟩,.flag)],[]⟩ 1
+  let v := Sorted.flagInfo ⟨[(⟨133,138⟩,.flag)],[]⟩ 1
+  refine exercise_builder (.guard (.block ⟨120,139⟩ ⟨120,139⟩
+    (.step b (ann := some (ty "Bool" 122)) (u := u) (v := v) (j := .flag) rfl
+      (.flag true _) (by decide) (.done (.flag false _) (by decide))) rfl) .done) ?_
+  decide +kernel
+
+private def localRef (x : String) (p : Nat) : SExpr :=
+  .mk (.path (path x p)) ⟨p,p+1⟩
+
+theorem shadow_copy : Built [.require (.mk (.block (.mk
+    [NestedAnn.bind "x" "Int" 121 128 (.mk (.int 3) ⟨127,128⟩),
+     NestedAnn.bind "x" "Bool" 130 141 (.mk (.bool true) ⟨137,141⟩),
+     NestedAnn.bind "y" "Bool" 143 150 (localRef "x" 149)]
+    (localRef "y" 153) ⟨120,156⟩)) ⟨120,156⟩) ⟨115,157⟩] pair := by
+  let a := localBinder "x" 121 128 (.mk (.int 3) ⟨127,128⟩)
+  let b := localBinder "x" 130 141 (.mk (.bool true) ⟨137,141⟩)
+  let c := localBinder "y" 143 150 (localRef "x" 149)
+  let t := Series.atom ⟨[(⟨127,128⟩,.number)],[]⟩
+  let u := Sorted.flagInfo ⟨[(⟨137,141⟩,.flag)],[]⟩ 1
+  let v := Sorted.flagInfo (Series.flag ⟨ident "x" 149,⟨149,150⟩,⟨149,150⟩⟩) 1
+  let w := Sorted.flagInfo (Series.flag ⟨ident "y" 153,⟨153,154⟩,⟨153,154⟩⟩) 1
+  refine exercise_builder (.guard (.block ⟨120,156⟩ ⟨120,156⟩
+    (.step a (ann := some (ty "Int" 122)) (u := t) (j := .num) rfl (.num 3 _) (by decide)
+    (.step b (ann := some (ty "Bool" 131)) (u := u) (j := .flag) rfl (.flag true _) (by decide)
+    (.step c (ann := some (ty "Bool" 144)) (u := v) (v := w) (j := .flag) rfl
+      (.read _ _ _ (by decide)) (by decide)
+      (.done (.read _ _ _ (by decide)) (by decide))))) rfl) .done) ?_
+  decide +kernel
+
+def numericBlock : SExpr :=
+  .mk (.block (.mk [NestedAnn.bind "x" "Int" 121 128 (.mk (.int 3) ⟨127,128⟩)]
+    (localRef "x" 133) ⟨120,139⟩)) ⟨120,139⟩
+def scopedLt : List SStmt :=
+  [.require (.mk (.binary .lt numericBlock (.mk (.int 4) ⟨142,143⟩)) ⟨120,143⟩) ⟨115,145⟩]
+
+theorem numeric_positive : Built scopedLt pair := by
+  let x := localBinder "x" 121 128 (.mk (.int 3) ⟨127,128⟩)
+  let u := Series.atom ⟨[(⟨127,128⟩,.number)],[]⟩
+  let v := Series.atom ⟨[(⟨133,134⟩,.number)],[(⟨133,134⟩,"x")]⟩
+  refine exercise_builder (.guard (.compare ⟨120,143⟩ (.inl rfl)
+    (.block ⟨120,139⟩ ⟨120,139⟩
+      (.step x (ann := some (ty "Int" 122)) (u := u) (v := v) (j := .num) rfl
+        (.num 3 _) (by decide) (.done (.read _ _ _ (by decide)) (by decide))) rfl)
+    (.lit 4 ⟨142,143⟩)) .done) ?_
+  decide +kernel
+
+theorem numeric_mixed : Built [.require (.mk (.binary .lt (.mk (.block (.mk
+    [NestedAnn.bind "x" "Int" 121 128 (.mk (.int 3) ⟨127,128⟩),
+     NestedAnn.bind "b" "Bool" 130 141 (.mk (.bool true) ⟨137,141⟩)]
+    (localRef "x" 153) ⟨120,156⟩)) ⟨120,156⟩) (.mk (.int 4) ⟨159,160⟩))
+    ⟨120,160⟩) ⟨115,161⟩] pair := by
+  let a := localBinder "x" 121 128 (.mk (.int 3) ⟨127,128⟩)
+  let b := localBinder "b" 130 141 (.mk (.bool true) ⟨137,141⟩)
+  let u := Series.atom ⟨[(⟨127,128⟩,.number)],[]⟩
+  let v := Sorted.flagInfo ⟨[(⟨137,141⟩,.flag)],[]⟩ 1
+  let w := Series.atom ⟨[(⟨153,154⟩,.number)],[(⟨153,154⟩,"x")]⟩
+  refine exercise_builder (.guard (.compare ⟨120,160⟩ (.inl rfl)
+    (.block ⟨120,156⟩ ⟨120,156⟩
+      (.step a (ann := some (ty "Int" 122)) (u := u) (j := .num) rfl (.num 3 _) (by decide)
+      (.step b (ann := some (ty "Bool" 131)) (u := v) (v := w) (j := .flag) rfl
+        (.flag true _) (by decide) (.done (.read _ _ _ (by decide)) (by decide)))) rfl)
+    (.lit 4 ⟨159,160⟩)) .done) ?_
+  decide +kernel
+
+theorem numeric_shadow : Built [.require (.mk (.binary .eq (.mk (.int 3) ⟨117,118⟩)
+    (.mk (.block (.mk
+      [NestedAnn.bind "x" "Bool" 121 132 (.mk (.bool true) ⟨128,132⟩),
+       NestedAnn.bind "x" "Int" 134 141 (.mk (.int 3) ⟨140,141⟩),
+       NestedAnn.bind "x" "Int" 143 150 (localRef "x" 149)]
+      (localRef "x" 153) ⟨120,156⟩)) ⟨120,156⟩)) ⟨117,156⟩) ⟨113,157⟩] pair := by
+  let a := localBinder "x" 121 132 (.mk (.bool true) ⟨128,132⟩)
+  let b := localBinder "x" 134 141 (.mk (.int 3) ⟨140,141⟩)
+  let c := localBinder "x" 143 150 (localRef "x" 149)
+  let t := Sorted.flagInfo ⟨[(⟨128,132⟩,.flag)],[]⟩ 1
+  let u := Series.atom ⟨[(⟨140,141⟩,.number)],[]⟩
+  let v := Series.atom ⟨[(⟨149,150⟩,.number)],[(⟨149,150⟩,"x")]⟩
+  let w := Series.atom ⟨[(⟨153,154⟩,.number)],[(⟨153,154⟩,"x")]⟩
+  refine exercise_builder (.guard (.compare ⟨117,156⟩ (.inr rfl) (.lit 3 ⟨117,118⟩)
+    (.block ⟨120,156⟩ ⟨120,156⟩
+      (.step a (ann := some (ty "Bool" 122)) (u := t) (j := .flag) rfl (.flag true _) (by decide)
+      (.step b (ann := some (ty "Int" 135)) (u := u) (j := .num) rfl (.num 3 _) (by decide)
+      (.step c (ann := some (ty "Int" 144)) (u := v) (v := w) (j := .num) rfl
+        (.read _ _ _ (by decide)) (by decide)
+        (.done (.read _ _ _ (by decide)) (by decide))))) rfl)) .done) ?_
+  decide +kernel
+
+theorem reject_stale {cx : Cx} {i : Nat}
+    (stale : cx.resAtRec cx.unit ⟨133,134⟩ ≠ some (.local_ "x")) :
+    (Builder.build i "n" cx Γ 16 1000 (two (test 148 true "n")) (choice pair ⟨170,228⟩)).isSome ≠ true := by
+  intro yes
+  refine Builder.missing_local ?_ (Builder.sound yes)
+  exact stale
+
+end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice.GuardExamples
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
+open _root_.Surface TypedTLA
+
+def quiet := choice [result 119 1, disabled]
+
+private theorem quiet_body : Body 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] quiet := by
+  apply Body.any
+  intro e mem
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl
+  case' inl => refine .ret _ _ rfl ?_ (.lit 1 ?_)
+  case' inr => refine .block _ _ (.require _ (.flag _ false) (.ret _ _ rfl ?_ (.lit 2 ?_)))
+  all_goals
+    simp only [bvAt, Capture.stepCx, Cx.tyAtRec, mixedTable, Std.HashMap.get?_insert]
+    simp <;> rfl
+
+def sibling (e : SExpr) (err : Bool) : Prop :=
+  (Builder.build 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] e).isSome = true ∧
+    ∃ src a, Valid (graph [] e) "demo" src ∧
+      stepActOf mixedTable .int src.next.resolved Γ true = .ok a ∧
+      successors src (row "n" 0) = ([row "n" 1], err) ∧
+      evalActionM elabCfg (targetEnv 0) a.a = ([.int 1], err)
+
+private theorem sibling_of_body {e err} (out : observed (graph [] e) 0 ([row "n" 1], err))
+    (body : Body 1 "n" (Capture.stepCx mixedTable) Γ 16 1000 [] e) : sibling e err := by
+  obtain ⟨src,v,run⟩ := out
+  have step := next_decl (ss := []) (e := e) v
+  have layout : Witness.Action.Layout 1 (Capture.stepCx mixedTable) :=
+    ⟨⟨rfl,rfl,rfl,rfl⟩,rfl⟩
+  obtain ⟨a,built,eq⟩ := selected_step (i := implementation [] e) v (by rw [step]; rfl)
+    (sp := ⟨112,233⟩) (by rw [step]) layout body
+  refine ⟨Builder.complete body,src,a,v,built,run,?_⟩
+  obtain ⟨ns,raw,vals,flag⟩ := eq 0
+  rw [run] at raw flag
+  obtain _ | ⟨i, _ | ns⟩ := ns <;> simp [row] at raw
+  subst i
+  exact Prod.ext vals flag.symm
+
+/-- The first arm survives in both raw outcomes. Only overflow sets the error bit. -/
+theorem sibling_guard_error : sibling mixed true ∧ sibling quiet false := by
+  refine ⟨sibling_of_body mixed_error mixed_body, sibling_of_body ?_ quiet_body⟩
+  rw [observed_iff]
+  decide +kernel
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases
+
+namespace Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
+open _root_.Surface
+
+theorem input_contract {statements : List SStmt} {p q : Span}
+    {binders : List _root_.Surface.Binder} {arms : List SExpr}
+    {g : Graph} {m : String} {src : Source}
+    (valid : Valid g m src)
+    (body : src.next.decl.body = .mk statements (.mk (.any binders (.arms arms)) p) q) :
+    binders = [] ∧ arms ≠ [] ∧ arms.length ≤ 8 ∧
+    ∃ owner env nodes result, headerPath (owner,src.next.decl) = src.next.path ∧
+      Prefix src.layout owner.isSome (Sequential.locals (owner,src.next.decl) []) statements env nodes ∧
+      expr src.layout owner.isSome 16 env true (some .state) (.mk (.any [] (.arms arms)) p) = some result ∧
+      1 + result.size.nodes + nodes ≤ 256 ∧
+      ∀ e ∈ arms, ∃ a, expr src.layout owner.isSome 15 env true (some .state) e = some a ∧ a.ty = .state :=
+  prefix_of_valid valid body
+
+theorem endpoint_contract {p q : Span} {binders : List _root_.Surface.Binder}
+    {g : Graph} {m : String} {src : Source} {literals : List IntRecord}
+    (valid : Valid g m src) (initial : Initialization src.init.decl.body)
+    (constraint : Comparison.Body src.constraint.decl.body) (invariant : Comparison.Body src.invariant.decl.body)
+    (body : src.next.decl.body = .mk [] (.mk (.any binders (.arms (literals.map IntRecord.term))) p) q) :
+    ∃ owner final target, Front.run g m = .ok final ∧ trFull final = .ok target ∧
+      accept g m = .ok target ∧ target.model.M.Typed target.model.S ∧
+      Retains src final target ∧ target.model.S = .int ∧ target.model.M.next = action literals ∧
+      CompareGuards.Recorded src.layout (owner,src.next.decl) (marks literals) final :=
+  complete_from_lists valid initial constraint invariant body
+
+theorem guarded_contract {ss : List SStmt} {w : LocalTail.Writes} {k : Nat}
+    {sp outer : Span} {rs : List IntRecord} {g : Graph} {m : String} {src : Source}
+    {bs : List _root_.Surface.Binder}
+    (valid : Valid g m src) (initial : Initialization src.init.decl.body)
+    (constraint : Comparison.Body src.constraint.decl.body)
+    (invariant : Comparison.Body src.invariant.decl.body)
+    (self : src.next.decl.selfParam.isSome = true)
+    (body : src.next.decl.body = .mk ss (.mk (.any bs (.arms (rs.map IntRecord.term))) sp) outer)
+    (plan : Guards rs ss w k) :
+    k ≤ 770 ∧ ∃ owner final target, Front.run g m = .ok final ∧ trFull final = .ok target ∧
+      accept g m = .ok target ∧ target.model.M.Typed target.model.S ∧ Retains src final target ∧
+      target.model.S = .int ∧ LocalGuards.Recorded src.layout (owner,src.next.decl) w final ∧
+      Emits (NamedLt.bound (owner,src.next.decl) final) rs ss 1000 target.model.M.next :=
+  complete_guarded valid initial constraint invariant self body plan
+
+open Lean in
+run_cmd do
+  let env ← getEnv
+  let some (.thmInfo bad) := env.find? ``weakened | throwError "missing mutation"
+  for (actual, spec) in [(``LiteralChoice.prefix_of_valid, ``input_contract),
+                        (``LiteralChoice.complete_from_lists, ``endpoint_contract),
+                        (``LiteralChoice.complete_guarded, ``guarded_contract)] do
+    let some (.thmInfo value) := env.find? actual | throwError "missing theorem"
+    let some (.thmInfo wanted) := env.find? spec | throwError "missing proposition"
+    unless value.type == wanted.type do throwError "unexpected type"
+    if bad.type == wanted.type then throwError "accepted weakening"
+
+end Pipeline.Surface.Tr.Fragment.Reuse.LiteralChoice
+
 open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment
 open Surface
 
@@ -1058,9 +1869,24 @@ open Surface
   let axs ← Lean.collectAxioms n
   for a in axs do
     unless std.contains a do throwError "{n} depends on {a}"
-  if n.toString.startsWith "Pipeline.Surface.Tr.Fragment.Reuse." then
+  if n.toString.startsWith "Pipeline.Surface.Tr.Fragment.Reuse." ||
+      n == ``Syntax.Located.any_arms then
     let some (.thmInfo _) := (← Lean.getEnv).find? n | throwError "missing theorem {n}"
-    unless axs.size == std.length && std.all (fun a => axs.contains a) do
+    -- Order contradictions and structural witnesses use no axioms.
+    -- Span placement needs no choice.
+    let expected :=
+      if n == ``Reuse.LiteralChoice.Examples.order_control ||
+          n == ``Reuse.LiteralChoice.Examples.reversed_sites ||
+          n == ``Reuse.Comparison.of_predicate ||
+          n == ``Reuse.LiteralChoice.PredicateExamples.enumBody ||
+          n == ``Reuse.LiteralChoice.PredicateExamples.localBody ||
+          n == ``Reuse.LiteralChoice.PredicateExamples.strict_gain ||
+          n == ``Reuse.LiteralChoice.PrefixExamples.strict_gain ||
+          n == ``Reuse.LiteralChoice.GuardExamples.wrong_order then []
+      else if n == ``Reuse.LiteralChoice.Examples.wrong_label_well_placed then
+        [``propext, ``Quot.sound]
+      else std
+    unless axs.size == expected.length && expected.all (fun a => axs.contains a) do
       throwError "changed axiom set for {n}"
   IO.println s!"{n}: {axs.toList}"
 
@@ -2672,7 +3498,129 @@ open Surface
             ``Reuse.Enclosed.ScopeExit.independent,
             ``Reuse.Enclosed.ScopeExit.lexical,
             ``Reuse.Enclosed.WrongKey.rejects,
-            ``Reuse.Enclosed.WrongKey.independent]] do
+            ``Reuse.Enclosed.WrongKey.independent],
+      fun () => [``Syntax.Located.any_arms,
+            ``Reuse.LiteralChoice.advance,
+            ``Reuse.LiteralChoice.translate,
+            ``Reuse.LiteralChoice.complete,
+            ``Reuse.LiteralChoice.sites_of_location,
+            ``Reuse.LiteralChoice.sites_of_valid,
+            ``Reuse.LiteralChoice.complete_of_valid,
+            ``Reuse.LiteralChoice.locations_contract,
+            ``Reuse.LiteralChoice.contract,
+            ``Reuse.LiteralChoice.Examples.exercise,
+            ``Reuse.LiteralChoice.Examples.singleton,
+            ``Reuse.LiteralChoice.Examples.ordered,
+            ``Reuse.LiteralChoice.Examples.order_control,
+            ``Reuse.LiteralChoice.Examples.absent,
+            ``Reuse.LiteralChoice.Examples.wrong_label,
+            ``Reuse.LiteralChoice.Examples.reversed_sites,
+            ``Reuse.LiteralChoice.Examples.reversed_source,
+            ``Reuse.LiteralChoice.Examples.wrong_label_well_placed],
+      fun () => [``Reuse.LiteralChoice.complete_with_headers,
+            ``Reuse.Comparison.residual,
+            ``Reuse.Comparison.of_predicate,
+            ``Reuse.Comparison.predicate,
+            ``Reuse.Comparison.headers,
+            ``Reuse.LiteralChoice.complete_with_comparisons,
+            ``Reuse.LiteralChoice.comparison_contract,
+            ``Reuse.LiteralChoice.PredicateExamples.enumBody,
+            ``Reuse.LiteralChoice.PredicateExamples.localBody,
+            ``Reuse.LiteralChoice.PredicateExamples.strict_gain,
+            ``Reuse.LiteralChoice.PredicateExamples.exercise,
+            ``Reuse.LiteralChoice.PredicateExamples.singleton,
+            ``Reuse.LiteralChoice.PredicateExamples.ordered,
+            ``Reuse.LiteralChoice.PredicateExamples.absent,
+            ``Reuse.LiteralChoice.PredicateExamples.wrong_label,
+            ``Reuse.LiteralChoice.PredicateExamples.reversed_source,
+            ``Reuse.LiteralChoice.PredicateExamples.unbound],
+      fun () => [``Reuse.LiteralChoice.Prefix.split,
+            ``Reuse.LiteralChoice.Prefix.length_le,
+            ``Reuse.LiteralChoice.prefix_of_valid,
+            ``Reuse.LiteralChoice.literal_prefix,
+            ``Reuse.LiteralChoice.complete_from_lists,
+            ``Reuse.LiteralChoice.input_contract,
+            ``Reuse.LiteralChoice.endpoint_contract,
+            ``Reuse.LiteralChoice.PrefixExamples.derive,
+            ``Reuse.LiteralChoice.PrefixExamples.local_arm,
+            ``Reuse.LiteralChoice.PrefixExamples.single_guard,
+            ``Reuse.LiteralChoice.PrefixExamples.strict_gain,
+            ``Reuse.LiteralChoice.PrefixExamples.wrong_annotation,
+            ``Reuse.LiteralChoice.PrefixExamples.unbound_guard,
+            ``Reuse.LiteralChoice.PrefixExamples.unbound_arm,
+            ``Reuse.LiteralChoice.PrefixExamples.wrong_field,
+            ``Reuse.LiteralChoice.PrefixExamples.no_arms,
+            ``Reuse.LiteralChoice.PrefixExamples.ordered],
+      fun () => [``Reuse.LiteralChoice.choice_terminal,
+            ``Reuse.LiteralChoice.Guards.bound,
+            ``Reuse.LiteralChoice.complete_guarded,
+            ``Reuse.LiteralChoice.guarded_contract,
+            ``Reuse.LiteralChoice.GuardExamples.exercise,
+            ``Reuse.LiteralChoice.GuardExamples.singleton,
+            ``Reuse.LiteralChoice.GuardExamples.scoped_guards,
+            ``Reuse.LiteralChoice.GuardExamples.dropped_guard,
+            ``Reuse.LiteralChoice.GuardExamples.wrong_order,
+            ``Reuse.LiteralChoice.GuardExamples.leakage,
+            ``Reuse.LiteralChoice.GuardExamples.wrong_field,
+            ``Reuse.LiteralChoice.GuardExamples.wrong_sort,
+            ``Reuse.LiteralChoice.GuardExamples.wrong_arm,
+            ``Reuse.LiteralChoice.GuardExamples.empty_arms],
+          fun () => [``Syntax.Visited.pos,
+            ``Syntax.Visited.unary,
+            ``Syntax.Visited.binary,
+            ``Syntax.Visited.tail,
+            ``Syntax.SuffixAt.visited,
+            ``Reuse.LiteralChoice.complete_guarded_context,
+            ``Preservation.Builder.sound,
+            ``Preservation.Builder.complete,
+            ``Preservation.Builder.preserves,
+            ``Preservation.Builder.fromValid_iff,
+            ``Preservation.Builder.missing_local,
+            ``Preservation.Builder.no_conditional,
+            ``Preservation.Builder.no_second_field,
+            ``Preservation.Builder.Site.pair,
+            ``Preservation.Builder.Site.group,
+            ``Preservation.Builder.Site.neg,
+            ``Preservation.Builder.number_of_grouped,
+            ``Preservation.Builder.guard_of_grouped,
+            ``Preservation.Builder.Composed.tree,
+            ``Preservation.Builder.Composed.guard,
+            ``Preservation.Builder.Requirements.guards,
+            ``Preservation.Builder.guarded_composed,
+            ``Preservation.Guard.term,
+            ``Preservation.Guard.evaluate,
+            ``Preservation.Body.scopedGuard,
+            ``Preservation.Body.preserves,
+            ``Preservation.Body.recombine,
+            ``Reuse.LiteralChoice.GuardExamples.exercise_builder,
+            ``Reuse.LiteralChoice.GuardExamples.scoped_positive,
+            ``Reuse.LiteralChoice.GuardExamples.conjunction_positive,
+            ``Reuse.LiteralChoice.GuardExamples.scoped_conjunction,
+            ``Syntax.Visited.line,
+            ``Syntax.SuffixAt.binding,
+            ``Preservation.ValuesAt.extend,
+            ``Preservation.GuardAt.term,
+            ``Preservation.GuardAt.evaluate,
+            ``Preservation.GuardAt.recombine,
+            ``Preservation.Builder.LocalsAt.pushName,
+            ``Preservation.Builder.scalar_note,
+            ``Preservation.Builder.Scanned.step,
+            ``Preservation.Builder.Copies.scalar,
+            ``Preservation.ScalarAt.translate,
+            ``Preservation.ScalarAt.agrees,
+            ``Preservation.ScalarAt.recombine,
+            ``Preservation.Builder.scalar_ok,
+            ``Preservation.Builder.NumericArg.operand,
+            ``Preservation.Builder.NumericArg.number,
+            ``Preservation.Guard.lit,
+            ``Preservation.Builder.Composed.binding,
+            ``Reuse.LiteralChoice.GuardExamples.unused_positive,
+            ``Reuse.LiteralChoice.GuardExamples.shadow_copy,
+            ``Reuse.LiteralChoice.GuardExamples.numeric_positive,
+            ``Reuse.LiteralChoice.GuardExamples.numeric_mixed,
+            ``Reuse.LiteralChoice.GuardExamples.numeric_shadow,
+            ``Preservation.Cases.sibling_guard_error,
+            ``Reuse.LiteralChoice.GuardExamples.reject_stale]] do
     for name in n () do auditOne name
 
 -- Exercise the actual picker at the two different arithmetic limits.
@@ -3805,6 +4753,73 @@ private def parsed (exporter file : String) : IO Graph := do
   ensure (out.exitCode == 0) out.stderr
   IO.ofExcept (Lean.Json.parse out.stdout >>= decodeGraph)
 
+/-- #387. Exercise the checked source and the actual action evaluator. -/
+private def checkSeven (exporter file : String) (fair : Bool) : IO Unit := do
+  let graph ← parsed exporter s!"scripts/{file}.spock"
+  let st ← IO.ofExcept (Pipeline.Surface.Front.run graph "mc")
+  let t ← IO.ofExcept (trModel st)
+  let ([init], false) := TypedTLA.evalActionM t.M.cfg (fun _ => none) t.M.init
+    | throw (IO.userError "expected a single initial state")
+  let ev := TypedTLA.evalActionM t.M.cfg (TypedTLA.ValEnv.extend (fun _ => none) "self" init)
+  let next := ev t.M.next
+  let ([.int 7], false) := next | throw (IO.userError s!"expected next to step to 7, got {repr next}")
+  if fair then
+    let [f] := t.M.fairness | throw (IO.userError "expected exactly one fairness action")
+    ensure (!f.strong) "expected weak fairness"
+    let actual := ev f.act
+    let ([.int 7], false) := actual
+      | throw (IO.userError s!"expected fairness to step to 7, got {repr actual}")
+    pure ()
+
+private def checkCallerCapture (exporter : String) : IO Unit := do
+  let mut failures := #[]
+  for (file, fair, message) in [
+      ("capture", true, "Verified fair(1, x) preserves the quantified value 7"),
+      ("capture-relay", true, "Verified the suspended caller reads 7 after relay"),
+      ("capture-recursive", false, "Verified down(1, 7) returns 7 with formal __args")] do
+    try
+      checkSeven exporter file fair
+      IO.println message
+    catch err =>
+      failures := failures.push s!"{file}: {err}"
+  ensure failures.isEmpty (String.intercalate "\n" failures.toList)
+
+open TypedTLA in
+private def checkEffectCapture (exporter : String) : IO Unit := do
+  let g ← parsed exporter "scripts/capture-effect.spock"
+  let expected : Val := .pair
+    (.map [(.int 0, .bool false), (.int 1, .bool false), (.int 2, .bool false)])
+    (.set [.pair (.int 1) (.bool false)])
+  for fx in [false, true] do
+    let r ← IO.ofExcept (trReading fx g "bag")
+    let m := r.model
+    let ([init], false) := evalActionM m.cfg (fun _ => none) m.init
+      | throw (IO.userError "expected one initial token-ring state")
+    let step := evalActionM m.cfg (ValEnv.extend (fun _ => none) "self" init) m.next
+    let placed ← IO.ofExcept (r.place expected)
+    ensure (step == ([placed], false)) s!"effect={fx}: expected {repr placed}, got {repr step}"
+  -- Typing alone does not exclude handler names. Exercise both reading
+  -- guards directly, bypassing the translator's choice of fresh names.
+  let (st, file) ← IO.ofExcept (Pipeline.Surface.Tr.front g "bag")
+  let t ← IO.ofExcept (trFx st (← IO.ofExcept file) "bag")
+  let bad : Pipeline.FAct := .letAct Pipeline.hV (.boolLit true) (.any [])
+  have typed : Pipeline.FActTyped t.O .empty (Pipeline.Model.selfTy t.W) bad t.W :=
+    .letAct .boolLit .anyNil
+  let stepCollision : TFx := { t with
+    F := { t.F with next := bad }
+    ok := ⟨t.ok.ops, t.ok.init, typed, t.ok.invs, t.ok.hinvs, t.ok.fairness, t.ok.assumes⟩ }
+  let fairCollision : TFx := { t with
+    F := { t.F with fairness := [(false, bad)] }
+    ok := ⟨t.ok.ops, t.ok.init, t.ok.next, t.ok.invs, t.ok.hinvs, by
+      intro f hf
+      rcases List.mem_singleton.mp hf with rfl
+      exact typed, t.ok.assumes⟩ }
+  ensure (!stepCollision.F.wfB && stepCollision.F.fwfB &&
+    fairCollision.F.wfB && !fairCollision.F.fwfB) "expected independent handler collisions"
+  for invalid in [stepCollision, fairCollision] do
+    ensure (Reading.ofTrFx st invalid matches .error _) "unsafe substitution exposed as a reading"
+  IO.println "Verified send clears node 0 while the handler sends to node 1"
+
 private def edit (g : Graph) (change : Item → Item) : Graph :=
   { g with files := g.files.map fun f => { f with ast := ⟨f.ast.items.map change⟩ } }
 
@@ -4095,6 +5110,8 @@ def main (args : List String) : IO Unit := do
   let ["--experimental-fragment", exporter, mode] := args
     | throw (IO.userError "expected --experimental-fragment EXPORTER complete|controls")
   ensure (["controls", "complete"].contains mode) "expected controls or complete"
+  checkCallerCapture exporter
+  checkEffectCapture exporter
   let capture ← fixture exporter "capture" (some (Witness.graph "__s"))
   let limit ← fixture exporter "bounds"
   let control := Witness.graph "val"

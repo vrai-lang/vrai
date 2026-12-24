@@ -45,7 +45,7 @@ struct ReportState {
     error: Option<io::Error>,
     marks: usize,
     #[cfg(feature = "experimental-diagnostics")]
-    digests: Vec<Option<String>>,
+    digests: Vec<String>,
 }
 
 impl Reporter {
@@ -84,9 +84,8 @@ impl Reporter {
                     writeln!(out, "{record}")?;
                     #[cfg(feature = "experimental-diagnostics")]
                     if self.presentation.diagnostics {
-                        // Keep one slot per case. Only hash records with findings.
-                        let digest =
-                            findings(&run.actual).next().and_then(|_| sha256(record.as_bytes()));
+                        // Hash the actual frozen bytes, including for empty finding sets.
+                        let digest = sha256(record.as_bytes());
                         state.digests.push(digest);
                     }
                 }
@@ -139,17 +138,42 @@ impl Reporter {
         }
         // Notes are model-scoped and are emitted under the same lock as the result.
         // Quiet stays quiet; its unexpected reports below carry the authoritative detail.
-        if self.presentation.output != Output::Quiet {
-            let mut err = io::stderr().lock();
-            if let Actual::NotRun(not) = &run.actual
-                && let Err(error) = write!(err, "{}", not.problem.detail)
-            {
-                state.error = Some(error);
-            }
-            for note in &run.notes {
-                if let Err(error) = writeln!(err, "{note}") {
+        // JsonLines emits structured JSON lines on stderr so merged stdout/stderr stays valid JSONL.
+        match self.presentation.output {
+            Output::Quiet => {}
+            Output::Full => {
+                let mut err = io::stderr().lock();
+                if let Actual::NotRun(not) = &run.actual
+                    && let Err(error) = write!(err, "{}", not.problem.detail)
+                {
                     state.error = Some(error);
-                    break;
+                }
+                for note in &run.notes {
+                    if let Err(error) = writeln!(err, "{note}") {
+                        state.error = Some(error);
+                        break;
+                    }
+                }
+            }
+            Output::JsonLines => {
+                let mut err = io::stderr().lock();
+                if let Actual::NotRun(not) = &run.actual {
+                    let line = crate::json_stderr_diagnostic(
+                        &case.spec,
+                        case.model(),
+                        &not.problem.message,
+                        &not.problem.detail,
+                    );
+                    if let Err(error) = writeln!(err, "{line}") {
+                        state.error = Some(error);
+                    }
+                }
+                for note in &run.notes {
+                    let line = crate::json_stderr_note(&case.spec, case.model(), note);
+                    if let Err(error) = writeln!(err, "{line}") {
+                        state.error = Some(error);
+                        break;
+                    }
                 }
             }
         }
@@ -254,9 +278,51 @@ fn actual_text(case: &Case, run: &CaseRun) -> String {
             match answer {
                 Answer::Checked { report, .. } => spock_report::check(&sources, report),
                 Answer::Symbolic { report, .. } => spock_report::symbolic(&sources, report),
-                Answer::Proved { report, triage, .. } => {
-                    spock_report::prove_with_triage(&sources, report, triage)
+                Answer::Proved { report, triage, nonvacuity, .. } => {
+                    let mut text = spock_report::prove_with_triage(&sources, report, triage);
+                    if let Some(result) = nonvacuity {
+                        append_nonvacuity(&mut text, result);
+                    }
+                    text
                 }
+            }
+        }
+    }
+}
+
+fn append_nonvacuity(text: &mut String, result: &spock_engine::nonvacuity::Analysis) {
+    use spock_engine::nonvacuity::{Activation, Analysis};
+    use std::fmt::Write as _;
+    text.push_str("\nnonvacuity: ");
+    match result {
+        Analysis::Unknown { reason } => {
+            let _ = writeln!(text, "unknown ({reason})");
+        }
+        Analysis::Complete { states, fair_states, machine_closed, triggers, .. } => {
+            let label = if *machine_closed { "closed" } else { "not closed" };
+            let _ = writeln!(
+                text,
+                "machine {label} ({fair_states}/{states} states have a fair continuation)"
+            );
+            if triggers.is_empty() {
+                text.push_str("  no applicable trigger, antecedent coverage inconclusive\n");
+            }
+            for t in triggers {
+                let label = match t.status {
+                    Activation::Witnessed => "antecedent witnessed",
+                    Activation::Unreachable => "vacuous antecedent (unreachable)",
+                    Activation::Trapped => {
+                        "vacuous antecedent (only on prefixes without a fair continuation)"
+                    }
+                    Activation::EmptyDomain => "empty antecedent domain",
+                    Activation::Unsupported => "unsupported antecedent context",
+                };
+                let _ =
+                    write!(text, "  properties[{}] {} {}", t.property_index, t.property, t.path);
+                if !t.bindings.is_empty() {
+                    let _ = write!(text, " {:?}", t.bindings);
+                }
+                let _ = writeln!(text, ": {label}");
             }
         }
     }
@@ -309,15 +375,21 @@ fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String
                         &case.spec, program, report, location, assessment,
                     )
                 }
-                Answer::Proved { report, triage, .. } => {
+                Answer::Proved { report, triage, nonvacuity, .. } => {
                     let location = match &report.outcome {
                         spock_smt::ProveOutcome::Error { span: Some(span), .. } => {
                             crate::span_location(&sources, *span)
                         }
                         _ => None,
                     };
-                    json::prove_report_assessed(
-                        &case.spec, program, report, triage, location, assessment,
+                    json::prove_report_with_nonvacuity(
+                        &case.spec,
+                        program,
+                        report,
+                        triage,
+                        location,
+                        assessment,
+                        nonvacuity.as_deref(),
                     )
                 }
             }
@@ -325,18 +397,10 @@ fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String
     }
 }
 
-// Only hash frozen bytes. A missing platform utility loses provenance, never the verdict.
 #[cfg(feature = "experimental-diagnostics")]
-fn sha256(bytes: &[u8]) -> Option<String> {
-    use std::process::{Command, Stdio};
-    let mut child =
-        Command::new("sha256sum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().ok()?;
-    let sent = child.stdin.take()?.write_all(bytes);
-    let output = child.wait_with_output().ok()?;
-    sent.ok()?;
-    let hash = std::str::from_utf8(&output.stdout).ok()?.split_whitespace().next()?;
-    (output.status.success() && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| hash.to_owned())
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 #[cfg(feature = "experimental-diagnostics")]
@@ -360,36 +424,58 @@ impl Reporter {
         self,
         cases: &[Case],
         runs: &[CaseRun],
-        root: Option<&std::path::Path>,
         text: bool,
-        path: Option<&std::path::Path>,
+        mut artifact: Option<&mut crate::suite::publication::Artifact<'_>>,
     ) -> io::Result<()> {
         let digests = self
             .state
             .into_inner()
             .map_err(|_| io::Error::other("reporter lock poisoned"))?
             .digests;
-        let mut file = path.map(std::fs::File::create_new).transpose()?;
         for (index, (case, run)) in cases.iter().zip(runs).enumerate() {
-            let Actual::Answered { program, .. } = &run.actual else { continue };
             let mut findings = findings(&run.actual).peekable();
-            if findings.peek().is_none() {
+            let has_findings = findings.peek().is_some();
+            if !has_findings && artifact.is_none() {
                 continue;
             }
-            let root = root
-                .map(spock_syntax::SourceRoot::new)
-                .or_else(|| spock_syntax::SourceRoot::infer_on_disk(&case.spec).ok());
-            let digest = digests.get(index).and_then(Option::as_deref);
-            let entry = sha256(case.source.as_bytes());
+            // Text mode has no JSON stdout. Bind to the equivalent model record.
+            let digest = digests
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| sha256(actual_json(case, run, self.presentation).as_bytes()));
+            let snapshot = case.snapshot.as_ref().and_then(|slot| slot.get());
+            let identity = snapshot.map(|s| s.digests()).transpose()?;
+            if let Some(out) = &mut artifact {
+                out.report(
+                    case,
+                    run.actual.assess(),
+                    digest.clone(),
+                    has_findings,
+                    identity.as_ref(),
+                );
+            }
+            if !has_findings {
+                continue;
+            }
+            let Actual::Answered { program, .. } = &run.actual else { continue };
+            let (Some(snapshot), Some(identity)) = (snapshot, identity) else {
+                return Err(io::Error::other("missing diagnostic source snapshot"));
+            };
             let src = sources(case, program);
             for finding in findings {
-                let d = finding.diagnostic(&src, root.as_ref(), entry.as_deref(), digest);
+                let d = finding.diagnostic_with_sources(
+                    &src,
+                    &snapshot.root,
+                    &snapshot.files,
+                    &identity.files,
+                    &identity.graph,
+                    &digest,
+                );
                 if text {
                     write!(io::stderr().lock(), "{d}")?;
                 }
-                if let Some(out) = &mut file {
-                    serde_json::to_writer(&mut *out, &d)?;
-                    writeln!(out)?;
+                if let Some(out) = &mut artifact {
+                    out.finding(index, &d)?;
                 }
             }
         }

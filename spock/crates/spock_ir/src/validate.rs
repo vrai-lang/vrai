@@ -31,7 +31,8 @@ impl Program {
     pub fn validate(&self) -> Result {
         let v = Validator { program: self };
         v.tables()?;
-        v.model()
+        v.model()?;
+        self.validate_terminal_calls()
     }
 }
 
@@ -154,7 +155,14 @@ impl<'p> Validator<'p> {
     fn type_ids(&self, ty: &Type) -> Result {
         let span = Span::default();
         match ty {
-            Type::Bool | Type::Int | Type::Nat | Type::BitVec(_) => Ok(()),
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Rational
+            | Type::Char
+            | Type::String => Ok(()),
             Type::Range { lo, hi } => {
                 self.const_id(*lo, span)?;
                 self.const_id(*hi, span).map(drop)
@@ -411,13 +419,38 @@ impl<'p> Validator<'p> {
                 Pattern::Int(_) if matches!(expected, Some(Type::BitVec(_))) => {
                     return Err(invalid(span, "a fixed-width pattern requires a suffixed literal"));
                 }
-                Pattern::Wild | Pattern::Bool(_) | Pattern::Int(_) | Pattern::BitVec(_) => {}
+                Pattern::Wild
+                | Pattern::Bool(_)
+                | Pattern::Int(_)
+                | Pattern::BitVec(_)
+                | Pattern::Float(_)
+                | Pattern::Rational(_)
+                | Pattern::Char(_)
+                | Pattern::Str(_) => {}
                 Pattern::Bind(id) => self.local(*id, span, scope)?,
                 Pattern::Atom(ty, atom) => self.atom(*ty, *atom, span)?,
                 Pattern::Ctor(ty, ctor, ps) => {
                     self.ctor(*ty, *ctor, ps.len(), span)?;
                     let TypeDefKind::Variant(cs) = &p.def(*ty).kind else { unreachable!() };
                     let fields = &cs[*ctor as usize].fields;
+                    todo.extend(
+                        ps.iter()
+                            .zip(fields)
+                            .rev()
+                            .map(|(pat, field)| (pat, p.tys.get(field.ty.index()))),
+                    );
+                }
+                Pattern::Struct(id, ps) => {
+                    self.type_id(*id, span)?;
+                    let fields = match &p.def(*id).kind {
+                        TypeDefKind::Struct(fields) => fields,
+                        _ => {
+                            return Err(invalid(span, "struct pattern on non-struct type"));
+                        }
+                    };
+                    if ps.len() != fields.len() {
+                        return Err(invalid(span, "struct pattern field count mismatch"));
+                    }
                     todo.extend(
                         ps.iter()
                             .zip(fields)
@@ -511,7 +544,12 @@ impl<'p> Validator<'p> {
         let span = expr.span;
         self.ty(expr.ty, span)?;
         match &expr.kind {
-            ExprKind::Bool(_) | ExprKind::Int(_) => Ok(()),
+            ExprKind::Bool(_)
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Rational(_)
+            | ExprKind::Char(_)
+            | ExprKind::Str(_) => Ok(()),
             ExprKind::BitVec(n) => {
                 if self.program.ty(expr.ty) != &Type::BitVec(n.ty()) {
                     return Err(invalid(
@@ -791,6 +829,34 @@ impl<'p> Validator<'p> {
                 return Err(invalid(f.span, format!("assumption {} must be fn() -> Bool", f.name)));
             }
         }
+        for goal in &m.covers {
+            use crate::CarrierPath::{Field, Keyed};
+            let (Field(index) | Keyed(index)) = goal.carrier;
+            let handler = p
+                .state_fields()
+                .get(index as usize)
+                .filter(|f| f.is_ghost())
+                .and_then(|field| match (goal.carrier, p.ty(field.ty)) {
+                    (Field(_), Type::Def(_)) => Some(field.ty),
+                    (Keyed(_), Type::Map(_, value)) if matches!(p.ty(*value), Type::Def(_)) => {
+                        Some(*value)
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| {
+                    invalid(goal.span, format!("invalid ghost carrier for {}", goal.name))
+                })?;
+            let f = self.fn_id(goal.pred, goal.span)?;
+            if f.params != 1
+                || f.locals.first().map(|l| l.ty) != Some(handler)
+                || Some(f.ret) != bool_ty
+            {
+                return Err(invalid(
+                    goal.span,
+                    format!("cover {} must be fn(handler) -> Bool", goal.name),
+                ));
+            }
+        }
         for id in &m.invariants {
             predicate(*id, 1, "invariant")?;
         }
@@ -950,7 +1016,14 @@ fn collect_ty_consts(p: &Program, ty: Ty, seen: &mut [bool], mut f: impl FnMut(C
         }
         seen[t.index()] = true;
         match p.ty(t) {
-            Type::Bool | Type::Int | Type::Nat | Type::BitVec(_) => {}
+            Type::Bool
+            | Type::Int
+            | Type::Nat
+            | Type::BitVec(_)
+            | Type::Float(_)
+            | Type::Rational
+            | Type::Char
+            | Type::String => {}
             Type::Range { lo, hi } => {
                 f(*lo);
                 f(*hi);

@@ -1,0 +1,8 @@
+# Experimental survivors from nightly 49679302660, reduced by 23 in run 49833581663 (#398).
+# Remove an entry when the suite kills it. Additions require a reason.
+# Equivalence here concerns evaluated range sets at the two existing consumers.
+expr.minus-one.Cx.exclBounds.918ebceb1501.2 [conditional] When the predecessor is out of i64 range, (1,0) becomes (0,0), a singleton instead of empty. Requires that fallback to be reached.
+expr.minus-one.Cx.exclBounds.b6134e2427f5.1 [equivalent] Fallback (1,0) becomes (1,-1). Both have hi < lo. Both consumers form the same empty range set.
+expr.plus-one.Cx.exclBounds.918ebceb1501.2 [equivalent] Fallback (1,0) becomes (2,0). Both have hi < lo. Both consumers form the same empty range set.
+expr.plus-one.Cx.exclBounds.b6134e2427f5.1 [conditional] When the predecessor is out of i64 range, (1,0) becomes (1,1), a singleton instead of empty. Requires that fallback to be reached.
+packed.add-sub.lower.lower_binary_syms.793ca101ea49.1 [packed replay risk] With x=0, x+1 gives 1 and x-1 gives -1. The latter violates bounded in the widening fixture. CPU replay on a packed violation can hide the difference. The original sweep did not record the replay flag. Compare replayed_on_cpu with the clean fixture.

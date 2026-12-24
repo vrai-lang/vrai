@@ -171,47 +171,82 @@ fn prove_handles_unbound_abstract_types_and_consts() {
         "tcommit_unbounded.spock",
         r#"
 type RM;
+
 const N: Int;
-type RmState = | Working | Prepared | Committed | Aborted
 
-struct State { rm: Map<RM, RmState>, count: Int }
+type RmState =
+    | Working
+    | Prepared
+    | Committed
+    | Aborted
 
-fn n_pos() -> Bool { N >= 1 }
+struct State {
+    rm: Map<RM, RmState>,
+    count: Int,
+}
+
+fn n_pos() -> Bool {
+    N >= 1
+}
 
 impl State {
     action init() -> State {
-        State { rm: { r -> Working for r: RM }, count: 0 }
+        State { rm: {r -> Working for r: RM}, count: 0 }
     }
+
     action prepare(self, r: RM) -> State {
         require self.rm[r] == Working;
-        Self { ..self, rm: self.rm.update(r, Prepared), count: self.count + 1 }
-    }
-    action commit(self, r: RM) -> State {
-        require self.rm[r] == Prepared;
-        require all other: RM { self.rm[other] == Prepared || self.rm[other] == Committed };
-        Self { ..self, rm: self.rm.update(r, Committed) }
-    }
-    action abort(self, r: RM) -> State {
-        require self.rm[r] == Working || self.rm[r] == Prepared;
-        require all other: RM { self.rm[other] != Committed };
-        Self { ..self, rm: self.rm.update(r, Aborted) }
-    }
-    action next(self) -> State {
-        any r: RM {
-            any {
-                self.prepare(r),
-                self.commit(r),
-                self.abort(r),
-            }
+        Self {
+            ..self,
+            rm: self.rm.update(r, Prepared),
+            count: self.count + 1,
         }
     }
-    fn consistent(self) -> Bool {
-        all r1: RM, r2: RM { !(self.rm[r1] == Aborted && self.rm[r2] == Committed) }
+
+    action commit(self, r: RM) -> State {
+        require self.rm[r] == Prepared;
+        require all other: RM {
+            self.rm[other] == Prepared || self.rm[other] == Committed
+        };
+        Self {
+            ..self,
+            rm: self.rm.update(r, Committed),
+        }
     }
+
+    action abort(self, r: RM) -> State {
+        require self.rm[r] == Working || self.rm[r] == Prepared;
+        require all other: RM {
+            self.rm[other] != Committed
+        };
+        Self {
+            ..self,
+            rm: self.rm.update(r, Aborted),
+        }
+    }
+
+    action next(self) -> State {
+        any r: RM { self.prepare(r), self.commit(r), self.abort(r), }
+    }
+
+    fn consistent(self) -> Bool {
+        all r1: RM,
+        r2: RM {
+            !(self.rm[r1] == Aborted && self.rm[r2] == Committed)
+        }
+    }
+
     fn ind_inv(self) -> Bool {
         self.consistent()
-            && self.count >= 0
-            && (all r: RM { self.rm[r] == Committed ==> all o: RM { self.rm[o] != Working } })
+        && self.count >= 0
+        && (
+            all r: RM {
+                self.rm[r] == Committed
+                ==> all o: RM {
+                    self.rm[o] != Working
+                }
+            }
+        )
     }
     fn countable(self) -> Bool { self.count <= 1000000 }
 }
@@ -257,14 +292,35 @@ fn prove_and_symbolic_report_unchecked_deadlock_and_liveness() {
         &dir,
         "live.spock",
         r#"
-struct State { x: Int }
-impl State {
-    action init() -> State { State { x: 0 } }
-    action next(self) -> State { Self { ..self, x: self.x + 1 } }
-    fn nonneg(self) -> Bool { self.x >= 0 }
-    fn small(self) -> Bool { self.x <= 1000 }
-    fn reaches_five() -> Temporal { eventually(|s: State| s.x == 5) }
+struct State {
+    x: Int,
 }
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        Self {
+            ..self,
+            x: self.x + 1,
+        }
+    }
+
+    fn nonneg(self) -> Bool {
+        self.x >= 0
+    }
+
+    fn small(self) -> Bool {
+        self.x <= 1000
+    }
+
+    fn reaches_five() -> Temporal {
+        eventually(fn(s: State) { s.x == 5 })
+    }
+}
+
 model m {
     init = State::init;
     next = State::next;
@@ -331,12 +387,27 @@ model m {
         &dir,
         "live_only.spock",
         r#"
-struct State { x: Int }
-impl State {
-    action init() -> State { State { x: 0 } }
-    action step(self) -> State { Self { ..self, x: 5 } }
-    fn reaches_five() -> Temporal { eventually(|s: State| s.x == 5) }
+struct State {
+    x: Int,
 }
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action step(self) -> State {
+        Self {
+            ..self,
+            x: 5,
+        }
+    }
+
+    fn reaches_five() -> Temporal {
+        eventually(fn(s: State) { s.x == 5 })
+    }
+}
+
 model m {
     init = State::init;
     next = State::step;
@@ -548,4 +619,154 @@ model misranked {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("note: rankings certify State::live"), "stdout: {stdout}");
     assert!(!stdout.contains("not checked by `spock prove`"), "stdout: {stdout}");
+}
+
+#[test]
+fn nonvacuity_is_an_explicit_local_policy() {
+    let help = spock().args(["prove", "--help"]).output().unwrap();
+    assert!(help.status.success());
+    let text = String::from_utf8(help.stdout).unwrap();
+    assert!(text.contains("--require-nonvacuity"), "{text}");
+    assert!(!text.contains("--experimental-nonvacuity"), "{text}");
+    for flag in ["--require-nonvacuity", "--experimental-nonvacuity"] {
+        let out = spock().args(["prove", flag, "example.spock"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--local"), "{out:?}");
+    }
+}
+
+#[test]
+fn nonvacuity_can_reject_a_successful_proof() {
+    if !has_z3() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let spec = write_spec(
+        &dir,
+        "nonvacuity.spock",
+        r#"
+fn hidden_flag() -> Bool { false ==> false }
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action stay(self) -> State { self }
+    action escape(self) -> State { State { n: 1 } }
+    fn zero(self) -> Bool { self.n == 0 }
+    fn one(self) -> Bool { self.n == 1 }
+    fn unreachable() -> Temporal { always(State::one ==> State::zero) }
+    fn reachable() -> Temporal { always(State::zero ==> State::zero) }
+    fn helper(self) -> Bool { self.zero() ==> self.zero() }
+    fn hidden() -> Temporal { always(State::helper) }
+    fn history_trigger() -> Temporal { always(State::one ==> once(State::zero)) }
+    fn bounded_trigger() -> Temporal { within(1) { leads_to(State::one, State::zero) } }
+    fn history_only() -> Temporal { always(once(State::zero)) }
+    fn bounded_only() -> Temporal { within(1) { inevitably(State::zero) } }
+}
+model base {
+    init = State::init; next = State::stay;
+    invariants = [State::zero]; deadlock = false;
+}
+model stuck { ..base; fairness = [weakly_fair(State::escape)]; }
+model vacuous { ..base; properties = [State::unreachable]; }
+model hit { ..base; properties = [State::reachable]; }
+model domain_case {
+    ..base;
+    properties = [all b in {hidden_flag()} { always(State::zero ==> State::zero) }];
+}
+model helper_case { ..base; properties = [State::hidden]; }
+model history_case { ..base; properties = [State::history_trigger]; }
+model bounded_case { ..base; properties = [State::bounded_trigger]; }
+model no_trigger { ..base; properties = [State::history_only, State::bounded_only]; }
+"#,
+    );
+    let run = |model: &str, flags: &[&str]| {
+        spock()
+            .args(["prove", "--local", "--no-cache", "--model", model, &spec])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let flag = "--require-nonvacuity";
+    let legacy = run("vacuous", &["--experimental-nonvacuity", "--ignore-expect"]);
+    assert_eq!(legacy.status.code(), Some(10), "{legacy:?}");
+    // History and branching-time lowering move implications out of the linear tree.
+    // Neither may disappear just because the invariant proved and the machine is closed.
+    for model in ["history_case", "bounded_case", "helper_case"] {
+        let out = run(model, &[flag, "--ignore-expect", "--json"]);
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["outcome"]["kind"], "proved", "{model}: {json}");
+        let diag = &json["nonvacuity"];
+        assert_eq!(diag["machine_closed"], true, "{model}: {json}");
+        assert_eq!(diag["triggers"].as_array().unwrap().len(), 1, "{model}: {json}");
+        assert_eq!(diag["triggers"][0]["status"], "unsupported", "{model}: {json}");
+        assert_eq!(diag["policy"], "inconclusive");
+        assert_eq!(diag["coverage"], "unsupported");
+        assert_eq!(json["passed"], false);
+        assert_eq!(out.status.code(), Some(15), "{out:?}");
+    }
+    let mixed = run("domain_case", &[flag, "--ignore-expect", "--json"]);
+    let json: Value = serde_json::from_slice(&mixed.stdout).unwrap();
+    assert_eq!(json["outcome"]["kind"], "proved", "{json}");
+    let diag = &json["nonvacuity"];
+    assert_eq!(diag["machine_closed"], true, "{json}");
+    let rows = diag["triggers"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["status"] == "witnessed"), "{json}");
+    assert_eq!(mixed.status.code(), Some(15), "{json}");
+    assert_eq!(diag["policy"], "inconclusive");
+    assert_eq!(diag["coverage"], "unsupported");
+    assert_eq!(json["passed"], false);
+    assert!(rows.iter().any(|row| row["status"] == "unsupported"), "{json}");
+
+    let plain = run("no_trigger", &[flag, "--ignore-expect", "--json"]);
+    let json: Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert_eq!(json["outcome"]["kind"], "proved");
+    assert_eq!(json["nonvacuity"]["machine_closed"], true);
+    assert_eq!(plain.status.code(), Some(15), "{json}");
+    assert_eq!(json["passed"], false);
+    assert!(json["nonvacuity"]["triggers"].as_array().unwrap().is_empty());
+    assert_eq!(json["nonvacuity"]["coverage"], "no_applicable_trigger");
+    assert_eq!(json["nonvacuity"]["policy"], "inconclusive");
+    let text = run("no_trigger", &[flag]);
+    assert!(String::from_utf8_lossy(&text.stdout).contains("no applicable trigger"));
+
+    for (model, reason) in
+        [("vacuous", "vacuous antecedent (unreachable)"), ("stuck", "machine not closed")]
+    {
+        let baseline = run(model, &["--ignore-expect", "--json"]);
+        assert!(baseline.status.success(), "{baseline:?}");
+        let proof: Value = serde_json::from_slice(&baseline.stdout).unwrap();
+        assert_eq!(proof["outcome"]["kind"], "proved");
+        assert!(proof.get("nonvacuity").is_none());
+
+        let out = run(model, &[flag, "--ignore-expect", "--json"]);
+        assert_eq!(out.status.code(), Some(10), "{out:?}");
+        let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(json["outcome"], proof["outcome"]);
+        assert_eq!(json["passed"], false);
+        let diag = &json["nonvacuity"];
+        assert_eq!(diag["status"], "complete");
+        assert_eq!(diag["policy"], "failed");
+        if model == "stuck" {
+            assert_eq!(diag["machine_closed"], false);
+            assert_eq!(diag["fair_states"], 0);
+            assert_eq!(diag["blocked_prefix"].as_array().unwrap().len(), 1);
+        } else {
+            assert_eq!(diag["machine_closed"], true);
+            assert_eq!(diag["triggers"][0]["status"], "unreachable");
+        }
+        let text = run(model, &[flag]);
+        assert_eq!(text.status.code(), Some(1), "{text:?}");
+        assert!(String::from_utf8_lossy(&text.stdout).contains(reason), "{text:?}");
+    }
+    let ok = run("hit", &[flag, "--ignore-expect", "--json"]);
+    assert!(ok.status.success(), "{ok:?}");
+    let json: Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(json["nonvacuity"]["triggers"][0]["status"], "witnessed");
+    assert_eq!(json["nonvacuity"]["machine_closed"], true);
+    assert_eq!(json["nonvacuity"]["policy"], "passed");
+    assert_eq!(json["nonvacuity"]["coverage"], "witnessed");
+    // A fair hit does not prove the implication.
+    assert_eq!(run("hit", &[flag]).status.code(), Some(15));
+    assert_eq!(run("base", &[flag]).status.code(), Some(15));
+    assert_eq!(run("base", &[flag, "--no-vacuity"]).status.code(), Some(2));
 }

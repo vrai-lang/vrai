@@ -1,0 +1,25 @@
+import B0V1Inventory
+import Lean.Util.CollectAxioms
+
+open Lean F0029.B0.V1.Inventory in
+run_cmd do
+  for root in [@roots@] do
+    let axs ← collectAxioms root
+    unless axs.all (fun a => [``propext,``Classical.choice,``Quot.sound].contains a) do
+      throwError "unexpected axiom {root} {axs}"
+    logInfo m!"AUDIT {root} {axs}"
+    requireClean root root.toString
+    let used ← constants (← getEnv) root
+    let required := if used.contains `TupleProof.Scatter.establish then
+        [`TupleProof.Scatter.gather_ok,``F0.Canonical.inductionSafe]
+      else if used.contains `TupleProof.Timer.establish then
+        [`TupleProof.Timer.advance_eq,``F0.Canonical.inductionSafe]
+      else [`TupleProof.liftCanonical,``F0.Canonical.preserveSafe]
+    for n in ``F0.Canonical.read :: required do
+      unless used.contains n do throwError "missing {n}"
+    for n in [``F0.Canonical.finiteSafe,``F0.Canonical.finiteViolation,``F0.Canonical.closure,
+              ``SourceSem.closedSafe,``SourceSem.checkSafe_sound,``SourceSem.checkViolation_sound,
+              ``SourceSem.load,``F0.loaded,``SemSystemV2.lower,``SourceSem.search,``SourceSem.explore,``SourceSem.findTrace,``SourceSem.reach] do
+      if used.contains n then throwError "secondary reader or search {n}"
+    for (m,_) in ← imports (← getEnv) root do
+      if [`BoundSearch,`FiniteSearch,`ExpandedSearch].contains m then throwError "search import {m}"

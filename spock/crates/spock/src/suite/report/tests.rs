@@ -13,9 +13,7 @@ impl<T> Bag<T> {
 ",
     )
     .unwrap();
-    let case = Case {
-        spec: dir.join("main.spock").to_str().unwrap().into(),
-        source: "use lib;
+    let source = "use lib;
 type P;
 struct State { bag: lib::Bag<P> }
 impl State {
@@ -30,22 +28,24 @@ model m {
     invariants = [State::ok];
     symmetry = [P];
 }
-"
-        .into(),
+";
+    let case = Case {
+        spec: dir.join("main.spock").to_str().unwrap().into(),
+        source: source.into(),
+        parsed: Some(spock_syntax::parse(source).unwrap().into()),
         subject: Subject::Model("m".into()),
+        #[cfg(feature = "experimental-diagnostics")]
+        snapshot: Some(Default::default()),
     };
     fs::write(&case.spec, &*case.source).unwrap();
-    let loaded = spock_types::load_entry(
-        spock_types::Entry {
-            path: &case.spec,
-            source: &case.source,
-            root: &spock_syntax::SourceRoot::new(dir),
-            files: &spock_report::Disk,
-        },
-        case.model(),
-        spock_types::Constants::Bound,
+    let loaded = crate::suite::load::load(
+        &case,
+        "m",
+        crate::suite::load::Binding::Concrete,
+        Some(dir),
+        false,
     )
-    .unwrap();
+    .unwrap_or_else(|error| panic!("{}", error.message));
     assert_eq!(loaded.warnings[0].code, "symmetry-choose");
     assert_eq!(loaded.warnings[0].diagnostic.file.as_deref(), lib.to_str());
     let report = spock_check::check(&loaded.program, &Default::default(), None).report;
@@ -95,11 +95,18 @@ fn report_digest_survives_removal_of_an_import_after_stdout() {
     let record = stdout.strip_suffix(b"\n").unwrap();
     let report: serde_json::Value = serde_json::from_slice(record).unwrap();
     assert_eq!(report["warnings"][0]["location"]["line"], 3);
+    let original = fs::read(dir.path().join("lib.spock")).unwrap();
     fs::remove_file(dir.path().join("lib.spock")).unwrap();
     let path = dir.path().join("out.jsonl");
-    reporter.diagnostics(&cases, &runs, None, false, Some(&path)).unwrap();
+    assert!(
+        crate::suite::publication::publish(&path, 1, |artifact| {
+            reporter.diagnostics(&cases, &runs, false, Some(artifact))
+        })
+        .unwrap()
+    );
     let d: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(d["code"], "check.invariant_false");
+    assert_eq!(d["source"]["files"]["lib.spock"], sha256(&original));
     let expected = sha256(record);
     assert_eq!(d["evidence"][0]["sha256"], serde_json::json!(expected));
 }

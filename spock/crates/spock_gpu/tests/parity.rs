@@ -194,16 +194,18 @@ model m {
     let bitset_ok = load_src(
         r#"
 type Node;
-struct State { voted: Set<Node>, round: 0..=4 }
+struct State { voted: Set<Node>, round: 0..=4, phase: Char }
 impl State {
-    action init() -> State { State { voted: {}, round: 0 } }
+    action init() -> State { State { voted: {}, round: 0, phase: 'A' } }
     action vote(self, n: Node) -> State {
         require !(n in self.voted);
-        Self { ..self, voted: self.voted | {n} }
+        Self { ..self, voted: self.voted | {n}, phase: 'B' }
     }
     action advance(self) -> State {
         require self.voted.len() >= 2 && self.round < 4;
-        Self { voted: {}, round: self.round + 1 }
+        // At equality, changing < to <= blocks every advance.
+        require !(self.phase < 'B');
+        Self { voted: {}, round: self.round + 1, phase: 'A' }
     }
     action next(self) -> State {
         any {
@@ -1081,7 +1083,12 @@ fn corpus_census() {
             }
             // Seed initial states only (fast!) and attempt lowering with skip_liveness=true
             // to test pure safety GPU eligibility.
-            let opts = Options { workers: 4, progress: false, max_distinct: Some(50_000), ..Options::default() };
+            let opts = Options {
+                workers: 4,
+                progress: false,
+                max_distinct: Some(50_000),
+                ..Options::default()
+            };
             let seed = spock_engine::seed(&prog, &opts);
             let (consts, init_states, _init_gen) = match seed {
                 spock_engine::Seed::Done(_) => continue,
@@ -1955,7 +1962,7 @@ impl State {
     fn inv(self) -> Bool { self.x != 2 }
     fn inv_err(self) -> Bool { 10 / (self.x - 1) >= 0 }
     fn ok_inv(self) -> Bool { self.x <= 3 }
-    fn reach3() -> Temporal { eventually(|s: State| s.x == 3) }
+    fn reach3() -> Temporal { eventually(fn(s: State) { s.x == 3 }) }
 }
 model viol { init = State::init; next = State::step; invariants = [State::inv]; properties = [State::reach3]; fairness = [weakly_fair(State::step)]; deadlock = false; }
 model err { init = State::init; next = State::step; invariants = [State::inv_err]; properties = [State::reach3]; fairness = [weakly_fair(State::step)]; deadlock = false; }
@@ -2985,4 +2992,3 @@ model m {
         lowered.actions.len()
     );
 }
-

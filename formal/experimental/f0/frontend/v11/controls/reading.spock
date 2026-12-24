@@ -1,0 +1,80 @@
+// `Nat` boundaries, `?`, patterns and shadowing, one invariant per model.
+// The Rust engine and the v1.1 search must agree on every model: see edges.py.
+
+type C = | A | B(Int) | D { p: Int, q: Bool }
+struct S { x: Int, n: Nat, on: Option<Nat>, son: Set<Option<Nat>>, q: Seq<Int>, c: C, m: Map<Int, Nat>, w: i64 }
+fn half(a: Int) -> Result<Int, Int> { if a % 2 == 0 { Ok(a / 2) } else { Err(a) } }
+fn quarter(a: Int) -> Result<Int, Int> { let h = half(a)?; let a = half(h)?; Ok(a) }
+fn tryn(a: Int) -> Result<Nat, Int> { let h = half(a)?; Ok(h) }
+fn dead(a: Int) -> Result<Int, Int> { let h = half(a)?; let z = 1 / h; Ok(3) }
+fn shade(a: Int) -> Int { let a = a + 1; let a = a * 2; a }
+fn drop_(s: Set<Option<Nat>>, x: Int) -> Set<Option<Nat>> { s - {Some(x)} }
+fn dropl(s: Set<Option<Nat>>, x: Int) -> Set<Option<Nat>> { {Some(x), Some(1)} - {Some(x)} }
+fn dropn(s: Set<Nat>, x: Int) -> Set<Nat> { {x, 1} - {x} }
+fn interl(x: Int) -> Set<Option<Nat>> { {Some(x), Some(1)} & {Some(1)} }
+fn pick(c: C) -> Int { match c { B(n) if 1 / n > 0 => 1, B(_) => 2, D { p, .. } if p > 3 => 3, D { q, .. } => if q { 4 } else { 5 }, A => 6 } }
+impl S {
+    action init() -> S { S { x: 0, n: 2, on: Some(1), son: {Some(1), None}, q: [5, 6], c: B(1), m: {1 -> 1}, w: 0 } }
+    action stay(self) -> S { self }
+    fn r0(self) -> Bool { quarter(8) == Ok(2) && quarter(6) == Err(3) && quarter(5) == Err(5) }
+    fn r1(self) -> Bool { tryn(self.x - 4) == Err(3) }
+    fn r2(self) -> Bool { dead(self.x) == Ok(3) }
+    fn r3(self) -> Bool { shade(2) == 6 }
+    fn r4(self) -> Bool { drop_(self.son, self.x - 1).len() == 2 }
+    fn r5(self) -> Bool { dropl(self.son, self.x - 1).len() == 1 }
+    fn r6(self) -> Bool { dropn({1}, self.x - 1).len() == 1 }
+    fn r7(self) -> Bool { interl(self.x - 1).len() == 1 }
+    fn r8(self) -> Bool { (self.son - {Some(self.x - 1)}).len() == 2 }
+    fn r9(self) -> Bool { !((self.x - 1) in {self.n}) }
+    fn r10(self) -> Bool { !(Some(self.x - 1) in {Some(self.n + 1)}) }
+    fn r11(self) -> Bool { !(Some(self.x - 1) in {Some(self.n - 1)}) }
+    fn r12(self) -> Bool { pick(B(self.x)) == 2 }
+    fn r13(self) -> Bool { pick(B(1)) == 1 && pick(B(2)) == 2 && pick(D { p: 4, q: true }) == 3 && pick(D { p: 1, q: false }) == 5 && pick(A) == 6 }
+    fn r14(self) -> Bool { (if self.x == 0 { self.n } else { -1 }) == 2 && (if self.x == 1 { self.n } else { -1 }) == -1 }
+    fn r15(self) -> Bool { {self.n, self.x - 1}.len() == 2 }
+    fn r16(self) -> Bool { self.on == Some(self.x + 1) && self.on != Some(self.x - 1) }
+    fn r17(self) -> Bool { (self.w - 9223372036854775807 - 1) % -1 == 0 }
+    fn r18(self) -> Bool { self.m.update(2, self.x - 1).len() == 2 }
+    fn r19(self) -> Bool { { k -> self.x - k for k in 1..=2 } == {1 -> -1, 2 -> -2} }
+    fn r20(self) -> Bool { (match self.c { A => None, B(n) => Some(n), D { p, .. } => Some(p) }) == Some(1) }
+    fn r21(self) -> Bool { let (a, b) = (self.x, self.x + 1); a < b }
+    fn r22(self) -> Bool { (exists i in 0..2, j in 0..2 { i > j }) && !(exists i in 0..0 { true }) && (all i in 0..0 { false }) }
+    fn r23(self) -> Bool { (sum i in self.q { i }) == 11 && (sum i in 0..0 { i }) == 0 }
+    fn r24(self) -> Bool { self.n - 3 < 0 && -self.n == -2 && -self.n / 2 == -1 && -3 / 2 == -1 && -(3 / 2) == -1 }
+    fn r25(self) -> Bool { [1, 2] ++ [3] == [1, 2, 3] && !([1, 2] == [2, 1]) && {2, 1} == {1, 2, 2} }
+    fn r27(self) -> Bool { let u = 1 / self.x; self.x == 0 }
+    fn r28(self) -> Bool { (self.x == 1 && 1 / self.x == 1) || self.x == 0 }
+    fn r29(self) -> Bool { { i % 2 for i in 0..5 } == {0, 1} && [ i * i for i in self.q ] == [25, 36] }
+    fn r30(self) -> Bool { B(1) == self.c && B(2) != self.c && D { q: true, p: 1 } == D { p: 1, q: true } }
+}
+
+model r0 { init = S::init; next = S::stay; invariants = [S::r0]; }
+model r1 { init = S::init; next = S::stay; invariants = [S::r1]; }
+model r2 { init = S::init; next = S::stay; invariants = [S::r2]; }
+model r3 { init = S::init; next = S::stay; invariants = [S::r3]; }
+model r4 { init = S::init; next = S::stay; invariants = [S::r4]; }
+model r5 { init = S::init; next = S::stay; invariants = [S::r5]; }
+model r6 { init = S::init; next = S::stay; invariants = [S::r6]; }
+model r7 { init = S::init; next = S::stay; invariants = [S::r7]; }
+model r8 { init = S::init; next = S::stay; invariants = [S::r8]; }
+model r9 { init = S::init; next = S::stay; invariants = [S::r9]; }
+model r10 { init = S::init; next = S::stay; invariants = [S::r10]; }
+model r11 { init = S::init; next = S::stay; invariants = [S::r11]; }
+model r12 { init = S::init; next = S::stay; invariants = [S::r12]; }
+model r13 { init = S::init; next = S::stay; invariants = [S::r13]; }
+model r14 { init = S::init; next = S::stay; invariants = [S::r14]; }
+model r15 { init = S::init; next = S::stay; invariants = [S::r15]; }
+model r16 { init = S::init; next = S::stay; invariants = [S::r16]; }
+model r17 { init = S::init; next = S::stay; invariants = [S::r17]; }
+model r18 { init = S::init; next = S::stay; invariants = [S::r18]; }
+model r19 { init = S::init; next = S::stay; invariants = [S::r19]; }
+model r20 { init = S::init; next = S::stay; invariants = [S::r20]; }
+model r21 { init = S::init; next = S::stay; invariants = [S::r21]; }
+model r22 { init = S::init; next = S::stay; invariants = [S::r22]; }
+model r23 { init = S::init; next = S::stay; invariants = [S::r23]; }
+model r24 { init = S::init; next = S::stay; invariants = [S::r24]; }
+model r25 { init = S::init; next = S::stay; invariants = [S::r25]; }
+model r27 { init = S::init; next = S::stay; invariants = [S::r27]; }
+model r28 { init = S::init; next = S::stay; invariants = [S::r28]; }
+model r29 { init = S::init; next = S::stay; invariants = [S::r29]; }
+model r30 { init = S::init; next = S::stay; invariants = [S::r30]; }

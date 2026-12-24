@@ -1,0 +1,30 @@
+inductive Part where
+  | setup | ir | graph | rows | tree | core | source
+
+def inspectPart (part : Part) (p : Packet) (M : Model) : Except String Unit := do
+  let ⟨a,_⟩ ← checkInputs p M
+  let .closure xs := p.answer | throw "expected closure"
+  let _ ← requireFact "empty, repeated or miscounted cover"
+    (xs ≠ [] ∧ xs.Nodup ∧ xs.length = p.distinct)
+  match part with
+  | .setup => pure ()
+  | .ir => CertifiedRun.cover a.ir xs
+  | .graph =>
+    let _ ← requireFact "IR graph" (Certificate273.closure a.ir xs = true)
+    pure ()
+  | .rows =>
+    let _ ← requireFact "IR rows" (xs.all (CertifiedRun.row a.ir) = true)
+    pure ()
+  | .tree | .core =>
+    let data := coreRows p.program xs
+    let tree := Tree.ofList (ordered data)
+    let _ ← requireFact "incomplete tree" (tree.toList = ordered data)
+    match part with
+    | .core =>
+      let _ ← requireFact "F0029 closure" (Finite.accepts a.core (.closure tree) = true)
+      pure ()
+    | _ => pure ()
+  | .source =>
+    let ⟨ss,_⟩ ← checkedSome "unsupported state representation" (sourceRows p.program xs)
+    let _ ← requireFact "source closure" (SourceSem.checkSafe p.graph p.id.model ss = true)
+    pure ()

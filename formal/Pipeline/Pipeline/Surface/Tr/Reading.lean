@@ -21,6 +21,7 @@ open TypedTLA
 /-- The translator's reading of a model's effect form, its handler substituted
 (`Diff.Reading.fx`). Its state has another layout, so no predicate of a step. -/
 def Reading.ofTrFx (st0 : _root_.Surface.Check.St) (t : TFx) : E Reading := do
+  checkSubstitution t.F
   let st := fxSt st0 (← boundOf st0) none
   let isTypes (n : String) : Bool := n == typesName || n == handlerTypesName
   return { model := t.F.subst, state := t.state
@@ -50,7 +51,7 @@ def trReading (fx : Bool) (g : _root_.Surface.Graph) (m : String) : E Reading :=
   else
     let t ← trFull st
     disciplineOf st file m
-    return reading st t
+    reading st t
 
 /-- **The typed translator as a front end**, over the exporter's source graph of the entry
 file: `check` records each model (`Front.run`) and the translator gives it, refused where
@@ -88,6 +89,16 @@ def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
     let (st, file) ← front g m
     disciplineOf st file m
     trRefineSym st k
+
+/-- Experimental safety comparison with Spock's experimental-upstream profile.
+Change just the checker's struct-let switch, retaining the handle discipline. -/
+def Frontend.structLets (g : _root_.Surface.Graph) : Frontend :=
+  { Frontend.tr g with meaning := fun m => do
+      let some entry := g.files.head? | throw "no entry file"
+      let (_, st) ← (_root_.Surface.Check.checkModelInfo g m true false (structLets := true)).mapError (·.msg)
+      let t ← trFull st
+      disciplineOf st (SurfaceErase.file entry.ast) m
+      return t.meaning }
 
 /-- The ordinary model returned by `Frontend.meaning` is the accepted model with
 its property errors and ignored settings. Effect and refinement readings are separate. -/

@@ -2,7 +2,7 @@
 
 Status: implemented and proved end to end for a growing subset. The spike (unproved lift and
 normaliser) still runs for every model; the proved check (`checkLowering`, section "Proved
-check") passes for 188 corpus models, listed in `ci/lowercheck_proved.txt`. Since the elab
+check") passes for 204 corpus models, listed in `ci/lowercheck_proved.txt`. Since the elab
 cutover, `E` is the typed translator's model (`Tr.Frontend.tr`, over the source graphs that
 `surface_ast_dump` writes); the text below names `elabModel` where the encodings are the ones
 the translator inherited from it.
@@ -21,6 +21,17 @@ check reads the IR that `tools/spock/ir_dump.rs` already exports. No certificate
 
 What it adds over today's `elabdiff.py diff`: the diff compares the two sides on at most 300
 reachable states and 200 sampled ones. The check, once proved, covers every state.
+
+The [experimental scalar certificate](../formal/experimental/scalar/README.md)
+uses the recognized scalar export and #273 coverage to prove the named source
+invariant for one request. The recipe checks the captured IR outside the kernel
+and trusts binary execution. The scalar admission proof is specific to this family.
+
+The [experimental certified run](certified-run.md) for #273 requires the
+proved lowering check for both pass and violation reports. The opt-in build
+checks the cover or replays the named violation on the accepted model.
+The ordinary build stays unchanged. The theorem and trust list explain
+the roles of the recording frontend, compiler and invocation collector.
 
 ## Why not compare the two IRs
 
@@ -137,8 +148,18 @@ checker right about the IR is right about `E`. Nothing is claimed when the IR ve
 | L4 | `liftS_sound`, `simS_match`, `simS_reqLet`, `simS_maps` | steps with a continuation: `let`, `oneOf` (from `maps(D, R)` with closed keys: one choice per key, then a `mapUpdate` chain from `mapEmpty`, as `elabModel` writes it), `any`, `if`, inlined action calls (`bind`), and `match` on a variant whose patterns are wildcards or constructors of variables and wildcards (one `isCtor` branch per constructor, as `elabModel` writes it); `require let K(..) = e` (a match of one constructor arm and a stopping wildcard) as that constructor's branch alone |
 | L4e | `liftSW_en_sound`, `sim_enabled` | `enabled`: the IR reads an action's outcomes in order up to the first successor (`firstOk`), `elabModel`'s `enabledOf` evaluates the action's lift left to right with short circuits. They agree (`EnS`) on the forms the restricted lift takes: `let`, `oneOf` over a domain in the IR's order (`SimD`'s increasing list), `any`, `if`, and calls of actions in tail position, whose rest `dropTail` drops as `elabModel` inlines them; the IR finds all of a callee's successors before continuing, so a non-tail call, `match` and a choice of a map are refused |
 | L6a | `lifted_safe` | `IRSafe c` gives `SafeC` of the lifted model, constraints, step properties and terminal predicate included; its first invariant is the state's declared types in `Surface.tyOk`'s shape (`tyOkT`, `tyOkT_sound`: ranges, sets, sequences, maps, tuples, structs, variants) |
-| L5 | `aeqE_sound`, `aeqA_sound`, `safeC_iff` | the lifted model and `E` are compared up to bound names, variables bound to a defined variable (`let p = self`), closed call-free subterms with equal values, and `let x = e; let y = x; … ret y` against `ret e` (`retsVar`); models equal part by part, constraints, step properties and terminal included, have the same `SafeC` (`safeC_iff`) |
+| L5 | `aeqE_sound`, `aeqA_sound`, `Alias.aeqRight_sound`, `safeC_iff` | the lifted model and `E` are compared up to bound names, variables bound to a defined variable (`let p = self`), closed call-free subterms with equal values, and `let x = e; let y = x; … ret y` against `ret e` (`retsVar`); models equal part by part, constraints, step properties and terminal included, have the same `SafeC` (`safeC_iff`) |
 | L6 | `checkLowering_sound` | the above composed |
+
+**Tuple locals in Spock 0.18.** When destructuring an existing tuple local, Spock now
+projects directly from it. The translator still binds a temporary in `State::each`
+(`mc_reachability`) and in the inlined pure helper `State::decide` (`stale_shrink`).
+If direct action comparison fails, `Alias.aeqRight` retries after substituting defined
+variables on the translator side, including in leading expression lets. This also covers
+the [six alias cases](../research/lowering-six/README.md). Substitution avoids capture,
+and an undefined read remains even if its result goes unused. `eval_eliminateLets` preserves
+the expression result, including errors. `eval_eliminate` preserves the ordered candidate
+list and error bit. The spike's unproved normaliser plays no part in this proof.
 
 **CI.** `ci/lowercheck.py PIPELINE graphs.jsonl IR_DIR OUT --proved ci/lowercheck_proved.txt`
 lifts every model `pipeline trcensus` accepts (`pipeline lowercheck GRAPHS SPEC MODEL IR`) and
@@ -151,9 +172,11 @@ and `ewd998_chan` trace. Of the models only the translator accepts, the rest are
 lift (`random`, bit vectors, `toNat`, nested patterns). `braf` now differs in a step property:
 the translator substitutes a tuple `let` that the lift keeps.
 
-**Coverage today.** 188 of the 264 models the translator accepts pass. Of the rest, 8 lift and are compared and differ
-(normalisation, and two whose comprehension or tuple destructuring `aeq` does not match), and
-68 are refused by the lift (`next` 28, `init` 20, invariants 16, declared types 2, assumptions 2). The refused
+**Coverage today.** The [proved check](https://github.com/vrai-lang/vrai/actions/runs/49957713951/job/153985048840)
+passes for 204 of the 274 models the translator accepts. These include the original 188,
+seven ddmin models, two DST models, six alias cases and `history_read_index/flat`.
+Two models lift but differ (`bosco/four` and `sliding_puzzles/klotski`), and 68 are refused
+by the lift. The refused
 code uses, most often: `enabled` with forms the restricted lift refuses, a sequence's
 `elements`, `sum`, comprehensions over several binders whose outer binder is not a type,
 `toNat`, bit vectors, `random`.
@@ -165,17 +188,15 @@ lift writes the same (`SimRange`).
 overflow; `InTy` still bounds a sequence's length below `2^62`, a bound no state in memory
 reaches.
 
-## Shortcuts
+## Experimental lowering fixtures
 
-- [#285](https://github.com/joshvera/vrai/issues/285). The experimental lowering-six replay
-  uses pinned Lean artifacts and covers the eight compared models. A fresh full Pipeline
-  build of the reviewed revision, including `Pipeline.Proofs.Big`, generated proof modules
-  and the axiom audit, and a fresh lowering sweep of all 264 accepted models are deferred.
-  The cached replay cannot detect build, audit or corpus regressions beyond the inputs it
-  exercises. Close this after recording
-  the fresh build and audit and checking a sweep from pinned exports against the corrected
-  inventory's proved and exploratory dispositions. Record the exact revision, SHA-256 tool
-  pins, model counts and exit statuses, and resolve any differences.
+The [hosted regression](../research/lowering-six/README.md#hosted-regeneration)
+builds the historical and current Pipeline from scratch against the same 264
+pinned exports. It checks the six alias cases and two structural differences,
+then checks the proved and exploratory results by model. The historical
+comparison rejects all eight. The current comparison must accept the six
+alias cases and still reject the two structural differences. These are
+observations of the checker. They do not discharge `IRSafe`.
 
 ## Coordination
 

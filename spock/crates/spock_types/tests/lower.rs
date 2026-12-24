@@ -1,7 +1,7 @@
 //! Lowering every spec in `specs/`, and what the checker rejects.
 
 use spock_ir::{Step, Temporal, TypeDefKind};
-use spock_types::{load, models};
+use spock_types::{load, load_abstract, models};
 
 fn specs() -> Vec<(String, String)> {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../specs");
@@ -22,7 +22,16 @@ fn every_model_of_every_spec_lowers() {
         let file = spock_syntax::parse(&source).unwrap();
         for model in models(&file) {
             if let Err(e) = load(&path, &source, Some(&model)) {
-                panic!("{}", e.render(&path, &source));
+                let rendered = e.render(&path, &source);
+                if rendered.contains("leaves constant ") && rendered.contains(" unbound:") {
+                    if let Err(abs_err) = load_abstract(&path, &source, Some(&model)) {
+                        let msgs: Vec<String> =
+                            abs_err.iter().map(|d| d.render(&path, &source)).collect();
+                        panic!("{}", msgs.join("\n"));
+                    }
+                } else {
+                    panic!("{rendered}");
+                }
             }
         }
     }
@@ -92,6 +101,38 @@ fn ok(extra: &str, model: &str) {
 }
 
 #[test]
+fn or_patterns_must_bind_the_same_locals() {
+    for body in [
+        "match (false, 7) { (true, y) | (false, _) => y }",
+        "let y = 7; match (false, 7) { (true, y) | (false, _) if y == 7 => y, _ => 0 }",
+        "match (false, 7) { (true, y) | (y, _) => 0 }",
+        "match (false, 7) { (true, y) | (false, y | _) => 0 }",
+    ] {
+        assert_eq!(
+            error(&format!("fn f() -> Int {{ {body} }}"), ""),
+            "every alternative must bind y, with one type",
+            "{body}"
+        );
+    }
+    ok("fn f() -> Int { match (false, 7) { (true, y) | (false, y) => y } }", "");
+    ok("fn f() -> Int { match (1, 2) { (x, y) | (y, x | x) => x - y } }", "");
+}
+
+#[test]
+fn a_repeated_field_cannot_erase_an_alternative_binding() {
+    let read = |fields: &str| {
+        format!(
+            "type V = | A {{ n: Int }} | B {{ n: Int }}
+             fn read(v: V) -> Int {{ match v {{ A {{ n: y }} | B {{ {fields} }} => y }} }}"
+        )
+    };
+    ok(&read("n: y"), "");
+    for fields in ["n: y, n: _", "n: y, n: false"] {
+        assert_eq!(error(&read(fields), ""), "field n is matched twice");
+    }
+}
+
+#[test]
 fn well_typed_constructs_lower() {
     // A match on a tuple covers every value when its arms do, together.
     ok(
@@ -131,12 +172,14 @@ fn well_typed_constructs_lower() {
                 any p: Proc { any { self.start(p), { require self.n > 5; self } } }
             }
             fn progress() -> Temporal {
-                all p: Proc { leads_to(|s: State| s.pc[p] != Idle, |s: State| s.pc[p] == Idle) }
+                all p: Proc {
+                    leads_to(fn(s: State) { s.pc[p] != Idle }, fn(s: State) { s.pc[p] == Idle })
+                }
             }
         }",
         "invariants = [State::bounded];
          properties = [State::progress];
-         fairness = [all p: Proc { weakly_fair(|s: State| s.start(p)) }, strongly_fair(State::step)];
+         fairness = [all p: Proc { weakly_fair(fn(s: State) { s.start(p) }) }, strongly_fair(State::step)];
          symmetry = [Proc];",
     );
     ok(
@@ -198,7 +241,7 @@ fn well_typed_constructs_lower() {
     ok(
         "impl State {
             fn somebody_busy() -> Temporal {
-                always(eventually(|s: State| exists p: Proc { s.pc[p] != Idle }))
+                always(eventually(fn(s: State) { exists p: Proc { s.pc[p] != Idle } }))
             }
         }",
         "properties = [State::somebody_busy];",
@@ -341,7 +384,7 @@ fn errors_say_what_is_wrong() {
     );
     assert_eq!(
         error(
-            "impl State { fn f() -> Temporal { all (p, q) in {(1, 2)} { always(|s: State| s.n < p + q) } } }",
+            "impl State { fn f() -> Temporal { all (p, q) in {(1, 2)} { always(fn(s: State) { s.n < p + q }) } } }",
             "properties = [State::f];"
         ),
         "a formula's binder is a name"
@@ -457,14 +500,24 @@ fn errors_say_what_is_wrong() {
     );
     assert_eq!(
         error(
-            "impl State { fn f() -> Temporal { eventually(|s: State| { s.n > 0 }) } }",
+            "impl State { fn f() -> Temporal { eventually(fn(s: State) { { s.n > 0 } }) } }",
             "properties = [State::f];"
         ),
         "expected `Bool`, found `Set<Bool>`: braces around one value make a set; group with parentheses"
     );
     assert_eq!(
+        error(
+            "impl State { fn f() -> Temporal { eventually(|s: State| s.n > 0) } }",
+            "properties = [State::f];"
+        ),
+        "`|...|` closure syntax was replaced by `fn(...) { ... }`; run `spock fmt` to migrate automatically"
+    );
+    let covers = if cfg!(feature = "experimental-ghost-carriers") { "covers, " } else { "" };
+    assert_eq!(
         error("", "colour = 3;"),
-        "a model has no setting colour; it has init, next, assumptions, invariants, inductive, step_properties, constraints, step_constraints, properties, fairness, rankings, symmetry, view, deadlock, terminal, hidden, inputs, environment, log, expect, spec and refines"
+        format!(
+            "a model has no setting colour; it has init, next, assumptions, {covers}invariants, inductive, step_properties, constraints, step_constraints, properties, fairness, rankings, symmetry, view, deadlock, terminal, hidden, inputs, environment, log, expect, spec and refines"
+        )
     );
 }
 
@@ -564,7 +617,7 @@ fn a_step_predicate_needs_always_or_eventually_around_it() {
         "State::moves",
         "!State::moves",
         "State::moves ==> always(State::small)",
-        "all p: Proc { |s: State, t: State| s.pc[p] != t.pc[p] }",
+        "all p: Proc { fn(s: State, t: State) { s.pc[p] != t.pc[p] } }",
         "State::moving() && eventually(State::small)",
     ] {
         assert_eq!(error(&source(formula), "properties = [State::f];"), message, "{formula}");
@@ -576,7 +629,7 @@ fn a_step_predicate_needs_always_or_eventually_around_it() {
         "always(State::moves ==> eventually(State::small))",
         "leads_to(State::moves, State::small)",
         "always(eventually(State::moving()))",
-        "all p: Proc { always(eventually(|s: State, t: State| s.pc[p] != t.pc[p])) }",
+        "all p: Proc { always(eventually(fn(s: State, t: State) { s.pc[p] != t.pc[p] })) }",
     ] {
         ok(&source(formula), "properties = [State::f];");
     }
@@ -901,7 +954,7 @@ impl State {
     action next(self) -> State { Self { ..self, x: self.x + 1 } }
     fn small(self) -> Bool { self.x < 3 }
     fn grows(self, next: State) -> Bool { next.x >= self.x }
-    fn done() -> Temporal { eventually(|s: State| s.x == 5) }
+    fn done() -> Temporal { eventually(fn(s: State) { s.x == 5 }) }
 }
 model m {
     const OK = true;
@@ -921,6 +974,17 @@ model m {
     assert_eq!(parse_expect("").unwrap(), Expect::Ok);
     assert_eq!(parse_expect("expect = ok;").unwrap(), Expect::Ok);
     assert_eq!(parse_expect("expect = deadlock;").unwrap(), Expect::Deadlock);
+    assert_eq!(parse_expect("expect = empty_init;").unwrap().to_string(), "empty_init");
+    assert_eq!(
+        parse_expect("expect = empty_init(enough);").unwrap_err()[0].message,
+        "`empty_init` takes no name"
+    );
+    let stateless =
+        "fn yes() -> Bool { true } model m { assumptions = [yes]; expect = empty_init; }";
+    assert_eq!(
+        spock_types::load_with_expect("m.spock", stateless, None).unwrap_err()[0].message,
+        "`empty_init` requires a stateful model"
+    );
     assert_eq!(parse_expect("expect = assumption;").unwrap(), Expect::Assumption(None));
     assert_eq!(
         parse_expect("expect = assumption(enough);").unwrap(),
@@ -1577,4 +1641,20 @@ fn actions_can_return_arbitrary_values_and_tuples() {
     ";
     let err = spock_types::load("bad_fair.spock", bad_fair, Some("m")).unwrap_err();
     assert!(err.message.contains("isn't an action"), "got: {}", err.message);
+}
+
+#[test]
+fn quantifying_over_seq_suggests_index_binder() {
+    let src = "
+        struct State { answers: Seq<Int> }
+        impl State {
+            action init() -> State { State { answers: [] } }
+            action next(self) -> State { self }
+            fn has_one(self) -> Bool { exists a in self.answers { a == 1 } }
+        }
+        model m { init = State::init; next = State::next; invariants = [State::has_one]; }
+    ";
+    let err = spock_types::load("seq.spock", src, Some("m")).unwrap_err();
+    assert!(err.message.contains("`in` takes a set"), "got: {}", err.message);
+    assert!(err.message.contains("0..seq.len()"), "got: {}", err.message);
 }

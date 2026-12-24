@@ -76,7 +76,7 @@ impl State {
     fn bounded(self) -> Bool { self.x <= 3 }
 
     fn reaches_three() -> Temporal {
-        eventually(|s: State| s.x == 3)
+        eventually(fn(s: State) { s.x == 3 })
     }
 }
 
@@ -229,7 +229,7 @@ fn bare_spock_scans_spec_and_skips_ignored_dirs() {
     let help = spock(dir.path(), &["--help"]);
     assert_eq!(help.code, 0);
     assert!(help.stdout.contains("check") && help.stdout.contains("prove"), "{}", help.stdout);
-    assert!(!help.stdout.lines().any(|line| line.starts_with("  test ")), "{}", help.stdout);
+    assert!(help.stdout.lines().any(|line| line.starts_with("  test ")), "{}", help.stdout);
     let ver = spock(dir.path(), &["--version"]);
     assert_eq!(ver.code, 0);
     assert!(ver.stdout.starts_with("spock "), "{}", ver.stdout);
@@ -246,7 +246,7 @@ fn bare_spock_is_check_with_the_same_arguments() {
         fs::create_dir_all(dir.path().join(path).parent().unwrap()).unwrap();
         fs::write(dir.path().join(path), source).unwrap();
     }
-    let cases: [(&[&str], i32); 16] = [
+    let cases: [(&[&str], i32); 15] = [
         (&[], 0),
         (&["--quiet"], 0),
         (&["--json"], 0),
@@ -256,7 +256,6 @@ fn bare_spock_is_check_with_the_same_arguments() {
         (&["--json", "--ignore-expect"], 12),
         (&["--model", "bug_deadlock", "--ignore-expect", "--json"], 11),
         (&["--model", "bug_property", "--ignore-expect", "--quiet"], 13),
-        (&["spec", "--model", "fixed", "--ir"], 0),
         (&["missed"], 1),
         (&["missed", "--json"], 1),
         (&["unchecked", "--quiet"], 15),
@@ -276,22 +275,15 @@ fn bare_spock_is_check_with_the_same_arguments() {
 }
 
 #[test]
-fn spock_test_was_removed_and_is_a_usage_error() {
+fn spock_test_discovers_tests_while_check_still_accepts_a_test_directory() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("test")).unwrap();
     fs::write(dir.path().join("test/counter.spock"), SUITE_SPEC).unwrap();
-    for args in [&["test"][..], &["test", "test", "--json"], &["test", "--help"]] {
-        let run = spock(dir.path(), args);
-        assert_eq!(run.code, 2, "{args:?}: {}", run.stdout);
-        assert!(run.stdout.is_empty(), "{args:?}: {}", run.stdout);
-        assert!(
-            run.stderr
-                .contains("`spock test` was removed; run `spock check` with the same arguments"),
-            "{args:?}: {}",
-            run.stderr
-        );
-    }
-    // Only the command is gone: a directory named `test` is still a suite path.
+    // `spock test --list --json` succeeds with an empty list when specs have no `test` blocks.
+    let list = spock(dir.path(), &["test", "test", "--list", "--json"]);
+    assert_eq!(list.code, 0, "{}{}", list.stdout, list.stderr);
+    assert_eq!(list.stdout.trim(), "[]");
+    // A directory named `test` is still a valid `spock check` suite path.
     let run = spock(dir.path(), &["check", "test"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(run.stdout.contains("4 models: 4 passed"), "{}", run.stdout);
@@ -519,4 +511,56 @@ model m {{ init = State::init; next = State::b; deadlock = false; }}"
     let run = spock(dir.path(), &["check", "steplets_big.spock", "--no-cache"]);
     assert_eq!(run.code, 150, "stdout:\n{}\nstderr:\n{}", run.stdout, run.stderr);
     assert!(run.stderr.contains("expression is nested deeper than"), "stderr:\n{}", run.stderr);
+}
+
+#[test]
+fn explicit_checks_are_exact_unless_reductions_are_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("search.spock"), include_str!("fixtures/reductions.spock")).unwrap();
+    // COI merges the two initial noise values. POR prunes interleavings of inc and finish.
+    let args = ["check", ".", "--no-cache", "--workers", "1", "--json"];
+    // (distinct, generated) for each search. A deadlock triggers a shortest-trace
+    // rerun without POR, retaining any COI projection. A passing check keeps POR.
+    let exact = (12, 16);
+    let coi = (6, 9);
+    let por = (8, 8);
+    let both = (4, 5);
+    for (flags, safety, stuck) in [
+        (&[][..], exact, exact),
+        (&["--exact"], exact, exact),
+        (&["--no-coi"], exact, exact),
+        (&["--no-por"], exact, exact),
+        (&["--coi"], coi, coi),
+        (&["--coi", "--no-por"], coi, coi),
+        (&["--por"], por, exact),
+        (&["--por", "--no-coi"], por, exact),
+        (&["--coi", "--por"], both, coi),
+        (&["--reduce"], both, coi),
+        (&["--reduce", "--exact"], exact, exact),
+        (&["--reduce", "--no-coi"], por, exact),
+        (&["--no-por", "--reduce"], coi, coi),
+    ] {
+        let run = spock(dir.path(), &[&args[..], flags].concat());
+        assert_eq!(run.code, 0, "{flags:?}: {} {}", run.stdout, run.stderr);
+        let reports = rows(&run.stdout);
+        let mut models: Vec<&str> =
+            reports.iter().map(|report| report["model"].as_str().unwrap()).collect();
+        models.sort_unstable();
+        assert_eq!(models, ["safety", "stuck", "temporal"], "{flags:?}: {}", run.stdout);
+        for report in reports {
+            let (kind, (states, generated)) = match report["model"].as_str().unwrap() {
+                "safety" => ("ok", safety),
+                "stuck" => ("deadlock", stuck),
+                // Temporal properties make both reductions inapplicable.
+                "temporal" => ("ok", exact),
+                _ => panic!("unexpected report: {report}"),
+            };
+            assert_eq!(report["outcome"]["kind"], kind, "{flags:?}: {report}");
+            assert_eq!(report["passed"], true, "{flags:?}: {report}");
+            assert_eq!(report["expectation_matched"], true, "{flags:?}: {report}");
+            assert_eq!(report["distinct"], states, "{flags:?}: {report}");
+            assert_eq!(report["generated"], generated, "{flags:?}: {report}");
+            assert_eq!(report["depth"], 4, "{flags:?}: {report}");
+        }
+    }
 }

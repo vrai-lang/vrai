@@ -1,0 +1,7 @@
+// For `weak.py`: true invariants that are not inductive by themselves.
+//
+// chameneos: `total_met == 2 * num_meetings` alone bounds a count only by 2N.
+model weak_chameneos {
+    ..four;
+    invariants = [State::counted];
+}

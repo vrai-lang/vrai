@@ -1,0 +1,15 @@
+# Absolute paths to a fresh directory, stock Lean and surface_ast_dump.
+measure out lean dump:
+    python3 -B bench.py "{{out}}" "{{lean}}" "{{dump}}"
+
+# Use the measured library and the integrated induction census output.
+projection out induction lean:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}/projection
+    mkdir "$d"
+    cp ProjectionTest.lean ProjectionAudit.lean "$d/"
+    cd "$d"
+    export LEAN_PATH="$d:{{out}}/one_proc/lib:{{induction}}/lib"
+    "{{lean}}" -j1 -s65536 -M4096 -DwarningAsError=true -o ProjectionTest.olean ProjectionTest.lean
+    "{{lean}}" -j1 -s65536 -M4096 -DwarningAsError=true ProjectionAudit.lean | tee Audit.log

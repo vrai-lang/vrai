@@ -1,0 +1,191 @@
+// Strings, characters, floats and tables with several keys. A model that ends in `_bad`
+// is violated. A model under "No verdict" uses something v1.1 has no rule for.
+
+type Key = | A | B | C;
+
+struct State {
+    tag: String,
+    mark: Char,
+    heat: f32,
+    wide: f64,
+    grid: Map<(Key, Key), Int>,
+    n: Int,
+}
+
+fn shout(x: Int) -> String {
+    if x > 1 { "héé" } else { "" }
+}
+
+impl State {
+    action init() -> State {
+        State {
+            tag: "",
+            mark: 'a',
+            heat: 0.0,
+            wide: 16777215.0,
+            grid: { (a, b) -> if a == b { 1 } else { 0 } for a: Key, b: Key },
+            n: 0,
+        }
+    }
+
+    action next(self) -> State {
+        require self.n < 3;
+        State {
+            tag: shout(self.n),
+            mark: if self.n == 1 { 'é' } else { 'z' },
+            heat: self.heat + 8388608.0 - 8388607.0,
+            wide: self.wide - 1.0,
+            grid: self.grid.update((A, B), self.n),
+            n: self.n + 1,
+        }
+    }
+
+    action melt(self) -> State {
+        require self.n < 3;
+        State { ..self, wide: self.wide + 1.0, n: self.n + 1 }
+    }
+
+    action halve(self) -> State {
+        State { ..self, heat: self.heat / 2.0 }
+    }
+
+    action square(self) -> State {
+        State { ..self, heat: self.heat * 2.0 }
+    }
+
+    action flip(self) -> State {
+        State { ..self, heat: -self.heat }
+    }
+
+    fn lengths(self) -> Bool {
+        self.tag.len() == self.tag.chars().len() && (self.tag.is_empty() || self.tag.len() == 3)
+    }
+
+    fn lengths_bad(self) -> Bool {
+        self.tag.len() != 3
+    }
+
+    fn letters(self) -> Bool {
+        let cs = self.tag.chars();
+        cs.len() == 0 || cs[0] == 'h' && cs[1] == 'é' && cs[1] == cs[2]
+    }
+
+    fn letters_bad(self) -> Bool {
+        self.tag.chars()[0] == 'h'
+    }
+
+    fn marks(self) -> Bool {
+        self.mark in {'a', 'z', 'é'}
+    }
+
+    fn marks_bad(self) -> Bool {
+        self.mark != 'é'
+    }
+
+    // The smallest character goes first, so `z` divides by zero only if `a` does not stop it.
+    fn mark_order(self) -> Bool {
+        exists c in {'z', 'a'} { c == 'a' || 1 / (self.n - self.n) == 0 }
+    }
+
+    fn mark_order_bad(self) -> Bool {
+        exists c in {'z', 'a'} { c == 'z' || 1 / (self.n - self.n) == 0 }
+    }
+
+    fn heats(self) -> Bool {
+        self.heat >= 0.0 && self.heat <= 3.0 && self.wide > self.wide - 1.0 && self.heat != 4.0
+    }
+
+    fn heats_bad(self) -> Bool {
+        self.heat < 3.0
+    }
+
+    fn heats_equal_bad(self) -> Bool {
+        !(self.heat == 2.0)
+    }
+
+    fn grids(self) -> Bool {
+        self.grid[(B, B)] == 1 && self.grid[(B, A)] == 0 && self.grid.len() == 9
+    }
+
+    fn grids_bad(self) -> Bool {
+        self.grid[(A, B)] < 2
+    }
+
+    // The second domain may use the first binder, and the value may use both.
+    fn stairs(self) -> Bool {
+        let t = { (i, j) -> 10 * i + j for i in 0..3, j in 0..=i };
+        t.len() == 6 && t[(2, 1)] == 21 && !t.contains_key((1, 2)) && t[(0, 0)] == 0
+    }
+
+    fn stairs_bad(self) -> Bool {
+        let t = { (i, j) -> 10 * i + j for i in 0..3, j in 0..=i };
+        t[(1, 2)] == 12
+    }
+
+    fn triple(self) -> Bool {
+        let t = { (a, b, c) -> a - b - c for a in {5, 6}, b in {1, 2}, c in {0} };
+        t[(6, 1, 0)] == 5 && t.len() == 4
+    }
+
+    fn words_order(self) -> Bool {
+        self.tag < "zz"
+    }
+
+    fn words_joined(self) -> Bool {
+        (self.tag ++ "x").len() > 0
+    }
+
+    fn words_set(self) -> Bool {
+        self.tag in {"", "héé"}
+    }
+
+    fn heat_set(self) -> Bool {
+        self.heat in {0.0, 1.0, 2.0, 3.0}
+    }
+
+    fn mark_less(self) -> Bool {
+        self.mark >= 'a'
+    }
+
+    fn half(self) -> Bool {
+        self.heat != 0.5
+    }
+
+    fn exponent(self) -> Bool {
+        self.heat < 1.0e3
+    }
+
+    fn always(self) -> Bool {
+        true
+    }
+}
+
+model lengths { init = State::init; next = State::next; invariants = [State::lengths]; deadlock = false; }
+model lengths_bad { init = State::init; next = State::next; invariants = [State::lengths_bad]; deadlock = false; }
+model letters { init = State::init; next = State::next; invariants = [State::letters]; deadlock = false; }
+model letters_bad { init = State::init; next = State::next; invariants = [State::letters_bad]; deadlock = false; }
+model marks { init = State::init; next = State::next; invariants = [State::marks]; deadlock = false; }
+model marks_bad { init = State::init; next = State::next; invariants = [State::marks_bad]; deadlock = false; }
+model mark_order { init = State::init; next = State::next; invariants = [State::mark_order]; deadlock = false; }
+model mark_order_bad { init = State::init; next = State::next; invariants = [State::mark_order_bad]; deadlock = false; }
+model heats { init = State::init; next = State::next; invariants = [State::heats]; deadlock = false; }
+model heats_bad { init = State::init; next = State::next; invariants = [State::heats_bad]; deadlock = false; }
+model heats_equal_bad { init = State::init; next = State::next; invariants = [State::heats_equal_bad]; deadlock = false; }
+model grids { init = State::init; next = State::next; invariants = [State::grids]; deadlock = false; }
+model grids_bad { init = State::init; next = State::next; invariants = [State::grids_bad]; deadlock = false; }
+model stairs { init = State::init; next = State::next; invariants = [State::stairs]; deadlock = false; }
+model stairs_bad { init = State::init; next = State::next; invariants = [State::stairs_bad]; deadlock = false; }
+model triple { init = State::init; next = State::next; invariants = [State::triple]; deadlock = false; }
+model half { init = State::init; next = State::next; invariants = [State::half]; deadlock = false; }
+model exponent { init = State::init; next = State::next; invariants = [State::exponent]; deadlock = false; }
+model melt { init = State::init; next = State::melt; invariants = [State::always]; deadlock = false; }
+model square { init = State::init; next = State::square; invariants = [State::always]; }
+model flip { init = State::init; next = State::flip; invariants = [State::always]; }
+
+// No verdict.
+model words_order { init = State::init; next = State::next; invariants = [State::words_order]; deadlock = false; }
+model words_joined { init = State::init; next = State::next; invariants = [State::words_joined]; deadlock = false; }
+model words_set { init = State::init; next = State::next; invariants = [State::words_set]; deadlock = false; }
+model heat_set { init = State::init; next = State::next; invariants = [State::heat_set]; deadlock = false; }
+model mark_less { init = State::init; next = State::next; invariants = [State::mark_less]; deadlock = false; }
+model halve { init = State::init; next = State::halve; invariants = [State::always]; }

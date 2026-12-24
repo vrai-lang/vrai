@@ -1,0 +1,44 @@
+--- a/spock/crates/spock/src/certified_strict/search.rs
++++ b/spock/crates/spock/src/certified_strict/search.rs
+@@ -7,2 +7,3 @@
+ mod observe;
++mod ticket;
+ mod packet;
+@@ -28,11 +29,4 @@
+ impl Frozen {
+-    // Keep the full transcript for every possible submission, including replay.
+-    // Other deadlock-enabled sources still run, but cannot submit a cover.
+     fn needs_cover(&self) -> Result<bool> {
+-        if !self.inputs.program.model.deadlock {
+-            return Ok(true);
+-        }
+-        let graph = self.graph_digest(&self.selection.entry)?;
+-        Ok(reviewed_closure(&self.selection.model, graph.as_str())
+-            || (self.selection.model == "halt" && graph.as_str() == checker::HALT_GRAPH))
++        Ok(self.ticket()?.cover)
+     }
+--- a/spock/crates/spock/src/certified_strict/search/input.rs
++++ b/spock/crates/spock/src/certified_strict/search/input.rs
+@@ -284,2 +284,3 @@
+ pub(super) struct Frozen {
++    pub preflight: std::sync::OnceLock<Result<super::ticket::Ticket>>,
+     pub directory: PathBuf,
+@@ -338,2 +339,3 @@
+         let frozen = Self {
++            preflight: std::sync::OnceLock::new(),
+             directory: directory.to_owned(),
+--- a/spock/crates/spock/src/certified_strict/search/packet/tests.rs
++++ b/spock/crates/spock/src/certified_strict/search/packet/tests.rs
+@@ -1,2 +1,3 @@
+ //! Exercised by experimental-rust-evidence-accept. No packet injection in the CLI.
++mod pillar;
+ mod substitutions;
+--- a/spock/crates/spock/src/certified_strict/search/packet.rs
++++ b/spock/crates/spock/src/certified_strict/search/packet.rs
+@@ -135,3 +135,5 @@
+             }
+-            Outcome::InvariantViolated { name, trace } if !i.program.model.deadlock => {
++            Outcome::InvariantViolated { name, trace }
++                if !i.program.model.deadlock || f.scalar_replay()? =>
++            {
+                 let rows = trace

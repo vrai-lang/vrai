@@ -1,0 +1,20 @@
+import Witness
+
+namespace Job
+open Frontend.Finite
+set_option Elab.async false
+set_option maxRecDepth 16384
+set_option maxHeartbeats 8000000
+
+-- String.contains in the module linker uses a non-reducing iterator.
+-- Rewrite it by the standard character-membership theorem before replay.
+macro "replayFinite" : tactic => `(tactic| (
+  simp only [controls, verify, Frontend.Integrated.read, Frontend.pipeline,
+    Frontend.compose, Frontend.Integrated.modules, F0.Modules.resolve,
+    F0.Modules.scopes, F0.Modules.describe, String.contains_char_eq]
+  decide +kernel))
+
+#time theorem verified : Result subject model witness := sound (by replayFinite)
+
+#time theorem rejects : controls subject model witness = true := by replayFinite
+end Job

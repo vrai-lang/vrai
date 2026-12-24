@@ -45,6 +45,10 @@ private def checkLiterals (depth : Nat) (e : Expr) : Except String Unit := do
       checkPattern depth p
       if let .in_ v := domain then visit v
   match e.k with
+  | .guardedMatch .. => throw "unsupported guarded match in contract"
+  | .try_ .. => throw "unsupported try expression in contract"
+  | .lambda .. => throw "unsupported closure form in contract"
+  | .floatLit _ | .charLit _ | .strLit _ => throw "unsupported scalar literal in contract"
   | .bitVec raw => checkLiteral raw e.sp
   | .bool _ | .int _ | .path _ | .genericPath .. | .selfValue | .hole => pure ()
   | .tuple xs | .set xs | .seq xs => xs.forM visit
@@ -316,7 +320,7 @@ private def selectedModel (g : Graph) (model : String) (enabled : Bool) :
   if model != base then
     unless model.endsWith "]" do throw invalid
     if model.contains ':' || model.contains '<' then
-      throw { span := rm.span, msg := "experimental contract bindings require local, non-generic effect traits" }
+      throw { span := rm.span, msg := "contract bindings require local, non-generic effect traits" }
     let suffix := ((model.drop (base.length + 1)).dropEnd 1).toString
     for part in suffix.splitOn ", " do
       let [name, handler] := part.splitOn "=" | throw invalid

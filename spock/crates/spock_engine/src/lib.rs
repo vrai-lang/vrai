@@ -5,6 +5,9 @@
 pub mod cert;
 pub mod cover;
 pub mod hash;
+#[cfg(feature = "experimental-history-goals")]
+pub mod history;
+pub mod memory;
 pub mod probability;
 pub mod report;
 pub mod requires;
@@ -18,6 +21,7 @@ pub(crate) mod branch;
 pub(crate) mod clock;
 pub(crate) mod code;
 pub(crate) mod compile;
+pub(crate) mod float;
 pub(crate) mod hoist;
 pub(crate) mod layout;
 pub(crate) mod live;
@@ -26,10 +30,12 @@ pub(crate) mod pack;
 pub(crate) mod past;
 pub(crate) mod por;
 pub(crate) mod properties;
+pub(crate) mod rational;
 pub(crate) mod rt;
 pub(crate) mod search;
 pub(crate) mod split;
 pub(crate) mod symmetry;
+pub(crate) mod text;
 pub(crate) mod threads;
 pub mod trace;
 pub(crate) mod types;
@@ -41,7 +47,8 @@ pub use report::{
     Witness, WitnessKind,
 };
 pub use rt::{ErrorKind, MAX_ELEMENTS};
-pub use search::Seed;
+pub use search::nonvacuity;
+pub use search::{RawScalar, RawSeed, RawSeedResult, Seed};
 
 /// What runs a model's compiled code (RFD0004, RFD0011). Both give the same answers; the
 /// machine code is faster.
@@ -77,7 +84,7 @@ impl Backend {
 /// Checks `program` on `options.workers` cores. Everything the engine can't do, from a
 /// construct it doesn't compile yet to an error while checking, is an [`Outcome::Error`].
 pub fn check(program: &spock_ir::Program, options: &Options) -> Report {
-    check_on(program, options, Backend::default())
+    search::check_tiered(program, options, Backend::default())
 }
 
 /// [`check`], with the code run by `backend`.
@@ -98,6 +105,38 @@ pub fn cover_actions(program: &spock_ir::Program, options: &Options) -> (Report,
 /// `request.refinement`th spec (F0014), or why there is none, in `request.found`.
 pub fn certify(program: &spock_ir::Program, options: &Options, request: &cert::Request) -> Report {
     search::certify(program, options, Backend::default(), request)
+}
+
+/// The states that a finished search kept ([`check_states`]).
+#[cfg(feature = "experimental-state-set")]
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct StateSet {
+    /// Whether `constraints` or `step_constraints` bounded the search. If so, `nodes` has only
+    /// the states reached through starts and steps that they admit. The search checked the
+    /// invariants on every state that it left out.
+    pub constrained: bool,
+    pub nodes: Vec<spock_ir::Value>,
+}
+
+/// [`check`], and then, if nothing was violated, every state that the search kept when there are
+/// at most `limit` of them. There are none for a model with a symmetry or a view, which keep one
+/// state of each class. No graph is kept, and no flattening or reduction applies.
+#[cfg(feature = "experimental-state-set")]
+pub fn check_states(
+    program: &spock_ir::Program,
+    options: &Options,
+    limit: usize,
+) -> (Report, Option<StateSet>) {
+    search::check_states(program, options, Backend::default(), limit)
+}
+
+/// What [`check`] says about `program` before it looks at a state: an [`Outcome::Error`] if the
+/// engine can't compile the model or doesn't check what it asks for, a false assumption, and
+/// otherwise [`Outcome::Ok`], which says nothing about the states. `init` doesn't run, so it may
+/// have any number of results.
+#[cfg(feature = "experimental-state-set")]
+pub fn compiles(program: &spock_ir::Program, options: &Options) -> Outcome {
+    search::compiles(program, options, Backend::default())
 }
 
 /// A random walk through `program`'s model ([`walk`]): the initial states are checked as
@@ -154,6 +193,17 @@ pub fn replay(program: &spock_ir::Program, options: &Options, replay: &walk::Rep
 /// alternate backend (such as `spock_gpu`).
 pub fn seed(program: &spock_ir::Program, options: &Options) -> Seed {
     search::seed(program, options, Backend::default())
+}
+
+/// Like [`seed`], passing a read-only [`RawSeed`] view of the engine's initial frontier to `f`
+/// so callers (such as `spock_gpu`) can inspect and bit-pack states directly without
+/// materializing `Vec<Vec<spock_ir::Value>>`.
+pub fn seed_with<R: Send>(
+    program: &spock_ir::Program,
+    options: &Options,
+    f: impl FnOnce(RawSeedResult<'_>) -> R + Send,
+) -> R {
+    search::seed_with(program, options, Backend::default(), f)
 }
 
 /// Checks a trace of a system's run against `program`'s model (RFD0008): whether some
@@ -227,6 +277,179 @@ mod backend_tests {
     fn wasm_always_selects_vm() {
         for flag in [None, Some(""), Some("0"), Some("1")] {
             assert_eq!(Backend::automatic(true, flag.map(OsStr::new)), Backend::Vm);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "experimental-state-set"))]
+mod state_set_tests {
+    use super::{
+        ErrorKind, Options, Outcome, Report, StateSet, Value, check, check_states, compiles,
+    };
+
+    /// Counts up from 0, or from 0 and 5. `leap` also jumps from 0 to 7.
+    const SPEC: &str = "struct State { x: Int }
+        impl State {
+            action init() -> State { State { x: 0 } }
+            action init_two() -> State { let x = one_of({0, 5}); State { x } }
+            action next(self) -> State { require self.x < 9; State { x: self.x + 1 } }
+            action leap(self) -> State { any { self.next(), self.jump() } }
+            action jump(self) -> State { require self.x == 0; State { x: 7 } }
+            fn small(self) -> Bool { self.x < 3 }
+            fn below_ten(self) -> Bool { self.x < 10 }
+            fn below_four(self) -> Bool { self.x < 4 }
+            fn to_small(self, next: State) -> Bool { next.x < 3 }
+            fn by_one(self, next: State) -> Bool { next.x == self.x + 1 }
+            fn same(self) -> State { self }
+        }
+        model plain {
+            init = State::init_two; next = State::leap; deadlock = false;
+            invariants = [State::below_ten];
+        }
+        model state { ..plain; constraints = [State::small]; }
+        model step { ..plain; init = State::init; step_constraints = [State::to_small]; }
+        model edge { ..step; step_constraints = [State::by_one]; constraints = [State::below_four]; }
+        model hidden { ..state; invariants = [State::small]; }
+        model hidden_step { ..step; invariants = [State::small]; }
+        model viewed { ..state; view = State::same; }";
+
+    const SYMMETRIC: &str = "type Proc;
+        struct State { on: Map<Proc, Bool> }
+        impl State {
+            action init() -> State { State { on: { p -> false for p: Proc } } }
+            action next(self) -> State {
+                any p: Proc { require !self.on[p]; State { on: self.on.update(p, true) } }
+            }
+            fn some_off(self) -> Bool { exists p: Proc { !self.on[p] } }
+            fn fine(self) -> Bool { true }
+        }
+        model whole {
+            type Proc = {a, b};
+            init = State::init; next = State::next; deadlock = false;
+            invariants = [State::fine]; constraints = [State::some_off];
+        }
+        model reduced { ..whole; symmetry = [Proc]; }";
+
+    fn load(source: &str, model: &str) -> spock_ir::Program {
+        spock_types::load("test.spock", source, Some(model))
+            .unwrap_or_else(|d| panic!("{}", d.render("test.spock", source)))
+    }
+
+    fn options(workers: usize) -> Options {
+        Options { workers, progress: false, max_distinct: Some(1_000), ..Options::default() }
+    }
+
+    fn export(source: &str, model: &str, limit: usize) -> (Report, Option<StateSet>) {
+        let program = load(source, model);
+        let (one, set) = check_states(&program, &options(1), limit);
+        let (four, same) = check_states(&program, &options(4), limit);
+        let summary = |r: &Report| (r.outcome.clone(), r.distinct, r.generated, r.depth);
+        assert_eq!(summary(&one), summary(&four), "{model}");
+        assert_eq!(set.is_some(), same.is_some(), "{model}");
+        // The export is the ordinary check with its states written down, and nothing else.
+        let ordinary = check(&program, &options(1));
+        assert_eq!(summary(&one), summary(&ordinary), "{model}");
+        (one, set)
+    }
+
+    /// The values of `x` in the exported states, in order.
+    fn numbers(set: &StateSet) -> Vec<i64> {
+        let mut found: Vec<i64> = set
+            .nodes
+            .iter()
+            .map(|state| match state {
+                Value::Struct(_, fields) => match fields[..] {
+                    [Value::Int(x)] => x,
+                    _ => panic!("fields {fields:?}"),
+                },
+                other => panic!("state {other:?}"),
+            })
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
+    #[test]
+    fn a_set_holds_the_states_that_the_constraints_keep_and_says_so() {
+        for (model, constrained, states) in [
+            ("plain", false, (0..10).collect::<Vec<_>>()),
+            // The start 5 and the jump to 7 are excluded, and so is what follows them.
+            ("state", true, vec![0, 1, 2]),
+            ("step", true, vec![0, 1, 2]),
+            // Both kinds at once. The step from 3 to 4 passes the one and 4 fails the other.
+            ("edge", true, vec![0, 1, 2, 3]),
+        ] {
+            let (report, set) = export(SPEC, model, 100);
+            assert_eq!(report.outcome, Outcome::Ok, "{model}");
+            let set = set.unwrap_or_else(|| panic!("no set for {model}"));
+            assert_eq!((set.constrained, numbers(&set)), (constrained, states), "{model}");
+            assert_eq!(set.nodes.len() as u64, report.distinct, "{model}");
+        }
+    }
+
+    #[test]
+    fn a_step_constraint_reads_the_source_of_the_step() {
+        // From 5 the step to 6 is admitted, and the jump from 0 to 7 is not. Yet 7 is reached
+        // from 6, so the set must have it.
+        let source = SPEC.replace(
+            "model step {",
+            "model far { ..plain; step_constraints = [State::by_one]; } model step {",
+        );
+        let (_, set) = export(&source, "far", 100);
+        let set = set.expect("a set");
+        assert!(set.constrained);
+        assert_eq!(numbers(&set), (0..10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn an_excluded_state_that_breaks_an_invariant_leaves_no_set() {
+        for model in ["hidden", "hidden_step"] {
+            let (report, set) = export(SPEC, model, 100);
+            assert!(matches!(report.outcome, Outcome::InvariantViolated { .. }), "{model}");
+            assert!(set.is_none(), "{model}");
+        }
+    }
+
+    #[test]
+    fn a_constrained_set_is_exported_at_the_limit_and_not_one_state_past_it() {
+        for model in ["state", "step"] {
+            assert_eq!(export(SPEC, model, 3).1.map(|set| set.nodes.len()), Some(3), "{model}");
+            assert!(export(SPEC, model, 2).1.is_none(), "{model}");
+        }
+    }
+
+    #[test]
+    fn a_model_compiles_without_a_run_of_init() {
+        // A check stops in `init`, which divides by zero. Compiling never gets there.
+        let source = SPEC.replace("State { x: 0 }", "State { x: 1 / 0 }");
+        let program = load(&source, "step");
+        assert!(matches!(check(&program, &options(1)).outcome, Outcome::Error { .. }));
+        assert_eq!(compiles(&program, &options(1)), Outcome::Ok);
+        // Too many starts to list, and no answer about them.
+        let source = SPEC.replace("one_of({0, 5})", "one_of(0..1_000_000_000_000)");
+        assert_eq!(compiles(&load(&source, "plain"), &options(1)), Outcome::Ok);
+    }
+
+    #[test]
+    fn what_the_check_refuses_does_not_compile() {
+        // Liveness under a symmetry is refused before the search.
+        let source = SYMMETRIC.replace(
+            "symmetry = [Proc];",
+            "symmetry = [Proc]; properties = [eventually(State::fine)];",
+        );
+        let program = load(&source, "reduced");
+        let refused = check(&program, &options(1)).outcome;
+        assert!(matches!(refused, Outcome::Error { kind: ErrorKind::Internal, .. }), "{refused:?}");
+        assert_eq!(compiles(&program, &options(1)), refused);
+    }
+
+    #[test]
+    fn a_symmetry_or_a_view_still_leaves_no_set() {
+        assert_eq!(export(SYMMETRIC, "whole", 100).1.map(|set| set.nodes.len()), Some(3));
+        for (source, model) in [(SYMMETRIC, "reduced"), (SPEC, "viewed")] {
+            let (report, set) = export(source, model, 100);
+            assert_eq!(report.outcome, Outcome::Ok, "{model}");
+            assert!(set.is_none(), "{model}");
         }
     }
 }

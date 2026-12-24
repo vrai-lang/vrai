@@ -7,7 +7,7 @@
 //! induction alone supplies no reachability proof. Consecution CTIs do not meet
 //! `expect = invariant(..)` under the current conservative grading policy.
 
-use spock_engine::{Outcome, Report};
+use spock_engine::{ErrorKind, Outcome, Report};
 use spock_ir::{Program, TypeDefKind};
 use spock_smt::{
     CtiReachability, Failure, ObligationKind, ProveOutcome, ProveReport, SymbolicOutcome,
@@ -57,6 +57,7 @@ pub(crate) enum Answer {
         unchecked: Vec<String>,
         assumed: Vec<String>,
         checked_vacuity: bool,
+        nonvacuity: Option<Box<spock_engine::nonvacuity::Analysis>>,
     },
 }
 
@@ -143,13 +144,29 @@ impl Actual {
     }
 }
 
+/// An extra requirement, independent of whether the proof met its expectation.
+fn nonvacuity_failure(result: &spock_engine::nonvacuity::Analysis) -> Option<Verdict> {
+    use spock_engine::nonvacuity::Policy;
+    match result.policy() {
+        Policy::Passed => None,
+        Policy::Failed => Some(Verdict::Mismatch),
+        Policy::Inconclusive => Some(Verdict::Incomplete),
+    }
+}
+
 impl Answer {
     fn verdict(&self, expect: &Expect) -> Verdict {
         match self {
             Answer::Checked { report, .. } => checked_verdict(expect, report),
             Answer::Symbolic { report, unchecked } => symbolic_verdict(expect, report, unchecked),
-            Answer::Proved { report, unchecked, checked_vacuity, .. } => {
-                proof_verdict(expect, report, unchecked, *checked_vacuity)
+            Answer::Proved { report, unchecked, checked_vacuity, nonvacuity, .. } => {
+                let base = proof_verdict(expect, report, unchecked, *checked_vacuity);
+                match base {
+                    Verdict::Matched | Verdict::Incomplete => {
+                        nonvacuity.as_deref().and_then(nonvacuity_failure).unwrap_or(base)
+                    }
+                    _ => base,
+                }
             }
         }
     }
@@ -158,7 +175,14 @@ impl Answer {
         let code = match self {
             Answer::Checked { report, .. } => report.outcome.exit_code(),
             Answer::Symbolic { report, .. } => symbolic_exit(&report.outcome),
-            Answer::Proved { report, .. } => report.outcome.exit_code(),
+            Answer::Proved { report, nonvacuity, .. } => {
+                let code = report.outcome.exit_code();
+                match (code, nonvacuity.as_deref().and_then(nonvacuity_failure)) {
+                    (0, Some(Verdict::Mismatch)) => 10,
+                    (0, Some(_)) => 15,
+                    _ => code,
+                }
+            }
         };
         u8::try_from(code).unwrap_or(SPEC_ERROR)
     }
@@ -171,8 +195,16 @@ impl Answer {
             Answer::Symbolic { report, unchecked } => {
                 describe_unchecked(describe_symbolic(report), unchecked)
             }
-            Answer::Proved { report, unchecked, assumed, .. } => {
-                let proof = describe_assumed(describe_proof(report, unchecked, expect), assumed);
+            Answer::Proved { report, unchecked, assumed, nonvacuity, .. } => {
+                let mut proof =
+                    describe_assumed(describe_proof(report, unchecked, expect), assumed);
+                if let Some(result) = nonvacuity {
+                    proof.push_str(match nonvacuity_failure(result) {
+                        None => "; nonvacuity passed",
+                        Some(Verdict::Mismatch) => "; nonvacuity failed",
+                        _ => "; nonvacuity incomplete",
+                    });
+                }
                 match &report.liveness {
                     Some(liveness) => format!("{proof}; {}", spock_report::liveness_note(liveness)),
                     None => proof,
@@ -238,8 +270,15 @@ fn named(want: &Option<String>, name: &str) -> bool {
 
 fn checked_verdict(expect: &Expect, report: &Report) -> Verdict {
     let outcome = &report.outcome;
-    if matches!(outcome, Outcome::Error { .. }) {
-        return Verdict::Error;
+    if let Outcome::Error { kind, .. } = outcome {
+        return if *kind == ErrorKind::EmptyInit
+            && *expect == Expect::EmptyInit
+            && report.unchecked.is_empty()
+        {
+            Verdict::Matched
+        } else {
+            Verdict::Error
+        };
     }
     if !report.unchecked.is_empty() {
         return Verdict::Incomplete;
@@ -343,11 +382,18 @@ fn is_cti_only(kind: ObligationKind) -> bool {
 fn matches_prove_expect(expect: &Expect, outcome: &ProveOutcome, unchecked: &[String]) -> bool {
     match (expect, outcome) {
         (Expect::Ok, ProveOutcome::Proved) => unchecked.is_empty(),
+        (Expect::EmptyInit, ProveOutcome::Failed { failures }) => {
+            matches!(failures.as_slice(), [failure] if failure.kind == ObligationKind::InitNonEmpty)
+        }
         (Expect::Assumption(want), ProveOutcome::Failed { failures }) => failures
             .iter()
             .any(|f| f.kind == ObligationKind::Vacuity && named(want, base_target(&f.target))),
         (Expect::Invariant(want), ProveOutcome::Failed { failures }) => {
-            !failures.iter().any(is_evaluation_error)
+            // An invalid or excluded initial state can now appear alongside a failed
+            // NV0. Such a report still cannot establish an expected invariant failure.
+            !failures
+                .iter()
+                .any(|f| is_evaluation_error(f) || f.kind == ObligationKind::InitNonEmpty)
                 && failures
                     .iter()
                     .any(|f| is_initiation(f.kind) && named(want, base_target(&f.target)))
@@ -367,7 +413,10 @@ fn proof_verdict(
     {
         return Verdict::Error;
     }
-    if report.unknown > 0 || !unchecked.is_empty() {
+    if report.unknown > 0
+        || !unchecked.is_empty()
+        || (*expect == Expect::EmptyInit && !checked_vacuity)
+    {
         return Verdict::Incomplete;
     }
     if report.obligations > 0 && matches_prove_expect(expect, &report.outcome, unchecked) {
@@ -396,7 +445,10 @@ fn proved_verdict(expect: &Expect, unchecked: &[String], checked_vacuity: bool) 
         Expect::Assumption(_) if !checked_vacuity => Verdict::Incomplete,
         // The invariants and step properties hold on every reachable state, and the
         // assumptions are satisfiable: the expected violation can't happen.
-        Expect::Assumption(_) | Expect::Invariant(_) | Expect::StepProperty(_) => Verdict::Mismatch,
+        Expect::EmptyInit
+        | Expect::Assumption(_)
+        | Expect::Invariant(_)
+        | Expect::StepProperty(_) => Verdict::Mismatch,
     }
 }
 
@@ -559,6 +611,37 @@ mod tests {
     }
 
     #[test]
+    fn only_a_complete_failed_init_obligation_matches_empty_init() {
+        let want = Expect::EmptyInit;
+        let failed = |kinds: &[ObligationKind]| {
+            proof(
+                ProveOutcome::Failed {
+                    failures: kinds.iter().map(|kind| failure(*kind, false)).collect(),
+                },
+                kinds.len(),
+            )
+        };
+        let invalid = failed(&[ObligationKind::InitNonEmpty, ObligationKind::InitType]);
+        for expect in [&want, &Expect::Invariant(None)] {
+            assert_eq!(proof_verdict(expect, &invalid, &[], true), Verdict::Mismatch);
+        }
+        let empty = failed(&[ObligationKind::InitNonEmpty]);
+        assert_eq!(proof_verdict(&want, &empty, &[], true), Verdict::Matched);
+        assert_eq!(proof_verdict(&want, &empty, &[], false), Verdict::Incomplete);
+        assert_eq!(proof_verdict(&want, &empty, &["pending".into()], true), Verdict::Incomplete);
+        assert_eq!(
+            proof_verdict(&want, &proof(ProveOutcome::Proved, 1), &[], true),
+            Verdict::Mismatch
+        );
+        for report in [
+            failed(&[ObligationKind::Vacuity]),
+            failed(&[ObligationKind::InitNonEmpty, ObligationKind::Vacuity]),
+        ] {
+            assert_eq!(proof_verdict(&want, &report, &[], true), Verdict::Mismatch);
+        }
+    }
+
+    #[test]
     fn bounded_symbolic_evidence_and_raw_grading_are_distinct_from_expectations() {
         let mut report = SymbolicReport {
             depth_checked: 4,
@@ -567,6 +650,7 @@ mod tests {
             smt: None,
         };
         assert_eq!(symbolic_verdict(&Expect::Ok, &report, &[]), Verdict::Matched);
+        assert_eq!(symbolic_verdict(&Expect::EmptyInit, &report, &[]), Verdict::Incomplete);
         assert_eq!(symbolic_verdict(&Expect::Invariant(None), &report, &[]), Verdict::Incomplete);
         assert_eq!(
             symbolic_verdict(&Expect::Ok, &report, &["liveness".into()]),

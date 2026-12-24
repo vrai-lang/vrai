@@ -1,0 +1,319 @@
+// Refinement maps. V11RefineControls.lean says what each model means here, and run.py compares that with
+// the Rust engine. The states are 0 to 4. 4 is reached from 1, from 2 and from 3, and steps to itself.
+
+use high;
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    action zero_or_nine() -> State {
+        any y in {0, 9} { State { x: y } }
+    }
+
+    action one() -> State {
+        State { x: 1 }
+    }
+
+    action up(self) -> State {
+        State { x: if self.x < 4 { self.x + 1 } else { self.x } }
+    }
+
+    action fan(self) -> State {
+        any y in self.after() { State { x: y } }
+    }
+
+    fn after(self) -> Set<Int> {
+        if self.x == 0 { {1, 2, 3} } else { if self.x == 9 { {9} } else { {4} } }
+    }
+
+    fn below_three(self) -> Bool {
+        self.x < 3
+    }
+
+    fn below_four(self) -> Bool {
+        self.x < 4
+    }
+
+    fn small(self) -> Bool {
+        self.x < 9
+    }
+
+    fn never_four(self, next: State) -> Bool {
+        next.x != 4
+    }
+
+    fn not_two(self) -> Bool {
+        self.x != 2
+    }
+
+    fn not_from_one(self, next: State) -> Bool {
+        self.x != 1 || next.x == 1
+    }
+
+    fn rises(self, next: State) -> Bool {
+        self.x <= next.x
+    }
+
+    // Divides by zero on the step from 3 to 4, and only there.
+    fn faults_from_three(self, next: State) -> Bool {
+        self.x != 3 || 10 / (next.x - 4) == 0
+    }
+
+    // 3 and 4 are one state of the spec, and so the step between them is a stutter.
+    fn capped(self) -> high::State {
+        high::State { x: if self.x < 3 { self.x } else { 3 } }
+    }
+
+    // The same function under another name.
+    fn capped_too(self) -> high::State {
+        high::State { x: if self.x < 3 { self.x } else { 3 } }
+    }
+
+    fn same(self) -> high::State {
+        high::State { x: self.x }
+    }
+
+    fn still(self) -> high::State {
+        high::State { x: 0 }
+    }
+
+    // Of the steps to 4, only the one from 2 is none of `count`.
+    fn odd_two(self) -> high::State {
+        high::State { x: if self.x == 0 { 0 } else { if self.x == 2 { 0 } else { 1 } } }
+    }
+
+    // Of the steps to 4, only the one from 2 is illegal: 2 is 1 there, and 4 is 0.
+    fn shared(self) -> high::State {
+        high::State { x: if self.x == 2 { 1 } else { 0 } }
+    }
+
+    // Divides by zero at 4.
+    fn undefined(self) -> high::State {
+        high::State { x: if self.x == 4 { 1 / (4 - self.x) } else { 0 } }
+    }
+
+    // Outside the declared range of the spec's state at 4.
+    fn small_image(self) -> high::Small {
+        high::Small { x: self.x }
+    }
+
+    // From 2 on, no step is one of a spec.
+    fn split(self) -> high::State {
+        high::State { x: if self.x < 2 { self.x } else { self.x + 5 } }
+    }
+}
+
+// Holds.
+model capped {
+    init = State::zero;
+    next = State::up;
+    invariants = [State::small];
+    refines = [high::count via State::capped];
+}
+
+// 4 is no state of `count`, and the step to it from 3 is illegal.
+model illegal {
+    ..capped;
+    refines = [high::count via State::same];
+}
+
+// Holds. Every step is a stutter, also where the spec has no step.
+model stutters {
+    ..capped;
+    refines = [high::count via State::still];
+}
+
+// Both are the same request.
+model twice {
+    ..capped;
+    refines = [high::count via State::capped, high::count via State::capped];
+}
+
+model twice_illegal {
+    ..capped;
+    refines = [high::count via State::same, high::count via State::same];
+}
+
+// The second fails, and the first holds.
+model second {
+    ..capped;
+    refines = [high::count via State::capped, high::count via State::same];
+}
+
+model first {
+    ..capped;
+    refines = [high::count via State::same, high::count via State::capped];
+}
+
+// The two functions agree. Only their names differ.
+model renamed {
+    ..capped;
+    refines = [high::count via State::capped, high::count via State::capped_too];
+}
+
+// The fair spec stays open.
+model one_fair {
+    ..capped;
+    refines = [high::count via State::capped, high::fair via State::capped];
+}
+
+model one_fair_illegal {
+    ..capped;
+    refines = [high::fair via State::capped, high::count via State::same];
+}
+
+model no_fairness {
+    ..capped;
+    refines = [high::unfair via State::capped];
+}
+
+// 9 is a start that the constraint excludes, and its image is no start of the spec.
+model excluded_start {
+    ..capped;
+    init = State::zero_or_nine;
+    constraints = [State::small];
+    invariants = [];
+    refines = [high::count via State::same];
+}
+
+// The same start, on which an invariant fails too. That comes first.
+model excluded_start_bad {
+    ..excluded_start;
+    invariants = [State::small];
+}
+
+model bad_start {
+    ..capped;
+    init = State::one;
+}
+
+// The constraint excludes 4, and the step to it is illegal.
+model excluded_step {
+    ..illegal;
+    constraints = [State::below_four];
+}
+
+model excluded_step_by_step {
+    ..illegal;
+    step_constraints = [State::never_four];
+}
+
+// The constraint faults on the illegal step.
+model unanswered {
+    ..illegal;
+    step_constraints = [State::faults_from_three];
+}
+
+// 4 is found from 1 by a legal step. The one from 2 is illegal.
+model shared {
+    ..capped;
+    next = State::fan;
+    refines = [high::count via State::shared];
+}
+
+model undefined {
+    ..capped;
+    refines = [high::free via State::undefined];
+}
+
+// The map has no value at the excluded state.
+model undefined_outside {
+    ..undefined;
+    constraints = [State::below_four];
+}
+
+// The step from 2 to 3 is one of the spec's, beside a branch that faults.
+model faulting_branch {
+    ..capped;
+    refines = [high::branching via State::capped];
+}
+
+// 3 is excluded, and the spec faults from its image.
+model faulting_outside {
+    ..capped;
+    constraints = [State::below_three];
+    refines = [high::ending via State::capped];
+}
+
+model faulting_start {
+    ..capped;
+    refines = [high::beginning via State::capped];
+}
+
+// The first request fails on the step from 3 to 4, and the map of the second has no value at 4.
+model undefined_second {
+    ..capped;
+    refines = [high::count via State::same, high::free via State::undefined];
+}
+
+model property_first {
+    ..illegal;
+    step_properties = [State::never_four];
+}
+
+// The property holds, and the step is illegal.
+model property_holds {
+    ..illegal;
+    step_properties = [State::rises];
+}
+
+model invariant_first {
+    ..illegal;
+    invariants = [State::below_four];
+}
+
+// In each of these the step from 3 to 4 is illegal, and something is wrong before it. Here the step from 1
+// to 2 is illegal too.
+model early {
+    ..capped;
+    refines = [high::count via State::split];
+}
+
+model early_start {
+    ..illegal;
+    init = State::one;
+}
+
+model early_property {
+    ..illegal;
+    step_properties = [State::not_from_one];
+}
+
+model early_state {
+    ..illegal;
+    invariants = [State::not_two];
+}
+
+// Holds: the constraint excludes 2, and so nothing after it is reached.
+model early_outside {
+    ..illegal;
+    constraints = [State::not_two];
+}
+
+model too_wide {
+    ..capped;
+    refines = [high::wide via State::capped];
+}
+
+model unsupported {
+    ..capped;
+    refines = [high::huge via State::capped, high::count via State::capped];
+}
+
+// 4 is outside the range that the spec declares.
+model ranged {
+    ..capped;
+    refines = [high::small via State::small_image];
+}
+
+model none {
+    init = State::zero;
+    next = State::up;
+    invariants = [State::small];
+}

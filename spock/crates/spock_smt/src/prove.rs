@@ -280,6 +280,37 @@ fn prove_here(
         };
     }
 
+    // 0.25. When COI projected dead fields (such as unused `#field` ghost fields), try proving
+    //       the projected program directly so Z3/cvc5 never encodes dead ghost state. If the
+    //       proof succeeds, COI bisimulation guarantees validity on the full program; on CTI or
+    //       Unknown, fall through to the unprojected program so decoded traces show all fields.
+    if let Some(coi) = &coi_for_epr {
+        let silent = ProveProgress::new(&Silent);
+        let projected_report = prove_smt_body(
+            &coi.program,
+            options,
+            &silent,
+            started,
+            rayon::ThreadPoolBuilder::build,
+        );
+        if projected_report.outcome == ProveOutcome::Proved {
+            return projected_report;
+        }
+    }
+
+    prove_smt_body(program, options, progress, started, rayon::ThreadPoolBuilder::build)
+}
+
+type BuildPool =
+    fn(rayon::ThreadPoolBuilder) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError>;
+
+fn prove_smt_body(
+    program: &Program,
+    options: &ProveOptions,
+    progress: &ProveProgress,
+    started: Instant,
+    build_pool: BuildPool,
+) -> ProveReport {
     progress.phase(ProvePhase::Encoding);
     let enc = match encode_for(program, options.solver) {
         Ok(enc) => enc,
@@ -369,12 +400,24 @@ fn prove_here(
 
     // 1. Nonvacuity is a prerequisite, like the constant checks above.
     let assumptions = assumptions_smt(&enc);
+    let mut failures = Vec::new();
     if options.check_vacuity {
         progress.phase(ProvePhase::Vacuity);
-        if let Some(report) = nonvacuity::check(&enc, &assumptions, options, started) {
-            return report;
+        if let Some(mut report) = nonvacuity::check(&enc, &assumptions, options, started) {
+            // NV0 asks whether a witness exists. It cannot show that computing the
+            // candidates and testing their constraints was well-defined. Keep the
+            // failed NV0 and check initiation before reporting an empty initial set.
+            if let ProveOutcome::Failed { failures: found } = &mut report.outcome
+                && let [failure] = found.as_slice()
+                && failure.kind == ObligationKind::InitNonEmpty
+            {
+                failures.append(found);
+            } else {
+                return report;
+            }
         }
     }
+    let scope = if failures.is_empty() { Scope::Full } else { Scope::Initiation };
 
     let vc_cache = (!options.dump_smt && !options.no_cache)
         .then(|| {
@@ -392,10 +435,13 @@ fn prove_here(
 
     // 2. Automatically prove total-map domain invariants for `State` map fields (soundness:
     //    only kept if Z3 proves both `Init => dom_f` and `TypeOK /\ dom_f /\ Next => dom_f'`).
-    if !enc.total_map_candidates.is_empty() {
-        progress.phase(ProvePhase::TotalMaps);
-    }
-    let (proved_dom_fns, proved_total_maps) =
+    let (proved_dom_fns, proved_total_maps) = if scope == Scope::Initiation {
+        // No inductive domain facts are available when NV0 fails.
+        (Vec::new(), Vec::new())
+    } else {
+        if !enc.total_map_candidates.is_empty() {
+            progress.phase(ProvePhase::TotalMaps);
+        }
         match prove_total_maps(&enc, &assumptions, vc_cache.as_ref(), options) {
             Ok(res) => res,
             Err(message) => {
@@ -412,37 +458,45 @@ fn prove_here(
                     outcome: ProveOutcome::Error { message, span: None },
                 };
             }
-        };
+        }
+    };
 
-    // 3. Build all proof obligations (with static frame/identity pruning).
+    // 3. Build proof obligations (with static frame/identity pruning).
     progress.phase(ProvePhase::Planning);
-    let Plan { tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns);
-    let total = required + statically_proved;
-    progress.planned(ObligationPlan { statically_proved, queued: tasks.len() });
+    let Plan { tasks, statically_proved, required } = build_tasks(&enc, &proved_dom_fns, scope);
+    let retained = failures.len();
+    let total = retained + required + statically_proved;
+    progress.planned(ObligationPlan { statically_proved, queued: retained + tasks.len() });
 
     // 4. Execute remaining obligations in parallel.
-    let results =
-        match solve_tasks(&enc, &assumptions, vc_cache.as_ref(), &tasks, options, progress) {
-            Ok(results) => results,
-            Err(message) => {
-                return ProveReport {
-                    obligations: total,
-                    proved: statically_proved,
-                    failed: 0,
-                    unknown: 0,
-                    unknowns: Vec::new(),
-                    proved_total_maps,
-                    liveness: None,
-                    elapsed: started.elapsed(),
-                    outcome: ProveOutcome::Error { message, span: None },
-                };
-            }
-        };
+    let results = match solve_tasks(
+        &enc,
+        &assumptions,
+        vc_cache.as_ref(),
+        QueuedObligations { retained: &failures, tasks: &tasks },
+        options,
+        progress,
+        build_pool,
+    ) {
+        Ok(results) => results,
+        Err(message) => {
+            return ProveReport {
+                obligations: total,
+                proved: statically_proved,
+                failed: failures.len(),
+                unknown: 0,
+                unknowns: Vec::new(),
+                proved_total_maps,
+                liveness: None,
+                elapsed: started.elapsed(),
+                outcome: ProveOutcome::Error { message, span: None },
+            };
+        }
+    };
 
     commit_cache(vc_cache.as_ref(), progress);
 
     let mut proved = statically_proved;
-    let mut failures = Vec::new();
     let mut unknowns = Vec::new();
     let mut results = results;
     // The tasks after the required ones are asked and reported; no verdict counts them.
@@ -484,7 +538,12 @@ fn prove_here(
     } else {
         ProveOutcome::Proved
     };
-    let liveness = LivenessReport::of(&enc, outcome == ProveOutcome::Proved, &agree).map(Box::new);
+    let liveness = match scope {
+        Scope::Full => {
+            LivenessReport::of(&enc, outcome == ProveOutcome::Proved, &agree).map(Box::new)
+        }
+        Scope::Initiation => None,
+    };
 
     ProveReport {
         obligations: total,
@@ -499,26 +558,41 @@ fn prove_here(
     }
 }
 
-/// Runs every planned obligation in parallel, reusing one warm solver session per worker thread
-/// (non-incremental `(reset)` per VC) and answering unchanged proved VCs from the BLAKE3 cache
-/// without spawning a solver. Results are in plan order; `Err` means the worker pool could not
-/// start.
+/// The plan's queued entries, in ID order.
+struct QueuedObligations<'a> {
+    retained: &'a [Failure],
+    tasks: &'a [VcTask],
+}
+
+/// Reports retained failures, then runs the remaining obligations in parallel. Each worker
+/// reuses a warm solver session (non-incremental `(reset)` per VC) and can answer unchanged
+/// proved VCs from the BLAKE3 cache. Results cover just the new queries in task order.
+/// `Err` means the worker pool could not start.
 fn solve_tasks(
     enc: &Encoded<'_>,
     assumptions: &str,
     vc_cache: Option<&VcCache>,
-    tasks: &[VcTask],
+    QueuedObligations { retained, tasks }: QueuedObligations<'_>,
     options: &ProveOptions,
     progress: &ProveProgress,
+    build_pool: BuildPool,
 ) -> Result<Vec<VcResult>, String> {
+    progress.phase(ProvePhase::Solving);
+    // NV0 was decided during vacuity. Report it before pool creation can fail,
+    // without another solver call or CTI.
+    for (index, failure) in retained.iter().enumerate() {
+        progress
+            .start(ObligationId::new(index), failure.kind, &failure.label)
+            .finish(ObligationOutcome::Failed);
+    }
     let run_all = || -> Vec<VcResult> {
-        progress.phase(ProvePhase::Solving);
+        let query_id = |index| ObligationId::new(retained.len() + index);
         if options.dump_smt {
             tasks
                 .par_iter()
                 .enumerate()
                 .map(|(index, task)| {
-                    let scope = progress.start(ObligationId::new(index), task.kind, &task.label);
+                    let scope = progress.start(query_id(index), task.kind, &task.label);
                     let res = run_task_fresh(enc, assumptions, task, options, &scope);
                     scope.finish(res.progress_outcome());
                     res
@@ -531,8 +605,7 @@ fn solve_tasks(
                 .map_init(
                     || Option::<Session>::None,
                     |slot, (index, task)| {
-                        let scope =
-                            progress.start(ObligationId::new(index), task.kind, &task.label);
+                        let scope = progress.start(query_id(index), task.kind, &task.label);
                         let res = run_task_pooled(
                             enc,
                             assumptions,
@@ -554,11 +627,10 @@ fn solve_tasks(
     }
     // Every obligation is encoded and decoded on a worker, so the workers get the big stack
     // too (P1-AA); `num_threads(0)` is rayon's default count.
-    let pool = rayon::ThreadPoolBuilder::new()
+    let builder = rayon::ThreadPoolBuilder::new()
         .num_threads(options.workers)
-        .stack_size(crate::stack::STACK_BYTES)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .stack_size(crate::stack::STACK_BYTES);
+    let pool = build_pool(builder).map_err(|e| e.to_string())?;
     Ok(pool.install(run_all))
 }
 
@@ -851,7 +923,13 @@ struct Plan {
     required: usize,
 }
 
-fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Initiation,
+    Full,
+}
+
+fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String], scope: Scope) -> Plan {
     let mut tasks = Vec::new();
     let mut statically_proved = 0usize;
     let state_def_id = enc.program.state.0 as usize;
@@ -1031,31 +1109,30 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
         let branch_name = format!("{}#{}", enc.program.actions[b.action.index()].name, bi + 1);
         let init_prefix = branch_smt(enc, b, false);
 
-        if !b.choose_defined.is_empty() {
-            let mut body = Source::from(init_prefix.clone());
-            writeln!(body, "(assert (not {}))", crate::encode::smt_and(&b.choose_defined));
-            tasks.push(VcTask {
-                kind: ObligationKind::WellDefined,
-                label: format!("{branch_name} satisfies choose witness"),
-                action: Some(b.action),
-                target: "choose witness".to_owned(),
-                fast_bodies: Vec::new(),
-                relaxed: None,
-                body: body.into_string(),
-                has_pre: false,
-                has_post: true,
-                step_args: b.args.clone(),
-                uncertain_order: false,
-            });
-        }
-
-        if !b.eval_checks.is_empty() {
+        if !b.choose_defined.is_empty() || !b.eval_checks.is_empty() {
             let mut eval_prefix = Source::default();
             for sk in &b.skolems {
                 sk.declare(&mut eval_prefix);
             }
             for ax in &b.axioms {
                 writeln!(eval_prefix, "(assert {ax})");
+            }
+            if !b.choose_defined.is_empty() {
+                let mut body = eval_prefix.clone();
+                writeln!(body, "(assert (not {}))", crate::encode::smt_and(&b.choose_defined));
+                tasks.push(VcTask {
+                    kind: ObligationKind::WellDefined,
+                    label: format!("{branch_name} satisfies choose witness"),
+                    action: Some(b.action),
+                    target: "choose witness".to_owned(),
+                    fast_bodies: Vec::new(),
+                    relaxed: None,
+                    body: body.into_string(),
+                    has_pre: false,
+                    has_post: false,
+                    step_args: b.args.clone(),
+                    uncertain_order: false,
+                });
             }
             for ev in &b.eval_checks {
                 if ev_proved_total(ev) {
@@ -1287,6 +1364,10 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
         }
     }
 
+    if scope == Scope::Initiation {
+        return Plan { required: tasks.len(), tasks, statically_proved };
+    }
+
     // 2. Consecution: for each `next` branch, check choose witnesses, per-field TypeOK, each
     //    inductive conjunct, and step_properties, statically pruning obligations untouched by the
     //    branch's write set.
@@ -1304,32 +1385,7 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
             step_prefix.clone()
         };
 
-        if !b.choose_defined.is_empty() {
-            let goal = crate::encode::smt_and(&b.choose_defined);
-            let fast_bodies = wd_fast_bodies(
-                has_pre_wd.then_some(step_prefix.as_str()),
-                &step_prefix_with_wd,
-                &goal,
-                None,
-            );
-            let mut body = Source::from(step_prefix_with_wd.clone());
-            writeln!(body, "(assert (not {goal}))");
-            tasks.push(VcTask {
-                kind: ObligationKind::WellDefined,
-                label: format!("{act_name} satisfies choose witness"),
-                action: Some(b.action),
-                target: "choose witness".to_owned(),
-                fast_bodies,
-                relaxed: None,
-                body: body.into_string(),
-                has_pre: true,
-                has_post: true,
-                step_args: b.args.clone(),
-                uncertain_order: false,
-            });
-        }
-
-        if !b.eval_checks.is_empty() {
+        if !b.choose_defined.is_empty() || !b.eval_checks.is_empty() {
             let mut eval_prefix_no_wd = pre_block.clone();
             let mut eval_prefix = Source::from(pre_block_with_wd.clone());
             for sk in &b.skolems {
@@ -1339,6 +1395,30 @@ fn build_tasks(enc: &Encoded<'_>, proved_dom_fns: &[String]) -> Plan {
             for ax in &b.axioms {
                 writeln!(eval_prefix_no_wd, "(assert {ax})");
                 writeln!(eval_prefix, "(assert {ax})");
+            }
+            if !b.choose_defined.is_empty() {
+                let goal = crate::encode::smt_and(&b.choose_defined);
+                let fast_bodies = wd_fast_bodies(
+                    has_pre_wd.then_some(eval_prefix_no_wd.as_str()),
+                    &eval_prefix,
+                    &goal,
+                    None,
+                );
+                let mut body = eval_prefix.clone();
+                writeln!(body, "(assert (not {goal}))");
+                tasks.push(VcTask {
+                    kind: ObligationKind::WellDefined,
+                    label: format!("{act_name} satisfies choose witness"),
+                    action: Some(b.action),
+                    target: "choose witness".to_owned(),
+                    fast_bodies,
+                    relaxed: None,
+                    body: body.into_string(),
+                    has_pre: true,
+                    has_post: false,
+                    step_args: b.args.clone(),
+                    uncertain_order: false,
+                });
             }
             for ev in &b.eval_checks {
                 if ev_proved_total(ev) {
@@ -2423,7 +2503,9 @@ fn attach_transcript_on_err<T>(res: Result<T, String>, session: &Session) -> Res
     })
 }
 
-/// Replaces whole-identifier occurrences of `from` with `to` in an SMT-LIB2 string.
+/// Replaces whole-identifier occurrences of `from` with `to` in an SMT-LIB2 string,
+/// skipping string literals (`"..."` with `""` escapes), quoted symbols (`|...|`), and
+/// line comments (`;...\n`).
 pub(crate) fn replace_ident(input: &str, from: &str, to: &str) -> String {
     let bytes = input.as_bytes();
     let fbytes = from.as_bytes();
@@ -2431,6 +2513,47 @@ pub(crate) fn replace_ident(input: &str, from: &str, to: &str) -> String {
     let mut i = 0;
     let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     while i < bytes.len() {
+        if bytes[i] == b'"' {
+            // SMT-LIB2 string literal: `""` is an escaped quote inside the literal.
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'"' {
+                    i += 1;
+                    if i < bytes.len() && bytes[i] == b'"' {
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+                i += 1;
+            }
+            out.push_str(&input[start..i]);
+            continue;
+        }
+        if bytes[i] == b'|' {
+            // SMT-LIB2 quoted symbol: verbatim until matching `|`.
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                let b = bytes[i];
+                i += 1;
+                if b == b'|' {
+                    break;
+                }
+            }
+            out.push_str(&input[start..i]);
+            continue;
+        }
+        if bytes[i] == b';' {
+            // SMT-LIB2 line comment.
+            let start = i;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push_str(&input[start..i]);
+            continue;
+        }
         if bytes[i..].starts_with(fbytes) {
             let before_ok = i == 0 || !is_id(bytes[i - 1]);
             let after_i = i + fbytes.len();
@@ -2441,8 +2564,10 @@ pub(crate) fn replace_ident(input: &str, from: &str, to: &str) -> String {
                 continue;
             }
         }
-        out.push(bytes[i] as char);
-        i += 1;
+        // Preserve multi-byte UTF-8 characters safely.
+        let Some(ch) = input[i..].chars().next() else { break };
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out.into_string()
 }
@@ -2451,6 +2576,55 @@ pub(crate) fn replace_ident(input: &str, from: &str, to: &str) -> String {
 mod tests {
     use super::*;
     use crate::ProveEvent;
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn empty_init_progress_survives_worker_pool_failure() {
+        let source = include_str!("../../spock/tests/fixtures/init_nonempty/mixed.spock");
+        let program =
+            spock_types::load_all("test.spock", source, Some("short_circuit")).expect("valid spec");
+        let options = ProveOptions { workers: 1, no_cache: true, ..ProveOptions::default() };
+        let events = std::sync::Mutex::new(Vec::new());
+        let observer = |event| events.lock().expect("recorder lock").push(event);
+        let report = prove_smt_body(
+            &program,
+            &options,
+            &ProveProgress::new(&observer),
+            Instant::now(),
+            |builder| {
+                builder.spawn_handler(|_| Err(std::io::Error::other("worker refused"))).build()
+            },
+        );
+        assert!(
+            matches!(&report.outcome, ProveOutcome::Error { message, .. }
+            if message.contains("worker refused")),
+            "{report:#?}"
+        );
+        assert_eq!(report.failed, 1);
+        let events = events.into_inner().expect("recorder lock");
+        let planned =
+            events.iter().skip_while(|e| matches!(e, ProveEvent::Phase(_))).collect::<Vec<_>>();
+        let [
+            ProveEvent::Planned(plan),
+            ProveEvent::Phase(ProvePhase::Solving),
+            ProveEvent::ObligationStarted { id, kind: ObligationKind::InitNonEmpty, label },
+            ProveEvent::ObligationFinished {
+                id: end,
+                kind: ObligationKind::InitNonEmpty,
+                label: end_label,
+                outcome: ObligationOutcome::Failed,
+                finished: 1,
+            },
+        ] = planned.as_slice()
+        else {
+            panic!("only NV0 should run before the pool fails: {events:#?}");
+        };
+        assert_eq!(plan.obligations(), report.obligations);
+        assert!(plan.queued > 1);
+        assert_eq!(id.index(), 0);
+        assert_eq!(id, end);
+        assert_eq!(label, end_label);
+    }
 
     #[test]
     fn solver_errors_finish_their_obligation_and_later_obligations_still_run() {
@@ -2467,7 +2641,7 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let options = ProveOptions { workers: 1, no_cache: true, ..ProveOptions::default() };
         let enc = encode_for(&program, options.solver).expect("encodes");
         let assumptions = assumptions_smt(&enc);
-        let Plan { mut tasks, .. } = build_tasks(&enc, &[]);
+        let Plan { mut tasks, .. } = build_tasks(&enc, &[], Scope::Full);
         assert!(!tasks.is_empty());
         // A query naming an undeclared constant: z3 answers it with an error, not a verdict.
         tasks.insert(
@@ -2490,8 +2664,16 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
         let events = std::sync::Mutex::new(Vec::new());
         let observer = |event| events.lock().expect("recorder lock").push(event);
         let progress = ProveProgress::new(&observer);
-        let results =
-            solve_tasks(&enc, &assumptions, None, &tasks, &options, &progress).expect("a pool");
+        let results = solve_tasks(
+            &enc,
+            &assumptions,
+            None,
+            QueuedObligations { retained: &[], tasks: &tasks },
+            &options,
+            &progress,
+            rayon::ThreadPoolBuilder::build,
+        )
+        .expect("a pool");
         let events = events.into_inner().expect("recorder lock");
 
         assert!(matches!(&results[0], VcResult::Error(m) if m.contains("undeclared_constant")));

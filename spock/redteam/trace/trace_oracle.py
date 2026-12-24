@@ -917,7 +917,11 @@ def one(spock, root, seed, checks):
                 except Exception:
                     S.bad("NOJSON", " ".join(cmd), p.returncode, p.stdout[-300:], p.stderr[-300:])
                     continue
-                judge(S, want, got, p.returncode, f"LOGS{' depth' if extra else ''} {' '.join(args)}", False)
+                label = " ".join(["LOGS", *extra, *args])
+                if not isinstance(got, dict):
+                    S.bad(label, "expected a JSON report")
+                    continue
+                judge(S, want, got, p.returncode, label, False)
     if not S.found:
         import shutil
         shutil.rmtree(d, ignore_errors=True)

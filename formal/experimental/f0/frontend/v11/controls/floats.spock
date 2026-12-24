@@ -1,0 +1,107 @@
+// States with floats. The two zeros are equal and are two states, and NaN is one state that is not equal to
+// itself. A model that ends in `_bad` is violated.
+
+struct State {
+    a: f32,
+    n: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { a: 0.0, n: 0 }
+    }
+
+    // The two zeros are equal, and they are two states.
+    action flip(self) -> State {
+        State { ..self, a: -self.a }
+    }
+
+    action undefined(self) -> State {
+        require self.n == 0;
+        let big = f32::inf();
+        State { a: big - big, n: 1 }
+    }
+
+    fn zero(self) -> Bool {
+        self.a == 0.0
+    }
+
+    fn itself(self) -> Bool {
+        self.a == self.a
+    }
+
+    fn one_zero(self) -> Bool {
+        (self.a, 0) == (0.0f32, 0)
+    }
+}
+
+model zeros {
+    init = State::init;
+    next = State::flip;
+    invariants = [State::zero, State::itself];
+}
+
+model zeros_bad {
+    init = State::init;
+    next = State::flip;
+    invariants = [State::zero, State::one_zero];
+}
+
+model nan_bad {
+    init = State::init;
+    next = State::undefined;
+    deadlock = false;
+    invariants = [State::itself];
+}
+
+// A tenth in each width, until the sum of the shortest one is off.
+struct Sums {
+    short: f16,
+    single: f32,
+    double: f64,
+    n: Int,
+}
+
+impl Sums {
+    action init() -> Sums {
+        Sums { short: 0.0, single: 0.0, double: 0.0, n: 0 }
+    }
+
+    action next(self) -> Sums {
+        require self.n < 3;
+        Sums { short: self.short + 0.1, single: self.single + 0.1, double: self.double + 0.1, n: self.n + 1 }
+    }
+
+    fn near(self) -> Bool {
+        self.short >= 0.0 && self.short < 0.5 && self.single <= 0.5 && self.double < 0.5e0
+    }
+
+    fn single_exact(self) -> Bool {
+        self.n != 3 || self.single == 0.3
+    }
+
+    fn double_exact(self) -> Bool {
+        self.n != 3 || self.double == 0.3
+    }
+}
+
+model tenths {
+    init = Sums::init;
+    next = Sums::next;
+    deadlock = false;
+    invariants = [Sums::near];
+}
+
+model tenths_single {
+    init = Sums::init;
+    next = Sums::next;
+    deadlock = false;
+    invariants = [Sums::single_exact];
+}
+
+model tenths_double_bad {
+    init = Sums::init;
+    next = Sums::next;
+    deadlock = false;
+    invariants = [Sums::double_exact];
+}

@@ -1,4 +1,7 @@
 import Lean.Util.CollectAxioms
+import Lean.Util.FoldConsts
+import Pipeline.Surface.Tr.Preservation.RecordReordered
+import Pipeline.Surface.Tr.Preservation.MixedExamples
 import Pipeline.Surface.Tr.Preservation.Match
 import Pipeline.Surface.Tr.Preservation.MultiLet
 import Pipeline.Surface.Tr.Preservation.NestedExample
@@ -19,9 +22,26 @@ import Pipeline.Surface.Tr.Preservation.NamedReflection
 import Pipeline.Surface.Tr.Preservation.NamedForward
 import Pipeline.Surface.Tr.Preservation.InvariantMove
 import Pipeline.Surface.Tr.Preservation.NamedEquivalence
+import Pipeline.Surface.Tr.Preservation.SelectorControl
+import Pipeline.Surface.Tr.Preservation.SelectionReplay
+import Pipeline.Surface.Tr.Preservation.SelectionLayout
+import Pipeline.Surface.Tr.Preservation.SelectionPlacement
 import Pipeline.Surface.Tr.Preservation.ReceiverSafety
 import Pipeline.Surface.Tr.Preservation.Reuse
 import Pipeline.Surface.Tr.Preservation.BudgetConsumers
+import Pipeline.Surface.Tr.Preservation.ForestBudget
+import Pipeline.Surface.Tr.Preservation.ForestSites
+import Pipeline.Surface.Tr.Preservation.ChoiceBridge
+import Pipeline.Surface.Tr.Preservation.ChoiceForest
+import Pipeline.Surface.Tr.Preservation.ChoiceBounds
+import Pipeline.Surface.Tr.Preservation.SelectedForest
+import Pipeline.Surface.Tr.Preservation.StateEntry
+import Pipeline.Surface.Tr.Preservation.HelperArgs
+import Pipeline.Surface.Tr.Preservation.InlineResolution
+import Pipeline.Surface.Tr.Preservation.MixedActuals
+import Pipeline.Surface.Tr.Preservation.ParamReturn
+import Pipeline.Surface.Tr.Preservation.PrefixSelection
+import Pipeline.Surface.Tr.Preservation.ActionExtension
 import Pipeline.Surface.Tr.Preservation.Successive
 import Pipeline.Surface.Tr.Preservation.FiniteEdits
 import Pipeline.Surface.Tr.Preservation.Regroup
@@ -57,8 +77,195 @@ import Pipeline.Surface.Tr.Preservation.ScalarIRWitness
 import Pipeline.Surface.Tr.Preservation.ScalarIRConverse
 import Pipeline.Surface.Tr.Preservation.ScalarIRCover
 import Pipeline.Surface.Tr.Preservation.ScalarIRDual
+import Pipeline.Surface.Tr.Preservation.ScalarIRFrames
 
 /-! Experimental #249. Check the actual accepted models separately from the proofs. -/
+
+-- These helpers operate on syntax, layouts or checker state. Follow their
+-- Pipeline dependencies so an alias for the demo graph is visible too.
+-- The check covers the two literal inputs. Computed spellings can escape it.
+open Lean in
+private def fixedInput (env : Environment) (roots : List Name) : CoreM (Option Name) := do
+  let mentions (e : Expr) := (e.find? fun e => match e with
+    | .lit (.strVal s) => s == "demo" || s == "capture.spock"
+    | _ => false).isSome
+  let mut seen : NameSet := {}
+  let mut work := roots
+  while !work.isEmpty do
+    let n :: rest := work | break
+    work := rest
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some c := env.find? n | throwError "Unknown helper {n}"
+    if mentions c.type || (c.value? (allowOpaque := true)).any mentions then return some n
+    for dep in c.getUsedConstantsAsSet do
+      if let some i := env.getModuleIdxFor? dep then
+        if Lean.Name.isPrefixOf `Pipeline env.header.moduleNames[i.toNat]! then work := dep :: work
+  return none
+
+#eval show Lean.CoreM Unit from do
+  let env ← Lean.getEnv
+  let helpers := [`Branch, `ChoiceArm, `ChoiceBounds, `ChoiceBridge, `ChoicePlan, `CopyInput,
+    `Direct, `Frames, `GuardedPrefix, `GuardedRead, `GuardedSeries, `Guards, `LexicalGuard,
+    `LocalScope, `Operands, `OrderedArms, `PureRecord, `Readings, `ReceiverOperand, `Recording,
+    `RecursiveNumbers, `ScalarIR, `Scoped]
+  let mut roots := []
+  for leaf in helpers do
+    let mod := `Pipeline.Surface.Tr.Preservation ++ leaf
+    let some i := env.getModuleIdx? mod | throwError "Missing helper module {mod}"
+    roots := env.header.moduleData[i.toNat]!.constNames.toList ++ roots
+  if let some n ← fixedInput env roots then throwError "Fixed selection through {n}"
+  if (← fixedInput env [``Pipeline.Surface.Tr.Fragment.Preservation.Cases.graph]).isNone then
+    throwError "Missed fixed selection through the original graph"
+  IO.println s!"Checked {helpers.length} helper modules for fixed selection"
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.FuelProbe
+open TypedTLA
+
+-- A raw translation input, deliberately outside the Body grammar.
+def ctx : Cx :=
+  { st := { units := #[], model := default,
+            tyAt := ({} : Std.HashMap (Nat × Nat × Nat) _root_.Surface.Check.Ty).insert (0,8,9) .int }
+    unit := 0
+    fn := "f" }
+
+def ignored : List SStmt :=
+  [.let_ (.mk .wild ⟨4,5⟩) none (.mk (.int 0) ⟨8,9⟩) ⟨0,10⟩]
+
+def lastExpr : SExpr := .mk (.int 1) ⟨11,12⟩
+
+def binder : Except String Step → Option String
+  | .error _ => none
+  | .ok t => match t.a with
+    | .letAct x _ _ => some x
+    | _ => none
+
+def outOfFuel {α} : Except String α → Bool
+  | .error msg => msg == "translator: out of fuel"
+  | .ok _ => false
+
+-- Executable checks only. None feed any theorem.
+#guard outOfFuel (blockTr Γ ctx 4 ignored lastExpr)
+#guard binder (blockTr Γ ctx 5 ignored lastExpr) == some "f.$l0"
+#guard binder (blockTr Γ ctx 6 ignored lastExpr) == some "f.$l0"
+
+-- Check the dependence on lexical capture, using the real target evaluator.
+def readBack (x : String) (k : Nat) : Option Int := do
+  let st := { ctx.st with resAt := ctx.st.resAt.insert (0,11,15) (.local_ x) }
+  let cx := ({ ctx with st := st } : Cx).bind x
+  let e : SExpr := .mk (.path ⟨[⟨x,⟨11,15⟩⟩],⟨11,15⟩⟩) ⟨11,15⟩
+  let .ok t := blockTr (Γ.extend (ctx.name x) .int) cx k ignored e | none
+  let ρ := ValEnv.extend (fun _ => none) (ctx.name x) (.int 7)
+  let ([.int n],false) := evalActionM elabCfg ρ t.a | none
+  return n
+
+#guard readBack "__l4" 6 == some 7
+#guard readBack "__l4" 7 == some 7
+#guard readBack "__l5" 6 == some 7
+#guard readBack "__l5" 7 == some 7
+
+-- A pure match inside a named initializer. Check the shape independently of names.
+def armCtx : Cx :=
+  let entries := ({} : Std.HashMap (Nat × Nat × Nat) _root_.Surface.Check.Ty)
+    |>.insert (0,8,30) .int |>.insert (0,14,18) (.option .int)
+  { ctx with st := { ctx.st with tyAt := entries }, self := some "self" }
+
+def arm : SExpr :=
+  .mk (.match_ (.mk .selfValue ⟨14,18⟩)
+    [.mk (.mk .wild ⟨21,22⟩) (.mk (.int 1) ⟨26,27⟩) ⟨21,27⟩]) ⟨8,30⟩
+
+def armStmts : List SStmt :=
+  [.let_ (.mk (.path ⟨[⟨"x",⟨4,5⟩⟩],⟨4,5⟩⟩) ⟨4,5⟩) none arm ⟨0,31⟩]
+
+def armRun (k : Nat) :=
+  blockTr (TyEnv.extend (fun _ => none) "self" (.sum .bool .int)) armCtx k armStmts (.mk (.int 0) ⟨32,33⟩)
+
+def shape {Δ : TyEnv} : Except String (Ta .empty Δ .int) → Option Bool
+  | .error _ => none
+  | .ok t => match t.a with
+    | .letAct _ (.letIn ..) _ => some false
+    | .letAct _ (.matchSum ..) _ => some true
+    | _ => none
+
+#guard outOfFuel (armRun 6)
+#guard shape (armRun 7) == some true
+#guard shape (armRun 8) == some true
+#guard shape (armRun 9) == some true
+#guard shape (armRun 10) == some true
+
+def namedLet (x : String) (init : SExpr) : SStmt :=
+  .let_ (.mk (.path ⟨[⟨x,⟨4,5⟩⟩],⟨4,5⟩⟩) ⟨4,5⟩) none init ⟨0,41⟩
+
+-- A one-field state S { o: Option<Int> }. Use the same action budget as stepIn.
+def optionStep (k : Nat) (before : List SStmt) (arms : List _root_.Surface.Arm)
+    (after : List SStmt) (localName := "") :=
+  let st := { ctx.st with
+    types := #[⟨"S", .struct [⟨"o", .option .int⟩]⟩]
+    tyAt := ctx.st.tyAt.insert (0,8,40) .int |>.insert (0,14,20) (.option .int)
+      |>.insert (0,14,18) (.def_ 0)
+    resAt := ctx.st.resAt.insert (0,30,33) (.local_ localName) |>.insert (0,50,51) (.local_ "x") }
+  let cx := { ctx with st, self := some "self" }
+  let o : SExpr := .mk (.field (.mk .selfValue ⟨14,18⟩) ⟨"o",⟨19,20⟩⟩) ⟨14,20⟩
+  let init : SExpr := .mk (.match_ o arms) ⟨8,40⟩
+  let ty := Ty.sum .bool .int
+  let Δ := TyEnv.extend (fun _ => none) "self" ty
+  trBlockA k .empty Δ cx _ (Alg.act .empty ty) (Out.top ty)
+    (before ++ [namedLet "x" init] ++ after) (.mk .selfValue ⟨60,64⟩)
+
+def wildcard (body : SExpr) : _root_.Surface.Arm :=
+  .mk (.mk .wild ⟨25,26⟩) body ⟨25,33⟩
+
+def boundary (k : Nat) :=
+  optionStep k ((List.range 496).map fun i => namedLet s!"a{i}" (.mk (.int 0) ⟨8,9⟩))
+    [wildcard lastExpr] []
+
+#guard (boundary 1000).isOk
+#guard (boundary 1001).isOk
+
+def pathAt (x : String) : _root_.Surface.Path := ⟨[⟨x,⟨30,33⟩⟩],⟨30,33⟩⟩
+
+def someY : _root_.Surface.Pattern :=
+  .mk (.positional (pathAt "Some") [.mk (.path (pathAt "y")) ⟨26,27⟩]) ⟨21,28⟩
+
+def sumArm : SExpr := .mk (.binary .add lastExpr lastExpr) ⟨30,35⟩
+
+-- 495 lets leave ten units for let x = match self.o { Some(y) => 1 + 1, _ => 1 }; self.
+def boundBoundary (k : Nat) :=
+  optionStep k ((List.range 495).map fun i => namedLet s!"a{i}" (.mk (.int 0) ⟨8,9⟩))
+    [.mk someY sumArm ⟨21,35⟩, wildcard lastExpr] []
+
+#guard (boundBoundary 1000).isOk
+
+-- let __m = 7; let x = match self.o { _ => __m }; require x == 7; self
+-- Also exercise the payload binder with Some(y) => __p.
+def capture (name : String) (payload : Bool) : Bool := Id.run do
+  let read : SExpr := .mk (.path (pathAt name)) ⟨30,33⟩
+  let arms : List _root_.Surface.Arm :=
+    if payload then [.mk someY read ⟨21,33⟩, wildcard lastExpr] else [wildcard read]
+  let x : SExpr := .mk (.path ⟨[⟨"x",⟨50,51⟩⟩],⟨50,51⟩⟩) ⟨50,51⟩
+  let seven : SExpr := .mk (.int 7) ⟨55,56⟩
+  let req : SStmt := .require (.mk (.binary .eq x seven) ⟨50,56⟩) ⟨42,57⟩
+  let .ok t := optionStep 1000 [namedLet name seven] arms [req] name | return false
+  let input := Val.inr (.int 0)
+  return evalActionM elabCfg (ValEnv.extend (fun _ => none) "self" input) t.a == ([input], false)
+
+#guard capture "__m" false
+#guard capture "__p" true
+
+-- A nested payload must leave both variables in scope.
+
+def nestedNames : Option (List String) := do
+  let path (x : String) : _root_.Surface.Path := ⟨[⟨x,⟨0,1⟩⟩],⟨0,1⟩⟩
+  let somePat (p : _root_.Surface.Pattern) : _root_.Surface.Pattern :=
+    .mk (.positional (path "Some") [p]) ⟨0,1⟩
+  let pat := somePat (somePat (.mk (.path (path "x")) ⟨0,1⟩))
+  let ty := Ty.sum .bool (.sum .bool .int)
+  let .ok r := matchPat (Φ := .empty) .testing 12 ctx pat (.option (.option .int)) ty
+      (fun _ => varAt "self" ty) | none
+  return r.lets.map (·.x)
+
+#guard nestedNames == some ["f.$p0", "f.$p1", "f.x"]
+end Pipeline.Surface.Tr.Fragment.Preservation.FuelProbe
 
 -- Fix the two experimental contracts independently of the runtime checks.
 -- In particular, keep both budget quantifiers and the retained evaluator.
@@ -197,6 +404,203 @@ example :
   control
 
 end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.FlatBudget
+
+-- Keep the root theorem independent of supplied checker records and the
+-- one-short controls specific to the indexed Body construction.
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
+open TypedTLA
+open SpockIR (i64max)
+
+example (req : InputFile) : Forms req := forestLift
+
+example {req : InputFile} {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graphAt req [] (choice es)) req.key src)
+    (depth : D ≤ 16) (fuel : K ≤ 1000) :
+    ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
+      Front.run (graphAt req [] (choice es)) req.key = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
+      accept (graphAt req [] (choice es)) req.key = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src last t ∧ t.model.S = .int ∧
+      (∀ d k, D ≤ d → K ≤ k →
+        Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ∧
+        Preserves src.layout d k Γ (Capture.stepCx last) "n" [] (choice es)) ∧
+      ∀ k, K ≤ k → ∃ a : Step, blockTr Γ (Capture.stepCx last) k [] (choice es) = .ok a ∧
+        ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next ∧
+          ∀ d, D ≤ d →
+            execute src.layout d (receiver "n" n) [] (choice es) = successors src (row "n" n) ∧
+            Same "n" (execute src.layout d (receiver "n" n) [] (choice es))
+              (evalActionM elabCfg (targetEnv n) a.a) :=
+  forestJoint forest v depth fuel
+
+example {req : InputFile} {es f D K} {src : Source}
+    (forest : Forest es f D K) (v : Valid (graphAt req [] (choice es)) req.key src) :
+    ∃ ps last id t, CheckedBranches (fun _ => 1) es ps f ∧
+      Front.run (graphAt req [] (choice es)) req.key = .ok last ∧ last.stateTy = some (.def_ id) ∧
+      Recorded id last ps ∧ Dispatch last ∧ Layout src.layout id (Capture.stepCx last) "n" ∧
+      accept (graphAt req [] (choice es)) req.key = .ok t ∧ t.model.M.Typed t.model.S ∧
+      Retains src last t ∧ t.model.S = .int ∧
+      (∀ d k, Body id "n" (Capture.stepCx last) Γ d k [] (choice es) ↔ D ≤ d ∧ K ≤ k) ∧
+      (∀ d k, D ≤ d → K ≤ k →
+        Preserves src.layout d k Γ (Capture.stepCx last) "n" [] (choice es)) ∧
+      ∀ k, K ≤ k → ∃ a : Step, blockTr Γ (Capture.stepCx last) k [] (choice es) = .ok a ∧
+        ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next ∧
+          ∀ d, D ≤ d →
+            execute src.layout d (receiver "n" n) [] (choice es) = successors src (row "n" n) ∧
+            Same "n" (execute src.layout d (receiver "n" n) [] (choice es))
+              (evalActionM elabCfg (targetEnv n) a.a) :=
+  forestAll forest v
+
+example :
+    ∃ src st id, Valid (graph [] (choice liftSteps)) "demo" src ∧
+      Front.run (graph [] (choice liftSteps)) "demo" = .ok st ∧
+      st.stateTy = some (.def_ id) ∧
+      Body id "n" (Capture.stepCx st) Γ 7 19 [] (choice liftSteps) ∧
+      ¬ Body id "n" (Capture.stepCx st) Γ 6 19 [] (choice liftSteps) ∧
+      ¬ Body id "n" (Capture.stepCx st) Γ 7 18 [] (choice liftSteps) ∧
+      i64 (i64max-1+2) = false ∧
+      successors src (row "n" (-1)) = ([1,7,7].map (row "n"),false) ∧
+      successors src (row "n" (i64max-1)) = ([7,7].map (row "n"),false) ∧
+      successors src (row "n" i64max) = ([7,7].map (row "n"),true) :=
+  forestControl .demo
+
+example :
+    ∃ src last t, Valid (graph [] (choice liftSteps)) "demo" src ∧
+      Front.run (graph [] (choice liftSteps)) "demo" = .ok last ∧
+      accept (graph [] (choice liftSteps)) "demo" = .ok t ∧ Retains src last t ∧
+      ∀ k, 19 ≤ k → ∃ a : Step,
+        blockTr Γ (Capture.stepCx last) k [] (choice liftSteps) = .ok a ∧
+        evalActionM elabCfg (targetEnv (-1)) a.a = ([.int 1,.int 7,.int 7],false) ∧
+        evalActionM elabCfg (targetEnv (i64max-1)) a.a = ([.int 7,.int 7],false) ∧
+        evalActionM elabCfg (targetEnv i64max) a.a = ([.int 7,.int 7],true) ∧
+        ∀ n : Int, evalActionM elabCfg (targetEnv n) a.a = t.model.M.evA (targetEnv n) t.model.M.next :=
+  forestJointControl .demo
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive.ChoiceOutcomes
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases
+open _root_.Surface TypedTLA
+open ReceiverSafety.Flat.Recursive.ChoiceOutcomes
+open SpockIR (i64max)
+
+example {req : InputFile} {ss e ps xs src} (h : Trace ss e ps xs) (v : Valid (graphAt req ss e) req.key src) :
+    ∃ t, BudgetAgreement req ss e ps xs src t :=
+  h.allBudgets v
+
+-- Saturate opposite axes with spare capacity. Combining the two tight
+-- coordinates must recover (7,19), and neither one-short pair works.
+example : ∃ st id, ∀ d k,
+    Body id "n" (Capture.stepCx st) Γ d k [] (choice liftSteps) ↔ 7 ≤ d ∧ 19 ≤ k := by
+  obtain ⟨_,st,id,_,_,_,exactPair,shortD,shortK,_⟩ := forestControl .demo
+  have left := exactPair.recombine 0 8 exactPair
+  have right := exactPair.recombine 5 0 exactPair
+  have joined : Body id "n" (Capture.stepCx st) Γ 7 19 [] (choice liftSteps) :=
+    left.recombine 0 0 right
+  obtain ⟨D,K,bounds⟩ := joined.budgets
+  obtain ⟨hd,hk⟩ := (bounds 7 19).mp joined
+  have dmin : ¬ D ≤ 6 := fun h => shortD ((bounds 6 19).mpr ⟨h,hk⟩)
+  have kmin : ¬ K ≤ 18 := fun h => shortK ((bounds 7 18).mpr ⟨hd,h⟩)
+  have de : D = 7 := by omega
+  have ke : K = 19 := by omega
+  subst D
+  subst K
+  exact ⟨st,id,bounds⟩
+
+-- This trace has a shadowed local and is outside the receiver-only forest.
+example : ∃ src t, Valid (graph [] letChoice) "demo" src ∧
+    BudgetAgreement .demo [] letChoice choiceWrites letNames src t ∧
+    t.model.M.evA (targetEnv 7) t.model.M.next = ([.int 2,.int 1,.int 2,.int 1],false) ∧
+    t.model.M.evA (targetEnv i64max) t.model.M.next = ([.int 1,.int 2,.int 1],true) := by
+  obtain ⟨src,u,v,c,normal,overflow,_⟩ := let_choice_control
+  obtain ⟨t,agree⟩ := let_choice_trace.allBudgets v
+  obtain ⟨_,_,_,_,_,_,_,left,_⟩ := c
+  obtain ⟨_,_,_,_,_,_,_,right,_⟩ := agree.1
+  have eq : u = t := Except.ok.inj (left.symm.trans right)
+  subst u
+  exact ⟨src,t,v,agree,normal,overflow⟩
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive
+open _root_.Surface TypedTLA
+open SpockIR (i64max)
+
+example {req : InputFile} {es : List SExpr} {src : Source} (shape : SiteChoices es)
+    (v : Valid (graphAt req [] (choice es)) req.key src) :
+    ∃ w ps f t, CheckedBranches w es ps f ∧ BudgetAgreement req [] (choice es) ps [] src t ∧
+      ∃ as, t.model.M.next = .any as ∧ ∀ n,
+        sourceEvents src.layout n 15 es = (f n).map Order.raw ∧
+        targetEvents t.model.M.cfg n 15 as = (f n).map Order.typed :=
+  shape.allBudgets v
+
+-- The first return ends at the guard's start. The nested return has
+-- a wider literal, and the two trailing siblings preserve duplicates.
+private def siteSteps (extra : Nat) :=
+  [shiftSite 115 extra 1, guardedAt 134 200 (.add 1 1) [shiftSite 177 2 2],
+    result 201 7, result 211 7]
+
+private theorem siteShape (extra : Nat) : SiteChoices (siteSteps extra) :=
+  .shift 115 extra 1 (.guard 134 200 (.add 1 1) (.shift 177 2 2 .nil) (.lit 201 7 (.lit 211 7 .nil)))
+
+example : ¬ ∃ x : Nat, shiftSite 115 x 1 = shiftSite 115 0 1 ∧
+    shiftSite 177 x 2 = shiftSite 177 2 2 := by
+  rintro ⟨x,h,j⟩
+  have left := congrArg (fun e : SExpr => e.sp.hi) h
+  have right := congrArg (fun e : SExpr => e.sp.hi) j
+  change 115+19+x = 115+19+0 at left
+  change 177+19+x = 177+19+2 at right
+  omega
+
+example : SiteChoices (siteSteps 1) ∧
+    (bounded (graph [] (choice (siteSteps 1))) "demo").isNone = true :=
+  ⟨siteShape 1,by decide +kernel⟩
+
+example : ∃ src w ps f t, Valid (graph [] (choice (siteSteps 0))) "demo" src ∧
+    CheckedBranches w (siteSteps 0) ps f ∧ BudgetAgreement .demo [] (choice (siteSteps 0)) ps [] src t ∧
+    t.model.M.evA (targetEnv (-1)) t.model.M.next = ([.int 0,.int 1,.int 7,.int 7],false) ∧
+    t.model.M.evA (targetEnv (i64max-1)) t.model.M.next = ([.int i64max,.int 7,.int 7],false) ∧
+    t.model.M.evA (targetEnv i64max) t.model.M.next = ([.int 7,.int 7],true) := by
+  have parts : (bounded (graph [] (choice (siteSteps 0))) "demo").map (fun s =>
+      [successors s (row "n" (-1)), successors s (row "n" (i64max-1)), successors s (row "n" i64max)]) =
+      some [([0,1,7,7].map (row "n"),false),([i64max,7,7].map (row "n"),false),
+        ([7,7].map (row "n"),true)] := by decide +kernel
+  obtain ⟨src,bound,hits⟩ := Option.map_eq_some_iff.mp parts
+  simp only [List.cons.injEq] at hits
+  obtain ⟨active,masked,failed,_⟩ := hits
+  have v := bounded_iff.mp bound
+  obtain ⟨w,ps,f,t,h,a,_⟩ := (siteShape 0).allBudgets v
+  exact ⟨src,w,ps,f,t,v,h,a,a.1.outcome active,a.1.outcome masked,a.1.outcome failed⟩
+
+end Pipeline.Surface.Tr.Fragment.Preservation.Cases.ReceiverSafety.Flat.Recursive
+
+namespace Pipeline.Surface.Tr.Fragment.Preservation.ChoiceBridge
+open _root_.Surface TypedTLA
+open Cases.ReceiverSafety.Flat.Recursive.GuardedChoiceEvents
+
+-- The action witness precedes all evaluator inputs and observation budgets.
+example {id : Nat} {s : Binding} {st : Check.St} {xs tree sp outer}
+    (recv : s.decl.selfParam.isSome = true)
+    (shape : s.decl.body = .mk [] (.mk (.any [] (.arms xs)) sp) outer)
+    (layout : Layout (context s st) id) (form : Arms (context s st) id xs tree)
+    (room : 12 + 5 * tree.height ≤ 997) (fit : tree.Fits) :
+    ∃ a : Step, stepActOf st .int s.resolved env true = .ok a ∧ a.a = .any tree.arms ∧
+      ∀ (c : Cfg), c.ints = .checked64 → ∀ (n : Int) (below : Nat → List Action → List Event)
+        (k d : Nat), tree.height ≤ k → 2 * tree.height ≤ d →
+        let ρ := Model.env (.int n)
+        let xs := tree.labels n
+        let events := layers c ρ below (k+1) d tree.arms
+        let result := evalActionM c ρ a.a
+        events = xs.map mark ∧ collect events = result ∧
+        result = ((xs.filter inI64b).map Val.int, xs.any fun i => !inI64b i) :=
+  translate_preserves recv shape layout form room fit
+
+-- The second consumer has a nonempty statement list and needs no body result.
+example (x : String) (S : TypedTLA.Ty) (Γ : TyEnv) {st : Check.St} (plain : st.effects = []) :
+    stepActOf st S (Capture.actionBehavior x).next Γ true =
+      trBlockA 1000 .empty Γ (Capture.stepCx st) _ (Alg.act .empty S) (Out.top S)
+        [Capture.binding x] (Capture.choice x) :=
+  capture_step_block x S Γ plain
+
+end Pipeline.Surface.Tr.Fragment.Preservation.ChoiceBridge
 
 open Pipeline.Surface.Tr Pipeline.Surface.Tr.Fragment.Preservation
 open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
@@ -452,6 +856,15 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ScalarDemo.Sites.Comparison.relocate, ``ScalarDemo.Sites.Comparison.window,
       ``ScalarDemo.Sites.Comparison.atBytes_valid, ``ScalarDemo.Sites.Comparison.overlap,
       ``ScalarDemo.Sites.Comparison.shifted, ``Trace.named_iff,
+      ``template, ``SelectorControl.selected, ``SelectorControl.stale_selector,
+      ``bounded_at, ``reselect, ``SelectorControl.crossed_export, ``SelectorControl.replay,
+      ``SelectorControl.shadow, ``SelectorControl.duplicate,
+      ``SelectorControl.moved_replay, ``SelectorControl.moved_outcomes,
+      ``ScalarDemo.Export.exact_program_for, ``ScalarDemo.Export.rejects_name,
+      ``ScalarDemo.Export.checked_for, ``ScalarDemo.recognized_for,
+      ``read_methods_at, ``bounded_methods, ``method_template,
+      ``SelectorControl.placement, ``SelectorControl.selected_labels,
+      ``SelectorControl.forest_budget, ``SelectorControl.forest_pair, ``SelectorControl.signed_selection,
       ``Corresponds.expansion_agreement,
       ``BlockAt.MethodSites.CorrespondsIn.expansion_agreement,
       ``ExpansionAgreement.deadlock, ``ExpansionAgreement.enabled,
@@ -462,7 +875,32 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``Corresponds.reachable_end, ``Trace.reachable_replay, ``Trace.refute_at,
       ``Receiver.reachable_overflow,
       ``Trace.scalar_safety, ``ChoiceList.safe_cycle, ``survivor_gap,
-      ``DirectSafety.Arms.trace, ``DirectSafety.Arms.constant, ``DirectSafety.Arms.safety,
+      ``IntLayout.Layout.installed, ``IntLayout.Layout.lay, ``IntLayout.layout_fields, ``IntLayout.row_lookup,
+      ``IntLayout.index, ``IntLayout.field_term, ``IntLayout.field_value, ``IntLayout.construct_source,
+      ``IntLayout.update_source, ``IntLayout.okOfWp, ``IntLayout.variable_term, ``IntLayout.variable_at,
+      ``IntLayout.fields_run, ``IntLayout.packaged, ``IntLayout.at_shape, ``IntLayout.self_term,
+      ``IntLayout.construct_wp, ``IntLayout.update_wp, ``IntLayout.project_wp, ``IntLayout.literal,
+      ``IntLayout.construct, ``IntLayout.update, ``IntLayout.receiver, ``IntLayout.project,
+      ``IntLayout.ordinary_projection, ``IntLayout.unchanged, ``IntLayout.rejects, ``IntLayout.Example.plain,
+      ``IntLayout.Example.integer, ``IntLayout.Example.declared, ``IntLayout.Example.receiver_input,
+      ``IntLayout.Example.entries, ``IntLayout.Example.patch, ``IntLayout.Example.pair_layout,
+      ``IntLayout.Example.pair_construct, ``IntLayout.Example.pair_project, ``IntLayout.Example.pair_self,
+      ``IntLayout.Example.pair_update, ``IntLayout.Example.pair_swapped,
+      ``IntLayout.Example.reordered,
+      ``MixedLayout.Layout.installed, ``MixedLayout.Layout.lay, ``MixedLayout.Layout.layout_fields,
+      ``MixedLayout.index, ``MixedLayout.field_value, ``MixedLayout.Written.overlay,
+      ``MixedLayout.row_lookup, ``MixedLayout.construct_source, ``MixedLayout.update_source,
+      ``MixedLayout.fields_run, ``MixedLayout.packaged, ``MixedLayout.at_shape, ``MixedLayout.self_term,
+      ``MixedLayout.construct_wp, ``MixedLayout.update_wp, ``MixedLayout.project_wp,
+      ``MixedLayout.construct, ``MixedLayout.update, ``MixedLayout.receiver, ``MixedLayout.project,
+      ``MixedLayout.ordinary_projection, ``MixedLayout.unchanged, ``MixedLayout.rejects,
+      ``MixedLayout.Example.constructor_input, ``MixedLayout.Example.permuted,
+      ``MixedLayout.Example.reordered, ``MixedLayout.Example.expected,
+      ``MixedLayout.Example.swapped, ``MixedLayout.Example.wrong_tag,
+      ``ChoiceShape.Forest.append, ``ChoiceShape.Forest.all, ``ForestStep.plain, ``ForestStep.selected,
+      ``ForestStep.withPair, ``ForestStep.paired, ``ForestStep.receiver_control, ``ForestStep.error_control,
+      ``DirectSafety.Supports.trace, ``DirectSafety.Supports.constant, ``DirectSafety.Supports.safety,
+      ``DirectSafety.supported, ``DirectSafety.withGuard, ``DirectSafety.guarded_control,
       ``DirectSafety.touching_control,
       ``ReceiverSafety.traversal, ``ReceiverSafety.fits, ``ReceiverSafety.raw,
       ``ReceiverSafety.safety, ``ReceiverSafety.control,
@@ -526,6 +964,163 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``ReceiverSafety.Flat.Recursive.FlatBudget.observe,
       ``ReceiverSafety.Flat.Recursive.FlatBudget.mutant,
       ``ReceiverSafety.Flat.Recursive.FlatBudget.control,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestLift,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestControl,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestFits,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestPreserves,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJoint,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestAll,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.forestJointControl,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.Forest.plan,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.translate_preserves_of_forest,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_arms,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_inspect,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.leaf_events,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_marks,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.guarded_choice,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.occurrence_control,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.guard_control,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.singleton_return,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_append,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_returns,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.leaf_returns,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_inspect,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.layer_eval,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.depth_control,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.Shape.ordered,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.collect_append,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.Shape.fold,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.Shape.preserves,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_choice,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_labels,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_depth_control,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.nested_guard_control,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.select_labels,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.shape_labels,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.preserves,
+      ``ReceiverSafety.Flat.Recursive.GuardedChoiceEvents.LabelTree.overflow_control,
+      ``Number.recombine,
+      ``Guard.recombine,
+      ``Body.recombine,
+      ``Body.budgets,
+      ``Cases.BudgetAgreement,
+      ``Cases.ReceiverSafety.Flat.Recursive.SiteChoices.resolve,
+      ``Cases.ReceiverSafety.Flat.Recursive.SiteChoices.checked,
+      ``Cases.Trace.allBudgets,
+      ``Cases.ReceiverSafety.Flat.Recursive.SiteChoices.allBudgets,
+      ``ChoiceBridge.choice_excluded,
+      ``ChoiceBridge.add_term,
+      ``ChoiceBridge.check_term,
+      ``ChoiceBridge.wrap,
+      ``ChoiceBridge.gate_arm,
+      ``ChoiceBridge.Arms.render,
+      ``ChoiceBridge.receiver_bind_block,
+      ``ChoiceBridge.stepActOf_receiver_block,
+      ``ChoiceBridge.capture_step_block,
+      ``ChoiceBridge.translate,
+      ``ChoiceBridge.translate_preserves,
+      ``ChoiceBridge.Plan.derive,
+      ``ChoiceBridge.Plan.preserves,
+      ``ChoiceBridge.Arms.valid_bounds,
+      ``ChoiceBridge.translate_preserves_of_valid,
+      ``ForestSelection.unique,
+      ``ForestSelection.body_iff,
+      ``ForestSelection.atNext_iff,
+      ``ForestSelection.onNext_iff,
+      ``ForestSelection.selected_iff,
+      ``ForestSelection.duplicate_control,
+      ``ForestSelection.prefix_exit,
+      ``ForestSelection.prefix_run,
+      ``ForestSelection.prepare,
+      ``ForestSelection.prepared_iff,
+      ``ForestSelection.prefix_control,
+      ``StateEntry.ret_singleton,
+      ``StateEntry.selected_input,
+      ``StateEntry.receiver_has_no_extra,
+      ``StateEntry.named_context,
+      ``StateEntry.Input.enter,
+      ``StateEntry.selected_state_entry,
+      ``StateEntry.record_width,
+      ``StateEntry.old_return_width,
+      ``StateEntry.complete_return,
+      ``StateEntry.literal_return,
+      ``StateEntry.width_control,
+      ``HelperArgs.scope_self,
+      ``HelperArgs.bind_literals,
+      ``HelperArgs.evaluate,
+      ``HelperArgs.bind_evaluates,
+      ``HelperArgs.missing_actual,
+      ``HelperArgs.argument_control,
+      ``InlineResolution.Found.read,
+      ``InlineResolution.wrong_instance,
+      ``InlineResolution.dispatch,
+      ``InlineResolution.Layouts.params,
+      ``InlineResolution.Ready.lookup,
+      ``InlineResolution.resolve,
+      ``InlineResolution.free_call,
+      ``InlineResolution.self_call,
+      ``InlineResolution.missing_receiver,
+      ``InlineResolution.missing_signature,
+      ``InlineResolution.shifted_method,
+      ``InlineResolution.shifted_eval,
+      ``InlineResolution.overflow_control,
+      ``MixedActuals.name_separate,
+      ``MixedActuals.translate_value,
+      ``MixedActuals.evaluate_value,
+      ``MixedActuals.Scope.retains,
+      ``MixedActuals.keeps_push,
+      ``MixedActuals.failure_sticks,
+      ``MixedActuals.bind_mixed,
+      ``MixedActuals.int_layouts,
+      ``MixedActuals.mixed_method,
+      ``MixedActuals.order_control,
+      ``ParamReturn.pick_independent,
+      ``ParamReturn.visible_push,
+      ``ParamReturn.visible_after,
+      ``ParamReturn.lookup_after,
+      ``ParamReturn.reads_after,
+      ``ParamReturn.param_term,
+      ``ParamReturn.body_result,
+      ``ParamReturn.after_args,
+      ``ParamReturn.realized,
+      ``ParamReturn.return_method,
+      ``ParamReturn.parameter_control,
+      ``Composition.Examples.increment_body,
+      ``Composition.Examples.increment_leaf,
+      ``Composition.Examples.fixed_leaf,
+      ``Composition.Examples.extended_choice,
+      ``Composition.Examples.boundaries,
+      ``Composition.actual,
+      ``Composition.static_scope,
+      ``Composition.bindings,
+      ``Composition.scope_layout,
+      ``Composition.uniform,
+      ``Composition.method,
+      ``Composition.picked,
+      ``Composition.free,
+      ``Composition.siblings,
+      ``Composition.choice,
+      ``Composition.forest,
+      ``Composition.bare,
+      ``Composition.guarded,
+      ``Composition.selected,
+      ``Composition.Examples.layout,
+      ``Composition.Examples.put_site,
+      ``Composition.Examples.reset_leaf,
+      ``Composition.Examples.put,
+      ``Composition.Examples.put_leaf,
+      ``Composition.Examples.mismatched,
+      ``Composition.Examples.nested,
+      ``Composition.Examples.running,
+      ``Composition.Examples.observed,
+      ``Composition.Examples.outcomes,
+      ``Composition.Examples.skipped,
+      ``Composition.Examples.insufficient,
+      ``ReceiverSafety.Flat.Recursive.CheckedBranches.method_walk,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_arms,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_receiver,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.translate_preserves_of_selected_forest,
+      ``ReceiverSafety.Flat.Recursive.ChoiceOutcomes.selected_control,
       ``ReceiverSafety.Flat.Recursive.CheckedBranches.append,
       ``ReceiverSafety.Flat.Recursive.compose,
       ``ReceiverSafety.Flat.Recursive.CutExample.firstGroup,
@@ -715,6 +1310,7 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.Operand.translate, ``LexicalGuard.Operand.evaluate, ``LexicalGuard.comparison,
       ``LexicalGuard.shadow, ``LexicalGuard.require_scope, ``LexicalGuard.retained,
       ``LexicalGuard.accepted, ``LexicalGuard.action_accepted, ``LexicalGuard.outside_trace,
+      ``LexicalGuard.pure_trace,
       ``LexicalGuard.block_boundary, ``LexicalGuard.block_arm, ``LexicalGuard.visible,
       ``LexicalGuard.failed,
       ``BlockAt.MethodSites.realize_file, ``Corresponds.local_iff, ``Corresponds.scalar_safety,
@@ -1018,6 +1614,14 @@ open Pipeline.Surface.Tr.Fragment.Preservation.Cases Surface
       ``LexicalGuard.ThreeArm.File.Scan.counter_budget,
       ``LexicalGuard.ThreeArm.File.Scan.counter_sound,
       ``LexicalGuard.ThreeArm.File.Scan.exclusive,
+      ``LexicalGuard.ThreeArm.checked_at,
+      ``LexicalGuard.ThreeArm.Dump.checked_at,
+      ``LexicalGuard.ThreeArm.Dump.recognized_at,
+      ``LexicalGuard.ThreeArm.File.window_at,
+      ``LexicalGuard.ThreeArm.File.signed_control,
+      ``LexicalGuard.ThreeArm.File.moved_valid,
+      ``LexicalGuard.ThreeArm.File.outcomes,
+      ``LexicalGuard.ThreeArm.File.both_files,
       ``LexicalGuard.ThreeArm.File.Scan.alternatives] do
     let axioms ← Lean.collectAxioms name
     for ax in axioms do
@@ -1077,6 +1681,16 @@ private def checkBudget (label : String) (g : Graph) (es : List SExpr)
 
 open ReceiverSafety.Flat.Recursive in
 private def budgetConsumers : IO Unit := do
+  -- The same duplicate siblings survive a masked child and either overflow.
+  let hi := SpockIR.i64max
+  let guardGraph := graph [] (choice ChoiceOutcomes.liftSteps)
+  let childGraph := graph [] (choice ChoiceOutcomes.sampleArms)
+  let _ ← check "forest active" guardGraph (-1) [1,7,7] false (report := false)
+  let _ ← check "forest masked" guardGraph (hi-1) [7,7] false (report := false)
+  let _ ← check "forest guard overflow" guardGraph hi [7,7] true (report := false)
+  let _ ← check "forest child overflow" childGraph (hi-1) [7,7] true (report := false)
+  let _ ← check "forest strict boundary" childGraph hi [7,7] false (report := false)
+  let _ ← check "forest ordered" childGraph 0 [2,7,7] false (report := false)
   let lo := SpockIR.i64min
   let runNested := checkBudget "budget nested" NestedExample.request NestedExample.steps
     NestedExample.Budget.keys 7 19
@@ -4011,7 +4625,7 @@ private def graphBytes (strict : Bool) : String :=
   r##"i":73,"lo":72},"text":"S"}],"span":{"hi":73,"lo":72}},"type_args":[]}},"span":{"hi":82,"lo":72}}},"i"## ++
   r##"s_spec":false,"kind":"Action","name":{"span":{"hi":62,"lo":57},"text":"start"},"params":[],"ret":{"k"## ++
   r##"ind":{"Path":[{"segments":[{"span":{"hi":69,"lo":68},"text":"S"}],"span":{"hi":69,"lo":68}},[]]},"sp"## ++
-  r##"an":{"hi":69,"lo":68}},"self_param":null,"span":{"hi":84,"lo":50}},{"body":{"span":{"hi":286,"lo":11"## ++
+  r##"an":{"hi":69,"lo":68}},"self_param":null,"span":{"hi":84,"lo":50},"type_params":[]},{"body":{"span":{"hi":286,"lo":11"## ++
   r##"2},"stmts":[{"Let":{"pattern":{"kind":{"Path":{"segments":[{"span":{"hi":127,"lo":126},"text":"x"}],"## ++
   r##""span":{"hi":127,"lo":126}}},"span":{"hi":127,"lo":126}},"span":{"hi":146,"lo":122},"ty":null,"value"## ++
   r##"":{"kind":{"Binary":{"lhs":{"kind":{"Binary":{"lhs":{"kind":{"Field":{"base":{"kind":"SelfValue","sp"## ++
@@ -4042,18 +4656,18 @@ private def graphBytes (strict : Bool) : String :=
   r##"_args":[]}},"span":{"hi":269,"lo":259}}]}}},"span":{"hi":280,"lo":155}}},"is_spec":false,"kind":"Act"## ++
   r##"ion","name":{"span":{"hi":100,"lo":96},"text":"step"},"params":[],"ret":{"kind":{"Path":[{"segments""## ++
   r##":[{"span":{"hi":111,"lo":110},"text":"S"}],"span":{"hi":111,"lo":110}},[]]},"span":{"hi":111,"lo":11"## ++
-  r##"0}},"self_param":{"mode":"Move","span":{"hi":105,"lo":101}},"span":{"hi":286,"lo":89}},{"body":{"spa"## ++
+  r##"0}},"self_param":{"mode":"Move","span":{"hi":105,"lo":101}},"span":{"hi":286,"lo":89},"type_params":[]},{"body":{"spa"## ++
   r##"n":{"hi":324,"lo":316},"stmts":[],"tail":{"kind":{"Bool":true},"span":{"hi":322,"lo":318}}},"is_spec"## ++
   r##"":false,"kind":"Fn","name":{"span":{"hi":301,"lo":294},"text":"allowed"},"params":[],"ret":{"kind":{"## ++
   r##""Path":[{"segments":[{"span":{"hi":315,"lo":311},"text":"Bool"}],"span":{"hi":315,"lo":311}},[]]},"s"## ++
   r##"pan":{"hi":315,"lo":311}},"self_param":{"mode":"Move","span":{"hi":306,"lo":302}},"span":{"hi":324,""## ++
-  r##"lo":291}},{"body":{"span":{"hi":365,"lo":351},"stmts":[],"tail":{"kind":{"Binary":{"lhs":{"kind":{"F"## ++
+  r##"lo":291},"type_params":[]},{"body":{"span":{"hi":365,"lo":351},"stmts":[],"tail":{"kind":{"Binary":{"lhs":{"kind":{"F"## ++
   r##"ield":{"base":{"kind":"SelfValue","span":{"hi":357,"lo":353}},"field":{"span":{"hi":359,"lo":358},"t"## ++
   r##"ext":"n"}}},"span":{"hi":359,"lo":353}},"op":"Lt","rhs":{"kind":{"Int":2},"span":{"hi":363,"lo":362}"## ++
   r##"}}},"span":{"hi":363,"lo":353}}},"is_spec":false,"kind":"Fn","name":{"span":{"hi":336,"lo":332},"tex"## ++
   r##"t":"safe"},"params":[],"ret":{"kind":{"Path":[{"segments":[{"span":{"hi":350,"lo":346},"text":"Bool""## ++
   r##"}],"span":{"hi":350,"lo":346}},[]]},"span":{"hi":350,"lo":346}},"self_param":{"mode":"Move","span":{"## ++
-  r##""hi":341,"lo":337}},"span":{"hi":365,"lo":329}}],"span":{"hi":367,"lo":37},"trait_args":[],"trait_pa"## ++
+  r##""hi":341,"lo":337}},"span":{"hi":365,"lo":329},"type_params":[]}],"span":{"hi":367,"lo":37},"trait_args":[],"trait_pa"## ++
   r##"th":null,"ty":{"span":{"hi":43,"lo":42},"text":"S"},"ty_args":[],"type_params":[]}},{"Spec":{"entrie"## ++
   r##"s":[{"Set":{"key":{"span":{"hi":388,"lo":384},"text":"init"},"span":{"hi":400,"lo":384},"value":{"ki"## ++
   r##"nd":{"Path":{"segments":[{"span":{"hi":392,"lo":391},"text":"S"},{"span":{"hi":399,"lo":394},"text":"## ++
