@@ -14,10 +14,10 @@ hosted: test
     export CARGO_TARGET_DIR="$work/target"
     git -C ../../.. diff --exit-code HEAD -- spock
     git -C ../../.. apply ci/experimental/invocation/observe.patch
-    rustup toolchain install 1.97 --profile minimal --no-self-update
-    rustc +1.97 -Vv > "$work/evidence/toolchain.txt"
-    cargo +1.97 -V >> "$work/evidence/toolchain.txt"
-    (cd ../../../spock && cargo +1.97 build --release --locked -p spock-cli --bin spock)
+    rustup toolchain install 1.100.1 --profile minimal --no-self-update
+    rustc +1.100.1 -Vv > "$work/evidence/toolchain.txt"
+    cargo +1.100.1 -V >> "$work/evidence/toolchain.txt"
+    (cd ../../../spock && cargo +1.100.1 build --release --locked -p spock-cli --bin spock)
     python3 -I -B capture.py
 
 # Only use independently acquired host records and the separately reviewed manifest.

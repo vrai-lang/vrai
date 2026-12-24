@@ -35,7 +35,7 @@ def save(path: Path, value: Json) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
-def build(work: Path, name: str, toolchain: str = "+1.97") -> Path:
+def build(work: Path, name: str, toolchain: str = "+1.100.1") -> Path:
     cmd = ["cargo", toolchain, "test", "--locked", "--no-run", "--lib", "-p", "spock_engine",
            "--features", "keep-bridge", "--message-format=json-render-diagnostics",
            "--config", 'profile.dev.package."*".opt-level=0']
