@@ -74,21 +74,21 @@ structure Fairs where
 def fairsOf (x : Expansion) (rs : List Row) : Fairs := ⟨rs.map (·.brief), x.instances, x.vacant⟩
 
 /-- Does the outcome cover the setting, beyond what the older one covers? -/
-def covers (asked : List (Occurrence × Asked)) (pending : List Request) (vacant : List Occurrence) (out : Outcome)
+def covers (asked : List (Occurrence × AskedT)) (pending : List Request) (vacant : List Occurrence) (out : Outcome)
     (x : Setting) : Bool :=
   x.1 == "fairness" && out.fairly && (TemporalStatementV11.leaves out.below asked).isEmpty && pending.isEmpty &&
     vacant.isEmpty
 
 /-- What the outcome does not cover. -/
 def retained (p : Plan) (requests : List (Occurrence × Standing)) (pending : List Request)
-    (asked : List (Occurrence × Asked)) (vacant : List Occurrence) (out : Outcome) : List Setting :=
+    (asked : List (Occurrence × AskedT)) (vacant : List Occurrence) (out : Outcome) : List Setting :=
   (TemporalStatementV11.retained p requests pending asked out.below).filter (!covers asked pending vacant out ·)
 
 /-- How a claim must describe the model that the source gives. `fairs` is new, and the rest is as in
 `TemporalStatementV11`. -/
 structure Describes (g : Graph) (m : String) (scope : Scope) (constraints : List Setting) (steps : Option Listing)
     (requests : List (Occurrence × Standing)) (fairs : Fairs) (pending : List Request)
-    (asked : List (Occurrence × Asked)) (out : Outcome) (plan : Plan) (filters : List Filter) : Prop where
+    (asked : List (Occurrence × AskedT)) (out : Outcome) (plan : Plan) (filters : List Filter) : Prop where
   prepared : prepare g m = .ok (plan, filters)
   source : plan.source = g
   refines : ∃ xs, placed g m .finite = .ok xs ∧ requests = xs.map (Obligation.brief ·.1) ∧
@@ -108,7 +108,7 @@ def Verdict (g : Graph) (m : String) (scope : F0.Canonical.Coverage) : Outcome �
 
 def Claim (g : Graph) (m : String) (scope : Scope) (constraints : List Setting) (steps : Option Listing)
     (requests : List (Occurrence × Standing)) (fairs : Fairs) (pending : List Request)
-    (asked : List (Occurrence × Asked)) (out : Outcome) : Prop :=
+    (asked : List (Occurrence × AskedT)) (out : Outcome) : Prop :=
   ∃ plan filters, Describes g m scope constraints steps requests fairs pending asked out plan filters ∧
     Verdict g m (coverageOf plan) out
 
@@ -348,7 +348,7 @@ def pendingOf (g : Graph) (m : String) (out : Outcome) : List Request :=
 
 /-- What the source must be asked before a proof is a claim. The kernel evaluates it. -/
 def describes (g : Graph) (m : String) (scope : Scope) (constraints : List Setting) (steps : Option Listing)
-    (requests : List (Occurrence × Standing)) (fairs : Fairs) (asked : List (Occurrence × Asked))
+    (requests : List (Occurrence × Standing)) (fairs : Fairs) (asked : List (Occurrence × AskedT))
     (coverage : F0.Canonical.Coverage) (out : Outcome) : Bool :=
   match prepare g m, placed g m .finite, rows g m, answers g m with
   | .ok (plan, fs), .ok xs, .ok (x, rs), .ok (_, as) =>
