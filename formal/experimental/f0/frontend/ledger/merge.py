@@ -1,4 +1,4 @@
-"""Join the ledgers of the three proof lanes and the CLI into one row for each of the 294 identities.
+"""Join the ledgers of the three proof lanes, the start-free loads and the CLI into one row for each of the 294 identities.
 
     python3 -B merge.py write    write coverage.tsv and print its counts
     python3 -B merge.py check    fail unless coverage.tsv is what `write` would produce
@@ -10,6 +10,7 @@ import csv
 import io
 import json
 import re
+import runpy
 import sys
 from collections import Counter
 from pathlib import Path
@@ -21,6 +22,9 @@ CAP = 2000  # states of a closure that may still be replayed
 DONE = {"safe", "violation"}
 CONCLUDED = {"safe": {"verified-full", "verified-full-constrained", "verified-projected"}, "violation": {"refuted"}}
 LANES = ("v11", "v11_cert", "v11_sym")
+# What a row of each lane can say. A start-free load is no proof, so `v11_load` is none of these lanes.
+ANSWERS = dict(zip(LANES, (DONE | {"loaded", "refused", "resource"}, DONE | {"deferred"}, {"safe"})))
+start_free = runpy.run_path(str(FRONTEND / "v11_load/rows.py"))
 FIELDS = ("entry model outcome scope exclusions constraints states failure proved_by over_cap v10_agreement "
           "cli cli_steps cli_refines detail").split()
 Key = tuple[str, str]
@@ -108,7 +112,12 @@ def refines_of(key: Key, cli: Row, exclusions: str) -> str:
     return "open" if left else "holds"
 
 
-def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Row:
+def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row, free: Row, pin: Row) -> Row:
+    for lane, row in zip(LANES, (admit, cert, sym)):
+        if row and row["outcome"] not in ANSWERS[lane]:
+            raise SystemExit(f"{lane} cannot say {row['outcome']}: {key}")
+    if free:
+        start_free["accepted"](free, admit, pin)
     sym, judged = about_states(key, sym, [admit, cert])
     proofs = {lane: row for lane, row in zip(LANES, (admit, cert, sym)) if row.get("outcome") in DONE}
     # A model that `v11` could not read has no scope there. The other lanes have one for every row.
@@ -124,7 +133,9 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Ro
     if any(int(row["audit_roots"]) < 1 for row in proofs.values()):
         raise SystemExit(f"no audited root: {key}")
     first = next(iter(proofs.values()), admit)
-    outcome, states = first["outcome"], size(admit, cert, sym, bound)
+    # A start-free load replaces only `resource`. It is not among the proofs, so it can give no verdict.
+    outcome = start_free["OUTCOME"] if free and not proofs else first["outcome"]
+    states = size(admit, cert, sym, bound)
     steps = steps_of(cli)
     if steps != "-" and "step_properties@" not in first["exclusions"]:
         raise SystemExit(f"the CLI covers step properties that no lane omits: {key}")
@@ -141,7 +152,8 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Ro
     large = states != "-" and int(states.lstrip(">")) + states.startswith(">") > CAP
     over = ("-" if outcome in ("violation", "refused") else "symbolic" if proofs.keys() == {"v11_sym"} else
             "-" if not large else "kept" if proofs else "deferred")
-    said = cert["detail"] if not proofs and cert else admit["detail"]
+    said = ("v11_load: scope and constraints only, no count of starts" if free else
+            cert["detail"] if not proofs and cert else admit["detail"])
     return dict(entry=key[0], model=key[1], outcome=outcome, scope=first["scope"], exclusions=first["exclusions"],
                 constraints=first["constraints"], states=states, failure=first.get("failure", "-"),
                 proved_by="+".join(proofs) or "-", over_cap=over, v10_agreement=admit["agreement"],
@@ -152,13 +164,16 @@ def merged() -> list[Row]:
     admit, cert = table("v11/v11_coverage.tsv"), table("v11_cert/v11_cert_coverage.tsv")
     sym, targets = table("v11_sym/results.tsv"), table("v11_sym/targets.tsv")
     cli, bounds = table("cli/corpus.tsv"), table("ledger/bounds.tsv")
+    free, pins = table("v11_load/v11_load_coverage.tsv"), start_free["pins"]()
     if sym.keys() != targets.keys() or any(row["outcome"] != "safe" for row in sym.values()):
         raise SystemExit("v11_sym has a target without a proof")
     # A model that `v11_sym` adds to a source is no identity of the census.
     sym = {key: row for key, row in sym.items() if targets[key]["adds"] == "-"}
-    if len(admit) != 294 or admit.keys() != cli.keys() or not cert.keys() | sym.keys() | bounds.keys() <= admit.keys():
+    if len(admit) != 294 or admit.keys() != cli.keys() or (
+            not cert.keys() | sym.keys() | bounds.keys() | free.keys() <= admit.keys()):
         raise SystemExit("not the 294 identities of the census")
-    return [merge(k, row, cert.get(k, {}), sym.get(k, {}), cli[k], bounds.get(k, {})) for k, row in admit.items()]
+    return [merge(k, row, cert.get(k, {}), sym.get(k, {}), cli[k], bounds.get(k, {}), free.get(k, {}), pins[k[0]])
+            for k, row in admit.items()]
 
 
 def report(rows: list[Row]) -> None:

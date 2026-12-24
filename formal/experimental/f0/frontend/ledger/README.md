@@ -1,8 +1,8 @@
 # One ledger for the v1.1 frontend
 
 [coverage.tsv](coverage.tsv) has one row for each of the 294 identities. `just write` joins it from
-the ledgers of the three proof lanes and the CLI, and `just check` fails if it is stale. No proof was
-run to make it. Each row repeats what a lane established and names the lane.
+the ledgers of the three proof lanes, the start-free loads and the CLI, and `just check` fails if it
+is stale. No proof was run to make it. Each row repeats what a lane established and names the lane.
 
 | Lane | Ledger | Run at | SHA-256 of the evidence manifest |
 |---|---|---|---|
@@ -11,6 +11,7 @@ run to make it. Each row repeats what a lane established and names the lane.
 | `v11_cert`, states and traces of the engine | [v11_cert](../v11_cert/v11_cert_coverage.tsv) | `1ef08dce4` | `04cf3e96025f01b92f1efbad0b539c0d957b1ef8501a8e18ea311b50274d67e4` |
 | the same, the 7 models that `just prove` still runs | | `2a30d4940` | `06720dac13764a102df3b17e2a1d9c25fc8900de14153a7ad71618c15da93315` |
 | `v11_sym`, symbolic induction | [results](../v11_sym/results.tsv) | `ffeb5b7d1` | see [its README](../v11_sym/README.md) |
+| `v11_load`, no verdicts | [v11_load](../v11_load/v11_load_coverage.tsv) | this change | see [its README](../v11_load/README.md) |
 | the CLI | [corpus](../cli/corpus.tsv) | `10a5e4b1a`, 8 rows `c02205f01` and 13 rows `098e7fe94` | see [its README](../cli/README.md#measured-results) |
 
 | Count | Value | Wave 9 | Meaning |
@@ -20,8 +21,9 @@ run to make it. Each row repeats what a lane established and names the lane.
 | `C10` | **187** | 148 | Conclusions of the CLI, all 294 run |
 | `R10` | **26** | 39 | Models that no lane reads |
 
-The other 42 only load (39) or exhaust memory or stack (3). All 52 outcomes of v1.0.1 hold, each with
-a proof of agreement. Where two lanes decided the same model, their outcomes, state counts and
+The other 42 have no verdict: 39 only load, and 3 are `starts-not-evaluated`. Those three exhausted memory in `v11`.
+Their source, scope and constraints are checked, and [nothing about their starts](../v11_load/README.md)
+is, not even that there is one. All 52 outcomes of v1.0.1 hold, each with a proof of agreement. Where two lanes decided the same model, their outcomes, state counts and
 failures are equal, and no conclusion of the CLI contradicts Lean. `merge.py` stops otherwise.
 
 A row is about states and lists `step_properties` as left out. Of the lanes only `v11_sym` proves them, for the three models of

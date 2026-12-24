@@ -1,0 +1,4 @@
+entry	model	outcome	scope	exclusions	constraints	starts	source_sha256	graph_sha256	audit_roots	cpu_s	peak_mb
+spock/specs/ewd998.spock	six	starts-not-evaluated	projected	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	-	f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	bc10a26b74344008473324f6031f8338edf18f95c9bad31d686cb89df011e4d7	1	9.9	1275
+spock/specs/least_circular_substring.spock	medium	starts-not-evaluated	full	-	-	-	867ae3787173aaeb20f94b38d792dd36501e516ee342ac744cdc77491be9329b	06a02cf9ad693b4229517eda31b523c229b7eff270a04086b6e68bf8c13aca52	1	4.6	809
+spock/specs/yo_yo_pruning.spock	all_graphs	starts-not-evaluated	projected	properties@5,fairness@6	-	-	ee31e187ce120858a8a04f98e5e50d20b87ae4c3e4e009d54a1db1a72e894dad	d38dec4c6471502115e17beed1aae4ac7edbf9cf755a62899d84066231949995	1	6.7	997
