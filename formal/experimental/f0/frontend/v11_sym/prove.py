@@ -4,7 +4,7 @@
 
 BUILD holds a library made by build.py, and WRITER is the program made by native.py. OUT must not exist
 yet. `SymHint` proposes the skeleton, the predicates and the case analysis, and the kernel decides. Every
-result is a `SourceStatementV11.Claim`. A model counts only if its proof and its audit both compile.
+result is a `SourceStatementV11.Claim`, or a `StepStatementV11.Claim` for a row with `edges=N`. A model counts only if its proof and its audit both compile.
 Without names, every model of targets.tsv runs, one after the other. A name may also be in open.tsv, which
 lists the models that are not proved.
 
@@ -67,7 +67,8 @@ def said(found: dict[str, Any]) -> str:
     what = (f"clause {lost['clause']} of {lost.get('name', 'invariant ' + str(lost['invariant']))} is lost" if lost
             else found["obligation"])
     where = " / ".join(found["branch"]) or "the source state"
-    says = (f"counterexample to induction: {cti['why']}, so the hint is not inductive, which refutes no model" if cti
+    weak = "a property fails or the hint is too weak" if found["phase"] == "edges" else "the hint is not inductive"
+    says = (f"counterexample to induction: {cti['why']}, so {weak}, which refutes no model" if cti
             else "no counterexample to induction found")
     return " ".join(f"{found['phase']}: {what} at {where}; {says}".split())
 
@@ -92,6 +93,7 @@ class Model:
         self.cpu, self.peak = 0.0, 0.0
         self.modules: list[str] = []
         self.projected = 0.0
+        self.setting: dict[str, Any] | None = None
         self.lock = threading.Lock()
         self.record: dict[str, object] = dict(
             entry=row["entry"], model=row["model"], exclusions=row["exclusions"], constraints=row["constraints"],
@@ -100,24 +102,32 @@ class Model:
 
     def graph(self, name: str, *adds: str, more: str = "") -> None:
         """The graph of the entry, with the text of these files of this lane after it, and then `more`."""
-        entry, cwd = self.row["entry"], ROOT
+        entry = self.row["entry"]
         if adds or more:
-            cwd = self.dir / name
-            place = cwd / entry
-            place.parent.mkdir(parents=True)
-            for other in (ROOT / entry).parent.glob("*.spock"):  # it may use another module
-                shutil.copy(other, place.parent)
-            place.write_text("\n".join([(ROOT / entry).read_text(), *((HERE / x).read_text() for x in adds), more]))
-            name += ".json"
-        done = subprocess.run([self.paths["dump"], entry], cwd=cwd, capture_output=True, timeout=90)
-        if done.returncode:
-            raise RuntimeError(f"{entry}: {done.stderr.decode()[:300]}")
-        pin = None if adds or more else PINS.get(entry)
-        found = (hashlib.sha256((cwd / entry).read_bytes()).hexdigest(),
-                 hashlib.sha256(done.stdout.splitlines()[0]).hexdigest())
+            self.source(name, "\n".join([(ROOT / entry).read_text(), *((HERE / x).read_text() for x in adds), more]))
+            return
+        graph = self.dump(ROOT)
+        pin = PINS.get(entry)
+        found = (hashlib.sha256((ROOT / entry).read_bytes()).hexdigest(),
+                 hashlib.sha256(graph.splitlines()[0]).hexdigest())
         if pin and found != (pin["source_sha256"], pin["graph_sha256"]):
             raise ValueError(f"hash drift: {entry}")
-        (self.dir / name).write_bytes(done.stdout)
+        (self.dir / name).write_bytes(graph)
+
+    def source(self, name: str, text: str) -> None:
+        """The graph of this text in the place of the entry, as NAME.json. The sources stay in NAME."""
+        place = self.dir / name / self.row["entry"]
+        place.parent.mkdir(parents=True)
+        for other in (ROOT / self.row["entry"]).parent.glob("*.spock"):  # it may use another module
+            shutil.copy(other, place.parent)
+        place.write_text(text)
+        (self.dir / f"{name}.json").write_bytes(self.dump(self.dir / name))
+
+    def dump(self, cwd: Path) -> bytes:
+        done = subprocess.run([self.paths["dump"], self.row["entry"]], cwd=cwd, capture_output=True, timeout=90)
+        if done.returncode:
+            raise RuntimeError(f"{self.row['entry']}: {done.stderr.decode()[:300]}")
+        return done.stdout
 
     def run(self, name: str, command: list[object], memory: int | None) -> str:
         """Run Lean, or without a memory limit the certificate writer, and record CPU time and peak memory."""
@@ -175,11 +185,28 @@ class Model:
     def imports(self) -> str:
         return "".join(f"import {m}\n" for m in self.modules)
 
+    @property
+    def edges(self) -> str | None:
+        """The place of `step_properties` in the model, if this row claims them. Then the claim is that of
+        `StepStatementV11`, and `exclusions` does not list the setting."""
+        return next((x.removeprefix("edges=") for x in self.row["options"].split() if x.startswith("edges=")), None)
+
+    def scope(self) -> str:
+        """What the semantics of the states leaves out: the exclusions, and the step properties if there are any."""
+        left = [] if self.row["exclusions"] == "-" else self.row["exclusions"].split(",")
+        if self.edges:
+            left.append(f"step_properties@{self.edges}")
+        return ",".join(sorted(left, key=lambda x: int(x.split("@")[1].split(":")[0]))) or "-"
+
     def statement(self) -> str:
         slots = [] if self.row["constraints"] == "-" else self.row["constraints"].split(",")
         named = ", ".join('("{}", {})'.format(*x.split("@")) for x in slots)
-        return (f"Claim graph model ({v11['settings'](self.row['exclusions'])}) [{named}] (pendingOf graph model) "
-                "(.safe)")
+        claim, properties = "Claim", ""
+        if self.edges:
+            names = ", ".join(json.dumps(x) for x in self.setting["names"])
+            claim, properties = "StepStatementV11.Claim", f" (some ⟨{self.setting['position']}, [{names}]⟩)"
+        return (f"{claim} graph model ({v11['settings'](self.row['exclusions'])}) [{named}]{properties} "
+                "(pendingOf graph model) (.safe)")
 
     def hint(self) -> None:
         """Write the certificate. This process is untrusted, and no proof depends on how it ran."""
@@ -201,27 +228,42 @@ class Model:
         """The source and the certificate, as terms."""
         model = self.row["model"]
         at = f'"graph.json" "{model}"'
+        hint, more = 'sym% "cert.json" "hint"', ""
+        if self.edges:
+            # The writer's hint has no table for the step properties. It is that of the source.
+            hint = f'{{ ({hint} : Hint) with steps := judged.table.prog }}'
+            more = f"""
+/-- The step properties, and the table that they run on. No start of it is listed. -/
+def judged : Judged := judged% {at}
+"""
         self.module("Data", f"""import SymRead
+import SymEdge
 import SourceStatementV11
+import StepStatementV11
 import CanonicalQuote
 {HEADER}
 def graph : Surface.Graph := inputGraph% "graph.json"
 def model : String := "{model}"
-def scope : F0.Canonical.Coverage := {v11["coverage"](self.row["exclusions"])}
+def scope : F0.Canonical.Coverage := {v11["coverage"](self.scope())}
 
 /-- No start is listed here, and no state is anywhere else. -/
 def context : Context := contextStub% {at}
 def place : Nat := initPlace% {at}
 def asked : List Filter := asked% {at}
-
+{more}
 /-- The skeleton of the states and the predicates that they satisfy. -/
-def hint : Hint := sym% "cert.json" "hint"
+def hint : Hint := {hint}
 def startFrames : List Frame := sym% "cert.json" "startFrames"
 def start : Cert Landing := sym% "cert.json" "start"
 def startSubs : Subs Landing := sym% "cert.json" "startSubs"
 def pick : List Pick := sym% "cert.json" "pick"
 def step : StepCert := sym% "cert.json" "step"
-""")
+""" + ("""
+def edges : EdgeCert := sym% "cert.json" "edges"
+def table : Cert Landing := sym% "cert.json" "table"
+def tableSubs : Subs Landing := sym% "cert.json" "tableSubs"
+def tablePick : List Pick := sym% "cert.json" "tablePick"
+""" if self.edges else ""))
 
     def prove(self) -> None:
         self.hint()
@@ -233,6 +275,7 @@ theorem around : AroundC graph model context place := aroundC asked kernel_rfl% 
 theorem same_scope : context.base.scope = scope := kernel_rfl%
 """)
         cert = json.loads((self.dir / "cert.json").read_text())
+        self.setting = cert.get("setting")
         frames = self.frames("startframe", "startFrames", cert["startFrameParts"])
         run = self.pieces("start", "startRun", "context hint place startFrames start startSubs", cert["startParts"])
         self.module("Begun", f"""import Loaded
@@ -250,29 +293,57 @@ theorem begun : ∃ raw, BoundC graph model scope (startAt context raw) ∧ raw 
         frames = self.frames("frame", "step.frames", cert["frameParts"])
         own = self.pieces("own", "stepOwn", "context hint step", cert["ownParts"])
         run = self.pieces("step", "stepRun", "context hint step", cert["stepParts"])
+        judged = self.judged(cert) if self.edges else None
         if SAMPLE:
             self.record.update(outcome="sampled", detail=f"projected {self.cpu + self.projected:.0f} CPU s")
             return
         self.module("Proof", f"""{self.imports()}{HEADER}
 theorem steps : stepCheck context hint step = true :=
   stepCheck_of (k := {len(cert["step"][1])}) {frames} {own} {run} kernel_rfl%
-
+{judged or f'''
 /-- No reachable state fails, within the stated scope and constraints. -/
 theorem result : {self.statement()} :=
   claim (coverage := scope) kernel_rfl% (Sym.safe hint around same_scope starts steps)
-""")
+'''}""")
         self.record["kernel_s"] = f"{self.cpu - before:.1f}"
-        names = ", ".join(f"``{n}" for n in ("SourceStatementV11.claim", "F0.V11.prepare", "F0.V11.readC",
-                                              "F0.V11.Program.look"))
+        claims = "StepStatementV11.claim" if self.edges else "SourceStatementV11.claim"
+        names = ", ".join(f"``{n}" for n in (claims, "F0.V11.prepare", "F0.V11.readC", "F0.V11.Program.look"))
+        needs = f"([{names}] ++ edgeNeeds)" if self.edges else f"[{names}]"
         self.module("ProofAudit", f"""import Proof
 import SymAudit
 import CanonicalQuote
 {HEADER}
 example : graph = (inputGraph% "graph.json") := rfl
 example : {self.statement()} := _root_.result
-#eval auditSym `result [{names}] "result"
+#eval auditSym `result {needs} "result"
 """)
         self.record.update(outcome="safe", audit_roots=1)
+        if self.edges:
+            self.record["detail"] = f"covers step_properties@{self.edges}: {' '.join(self.setting['names'])}"
+
+    def judged(self, cert: dict[str, Any]) -> str:
+        """Prove what the step properties add. Returns the rest of the module with the result."""
+        table = self.pieces("table", "startRun", "judged.states anything judged.place [] table tableSubs", cert["tableParts"])
+        run = self.pieces("edge", "edgeRun", "context hint judged.properties edges", cert["edgeParts"])
+        return f"""
+/-- The properties of the source, on the table that the loader links for them. -/
+theorem properties : AroundS graph model judged := fun _ => kernel_rfl%
+theorem numbers : numbered 0 judged.setting.names judged.preds = some judged.properties := kernel_rfl%
+
+/-- `init` runs through on that table too. -/
+theorem first_table : startRest judged.states judged.place tablePick = true := kernel_rfl%
+theorem table_starts : startCheck judged.states anything judged.place [] table tablePick tableSubs = true :=
+  startCheck_of first_table (k := 0) kernel_rfl% {table} kernel_rfl%
+
+/-- Every raw step from a state of the invariant satisfies the properties. -/
+theorem kept : edgeCheck context hint judged.properties edges = true := edgeCheck_of {run} kernel_rfl%
+
+/-- No reachable state fails and every step satisfies the step properties, within the stated scope and
+constraints. -/
+theorem result : {self.statement()} :=
+  StepStatementV11.claim (coverage := scope) kernel_rfl%
+    (Sym.safeS hint around same_scope starts steps anything properties numbers table_starts rfl kept)
+"""
 
     def diagnosis(self, cert: str = "cert.json", names: list[str] | None = None) -> dict[str, Any] | None:
         """What the writer says of the first branch that it could not close, if it got that far. The names are

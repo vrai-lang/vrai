@@ -69,6 +69,23 @@ theorem look_ok {p : Program} {v ws} (ran : p.transition v = .done ws false)
 theorem within_lets {c : Context} {v} (h : c.Within v) : c.lets none v = .ok true :=
   Context.lets_none.trans h.admits
 
+/-- The invariant holds of every state within the constraints. -/
+theorem insideI {c : Context} (I : V → Prop) (initial : ∀ v ∈ c.base.starts, Enters c I none v)
+    (step : ∀ v, c.lets none v = .ok true → I v →
+      ∃ ws, c.base.look v = .ok (ws, none) ∧ ∀ w ∈ ws, Enters c I (some v) w) : ∀ v, c.Within v → I v := by
+  have kept : ∀ {f w}, Enters c I f w → c.lets f w = .ok true → I w := by
+    intro f w h ok
+    rcases h with h | h
+    · exact h.2
+    · rw [h.1] at ok; cases ok
+  intro v h
+  induction h with
+  | start m ok => exact kept (initial _ m) ok
+  | @step v w r m ok ih =>
+    obtain ⟨ws, l, k⟩ := step v (within_lets r) ih
+    simp only [Program.edges, l, mem_dedup] at m
+    exact kept (k w m) ok
+
 /-- Induction over the states that the constraints admit. Without constraints that is all of them,
 and `Enters` then leaves only its first case. -/
 theorem inductionC {c : Context} (I : V → Prop)
@@ -94,11 +111,7 @@ theorem inductionC {c : Context} (I : V → Prop)
       obtain ⟨ws, l, k⟩ := step v ok i
       simp only [Program.edges, l, mem_dedup] at m
       exact k w m
-    have inside : ∀ v, c.Within v → I v := by
-      intro v h
-      induction h with
-      | start m ok => exact kept (initial _ m) ok
-      | step r m ok ih => exact kept (after _ (within_lets r) ih _ m) ok
+    have inside := insideI I initial step
     rw [Context.filtered none_]
     refine ⟨real, fun v m => edge (initial v m), fun v h => ⟨?_, fun w m =>
       edge (after v (within_lets h) (inside v h) w m)⟩⟩
@@ -297,16 +310,29 @@ theorem begun {g m scope i} {c : Context} (h : Hint) {frames cert pick subs}
   let ⟨raw, ran, nonempty, initial, _⟩ := init_sound starts
   ⟨raw, Loads.boundC around ran nonempty same, nonempty, initial⟩
 
+/-- The same with what the induction shows on the way: the invariant holds of every state within the
+constraints. A proof of `SafeC` does not say so. -/
+theorem covers {g m scope i} {c : Context} (h : Hint) {frames cert pick subs t}
+    (around : Loads.AroundC g m c i) (same : c.base.scope = scope)
+    (starts : startCheck c h i frames cert pick subs = true) (body : stepCheck c h t = true) :
+    ∃ raw, BoundC g m scope (Loads.startAt c raw) ∧ (Loads.startAt c raw).Safe ∧
+      ∀ v, (Loads.startAt c raw).Within v → h.Inv (tables c.base.prog h) v := by
+  obtain ⟨raw, ran, some, initial, v, m, ok⟩ := init_sound starts
+  have first : ∀ w ∈ (Loads.startAt c raw).base.starts,
+      Enters (Loads.startAt c raw) (h.Inv (tables c.base.prog h)) none w :=
+    fun w m => enters_starts (initial w (mem_compact.mp m))
+  have step := fun w (inside : (Loads.startAt c raw).lets none w = .ok true) (inv : h.Inv (tables c.base.prog h) w) =>
+    step_sound (stepCheck_starts.trans body) inside inv
+  exact ⟨raw, Loads.boundC around ran some same,
+    inductionC _ ⟨v, mem_compact.mpr m, lets_starts.trans ok⟩ first step, insideI _ first step⟩
+
 /-- The model is safe within its constraints and the stated scope. `h`, `frames`, `cert`, `pick` and
 `t` are untrusted. The starts of `c` are a placeholder. -/
 theorem safe {g m scope i} {c : Context} (h : Hint) {frames cert pick subs t}
     (around : Loads.AroundC g m c i) (same : c.base.scope = scope)
     (starts : startCheck c h i frames cert pick subs = true) (body : stepCheck c h t = true) :
     SafeC g m scope := by
-  obtain ⟨raw, ran, some, initial, v, m, ok⟩ := init_sound starts
-  refine ⟨_, Loads.boundC around ran some same, inductionC (h.Inv (tables c.base.prog h))
-    ⟨v, mem_compact.mpr m, lets_starts.trans ok⟩
-    (fun w m => enters_starts (initial w (mem_compact.mp m))) fun w inside inv => ?_⟩
-  exact step_sound (stepCheck_starts.trans body) inside inv
+  obtain ⟨raw, bound, safe, _⟩ := covers h around same starts body
+  exact ⟨_, bound, safe⟩
 
 end F0.V11.Sym

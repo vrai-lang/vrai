@@ -1,4 +1,4 @@
-import SymInduct
+import SymEdge
 import V11Witness
 
 /-!
@@ -47,10 +47,10 @@ instance : Enc Sv := ⟨encSv⟩
 instance : Enc Atom := ⟨fun a => at_ 0 [enc a.k, enc a.ts]⟩
 instance : Enc Dom := ⟨fun | .fin vs => at_ 0 [enc vs] | .int => at_ 1 [] | .any => at_ 2 []⟩
 instance : Enc Cube := ⟨fun c => at_ 0 [enc c.doms, enc c.facts]⟩
-instance : Enc Table := ⟨fun | .model => at_ 0 [] | .hint => at_ 1 []⟩
+instance : Enc Table := ⟨fun | .model => at_ 0 [] | .hint => at_ 1 [] | .steps => at_ 2 []⟩
 instance : Enc Move := ⟨fun
   | .split i => at_ 0 [enc i] | .ask a => at_ 1 [enc a] | .vacuous i => at_ 2 [enc i]
-  | .absurd ws => at_ 3 [enc ws] | .part i j => at_ 4 [enc i, enc j]⟩
+  | .absurd ws => at_ 3 [enc ws] | .part i j => at_ 4 [enc i, enc j] | .pin i lo n => at_ 5 [enc i, enc lo, enc n]⟩
 
 partial def encCase {α} [Enc α] : Case α → Json
   | .leaf a => at_ 0 [enc a]
@@ -93,6 +93,8 @@ instance : Enc Live := ⟨fun | .pick ps => at_ 0 [enc ps] | .terminal w => at_ 
 instance : Enc Own := ⟨fun o => at_ 0 [enc o.range, enc o.invs, enc o.live]⟩
 instance : Enc StepCert := ⟨fun t =>
   at_ 0 [enc t.frames, enc t.run, enc t.subs, enc t.own, enc t.ownSubs]⟩
+instance : Enc Keep := ⟨fun | .same => at_ 0 [] | .all ts => at_ 1 [enc ts]⟩
+instance : Enc EdgeCert := ⟨fun t => at_ 0 [enc t.run, enc t.subs]⟩
 
 instance : Enc Arith := ⟨fun o => at_ (match o with
   | .add => 0 | .sub => 1 | .mul => 2 | .div => 3 | .rem => 4 | .intRem => 5) []⟩
@@ -160,7 +162,8 @@ end
 instance : Enc Core := ⟨encCore⟩
 instance : Enc Act := ⟨encAct⟩
 instance : Enc Prog := ⟨fun p => at_ 0 [enc p.funcs, enc p.acts, enc p.defs]⟩
-instance : Enc Hint := ⟨fun h => at_ 0 [enc h.shape, enc h.cube, enc h.q, enc h.preds]⟩
+/-- Without the table of the step properties, which the proof takes from the source. -/
+instance : Enc Hint := ⟨fun h => at_ 0 [enc h.shape, enc h.cube, enc h.q, enc h.preds, enc (⟨[], [], []⟩ : Prog)]⟩
 
 /-! ## The skeleton of a state -/
 
@@ -419,7 +422,11 @@ structure Job where
   log : Bool
   /-- A landing with more weight than this is split into cases first. -/
   piece : Nat
-  /-- Which certificate is being made: `start`, `step` or `own`. -/
+  /-- The step properties, if they are judged. -/
+  judged : Option Judged
+  /-- The most values of an integer cell that are taken one by one. -/
+  pin : Nat
+  /-- Which certificate is being made: `start`, `step`, `own`, `table` or `edges`. -/
   phase : String
   /-- The choices that lead to this branch of the action, the last first. -/
   trail : List String := []
@@ -520,13 +527,36 @@ partial def _root_.F0.V11.Sym.Case.total {α} : Case α → Total
   | .leaf _ => .leaf
   | .move m kids => .move m (kids.map Case.total)
 
+/-- Integer cells with bounds, few enough values apart, as questions for an operator without a rule. -/
+def pins (x : Ctx) (most : Nat) : List Move :=
+  x.cube.doms.zipIdx.filterMap fun (d, i) => match d with
+    | .int =>
+      let bound := fun (a : Int) => x.cube.facts.filterMap fun f => match f.ts with
+        | [(b, j)] => if j == i && a == b then some f.k else none
+        | _ => none
+      match (bound (-1)).max?, (bound 1).max? with
+      | some lo, some k => if lo ≤ -k && -k - lo < most then some (.pin i lo (-k - lo + 1).toNat) else none
+      | _, _ => none
+    | _ => none
+
+/-- The cell whose value lets the evaluation go on. -/
+def pinFor (ev : Cube → Sx Bool) (x : Ctx) : Make (Option Move) := do
+  let j ← job
+  let ms := pins x j.pin
+  let helps := fun (m : Move) => match (m.cases j.T x).head? with
+    | some y => match ev y.cube with
+      | .need .stuck => false
+      | _ => true
+    | none => false
+  return (ms.find? helps).orElse fun _ => ms.head?
+
 /-- A tree whose leaves satisfy `ok`. `ev` is what a leaf evaluates. It gives up after `left` cases. -/
 partial def cases (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) : Make (Option (Case Unit)) := do
   if (← left.get) == 0 then return none
   left.modify (· - 1)
   match ev x.cube with
   | .ok true => return some (.leaf ())
-  | .need w => match moveOf w with
+  | .need w => match (moveOf w).or (← pinFor ev x) with
     | none => return (← close x).map Case.into
     | some m =>
       let mut out := []
@@ -882,52 +912,101 @@ partial def count (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) : Make B
       return true
   | _ => return true
 
+/-- What an action is followed for: what to say of each state that it gives, how much work that is for the
+kernel, and whether it still holds of another term. -/
+structure Goal (δ : Type) where
+  land : Ctx → Sv → Make (Case δ)
+  weight : δ → Nat
+  holds : Ctx → Sv → Case δ → Make Bool
+
+def entering : Goal Land where
+  land := landing
+  weight := Land.weight
+  holds := fun x s t => do
+    let j ← job
+    return lands j.c j.h (← j.frames.get).toList x s t
+
+def Keep.weight : Keep → Nat
+  | .same => 3
+  | .all ts => 3 + (ts.map Total.weight).sum
+
+/-- Why the step properties hold of a pair. -/
+partial def keeping (x : Ctx) (s : Sv) : Make (Case Keep) := do
+  let j ← job
+  let some e := j.judged | stop "no step properties" x
+  let some (_, [a, b]) := s.fields x.cube | stop "a step is no pair" x
+  let same := x.cube.same sameDepth a b
+  if let .ok true := same then return .leaf .same
+  let mut ts := []
+  for k in e.properties do
+    match ← total .steps (some true) x budget [a, b] (.call k.pred [.var 0, .var 1]) with
+    | some t => ts := ts ++ [t]
+    | none =>
+      -- A property may fail on a step that changes nothing, so ask first whether this one does.
+      if let .need w := same then if let some m := moveOf w then
+        return ← .move m <$> (m.cases j.T x).mapM fun y => do
+          match ← dead y with
+          | some d => pure (.move d [])
+          | none => keeping y s
+      if let some t ← close x then return t.into
+      stop s!"step property {k.name} is lost" x
+  return .leaf (.all ts)
+
+def judging : Goal Keep where
+  land := keeping
+  weight := Keep.weight
+  holds := fun x s t => do
+    let j ← job
+    return edgeGoal j.T ((j.judged.map (·.properties)).getD []) x s t
+
+section
+variable {δ : Type} (g : Goal δ)
+
 /-- A heavy landing with its cases taken before the action returns, so that they can go into pieces. The
 state may then be another term: where a kid does not fit it, the search starts again. -/
-partial def lifted (x : Ctx) (n : Nat) (env : List Sv) (a : Act) (l : Landing) : Make (Cert Landing) := do
+partial def lifted (x : Ctx) (n : Nat) (env : List Sv) (a : Act) (l : Case δ) : Make (Cert (Case δ)) := do
   let j ← job
-  if Case.weight Land.weight l ≤ j.piece then return .done l
+  if Case.weight g.weight l ≤ j.piece then return .done l
   let (.move m kids, .ret e, k + 1) := (l, a, n) | return .done l
   let ys := m.cases j.T x
   if ys.length != kids.length then return .done l
-  let frames := (← j.frames.get).toList
   .move m <$> (ys.zip kids).mapM fun (y, kid) => do
     if let some d ← dead y then return .move d []
     let .ok s := sev (j.T .model) y.cube k env e | stop "result" y
-    let kid ← if lands j.c j.h frames y s kid then pure kid else landing y s
+    let kid ← if ← g.holds y s kid then pure kid else g.land y s
     lifted y n env a kid
 
-partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : Make (Cert Landing) := do
+partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : Make (Cert (Case δ)) := do
   let j ← job
   let T := j.T
   let k + 1 := n | stop "fuel" x
   let ev := sev (T .model) x.cube k env
-  let closed : String → Make (Cert Landing) := fun what => do
+  let closed : String → Make (Cert (Case δ)) := fun what => do
     match ← close x with
     | some t => pure (Case.cert t)
     | none => stop what x
-  let branch : Want → String → Make (Cert Landing) := fun w what => do
+  let branch : Want → String → Make (Cert (Case δ)) := fun w what => do
     let some m := moveOf w | closed s!"stuck: {what}"
     let kids ← (m.cases T x).mapM fun y => do
       match ← dead y with
       | some d => pure (.move d [])
       | none => acting y s n env a
     pure (.move m kids)
-  let into := fun (what : String) (go : Make (Cert Landing)) =>
+  let into := fun (what : String) (go : Make (Cert (Case δ))) =>
     withReader (fun j => { j with trail := what :: j.trail }) go
   let shown := fun (s : Sv) => (enc s).compress
-  let on := fun {α : Type} (r : Sx α) (what : String) (go : α → Make (Cert Landing)) =>
-    show Make (Cert Landing) from match r with
+  let on := fun {α : Type} (r : Sx α) (what : String) (go : α → Make (Cert (Case δ))) =>
+    show Make (Cert (Case δ)) from match r with
     | .ok a => go a
     | .fault => closed s!"{what} faults"
     | .need w => branch w what
   match a with
   | .ret e => on (ev e) "result" fun v => match s with
-    | [] => do lifted x n env a (← landing x v)
+    | [] => do lifted g x n env a (← g.land x v)
     | (m, env', b) :: s => acting x s m (v :: env') b
   | .require e a =>
     let truth := fun (c : Cube) => (sev (T .model) c k env e).bind (Sv.truth c)
-    let apart : Unit → Make (Cert Landing) := fun _ => do
+    let apart : Unit → Make (Cert (Case δ)) := fun _ => do
       let some t ← total .model none x k env e | stop "a guard may fault" x
       let (ms, y) := explode T (x.assume ⟨.model, k, env, e, true⟩) 0
       match ← dead y with
@@ -969,6 +1048,7 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
       | some (env', b) => acting x s k env' b
       | none => if part then pure .off else stop "no arm" x)
   | .unused => stop "unused" x
+end
 
 /-! ## Paths -/
 
@@ -1161,6 +1241,10 @@ structure Options where
   log : Nat := 0
   /-- The weight of one piece of a proof. -/
   piece : Nat := 1000
+  /-- The place of `step_properties` in the model. Without it the properties are not judged. -/
+  edges : Option Nat := none
+  /-- Most values of an integer cell that are taken one by one, where an operator has no rule. -/
+  pin : Nat := 0
 
 /-- The first state that `init` gives within the constraints, and its path. -/
 def firstStart (c : Context) (init : Nat) : IO (List Pick × V) := do
@@ -1197,7 +1281,7 @@ def hintOf (q : Program) (shape : Sv) (sk : Skeleton) : Hint × List String × L
         labels := labels ++ [s!"{f}: {text.take 1200}"]
         from_ := from_ ++ [(nth, clause)]
         funcs := funcs ++ [e]
-  (⟨shape, cube, { q.prog with funcs }, preds⟩, labels, from_)
+  ({ shape, cube, q := { q.prog with funcs }, preds }, labels, from_)
 
 def stubOf (g : Graph) (m : String) : IO Context :=
   match Loads.readCR (fun _ _ => .done [.bool false] false) g m with
@@ -1217,6 +1301,8 @@ def Options.read (o : Options) (text : String) : Except String Options := do
   | "fresh" => pure { o with fresh := n }
   | "log" => pure { o with log := n }
   | "piece" => pure { o with piece := n }
+  | "edges" => pure { o with edges := some n }
+  | "pin" => pure { o with pin := n }
   | _ => throw text
 
 /-! ## Diagnostics
@@ -1275,7 +1361,14 @@ def witness (j : Job) (v : V) : Option (String × Option Nat × Option V) :=
   match j.c.base.look v with
   | .fault | .gap _ => some ("the step faults or has no result", none, none)
   | .ok (_, some _) => some ("the state itself fails a check of the model", none, none)
-  | .ok (ws, none) => ws.findSome? fun w => match j.c.lets (some v) w with
+  | .ok (ws, none) => if j.phase == "edges" then ws.findSome? fun w => do
+      let e ← j.judged
+      let of_ := fun (slot : Nat) => (e.setting.names[slot]?).getD "?"
+      match (StepContext.mk j.c e.table (some e.setting) e.properties).judge ⟨v, w⟩ with
+      | .ok (some (.stepPropertyFalse i)) => some (s!"a step on which {of_ i} is false", none, some w)
+      | .ok (some (.stepPropertyFault i)) => some (s!"a step on which {of_ i} faults", none, some w)
+      | _ => none
+    else ws.findSome? fun w => match j.c.lets (some v) w with
     | .ok true => (breaks j w).map fun p => ("the successor leaves the invariant", p, some w)
     | .ok false => if j.c.base.sound w then none else some ("an excluded successor fails a check of the model", none, some w)
     | _ => some ("a constraint has no result", none, some w)
@@ -1286,7 +1379,7 @@ def report (j : Job) (places : List (Nat × Nat)) (branch : Json) (x : Ctx) : IO
     | some (inv, clause) => Json.mkObj [("invariant", inv), ("clause", clause)]
     | none => .null
   let found ← IO.mkRef none
-  if j.phase != "start" then
+  if j.phase != "start" && j.phase != "table" then
     let _ ← (assignments (← IO.mkRef 20000) x fun value => do
       let v := j.h.shape.inst value
       match witness j v with
@@ -1295,6 +1388,7 @@ def report (j : Job) (places : List (Nat × Nat)) (branch : Json) (x : Ctx) : IO
   let cti := match ← found.get with
     | none => Json.null
     | some (value, v, why, p, w) => Json.mkObj [("why", why), ("breaks", from_ p), ("state", enc v),
+        ("values", enc ((List.range j.names.size).map fun i => Sv.val (value i))),
         ("successor", (w.map enc).getD .null),
         ("cells", .mkObj (j.names.toList.zipIdx.map fun (n, i) => (n, enc (value i))))]
   let place := match branch.getObjVal? "predicate" with
@@ -1319,11 +1413,20 @@ def main (args : List String) : IO UInt32 := do
     | .ok r => pure r
     | .error e => throw (.userError e)
   let (h, labels, places) := hintOf q.base shape sk
+  let judged ← match opts.edges, judgedOf g model with
+    | none, _ => pure none
+    | some n, .ok e => if e.setting.position == n then pure (some e) else
+        throw (.userError s!"step_properties is entry {e.setting.position} of the model")
+    | some _, .error e => throw (.userError e)
+  let h := match judged with
+    | some e => { h with steps := e.table.prog }
+    | none => h
   let failed ← IO.mkRef none
   let start_ := fun (phase : String) => do
     pure { c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
-           guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece, phase, failed : Job }
+           guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece
+           judged, pin := opts.pin, phase, failed : Job }
   IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
   let guarded := fun {α : Type} (j : Job) (m : Make α) => (try m.run j catch e => do
@@ -1331,15 +1434,30 @@ def main (args : List String) : IO UInt32 := do
       IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
     throw e : IO α)
   let first ← start_ "start"
-  let start ← guarded first (acting nothing [] budget [] (.call init []))
+  let start ← guarded first (acting entering nothing [] budget [] (.call init []))
   IO.println s!"start\t{(← IO.monoMsNow) - begin_}"
   let second ← start_ "step"
   let x := source c h
   if let some m ← (dead x).run second then
     throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
-  let run ← guarded second (acting x [] budget [h.shape] (.call c.base.next [.var 0]))
+  let run ← guarded second (acting entering x [] budget [h.shape] (.call c.base.next [.var 0]))
   IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
   let own ← guarded { second with phase := "own" } (owning x)
+  let more : List (String × Json) ← match judged with
+    | none => pure []
+    | some e => do
+      -- The table of the properties has an `init` of its own, which must run through as well.
+      let (pick, _) ← firstStart e.states e.place
+      let third := { (← start_ "table") with c := e.states, h := anything }
+      let table ← guarded third (acting entering nothing [] budget [] (.call e.place []))
+      let (table, tableSubs, tableParts) := inPieces Land.weight opts.piece table
+      let run ← guarded { second with phase := "edges" }
+        (acting judging x [] (budget + 1) [h.shape] (paired c.base.next))
+      IO.println s!"edges\t{(← IO.monoMsNow) - begin_}"
+      let (run, subs, edgeParts) := inPieces Keep.weight opts.piece run
+      pure [("setting", .mkObj [("position", e.setting.position), ("names", .arr (e.setting.names.map Json.str).toArray)]),
+        ("tablePick", enc pick), ("table", enc table), ("tableSubs", enc tableSubs), ("tableParts", enc tableParts),
+        ("edges", enc (⟨run, subs⟩ : EdgeCert)), ("edgeParts", enc edgeParts)]
   let frames ← second.frames.get
   let (run, subs, stepParts) := inPieces Land.weight opts.piece run
   let (own, ownSubs, ownParts) := inPieces Own.weight opts.piece (ownCases own)
@@ -1348,10 +1466,11 @@ def main (args : List String) : IO UInt32 := do
   IO.println s!"proved\t{(← IO.monoMsNow) - begin_}"
   let framed := fun (rs : List Frame) => bunches opts.piece (rs.map fun r => Case.weight (fun _ => 3) r.tree)
   let startFrames := (← first.frames.get).toList
-  let j := Json.mkObj [("model", model), ("hint", enc h), ("startFrames", enc startFrames),
+  let parts : List (String × Json) := [("model", model), ("hint", enc h), ("startFrames", enc startFrames),
     ("startFrameParts", enc (framed startFrames)), ("frameParts", enc (framed frames.toList)),
     ("start", enc start), ("startSubs", enc startSubs), ("startParts", enc startParts), ("pick", enc pick),
     ("step", enc step), ("stepParts", enc stepParts), ("ownParts", enc ownParts)]
+  let j := Json.mkObj (parts ++ more)
   IO.FS.writeFile out (j.compress ++ "\n")
   return 0
 

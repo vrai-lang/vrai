@@ -17,3 +17,5 @@ spock/specs/voucher_transaction.spock	-	transfer	-	-	4197	templates/two_phase_co
 spock/specs/nbacc_ray97.spock	-	two	-	-	3016	-	cap=8	8
 spock/specs/fifo.spock	-	three_messages	-	constraints@4	3864	-	seq=3	8
 spock/specs/voucher_transaction.spock	-	issue	refines@10:spock/specs/voucher_life_cycle.spock#main:State::as_life_cycle	-	4199	templates/two_phase_commit.spock::template	-	8
+spock/specs/coffee_can.spock	-	hundred_beans	fairness@5,properties@6	-	5150	hints/coffee_can.spock::hint_hundred	edges=4 pin=101	8
+spock/specs/coffee_can.spock	-	thousand_beans	fairness@5,properties@6	-	501500	hints/coffee_can.spock::hint_thousand	edges=4 pin=1001	1

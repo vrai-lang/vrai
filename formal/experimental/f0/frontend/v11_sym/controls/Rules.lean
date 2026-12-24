@@ -1,4 +1,4 @@
-import SymInduct
+import SymEdge
 
 /-!
 Small programs for the controls of single rules. Function indices matter here: a control often
@@ -25,9 +25,16 @@ def model : Prog := ⟨[
 /-- Function 0 of the hint is not function 0 of the model. -/
 def other : Prog := ⟨[.op (.rel .lt) [.var 0, int 0]], [], []⟩
 
+/-- What step properties run on. Variable 0 is the last argument, so the successor. 0: the state rises. 1: ten
+over the rise is positive, which faults on a step that changes nothing. -/
+def moves : Prog := ⟨[
+  .op (.rel .lt) [.var 1, .var 0],
+  .op (.rel .gt) [.op (.arith .div true 64) [int 10, sub (.var 0) (.var 1)], int 0]], [], []⟩
+
 def T : Tables
   | .model => model
   | .hint => other
+  | .steps => moves
 
 def ints : Dom := .fin [.int 0, .int 1, .int 2]
 def bools : Dom := .fin [.bool true, .bool false]
@@ -64,6 +71,14 @@ def frame (a b : Dom) : Frame := ⟨.model, 0, [a, b], .con 0 [.cell 0, .cell 1]
   .move (.split 0) [.leaf (), .leaf (), .leaf ()]⟩
 def shown : Frame := frame ints .any
 def pair (a b : Sv) : Sv := .con 0 [a, b]
+
+/-- The step from `a` to `b` satisfies the properties at these places of `moves`, for the given reason. -/
+def keeps (fs : List Nat) (a b : Sv) (k : Keep) (ds : List Dom := []) : Bool :=
+  edgeGoal T (fs.map fun f => ⟨f, "p", f⟩) (ctx ds) (pair a b) (.leaf k)
+def val (z : Int) : Sv := .val (.int z)
+
+/-- An integer from 1 to 3. -/
+def oneToThree : List Atom := [⟨1, [(-1, 0)]⟩, ⟨-3, [(1, 0)]⟩]
 
 /-- A cube of two counts with a fact that ties them. -/
 def tied : Cube := ⟨[.int, .int], [⟨0, [(1, 0), (-1, 1)]⟩, ⟨0, [(-1, 0)]⟩, ⟨-5, [(1, 1)]⟩]⟩

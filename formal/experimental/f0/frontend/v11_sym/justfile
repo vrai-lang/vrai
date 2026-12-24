@@ -25,6 +25,10 @@ weak build out lean dump writer:
 diagnose build out lean dump writer:
     python3 -B diagnose.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
 
+# Prove the over-cap model with step properties, then break its properties and a step. No certificate may pass.
+edges build out lean dump writer:
+    python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
 # Prove and audit every model of targets.tsv, one after the other. Writes OUT/results.tsv.
 # JOBS=n checks n pieces of a model at a time.
 prove build out lean dump writer:

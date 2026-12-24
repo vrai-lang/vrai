@@ -314,6 +314,23 @@ theorem open_same {T ρ ρ'} {c : Cube} {m : Move} {xs} (h : m.open T ⟨c, []�
     · exact ⟨_, List.mem_cons_self, sat_know sat k, sat_know sat' (by unfold Atom.Holds; rw [← same]; exact k), agree⟩
     · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, sat_know sat (neg_holds.mpr k),
         sat_know sat' (neg_holds.mpr (by unfold Atom.Holds; rw [← same]; exact k)), agree⟩
+  | pin i lo n =>
+    simp only [Move.open] at h
+    split at h <;> try contradiction
+    rename_i d
+    split at h <;> cases h
+    rename_i b
+    simp only [Bool.and_eq_true] at b
+    have same : ρ i = ρ' i := agree i (by rw [d]; simp)
+    obtain ⟨k, m, e⟩ := pin_value sat d b.1 b.2
+    refine ⟨c.fix i (ρ i), ?_, sat_fix sat, same ▸ sat_fix sat', fun j k => ?_⟩
+    · rw [e]
+      exact List.mem_map_of_mem (f := fun k => (⟨c.fix i (.int (lo + Int.ofNat k)), []⟩ : Ctx)) m
+    · by_cases ij : i = j
+      · exact ij ▸ same
+      · refine agree j fun e => k ?_
+        simp only [Cube.fix, nth_get, List.getElem?_set, ij, ite_false]
+        rw [← nth_get, e]
   | vacuous i => cases h
   | «absurd» ws =>
     simp only [Move.open] at h

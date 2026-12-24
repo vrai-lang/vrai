@@ -18,13 +18,15 @@ have `n`.
 namespace F0.V11.Sym
 open SourceSem (Res Gap)
 
-/-- The model's functions, or those of the hint. -/
+/-- The model's functions, those of the hint, or those that the step properties run on. The loader makes
+the last from the same source, but it numbers the functions anew. -/
 inductive Table where
   | model
   | hint
+  | steps
 
 def Table.same : Table → Table → Bool
-  | .model, .model | .hint, .hint => true
+  | .model, .model | .hint, .hint | .steps, .steps => true
   | _, _ => false
 
 theorem table_same {a b : Table} (h : a.same b = true) : a = b := by
@@ -293,6 +295,9 @@ inductive Move where
   | absurd (weights : List Nat)
   /-- Assume a consequence of a hypothesis. -/
   | part (hyp : Nat) (at_ : Nat)
+  /-- An integer cell that the facts keep from `lo` up to `lo + n`, one case for each value. This is for
+  operators that have no rule on a linear form, such as a remainder. -/
+  | pin (cell : Nat) (lo : Int) (n : Nat)
 
 def Cube.fix (c : Cube) (i : Nat) (v : V) : Cube := { c with doms := c.doms.set i (.fin [v]) }
 def Cube.know (c : Cube) (a : Atom) : Cube := { c with facts := a :: c.facts }
@@ -313,6 +318,10 @@ def Move.open (T : Tables) (x : Ctx) : Move → Option (List Ctx)
       | some g => some [x.assume g]
       | none => none
     | none => none
+  | .pin i lo n => match nth x.cube.doms i with
+    | some .int => if x.cube.entails ⟨lo, [(-1, i)]⟩ && x.cube.entails ⟨1 - (lo + Int.ofNat n), [(1, i)]⟩ then
+        some ((List.range n).map fun k => { x with cube := x.cube.fix i (.int (lo + Int.ofNat k)) }) else none
+    | _ => none
 
 theorem sat_fix {c : Cube} {ρ i} (sat : c.Sat ρ) : (c.fix i (ρ i)).Sat ρ := by
   refine ⟨fun j d e => ?_, sat.2⟩
@@ -326,6 +335,22 @@ theorem sat_fix {c : Cube} {ρ i} (sat : c.Sat ρ) : (c.fix i (ρ i)).Sat ρ := 
 
 theorem sat_know {c : Cube} {ρ a} (sat : c.Sat ρ) (h : a.Holds ρ) : (c.know a).Sat ρ :=
   ⟨sat.1, fun b m => (List.mem_cons.mp m).elim (fun e => e ▸ h) (sat.2 b)⟩
+
+/-- An integer cell with both bounds has one of the values between them. -/
+theorem pin_value {c : Cube} {ρ i lo n} (sat : c.Sat ρ) (d : nth c.doms i = some .int)
+    (low : c.entails ⟨lo, [(-1, i)]⟩ = true) (high : c.entails ⟨1 - (lo + Int.ofNat n), [(1, i)]⟩ = true) :
+    ∃ k ∈ List.range n, ρ i = .int (lo + Int.ofNat k) := by
+  obtain ⟨z, e⟩ := sat.1 i _ d
+  have a := entails_sound sat low
+  have b := entails_sound sat high
+  simp only [Atom.Holds, Atom.eval, tsum, e, num] at a b
+  refine ⟨(z - lo).toNat, List.mem_range.mpr ?_, ?_⟩
+  · simp only [Int.ofNat_eq_natCast] at b
+    omega
+  · rw [e]
+    congr 1
+    simp only [Int.ofNat_eq_natCast]
+    omega
 
 /-- The cases of a move cover the context it was made in. -/
 theorem open_sound {T ρ} {x : Ctx} {m : Move} {xs} (h : m.open T x = some xs) (v : x.Valid T ρ) :
@@ -361,6 +386,15 @@ theorem open_sound {T ρ} {x : Ctx} {m : Move} {xs} (h : m.open T x = some xs) (
     split at h <;> cases h
     rename_i k
     exact ⟨_, List.mem_cons_self, valid_assume v (part_sound v.sat k (v.hyps g (nth_mem e)))⟩
+  | pin i lo n =>
+    simp only [Move.open] at h
+    split at h <;> try contradiction
+    rename_i d
+    split at h <;> cases h
+    rename_i b
+    simp only [Bool.and_eq_true] at b
+    obtain ⟨k, m, e⟩ := pin_value v.sat d b.1 b.2
+    exact ⟨_, List.mem_map_of_mem m, e ▸ sat_fix v.sat, v.hyps⟩
 
 /-- One certificate for each case, and none left over. -/
 def zipAll {α β} (f : α → β → Bool) : List α → List β → Bool
