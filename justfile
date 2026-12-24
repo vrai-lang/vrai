@@ -1050,7 +1050,7 @@ experimental-refines-keying mode spock:
 experimental-ddmin-keying mode spock:
     python3 -IB ci/ddmin_keying.py {{quote(mode)}} {{quote(spock)}}
 
-# Merge queue path decisions, required check, reusable workflows and CI controls.
+# Gate path decisions, required check, reusable workflows and CI controls.
 gate-check:
     actionlint .github/workflows/gate.yml .github/workflows/fragment.yml .github/workflows/invocation-cover.yml
     python3 -B ci/filters_check.py

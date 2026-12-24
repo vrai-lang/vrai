@@ -98,6 +98,13 @@ class MemoTest(unittest.TestCase):
             "README.md", "docs/readme/lost_update_run.jsonl", "tools/spock/ir_dump.rs", "justfile",
         ], ["formal/Pipeline/Pipeline.lean", "ci/elabdiff.py", "docs/STATUS.md"])
 
+    def test_lean_queue_inputs(self):
+        # A main push skips the Pipeline build only while everything it reads is unchanged.
+        self.check_keys("gate", "lean-queue", [
+            "formal/Pipeline/Pipeline.lean", "formal/TypedTLA/lakefile.toml",
+            ".github/actions/pipeline-build/action.yml", ".github/workflows/lean-queue.yml",
+        ], ["spock/crates/spock/src/main.rs", "ci/elabdiff.py", "docs/STATUS.md"])
+
     def test_proof_cert_inputs(self):
         # proof_certs.sh runs from spock/. Include sibling modules imported by
         # the dynamically selected ranking specs, not just literal filenames.
