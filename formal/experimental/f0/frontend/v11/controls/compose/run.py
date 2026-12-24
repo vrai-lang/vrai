@@ -401,7 +401,7 @@ end F0.V11.ComposeControl
 # The modules of the lane that give the claim its meaning.
 MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Step",
            "V11Refine", "V11Specialize", "V11SpecializeRead", "V11Handle", "V11HandleCommit", "V11HandleRead",
-           "V11Compose"]
+           "V11Compose", "V11LinkImports"]
 
 
 def statement() -> list[Row]:
@@ -422,7 +422,8 @@ run_cmd
 
     code, out = check("Statement")
     rows = [row("the statement rests on no proof checker", code == 0, out[:200] or "clean")]
-    for module in ("V11ComposeCert", "V11ComposeQuote", "V11ComposeSearch"):
+    for module in ("V11ComposeCert", "V11ComposeQuote", "V11ComposeSearch", "V11LinkImportsDuty",
+                   "V11LinkImportsCert", "V11LinkImportsQuote", "V11LinkImportsSearch", "V11ElabPredicate"):
         code, out = check(f"With{module}", f"import {module}\n")
         seen = "the statement rests on" in out and module in out
         rows.append(row(f"the statement with {module}", bool(code) and seen, "noticed" if seen else out[:200]))
