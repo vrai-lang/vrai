@@ -68,6 +68,10 @@ for its ghost fields, and `order_pipeline.spock` for a struct pattern in a
    source. Every outcome in the ledger has a proof of its `Claim`. Of the files
    here it imports `V11Value`, `V11Core`, `V11Elab`, `V11Link`, `V11Admit`,
    `V11System` and `V11Constrain`, and `controls` fails if that list grows.
+10. `V11Step.lean` judges [step properties](#step-properties), and
+    `../statement_v11/StepStatementV11.lean` has the claim that covers them.
+    `V11StepCert.lean` has the checks and `V11StepQuote.lean` the quoter. No
+    ledger row uses these files yet.
 
 The search (`V11Search.lean`), the reader of engine traces
 (`V11Witness.lean`), the certificate reader (`V11Cert.lean`), the
@@ -170,6 +174,31 @@ each entry by its setting and the position of that setting.
 Rust skips a successor equal to its source before it asks the step constraints.
 Here every step is judged, so one that faults on such a step gives no verdict.
 
+## Step properties
+
+A step property `fn(self, State) -> Bool` must hold of every step that changes
+the state, with `self` as its source. It is an obligation and never a filter.
+`SafeS` is `SafeC` and all of these steps, and `ViolationS` is a trace whose last
+step fails. Neither changes what `SafeC` or `ViolationC` mean.
+
+- Every step from an admitted reachable state is judged, also one to a state that
+  a constraint excludes or that another step reached first.
+- A step from a state to itself satisfies every property. None is evaluated.
+- The first property in the list that does not hold is reported, as
+  `stepPropertyFalse` or `stepPropertyFault` with its place in the list. These
+  places are not the slots of a state failure.
+- The constraints and the invariants of the target come first. If a constraint
+  faults, or the target breaks an invariant, there is no step violation.
+- The constraints admit the trace up to the source of the last step. They need
+  not admit its target.
+- A gap in any property of the list leaves the step without a verdict, even after
+  one that is false. The engine would report the false one.
+- The engine asks about one successor at a time, and here `next` gives all of
+  them first. So if `next` faults after a successor whose step fails, the engine
+  reports the property, and here the state fails.
+
+[TASKS.md](TASKS.md) has the types and theorems that other lanes use.
+
 ## Terminal states
 
 `terminal` names a predicate for states where stopping is no failure. It means
@@ -198,7 +227,8 @@ not read these at all, and lists each in the scope:
 - an empty list for any setting that the scope excludes, as in
   `step_properties = []`.
 
-So a claim says nothing about them, not even that they are well formed.
+So a claim says nothing about them, not even that they are well formed. The claim
+of `StepStatementV11` does name an empty `step_properties`, with its position.
 
 ## What v1.1 adds
 
@@ -304,13 +334,17 @@ of several steps to the same state. It shows that a `test` changes no program an
 excuses no failure. It has the same for `terminal`: a bad
 terminal state, a certificate that stops at one, and a program without the
 predicate. It also shows that no claim can leave out an empty list or
-`rankings`. Each is refuted by a theorem.
+`rankings`. Each is refuted by a theorem. `V11StepControls.lean` does this for
+step properties: a step that stutters, one to an excluded state, two steps to one
+state, the two states swapped, a wrong slot, and false, fault and gap.
 
 The corpus does not reach every corner of the language. `edges` runs the
-search and the Rust engine on 286 small models of overflow, division signs,
+search and the Rust engine on 289 small models of overflow, division signs,
 `Nat` boundaries, shadowing, imports, guards, choice, deadlock, terminal states,
 constraints, omitted settings,
-strings, floats and the order of values.
+strings, floats and the order of values. The search reads no step property, so for
+the 18 models of `controls/step_props.spock` `edges` compares the engine with a
+table, and `V11StepControls.lean` proves the v1.1 side.
 
 Earlier versions gave false `Safe` results that no corpus identity exposed.
 Each of these is now a control:
