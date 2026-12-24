@@ -4,7 +4,8 @@
 
 BUILD holds a library made by build.py, and WRITER is the program made by native.py. OUT must not exist
 yet. `SymHint` proposes the skeleton, the predicates and the case analysis, and the kernel decides. Every
-result is a `SourceStatementV11.Claim`, or a `StepStatementV11.Claim` for a row with `edges=N`. A model counts only if its proof and its audit both compile.
+result is a `SourceStatementV11.Claim`, a `StepStatementV11.Claim` for a row with `edges=N`, or a
+`RefineStatementV11.Claim` for a row with `maps=N`. A model counts only if its proof and its audit both compile.
 Without names, every model of targets.tsv runs, one after the other. A name may also be in open.tsv, which
 lists the models that are not proved.
 
@@ -94,6 +95,7 @@ class Model:
         self.modules: list[str] = []
         self.projected = 0.0
         self.setting: dict[str, Any] | None = None
+        self.requests: list[tuple[int, int]] = []
         self.lock = threading.Lock()
         self.record: dict[str, object] = dict(
             entry=row["entry"], model=row["model"], exclusions=row["exclusions"], constraints=row["constraints"],
@@ -185,11 +187,21 @@ class Model:
     def imports(self) -> str:
         return "".join(f"import {m}\n" for m in self.modules)
 
+    def option(self, name: str) -> str | None:
+        """The value of an option of the writer, if the row has it."""
+        return next((x.removeprefix(f"{name}=") for x in self.row["options"].split() if x.startswith(f"{name}=")), None)
+
     @property
     def edges(self) -> str | None:
         """The place of `step_properties` in the model, if this row claims them. Then the claim is that of
         `StepStatementV11`, and `exclusions` does not list the setting."""
-        return next((x.removeprefix("edges=") for x in self.row["options"].split() if x.startswith("edges=")), None)
+        return self.option("edges")
+
+    @property
+    def maps(self) -> str | None:
+        """The place of `refines` in the model, if this row claims every request of it. Then the claim is that of
+        `RefineStatementV11`, and `exclusions` does not list the setting."""
+        return self.option("maps")
 
     def scope(self) -> str:
         """What the semantics of the states leaves out: the exclusions, and the step properties if there are any."""
@@ -198,15 +210,23 @@ class Model:
             left.append(f"step_properties@{self.edges}")
         return ",".join(sorted(left, key=lambda x: int(x.split("@")[1].split(":")[0]))) or "-"
 
-    def statement(self) -> str:
+    def statement(self, left: str = "[]") -> str:
+        """The claim of this row. With `maps`, `left` says which requests are open."""
         slots = [] if self.row["constraints"] == "-" else self.row["constraints"].split(",")
         named = ", ".join('("{}", {})'.format(*x.split("@")) for x in slots)
-        claim, properties = "Claim", ""
+        claim, properties, pending = "Claim", "", "(pendingOf graph model)"
         if self.edges:
             names = ", ".join(json.dumps(x) for x in self.setting["names"])
             claim, properties = "StepStatementV11.Claim", f" (some ⟨{self.setting['position']}, [{names}]⟩)"
-        return (f"{claim} graph model ({v11['settings'](self.row['exclusions'])}) [{named}]{properties} "
-                "(pendingOf graph model) (.safe)")
+        if self.maps:
+            # Every request is listed as selected, and none is left open.
+            requests = ", ".join(f"(⟨{p}, {i}⟩, .selected)" for p, i in self.requests)
+            claim = "RefineStatementV11.Claim"
+            properties = f"{properties or ' none'} [{requests}]"
+            pending = left
+        route = " .finite" if self.maps else ""
+        return (f"{claim} graph model{route} ({v11['settings'](self.row['exclusions'])}) [{named}]{properties} "
+                f"{pending} (.safe)")
 
     def hint(self) -> None:
         """Write the certificate. This process is untrusted, and no proof depends on how it ran."""
@@ -236,18 +256,29 @@ class Model:
 /-- The step properties, and the table that they run on. No start of it is listed. -/
 def judged : Judged := judged% {at}
 """
+        scope = v11["coverage"](self.scope())
+        if self.maps:
+            # The semantics of the states leaves the requests out, whatever they name. `describes` checks this.
+            scope = "context.base.scope"
+            more += f"""
+/-- What the source says of its requests, and each with the table that the loader links for it. -/
+def standings : List (Occurrence × Standing) := standings% {at}
+""" + "".join(f"""def refined{i} : Refined := refined% {at} {i}
+def map{i} : MapCert := sym% "cert.json" "map{i}"
+""" for i in range(len(self.requests)))
         self.module("Data", f"""import SymRead
-import SymEdge
+import SymRefine
 import SourceStatementV11
 import StepStatementV11
+import RefineStatementV11
 import CanonicalQuote
 {HEADER}
 def graph : Surface.Graph := inputGraph% "graph.json"
 def model : String := "{model}"
-def scope : F0.Canonical.Coverage := {v11["coverage"](self.scope())}
 
 /-- No start is listed here, and no state is anywhere else. -/
 def context : Context := contextStub% {at}
+def scope : F0.Canonical.Coverage := {scope}
 def place : Nat := initPlace% {at}
 def asked : List Filter := asked% {at}
 {more}
@@ -267,6 +298,9 @@ def tablePick : List Pick := sym% "cert.json" "tablePick"
 
     def prove(self) -> None:
         self.hint()
+        cert = json.loads((self.dir / "cert.json").read_text())
+        self.setting = cert.get("setting")
+        self.requests = [(p, i) for p, i in cert["requests"]]
         before = self.cpu
         self.data()
         self.module("Loaded", f"""import Data
@@ -274,8 +308,6 @@ def tablePick : List Pick := sym% "cert.json" "tablePick"
 theorem around : AroundC graph model context place := aroundC asked kernel_rfl% fun _ => kernel_rfl%
 theorem same_scope : context.base.scope = scope := kernel_rfl%
 """)
-        cert = json.loads((self.dir / "cert.json").read_text())
-        self.setting = cert.get("setting")
         frames = self.frames("startframe", "startFrames", cert["startFrameParts"])
         run = self.pieces("start", "startRun", "context hint place startFrames start startSubs", cert["startParts"])
         self.module("Begun", f"""import Loaded
@@ -293,22 +325,22 @@ theorem begun : ∃ raw, BoundC graph model scope (startAt context raw) ∧ raw 
         frames = self.frames("frame", "step.frames", cert["frameParts"])
         own = self.pieces("own", "stepOwn", "context hint step", cert["ownParts"])
         run = self.pieces("step", "stepRun", "context hint step", cert["stepParts"])
-        judged = self.judged(cert) if self.edges else None
+        judged = self.judged(cert) if self.edges else ""
+        mapped = self.mapped(cert) if self.maps else ""
         if SAMPLE:
             self.record.update(outcome="sampled", detail=f"projected {self.cpu + self.projected:.0f} CPU s")
             return
         self.module("Proof", f"""{self.imports()}{HEADER}
 theorem steps : stepCheck context hint step = true :=
   stepCheck_of (k := {len(cert["step"][1])}) {frames} {own} {run} kernel_rfl%
-{judged or f'''
+{judged}{mapped}{"" if judged or mapped else f'''
 /-- No reachable state fails, within the stated scope and constraints. -/
 theorem result : {self.statement()} :=
   claim (coverage := scope) kernel_rfl% (Sym.safe hint around same_scope starts steps)
 '''}""")
         self.record["kernel_s"] = f"{self.cpu - before:.1f}"
-        claims = "StepStatementV11.claim" if self.edges else "SourceStatementV11.claim"
-        names = ", ".join(f"``{n}" for n in (claims, "F0.V11.prepare", "F0.V11.readC", "F0.V11.Program.look"))
-        needs = f"([{names}] ++ edgeNeeds)" if self.edges else f"[{names}]"
+        names = ", ".join(f"``{n}" for n in ("F0.V11.prepare", "F0.V11.readC", "F0.V11.Program.look"))
+        needs = f"([{names}] ++ {self.needs()})"
         self.module("ProofAudit", f"""import Proof
 import SymAudit
 import CanonicalQuote
@@ -318,8 +350,19 @@ example : {self.statement()} := _root_.result
 #eval auditSym `result {needs} "result"
 """)
         self.record.update(outcome="safe", audit_roots=1)
+        covered = []
         if self.edges:
-            self.record["detail"] = f"covers step_properties@{self.edges}: {' '.join(self.setting['names'])}"
+            covered.append(f"step_properties@{self.edges}: {' '.join(self.setting['names'])}")
+        if self.maps:
+            covered.append(f"refines@{self.maps}: {len(self.requests)} of {len(self.requests)} requests")
+        if covered:
+            self.record["detail"] = f"covers {', '.join(covered)}"
+
+    def needs(self) -> str:
+        """What the audit asks for beyond every symbolic root."""
+        if self.maps:
+            return "refineNeeds ++ edgeTable" if self.edges else "refineNeeds"
+        return "edgeNeeds" if self.edges else "[``SourceStatementV11.claim]"
 
     def judged(self, cert: dict[str, Any]) -> str:
         """Prove what the step properties add. Returns the rest of the module with the result."""
@@ -337,12 +380,48 @@ theorem table_starts : startCheck judged.states anything judged.place [] table t
 
 /-- Every raw step from a state of the invariant satisfies the properties. -/
 theorem kept : edgeCheck context hint judged.properties edges = true := edgeCheck_of {run} kernel_rfl%
-
+""" + ("" if self.maps else f"""
 /-- No reachable state fails and every step satisfies the step properties, within the stated scope and
 constraints. -/
 theorem result : {self.statement()} :=
   StepStatementV11.claim (coverage := scope) kernel_rfl%
     (Sym.safeS hint around same_scope starts steps anything properties numbers table_starts rfl kept)
+""")
+
+    def mapped(self, cert: dict[str, Any]) -> str:
+        """Prove that every request holds. Returns the rest of the module with the result."""
+        text, maps = "", ".nil"
+        for i, parts in enumerate(cert["mapParts"]):
+            r, t, c = f"refined{i}", f"map{i}", "context hint"
+            runs = zip(("next", "init", "seen", "opened", "moved"),
+                       (f"{r} {t}.image", f"{r} {t}.image", f"{c} {r} {t}", f"{c} place {r} {t}", f"{c} {r} {t}"),
+                       parts, strict=True)
+            fields = "\n".join(f"  {n} := whole_of {self.pieces(f'{n}{i}x', f'{n}Run', args, ranges)} kernel_rfl%"
+                               for n, args, ranges in runs)
+            text += f"""
+/-- The images of the states, starts and steps of the invariant are those of the spec that request {i} names. -/
+theorem mapped{i} : MapCheck context hint place {r} {t} where
+{fields}
+"""
+        for i in reversed(range(len(self.requests))):
+            maps = f"(.cons map{i} mapped{i} {maps})"
+        refined = ", ".join(f"refined{i}" for i in range(len(self.requests)))
+        if self.edges:
+            proof = ("Sym.safeSR hint around same_scope starts steps anything properties numbers table_starts rfl kept "
+                     f"requests {maps}")
+        else:
+            proof = f"Sym.safeR hint (stepFree_sound (g := graph) (m := model) kernel_rfl%) around same_scope starts steps requests {maps}"
+        return f"""{text}
+/-- The source asks for these requests and no others. No start was listed to find them. -/
+theorem requests : AroundR graph model .finite standings [{refined}] := aroundR kernel_rfl%
+theorem none_open : RefineStatementV11.pendingOf graph model .finite .safe = [] := kernel_rfl%
+
+theorem claimed : {self.statement("(RefineStatementV11.pendingOf graph model .finite .safe)")} :=
+  RefineStatementV11.claim (coverage := scope) kernel_rfl%
+    ({proof})
+
+/-- No reachable state fails and every request holds, within the stated scope and constraints. -/
+theorem result : {self.statement()} := none_open ▸ claimed
 """
 
     def diagnosis(self, cert: str = "cert.json", names: list[str] | None = None) -> dict[str, Any] | None:

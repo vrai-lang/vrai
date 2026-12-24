@@ -11,6 +11,8 @@ import SymStart
 4. each successor that the constraints admit satisfies the whole invariant again;
 5. each successor that they exclude breaks no invariant of the model.
 
+With step constraints the step returns each successor together with its source, since they judge the two.
+
 `safe` puts it together with `init_sound` and `AroundC`, which binds both to the source. The proof
 lists no state, and the initial states occur in it only as an unknown list.
 -/
@@ -146,19 +148,22 @@ structure StepCert where
   own : Cert (Case Own)
   ownSubs : Subs (Case Own) := []
 
-/-- Cell `n` is the half of the first form, rounded down, the next cell that of the second, and so on. -/
-def halfFacts : Nat → List Atom → List Atom
+/-- Cell `n` is the quotient of the first form by its divisor, rounded down, the next cell that of the second, and
+so on. -/
+def quotFacts : Nat → List (Int × Atom) → List Atom
   | _, [] => []
-  | n, a :: as => (Atom.mk 0 [(2, n)]).sub a :: a.sub ⟨1, [(2, n)]⟩ :: halfFacts (n + 1) as
+  | n, (d, a) :: as => (Atom.mk 0 [(d, n)]).sub a :: a.sub ⟨d - 1, [(d, n)]⟩ :: quotFacts (n + 1) as
 
-def Cube.halved (c : Cube) (as : List Atom) : Cube :=
-  ⟨c.doms ++ as.map fun _ => .int, halfFacts c.doms.length as ++ c.facts⟩
+def Cube.quoted (c : Cube) (as : List (Int × Atom)) : Cube :=
+  ⟨c.doms ++ as.map fun _ => .int, quotFacts c.doms.length as ++ c.facts⟩
 
-/-- The cells of the hint, and one for each half. Every integer has one, so these cells assume nothing. -/
+/-- The cells of the hint, and one for each quotient. Every integer has one by every positive divisor, so these
+cells assume nothing. -/
 def Hint.room (h : Hint) : Cube :=
-  match h.halves with
+  match h.quots with
   | [] => h.cube
-  | as => if h.cube.wf && (h.shape.wf h.cube && as.all fun a => h.cube.terms a.ts) then h.cube.halved as else h.cube
+  | as => if h.cube.wf && (h.shape.wf h.cube && as.all fun a => ile 1 a.1 && h.cube.terms a.2.ts) then
+      h.cube.quoted as else h.cube
 
 /-- An arbitrary state of the invariant. The hypotheses are the constraints and then the predicates
 of the hint, all on that state. -/
@@ -203,12 +208,21 @@ theorem stepOwn_groups {c h t a b d p q} (l : stepOwn c h t a b p q = true) (r :
 theorem stepOwn_parts {c h t a b p q r} (l : stepOwn c h t a b p q = true) (m : stepOwn c h t a b q r = true) :
     stepOwn c h t a b p r = true := check_meet parts_join l m
 
+/-- The step, with each successor `w` of `v` returned as the pair of `v` and `w`. -/
+def paired (next : Nat) : Act := .bind (.call next [.var 0]) (.ret (.con 0 [.var 1, .var 0]))
+
+/-- What is followed for the successors: the step, or under step constraints the step with its source. -/
+def stepAct (c : Context) : Act := if c.steps.isEmpty then .call c.base.next [.var 0] else paired c.base.next
+def stepFuel (c : Context) : Nat := if c.steps.isEmpty then budget else budget + 1
+def stepGoal (c : Context) (h : Hint) (frames : List Frame) : Ctx → Sv → Landing → Bool :=
+  if c.steps.isEmpty then lands c h frames else landsFrom c h frames
+
 /-- Its successors. Of the certificates that fill the holes, the parts from `p` to `q` of the groups
 from `a` to `b` are checked. -/
 def stepRun (c : Context) (h : Hint) (t : StepCert) (a b p q : Nat) : Bool :=
   let T := tables c.base.prog h
-  check T (lands c h t.frames) (filled T (lands c h t.frames) t.subs a b p q) deep (source c h) [] budget [h.shape]
-    (.call c.base.next [.var 0]) t.run
+  check T (stepGoal c h t.frames) (filled T (stepGoal c h t.frames) t.subs a b p q) deep (source c h) []
+    (stepFuel c) [h.shape] (stepAct c) t.run
 
 theorem stepRun_groups {c h t a b d p q} (l : stepRun c h t a b p q = true) (r : stepRun c h t b d p q = true) :
     stepRun c h t a d p q = true := check_meet groups_join l r
@@ -217,46 +231,54 @@ theorem stepRun_parts {c h t a b p q r} (l : stepRun c h t a b p q = true) (m : 
     stepRun c h t a b p r = true := check_meet parts_join l m
 
 def stepCheck (c : Context) (h : Hint) (t : StepCert) : Bool :=
-  c.steps.isEmpty && (decided (tables c.base.prog h) t.frames 0 t.frames.length &&
-    (stepOwn c h t 0 t.ownSubs.length 0 (longest t.ownSubs) && stepRun c h t 0 t.subs.length 0 (longest t.subs)))
+  decided (tables c.base.prog h) t.frames 0 t.frames.length &&
+    (stepOwn c h t 0 t.ownSubs.length 0 (longest t.ownSubs) && stepRun c h t 0 t.subs.length 0 (longest t.subs))
 
 theorem stepCheck_of {c h t k n m n' m'} (all : decided (tables c.base.prog h) t.frames 0 k = true)
     (own : stepOwn c h t 0 n' 0 m' = true) (run : stepRun c h t 0 n 0 m = true)
-    (sizes : (c.steps.isEmpty && (Nat.beq t.frames.length k && (Nat.beq t.ownSubs.length n' &&
-      (Nat.beq (longest t.ownSubs) m' && (Nat.beq t.subs.length n && Nat.beq (longest t.subs) m))))) = true) :
+    (sizes : (Nat.beq t.frames.length k && (Nat.beq t.ownSubs.length n' &&
+      (Nat.beq (longest t.ownSubs) m' && (Nat.beq t.subs.length n && Nat.beq (longest t.subs) m)))) = true) :
     stepCheck c h t = true := by
   simp only [Bool.and_eq_true] at sizes
-  obtain ⟨stepless, f, a, b, d, e⟩ := sizes
+  obtain ⟨f, a, b, d, e⟩ := sizes
   cases Nat.eq_of_beq_eq_true f
   cases Nat.eq_of_beq_eq_true a
   cases Nat.eq_of_beq_eq_true b
   cases Nat.eq_of_beq_eq_true d
   cases Nat.eq_of_beq_eq_true e
   simp only [stepCheck, Bool.and_eq_true]
-  exact ⟨stepless, all, own, run⟩
+  exact ⟨all, own, run⟩
 
 /-- The step does not mention the starts. -/
 theorem stepCheck_starts {c h t raw} : stepCheck (Loads.startAt c raw) h t = stepCheck c h t := rfl
 
-theorem halfFacts_hold {ρ : Nat → V} : ∀ {as : List Atom} {n}, (∀ j a, nth as j = some a → num (ρ (n + j)) = a.eval ρ / 2) →
-    ∀ f ∈ halfFacts n as, f.Holds ρ
-  | [], _, _, _, m => by cases m
-  | a :: as, n, h, f, m => by
-    have q := h 0 a rfl
+theorem quotFacts_hold {ρ : Nat → V} : ∀ {as : List (Int × Atom)} {n}, (∀ a ∈ as, 1 ≤ a.1) →
+    (∀ j a, nth as j = some a → num (ρ (n + j)) = a.2.eval ρ / a.1) → ∀ f ∈ quotFacts n as, f.Holds ρ
+  | [], _, _, _, _, m => by cases m
+  | (d, a) :: as, n, pos, h, f, m => by
+    have q := h 0 _ rfl
     rw [Nat.add_zero] at q
-    simp only [halfFacts, List.mem_cons] at m
+    have pos' : 1 ≤ d := pos _ List.mem_cons_self
+    have whole := Int.mul_ediv_add_emod (a.eval ρ) d
+    have low := Int.emod_nonneg (a.eval ρ) (show d ≠ 0 by omega)
+    have high := Int.emod_lt_of_pos (a.eval ρ) (show 0 < d by omega)
+    simp only at q
+    rw [← q] at whole
+    simp only [quotFacts, List.mem_cons] at m
     rcases m with rfl | rfl | m
-    · simp only [Atom.Holds, sub_eval]
-      simp only [Atom.eval, tsum] at q ⊢; omega
-    · simp only [Atom.Holds, sub_eval]
-      simp only [Atom.eval, tsum] at q ⊢; omega
-    · exact halfFacts_hold (n := n + 1) (fun j b e => by rw [Nat.add_right_comm]; exact h (j + 1) b e) f m
+    · simp only [Atom.Holds, sub_eval, show (Atom.mk 0 [(d, n)]).eval ρ = d * num (ρ n) by simp [Atom.eval, tsum]]
+      omega
+    · simp only [Atom.Holds, sub_eval,
+        show (Atom.mk (d - 1) [(d, n)]).eval ρ = d - 1 + d * num (ρ n) by simp [Atom.eval, tsum]]
+      omega
+    · exact quotFacts_hold (n := n + 1) (fun a m => pos a (List.mem_cons_of_mem _ m))
+        (fun j b e => by rw [Nat.add_right_comm]; exact h (j + 1) b e) f m
 
-theorem fill_ints {f : Atom → Int} : ∀ {as : List Atom}, Fill (as.map fun _ => .int) (as.map fun a => .int (f a))
+theorem fill_ints {α} {f : α → Int} : ∀ {as : List α}, Fill (as.map fun _ => .int) (as.map fun a => .int (f a))
   | [] => .nil
   | _ :: as => .int (fill_ints (as := as))
 
-/-- Every assignment of the hint's cells goes on to one with the halves, and the state stays the same. -/
+/-- Every assignment of the hint's cells goes on to one with the quotients, and the state stays the same. -/
 theorem room_sat {h : Hint} {ρ} (sat : h.cube.Sat ρ) :
     ∃ ρ', h.room.Sat ρ' ∧ h.shape.inst ρ' = h.shape.inst ρ := by
   unfold Hint.room
@@ -264,17 +286,17 @@ theorem room_sat {h : Hint} {ρ} (sat : h.cube.Sat ρ) :
   · exact ⟨ρ, sat, rfl⟩
   · split
     · rename_i ok
-      simp only [Bool.and_eq_true, List.all_eq_true] at ok
+      simp only [Bool.and_eq_true, List.all_eq_true, ile_iff] at ok
       obtain ⟨wf, shape, terms⟩ := ok
-      let ws := h.halves.map fun a => V.int (a.eval ρ / 2)
-      have more := sat_add sat wf (fill_ints (f := fun a => a.eval ρ / 2) (as := h.halves))
+      let ws := h.quots.map fun a => V.int (a.2.eval ρ / a.1)
+      have more := sat_add sat wf (fill_ints (f := fun a : Int × Atom => a.2.eval ρ / a.1) (as := h.quots))
       refine ⟨extend ρ h.cube.doms.length ws, ⟨more.1, fun f m => ?_⟩, same_inst same_extend shape⟩
       rcases List.mem_append.mp m with m | m
-      · refine halfFacts_hold (fun j a e => ?_) f m
-        have here : extend ρ h.cube.doms.length ws (h.cube.doms.length + j) = .int (a.eval ρ / 2) :=
+      · refine quotFacts_hold (fun a m => (terms a m).1) (fun j a e => ?_) f m
+        have here : extend ρ h.cube.doms.length ws (h.cube.doms.length + j) = .int (a.2.eval ρ / a.1) :=
           extend_at (by rw [show ws = _ from rfl, nth_map, e]; rfl)
         rw [here]
-        have same := same_tsum (same_extend (c := h.cube) (ρ := ρ) (ws := ws)) (terms a (nth_mem e))
+        have same := same_tsum (same_extend (c := h.cube) (ρ := ρ) (ws := ws)) (terms a (nth_mem e)).2
         simp only [num, Atom.eval, same]
       · exact more.2 f m
     · exact ⟨ρ, sat, rfl⟩
@@ -365,6 +387,53 @@ theorem owed_stands {c : Context} {h : Hint} {v ws}
     obtain ⟨i, le, e⟩ := List.getElem_of_mem m
     exact all (i + 2) (by omega) f (by rw [nth_get, List.getElem?_eq_getElem le, e])) (all 1 (by omega) ws step)
 
+theorem runs_pairs {f : V → Run} {g : V → V} (one : ∀ w, f w = .done [g w] false) :
+    ∀ {ws}, runs f ws = .done (ws.map g) false
+  | [] => rfl
+  | w :: ws => by simp only [runs, one, runs_pairs one, Run.join, List.map_cons, Bool.or_false]; rfl
+
+theorem paired_run {p : Program} {v ws f} (h : p.transition v = .done ws f) :
+    run p.prog (budget + 1) [v] (paired p.next) = .done (ws.map fun w => .con 0 [v, w]) f := by
+  have one : ∀ w, run p.prog budget [w, v] (.ret (.con 0 [.var 1, .var 0])) = .done [.con 0 [v, w]] false := by
+    intro w
+    rw [show budget = 1021 + 3 from rfl]
+    rfl
+  rw [transition_var] at h
+  change rnBind (run p.prog budget) [v] _ (run p.prog budget [v] (.call p.next [.var 0])) = _
+  rw [h]
+  simp only [rnBind, runs_pairs one, Run.join, List.nil_append, Bool.or_false]
+
+/-- An accepted step runs through, and each successor enters the invariant or is excluded. -/
+theorem stepRun_sound {c : Context} {h : Hint} {t : StepCert} {ρ}
+    (all : ∀ r ∈ t.frames, Frame.decides (tables c.base.prog h) r = true)
+    (valid : (source c h).Valid (tables c.base.prog h) ρ)
+    (ok : stepRun c h t 0 t.subs.length 0 (longest t.subs) = true) :
+    ∃ ws, c.base.transition (h.shape.inst ρ) = .done ws false ∧
+      ∀ w ∈ ws, Enters c (h.Inv (tables c.base.prog h)) (some (h.shape.inst ρ)) w := by
+  by_cases stepless : c.steps.isEmpty
+  · simp only [stepRun, stepGoal, stepFuel, stepAct, stepless, ite_true] at ok
+    obtain ⟨ws, ran, each⟩ := filled_sound (lands_sound (from_ := some (h.shape.inst ρ))
+      (Context.lets_stepless (List.isEmpty_iff.mp stepless) _) all) valid ok
+    exact ⟨ws, transition_var.trans ran, each⟩
+  · simp only [stepRun, stepGoal, stepFuel, stepAct, stepless, Bool.false_eq_true, ite_false] at ok
+    obtain ⟨us, ran, each⟩ := filled_sound (landsFrom_sound all) valid ok
+    cases r : c.base.transition (h.shape.inst ρ) with
+    | gap g =>
+      have : run c.base.prog (budget + 1) [h.shape.inst ρ] (paired c.base.next) = .gap g := by
+        rw [transition_var] at r
+        change rnBind (run c.base.prog budget) _ _ (run c.base.prog budget _ (.call c.base.next [.var 0])) = _
+        rw [r]
+        rfl
+      cases this.symm.trans ran
+    | done ws f =>
+      have same := (paired_run r).symm.trans ran
+      injection same with same clean
+      subst same clean
+      refine ⟨ws, rfl, fun w m => ?_⟩
+      obtain ⟨i, v', w', e, enters⟩ := each _ (List.mem_map_of_mem m)
+      cases e
+      exact enters
+
 theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v}
     (inside : c.lets none v = .ok true) (inv : h.Inv (tables c.base.prog h) v) :
     ∃ ws, c.base.look v = .ok (ws, none) ∧
@@ -372,14 +441,11 @@ theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v
   obtain ⟨⟨_, sat, rfl⟩, preds⟩ := inv
   obtain ⟨ρ, sat, same⟩ := room_sat sat
   rw [← same] at inside preds ⊢
-  simp only [stepCheck, Bool.and_eq_true, List.isEmpty_iff] at ok
-  obtain ⟨stepless, all, own, body⟩ := ok
+  simp only [stepCheck, Bool.and_eq_true] at ok
+  obtain ⟨all, own, body⟩ := ok
   have all := decided_all all
   have valid := source_valid sat inside preds
-  obtain ⟨ws, ran, each⟩ := filled_sound (lands_sound (from_ := some (h.shape.inst ρ)) stepless all)
-    valid body
-  have step : c.base.transition (h.shape.inst ρ) = .done ws false :=
-    (transition_var (p := c.base) (v := h.shape.inst ρ)).trans ran
+  obtain ⟨ws, step, each⟩ := stepRun_sound all valid body
   obtain ⟨vs, ret, owed⟩ := filled_sound (owns_sound all) valid own
   cases duties_run.symm.trans ret
   exact ⟨ws, owed_stands (fun i le => owed _ (List.mem_map_of_mem (List.mem_range.mpr le)) i _ rfl) step, each⟩
@@ -412,20 +478,20 @@ theorem begun {g m scope i} {c : Context} (h : Hint) {frames cert pick subs}
   let ⟨raw, ran, nonempty, initial, _⟩ := init_sound starts
   ⟨raw, Loads.boundC around ran nonempty same, nonempty, initial⟩
 
-/-- The same with what the induction shows on the way: the invariant holds of every state within the
+/-- The same with what the induction shows on the way: the run of `init` that the starts come from, and the invariant holds of every state within the
 constraints. A proof of `SafeC` does not say so. -/
 theorem covers {g m scope i} {c : Context} (h : Hint) {frames cert pick subs t}
     (around : Loads.AroundC g m c i) (same : c.base.scope = scope)
     (starts : startCheck c h i frames cert pick subs = true) (body : stepCheck c h t = true) :
-    ∃ raw, BoundC g m scope (Loads.startAt c raw) ∧ (Loads.startAt c raw).Safe ∧
-      ∀ v, (Loads.startAt c raw).Within v → h.Inv (tables c.base.prog h) v := by
+    ∃ raw, Loads.initial c.base.prog i = .done raw false ∧ raw ≠ [] ∧
+      BoundC g m scope (Loads.startAt c raw) ∧ (Loads.startAt c raw).Safe ∧ ∀ v, (Loads.startAt c raw).Within v → h.Inv (tables c.base.prog h) v := by
   obtain ⟨raw, ran, some, initial, v, m, ok⟩ := init_sound starts
   have first : ∀ w ∈ (Loads.startAt c raw).base.starts,
       Enters (Loads.startAt c raw) (h.Inv (tables c.base.prog h)) none w :=
     fun w m => enters_starts (initial w (mem_compact.mp m))
   have step := fun w (inside : (Loads.startAt c raw).lets none w = .ok true) (inv : h.Inv (tables c.base.prog h) w) =>
     step_sound (stepCheck_starts.trans body) inside inv
-  exact ⟨raw, Loads.boundC around ran some same,
+  exact ⟨raw, ran, some, Loads.boundC around ran some same,
     inductionC _ ⟨v, mem_compact.mpr m, lets_starts.trans ok⟩ first step, insideI _ first step⟩
 
 /-- The model is safe within its constraints and the stated scope. `h`, `frames`, `cert`, `pick` and
@@ -434,7 +500,7 @@ theorem safe {g m scope i} {c : Context} (h : Hint) {frames cert pick subs t}
     (around : Loads.AroundC g m c i) (same : c.base.scope = scope)
     (starts : startCheck c h i frames cert pick subs = true) (body : stepCheck c h t = true) :
     SafeC g m scope := by
-  obtain ⟨raw, bound, safe, _⟩ := covers h around same starts body
+  obtain ⟨raw, _, _, bound, safe, _⟩ := covers h around same starts body
   exact ⟨_, bound, safe⟩
 
 end F0.V11.Sym
