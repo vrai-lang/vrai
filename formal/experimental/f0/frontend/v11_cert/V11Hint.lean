@@ -76,10 +76,8 @@ where
       String.intercalate "," (excluded.map (fun (k, i) => s!"{k}@{i}") ++
         pending.map fun (i, a, b) => s!"refines@{i}:{path a}:{path b}")
 
-/-- `slots <graph> <model> <depth> <first> <count>` writes the hints of some slices, and with
-the first slice those of the initial states. -/
-def writeSlots (graph model : String) (depth first count : Nat) : IO UInt32 := do
-  let c ← writeTable.load graph model
+/-- The hints of some slices of `cert.json`, and with the first slice those of the initial states. -/
+def writeSlotsOf (c : Context) (depth first count : Nat) : IO Unit := do
   let p := c.base
   let all := build (← certificate "cert.json").states
   let seats := number 0 1 all
@@ -104,6 +102,10 @@ def writeSlots (graph model : String) (depth first count : Nat) : IO UInt32 := d
       | .leaf => throw (.userError "separator")
     let hints : Hints := { count := states.length, slots := ← states.mapM hint, after }
     IO.FS.writeFile s!"slots_{at_}.json" (toJson hints).compress
+
+/-- `slots <graph> <model> <depth> <first> <count>` does so for a model of an exported graph. -/
+def writeSlots (graph model : String) (depth first count : Nat) : IO UInt32 := do
+  writeSlotsOf (← writeTable.load graph model) depth first count
   return 0
 
 /-- `trace <graph> <model> <report.json>` writes the engine's trace as `cert.json` and the place

@@ -31,9 +31,13 @@ GROUPS = (
     ("../contract-design", "SourceStatement"),
     ("../v11", "V11Value V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain V11ConstrainCert "
                "V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Step V11StepCert V11StepQuote "
-               "V11Refine V11RefineCert V11RefineQuote V11RefineSearch"),
-    ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11"),
-    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit"),
+               "V11Refine V11RefineCert V11RefineQuote V11RefineSearch V11Handle V11HandleCommit V11HandleRead "
+               "V11HandleCert V11HandleQuote V11AssumeEval V11Assume V11AssumeCert V11AssumeRules V11AssumeQuote "
+               "V11Specialize V11SpecializeRead"),
+    ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
+                         "LanguageStatementV11"),
+    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
+                    "V11AssumeFast V11AssumeHint"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct SymEdge "
                    "SymRead SymAudit SymHint"),
     (".", "Report SymReport Select Release"),
@@ -46,7 +50,8 @@ SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
 
 # CPU seconds that one Lean process may use.
 LIBRARY_SECONDS, JOB_SECONDS = 45, 120
-# The same for a proposal with a symbolic hint. It searches for a certificate, in the interpreter.
+# The same for a proposal with a symbolic hint, or for a model without states. The one searches for a certificate and
+# the other evaluates the assumptions, both in the interpreter.
 WRITER_SECONDS = 900
 # At most this many Lean processes at once, for the library and for parts of a search tree.
 WORKERS = min(4, os.cpu_count() or 1)
@@ -59,6 +64,8 @@ HEAVY = max(1, SMALL // 2)
 KERNEL_RATE = 0.03
 PART_SECONDS = 2.5
 SPAN_SECONDS = 1.0
+# Microseconds of the interpreter for one file of leaves of an assumption. The kernel takes 5 to 200 times as long.
+LEAF_MICROS = 200_000
 DEPTH = 6
 HEAD = """set_option Elab.async false
 set_option maxRecDepth 65536
@@ -69,7 +76,7 @@ open F0.V11 SourceStatementV11
 """
 
 # How a job ends whose proposal is no closure or no trace.
-UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Verify) failed|no closure: .*", re.S)
+UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Verify) failed|no closure: .*", re.S)
 
 
 class Refusal(Exception):
@@ -253,9 +260,28 @@ MAP_CLAIM = """theorem verified : RefineStatementV11.Claim subject model .finite
 OPENS = "theorem opens : opensAll mapped = true := kernel_rfl%\n"
 
 
+# A model that binds effects is proved on its normal form, and then the claim about that one becomes one about the source.
+SUBJECT = 'def subject : Surface.Graph := inputGraph% "graph.json"\n'
+HANDLED = """def origin : Surface.Graph := inputGraph% "graph.json"
+def normal : Handle.Normal := normalOf%
+def subject : Surface.Graph := normal.graph
+"""
+LIFT = """def read : Context := contextOf%
+theorem in_place : Handle.BoundH origin model sourceCoverage% normal read :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+theorem verified : LanguageStatementV11.Claim origin model
+    (.handled bindings% sourceScope% sourceSlots% ({outcome})) :=
+  LanguageStatementV11.handled (normal := scope%) (limits := slots%) (pending := pendingOf subject model)
+    kernel_rfl% in_place kernel_rfl% inner kernel_rfl%
+"""
+
+
 def claimed(plan: dict, outcome: str, proof: str) -> str:
     claim = MAP_CLAIM if plan["maps"] else STEP_CLAIM if plan["steps"] else CLAIM
-    return claim.format(outcome=outcome, proof=proof)
+    text = claim.format(outcome=outcome, proof=proof)
+    if plan.get("handled"):
+        text = text.replace("theorem verified", "theorem inner") + LIFT.format(outcome=outcome)
+    return text
 
 
 def bounded(plan: dict, plain: str) -> str:
@@ -337,7 +363,7 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     firsts = [i * len(paths) // count for i in range(count + 1)]
     modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
-        modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots (← Report.model) {depth} {a} {b - a}\n")
+        modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
         for at in paths[a:b]:
             modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n' + steady(at))
     modules["Verify"] = ({"Bound"} | {f"Part{at}" for at in paths}, proof)
@@ -475,6 +501,32 @@ def failure : RefineFailure := mapFailure% "map.json"
 """ + bounded(plan, "") + claimed(plan, ".refinementViolation trace failure", "violationR bound kernel_rfl%"))}
 
 
+def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
+    """The leaves in files that take about as long as each other, and the join of all that the outcome needs."""
+    cuts, spent = [0], 0
+    for i, micros in enumerate(plan["micros"]):
+        if spent and spent + micros > LEAF_MICROS:
+            cuts.append(i)
+            spent = 0
+        spent += micros
+    cuts.append(len(plan["micros"]))
+    modules = {f"Leaf{k}": ({"Subject"}, f"leaves% {first} {last}\n")
+               for k, (first, last) in enumerate(zip(cuts, cuts[1:]))}
+    count, kind = plan["answers"], plan["outcome"]
+    text = "".join(f"theorem answer{i} : comesTo% {i} := answered% {i}\n" for i in range(count))
+    # Those before the last are true, whatever the outcome.
+    before = "AssumeContext.BeforeU.none"
+    for i in range(count if kind == "checked" else count - 1):
+        before = f"({before}.next (AssumeContext.atU_of rfl answer{i} rfl))"
+    result = (f"checkedU same rfl {before}" if kind == "checked" else
+              f"{'failsU' if kind == 'false' else 'faultsU'} same {before} (AssumeContext.atU_of rfl answer{count - 1} rfl)")
+    modules["Verify"] = (set(modules), f"""{text}theorem result : AssumeU subject model assumeOutcome% := {result}
+theorem verified : AssumeStatementV11.Claim subject model assumptions% uncovered% assumeOutcome% :=
+  AssumeStatementV11.claimU same kernel_rfl% result
+""")
+    return modules
+
+
 def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     """Compile Verify. The plan only decides how to divide the kernel's work."""
     def emit(name: str, text: str) -> None:
@@ -483,7 +535,18 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
 
     plan = json.loads((job / "plan.json").read_bytes())
     wrap = lambda body: f"{HEAD}{body}end Job\n"  # noqa: E731
+    if plan["route"] == "assumptions":
+        emit("Subject", (HERE / "AssumeSubject.lean").read_text())
+        modules = assumptions(plan)
+        for name, (needs, body) in modules.items():
+            emit(name, "".join(f"import {need}\n" for need in sorted(needs)) + wrap(body))
+        return schedule({"Subject": set(), **{name: needs for name, (needs, _) in modules.items()}},
+                        lambda name: compile_module(lean, lib, job, name), HEAVY)
     subject = (HERE / "Subject.lean").read_text()
+    if plan["handled"]:
+        if subject.count(SUBJECT) != 1:
+            raise Refusal("subject template")
+        subject = subject.replace(SUBJECT, HANDLED)
     whole = "def context : Context := contextOf%\n"
     if subject.count(whole) != 1:
         raise Refusal("subject template")
@@ -556,6 +619,20 @@ def listed(inputs: dict[str, bytes]) -> bool:
     return attempt is not None and registered(attempt["source"], inputs["model"].decode()) is not None
 
 
+def assumed(packet: dict, inputs: dict[str, bytes], scope: dict) -> dict:
+    """The result for a model without states. It is about no state, so it has no scope and is never full."""
+    if packet["semantics"] != "v1.1":
+        raise Refusal("unknown semantics")
+    if packet["model"] != inputs["model"].decode() or scope != dict(omitted=packet["omitted"], constraints=[], pending=[]):
+        raise Refusal("selection drift")
+    if packet["omitted"] and inputs["consent"] != b"yes":
+        raise Refusal("projection consent required")
+    result = dict(semantics=packet["semantics"], assumptions=packet["assumptions"], omitted=packet["omitted"])
+    if packet["outcome"] == "checked":
+        return dict(result, status="assumptions-checked")
+    return dict(result, status="assumptions-refuted", failure=packet["outcome"])
+
+
 def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> dict:
     compile_module(lean, lib, job, "Audit")
     raw = (job / "audited.json").read_bytes()
@@ -563,6 +640,8 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
             (job / name).read_bytes() != data for name, data in inputs.items()):
         raise Refusal("evidence drift")
     packet = json.loads(raw)
+    if packet["strategy"] == "assumptions":
+        return assumed(packet, inputs, scope_at(job))
     if packet["model"] != inputs["model"].decode() or packet["scope"] != json.loads(
             (job / "scope.json").read_bytes()):
         raise Refusal("selection drift")
@@ -580,6 +659,9 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     else:
         raise Refusal("strategy mismatch")
     result = dict(engine=engine, semantics=packet["semantics"], scope=scope)
+    if packet["handlers"] is not None:
+        # The effects that the source binds, each with the handler that stands for it.
+        result["handlers"] = packet["handlers"]
     if packet["steps"] is not None:
         # The claim covers these, so `scope` does not list them as omitted.
         result["step_properties"] = packet["steps"]
@@ -612,7 +694,8 @@ def attempt(lean: Path, lib: Path, request: dict) -> dict:
         job = Path(directory)
         inputs = stage(job, request)
         try:
-            compile_module(lean, lib, job, "Propose", WRITER_SECONDS if request.get("symbolic") else None)
+            long = request.get("symbolic") or request.get("stateless")
+            compile_module(lean, lib, job, "Propose", WRITER_SECONDS if long else None)
             prove(lean, lib, job, inputs)
             return inspect_job(lean, lib, job, inputs)
         except subprocess.TimeoutExpired:

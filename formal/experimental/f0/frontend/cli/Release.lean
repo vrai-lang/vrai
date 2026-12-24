@@ -18,10 +18,11 @@ def banned : List Name := [``SourceSem.load, ``SourceSem.readFrame, ``F0.Loading
   ``SemSystemV2.lower, `Frontend.Expanded.select, `SourceSem.reach, `SourceSem.findTrace,
   `SourceSem.search, `SourceSem.explore, `Frontend.Finite.propose, `Frontend.Expanded.propose,
   `Frontend.Expanded.search, `Frontend.BoundFinite.bfs, `Frontend.BoundFinite.propose,
-  `F0.V11.Search, `F0.V11.engineTrace, `F0.V11.decodeValue, `F0.V11.Hint, `F0.V11.Sym.Make, `Select]
+  `F0.V11.Search, `F0.V11.Ieee.readFloat, `F0.V11.engineTrace, `F0.V11.decodeValue, `F0.V11.Hint, `F0.V11.Sym.Make, `Select]
 
 def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11Search,
-  `V11RefineSearch, `V11Witness, `V11Hint, `SymHint, `LimitScan, `Witness, `Select]
+  `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch, `V11FloatWire,
+  `V11Witness, `V11Hint, `SymHint, `LimitScan, `Witness, `Select]
 
 def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
   let env ← getEnv
@@ -95,11 +96,17 @@ def field (name : String) : IO String := do
 elab "claim%" : term => do
   let said ← field "semantics"
   unless said == "v1.1" do throwError "unknown semantics {said}"
+  if (← Report.form) matches .assumptions _ then
+    return ← Term.elabTerm (← `(AssumeStatementV11.Claim (inputGraph% "graph.json") modelName% assumptions% uncovered%
+      assumeOutcome%)) (some (.sort .zero))
   let out ← match (← Report.shown).1 with
     | none => `(.safe)
     | some (.state _) => `(.violation (trace% "cert.json") (failure% "cert.json"))
     | some (.step _) => `(.stepViolation (edgeTrace% "edge.json") (edgeFailure% "edge.json"))
     | some (.map _) => `(.refinementViolation (mapTrace% "map.json") (mapFailure% "map.json"))
+  if (← Report.handlers).isSome then
+    return ← Term.elabTerm (← `(LanguageStatementV11.Claim (inputGraph% "graph.json") modelName%
+      (.handled bindings% sourceScope% sourceSlots% $out))) (some (.sort .zero))
   let stx ← match ← Report.asked, ← Report.steps with
     | some _, _ => `(RefineStatementV11.Claim (inputGraph% "graph.json") modelName% .finite scope% slots% listing%
         standings% (RefineStatementV11.pendingOf (inputGraph% "graph.json") modelName% .finite $out) $out)
@@ -109,9 +116,33 @@ elab "claim%" : term => do
         (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
   Term.elabTerm stx (some (.sort .zero))
 
+/-- What a claim about the assumptions goes through: the reading without states, and what each entry means. -/
+def assumeNeeds : F0.V11.AssumeOutcome → List Name
+  | .assumptionsChecked => [``F0.V11.checkedU]
+  | .assumptionFalse _ => [``F0.V11.failsU]
+  | .assumptionFault _ => [``F0.V11.faultsU]
+
+/-- Whatever is about states. No claim about assumptions has any of it under it. -/
+def stateful : List Name := [``F0.V11.readC, ``F0.V11.Context, ``F0.V11.SafeC, ``F0.V11.ViolationC,
+  ``SourceDraft.Scope.Full, ``SourceStatementV11.claim, ``StepStatementV11.claim, ``RefineStatementV11.claim,
+  ``LanguageStatementV11.Claim]
+
+/-- The same for a model without states. It has no certificate of states. -/
+def releaseAssumptions (root : Name) : Inspect Unit := do
+  for name in ["cert.json", "edge.json", "map.json", "sym.json"] do
+    if ← System.FilePath.pathExists name then throwError "states of a model without any"
+  let out ← Report.assumeOutcome
+  let actual := (toJson (← Report.assumePacket out)).compress
+  unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
+  audit root ([``AssumeStatementV11.claimU, ``F0.V11.readA, ``F0.V11.evalU] ++ assumeNeeds out) stateful
+  IO.FS.writeFile "audited.json" actual
+
 /-- Rebuild the packet from the inputs and the evidence. A file that says
     anything else is refused. -/
 def release (root : Name) : Inspect Unit := do
+  if (← Report.form) matches .assumptions _ then return ← releaseAssumptions root
+  if ← System.FilePath.pathExists "assume.json" then throwError "assumptions of a model with states"
+  let handlers ← Report.handlers
   let model ← Report.model
   let (_,filters) ← Report.plan
   let steps ← Report.steps
@@ -130,13 +161,15 @@ def release (root : Name) : Inspect Unit := do
   let route := Report.route evidence scope judged failure.isSome states
   let needs := needs judged (!filters.isEmpty) failure.isSome route ++
     (if asked.isSome && failure.isNone then [``F0.V11.safeR, ``F0.V11.holds_tree] ++ mapNeeds route else [])
+  let lifted := if handlers.isSome then
+    [``LanguageStatementV11.handled, ``F0.V11.Handle.normalize, ``F0.V11.Handle.BoundH] else []
   let statement := if asked.isSome then [``RefineStatementV11.claim, ``F0.V11.placed, ``F0.V11.readR, ``F0.V11.readS]
     else if steps.isSome then [``StepStatementV11.claim, ``F0.V11.readS] else [``SourceStatementV11.claim]
   let packet : Report.Packet :=
-    ⟨model,"v1.1",strategy,scope,steps,asked.map (Report.entries · failure),failure,states⟩
+    ⟨model,"v1.1",strategy,← Report.settled scope,handlers,steps,asked.map (Report.entries · failure),failure,states⟩
   let actual := (toJson packet).compress
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
-  audit root (statement ++ [``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
+  audit root (lifted ++ statement ++ [``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
     (match evidence with | .symbolic => closures | .replay | .edge | .map => [])
   IO.FS.writeFile "audited.json" actual
 

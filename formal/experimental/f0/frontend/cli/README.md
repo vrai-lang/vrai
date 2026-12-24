@@ -16,6 +16,8 @@ No installation, signed statement or production issuer is involved.
 | verified-full-constrained | 0 | Nothing is omitted, but safety holds only within the listed `constraints` |
 | verified-projected | 0 | State safety without the listed settings, under explicit `--experimental-allow-projection` consent |
 | refuted | 1 | Checked violation of a state, a step or a refinement, with scope, diagnosis and trace length |
+| assumptions-checked | 0 | The model has no states, and every assumption that it lists is true |
+| assumptions-refuted | 1 | The model has no states. `failure` names the first assumption that is not true |
 | unverified | 15 | No conclusion, with reason, and with scope once the model is linked |
 
 Clap syntax errors retain exit 2. `scope` lists `omitted`, `constraints` and
@@ -43,6 +45,23 @@ decides the request that it names and no other. Every open request is in `pendin
 `omitted` lists `refines` and the result needs consent. A result without `refinements` judges none, and all of them are
 pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the corpus.
 
+If the model binds effects to local handlers, the result has them under `handlers`, in the order of the source, each
+with its `effect`, its `handler` and the `position` of the binding. The proof is about the normal form that
+[`V11Handle`](../v11/TASKS_HANDLE.md) computes, and the theorem is about the source: it says that this is its normal form.
+Every position is one of the source. Step properties and refinements of such a model are omissions.
+
+A model that sets only constants, types and `assumptions` has no states, so nothing about it is safe or unsafe. Its result
+has a shape of its own, without `scope`, `states` and `engine`:
+
+```json
+{"status": "assumptions-refuted", "semantics": "v1.1", "assumptions": [{"position": 3, "index": 0, "name": "yes"}, {"position": 3, "index": 1, "name": "no"}], "omitted": [["expect", 4]], "failure": {"false": 1}}
+```
+
+`failure` is `{"false": i}` or `{"undefined": i}`, with the place in `assumptions`. The ones before it are true, and
+nothing is said about the ones after it. `expect` is an omission that needs consent, whatever it expects.
+The engine evaluates the same list in the same order. If it says anything else, the result is unverified.
+[TASKS_W13C.md](TASKS_W13C.md) has the details of both.
+
 `semantics` names the Lean definitions that the theorem is stated in:
 
 | Semantics | Statement | Used for |
@@ -50,6 +69,8 @@ pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the c
 | `v1.1` | [`SourceStatementV11.Claim`](../statement_v11/README.md) | Every replay and every registered symbolic proof, with or without `constraints` |
 | `v1.1` | [`StepStatementV11.Claim`](../statement_v11/README.md) | The same for a claim that covers step properties. It names them |
 | `v1.1` | [`RefineStatementV11.Claim`](../v11/TASKS_REFINE.md) | Every replay of a model with `refines`. It names each request with its standing |
+| `v1.1` | [`LanguageStatementV11.Claim`](../statement_v11/README.md) | A model that binds effects. It names each binding |
+| `v1.1` | [`AssumeStatementV11.Claim`](../v11/TASKS_ASSUME.md) | A model without states. It names each assumption |
 
 It names the omitted settings, the constraints and the open refinements, so
 the theorem itself says what the JSON says. No other value is accepted. The
@@ -100,7 +121,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 84 shared modules, up to four at a time, under
+The first invocation builds 100 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -393,6 +414,16 @@ The CLI parses files directly.
   with 70,000 units, whose text no row matches, get `limit: state count`.
 * **Gates.** On seven roots, two with step properties, the counts of `Release` equal those of the shared
   audit.
+
+* **Handlers.** The three handled files of the corpus keep their verdicts, and `token_ring` is refused. An invariant,
+  a constraint and an `expect` keep their places in the source. A changed handler changes the verdict. The
+  kernel rejects the claim for another handler, another place of the binding, the normal form in place of the source,
+  and the ordinary claim about either. The audit refuses a packet without the handlers or with others, and the proof for
+  another handler.
+* **Assumptions.** The first false or undefined assumption decides, also at the last of a million numbers, and in a quantifier
+  that is proved in pieces. A wrong answer of the engine changes nothing in what Lean says. The theorem is rejected
+  as each claim about states. The audit refuses another outcome, another place, and a `cert.json` beside the proof.
+  A plan that calls a false assumption true, or leaves out a value of a quantifier, does not compile.
 
 No control issues a receipt.
 

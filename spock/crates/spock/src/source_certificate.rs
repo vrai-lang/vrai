@@ -52,6 +52,34 @@ enum Standing {
     Unasked,
 }
 
+/// A binding of an effect in the model, by its position there. The claim is about the model with this
+/// handler in place.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Handler {
+    position: usize,
+    effect: String,
+    handler: String,
+}
+
+/// One entry of `assumptions`: the position of the setting in the model, the place in the list from 0,
+/// and the function.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Assumption {
+    position: usize,
+    index: usize,
+    name: String,
+}
+
+/// The first assumption that is not true, by its place in the list.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Unmet {
+    False(usize),
+    Undefined(usize),
+}
+
 /// `step_properties` is there if the claim covers them. Then the scope does not list them as omitted.
 /// `refinements` is there if the claim says what became of each entry of `refines`. Without it all of
 /// them are pending.
@@ -64,6 +92,8 @@ enum Disposition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step_properties: Option<Steps>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        handlers: Option<Vec<Handler>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         refinements: Option<Vec<Refinement>>,
     },
     /// Nothing is omitted, but the claim holds only within the listed state constraints.
@@ -74,6 +104,8 @@ enum Disposition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step_properties: Option<Steps>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        handlers: Option<Vec<Handler>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         refinements: Option<Vec<Refinement>>,
     },
     VerifiedProjected {
@@ -82,6 +114,8 @@ enum Disposition {
         scope: Scope,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step_properties: Option<Steps>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handlers: Option<Vec<Handler>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         refinements: Option<Vec<Refinement>>,
     },
@@ -92,9 +126,25 @@ enum Disposition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step_properties: Option<Steps>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        handlers: Option<Vec<Handler>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         refinements: Option<Vec<Refinement>>,
         failure: serde_json::Value,
         states: usize,
+    },
+    /// A model without states, all of whose assumptions are true. It is about no state, so it is neither
+    /// safe nor full. `omitted` has the settings that the claim does not cover.
+    AssumptionsChecked {
+        semantics: Semantics,
+        assumptions: Vec<Assumption>,
+        omitted: Vec<(String, usize)>,
+    },
+    /// The same, where those before one are true and that one is not.
+    AssumptionsRefuted {
+        semantics: Semantics,
+        assumptions: Vec<Assumption>,
+        omitted: Vec<(String, usize)>,
+        failure: Unmet,
     },
     Unverified {
         reason: String,
@@ -110,7 +160,7 @@ struct Claimed<'a> {
 }
 
 impl Disposition {
-    /// None for no conclusion.
+    /// None for no conclusion about states.
     fn claimed(&self) -> Option<Claimed<'_>> {
         let (steps, refinements, scope) = match self {
             Self::VerifiedFull { step_properties, refinements, .. } => {
@@ -121,7 +171,9 @@ impl Disposition {
             | Self::Refuted { step_properties, refinements, scope, .. } => {
                 (step_properties, refinements, Some(scope))
             }
-            Self::Unverified { .. } => return None,
+            Self::AssumptionsChecked { .. }
+            | Self::AssumptionsRefuted { .. }
+            | Self::Unverified { .. } => return None,
         };
         Some(Claimed { steps: steps.as_ref(), refinements: refinements.as_deref(), scope })
     }
@@ -397,6 +449,90 @@ fn admit(program: &spock_ir::Program, search: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What the engine says of a model that has only assumptions: the first that is not true, if there is one.
+/// Each is checked alone, because the engine doesn't say which is undefined. A constant without a value
+/// is no answer about an assumption, and neither is anything else that ends a check.
+fn assume(program: &spock_ir::Program) -> anyhow::Result<Option<Unmet>> {
+    let options = Options { workers: 1, progress: false, ..Options::default() };
+    let mut asked = program.clone();
+    let mut outcome = |assumptions| {
+        asked.model.assumptions = assumptions;
+        spock_engine::check(&asked, &options).outcome
+    };
+    match outcome(vec![]) {
+        Outcome::Ok => {}
+        Outcome::Error { message, .. } => anyhow::bail!("engine refused: {message}"),
+        _ => anyhow::bail!("engine refused: the model has states"),
+    }
+    for (index, assumption) in program.model.assumptions.iter().enumerate() {
+        match outcome(vec![*assumption]) {
+            Outcome::Ok => {}
+            Outcome::AssumptionViolated { .. } => return Ok(Some(Unmet::False(index))),
+            Outcome::Error { kind: ErrorKind::Undefined, trace, .. } if trace.is_empty() => {
+                return Ok(Some(Unmet::Undefined(index)));
+            }
+            Outcome::Error { message, .. } => anyhow::bail!("engine refused: {message}"),
+            _ => anyhow::bail!("engine refused: the model has states"),
+        }
+    }
+    Ok(None)
+}
+
+/// Whether Lean's result for a model without states may be given out: it lists every assumption that the
+/// engine reads, in order, it omits nothing without consent, and both say the same of the same entry.
+fn agreed(
+    result: &Disposition,
+    expected: &[&str],
+    found: Option<Unmet>,
+    consent: bool,
+) -> anyhow::Result<()> {
+    let (assumptions, omitted, failure) = match result {
+        Disposition::Unverified { .. } => return Ok(()),
+        Disposition::AssumptionsChecked { assumptions, omitted, .. } => {
+            (assumptions, omitted, None)
+        }
+        Disposition::AssumptionsRefuted { assumptions, omitted, failure, .. } => {
+            (assumptions, omitted, Some(*failure))
+        }
+        _ => anyhow::bail!("a claim about states for a model without any"),
+    };
+    let listed = !assumptions.is_empty()
+        && assumptions.len() == expected.len()
+        && assumptions.iter().zip(expected).enumerate().all(|(i, (entry, name))| {
+            entry.index == i
+                && entry.position == assumptions[0].position
+                && last(&entry.name) == last(name)
+        });
+    anyhow::ensure!(listed, "assumption drift");
+    anyhow::ensure!(omitted.is_empty() || consent, "projection drift");
+    anyhow::ensure!(
+        failure == found,
+        "engine disagrees: {}",
+        match found {
+            None => "it found every assumption true".to_owned(),
+            Some(Unmet::False(i)) => format!("it found assumption {i} false"),
+            Some(Unmet::Undefined(i)) => format!("it found assumption {i} undefined"),
+        }
+    );
+    Ok(())
+}
+
+/// Lean's answer to a request.
+fn ask(request: &serde_json::Value) -> anyhow::Result<Disposition> {
+    let mut child = Command::new("python3")
+        .args(["-I", "-B", &format!("{FRONTEND}/cli/check.py")])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().ok_or_else(|| anyhow::anyhow!("checker input"))?;
+    let sent = input.write_all(&serde_json::to_vec(request)?);
+    drop(input);
+    let output = child.wait_with_output()?;
+    sent?;
+    anyhow::ensure!(output.status.success(), "checker failed");
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
 fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     // Reject any other explicitly requested behavior, including future CLI options.
     let mut schema = Cli::command();
@@ -437,12 +573,19 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     let source = std::fs::read_to_string(path)?;
     let root = SourceRoot::infer_on_disk(entry)?;
     let read = load(Entry { path: entry, source: &source, root: &root, files: &Disk }, model)?;
+    // A model without states has nothing to search, and no answer about its assumptions is a refusal.
+    let stateless = read.program.model.assumptions_only;
+    anyhow::ensure!(!stateless || hint.is_null(), "hint rejected: a model without states");
+    let unmet = if stateless { assume(&read.program)? } else { None };
     // A supplied hint comes first. No symbolic rule covers a step constraint.
-    let symbolic = match hint.is_null() && read.program.model.step_constraints.is_empty() {
-        true => registered(&source, model)?,
-        false => None,
-    };
-    admit(&read.program, symbolic.is_none())?;
+    let symbolic =
+        match !stateless && hint.is_null() && read.program.model.step_constraints.is_empty() {
+            true => registered(&source, model)?,
+            false => None,
+        };
+    if !stateless {
+        admit(&read.program, symbolic.is_none())?;
+    }
     let ast = spock_syntax::parse(&source).map_err(|e| anyhow::anyhow!("{}", e.message))?;
     let used = spock_types::used_files(&ast, entry, &root, &Disk)
         .map_err(|e| anyhow::anyhow!("{}", e.message))?;
@@ -455,6 +598,20 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     // No translation results are supplied to the source reader.
     let graph =
         json!({"entry":entry,"root":root.dir_path(),"files":files,"models":models,"lowered":{}});
+    if stateless {
+        let said = match unmet {
+            None => json!({"assumptions":"checked"}),
+            Some(Unmet::False(index)) => json!({"assumptions":"false","index":index}),
+            Some(Unmet::Undefined(index)) => json!({"assumptions":"undefined","index":index}),
+        };
+        let consent = args.experimental_allow_projection;
+        let result = ask(&json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
+            "hint":null,"engine":said,"symbolic":null,"stateless":true}))?;
+        let expected: Vec<&str> =
+            read.program.model.assumptions.iter().map(|f| read.name(*f)).collect();
+        agreed(&result, &expected, unmet, consent)?;
+        return Ok(result);
+    }
     let symbolic = symbolic
         .map(|found| -> anyhow::Result<_> {
             let hinted = match found.hint {
@@ -489,18 +646,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     };
     let request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
         "limit":limit,"hint":hint,"engine":found,"symbolic":symbolic});
-    let mut child = Command::new("python3")
-        .args(["-I", "-B", &format!("{FRONTEND}/cli/check.py")])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let mut input = child.stdin.take().ok_or_else(|| anyhow::anyhow!("checker input"))?;
-    let sent = input.write_all(&serde_json::to_vec(&request)?);
-    drop(input);
-    let output = child.wait_with_output()?;
-    sent?;
-    anyhow::ensure!(output.status.success(), "checker failed");
-    let result: Disposition = serde_json::from_slice(&output.stdout)?;
+    let result = ask(&request)?;
     // The engine's own reading of the model says whether it is constrained.
     let m = &read.program.model;
     let constrained = !m.constraints.is_empty() || !m.step_constraints.is_empty();
@@ -532,6 +678,9 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
                 "projection drift"
             );
             anyhow::ensure!(!failure.is_null() && *states > 0, "empty counterexample");
+        }
+        Disposition::AssumptionsChecked { .. } | Disposition::AssumptionsRefuted { .. } => {
+            anyhow::bail!("a claim about no state for a model with states");
         }
         Disposition::Unverified { .. } => {}
     }
@@ -654,7 +803,13 @@ fn inventoried(result: &Disposition, expected: &[Expected<'_>]) -> bool {
 /// leaves the step properties out when the engine finds a step that breaks one.
 fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> {
     match (result, answer) {
-        (Disposition::Unverified { .. }, _)
+        // The caller withholds a claim about assumptions here, whatever the engine says.
+        (
+            Disposition::Unverified { .. }
+            | Disposition::AssumptionsChecked { .. }
+            | Disposition::AssumptionsRefuted { .. },
+            _,
+        )
         | (_, Answer::Unknown | Answer::Large { safe: false }) => None,
         (
             Disposition::Refuted { .. },
@@ -672,8 +827,9 @@ pub(super) fn run(args: &CheckArgs) -> ExitCode {
     let code = match result {
         Disposition::VerifiedFull { .. }
         | Disposition::VerifiedFullConstrained { .. }
-        | Disposition::VerifiedProjected { .. } => 0,
-        Disposition::Refuted { .. } => 1,
+        | Disposition::VerifiedProjected { .. }
+        | Disposition::AssumptionsChecked { .. } => 0,
+        Disposition::Refuted { .. } | Disposition::AssumptionsRefuted { .. } => 1,
         Disposition::Unverified { .. } => 15,
     };
     println!(
@@ -944,6 +1100,7 @@ mod tests {
             semantics: Semantics::Current,
             scope: scope(),
             step_properties: None,
+            handlers: None,
             refinements: standings.map(|all| {
                 let entry = |(index, standing): (usize, Standing)| Refinement {
                     position: 3,
@@ -998,6 +1155,7 @@ mod tests {
             semantics: Semantics::Current,
             scope,
             step_properties: None,
+            handlers: None,
             refinements: Some(entries),
         };
         let refuted = |entries: Vec<Refinement>, failure| Disposition::Refuted {
@@ -1005,6 +1163,7 @@ mod tests {
             semantics: Semantics::Current,
             scope: scope_of(&entries),
             step_properties: None,
+            handlers: None,
             refinements: Some(entries),
             failure,
             states: 2,
@@ -1041,6 +1200,7 @@ mod tests {
             engine: Engine::Finite,
             semantics: Semantics::Current,
             step_properties: None,
+            handlers: None,
             refinements: None,
         };
         assert!(inventoried(&silent, &[]) && !inventoried(&silent, &expected(both)));
@@ -1067,6 +1227,7 @@ mod tests {
             engine: Engine::Finite,
             semantics: Semantics::Current,
             step_properties,
+            handlers: None,
             refinements: None,
         };
         let projected = |step_properties, omitted: &[&str]| Disposition::VerifiedProjected {
@@ -1077,6 +1238,7 @@ mod tests {
                 ..scope()
             },
             step_properties,
+            handlers: None,
             refinements: None,
         };
         let refuted = |step_properties, omitted: &[&str], failure| Disposition::Refuted {
@@ -1087,6 +1249,7 @@ mod tests {
                 ..scope()
             },
             step_properties,
+            handlers: None,
             refinements: None,
             failure,
             states: 3,
@@ -1177,10 +1340,96 @@ model counter {{
             engine: Engine::Induction,
             semantics: Semantics::Current,
             step_properties: None,
+            handlers: None,
             refinements: None,
         };
         assert!(contradiction(&safe, &Answer::Unknown).is_none());
         assert!(contradiction(&safe, &Answer::Unsafe(json!([]))).is_some());
+    }
+
+    /// What the engine says of a control without states.
+    fn assumed(model: &str) -> anyhow::Result<Option<Unmet>> {
+        let path = format!("{FRONTEND}/v11/controls/assume/assume.spock");
+        let source = std::fs::read_to_string(&path).unwrap();
+        let root = SourceRoot::infer_on_disk(&path).unwrap();
+        let read = load(Entry { path: &path, source: &source, root: &root, files: &Disk }, model)?;
+        assert!(read.program.model.assumptions_only, "{model}");
+        assume(&read.program)
+    }
+
+    #[test]
+    fn the_first_unmet_assumption_is_found_by_its_place() {
+        use Unmet::{False, Undefined};
+        for (model, unmet) in [
+            ("checked", None),
+            ("repeated", None),
+            ("false_first", Some(False(0))),
+            ("false_third", Some(False(2))),
+            ("false_twice", Some(False(1))),
+            ("fault_first", Some(Undefined(0))),
+            ("fault_second", Some(Undefined(1))),
+            ("fault_choose", Some(Undefined(2))),
+        ] {
+            assert_eq!(assumed(model).unwrap(), unmet, "{model}");
+        }
+    }
+
+    #[test]
+    fn an_undefined_constant_is_no_answer_about_an_assumption() {
+        let source = "const N: Int;
+fn yes() -> Bool { true }
+model undefined { const N = 1 / 0; assumptions = [yes]; }
+";
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/constant.spock");
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let read = load(Entry { path, source, root: &root, files: &Disk }, "undefined");
+        let refused = read.and_then(|read| assume(&read.program)).unwrap_err().to_string();
+        assert!(refused.starts_with("engine refused: "), "{refused}");
+    }
+
+    #[test]
+    fn a_result_without_states_agrees_with_the_engine_or_is_withheld() {
+        use Unmet::{False, Undefined};
+        let entry =
+            |(index, name): (usize, &str)| Assumption { position: 3, index, name: name.into() };
+        let result = |names: &[&str], omitted: &[&str], failure: Option<Unmet>| {
+            let assumptions = names.iter().copied().enumerate().map(entry).collect();
+            let omitted = omitted.iter().map(|name| (name.to_string(), 4)).collect();
+            let semantics = Semantics::Current;
+            match failure {
+                None => Disposition::AssumptionsChecked { semantics, assumptions, omitted },
+                Some(failure) => {
+                    Disposition::AssumptionsRefuted { semantics, assumptions, omitted, failure }
+                }
+            }
+        };
+        let names = ["yes", "facts::low"];
+        let outcomes =
+            [None, Some(False(0)), Some(False(1)), Some(Undefined(0)), Some(Undefined(1))];
+        for said in outcomes {
+            for found in outcomes {
+                let given = agreed(&result(&["yes", "low"], &[], said), &names, found, false);
+                assert_eq!(given.is_ok(), said == found, "{said:?} {found:?}");
+            }
+        }
+        // Missing, renamed, reordered, and nothing at all.
+        for listed in [&["yes"][..], &["yes", "high"], &["low", "yes"], &[]] {
+            assert!(agreed(&result(listed, &[], None), &names, None, false).is_err(), "{listed:?}");
+        }
+        let projected = result(&["yes", "low"], &["expect"], None);
+        assert!(agreed(&projected, &names, None, false).is_err());
+        assert!(agreed(&projected, &names, None, true).is_ok());
+        // A claim about states is none about assumptions, also if both say that all is well.
+        let full = Disposition::VerifiedFull {
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            step_properties: None,
+            handlers: None,
+            refinements: None,
+        };
+        assert!(agreed(&full, &names, None, true).is_err());
+        let unverified = Disposition::Unverified { reason: "limit".into(), scope: None };
+        assert!(agreed(&unverified, &names, Some(False(0)), false).is_ok());
     }
 
     #[test]
@@ -1213,6 +1462,7 @@ model counter {{
                 engine: engine(),
                 semantics: semantics(),
                 step_properties: None,
+                handlers: None,
                 refinements: None,
             },
             Disposition::VerifiedFullConstrained {
@@ -1220,6 +1470,7 @@ model counter {{
                 semantics: semantics(),
                 scope: scope(),
                 step_properties: None,
+                handlers: None,
                 refinements: None,
             },
             Disposition::VerifiedProjected {
@@ -1227,6 +1478,7 @@ model counter {{
                 semantics: semantics(),
                 scope: scope(),
                 step_properties: None,
+                handlers: None,
                 refinements: None,
             },
         ];
@@ -1235,6 +1487,7 @@ model counter {{
             semantics: semantics(),
             scope: scope(),
             step_properties: None,
+            handlers: None,
             refinements: None,
             failure: json!("deadlock"),
             states: 1,

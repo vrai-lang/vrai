@@ -70,6 +70,21 @@ three places:
 A model whose step fails can also have a state that fails, and then both violation
 claims hold.
 
+## Handled models and copies of generic functions
+
+`LanguageStatementV11.lean` is the one claim about a source that the language features of Wave 13 need. `Claim graph model
+report` takes a report of one of five forms. `source`, `step` and `refine` are the three statements above, unchanged
+(`claim_source`, `claim_step` and `claim_refine` hold by `Iff.rfl`). The other two are about a source that
+the reader does not accept as it is written:
+
+* `handled` lists each binding of an effect with its place. The graph has a normal form, computed by `V11Handle`, and the
+  first statement holds for that, with every position translated back to the source.
+* `generic` lists each copy of a generic function with its types, and the generic functions that nothing calls.
+
+A model that binds effects has no claim of another form (`claim_form`), and a model without states has none at all
+(`claim_no_assumptions`). `AssumeStatementV11.lean` has the claim about such a model. It mentions no state, no start and no
+scope, and neither statement can be turned into the other.
+
 ## Files
 
 `p1.json` lists every file under the statement with its digest: 8 of v1.1 and 29

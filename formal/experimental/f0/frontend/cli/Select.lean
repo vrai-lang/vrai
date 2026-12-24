@@ -1,6 +1,7 @@
 import Report
 import V11RefineSearch
 import V11Hint
+import V11AssumeHint
 import SymHint
 
 /-! Untrusted proposals. The audit rejects a proof that imports this module. -/
@@ -21,9 +22,9 @@ def refuse {α} (reason : String) : IO α := do
 
 def write (name : String) (j : Json) : IO Unit := IO.FS.writeFile name j.compress
 
-/-- Settles what the claim covers. An omission needs consent. -/
+/-- Settles what the claim covers, in the terms of the source. An omission needs consent. -/
 def settle (scope : Report.Scope) : IO Unit := do
-  write "scope.json" (toJson scope)
+  write "scope.json" (toJson (← Report.settled scope))
   if !scope.omitted.isEmpty && (← IO.FS.readFile "consent") != "yes" then
     refuse "projection consent required"
 
@@ -31,10 +32,10 @@ def settle (scope : Report.Scope) : IO Unit := do
     outcome, so its scope is settled here once more. -/
 def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := []) : IO Unit := do
   settle p.scope
-  write "packet.json" (toJson p)
+  write "packet.json" (toJson { p with scope := ← Report.settled p.scope })
   let plan : List (String × Json) := [("semantics",p.semantics), ("safe",p.failure.isNone),
     ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome),
-    ("maps",p.refinements.isSome), ("states",p.states), ("ms",ms)]
+    ("maps",p.refinements.isSome), ("handled",p.handlers.isSome), ("states",p.states), ("ms",ms)]
   write "plan.json" (.mkObj (plan ++ more))
 
 /-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
@@ -60,6 +61,8 @@ structure Subject where
   /-- Every request of `refines` and what the judged ones run, if the claim has them. Then `steps` is not
       none. -/
   maps : Option (RefineContext × List Obligation) := none
+  /-- The effects that the source binds. Then `graph` is its normal form. -/
+  handlers : Option (List F0.V11.Handle.Binding) := none
 
 def Subject.listing (s : Subject) : Option F0.V11.Listing := s.steps.bind (·.setting)
 
@@ -70,7 +73,7 @@ def Subject.scope (s : Subject) (failure : Option Report.Fault) : Report.Scope :
   | some (_, asked) => Report.scopeOf s.plan s.filters asked failure
 
 def Subject.packet (s : Subject) (failure : Option Report.Fault) (states : Nat) : Report.Packet :=
-  ⟨s.model,"v1.1","replay",s.scope failure,s.listing,s.maps.map fun m => Report.entries m.2 failure,failure,states⟩
+  ⟨s.model,"v1.1","replay",s.scope failure,s.handlers,s.listing,s.maps.map fun m => Report.entries m.2 failure,failure,states⟩
 
 /-- Milliseconds to look at `all` states, going by some of them. None if one of those is not
     clean, or has a step that is not. A target may be any state, so every one is looked at. -/
@@ -85,8 +88,8 @@ def sample (s : Subject) (states : Array V) (most : Nat := 40) : IO (Option Nat)
   return some (((← IO.monoMsNow) - start + 1) * n / max 1 few.length)
 
 /-- The hints for `count` slices from `first`. A large closure gets them from several processes. -/
-def slots (model : String) (depth first count : Nat) : IO Unit := do
-  try discard <| F0.V11.Hint.writeSlots "graph.json" model depth first count
+def slots (depth first count : Nat) : IO Unit := do
+  try F0.V11.Hint.writeSlotsOf (← Report.context) depth first count
   catch e => refuse s!"no closure: {e}"
 
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
@@ -103,7 +106,7 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
   | .slots | .slotsC =>
     let depth := depthFor n ms
     -- One slice needs no process of its own for its hints.
-    if depth == 0 then slots cert.model 0 0 1
+    if depth == 0 then slots 0 0 1
     finish [("depth",toJson depth)]
 
 /-- A trace whose last step fails. It has a file and a statement of its own. -/
@@ -245,7 +248,7 @@ def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (a : Report.
   let files := ["graph.json", a.model, "hint_graph.json", a.hint, "sym.json"]
   try discard <| F0.V11.Sym.Make.main (files ++ a.options)
   catch e => refuse s!"no symbolic certificate: {e}"
-  finish ⟨a.model,"v1.1","symbolic",scope,steps,none,none,0⟩ 0
+  finish ⟨a.model,"v1.1","symbolic",scope,none,steps,none,none,0⟩ 0
     [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name)]
 
 /-- What a search in Lean with the requests ends with. If one of them has no verdict on a state or a step,
@@ -320,7 +323,7 @@ def least (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters
 /-- A model with what the claim is about beside its states. -/
 def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
     (steps : StepContext) : IO Subject := do
-  let s : Subject := ⟨g,model,plan,filters,steps.context,some steps,none⟩
+  let s : Subject := ⟨g,model,plan,filters,steps.context,some steps,none,none⟩
   if plan.pending.isEmpty then return { s with steps := if steps.setting.isSome then some steps else none }
   match F0.V11.placed g model .finite with
   | .ok xs =>
@@ -328,9 +331,36 @@ def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
     return { s with maps := some (maps,xs.map (·.1)) }
   | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
 
+/-- A model without states. What the engine says of its assumptions only saves work here: those that it found true
+    are not evaluated, but only cut into pieces. -/
+def assume (c : F0.V11.AssumeContext) : IO Unit := do
+  let omitted := AssumeStatementV11.uncovered c
+  if (← IO.FS.readFile "hint.json") != "null" then refuse "hint rejected: a model without states"
+  settle ⟨omitted,[],[]⟩
+  let said ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
+  let agreed := match said.getObjValAs? String "assumptions", said.getObjValAs? Nat "index" with
+    | .ok "checked", _ => c.assumptions.length
+    | .ok _, .ok index => index
+    | _, _ => 0
+  -- If the engine is wrong, then nothing that it said is used.
+  let (found, micros) ← try F0.V11.Search.Pieces.plan c agreed
+    catch _ => try F0.V11.Search.Pieces.plan c 0
+      catch e => refuse s!"unsupported: {e}"
+  let out ← IO.ofExcept found.out
+  write "assume.json" (toJson found)
+  write "packet.json" (toJson (← Report.assumePacket out))
+  write "plan.json" (.mkObj [("route","assumptions"), ("semantics","v1.1"), ("answers",found.plans.length),
+    ("outcome",found.outcome), ("micros",toJson micros)])
+
 def propose : IO Unit := do
-  let g ← Report.input
   let model ← Report.model
+  let form ← match Report.formOf (← Report.source) model with
+    | .ok form => pure form
+    | .error (.admission why) => refuse s!"unsupported source: {why}"
+    | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
+  if let .assumptions c := form then return ← assume c
+  let handlers ← Report.handlers
+  let g ← Report.input
   let (plan,filters) ← match F0.V11.prepare g model with
     | .ok r => pure r
     | .error why => refuse s!"unsupported source: {why}"
@@ -338,23 +368,24 @@ def propose : IO Unit := do
   let hint ← IO.ofExcept (Json.parse (← IO.FS.readFile "hint.json"))
   let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
   let attempt ← Report.attempt
-  let listing := (F0.V11.listing plan model).toOption.join
+  -- No claim about a model with handlers is about its steps, so one that sets step properties omits them.
+  let listing := if handlers.isSome then none else (F0.V11.listing plan model).toOption.join
   let sets := listing.isSome
   -- A claim has to be about the steps if the model sets step properties or `refines`.
   let stepped := sets || !plan.pending.isEmpty
   -- Loading can take long. Any claim below omits at least this much, so consent is asked for first.
   settle (← least g model plan filters sets)
   -- A job that ends without an outcome still says what it was about. It has decided no request.
-  write "scope.json" (toJson (Report.scope plan filters sets))
+  write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
   -- `readC` lists every start. A symbolic proof must not need that, so it is chosen before. A
   -- trace is worth it: a violation comes before any proof of safety.
   if let some a := attempt then
-    if hint.isNull && Report.eligible model filters attempt then
+    if hint.isNull && handlers.isNone && Report.eligible model filters attempt then
       if (found.getObjVal? "trace").isOk then
         let s ← match F0.V11.readS g model with
           | .ok steps => some <$> subject g model plan filters steps
           | .error _ => pure ((F0.V11.readC g model).toOption.map fun c =>
-              (⟨g,model,plan,filters,c,none,none⟩ : Subject))
+              (⟨g,model,plan,filters,c,none,none,none⟩ : Subject))
         if let some s := s then
           if let .ok proposal ← engine s "engine.json" then return ← proposal.certify s
       -- A proof by induction judges no request, so its claim leaves all of them open.
@@ -367,7 +398,7 @@ def propose : IO Unit := do
     | .error why =>
       let why := F0.V11.Search.describe why
       refuse (if hint.isNull then s!"unsupported source: {why}" else s!"hint rejected: {why}")
-  let states : Subject := ⟨g,model,plan,filters,c,none,none⟩
+  let states : Subject := ⟨g,model,plan,filters,c,none,none,handlers⟩
   -- A claim that leaves the step properties out, and says so. It leaves every request open too, because a
   -- request is about the steps that the step properties are about. Without consent there is none.
   let narrower (why : String) : IO Unit := do

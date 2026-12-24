@@ -1,6 +1,8 @@
 import V11RefineFast
+import V11AssumeFast
+import V11HandleQuote
 import CanonicalQuote
-import RefineStatementV11
+import LanguageStatementV11
 
 /-! What a job reports, and the inputs that each of its phases reads again. -/
 namespace Report
@@ -75,7 +77,13 @@ structure Scope where
   pending : List (Nat × List String × List String)
   deriving ToJson
 
-/-- `steps` is the setting `step_properties` if the claim covers it. Then `scope` does not list it as
+/-- An effect of the model and the handler that stands for it, at its place in the source. -/
+instance : ToJson F0.V11.Handle.Binding where
+  toJson b := .mkObj [("position",b.position), ("effect",b.effect), ("handler",b.handler)]
+
+/-- `handlers` has the bindings of a model that binds its effects, and is null for any other. The scope is then that
+    of the source and not that of the normal form.
+    `steps` is the setting `step_properties` if the claim covers it. Then `scope` does not list it as
     omitted. It is null if the model does not set it, or if `scope` does list it. `refinements` has every
     request of `refines` if the claim says what became of each. It is null if the model has none, or if the
     claim leaves all of them open. `states` counts the trace, or the closure that was replayed. It is 0 for
@@ -85,6 +93,7 @@ structure Packet where
   semantics : String
   strategy : String
   scope : Scope
+  handlers : Option (List F0.V11.Handle.Binding)
   steps : Option F0.V11.Listing
   refinements : Option (List Entry)
   failure : Option Fault
@@ -157,8 +166,68 @@ def scopeOf (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List O
   ⟨RefineStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left,
     SourceStatementV11.slots filters, left.map (line ·.pending)⟩
 
-def input : IO Surface.Graph := F0.V11.graphFile "graph.json"
+/-- The graph of the source. -/
+def source : IO Surface.Graph := F0.V11.graphFile "graph.json"
 def model : IO String := IO.FS.readFile "model"
+
+/-- The form of a claim. The source decides it, and nothing else in a job does. -/
+inductive Form where
+  /-- `readC` has to read the source as it is. -/
+  | ordinary
+  /-- The model binds effects, and `readC` has to read its normal form. -/
+  | handled (normal : F0.V11.Handle.Normal)
+  /-- The model has no states, only assumptions. -/
+  | assumptions (context : F0.V11.AssumeContext)
+
+/-- Does a model of this name bind an effect? -/
+def binds (g : Surface.Graph) (model : String) : Bool :=
+  (F0.V11.Handle.modelsOf model (g.files.flatMap (·.ast.items))).any (·.entries.any F0.V11.Handle.isBinding)
+
+/-- A refusal is about a model that can have a claim of one form only, and has none. A model of the ordinary form
+    is refused later, if at all. -/
+def formOf (g : Surface.Graph) (model : String) : Except F0.V11.Refusal Form :=
+  if binds g model && LanguageStatementV11.apart g model then
+    match F0.V11.Handle.normalize g model with
+    | .ok n => .ok (.handled n)
+    | .error why => .error (.admission why)
+  else match F0.V11.readA g model with
+    | .ok c => .ok (.assumptions c)
+    | .error why => match F0.V11.canonical g model with
+      | .error _ => .ok .ordinary
+      | .ok (_, _, _, es) => match F0.V11.asks es with
+        -- It has states, or nothing to check.
+        | .error why => if why.startsWith "no " then .ok .ordinary else .error (.admission why)
+        | .ok _ => .error why
+
+def form : IO Form := do
+  match formOf (← source) (← model) with
+  | .ok f => return f
+  | .error _ => throw (IO.userError "a source without a claim")
+
+/-- The graph that the states of a claim are about: the source, or its normal form. -/
+def input : IO Surface.Graph := do
+  match ← form with
+  | .handled n => return n.graph
+  | _ => source
+
+def context : IO F0.V11.Context := do
+  match F0.V11.readC (← input) (← model) with
+  | .ok c => return c
+  | .error _ => throw (IO.userError "the model has no meaning")
+
+/-- The same scope with its settings at their places in the source. -/
+def settled (s : Scope) : IO Scope := do
+  match ← form with
+  | .handled n =>
+    let some omitted := s.omitted.mapM n.locate | throw (IO.userError "an omitted setting has no place")
+    let some constraints := s.constraints.mapM n.locate | throw (IO.userError "a constraint has no place")
+    return { s with omitted, constraints }
+  | _ => return s
+
+def handlers : IO (Option (List F0.V11.Handle.Binding)) := do
+  match ← form with
+  | .handled n => return some n.bindings
+  | _ => return none
 
 def plan : IO (F0.Loading.Plan × List F0.V11.Filter) := do
   IO.ofExcept (F0.V11.prepare (← input) (← model))
@@ -206,7 +275,7 @@ def asked : IO (Option (List Obligation)) := do
   | .ok xs => return some (xs.map (·.1))
   | .error _ => throw (IO.userError "the requests have no meaning")
 
-/-- The scope that the inputs and the evidence give. -/
+/-- The scope that the inputs and the evidence give, for the graph of `input`. -/
 def claimed : IO Scope := do
   let (plan, filters) ← plan
   match ← asked with
@@ -233,8 +302,19 @@ def eligible (model : String) (filters : List F0.V11.Filter) (a : Option Attempt
 /-! Literals for the statement, each read from the inputs of the job. -/
 
 elab "modelName%" : term => return toExpr (← model)
-elab "contextOf%" : term => return toExpr (← F0.V11.contextFile "graph.json" (← model))
-elab "programOf%" : term => return toExpr (← F0.V11.contextFile "graph.json" (← model)).base
+elab "contextOf%" : term => return toExpr (← context)
+elab "programOf%" : term => return toExpr (← context).base
+elab "normalOf%" : term => do
+  let .handled n ← form | throwError "this model binds no effect"
+  return toExpr n
+/-- What of the source the verdict on the normal form covers. -/
+elab "sourceCoverage%" : term => do
+  let .handled n ← form | throwError "this model binds no effect"
+  let some scope := n.scope (← context).base.scope | throwError "a scope without a place in the source"
+  return toExpr scope
+elab "bindings%" : term => do
+  let some bs ← handlers | throwError "this model binds no effect"
+  return toExpr bs
 /-- `steppedOf% c`: the step properties of the model, over its context `c`. -/
 elab "steppedOf% " c:term : term => do
   let s ← F0.V11.stepContextFile "graph.json" (← model)
@@ -248,7 +328,7 @@ elab "mappedOf% " s:term : term => do
 /-- `placesOf% i n`: where each of the `n` steps from position `i` of the trace goes. A step that
     the model does not allow gets a place that the kernel refuses. -/
 elab "placesOf% " i:num n:num : term => do
-  let p := (← F0.V11.contextFile "graph.json" (← model)).base
+  let p := (← context).base
   let tr := ((← F0.V11.certificate "cert.json").states.drop i.getNat).take (n.getNat + 1)
   return toExpr <| (tr.zip tr.tail).map fun (w, v) => match p.look v with
     | .ok (ws, _) => (ws.findIdx? (w.same ·)).getD ws.length
@@ -259,8 +339,70 @@ elab "listing%" : term => return toExpr (← steps)
 elab "standings%" : term => do
   let some os ← asked | throwError "this claim lists no requests"
   return toExpr (os.map RefineStatementV11.Obligation.brief)
-elab "scope%" : term => return match (← claimed).omitted with
+private def scopeExpr : List Setting → Expr
   | [] => mkConst ``SourceDraft.Scope.Full
   | x :: xs => mkApp2 (mkConst ``SourceDraft.Scope.Projected) (toExpr x) (toExpr xs)
+elab "scope%" : term => return scopeExpr (← claimed).omitted
+/-- The scope and the constraints at their places in the source. -/
+elab "sourceScope%" : term => return scopeExpr (← settled (← claimed)).omitted
+elab "sourceSlots%" : term => return toExpr (← settled (← claimed)).constraints
+
+/-! ## Models without states
+
+Their jobs have a packet, a plan and a statement of their own. Nothing above is about them but `source`, `model` and
+`form`. -/
+
+def assumed : IO F0.V11.AssumeContext := do
+  let .assumptions c ← form | throw (IO.userError "this model has states")
+  return c
+
+/-- What was found and how it is proved, which nothing trusts. -/
+def foundPieces : IO F0.V11.Piece.Found := F0.V11.Piece.foundFile "assume.json"
+
+/-- The outcome that a proof of these pieces would show. -/
+def assumeOutcome : IO F0.V11.AssumeOutcome := do IO.ofExcept (← foundPieces).out
+
+/-- `checked`, or the place in the list of the first assumption that is not true. -/
+instance : ToJson F0.V11.AssumeOutcome where
+  toJson
+    | .assumptionsChecked => "checked"
+    | .assumptionFalse i => .mkObj [("false", i)]
+    | .assumptionFault i => .mkObj [("undefined", i)]
+
+structure AssumePacket where
+  model : String
+  semantics : String
+  strategy : String
+  assumptions : List (F0.V11.Occurrence × String)
+  omitted : List Setting
+  outcome : F0.V11.AssumeOutcome
+
+instance : ToJson AssumePacket where
+  toJson p := .mkObj [("model",p.model), ("semantics",p.semantics), ("strategy",p.strategy),
+    ("assumptions",toJson (p.assumptions.map fun (at_, name) =>
+      Json.mkObj [("position",at_.position), ("index",at_.index), ("name",name)])),
+    ("omitted",toJson p.omitted), ("outcome",toJson p.outcome)]
+
+/-- The packet that the inputs and an outcome give. -/
+def assumePacket (out : F0.V11.AssumeOutcome) : IO AssumePacket := do
+  let c ← assumed
+  return ⟨← model,"v1.1","assumptions",c.assumptions.map AssumeStatementV11.entry,AssumeStatementV11.uncovered c,out⟩
+
+elab "assumedOf%" : term => return toExpr (← assumed)
+elab "assumptions%" : term => return toExpr ((← assumed).assumptions.map AssumeStatementV11.entry)
+elab "uncovered%" : term => return toExpr (AssumeStatementV11.uncovered (← assumed))
+elab "assumeOutcome%" : term => return match ← assumeOutcome with
+  | .assumptionsChecked => mkConst ``F0.V11.AssumeOutcome.assumptionsChecked
+  | .assumptionFalse i => mkApp (mkConst ``F0.V11.AssumeOutcome.assumptionFalse) (toExpr i)
+  | .assumptionFault i => mkApp (mkConst ``F0.V11.AssumeOutcome.assumptionFault) (toExpr i)
+/-- What the assumption at place `i` comes to, by the pieces. -/
+elab "comesTo% " i:num : term => do
+  return (← F0.V11.Piece.asserted `Job.context (← assumed) (← foundPieces) i.getNat).2.2
+/-- The proof of that, from `Job.leaf0` and so on. -/
+elab "answered% " i:num : term => do
+  F0.V11.Piece.answered `Job.context (← assumed) (← foundPieces) i.getNat
+/-- Theorems for the leaves from `first` up to and without `last`. -/
+elab "leaves% " first:num last:num : command => Elab.Command.liftCoreM do
+  F0.V11.Piece.leaves `Job.context (← assumed) (← foundPieces) first.getNat last.getNat
 
 end Report
