@@ -314,19 +314,24 @@ class HostedWorkflow(unittest.TestCase):
         workflow = ROOT / ".github/workflows/strict-acceptance.yml"
         doc = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e",
                           "puts JSON.generate(YAML.safe_load(File.read(ARGV.first)))", str(workflow)]))
-        patterns = doc.get("on", doc.get("true"))["pull_request"]["paths"]
+        events = doc.get("on", doc.get("true"))
+        self.assertIn("pull_request", events)
+        filter_step = next(s for s in doc["jobs"]["changes"]["steps"] if s.get("id") == "filter")
+        script = filter_step["run"]
         stage = ROOT / "formal/experimental/f0029"
         modules = (stage / "rust-search.modules").read_text().split() + (stage / "rust-proof.modules").read_text().split()
         roots = {m.split(".")[0] for m in modules if "." in m and not m.startswith("CertifiedRun.")}
         roots.update(["experimental", "TypedTLA"])
-        uncovered = sorted(root for root in roots if f"formal/{root}/**" not in patterns and "formal/**" not in patterns)
+        uncovered = sorted(root for root in roots if f"formal/{root}" not in script)
         self.assertEqual(uncovered, [], "installed checker sources outside trigger")
+        self.assertIn(":(exclude)formal/experimental/f0", script)
+        self.assertIn(":(exclude)spock/crates/spock/src/source_certificate.rs", script)
         for name in ["build", "verify", "aggregate"]:
             job = doc["jobs"][name]
             self.assertEqual(job["runs-on"], "ubuntu-24.04")
             self.assertLessEqual(job["timeout-minutes"], 210)
-        self.assertEqual(doc["jobs"]["aggregate"]["if"], "always()")
-        self.assertEqual(set(doc["jobs"]["aggregate"]["needs"]), {"build", "verify"})
+        self.assertEqual(doc["jobs"]["aggregate"]["if"], "always() && needs.changes.outputs.run == 'true'")
+        self.assertEqual(set(doc["jobs"]["aggregate"]["needs"]), {"changes", "build", "verify"})
 
 
 class Transport(unittest.TestCase):

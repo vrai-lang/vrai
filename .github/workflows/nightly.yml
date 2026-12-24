@@ -62,6 +62,23 @@ jobs:
     permissions: *scan-permissions
     uses: ./.github/workflows/contracts.yml
 
+  spock-perf:
+    if: ${{ !inputs.rules_only }}
+    permissions: *scan-permissions
+    uses: ./.github/workflows/spock-perf.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+
+  b3:
+    if: ${{ !inputs.rules_only }}
+    permissions: *scan-permissions
+    uses: ./.github/workflows/b3.yml
+
+  strict-acceptance:
+    if: ${{ !inputs.rules_only }}
+    permissions: *scan-permissions
+    uses: ./.github/workflows/strict-acceptance.yml
+
   rule-plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -158,7 +175,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [spock, spockir, discipline, tlc-certificates, contracts, rule-plan, rule-mutation]
+    needs: [spock, spockir, discipline, tlc-certificates, contracts, spock-perf, b3, strict-acceptance, rule-plan, rule-mutation]
     permissions:
       actions: read
       contents: read
