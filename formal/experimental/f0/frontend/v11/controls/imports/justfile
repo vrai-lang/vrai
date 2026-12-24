@@ -1,0 +1,25 @@
+# Imports, shared handlers and split-file generic functions, beside ../../justfile. Absolute paths: `build` and `out`
+# are directories to create, `lean` is stock Lean 4.37.0, `dump` is surface_ast_dump.
+
+rust := "../../../../../../../spock"
+narrow := "spock_types/experimental-struct-lets,spock_types/experimental-action-guards,spock_types/experimental-predicate-patterns"
+
+# Compile the modules of this lane and everything they import, warnings as errors.
+build build lean:
+    python3 -B ../../build.py "{{build}}" "{{lean}}" V11Audit V11Refuse CanonicalQuote V11LinkImportsQuote V11LinkImportsSearch V11LinkImportsCert V11ElabPredicate V11ComposeQuote V11ComposeSearch ComposeStatementV11
+
+# Search every model, compile and audit the theorems, and break the sources in turn. `engines` are the Rust engine with
+# experimental-upstream and the one of `engine`, in this order. Observed evidence, never a verdict.
+controls build out lean dump *engines:
+    python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{engines}}
+
+# The Rust engine with the three narrow features alone. ../generic/justfile has the one with all of upstream.
+engine target:
+    cd {{rust}} && CARGO_TARGET_DIR="{{target}}" cargo +1.97 build --locked --profile gate -p spock-cli --bin spock --features {{narrow}}
+
+# The tests of spock_types without features, with each narrow one alone, and with all of upstream.
+rust target:
+    cd {{rust}} && for f in "" experimental-struct-lets experimental-action-guards experimental-predicate-patterns experimental-upstream; do \
+        echo "features: ${f:-none}"; \
+        CARGO_TARGET_DIR="{{target}}" cargo +1.97 test --locked -p spock_types --features "$f" || exit 1; \
+    done

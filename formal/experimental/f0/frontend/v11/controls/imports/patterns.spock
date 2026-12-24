@@ -1,0 +1,41 @@
+// Predicates in formulas that take the states apart, and an action whose arms have guards. The function by_hand says
+// the same as the predicate.
+
+type Kind = | Small(Int) | Big(Int);
+
+struct State { at_: Int, box: (Int, Kind) }
+
+impl State {
+    action init() -> State { State { at_: 0, box: (1, Kind::Small(2)) } }
+
+    // The first arm whose guard holds is taken. The last guard is asked only where the others are false.
+    action step(self) -> State {
+        let (n, kind) = self.box;
+        match kind {
+            Kind::Small(x) if x > n => State { at_: 1, box: (n + 1, Kind::Small(x)) },
+            Kind::Small(x) if x == n => State { at_: 2, box: (n, Kind::Big(x)) },
+            Kind::Small(_) => State { ..self, at_: 9 },
+            Kind::Big(x) if x > 3 => State { at_: 3, box: (0, Kind::Small(2)) },
+            Kind::Big(x) if 6 / (x - 1) > 3 => State { at_: 4, box: (n, Kind::Big(x + 1)) },
+            Kind::Big(x) => State { at_: 5, box: (n, Kind::Big(x + 1)) },
+        }
+    }
+
+    fn moves() -> Temporal {
+        all k in 0..=5 {
+            always(fn(State { at_, box: (n, _) }, State { at_: to, box: (m, _) }: State) {
+                at_ == k ==> to <= k + 2 && m <= n + 1 || to == 0
+            })
+        }
+    }
+
+    fn within(self) -> Bool { self.at_ <= 5 }
+    fn below(self) -> Bool { self.at_ <= 4 }
+}
+
+fn by_hand(a: State, b: State, k: Int) -> Bool {
+    a.at_ == k ==> b.at_ <= k + 2 && b.box.0 <= a.box.0 + 1 || b.at_ == 0
+}
+
+model guarded { init = State::init; next = State::step; invariants = [State::within]; properties = [State::moves]; }
+model falls { init = State::init; next = State::step; invariants = [State::within, State::below]; }
