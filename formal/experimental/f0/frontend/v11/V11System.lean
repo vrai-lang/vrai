@@ -199,6 +199,28 @@ def functionNamed (env : Env) (owner name : String) : M Nat :=
     | _ => throw (.frame "predicate signature")
   | none => throw (.name name)
 
+/-- The two settings that cut the search. A `state` constraint judges one state, and a `step`
+constraint judges a pair, the source first. -/
+inductive FilterKind where
+  | state
+  | step
+  deriving DecidableEq
+
+/-- The predicate that a constraint names, by its place in the function table. For a step it is
+exactly `fn(self, State) -> Bool`, where `self` is the source. -/
+def predicateNamed (env : Env) (owner name : String) : FilterKind → M Nat
+  | .state => functionNamed env owner name
+  | .step => match callable env.funcs owner name with
+    | some (i, f) => do
+      let some d := declAt env owner | throw (.name owner)
+      let [.mk _ t _] := f.params | throw (.frame "step predicate signature")
+      unless f.selfParam.any (·.mode == .move) && sameTy depth (← typeOf { env with owner } depth t) (.data d) do
+        throw (.frame "step predicate signature")
+      match ← result env owner f with
+      | .bool => pure i
+      | _ => throw (.frame "step predicate signature")
+    | none => throw (.name name)
+
 def ofRes {α} : Res α → M α
   | .ok a => pure a
   | .gap g => throw g
@@ -249,14 +271,26 @@ def environment (items : List Item) (es : List ModelEntry) : Load (List Given ×
   let env ← constants gs.length env gs
   pure (gs, env)
 
+/-- The entries that the loader reads. Refinement requests are read from the plan. -/
+def entriesOf (model : ModelItem) : List ModelEntry :=
+  model.entries.filter fun | .refines .. => false | _ => true
+
+/-- A `test` tells a driver how to run a model against an implementation. It is no declaration that a
+model could use, and no setting of one. -/
+def isTest : Item → Bool
+  | .test _ => true
+  | _ => false
+
 /-- Load a model, and compile further predicates of its state into the same function table. The
-result gives their indices in order. `extra` has the names a model lists as constraints. -/
-def loadWith (plan : Loading.Plan) (m : String) (extra : List String) :
+result gives their indices in order. `extra` has the constraints a model lists, by kind and name. -/
+def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × String)) :
     Load (Program × List Nat) := do
-  let (_, items) ← Load.of (ofRes (SourceSem.entryItems plan.view.graph))
+  let (_, all) ← Load.of (ofRes (SourceSem.entryItems plan.view.graph))
+  -- The plan keeps every item, so a claim is still about the graph as written.
+  let items := all.filter (!isTest ·)
   Load.of (ofRes (SourceSem.itemsRead items))
   let model ← Load.of (ofRes (SourceSem.selectModel m items))
-  let es := model.entries.filter fun | .refines .. => false | _ => true
+  let es := entriesOf model
   Load.of (ofRes (SourceSem.entriesRead (es.filter (!isTerminal ·))))
   let (gs, env) ← environment items es
   let defs ← Load.of (defsOf env)
@@ -302,7 +336,7 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List String) :
       | some (i, _) => pure i
       | none => throw (.name f.text)
     | _ => throw (.frame "refinement map")
-  let more ← Load.of (extra.mapM (functionNamed env owner))
+  let more ← Load.of (extra.mapM fun (kind, name) => predicateNamed env owner name kind)
   let linked ← Load.of <|
     link env ([(true, init), (true, next)] ++
       (asms ++ invs ++ terminal.toList ++ maps ++ more).map (false, ·))

@@ -1,0 +1,52 @@
+// A source with its own struct `Rational`. It has no built-in rationals: 2/4 is not 1/2 here, and a
+// set may hold these.
+
+struct Rational {
+    num: Int,
+    den: Int,
+}
+
+const HALF: Rational = Rational { num: 1, den: 2 };
+
+impl Rational {
+    fn twice(self) -> Rational {
+        Rational { num: self.num * 2, den: self.den }
+    }
+}
+
+struct State {
+    sum: Rational,
+    seen: Set<Rational>,
+}
+
+impl State {
+    action init() -> State {
+        State { sum: HALF, seen: {HALF} }
+    }
+
+    action next(self) -> State {
+        require self.sum.num < 4;
+        let more = self.sum.twice();
+        Self { sum: more, seen: self.seen | {more} }
+    }
+
+    fn fixed(self) -> Bool {
+        self.sum.den == 2
+    }
+
+    fn structural(self) -> Bool {
+        Rational { num: 2, den: 4 } != HALF && self.sum in self.seen
+    }
+
+    fn small(self) -> Bool {
+        self.sum.num < 4
+    }
+
+    fn reduced(self) -> Bool {
+        self.sum != Rational { num: 2, den: 2 }
+    }
+}
+
+model halves { init = State::init; next = State::next; invariants = [State::fixed, State::structural]; deadlock = false; }
+model too_big { init = State::init; next = State::next; invariants = [State::small]; deadlock = false; }
+model not_one { init = State::init; next = State::next; invariants = [State::reduced]; deadlock = false; }

@@ -3,7 +3,7 @@
 
 # Compile the v1.1 modules and everything they import, warnings as errors.
 build build lean:
-    python3 -B build.py "{{build}}" "{{lean}}" V11Search V11Audit V11Refuse CanonicalQuote SourceStatementV11
+    python3 -B build.py "{{build}}" "{{lean}}" V11Search V11Audit V11Refuse V11LinkGate CanonicalQuote SourceStatementV11
 
 # Search, prove and audit all 294 identities. Writes OUT/v11_coverage.tsv.
 prove build out lean dump spock:
@@ -16,6 +16,10 @@ prove-some build out lean dump spock +models:
 # Break every rule, certificate field and audit check in turn.
 controls build out lean dump:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# Compare the two linkers on every model of the corpus. Observed evidence.
+links build out lean dump:
+    python3 -B link_gate.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
 
 # Compare the search with the Rust engine at the edges of the language. Observed evidence.
 edges build out lean dump spock:
@@ -33,6 +37,11 @@ pins-test:
 # Since commit BASE, one lane changed only files under these paths, from the repository root.
 owned base +paths:
     python3 -B pins.py "{{base}}" {{paths}}
+
+# The files that give a claim its meaning are those of statement_v11/p1.json, and of this build.
+# With `--write`, write that list.
+p1 build *write:
+    python3 -B p1.py "{{build}}" {{write}}
 
 # Compare a ledger with the Rust engine. Observed evidence, never a verdict.
 differential ledger spock:

@@ -1,0 +1,177 @@
+// Step constraints. 4 is reached from 1, from 2 and from 3, so a constraint can admit one step to it,
+// exclude another and fault on the third. V11Controls.lean also puts predicates in force that no
+// model here sets. The Rust engine and the v1.1 search must agree wherever both have a verdict: see
+// edges.py.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    // 4 is reached from 1, from 2 and from 3, and steps to itself.
+    action fan(self) -> State {
+        any y in self.after() { State { x: y } }
+    }
+
+    fn after(self) -> Set<Int> {
+        if self.x == 0 { {1, 2, 3} } else { {4} }
+    }
+
+    fn small(self) -> Bool {
+        self.x <= 4
+    }
+
+    fn below_four(self) -> Bool {
+        self.x < 4
+    }
+
+    fn rises(self, next: State) -> Bool {
+        self.x <= next.x
+    }
+
+    fn not_from_two(self, next: State) -> Bool {
+        self.x != 2 || next.x != 4
+    }
+
+    fn never_four(self, next: State) -> Bool {
+        next.x != 4
+    }
+
+    // Divides by zero on the step from 3 to 4, and only there.
+    fn faults_from_three(self, next: State) -> Bool {
+        self.x != 3 || 10 / (next.x - 4) == 0
+    }
+
+    fn falls(self, next: State) -> Bool {
+        self.x >= next.x
+    }
+
+    // Divides by zero on every step from a state to itself. The engine never asks about those.
+    fn faults_on_a_stutter(self, next: State) -> Bool {
+        10 / (next.x - self.x) > 0
+    }
+
+    // Goes from 0 to 1, and stops there.
+    action once(self) -> State {
+        require self.x == 0;
+        State { x: 1 }
+    }
+
+    // Each of these has another signature than a step constraint.
+    fn level(self, next: State) -> Int {
+        next.x
+    }
+
+    fn above(self, next: Int) -> Bool {
+        self.x < next
+    }
+
+    fn between(self, low: State, high: State) -> Bool {
+        low.x < high.x
+    }
+
+    fn lent(&self, next: State) -> Bool {
+        self.x <= next.x
+    }
+
+    fn pair(low: State, high: State) -> Bool {
+        low.x <= high.x
+    }
+
+    action jump(self, next: State) -> State {
+        next
+    }
+}
+
+// Holds.
+model fan {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::small];
+}
+
+model fan_bad {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::below_four];
+}
+
+model rising {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::small];
+    step_constraints = [State::rises];
+}
+
+// If the source and the target changed places, this would admit every step.
+model falling {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::small];
+    step_constraints = [State::falls];
+}
+
+model one_way {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::small];
+    step_constraints = [State::not_from_two];
+}
+
+// The two settings in either order. Each keeps its list, repeated entries too.
+model both {
+    init = State::zero;
+    next = State::fan;
+    constraints = [State::small, State::below_four, State::small];
+    invariants = [State::small];
+    step_constraints = [State::faults_from_three, State::rises, State::rises];
+}
+
+model both_turned {
+    step_constraints = [State::rises, State::faults_from_three];
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::small];
+    constraints = [State::below_four];
+}
+
+// The step to 4 is excluded from everywhere, and 4 breaks the invariant.
+model hides {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::below_four];
+    step_constraints = [State::never_four];
+}
+
+// The trace to 4 passes the constraint.
+model reaches {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::below_four];
+    step_constraints = [State::rises];
+}
+
+model faulting {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::small];
+    step_constraints = [State::faults_from_three];
+}
+
+model stutters {
+    init = State::zero;
+    next = State::fan;
+    invariants = [State::small];
+    step_constraints = [State::faults_on_a_stutter];
+}
+
+model stuck {
+    init = State::zero;
+    next = State::once;
+    invariants = [State::small];
+    step_constraints = [State::rises];
+}

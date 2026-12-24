@@ -3,7 +3,7 @@
 A second, wider semantics for surface graphs, beside v1.0. It is experimental
 and unsigned. It is the only v1.1 evaluator: it replaced the separate one for
 state constraints, which was in `../constraints`. Here v1.0 means the current reader, v1.0.1, whose linker v1.1
-shares. No v1.0 file changes, and no v1.0 receipt or policy accepts a v1.1
+asks first. No v1.0 file changes, and no v1.0 receipt or policy accepts a v1.1
 certificate.
 
 The [ledger](v11_coverage.tsv) covers all 294 identities. **199 have a
@@ -44,24 +44,30 @@ for its ghost fields, and `order_pipeline.spock` for a struct pattern in a
 2. `V11Core.lean` evaluates the core with fuel. A step is a list of
    successors, a fault, or a gap. `V11Value.lean` has the values and proves
    that their order is total, so sets and tables have one form each.
-3. `V11Admit.lean` decides which models are read, and which settings a claim
+3. `V11Link.lean` joins the files of a source. The v1.0 linker decides whenever
+   it can (`link_prior`), and a [second one](#the-second-linker) reads what it
+   refuses.
+4. `V11Admit.lean` decides which models are read, and which settings a claim
    must list as omitted. What v1.0 admits, it admits with the same plan
    (`admit_prior`).
-4. `V11System.lean` defines plain safety. `Safe g m scope` says that no
+5. `V11System.lean` defines plain safety. `Safe g m scope` says that no
    reachable state of model `m` in graph `g` fails. `Violation g m scope
    trace failure` says that this trace starts in an initial state and ends in
    this failure. `exclusive` proves that no model has both.
-5. `V11Constrain.lean` reads models with state constraints into the same
-   program and defines `SafeC` and `ViolationC`. Without constraints they are
-   `Safe` and `Violation` (`safe_plain`, `violation_plain`).
-6. `V11Replay.lean` checks certificates: a search tree of states that is
+6. `V11Constrain.lean` reads models with constraints into the same program and
+   defines `SafeC` and `ViolationC`. Without constraints they are `Safe` and
+   `Violation` (`safe_plain`, `violation_plain`). It has meaning only.
+7. `V11Replay.lean` checks certificates: a search tree of states that is
    closed under steps, or a trace. Its theorems turn a check that returns
-   `true` into a claim.
-7. `V11Agree.lean` relates a model's v1.0 and v1.1 meanings. `Agrees` says
+   `true` into a claim. `V11ConstrainCert.lean` does the same for models with
+   constraints. No statement imports either file.
+8. `V11Agree.lean` relates a model's v1.0 and v1.1 meanings. `Agrees` says
    that both have the same starts, steps and failures on everything v1.0
    reaches.
-8. `../statement_v11/SourceStatementV11.lean` is the one statement about a
-   source. Every outcome in the ledger has a proof of its `Claim`.
+9. `../statement_v11/SourceStatementV11.lean` is the one statement about a
+   source. Every outcome in the ledger has a proof of its `Claim`. Of the files
+   here it imports `V11Value`, `V11Core`, `V11Elab`, `V11Link`, `V11Admit`,
+   `V11System` and `V11Constrain`, and `controls` fails if that list grows.
 
 The search (`V11Search.lean`), the reader of engine traces
 (`V11Witness.lean`), the certificate reader (`V11Cert.lean`), the
@@ -72,6 +78,52 @@ A model that is too large to search can still have a counterexample. `prove`
 then asks the Rust engine for a trace, and the kernel replays it step by step.
 The ledger's `source` column says `engine trace` for these. Nothing else in
 the engine's report is used.
+
+## The second linker
+
+The v1.0 linker refuses some sources that the engine reads. Then `Link.resolve`
+reads the graph again. It accepts three things more, and refuses everything else
+as before, with the same words:
+
+- a tuple pattern. In a `let` or a binder its parts are names, `_` and tuples, as
+  in the engine;
+- a pattern inside a pattern, under named fields, `Some` or a positional
+  constructor;
+- one name for a spec and a model of the same file. A refinement and a `spec`
+  setting mean the spec, as in the engine.
+
+A bare constructor is read by the type its position expects. Unlike the v1.0
+linker, this one follows that type into:
+
+- a tuple, a `require let` and the argument of `push` on a sequence, which
+  `tlcmc::graph_7` needs;
+- the arguments of a constructor, as in `Req(Rd { adr })`;
+- the elements of a set or list comprehension, as in `{Rd { adr } for adr: Adr}`,
+  and both sides of `|`, `&`, `-` and `++`;
+- the `elements()` of a sequence.
+
+Both `write_through_cache` models need the last three. A hint only picks among
+constructors of one name: the loader checks all types again, and refuses a
+constructor of another type.
+
+If the linker does not know the type, the constructor must be the only one of its
+name and visible. A name that several types share is refused, as in v1.0. So
+these still need a full path: an argument of a function, or of a constructor that
+is itself written with its type (`Note::One(Black)`), an element of a list
+literal, the left side of `==` or `in`, and anything under a local that hides the
+constructor. `controls/nested.spock` and its edits in `controls.py` hold these
+cases.
+
+Of the 13 models that this linker, step constraints and `Rational` were meant to
+bring in, two still do not load: `ewd998_chan::trace` sets `log`, and the
+`properties` of `internal_memory::live` have a form that is not read.
+
+One decision gives the program and the refinement targets, so both come from the
+same linker. `just links` runs the two linkers on the corpus. On the 156 models
+where the v1.0 linker gives a result, the second gives the same one, with the
+same refinement requests. Another 125 models are single files that v1.0 does not
+link at all. The second linker reads 27 of those, and keeps every declaration as
+it is written.
 
 ## State constraints
 
@@ -92,7 +144,31 @@ engine also reports an excluded state that breaks an invariant. Here such a
 model has neither verdict, which withholds a real counterexample. The search
 prints `hidden` for it.
 
-`step_constraints` is refused, so `tcp::two_peers` is too.
+### Step constraints
+
+A step constraint `fn(self, State) -> Bool` judges a step, with `self` as its
+source. A model may set `constraints`, `step_constraints` or both, in either
+order, and each at most once. An empty list is refused, because a claim could
+not name it. A list keeps its order and its repeated entries, and a claim names
+each entry by its setting and the position of that setting.
+
+- `Context.lets` asks the state constraints about the target first. If one is
+  false, no step constraint is evaluated. A start is no step, so only state
+  constraints judge it.
+- The rules above then hold step by step. A step that is stopped must lead to a
+  state that satisfies the invariants, even if another step reaches that state.
+  A step constraint that faults on one of them leaves the model without a
+  verdict (`unjudged_step`).
+- A closed set of states does not say how each was reached. So the check and
+  the search judge every step again when there are step constraints, and look
+  a known target up at once only when there are none.
+- `Context.constraints` has all constraints in source order. `attached` proves
+  that they are those of the source, and that each runs the function its entry
+  names. With no step constraints, `Context.stepless` gives back the meaning
+  for state constraints alone.
+
+Rust skips a successor equal to its source before it asks the step constraints.
+Here every step is judged, so one that faults on such a step gives no verdict.
 
 ## Terminal states
 
@@ -141,10 +217,16 @@ So a claim says nothing about them, not even that they are well formed.
 - Tables whose key is a tuple of all binders, as in
   `{ (a, b) -> v for a: A, b: B }`.
 - `saturating_add`, `saturating_sub` and `saturating_mul` on fixed widths.
-- A source's own constructor `Ok`, or its own type alias `Char`. The built-in
-  meaning then goes away: a `Result` or `?` beside an own `Ok`, or a character
-  or string beside an own `Char`, is refused where the model reaches it. Rust
-  would decide by the expected type.
+- A source's own constructor `Ok`, its own type alias `Char` or its own struct
+  `Rational`. The built-in meaning then goes away: a `Result` or `?` beside an
+  own `Ok`, a character or string beside an own `Char`, or a decimal,
+  `Rational::new`, `Rational::from_int` or `to_rational` beside an own
+  `Rational`, is refused where the model reaches it. Rust would decide by the
+  expected type. An own `Rational` is a plain struct: `2/4` is not `1/2`, it has
+  no order, and a set may hold it.
+- `test` items beside the models of a single file. They tell a driver how to run
+  a model, so no model reads them. The plan and the claim keep the graph with
+  its tests. In a source of several files both linkers still refuse them.
 - Ghost fields `#x`, and struct patterns that take them apart.
 - Refinement maps are elaborated at load, so a map without a meaning refuses
   the model. The refinement itself is still pending and stays in the scope.
@@ -186,7 +268,7 @@ over it. They stay, and are not proved again.
   pattern in a `let`, ghost fields, `let n: Nat = e?;` where `e` holds an `Int`,
   or a malformed `fairness`.
 - A declaration may not take a built-in name, such as `one_of` or `Result`,
-  except `Ok` and `Char` as described above.
+  except `Ok`, `Char` and `Rational` as described above.
 
 ## Checks
 
@@ -196,11 +278,13 @@ the repository.
 ```sh
 just build BUILD LEAN                      # the modules, warnings as errors
 just controls BUILD OUT LEAN DUMP          # negative controls
+just links BUILD OUT LEAN DUMP             # the two linkers on the corpus
 just prove BUILD OUT LEAN DUMP SPOCK       # all 294 identities, 8 jobs
 just prove-some BUILD OUT LEAN DUMP SPOCK fifo::three_messages lock_hs::two_procs
 just differential v11_coverage.tsv SPOCK   # ledger against the Rust engine
 just edges BUILD OUT LEAN DUMP SPOCK       # small models against the engine
 just pins                                  # nothing pinned or frozen changed
+just p1 BUILD                              # the files a claim rests on, against p1.json
 just manifest OUT                          # hashes of a run
 ```
 
@@ -214,14 +298,16 @@ loads unchanged. A changed source must be refused for the expected reason,
 and the kernel then proves `Silent`: it has no `Safe` and no `Violation` in
 any scope. A changed certificate or engine trace must fail its check or be
 rejected by Lean. `V11Controls.lean` has the ways a constraint could hide a
-failure: an unsatisfiable one, a bad state it excludes, a masked deadlock, and
-evidence borrowed from another model. It has the same for `terminal`: a bad
+failure: an unsatisfiable one, a bad state it excludes, a masked deadlock,
+evidence borrowed from another model, and a step constraint that faults on one
+of several steps to the same state. It shows that a `test` changes no program and
+excuses no failure. It has the same for `terminal`: a bad
 terminal state, a certificate that stops at one, and a program without the
 predicate. It also shows that no claim can leave out an empty list or
 `rankings`. Each is refuted by a theorem.
 
 The corpus does not reach every corner of the language. `edges` runs the
-search and the Rust engine on 262 small models of overflow, division signs,
+search and the Rust engine on 286 small models of overflow, division signs,
 `Nat` boundaries, shadowing, imports, guards, choice, deadlock, terminal states,
 constraints, omitted settings,
 strings, floats and the order of values.

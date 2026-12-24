@@ -1,4 +1,5 @@
 import Canonical
+import V11Link
 
 /-!
 # Admission
@@ -12,7 +13,9 @@ only a setting that no safety claim reads:
 
 Their values are not read, and each is listed among the omissions of the claim, an empty list too.
 `terminal` is no omission. It stays in the graph, and `loadWith` reads it like `deadlock`.
-Everything else passes the v1.0 linker, composition and validator, which are used unchanged.
+Everything else passes the v1.0 composition and validator, which are used unchanged, and the linker
+of `V11Link`, which asks the v1.0 linker first. One linking decision gives the flat graph and the
+refinement targets.
 -/
 
 namespace F0.V11
@@ -45,7 +48,7 @@ def viewOf (base : Graph) (m : String) (es : List ModelEntry) : Graph :=
 
 /-- The plan of a model with entries `es`, of which the loader reads those in `rest` from `base`.
 Every position is the canonical one. -/
-def planOf (g flat : Graph) (m : String) (items : List Item) (es : List ModelEntry)
+def planOf (g : Graph) (linked : Link.Linked) (flat : Graph) (m : String) (items : List Item) (es : List ModelEntry)
     (base : Graph) (rest : List ModelEntry) : Except String Plan := do
   let refs := es.zipIdx.filterMap fun
     | (.refines rs _, i) => some (rs, i)
@@ -54,27 +57,28 @@ def planOf (g flat : Graph) (m : String) (items : List Item) (es : List ModelEnt
     | [] => pure []
     | [(rs, i)] => do
       if rs.isEmpty then throw "empty refinement"
-      let .ok r := Modules.resolve g m | throw "refinement link"
+      let .ok r := linked.result g m | throw "refinement link"
       rs.mapM (obligation items r.specs (← endpoints items es) i)
     | _ => throw "duplicate refinement setting"
   validate items (rest.filter judged)
   return ⟨g, flat, ⟨viewOf base m rest, parts es⟩, pending⟩
 
-/-- The linked and composed graph, its items, and the entries of model `m`. -/
+/-- What the linker decided, the composed graph, its items, and the entries of model `m`. -/
 def canonical (g : Graph) (m : String) :
-    Except String (Graph × List Item × List ModelEntry) := do
-  let flat ← Integrated.models (← Integrated.modules g m) m
+    Except String (Link.Linked × Graph × List Item × List ModelEntry) := do
+  let linked ← Link.link g m
+  let flat ← Integrated.models linked.graph m
   let .ok (_, items) := entryItems flat | throw "unit"
   let .ok model := selectModel m items | throw "selection"
-  return (flat, items, model.entries)
+  return (linked, flat, items, model.entries)
 
 /-- Models without constraints, which the validator refuses. -/
 def admit (g : Graph) (m : String) : Except String Plan :=
   match Loading.prepare g m with
   | .ok p => .ok p
   | .error _ => do
-    let (flat, items, es) ← canonical g m
-    planOf g flat m items es flat es
+    let (linked, flat, items, es) ← canonical g m
+    planOf g linked flat m items es flat es
 
 theorem admit_prior {g m p} (h : Loading.prepare g m = .ok p) : admit g m = .ok p := by
   simp only [admit, h]
@@ -87,7 +91,8 @@ theorem prior_source {g m p} (h : Loading.prepare g m = .ok p) : p.source = g :=
   repeat' first | contradiction | (cases h; rfl) | split at h
 
 /-- Nothing is lost between the entries and the omissions. -/
-theorem planOf_shape {g flat m items es base rest p} (h : planOf g flat m items es base rest = .ok p) :
+theorem planOf_shape {g linked flat m items es base rest p}
+    (h : planOf g linked flat m items es base rest = .ok p) :
     p.source = g ∧ p.canonical = flat ∧ p.view = ⟨viewOf base m rest, parts es⟩ := by
   unfold planOf at h
   simp only [Bind.bind, Except.bind, Pure.pure, Except.pure] at h

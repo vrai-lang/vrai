@@ -29,14 +29,16 @@ partial def traceOf (seen : Seen) (v : V) : List V :=
   | some w => v :: traceOf seen w
   | none => [v]
 
-/-- The new states among `ws` that the constraints admit, or why the search must stop. -/
+/-- The new states among `ws` that the constraints let through, or why the search must stop. A step
+constraint judges the pair, so a target already seen is judged again from this source. -/
 def sift (c : Context) (from_ : Option V) (seen : Seen) (next : List V) :
     List V → Except Found (List V × Seen)
   | [] => .ok (next, seen)
   | w :: ws =>
-    if seen.contains w then sift c from_ seen next ws else
-    match c.base.admits c.filters w with
-    | .ok true => sift c from_ (seen.insert w from_) (w :: next) ws
+    if c.steps.isEmpty && seen.contains w then sift c from_ seen next ws else
+    match c.lets from_ w with
+    | .ok true => if seen.contains w then sift c from_ seen next ws
+      else sift c from_ (seen.insert w from_) (w :: next) ws
     | .ok false => if c.base.sound w then sift c from_ seen next ws
       else .error (.hidden (w :: (from_.map (traceOf seen)).getD []))
     | .fault => .error (.gap (.frame "constraint faults") w)
@@ -123,7 +125,7 @@ def main (args : List String) : IO UInt32 := do
     | .ok c => pure c
     | .error e => IO.println s!"refused\t{describe e}"; return 1
   let p := c.base
-  let at_ := c.filters.map fun k => s!"{k.setting.1}@{k.setting.2}"
+  let at_ := c.constraints.map fun k => s!"{k.source.setting.1}@{k.source.setting.2}"
   unless at_.isEmpty do IO.println s!"constraints\t{String.intercalate "," at_}"
   IO.println s!"scope\t{scopeText p.scope}\t{p.starts.length}"
   -- The runner may stop a long search. It must still learn that the model loads.

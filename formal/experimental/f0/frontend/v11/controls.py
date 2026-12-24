@@ -166,8 +166,12 @@ SOURCES += [
     filters("a constraint that is an action", "constraints = [State::zero];", "constraint signature"),
     filters("two constraint settings", "constraints = [State::small]; constraints = [State::small];",
             "models: F0.Models.Error.duplicateEntry"),
-    filters("a constraint and a step constraint",
-            "constraints = [State::small]; step_constraints = [State::small];", "restricted: step_constraints"),
+    filters("a step constraint of one state",
+            "constraints = [State::small]; step_constraints = [State::small];", "method signature"),
+    filters("a constraint, then an empty list of step constraints",
+            "constraints = [State::small]; step_constraints = [];", "empty step_constraints"),
+    filters("an empty list of constraints, then a step constraint",
+            "constraints = []; step_constraints = [State::small];", "empty constraints"),
     filters("a constraint and a terminal state",
             "constraints = [State::small]; terminal = [State::small];", "terminal path"),
     filters("a constraint and an unknown setting",
@@ -219,6 +223,13 @@ def own_char(name: str, old: str, new: str, why: str) -> tuple:
     return name, CONTROLS / "own_char.spock", "words", old, new, why
 
 
+HALVES = "self.sum.den == 2"
+
+
+def own_rational(name: str, new: str, why: str, old: str = HALVES) -> tuple:
+    return name, CONTROLS / "own_rational.spock", "halves", old, new, why
+
+
 def saturate(name: str, new: str, why: str) -> tuple:
     return name, CONTROLS / "widths.spock", "w42", SATURATE, new, why
 
@@ -236,7 +247,7 @@ SOURCES += [
              "terminal without deadlock"),
     terminal("two terminal settings", "terminal = State::done; terminal = State::done;",
              "models: F0.Models.Error.duplicateEntry"),
-    omitted("an empty list of step constraints", "step_constraints = [];", "restricted: step_constraints"),
+    omitted("an empty list of step constraints", "step_constraints = [];", "empty step_constraints"),
     omitted("an empty list of constraints", "constraints = [];", "empty constraints"),
     omitted("an empty list for an unknown setting", "ranking = [];", "unknown: ranking"),
     omitted("a setting that only simulation reads", "inputs = [];", "unknown: inputs"),
@@ -265,17 +276,220 @@ SOURCES += [
     own_char("the type String beside an own Char", "last: Char,", "last: Char, name: String,", "reserved name"),
     own_char("a struct named Char", "type Char = 0..SIZE;", "struct Char { x: Int }", "reserved name"),
     own_char("a variant type named Char", "type Char = 0..SIZE;", "type Char = | X | Y", "reserved name"),
-    own_char("an own type Rational", "type Char = 0..SIZE;",
+    own_char("an own alias Rational", "type Char = 0..SIZE;",
              "type Char = 0..SIZE;\ntype Rational = 0..SIZE;", "reserved name"),
+    own_char("an own variant type Rational", "type Char = 0..SIZE;",
+             "type Char = 0..SIZE;\ntype Rational = | Half | Whole;", "reserved name"),
+    own_rational("a built-in rational beside an own Rational", "Rational::new(1, 2) == Rational::new(1, 2)",
+                 "reserved name"),
+    own_rational("an Int made rational beside an own Rational", "Rational::from_int(1) == Rational::from_int(1)",
+                 "reserved name"),
+    own_rational("to_rational beside an own Rational", "self.sum.num.to_rational() == self.sum.num.to_rational()",
+                 "reserved name"),
+    own_rational("a decimal beside an own Rational", "0.5 == 0.5", "reserved name"),
+    own_rational("a decimal for an own Rational", "State { sum: 0.5, seen: {HALF} }", "reserved name",
+                 "State { sum: HALF, seen: {HALF} }"),
+    own_rational("a method new of an own Rational", "Rational::new(1).den == 2", "reserved name"),
+    own_rational("rounding an own Rational", "self.sum.floor() == 0", "method"),
+    own_rational("ordering an own Rational", "HALF <= self.sum", "operator"),
+    own_rational("an own Rational that holds a string", 'den: Int,\n    name: String,\n}\n\n'
+                 'const HALF: Rational = Rational { num: 1, den: 2, name: "a" };', "unordered element",
+                 "den: Int,\n}\n\nconst HALF: Rational = Rational { num: 1, den: 2 };"),
+    ("a test instead of a model", CONTROLS / "driven.spock", "steady", "model steady {", "model steadier {",
+     "graph identity"),
+    ("a model with assumptions only", CONTROLS / "driven.spock", "steady",
+     "model steady {\n    init = State::zero;\n    next = State::up;\n    invariants = [State::small];\n"
+     "    deadlock = false;", "fn fits() -> Bool { 1 < 2 }\n\nmodel steady {\n    assumptions = [fits];",
+     "init"),
+    ("a test inside a model", CONTROLS / "driven.spock", "steady", "invariants = [State::small];",
+     "invariants = [State::small]; test = steady_run;", "unknown: test"),
     saturate("saturating arithmetic on an Int", "self.x.saturating_add(5) == 255 &&", "method"),
     saturate("saturating arithmetic on two types", "self.u.saturating_add(self.i) == 255 &&", "type mismatch"),
     saturate("a saturating quotient", "self.u.saturating_div(5) == 255 &&", "method"),
 ]
 
+RISING = ("model rising {\n    init = State::zero;\n    next = State::fan;\n    invariants = [State::small];\n"
+          "    step_constraints = [State::rises];")
+RISES = "fn rises(self, next: State) -> Bool {\n        self.x <= next.x"
+
+
+def step(name: str, setting: str, why: str) -> tuple:
+    return (name, CONTROLS / "stepped.spock", "rising", RISING,
+            RISING.replace("step_constraints = [State::rises];", setting), why)
+
+
+def predicate(name: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / "stepped.spock", "rising", RISES, new, why
+
+
+SOURCES += [
+    step("a step constraint that is no path", "step_constraints = [rises];", "constraint path"),
+    step("no list of step constraints", "step_constraints = State::rises;", "constraints setting"),
+    step("a step constraint of another type", "step_constraints = [Other::rises];", "constraint owner"),
+    step("an unknown step constraint", "step_constraints = [State::climbs];", "missing or ambiguous method"),
+    step("a step constraint that is an action", "step_constraints = [State::jump];", "constraint signature"),
+    step("a step constraint of three states", "step_constraints = [State::between];", "method signature"),
+    step("a step constraint without self", "step_constraints = [State::pair];", "method signature"),
+    step("a step constraint that borrows self", "step_constraints = [State::lent];", "constraint signature"),
+    step("a step constraint that returns an Int", "step_constraints = [State::level];", "constraint signature"),
+    step("a step constraint on an Int", "step_constraints = [State::above];", "step predicate signature"),
+    step("a constraint of two states", "constraints = [State::rises];", "method signature"),
+    step("two step constraint settings", "step_constraints = [State::rises]; step_constraints = [State::rises];",
+         "models: F0.Models.Error.duplicateEntry"),
+    step("a step constraint after a bad one", "step_constraints = [State::rises, State::climbs];",
+         "missing or ambiguous method"),
+    step("an action constraint", "step_constraints = [State::rises]; action_constraints = [State::rises];",
+         "unknown: action_constraints"),
+    predicate("a step constraint without rules",
+              "fn rises(self, next: State) -> Bool {\n        self.x ^ next.x == 0", "operator"),
+    predicate("a step constraint that reads no field of the target",
+              "fn rises(self, next: State) -> Bool {\n        self.x <= next.y", "unknown field"),
+]
+
+CALM = "model calm { spec = before;"
+BOTH = "fn both(self) -> Bool {"
+
+
+def linked(name: str, old: str, new: str, why: str, model: str = "live") -> tuple:
+    return name, CONTROLS / "linked.spock", model, old, new, why
+
+
+def unseen(name: str, body: str, why: str) -> tuple:
+    """One more function in the file. The linker reads it, though no model does."""
+    return linked(name, BOTH, f"fn more(self) -> Bool {{ {body} }}\n    {BOTH}", why)
+
+
+SOURCES += [
+    linked("two specs of one name", "spec before {", "spec live {", "modules: duplicate declaration"),
+    linked("two models of one name", "model filled {", "model live {", "graph identity"),
+    linked("a function with the name of a model", "model filled {",
+           "fn filled(x: Int) -> Int { x }\nmodel filled {", "modules: duplicate declaration"),
+    linked("a function with the name of a spec", "spec before {",
+           "fn before(x: Int) -> Int { x }\nspec before {", "modules: duplicate declaration"),
+    linked("a type with the name of a model", "type Shade =", "type calm = | On\ntype Shade =",
+           "modules: duplicate declaration"),
+    linked("two imports of one name", "{limit, calm}", "{limit, live as limit, calm}", "modules: ambiguous import"),
+    linked("an import with the name of a module", "{limit, calm}", "{limit, calm as parts}",
+           "modules: ambiguous import"),
+    linked("a model is imported", "{limit, calm}", "{limit, calm, alone}", "modules: private model"),
+    linked("an unknown import", "{limit, calm}", "{limit, calm, loud}", "modules: unresolved import name"),
+    linked("an item that no model reads", "type Shade =", "test driven { model = live; }\ntype Shade =",
+           "modules: unsupported declaration"),
+    linked("a refinement of an unknown spec", "refines = [parts::live", "refines = [parts::loud",
+           "modules: unresolved name loud"),
+    linked("a refinement of an imported model", "refines = [parts::live", "refines = [parts::alone",
+           "modules: unresolved name alone"),
+    linked("a refinement of a model", "refines = [parts::live", "refines = [filled",
+           "modules: wrong declaration kind filled"),
+    linked("a refinement of a spec of another state", "refines = [parts::live", "refines = [before", "map signature"),
+    linked("a model that runs a model", CALM, "model calm { spec = filled;", "modules: expected spec", "calm"),
+    linked("an inner constructor of another type", "Held { color: Black, .. } => true",
+           "Held { color: Grey, .. } => true", "constructor of another type"),
+    linked("an inner constructor that no type has", "Held { color: Black, .. } => true",
+           "Held { color: Red, .. } => true", "modules: unresolved name Red"),
+    linked("an inner pattern for an unknown field", "Held { color: Black, .. } => true",
+           "Held { hue: Black, .. } => true", "modules: unknown pattern field"),
+    linked("an inner pattern leaves one case out", "Held { color: White, at } => at > 0,\n", "",
+           "match is not exhaustive"),
+    unseen("a shared constructor in a tuple", "match (Shade::Grey, 0) { (Black, _) => true, _ => false }",
+           "modules: ambiguous constructor Black"),
+    unseen("a name bound twice in a tuple", "let (a, a) = self.pair; a > 0", "modules: repeated binder"),
+    unseen("a name bound twice at two depths",
+           "match self.box { Full(Held { at, .. }, at) => true, _ => false }", "modules: repeated binder"),
+    unseen("a local spelled like a constructor", "let (Black, b) = self.pair; b > 0", "modules: ambiguous name Black"),
+    unseen("a let that may not match", "let (0, b) = self.pair; b > 0", "modules: unsupported destructuring"),
+    unseen("a let that takes a constructor apart", "let Full(a, b) = self.box; true",
+           "modules: unsupported destructuring"),
+    unseen("None in a tuple", "match self.pair { (None, _) => true, _ => false }", "modules: expected Option"),
+    unseen("a local outside its arm", "match self.pair { (a, 1) => true, (_, b) => a > 0 }",
+           "modules: unresolved name a"),
+    unseen("a local in its own initializer", "let (a, b) = (a, 1); b > 0", "modules: unresolved name a"),
+]
+
+
+
+def queued(name: str, old: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / "queued.spock", "steady", old, new, why
+
+
+TAKES = "require let (n, Black) = self.queue.head();"
+SOURCES += [
+    queued("a push of a constructor of another type", "self.queue.push((1, Black))", "self.queue.push((1, Grey))",
+           "element type"),
+    queued("a push with the components turned round", "self.queue.push((1, Black))", "self.queue.push((Black, 1))",
+           "modules: ambiguous constructor Black"),
+    queued("a push of three components", "self.queue.push((1, Black))", "self.queue.push((1, 1, Black))",
+           "modules: ambiguous constructor Black"),
+    queued("a shared constructor in an appended list", "self.queue.push((1, Black))", "self.queue ++ [(1, Black)]",
+           "modules: ambiguous constructor Black"),
+    queued("a shared constructor beside an index", TAKES, "require let (n, Black) = self.queue[0];",
+           "modules: ambiguous constructor Black"),
+    queued("a require let with the components turned round", TAKES, "require let (Black, n) = self.queue.head();",
+           "modules: ambiguous constructor Black"),
+    queued("a require let that takes another type apart", TAKES,
+           "require let (n, Grey) = self.queue.head();", "constructor of another type"),
+    queued("a require let that binds a name twice", TAKES, "require let (n, n) = self.queue.head();",
+           "modules: repeated binder"),
+    queued("a require let that reads its own name", TAKES, "require let (n, Black) = (n, self.queue.head().1);",
+           "modules: unresolved name n"),
+    queued("a require let of Some from no Option", "at }) = self.last;", "at }) = self.queue;",
+           "modules: expected Option"),
+    queued("a local that hides the queue", TAKES,
+           "let queue = 1;\n        require let (n, Black) = queue.head();", "modules: ambiguous constructor Black"),
+]
+
+
+
+def nested(name: str, old: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / "nested.spock", "steady", old, new, why
+
+
+def aside(name: str, body: str, why: str) -> tuple:
+    """One more function in the file. The linker reads it, though no model does."""
+    return nested(name, "fn dark() ->", f"fn same(c: parts::Color) -> parts::Color {{ c }}\n{body}\nfn dark() ->", why)
+
+
+BLACK = "modules: ambiguous constructor Black"
+ONE = "note: One(Black), last"
+SOURCES += [
+    # The arguments of a constructor.
+    nested("an argument of another type", ONE, "note: One(Grey), last", "type mismatch"),
+    nested("the arguments turned round", "note: Both(Black, White), last", "note: Both(White, Black), last",
+           "modules: unresolved name White"),
+    nested("one argument too many", ONE, "note: One(White, Black), last", BLACK),
+    nested("an argument under a qualified constructor", ONE, "note: Note::One(Black), last", BLACK),
+    aside("an argument of a function", "fn more() -> Bool { same(Black) == parts::Color::White }", BLACK),
+    aside("an argument under a local with the name of a constructor",
+          "fn more(One: Int) -> Note { One(Black) }", BLACK),
+    # The elements of a set or a list, and the set operators.
+    nested("an element of another type", "{Held { color: Black, at } for", "{Held { color: Grey, at } for",
+           "type mismatch"),
+    aside("elements that nothing expects", "fn more() -> Bool { {Black for k in {0}}.len() == 1 }", BLACK),
+    aside("elements of a list where a set is expected",
+          "fn more() -> Set<parts::Color> { [Black for k in [0]] }", BLACK),
+    aside("the condition of a comprehension",
+          "fn more() -> Set<parts::Color> { {White for k in {0} if {Black}.len() == k} }", BLACK),
+    nested("a set operator with another type", "self.seen | {Black}", "self.seen | {Grey}", "type mismatch"),
+    nested("a set operator that nothing expects", "exists c in self.seen { c == Black },", "(self.seen - {Black}).is_empty(),",
+           BLACK),
+    # The elements of a sequence.
+    nested("the elements of a sequence turned round", "(c == Black) == (s == Grey)", "(c == Grey) == (s == Black)",
+           "operand types"),
+    nested("the elements of an unknown sequence", "all (c, s) in self.log.elements()",
+           "all (c, s) in (self.log ++ self.log).elements()", BLACK),
+    nested("the elements of a set", "all (c, s) in self.log.elements()", "all (c, s) in {self.log.head()}.elements()",
+           BLACK),
+    aside("the elements that a struct's own method gives",
+          "struct Crate { s: Shade }\nimpl Crate { fn elements(self) -> Set<Shade> { {self.s} } }\n"
+          "fn more(b: Crate) -> Bool { exists c in b.elements() { c == Black } }", BLACK),
+]
+
 # More models that the run must prove unchanged.
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
-                 *(("omitted", m) for m in ("fair", "ranked", "unlogged"))]
+                 *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
+                 ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
+                 *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
 RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set budget"),
@@ -305,7 +519,15 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         ("own_ok", "not_ok", "violation", ["false", 0]), ("own_ok", "answered", "violation", ["false", 0]),
         ("own_char", "large_letter", "violation", ["false", 1]),
         ("own_char", "leaves", "violation", ["false", 0]),
+        ("own_rational", "too_big", "violation", ["false", 0]),
+        ("own_rational", "not_one", "violation", ["false", 0]),
+        ("driven", "climbs", "violation", ["false", 0]),
+        ("queued", "taken", "violation", ["false", 0]),
+        ("nested", "logged", "violation", ["false", 0]), ("nested", "dropped", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
+        ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
+        ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),
+        ("linked", "theirs", "violation", ["deadlock"]),
         ("texts", "melt", "loads", "inexact float"),
         *(("texts", m, "violation", ["false", 0]) for m in ("lengths_bad", "marks_bad", "heats_bad",
                                                            "heats_equal_bad", "grids_bad")),
@@ -350,7 +572,8 @@ def graph(d: Path, source: Path, text: str) -> None:
     """Export a source with the files it uses beside it."""
     src = d / "src/spock/specs"
     src.mkdir(parents=True)
-    for path in [CONTROLS / "labels.spock"] if source.parent == CONTROLS else SPECS.glob("*.spock"):
+    beside = [CONTROLS / f"{m}.spock" for m in ("labels", "parts")]
+    for path in beside if source.parent == CONTROLS else SPECS.glob("*.spock"):
         shutil.copy(path, src)
     (src / source.name).write_text(text)
     data = subprocess.run([DUMP, f"spock/specs/{source.name}"], cwd=d / "src",
@@ -474,7 +697,7 @@ def theorems() -> list[tuple[str, str, str]]:
     """Compile V11Controls.lean on fresh exports, and audit every theorem in it."""
     d = OUT / "theorems"
     d.mkdir()
-    for name in ("constrained", "nat", "terminal", "omitted"):
+    for name in ("constrained", "nat", "terminal", "omitted", "stepped", "linked", "driven"):
         data = subprocess.run([DUMP, f"controls/{name}.spock"], cwd=HERE, capture_output=True, check=True).stdout
         (d / f"{name}.json").write_bytes(data)
     text = (HERE / "V11Controls.lean").read_text()
@@ -487,6 +710,65 @@ def theorems() -> list[tuple[str, str, str]]:
     seen = set(re.findall(r"AUDIT F0\.V11\.Controls\.(\w+): .* legacy 0/0, search 0/0", out))
     return [(f"theorem: {n}", "ok" if code == 0 and n in seen else "FAILED", "audited" if n in seen else out[:200])
             for n in names if not n.endswith("Bound")]
+
+
+# The modules of this directory that give a claim its meaning. None of them checks a certificate.
+MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain"]
+
+
+def statement() -> list[tuple[str, str, str]]:
+    """The statement rests on no proof checker, and the check notices one that is added."""
+    d = OUT / "statement"
+    d.mkdir()
+    allowed = ", ".join(f"`{m}" for m in MEANING)
+
+    def check(name: str, extra: str = "") -> tuple[int, str]:
+        return lean(d, name, f"""import SourceStatementV11
+{extra}import Lean.Elab.Command
+open Lean
+run_cmd
+  let more := (← getEnv).header.moduleNames.filter fun m =>
+    "V11".isPrefixOf m.toString && !([{allowed}] : List Name).contains m
+  unless more.isEmpty do throwError "the statement rests on {{more}}"
+  if (← getEnv).contains `F0.V11.Tree then throwError "the statement knows certificates"
+""")
+
+    def lookups(name: str, root: str) -> tuple[int, str]:
+        """The pinned walk finds a name by its spelling. `root` must not reach that part of it."""
+        return lean(d, name, f"""import V11Link
+import Lean.Elab.Command
+open Lean
+run_cmd
+  let env ← getEnv
+  let pinned := ["resolve", "scopes", "scope", "edge", "pattern", "walk", "walker", "collectTypes", "Scope.symbol",
+    "Scope.path", "Scope.typePath", "Scope.valuePath", "Scope.setting", "Scope.function", "Scope.fields",
+    "Scope.ctor", "Walker.binders", "Walker.visitBlock", "Walker.visitType", "Walker.kind"].map fun s =>
+      s.splitOn "." |>.foldl Name.str `F0.Modules
+  for n in pinned do unless env.contains n do throwError "no {{n}}"
+  let mut todo := [``{root}]
+  let mut seen : NameSet := {{}}
+  while !todo.isEmpty do
+    let n :: rest := todo | break
+    todo := rest
+    if seen.contains n then continue
+    seen := seen.insert n
+    if pinned.contains n then throwError "looks names up by {{n}}"
+    if let some c := env.find? n then
+      todo := c.getUsedConstantsAsSet.toList.filter (fun n => [`F0, `Frontend].any (·.isPrefixOf n)) ++ todo
+""")
+
+    code, out = check("Statement")
+    rows = [("the statement rests on no proof checker", "ok" if code == 0 else "FAILED", line(out, "rests on"))]
+    code, out = lookups("Lookups", "F0.V11.Link.resolve")
+    rows.append(("the fallback linker keeps to its own lookups", "ok" if code == 0 else "FAILED", line(out, "looks")))
+    code, out = lookups("PinnedLookups", "F0.V11.Link.link")
+    rows.append(("the pinned linker does not", "ok" if code and "looks names up by" in out else "FAILED",
+                 line(out, "looks")))
+    for module in ("V11Replay", "V11ConstrainCert", "V11Search"):
+        code, out = check(f"With{module}", f"import {module}\n")
+        seen = "the statement rests on" in out and module in out
+        rows.append((f"the statement with {module}", "ok" if code and seen else "FAILED", line(out, "rests on")))
+    return rows
 
 
 # Certificate controls. Each is a statement about the accepted certificate of `guarded`, or a
@@ -625,13 +907,13 @@ def main() -> None:
     models = sorted({(s, m) for _, s, m, *_ in SOURCES} | {(VALID, "subsets_seen"), (C, "cut_off")}
                     | {(CONTROLS / f"{s}.spock", m) for s, m in PROVED_MODELS})
     with ThreadPoolExecutor(7) as pool:
-        certificate, proved = pool.submit(certificates), pool.submit(theorems)
+        certificate, proved, meaning = map(pool.submit, (certificates, theorems, statement))
         witnesses = [pool.submit(witness_control, w) for w in WITNESSES]
         bases = [pool.submit(base, s, m) for s, m in models]
         sources = [pool.submit(source_control, s) for s in SOURCES]
         runs = [pool.submit(runtime_control, s) for s in RUNS]
         rows = [f.result() for f in bases + sources + runs + witnesses]
-        rows += proved.result() + certificate.result()
+        rows += proved.result() + certificate.result() + meaning.result()
     with (OUT / "controls.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["control", "result", "observed"])

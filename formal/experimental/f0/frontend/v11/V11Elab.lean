@@ -42,6 +42,8 @@ structure Env where
   ownOk : Bool := false
   /-- The source has its own type `Char`. Then there are no characters or strings. -/
   ownChar : Bool := false
+  /-- The source has its own struct `Rational`. Then there are no built-in rationals. -/
+  ownRational : Bool := false
 
 abbrev Locals := List (String × Ty)
 
@@ -143,7 +145,8 @@ def disordered (env : Env) : Nat → List String → TypeExpr → Bool
   | n + 1, seen, .mk k _ =>
     let go := disordered env n
     match k with
-    | .path ⟨[x], _⟩ ts => ["Rational", "String", "f32", "f64"].contains x.text || ts.any (go seen) ||
+    | .path ⟨[x], _⟩ ts => ["String", "f32", "f64"].contains x.text || ts.any (go seen) ||
+      (x.text == "Rational" && !env.ownRational) ||
       (!seen.contains x.text &&
         let seen := x.text :: seen
         match lookup x.text env.decls, lookup x.text env.aliases with
@@ -835,10 +838,15 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       let some (a, _) ← r.action? env ls e | no "enabled" s
       return (.enabled a, .bool)
     | _, _ => no "call" s
-  | ["Rational", "new"], [a, b] =>
+  | ["Rational", "new"], [a, b] => do
+    if env.ownRational then no "reserved name" s
     return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
-  | ["Rational", "from_int"], [a] => return (mkOp .ratOf [← r.check ls .int a], .rat)
+  | ["Rational", "from_int"], [a] => do
+    if env.ownRational then no "reserved name" s
+    return (mkOp .ratOf [← r.check ls .int a], .rat)
   | [t, m], _ => do
+    -- Rust reads these two as the built-in ones, whatever the source declares.
+    if env.ownRational && t == "Rational" && (m == "new" || m == "from_int") then no "reserved name" s
     if let some d := named env t then
       if let some (owner, _) := nth env.decls d then
         if let some (i, f) := callable env.funcs owner m then return ← invoke owner i f
@@ -916,7 +924,9 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .bits _ _, "to_int", [] => one (.cast true 64) .int
   | t, name, [] => do
     unless t.integral do no "method" s
-    if name == "to_rational" then return ← one .ratOf .rat
+    if name == "to_rational" then
+      if env.ownRational then no "reserved name" s
+      return ← one .ratOf .rat
     if name == "to_nat" then return (← coerce .nat .int c s, .nat)
     let 't' :: 'o' :: '_' :: w := name.toList | no "method" s
     let some (sg, w) := fixedWidth (String.ofList w) | no "method" s
@@ -989,7 +999,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
     | .floatLit raw => match hint with
       | some .rat => decimal raw s
       | some (.float w) => wholeFloat raw w s
-      | _ => no "float" s
+      | _ => no (if env.ownRational then "reserved name" else "float") s
     | .charLit c =>
       if env.ownChar then no "reserved name" s
       else pure (.lit (.int (Int.ofNat c.toNat)), .char)
@@ -1214,9 +1224,10 @@ def builtinNames : List String :=
 /-- Built-in names always win in Rust, or cannot be declared at all. Refusing them here means
 that no lookup has to decide between the two.
 
-A source may have its own constructor `Ok` or its own alias `Char`. In Rust both meanings then live
-side by side, and the expected type decides. Here the built-in one goes away: a source that also
-reaches a `Result`, a character or a string is refused where it does. -/
+A source may have its own constructor `Ok`, its own alias `Char` or its own struct `Rational`. In Rust
+both meanings then live side by side: the expected type decides, and `Rational::new` is always the
+built-in one. Here the built-in one goes away: a source that also reaches a `Result`, a character, a
+string or a built-in rational is refused where it does. -/
 def unreserved (env : Env) (consts : List String) : M Env := do
   let variants := env.decls.flatMap fun (_, d) => match d with
     | .variant cs => cs.map (·.name.text)
@@ -1225,12 +1236,16 @@ def unreserved (env : Env) (consts : List String) : M Env := do
   let ctors := variants.filter (· != "Ok") ++ atoms
   let free := (env.funcs ++ env.acts).filterMap fun c =>
     if c.owner == "" then some c.item.name.text else none
-  let aliases := (env.aliases.map (·.1)).filter (· != "Char")
-  if (env.decls.map (·.1) ++ aliases).any builtinTypes.contains
+  let ownRational := match lookup "Rational" env.decls with
+    | some (.struct _) => true
+    | _ => false
+  let types := env.decls.map (·.1) ++ (env.aliases.map (·.1)).filter (· != "Char")
+  if types.any (fun t => builtinTypes.contains t && !(ownRational && t == "Rational"))
       || (ctors ++ free ++ consts).any builtinNames.contains then
     throw (.frame "reserved name")
   pure { env with
-    ownOk := variants.contains "Ok", ownChar := (env.aliases.map (·.1)).contains "Char" }
+    ownOk := variants.contains "Ok", ownChar := (env.aliases.map (·.1)).contains "Char"
+    ownRational }
 
 /-! ## Linking the reached functions -/
 

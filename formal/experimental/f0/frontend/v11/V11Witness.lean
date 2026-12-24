@@ -68,7 +68,7 @@ def engineTrace (g : Graph) (m path : String) : IO (List V) := do
     let (plan, _) ← prepare g m
     let .ok (_, items) := entryItems plan.view.graph | throw "unit"
     let .ok model := selectModel m items | throw "selection"
-    let es := model.entries.filter fun | .refines .. => false | _ => true
+    let es := entriesOf model
     let .ok (_, env) := environment items es | throw "environment"
     let some (e, _) := setting es "init" | throw "init"
     let some (owner, _) := pair e | throw "init"
