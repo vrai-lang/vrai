@@ -13,6 +13,7 @@ only a setting that no safety claim reads:
 
 Their values are not read, and each is listed among the omissions of the claim, an empty list too.
 `terminal` is no omission. It stays in the graph, and `loadWith` reads it like `deadlock`.
+`refines = []` is none either. It stays among the checked entries at its place, and it asks for nothing.
 Everything else passes the v1.0 composition and validator, which are used unchanged, and the linker
 of `V11Link`, which asks the v1.0 linker first. One linking decision gives the flat graph and the
 refinement targets.
@@ -56,7 +57,7 @@ def planOf (g : Graph) (linked : Link.Linked) (flat : Graph) (m : String) (items
   let pending ← match refs with
     | [] => pure []
     | [(rs, i)] => do
-      if rs.isEmpty then throw "empty refinement"
+      if rs.any (fun r => r.spec.segments.isEmpty || r.map.segments.isEmpty) then throw "empty refinement"
       let .ok r := linked.result g m | throw "refinement link"
       rs.mapM (obligation items r.specs (← endpoints items es) i)
     | _ => throw "duplicate refinement setting"
