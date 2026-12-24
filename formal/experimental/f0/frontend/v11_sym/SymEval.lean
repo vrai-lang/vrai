@@ -24,6 +24,111 @@ def Sv.truth (c : Cube) (s : Sv) : Sx Bool :=
   | some _ => .need .stuck
   | none => undecided c [s]
 
+/-- Compute an operator whose operands are known. -/
+def gen (c : Cube) (o : Op) (ss : List Sv) : Sr :=
+  match knowns c ss with
+  | some vs => lift ((apply o vs).bind fun v => .ok (.val v))
+  | none => undecided c ss
+
+/-! ## Sets of known elements
+
+Union, difference, membership and equality of two sets work on one bit for each known element, so an
+unknown set need not be split into its values. The elements must ascend, which is computed. -/
+
+def aBool : V → Bool
+  | .bool _ => true
+  | _ => false
+
+/-- The cell holds a Boolean, so the bit is its value. -/
+def Bit.boolean (c : Cube) : Bit → Bool
+  | .lit _ => true
+  | .cell i => match nth c.doms i with
+    | some (.fin vs) => vs.all aBool
+    | _ => false
+
+def Bit.sv : Bit → Sv
+  | .lit b => .val (.bool b)
+  | .cell i => .cell i
+
+/-- A decided bit as a literal. -/
+def Bit.now (c : Cube) (g : Bit) : Bit :=
+  match g.known c with
+  | some b => .lit b
+  | none => g
+
+/-- A list of known elements, each with its bit. -/
+def Sv.bits (c : Cube) (s : Sv) : Option (List Bit × List V) :=
+  match s.head c with
+  | .pick gs xs => match knowns c xs with
+    | some us => some (gs.map (Bit.now c), us)
+    | none => none
+  | s => match s.known c with
+    | some (.list vs) => some (vs.map fun _ => .lit true, vs)
+    | _ => none
+
+def ascends : List V → Bool
+  | a :: b :: vs => match V.cmp a b with
+    | .lt => ascends (b :: vs)
+    | _ => false
+  | _ => true
+
+/-- The bit of one element. -/
+def bitOf (u : V) : List Bit → List V → Bit
+  | g :: gs, w :: ws => if u.same w then g else bitOf u gs ws
+  | _, _ => .lit false
+
+/-- The elements of a set, both parts ascending, and all of its possible elements. -/
+def Sv.setOf (c : Cube) (s : Sv) : Option (List Bit × List V) :=
+  match s.bits c with
+  | some (gs, us) => if ascends us then some (gs, us) else none
+  | none => none
+
+def Bit.or (c : Cube) : Bit → Bit → Sx Bit
+  | .lit true, _ | _, .lit true => .ok (.lit true)
+  | .lit false, b => .ok b
+  | a, .lit false => .ok a
+  | .cell i, .cell j => if Nat.beq i j then .ok (.cell i) else undecided c [.cell i]
+
+def Bit.butNot (c : Cube) : Bit → Bit → Sx Bit
+  | .lit false, _ | _, .lit true => .ok (.lit false)
+  | a, .lit false => .ok a
+  | .lit true, .cell j => undecided c [.cell j]
+  | .cell i, .cell j => if Nat.beq i j then .ok (.lit false) else undecided c [.cell j]
+
+def Bit.eq (c : Cube) : Bit → Bit → Sx Bool
+  | .lit a, .lit b => .ok (match a, b with | true, true | false, false => true | _, _ => false)
+  | .cell i, .cell j => if Nat.beq i j then .ok true else undecided c [.cell i]
+  | .cell i, _ | _, .cell i => undecided c [.cell i]
+
+def bitsBy (f : V → Sx Bit) : List V → Sx (List Bit)
+  | [] => .ok []
+  | u :: us => (f u).bind fun b => (bitsBy f us).bind fun bs => .ok (b :: bs)
+
+/-- Of two lists of possible elements the one that has all of both. -/
+def covering (us ws : List V) : Option (List V) :=
+  if ws.all (mem · us) then some us else if us.all (mem · ws) then some ws else none
+
+/-- A set over the possible elements of both, whose bits are a function of theirs. -/
+def bitwise (c : Cube) (o : Op) (f : Bit → Bit → Sx Bit) : List Sv → Sr
+  | [a, b] => match knowns c [a, b], a.setOf c, b.setOf c with
+    | none, some (gs, us), some (hs, ws) => match covering us ws with
+      | some vs => (bitsBy (fun u => f (bitOf u gs us) (bitOf u hs ws)) vs).bind fun bs =>
+          .ok (.pick bs (vs.map .val))
+      | none => gen c o [a, b]
+    | _, _, _ => gen c o [a, b]
+  | ss => gen c o ss
+
+/-- One known difference decides, wherever it is. -/
+def allBits (f : V → Sx Bool) : List V → Sx Bool
+  | [] => .ok true
+  | u :: us => match f u with
+    | .ok true => allBits f us
+    | .ok false => .ok false
+    | .fault => .need .stuck
+    | .need w => match allBits f us with
+      | .ok false => .ok false
+      | _ => .need w
+
 /-! ## Equality -/
 
 /-- Pairwise equality. One known difference decides, wherever it is. -/
@@ -50,6 +155,18 @@ def Cube.cellIs (c : Cube) (i : Nat) (w : V) : Sx Bool :=
   | some (.fin vs) => if mem w vs then .need (.split i) else .ok false
   | _ => c.sameForm (.cell i) (.val w)
 
+def Sv.isPick : Sv → Bool
+  | .pick .. => true
+  | _ => false
+
+def Cube.sameSet (c : Cube) (a b : Sv) : Sx Bool :=
+  if a.isPick || b.isPick then match a.setOf c, b.setOf c with
+    | some (gs, us), some (hs, ws) => match covering us ws with
+      | some vs => allBits (fun u => (bitOf u gs us).eq c (bitOf u hs ws)) vs
+      | none => undecided c [a, b]
+    | _, _ => undecided c [a, b]
+  else c.sameForm a b
+
 def Cube.same (c : Cube) : Nat → Sv → Sv → Sx Bool
   | 0, _, _ => .need .stuck
   | n + 1, a, b => match a.head c, b.head c with
@@ -61,18 +178,12 @@ def Cube.same (c : Cube) : Nat → Sv → Sv → Sx Bool
       | some (t, as), some (u, bs) => if Nat.beq t u then zipSame (c.same n) as bs else .ok false
       | _, _ => match a.elems c, b.elems c with
         | some as, some bs => zipSame (c.same n) as bs
-        | _, _ => c.sameForm a b
+        | _, _ => c.sameSet a b
 
 /-- Values are not nested deeper than their types. -/
 def sameDepth : Nat := 64
 
 /-! ## Operators -/
-
-/-- Compute an operator whose operands are known. -/
-def gen (c : Cube) (o : Op) (ss : List Sv) : Sr :=
-  match knowns c ss with
-  | some vs => lift ((apply o vs).bind fun v => .ok (.val v))
-  | none => undecided c ss
 
 def sNot (c : Cube) : List Sv → Sr
   | [a] => (a.truth c).bind fun b => .ok (bool !b)
@@ -172,7 +283,11 @@ def anySame (f : Sv → Sx Bool) : List Sv → Sx Bool
 def sMem (c : Cube) : List Sv → Sr
   | [x, a] => match a.elems c with
     | some ss => (anySame (c.same sameDepth x) ss).bind fun b => .ok (bool b)
-    | none => gen c .mem [x, a]
+    | none => match x.known c, a.setOf c with
+      | some u, some (gs, us) =>
+        let b := bitOf u gs us
+        if b.boolean c then .ok b.sv else gen c .mem [x, a]
+      | _, _ => gen c .mem [x, a]
   | ss => gen c .mem ss
 
 /-! ### Maps with known keys -/
@@ -307,6 +422,8 @@ def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   | .len => sLen c
   | .isEmpty => sIsEmpty c
   | .mem => sMem c
+  | .union => bitwise c .union (Bit.or c)
+  | .diff => bitwise c .diff (Bit.butNot c)
   | .get => sGet c
   | .hasKey => sHasKey c
   | .put => sPut c
@@ -372,6 +489,14 @@ def byDomain (c : Cube) (f : V → Res Bool) (s : Sv) (rest : Sx Bool) : Sx Bool
     | _ => rest
   | _ => rest
 
+/-- A check of a list that may be a `pick`: enough that every possible element passes. -/
+def someS (c : Cube) (s : Sv) (r : List Sv → Sx Bool) : Sx Bool :=
+  match s.head c with
+  | .pick _ xs => match r xs with
+    | .ok true => .ok true
+    | _ => undecided c [s]
+  | _ => undecided c [s]
+
 /-- `natural`: a negative number in a `Nat` is a fault. -/
 def sNatural (defs : Defs) (c : Cube) : Nat → Ty → Sv → Sx Bool
   | 0, _, _ => .need .stuck
@@ -392,7 +517,7 @@ def sNatural (defs : Defs) (c : Cube) : Nat → Ty → Sv → Sx Bool
       | none => undecided c [s]
     | .set t | .seq t => match s.elems c with
       | some ss => allS (sNatural defs c n t) ss
-      | none => undecided c [s]
+      | none => someS c s (allS (sNatural defs c n t))
     | .map k v => match s.elems c with
       | some ss => allS (sNatural defs c n (.tuple [k, v])) ss
       | none => undecided c [s]
@@ -427,7 +552,7 @@ def sWithin (defs : Defs) (c : Cube) : Nat → Ty → Sv → Sx Bool
         | none => undecided c [s]
       | .set t | .seq t => match s.elems c with
         | some ss => allS (sWithin defs c n t) ss
-        | none => undecided c [s]
+        | none => someS c s (allS (sWithin defs c n t))
       | .map k v => match s.elems c with
         | some ss => allS (sWithin defs c n (.tuple [k, v])) ss
         | none => undecided c [s]

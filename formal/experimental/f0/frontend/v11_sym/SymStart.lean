@@ -24,10 +24,13 @@ structure Hint where
   q : Prog
   /-- Native and external predicates. A place means nothing without its table. -/
   preds : List (Table × Nat)
+  /-- What the step properties run on. `Sym.safeS` asks that it is the table which the source gives. -/
+  steps : Prog := ⟨[], [], []⟩
 
 def tables (p : Prog) (h : Hint) : Tables
   | .model => p
   | .hint => h.q
+  | .steps => h.steps
 
 def Hint.Inv (T : Tables) (h : Hint) (v : V) : Prop :=
   (∃ ρ, h.cube.Sat ρ ∧ h.shape.inst ρ = v) ∧ ∀ a ∈ h.preds, Tests T a.1 a.2 true v

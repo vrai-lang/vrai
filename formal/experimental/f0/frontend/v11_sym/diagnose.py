@@ -1,0 +1,159 @@
+"""Controls: what is said of a certificate that cannot be made, and that it never refutes a model.
+
+    python3 -B diagnose.py BUILD OUT LEAN DUMP WRITER
+
+- Two safe models get a true invariant that is too weak. The writer must give a counterexample to induction.
+  The kernel then runs the canonical evaluator on it and proves that the full invariant excludes the state, so
+  no run of the model gets there. The model stays safe, as `prove.py` shows.
+- The template of the vouchers loses one predicate at a time, or gets one that is false. The diagnosis must
+  name the phase and the predicate that is lost first.
+- A model that really has a violation is `open`, like every model without a proof. The diagnosis does not
+  say that it is unsafe, because the state that it shows need not be reachable.
+"""
+import json
+import runpy
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+prove = runpy.run_path(str(HERE / "prove.py"))
+weak = runpy.run_path(str(HERE / "weak.py"))
+VOUCHER = "voucher_transaction::cancel"
+FILE = "templates/two_phase_commit.spock"
+STARTED = "    fn started(self) -> Bool { all h: Holder { self.h_state[h] == Start } }\n"
+PREPARED = "    fn prepared(self) -> Bool { all h: Holder { self.h_state[h] == Prepared } }\n"
+# Label, predicate left out, text added to the template with its name, phase, predicate that is lost.
+MUTANTS = [
+    ("without `heard`", "State::heard", None, "step", "State::decided"),
+    ("without `decided`", "State::decided", None, "step", "State::unfinished"),
+    ("without `unfinished`", "State::unfinished", None, "own", None),
+    ("without `type_ok`", "State::type_ok", None, "own", None),
+    ("with a predicate that a step breaks", None, ("State::started", STARTED), "step", "State::started"),
+    ("with a predicate that no start has", None, ("State::prepared", PREPARED), "start", "State::prepared"),
+]
+# The provider commits before everybody is prepared.
+GUARDS = ("        require self.vtp_prepared_h == { h for h: Holder };\n",
+          "        require self.vtp_prepared_c == { c for c: Counterparty };\n")
+
+
+def need(ok: bool, what: str) -> None:
+    if not ok:
+        raise SystemExit(what)
+
+
+def refused(model, source: str, name: str, names: list[str]) -> dict:
+    """The writer must give up and say where."""
+    options = [] if model.row["options"] == "-" else model.row["options"].split()
+    try:
+        model.run("diagnose", ["graph.json", model.row["model"], source, name, "none.json", *options], None)
+    except RuntimeError:
+        pass
+    else:
+        raise SystemExit(f"{model.row['model']}: {name} gave a certificate")
+    found = model.diagnosis("none.json", names)
+    need(found is not None, f"{model.row['model']}: no diagnosis")
+    need(not (model.dir / "none.json").exists(), f"{model.row['model']}: a certificate was written")
+    return found
+
+
+def unreachable(paths: dict[str, Path], row: dict[str, str], files: list[str], name: str) -> str:
+    """The counterexample to induction for a weak hint of a safe model."""
+    model = prove["Model"](row, paths)
+    adds = [] if row["adds"] == "-" else [row["adds"]]
+    model.graph("graph" if adds else "graph.json", *adds)
+    model.graph("weak", *adds, *files)
+    found = refused(model, "weak.json", name, [])
+    cti = found["cti"]
+    need(cti is not None, f"{name}: no counterexample to induction")
+    (model.dir / "cti.json").write_text(json.dumps({"state": cti["state"], "next": [cti["successor"]] if cti["successor"] else []}))
+    strong = ("graph.json", row["model"])
+    if row["hint"] != "-":
+        path, asked = row["hint"].split("::")
+        model.graph("strong", *adds, path)
+        strong = ("strong.json", asked)
+    model.module("Cti", f"""import SymRead
+{prove["HEADER"].replace(" SourceStatementV11", "")}
+def model : Context := contextStub% "graph.json" "{row['model']}"
+def strong : Context := contextStub% "{strong[0]}" "{strong[1]}"
+def state : V := sym% "cti.json" "state"
+def next : List V := sym% "cti.json" "next"
+
+/-- The state steps to the successor that is shown, if there is one. Otherwise it breaks the model by itself. -/
+theorem shown : (match model.base.look state, next with
+    | .ok (ws, none), [w] => mem w ws
+    | .ok (_, some _), [] => true
+    | _, _ => false) = true := kernel_rfl%
+
+/-- The full invariant is false of the state, or of its range. So no run of the model gets there. -/
+theorem outside : strong.base.sound state = false := kernel_rfl%
+""")
+    return f"unreachable\t{prove['named'](row)} with only {name}: {prove['said'](found)}"
+
+
+def mutant(paths: dict[str, Path], row: dict[str, str], i: int) -> str:
+    label, without, extra, phase, lost = MUTANTS[i]
+    out = paths["out"] / f"mutant{i}"
+    out.mkdir()
+    model = prove["Model"](row, {**paths, "out": out})
+    text = (HERE / FILE).read_text()
+    names = [x for x in prove["supplied"](FILE) if x != without]
+    need(without is None or len(names) == len(prove["supplied"](FILE)) - 1, f"{label}: no such predicate")
+    if extra:
+        names.append(extra[0])
+        text = text.rstrip().removesuffix("}") + extra[1] + "}\n"
+    model.graph("graph.json")
+    text += f"\nmodel mutant {{\n    ..{row['model']};\n    invariants = [{', '.join(names)}];\n}}\n"
+    model.graph("hint", more=text)
+    found = refused(model, "hint.json", "mutant", names)
+    place = found["lost"] and found["lost"]["name"]
+    need((found["phase"], place) == (phase, lost), f"{label}: {found['phase']} {place}: {found['obligation'][:200]}")
+    need(phase == "start" or found["cti"] is not None, f"{label}: no counterexample to induction")
+    need(phase != "start" or found["cti"] is None, f"{label}: a start is no counterexample to induction")
+    return f"diagnosed\t{label}: {phase}, {place or found['obligation']}"
+
+
+def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
+    """The same model without the guards of its commit, which does break `consistent`."""
+    out = paths["out"] / "unsafe"
+    out.mkdir()
+    model = prove["Model"](row, {**paths, "out": out})
+    root = out / "root"
+    place = root / row["entry"]
+    place.parent.mkdir(parents=True)
+    for other in (prove["ROOT"] / row["entry"]).parent.glob("*.spock"):
+        (place.parent / other.name).write_bytes(other.read_bytes())
+    text = place.read_text()
+    for guard in GUARDS:
+        need(text.count(guard) == 1, "the guard of the commit is not there once")
+        text = text.replace(guard, "")
+    place.write_text(text)
+    # The mutated file has no pin, so it takes the place of the corpus for this model only.
+    scope = model.graph.__func__.__globals__
+    before = scope["ROOT"], scope["PINS"]
+    scope["ROOT"], scope["PINS"] = root, {}
+    try:
+        record = model.attempt()
+    finally:
+        scope["ROOT"], scope["PINS"] = before
+    found = model.diagnosis()
+    need(record["outcome"] == "open" and record["audit_roots"] == 0, f"unsafe model: {record['outcome']}")
+    need(found is not None and found["cti"] is not None and found["refutes_model"] is False, "unsafe model: no diagnosis")
+    return f"open\t{row['model']} with a commit that waits for nobody: {record['detail']}"
+
+
+def main() -> None:
+    names = ("build", "out", "lean", "dump", "writer")
+    paths = {k: Path(x).resolve() for k, x in zip(names, sys.argv[1:], strict=True)}
+    paths["out"].mkdir(parents=True)
+    rows = {prove["named"](r): r for r in prove["v11"]["table"](HERE / "targets.tsv")}
+    lines = [unreachable(paths, rows[name], files, hint) for name, files, hint in weak["WEAK"]]
+    with ThreadPoolExecutor(4) as pool:
+        lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
+    lines.append(unsafe(paths, rows[VOUCHER]))
+    print("\n".join(lines))
+    print(len(lines), "diagnoses as expected")
+
+
+if __name__ == "__main__":
+    main()

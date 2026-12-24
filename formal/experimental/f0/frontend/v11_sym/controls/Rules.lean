@@ -1,4 +1,4 @@
-import SymInduct
+import SymEdge
 
 /-!
 Small programs for the controls of single rules. Function indices matter here: a control often
@@ -25,9 +25,16 @@ def model : Prog := ⟨[
 /-- Function 0 of the hint is not function 0 of the model. -/
 def other : Prog := ⟨[.op (.rel .lt) [.var 0, int 0]], [], []⟩
 
+/-- What step properties run on. Variable 0 is the last argument, so the successor. 0: the state rises. 1: ten
+over the rise is positive, which faults on a step that changes nothing. -/
+def moves : Prog := ⟨[
+  .op (.rel .lt) [.var 1, .var 0],
+  .op (.rel .gt) [.op (.arith .div true 64) [int 10, sub (.var 0) (.var 1)], int 0]], [], []⟩
+
 def T : Tables
   | .model => model
   | .hint => other
+  | .steps => moves
 
 def ints : Dom := .fin [.int 0, .int 1, .int 2]
 def bools : Dom := .fin [.bool true, .bool false]
@@ -65,7 +72,44 @@ def frame (a b : Dom) : Frame := ⟨.model, 0, [a, b], .con 0 [.cell 0, .cell 1]
 def shown : Frame := frame ints .any
 def pair (a b : Sv) : Sv := .con 0 [a, b]
 
+/-- The step from `a` to `b` satisfies the properties at these places of `moves`, for the given reason. -/
+def keeps (fs : List Nat) (a b : Sv) (k : Keep) (ds : List Dom := []) : Bool :=
+  edgeGoal T (fs.map fun f => ⟨f, "p", f⟩) (ctx ds) (pair a b) (.leaf k)
+def val (z : Int) : Sv := .val (.int z)
+
+/-- An integer from 1 to 3. -/
+def oneToThree : List Atom := [⟨1, [(-1, 0)]⟩, ⟨-3, [(1, 0)]⟩]
+
 /-- A cube of two counts with a fact that ties them. -/
 def tied : Cube := ⟨[.int, .int], [⟨0, [(1, 0), (-1, 1)]⟩, ⟨0, [(-1, 0)]⟩, ⟨-5, [(1, 1)]⟩]⟩
+
+/-- Cells 0 to 2 hold Booleans, cell 3 is unknown and cell 4 holds an integer. -/
+def loose : Cube := ⟨[bools, bools, bools, .any, ints], []⟩
+def items (zs : List Int) : List Sv := zs.map fun z => .val (.int z)
+def exactly (zs : List Int) : Sv := .val (.list (zs.map .int))
+/-- 1 is there if cell 0 says so, 2 if cell 1 does, and 3 is not. -/
+def some12 : Sv := .pick [.cell 0, .cell 1, .lit false] (items [1, 2, 3])
+
+/-- The operator is decided, and its result is this term. -/
+def gives (o : Op) (ss : List Sv) (want : Sv) : Bool :=
+  match sapply loose o ss with
+  | .ok s => loose.equal s want
+  | _ => false
+
+/-- The operator asks for this cell first. -/
+def asks (o : Op) (ss : List Sv) (i : Nat) : Bool :=
+  match sapply loose o ss with
+  | .need (.split j) => Nat.beq i j
+  | _ => false
+
+def decides (r : Sx Bool) (b : Bool) : Bool :=
+  match r with
+  | .ok a => beqBool a b
+  | _ => false
+
+/-- Room for two elements. Cells 0 and 1 say how many there are, cells 2 and 3 what they are. -/
+def room : Sv := .pick [.cell 0, .cell 1] [.cell 2, .cell 3]
+def holding (a b : Bool) (x y : Int) (zs : List Int) : Bool :=
+  Cube.fits ⟨[], []⟩ [.val (.bool a), .val (.bool b), .val (.int x), .val (.int y)] room (exactly zs)
 
 end Rules

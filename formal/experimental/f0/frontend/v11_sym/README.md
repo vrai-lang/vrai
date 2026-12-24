@@ -1,32 +1,35 @@
 # Symbolic induction on v1.1
 
 Safety by an inductive invariant over symbolic states. No state is listed, and neither is any start.
-The claims are those of `SourceStatementV11`. Everything here is on the proof side: `V11Core` and the
+The claims are those of `SourceStatementV11`, and of `StepStatementV11` for a model whose step properties are
+covered. Everything here is on the proof side: `V11Core` and the
 statement do not change, and the audit refuses a root that falls back on a state set.
 
 `SymHint` proposes a certificate for each model of `targets.tsv` and `prove.py` has the kernel check it.
-`results.tsv` is what the last full run said.
+`results.tsv` is what the last run of each target said.
 The toy model in `controls/` has a certificate written by hand.
 
 | Module | What it has |
 |---|---|
 | `SymValue` | Terms over cells, cubes (a domain for each cell, and linear facts), new cells |
 | `SymLinear` | Linear forms, bounds with overflow, `entails_sound`, `farkas` |
-| `SymEval` | `sev`, which follows `interp` on terms and says which cell or bound it needs |
+| `SymEval` | `sev`, which follows `interp` on terms and says which cell or bound it needs. Operators on sets of known elements |
 | `SymSound` | `sev_ok`, `sev_fault`, and `eval_mono`, `run_mono` for more fuel |
-| `SymTotal` | The two tables, hypotheses, case splits (`open_sound`), `Total` (`total_sound`) |
+| `SymTotal` | The three tables, hypotheses, case splits (`open_sound`), `Total` (`total_sound`) |
 | `SymFrame` | `frame_sound`, and why a predicate holds of a term (`why_sound`) |
 | `SymCert` | The checker of actions, `check_sound`, `maps_cells` |
 | `SymStart` | `Hint.Inv`, `Enters`, `init_sound`, `contextStub%` |
-| `SymInduct` | `stepCheck`, `inductionC`, `Sym.safe` |
+| `SymInduct` | `stepCheck`, `inductionC`, `Sym.safe`, and `covers`: the invariant holds within the constraints |
+| `SymEdge` | Step properties: `edgeCheck`, `edge_sound`, `AroundS`, `boundS`, `Sym.safeS`, `judged%` |
 | `SymHint` | Untrusted. Finds a certificate and writes it as JSON. No proof may import it |
 | `SymRead` | `sym%`, which reads that JSON back as a term |
 | `SymAudit` | `auditSym`: `auditRoot`, no hints, no state sets, and the theorems a root must use |
 
 ## What a reviewer should look at
 
-- `Sym.safe` is the only way from here to a claim. Its certificate arguments are untrusted.
-- `tables` binds the table `.model` to the program under proof and `.hint` to the hint's own. A
+- `Sym.safe` and `Sym.safeS` are the only ways from here to a claim. Their certificate arguments are untrusted.
+- `tables` binds the table `.model` to the program under proof, `.hint` to the hint's own, and `.steps` to what
+  the hint says the step properties run on. `Sym.safeS` asks that this is the table of the source. A
   hypothesis is reused only for the same table, function and argument, at no more fuel (`Hyp.says`).
 - A hypothesis is the invariant or a constraint on the *source* state, or a guard that this branch has
   passed. `init` starts with none. The checker hands them down a branch, never up or across.
@@ -41,12 +44,41 @@ The toy model in `controls/` has a certificate written by hand.
   both and only looks the others up. `filled_sound` needs all of them, and `startCheck_of` and
   `stepCheck_of` ask for ranges that cover everything. Every piece is a theorem of its own, because the
   kernel's memory grows with what one process has checked.
+- `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
+  elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
+  `diff_agrees`, `mem_agrees` and `sameSet_tells` are the rules, against the canonical operators.
 - What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action that
   returns the state.
 - `Why.full` puts the cells of a landing into a `same` that lists none. It is applied before the check, so
   soundness does not depend on it.
 - `begun` is the result about the starts alone: they are those of the source, there is one, and each
   enters the invariant or is excluded.
+
+## Step properties
+
+A row with the option `edges=N` claims the `step_properties` at entry N of the model, by
+`StepStatementV11.Claim`. The row does not list the setting as left out.
+
+- `SafeS` asks that every raw step from a state within the constraints satisfies the properties or changes
+  nothing. That includes a step to a state that a constraint excludes.
+- `edgeCheck` follows `next` a second time from the state of the invariant, as the action `paired`, which returns
+  each successor with its source. The certificates for the starts and the steps stay as they were. For a pair
+  there are two reasons: `Keep.same`, both states are equal, or `Keep.all`, one `Total` for each property.
+- The loader links the properties into a table of its own, with other places for the functions. `AroundS` says
+  that the source gives this table, this listing and these places, for any run of `init`.
+- `readS` also runs `init` on that table, and fails if it faults. So `Sym.safeS` needs a `startCheck` for the
+  table too. Its hint is `anything`, which allows every state.
+- Neither set of starts is listed. `readS_of`, `StepContext.judge_starts` and `StepContext.holds_within` of
+  `v11/` carry the result over to the context with the real starts.
+
+`Move.pin` takes an integer cell value by value between two bounds that the facts entail. It is for an operator
+without a rule on linear forms, such as the remainder in the parity of `coffee_can`. The option `pin` is the most
+values of a cell. These are the values of one cell and not states: `thousand_beans` has 1,001 of them for
+501,500 states. The cost still grows with the bound.
+
+`just edges` has the controls. It breaks the properties or a step of `coffee_can::thousand_beans` in four ways, and for
+each the kernel proves that no certificate passes for that hint (`never`). It also runs small models
+of `v11/controls/step_props.spock` against what the Rust engine reports.
 
 ## Hints
 
@@ -56,8 +88,27 @@ claim leaves out, the constraints, the number of states where an engine counted 
 
 A hint costs least when it is a conjunction of small clauses, because a case then cites one of them. In
 `ewd998` Safra's invariant is one clause for each place of the token. That took `small` from 506 CPU
-seconds to 64. Options: `span` is the longest range whose values are listed, and `piece` the weight of one
-theorem. `each` is the number of theorems in a process.
+seconds to 64. Options (`edges` and `pin` are above): `span` is the longest range whose values are listed, and `piece` the weight of one
+theorem. `each` is the number of theorems in a process. `cap` is the most values that a cell lists: a set with
+more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state.
+
+A file in `templates/` has predicates and no model. Its first line names them, and a row asks for them with
+`::template`. `prove.py` then makes the hint model from the model of the row, so another target of the same
+shape needs a row and nothing else. `two_phase_commit` serves all four models of `voucher_transaction`.
+Its predicates never say that the vouchers have changed after a commit, because in `transfer` BEFORE and
+AFTER are the same and `before()` still holds.
+
+## When a proof fails
+
+The model is `open`. The writer leaves `cert.json.failure`: the phase (`start`, `step`, or `own` for the
+source state, `table` or `edges` for the step properties), the choices that lead to the first branch it could not close, the predicate that is lost,
+and what is known there. If a short search finds one, it adds a counterexample to induction (CTI): a state that
+the hint allows and a step from it that leaves the hint, computed by the canonical evaluator.
+
+**A CTI never refutes a model.** Nobody has shown that its state is reachable. It says that the hint is not
+inductive. Only a trace from a start that is replayed refutes a model, and nothing here looks for one.
+`just diagnose` has the controls: for two safe models the kernel proves that the state of the CTI is outside the
+full invariant.
 
 ## What the claims say
 
@@ -66,30 +117,41 @@ theorem. `each` is the number of theorems in a process.
 - `ewd998`: Projected, within the state constraint. Liveness and the refinement are left out or pending. The 219
   million states of `four` are the figure in the notes of the spec, not a count of ours. Nobody counted those of `five`.
 - `chameneos`, `simple_regular`, `bakery`: Full.
+- `voucher_transaction`: `redeem`, `cancel` and `transfer` are Full. `issue` is Projected: its refinement of
+  `voucher_life_cycle` is left out.
+- `nbacc_ray97::two`: Full. The model has no invariants and does not select `validity`, so the claim is that
+  no reachable state faults or deadlocks.
+- `fifo::three_messages`: Full, within the constraint on the length of the queue. The model has no invariant
+  about the order of the messages, so the claim does not say that the queue is first in, first out.
+- `coffee_can`: Projected. The two step properties are covered: each step takes a bean out or changes nothing,
+  and the number of white beans keeps its parity. Fairness and the temporal properties are left out, so nothing
+  is said about termination. Every state of the model is a start.
 - `stock_ledger::large` and `simple::eight` are not in the corpus. Their models are in `models/`.
 
 ## Open
 
-`open.tsv` has two models with a certificate that costs too much. The limit is 30 CPU minutes for a target
+`open.tsv` has three models with a certificate that costs too much. The limit is 30 CPU minutes for a target
 and 2 GB for a process.
 
 | Model | What is known |
 |---|---|
 | `boulanger::three_procs` | The writer finds a certificate with `strengthening` added to `iinv`, so the invariant seems to be inductive. No theorem says so. There are 897 landings, 792 of them after `W2`. A sample projects 1,738 CPU s for the 882 that are kept, and the search took 290 s. That is over the limit without the source state, the 9 excluded successors and the 120 frames. Pieces of all three passed 2 GB as they were cut |
 | `ewd998::six` | Certificate found. A sample projects 2,173 CPU s, with 143 s of that for the search |
+| `coffee_can::three_thousand_beans` | Certificate found. One theorem takes the 3,001 values of a cell and passes 2 GB. A `Total` cannot be cut into pieces. A rule for the remainder would avoid the values |
 
 ## Limits
 
 - A model with `step_constraints` has no symbolic proof here. A landing would have to show a predicate of
   two states, and there is no rule for that.
-- An operator without a rule of its own is evaluated only on known arguments. Elsewhere `sev` asks
+- An operator without a rule of its own is evaluated only on known arguments, or on the values of a cell with
+  `pin`. Elsewhere `sev` asks
   for a split or is stuck, and then the proof fails.
 - The checks are sound and not complete. A control that ends in `false` shows that this certificate
   is refused, not that no other one exists.
 
 ## Commands
 
-`just build` and `just native`, then `just toy`, `just controls`, `just weak` and `just prove`. The justfile says what
+`just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges` and `just prove`. The justfile says what
 each takes. The toy model is
 `controls/relay.spock`, and its certificate `controls/Relay.lean`. The same certificate, up to one
 number, proves the model with a limit of 10 and of 1,000,000.

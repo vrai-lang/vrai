@@ -1,0 +1,25 @@
+// invariants: State::type_ok, State::heard, State::decided, State::unfinished
+impl State {
+    // A participant that said it is prepared stays prepared. The provider counts only those that said so.
+    fn heard(self) -> Bool {
+        all h: Holder {
+            (Msg::HolderPrepared(h) in self.msgs ==> self.h_state[h] == Prepared)
+                && (h in self.vtp_prepared_h ==> self.h_state[h] == Prepared)
+        } && all c: Counterparty {
+            (Msg::CounterpartyPrepared(c) in self.msgs ==> self.c_state[c] == Prepared)
+                && (c in self.vtp_prepared_c ==> self.c_state[c] == Prepared)
+        }
+    }
+
+    // A commit takes everybody, so nobody can abort beside it. This does not ask whether the vouchers have
+    // changed: where BEFORE and AFTER are the same, `before()` still holds after a commit.
+    fn decided(self) -> Bool {
+        all h: Holder { Commit in self.msgs ==> self.h_state[h] == Prepared }
+            && all c: Counterparty { Commit in self.msgs ==> self.c_state[c] == Prepared }
+    }
+
+    // Only a participant that has not started can receive the commit, and by then there is none.
+    fn unfinished(self) -> Bool {
+        all h: Holder { self.h_state[h] != Finished } && all c: Counterparty { self.c_state[c] != Finished }
+    }
+}
