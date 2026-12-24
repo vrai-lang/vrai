@@ -1,12 +1,18 @@
 """Exercise real encryption, ZIP and offline checks with synthetic bytes and host responses."""
 
 from base64 import b64encode
+from contextlib import redirect_stdout
+from io import StringIO
+import os
 from pathlib import Path
+import shutil
 import subprocess as sp
+import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from compare import collect, compare, historical, retain
+from compare import collect, compare, main, retain
 from provenance import Pins, canonical, sha
 from rebuild import (
     BASE,
@@ -114,6 +120,14 @@ class BuildTest(unittest.TestCase):
         p = collect(self.work, self.out, DRIVER, 15, 2, job, 41)
         return compare(retain(self.vault, self.out, p), sha(SAMPLE))
 
+    def arguments(self) -> list[str]:
+        """The compare command line for the archive, with a vault it has not written to."""
+        vault = self.work / "vault"
+        vault.mkdir(mode=0o700)
+        for name in ("recipient.pem", "recipient.key"):
+            shutil.copy(self.vault / name, vault / name)
+        return [str(vault), str(self.work), DRIVER, "15", "2", "31", "41"]
+
     def test_retains_exact_nonexecutable_bytes(self) -> None:
         self.archive()
         self.assertEqual(self.measure(), sha(SAMPLE))
@@ -203,11 +217,33 @@ class BuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory"):
             self.measure()
 
-    def test_rejects_submitted_plan(self) -> None:
-        plan = self.work / "plan.json"
-        plan.write_bytes(canonical(dict(instrumented_release_sha256=sha(SAMPLE))))
-        with self.assertRaisesRegex(ValueError, "historical plan"):
-            historical(plan)
+    def test_recipe_expects_recorded_rebuild_digest_without_a_plan(self) -> None:
+        self.archive()
+        result = sp.run(
+            ["just", "compare", *self.arguments()],
+            cwd=Path(__file__).parent,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            f"executable mismatch, measured {sha(SAMPLE)}, expected "
+            "4839e40ac0f1a1049e6b2de9d2acc980920859ee1d81f83ae9249ecd6d8f9bd3",
+            result.stderr,
+        )
+
+    def test_match_claims_only_a_reproduced_rebuild(self) -> None:
+        self.archive()
+        self.addCleanup(os.umask, os.umask(0o077))
+        # No synthetic bytes have the recorded digest, so substitute the sample's.
+        with (
+            patch("compare.EXPECTED", sha(SAMPLE)),
+            patch.object(sys, "argv", ["compare.py", *self.arguments()]),
+            redirect_stdout(StringIO()) as out,
+        ):
+            main()
+        self.assertIn(f"reproduces the recorded rebuild SHA256 {sha(SAMPLE)}", out.getvalue())
+        self.assertIn("does not show it is the binary that ran historically", out.getvalue())
 
     def test_invalid_public_input(self) -> None:
         for value in ("", "!", b64encode(b"junk").decode()):
