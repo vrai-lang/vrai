@@ -1,5 +1,5 @@
-// A step property that holds, beside refinements that hold or fail. The Rust engine reports a failed
-// refinement as a step property too, under the name `refines SPEC via MAP`.
+// A step property that holds, beside refinements that hold or fail. The Rust engine reports a step that a
+// spec does not have as a step property too, under the name `refines SPEC via MAP`. Here the two differ.
 
 struct Light {
     on: Bool,

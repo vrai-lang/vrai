@@ -1,4 +1,4 @@
-// The source safety check must leave this refinement obligation pending.
+// The spec is fair, so the source safety check must leave this refinement pending.
 struct State { x: Int }
 impl State {
     action init() -> State { State { x: 0 } }
@@ -10,9 +10,14 @@ spec base {
     init = State::init;
     next = State::next;
 }
+spec fair_base {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::next)];
+}
 model demo {
     spec = base;
     invariants = [State::zero];
-    refines = [base via State::observe];
+    refines = [fair_base via State::observe];
     deadlock = false;
 }

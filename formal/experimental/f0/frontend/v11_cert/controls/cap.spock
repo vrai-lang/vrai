@@ -7,6 +7,12 @@ struct State {
     copy: Int,
 }
 
+// Counts in the same way, so the identity maps every step of a model to one of its steps.
+spec counting {
+    init = State::zero;
+    next = State::count;
+}
+
 impl State {
     action zero() -> State {
         State { n: 0, copy: 0 }
@@ -27,6 +33,10 @@ impl State {
 
     fn turns(self, next: State) -> Bool {
         next.n == self.n + 1 || next.n == 0
+    }
+
+    fn same(self) -> State {
+        self
     }
 }
 
@@ -70,4 +80,15 @@ model steady_at_cap {
 model steady_past_cap {
     ..past_cap;
     step_properties = [State::turns];
+}
+
+// The same with a refinement map, which the kernel judges at every state and on every step.
+model mapped_at_cap {
+    ..at_cap;
+    refines = [counting via State::same];
+}
+
+model mapped_past_cap {
+    ..past_cap;
+    refines = [counting via State::same];
 }
