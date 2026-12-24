@@ -35,6 +35,14 @@ fn struct_lets() -> bool {
     cfg!(feature = "experimental-struct-lets")
 }
 
+fn action_guards() -> bool {
+    cfg!(feature = "experimental-action-guards")
+}
+
+fn predicate_patterns() -> bool {
+    cfg!(feature = "experimental-predicate-patterns")
+}
+
 fn compat() -> bool {
     cfg!(feature = "experimental-upstream")
 }
@@ -45,7 +53,7 @@ fn probes() -> Vec<Probe> {
             name: "action match guard",
             source: plain("match self.x.0 { n if n == 0 => self, _ => self }", "", ""),
             refusal: "unsupported action match guards",
-            admitted: compat(),
+            admitted: action_guards(),
         },
         Probe {
             name: "predicate pattern",
@@ -55,13 +63,35 @@ fn probes() -> Vec<Probe> {
                 "properties = [State::check];",
             ),
             refusal: "unsupported predicate patterns",
-            admitted: compat(),
+            admitted: predicate_patterns(),
+        },
+        Probe {
+            name: "struct pattern in a fairness's view",
+            source: plain(
+                "self",
+                "",
+                "fairness = [weakly_fair(State::next, changes: fn(State { x: y }) { y })];",
+            ),
+            refusal: "unsupported struct patterns in let bindings",
+            admitted: struct_lets(),
         },
         Probe {
             name: "struct pattern in let",
             source: plain("let State { x: y } = self; self", "", ""),
             refusal: "unsupported struct patterns in let bindings",
             admitted: struct_lets(),
+        },
+        Probe {
+            name: "struct pattern inside a tuple in let",
+            source: plain("let (State { x: y }, z) = (self, 0); self", "", ""),
+            refusal: "unsupported struct patterns in let bindings",
+            admitted: struct_lets(),
+        },
+        Probe {
+            name: "refutable let",
+            source: plain("let Some(y) = Some(0); self", "", ""),
+            refusal: "a `let` binds a name or a tuple of names",
+            admitted: false,
         },
         Probe {
             name: "generic function",

@@ -13,8 +13,16 @@ experimental-certified-run = []
 experimental-ghost-carriers = []
 # Struct patterns in `let`, the only upstream form the compatibility profile admits.
 experimental-struct-lets = []
+# `match` arms with an `if` guard in actions. Functions have them without a flag.
+experimental-action-guards = []
+# Patterns as the state parameters of a temporal predicate, `always(fn(State { x, .. }) { .. })`.
+experimental-predicate-patterns = []
 # Development comparison only. Source agreement for these forms is pending.
-experimental-upstream = ["experimental-struct-lets"]
+experimental-upstream = [
+    "experimental-action-guards",
+    "experimental-predicate-patterns",
+    "experimental-struct-lets",
+]
 
 [dependencies]
 spock_ir = { workspace = true }
