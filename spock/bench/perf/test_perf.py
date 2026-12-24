@@ -232,9 +232,10 @@ class ShardedLoad(unittest.TestCase):
                 with open(os.path.join(sdir, f"perf-shard-{shard}.json"), "w") as f:
                     json.dump({"engines": engines, "points": pts}, f)
 
+            env = {k: v for k, v in os.environ.items() if k != "GITHUB_EVENT_NAME"}
             res = subprocess.run(
                 ["bash", "-euo", "pipefail", "-c", script],
-                cwd=perf_dir, capture_output=True, text=True,
+                cwd=perf_dir, env=env, capture_output=True, text=True,
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertTrue(os.path.isfile(os.path.join(tmp, "spock", "provenance.txt")))
