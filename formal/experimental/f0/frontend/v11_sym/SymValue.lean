@@ -249,15 +249,25 @@ end
 theorem same_extend {c : Cube} {ρ ws} : Same c ρ (extend ρ c.doms.length ws) := fun i h => by
   simp [extend, below h]
 
+theorem extend_at {ρ : Nat → V} {n ws j x} (h : nth ws j = some x) : extend ρ n ws (n + j) = x := by
+  have : ¬ n + j < n := by omega
+  simp [extend, this, h]
+
 /-- Each value is one of the values at its place, and there are as many of one as of the other. -/
 inductive Fill : List Dom → List V → Prop where
   | nil : Fill [] []
+  | int {ds z vs} : Fill ds vs → Fill (.int :: ds) (.int z :: vs)
   | cons {us ds v vs} : v ∈ us → Fill ds vs → Fill (.fin us :: ds) (v :: vs)
 
 theorem Fill.nth {ds vs ρ} (h : Fill ds vs) : ∀ {i d}, F0.V11.nth ds i = some d →
     ∃ v, F0.V11.nth vs i = some v ∧ d.Has ρ v := by
   induction h with
   | nil => intro i d e; cases e
+  | int _ ih =>
+    intro i d e
+    cases i with
+    | zero => cases e; exact ⟨_, rfl, _, rfl⟩
+    | succ i => exact ih e
   | cons a _ ih =>
     intro i d e
     cases i with
@@ -299,6 +309,8 @@ inductive Want where
   | ask (a : Atom)
   /-- There is no mark that says whether cell `i` holds one of `vs`. -/
   | mark (i : Nat) (vs : List V)
+  /-- There is no cell for the half of this form. -/
+  | half (a : Atom)
   /-- There is no rule. The proof fails here. -/
   | stuck
 

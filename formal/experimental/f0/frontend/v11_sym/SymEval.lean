@@ -224,11 +224,42 @@ def linear : Arith → Atom → Atom → Option Atom
   | .mul, a, b => times a b
   | _, _, _ => none
 
+/-- The form has a cell whose values are not listed, so nothing takes it value by value. -/
+def Cube.wide (c : Cube) (a : Atom) : Bool :=
+  a.ts.any fun t => match nth c.doms t.2 with | some .int => true | _ => false
+
+/-- The first cell that counts twice in a form. -/
+def twiceIn : List (Int × Nat) → Option Nat
+  | [] => none
+  | (a, i) :: ts => if isZero (a - 2) then some i else twiceIn ts
+
+/-- A cell `q` with `2 * q ≤ x ≤ 2 * q + 1`. The facts only say which cells to try. -/
+def Cube.half (c : Cube) (x : Atom) : List Atom → Option Nat
+  | [] => none
+  | f :: fs => match twiceIn f.ts with
+    | some i => if c.entails ((Atom.mk 0 [(2, i)]).sub x) && c.entails (x.sub ⟨1, [(2, i)]⟩) then some i
+      else c.half x fs
+    | none => c.half x fs
+
+/-- The quotient by 2 of a linear form that is not negative, where some cell is that half. `/` rounds toward zero, so
+below zero that cell would be another number. `other` is what there is without this rule. -/
+def sHalf (c : Cube) (s : Bool) (w : Nat) (x y : Atom) (other : Sr) : Sr :=
+  match y.ts with
+  | [] => if isZero (y.k - 2) then match c.half x c.facts with
+      | some i => (c.le (.const 0) x).bind fun
+        | true => c.fit s w ⟨0, [(1, i)]⟩
+        | false => other
+      | none => if c.wide x then .need (.half x) else other
+    else other
+  | _ => other
+
 def sArith (c : Cube) (o : Arith) (s : Bool) (w : Nat) : List Sv → Sr
   | [a, b] => match a.form c, b.form c with
     | some x, some y => match linear o x y with
       | some z => c.fit s w z
-      | none => gen c (.arith o s w) [a, b]
+      | none => match o with
+        | .div => sHalf c s w x y (gen c (.arith o s w) [a, b])
+        | _ => gen c (.arith o s w) [a, b]
     | _, _ => gen c (.arith o s w) [a, b]
   | ss => gen c (.arith o s w) ss
 
@@ -482,11 +513,28 @@ def sSetNth (v : Sv) : List Sv → Nat → Option (List Sv)
       | some ys => some (x :: ys)
       | none => none
 
+/-- The element at a place that is not negative. It asks of each place in turn whether this is the one. -/
+def sWalk (c : Cube) (a : Atom) : List Sv → Sr
+  | [] => .fault
+  | s :: ss => (c.le a (.const 0)).bind fun
+    | true => .ok s
+    | false => sWalk c (a.sub (.const 1)) ss
+
+/-- A place given by a linear form. -/
+def sPlace (c : Cube) (ss : List Sv) (i : Sv) (other : Sr) : Sr :=
+  match i.form c with
+  | some a => if c.wide a then (c.le (.const 0) a).bind fun
+      | true => sWalk c a ss
+      | false => .fault
+    else other
+  | none => other
+
 def sAt (c : Cube) : List Sv → Sr
   | [a, i] => match a.elems c, i.known c with
     | some ss, some (.int i) => if isNeg i then .fault else match nth ss i.toNat with
       | some s => .ok s
       | none => .fault
+    | some ss, none => sPlace c ss i (gen c .at [a, i])
     | _, _ => gen c .at [a, i]
   | ss => gen c .at ss
 
@@ -871,6 +919,61 @@ def sCollect (c : Cube) (I : Sinterp) (J : Cube → List Sv → Core → Sr) (en
   (sItems c (I.ev env d)).bind fun ss =>
     (sGather c (fun d s => J d (s :: env) b) (fun s => I.test (s :: env) b) ss).bind fun xs => .ok (itemsSv xs)
 
+/-- `n` integers from `z` on. -/
+def intsFrom : Int → Nat → List Int
+  | _, 0 => []
+  | z, n + 1 => z :: intsFrom (z + 1) n
+
+def sInside (c : Cube) (x y : Atom) (z : Int) : Sx Bool :=
+  (c.le x (.const z)).bind fun
+    | true => c.le (.const z) y
+    | false => .ok false
+
+/-- One integer of such a quantifier: `here` says that it is in the range, `one` is what the body gives for it. -/
+def sTried (all : Bool) (here one : Sx Bool) (later : Sr) : Sr :=
+  match one with
+  | .ok b => if b == all then later else here.bind fun _ => .ok (bool b)
+  | .fault => here.bind fun _ => .fault
+  | .need w => .need w
+
+/-- A quantifier over the integers from `x` to `y`, where these are among the given ones. Whether an integer is
+between them matters only if the body decides there, so the ends can stay unknown. -/
+def sSpanned (c : Cube) (all : Bool) (f : Sv → Sr) (x y : Atom) : List Int → Sr
+  | [] => .ok (bool all)
+  | z :: zs => match sInside c x y z with
+    | .ok false => sSpanned c all f x y zs
+    | r => sTried all r ((f (.val (.int z))).bind (Sv.truth c)) (sSpanned c all f x y zs)
+
+/-- The most integers that such a quantifier tries. -/
+def spanMost : Nat := 64
+
+def sSpan (c : Cube) (all : Bool) (f : Sv → Sr) (x y : Atom) (w : Want) : Sr :=
+  let u := x.scale (-1)
+  match c.overTerms u.ts, c.overTerms y.ts with
+  | some h, some k =>
+    let lo := -(u.k + h)
+    let n := (y.k + k + 1 - lo).toNat
+    if Nat.ble n spanMost then sSpanned c all f x y (intsFrom lo n) else .need w
+  | _, _ => .need w
+
+/-- The first and the last integer of a range with an unknown end. The tuple evaluates its parts as the range does. -/
+def sEnds (c : Cube) (ev : List Sv → Core → Sr) (env : List Sv) : Core → Option (Atom × Atom)
+  | .op (.range inclusive) args => match ev env (.con 0 args) with
+    | .ok (.con _ [a, b]) => match a.form c, b.form c with
+      | some x, some y => if c.wide x || c.wide y then
+          some (x, if inclusive then y else y.sub (.const 1)) else none
+      | _, _ => none
+    | _ => none
+  | _ => none
+
+def sOver (c : Cube) (all : Bool) (ev : List Sv → Core → Sr) (env : List Sv) (d b : Core) : Sr :=
+  match sElements c (ev env d) with
+  | .ok ss => sQuant c all (fun s => ev (s :: env) b) ss
+  | .fault => .fault
+  | .need w => match sEnds c ev env d with
+    | some (x, y) => sSpan c all (fun s => ev (s :: env) b) x y w
+    | none => .need w
+
 /-- `J` evaluates at the same fuel in other cubes, for the cases of a cell. -/
 def sevStep (p : Prog) (c : Cube) (I : Sinterp) (J : Cube → List Sv → Core → Sr) (env : List Sv) : Core → Sr
   | .lit v => .ok (.val v)
@@ -881,8 +984,8 @@ def sevStep (p : Prog) (c : Cube) (I : Sinterp) (J : Cube → List Sv → Core �
   | .ite b t e => sIte c (I.ev env b) (fun _ => I.ev env t) (fun _ => I.ev env e) .fault .need
   | .let_ a b => (I.ev env a).bind fun s => I.ev (s :: env) b
   | .call f args => sCall p I.ev env f args
-  | .all d b => (sElements c (I.ev env d)).bind (sQuant c true fun s => I.ev (s :: env) b)
-  | .exists_ d b => (sElements c (I.ev env d)).bind (sQuant c false fun s => I.ev (s :: env) b)
+  | .all d b => sOver c true I.ev env d b
+  | .exists_ d b => sOver c false I.ev env d b
   | .choose d b => (sElements c (I.ev env d)).bind (sChoose c fun s => I.ev (s :: env) b)
   | .collect d b => sCollect c I J env d b
   | .match_ e arms => sMatch c I.ev env e arms

@@ -146,10 +146,24 @@ structure StepCert where
   own : Cert (Case Own)
   ownSubs : Subs (Case Own) := []
 
+/-- Cell `n` is the half of the first form, rounded down, the next cell that of the second, and so on. -/
+def halfFacts : Nat → List Atom → List Atom
+  | _, [] => []
+  | n, a :: as => (Atom.mk 0 [(2, n)]).sub a :: a.sub ⟨1, [(2, n)]⟩ :: halfFacts (n + 1) as
+
+def Cube.halved (c : Cube) (as : List Atom) : Cube :=
+  ⟨c.doms ++ as.map fun _ => .int, halfFacts c.doms.length as ++ c.facts⟩
+
+/-- The cells of the hint, and one for each half. Every integer has one, so these cells assume nothing. -/
+def Hint.room (h : Hint) : Cube :=
+  match h.halves with
+  | [] => h.cube
+  | as => if h.cube.wf && (h.shape.wf h.cube && as.all fun a => h.cube.terms a.ts) then h.cube.halved as else h.cube
+
 /-- An arbitrary state of the invariant. The hypotheses are the constraints and then the predicates
 of the hint, all on that state. -/
 def source (c : Context) (h : Hint) : Ctx :=
-  ⟨h.cube, (limits c ++ h.preds).map fun a => testHyp a.1 a.2 true h.shape⟩
+  ⟨h.room, (limits c ++ h.preds).map fun a => testHyp a.1 a.2 true h.shape⟩
 
 def alive (c : Context) (h : Hint) (frames : List Frame) (s : Sv) (x : Ctx) : Live → Bool
   | .pick ps => (follow c.base.prog x.cube deep [] budget [s] (.call c.base.next [.var 0]) ps).isSome
@@ -224,7 +238,48 @@ theorem stepCheck_of {c h t k n m n' m'} (all : decided (tables c.base.prog h) t
 /-- The step does not mention the starts. -/
 theorem stepCheck_starts {c h t raw} : stepCheck (Loads.startAt c raw) h t = stepCheck c h t := rfl
 
-theorem source_valid {c : Context} {h : Hint} {ρ} (sat : h.cube.Sat ρ)
+theorem halfFacts_hold {ρ : Nat → V} : ∀ {as : List Atom} {n}, (∀ j a, nth as j = some a → num (ρ (n + j)) = a.eval ρ / 2) →
+    ∀ f ∈ halfFacts n as, f.Holds ρ
+  | [], _, _, _, m => by cases m
+  | a :: as, n, h, f, m => by
+    have q := h 0 a rfl
+    rw [Nat.add_zero] at q
+    simp only [halfFacts, List.mem_cons] at m
+    rcases m with rfl | rfl | m
+    · simp only [Atom.Holds, sub_eval]
+      simp only [Atom.eval, tsum] at q ⊢; omega
+    · simp only [Atom.Holds, sub_eval]
+      simp only [Atom.eval, tsum] at q ⊢; omega
+    · exact halfFacts_hold (n := n + 1) (fun j b e => by rw [Nat.add_right_comm]; exact h (j + 1) b e) f m
+
+theorem fill_ints {f : Atom → Int} : ∀ {as : List Atom}, Fill (as.map fun _ => .int) (as.map fun a => .int (f a))
+  | [] => .nil
+  | _ :: as => .int (fill_ints (as := as))
+
+/-- Every assignment of the hint's cells goes on to one with the halves, and the state stays the same. -/
+theorem room_sat {h : Hint} {ρ} (sat : h.cube.Sat ρ) :
+    ∃ ρ', h.room.Sat ρ' ∧ h.shape.inst ρ' = h.shape.inst ρ := by
+  unfold Hint.room
+  split
+  · exact ⟨ρ, sat, rfl⟩
+  · split
+    · rename_i ok
+      simp only [Bool.and_eq_true, List.all_eq_true] at ok
+      obtain ⟨wf, shape, terms⟩ := ok
+      let ws := h.halves.map fun a => V.int (a.eval ρ / 2)
+      have more := sat_add sat wf (fill_ints (f := fun a => a.eval ρ / 2) (as := h.halves))
+      refine ⟨extend ρ h.cube.doms.length ws, ⟨more.1, fun f m => ?_⟩, same_inst same_extend shape⟩
+      rcases List.mem_append.mp m with m | m
+      · refine halfFacts_hold (fun j a e => ?_) f m
+        have here : extend ρ h.cube.doms.length ws (h.cube.doms.length + j) = .int (a.eval ρ / 2) :=
+          extend_at (by rw [show ws = _ from rfl, nth_map, e]; rfl)
+        rw [here]
+        have same := same_tsum (same_extend (c := h.cube) (ρ := ρ) (ws := ws)) (terms a (nth_mem e))
+        simp only [num, Atom.eval, same]
+      · exact more.2 f m
+    · exact ⟨ρ, sat, rfl⟩
+
+theorem source_valid {c : Context} {h : Hint} {ρ} (sat : h.room.Sat ρ)
     (ok : c.lets none (h.shape.inst ρ) = .ok true)
     (preds : ∀ a ∈ h.preds, Tests (tables c.base.prog h) a.1 a.2 true (h.shape.inst ρ)) :
     (source c h).Valid (tables c.base.prog h) ρ := by
@@ -314,7 +369,9 @@ theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v
     (inside : c.lets none v = .ok true) (inv : h.Inv (tables c.base.prog h) v) :
     ∃ ws, c.base.look v = .ok (ws, none) ∧
       ∀ w ∈ ws, Enters c (h.Inv (tables c.base.prog h)) (some v) w := by
-  obtain ⟨⟨ρ, sat, rfl⟩, preds⟩ := inv
+  obtain ⟨⟨_, sat, rfl⟩, preds⟩ := inv
+  obtain ⟨ρ, sat, same⟩ := room_sat sat
+  rw [← same] at inside preds ⊢
   simp only [stepCheck, Bool.and_eq_true, List.isEmpty_iff] at ok
   obtain ⟨stepless, all, own, body⟩ := ok
   have all := decided_all all

@@ -164,7 +164,8 @@ instance : Enc Core := ⟨encCore⟩
 instance : Enc Act := ⟨encAct⟩
 instance : Enc Prog := ⟨fun p => at_ 0 [enc p.funcs, enc p.acts, enc p.defs]⟩
 /-- Without the table of the step properties, which the proof takes from the source. -/
-instance : Enc Hint := ⟨fun h => at_ 0 [enc h.shape, enc h.cube, enc h.q, enc h.preds, enc (⟨[], [], []⟩ : Prog)]⟩
+instance : Enc Hint := ⟨fun h => at_ 0 [enc h.shape, enc h.cube, enc h.q, enc h.preds, enc (⟨[], [], []⟩ : Prog),
+  enc h.halves]⟩
 
 /-! ## The skeleton of a state -/
 
@@ -224,15 +225,16 @@ def newCell (d : Dom) (name : String) (facts : Nat → List Atom := fun _ => [])
   pure (.cell i)
 
 /-- A term with one cell for each part that can change. Maps keep the keys that the sample has. A set with
-more than `cap` values has a bit for each possible element, and a sequence has room for `seq` elements. -/
-partial def skeleton (env : Env) (cap span seq : Nat) (t : Ty) (sample : V) (name : String) :
+more than `cap` values has a bit for each possible element, and a sequence has room for `seq` elements. Integers in
+a sequence are from 1 to `ints`. -/
+partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String) :
     StateT Skeleton (Except String) Sv := do
   let flat := fun (_ : Unit) => match valuesOf env cap t with
     | some [v] => pure (.val v)
     | some vs => newCell (.fin vs) name
     | none => throw s!"no skeleton for {name}"
   let row := fun (ts : List (String × Ty)) (vs : List V) => do
-    pure (.con 0 (← (ts.zip vs).mapM fun ((x, t), v) => skeleton env cap span seq t v s!"{name}.{x}"))
+    pure (.con 0 (← (ts.zip vs).mapM fun ((x, t), v) => skeleton env cap span seq ints t v s!"{name}.{x}"))
   let bit := fun (what : String) => do
     let .cell i ← newCell (.fin [.bool false, .bool true]) what | throw "bit"
     pure (Bit.cell i)
@@ -243,7 +245,7 @@ partial def skeleton (env : Env) (cap span seq : Nat) (t : Ty) (sample : V) (nam
   | .tuple ts@(_ :: _), .con _ vs => row (ts.zipIdx.map fun (t, i) => (toString i, t)) vs
   | .map _ v, .list ps => do
     pure (.list (← ps.zipIdx.mapM fun (p, i) => match p with
-      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq v w s!"{name}[{i}]"])
+      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq ints v w s!"{name}[{i}]"])
       | _ => throw "map entry"))
   | .int, _ => newCell .int name
   | .nat, _ => newCell .int name fun i => [⟨0, [(-1, i)]⟩]
@@ -254,7 +256,11 @@ partial def skeleton (env : Env) (cap span seq : Nat) (t : Ty) (sample : V) (nam
       let us := F0.V11.toSet us
       pure (.pick (← us.mapM fun u => bit s!"{u.toJson.compress} in {name}") (us.map .val))
     | _, _ => flat ()
-  | .seq e, _ => match seq, valuesOf env cap e with
+  | .seq e, _ =>
+    let some_ := match e with
+      | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
+      | _ => valuesOf env cap e
+    (match seq, some_ with
     | n + 1, some us => do
       let gs ← (List.range (n + 1)).mapM fun i => bit s!"{name} has {i}"
       -- The elements that are there come first.
@@ -262,7 +268,7 @@ partial def skeleton (env : Env) (cap span seq : Nat) (t : Ty) (sample : V) (nam
         if let (.cell i, .cell j) := (g, h) then
           modify fun s => { s with facts := s.facts.push ⟨0, [(-1, i), (1, j)]⟩ }
       pure (.pick gs (← (List.range (n + 1)).mapM fun i => newCell (.fin us) s!"{name}[{i}]"))
-    | _, _ => flat ()
+    | _, _ => flat ())
   | _, _ => flat ()
 
 /-! ## Conjuncts -/
@@ -535,7 +541,7 @@ def moveOf : Want → Option Move
   | .split i => some (.split i)
   | .ask a => some (.ask a)
   | .mark i _ => some (.split i)
-  | .stuck => none
+  | .half _ | .stuck => none
 
 def sameWant : Want → Want → Bool
   | .split i, .split j => i == j
@@ -570,6 +576,11 @@ structure Job where
   trail : List String := []
   /-- The first branch that could not be closed. -/
   failed : IO.Ref (Option (Json × Ctx))
+  /-- The most cases, with what the hypotheses teach, for one clause of an invariant at the state of the hint. With 0
+  a clause goes part by part, as anywhere else. -/
+  own : Nat
+  /-- A form of the source whose half has no cell yet. -/
+  halved : IO.Ref (Option Atom)
 
 instance : Inhabited Own := ⟨.range (.leaf ())⟩
 instance {α} : Inhabited (Case α) := ⟨.move (.split 0) []⟩
@@ -692,13 +703,32 @@ def pinFor (ev : Cube → Sx Bool) (x : Ctx) : Make (Option Move) := do
     | none => false
   return (ms.find? helps).orElse fun _ => ms.head?
 
-/-- A tree whose leaves satisfy `ok`. `ev` is what a leaf evaluates. It gives up after `left` cases. -/
-partial def cases (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) : Make (Option (Case Unit)) := do
+/-- A linear question that a hypothesis answers and the facts do not. To ask it makes the answer a fact, which can be
+added to others. -/
+def lesson (x : Ctx) : Make (Option Move) := do
+  let T := (← job).T
+  for h in x.hyps do
+    let .need (.ask a) := verdict T x.cube h | continue
+    let m := Move.ask a
+    let mut alive := 0
+    let mut new := false
+    for y in m.cases T x do
+      match ← dead y with
+      | none => alive := alive + 1
+      | some (.vacuous _) => new := new || (contradiction y.cube).isNone
+      | some _ => pure ()
+    if alive ≤ 1 && new then return some m
+  return none
+
+/-- A tree whose leaves satisfy `ok`. `ev` is what a leaf evaluates. It gives up after `left` cases. With `learn` it
+first asks what the hypotheses answer. -/
+partial def cases (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) (learn : Bool := false) :
+    Make (Option (Case Unit)) := do
   if (← left.get) == 0 then return none
   left.modify (· - 1)
   match ev x.cube with
   | .ok true => return some (.leaf ())
-  | .need w => match (moveOf w).or (← pinFor ev x) with
+  | .need w => match (← if learn then lesson x else pure none).or ((moveOf w).or (← pinFor ev x)) with
     | none => return (← close x).map Case.into
     | some m =>
       let mut out := []
@@ -706,13 +736,13 @@ partial def cases (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) : Make (
         match ← dead y with
         | some d => out := .move d [] :: out
         | none =>
-          let some t ← cases left ev y | return none
+          let some t ← cases left ev y learn | return none
           out := t :: out
       return some (.move m out.reverse)
   | _ => return (← close x).map Case.into
 
-def casesUpTo (n : Nat) (ev : Cube → Sx Bool) (x : Ctx) : Make (Option (Case Unit)) := do
-  cases (← IO.mkRef n) ev x
+def casesUpTo (n : Nat) (ev : Cube → Sx Bool) (x : Ctx) (learn : Bool := false) : Make (Option (Case Unit)) := do
+  cases (← IO.mkRef n) ev x learn
 
 /-- The term is a Boolean, and the wanted one. Small terms are evaluated case by case, larger ones go
 part by part. -/
@@ -725,6 +755,14 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
       (s.truth c).bind fun _ => .ok false
   let quick := fun (k : Nat) => do pure ((← casesUpTo k leaf x).map Case.total)
   if let some t ← quick 24 then return some t
+  let j ← job
+  if j.own > 0 && j.phase == "own" && want.isSome then
+    let whole := match e with
+      | .ite _ _ b => isLit false b && want == some true
+      | .call .. | .let_ .. => true
+      | _ => false
+    unless whole do
+      if let some t ← casesUpTo j.own leaf x (learn := true) then return some t.total
   let k + 1 := n | return none
   let ev := sev p x.cube k env
   let branch := fun (w : Want) => do
@@ -845,8 +883,8 @@ def frameAt (tb : Table) (f place : Nat) : Make (Option Nat) := do
 
 /-- Why predicate `f` holds of `s`. `cells` are the cells of `s` in the skeleton, where they are
 known, and `place` is the predicate's place in the hint. -/
-def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv)) (place : Option Nat) :
-    Make (Option Why) := do
+def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv)) (place : Option Nat)
+    : Make (Option Why) := do
   let j ← job
   let T := j.T
   if let some i := x.hyps.findIdx? fun h => h.says T x.cube tb f true s then return some (.hyp i)
@@ -1154,6 +1192,9 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
     | some t => pure (Case.cert t)
     | none => stop what x
   let branch : Want → String → Make (Cert (Case δ)) := fun w what => do
+    if let .half a := w then if a.ts.all (·.2 < j.h.cube.doms.length) then
+      j.halved.set (some a)
+      throw (.userError "a half without a cell")
     let some m := moveOf w | closed s!"stuck: {what}"
     let kids ← (m.cases T x).mapM fun y => do
       match ← dead y with
@@ -1468,6 +1509,10 @@ structure Options where
   pin : Nat := 0
   /-- Most marks. Without them a count of unknown cells splits every one of them. -/
   marks : Nat := 0
+  /-- The most cases for one clause of an invariant at the state of the hint, before it goes part by part. -/
+  own : Nat := 0
+  /-- The greatest integer in a sequence of integers, which are positive. With 0 there is no such sequence. -/
+  ints : Nat := 0
 
 /-- The first state that `init` gives within the constraints, and its path. -/
 def firstStart (c : Context) (init : Nat) : IO (List Pick × V) := do
@@ -1556,6 +1601,8 @@ def Options.read (o : Options) (text : String) : Except String Options := do
   | "edges" => pure { o with edges := some n }
   | "pin" => pure { o with pin := n }
   | "marks" => pure { o with marks := n }
+  | "ints" => pure { o with ints := n }
+  | "own" => pure { o with own := n }
   | _ => throw text
 
 /-! ## Diagnostics
@@ -1660,7 +1707,7 @@ def main (args : List String) : IO UInt32 := do
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init
-  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq t v "s").run {} with
+  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {} with
     | .ok r => pure r
     | .error e => throw (.userError e)
   let (h, labels, places) := hintOf c.base q.base shape sk opts.marks
@@ -1677,7 +1724,7 @@ def main (args : List String) : IO UInt32 := do
     pure { c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
            guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece
-           judged, pin := opts.pin, phase, failed : Job }
+           judged, pin := opts.pin, phase, failed, own := opts.own, halved := ← IO.mkRef none : Job }
   IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
   let guarded := fun {α : Type} (j : Job) (m : Make α) => (try m.run j catch e => do
@@ -1688,11 +1735,21 @@ def main (args : List String) : IO UInt32 := do
   let first ← start_ "start"
   let start ← guarded first (acting entering nothing [] budget [] (.call init []))
   IO.println s!"start\t{(← IO.monoMsNow) - begin_}"
-  let second ← start_ "step"
+  -- A half is known to be needed only once the step asks for it. Then the step is followed again with a cell for it.
+  let mut h := h
+  let mut found : Option (Job × Cert (Case Land)) := none
+  while found.isNone do
+    let second := { (← start_ "step") with h }
+    let x := source c h
+    if let some m ← (dead x).run second then
+      throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
+    try found := some (second, ← guarded second (acting entering x [] budget [h.shape] (.call c.base.next [.var 0])))
+    catch e =>
+      let some a ← second.halved.get | throw e
+      if h.halves.any fun b => a.k == b.k && sameTerms a.ts b.ts then throw e
+      h := { h with halves := h.halves ++ [a] }
+  let some (second, run) := found | throw (.userError "no step")
   let x := source c h
-  if let some m ← (dead x).run second then
-    throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
-  let run ← guarded second (acting entering x [] budget [h.shape] (.call c.base.next [.var 0]))
   IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
   let own ← guarded { second with phase := "own" } (owning x)
   let more : List (String × Json) ← match judged with

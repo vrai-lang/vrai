@@ -79,6 +79,21 @@ kernel proves that no certificate for the steps passes with the hint, and replay
 state that fails an invariant. The small model of the source as it stands has none. `controls/queue.spock` lets a
 request wait twice and an actor wait with both kinds.
 
+## Halves, places and ranges
+
+These are for an index that a proof does not know, such as the midpoint of a search.
+
+- `x / 2` for a linear form `x` is a cell `q` with `2 * q <= x <= 2 * q + 1` (`Cube.half`, `sHalf`). The rule asks for `0 <= x`,
+  because `/` rounds toward zero, and `half_agrees` is about the canonical `tdiv`. The sum and the half are
+  checked for 64 bits like any other result. Another divisor has no rule.
+- `Hint.halves` lists the forms that get such a cell in the source state. `Hint.room` adds the cells and their facts, and
+  `room_sat` shows that every state of the hint has them, so this assumes nothing.
+- An element at an unknown place (`sPlace`) asks for `0 <= i`, then `i <= 0`, `i <= 1` and so on. An index below zero or
+  past the end is a fault, as in `interp`.
+- A quantifier over `a..=b` with unknown ends (`sOver`, `sSpan`) goes through the integers from the least `a` to the greatest
+  `b`, at most 64. Whether an integer is in the range matters only where the body would end the quantifier.
+  `span_agrees` compares this with the list that `rangeSet` makes.
+
 ## Step properties
 
 A row with the option `edges=N` claims the `step_properties` at entry N of the model, by
@@ -116,7 +131,9 @@ A hint costs least when it is a conjunction of small clauses, because a case the
 seconds to 64. Options (`edges` and `pin` are above): `span` is the longest range whose values are listed, and `piece` the weight of one
 theorem. `each` is the number of theorems in a process. `cap` is the most values that a cell lists: a set with
 more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
-may add, and 0 without it.
+may add, and 0 without it. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
+clause of an invariant of the model is tried in up to N cases, and the writer first asks what the hypotheses
+answer, which makes the answers facts.
 
 A file in `templates/` has predicates and no model. Its first line names them, and a row asks for them with
 `::template`. `prove.py` then makes the hint model from the model of the row, so another target of the same

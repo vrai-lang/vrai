@@ -541,17 +541,77 @@ theorem linear_sound {o a b z s w} (h : linear o a b = some z) :
   · simp only [arith, raw, times_sound h]
   · cases h
 
+theorem half_sound {x : Atom} {i} (sat : c.Sat ρ) : ∀ {fs}, c.half x fs = some i →
+    2 * num (ρ i) ≤ x.eval ρ ∧ x.eval ρ ≤ 2 * num (ρ i) + 1
+  | [], h => by cases h
+  | f :: fs, h => by
+    unfold Cube.half at h
+    split at h
+    · split at h
+      · rename_i both
+        cases h
+        simp only [Bool.and_eq_true] at both
+        have lo := entails_sound sat both.1
+        have hi := entails_sound sat both.2
+        simp only [Atom.Holds, sub_eval] at lo hi
+        simp only [Atom.eval, tsum] at lo hi ⊢
+        omega
+      · exact half_sound sat h
+    · exact half_sound sat h
+
+theorem half_agrees {s w other} {x y : Atom} (sat : c.Sat ρ)
+    (rest : Agrees (Sv.inst ρ) (arith .div s w (x.eval ρ) (y.eval ρ)) other) :
+    Agrees (Sv.inst ρ) (arith .div s w (x.eval ρ) (y.eval ρ)) (sHalf c s w x y other) := by
+  unfold sHalf
+  split <;> try exact rest
+  rename_i none_
+  split <;> try exact rest
+  rename_i two
+  have two : y.eval ρ = 2 := by
+    have := isZero_iff.mp two
+    simp only [Atom.eval, none_, tsum]; omega
+  split
+  · rename_i i h
+    have between := half_sound sat h
+    have sign := le_agrees (a := .const 0) (b := x) sat
+    rw [const_eval] at sign
+    cases k : c.le (.const 0) x with
+    | fault => rw [k] at sign; cases sign
+    | need => trivial
+    | ok b =>
+      cases b with
+      | false => exact rest
+      | true =>
+        rw [k] at sign
+        injection sign with sign
+        have sign := ile_iff.mp sign
+        have q : (x.eval ρ).tdiv 2 = (Atom.mk 0 [(1, i)]).eval ρ := by
+          have one : (Atom.mk 0 [(1, i)]).eval ρ = num (ρ i) := by simp [Atom.eval, tsum]
+          rw [Int.tdiv_eq_ediv_of_nonneg sign, one]; omega
+        have := fit_agrees (s := s) (w := w) (a := ⟨0, [(1, i)]⟩) sat
+        rw [two]
+        change Agrees _ (F0.V11.fit s w ((x.eval ρ).tdiv 2)) _
+        rw [q]
+        exact this
+  · split
+    · trivial
+    · exact rest
+
 theorem arith_agrees {o s w ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply (.arith o s w) (insts ρ ss)) (sArith c o s w ss) := by
   unfold sArith
   split
   · split
-    · rename_i ha hb
+    · rename_i a b _ _ _ _ ha hb
       split
       · rename_i h
         simp only [insts, form_sound sat ha, form_sound sat hb, apply, opInts, linear_sound h]
         exact fit_agrees sat
-      · exact gen_agrees sat
+      · split
+        · have rest := gen_agrees (o := .arith .div s w) (ss := [a, b]) sat
+          simp only [insts, form_sound sat ha, form_sound sat hb, apply, opInts] at rest ⊢
+          exact half_agrees sat rest
+        · exact gen_agrees sat
     · exact gen_agrees sat
   · exact gen_agrees sat
 
@@ -1126,6 +1186,63 @@ theorem setNth_sound {v} : ∀ {ss i}, setNth (v.inst ρ) (insts ρ ss) i = (sSe
     simp only [insts, setNth, sSetNth, setNth_sound (ss := ss) (i := i)]
     cases sSetNth v ss i <;> rfl
 
+theorem walk_agrees (sat : c.Sat ρ) : ∀ {ss} {a : Atom}, 0 ≤ a.eval ρ →
+    Agrees (Sv.inst ρ) (orFault (nth (insts ρ ss) (a.eval ρ).toNat)) (sWalk c a ss)
+  | [], _, _ => rfl
+  | s :: ss, a, le => by
+    have here := le_agrees (a := a) (b := .const 0) sat
+    rw [const_eval] at here
+    unfold sWalk
+    cases k : c.le a (.const 0) with
+    | fault => rw [k] at here; cases here
+    | need => trivial
+    | ok b =>
+      rw [k] at here
+      injection here with here
+      cases b with
+      | true =>
+        have := ile_iff.mp here
+        rw [show (a.eval ρ).toNat = 0 by omega]
+        exact rfl
+      | false =>
+        have more : ¬ a.eval ρ ≤ 0 := fun h => by rw [ile_iff.mpr h] at here; cases here
+        have less : (a.sub (.const 1)).eval ρ = a.eval ρ - 1 := by rw [sub_eval, const_eval]
+        have rest := walk_agrees sat (ss := ss) (a := a.sub (.const 1)) (by omega)
+        rw [less] at rest
+        rw [show (a.eval ρ).toNat = (a.eval ρ - 1).toNat + 1 by omega]
+        exact rest
+
+theorem place_agrees {ss i other} (sat : c.Sat ρ) (rest : Agrees (Sv.inst ρ) (opAt (insts ρ ss) (i.inst ρ)) other) :
+    Agrees (Sv.inst ρ) (opAt (insts ρ ss) (i.inst ρ)) (sPlace c ss i other) := by
+  unfold sPlace
+  split <;> try exact rest
+  rename_i a e
+  split <;> try exact rest
+  rw [form_sound sat e]
+  have sign := le_agrees (a := .const 0) (b := a) sat
+  rw [const_eval] at sign
+  cases k : c.le (.const 0) a with
+  | fault => rw [k] at sign; cases sign
+  | need => trivial
+  | ok b =>
+    rw [k] at sign
+    injection sign with sign
+    cases b with
+    | true =>
+      have le := ile_iff.mp sign
+      have pos : isNeg (a.eval ρ) = false := by
+        cases h : isNeg (a.eval ρ) with
+        | false => rfl
+        | true => exact absurd (ilt_iff.mp h) (by omega)
+      simp only [opAt, pos]
+      exact walk_agrees sat le
+    | false =>
+      have neg : isNeg (a.eval ρ) = true := ilt_iff.mpr (by
+        have : ¬ 0 ≤ a.eval ρ := fun h => by rw [ile_iff.mpr h] at sign; cases sign
+        omega)
+      simp only [opAt, neg]
+      exact rfl
+
 theorem at_agrees {ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply .at (insts ρ ss)) (sAt c ss) := by
   unfold sAt
@@ -1136,6 +1253,10 @@ theorem at_agrees {ss} (sat : c.Sat ρ) :
       split
       · exact rfl
       · split <;> (rename_i e; rw [e]; exact rfl)
+    · rename_i a i _ _ _ ha _
+      have rest := gen_agrees (o := .at) (ss := [a, i]) sat
+      simp only [insts, elems_sound sat ha, apply, opListWith] at rest ⊢
+      exact place_agrees sat rest
     · exact gen_agrees sat
   · exact gen_agrees sat
 
@@ -1608,6 +1729,207 @@ theorem quant_agrees {all} {f : V → Res V} {g : Sv → Sr} (sat : c.Sat ρ)
     | fault => rw [e] at one; simp only [one]; exact rfl
     | need => trivial
 
+theorem range_ints {a : Int} : ∀ {n}, (List.range n).map (fun k => V.int (a + Int.ofNat k)) = (intsFrom a n).map V.int := by
+  intro n
+  induction n generalizing a with
+  | zero => rfl
+  | succ n ih =>
+    rw [List.range_succ_eq_map]
+    simp only [List.map_cons, List.map_map, intsFrom, ← ih]
+    congr 1
+    · simp
+    · refine List.map_congr_left fun k _ => ?_
+      simp only [Function.comp, Int.ofNat_eq_natCast, V.int.injEq]
+      omega
+
+/-- What is left of a range from `a` to `b` when the integers below `z` are gone. -/
+def rest (a b z : Int) : List V := (intsFrom (max z a) (b + 1 - max z a).toNat).map V.int
+
+theorem rest_out {a b z : Int} (h : ¬ (a ≤ z ∧ z ≤ b)) : rest a b z = rest a b (z + 1) := by
+  unfold rest
+  by_cases k : z < a
+  · rw [show max z a = max (z + 1) a by omega]
+  · rw [show (b + 1 - max z a).toNat = 0 by omega, show (b + 1 - max (z + 1) a).toNat = 0 by omega]
+    rfl
+
+theorem rest_in {a b z : Int} (h : a ≤ z ∧ z ≤ b) : rest a b z = .int z :: rest a b (z + 1) := by
+  unfold rest
+  rw [show max z a = z by omega, show max (z + 1) a = z + 1 by omega,
+    show (b + 1 - z).toNat = (b + 1 - (z + 1)).toNat + 1 by omega]
+  rfl
+
+theorem inside_sound {x y : Atom} {z b} (sat : c.Sat ρ) (h : sInside c x y z = .ok b) :
+    b = true ↔ x.eval ρ ≤ z ∧ z ≤ y.eval ρ := by
+  have lo := le_agrees (a := x) (b := .const z) sat
+  have hi := le_agrees (a := .const z) (b := y) sat
+  rw [const_eval] at lo hi
+  unfold sInside at h
+  cases k : c.le x (.const z) with
+  | fault => rw [k] at h; cases h
+  | need => rw [k] at h; cases h
+  | ok b' =>
+    rw [k] at h lo
+    injection lo with lo
+    cases b' with
+    | false =>
+      cases h
+      have : ¬ x.eval ρ ≤ z := fun e => by rw [ile_iff.mpr e] at lo; cases lo
+      simp only [Bool.false_eq_true, false_iff]; omega
+    | true =>
+      have low := ile_iff.mp lo
+      change c.le (.const z) y = .ok b at h
+      rw [h] at hi
+      injection hi with hi
+      change ile z (y.eval ρ) = b at hi
+      rw [← hi, ile_iff]
+      exact ⟨fun e => ⟨low, e⟩, fun e => e.2⟩
+
+theorem inside_fault {x y : Atom} {z} (sat : c.Sat ρ) : sInside c x y z ≠ .fault := by
+  intro h
+  have lo := le_agrees (a := x) (b := .const z) sat
+  have hi := le_agrees (a := .const z) (b := y) sat
+  unfold sInside at h
+  cases k : c.le x (.const z) with
+  | fault => rw [k] at lo; cases lo
+  | need => rw [k] at h; cases h
+  | ok b =>
+    rw [k] at h
+    cases b with
+    | false => cases h
+    | true => rw [show c.le (.const z) y = .fault from h] at hi; cases hi
+
+theorem spanned_agrees {all} {f : V → Res V} {g : Sv → Sr} {x y : Atom} (sat : c.Sat ρ)
+    (h : ∀ s, Agrees (Sv.inst ρ) (f (s.inst ρ)) (g s)) : ∀ {n z}, y.eval ρ < z + Int.ofNat n →
+    Agrees (Sv.inst ρ) (quant all f (rest (x.eval ρ) (y.eval ρ) z)) (sSpanned c all g x y (intsFrom z n))
+  | 0, z, over => by
+    unfold rest
+    rw [show (y.eval ρ + 1 - max z (x.eval ρ)).toNat = 0 by simp only [Int.ofNat_eq_natCast] at over; omega]
+    exact rfl
+  | n + 1, z, over => by
+    have later := spanned_agrees (all := all) sat h (x := x) (y := y) (n := n) (z := z + 1)
+      (by simp only [Int.ofNat_eq_natCast] at over ⊢; omega)
+    have one := truth_cases sat (h (.val (.int z)))
+    simp only [intsFrom, sSpanned]
+    -- Where the body does not decide, it makes no difference whether the integer is there.
+    have go : ∀ r : Sx Bool, (∀ b, r = .ok b → b = true ∧ x.eval ρ ≤ z ∧ z ≤ y.eval ρ) → r ≠ .fault →
+        Agrees (Sv.inst ρ) (quant all f (rest (x.eval ρ) (y.eval ρ) z))
+          (sTried all r ((g (.val (.int z))).bind (Sv.truth c)) (sSpanned c all g x y (intsFrom (z + 1) n))) := by
+      intro r known sane
+      unfold sTried
+      cases e : (g (.val (.int z))).bind (Sv.truth c) with
+      | need => trivial
+      | fault =>
+        rw [e] at one
+        cases r with
+        | fault => exact absurd rfl sane
+        | need => trivial
+        | ok b =>
+          rw [rest_in (known b rfl).2]
+          simp only [quant, show f (.int z) = _ from one]
+          exact rfl
+      | ok b =>
+        rw [e] at one
+        by_cases here : x.eval ρ ≤ z ∧ z ≤ y.eval ρ
+        · rw [rest_in here]
+          simp only [quant, show f (.int z) = _ from one]
+          cases all <;> cases b <;> first | exact later | (cases r <;> first | exact absurd rfl sane | trivial | exact rfl)
+        · rw [rest_out here]
+          cases all <;> cases b <;> first
+            | exact later
+            | (cases r with
+               | fault => exact absurd rfl sane
+               | need => trivial
+               | ok b => exact absurd (known b rfl).2 here)
+    cases k : sInside c x y z with
+    | fault => exact absurd k (inside_fault sat)
+    | need w => exact go (.need w) nofun nofun
+    | ok b =>
+      have means := inside_sound sat k
+      cases b with
+      | true => exact go (.ok true) (fun b e => by cases e; exact ⟨rfl, means.mp rfl⟩) nofun
+      | false =>
+        rw [rest_out fun e => by cases means.mpr e]
+        exact later
+
+theorem span_agrees {all} {f : V → Res V} {g : Sv → Sr} {x y : Atom} {w inc} {b : Int} (sat : c.Sat ρ)
+    (h : ∀ s, Agrees (Sv.inst ρ) (f (s.inst ρ)) (g s)) (last : y.eval ρ = if inc then b else b - 1) :
+    Agrees (Sv.inst ρ) ((elements (rangeSet (x.eval ρ) b inc)).bind (quant all f)) (sSpan c all g x y w) := by
+  unfold sSpan
+  dsimp only
+  split
+  · rename_i m k hm hk
+    split
+    · rename_i few
+      have low := overTerms_sound sat hm
+      have high := overTerms_sound sat hk
+      have neg : (x.scale (-1)).eval ρ = - x.eval ρ := by rw [scale_eval]; omega
+      simp only [Atom.eval] at neg
+      have hy : y.eval ρ = y.k + tsum ρ y.ts := rfl
+      have hx : x.eval ρ = x.k + tsum ρ x.ts := rfl
+      have few := Nat.le_of_ble_eq_true few
+      generalize lo : -((x.scale (-1)).k + m) = z at few ⊢
+      have size : ((if inc then b + 1 else b) - x.eval ρ).toNat = (y.eval ρ + 1 - x.eval ρ).toNat := by
+        rw [last]; cases inc <;> simp <;> omega
+      have fits : Nat.ble ((if inc then b + 1 else b) - x.eval ρ).toNat budgetSet = true := by
+        rw [size]
+        refine Nat.ble_eq_true_of_le (Nat.le_trans (m := spanMost) ?_ (by decide))
+        omega
+      have all_ : rangeSet (x.eval ρ) b inc = .ok (.list (rest (x.eval ρ) (y.eval ρ) z)) := by
+        unfold rangeSet rest
+        dsimp only
+        rw [ite_eq_left fits, range_ints, size, show max z (x.eval ρ) = x.eval ρ by omega]
+      rw [all_]
+      exact spanned_agrees sat h (by simp only [Int.ofNat_eq_natCast]; omega)
+    · trivial
+  · trivial
+
+/-- A range has the ends that a tuple of the same arguments has. -/
+def Ranges (ev : List V → Core → Res V) : Prop := ∀ env inc args t us, ev env (.con 0 args) = .ok (.con t us) →
+  ev env (.op (.range inc) args) = apply (.range inc) us
+
+theorem interp_ranges {p} : ∀ {n}, Ranges (interp p n).ev
+  | 0, _, _, _, _, _, h => by cases h
+  | n + 1, env, inc, args, t, us, h => by
+    change (evals ((interp p n).ev env) args).bind (fun vs => .ok (V.con 0 vs)) = _ at h
+    change (evals ((interp p n).ev env) args).bind (apply (.range inc)) = _
+    cases e : evals ((interp p n).ev env) args with
+    | ok vs => rw [e] at h; cases h; rfl
+    | fault => rw [e] at h; cases h
+    | gap => rw [e] at h; cases h
+
+theorem over_agrees {all} {f : List V → Core → Res V} {g : List Sv → Core → Sr} {env d b} (sat : c.Sat ρ)
+    (h : ∀ env e, Agrees (Sv.inst ρ) (f (insts ρ env) e) (g env e)) (range : Ranges f) :
+    Agrees (Sv.inst ρ) ((elements (f (insts ρ env) d)).bind (quant all fun v => f (v :: insts ρ env) b))
+      (sOver c all g env d b) := by
+  have dom := elements_agrees sat (h env d)
+  have body : ∀ s : Sv, Agrees (Sv.inst ρ) (f (s.inst ρ :: insts ρ env) b) (g (s :: env) b) := fun s => h (s :: env) b
+  unfold sOver
+  cases e : sElements c (g env d) with
+  | ok ss => rw [e] at dom; rw [show elements _ = _ from dom]; exact quant_agrees sat body
+  | fault => rw [e] at dom; rw [show elements _ = _ from dom]; exact rfl
+  | need w =>
+    dsimp only
+    split
+    · rename_i x y ends
+      unfold sEnds at ends
+      split at ends <;> try contradiction
+      rename_i inc args
+      split at ends <;> try contradiction
+      rename_i t a b' k
+      split at ends <;> try contradiction
+      rename_i u v hu hv
+      split at ends <;> cases ends
+      have pair := h env (.con 0 args)
+      rw [k] at pair
+      have pair := range _ inc _ _ _ pair
+      simp only [insts, form_sound sat hu, form_sound sat hv, apply, opInts] at pair
+      rw [pair]
+      refine span_agrees sat body ?_
+      cases inc
+      · simp only [Bool.false_eq_true, ite_false, sub_eval, const_eval]
+      · rfl
+    · trivial
+
 theorem choose_agrees {f : V → Res V} {g : Sv → Sr} (sat : c.Sat ρ)
     (h : ∀ s, Agrees (Sv.inst ρ) (f (s.inst ρ)) (g s)) :
     ∀ {ss}, Agrees (Sv.inst ρ) (first f (insts ρ ss)) (sChoose c g ss)
@@ -1971,7 +2293,7 @@ structure Mirror (ρ : Nat → V) (I : Interp) (J : Sinterp) : Prop where
   rn : ∀ env a, AgreesRun ρ (I.rn (insts ρ env) a) (J.rn env a)
   test : ∀ env e, Splits ρ (I.ev (insts ρ env) e) (J.test env e)
 
-theorem evalStep_agrees {p I J} {K : Cube → List Sv → Core → Sr} (sat : c.Sat ρ) (h : Mirror ρ I J)
+theorem evalStep_agrees {p I J} {K : Cube → List Sv → Core → Sr} (sat : c.Sat ρ) (h : Mirror ρ I J) (range : Ranges I.ev)
     (other : ∀ d, d.Sat ρ → ∀ env e, Agrees (Sv.inst ρ) (I.ev (insts ρ env) e) (K d env e)) (env : List Sv) (e : Core) :
     Agrees (Sv.inst ρ) (evalStep p I (insts ρ env) e) (sevStep p c J K env e) := by
   cases e with
@@ -1995,10 +2317,8 @@ theorem evalStep_agrees {p I J} {K : Cube → List Sv → Core → Sr} (sat : c.
     cases nth p.funcs f with
     | none => trivial
     | some b => rw [show ([] : List V) = insts ρ [] from rfl, frame_insts]; exact h.ev _ _
-  | all => exact (elements_agrees sat (h.ev _ _)).bind fun _ =>
-      quant_agrees sat fun s => h.ev (s :: env) _
-  | exists_ => exact (elements_agrees sat (h.ev _ _)).bind fun _ =>
-      quant_agrees sat fun s => h.ev (s :: env) _
+  | all => exact over_agrees sat h.ev range
+  | exists_ => exact over_agrees sat h.ev range
   | choose => exact (elements_agrees sat (h.ev _ _)).bind fun _ =>
       choose_agrees sat fun s => h.ev (s :: env) _
   | collect => exact (items_agrees sat (h.ev _ _)).bind fun _ =>
@@ -2107,7 +2427,7 @@ theorem test_splits {p n env e} (sat : c.Sat ρ) (h : Mirror ρ (interp p n) (si
 
 theorem mirrors {p} : ∀ n (c : Cube), c.Sat ρ → Mirror ρ (interp p n) (sinterp p c n)
   | 0, _, _ => ⟨fun _ _ => trivial, fun _ _ => trivial, fun _ _ => nofun⟩
-  | n + 1, c, sat => ⟨evalStep_agrees sat (mirrors n c sat) fun d ok => (mirrors n d ok).ev,
+  | n + 1, c, sat => ⟨evalStep_agrees sat (mirrors n c sat) interp_ranges fun d ok => (mirrors n d ok).ev,
       runStep_agrees sat (mirrors n c sat), fun _ _ => test_splits sat (mirrors n c sat)⟩
 
 theorem mirror {p} (sat : c.Sat ρ) (n) : Mirror ρ (interp p n) (sinterp p c n) := mirrors n c sat

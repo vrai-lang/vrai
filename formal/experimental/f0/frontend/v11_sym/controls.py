@@ -73,6 +73,23 @@ def fault(e: str, facts: str) -> str:
     return f"match sev model ⟨[.int], {facts}⟩ 64 [.cell 0] {e} with | .fault => true | _ => false"
 
 
+# Facts of `ends`: cell 2 is the half of the sum from below and from above, and the ends are not negative and small,
+# as is the half, which is checked for overflow like any other result.
+HALF = ["⟨0, [(-1, 0), (-1, 1), (2, 2)]⟩", "⟨-1, [(1, 0), (1, 1), (-2, 2)]⟩", "⟨0, [(-1, 0)]⟩", "⟨0, [(-1, 1)]⟩",
+        "⟨-9, [(1, 0)]⟩", "⟨-8, [(1, 1)]⟩", "⟨0, [(-1, 2)]⟩", "⟨-9, [(1, 2)]⟩"]
+
+
+def middle(without: int | None = None, by: int = 2) -> str:
+    facts = ", ".join(f for i, f in enumerate(HALF) if i != without)
+    return f"yields [{facts}] (half (add (.var 0) (.var 1)) {by}) (.lin 0 [(1, 2)])"
+
+
+def ranging(low: tuple[int, int], high: tuple[int, int], e: str, want: str = "true") -> str:
+    """The Boolean that a quantifier gives, with cell 0 and cell 1 within these bounds."""
+    bounds = (f"⟨{a}, [(-1, {i})]⟩, ⟨{-b}, [(1, {i})]⟩" for i, (a, b) in enumerate((low, high)))
+    return f"yields [{', '.join(bounds)}] {e} (.val (.bool {want}))"
+
+
 # Label, check, value.
 CHECKS = [
     # Fuel.
@@ -349,6 +366,36 @@ CHECKS = [
     ("a state with its marks", "seated 1 2 [true, false, true, true]", True),
     ("a state with a mark that is wrong", "seated 1 2 [true, false, true, false]", False),
     ("a state with marks that it does not mean", "seated 0 2 [true, false, true, true]", False),
+    # The half of a linear form.
+    ("the half of a sum", middle(), True),
+    ("the half without its upper bound", middle(0), False),
+    ("the half without its lower bound", middle(1), False),
+    ("the half of a sum that can be negative", middle(2), False),
+    ("division rounds toward zero", "match eval model 64 [] (half (int (-3))) with | .ok (.int z) => z == -1 | _ => false",
+     True),
+    ("the half of a sum that can overflow", middle(4), False),
+    ("a half that can overflow", middle(7), False),
+    ("a third in place of the half", middle(by=3), False),
+    # An element at an unknown place.
+    ("an element at a place that the facts give", "yields [⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩] third (.val (.int 8))", True),
+    ("the element before it", "yields [⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩] third (.val (.int 7))", False),
+    ("an element at a place that is one of two", "yields [⟨1, [(-1, 0)]⟩, ⟨-2, [(1, 0)]⟩] third (.val (.int 8))", False),
+    ("an element at a place below zero", "faults [⟨1, [(1, 0)]⟩] third", True),
+    ("an element past the end", "faults [⟨3, [(-1, 0)]⟩] third", True),
+    ("an element at the last place", "faults [⟨2, [(-1, 0)]⟩, ⟨-2, [(1, 0)]⟩] third", False),
+    # A quantifier over a range with unknown ends.
+    ("some integer of a range that has it", ranging((1, 5), (5, 8), "(.exists_ span is5)"), True),
+    ("some integer of a range that can start after it", ranging((1, 6), (5, 8), "(.exists_ span is5)"), False),
+    ("some integer of a range that can end before it", ranging((1, 5), (4, 8), "(.exists_ span is5)"), False),
+    ("some integer of a range that ends just before it", ranging((1, 5), (5, 8), "(.exists_ (span false) is5)"), False),
+    ("some integer of a range that can be empty", ranging((1, 5), (0, 8), "(.exists_ span (bool true))"), False),
+    ("no integer of a range", ranging((1, 4), (1, 4), "(.exists_ span is5)", "false"), True),
+    ("all integers of a range", ranging((1, 9), (0, 8), "(.all span (upTo 8))"), True),
+    ("all but the last integer of a range", ranging((1, 9), (0, 8), "(.all span (upTo 7))"), False),
+    ("the same without the last", ranging((1, 9), (0, 8), "(.all (span false) (upTo 7))"), True),
+    ("a range with a body that can fault", ranging((0, 9), (0, 8), "(.all span tenOver)"), False),
+    ("the same range from one on", ranging((1, 9), (0, 8), "(.all span tenOver)"), True),
+    ("a range that can be long", ranging((1, 9), (0, 100), "(.all span (upTo 100))"), False),
 ]
 
 LIMIT = LIMITS["relay"]

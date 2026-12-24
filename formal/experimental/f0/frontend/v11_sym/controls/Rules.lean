@@ -154,4 +154,22 @@ def above (facts : List Atom) : Frame :=
   { shown with tree := .move (.split 0) [.move (.absurd [1]) [], .leaf (), .leaf ()], facts }
 def positiveCell : List Atom := [⟨1, [(-1, 0)]⟩]
 
+/-- Cells 0 and 1 are the ends of a range. The facts can make cell 2 the half of their sum. -/
+def ends (facts : List Atom) : Cube := ⟨[.int, .int, .int], facts⟩
+/-- The expression has this term as its value, in which variables 0 and 1 are the ends. -/
+def yields (facts : List Atom) (e : Core) (want : Sv) : Bool :=
+  match sev model (ends facts) 64 [.cell 0, .cell 1] e with
+  | .ok s => (ends facts).equal s want
+  | _ => false
+def faults (facts : List Atom) (e : Core) : Bool :=
+  match sev model (ends facts) 64 [.cell 0, .cell 1] e with
+  | .fault => true
+  | _ => false
+def half (a : Core) (by_ : Int := 2) : Core := .op (.arith .div true 64) [a, int by_]
+def third : Core := .op .at [.lit (.list [.int 7, .int 8, .int 9]), .var 0]
+def span (inclusive : Bool := true) : Core := .op (.range inclusive) [.var 0, .var 1]
+def is5 : Core := .op .eq [.var 0, int 5]
+def upTo (z : Int) : Core := .op (.rel .le) [.var 0, int z]
+def tenOver : Core := .op (.rel .gt) [.op (.arith .div true 64) [int 10, .var 0], int 0]
+
 end Rules

@@ -26,6 +26,8 @@ structure Hint where
   preds : List (Table × Nat)
   /-- What the step properties run on. `Sym.safeS` asks that it is the table which the source gives. -/
   steps : Prog := ⟨[], [], []⟩
+  /-- Forms over the cells whose half gets a cell of its own while a step is followed. -/
+  halves : List Atom := []
 
 def tables (p : Prog) (h : Hint) : Tables
   | .model => p

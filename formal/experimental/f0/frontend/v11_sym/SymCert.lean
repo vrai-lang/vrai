@@ -293,10 +293,6 @@ theorem entries_inst {ρ : Nat → V} : ∀ {ks xs : List V} {i}, xs.length = ks
     simp only [entries, insts, Sv.inst, rest, List.zipWith_cons_cons, pairOf]
     rw [show ρ i = x from at_ 0 x rfl]
 
-theorem extend_at {ρ : Nat → V} {n ws j x} (h : nth ws j = some x) : extend ρ n ws (n + j) = x := by
-  have : ¬ n + j < n := by omega
-  simp [extend, this, h]
-
 /-! ### The checker -/
 
 section

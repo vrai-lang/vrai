@@ -150,7 +150,9 @@ theorem edge_sound {s : StepContext} {h : Hint} {t} (linked : h.steps = s.table.
     (ok : edgeCheck s.context h s.properties t = true) {v} (inside : s.context.lets none v = .ok true)
     (inv : h.Inv (tables s.context.base.prog h) v) :
     ∀ w ∈ s.context.base.edges v, s.judge ⟨v, w⟩ = .ok none := by
-  obtain ⟨⟨ρ, sat, rfl⟩, preds⟩ := inv
+  obtain ⟨⟨_, sat, rfl⟩, preds⟩ := inv
+  obtain ⟨ρ, sat, same⟩ := room_sat sat
+  rw [← same] at inside preds ⊢
   intro w m
   unfold Program.edges at m
   split at m
