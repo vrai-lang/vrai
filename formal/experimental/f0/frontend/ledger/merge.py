@@ -8,6 +8,7 @@ lane. Any contradiction between the lanes stops the merge.
 """
 import csv
 import io
+import json
 import re
 import sys
 from collections import Counter
@@ -21,7 +22,7 @@ DONE = {"safe", "violation"}
 CONCLUDED = {"safe": {"verified-full", "verified-full-constrained", "verified-projected"}, "violation": {"refuted"}}
 LANES = ("v11", "v11_cert", "v11_sym")
 FIELDS = ("entry model outcome scope exclusions constraints states failure proved_by over_cap v10_agreement "
-          "cli detail").split()
+          "cli cli_steps detail").split()
 Key = tuple[str, str]
 Row = dict[str, str]
 
@@ -44,7 +45,35 @@ def size(admit: Row, cert: Row, sym: Row, bound: Row) -> str:
     return f">{int(past[1]) - 1}" if past else bound.get("states", "-")
 
 
+def about_states(key: Key, row: Row) -> tuple[Row, dict | None]:
+    """A symbolic row as a claim about the states, like those of the other lanes, and the step properties
+    that its proof also covers. If there are any the setting is no exclusion there, and `detail` names it."""
+    covered = re.fullmatch(r"covers (step_properties@(\d+)): (.*)", row.get("detail", ""))
+    if not covered:
+        return row, None
+    if (row["scope"] == "full") != (row["exclusions"] == "-"):
+        raise SystemExit(f"scope and exclusions disagree: {key}")
+    left = [] if row["exclusions"] == "-" else row["exclusions"].split(",")
+    left = sorted([*left, covered[1]], key=lambda x: int(re.search(r"@(\d+)", x)[1]))
+    judged = dict(position=int(covered[2]), names=covered[3].split())
+    return dict(row, scope="projected", exclusions=",".join(left)), judged
+
+
+def steps_of(cli: Row) -> str:
+    """What the CLI's claim says about the step properties, which the row lists as an exclusion: `holds`, `empty`
+    for a setting that lists none, `false:n` or `fault:n` for the slot that fails, and `unsettled` if a state
+    fails first. A dash means that the model sets none, or that the claim lists them as omitted."""
+    if cli["steps"] == "-":
+        return "-"
+    failure = json.loads(cli["failure"])
+    for kind, name in (("false", "stepPropertyFalse"), ("fault", "stepPropertyFault")):
+        if failure and name in failure:
+            return f"{kind}:{failure[name]['slot']}"
+    return "unsettled" if failure else "holds" if json.loads(cli["steps"])["names"] else "empty"
+
+
 def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Row:
+    sym, judged = about_states(key, sym)
     proofs = {lane: row for lane, row in zip(LANES, (admit, cert, sym)) if row.get("outcome") in DONE}
     # A model that `v11` could not read has no scope there. The other lanes have one for every row.
     read = [row for row in (admit, cert, sym) if row and not (row is admit and row["scope"] == "-")]
@@ -60,7 +89,15 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Ro
         raise SystemExit(f"no audited root: {key}")
     first = next(iter(proofs.values()), admit)
     outcome, states = first["outcome"], size(admit, cert, sym, bound)
-    if cli["status"] not in ("unverified", "not-run") and cli["status"] not in CONCLUDED.get(outcome, ()):
+    steps = steps_of(cli)
+    if steps != "-" and "step_properties@" not in first["exclusions"]:
+        raise SystemExit(f"the CLI covers step properties that no lane omits: {key}")
+    if judged and cli["status"] not in ("unverified", "not-run") and (
+            steps not in ("holds", "empty") or json.loads(cli["steps"]) != judged):
+        raise SystemExit(f"v11_sym proves {judged} and the CLI says {steps} of {cli['steps']}: {key}")
+    # The outcome is about states. A step can fail although every state is safe.
+    wider = outcome == "safe" and cli["status"] == "refuted" and steps.startswith(("false:", "fault:"))
+    if cli["status"] not in ("unverified", "not-run") and not wider and cli["status"] not in CONCLUDED.get(outcome, ()):
         raise SystemExit(f"the CLI says {cli['status']}: {key}")
     # A trace is no closure, and a model that is refused has no states to replay.
     large = states != "-" and int(states.lstrip(">")) + states.startswith(">") > CAP
@@ -70,7 +107,7 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Ro
     return dict(entry=key[0], model=key[1], outcome=outcome, scope=first["scope"], exclusions=first["exclusions"],
                 constraints=first["constraints"], states=states, failure=first.get("failure", "-"),
                 proved_by="+".join(proofs) or "-", over_cap=over, v10_agreement=admit["agreement"],
-                cli=cli["status"], detail="-" if proofs else said)
+                cli=cli["status"], cli_steps=steps, detail="-" if proofs else said)
 
 
 def merged() -> list[Row]:
@@ -94,6 +131,8 @@ def report(rows: list[Row]) -> None:
     print("L10", len(done), "of", len(rows), dict(Counter(r["proved_by"] for r in done)))
     print("F10", sum(r["scope"] == "full" for r in done))
     print("C10", len(concluded), dict(Counter(r["cli"] for r in rows)))
+    print("step properties", dict(Counter(r["cli_steps"].partition(":")[0] for r in rows if r["cli_steps"] != "-")),
+          "of", sum("step_properties@" in r["exclusions"] for r in rows))
     print("R10", sum(r["outcome"] == "refused" for r in rows))
     print("over the cap", dict(Counter(r["over_cap"] for r in rows if r["over_cap"] != "-")),
           "and the CLI concluded", dict(Counter(r["over_cap"] for r in concluded if r["over_cap"] != "-")))

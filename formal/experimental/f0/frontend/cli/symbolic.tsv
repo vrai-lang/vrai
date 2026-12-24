@@ -11,3 +11,11 @@ f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd
 f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	four	hints/ewd998.spock::hint_four	piece=600	1
 f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	five	hints/ewd998.spock::hint_five	piece=600	1
 2ea0ad1b02e3d2f780818493a15c1d2230f08cf3f12353352ad45fe29fff67e9	spock/specs/bakery.spock	-	two_procs	hints/bakery.spock::hint	-	1
+5864555e567065a32ea527b7faf0edba88d11afb32f26ddbe84a8b6e38273c4f	spock/specs/voucher_transaction.spock	-	redeem	templates/two_phase_commit.spock::template	-	8
+5864555e567065a32ea527b7faf0edba88d11afb32f26ddbe84a8b6e38273c4f	spock/specs/voucher_transaction.spock	-	cancel	templates/two_phase_commit.spock::template	-	8
+5864555e567065a32ea527b7faf0edba88d11afb32f26ddbe84a8b6e38273c4f	spock/specs/voucher_transaction.spock	-	transfer	templates/two_phase_commit.spock::template	-	8
+1c0bd2670f911afd72f25ca70a0f05b87f0394c9ad11986bdb91e2811fdfcadf	spock/specs/nbacc_ray97.spock	-	two	-	cap=8	8
+0b7e17733dc564c0c6f2ce53e92c62e03015d5428bd25ef0c50f6ebfd405d480	spock/specs/fifo.spock	-	three_messages	-	seq=3	8
+5864555e567065a32ea527b7faf0edba88d11afb32f26ddbe84a8b6e38273c4f	spock/specs/voucher_transaction.spock	-	issue	templates/two_phase_commit.spock::template	-	8
+cb64efdfff295b86a75900dba2aa1ae52021b2d221c5b5f42ddb78a3b9e4e7c4	spock/specs/coffee_can.spock	-	hundred_beans	hints/coffee_can.spock::hint_hundred	edges=4 pin=101	8
+cb64efdfff295b86a75900dba2aa1ae52021b2d221c5b5f42ddb78a3b9e4e7c4	spock/specs/coffee_can.spock	-	thousand_beans	hints/coffee_can.spock::hint_thousand	edges=4 pin=1001	1

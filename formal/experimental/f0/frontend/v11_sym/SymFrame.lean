@@ -59,6 +59,57 @@ theorem equal_sound {c : Cube} {ρ a b} (sat : c.Sat ρ) (h : c.equal a b = true
   rw [isTrue_iff.mp h] at t
   exact t.mp rfl
 
+def allSome {α β} (f : α → Option β) : List α → Option (List β)
+  | [] => some []
+  | a :: as => match f a, allSome f as with
+    | some b, some bs => some (b :: bs)
+    | _, _ => none
+
+theorem allSome_map {α β γ} {f : α → Option β} {g : β → γ} {h : α → γ} (one : ∀ a b, f a = some b → g b = h a) :
+    ∀ {as bs}, allSome f as = some bs → bs.map g = as.map h
+  | [], _, e => by cases e; rfl
+  | a :: as, _, e => by
+    unfold allSome at e
+    split at e <;> cases e
+    rename_i k k'
+    simp only [List.map_cons, one _ _ k, allSome_map one k']
+
+/-- What `σ` has for an element of a `pick`, which is a value or a cell. -/
+def Sv.seated (σ : List Sv) : Sv → Option Sv
+  | .val v => some (.val v)
+  | .cell i => nth σ i
+  | _ => none
+
+def Bit.seated (c : Cube) (σ : List Sv) : Bit → Option Bit
+  | .lit b => some (.lit b)
+  | .cell i => match nth σ i with
+    | some s => match s.head c with
+      | .cell j => some (.cell j)
+      | .val v => some (.lit (isYes v))
+      | _ => none
+    | none => none
+
+theorem seated_sound {ρ σ} {p s : Sv} (h : p.seated σ = some s) : s.inst ρ = p.inst (assign σ ρ) := by
+  unfold Sv.seated at h
+  split at h
+  · cases h; rfl
+  · simp only [Sv.inst, assign, h]
+  · cases h
+
+theorem bitSeated_sound {c : Cube} {ρ σ} (sat : c.Sat ρ) {g b : Bit} (h : g.seated c σ = some b) :
+    b.inst ρ = g.inst (assign σ ρ) := by
+  unfold Bit.seated at h
+  split at h
+  · cases h; rfl
+  · split at h <;> try contradiction
+    rename_i s e
+    have same := head_inst (s := s) sat
+    split at h <;> cases h
+    all_goals
+      rename_i k
+      rw [k] at same
+      simp only [Bit.inst, assign, e, ← same, Sv.inst]
+
 mutual
 /-- The pattern with `σ` for its cells is this term. -/
 def Cube.fits (c : Cube) (σ : List Sv) : Sv → Sv → Bool
@@ -75,6 +126,9 @@ def Cube.fits (c : Cube) (σ : List Sv) : Sv → Sv → Bool
   | .lin k ts, s => match c.formOf σ k ts with
     | some x => c.equal x.term s
     | none => false
+  | .pick gs xs, s => match allSome (Bit.seated c σ) gs, allSome (Sv.seated σ) xs with
+    | some hs, some ys => c.equal (.pick hs ys) s
+    | _, _ => false
 def Cube.fitAll (c : Cube) (σ : List Sv) : List Sv → List Sv → Bool
   | [], [] => true
   | p :: ps, s :: ss => c.fits σ p s && c.fitAll σ ps ss
@@ -110,6 +164,13 @@ theorem fits_sound {c : Cube} {ρ σ} (sat : c.Sat ρ) : ∀ {p s : Sv}, c.fits 
     split at h
     · rename_i x e
       rw [← equal_sound sat h, term_inst, formOf_sound sat e, Sv.inst]
+    · cases h
+  | .pick gs xs, s, h => by
+    unfold Cube.fits at h
+    split at h
+    · rename_i hs ys e e'
+      rw [← equal_sound sat h, Sv.inst, Sv.inst, insts_map, insts_map,
+        allSome_map (fun _ _ => bitSeated_sound sat) e, allSome_map (fun _ _ => seated_sound) e']
     · cases h
 theorem fitAll_sound {c : Cube} {ρ σ} (sat : c.Sat ρ) : ∀ {ps ss : List Sv},
     c.fitAll σ ps ss = true → insts (assign σ ρ) ps = insts ρ ss
@@ -253,6 +314,23 @@ theorem open_same {T ρ ρ'} {c : Cube} {m : Move} {xs} (h : m.open T ⟨c, []�
     · exact ⟨_, List.mem_cons_self, sat_know sat k, sat_know sat' (by unfold Atom.Holds; rw [← same]; exact k), agree⟩
     · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, sat_know sat (neg_holds.mpr k),
         sat_know sat' (neg_holds.mpr (by unfold Atom.Holds; rw [← same]; exact k)), agree⟩
+  | pin i lo n =>
+    simp only [Move.open] at h
+    split at h <;> try contradiction
+    rename_i d
+    split at h <;> cases h
+    rename_i b
+    simp only [Bool.and_eq_true] at b
+    have same : ρ i = ρ' i := agree i (by rw [d]; simp)
+    obtain ⟨k, m, e⟩ := pin_value sat d b.1 b.2
+    refine ⟨c.fix i (ρ i), ?_, sat_fix sat, same ▸ sat_fix sat', fun j k => ?_⟩
+    · rw [e]
+      exact List.mem_map_of_mem (f := fun k => (⟨c.fix i (.int (lo + Int.ofNat k)), []⟩ : Ctx)) m
+    · by_cases ij : i = j
+      · exact ij ▸ same
+      · refine agree j fun e => k ?_
+        simp only [Cube.fix, nth_get, List.getElem?_set, ij, ite_false]
+        rw [← nth_get, e]
   | vacuous i => cases h
   | «absurd» ws =>
     simp only [Move.open] at h

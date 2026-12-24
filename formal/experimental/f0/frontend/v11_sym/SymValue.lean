@@ -15,13 +15,21 @@ evaluator gives. An undecided result claims nothing.
 namespace F0.V11.Sym
 open SourceSem (Res Gap)
 
-/-- A value with unknown parts. `lin k ts` is the integer `k + Σ a · cell i` over `(a, i)` in `ts`. -/
+/-- Whether an element of a `pick` is there: decided, or the Boolean in a cell. -/
+inductive Bit where
+  | lit (b : Bool)
+  | cell (i : Nat)
+
+/-- A value with unknown parts. `lin k ts` is the integer `k + Σ a · cell i` over `(a, i)` in `ts`.
+`pick gs xs` is the list of those `xs` whose bit is set: a set over known elements, or a sequence of
+bounded length. -/
 inductive Sv where
   | val (v : V)
   | cell (i : Nat)
   | con (tag : Nat) (args : List Sv)
   | list (xs : List Sv)
   | lin (k : Int) (ts : List (Int × Nat))
+  | pick (gs : List Bit) (xs : List Sv)
 
 instance : Inhabited Sv := ⟨.val default⟩
 
@@ -55,6 +63,19 @@ def tsum (ρ : Nat → V) : List (Int × Nat) → Int
 def Atom.eval (ρ : Nat → V) (a : Atom) : Int := a.k + tsum ρ a.ts
 def Atom.Holds (ρ : Nat → V) (a : Atom) : Prop := a.eval ρ ≤ 0
 
+def isYes : V → Bool
+  | .bool b => b
+  | _ => false
+
+def Bit.inst (ρ : Nat → V) : Bit → Bool
+  | .lit b => b
+  | .cell i => isYes (ρ i)
+
+/-- The elements whose bit is set, in order. -/
+def pickOf {α} : List Bool → List α → List α
+  | b :: bs, x :: xs => if b then x :: pickOf bs xs else pickOf bs xs
+  | _, _ => []
+
 mutual
 def Sv.inst (ρ : Nat → V) : Sv → V
   | .val v => v
@@ -62,6 +83,7 @@ def Sv.inst (ρ : Nat → V) : Sv → V
   | .con t as => .con t (insts ρ as)
   | .list xs => .list (insts ρ xs)
   | .lin k ts => .int (k + tsum ρ ts)
+  | .pick gs xs => .list (pickOf (gs.map (Bit.inst ρ)) (insts ρ xs))
 def insts (ρ : Nat → V) : List Sv → List V
   | [] => []
   | s :: ss => s.inst ρ :: insts ρ ss
@@ -104,6 +126,10 @@ def Cube.terms (c : Cube) : List (Int × Nat) → Bool
 
 def Cube.wf (c : Cube) : Bool := c.facts.all fun a => c.terms a.ts
 
+def Bit.wf (c : Cube) : Bit → Bool
+  | .lit _ => true
+  | .cell i => (nth c.doms i).isSome
+
 mutual
 def Sv.wf (c : Cube) : Sv → Bool
   | .val _ => true
@@ -111,6 +137,7 @@ def Sv.wf (c : Cube) : Sv → Bool
   | .con _ as => wfs c as
   | .list xs => wfs c xs
   | .lin _ ts => c.terms ts
+  | .pick gs xs => gs.all (Bit.wf c) && wfs c xs
 def wfs (c : Cube) : List Sv → Bool
   | [] => true
   | s :: ss => s.wf c && wfs c ss
@@ -166,6 +193,14 @@ theorem same_tsum {c : Cube} {ρ ρ'} (same : Same c ρ ρ') : ∀ {ts}, c.terms
     simp only [Cube.terms, Bool.and_eq_true] at h
     simp only [tsum, same i (int_declared h.1), same_tsum same h.2]
 
+theorem same_bits {c : Cube} {ρ ρ'} (same : Same c ρ ρ') {gs : List Bit} (h : gs.all (Bit.wf c) = true) :
+    gs.map (Bit.inst ρ') = gs.map (Bit.inst ρ) := by
+  refine List.map_congr_left fun g m => ?_
+  have w := List.all_eq_true.mp h g m
+  cases g with
+  | lit => rfl
+  | cell i => simp only [Bit.inst, same i w]
+
 mutual
 theorem same_inst {c : Cube} {ρ ρ'} (same : Same c ρ ρ') : ∀ {s : Sv}, s.wf c = true →
     s.inst ρ' = s.inst ρ
@@ -174,6 +209,9 @@ theorem same_inst {c : Cube} {ρ ρ'} (same : Same c ρ ρ') : ∀ {s : Sv}, s.w
   | .con _ as, h => by simp only [Sv.inst, same_insts same (ss := as) h]
   | .list xs, h => by simp only [Sv.inst, same_insts same (ss := xs) h]
   | .lin _ ts, h => by simp only [Sv.inst, same_tsum same (ts := ts) h]
+  | .pick gs xs, h => by
+    simp only [Sv.wf, Bool.and_eq_true] at h
+    simp only [Sv.inst, same_bits same h.1, same_insts same (ss := xs) h.2]
 theorem same_insts {c : Cube} {ρ ρ'} (same : Same c ρ ρ') : ∀ {ss : List Sv}, wfs c ss = true →
     insts ρ' ss = insts ρ ss
   | [], _ => rfl
@@ -320,20 +358,55 @@ theorem fields_sound {c : Cube} {ρ s t as} (sat : c.Sat ρ) (h : Sv.fields c s 
   · rename_i e; rw [e]; rfl
   · rename_i e; rw [e, insts_val]; rfl
 
+def Bit.known (c : Cube) : Bit → Option Bool
+  | .lit b => some b
+  | .cell i => match c.value i with
+    | some v => some (isYes v)
+    | none => none
+
+theorem bit_known {c : Cube} {ρ b} (sat : c.Sat ρ) : ∀ {g : Bit}, g.known c = some b → g.inst ρ = b
+  | .lit _, h => Option.some.inj h
+  | .cell i, h => by
+    simp only [Bit.known] at h
+    cases e : c.value i with
+    | none => rw [e] at h; cases h
+    | some v => rw [e] at h; simp only [Bit.inst, value_sound sat e]; exact Option.some.inj h
+
+/-- The elements that are there, if every bit is known. -/
+def picked (c : Cube) : List Bit → List Sv → Option (List Sv)
+  | g :: gs, x :: xs => match g.known c, picked c gs xs with
+    | some b, some ss => some (if b then x :: ss else ss)
+    | _, _ => none
+  | _, _ => some []
+
+theorem picked_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {gs xs ss}, picked c gs xs = some ss →
+    pickOf (gs.map (Bit.inst ρ)) (insts ρ xs) = insts ρ ss
+  | [], _, _, h => by cases h; rfl
+  | _ :: _, [], _, h => by cases h; rfl
+  | g :: gs, x :: xs, _, h => by
+    unfold picked at h
+    split at h <;> cases h
+    rename_i b ss e k
+    simp only [List.map_cons, insts, pickOf, bit_known sat e, picked_sound sat k]
+    cases b <;> rfl
+
 /-- The elements of a list whose length is known. -/
 def Sv.elems (c : Cube) (s : Sv) : Option (List Sv) :=
   match s.head c with
   | .list xs => some xs
   | .val (.list vs) => some (vs.map .val)
+  | .pick gs xs => picked c gs xs
   | _ => none
 
 theorem elems_sound {c : Cube} {ρ s xs} (sat : c.Sat ρ) (h : Sv.elems c s = some xs) :
     s.inst ρ = .list (insts ρ xs) := by
   rw [← head_inst sat]
   unfold Sv.elems at h
-  split at h <;> cases h
-  · rename_i e; rw [e]; rfl
-  · rename_i e; rw [e, insts_val]; rfl
+  split at h
+  · rename_i e; cases h; rw [e]; rfl
+  · rename_i e; cases h; rw [e, insts_val]; rfl
+  · rename_i e; rw [e, Sv.inst, picked_sound sat h]
+  · cases h
 
 def Cube.known (c : Cube) : List (Int × Nat) → Option Int
   | [] => some 0
@@ -362,6 +435,19 @@ def Sv.known (c : Cube) : Sv → Option V
     | none => none
   | .lin k ts => match c.known ts with
     | some z => some (.int (k + z))
+    | none => none
+  | .pick gs xs => match knownPick c gs xs with
+    | some vs => some (.list vs)
+    | none => none
+/-- An element that is not there need not be known. -/
+def knownPick (c : Cube) : List Bit → List Sv → Option (List V)
+  | _, [] => some []
+  | [], _ :: _ => some []
+  | g :: gs, x :: xs => match g.known c with
+    | some true => match x.known c, knownPick c gs xs with
+      | some v, some vs => some (v :: vs)
+      | _, _ => none
+    | some false => knownPick c gs xs
     | none => none
 def knowns (c : Cube) : List Sv → Option (List V)
   | [] => some []
@@ -392,6 +478,29 @@ theorem known_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {s : Sv} {v}, s.known
     split at h <;> cases h
     rename_i e
     simp only [Sv.inst, known_tsum sat e]
+  | .pick gs xs, _, h => by
+    unfold Sv.known at h
+    split at h <;> cases h
+    rename_i e
+    simp only [Sv.inst, knownPick_sound sat (xs := xs) e]
+theorem knownPick_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {gs : List Bit} {xs : List Sv} {vs},
+    knownPick c gs xs = some vs → pickOf (gs.map (Bit.inst ρ)) (insts ρ xs) = vs
+  | gs, [], _, h => by
+    unfold knownPick at h
+    cases h
+    cases gs <;> rfl
+  | [], _ :: _, _, h => by unfold knownPick at h; cases h; rfl
+  | g :: gs, x :: xs, _, h => by
+    unfold knownPick at h
+    split at h
+    · rename_i e
+      split at h <;> cases h
+      rename_i k k'
+      simp only [List.map_cons, insts, pickOf, bit_known sat e, known_sound sat k, knownPick_sound sat k', ite_true]
+    · rename_i e
+      simp only [List.map_cons, insts, pickOf, bit_known sat e, Bool.false_eq_true, ite_false]
+      exact knownPick_sound sat h
+    · cases h
 theorem knowns_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ss : List Sv} {vs},
     knowns c ss = some vs → insts ρ ss = vs
   | [], _, h => by cases h; rfl
@@ -412,6 +521,10 @@ def Cube.openTerm (c : Cube) : List (Int × Nat) → Option Nat
     | some (.fin (_ :: _ :: _)) => some i
     | _ => c.openTerm ts
 
+def Bit.free (c : Cube) : Bit → Option Nat
+  | .lit _ => none
+  | .cell i => c.openTerm [(1, i)]
+
 mutual
 /-- The first cell with several known values. -/
 def Sv.free (c : Cube) : Sv → Option Nat
@@ -420,6 +533,18 @@ def Sv.free (c : Cube) : Sv → Option Nat
   | .con _ as => frees c as
   | .list xs => frees c xs
   | .lin _ ts => c.openTerm ts
+  | .pick gs xs => match gs.findSome? (Bit.free c) with
+    | some i => some i
+    | none => freePick c gs xs
+/-- Of the elements only those that are there matter. -/
+def freePick (c : Cube) : List Bit → List Sv → Option Nat
+  | _, [] => none
+  | [], _ :: _ => none
+  | g :: gs, x :: xs => match g.known c with
+    | some false => freePick c gs xs
+    | _ => match x.free c with
+      | some i => some i
+      | none => freePick c gs xs
 def frees (c : Cube) : List Sv → Option Nat
   | [] => none
   | s :: ss => match s.free c with

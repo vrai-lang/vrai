@@ -2,7 +2,8 @@ import Report
 import V11Slice
 import V11Span
 import V11FastC
-import SymInduct
+import V11StepFast
+import SymEdge
 import B0V1Inventory
 import Lean.Util.CollectAxioms
 
@@ -51,26 +52,58 @@ def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
 def symbolicNeeds : List Name := [``F0.V11.Sym.safe, ``F0.V11.Sym.init_sound, ``F0.V11.Sym.check_sound,
   ``F0.V11.Sym.step_sound, ``F0.V11.Loads.AroundC, ``F0.V11.Loads.boundC]
 
+/-- The same about the steps. The properties are a second load, on a table of their own, so neither the
+    binding of that load nor the reading of a step may be missing. -/
+def symbolicStepNeeds : List Name := [``F0.V11.Sym.safeS, ``F0.V11.Sym.edge_sound, ``F0.V11.Sym.AroundS,
+  ``F0.V11.Sym.boundS, ``F0.V11.Sym.covers, ``F0.V11.readS_of, ``F0.V11.StepContext.judge,
+  ``F0.V11.StepContext.judge_starts, ``F0.V11.StepContext.holds_within]
+
 /-- Proofs by a list of states. A symbolic proof has none of them under it. -/
 def closures : List Name := [``F0.V11.closed_safe, ``F0.V11.safe, ``F0.V11.closedC, ``F0.V11.safeC,
-  ``F0.V11.Fast.safe, ``F0.V11.FastC.closed, ``F0.V11.FastC.safe]
+  ``F0.V11.Fast.safe, ``F0.V11.FastC.closed, ``F0.V11.FastC.safe, ``F0.V11.safeS,
+  ``F0.V11.StepContext.holds_tree, ``F0.V11.insideC, ``F0.V11.inside, ``F0.V11.Held]
+
+/-- The theorems that a proof of this route goes through. -/
+def needs (steps constrained failed : Bool) : Report.Route → List Name
+  | .slots => if steps then [``F0.V11.Fast.safe, ``F0.V11.Fast.safeS] else [``F0.V11.Fast.safe]
+  | .slotsC => if steps then [``F0.V11.FastC.safe, ``F0.V11.FastC.safeS] else [``F0.V11.FastC.safe]
+  | .spans => [``F0.V11.replayed]
+  | .spansC => [``F0.V11.replayedC]
+  | .edge => [``F0.V11.brokenS_sound, ``F0.V11.violationS]
+  | .symbolic => if steps then symbolicNeeds ++ symbolicStepNeeds else symbolicNeeds
+  | .whole => match failed, constrained with
+    | true, _ => [``F0.V11.broken_sound]
+    | false, false => if steps then [``F0.V11.closed_safe, ``F0.V11.Tree.safeS] else [``F0.V11.closed_safe]
+    | false, true => if steps then [``F0.V11.closedC, ``F0.V11.Tree.safeSC] else [``F0.V11.closedC]
+
+/-- The outcome that the evidence shows, and the number of its states. -/
+def shown : Report.Evidence → IO (Option Report.Fault × Nat)
+  | .replay => do
+    let c ← F0.V11.certificate "cert.json"
+    return (c.failure.map .state, c.states.length)
+  | .edge => do
+    let c ← F0.V11.stepCertificate "edge.json"
+    return (some (.step c.failure), c.states.length)
+  | .symbolic => return (none, 0)
 
 /-- What the packet file says it is. Nothing trusts it before `release`. -/
 def field (name : String) : IO String := do
   IO.ofExcept (Json.parse (← IO.FS.readFile "packet.json") >>= (·.getObjValAs? String name))
 
-/-- The statement this job may publish, from the inputs and the evidence. -/
+/-- The statement this job may publish, from the inputs and the evidence. If it covers step properties it
+    is the one that names them. A failing step has no other statement. -/
 elab "claim%" : term => do
   let said ← field "semantics"
   unless said == "v1.1" do throwError "unknown semantics {said}"
-  let failure ← match ← Report.evidence with
-    | .replay => pure (← F0.V11.certificate "cert.json").failure
-    | .symbolic => pure none
-  let out ← match failure with
+  let out ← match (← shown (← Report.evidence)).1 with
     | none => `(.safe)
-    | some _ => `(.violation (trace% "cert.json") (failure% "cert.json"))
-  let stx ← `(SourceStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots%
-    (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
+    | some (.state _) => `(.violation (trace% "cert.json") (failure% "cert.json"))
+    | some (.step _) => `(.stepViolation (edgeTrace% "edge.json") (edgeFailure% "edge.json"))
+  let stx ← match ← Report.steps with
+    | none => `(SourceStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots%
+        (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
+    | some _ => `(StepStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
+        (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
   Term.elabTerm stx (some (.sort .zero))
 
 /-- Rebuild the packet from the inputs and the evidence. A file that says
@@ -78,30 +111,24 @@ elab "claim%" : term => do
 def release (root : Name) : Inspect Unit := do
   let model ← Report.model
   let (plan,filters) ← Report.plan
-  let scope := Report.scope plan filters
+  let steps ← Report.steps
+  let scope := Report.scope plan filters steps.isSome
   let evidence ← Report.evidence
-  let (strategy,failure,states) ← match evidence with
-    | .replay => do
-      let c ← F0.V11.certificate "cert.json"
-      pure ("replay", c.failure, c.states.length)
+  let (failure,states) ← shown evidence
+  let strategy ← match evidence with
+    | .replay | .edge => pure "replay"
     | .symbolic => do
       unless Report.eligible model filters (← Report.attempt) do
         throwError "no certificate, and no symbolic proof for this source"
-      pure ("symbolic", none, 0)
-  let needs := match Report.route evidence scope failure states, failure, filters with
-    | .slots, _, _ => [``F0.V11.Fast.safe]
-    | .slotsC, _, _ => [``F0.V11.FastC.safe]
-    | .spans, _, _ => [``F0.V11.replayed]
-    | .spansC, _, _ => [``F0.V11.replayedC]
-    | .symbolic, _, _ => symbolicNeeds
-    | .whole, some _, _ => [``F0.V11.broken_sound]
-    | .whole, none, [] => [``F0.V11.closed_safe]
-    | .whole, none, _ => [``F0.V11.closedC]
-  let packet : Report.Packet := ⟨model,"v1.1",strategy,scope,failure,states⟩
+      pure "symbolic"
+  let needs := needs steps.isSome (!filters.isEmpty) failure.isSome
+    (Report.route evidence scope steps.isSome failure.isSome states)
+  let statement := if steps.isSome then [``StepStatementV11.claim, ``F0.V11.readS] else [``SourceStatementV11.claim]
+  let packet : Report.Packet := ⟨model,"v1.1",strategy,scope,steps,failure,states⟩
   let actual := (toJson packet).compress
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
-  audit root ([``SourceStatementV11.claim, ``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
-    (match evidence with | .symbolic => closures | .replay => [])
+  audit root (statement ++ [``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
+    (match evidence with | .symbolic => closures | .replay | .edge => [])
   IO.FS.writeFile "audited.json" actual
 
 end Release

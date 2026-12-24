@@ -113,6 +113,31 @@ def expected(key: Key) -> dict | None:
     return dict(found, status=status, failure=failure, states=int(row["states"]) if row["states"].isdigit() else None)
 
 
+def step_failure(result: dict) -> tuple[str, int] | None:
+    """The kind and the slot of a failing step. No proof ledger has one: their proofs are about states."""
+    for kind, value in (result.get("failure") or {}).items() if isinstance(result.get("failure"), dict) else ():
+        if kind in ("stepPropertyFalse", "stepPropertyFault"):
+            return kind, value["slot"]
+    return None
+
+
+def widened(want: dict, result: dict) -> dict:
+    """The ledger's conclusion for a claim that covers the step properties, which its proofs omit. The
+    setting is then no omission, and a step may fail although every state is safe. Nothing else changes."""
+    steps = result.get("step_properties")
+    if steps is None:
+        return want
+    setting = ["step_properties", steps["position"]]
+    assert setting in want["omitted"], (want, result)
+    omitted = [entry for entry in want["omitted"] if entry != setting]
+    full = "verified-full-constrained" if want["constraints"] else "verified-full"
+    status = "refuted" if want["failure"] else "verified-projected" if omitted else full
+    want = dict(want, omitted=omitted, status=status)
+    if step_failure(result) and not want["failure"]:
+        want.update(status="refuted", failure=result["failure"], states=result["states"])
+    return want
+
+
 def refused(result: dict) -> bool:
     return result["status"] == "unverified" and result["reason"].startswith("engine refused: ")
 
@@ -122,11 +147,29 @@ def parity(key: Key, result: dict) -> None:
     want = expected(key)
     if result["status"] == "unverified" or not want:
         return
+    want = widened(want, result)
     assert result["status"] == want["status"], (key, want, result)
     if want["failure"]:
         assert (result["failure"], result["states"]) == (want["failure"], want["states"]), (key, result)
     scope = result.get("scope", {"omitted": [], "constraints": [], "pending": []})
     assert scope == {name: want[name] for name in scope}, (key, scope, want)
+
+
+def stock_step(key: Key, result: dict) -> str:
+    """The ordinary check must report the same property, after a trace of the same length. If the property
+    faults, its trace ends at the source of the step."""
+    kind, slot = step_failure(result)
+    proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
+                          capture_output=True, timeout=60)
+    answer = json.loads(proc.stdout)
+    outcome, length = answer["outcome"], len(answer["trace"])
+    if kind == "stepPropertyFalse":
+        same = (outcome["kind"], length) == ("step_property", result["states"])
+        same = same and outcome["name"].split("::")[-1] == result["step_properties"]["names"][slot]
+    else:
+        same = (outcome["kind"], length) == ("error", result["states"] - 1)
+    assert same, (key, outcome, length, result)
+    return "agrees on the step property"
 
 
 def stock(key: Key, result: dict) -> str:
@@ -142,6 +185,8 @@ def stock(key: Key, result: dict) -> str:
             return "engine cannot search it, SMT obligations only"
         assert answer["outcome"]["kind"] == "error" and proc.returncode, (key, answer)
         return "engine refuses"
+    if step_failure(result):
+        return stock_step(key, result)
     want = expected(key)
     if result["engine"] == "induction":
         assert want, (key, "a symbolic proof that no ledger has")
@@ -184,14 +229,61 @@ def read_run(mode: str, keys: set[Key]) -> dict[Key, dict]:
     return runs
 
 
-def report() -> None:
-    # Check the profile read-only. The CLI itself has no ledger dependency.
+COLUMNS = ["entry", "model", "status", "engine", "semantics", "omitted", "constraints", "pending", "steps",
+           "failure", "states", "reason", "warm_ms", "cold_ms"]
+
+
+def cells(key: Key, row: dict, cold_ms: int | str) -> list:
+    """The row of corpus.tsv for one result."""
+    result = row["result"]
+    scope = result.get("scope") or {}
+    available = result["status"] != "unverified" or bool(scope)
+    return [*key, result["status"], result.get("engine", "-"), result.get("semantics", "-"),
+            *(json.dumps(scope.get(k, [])) if available else "-" for k in ("omitted", "constraints", "pending")),
+            json.dumps(result["step_properties"]) if "step_properties" in result else "-",
+            json.dumps(result.get("failure")), result.get("states", "-"), result.get("reason", "-"), row["ms"], cold_ms]
+
+
+def chosen(names: list[str]) -> list[Key]:
+    """Models by `file::model`. Those that a full run also measures cold are not for a partial one."""
+    keys = [key for key in ALL if f"{Path(key[0]).stem}::{key[1]}" in names]
+    assert names and len(keys) == len(set(names)) and not EXPECTED.keys() & set(keys), keys
+    return keys
+
+
+def update(keys: list[Key]) -> None:
+    """Replace the rows of these models in the corpus.tsv beside this file. The others stay as the last
+    full run left them. Every new row passes the checks of a full run."""
+    pinned()
+    runs = read_run("some", set(keys))
+    asked = [key for key in keys if runs[key]["result"]["status"] != "unverified" or refused(runs[key]["result"])]
+    with ThreadPoolExecutor(6) as pool:
+        print("ordinary check", Counter(pool.map(lambda key: stock(key, runs[key]["result"]), asked)))
+    ledger_ = check.HERE / "corpus.tsv"
+    with ledger_.open() as stream:
+        head, *rows = csv.reader(stream, delimiter="\t")
+    assert head == COLUMNS and [tuple(row[:2]) for row in rows] == list(ALL)
+    with ledger_.open("w") as stream:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        writer.writerow(COLUMNS)
+        for row in rows:
+            key = (row[0], row[1])
+            writer.writerow(cells(key, runs[key], "-") if key in runs else row)
+    print("replaced", len(runs), "of", len(rows), "rows", Counter(r["result"]["status"] for r in runs.values()))
+
+
+def pinned() -> None:
+    """Check the profile read-only. The CLI itself has no ledger dependency."""
     pins = json.loads((check.HERE.parent / "review/pins.json").read_text())
     for name, digest in pins["inputs"].items():
         assert check.digest(ROOT / name) == digest, name
     for name, digest in pins["frozen"].items():
         assert check.digest(ROOT / "formal/experimental/b0dep/b0-v1-source" / name) == digest, name
     print(len(pins["inputs"]), "pinned inputs unchanged")
+
+
+def report() -> None:
+    pinned()
     cold_runs = read_run("cold", set(EXPECTED))
     warm = read_run("warm", set(EXPECTED))
     skipped = not_run()
@@ -212,7 +304,9 @@ def report() -> None:
         if refused(result):
             lost.append("::".join(key))
         else:
-            assert (result["status"] == "refuted") == (outcome == "violation"), (key, outcome, result)
+            # Those outcomes are about states. A step that fails says nothing against a safe one.
+            broken = result["status"] == "refuted" and not step_failure(result)
+            assert broken == (outcome == "violation"), (key, outcome, result)
             assert result["status"] != "unverified", (key, outcome, result)
     print(f"v1.0.1 outcomes kept {len(old) - len(lost)}/{len(old)}, engine refused or not run {lost}")
     claimed = [key for key, row in runs.items() if row["result"]["status"] != "unverified"]
@@ -228,32 +322,29 @@ def report() -> None:
             print("not run", *key, (expected(key) or {}).get("status", "in no proof ledger"))
         elif expected(key) and key not in claimed:
             print("no conclusion", *key, expected(key)["status"], runs[key]["result"]["reason"])
+    steps = [row["result"] for row in runs.values() if "step_properties" in row["result"]]
+    print("step properties covered", len(steps), Counter(
+        "a step fails" if step_failure(r) else "a state fails" if r["status"] == "refuted" else
+        "hold" if r["step_properties"]["names"] else "none listed" for r in steps))
     counts, reasons = Counter(), Counter()
     with (OUT / "corpus.tsv").open("w") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
-        writer.writerow(["entry", "model", "status", "engine", "semantics", "omitted", "constraints", "pending",
-                         "failure", "states", "reason", "warm_ms", "cold_ms"])
+        writer.writerow(COLUMNS)
         for key in ALL:
             if key in skipped:
                 counts["not-run"] += 1
-                writer.writerow([*key, "not-run", *["-"] * 10])
+                writer.writerow([*key, "not-run", *["-"] * 11])
                 continue
             row = runs[key]
             result = row["result"]
             counts[result["status"]] += 1
             if result.get("reason"):
                 reasons[result["reason"].partition(":")[0]] += 1
-            scope = result.get("scope") or {}
-            available = result["status"] != "unverified" or bool(scope)
-            writer.writerow([*key, result["status"], result.get("engine", "-"), result.get("semantics", "-"),
-                             *(json.dumps(scope.get(k, [])) if available else "-"
-                               for k in ("omitted", "constraints", "pending")),
-                             json.dumps(result.get("failure")), result.get("states", "-"),
-                             result.get("reason", "-"), row["ms"], cold_runs.get(key, {}).get("ms", "-")])
+            writer.writerow(cells(key, row, cold_runs.get(key, {}).get("ms", "-")))
     print(len(claimed), "conclusions", counts, reasons)
 
 
-def main(mode: str) -> None:
+def main(mode: str, names: list[str]) -> None:
     if not __debug__:
         sys.exit("corpus checks require assertions")
     assert len(ALL) == 294 and len(EXPECTED) == 47 and EXPECTED.keys() <= ALL.keys() == COVERAGE.keys() == CURRENT.keys()
@@ -267,19 +358,23 @@ def main(mode: str) -> None:
         keys = list(EXPECTED)
         order = [key for i in range(WORKERS) for key in keys[i::WORKERS]]
         batch("cold", order, cold, WORKERS)
-    elif mode in ("warm", "other"):
+    elif mode in ("warm", "other", "some"):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             os.environ["HOME"] = tmp
             check.library(check.compiler())
             if mode == "warm":
                 batch(mode, EXPECTED, lambda key: invoke(key, home, mode), 1)
+            elif mode == "some":
+                batch(mode, chosen(names), lambda key: invoke(key, home, mode), WORKERS)
             else:
                 # What the v1.1 ledger could not decide takes longest, so it goes last.
                 other = sorted((key for key in ALL if key not in EXPECTED),
                                key=lambda key: CURRENT[key]["outcome"] == "loaded")
                 batch(mode, other, lambda key: invoke(key, home, mode), WORKERS)
             assert not list(home.rglob("verified.json"))
+        if mode == "some":
+            update(chosen(names))
     elif mode == "report":
         report()
     else:
@@ -287,4 +382,4 @@ def main(mode: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[4])
+    main(sys.argv[4], sys.argv[5:])

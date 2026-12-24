@@ -42,14 +42,45 @@ Parsing and type checking of the source text are not part of a claim.
 `../contract-design/SourceStatement.lean`, which is pinned and unchanged. The
 rules for constraints are in `../v11/V11Constrain.lean`.
 
+## With step properties
+
+`StepStatementV11.lean` is a second statement, which covers `step_properties` as
+well. The first does not change, and lists the setting as an omission.
+`Claim graph model scope constraints properties pending outcome` differs from it in
+three places:
+
+* `properties` is `some ⟨position, names⟩` with every method listed, in source
+  order, or `none` if the model does not set `step_properties`. An empty list is
+  `some ⟨position, []⟩`.
+* `scope` never lists `step_properties`, so `Full` is possible with them.
+* `outcome` may also be `stepViolation` with a trace and a `StepFailure`. The last
+  step of the trace fails, and the constraints may exclude its last state.
+
+| Theorem | Says |
+|---|---|
+| `claim_free` | Without the setting, this claim is the first one, with the same scope, constraints, requests and outcome |
+| `claim_states` | A `safe` or `violation` claim here gives the first claim, whose scope has the setting too |
+| `claim_fixed` | Two claims about one model have the same scope, constraints, properties and requests |
+| `claim_steps` | The properties named are the ones the program judges, in the same order. `F0.V11.attachedS` adds that each runs the function its source entry names |
+| `claim_exclusive` | A model with a `safe` claim has no other outcome |
+| `accounted` | Everything the first statement omits is omitted here or is the setting named |
+| `recover_full` | A claim that omits nothing leaves no request open |
+| `claim` | Turns a proof about the program into a claim |
+
+A model whose step fails can also have a state that fails, and then both violation
+claims hold.
+
+## Files
+
 `p1.json` lists every file under the statement with its digest: 8 of v1.1 and 29
 that v1.0.1 already pins. The other 4 pinned inputs are listed too. `just p1` in
 `../v11` compares the list with the sources and a build. It is unsigned and
-inactive.
+inactive. `p1_step.json` is the same list for `StepStatementV11`: these files and
+two more, the statement itself and `../v11/V11Step.lean`.
 
-The statement imports no certificate, state tree or search. What checks those is
-in `../v11/V11Replay.lean` and `../v11/V11ConstrainCert.lean`, which nothing here
-may import. `just controls` in `../v11` tests that.
+Neither statement imports a certificate, state tree or search. What checks those is
+in `../v11/V11Replay.lean`, `../v11/V11ConstrainCert.lean` and
+`../v11/V11StepCert.lean`, which nothing here may import. `just controls` in `../v11` tests that.
 
 `just build` and `just prove` in `../v11` compile the statement and prove a
 claim for every outcome in the ledger.

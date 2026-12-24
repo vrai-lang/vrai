@@ -31,6 +31,13 @@ ESCROW = "spock/examples/escrow_ghost.spock"
 HARDEST = "spock/specs/die_hardest.spock"
 PARTIES = "spock/specs/acp_sb.spock"
 BAKERY = "spock/specs/bakery.spock"
+SEATS = "spock/examples/seat_reservations.spock"
+IDIOMS = "spock/specs/history_idioms.spock"
+STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
+REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
+BEANS = "spock/specs/coffee_can.spock"
+FIFO = "spock/specs/fifo.spock"
+VOUCHER = "spock/specs/voucher_transaction.spock"
 HINTS = check.HERE.parent / "v11_sym"
 CAPPED = "formal/experimental/f0/frontend/v11_cert/controls/cap.spock"
 CONSENT = "--experimental-allow-projection"
@@ -39,6 +46,8 @@ CLAIMS = ("verified-full", "verified-full-constrained", "verified-projected", "r
 CLOCK_SCOPE = dict(omitted=[["properties", 6]], constraints=[], pending=[])
 FRAMES_SCOPE = dict(omitted=[], constraints=[["constraints", 2]], pending=[])
 SLOT = {"predicateFalse": {"slot": 0}}
+STEP_SLOT = {"stepPropertyFalse": {"slot": 0}}
+SEATS_KEPT = dict(position=5, names=["bookings_kept"])
 # The shared gate for each kind of claim. Its counts must equal the CLI's.
 GATES = {"v1.1": ("V11Audit", '#eval auditRoot ``Job.verified [``F0.V11.readC] "gate"'),
          "symbolic": ("SymAudit", '#eval auditSym ``Job.verified [] "gate"')}
@@ -47,6 +56,9 @@ GATES = {"v1.1": ("V11Audit", '#eval auditRoot ``Job.verified [``F0.V11.readC] "
 WEAK = ("all i: Proc { self.pc[i] in {B, Done} ==> self.x[i] == 1 }", "true")
 BAD_WRITE = ("self.x.update(p, 1)", "self.x.update(p, 0)")
 BAD_ROUTE = ("(p + N - 1) % N", "(p + 1) % N")
+# Mutations of coffee_can::thousand_beans. One asks more of a step, the other takes no bean out.
+BAD_BEANS = {"greedy": ("next.bean_count() < self.bean_count()", "next.bean_count() + 1 < self.bean_count()"),
+             "lazy": ("white: self.white - 2", "white: self.white - 1")}
 BAD_HOUR = ("else { 1 }", "else { 0 }")
 # Instances of two sources with more states than a replay may hold: 70,001 for the ledger.
 EIGHT = ("const N = 5;", "const N = 8;")
@@ -354,6 +366,28 @@ class Exercise:
         file.write_text(text)
         check.compile_module(self.lean, self.lib, job, module)
 
+    def detour(self, job: Path, inputs: dict, module: str, theorem: str, inspect) -> None:
+        """Prove the same claim by a copy of `theorem` under another name. The kernel takes it. Only the list
+        of what a route must go through refuses it."""
+        verify = (job / "Verify.lean").read_text()
+        source = (HINTS / f"{module}.lean").read_text()
+        copy = source[source.index(f"theorem {theorem} {{"):]
+        copy = copy[:min(at for end in ("\n\n/-", "\n\nend ", "\n\ntheorem ") if (at := copy.find(end)) > 0)]
+        copy = re.sub(r"(?<!\.)\btable\b", "table_", copy)  # a keyword here, by `V11Slice`
+        at = verify.index("theorem verified")
+        assert verify.count(f"(Sym.{theorem} hint", at) == 1, verify[at:]
+        text = (f"{verify[:at]}end Job\nnamespace F0.V11.Sym\n{copy.replace(f'theorem {theorem} ', 'theorem copied ', 1)}\n"
+                "end F0.V11.Sym\nnamespace Job\nopen F0.V11 SourceStatementV11 F0.V11.Sym F0.V11.Loads\n"
+                + verify[at:].replace(f"(Sym.{theorem} hint", "(Sym.copied hint"))
+        (job / "Verify.lean").write_text(text)
+        inputs["Verify.lean"] = text.encode()
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        self.rejected(f"a copy of Sym.{theorem}", "Audit failed", inspect)
+        assert f"missing proof dependency F0.V11.Sym.{theorem}" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+        (job / "Verify.lean").write_text(verify)
+        inputs["Verify.lean"] = verify.encode()
+        check.compile_module(self.lean, self.lib, job, "Verify")
+
     def slots(self) -> None:
         """A closure by slot: every slot, slice and import that the proof rests on, broken in turn."""
         job, inputs = self.job("slots", PHASES, "three_rms")
@@ -596,10 +630,11 @@ run_cmd do
     def cap(self) -> None:
         """2,000 states are replayed and 2,001 are not, at each way in and whatever the user asks for."""
         limit = "--experimental-source-limit"
-        for model, status in [("at_cap", "verified-full"), ("held_at_cap", "verified-full-constrained")]:
+        for model, status in [("at_cap", "verified-full"), ("held_at_cap", "verified-full-constrained"),
+                              ("steady_at_cap", "verified-full")]:
             for args in ((), (limit, "60000")):
                 assert self.run(CAPPED, model, status, *args)["engine"] == "finite"
-        for model in ("past_cap", "held_past_cap"):
+        for model in ("past_cap", "held_past_cap", "steady_past_cap"):
             for args in ((), (limit, "2001"), (limit, "60000"), (limit, str(2 ** 32 - 1))):
                 assert self.run(CAPPED, model, "unverified", *args)["reason"] == "limit: state count", (model, args)
         nodes = self.exported(CAPPED, "at_cap", limit, "60000")["certificate"]["nodes"]
@@ -609,7 +644,7 @@ run_cmd do
         graph = self.graph(CAPPED)
         extra = json.loads(json.dumps(nodes[0]).replace("0", "2000"))
         assert extra not in nodes
-        for model in ("past_cap", "held_past_cap"):
+        for model in ("past_cap", "held_past_cap", "steady_past_cap"):
             for engine in (None, dict(certificate=dict(nodes=[*nodes, extra]))):
                 asked = check.check(dict(graph=graph, model=model, consent=True, limit=60000, engine=engine))
                 assert asked["reason"] == "limit: state count", (model, asked)
@@ -620,11 +655,18 @@ run_cmd do
         assert len(cert["states"]) == 2000 and all(s in states for s in cert["states"])
         for model, count, status in [("at_cap", 2000, "verified-full"), ("past_cap", 2001, "unverified"),
                                      ("held_at_cap", 2000, "verified-full-constrained"),
-                                     ("held_past_cap", 2001, "unverified")]:
+                                     ("held_past_cap", 2001, "unverified"),
+                                     ("steady_at_cap", 2000, "verified-full"),
+                                     ("steady_past_cap", 2001, "unverified")]:
             file = self.home / f"cap-{model}.json"
             file.write_text(json.dumps(dict(cert, model=model, states=states[:count])))
             result = self.run(CAPPED, model, status, HINT, str(file), limit, "60000")
             assert status != "unverified" or result["reason"] == "hint rejected: too many states", result
+        # A certificate of a failing step is no closure, but one from outside has the same limit.
+        file = self.home / "cap-step.json"
+        file.write_text(json.dumps(dict(policy=cert["policy"], model="steady_past_cap", step=["false", 0], states=states)))
+        result = self.run(CAPPED, "steady_past_cap", "unverified", HINT, str(file))
+        assert result["reason"] == "hint rejected: too many states", result
         # The last gate, which every closure passes on its way to the kernel.
         job, _ = self.job("over-cap", CAPPED, "past_cap", propose=False)
         shutil.copyfile(self.home / "cap-past_cap.json", job / "over.json")
@@ -636,6 +678,257 @@ run_cmd do
 """)
         self.rejected("closure over the cap", "Over failed", check.compile_module, self.lean, self.lib, job, "Over")
         assert (job / "refusal").read_text() == "limit: state count" and not (job / "cert.json").exists()
+
+    def steps(self) -> None:
+        """A model that sets `step_properties` gets a claim that names them, or an omission that says so."""
+        run = self.run
+        assert run(SEATS, "first_booking_wins", "verified-full") == dict(
+            status="verified-full", engine="finite", semantics="v1.1", step_properties=SEATS_KEPT)
+        assert run(BARRIER, "six", "verified-full")["step_properties"] == dict(position=3, names=["barrier_property"])
+        # Consent comes before any load, and a job that runs out of time still names its scope. This model has
+        # so many starts that Lean needs a minute to load them.
+        beans = self.graph(BEANS)
+        asked = dict(graph=beans, model="thousand_beans", limit=1)
+        job = self.home / "jobs/beans"
+        job.mkdir(parents=True)
+        check.stage(job, dict(asked, consent=False))
+        self.rejected("an omission before the load", "Propose failed", check.compile_module, self.lean, self.lib, job,
+                      "Propose", 20)
+        assert (job / "refusal").read_text() == "projection consent required"
+        (job / "consent").write_bytes(b"yes")
+        (job / "scope.json").unlink()
+        try:
+            check.compile_module(self.lean, self.lib, job, "Propose", 5)
+        except subprocess.TimeoutExpired:
+            assert json.loads((job / "scope.json").read_text())["omitted"] == [["fairness", 5], ["properties", 6]]
+            print("a load out of time names its scope", flush=True)
+        else:
+            raise AssertionError("thousand_beans loaded in five seconds")
+        # The setting is no omission any more. The other one still needs consent.
+        scope = dict(omitted=[["expect", 7]], constraints=[], pending=[])
+        denied = run(SEATS, "booking_overwritten", "unverified")
+        assert denied["reason"] == "projection consent required" and denied["scope"] == scope
+        assert run(SEATS, "booking_overwritten", "refuted", CONSENT) == dict(
+            status="refuted", engine="finite", semantics="v1.1", scope=scope, step_properties=SEATS_KEPT,
+            failure=STEP_SLOT, states=3)
+        ship = run(IDIOMS, "ship_held_step", "refuted", CONSENT)
+        assert (ship["failure"], ship["states"]) == (STEP_SLOT, 5) and ship["step_properties"]["names"] == ["s_pd"]
+        false, fault = (lambda slot=0: {"stepPropertyFalse": {"slot": slot}}), {"stepPropertyFault": {"slot": 0}}
+        for model, failure, states in [
+                ("shared", false(), 3), ("falling", false(), 2), ("ordered", false(2), 3), ("false_first", false(), 3),
+                # The engine's trace of a fault ends at the source, and Lean finds the target.
+                ("faulting", fault, 3), ("fault_first", fault, 3),
+                # The constraint excludes the target, and the step to it counts.
+                ("outside", false(), 3), ("outside_step", false(), 3),
+                # A state that breaks an invariant comes first, and no step goes on from one.
+                ("bad_state", SLOT, 3), ("bad_source", SLOT, 2)]:
+            found = run(STEPS, model, "refuted")
+            assert (found["failure"], found["states"]) == (failure, states), found
+            assert found["scope"]["omitted"] == [] and found["step_properties"]["position"] == 3, found
+        for model, status, names in [("climbs", "verified-full", ["rises"]), ("empty", "verified-full", []),
+                                     ("still", "verified-full", ["moves", "faults_on_a_stutter"]),
+                                     ("outside_holds", "verified-full-constrained", ["rises"])]:
+            assert run(STEPS, model, status)["step_properties"] == dict(position=3, names=names)
+        assert "step_properties" not in run(STEPS, "free", "verified-full")
+        for model, why in [("bad_outside", "hidden: "), ("unanswered", "unsupported: constraint faults")]:
+            assert run(STEPS, model, "unverified")["reason"].startswith(why)
+
+        # Lean has no verdict on this property. Nothing hides that: the claim omits it, with consent only.
+        lost = run(STEPS, "too_wide", "unverified")
+        assert lost["reason"].startswith("unsupported step property: ") and lost["scope"]["omitted"] == []
+        narrow = run(STEPS, "too_wide", "verified-projected", CONSENT)
+        assert narrow["scope"]["omitted"] == [["step_properties", 3]] and "step_properties" not in narrow
+        # Here the engine finds a step that breaks the omitted properties, so even that claim is withheld.
+        assert run(STEPS, "wide_last", "unverified", CONSENT)["reason"] == "engine disagrees: it found a violation"
+
+        # The engine reports a failed refinement as a step property. It is none, whether or not there are others.
+        for model, names in [("refined", ["turns"]), ("unrefined", ["turns"]), ("unlisted", [])]:
+            assert (self.report(REFINING, model)["outcome"]["kind"] == "step_property") == (model != "refined")
+            found = run(REFINING, model, "verified-projected", CONSENT)
+            assert found["scope"]["omitted"] == [["refines", 4]] and len(found["scope"]["pending"]) == 1, found
+            assert found["step_properties"] == dict(position=3, names=names), found
+        both = run(REFINING, "both", "refuted", CONSENT)
+        assert (both["failure"], both["states"]) == (STEP_SLOT, 4), both
+
+    def step_traces(self) -> None:
+        """The engine's trace of a failing step, and a certificate of one, are only proposals."""
+        for source, model, omitted in [(IDIOMS, "ship_held_step", [["expect", 11]]), (STEPS, "faulting", [])]:
+            graph, report = self.graph(source), self.report(source, model)
+            # A search of one state finds nothing, so a verdict comes from the trace.
+            ask = lambda engine: check.check(dict(  # noqa: E731
+                graph=graph, model=model, consent=True, limit=1, engine=engine))
+            found = ask(report)
+            assert found["status"] == "refuted" and found["scope"]["omitted"] == omitted, found
+            assert ask(dict(trace=report["trace"], outcome=dict(kind="ok"))) == found
+            trace = report["trace"]
+            if model == "ship_held_step":
+                # Without its target it is like the trace of a fault, and Lean finds the same step.
+                assert ask(dict(report, trace=trace[:-1])) == found
+            for name, steps in [("cut", trace[:1]), ("skipped", trace[:1] + trace[2:]), ("headless", trace[1:]),
+                                ("past the failure", [*trace, trace[0]]), ("empty", [])]:
+                assert ask(dict(report, trace=steps))["reason"] == "limit: state count", (model, name)
+                print("engine trace of a step,", name, "ignored", flush=True)
+        # A failed refinement has a trace as well, and its last step breaks no listed property.
+        report = self.report(REFINING, "unrefined")
+        assert report["trace"] and check.check(dict(graph=self.graph(REFINING), model="unrefined", consent=True, limit=1,
+                                                    engine=report))["reason"] == "limit: state count"
+
+        def hinted(name: str, data: dict, model: str, status: str, *args: str) -> dict:
+            path = self.home / f"step-{name}.json"
+            path.write_text(json.dumps(data))
+            return self.run(STEPS, model, status, HINT, str(path), *args)
+        limit = ("--experimental-source-limit", "1")
+        edge = json.loads((self.job("step-hint", STEPS, "shared")[0] / "edge.json").read_text())
+        assert edge["step"] == ["false", 0] and len(edge["states"]) == 3, edge
+        assert hinted("edge", edge, "shared", "refuted", *limit)["failure"] == STEP_SLOT
+        states = edge["states"]
+        for name, data in [("cut", dict(states=states[1:])), ("skipped", dict(states=[states[0], states[2]])),
+                           ("headless", dict(states=states[:-1])), ("slot", dict(step=["false", 1])),
+                           ("fault", dict(step=["fault", 0])), ("empty", dict(states=[]))]:
+            assert hinted(name, dict(edge, **data), "shared", "unverified")["reason"] == "hint rejected: no proof", name
+        for name, data, why in [("model", dict(model="climbs"), "another model"), ("shape", dict(step=["false"]), "step"),
+                                ("policy", dict(policy="canonical-finite/1"), "certificate policy")]:
+            reason = hinted(name, dict(edge, **data), "shared", "unverified")["reason"]
+            assert reason.startswith("hint rejected: ") and why in reason, reason
+        # Without the setting there is no property to fail.
+        assert hinted("free", dict(edge, model="free"), "free", "unverified")["reason"] == "hint rejected: no proof"
+        # A closure that holds every state, offered for a model whose steps fail. The table is the same.
+        closed = json.loads((self.job("step-closure", STEPS, "climbs")[0] / "cert.json").read_text())
+        assert hinted("closed", closed, "climbs", "verified-full", *limit)["step_properties"]["names"] == ["rises"]
+        for model in ("shared", "faulting", "ordered"):
+            assert hinted(f"closed-{model}", dict(closed, model=model), model,
+                          "unverified")["reason"] == "hint rejected: no proof"
+
+    def step_boundary(self) -> None:
+        """Break the evidence of a failing step and of safe steps, and what the packet says of them."""
+        prove = lambda job, inputs: check.prove(self.lean, self.lib, job, inputs)  # noqa: E731
+        inspect = lambda job, inputs: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
+
+        def refused(name: str, job: Path, inputs: dict, why: str) -> None:
+            self.rejected(name, "Audit failed", inspect, job, inputs)
+            log = (job / "Audit.log").read_text()
+            assert why in log.lower(), (name, log[:2000])
+            # Lean goes on after an error, so a file may be there. The exit code decides, and nobody reads it.
+            (job / "audited.json").unlink(missing_ok=True)
+
+        # A kernel that sees every altered trace, without a proposal in the way.
+        job, inputs = self.job("edge", SEATS, "booking_overwritten", engine=self.report(SEATS, "booking_overwritten"))
+        assert json.loads((job / "plan.json").read_text())["route"] == "edge" and not (job / "cert.json").exists()
+        prove(job, inputs)
+        good = json.loads((job / "edge.json").read_text())
+        states = good["states"]
+        for name, edit in [("another slot", dict(step=["false", 1])), ("a fault", dict(step=["fault", 0])),
+                           ("no last state", dict(states=states[1:])), ("no middle state", dict(states=[states[0], states[2]])),
+                           ("no first state", dict(states=states[:-1])), ("a repeated state", dict(states=[states[0], *states]))]:
+            (job / "edge.json").write_text(json.dumps(dict(good, **edit)))
+            (job / "Verify.olean").unlink(missing_ok=True)
+            self.rejected(f"failing step, {name}", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+            assert "(kernel)" in (job / "Verify.log").read_text(), (job / "Verify.log").read_text()
+        (job / "edge.json").write_text(json.dumps(good))
+        check.compile_module(self.lean, self.lib, job, "Verify")
+
+        packet = json.loads((job / "packet.json").read_text())
+        assert packet["steps"] == SEATS_KEPT and packet["strategy"] == "replay", packet
+        write = lambda job, data: (job / "packet.json").write_text(  # noqa: E731
+            json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+        omitted = dict(packet["scope"], omitted=[["step_properties", 5], ["expect", 7]])
+        for name, edit, why in [
+                ("a failing step without its property", dict(steps=None), "stepviolation"),
+                ("a failing step and an omission", dict(steps=None, scope=omitted), "stepviolation"),
+                ("another property", dict(steps=dict(SEATS_KEPT, names=["bookings_lost"])), "evidence drift"),
+                ("another position", dict(steps=dict(SEATS_KEPT, position=6)), "evidence drift"),
+                ("covered and omitted", dict(scope=omitted), "evidence drift"),
+                ("another failure", dict(failure=SLOT), "evidence drift"), ("no failure", dict(failure=None), "evidence drift"),
+                ("another length", dict(states=4), "evidence drift")]:
+            write(job, dict(packet, **edit))
+            refused(name, job, inputs, why)
+        write(job, packet)
+        shutil.copyfile(job / "edge.json", job / "cert.json")
+        refused("two certificates", job, inputs, "two certificates")
+        (job / "cert.json").unlink()
+        assert inspect(job, inputs)["failure"] == STEP_SLOT
+
+        # Safe states and safe steps. The theorem is about both, and no packet turns it into one about less.
+        safe, inputs = self.job("steady", SEATS, "first_booking_wins")
+        prove(safe, inputs)
+        kept = json.loads((safe / "packet.json").read_text())
+        wide = json.loads((safe / "scope.json").read_text())
+        less = dict(wide, omitted=[["step_properties", 5]])
+        write(safe, dict(kept, steps=None))
+        refused("the older claim of a proof with steps", safe, inputs, "mismatch")
+        write(safe, kept)
+        assert inspect(safe, inputs)["step_properties"] == SEATS_KEPT
+        (safe / "audited.json").unlink()
+        # The proof and the evidence of the failing model do not make this one fail.
+        shutil.copyfile(job / "Verify.olean", safe / "Verify.olean")
+        (safe / "cert.json").rename(safe / "kept.json")
+        shutil.copyfile(job / "edge.json", safe / "edge.json")
+        write(safe, dict(kept, failure=STEP_SLOT, states=3))
+        refused("the failing step of another model", safe, inputs, "mismatch")
+
+        # A proof about the states alone is honest if it says so, and then it needs consent.
+        states_only, inputs = self.job("states-only", SEATS, "first_booking_wins")
+        plan = json.loads((states_only / "plan.json").read_text())
+        (states_only / "plan.json").write_text(json.dumps(dict(plan, steps=False)))
+        write(states_only, dict(kept, steps=None, scope=less))
+        (states_only / "scope.json").write_text(json.dumps(less))
+        prove(states_only, inputs)
+        said = inspect(states_only, inputs)
+        assert said["status"] == "verified-projected" and said["scope"]["omitted"] == [["step_properties", 5]], said
+        assert "step_properties" not in said
+        (states_only / "audited.json").unlink()
+        denied = dict(inputs, consent=b"no")
+        (states_only / "consent").write_bytes(b"no")
+        self.rejected("an omission without consent", "projection consent required", inspect, states_only, denied)
+        (states_only / "consent").write_bytes(b"yes")
+        (states_only / "audited.json").unlink(missing_ok=True)
+        write(states_only, kept)
+        refused("safe states published as safe steps", states_only, inputs, "mismatch")
+        pending = "(SourceStatementV11.pendingOf Job.subject Job.model)"
+        for name, setting in [("none", "none"), ("other", '(some ⟨5, ["bookings_lost"]⟩)'), ("empty", "(some ⟨5, []⟩)")]:
+            text = f"StepStatementV11.Claim Job.subject Job.model .Full [] {setting} {pending} .safe"
+            proved = self.home / "jobs/steady"
+            if name == "none":
+                shutil.copyfile(proved / "kept.json", proved / "cert.json")
+                (proved / "edge.json").unlink()
+                (proved / "Verify.olean").unlink()
+                check.compile_module(self.lean, self.lib, proved, "Verify")
+            (proved / "Forged.lean").write_text(f"import Verify\nexample : {text} := Job.verified\n")
+            self.rejected(f"a claim of steps, {name}", "Forged failed", check.compile_module, self.lean, self.lib, proved, "Forged")
+            assert "mismatch" in (proved / "Forged.log").read_text().lower()
+
+    def step_slices(self) -> None:
+        """The steps of a large closure are proved in the slices of its states. None may be left out."""
+        job, inputs = self.job("step-slices", BARRIER, "six")
+        plan = json.loads((job / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["steps"], plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        # A slice of the states that says nothing about their steps.
+        part = (job / "Part01.lean").read_text()
+        assert part.count('heldslice "01"\n') == 1
+        (job / "Part01.lean").write_text(part.replace('heldslice "01"\n', ""))
+        for name in ("Part01", "Verify"):
+            (job / f"{name}.olean").unlink()
+        check.compile_module(self.lean, self.lib, job, "Part01")
+        self.rejected("a slice without its steps", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+        assert "h_01" in (job / "Verify.log").read_text(), (job / "Verify.log").read_text()
+
+        # The same within a constraint, which excludes the step from 70 to 71. The properties judge it anyway.
+        text = COUNTER.format(step="if self.credit < 90 { self.credit + 1 } else { 7 }", bound="self.credit <= 71")
+        text = text.replace("<= 8", "<= 70").replace("    fn low", "    fn turns(self, next: State) -> Bool { {} }\n    fn low")
+        text = text.replace("deadlock = false;", "constraints = [State::low]; step_properties = [State::turns];"
+                            " deadlock = false;")
+        for name, body in (("turning", "next.credit == self.credit + 1"), ("turned", "next.credit <= 70")):
+            (self.home / f"{name}.spock").write_text(text.replace("{ {} }", f"{{ {body} }}"))
+        covered = dict(position=4, names=["turns"])
+        job, _ = self.job("held-steps", "turning.spock", "counter", self.home)
+        assert json.loads((job / "plan.json").read_text())["route"] == "slotsC"
+        held = self.run("turning.spock", "counter", "verified-full-constrained", cwd=self.home)
+        assert held["step_properties"] == covered and held["scope"]["constraints"] == [["constraints", 3]], held
+        stopped = self.run("turned.spock", "counter", "refuted", cwd=self.home)
+        assert (stopped["failure"], stopped["states"]) == (STEP_SLOT, 65), stopped
 
     def exported(self, source: str, model: str, *args: str, cwd: Path = ROOT) -> dict | None:
         """What the binary sends to `check.py` as the engine's answer."""
@@ -670,6 +963,13 @@ run_cmd do
         assert sent["engine"] is None and sent["symbolic"]["graph"]["models"][-1] == "hint", sent["symbolic"]["source"]
         assert "hint" not in sent["graph"]["models"]
         assert run(BAKERY, "two_procs", "verified-full") == full
+        # 3,864 states within a constraint.
+        assert run(FIFO, "three_messages", "verified-full-constrained") == dict(
+            full, status="verified-full-constrained", scope=dict(omitted=[], constraints=[["constraints", 4]], pending=[]))
+        # The hint of these is a template, which the binary turns into a model for each.
+        sent = self.sent(VOUCHER, "transfer")
+        assert sent["engine"] is None and sent["symbolic"]["graph"]["models"][-1] == "template"
+        assert "template" not in sent["graph"]["models"]
         # One more byte and the registry does not know the source. The engine is asked, as for any other.
         (home / "longer.spock").write_text((home / stock).read_text() + "\n")
         sent = self.sent("longer.spock", "large", cwd=home)
@@ -700,6 +1000,25 @@ run_cmd do
             self.place(f"mutant_{name}.spock", f"{changed}\n{(HINTS / 'models/simple.spock').read_text()}\n// {name}\n")
             mutants[name] = self.hinted(f"mutant_{name}.spock", self.home)
             rows.append([mutants[name]["source"], f"mutant_{name}.spock", "-", "eight", "-", "-", "8"])
+        # The unchanged model again, with a step property.
+        eight = (HINTS / "models/simple.spock").read_text()
+        added = eight.replace("State::inv];", "State::inv];\n    step_properties = [State::steady];")
+        assert added != eight
+        source = (ROOT / SIMPLE).read_text().replace(
+            "impl State {", "impl State {\n    fn steady(self, next: State) -> Bool { true }", 1)
+        self.place("mutant_steady.spock", f"{source}\n{added}\n")
+        steady = self.hinted("mutant_steady.spock", self.home)
+        rows.append([steady["source"], "mutant_steady.spock", "-", "eight", "-", "-", "8"])
+        # And under a row that asks for a proof about the steps.
+        self.place("mutant_judged.spock", f"{source}\n{added}\n// judged\n")
+        judged = self.hinted("mutant_judged.spock", self.home)
+        rows.append([judged["source"], "mutant_judged.spock", "-", "eight", "-", "edges=5", "8"])
+        beans = {}
+        for name, edit in BAD_BEANS.items():
+            self.mutate(f"beans_{name}.spock", BEANS, edit)
+            beans[name] = self.hinted(f"beans_{name}.spock", self.home, "coffee_can.spock")
+            rows.append([beans[name]["source"], f"beans_{name}.spock", "-", "thousand_beans",
+                         "hints/coffee_can.spock::hint_thousand", "edges=4 pin=1001", "1"])
         registry = self.home / "symbolic.tsv"
         registry.write_text(check.REGISTRY.read_text() + "".join("\t".join(row) + "\n" for row in rows))
         kept, check.REGISTRY = check.REGISTRY, registry
@@ -728,6 +1047,40 @@ run_cmd do
                 else:
                     assert proved["status"] == "unverified" and proved["reason"].startswith("no symbolic "), (name, proved)
                 print("registered mutant,", name + ":", proved.get("reason", proved["status"])[:120], flush=True)
+            # This row asks for no proof about the steps. The proof is the same, and the claim omits the setting.
+            ask = lambda consent: check.check(dict(  # noqa: E731
+                graph=self.graph("mutant_steady.spock", self.home), model="eight", consent=consent, limit=2000,
+                symbolic=steady))
+            omission = dict(omitted=[["step_properties", 5]], constraints=[], pending=[])
+            assert ask(False) == dict(status="unverified", reason="projection consent required", scope=omission)
+            assert ask(True) == dict(status="verified-projected", engine="induction", semantics="v1.1", scope=omission)
+            assert check.check(dict(graph=self.graph("mutant_judged.spock", self.home), model="eight", consent=False,
+                                    limit=2000, symbolic=judged)) == dict(
+                status="verified-full", engine="induction", semantics="v1.1",
+                step_properties=dict(position=5, names=["steady"]))
+            # Over the cap a step that breaks a property has no proof. The writer names the property.
+            for name, symbolic in beans.items():
+                lost = check.check(dict(graph=self.graph(f"beans_{name}.spock", self.home), model="thousand_beans",
+                                        consent=True, limit=2000, symbolic=symbolic))
+                assert lost["status"] == "unverified" and lost["reason"].startswith("no symbolic certificate"), lost
+                assert "monotonic_decrease" in lost["reason"], lost
+                print("registered mutant of 501,500 states,", name + ":", lost["reason"][:160], flush=True)
+            # Nor does the kernel take the certificate of the real source. For `greedy` only the steps are wrong.
+            real, given = self.job("beans-real", BEANS, "thousand_beans",
+                                   symbolic=self.hinted(BEANS, ROOT, "coffee_can.spock"))
+            forced, given = self.job("beans-greedy", "beans_greedy.spock", "thousand_beans", self.home, propose=False,
+                                     symbolic=beans["greedy"])
+            for file in ("plan.json", "packet.json", "scope.json", "sym.json"):
+                shutil.copyfile(real / file, forced / file)
+            try:
+                check.prove(self.lean, self.lib, forced, given)
+            except check.Refusal as error:
+                part = str(error).removesuffix(" failed")
+                print("a mutant of 501,500 states with a certificate rejected:", error, flush=True)
+            else:
+                raise AssertionError("greedy")
+            assert "edgeRun" in (forced / f"{part}.lean").read_text(), part
+            assert "(kernel)" in (forced / f"{part}.log").read_text() and not (forced / "Verify.olean").exists()
             # The writer is not trusted, so the kernel must refuse these mutants as well. It gets the
             # certificate that proves the unchanged source.
             good, given = self.job("mutant-unchanged", "mutant_unchanged.spock", "eight", self.home,
@@ -795,7 +1148,7 @@ run_cmd do
 
         for name, edit in [("another model's certificate", foreign),
                            ("another model's step", dict(cert, step=foreign["step"])),
-                           ("no predicates", dict(cert, hint=[*cert["hint"][:-1], []]))]:
+                           ("no predicates", dict(cert, hint=[*cert["hint"][:-2], [], cert["hint"][-1]]))]:
             broken, given = self.job(f"broken {name}".replace(" ", "-"), stock, "large", self.home, symbolic=hint)
             (broken / "sym.json").write_text(json.dumps(edit))
             try:
@@ -818,7 +1171,9 @@ run_cmd do
                 ("closure theorem used", verify.replace("  claim (coverage", "  have _ := @F0.V11.Fast.safe\n"
                                                         "  claim (coverage"), "enumeration F0.V11.Fast.safe"),
                 ("constrained closure theorem used", verify.replace(
-                    "  claim (coverage", "  have _ := @F0.V11.closedC\n  claim (coverage"), "enumeration F0.V11.closedC")]:
+                    "  claim (coverage", "  have _ := @F0.V11.closedC\n  claim (coverage"), "enumeration F0.V11.closedC"),
+                ("closure theorem of the steps used", verify.replace(
+                    "  claim (coverage", "  have _ := @F0.V11.safeS\n  claim (coverage"), "enumeration F0.V11.safeS")]:
             assert text != verify
             head = "import V11FastC\nimport V11ConstrainCert\n" if "closure" in name else ""
             (job / "Verify.lean").write_text(head + text)
@@ -829,6 +1184,8 @@ run_cmd do
         (job / "Verify.lean").write_text(verify)
         inputs["Verify.lean"] = verify.encode()
         check.compile_module(self.lean, self.lib, job, "Verify")
+
+        self.detour(job, inputs, "SymInduct", "safe", inspect)
 
         # What the job says about itself.
         true = (job / "packet.json").read_text()
@@ -863,11 +1220,61 @@ example : Report.eligible "m" [] none = false := by decide
         check.compile_module(self.lean, self.lib, job, "Step")
         assert inspect()["status"] == "verified-full"
 
+    def symbolic_steps(self) -> None:
+        """Step properties of a model with 501,500 states, and a proof that says nothing about them."""
+        scope = dict(omitted=[["fairness", 5], ["properties", 6]], constraints=[], pending=[])
+        covered = dict(position=4, names=["monotonic_decrease", "loop_invariant"])
+        denied = self.run(BEANS, "thousand_beans", "unverified")
+        assert denied["reason"] == "projection consent required" and denied["scope"] == scope
+        assert self.run(BEANS, "thousand_beans", "verified-projected", CONSENT) == dict(
+            status="verified-projected", engine="induction", semantics="v1.1", scope=scope, step_properties=covered)
+
+        job, inputs = self.job("symbolic-beans", BEANS, "thousand_beans", symbolic=self.hinted(BEANS, ROOT, "coffee_can.spock"))
+        packet = json.loads((job / "packet.json").read_text())
+        assert (packet["strategy"], packet["states"], packet["steps"]) == ("symbolic", 0, covered), packet
+        check.prove(self.lean, self.lib, job, inputs)
+        inspect = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
+        assert inspect()["step_properties"] == covered
+        log = (job / "Audit.log").read_text()
+        assert log.count("(0 banned)") == 2 and "legacy 0/0, search 0/0" in log, log
+        (job / "Gate.lean").write_text("import Verify\nimport SymAudit\n"
+                                       '#eval auditSym ``Job.verified (`StepStatementV11.claim :: edgeNeeds) "gate"\n')
+        check.compile_module(self.lean, self.lib, job, "Gate")
+        count = r"Job.verified: \d+ constants .*"
+        assert re.findall(count, (job / "Gate.log").read_text()) == re.findall(count, log), log
+        print("symbolic steps", log.strip(), flush=True)
+        (job / "audited.json").unlink()
+
+        # The claim names the properties, so a proof about the states alone is none.
+        verify = (job / "Verify.lean").read_text()
+        about = "Sym.safeS hint around same_scope starts steps anything properties numbers judged_starts rfl kept"
+        self.recompiled("a proof without its steps", job, "Verify", about, "Sym.safe hint around same_scope starts steps",
+                        "type mismatch")
+        edges = next(p.stem for p in job.glob("Part*.lean") if "theorem edge0 " in p.read_text())
+        self.recompiled("missing piece of the steps", job, "Verify", f"import {edges}\n", "", "edge0")
+
+        self.detour(job, inputs, "SymEdge", "safeS", inspect)
+
+        # That proof fits the claim that omits them. The audit takes neither proof for the other claim.
+        true = (job / "packet.json").read_text()
+        omitted = dict(packet, steps=None, scope=dict(scope, omitted=[["step_properties", 4], *scope["omitted"]]))
+        (job / "packet.json").write_text(json.dumps(omitted, separators=(",", ":")))
+        self.rejected("a claim about the steps under a packet that omits them", "Audit failed", inspect)
+        assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
+        at = verify.index("theorem verified")
+        narrow = verify[:at] + check.claimed(dict(steps=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
+        (job / "Verify.lean").write_text(narrow)
+        inputs["Verify.lean"] = narrow.encode()
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        (job / "packet.json").write_text(true)
+        self.rejected("a claim about the states under a packet that covers the steps", "Audit failed", inspect)
+        assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
+
     def registry(self) -> None:
         """Every row names a source of this checkout by its present bytes, and hints that exist."""
         lines = [line.split("\t") for line in (check.HERE / "symbolic.tsv").read_text().splitlines()]
         rows = [dict(zip(lines[0], line, strict=True)) for line in lines[1:]]
-        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 12
+        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 20
         for row in rows:
             text = "\n".join([(ROOT / row["entry"]).read_text(),
                               *((HINTS / row["adds"]).read_text() for _ in range(row["adds"] != "-"))])
@@ -927,7 +1334,8 @@ example : Report.eligible "m" [] none = false := by decide
     def boundary(self) -> None:
         jobs = {}
         for name, source in [("one_proc", LOST), ("two_procs", LOST), ("unfair_parking", FAIR),
-                             ("bounded_telemetry", FRAMES), ("unchecked_drift", FRAMES)]:
+                             ("bounded_telemetry", FRAMES), ("unchecked_drift", FRAMES),
+                             ("first_booking_wins", SEATS), ("booking_overwritten", SEATS)]:
             job, inputs = self.job(name, source, name)
             jobs[name] = job
             check.prove(self.lean, self.lib, job, inputs)
@@ -1024,8 +1432,9 @@ def main(binary: Path, dump: Path) -> None:
         groups = [exercise.hints, exercise.boundary, exercise.constraints, exercise.engine_refusals,
                   exercise.engine_traces, exercise.symbolic, exercise.outcomes, exercise.sources,
                   exercise.shared_names, exercise.parts,
+                  exercise.steps, exercise.step_traces, exercise.step_boundary, exercise.step_slices,
                   exercise.slots, exercise.held_slots, exercise.spans, exercise.held_spans, exercise.induction,
-                  exercise.collisions, exercise.symbolic_boundary, exercise.registry, exercise.state_sets,
+                  exercise.collisions, exercise.symbolic_boundary, exercise.symbolic_steps, exercise.registry, exercise.state_sets,
                   exercise.constrained_sets, exercise.cap]
         # Groups share only the sealed library and the budgets. The last two controls change those.
         with ThreadPoolExecutor(5) as pool:

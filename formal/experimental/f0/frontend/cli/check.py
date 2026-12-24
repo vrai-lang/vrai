@@ -30,11 +30,11 @@ GROUPS = (
     ("../canonical", "Canonical CanonicalQuote"),
     ("../contract-design", "SourceStatement"),
     ("../v11", "V11Value V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain V11ConstrainCert "
-               "V11Agree V11Quote V11Cert V11Witness V11Search V11Audit"),
-    ("../statement_v11", "SourceStatementV11"),
-    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11Load V11Hint V11FastAudit"),
-    ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct SymRead "
-                   "SymAudit SymHint"),
+               "V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Step V11StepCert V11StepQuote"),
+    ("../statement_v11", "SourceStatementV11 StepStatementV11"),
+    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11Load V11Hint V11FastAudit"),
+    ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct SymEdge "
+                   "SymRead SymAudit SymHint"),
     (".", "Report SymReport Select Release"),
 )
 # Which sources get a symbolic proof, and from which hint.
@@ -231,6 +231,23 @@ BOUND = {False: "theorem bound : Bound subject model scope context.base := ⟨ke
 CLAIM = """theorem verified : Claim subject model scope% slots% (pendingOf subject model) ({outcome}) :=
   claim (coverage := scope) kernel_rfl% ({proof})
 """
+# The same for a claim that covers step properties. `bound` is about the model and its properties at
+# once, and `boundC_of_boundS bound` about the states alone.
+STEPPED = "def stepped : StepContext := steppedOf% context\n"
+STEP_BOUND = "theorem bound : BoundS subject model scope stepped := ⟨kernel_rfl%, kernel_rfl%⟩\n"
+STEP_CLAIM = """theorem verified : StepStatementV11.Claim subject model scope% slots% listing%
+    (pendingOf subject model) ({outcome}) :=
+  StepStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
+"""
+
+
+def claimed(plan: dict, outcome: str, proof: str) -> str:
+    return (STEP_CLAIM if plan["steps"] else CLAIM).format(outcome=outcome, proof=proof)
+
+
+def bounded(plan: dict, plain: str) -> str:
+    """The theorem `bound`. `plain` is the one for a model without constraints or step properties."""
+    return STEP_BOUND if plan["steps"] else BOUND[True] if plan["constrained"] else plain
 
 
 def closure(plan: dict) -> tuple[str, dict[str, str], str]:
@@ -240,11 +257,11 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
            and depth < DEPTH):
         depth += 1
     # A model with constraints must also admit each state, and may exclude only sound ones.
-    clean, node, check, good, first, proof = (
+    clean, node, check, good, first, proof, step_proof = (
         ("CleanC context", "CleanC.node", "Tree.every (goodC context t)", "goodC context", "startsC context t",
-         "safeC bound starts c") if plan["constrained"] else
+         "safeC bound starts c", "Tree.safeSC bound starts c h") if plan["constrained"] else
         ("Clean context.base", "Clean.node", "clean context.base t", "good context.base",
-         "context.base.starts.all t.has", "safeC_of_safe (safe bound starts c)"))
+         "context.base.starts.all t.has", "safeC_of_safe (safe bound starts c)", "Tree.safeS bound rfl starts c h"))
     inner = [at for d in reversed(range(depth)) for at in turns(d)]
     data = "".join(f'def t{at} : Tree := subtree% "cert.json" "{at}"\n' for at in turns(depth))
     data += "".join(f'def v{at} : V := treeroot% "cert.json" "{at}"\n'
@@ -254,7 +271,14 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
              for at in turns(depth)}
     join = "".join(f"theorem c{at} : {clean} t t{at} := {node} c{at}0 "
                    f"(kernel_rfl% : {good} t v{at} = true) c{at}1\n" for at in inner)
-    return data, parts, join + CLAIM.format(outcome=".safe", proof=proof)
+    if plan["steps"]:
+        # The same subtrees once more, for the steps out of their states.
+        proof = step_proof
+        for at in turns(depth):
+            parts[f"Part{at}"] += f"theorem h{at} : Held stepped t{at} := (kernel_rfl% : t{at}.every stepped.heldAt = true)\n"
+        join += "".join(f"theorem h{at} : Held stepped t{at} := Held.node h{at}0 "
+                        f"(kernel_rfl% : stepped.heldAt v{at} = true) h{at}1\n" for at in inner)
+    return data, parts, join + claimed(plan, ".safe", proof)
 
 
 def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
@@ -266,18 +290,23 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
                     for d in reversed(range(depth)) for at in turns(d))
     first, safe = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                    ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
-    table, bound = 'table "cert.json"\n', BOUND[True] if held else FAST
+    table, bound, steady = 'table "cert.json"\n', bounded(plan, FAST), lambda at: ""
+    if plan["steps"]:
+        joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
+                         for d in reversed(range(depth)) for at in turns(d))
+        safe = "FastC.safeS bound starts c_ h_" if held else "Fast.safeS bound rfl starts c_ h_"
+        steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
-             CLAIM.format(outcome=".safe", proof=safe))
+             claimed(plan, ".safe", safe))
     if depth == 0:
-        return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + proof)}
+        return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + steady("") + proof)}
     count = min(SMALL, len(paths))
     firsts = [i * len(paths) // count for i in range(count + 1)]
     modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots (← Report.model) {depth} {a} {b - a}\n")
         for at in paths[a:b]:
-            modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n')
+            modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n' + steady(at))
     modules["Verify"] = ({"Bound"} | {f"Part{at}" for at in paths}, proof)
     return modules
 
@@ -287,10 +316,16 @@ def failure : SourceSem.Failure := failure% "cert.json"
 """
 
 
+def states_of(plan: dict) -> str:
+    """What `bound` says about the states."""
+    return "(boundC_of_boundS bound)" if plan["steps"] else "bound"
+
+
 def spans(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A trace in spans of consecutive steps, joined end to end."""
-    steps, held = plan["states"] - 1, plan["constrained"]
-    of, bound = ("context.base", BOUND[True]) if held else ("program", FAST)
+    # A claim with step properties takes the route of constraints, of which it may have none.
+    steps, held = plan["states"] - 1, plan["constrained"] or plan["steps"]
+    of, bound = "context.base" if held else "program", bounded(plan, FAST)
     count = max(1, min(SMALL, steps, round(plan["ms"] * KERNEL_RATE / SPAN_SECONDS)))
     cuts = [i * steps // count for i in range(count + 1)]
     parts = {f"Part{i}": f"theorem span{i} : Span {of} trace {a} {b - a} := "
@@ -299,10 +334,10 @@ def spans(plan: dict) -> dict[str, tuple[set[str], str]]:
     joined = "span0"
     for i, (a, b) in list(enumerate(zip(cuts, cuts[1:])))[1:]:
         joined = f"(Span.join (n := {a}) (k := {b - a}) {joined} span{i})"
-    checked = f"(n := {steps}) bound {joined} kernel_rfl% kernel_rfl%"
+    checked = f"(n := {steps}) {states_of(plan)} {joined} kernel_rfl% kernel_rfl%"
     # The last premise is that the constraints admit the whole trace.
-    proof = CLAIM.format(outcome=".violation trace failure", proof=f"replayedC {checked} kernel_rfl%" if held
-                         else f"violationC_of_violation (replayed {checked})")
+    proof = claimed(plan, ".violation trace failure", f"replayedC {checked} kernel_rfl%" if held
+                    else f"violationC_of_violation (replayed {checked})")
     if count == 1:
         return {"Verify": (set(), TRACE + bound + parts["Part0"] + proof)}
     return {"Subject": (set(), TRACE), "Bound": ({"Subject"}, bound),
@@ -318,14 +353,31 @@ def neighbours(lemma: str, names: list[str]) -> str:
     return whole
 
 
-def symbolic(cert: dict, each: int) -> dict[str, tuple[set[str], str]]:
-    """A proof that lists no state: the source around its starts, then the pieces of the two checks.
-    `cert` says where to cut. The joins hold only if the pieces cover everything."""
+# What `SymSubject.lean` has besides if the claim covers step properties. The writer's hint has no table for
+# them, so it gets the one that the source gives.
+SYM_HINT = 'def hint : Hint := sym% "sym.json" "hint"\n'
+SYM_STEPPED = """def judged : Judged := judgedOf%
+def hint : Hint := { (sym% "sym.json" "hint" : Hint) with steps := judged.table.prog }
+def edges : EdgeCert := sym% "sym.json" "edges"
+def judgedStart : Cert Landing := sym% "sym.json" "table"
+def judgedSubs : Subs Landing := sym% "sym.json" "tableSubs"
+def judgedPick : List Pick := sym% "sym.json" "tablePick"
+"""
+SYM_BOUND = """theorem properties : AroundS subject model judged := fun _ => kernel_rfl%
+theorem numbers : numbered 0 judged.setting.names judged.preds = some judged.properties := kernel_rfl%
+theorem first_judged : startRest judged.states judged.place judgedPick = true := kernel_rfl%
+"""
+
+
+def symbolic(plan: dict, cert: dict, each: int) -> dict[str, tuple[set[str], str]]:
+    """A proof that lists no state: the source around its starts, then the pieces of the two checks, and of
+    two more if the claim covers step properties. `cert` says where to cut. The joins hold only if the
+    pieces cover everything."""
     modules = {"Subject": (set(), ""), "Bound": ({"Subject"}, """theorem around : AroundC subject model context place :=
   aroundC asked kernel_rfl% fun _ => kernel_rfl%
 theorem same_scope : context.base.scope = scope := kernel_rfl%
 theorem first_start : startRest context place pick = true := kernel_rfl%
-""")}
+""" + (SYM_BOUND if plan["steps"] else ""))}
 
     def theorems(name: str, claims: list[str]) -> list[str]:
         texts = [f"theorem {name}{i} : {claim} = true := kernel_rfl%\n" for i, claim in enumerate(claims)]
@@ -349,19 +401,38 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
     done = (frames("frame", "step.frames", cert["frameParts"]),
             pieces("own", "stepOwn", "context hint step", cert["ownParts"]),
             pieces("step", "stepRun", "context hint step", cert["stepParts"]))
+    stepped, proof = "", "Sym.safe hint around same_scope starts steps"
+    if plan["steps"]:
+        # `init` must run through on the table of the properties too. Then every step out of the invariant.
+        begun_too = pieces("judge", "startRun", "judged.states anything judged.place [] judgedStart judgedSubs",
+                           cert["tableParts"])
+        kept = pieces("edge", "edgeRun", "context hint judged.properties edges", cert["edgeParts"])
+        stepped = f"""theorem judged_starts : startCheck judged.states anything judged.place [] judgedStart judgedPick judgedSubs = true :=
+  startCheck_of first_judged (k := 0) kernel_rfl% {begun_too} kernel_rfl%
+theorem kept : edgeCheck context hint judged.properties edges = true := edgeCheck_of {kept} kernel_rfl%
+"""
+        proof = "Sym.safeS hint around same_scope starts steps anything properties numbers judged_starts rfl kept"
     modules["Verify"] = (modules.keys() - {"Subject"}, f"""
 theorem starts : startCheck context hint place startFrames start pick startSubs = true :=
   startCheck_of first_start (k := {len(cert["startFrames"])}) {" ".join(begun)} kernel_rfl%
 theorem steps : stepCheck context hint step = true :=
   stepCheck_of (k := {len(cert["step"][1])}) {" ".join(done)} kernel_rfl%
-""" + CLAIM.format(outcome=".safe", proof="Sym.safe hint around same_scope starts steps"))
+""" + stepped + claimed(plan, ".safe", proof))
     return modules
 
 
 def counterexample(plan: dict) -> str:
-    held = plan["constrained"]
-    return TRACE + CLAIM.format(outcome=".violation trace failure", proof="violationC bound kernel_rfl%" if held
-                   else "violationC_of_violation (violation bound kernel_rfl%)")
+    return TRACE + claimed(plan, ".violation trace failure", f"violationC {states_of(plan)} kernel_rfl%"
+                           if plan["constrained"] or plan["steps"]
+                           else "violationC_of_violation (violation bound kernel_rfl%)")
+
+
+def edge(plan: dict) -> dict[str, tuple[set[str], str]]:
+    """A trace whose last step breaks a step property. Nothing admits its last state, so no other route
+    and no other statement fits."""
+    return {"Verify": (set(), """def trace : List V := edgeTrace% "edge.json"
+def failure : StepFailure := edgeFailure% "edge.json"
+""" + STEP_BOUND + claimed(plan, ".stepViolation trace failure", "violationS bound kernel_rfl%"))}
 
 
 def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
@@ -373,21 +444,32 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     plan = json.loads((job / "plan.json").read_bytes())
     wrap = lambda body: f"{HEAD}{body}end Job\n"  # noqa: E731
     subject = (HERE / "Subject.lean").read_text()
+    whole = "def context : Context := contextOf%\n"
+    if subject.count(whole) != 1:
+        raise Refusal("subject template")
+    if plan["steps"]:
+        subject = subject.replace(whole, whole + STEPPED)
     if plan["route"] != "whole":
         opened, workers = "", SMALL
         if plan["route"] == "symbolic":
             each = json.loads(inputs["symbolic.json"])["each"]
-            modules = symbolic(json.loads((job / "sym.json").read_bytes()), each)
+            modules = symbolic(plan, json.loads((job / "sym.json").read_bytes()), each)
             subject = (HERE / "SymSubject.lean").read_text()
+            if subject.count(SYM_HINT) != 1:
+                raise Refusal("subject template")
+            if plan["steps"]:
+                subject = subject.replace(SYM_HINT, SYM_STEPPED)
             opened, workers = "open F0.V11.Sym F0.V11.Loads\n", HEAVY
         else:
-            modules = slices(plan) if plan["route"].startswith("slots") else spans(plan)
-            # `V11Slice` writes its terms about a constant of this name. No constraints, no context.
-            whole = "def context : Context := contextOf%\n"
-            if subject.count(whole) != 1:
-                raise Refusal("subject template")
-            subject = subject.replace(whole, "def _root_.context : Context := contextOf%\n" if plan["constrained"]
-                                      else "def _root_.program : Program := programOf%\n")
+            modules = (slices(plan) if plan["route"].startswith("slots") else
+                       edge(plan) if plan["route"] == "edge" else spans(plan))
+            # `V11Slice` and `V11StepFast` write their terms about constants of these names. No constraints
+            # and no step properties, no context.
+            named = ("def _root_.context : Context := contextOf%\n" if plan["constrained"] else
+                     "def _root_.program : Program := programOf%\n")
+            if plan["steps"] and not plan["constrained"]:
+                named += "def context : Context := ⟨program, []⟩\n"
+            subject = subject.replace(whole, named).replace("def stepped", "def _root_.stepped")
         for name, (needs, body) in modules.items():
             if name.startswith("Slots"):
                 emit(name, "import Select\n" + body)
@@ -398,7 +480,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         return schedule({name: needs for name, (needs, _) in modules.items()},
                         lambda name: compile_module(lean, lib, job, name), workers)
     data, parts, join = closure(plan) if plan["safe"] else ("", {}, counterexample(plan))
-    data = BOUND[plan["constrained"]] + data
+    data = bounded(plan, BOUND[False]) + data
     if len(parts) <= 1:
         emit("Verify", subject + wrap(data + "".join(parts.values()) + join))
         return compile_module(lean, lib, job, "Verify")
@@ -456,6 +538,9 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     else:
         raise Refusal("strategy mismatch")
     result = dict(engine=engine, semantics=packet["semantics"], scope=scope)
+    if packet["steps"] is not None:
+        # The claim covers these, so `scope` does not list them as omitted.
+        result["step_properties"] = packet["steps"]
     if packet["failure"] is not None:
         return dict(result, status="refuted", failure=packet["failure"], states=packet["states"])
     if projected:

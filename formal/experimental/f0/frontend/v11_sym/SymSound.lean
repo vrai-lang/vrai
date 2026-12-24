@@ -37,6 +37,251 @@ theorem insts_length {xs} : (insts ρ xs).length = xs.length := by simp [insts_m
 theorem insts_nth {xs i} : nth (insts ρ xs) i = (nth xs i).map (Sv.inst ρ) := by
   rw [insts_map, nth_map]
 
+theorem gen_agrees {o ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply o (insts ρ ss)) (gen c o ss) := by
+  unfold gen
+  split
+  · rename_i vs e
+    rw [knowns_sound sat e]
+    cases apply o vs <;> first | rfl | trivial
+  · exact undecided_agrees
+
+/-! ## Sets of known elements -/
+
+theorem pickOf_mem {α} {x : α} : ∀ {bs xs}, x ∈ pickOf bs xs → x ∈ xs
+  | [], [], h | [], _ :: _, h | _ :: _, [], h => by cases h
+  | b :: bs, y :: xs, h => by
+    simp only [pickOf] at h
+    split at h
+    · exact (List.mem_cons.mp h).elim (fun e => e ▸ List.mem_cons_self) fun h => List.mem_cons_of_mem _ (pickOf_mem h)
+    · exact List.mem_cons_of_mem _ (pickOf_mem h)
+
+theorem pickOf_ascending : ∀ {bs xs}, Ascending xs → Ascending (pickOf bs xs)
+  | [], [], _ | [], _ :: _, _ | _ :: _, [], _ => trivial
+  | b :: bs, x :: xs, ⟨h, k⟩ => by
+    simp only [pickOf]
+    split
+    · exact ⟨fun w m => h w (pickOf_mem m), pickOf_ascending k⟩
+    · exact pickOf_ascending k
+
+theorem ascends_sound : ∀ {vs}, ascends vs = true → Ascending vs
+  | [], _ => trivial
+  | [_], _ => ⟨by simp, trivial⟩
+  | a :: b :: vs, h => by
+    unfold ascends at h
+    split at h
+    · rename_i lt
+      have rest := ascends_sound h
+      refine ⟨fun w m => ?_, rest⟩
+      rcases List.mem_cons.mp m with rfl | m
+      · exact lt
+      · exact cmp_trans lt (rest.1 w m)
+    · cases h
+
+theorem now_inst {g : Bit} (sat : c.Sat ρ) : (g.now c).inst ρ = g.inst ρ := by
+  unfold Bit.now
+  split
+  · rename_i e; exact (bit_known sat e).symm
+  · rfl
+
+theorem pickOf_all {α β} : ∀ {xs : List α} {ys : List β}, xs.length = ys.length →
+    pickOf (xs.map fun _ => true) ys = ys
+  | [], [], _ => rfl
+  | [], _ :: _, h | _ :: _, [], h => by cases h
+  | _ :: xs, y :: ys, h => by simp only [List.map_cons, pickOf, ite_true, pickOf_all (xs := xs) (ys := ys) (by simpa using h)]
+
+theorem bits_sound {s gs us} (sat : c.Sat ρ) (h : Sv.bits c s = some (gs, us)) :
+    s.inst ρ = .list (pickOf (gs.map (Bit.inst ρ)) us) := by
+  rw [← head_inst sat]
+  unfold Sv.bits at h
+  split at h
+  · rename_i e
+    split at h <;> cases h
+    rename_i k
+    rw [e, Sv.inst, knowns_sound sat k, List.map_map]
+    congr 2
+    exact List.map_congr_left fun g _ => (now_inst sat).symm
+  · split at h <;> cases h
+    rename_i e
+    rw [known_sound sat e, List.map_map]
+    exact congrArg V.list (pickOf_all rfl).symm
+
+/-- What a set is, by its bits. -/
+theorem bitOf_sound {u} : ∀ {gs us}, Ascending us →
+    (u ∈ pickOf (gs.map (Bit.inst ρ)) us ↔ (bitOf u gs us).inst ρ = true)
+  | [], [], _ | [], _ :: _, _ | _ :: _, [], _ => by simp [pickOf, bitOf, Bit.inst]
+  | g :: gs, w :: us, ⟨h, k⟩ => by
+    have rest := bitOf_sound (u := u) (gs := gs) k
+    simp only [List.map_cons, pickOf, bitOf]
+    by_cases e : u = w
+    · subst e
+      have out : u ∉ pickOf (gs.map (Bit.inst ρ)) us := fun m => by
+        have := h u (pickOf_mem m)
+        rw [cmp_refl] at this; cases this
+      rw [ite_eq_left (same_iff.mpr rfl)]
+      cases g.inst ρ <;> simp [out]
+    · have : u.same w = false := by
+        cases l : u.same w
+        · rfl
+        · exact absurd (same_iff.mp l) e
+      rw [this]
+      simp only [Bool.false_eq_true, ite_false]
+      rw [← rest]
+      cases g.inst ρ <;> simp [e]
+
+theorem setOf_sound {s gs us} (sat : c.Sat ρ) (h : Sv.setOf c s = some (gs, us)) :
+    s.inst ρ = .list (pickOf (gs.map (Bit.inst ρ)) us) ∧ Ascending us := by
+  unfold Sv.setOf at h
+  split at h <;> try contradiction
+  rename_i e
+  split at h <;> cases h
+  rename_i asc
+  exact ⟨bits_sound sat e, ascends_sound asc⟩
+
+theorem covering_sound {us ws vs} (h : covering us ws = some vs) :
+    (vs = us ∨ vs = ws) ∧ (∀ v ∈ us, v ∈ vs) ∧ ∀ v ∈ ws, v ∈ vs := by
+  unfold covering at h
+  split at h
+  · rename_i all
+    cases h
+    exact ⟨.inl rfl, fun _ m => m, fun v m => mem_iff.mp (List.all_eq_true.mp all v m)⟩
+  · split at h <;> cases h
+    rename_i all
+    exact ⟨.inr rfl, fun v m => mem_iff.mp (List.all_eq_true.mp all v m), fun _ m => m⟩
+
+theorem undecided_never {α} {ss} {a : α} : undecided c ss ≠ .ok a := by
+  unfold undecided; split <;> nofun
+
+theorem undecided_fault {α} {ss} : (undecided c ss : Sx α) ≠ .fault := by
+  unfold undecided; split <;> nofun
+
+theorem bitsBy_sound {f : V → Sx Bit} {g : V → Bool} (h : ∀ u b, f u = .ok b → b.inst ρ = g u) :
+    ∀ {us bs}, bitsBy f us = .ok bs → bs.map (Bit.inst ρ) = us.map g
+  | [], _, e => by cases e; rfl
+  | u :: us, _, e => by
+    unfold bitsBy at e
+    cases k : f u with
+    | ok b =>
+      rw [k] at e
+      cases k' : bitsBy f us with
+      | ok bs =>
+        rw [k'] at e
+        cases e
+        simp only [List.map_cons, h u b k, bitsBy_sound h k']
+      | _ => rw [k'] at e; cases e
+    | _ => rw [k] at e; cases e
+
+theorem bitsBy_fault {f : V → Sx Bit} (h : ∀ u, f u ≠ .fault) : ∀ {us}, bitsBy f us ≠ .fault
+  | [], e => by cases e
+  | u :: us, e => by
+    unfold bitsBy at e
+    cases k : f u with
+    | ok b =>
+      rw [k] at e
+      cases k' : bitsBy f us with
+      | fault => exact bitsBy_fault h k'
+      | _ => rw [k'] at e; cases e
+    | fault => exact h u k
+    | need => rw [k] at e; cases e
+
+theorem pickOf_filter {g : V → Bool} : ∀ {us}, pickOf (us.map g) us = us.filter g
+  | [] => rfl
+  | u :: us => by
+    simp only [List.map_cons, pickOf, List.filter, pickOf_filter (us := us)]
+    cases g u <;> rfl
+
+/-- An operator that decides each element by itself. `f` does that on bits and `g` on Booleans. -/
+theorem bitwise_agrees {o f} {g : Bool → Bool → Bool} {op : List V → List V → List V} {ss} (sat : c.Sat ρ)
+    (none_ : g false false = false)
+    (is_ : ∀ xs ys, apply o [.list xs, .list ys] = .ok (.list (op xs ys)))
+    (asc : ∀ {xs ys}, Ascending xs → Ascending ys → Ascending (op xs ys))
+    (has : ∀ {xs ys v}, v ∈ op xs ys ↔ g (mem v xs) (mem v ys) = true)
+    (bits : ∀ a b r, f a b = .ok r → r.inst ρ = g (a.inst ρ) (b.inst ρ))
+    (total : ∀ a b, f a b ≠ .fault) :
+    Agrees (Sv.inst ρ) (apply o (insts ρ ss)) (bitwise c o f ss) := by
+  unfold bitwise
+  split
+  · rename_i a b
+    split
+    · rename_i gs us hs ws _ ha hb
+      obtain ⟨ea, ua⟩ := setOf_sound sat ha
+      obtain ⟨eb, ub⟩ := setOf_sound sat hb
+      split
+      · rename_i vs cov
+        obtain ⟨one, fa, fb⟩ := covering_sound cov
+        have uv : Ascending vs := by rcases one with rfl | rfl <;> assumption
+        cases k : bitsBy (fun u => f (bitOf u gs us) (bitOf u hs ws)) vs with
+        | ok bs =>
+          have same := bitsBy_sound (ρ := ρ)
+            (g := fun u => g ((bitOf u gs us).inst ρ) ((bitOf u hs ws).inst ρ))
+            (fun u b e => bits _ _ _ e) k
+          simp only [Sx.bind, Agrees, insts, ea, eb, is_, Sv.inst, insts_val, same, pickOf_filter]
+          refine congrArg (fun l => Res.ok (V.list l)) (ascending_ext (asc (pickOf_ascending ua) (pickOf_ascending ub))
+            (ascending_filter _ uv) fun v => ?_)
+          have ma : mem v (pickOf (gs.map (Bit.inst ρ)) us) = (bitOf v gs us).inst ρ :=
+            bool_ext (mem_iff.trans (bitOf_sound ua))
+          have mb : mem v (pickOf (hs.map (Bit.inst ρ)) ws) = (bitOf v hs ws).inst ρ :=
+            bool_ext (mem_iff.trans (bitOf_sound ub))
+          rw [has, List.mem_filter, ma, mb]
+          constructor
+          · intro t
+            refine ⟨?_, t⟩
+            cases x : (bitOf v gs us).inst ρ with
+            | true => exact fa v (pickOf_mem ((bitOf_sound ua).mpr x))
+            | false => cases y : (bitOf v hs ws).inst ρ with
+              | true => exact fb v (pickOf_mem ((bitOf_sound ub).mpr y))
+              | false => rw [x, y, none_] at t; cases t
+          · exact fun t => t.2
+        | fault => exact absurd k (bitsBy_fault fun u => total _ _)
+        | need => trivial
+      · exact gen_agrees sat
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
+theorem or_sound {a b r : Bit} (h : a.or c b = .ok r) : r.inst ρ = (a.inst ρ || b.inst ρ) := by
+  unfold Bit.or at h
+  split at h
+  · cases h; rfl
+  · cases h; simp [Bit.inst]
+  · cases h; rfl
+  · cases h; simp [Bit.inst]
+  · split at h
+    · rename_i e; cases h; cases Nat.eq_of_beq_eq_true e; simp
+    · exact absurd h undecided_never
+
+theorem butNot_sound {a b r : Bit} (h : a.butNot c b = .ok r) : r.inst ρ = (a.inst ρ && !b.inst ρ) := by
+  unfold Bit.butNot at h
+  split at h
+  · cases h; rfl
+  · cases h; simp [Bit.inst]
+  · cases h; simp [Bit.inst]
+  · exact absurd h undecided_never
+  · split at h
+    · rename_i e; cases h; cases Nat.eq_of_beq_eq_true e; simp [Bit.inst]
+    · exact absurd h undecided_never
+
+theorem or_total {a b : Bit} : a.or c b ≠ .fault := by
+  unfold Bit.or
+  split <;> first | (intro h; cases h; done) | (split <;> first | exact undecided_fault | (intro h; cases h))
+
+theorem butNot_total {a b : Bit} : a.butNot c b ≠ .fault := by
+  unfold Bit.butNot
+  split <;> first
+    | exact undecided_fault
+    | (intro h; cases h; done)
+    | (split <;> first | exact undecided_fault | (intro h; cases h))
+
+theorem union_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .union (insts ρ ss)) (bitwise c .union (Bit.or c) ss) :=
+  bitwise_agrees (g := fun a b => a || b) (op := fun xs ys => toSet (xs ++ ys)) sat rfl (fun _ _ => rfl)
+    (fun _ _ => toSet_ascending _) (by simp [mem_toSet, mem_iff]) (fun _ _ _ => or_sound) fun _ _ => or_total
+
+theorem diff_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .diff (insts ρ ss)) (bitwise c .diff (Bit.butNot c) ss) :=
+  bitwise_agrees (g := fun a b => a && !b) (op := fun xs ys => xs.filter fun x => !mem x ys) sat rfl (fun _ _ => rfl)
+    (fun h _ => ascending_filter _ h) (by simp [List.mem_filter, mem_iff]) (fun _ _ _ => butNot_sound)
+    fun _ _ => butNot_total
+
 /-! ## Equality -/
 
 /-- A decided answer to `p`. A question of this kind never faults. -/
@@ -121,6 +366,68 @@ theorem zipSame_tells {f : Sv → Sv → Sx Bool} (h : ∀ a b, Tells (a.inst ρ
         exact fun k => rest k.2
       · trivial
 
+theorem bitEq_tells {a b : Bit} : Tells (a.inst ρ = b.inst ρ) (a.eq c b) := by
+  unfold Bit.eq
+  split
+  · rename_i a b; cases a <;> cases b <;> simp [Tells, Bit.inst]
+  · split
+    · rename_i e; cases Nat.eq_of_beq_eq_true e; simp [Tells]
+    · exact undecided_tells
+  · exact undecided_tells
+  · exact undecided_tells
+
+theorem allBits_tells {f : V → Sx Bool} {p : V → Prop} (h : ∀ u, Tells (p u) (f u)) :
+    ∀ {us}, Tells (∀ u ∈ us, p u) (allBits f us)
+  | [] => by simp [allBits, Tells]
+  | u :: us => by
+    have one := h u
+    have rest := allBits_tells h (us := us)
+    unfold allBits
+    simp only [List.forall_mem_cons]
+    split
+    · rename_i e
+      rw [e] at one
+      have one := one.mp rfl
+      cases k : allBits f us <;> rw [k] at rest <;> simp_all [Tells]
+    · rename_i e
+      rw [e] at one
+      simp only [Tells, Bool.false_eq_true, false_iff] at one ⊢
+      exact fun k => one k.1
+    · trivial
+    · split
+      · rename_i k
+        rw [k] at rest
+        simp only [Tells, Bool.false_eq_true, false_iff] at rest ⊢
+        exact fun k => rest k.2
+      · trivial
+
+theorem sameSet_tells {a b} (sat : c.Sat ρ) : Tells (a.inst ρ = b.inst ρ) (c.sameSet a b) := by
+  unfold Cube.sameSet
+  split
+  · split
+    · rename_i gs us hs ws ha hb
+      obtain ⟨ea, ua⟩ := setOf_sound sat ha
+      obtain ⟨eb, ub⟩ := setOf_sound sat hb
+      split
+      · rename_i vs cov
+        obtain ⟨_, fa, fb⟩ := covering_sound cov
+        have h := allBits_tells (p := fun u => (bitOf u gs us).inst ρ = (bitOf u hs ws).inst ρ)
+          (fun u => bitEq_tells (c := c)) (us := vs)
+        have same : (∀ u ∈ vs, (bitOf u gs us).inst ρ = (bitOf u hs ws).inst ρ) ↔ a.inst ρ = b.inst ρ := by
+          rw [ea, eb, V.list.injEq]
+          constructor
+          · intro all
+            refine ascending_ext (pickOf_ascending ua) (pickOf_ascending ub) fun v => ?_
+            constructor
+            · exact fun m => (bitOf_sound ub).mpr (all v (fa v (pickOf_mem m)) ▸ (bitOf_sound ua).mp m)
+            · exact fun m => (bitOf_sound ua).mpr ((all v (fb v (pickOf_mem m))).symm ▸ (bitOf_sound ub).mp m)
+          · intro e u _
+            exact bool_ext ((bitOf_sound ua).symm.trans ((by rw [e] : _ ↔ _).trans (bitOf_sound ub)))
+        rwa [same] at h
+      · exact undecided_tells
+    · exact undecided_tells
+  · exact sameForm_tells sat
+
 theorem same_tells (sat : c.Sat ρ) : ∀ {n a b}, Tells (a.inst ρ = b.inst ρ) (c.same n a b)
   | 0, _, _ => trivial
   | n + 1, a, b => by
@@ -153,7 +460,7 @@ theorem same_tells (sat : c.Sat ρ) : ∀ {n a b}, Tells (a.inst ρ = b.inst ρ)
           rw [elems_sound sat ha, elems_sound sat hb]
           simp only [V.list.injEq]
           exact zipSame_tells fun a b => same_tells sat
-        · exact sameForm_tells sat
+        · exact sameSet_tells sat
 
 theorem same_agrees (sat : c.Sat ρ) {n a b} :
     Agrees id (.ok ((a.inst ρ).same (b.inst ρ))) (c.same n a b) := by
@@ -170,15 +477,6 @@ theorem Agrees.map {α β β'} {f : α → β} {g : Sv → β'} {b : β} {s : Sx
     (h : Agrees f (.ok b) s) (hk : ∀ a, k (f a) = g (k' a)) :
     Agrees g (.ok (k b)) (s.bind fun a => .ok (k' a)) :=
   Agrees.bind (r := .ok b) (k := fun b => .ok (k b)) h fun a => congrArg Res.ok (hk a)
-
-theorem gen_agrees {o ss} (sat : c.Sat ρ) :
-    Agrees (Sv.inst ρ) (apply o (insts ρ ss)) (gen c o ss) := by
-  unfold gen
-  split
-  · rename_i vs e
-    rw [knowns_sound sat e]
-    cases apply o vs <;> first | rfl | trivial
-  · exact undecided_agrees
 
 theorem not_agrees {ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply .not (insts ρ ss)) (sNot c ss) := by
@@ -368,6 +666,18 @@ theorem anySame_tells {x} {f : Sv → Sx Bool} (h : ∀ s, Tells (x = s.inst ρ)
         exact .inr (rest.mp rfl)
       · trivial
 
+theorem bit_sv {g : Bit} (sat : c.Sat ρ) (h : g.boolean c = true) : g.sv.inst ρ = .bool (g.inst ρ) := by
+  cases g with
+  | lit => rfl
+  | cell i =>
+    simp only [Bit.boolean] at h
+    split at h
+    · rename_i vs e
+      have := List.all_eq_true.mp h _ (sat.1 i _ e)
+      simp only [Bit.sv, Sv.inst, Bit.inst]
+      cases k : ρ i <;> simp_all [aBool, isYes]
+    · cases h
+
 theorem mem_agrees {ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply .mem (insts ρ ss)) (sMem c ss) := by
   unfold sMem
@@ -383,7 +693,16 @@ theorem mem_agrees {ss} (sat : c.Sat ρ) :
       | ok b => rw [k] at h; exact congrArg Res.ok (bool_ext h.symm)
       | fault => rw [k] at h; exact h.elim
       | need => trivial
-    · exact gen_agrees sat
+    · split
+      · rename_i u gs us hx ha
+        obtain ⟨ea, ua⟩ := setOf_sound sat ha
+        dsimp only
+        split
+        · rename_i ok
+          simp only [insts, known_sound sat hx, ea, apply, opTwo, Agrees, bit_sv sat ok]
+          exact congrArg (fun b => Res.ok (V.bool b)) (bool_ext (mem_iff.trans (bitOf_sound ua)))
+        · exact gen_agrees sat
+      · exact gen_agrees sat
   · exact gen_agrees sat
 
 theorem entry_sound {s k v} (sat : c.Sat ρ) (h : entry c s = some (k, v)) :
@@ -593,6 +912,8 @@ theorem apply_agrees {o ss} (sat : c.Sat ρ) :
   · exact len_agrees sat
   · exact isEmpty_agrees sat
   · exact mem_agrees sat
+  · exact union_agrees sat
+  · exact diff_agrees sat
   · exact get_agrees sat
   · exact hasKey_agrees sat
   · exact put_agrees sat
@@ -726,6 +1047,34 @@ theorem zip_insts {ts : List Ty} : ∀ {ss}, ts.zip (insts ρ ss) =
   | nil => intro ss; rfl
   | cons t ts ih => intro ss; cases ss <;> simp [insts, ih]
 
+theorem allOk_pick {α} {f : α → Res Bool} : ∀ {bs xs}, allOk f xs = .ok true → allOk f (pickOf bs xs) = .ok true
+  | [], [], _ | [], _ :: _, _ | _ :: _, [], _ => rfl
+  | b :: bs, x :: xs, h => by
+    unfold allOk at h
+    split at h
+    · rename_i e
+      simp only [pickOf]
+      split
+      · simp only [allOk, e]; exact allOk_pick h
+      · exact allOk_pick h
+    · rename_i no; exact absurd h no
+
+theorem some_agrees {f : V → Res Bool} {g : Sv → Sx Bool} {s : Sv} {r : V → Res Bool} (sat : c.Sat ρ)
+    (h : ∀ s, Agrees id (f (s.inst ρ)) (g s)) (is_ : ∀ vs, r (.list vs) = allOk f vs) :
+    Agrees id (r (s.inst ρ)) (someS c s (allS g)) := by
+  rw [← head_inst sat]
+  unfold someS
+  split
+  · rename_i xs e
+    split
+    · rename_i k
+      have all := allOk_agrees (i := Sv.inst ρ) h (xs := xs)
+      rw [k, ← insts_map] at all
+      rw [e, Sv.inst, is_]
+      exact allOk_pick all
+    · exact undecided_agrees
+  · exact undecided_agrees
+
 theorem natural_agrees {defs} (sat : c.Sat ρ) : ∀ {n t s},
     Agrees id (natural defs n t (s.inst ρ)) (sNatural defs c n t s)
   | 0, _, _ => trivial
@@ -779,12 +1128,12 @@ theorem natural_agrees {defs} (sat : c.Sat ρ) : ∀ {n t s},
       · rename_i e
         rw [elems_sound sat e, insts_map]
         exact allOk_agrees fun s => natural_agrees sat
-      · exact undecided_agrees
+      · exact some_agrees (r := natural defs (n + 1) _) sat (fun s => natural_agrees sat) fun _ => rfl
     · split
       · rename_i e
         rw [elems_sound sat e, insts_map]
         exact allOk_agrees fun s => natural_agrees sat
-      · exact undecided_agrees
+      · exact some_agrees (r := natural defs (n + 1) _) sat (fun s => natural_agrees sat) fun _ => rfl
     · split
       · rename_i e
         rw [elems_sound sat e, insts_map]
@@ -865,12 +1214,12 @@ theorem within_agrees {defs} (sat : c.Sat ρ) : ∀ {n t s},
         · rename_i e
           rw [elems_sound sat e, insts_map]
           exact allOk_agrees fun s => within_agrees sat
-        · exact undecided_agrees
+        · exact some_agrees (r := within defs (n + 1) _) sat (fun s => within_agrees sat) fun _ => rfl
       · split
         · rename_i e
           rw [elems_sound sat e, insts_map]
           exact allOk_agrees fun s => within_agrees sat
-        · exact undecided_agrees
+        · exact some_agrees (r := within defs (n + 1) _) sat (fun s => within_agrees sat) fun _ => rfl
       · split
         · rename_i e
           rw [elems_sound sat e, insts_map]

@@ -79,15 +79,16 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "v11": (
         ("frontend/v11", "V11Value V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain "
-                         "V11ConstrainCert V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Refuse"),
-        ("frontend/statement_v11", "SourceStatementV11"),
+                         "V11ConstrainCert V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Refuse "
+                         "V11Step V11StepCert V11StepQuote"),
+        ("frontend/statement_v11", "SourceStatementV11 StepStatementV11"),
     ),
     "v11-cert": (
-        ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11Load V11Hint V11FastAudit"),
+        ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11Load V11Hint V11FastAudit"),
     ),
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCert SymStart SymInduct "
-                             "SymRead SymAudit SymHint"),
+                             "SymEdge SymRead SymAudit SymHint"),
     ),
     "cli": (
         ("frontend/cli", "Report SymReport Select Release"),

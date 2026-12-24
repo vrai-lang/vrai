@@ -63,6 +63,10 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
 - `V11Span`: checks a trace in spans of consecutive steps that join only end to end. A trace may
   have no step. `replayed` concludes `Violation`. `replayedC` also checks that the constraints let the
   whole trace through, and concludes `ViolationC`.
+- `V11StepFast`: step properties beside these closures. A table checked by slot covers every state within the
+  constraints (`Fast.inside`, `FastC.inside`), so `Held` of `v11/V11StepCert` over the same table gives `SafeS`.
+  `heldslice` proves it slice by slice, and only `Held.node` joins them. It also has the certificate of a
+  failing step, which the older format cannot hold. The [CLI](../cli/TASKS_W11C.md) uses it. `prove.py` does not.
 - `V11Hint`: untrusted. Sorts the engine's states, finds slots and places, and cuts starts. It
   reads traces with `decodeValue` of `v11/V11Witness.lean`, and explores nothing.
 - `V11FastAudit`: the audit of `v11/`, and in addition no dependence on `V11Hint` or `V11Search`.
@@ -143,4 +147,5 @@ cores. So wall times are mostly waiting, and only `cpu_s` says what a proof cost
   not make the evaluator faster.
 - Every corpus trace proved here ends in a broken invariant. The check also takes deadlocks, which one
   control exercises, and faults, which none does.
-- `expect`, liveness, step properties and refinement are outside `Safe`, as in `v11/`.
+- `expect`, liveness, step properties and refinement are outside `Safe`, as in `v11/`. `SafeS` covers step
+  properties, and no row of this ledger is one.
