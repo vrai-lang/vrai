@@ -28,9 +28,6 @@ on:
         description: Fail unless this full commit is the head of the branch
         type: string
         default: ""
-  # Temporary, to test on the branch before the file is on main. Remove before merging.
-  push:
-    branches: [codex/f0-hosted-proofs]
 
 concurrency:
   group: >-
@@ -48,7 +45,7 @@ permissions:
   contents: read
 
 env:
-  RUN: ${{ inputs.run || 'all suites' }}
+  RUN: ${{ inputs.run }}
 
 jobs:
   build:
