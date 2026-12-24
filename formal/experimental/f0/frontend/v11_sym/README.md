@@ -5,14 +5,14 @@ The claims are those of `SourceStatementV11`. Everything here is on the proof si
 statement do not change, and the audit refuses a root that falls back on a state set.
 
 `SymHint` proposes a certificate for each model of `targets.tsv` and `prove.py` has the kernel check it.
-`results.tsv` is what the last full run said.
+`results.tsv` is what the last run of each target said.
 The toy model in `controls/` has a certificate written by hand.
 
 | Module | What it has |
 |---|---|
 | `SymValue` | Terms over cells, cubes (a domain for each cell, and linear facts), new cells |
 | `SymLinear` | Linear forms, bounds with overflow, `entails_sound`, `farkas` |
-| `SymEval` | `sev`, which follows `interp` on terms and says which cell or bound it needs |
+| `SymEval` | `sev`, which follows `interp` on terms and says which cell or bound it needs. Operators on sets of known elements |
 | `SymSound` | `sev_ok`, `sev_fault`, and `eval_mono`, `run_mono` for more fuel |
 | `SymTotal` | The two tables, hypotheses, case splits (`open_sound`), `Total` (`total_sound`) |
 | `SymFrame` | `frame_sound`, and why a predicate holds of a term (`why_sound`) |
@@ -41,6 +41,9 @@ The toy model in `controls/` has a certificate written by hand.
   both and only looks the others up. `filled_sound` needs all of them, and `startCheck_of` and
   `stepCheck_of` ask for ranges that cover everything. Every piece is a theorem of its own, because the
   kernel's memory grows with what one process has checked.
+- `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
+  elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
+  `diff_agrees`, `mem_agrees` and `sameSet_tells` are the rules, against the canonical operators.
 - What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action that
   returns the state.
 - `Why.full` puts the cells of a landing into a `same` that lists none. It is applied before the check, so
@@ -57,7 +60,26 @@ claim leaves out, the constraints, the number of states where an engine counted 
 A hint costs least when it is a conjunction of small clauses, because a case then cites one of them. In
 `ewd998` Safra's invariant is one clause for each place of the token. That took `small` from 506 CPU
 seconds to 64. Options: `span` is the longest range whose values are listed, and `piece` the weight of one
-theorem. `each` is the number of theorems in a process.
+theorem. `each` is the number of theorems in a process. `cap` is the most values that a cell lists: a set with
+more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state.
+
+A file in `templates/` has predicates and no model. Its first line names them, and a row asks for them with
+`::template`. `prove.py` then makes the hint model from the model of the row, so another target of the same
+shape needs a row and nothing else. `two_phase_commit` serves all four models of `voucher_transaction`.
+Its predicates never say that the vouchers have changed after a commit, because in `transfer` BEFORE and
+AFTER are the same and `before()` still holds.
+
+## When a proof fails
+
+The model is `open`. The writer leaves `cert.json.failure`: the phase (`start`, `step`, or `own` for the
+source state), the choices that lead to the first branch it could not close, the predicate that is lost,
+and what is known there. If a short search finds one, it adds a counterexample to induction (CTI): a state that
+the hint allows and a step from it that leaves the hint, computed by the canonical evaluator.
+
+**A CTI never refutes a model.** Nobody has shown that its state is reachable. It says that the hint is not
+inductive. Only a trace from a start that is replayed refutes a model, and nothing here looks for one.
+`just diagnose` has the controls: for two safe models the kernel proves that the state of the CTI is outside the
+full invariant.
 
 ## What the claims say
 
@@ -66,6 +88,12 @@ theorem. `each` is the number of theorems in a process.
 - `ewd998`: Projected, within the state constraint. Liveness and the refinement are left out or pending. The 219
   million states of `four` are the figure in the notes of the spec, not a count of ours. Nobody counted those of `five`.
 - `chameneos`, `simple_regular`, `bakery`: Full.
+- `voucher_transaction`: `redeem`, `cancel` and `transfer` are Full. `issue` is Projected: its refinement of
+  `voucher_life_cycle` is left out.
+- `nbacc_ray97::two`: Full. The model has no invariants and does not select `validity`, so the claim is that
+  no reachable state faults or deadlocks.
+- `fifo::three_messages`: Full, within the constraint on the length of the queue. The model has no invariant
+  about the order of the messages, so the claim does not say that the queue is first in, first out.
 - `stock_ledger::large` and `simple::eight` are not in the corpus. Their models are in `models/`.
 
 ## Open
@@ -90,7 +118,7 @@ and 2 GB for a process.
 
 ## Commands
 
-`just build` and `just native`, then `just toy`, `just controls`, `just weak` and `just prove`. The justfile says what
+`just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose` and `just prove`. The justfile says what
 each takes. The toy model is
 `controls/relay.spock`, and its certificate `controls/Relay.lean`. The same certificate, up to one
 number, proves the model with a limit of 10 and of 1,000,000.
