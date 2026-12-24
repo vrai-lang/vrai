@@ -1,7 +1,7 @@
 // What only the fallback linker reads: tuple patterns, patterns inside patterns, and one name for a
 // spec and a model. `Black` is a constructor here and in parts.spock. The type that a position
-// expects decides, and the linker refuses a `Black` whose type it does not know: see controls.py. As before,
-// it knows no type for the arguments of a constructor, so those are written in full.
+// expects decides, and the linker refuses a `Black` whose type it does not know: see controls.py. The
+// arguments of `Full` are written in full here. nested.spock has bare ones.
 // The Rust engine and the v1.1 search must agree on every model: see edges.py.
 
 use parts;

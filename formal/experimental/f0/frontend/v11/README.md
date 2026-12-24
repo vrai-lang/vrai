@@ -93,21 +93,30 @@ as before, with the same words:
   setting mean the spec, as in the engine.
 
 A bare constructor is read by the type its position expects. Unlike the v1.0
-linker, this one follows that type into a tuple, a `require let` and the
-argument of `push` on a sequence. That is what `tlcmc::graph_7` needs. A hint
-only picks among constructors of one name: the loader checks all types again,
-and refuses a constructor of another type.
+linker, this one follows that type into:
+
+- a tuple, a `require let` and the argument of `push` on a sequence, which
+  `tlcmc::graph_7` needs;
+- the arguments of a constructor, as in `Req(Rd { adr })`;
+- the elements of a set or list comprehension, as in `{Rd { adr } for adr: Adr}`,
+  and both sides of `|`, `&`, `-` and `++`;
+- the `elements()` of a sequence.
+
+Both `write_through_cache` models need the last three. A hint only picks among
+constructors of one name: the loader checks all types again, and refuses a
+constructor of another type.
 
 If the linker does not know the type, the constructor must be the only one of its
-name and visible. So these still need a full path, or are refused:
+name and visible. A name that several types share is refused, as in v1.0. So
+these still need a full path: an argument of a function, or of a constructor that
+is itself written with its type (`Note::One(Black)`), an element of a list
+literal, the left side of `==` or `in`, and anything under a local that hides the
+constructor. `controls/nested.spock` and its edits in `controls.py` hold these
+cases.
 
-- a constructor in a constructor, as in `Req(Rd { adr })`;
-- an element of a set or list, as in `{Rd { adr } for adr: Adr}`;
-- a pattern over the `elements()` of a sequence.
-
-Those three stop both `write_through_cache` models. The other two that the second
-linker does not bring in have another cause: `ewd998_chan::trace` sets `log`, and
-the `properties` of `internal_memory::live` have a form that is not read.
+Of the 13 models that this linker, step constraints and `Rational` were meant to
+bring in, two still do not load: `ewd998_chan::trace` sets `log`, and the
+`properties` of `internal_memory::live` have a form that is not read.
 
 One decision gives the program and the refinement targets, so both come from the
 same linker. `just links` runs the two linkers on the corpus. On the 156 models

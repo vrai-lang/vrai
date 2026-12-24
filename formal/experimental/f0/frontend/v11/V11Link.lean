@@ -15,7 +15,9 @@ walk, because that walk calls its own pattern reader at every level. What needs 
 as it is.
 
 A bare constructor is read by the type its position expects. The pinned walk does not know that type
-inside a tuple, after `require let`, or in what `push` takes. This one does.
+inside a tuple, after `require let`, in what `push` or a constructor takes, in the elements of a
+comprehension, beside a set operator, or in what `elements()` gives. This one does. Where the type is
+still unknown, a name that several types share is refused, as before.
 
 The engine finds a refinement's target among the specs only, so a model may have the name of a
 spec. No other two declarations may share one. A lookup here always says which of the two spaces it
@@ -212,7 +214,10 @@ def infer (s : Scope) : Expr → Hint
   | .mk (.field b x) _ => s.types.field (infer s b) x.text
   | .mk (.index b _) _ => (infer s b).arg? "Map"
   | .mk (.component b i _) _ => s.types.field (infer s b) (part i)
-  | .mk (.method r m []) _ => if m.text == "head" then (infer s r).arg? "Seq" else .unknown
+  | .mk (.method r m []) _ => match m.text with
+    | "head" => (infer s r).arg? "Seq"
+    | "elements" => .app "Set" ((infer s r).arg? "Seq")
+    | _ => .unknown
   | e => s.infer e
 
 /-! ## Patterns -/
@@ -379,7 +384,10 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .map xs => return .map (← xs.mapM fun (a,b) => do pure (← ev a, ← ev b))
   | .setOf v bs f | .seqOf v bs f =>
     let (binds,env) ← binders w s bs
-    let value ← w.expr env v
+    let item := match k with
+      | .setOf .. => s.expected.arg? "Set"
+      | _ => s.expected.arg? "Seq"
+    let value ← w.expr (env.expecting item) v
     let pred ← f.mapM (w.expr env)
     return match k with
       | .setOf .. => .setOf value binds pred
@@ -405,7 +413,15 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
       if x.text == "Some" && !s.locals.contains x.text && !s.visible.any (·.key == x.text) then
         let [.mk id arg] := xs | throw "Some arity"
         return .call f [.mk id (← w.expr (s.expecting (s.expected.arg? "Option")) arg)]
-    return .call (← w.expr s f) (← args xs)
+    let f ← w.expr s f
+    -- The payload of a constructor says what its arguments are. A local of that name is none.
+    let owner := match f with
+      | .mk (.path ⟨[x], _⟩) _ =>
+        if !s.locals.contains x.text && s.types.constructors.any (·.target == x.text) then Hint.named x.text
+        else .unknown
+      | _ => .unknown
+    return .call f (← xs.zipIdx.mapM fun (.mk i e, n) =>
+      Arg.mk i <$> w.expr (s.expecting (s.types.field owner (slot n))) e)
   | .method r m xs =>
     if let .mk .selfValue _ := r then
       require (s.receiver.any fun owner => s.members.contains (owner,m.text)) ("unknown method " ++ m.text)
@@ -429,8 +445,12 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
   | .index a b => return .index (← ev a) (← ev b)
   | .unary op a => return .unary op (← ev a)
   | .binary op a b =>
-    let lhs ← ev a
+    let same := match op with
+      | .union | .intersect | .sub | .concat => true
+      | _ => false
+    let lhs ← if same then w.expr s a else ev a
     let ty := match op with
+      | .union | .intersect | .sub | .concat => s.expected
       | .eq | .ne => infer s lhs
       | .in_ => .app "Set" (infer s lhs)
       | _ => .unknown

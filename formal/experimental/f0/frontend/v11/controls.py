@@ -438,11 +438,57 @@ SOURCES += [
            "let queue = 1;\n        require let (n, Black) = queue.head();", "modules: ambiguous constructor Black"),
 ]
 
+
+
+def nested(name: str, old: str, new: str, why: str) -> tuple:
+    return name, CONTROLS / "nested.spock", "steady", old, new, why
+
+
+def aside(name: str, body: str, why: str) -> tuple:
+    """One more function in the file. The linker reads it, though no model does."""
+    return nested(name, "fn dark() ->", f"fn same(c: parts::Color) -> parts::Color {{ c }}\n{body}\nfn dark() ->", why)
+
+
+BLACK = "modules: ambiguous constructor Black"
+ONE = "note: One(Black), last"
+SOURCES += [
+    # The arguments of a constructor.
+    nested("an argument of another type", ONE, "note: One(Grey), last", "type mismatch"),
+    nested("the arguments turned round", "note: Both(Black, White), last", "note: Both(White, Black), last",
+           "modules: unresolved name White"),
+    nested("one argument too many", ONE, "note: One(White, Black), last", BLACK),
+    nested("an argument under a qualified constructor", ONE, "note: Note::One(Black), last", BLACK),
+    aside("an argument of a function", "fn more() -> Bool { same(Black) == parts::Color::White }", BLACK),
+    aside("an argument under a local with the name of a constructor",
+          "fn more(One: Int) -> Note { One(Black) }", BLACK),
+    # The elements of a set or a list, and the set operators.
+    nested("an element of another type", "{Held { color: Black, at } for", "{Held { color: Grey, at } for",
+           "type mismatch"),
+    aside("elements that nothing expects", "fn more() -> Bool { {Black for k in {0}}.len() == 1 }", BLACK),
+    aside("elements of a list where a set is expected",
+          "fn more() -> Set<parts::Color> { [Black for k in [0]] }", BLACK),
+    aside("the condition of a comprehension",
+          "fn more() -> Set<parts::Color> { {White for k in {0} if {Black}.len() == k} }", BLACK),
+    nested("a set operator with another type", "self.seen | {Black}", "self.seen | {Grey}", "type mismatch"),
+    nested("a set operator that nothing expects", "exists c in self.seen { c == Black },", "(self.seen - {Black}).is_empty(),",
+           BLACK),
+    # The elements of a sequence.
+    nested("the elements of a sequence turned round", "(c == Black) == (s == Grey)", "(c == Grey) == (s == Black)",
+           "operand types"),
+    nested("the elements of an unknown sequence", "all (c, s) in self.log.elements()",
+           "all (c, s) in (self.log ++ self.log).elements()", BLACK),
+    nested("the elements of a set", "all (c, s) in self.log.elements()", "all (c, s) in {self.log.head()}.elements()",
+           BLACK),
+    aside("the elements that a struct's own method gives",
+          "struct Crate { s: Shade }\nimpl Crate { fn elements(self) -> Set<Shade> { {self.s} } }\n"
+          "fn more(b: Crate) -> Bool { exists c in b.elements() { c == Black } }", BLACK),
+]
+
 # More models that the run must prove unchanged.
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
-                 ("queued", "steady"), ("own_rational", "halves"), ("driven", "steady"),
+                 ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
@@ -477,6 +523,7 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         ("own_rational", "not_one", "violation", ["false", 0]),
         ("driven", "climbs", "violation", ["false", 0]),
         ("queued", "taken", "violation", ["false", 0]),
+        ("nested", "logged", "violation", ["false", 0]), ("nested", "dropped", "violation", ["false", 0]),
         ("widths", "w47", "violation", ["false", 0]),
         ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
         ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),
