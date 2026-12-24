@@ -1,0 +1,85 @@
+# Three claims of the experimental source certificate, from the binary to the Lean audit, after a
+# change reaches main (formal/experimental/f0/frontend/cli/smoke.py). Not a gate: it never runs for a
+# pull request, gate.yml does not call it and the main ruleset does not require it.
+name: Experimental f0 smoke
+
+on:
+  push:
+    branches: [main]
+    # The front end and the directories that its Lean library reads, the Rust workspace of the binary,
+    # and the toolchains.
+    paths:
+      - formal/Surface/**
+      - formal/experimental/f0/**
+      - formal/experimental/f0029/**
+      - formal/experimental/scope/**
+      - formal/experimental/semantics/**
+      - spock/Cargo.toml
+      - spock/Cargo.lock
+      - spock/.cargo/**
+      - spock/rust-toolchain.toml
+      - spock/crates/**
+      - .github/actions/lean/**
+      - .github/workflows/f0-smoke.yml
+  workflow_dispatch:
+
+concurrency:
+  group: >-
+    f0-smoke-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      # elan alone: no Actions cache is read or written, so the proof library is built from this commit.
+      - uses: ./.github/actions/lean
+        with:
+          key: f0
+          save: "off"
+      - name: stock Lean 4.37.0 and the Rust toolchain of the repository
+        run: |
+          set -euo pipefail
+          grep -Fx 'leanprover/lean4:v4.37.0' formal/Surface/lean-toolchain
+          "$HOME/.elan/bin/elan" toolchain install leanprover/lean4:v4.37.0
+          (cd spock && rustup toolchain install)
+      - name: build the binary
+        working-directory: formal/experimental/f0/frontend/cli
+        run: just build
+      - name: the three claims
+        working-directory: formal/experimental/f0/frontend/cli
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD | tee "$RUNNER_TEMP/smoke.log"
+          just smoke "$GITHUB_WORKSPACE/spock/target/gate/spock" 2>&1 | tee -a "$RUNNER_TEMP/smoke.log"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: f0-smoke
+          path: ${{ runner.temp }}/smoke.log
+          if-no-files-found: ignore
+
+  scan-logs:
+    if: always()
+    needs: [smoke]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
