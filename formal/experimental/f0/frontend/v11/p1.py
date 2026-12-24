@@ -3,8 +3,10 @@
     python3 -B p1.py BUILD            the checked-in list is that of the sources and of this build
     python3 -B p1.py BUILD --write    write the list
 
-P1 is the whole import closure of SourceStatementV11. A file is `reused-P0` if v1.0.1 pins it and `new`
-if not. The v1.0.1 inputs outside the closure are listed as `P0`. A packet pins all of them.
+P1 is the whole import closure of SourceStatementV11, in p1.json. StepStatementV11 adds step properties to
+it and has a list of its own, p1_step.json, so that p1.json does not change with it. A file is `reused-P0`
+if v1.0.1 pins it and `new` if not. The v1.0.1 inputs outside the closure are listed as `P0`. A packet
+pins all of them.
 """
 import hashlib
 import json
@@ -14,18 +16,18 @@ from pathlib import Path
 from build import closure, locate
 from pins import PINS, ROOT
 
-LIST = Path(__file__).resolve().parent.parent / "statement_v11/p1.json"
-GOAL = "SourceStatementV11"
+LISTS = {"SourceStatementV11": "p1.json", "StepStatementV11": "p1_step.json"}
+STATEMENTS = Path(__file__).resolve().parent.parent / "statement_v11"
 
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def found(build: Path) -> dict[str, object]:
+def found(build: Path, goal: str) -> dict[str, object]:
     old = json.loads((ROOT / PINS).read_text())["inputs"]
     modules, inputs = {}, {}
-    for module in sorted(closure([GOAL])):
+    for module in sorted(closure([goal])):
         path, name = locate(module), module.replace(".", "/")
         if not (build / f"lib/{name}.olean").is_file() or digest(build / f"src/{name}.lean") != digest(path):
             raise SystemExit(f"{build} was not built from the present {module}")
@@ -35,23 +37,28 @@ def found(build: Path) -> dict[str, object]:
     inputs |= {key: {"group": "P0", "sha256": digest(ROOT / key)} for key in old.keys() - inputs.keys()}
     if drift := sorted(key for key, want in old.items() if inputs[key]["sha256"] != want):
         raise SystemExit(f"v1.0.1 inputs changed: {drift}")
-    return {"statement": GOAL, "status": "unsigned, inactive", "modules": modules, "inputs": dict(sorted(inputs.items()))}
+    return {"statement": goal, "status": "unsigned, inactive", "modules": modules, "inputs": dict(sorted(inputs.items()))}
 
 
-def main() -> None:
-    now = found(Path(sys.argv[1]).resolve())
-    if sys.argv[2:] == ["--write"]:
-        LIST.write_text(json.dumps(now, indent=1) + "\n")
-    elif sys.argv[2:]:
-        raise SystemExit(__doc__)
-    listed = json.loads(LIST.read_text())
+def check(path: Path, now: dict[str, object], write: bool) -> None:
+    if write:
+        path.write_text(json.dumps(now, indent=1) + "\n")
+    listed = json.loads(path.read_text())
     if listed != now:
         differ = sorted(k for k in listed["inputs"].keys() | now["inputs"].keys()
                         if listed["inputs"].get(k) != now["inputs"].get(k))
-        raise SystemExit(f"p1.json is not the list of this tree: {differ or 'header or module groups'}")
+        raise SystemExit(f"{path.name} is not the list of this tree: {differ or 'header or module groups'}")
     groups = list(now["modules"].values())
     print(f"P1: {len(groups)} modules, {groups.count('reused-P0')} reused-P0 and {groups.count('new')} new; "
-          f"{len(now['inputs'])} pinned files with P0\n{digest(LIST)}  p1.json")
+          f"{len(now['inputs'])} pinned files with P0\n{digest(path)}  {path.name}")
+
+
+def main() -> None:
+    build, flags = Path(sys.argv[1]).resolve(), sys.argv[2:]
+    if flags not in ([], ["--write"]):
+        raise SystemExit(__doc__)
+    for goal, name in LISTS.items():
+        check(STATEMENTS / name, found(build, goal), bool(flags))
 
 
 if __name__ == "__main__":

@@ -19,6 +19,26 @@ FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "
          "types", "constant", "shared", "runtime", "constrained", "nat", "nat_constant", "ambiguous",
          "texts", "terminal", "omitted", "own_ok", "own_char", "linked",
          "stepped", "own_rational", "driven", "queued", "nested"]
+# What the engine must report for controls/step_props.spock: the kind, the property and the trace. The
+# search reads no step property, so V11StepControls.lean has the v1.1 side. The engine's trace of a
+# fault stops at the source of the step.
+STEPS = {
+    "climbs": ("ok", None, []), "still": ("ok", None, []), "outside_holds": ("ok", None, []),
+    "free": ("ok", None, []), "empty": ("ok", None, []),
+    "outside": ("step_property", "never_four", [0, 1, 4]),
+    "outside_step": ("step_property", "never_four", [0, 1, 4]),
+    "shared": ("step_property", "not_from_two", [0, 2, 4]),
+    "falling": ("step_property", "falls", [0, 1]),
+    "ordered": ("step_property", "never_four", [0, 1, 4]),
+    "false_first": ("step_property", "not_from_three", [0, 3, 4]),
+    "faulting": ("error", None, [0, 3]), "fault_first": ("error", None, [0, 3]),
+    "unanswered": ("error", None, [0, 3]),
+    "bad_state": ("invariant", "below_four", [0, 1, 4]),
+    "bad_outside": ("invariant", "below_four", [0, 1, 4]),
+    "bad_source": ("invariant", "not_one", [0, 1]),
+    # v1.1 has a gap on these two, so it says nothing.
+    "too_wide": ("ok", None, []), "wide_last": ("step_property", "never_four", [0, 1, 4]),
+}
 RUN = """import V11Search
 def main (args : List String) : IO Unit := do
   let g :: ms := args | return
@@ -63,6 +83,16 @@ def judge(name: str, model: str, mine: list[str], spock: Path) -> tuple[str, str
     return ("agrees" if same else "DISAGREES"), note
 
 
+def stepped(model: str, spock: Path) -> tuple[str, str, str, str]:
+    r = subprocess.run([spock, "check", HERE / "controls/step_props.spock", "--model", model, "--json",
+                        "--no-cache", "--workers", "1"], capture_output=True, text=True, timeout=60)
+    report = json.loads(r.stdout)
+    name = report["outcome"].get("name")
+    seen = (report["outcome"]["kind"], name and name.removeprefix("State::"),
+            [s["state"]["x"] for s in report["trace"]])
+    return "agrees" if seen == STEPS[model] else "DISAGREES", f"engine: {seen}", "step_props", model
+
+
 def main() -> None:
     build, out, lean, dump, spock = (Path(x).resolve() for x in sys.argv[1:6])
     out.mkdir()
@@ -76,6 +106,10 @@ def main() -> None:
 
     with ThreadPoolExecutor(6) as pool:
         rows = [row for rows in pool.map(compare, FILES) for row in rows]
+        listed = re.findall(r"^model (\w+)", (HERE / "controls/step_props.spock").read_text(), re.M)
+        if sorted(listed) != sorted(STEPS):
+            raise SystemExit("STEPS does not list the models of step_props.spock")
+        rows += pool.map(lambda m: stepped(m, spock), STEPS)
     lines = [f"{result}\t{name}\t{model}\t{note}" for result, note, name, model in rows]
     (out / "edges.tsv").write_text("\n".join(lines) + "\n")
     for line in lines:
