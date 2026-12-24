@@ -1,22 +1,13 @@
 name: Strict installation acceptance
 on:
   pull_request:
-    paths:
-      - ".github/workflows/strict-acceptance.yml"
-      - ".github/actions/lean/**"
-      - "ci/baseline/**"
-      - "formal/experimental/**"
-      - "formal/Cert/**"
-      - "formal/Certificate273/**"
-      - "formal/Composed/**"
-      - "formal/Pipeline/**"
-      - "formal/SpockIR/**"
-      - "formal/Surface/**"
-      - "formal/TypedTLA/**"
-      - "spock/crates/**"
-      - "spock/.cargo/**"
-      - "spock/Cargo.*"
-      - "spock/rust-toolchain*"
+  workflow_call:
+    inputs:
+      shards:
+        description: Shard count (12 initially, increase for slower measured runs)
+        type: number
+        default: 12
+        required: false
   workflow_dispatch:
     inputs:
       shards:
@@ -44,7 +35,58 @@ env:
   PYTHON: python3
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      run: ${{ github.event_name != 'pull_request' || steps.filter.outputs.strict == 'true' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check strict acceptance inputs via git pathspecs
+        id: filter
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SOURCE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          start=$(git merge-base --all "$BASE" "$SOURCE")
+          [[ "$start" =~ ^[0-9a-f]{40}$ ]]
+          if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- \
+            .github/workflows/strict-acceptance.yml \
+            .github/actions/lean \
+            ci/baseline \
+            formal/experimental \
+            ':(exclude)formal/experimental/f0' \
+            formal/Cert \
+            formal/Certificate273 \
+            formal/Composed \
+            formal/Pipeline \
+            formal/SpockIR \
+            formal/Surface \
+            formal/TypedTLA \
+            spock/crates \
+            ':(exclude,glob)spock/crates/*/tests/**' \
+            ':(exclude)spock/crates/spock/src/source_certificate.rs' \
+            ':(exclude)spock/crates/spock_wasm' \
+            ':(exclude)spock/crates/spock_oracle' \
+            ':(exclude)spock/crates/tear_spock' \
+            spock/.cargo \
+            ':(glob)spock/Cargo.*' \
+            ':(glob)spock/rust-toolchain*'; then
+            echo 'strict=false' >> "$GITHUB_OUTPUT"
+          else
+            test "$?" -eq 1
+            echo 'strict=true' >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 130
     outputs:
@@ -113,8 +155,8 @@ jobs:
           retention-days: 7
 
   aggregate:
-    if: always()
-    needs: [build, verify]
+    if: always() && needs.changes.outputs.run == 'true'
+    needs: [changes, build, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -151,8 +193,8 @@ jobs:
         run: just -f ci/baseline/justfile hosted-accept
 
   scan-logs:
-    if: always()
-    needs: [build, verify, aggregate]
+    if: always() && contains(github.workflow_ref, '/.github/workflows/strict-acceptance.yml@')
+    needs: [changes, build, verify, aggregate]
     permissions:
       actions: read
       contents: read
