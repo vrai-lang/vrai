@@ -1,0 +1,200 @@
+// Fair refinements and binders of a fairness. V11FairRefineControls.lean says what each model means here, and
+// run.py compares that with the Rust engine.
+//
+//   narrow: 0 -> 1, 1 -> 0, 1 -> 2        drop: 0 -> 1        2 has no step
+
+use target;
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    action narrow(self) -> State {
+        any { self.turn(), self.finish() }
+    }
+
+    action turn(self) -> State {
+        require self.x < 2;
+        State { x: 1 - self.x }
+    }
+
+    action finish(self) -> State {
+        require self.x == 1;
+        State { x: 2 }
+    }
+
+    action drop(self) -> State {
+        require self.x == 0;
+        State { x: 1 }
+    }
+
+    // Enabled at 1, and no `next` here gives its result.
+    action jump(self) -> State {
+        require self.x == 1;
+        State { x: 9 }
+    }
+
+    action to(self, z: Int) -> State {
+        require self.x == 1;
+        State { x: z }
+    }
+
+    fn small(self) -> Bool { self.x < 4 }
+    fn not_done(self) -> Bool { self.x != 2 }
+    fn done(self) -> Bool { self.x == 2 }
+    fn eventually_done() -> Temporal { eventually(State::done) }
+
+    // 0 and 1 are one state of the spec, and `turn` leaves it as it is.
+    fn low(self) -> target::State { target::State { y: if self.x == 2 { 1 } else { 0 } } }
+    fn same(self) -> target::State { target::State { y: self.x } }
+    fn shifted(self) -> target::State { target::State { y: self.x + 1 } }
+    // Divides by zero at 1.
+    fn faulty(self) -> target::State { target::State { y: 1 / (1 - self.x) } }
+}
+
+// 1 comes again and again, and so `finish` is taken. That is `up` of the spec.
+model arrives {
+    init = State::zero;
+    next = State::narrow;
+    fairness = [weakly_fair(State::narrow), strongly_fair(State::finish)];
+    refines = [target::rises via State::low];
+    deadlock = false;
+}
+
+// 0 and 1 forever. Both are the same state of the spec, where `up` is enabled.
+model cycle {
+    ..arrives;
+    fairness = [weakly_fair(State::narrow)];
+}
+
+// Nothing asks for a step.
+model idle {
+    init = State::zero;
+    next = State::narrow;
+    refines = [target::rises via State::low];
+    deadlock = false;
+}
+
+model named {
+    ..arrives;
+    refines = [target::rises_named via State::low];
+}
+
+// Each request by itself: one fails, one has no fairness, and one holds, since `leave` is disabled at 0.
+model several {
+    ..cycle;
+    refines = [target::rises via State::low, target::free via State::low, target::leaves_weak via State::same];
+}
+
+model strong_goal {
+    ..cycle;
+    refines = [target::leaves_strong via State::same];
+}
+
+// Only the step that closes the loop of 0 and 1 is one of `down`.
+model closing {
+    ..cycle;
+    refines = [target::downs via State::same];
+}
+
+// The loop takes `to(1)` and never `to(2)`.
+model each {
+    ..cycle;
+    refines = [target::each via State::same];
+}
+
+model pairs {
+    ..arrives;
+    refines = [target::pairs via State::same];
+}
+
+// A fair clause of the model with a binder, one of its values being `finish`.
+model bound {
+    ..arrives;
+    fairness = [weakly_fair(State::narrow), all z in {0, 2} { strongly_fair(fn(s: State) { s.to(z) }) }];
+}
+
+model nothing_goal {
+    ..arrives;
+    refines = [target::nothing via State::low];
+}
+
+// The last clause of the model has no instance, and the others are enough.
+model nothing_model {
+    ..arrives;
+    fairness = [
+        weakly_fair(State::narrow),
+        strongly_fair(State::finish),
+        all z in 0..0 { weakly_fair(fn(s: State) { s.to(z) }) },
+    ];
+}
+
+model faulty_goal {
+    ..arrives;
+    refines = [target::faults via State::low];
+}
+
+model faulty_domain {
+    ..arrives;
+    refines = [target::faults_domain via State::low];
+}
+
+model faulty_map {
+    ..arrives;
+    refines = [target::leaves_weak via State::faulty];
+}
+
+model endless {
+    ..arrives;
+    refines = [target::endless via State::low];
+}
+
+model viewed {
+    ..arrives;
+    refines = [target::viewed via State::low];
+}
+
+model viewed_model {
+    ..arrives;
+    fairness = [weakly_fair(State::narrow, changes: fn(s: State) { s.x }), strongly_fair(State::finish)];
+}
+
+// `jump` is enabled at 1 forever and never taken. So no fair behavior goes on from there.
+model trapped {
+    init = State::zero;
+    next = State::drop;
+    fairness = [weakly_fair(State::jump)];
+    refines = [target::leaves_weak via State::low];
+    deadlock = false;
+}
+
+model constrained {
+    ..arrives;
+    constraints = [State::small];
+}
+
+// A step of the model is none of the spec, and no fairness is judged.
+model wrong_step {
+    ..arrives;
+    refines = [target::rises via State::same];
+}
+
+model wrong_start {
+    ..arrives;
+    refines = [target::rises via State::shifted];
+}
+
+model state_first {
+    ..cycle;
+    invariants = [State::not_done];
+}
+
+model asked {
+    ..arrives;
+    properties = [State::eventually_done];
+}
