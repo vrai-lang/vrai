@@ -1,7 +1,7 @@
 name: Strict installation acceptance
 on:
-  merge_group:
-    types: [checks_requested]
+  pull_request:
+    branches: [main]
   workflow_call:
     inputs:
       shards:
@@ -40,45 +40,50 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      run: ${{ github.event_name != 'merge_group' || steps.filter.outputs.strict == 'true' }}
+      run: ${{ github.event_name != 'pull_request' || steps.filter.outputs.strict == 'true' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        if: github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+      - name: Check strict acceptance inputs via git pathspecs
         id: filter
-        if: github.event_name == 'merge_group'
-        with:
-          base: ${{ github.event.merge_group.base_sha }}
-          ref: ${{ github.event.merge_group.head_sha }}
-          filters: |
-            strict:
-              - ".github/workflows/strict-acceptance.yml"
-              - ".github/actions/lean/**"
-              - "ci/baseline/**"
-              - "formal/experimental/**"
-              - "!formal/experimental/f0/**"
-              - "formal/Cert/**"
-              - "formal/Certificate273/**"
-              - "formal/Composed/**"
-              - "formal/Pipeline/**"
-              - "formal/SpockIR/**"
-              - "formal/Surface/**"
-              - "formal/TypedTLA/**"
-              - "spock/crates/**"
-              - "!spock/crates/*/tests/**"
-              - "!spock/crates/spock/src/source_certificate.rs"
-              - "!spock/crates/spock_lsp/**"
-              - "!spock/crates/spock_wasm/**"
-              - "!spock/crates/spock_gpu/**"
-              - "!spock/crates/spock_migrate/**"
-              - "!spock/crates/spock_oracle/**"
-              - "!spock/crates/tear_spock/**"
-              - "spock/.cargo/**"
-              - "spock/Cargo.*"
-              - "spock/rust-toolchain*"
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SOURCE: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          start=$(git merge-base --all "$BASE" "$SOURCE")
+          [[ "$start" =~ ^[0-9a-f]{40}$ ]]
+          if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- \
+            .github/workflows/strict-acceptance.yml \
+            .github/actions/lean \
+            ci/baseline \
+            formal/experimental \
+            ':(exclude)formal/experimental/f0' \
+            formal/Cert \
+            formal/Certificate273 \
+            formal/Composed \
+            formal/Pipeline \
+            formal/SpockIR \
+            formal/Surface \
+            formal/TypedTLA \
+            spock/crates \
+            ':(exclude,glob)spock/crates/*/tests/**' \
+            ':(exclude)spock/crates/spock/src/source_certificate.rs' \
+            ':(exclude)spock/crates/spock_wasm' \
+            ':(exclude)spock/crates/spock_oracle' \
+            ':(exclude)spock/crates/tear_spock' \
+            spock/.cargo \
+            ':(glob)spock/Cargo.*' \
+            ':(glob)spock/rust-toolchain*'; then
+            echo 'strict=false' >> "$GITHUB_OUTPUT"
+          else
+            test "$?" -eq 1
+            echo 'strict=true' >> "$GITHUB_OUTPUT"
+          fi
 
   build:
     needs: changes

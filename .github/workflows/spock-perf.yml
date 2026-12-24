@@ -14,9 +14,9 @@
 # `head-unpacked` (SPOCK_PACK=0) is timed too, so packing's own cost stays visible; only its
 # answers are checked.
 #
-# Pull requests and pushes to main run it through gate.yml, whose `spock-perf` filter holds
-# its paths (the engine, the front end, the corpus, the harness). Move UPSTREAM_REF only when
-# spock/ merges a newer upstream, in that merge.
+# Merge groups and pushes to main run it through gate.yml (whose `spock-perf` git pathspec
+# holds its paths: the engine, the front end, the corpus, the harness), and nightly.yml runs
+# it daily. Move UPSTREAM_REF only when spock/ merges a newer upstream, in that merge.
 name: spock-perf
 on:
   workflow_call:
@@ -92,18 +92,9 @@ jobs:
       # Reuse the release spock binary already built by Gate's spock-bins job (or build once on a miss).
       - uses: ./.github/actions/spock-bins
         if: matrix.build == 'head'
-      # Cache the compiled upstream baseline binary by UPSTREAM_REF + toolchain/OS.
-      # Only refs/heads/main writes to this cache, so PR branches cannot poison it.
-      - name: Restore cached upstream binary
-        id: upstream-cache
-        if: matrix.build == 'upstream'
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/upstream-cache
-          key: spock-perf-upstream-v1-rust1.97-${{ runner.os }}-${{ runner.arch }}-${{ env.UPSTREAM_REF }}-${{ hashFiles('spock/Cargo.lock') }}
-      # Fallback crate cache when upstream misses and must compile from source.
+      # Stock must be built from the pinned checkout even on a cache hit (043215562 / #319).
       - name: Cache stock crate downloads only
-        if: matrix.build == 'upstream' && steps.upstream-cache.outputs.cache-hit != 'true'
+        if: matrix.build == 'upstream'
         uses: actions/cache@v4
         with:
           path: ~/.cargo/registry/cache
@@ -117,26 +108,11 @@ jobs:
       - name: Build the pinned CLI and record its digest
         id: compile
         working-directory: spock
-        env:
-          UPSTREAM_CACHE_HIT: ${{ steps.upstream-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
           target="$PWD/target"
           if [[ "${{ matrix.build }}" == upstream ]]; then
             test "$(git rev-parse HEAD)" = "$UPSTREAM_REF"
-            cached="$RUNNER_TEMP/upstream-cache"
-            if [[ "$UPSTREAM_CACHE_HIT" == "true" && -x "$cached/spock" && -f "$cached/PROVENANCE" ]] \
-              && test "$(head -1 "$cached/PROVENANCE")" = "$UPSTREAM_REF" \
-              && grep '  Cargo.lock$' "$cached/PROVENANCE" | sha256sum -c - >/dev/null \
-              && (cd "$cached" && grep '  spock$' PROVENANCE | sha256sum -c - >/dev/null); then
-              digest=$(sha256sum < "$cached/spock" | cut -d' ' -f1)
-              {
-                echo "release=$cached"
-                echo "digest=$digest"
-                echo "reused_upstream=true"
-              } >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
             target=$(mktemp -d "$RUNNER_TEMP/stock.XXXXXXXX")
           fi
           rustup toolchain install 1.97 --profile minimal
@@ -152,16 +128,6 @@ jobs:
             sha256sum Cargo.lock
             printf '%s  spock\n' "$digest"
           } > "$target/release/PROVENANCE"
-          if [[ "${{ matrix.build }}" == upstream ]]; then
-            mkdir -p "$RUNNER_TEMP/upstream-cache"
-            cp "$target/release/spock" "$target/release/PROVENANCE" "$RUNNER_TEMP/upstream-cache/"
-          fi
-      - name: Save upstream binary cache on main
-        if: matrix.build == 'upstream' && steps.compile.outputs.reused_upstream != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/upstream-cache
-          key: spock-perf-upstream-v1-rust1.97-${{ runner.os }}-${{ runner.arch }}-${{ env.UPSTREAM_REF }}-${{ hashFiles('spock/Cargo.lock') }}
       - name: Verify the upload against the build and reject a substituted cache pair
         working-directory: spock
         env:

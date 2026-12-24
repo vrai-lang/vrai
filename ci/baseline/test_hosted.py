@@ -315,20 +315,17 @@ class HostedWorkflow(unittest.TestCase):
         doc = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e",
                           "puts JSON.generate(YAML.safe_load(File.read(ARGV.first)))", str(workflow)]))
         events = doc.get("on", doc.get("true"))
-        self.assertIn("merge_group", events)
+        self.assertIn("pull_request", events)
         filter_step = next(s for s in doc["jobs"]["changes"]["steps"] if s.get("id") == "filter")
-        filters = json.loads(subprocess.check_output(["ruby", "-ryaml", "-rjson", "-e",
-                             "puts JSON.generate(YAML.safe_load(STDIN.read))"],
-                             input=filter_step["with"]["filters"], text=True))
-        patterns = filters["strict"]
+        script = filter_step["run"]
         stage = ROOT / "formal/experimental/f0029"
         modules = (stage / "rust-search.modules").read_text().split() + (stage / "rust-proof.modules").read_text().split()
         roots = {m.split(".")[0] for m in modules if "." in m and not m.startswith("CertifiedRun.")}
         roots.update(["experimental", "TypedTLA"])
-        uncovered = sorted(root for root in roots if f"formal/{root}/**" not in patterns and "formal/**" not in patterns)
+        uncovered = sorted(root for root in roots if f"formal/{root}" not in script)
         self.assertEqual(uncovered, [], "installed checker sources outside trigger")
-        self.assertIn("!formal/experimental/f0/**", patterns)
-        self.assertIn("!spock/crates/spock/src/source_certificate.rs", patterns)
+        self.assertIn(":(exclude)formal/experimental/f0", script)
+        self.assertIn(":(exclude)spock/crates/spock/src/source_certificate.rs", script)
         for name in ["build", "verify", "aggregate"]:
             job = doc["jobs"][name]
             self.assertEqual(job["runs-on"], "ubuntu-24.04")
