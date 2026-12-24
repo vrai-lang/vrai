@@ -50,7 +50,7 @@ def compare(binary, panel, limit, order):
 
 if __name__ == "__main__":
     Path("results").mkdir()
-    binary = build(Path("spock").resolve(), "bridge")
+    binary = build(Path("spock").resolve(), "bridge", toolchain="+1.100.1")
     for panel, limit in [("BothGood", 3), ("BothBad", 2)]:
         for order in [("Three", "Nine"), ("Nine", "Three")]:
             compare(binary, panel, limit, order)
