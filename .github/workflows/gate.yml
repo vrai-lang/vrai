@@ -502,12 +502,12 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
-  # Heavy 14-model benchmark: runs in merge_group and on pushes to main (plus nightly.yml
-  # and workflow_dispatch). Decoupled from spock-bins so upstream and head build immediately
-  # in parallel instead of waiting for corpus dumpers.
+  # Heavy 14-model benchmark (sharded 2x7): runs on pushes to main when spock-perf
+  # inputs changed (plus nightly.yml and workflow_dispatch), keeping merge_group fast.
+  # Decoupled from spock-bins so upstream and head build immediately in parallel.
   spock-perf:
     needs: changes
-    if: github.event_name != 'pull_request' && needs.changes.outputs.spock-perf == 'true'
+    if: github.event_name == 'push' && needs.changes.outputs.spock-perf == 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/spock-perf.yml
     secrets:
@@ -598,6 +598,8 @@ jobs:
             .changes.result == "success" and
             ($event != "merge_group" or .changes.outputs["lean-queue"] != "true" or
               .["lean-queue"].result == "success") and
+            ($event != "push" or .changes.outputs["spock-perf"] != "true" or
+              .["spock-perf"].result == "success") and
             (.changes.outputs["spec-freeze"] == "false" or
               (.changes.outputs["spec-freeze"] == "true" and .["spec-freeze"].result == "success")) and
             all(.[]; .result == "success" or .result == "skipped")

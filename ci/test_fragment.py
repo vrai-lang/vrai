@@ -21,7 +21,8 @@ OTHER = "b" * 40
 class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
                  cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
-                 queue: str | None = None, event: str = "merge_group") -> bool:
+                 queue: str | None = None, event: str = "merge_group",
+                 perf: str | None = None) -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
@@ -39,6 +40,10 @@ class FragmentGate(unittest.TestCase):
             needs["changes"]["outputs"]["lean-queue"] = "true"
             if queue:
                 needs["lean-queue"] = {"result": queue}
+        if perf is not None:
+            needs["changes"]["outputs"]["spock-perf"] = "true"
+            if perf:
+                needs["spock-perf"] = {"result": perf}
         if result:
             needs["fragment"] = {"result": result, "outputs": {"checked": checked}}
         completed = subprocess.run(
@@ -95,6 +100,16 @@ class FragmentGate(unittest.TestCase):
         self.assertFalse(self.required("failure", event="pull_request"))
         self.assertFalse(self.required("failure", event="merge_group"))
         self.assertFalse(self.required("failure", event="push"))
+
+    def test_spock_perf_required_on_main_push_and_skippable_on_pr_and_queue(self):
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                self.assertTrue(self.required("skipped", event=event, perf="skipped"))
+                self.assertFalse(self.required("skipped", event=event, perf="failure"))
+        self.assertTrue(self.required("success", event="push", perf="success"))
+        for bad in ("", "skipped", "failure", "cancelled"):
+            with self.subTest(bad=bad):
+                self.assertFalse(self.required("success", event="push", perf=bad))
 
     def test_no_empty_or_stale_success(self):
         for sha in ("", OTHER):
