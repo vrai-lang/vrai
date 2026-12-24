@@ -9,6 +9,8 @@ repository.workspace = true
 
 [features]
 experimental-certified-run = []
+# The requests of `refines` with the checks made for each, for `spock check --experimental-source-certificate`.
+experimental-source-certificate = []
 # Ghost carriers and the `covers` setting, which the history family needs and nothing else.
 experimental-ghost-carriers = []
 # Struct patterns in `let`, the only upstream form the compatibility profile admits.

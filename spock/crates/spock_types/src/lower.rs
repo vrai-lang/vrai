@@ -239,7 +239,10 @@ fn lower_prepared<'a>(
         allow_abstract,
         program,
         expect: crate::Expect::Ok,
-        #[cfg(feature = "experimental-certified-run")]
+        #[cfg(any(
+            feature = "experimental-certified-run",
+            feature = "experimental-source-certificate"
+        ))]
         refinement_requests: Vec::new(),
         #[cfg(feature = "experimental-certified-run")]
         temporal_sources: Vec::new(),
@@ -412,7 +415,10 @@ fn lower_prepared<'a>(
         program: lowerer.program,
         expect: lowerer.expect,
         warnings,
-        #[cfg(feature = "experimental-certified-run")]
+        #[cfg(any(
+            feature = "experimental-certified-run",
+            feature = "experimental-source-certificate"
+        ))]
         refinement_requests: lowerer.refinement_requests,
         #[cfg(feature = "experimental-certified-run")]
         temporal_sources: lowerer.temporal_sources,
@@ -1092,7 +1098,10 @@ struct Lowerer<'a> {
     allow_abstract: bool,
     program: ir::Program,
     expect: crate::Expect,
-    #[cfg(feature = "experimental-certified-run")]
+    #[cfg(any(
+        feature = "experimental-certified-run",
+        feature = "experimental-source-certificate"
+    ))]
     refinement_requests: Vec<crate::RefinementRequest>,
     #[cfg(feature = "experimental-certified-run")]
     temporal_sources: Vec<crate::TemporalSource>,
