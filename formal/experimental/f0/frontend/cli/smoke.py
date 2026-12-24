@@ -64,9 +64,11 @@ def steps_and_maps(binary: str) -> None:
         assert (full["status"], full["engine"]) == ("verified-full", "induction"), full
         assert full["step_properties"]["names"] == ["at_rest"], full
         assert [e["open"] for e in full["refinements"]] == [False], full
-        for alone in (MAPS, EDGES):
+        for alone, lost in ((MAPS, "step_properties"), (EDGES, "refines")):
             found = asked(alone, CONSENT)
-            assert found["status"] != "verified-full", (alone, found)
+            # Projected and not merely "not Full", so that a proof that broke for another reason cannot pass.
+            assert found["status"] == "verified-projected", (alone, found)
+            assert lost in [kind for kind, _ in found["scope"]["omitted"]], (alone, found)
     finally:
         REGISTRY.write_bytes(kept)
 
