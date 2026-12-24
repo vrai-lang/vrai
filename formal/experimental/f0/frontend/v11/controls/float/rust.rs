@@ -1,0 +1,115 @@
+//! The Rust side of the comparison, over the public interface of `spock_ir` and `spock_engine`.
+//!
+//!     float_parity ir REQUESTS RESULTS     answer each request, one a line, with `FloatVal`
+//!     float_parity engine SOURCE MODEL     check a model on both backends, and print the floats of the trace
+
+use std::fmt::Write as _;
+use std::{env, fs, process};
+
+use spock_engine::{Backend, Options, Outcome, check_on};
+use spock_ir::Value;
+use spock_ir::float::{FloatOp, FloatType, FloatVal, parse_literal};
+use spock_syntax::lexer::{Tok, Token, lex};
+
+fn width(text: &str) -> FloatType {
+    match text {
+        "16" => FloatType::F16,
+        "32" => FloatType::F32,
+        "64" => FloatType::F64,
+        _ => panic!("width {text}"),
+    }
+}
+
+fn answer(line: &str) -> String {
+    let parts: Vec<&str> = line.split('\t').collect();
+    if let ["lit", want, raw] = parts[..] {
+        // A literal is one token of the lexer. The rest of `parse_literal`, signs and names, is for traces.
+        let token = lex(raw).ok().and_then(|tokens| tokens.into_iter().next());
+        if !matches!(token, Some(Token { tok: Tok::Float(text), .. }) if text == raw) {
+            return "error".into();
+        }
+        let want = if want == "-" { FloatType::F64 } else { width(want) };
+        return match parse_literal(raw, want) {
+            Ok(v) if v.ty != FloatType::F8 => format!("{} {:x}", v.ty.bits(), v.bits),
+            _ => "error".into(),
+        };
+    }
+    let ty = width(parts[1]);
+    let raw: Vec<u64> =
+        parts[2..].iter().map(|x| u64::from_str_radix(x, 16).expect("hex")).collect();
+    let v: Vec<FloatVal> = raw.iter().map(|x| FloatVal::from_bits(ty, *x)).collect();
+    let bits = |x: FloatVal| format!("{:x}", x.bits);
+    match parts[0] {
+        "add" => bits(v[0].eval_binary(FloatOp::Add, v[1])),
+        "sub" => bits(v[0].eval_binary(FloatOp::Sub, v[1])),
+        "mul" => bits(v[0].eval_binary(FloatOp::Mul, v[1])),
+        "neg" => bits(v[0].eval_unary(FloatOp::Neg)),
+        "eq" => v[0].ieee_eq(v[1]).to_string(),
+        "ne" => (!v[0].ieee_eq(v[1])).to_string(),
+        "lt" => v[0].ieee_lt(v[1]).to_string(),
+        "le" => v[0].ieee_le(v[1]).to_string(),
+        "gt" => v[0].ieee_gt(v[1]).to_string(),
+        "ge" => v[0].ieee_ge(v[1]).to_string(),
+        "isNaN" => v[0].is_nan().to_string(),
+        "isInfinite" => v[0].is_infinite().to_string(),
+        "isFinite" => v[0].is_finite().to_string(),
+        // Rust has no method for this one.
+        "isZero" => v[0].ieee_eq(FloatVal::from_bits(ty, 0)).to_string(),
+        "bits" => bits(v[0]),
+        "order" => format!("{:?}", v[0].total_cmp(v[1]))
+            .to_lowercase()
+            .replace("less", "lt")
+            .replace("equal", "eq")
+            .replace("greater", "gt"),
+        "to16" => bits(FloatVal::from_f64(FloatType::F16, v[0].to_f64())),
+        "to32" => bits(FloatVal::from_f64(FloatType::F32, v[0].to_f64())),
+        "to64" => bits(FloatVal::from_f64(FloatType::F64, v[0].to_f64())),
+        op => panic!("operation {op}"),
+    }
+}
+
+fn engine(path: &str, model: &str) {
+    let source = fs::read_to_string(path).expect("a source");
+    let program = spock_types::load(path, &source, Some(model)).unwrap_or_else(|e| {
+        eprintln!("{e:?}");
+        process::exit(1)
+    });
+    let options = Options { workers: 1, progress: false, ..Options::default() };
+    for (name, backend) in [("machine", Backend::MachineCode), ("vm", Backend::Vm)] {
+        let outcome = check_on(&program, &options, backend).outcome;
+        let (kind, what) = match &outcome {
+            Outcome::Ok => ("ok", ""),
+            Outcome::AssumptionViolated { name } => ("assumption", name.as_str()),
+            Outcome::InvariantViolated { name, .. } => ("invariant", name.as_str()),
+            Outcome::Error { message, .. } => ("error", message.as_str()),
+            _ => ("other", ""),
+        };
+        println!("{name}\t{kind}\t{what}");
+        for state in outcome.trace() {
+            let mut line = format!("{name}\tstate");
+            for value in &state.fields {
+                match value {
+                    Value::Float(f) => write!(line, "\t{}:{:x}", f.ty.bits(), f.bits),
+                    Value::Int(n) => write!(line, "\t{n}"),
+                    Value::Rational(r) => write!(line, "\t{r}"),
+                    other => write!(line, "\t{other:?}"),
+                }
+                .expect("a string");
+            }
+            println!("{line}");
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["ir", requests, results] => {
+            let text = fs::read_to_string(requests).expect("requests");
+            let out: String = text.lines().map(|line| answer(line) + "\n").collect();
+            fs::write(results, out).expect("results");
+        }
+        ["engine", source, model] => engine(source, model),
+        _ => panic!("ir REQUESTS RESULTS, or engine SOURCE MODEL"),
+    }
+}
