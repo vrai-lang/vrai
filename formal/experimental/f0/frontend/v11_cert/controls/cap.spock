@@ -24,6 +24,10 @@ impl State {
     fn within(self) -> Bool {
         self.n < N
     }
+
+    fn turns(self, next: State) -> Bool {
+        next.n == self.n + 1 || next.n == 0
+    }
 }
 
 model at_cap {
@@ -55,4 +59,15 @@ model held_past_cap {
     next = State::count;
     invariants = [State::small];
     constraints = [State::within];
+}
+
+// The same with a step property, which the kernel judges on every step of the closure.
+model steady_at_cap {
+    ..at_cap;
+    step_properties = [State::turns];
+}
+
+model steady_past_cap {
+    ..past_cap;
+    step_properties = [State::turns];
 }

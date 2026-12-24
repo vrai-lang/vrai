@@ -25,6 +25,7 @@ TRACE = ("spock/specs/stale_shrink.spock", "patient_too_short")
 HERE = Path(__file__).resolve().parent
 CONSTRAINED = HERE.parent / "v11/controls/constrained.spock"
 STEPPED = HERE.parent / "v11/controls/stepped.spock"
+STEPS = HERE.parent / "v11/controls/step_props.spock"
 STARTS = HERE / "controls/starts.spock"
 CAP = HERE / "controls/cap.spock"
 
@@ -472,6 +473,128 @@ theorem safe_ : notFromTwo.Safe := FastC.closed (all := five) (ns := [4]) kernel
     ])
 
 
+def steady(_: dict[str, bytes]) -> list[tuple[str, str]]:
+    """Step properties beside a closure: the table covers the model, and each state keeps its steps.
+
+    0 steps to 1, 2 and 3, those step to 4, and 4 steps to itself. So a property can fail from one state
+    of the table and hold from all others.
+    """
+    cwd = own("steady", STEPS)
+    models = dict(climbs="climbs", shared="shared", faulting="faulting", still_="still", empty_="empty",
+                  outside="outside", held_="outside_holds")
+    must(cwd, "Data", "import V11StepFast\nimport StepStatementV11\n" + prove.BASE + HEADER + """
+open F0.V11.FastC F0.V11.Fast
+def graph : Surface.Graph := inputGraph% "graph.json"
+""" + "".join(f'def {name} : StepContext := steps% "graph.json" "{model}"\n' for name, model in models.items()) + """
+def at' (n : Int) : V := .con 0 [.int n]
+/-- 2 at slot 1, 1 at slot 2, 4 at slot 3, 0 at slot 4 and 3 at slot 5. -/
+def five : Tree := .node (.node (.node .leaf (at' 0) .leaf) (at' 1) .leaf) (at' 2)
+  (.node (.node .leaf (at' 3) .leaf) (at' 4) .leaf)
+/-- The states that the constraint x < 4 admits. 3 is at slot 3. -/
+def inner : Tree := .node (.node (.node .leaf (at' 0) .leaf) (at' 1) .leaf) (at' 2) (.node .leaf (at' 3) .leaf)
+def places : Slots := .node (.node (.node .leaf [2, 1, 5] .leaf) [3] .leaf) [3]
+  (.node (.node .leaf [3] .leaf) [3] .leaf)
+/-- 0 for the step to 4, which the constraint excludes. -/
+def stops : Slots := .node (.node (.node .leaf [2, 1, 3] .leaf) [0] .leaf) [0] (.node .leaf [0] .leaf)
+def tr (xs : List Int) : List V := xs.map at'
+/-- What the state semantics leaves out. A claim that covers the properties still counts them here. -/
+def over : F0.Canonical.Coverage := .projected [("step_properties", 3)] []
+theorem bound : BoundS graph "climbs" over climbs := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem starts_ : Fast.hits five climbs.context.base.starts [4] = true := kernel_rfl%
+theorem body : Fast.Covered climbs.context.base five five := Fast.covered (s := places) kernel_rfl%
+theorem steps_ : Held climbs five := (kernel_rfl% : five.every climbs.heldAt = true)
+theorem proof : SafeS graph "climbs" over := Fast.safeS bound rfl starts_ body steps_
+theorem again : SafeS graph "climbs" over := Tree.safeS bound rfl kernel_rfl%
+  (kernel_rfl% : Tree.every (good climbs.context.base five) five = true) steps_
+theorem boundHeld : BoundS graph "outside_holds" over held_ := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem startsHeld : FastC.starts held_.context inner [4] = true := kernel_rfl%
+theorem bodyHeld : FastC.Covered held_.context inner inner := FastC.covered (s := stops) kernel_rfl%
+theorem stepsHeld : Held held_ inner := (kernel_rfl% : inner.every held_.heldAt = true)
+theorem proofHeld : SafeS graph "outside_holds" over := FastC.safeS boundHeld startsHeld bodyHeld stepsHeld
+theorem againHeld : SafeS graph "outside_holds" over := Tree.safeSC boundHeld kernel_rfl%
+  (kernel_rfl% : Tree.every (goodC held_.context inner) inner = true) stepsHeld
+theorem boundShared : BoundS graph "shared" over shared := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem broken : ViolationS graph "shared" over (tr [4, 2, 0]) (.stepPropertyFalse 0) :=
+  violationS boundShared kernel_rfl%
+""")
+    header = HEADER + "open F0.V11.FastC F0.V11.Fast\n"
+    found = [("accepted", label) for label in (
+        "safe steps beside a closure by slot", "the same beside a search tree",
+        "safe steps within a constraint, by slot", "the same beside a search tree within a constraint",
+        "a step that breaks a property")] + checks(cwd, "Steps", header, [
+        ("every state of the table keeps its steps", "five.every climbs.heldAt", True),
+        ("a property that fails from one state", "five.every shared.heldAt", False),
+        ("that state", "shared.heldAt (at' 2)", False),
+        ("the state next to it", "shared.heldAt (at' 1)", True),
+        ("a property that faults from one state", "faulting.heldAt (at' 3)", False),
+        ("properties that only a step from 4 to itself would break", "five.every still_.heldAt", True),
+        ("an empty setting", "five.every empty_.heldAt", True),
+        ("a step to a state that the constraint excludes", "outside.heldAt (at' 1)", False),
+        ("a step that fails at the end of a trace", "brokenS shared (tr [4, 2, 0]) (.stepPropertyFalse 0)", True),
+        ("the step to the same state from another one", "brokenS shared (tr [4, 1, 0]) (.stepPropertyFalse 0)", False),
+        ("the trace without its last state", "brokenS shared (tr [2, 0]) (.stepPropertyFalse 0)", False),
+        ("the trace without its first state", "brokenS shared (tr [4, 2]) (.stepPropertyFalse 0)", False),
+        ("the trace without its middle", "brokenS shared (tr [4, 0]) (.stepPropertyFalse 0)", False),
+        ("a trace that goes on past the failure", "brokenS shared (tr [4, 4, 2, 0]) (.stepPropertyFalse 0)", False),
+        ("another slot", "brokenS shared (tr [4, 2, 0]) (.stepPropertyFalse 1)", False),
+        ("a fault in place of a false property", "brokenS shared (tr [4, 2, 0]) (.stepPropertyFault 0)", False),
+        ("a step on which a property faults", "brokenS faulting (tr [4, 3, 0]) (.stepPropertyFault 0)", True),
+        ("the same called false", "brokenS faulting (tr [4, 3, 0]) (.stepPropertyFalse 0)", False),
+        ("a failing step out of the constraint", "brokenS outside (tr [4, 1, 0]) (.stepPropertyFalse 0)", True),
+    ])
+
+    def stated(model: str, setting: str, constraints: str = "", out: str = ".safe") -> str:
+        return (f'theorem result : StepStatementV11.Claim graph "{model}" .Full [{constraints}] {setting} '
+                f'(pendingOf graph "{model}") ({out}) :=\n  StepStatementV11.claim (coverage := over) kernel_rfl% ')
+    rises, limit = '(some ⟨3, ["rises"]⟩)', '("constraints", 4)'
+    fails = ".stepViolation (tr [4, 2, 0]) (.stepPropertyFalse 0)"
+    for name, text in [("Safe", stated("climbs", rises) + "proof"),
+                       ("Held", stated("outside_holds", rises, limit) + "proofHeld"),
+                       ("Fails", stated("shared", '(some ⟨3, ["not_from_two"]⟩)', out=fails) + "broken")]:
+        must(cwd, f"Claimed{name}", f"import Data\n{HEADER}{text}\n")
+        found.append(("accepted", f"the claim, {name.lower()}"))
+    # The slices of a table. `climbs` has this very table, and `shared` a property that fails in it.
+    tabled(cwd, STEPS, "climbs")
+    slices = "import Data\n", 'table "climbs.json"\ndef stepped : StepContext := {}\nheldslice ""\n'
+    must(cwd, "Slices", slices[0] + header + slices[1].format("climbs") + "example : Held climbs t_ := h_\n")
+    found.append(("accepted", "the steps of a table"))
+    imports = "import Data\n"
+    return found + rejected(cwd, header, [
+        ("the steps of a table with a failing one", imports, slices[1].format("shared"), "(kernel)"),
+        ("a failing check offered as a proof", imports,
+         "theorem h : Held shared five := (kernel_rfl% : five.every shared.heldAt = true)\n", "(kernel)"),
+        ("the steps of another model", imports,
+         'theorem r : SafeS graph "shared" over := Fast.safeS boundShared rfl starts_ body steps_\n', "ype mismatch"),
+        ("the steps of a part of the table", imports,
+         "theorem h : Held shared (.node .leaf (at' 1) .leaf) :=\n"
+         "  (kernel_rfl% : (Tree.node .leaf (at' 1) .leaf).every shared.heldAt = true)\n"
+         'theorem r : SafeS graph "shared" over := Fast.safeS boundShared rfl starts_ body h\n', "ype mismatch"),
+        ("a table that lacks a reached state", imports,
+         "theorem r : Fast.Covered climbs.context.base inner inner := Fast.covered (s := stops) kernel_rfl%\n", "(kernel)"),
+        ("safe states offered as safe steps", imports,
+         'theorem r : SafeS graph "climbs" over :=\n'
+         "  safeC_of_safe (Fast.safe (bound_of_boundS bound rfl) starts_ body)\n", "ype mismatch"),
+        ("the properties of another model", imports,
+         'theorem b : BoundS graph "shared" over climbs := ⟨kernel_rfl%, kernel_rfl%⟩\n', "(kernel)"),
+        ("a constrained model read without its constraint", imports,
+         'theorem r (h : Fast.hits inner held_.context.base.starts [4] = true)\n'
+         "    (b : Fast.Covered held_.context.base inner inner) :\n"
+         '    SafeS graph "outside_holds" over := Fast.safeS boundHeld rfl h b stepsHeld\n', "ype mismatch"),
+        ("a trace that fails offered for another slot", imports,
+         'theorem r : ViolationS graph "shared" over (tr [4, 2, 0]) (.stepPropertyFalse 1) := broken\n', "ype mismatch"),
+        ("a claim that names no step properties", imports, stated("climbs", "none") + "proof\n", "(kernel)"),
+        ("a claim that names another function", imports,
+         stated("climbs", '(some ⟨3, ["falls"]⟩)') + "proof\n", "(kernel)"),
+        ("a claim that leaves the last function out", imports, stated("climbs", "(some ⟨3, []⟩)") + "proof\n", "(kernel)"),
+        ("a claim with the setting at another position", imports,
+         stated("climbs", '(some ⟨4, ["rises"]⟩)') + "proof\n", "(kernel)"),
+        ("a claim that leaves the constraint out", imports, stated("outside_holds", rises) + "proofHeld\n", "(kernel)"),
+        ("a claim of the older statement without the omission", imports,
+         'theorem r : Claim graph "climbs" .Full [] (pendingOf graph "climbs") .safe :=\n'
+         "  claim (coverage := over) kernel_rfl% (safeC_of_safeS proof)\n", "(kernel)"),
+    ])
+
+
 def replays(_: dict[str, bytes]) -> list[tuple[str, str]]:
     """A counterexample under constraints is one that they let through whole."""
     cwd = own("replays", CONSTRAINED)
@@ -666,6 +789,14 @@ def first : List Nat := starts% "starts.json"
 theorem closed_ : ({checks_}) = true := kernel_rfl%
 """)
         found.append(("accepted", f"{model}, a closure of 2000 states"))
+    # The same states, and a property of every step between them.
+    must(cwd, "Steady", f"""import V11StepFast
+{prove.BASE}{HEADER}
+def subject : StepContext := steps% "graph.json" "steady_at_cap"
+def all : Tree := tree% "at_cap.json"
+theorem steady : Held subject all := (kernel_rfl% : all.every subject.heldAt = true)
+""")
+    found.append(("accepted", "steady_at_cap, the steps out of 2000 states"))
     for model in ("past_cap", "held_past_cap"):
         for old in ("engine.json", "cert.json"):
             (cwd / old).unlink(missing_ok=True)
@@ -711,7 +842,8 @@ def main() -> None:
     OUT.mkdir(parents=True)
     graphs = v11["export"](DUMP)
     with ThreadPoolExecutor(6) as pool:
-        groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (safe, constrained, stepped, replays, starts, around, cap, trace, audits)))
+        groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (
+            safe, constrained, stepped, steady, replays, starts, around, cap, trace, audits)))
     lines = [f"{group}\t{kind}\t{label}" for group, found in groups for kind, label in found]
     (OUT / "controls.tsv").write_text("group\tresult\tcontrol\n" + "\n".join(lines) + "\n")
     print(*lines, sep="\n")
