@@ -3,7 +3,7 @@
 
 # Compile the v1.1 modules and everything they import, warnings as errors.
 build build lean:
-    python3 -B build.py "{{build}}" "{{lean}}" V11Search V11Audit V11Refuse V11LinkGate CanonicalQuote SourceStatementV11
+    python3 -B build.py "{{build}}" "{{lean}}" V11Search V11Audit V11Refuse V11LinkGate CanonicalQuote SourceStatementV11 V11StepQuote StepStatementV11
 
 # Search, prove and audit all 294 identities. Writes OUT/v11_coverage.tsv.
 prove build out lean dump spock:
@@ -38,8 +38,8 @@ pins-test:
 owned base +paths:
     python3 -B pins.py "{{base}}" {{paths}}
 
-# The files that give a claim its meaning are those of statement_v11/p1.json, and of this build.
-# With `--write`, write that list.
+# The files that give a claim its meaning are those of statement_v11/p1.json, and of this build. The
+# same for the claim with step properties and p1_step.json. With `--write`, write the lists.
 p1 build *write:
     python3 -B p1.py "{{build}}" {{write}}
 
