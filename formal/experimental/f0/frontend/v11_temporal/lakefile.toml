@@ -1,0 +1,12 @@
+name = "TemporalLasso"
+version = "0.1.0"
+defaultTargets = ["LassoAudit"]
+
+# Upstream alone. Never through formal/Interop/Lasso, whose lakefile brings in InteropLentil and Pipeline.
+[[require]]
+name = "Lasso"
+git = "https://github.com/verse-lab/Lasso.git"
+rev = "83ef1ac89101ad406e553528e93eaf9d64d830a1"
+
+[[lean_lib]]
+name = "LassoAudit"

@@ -1,0 +1,13 @@
+// invariants: State::one_open
+// The peer that opened has no message, and the other has its SYN. Each of them may have closed.
+impl State {
+    fn one_open(self) -> Bool {
+        exists node: Peer {
+            all p: Peer {
+                self.network[p] == (if p == node { [] } else { [Syn] })
+                    && (self.connstate[p] == Closed || self.connstate[p] == (if p == node { SynSent } else { Listen }))
+                    && self.tcb[p] == (self.connstate[p] != Closed)
+            }
+        }
+    }
+}

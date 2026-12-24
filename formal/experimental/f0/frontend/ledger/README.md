@@ -15,16 +15,16 @@ run to make it. Each row repeats what a lane established and names the lane.
 
 | Count | Value | Wave 9 | Meaning |
 |---|---:|---:|---|
-| `L10` | **225** | 209 | Outcomes that Lean's kernel accepted: 186 safe and 39 violations. 184 from `v11` alone, 10 from `v11_cert` alone, 14 from `v11_sym` alone, 17 from two or three lanes |
+| `L10` | **226** | 209 | Outcomes that Lean's kernel accepted: 187 safe and 39 violations. 184 from `v11` alone, 10 from `v11_cert` alone, 15 from `v11_sym` alone, 17 from two or three lanes |
 | `F10` | **53** | 50 | Those that leave out no setting |
 | `C10` | **187** | 148 | Conclusions of the CLI, all 294 run |
-| `R10` | **27** | 39 | Models that no lane reads |
+| `R10` | **26** | 39 | Models that no lane reads |
 
 The other 42 only load (39) or exhaust memory or stack (3). All 52 outcomes of v1.0.1 hold, each with
 a proof of agreement. Where two lanes decided the same model, their outcomes, state counts and
 failures are equal, and no conclusion of the CLI contradicts Lean. `merge.py` stops otherwise.
 
-A row is about states and lists `step_properties` as left out. Of the lanes only `v11_sym` proves them, for two models of
+A row is about states and lists `step_properties` as left out. Of the lanes only `v11_sym` proves them, for the three models of
 `coffee_can`. The CLI covers them for more. Where it does, its claim says more than the row, and `cli_steps` says what:
 
 | `cli_steps` | Rows | Meaning |
@@ -34,7 +34,8 @@ A row is about states and lists `step_properties` as left out. Of the lanes only
 | `false:n`, `fault:n` | 7, 0 | The property at place `n` fails on a step. The row stays `safe`, because every state is, and `cli` says `refuted` |
 | `unsettled` | 6 | A state fails first |
 
-The rows list every request of `refines` as left out too, in 32 models. `cli_refines` says what the CLI's claim decides:
+The rows list every request of `refines` as left out too, in 32 models. `v11_sym` proves those of `voucher_transaction::issue`
+and `barriers::six` since Wave 15, and `merge.py` puts them back so that the row stays about states. `cli_refines` says what the CLI's claim decides:
 
 | `cli_refines` | Rows | Meaning |
 |---|---:|---|
@@ -57,8 +58,9 @@ for a row:
 
 - `kept`, 38 rows: a closure over the cap that was finished before there was one. It counts, and is
   not run again. The CLI concludes the 7 that have a symbolic proof too.
-- `symbolic`, 14 rows: only a proof that lists no states. The CLI concludes 12. For `barriers::six` and
-  `binary_search::five_values` it runs out of time while it looks for the certificate.
+- `symbolic`, 15 rows: only a proof that lists no states. The CLI concludes 12. For `barriers::six` and
+  `binary_search::five_values` it runs out of time while it looks for the certificate. Its row of
+  `coffee_can::three_thousand_beans` is older than the proof.
 - `deferred`, 41 rows: over the cap and unfinished. It needs a proof of that kind.
 
 One row has no outcome although it is not known to be over the cap: `inner_serial::mc`, whose search ran out of

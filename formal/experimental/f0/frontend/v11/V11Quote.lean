@@ -30,6 +30,7 @@ instance : ToExpr V := ⟨V.quote, mkConst ``V⟩
 
 deriving instance ToExpr for F0.V11.Arith
 deriving instance ToExpr for F0.V11.Rel
+deriving instance ToExpr for F0.V11.Ieee.Width
 deriving instance ToExpr for F0.V11.Ieee.Op
 deriving instance ToExpr for F0.V11.Op
 

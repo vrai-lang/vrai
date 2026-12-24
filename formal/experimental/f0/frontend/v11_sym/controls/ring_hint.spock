@@ -1,0 +1,9 @@
+// invariants: State::passed
+// The nodes that the token has passed are idle, or it will be seen that one of them was woken since.
+impl State {
+    fn passed(self) -> Bool {
+        self.token == Black
+            || exists j: Node { j <= self.pos && self.color[j] == Black }
+            || all i: Node { i > self.pos ==> !self.active[i] }
+    }
+}

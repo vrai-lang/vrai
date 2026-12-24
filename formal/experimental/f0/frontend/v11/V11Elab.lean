@@ -146,7 +146,7 @@ def disordered (env : Env) : Nat → List String → TypeExpr → Bool
   | n + 1, seen, .mk k _ =>
     let go := disordered env n
     match k with
-    | .path ⟨[x], _⟩ ts => ["String", "f16", "f32", "f64"].contains x.text || ts.any (go seen) ||
+    | .path ⟨[x], _⟩ ts => x.text == "String" || ts.any (go seen) ||
       (x.text == "Rational" && !env.ownRational) ||
       (!seen.contains x.text &&
         let seen := x.text :: seen
@@ -169,10 +169,10 @@ def disorderedDecls (env : Env) : List Nat :=
     else none
 
 /-- Nothing that holds a rational or a string can be a key or an element: `choose` and a fault
-under a quantifier depend on the order. Floats are left out too, though theirs would agree. -/
+under a quantifier depend on the order. Floats can: `Ieee.cmp_toV` says that theirs is the engine's. -/
 def ordered (env : Env) (t : Ty) : Bool :=
   !anyIn (fun
-    | .rat | .text | .float _ => true
+    | .rat | .text => true
     | .data i => env.disordered.contains i
     | _ => false) depth t
 
@@ -233,6 +233,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
         | "Rational" => pure .rat
         | "Char" => pure .char
         | "String" => if env.ownChar then no "reserved name" s else pure .text
+        | "f8" => pure (.float 8)
         | "f16" => pure (.float 16)
         | "f32" => pure (.float 32)
         | "f64" => pure (.float 64)
@@ -572,7 +573,6 @@ def floatLit (raw : String) (want : Option Nat) (s : Span) : M (Core × Ty) :=
   let (negative, raw) := unsignedText raw
   match Ieee.literal (want.bind floatWidth) raw with
   | .ok (w, b) => pure (.lit (Ieee.toV w (if negative then Ieee.neg w b else b)), .float w.bits)
-  | .error .f8 => no "float width" s
   | .error .syntax => no "literal" s
 
 /-- A comparison of two scalars. `==` on floats is that of IEEE 754. Inside any other value it is
@@ -582,23 +582,39 @@ def sameOp (t : Ty) (equal : Bool) : Op := match t with
   | _ => if equal then .eq else .ne
 
 def floatArith : Arith → Option Ieee.Op
-  | .add => some .add | .sub => some .sub | .mul => some .mul | _ => none
+  | .add => some .add | .sub => some .sub | .mul => some .mul | .div => some .div | .rem => some .rem
+  | .intRem => none
 
 def floatRel : Rel → Ieee.Op
   | .lt => .lt | .le => .le | .gt => .gt | .ge => .ge
 
-/-- The predicates of a float, by their methods. -/
-def floatTest : String → Option Ieee.Op
-  | "is_nan" => some .isNaN | "is_infinite" => some .isInfinite | "is_finite" => some .isFinite
+/-- The methods of a float with no argument, each with the type it gives. -/
+def floatMethod (w : Nat) : String → Option (Ieee.Op × Ty)
+  | "is_nan" => some (.isNaN, .bool) | "is_infinite" => some (.isInfinite, .bool)
+  | "is_finite" => some (.isFinite, .bool)
+  | "abs" => some (.abs, .float w) | "sqrt" => some (.sqrt, .float w)
+  | "floor" => some (.floor, .float w) | "ceil" => some (.ceil, .float w)
+  | "round" => some (.round, .float w) | "trunc" => some (.trunc, .float w)
+  | "to_f8" => some (.cast .f8, .float 8) | "to_f16" => some (.cast .f16, .float 16)
+  | "to_f32" => some (.cast .f32, .float 32) | "to_f64" => some (.cast .f64, .float 64)
+  | "to_bits" => some (.toBits, .bits false w) | "to_int" => some (.toInt, .int)
   | _ => none
 
-/-- `f32::nan()` and its like. No source can declare a type with such a name. -/
-def floatConst (t m : String) : Option (Nat × Ieee.Op) := do
-  let w ← match t with
-    | "f16" => some 16 | "f32" => some 32 | "f64" => some 64 | _ => none
-  let o ← match m with
-    | "nan" => some Ieee.Op.nan | "inf" => some .inf | "neg_inf" => some .negInf | _ => none
-  pure (w, o)
+/-- Those with another float of the width as their argument. -/
+def floatMethod2 (w : Nat) : String → Option (Ieee.Op × Ty)
+  | "min" => some (.min, .float w) | "max" => some (.max, .float w)
+  | "total_eq" => some (.totalEq, .bool)
+  | _ => none
+
+def floatName : String → Option Nat
+  | "f8" => some 8 | "f16" => some 16 | "f32" => some 32 | "f64" => some 64 | _ => none
+
+/-- `f32::nan()` and its like, with the types of the arguments. No source can declare a type with
+such a name. -/
+def floatMake (w : Nat) : String → Option (Ieee.Op × List Ty)
+  | "nan" => some (.nan, []) | "inf" => some (.inf, []) | "neg_inf" => some (.negInf, [])
+  | "from_bits" => some (.fromBits, [.bits false w]) | "from_int" => some (.fromInt, [.int])
+  | _ => none
 
 structure Rec where
   inf : Locals → Option Ty → Expr → M (Core × Ty)
@@ -882,10 +898,11 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     if let some d := named env t then
       if let some (owner, _) := nth env.decls d then
         if let some (i, f) := callable env.funcs owner m then return ← invoke owner i f
-    match ctorPath env hint p, floatConst t m, args with
-    | some c, _, _ => construct c
-    | none, some (w, o), [] => pure (mkOp (.float w o) [], .float w)
-    | _, _, _ => no "call" s
+    if let some c := ctorPath env hint p then return ← construct c
+    let some w := floatName t | no "call" s
+    let some (o, ts) := floatMake w m | no "call" s
+    unless ts.length == args.length do no "argument count" s
+    pure (mkOp (.float w o) (← (ts.zip args).mapM fun (t, e) => r.check ls t e), .float w)
   | _, _ => no "call" s
 
 def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (args : List Expr)
@@ -955,8 +972,11 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
       | _ => no "method" s
     pure (mkOp o [c, ← r.check ls t e], t)
   | .bits _ _, "to_int", [] => one (.cast true 64) .int
-  | .float w, name, [] => match floatTest name with
-    | some o => one (.float w o) .bool
+  | .float w, name, [] => match floatMethod w name with
+    | some (o, u) => one (.float w o) u
+    | none => no "method" s
+  | .float w, name, [e] => match floatMethod2 w name with
+    | some (o, u) => return (mkOp (.float w o) [c, ← r.check ls t e], u)
     | none => no "method" s
   | t, name, [] => do
     unless t.integral do no "method" s

@@ -105,12 +105,12 @@ theorem ordered_cases {w : Width} {a : Nat} (h : a < 2 ^ w.bits) (k : isNaN w a 
         m < w.inf ∧ ∃ e s, unpack w a = .fin n e s ∧ units n e s = if n then -(size w m : Int) else size w m) := by
   obtain ⟨n, m, lt, rfl⟩ := split_sign h
   have u := unpack_signed (n := n) lt
-  rcases Nat.lt_trichotomy m w.inf with c | rfl | c
+  rcases magnitude_cases w m with c | ⟨rfl, c⟩ | ⟨c, j⟩
   · refine ⟨n, m, rfl, Nat.le_of_lt c, key_signed lt, .inr ⟨c, ?_⟩⟩
     obtain ⟨e, s, f, z⟩ := finite_size w n m
     exact ⟨e, s, by rw [u, magnitude_fin c, f], by rw [← z]; cases n <;> rfl⟩
-  · exact ⟨n, _, rfl, Nat.le_refl _, key_signed lt, .inl ⟨rfl, by rw [u, magnitude_inf]⟩⟩
-  · rw [isNaN, u, magnitude_nan c] at k; cases k
+  · exact ⟨n, _, rfl, Nat.le_refl _, key_signed lt, .inl ⟨rfl, by rw [u, magnitude_inf c]⟩⟩
+  · rw [isNaN, u, magnitude_nan c j] at k; cases k
 
 theorem not_nan {w : Width} {a b : Nat} {o} (h : cmp w a b = some o) :
     isNaN w a = false ∧ isNaN w b = false := by
@@ -176,10 +176,16 @@ theorem key_nan {w : Width} {a : Nat} (h : canonical w a = true) (k : a ≠ w.na
     unfold isNaN; split
     · rename_i e; exact absurd (one e) k
     · rfl
-  obtain ⟨n, m, _, hm, ka, _⟩ := ordered_cases lt na
+  obtain ⟨n, m, _, hm, ka, c⟩ := ordered_cases lt na
   have kn := key_signed (w := w) (n := false) (nan_lt w)
   simp only [signed, Bool.false_eq_true, ite_false] at kn
-  have := nan_gt w
+  have below : m < w.nan := by
+    have g := nan_ge w
+    rcases c with ⟨rfl, c⟩ | ⟨c, _⟩
+    · have v := unpack_valid lt
+      rw [c] at v
+      exact g.2 v
+    · omega
   rw [ka, kn]
   cases n <;> simp <;> omega
 

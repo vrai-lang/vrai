@@ -541,61 +541,88 @@ theorem linear_sound {o a b z s w} (h : linear o a b = some z) :
   · simp only [arith, raw, times_sound h]
   · cases h
 
-theorem half_sound {x : Atom} {i} (sat : c.Sat ρ) : ∀ {fs}, c.half x fs = some i →
-    2 * num (ρ i) ≤ x.eval ρ ∧ x.eval ρ ≤ 2 * num (ρ i) + 1
-  | [], h => by cases h
-  | f :: fs, h => by
-    unfold Cube.half at h
-    split at h
-    · split at h
-      · rename_i both
-        cases h
-        simp only [Bool.and_eq_true] at both
-        have lo := entails_sound sat both.1
-        have hi := entails_sound sat both.2
-        simp only [Atom.Holds, sub_eval] at lo hi
-        simp only [Atom.eval, tsum] at lo hi ⊢
-        omega
-      · exact half_sound sat h
-    · exact half_sound sat h
+theorem isQuot_sound {x z : Atom} {d} (sat : c.Sat ρ) (h : c.isQuot x d z = true) :
+    d * z.eval ρ ≤ x.eval ρ ∧ x.eval ρ ≤ d * z.eval ρ + (d - 1) := by
+  simp only [Cube.isQuot, Bool.and_eq_true] at h
+  have lo := entails_sound sat h.1
+  have hi := entails_sound sat h.2
+  simp only [Atom.Holds, sub_eval, add_eval, scale_eval, const_eval] at lo hi
+  omega
 
-theorem half_agrees {s w other} {x y : Atom} (sat : c.Sat ρ)
-    (rest : Agrees (Sv.inst ρ) (arith .div s w (x.eval ρ) (y.eval ρ)) other) :
-    Agrees (Sv.inst ρ) (arith .div s w (x.eval ρ) (y.eval ρ)) (sHalf c s w x y other) := by
-  unfold sHalf
-  split <;> try exact rest
-  rename_i none_
-  split <;> try exact rest
-  rename_i two
-  have two : y.eval ρ = 2 := by
-    have := isZero_iff.mp two
-    simp only [Atom.eval, none_, tsum]; omega
+theorem quot_sound {x z : Atom} {d} (sat : c.Sat ρ) (h : c.quot x d = some (.ok z)) :
+    d * z.eval ρ ≤ x.eval ρ ∧ x.eval ρ ≤ d * z.eval ρ + (d - 1) := by
+  unfold Cube.quot at h
+  split at h
+  · split at h
+    · rename_i k; cases h; exact isQuot_sound sat k
+    · split at h <;> cases h
+      rename_i k; exact isQuot_sound sat k
+  · split at h
+    · rename_i k; cases h; exact isQuot_sound sat k
+    · split at h <;> cases h
+
+theorem quot_total {x : Atom} {d} : c.quot x d ≠ some .fault := by
+  unfold Cube.quot
+  repeat' split
+  all_goals nofun
+
+/-- Above zero, rounding toward zero is rounding down, and such bounds leave one quotient. -/
+theorem quot_value {x z d : Int} (pos : 1 ≤ d) (sign : 0 ≤ x) (lo : d * z ≤ x) (hi : x ≤ d * z + (d - 1)) :
+    x.tdiv d = z ∧ x.tmod d = x - d * z := by
+  have := (Int.ediv_emod_unique (a := x) (b := d) (q := z) (r := x - d * z) (by omega)).mpr
+    ⟨by omega, by omega, by omega⟩
+  rw [Int.tdiv_eq_ediv_of_nonneg sign, Int.tmod_eq_emod_of_nonneg sign]
+  exact this
+
+theorem divide_agrees {o s w other} {x z : Atom} {d : Int} (sat : c.Sat ρ) (pos : 1 ≤ d)
+    (div : (x.eval ρ).tdiv d = z.eval ρ) (mod : (x.eval ρ).tmod d = x.eval ρ - d * z.eval ρ)
+    (rest : Agrees (Sv.inst ρ) (arith o s w (x.eval ρ) d) other) :
+    Agrees (Sv.inst ρ) (arith o s w (x.eval ρ) d) (sDivide c o s w x z d other) := by
+  have nonzero : isZero d = false := by
+    cases h : isZero d with
+    | false => rfl
+    | true => have := isZero_iff.mp h; omega
+  have left : (x.sub (z.scale d)).eval ρ = x.eval ρ - d * z.eval ρ := by rw [sub_eval, scale_eval]
+  unfold sDivide
   split
-  · rename_i i h
-    have between := half_sound sat h
-    have sign := le_agrees (a := .const 0) (b := x) sat
-    rw [const_eval] at sign
-    cases k : c.le (.const 0) x with
-    | fault => rw [k] at sign; cases sign
-    | need => trivial
-    | ok b =>
-      cases b with
-      | false => exact rest
-      | true =>
-        rw [k] at sign
-        injection sign with sign
-        have sign := ile_iff.mp sign
-        have q : (x.eval ρ).tdiv 2 = (Atom.mk 0 [(1, i)]).eval ρ := by
-          have one : (Atom.mk 0 [(1, i)]).eval ρ = num (ρ i) := by simp [Atom.eval, tsum]
-          rw [Int.tdiv_eq_ediv_of_nonneg sign, one]; omega
-        have := fit_agrees (s := s) (w := w) (a := ⟨0, [(1, i)]⟩) sat
-        rw [two]
-        change Agrees _ (F0.V11.fit s w ((x.eval ρ).tdiv 2)) _
-        rw [q]
-        exact this
-  · split
-    · trivial
-    · exact rest
+  · simp only [arith, nonzero, div, Bool.false_eq_true, ite_false]
+    exact fit_agrees sat
+  · simp only [arith, nonzero, div, mod, Bool.false_eq_true, ite_false, ← left]
+    exact (fit_agrees sat).bind fun _ => fit_agrees sat
+  · simp only [arith, nonzero, mod, Bool.false_eq_true, ite_false, ← left]
+    exact fit_agrees sat
+  · exact rest
+
+theorem sQuot_agrees {o s w other} {x y : Atom} (sat : c.Sat ρ)
+    (rest : Agrees (Sv.inst ρ) (arith o s w (x.eval ρ) (y.eval ρ)) other) :
+    Agrees (Sv.inst ρ) (arith o s w (x.eval ρ) (y.eval ρ)) (sQuot c o s w x y other) := by
+  unfold sQuot
+  split <;> try exact rest
+  rename_i none_ _
+  split <;> try exact rest
+  rename_i pos
+  have value : y.eval ρ = y.k := by simp only [Atom.eval, none_, tsum]; omega
+  rw [value] at rest ⊢
+  split <;> try exact rest
+  rename_i r found
+  have sign := le_agrees (a := .const 0) (b := x) sat
+  rw [const_eval] at sign
+  cases k : c.le (.const 0) x with
+  | fault => rw [k] at sign; cases sign
+  | need => trivial
+  | ok b =>
+    cases b with
+    | false => exact rest
+    | true =>
+      rw [k] at sign
+      injection sign with sign
+      cases r with
+      | need => trivial
+      | fault => exact absurd found quot_total
+      | ok z =>
+        obtain ⟨lo, hi⟩ := quot_sound sat found
+        obtain ⟨div, mod⟩ := quot_value (ile_iff.mp pos) (ile_iff.mp sign) lo hi
+        exact divide_agrees sat (ile_iff.mp pos) div mod rest
 
 theorem arith_agrees {o s w ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply (.arith o s w) (insts ρ ss)) (sArith c o s w ss) := by
@@ -607,11 +634,9 @@ theorem arith_agrees {o s w ss} (sat : c.Sat ρ) :
       · rename_i h
         simp only [insts, form_sound sat ha, form_sound sat hb, apply, opInts, linear_sound h]
         exact fit_agrees sat
-      · split
-        · have rest := gen_agrees (o := .arith .div s w) (ss := [a, b]) sat
-          simp only [insts, form_sound sat ha, form_sound sat hb, apply, opInts] at rest ⊢
-          exact half_agrees sat rest
-        · exact gen_agrees sat
+      · have rest := gen_agrees (o := .arith o s w) (ss := [a, b]) sat
+        simp only [insts, form_sound sat ha, form_sound sat hb, apply, opInts] at rest ⊢
+        exact sQuot_agrees sat rest
     · exact gen_agrees sat
   · exact gen_agrees sat
 
@@ -1326,6 +1351,36 @@ theorem proj_agrees {i ss} (sat : c.Sat ρ) :
     · exact gen_agrees sat
   · exact gen_agrees sat
 
+theorem build_agrees (sat : c.Sat ρ) : ∀ {ss}, Agrees (insts ρ) (buildMap (insts ρ ss)) (sBuild c ss)
+  | [] => rfl
+  | s :: ss => by
+    unfold sBuild
+    split
+    · rename_i k v e
+      obtain ⟨t, e⟩ := entry_sound sat e
+      simp only [insts, e, buildMap]
+      refine (build_agrees sat (ss := ss)).bind fun m => ?_
+      refine Agrees.bind (r := .ok (find k (insts ρ m))) (k := fun r => match r with
+        | some _ => .fault
+        | none => .ok (put k (v.inst ρ) (insts ρ m))) (find_agrees sat) fun a => ?_
+      cases a with
+      | some => exact rfl
+      | none => exact putIn_agrees sat
+    · exact undecided_agrees
+
+theorem toMap_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .toMap (insts ρ ss)) (sToMap c ss) := by
+  unfold sToMap
+  split
+  · split
+    · rename_i ha
+      split
+      · exact gen_agrees sat
+      · simp only [insts, elems_sound sat ha, apply, opList, opToMap]
+        exact (build_agrees sat).bind fun _ => rfl
+    · exact gen_agrees sat
+  · exact gen_agrees sat
+
 theorem apply_agrees {o ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply o (insts ρ ss)) (sapply c o ss) := by
   unfold sapply
@@ -1355,6 +1410,7 @@ theorem apply_agrees {o ss} (sat : c.Sat ρ) :
   · exact concat_agrees sat
   · exact proj_agrees sat
   · exact toSet_agrees sat
+  · exact toMap_agrees sat
   · exact gen_agrees sat
 
 /-! ## Patterns -/

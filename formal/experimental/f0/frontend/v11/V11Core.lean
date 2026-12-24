@@ -31,7 +31,7 @@ inductive Ty where
   | char
   /-- A string, as the list of its characters. -/
   | text
-  /-- `f16`, `f32` or `f64`, by its bits. A value is the key of its bits: see `Ieee.toV`. -/
+  /-- `f8`, `f16`, `f32` or `f64`, by its bits. A value is the key of its bits: see `Ieee.toV`. -/
   | float (width : Nat)
   /-- An atom domain, struct or variant, by position in the declaration table. -/
   | data (decl : Nat)
@@ -207,26 +207,43 @@ def ratArith (o : Arith) (a b c d : Int) : Res V :=
 /-! ## Floats: `Ieee` on the bits of each value -/
 
 def floatWidth : Nat → Option Ieee.Width
+  | 8 => some .f8
   | 16 => some .f16
   | 32 => some .f32
   | 64 => some .f64
   | _ => none
 
-def floatBits (w : Ieee.Width) : List V → Option (List Nat)
-  | [] => some []
-  | v :: vs => match Ieee.ofV w v, floatBits w vs with
-    | some b, some bs => some (b :: bs)
-    | _, _ => none
+/-- A value as an operand of a kind, if it is one. -/
+def floatArg : Ieee.Kind → V → Option Ieee.Val
+  | .float w, v => (Ieee.ofV w v).map (.float w)
+  | .bits n, .int (.ofNat b) => some (.bits n b)
+  | .int, .int z => some (.int z)
+  | .bool, .bool b => some (.bool b)
+  | _, _ => none
 
-/-- An operand that is no float of the width is a gap, and so is an operation without a rule. -/
+def floatArgs : List Ieee.Kind → List V → Option (List Ieee.Val)
+  | [], [] => some []
+  | k :: ks, v :: vs => match floatArg k v, floatArgs ks vs with
+    | some a, some as => some (a :: as)
+    | _, _ => none
+  | _, _ => none
+
+def ofFloatVal : Ieee.Val → V
+  | .float w b => Ieee.toV w b
+  | .bits _ b => .int (.ofNat b)
+  | .int z => .int z
+  | .bool b => .bool b
+
+/-- An operand of another kind, or that is no value of its kind, is a gap. The one fault is that of
+`to_int`, for a float that is not finite or is no `Int`. -/
 def floatOp (width : Nat) (o : Ieee.Op) (vs : List V) : Res V :=
   match floatWidth width with
   | none => bad "float width"
-  | some w => match floatBits w vs with
-    | none => bad "float bits"
-    | some bs => match Ieee.eval w o bs with
-      | .float b => .ok (Ieee.toV w b)
-      | .bool b => .ok (.bool b)
+  | some w => match floatArgs (o.takes w) vs with
+    | none => bad "float operand"
+    | some as => match Ieee.eval w o as with
+      | .val v => .ok (ofFloatVal v)
+      | .fault _ => .fault
       | .gap _ => bad "float operator"
 
 /-! ## Relations: sets of pairs -/

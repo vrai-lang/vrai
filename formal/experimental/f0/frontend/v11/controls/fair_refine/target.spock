@@ -1,0 +1,146 @@
+// The specs that cases.spock and procs.spock refine. Each states a fairness, but for `free`.
+
+struct State {
+    y: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { y: 0 }
+    }
+
+    action any_start() -> State {
+        any y in 0..4 { State { y: y } }
+    }
+
+    action anywhere(self) -> State {
+        any y in 0..4 { State { y: y } }
+    }
+
+    action up(self) -> State {
+        require self.y == 0;
+        State { y: 1 }
+    }
+
+    action down(self) -> State {
+        require self.y == 1;
+        State { y: 0 }
+    }
+
+    action leave(self) -> State {
+        require self.y == 1;
+        State { y: 2 }
+    }
+
+    action count(self) -> State {
+        require self.y < 2;
+        State { y: self.y + 1 }
+    }
+
+    action to(self, z: Int) -> State {
+        require self.y == 0;
+        State { y: z }
+    }
+
+    action hop(self, a: Int, b: Int) -> State {
+        require self.y == b;
+        State { y: a }
+    }
+
+    // Divides by zero at 1.
+    action faulty(self) -> State {
+        State { y: 1 / (1 - self.y) }
+    }
+
+    fn steady() -> Fairness { [weakly_fair(State::up)] }
+}
+
+spec free {
+    init = State::any_start;
+    next = State::anywhere;
+}
+
+spec rises {
+    init = State::zero;
+    next = State::up;
+    fairness = [weakly_fair(State::up)];
+}
+
+spec rises_named {
+    init = State::zero;
+    next = State::up;
+    fairness = State::steady;
+}
+
+spec counts {
+    init = State::zero;
+    next = State::count;
+    fairness = [weakly_fair(State::count)];
+}
+
+spec leaves_weak {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [weakly_fair(State::leave)];
+}
+
+spec leaves_strong {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [strongly_fair(State::leave)];
+}
+
+spec downs {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [strongly_fair(State::down)];
+}
+
+// One clause for each value.
+spec each {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [all z in {1, 2} { strongly_fair(fn(s: State) { s.to(z) }) }];
+}
+
+// The second domain reads the first binder: (1, 0), (2, 0) and (2, 1).
+spec pairs {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [
+        weakly_fair(State::leave),
+        all a in {1, 2} { all b in 0..a { weakly_fair(fn(s: State) { s.hop(a, b) }) } },
+    ];
+}
+
+// The second clause has no instance.
+spec nothing {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [weakly_fair(State::up), all z in 0..0 { weakly_fair(fn(s: State) { s.to(z) }) }];
+}
+
+spec faults {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [weakly_fair(State::faulty)];
+}
+
+// The domain itself divides by zero, for the second value of the first binder.
+spec faults_domain {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [all a in {1, 2} { all b in 0..(2 / (2 - a)) { weakly_fair(fn(s: State) { s.hop(a, b) }) } }];
+}
+
+spec endless {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [all z: Int { weakly_fair(fn(s: State) { s.to(z) }) }];
+}
+
+spec viewed {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [weakly_fair(State::up, changes: fn(s: State) { s.y })];
+}

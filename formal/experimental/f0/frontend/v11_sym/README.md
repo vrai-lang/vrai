@@ -1,8 +1,8 @@
 # Symbolic induction on v1.1
 
 Safety by an inductive invariant over symbolic states. No state is listed, and neither is any start.
-The claims are those of `SourceStatementV11`, and of `StepStatementV11` for a model whose step properties are
-covered. Everything here is on the proof side: `V11Core` and the
+The claims are those of `SourceStatementV11`, of `StepStatementV11` for a model whose step properties are
+covered, and of `RefineStatementV11` for one whose refinements are. Everything here is on the proof side: `V11Core` and the
 statement do not change, and the audit refuses a root that falls back on a state set.
 
 `SymHint` proposes a certificate for each model of `targets.tsv` and `prove.py` has the kernel check it.
@@ -22,13 +22,14 @@ The toy model in `controls/` has a certificate written by hand.
 | `SymStart` | `Hint.Inv`, `Enters`, `init_sound`, `contextStub%` |
 | `SymInduct` | `stepCheck`, `inductionC`, `Sym.safe`, and `covers`: the invariant holds within the constraints |
 | `SymEdge` | Step properties: `edgeCheck`, `edge_sound`, `AroundS`, `boundS`, `Sym.safeS`, `judged%` |
+| `SymRefine` | Refinement maps: `MapCheck`, `AroundR`, `boundR`, `Sym.safeR`, `Sym.safeSR` |
 | `SymHint` | Untrusted. Finds a certificate and writes it as JSON. No proof may import it |
 | `SymRead` | `sym%`, which reads that JSON back as a term |
 | `SymAudit` | `auditSym`: `auditRoot`, no hints, no state sets, and the theorems a root must use |
 
 ## What a reviewer should look at
 
-- `Sym.safe` and `Sym.safeS` are the only ways from here to a claim. Their certificate arguments are untrusted.
+- `Sym.safe`, `Sym.safeS`, `Sym.safeR` and `Sym.safeSR` are the only ways from here to a claim. Their certificate arguments are untrusted.
 - `tables` binds the table `.model` to the program under proof, `.hint` to the hint's own, and `.steps` to what
   the hint says the step properties run on. `Sym.safeS` asks that this is the table of the source. A
   hypothesis is reused only for the same table, function and argument, at no more fuel (`Hyp.says`).
@@ -38,8 +39,7 @@ The toy model in `controls/` has a certificate written by hand.
   predicate conjunct by conjunct. `know` takes one branch only after it has proved the condition.
 - In `Total` a condition that failed is recorded as itself with the value `false`, at the fuel of the
   parts, not as a negation.
-- `Enters` and `inductionC` are about `Context.lets`, so about both kinds of constraint. `startCheck`
-  and `stepCheck` refuse a context with a step constraint, and `lands_sound` needs that there is none.
+- `Enters` and `inductionC` are about `Context.lets`, so about both kinds of constraint. See Step constraints.
 
 - A certificate may have holes, in two levels: groups, and the parts of a group. `filled` checks a range of
   both and only looks the others up. `filled_sound` needs all of them, and `startCheck_of` and
@@ -84,15 +84,19 @@ For `binary_search` it reads the value at another place than the midpoint, and l
 kernel also refuses the certificate of the starts without any one of its 8 kinds, and the whole one for a source that starts
 from sequences in any order.
 
-## Halves, places and ranges
+## Quotients, places and ranges
 
 These are for an index that a proof does not know, such as the midpoint of a search.
 
-- `x / 2` for a linear form `x` is a cell `q` with `2 * q <= x <= 2 * q + 1` (`Cube.half`, `sHalf`). The rule asks for `0 <= x`,
-  because `/` rounds toward zero, and `half_agrees` is about the canonical `tdiv`. The sum and the half are
-  checked for 64 bits like any other result. Another divisor has no rule.
-- `Hint.halves` lists the forms that get such a cell in the source state. `Hint.room` adds the cells and their facts, and
+- `x / d` and `x % d`, for a linear form `x` and a constant `d ≥ 1`, use a cell `q` with `d * q <= x <= d * q + d - 1`
+  (`Cube.quot`, `sQuot`). The rule asks for `0 <= x`, because `/` rounds toward zero. `quot_value` compares it with the
+  canonical `tdiv` and `tmod`. The result is checked for its width like any other.
+- `Hint.quots` lists the forms that get such a cell in the source state. `Hint.room` adds the cells and their facts, and
   `room_sat` shows that every state of the hint has them, so this assumes nothing.
+- The quotient of a form that differs from the listed one may be the same cell or one more. The facts decide
+  which, and otherwise the writer splits. So the parity of `white - 2` follows from that of `white`.
+- A divisor that is zero, negative or unknown, and a dividend that can be negative, have no rule. They are evaluated on
+  known values only. There a zero faults, and for the least number and -1 `rem` faults and `intRem` gives 0.
 - An element at an unknown place (`sPlace`) asks for `0 <= i`, then `i <= 0`, `i <= 1` and so on. An index below zero or
   past the end is a fault, as in `interp`.
 - A quantifier over `a..=b` with unknown ends (`sOver`, `sSpan`) goes through the integers from the least `a` to the greatest
@@ -130,14 +134,46 @@ A row with the option `edges=N` claims the `step_properties` at entry N of the m
 - Neither set of starts is listed. `readS_of`, `StepContext.judge_starts` and `StepContext.holds_within` of
   `v11/` carry the result over to the context with the real starts.
 
-`Move.pin` takes an integer cell value by value between two bounds that the facts entail. It is for an operator
-without a rule on linear forms, such as the remainder in the parity of `coffee_can`. The option `pin` is the most
-values of a cell. These are the values of one cell and not states: `thousand_beans` has 1,001 of them for
-501,500 states. The cost still grows with the bound.
-
 `just edges` has the controls. It breaks the properties or a step of `coffee_can::thousand_beans` in four ways, and for
 each the kernel proves that no certificate passes for that hint (`never`). It also runs small models
 of `v11/controls/step_props.spock` against what the Rust engine reports.
+
+## Step constraints
+
+A landing under `step_constraints` is judged as a pair, the source and the successor, in the order of `Context.lets`:
+the state constraints on the successor first, then the step constraints one after the other.
+
+- `Landing.cross` keeps the pair: every constraint gives `true`, and the successor is in the invariant.
+- `Landing.bar` leaves it out: the constraints before one give `true` and that one gives `false`. A later one is not
+  evaluated, so its fault does not count. The successor still owes its range and the invariants of the model.
+- A constraint that faults or has no result is neither, so the proof fails.
+- A start has no step, so only the state constraints judge it. `begun` still needs a start that they admit.
+- Deadlock is about the raw successors, before any constraint.
+
+`just constraints` proves small models here and again by their state sets, as the same statement, and compares the refused
+ones with the search. They have a state that is reached by an admitted step and by one that is not, a filter that
+hides the fault of the next, and a fault and a gap. `controls/tcp_opens.spock` is a small model with
+`State::single_active_open` of `tcp::two_peers`. That model itself has no proof here.
+
+## Refinements
+
+A row with the option `maps=N` claims the `refines` at entry N. The route is `.finite`, which selects the requests that
+the statement can judge. With `placed .states` they would count as not asked.
+
+- `AroundR` says what the source gives without its starts: which requests stand, and for each its map, its linked table and
+  the `init` and `next` of the spec. `boundR` adds the binding of the model and gives `BoundR`. No start is evaluated.
+- An `Image` is a term with cells for the abstract state. `MapCheck.answers` shows that `init` and `next` of the spec
+  have a result for each of its instances, so also for an abstract state that no source state maps to.
+- `MapCheck.looks`: the map has a value of that form at every state within the constraints. `opens`: the image of every raw
+  start is a start of the spec. `moves`: for every raw successor, also one that a constraint leaves out, both images are
+  equal or the spec has that step.
+- Each request has its own certificate, table and image. A map on one table proves nothing for another.
+- `none_open` in the generated proof shows that no request is left, and the claim then says `[]` for them.
+
+The writer restarts a case when the two images have no step between them, with the source cells that decided it split.
+`just refines` has the controls. `controls/ring.spock` has 192 starts and a map to a spec with several, like
+`ewd998`, and its proof names none of them. A broken map, gate or start has a theorem that no certificate passes for
+that hint and image, or is refused by the writer. A proof about another map, table, start or order of requests does not compile.
 
 ## Hints
 
@@ -147,7 +183,7 @@ claim leaves out, the constraints, the number of states where an engine counted 
 
 A hint costs least when it is a conjunction of small clauses, because a case then cites one of them. In
 `ewd998` Safra's invariant is one clause for each place of the token. That took `small` from 506 CPU
-seconds to 64. Options (`edges` and `pin` are above): `span` is the longest range whose values are listed, and `piece` the weight of one
+seconds to 64. `pin=N` lets the writer take a cell value by value, up to N of them, where an operator has no rule. Other options (`edges` and `maps` are above): `span` is the longest range whose values are listed, and `piece` the weight of one
 theorem. `each` is the number of theorems in a process. `cap` is the most values that a cell lists: a set with
 more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
 may add, and 0 without it. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
@@ -163,7 +199,7 @@ AFTER are the same and `before()` still holds.
 ## When a proof fails
 
 The model is `open`. The writer leaves `cert.json.failure`: the phase (`start`, `step`, or `own` for the
-source state, `table` or `edges` for the step properties), the choices that lead to the first branch it could not close, the predicate that is lost,
+source state, `table` or `edges` for the step properties, `image`, `seen`, `opened` or `moved` for a refinement), the choices that lead to the first branch it could not close, the predicate that is lost,
 and what is known there. If a short search finds one, it adds a counterexample to induction (CTI): a state that
 the hint allows and a step from it that leaves the hint, computed by the canonical evaluator.
 
@@ -179,8 +215,7 @@ full invariant.
 - `ewd998`: Projected, within the state constraint. Liveness and the refinement are left out or pending. The 219
   million states of `four` are the figure in the notes of the spec, not a count of ours. Nobody counted those of `five`.
 - `chameneos`, `simple_regular`, `bakery`: Full.
-- `voucher_transaction`: `redeem`, `cancel` and `transfer` are Full. `issue` is Projected: its refinement of
-  `voucher_life_cycle` is left out.
+- `voucher_transaction`: all four are Full. `issue` includes its refinement of `voucher_life_cycle` by `as_life_cycle`.
 - `nbacc_ray97::two`: Full. The model has no invariants and does not select `validity`, so the claim is that
   no reachable state faults or deadlocks.
 - `fifo::three_messages`: Full, within the constraint on the length of the queue. The model has no invariant
@@ -188,8 +223,8 @@ full invariant.
 - `coffee_can`: Projected. The two step properties are covered: each step takes a bean out or changes nothing,
   and the number of white beans keeps its parity. Fairness and the temporal properties are left out, so nothing
   is said about termination. Every state of the model is a start.
-- `barriers::six`: Projected. Deadlock is checked, so the claim includes that some process can always move. The
-  refinement of `barrier` by `as_barrier` is left out and stays an open request.
+- `barriers::six`: Full. Deadlock is checked, so the claim includes that some process can always move. It also includes the
+  refinement of `barrier` by `as_barrier`.
 - `readers_writers::three`: Projected. Fairness and liveness are left out, so nothing is said about whether a
   request is ever served. Neither `safety` nor the claim says that the queue is bounded. The hint does, by
   `once`: no request waits twice.
@@ -199,19 +234,16 @@ full invariant.
 
 ## Open
 
-`open.tsv` has three models with a certificate that costs too much. The limit is 30 CPU minutes for a target
-and 2 GB for a process.
+`open.tsv` has two models that cost too much. The limit is 30 CPU minutes for a target and 2 GB for a process.
 
 | Model | What is known |
 |---|---|
-| `boulanger::three_procs` | The writer finds a certificate with `strengthening` added to `iinv`, so the invariant seems to be inductive. No theorem says so. There are 897 landings, 792 of them after `W2`. A sample projects 1,738 CPU s for the 882 that are kept, and the search took 290 s. That is over the limit without the source state, the 9 excluded successors and the 120 frames. Pieces of all three passed 2 GB as they were cut |
-| `ewd998::six` | Certificate found. A sample projects 2,173 CPU s, with 143 s of that for the search |
-| `coffee_can::three_thousand_beans` | Certificate found. One theorem takes the 3,001 values of a cell and passes 2 GB. A `Total` cannot be cut into pieces. A rule for the remainder would avoid the values |
+| `boulanger::three_procs` | No certificate. The writer finds the one for the starts in 2 s and then reaches its limit of 1,800 s in the steps, so the first open obligation is `stepCheck`. An earlier version of this page said that the search took 290 s and that a sample projected 1,738 CPU s. The writer of that commit (`d5fcf8d68`) did not end within 15 CPU minutes on the same input either, so do not count on those figures |
+| `ewd998::six` | Proved and audited within its constraint, in 2,939 CPU s (189 of them for the search) with a peak of 1,887 MB. It is here because that is over the limit of time |
 
 ## Limits
 
-- A model with `step_constraints` has no symbolic proof here. A landing would have to show a predicate of
-  two states, and there is no rule for that.
+- A refinement is about steps. Fairness, temporal properties and rankings have no symbolic proof here.
 - An operator without a rule of its own is evaluated only on known arguments, or on the values of a cell with
   `pin`. Elsewhere `sev` asks
   for a split or is stuck, and then the proof fails.
@@ -220,7 +252,8 @@ and 2 GB for a process.
 
 ## Commands
 
-`just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges`, `just mutants` and `just prove`. The justfile says what
+`just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges`,
+`just constraints`, `just refines`, `just mutants` and `just prove`. The justfile says what
 each takes. The toy model is
 `controls/relay.spock`, and its certificate `controls/Relay.lean`. The same certificate, up to one
 number, proves the model with a limit of 10 and of 1,000,000.

@@ -1088,8 +1088,60 @@ def checkAll {α} (f : α → Check Unit) : List α → Check Unit
     | .ok _ => checkAll f xs
     | .error e => .error e
 
+/-! ## Effects
+
+An effect, its handlers, `any I` and `type I = H;` stay as they are: `V11Handle` reads them, after this file. But
+a function that uses an instance has a closure or a generic call as well, and then the walk needs the types of its
+locals. So the types, and nothing else, are read from a view of the file with each handler in the place of its
+effect. No declaration of the view gets into the graph. -/
+
+/-- The effects of the file with the handlers that the model binds to them. -/
+def boundTo (items : List Item) (es : List ModelEntry) : List (String × String) :=
+  es.filterMap fun e => match e.handler? with
+    | some (i, h) => if items.any fun
+        | .trait t => t.keyword == .effect && t.name.text == i.text
+        | _ => false then some (i.text, h.text) else none
+    | none => none
+
+/-- The handler in the place of `any I`. -/
+def handled (bs : List (String × String)) : Nat → TypeExpr → TypeExpr
+  | 0, t => t
+  | n + 1, .mk k s =>
+    let go := handled bs n
+    match k with
+    | .anyTrait ⟨[x], a⟩ [] => match lookup x.text bs with
+      | some h => .mk (.path ⟨[{ x with text := h }], a⟩ []) s
+      | none => .mk (.anyTrait ⟨[x], a⟩ []) s
+    | .path p ts => .mk (.path p (ts.map go)) s
+    | .tuple ts => .mk (.tuple (ts.map go)) s
+    | k => .mk k s
+
+/-- A model without its bindings of effects, which the types do not need any more. -/
+def unbound (bs : List (String × String)) (x : ModelItem) : ModelItem :=
+  if bs.isEmpty then x else { x with entries := x.entries.filter fun e => match e.handler? with
+    | some (i, _) => (lookup i.text bs).isNone
+    | none => true }
+
+/-- What the types are read from. Without a bound effect it is the file. The name of an effect stands for its
+handler, so `I::new(..)` has the type of an instance. -/
+def viewOf (bs : List (String × String)) (items : List Item) : List Item :=
+  if bs.isEmpty then items else items.map fun
+    | .trait t => match lookup t.name.text bs with
+      | some h => .type ⟨t.name, [], .alias (app t.span h []), t.span⟩
+      | none => .trait t
+    | .struct s => .struct { s with fields := s.fields.map fun f => { f with ty := handled bs deep f.ty } }
+    | .impl i => match i.traitPath with
+      | some p => .impl (if bs.any (fun (e, h) => texts p == [e] && i.ty.text == h) then
+          { i with traitPath := none } else i)
+      | none => .impl i
+    | .model x => .model (unbound bs x)
+    | i => i
+
 /-- The types, constants and signatures that the walk starts from. A constant may not use what this file makes. -/
 def start (items : List Item) (x : ModelItem) : Check Env := do
+  let bs := boundTo items x.entries
+  let items := viewOf bs items
+  let x := unbound bs x
   let w := freeOf items
   let plain := items.filterMap fun
     | .fn f => if w.plainFn f then some (Item.fn f) else none

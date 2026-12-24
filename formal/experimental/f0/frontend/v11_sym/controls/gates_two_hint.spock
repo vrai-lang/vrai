@@ -1,0 +1,7 @@
+// invariants: State::at_two
+// For `lone` of gates.spock. The constraint would admit a step from 1, which is no state of that model.
+impl State {
+    fn at_two(self) -> Bool {
+        self.x == 2
+    }
+}

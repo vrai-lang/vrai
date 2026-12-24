@@ -43,14 +43,6 @@ def edgeGoal (T : Tables) (ks : List StepProperty) (x : Ctx) (s : Sv) (t : Case 
 /-- The pair is a step that satisfies the properties of `s`. -/
 def Kept (s : StepContext) (w : V) : Prop := ∃ t a b, w = .con t [a, b] ∧ s.judge ⟨a, b⟩ = .ok none
 
-theorem holds_pair {p : Program} {f v w b}
-    (h : eval p.prog budget [v, w] (.call f [.var 0, .var 1]) = .ok (.bool b)) : p.holds f [v, w] = .ok b := by
-  have same : eval p.prog budget [] (.call f ([v, w].map .lit)) =
-      eval p.prog budget [v, w] (.call f [.var 0, .var 1]) := by
-    rw [show budget = 1022 + 2 from rfl]
-    rfl
-  simp only [Program.holds, same, h]
-
 theorem scan_all {p : Program} {e : Edge} : ∀ {ks : List StepProperty},
     (∀ k ∈ ks, p.holds k.pred [e.source, e.target] = .ok true) → p.scan e ks = .ok none
   | [], _ => rfl
@@ -86,25 +78,6 @@ theorem edgeGoal_sound {T : Tables} {s : StepContext} (linked : T .steps = s.tab
   · cases h
 
 /-! ## The step with its source -/
-
-/-- The step, with each successor `w` of `v` returned as the pair of `v` and `w`. -/
-def paired (next : Nat) : Act := .bind (.call next [.var 0]) (.ret (.con 0 [.var 1, .var 0]))
-
-theorem runs_pairs {f : V → Run} {g : V → V} (one : ∀ w, f w = .done [g w] false) :
-    ∀ {ws}, runs f ws = .done (ws.map g) false
-  | [] => rfl
-  | w :: ws => by simp only [runs, one, runs_pairs one, Run.join, List.map_cons, Bool.or_false]; rfl
-
-theorem paired_run {p : Program} {v ws f} (h : p.transition v = .done ws f) :
-    run p.prog (budget + 1) [v] (paired p.next) = .done (ws.map fun w => .con 0 [v, w]) f := by
-  have one : ∀ w, run p.prog budget [w, v] (.ret (.con 0 [.var 1, .var 0])) = .done [.con 0 [v, w]] false := by
-    intro w
-    rw [show budget = 1021 + 3 from rfl]
-    rfl
-  rw [transition_var] at h
-  change rnBind (run p.prog budget) [v] _ (run p.prog budget [v] (.call p.next [.var 0])) = _
-  rw [h]
-  simp only [rnBind, runs_pairs one, Run.join, List.nil_append, Bool.or_false]
 
 theorem look_ran {p : Program} {v ws f} (h : p.look v = .ok (ws, f)) : ∃ b, p.transition v = .done ws b := by
   unfold Program.look at h
@@ -233,7 +206,7 @@ theorem safeS {g m scope i} {c : Context} {e : Judged} (h : Hint) {frames cert p
     (number : numbered 0 e.setting.names e.preds = some e.properties)
     (first : startCheck e.states h' e.place frames' cert' pick' subs' = true)
     (linked : h.steps = e.table.prog) (edges : edgeCheck c h e.properties u = true) : SafeS g m scope := by
-  obtain ⟨raw, bound, _, inside⟩ := covers h around same starts body
+  obtain ⟨raw, _, _, bound, _, inside⟩ := covers h around same starts body
   obtain ⟨raw', ran, some_, _⟩ := init_sound first
   refine safeS_of_safeC (boundS bound table number ran some_) (safe h around same starts body)
     (StepContext.holds_within (fun v => c.lets none v = .ok true ∧ h.Inv (tables c.base.prog h) v)

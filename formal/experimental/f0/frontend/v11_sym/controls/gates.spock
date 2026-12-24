@@ -1,0 +1,77 @@
+// Step constraints for constraints.py. 4 is reached from 1 and from 2, and 5 only from 4. So whether 5 is reached
+// depends on which steps to 4 the constraints admit, and not only on 4.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action two() -> State {
+        State { x: 2 }
+    }
+
+    action one_or_two() -> State {
+        any y in {1, 2} { State { x: y } }
+    }
+
+    action climb(self) -> State {
+        State { x: if self.x < 4 { 4 } else { 5 } }
+    }
+
+    fn not_five(self) -> Bool {
+        self.x != 5
+    }
+
+    fn below_four(self) -> Bool {
+        self.x < 4
+    }
+
+    fn not_from_two(self, next: State) -> Bool {
+        self.x != 2 || next.x != 4
+    }
+
+    fn never_four(self, next: State) -> Bool {
+        next.x != 4
+    }
+
+    // 2^13 subsets, past the budget of 4096, so this has a gap on every step.
+    fn wide(self, next: State) -> Bool {
+        (0..13).subsets().len() > next.x
+    }
+}
+
+// Holds: the only step to 4 is excluded.
+model lone {
+    init = State::two;
+    next = State::climb;
+    invariants = [State::not_five];
+    step_constraints = [State::not_from_two];
+}
+
+// The same constraint admits the step from 1, and so 5 is reached.
+model pair {
+    ..lone;
+    init = State::one_or_two;
+}
+
+// Holds: the state constraint is false first, so nothing asks the step constraint.
+model hidden_by_state {
+    init = State::one_or_two;
+    next = State::climb;
+    invariants = [State::not_five];
+    constraints = [State::below_four];
+    step_constraints = [State::wide];
+}
+
+// Holds: the first step constraint is false, so nothing asks the second.
+model hidden_by_step {
+    ..lone;
+    init = State::one_or_two;
+    step_constraints = [State::never_four, State::wide];
+}
+
+// No verdict: the first step constraint has a gap.
+model wide_first {
+    ..hidden_by_step;
+    step_constraints = [State::wide, State::never_four];
+}
