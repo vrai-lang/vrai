@@ -21,10 +21,10 @@ build out:
     )
     (
       cd spock
-      rustc +1.97 --version >> "$out/build.txt"
+      rustc +1.100.1 --version >> "$out/build.txt"
       export CARGO_TARGET_DIR="$out/target"
-      cargo +1.97 build --locked -p spock-cli --bin spock --features experimental-certified-run
-      cargo +1.97 build --locked -p spock_types --example ast_dump --features experimental-certified-run
+      cargo +1.100.1 build --locked -p spock-cli --bin spock --features experimental-certified-run
+      cargo +1.100.1 build --locked -p spock_types --example ast_dump --features experimental-certified-run
       cp "$out/target/debug/spock" "$out/target/debug/examples/ast_dump" "$out/"
     )
     git diff --quiet "$(head -1 "$out/build.txt")" -- formal spock

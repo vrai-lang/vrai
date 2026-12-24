@@ -65,13 +65,13 @@ jobs:
       - name: build spock
         working-directory: spock
         run: |
-          rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 build -q --release --locked --bin spock
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 build -q --release --locked --bin spock
       - name: build spock at PR 1's head (644a87d), the engine before the cheaper commit check
         run: |
           git fetch -q --depth=1 origin 644a87de21c9188907a7a5966b55df4b1e85f840
           git worktree add -q /tmp/base 644a87de21c9188907a7a5966b55df4b1e85f840
-          cd /tmp/base/spock && cargo +1.97 build -q --release --locked --bin spock
+          cd /tmp/base/spock && cargo +1.100.1 build -q --release --locked --bin spock
       - name: machine
         run: nproc; lscpu | grep -E "Model name|^CPU\(s\)"; free -g | head -2
       - name: RQ1
@@ -120,8 +120,8 @@ jobs:
       - name: mutants of the effects front end
         working-directory: spock
         run: |
-          rustup toolchain install 1.97 --profile minimal
-          rustup default 1.97
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
           # Exit 2 means some mutants were missed: that is a result, not a failure.
           files=(-f 'crates/spock_types/src/effects/*.rs'); skip=()
           case ${{ matrix.config }} in

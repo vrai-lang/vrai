@@ -71,11 +71,11 @@ jobs:
             fi
           fi
       - uses: actions/checkout@v5
-      - name: Install Rust 1.97 toolchain
-        run: rustup toolchain install 1.97 --profile minimal
+      - name: Install Rust 1.100.1 toolchain
+        run: rustup toolchain install 1.100.1 --profile minimal
       - uses: Swatinem/rust-cache@v2
         env:
-          RUSTUP_TOOLCHAIN: "1.97"
+          RUSTUP_TOOLCHAIN: "1.100.1"
         with:
           workspaces: spock
           key: spock-rust-tests
@@ -93,38 +93,38 @@ jobs:
             if [ "$attempt" -eq 3 ]; then exit 1; fi
             sleep "$((5 * attempt))"
           done
-          rustup toolchain install 1.97 --profile minimal
-          cargo +1.97 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock_lint -p spock-cli -p spock_trace
-          cargo +1.97 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
-          cargo +1.97 test -q --locked -p spock_report --features experimental-evidence
-          cargo +1.97 test -q --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
-          cargo +1.97 test -q --locked -p spock-cli --features experimental-certified-run --test certified_strict
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock_lint -p spock-cli -p spock_trace
+          cargo +1.100.1 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
+          cargo +1.100.1 test -q --locked -p spock_report --features experimental-evidence
+          cargo +1.100.1 test -q --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
+          cargo +1.100.1 test -q --locked -p spock-cli --features experimental-certified-run --test certified_strict
       - name: Compare multi-log search with the interleaving oracle
         working-directory: spock
         run: |
-          cargo +1.97 test --locked -p spock_engine --test trace_logs -- --nocapture
-          cargo +1.97 test --locked -p spock_engine --example multilog_stats -- --nocapture
+          cargo +1.100.1 test --locked -p spock_engine --test trace_logs -- --nocapture
+          cargo +1.100.1 test --locked -p spock_engine --example multilog_stats -- --nocapture
       - name: Check guarded map reads and checked integer arithmetic
         working-directory: spock
         run: |
-          cargo +1.97 test --locked -p spock_smt --lib -- --exact \
+          cargo +1.100.1 test --locked -p spock_smt --lib -- --exact \
             encode::tests::enabled_map_key_uses_the_exact_guard_when_the_key_can_be_absent \
             encode::tests::only_division_needs_a_min_over_negative_one_check
-          cargo +1.97 test --locked -p spock_smt --test audit_soundness_regressions -- --exact \
+          cargo +1.100.1 test --locked -p spock_smt --test audit_soundness_regressions -- --exact \
             audit2_5_checked_division_overflows_at_min \
             audit2_5_remainder_by_minus_one_is_defined_for_every_int
-          cargo +1.97 test --locked -p spock_smt --test prove_and_symbolic -- --exact \
+          cargo +1.100.1 test --locked -p spock_smt --test prove_and_symbolic -- --exact \
             audit12_const_errors_short_circuit_runtime_errors_and_seq_update
       - name: Reduced search keeps every error that exact search reports
         working-directory: spock
         run: |
-          cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
+          cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
       - uses: extractions/setup-just@v3
       - name: Check triage progress across pinned Z3 versions
         run: just triage-progress
       - name: the theater review's wrong answers, answered by spock (ci/wrong_answers.sh)
         run: |
-          (cd spock && cargo +1.97 build -q --bin spock)
+          (cd spock && cargo +1.100.1 build -q --bin spock)
           ci/wrong_answers.sh spock/target/debug/spock
       - name: README code blocks match their sources and real spock output (tools/readme/check.py)
         run: python3 tools/readme/check.py --spock spock/target/debug/spock
@@ -151,12 +151,12 @@ jobs:
           PATH=$PWD/node_modules/.bin:$PATH npm test
       - name: drive in Rust, Python, TypeScript and Ruby makes the same runs (plugins/crosscheck.py)
         run: |
-          SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.97" python3 spock/plugins/crosscheck.py
+          SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.100.1" python3 spock/plugins/crosscheck.py
       - uses: ./.github/actions/proof-z3
       - name: Check initial witnesses and initialization failures
         working-directory: spock
         run: |
-          cargo +1.97 test --locked -p spock_smt --test init_nonempty
+          cargo +1.100.1 test --locked -p spock_smt --test init_nonempty
       - name: Require each empty-init progress control to pass
         working-directory: spock
         shell: bash
@@ -168,7 +168,7 @@ jobs:
             prove::tests::empty_init_progress_survives_worker_pool_failure
           )
           log="$RUNNER_TEMP/empty-init-progress.log"
-          cargo +1.97 test --locked -p spock_smt --lib --test progress -- \
+          cargo +1.100.1 test --locked -p spock_smt --lib --test progress -- \
             --exact --format pretty --color never "${controls[@]}" | tee "$log"
           for control in "${controls[@]}"; do
             if ! grep -Fxq "test $control ... ok" "$log"; then
@@ -185,7 +185,7 @@ jobs:
       - name: Strict CLI lint
         if: github.event_name == 'workflow_dispatch'
         run: |
-          rustup component add clippy --toolchain 1.97
+          rustup component add clippy --toolchain 1.100.1
           just spock-cli-lint
       - name: Diagnostics help in both builds
         if: github.event_name == 'workflow_dispatch' && !cancelled()
@@ -234,7 +234,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 120
     env:
-      RUSTUP_TOOLCHAIN: '1.97'
+      RUSTUP_TOOLCHAIN: '1.100.1'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
     steps:
@@ -245,7 +245,7 @@ jobs:
       - uses: extractions/setup-just@v3
       - uses: ./.github/actions/proof-z3
       - name: Install the diagnostics toolchain
-        run: rustup toolchain install 1.97 --profile minimal
+        run: rustup toolchain install 1.100.1 --profile minimal
       - name: Compare ordinary reports and verify diagnostics for every model
         run: just diagnostics-corpus
       - name: Exercise atomic publication and solver controls

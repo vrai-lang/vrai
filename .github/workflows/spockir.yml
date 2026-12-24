@@ -88,11 +88,11 @@ jobs:
       - name: dump the corpus IR with the pinned spock
         shell: bash
         run: |
-          rustup toolchain install 1.97 --profile minimal
+          rustup toolchain install 1.100.1 --profile minimal
           mkdir -p spock/crates/spock_types/examples
           cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
           cd spock
-          cargo +1.97 build -q --release -p spock_types --example ir_dump
+          cargo +1.100.1 build -q --release -p spock_types --example ir_dump
           mkdir -p ../ir
           find specs examples -name '*.spock' | sort > ../specs.txt
           ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../census.jsonl
@@ -220,14 +220,14 @@ jobs:
       - name: dump the IR and symmetric walks
         shell: bash
         run: |
-          rustup toolchain install 1.97 --profile minimal
+          rustup toolchain install 1.100.1 --profile minimal
           python3 ci/sym_prepare.py spock-sym
           mkdir -p spock-sym/crates/spock_types/examples
           cp tools/spock/ir_dump.rs spock-sym/crates/spock_types/examples/ir_dump.rs
           python3 ci/sym_seeds.py spock-sym sym-seeds 0 300
           cd spock-sym
-          cargo +1.97 build -q --release -p spock_types --example ir_dump
-          cargo +1.97 build -q --release -p spock_engine --example sym_walk_dump
+          cargo +1.100.1 build -q --release -p spock_types --example ir_dump
+          cargo +1.100.1 build -q --release -p spock_engine --example sym_walk_dump
           specs="$(grep -rl 'symmetry *=' specs examples --include='*.spock' | sort) $(ls redteam/engine/symmetry_corpus/*.spock) $(ls ../sym-seeds/*.spock)"
           mkdir -p ../sym-ir ../sym-walks
           ./target/release/examples/ir_dump ../sym-ir $specs > ../sym-census.jsonl

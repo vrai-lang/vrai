@@ -84,7 +84,7 @@ jobs:
       - name: Check the experimental scalar source verdicts
         working-directory: formal/experimental/scalar
         run: |
-          rustup toolchain install 1.97 --profile minimal --no-self-update
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
           just experimental-scalar "$RUNNER_TEMP/scalar-evidence"
 
   certified-run:
@@ -111,7 +111,7 @@ jobs:
         working-directory: formal/experimental/certified
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          rustup toolchain install 1.97 --profile minimal --no-self-update
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
           just "${{ matrix.recipe }}" "$RUNNER_TEMP/certified-run"
 
   scan-logs:
