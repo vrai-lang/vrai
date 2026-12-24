@@ -1,0 +1,53 @@
+// The order of floats in sets, maps and `choose`: `-1.0 < -0.0 < 0.0 < 1.0 < inf < NaN`, at any depth. The
+// front end of v1.1 still refuses these sets. `V11FloatOrder` proves the order for its values. Every
+// assumption holds.
+
+type Reading =
+    | Exact(f32)
+    | Missing
+
+type Volt = (f32, Int);
+
+fn id(a: f32) -> f32 {
+    a
+}
+
+fn least(zero: f32, nan: f32, inf: f32) -> Bool {
+    (choose v in {zero, -zero, nan, inf} { true }).total_eq(-zero)
+        && (choose v in {zero, nan, inf} { true }).total_eq(zero)
+        && (choose v in {nan, inf} { true }).total_eq(inf)
+        && (choose v in {zero, -zero, -inf, nan} { true }).total_eq(-inf)
+        && (choose v in {-id(1.0f32), -id(2.0f32), -zero} { true }).total_eq(-id(2.0f32))
+}
+
+// A tuple, a variant, a sequence and an alias.
+fn nested(zero: f32, nan: f32) -> Bool {
+    (choose v in {(zero, 1), (-zero, 9), (nan, 0)} { true }) == (-zero, 9)
+        && (choose v in {Missing, Exact(nan), Exact(zero), Exact(-zero)} { true }) == Exact(-zero)
+        && (choose v in {[zero, nan], [nan], [zero, zero]} { true }) == [nan]
+        && (choose v in {{zero, nan}, {zero, -zero}} { true }) == {zero, -zero}
+}
+
+fn volts(a: Volt) -> Bool {
+    let set: Set<Volt> = {a, (-a.0, a.1), a};
+    set.len() == 2 && (-a.0, a.1) in set
+}
+
+fn sizes(zero: f32, nan: f32) -> Bool {
+    {zero, -zero, zero, nan, nan}.len() == 3 && {(zero, nan), (-zero, nan), (zero, nan)}.len() == 2
+}
+
+fn keys(zero: f32, nan: f32) -> Bool {
+    let m: Map<f32, Int> = {zero -> 1, -zero -> 2, nan -> 3};
+    m[zero] == 1 && m[-zero] == 2 && m[nan] == 3 && m.len() == 3
+}
+
+fn a0() -> Bool { least(id(0.0f32), id(f32::nan()), id(f32::inf())) }
+fn a1() -> Bool { nested(id(0.0f32), id(f32::nan())) }
+fn a2() -> Bool { volts((id(0.0f32), 1)) }
+fn a3() -> Bool { sizes(id(0.0f32), id(f32::nan())) }
+fn a4() -> Bool { keys(id(0.0f32), id(f32::nan())) }
+
+model ordered {
+    assumptions = [a0, a1, a2, a3, a4];
+}
