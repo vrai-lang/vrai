@@ -23,8 +23,12 @@ build out:
       cd spock
       rustc +1.100.1 --version >> "$out/build.txt"
       export CARGO_TARGET_DIR="$out/target"
-      cargo +1.100.1 build --locked -p spock-cli --bin spock --features experimental-certified-run
-      cargo +1.100.1 build --locked -p spock_types --example ast_dump --features experimental-certified-run
+      cargo_cmd=(cargo +1.100.1)
+      if [[ -n "${VRAI_CARGO:-}" ]]; then
+        read -r -a cargo_cmd <<< "$VRAI_CARGO"
+      fi
+      "${cargo_cmd[@]}" build --locked -p spock-cli --bin spock --features experimental-certified-run
+      "${cargo_cmd[@]}" build --locked -p spock_types --example ast_dump --features experimental-certified-run
       cp "$out/target/debug/spock" "$out/target/debug/examples/ast_dump" "$out/"
     )
     git diff --quiet "$(head -1 "$out/build.txt")" -- formal spock
@@ -37,6 +41,11 @@ gate out: (build out)
 # Strict certified-run consumption (docs/evidence-contract.md) with the real checker: an
 # accepted pass exits 0, an accepted violation 1, a checker refusal 150.
 strict-gate out: (build out)
+    python3 -I -B -u strict_controls.py {{quote(out)}}
+
+# Run both gate and strict-gate control suites against one build.
+gates out: (build out)
+    python3 -I -B -u controls.py {{quote(out)}}
     python3 -I -B -u strict_controls.py {{quote(out)}}
 
 # Experimental Linux bundle. Use a clean clone and a fresh external output path.
