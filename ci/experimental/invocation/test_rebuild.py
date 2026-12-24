@@ -140,7 +140,12 @@ class BuildTest(unittest.TestCase):
             check_source(self.source)
 
     def test_resealed_successor_revision_at_same_tree(self) -> None:
-        path = self.work / "release/build/spock-cli-1/output"
+        # Cargo 1.100: one hash directory per unit, and only the build script run has run/stdout.
+        units = self.work / "release/build/spock-cli"
+        for out in ("2b39c61df6bd7b20/out/spock", "4c20d65ef20aeab6/out/build_script_build"):
+            (units / out).parent.mkdir(parents=True)
+            (units / out).write_bytes(b"")
+        path = units / "c393437338309f0f/run/stdout"
         path.parent.mkdir(parents=True)
         path.write_text("cargo:rustc-env=SPOCK_COMMIT=0389f42-dirty\n")
         self.record["revision"] = label(self.work)
@@ -149,6 +154,17 @@ class BuildTest(unittest.TestCase):
             self.measure()
         path.write_text("cargo:rustc-env=SPOCK_COMMIT=9053209-dirty\n")
         self.assertEqual(label(self.work), LABEL)
+
+    def test_requires_one_build_script_run(self) -> None:
+        units = self.work / "release/build/spock-cli"
+        with self.assertRaisesRegex(ValueError, "build script output"):
+            label(self.work)
+        for unit in ("c393437338309f0f", "0000000000000000"):
+            path = units / unit / "run/stdout"
+            path.parent.mkdir(parents=True)
+            path.write_text("cargo:rustc-env=SPOCK_COMMIT=9053209-dirty\n")
+        with self.assertRaisesRegex(ValueError, "build script output"):
+            label(self.work)
 
     def test_crossed_job(self) -> None:
         self.archive()

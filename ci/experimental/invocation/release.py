@@ -12,7 +12,7 @@ import tomllib
 
 from bundle import ARCHIVE, FEATURE, TARGET, identity, inventory, pack, run_in_image
 from provenance import canonical, require, sha
-from rebuild import digest, label
+from rebuild import digest
 
 ROOT = Path(__file__).resolve().parents[3]
 DRIVER = Path(__file__).resolve().relative_to(ROOT)
@@ -67,10 +67,13 @@ def rust(commit: str, tools: Path, control: bool) -> str:
     shutil.copy(target / "release/spock", binary)
     shutil.copy(target / "release/examples/ast_dump", tools / "ast_dump")
     version = tomllib.loads((SPOCK / "Cargo.toml").read_text())["workspace"]["package"]["version"]
-    require(label(target) == commit and output(binary, "--version") == f"spock {version} ({commit})",
+    log, = (target / "release/build").glob("spock-cli-*/output")  # Cargo 1.97 layout.
+    lines = log.read_text().splitlines()
+    prefix = "cargo:rustc-env=SPOCK_COMMIT="
+    require([line for line in lines if line.startswith(prefix)] == [prefix + commit]
+            and output(binary, "--version") == f"spock {version} ({commit})",
             "build.rs or CLI revision mismatch")
-    log, = (target / "release/build").glob("spock-cli-*/output")
-    require(f"cargo:rustc-env=SPOCK_LOCKFILE={LOCK}" in log.read_text().splitlines(),
+    require(f"cargo:rustc-env=SPOCK_LOCKFILE={LOCK}" in lines,
             "build.rs chose a different workspace lockfile")
     with binary.open("rb") as data, mmap.mmap(data.fileno(), 0, access=mmap.ACCESS_READ) as elf:
         for source in (LOCK, SPOCK / "crates/spock/src/certified_run.py"):
