@@ -17,6 +17,7 @@ The toy model in `controls/` has a certificate written by hand.
 | `SymSound` | `sev_ok`, `sev_fault`, and `eval_mono`, `run_mono` for more fuel |
 | `SymTotal` | The three tables, hypotheses, case splits (`open_sound`), `Total` (`total_sound`) |
 | `SymFrame` | `frame_sound`, and why a predicate holds of a term (`why_sound`) |
+| `SymCover` | `cover`: the kinds of element of a set that a function builds, `cover_sound` |
 | `SymCert` | The checker of actions, `check_sound`, `maps_cells` |
 | `SymStart` | `Hint.Inv`, `Enters`, `init_sound`, `contextStub%` |
 | `SymInduct` | `stepCheck`, `inductionC`, `Sym.safe`, and `covers`: the invariant holds within the constraints |
@@ -94,6 +95,20 @@ These are for an index that a proof does not know, such as the midpoint of a sea
   `b`, at most 64. Whether an integer is in the range matters only where the body would end the quantifier.
   `span_agrees` compares this with the list that `rangeSet` makes.
 
+## Sets by kinds of element
+
+`cover` (`SymCover`) follows an expression that builds a set, such as the recursive `sorted_seqs`, and lists its kinds of
+element: terms over cells of their own, with domains and linear facts. The 1,286 sorted sequences up to length 8 are
+8 kinds, one for each length, and with the value they give 6,430 starts that nothing lists.
+
+- `cover_sound`: at this fuel the evaluation gives a list, every element is of one of the kinds, and the elements in `has`
+  are there. A kind may allow more than the set has, which makes a proof harder and not wrong.
+- `tidy` renames the cells of a kind and drops facts, so that the same kind found twice counts once. It checks its result by
+  `Cube.seats` and `Cube.fits`.
+- `Cert.cover` has one certificate for each kind. The checker computes the kinds itself, so one that is left out is
+  refused. It works only where there are no cells yet, which is so in `init`.
+- `Pick.member` names one of the elements in `has`. That is how the path to a start goes through such a set.
+
 ## Step properties
 
 A row with the option `edges=N` claims the `step_properties` at entry N of the model, by
@@ -133,7 +148,7 @@ theorem. `each` is the number of theorems in a process. `cap` is the most values
 more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
 may add, and 0 without it. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
 clause of an invariant of the model is tried in up to N cases, and the writer first asks what the hypotheses
-answer, which makes the answers facts.
+answer, which makes the answers facts. `sets=1` follows the starts by kinds of element.
 
 A file in `templates/` has predicates and no model. Its first line names them, and a row asks for them with
 `::template`. `prove.py` then makes the hint model from the model of the row, so another target of the same

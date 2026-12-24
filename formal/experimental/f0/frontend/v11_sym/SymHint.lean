@@ -80,6 +80,7 @@ partial def encCert {δ} [Enc δ] : Cert δ → Json
   | .off => at_ 6 []
   | .done d => at_ 7 [enc d]
   | .hole i => at_ 8 [enc i]
+  | .cover kids => at_ 9 [.arr (kids.map encCert).toArray]
 instance {δ} [Enc δ] : Enc (Cert δ) := ⟨encCert⟩
 
 instance : Enc Why := ⟨fun
@@ -89,7 +90,7 @@ instance : Enc Frame := ⟨fun r => at_ 0 [enc r.table, enc r.f, enc r.doms, enc
 instance : Enc Land := ⟨fun
   | .keep ls cs ps => at_ 0 [enc ls, enc cs, enc ps]
   | .drop b l r is => at_ 1 [enc b, enc l, enc r, enc is]⟩
-instance : Enc Pick := ⟨fun | .at i => at_ 0 [enc i] | .map is => at_ 1 [enc is]⟩
+instance : Enc Pick := ⟨fun | .at i => at_ 0 [enc i] | .map is => at_ 1 [enc is] | .member i => at_ 2 [enc i]⟩
 instance : Enc Live := ⟨fun | .pick ps => at_ 0 [enc ps] | .terminal w => at_ 1 [enc w]⟩
 instance : Enc Own := ⟨fun | .range t => at_ 0 [enc t] | .live t => at_ 1 [enc t] | .inv w => at_ 2 [enc w]⟩
 instance : Enc StepCert := ⟨fun t =>
@@ -579,6 +580,8 @@ structure Job where
   /-- The most cases, with what the hypotheses teach, for one clause of an invariant at the state of the hint. With 0
   a clause goes part by part, as anywhere else. -/
   own : Nat
+  /-- Follow a domain by kinds of element, where `cover` finds them. -/
+  sets : Bool
   /-- A form of the source whose half has no cell yet. -/
   halved : IO.Ref (Option Atom)
 
@@ -1231,6 +1234,10 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
   | .let_ e a => on (ev e) "binding" fun v => acting x s k (v :: env) a
   | .ite e a b => on ((ev e).bind (Sv.truth x.cube)) "condition" fun b' => acting x s k env (if b' then a else b)
   | .any d a =>
+    if j.sets && x.cube.doms.isEmpty && x.hyps.isEmpty && isSet d then
+      if let some found := cover (T .model) deep x.cube [] k env d then
+        return ← .cover <$> found.fams.zipIdx.mapM fun (f, i) =>
+          into s!"kind {i}" (acting ⟨f.cube, []⟩ s k (f.term :: env) a)
     let maps := match k, d with
       | m + 1, .op .maps args => match sEvals (sev (T .model) x.cube m env) args with
         | .ok [ks, vs] => match values x.cube ks, values x.cube vs with
@@ -1263,11 +1270,11 @@ end
 
 /-- The first path whose end satisfies `ok`. `wants` collects what kept a path from being followed. -/
 partial def path (p : Prog) (c : Cube) (wants : IO.Ref (List Want)) (left : IO.Ref Nat) (ok : Sv → Bool)
-    (s : Stack) (n : Nat) (env : List Sv) (a : Act) : IO (Option (List Pick)) := do
+    (s : Stack) (n : Nat) (env : List Sv) (a : Act) (sets : Bool := false) : IO (Option (List Pick)) := do
   if (← left.get) == 0 then return none
   left.modify (· - 1)
   let k + 1 := n | return none
-  let go := path p c wants left ok
+  let go := fun s n env a => path p c wants left ok s n env a sets
   let ev := sev p c k env
   let on := fun {α} (r : Sx α) (f : α → IO (Option (List Pick))) => match r with
     | .ok a => f a
@@ -1281,6 +1288,11 @@ partial def path (p : Prog) (c : Cube) (wants : IO.Ref (List Want)) (left : IO.R
   | .let_ e a => on (ev e) fun v => go s k (v :: env) a
   | .ite e a b => on ((ev e).bind (Sv.truth c)) fun t => go s k env (if t then a else b)
   | .any d a =>
+    if sets && isSet d then
+      if let some found := cover p deep c [] k env d then
+        for (v, i) in found.has.zipIdx do
+          if let some ps ← go s k (.val v :: env) a then return some (.member i :: ps)
+        return none
     if let (m + 1, .op .maps args) := (k, d) then
       if let .ok [ks, vs] := sEvals (sev p c m env) args then
         if let (some ks, some vs) := (values c ks, values c vs) then
@@ -1431,7 +1443,7 @@ section
 variable {α : Type} (leaf : α → Nat)
 
 partial def Cert.weight : Cert (Case α) → Nat
-  | .move _ kids | .arms kids | .any kids => 3 + (kids.map Cert.weight).sum
+  | .move _ kids | .arms kids | .any kids | .cover kids => 3 + (kids.map Cert.weight).sum
   | .fresh k | .maps k => 3 + Cert.weight k
   | .guard t k => 3 + Total.weight t + Cert.weight k
   | .off => 1
@@ -1449,6 +1461,7 @@ partial def cut (most : Nat) (t : Cert (Case α)) : StateM (Array (Cert (Case α
     | .move m kids => .move m <$> kids.mapM (cut most)
     | .arms kids => .arms <$> kids.mapM (cut most)
     | .any kids => .any <$> kids.mapM (cut most)
+    | .cover kids => .cover <$> kids.mapM (cut most)
     | .fresh k => .fresh <$> cut most k
     | .maps k => .maps <$> cut most k
     | .guard t k => .guard t <$> cut most k
@@ -1511,16 +1524,18 @@ structure Options where
   marks : Nat := 0
   /-- The most cases for one clause of an invariant at the state of the hint, before it goes part by part. -/
   own : Nat := 0
+  /-- With 1 the elements of a domain are followed by kind, so that no set of starts is listed. -/
+  sets : Nat := 0
   /-- The greatest integer in a sequence of integers, which are positive. With 0 there is no such sequence. -/
   ints : Nat := 0
 
 /-- The first state that `init` gives within the constraints, and its path. -/
-def firstStart (c : Context) (init : Nat) : IO (List Pick × V) := do
+def firstStart (c : Context) (init : Nat) (sets : Bool) : IO (List Pick × V) := do
   let nil : Cube := ⟨[], []⟩
   let ok := fun (s : Sv) => match s.known nil with
     | some v => holds (c.lets none v)
     | none => false
-  let some ps ← path c.base.prog nil (← IO.mkRef []) (← IO.mkRef 10000000) ok [] budget [] (.call init [])
+  let some ps ← path c.base.prog nil (← IO.mkRef []) (← IO.mkRef 10000000) ok [] budget [] (.call init []) sets
     | throw (.userError "init has no path")
   let some v := (F0.V11.Sym.follow c.base.prog nil deep [] budget [] (.call init []) ps).bind (·.known nil)
     | throw (.userError "init: the path was refused")
@@ -1602,6 +1617,7 @@ def Options.read (o : Options) (text : String) : Except String Options := do
   | "pin" => pure { o with pin := n }
   | "marks" => pure { o with marks := n }
   | "ints" => pure { o with ints := n }
+  | "sets" => pure { o with sets := n }
   | "own" => pure { o with own := n }
   | _ => throw text
 
@@ -1706,7 +1722,7 @@ def main (args : List String) : IO UInt32 := do
   let q ← stubOf (← graphFile hintGraph) hintModel
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
-  let (pick, v) ← firstStart c init
+  let (pick, v) ← firstStart c init (opts.sets > 0)
   let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {} with
     | .ok r => pure r
     | .error e => throw (.userError e)
@@ -1724,7 +1740,7 @@ def main (args : List String) : IO UInt32 := do
     pure { c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
            guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece
-           judged, pin := opts.pin, phase, failed, own := opts.own, halved := ← IO.mkRef none : Job }
+           judged, pin := opts.pin, phase, failed, sets := opts.sets > 0, own := opts.own, halved := ← IO.mkRef none : Job }
   IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
   let guarded := fun {α : Type} (j : Job) (m : Make α) => (try m.run j catch e => do
@@ -1756,7 +1772,7 @@ def main (args : List String) : IO UInt32 := do
     | none => pure []
     | some e => do
       -- The table of the properties has an `init` of its own, which must run through as well.
-      let (pick, _) ← firstStart e.states e.place
+      let (pick, _) ← firstStart e.states e.place (opts.sets > 0)
       let third := { (← start_ "table") with c := e.states, h := anything }
       let table ← guarded third (acting entering nothing [] budget [] (.call e.place []))
       let (table, tableSubs, tableParts) := inPieces Land.weight opts.piece table

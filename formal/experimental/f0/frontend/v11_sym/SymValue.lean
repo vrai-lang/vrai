@@ -257,6 +257,7 @@ theorem extend_at {ρ : Nat → V} {n ws j x} (h : nth ws j = some x) : extend �
 inductive Fill : List Dom → List V → Prop where
   | nil : Fill [] []
   | int {ds z vs} : Fill ds vs → Fill (.int :: ds) (.int z :: vs)
+  | any {ds v vs} : Fill ds vs → Fill (.any :: ds) (v :: vs)
   | cons {us ds v vs} : v ∈ us → Fill ds vs → Fill (.fin us :: ds) (v :: vs)
 
 theorem Fill.nth {ds vs ρ} (h : Fill ds vs) : ∀ {i d}, F0.V11.nth ds i = some d →
@@ -267,6 +268,11 @@ theorem Fill.nth {ds vs ρ} (h : Fill ds vs) : ∀ {i d}, F0.V11.nth ds i = some
     intro i d e
     cases i with
     | zero => cases e; exact ⟨_, rfl, _, rfl⟩
+    | succ i => exact ih e
+  | any _ ih =>
+    intro i d e
+    cases i with
+    | zero => cases e; exact ⟨_, rfl, trivial⟩
     | succ i => exact ih e
   | cons a _ ih =>
     intro i d e

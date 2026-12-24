@@ -396,6 +396,21 @@ CHECKS = [
     ("a range with a body that can fault", ranging((0, 9), (0, 8), "(.all span tenOver)"), False),
     ("the same range from one on", ranging((1, 9), (0, 8), "(.all span tenOver)"), True),
     ("a range that can be long", ranging((1, 9), (0, 100), "(.all span (upTo 100))"), False),
+    # A set by kinds of element.
+    ("the kinds of sorted sequences", "Nat.beq (kinds 3) 3", True),
+    ("the same with too little fuel", "Nat.beq (kinds 3 10) 0", True),
+    ("a sequence with a repeat", "ofKind 2 [1, 1, 3]", True),
+    ("a sequence of another length", "ofKind 1 [1, 1, 3]", False),
+    ("a sequence that is not sorted", "ofKind 2 [1, 3, 1]", False),
+    ("a sequence with another value", "ofKind 2 [1, 1, 4]", False),
+    ("all sequences are sorted", "covers 1 [.done (), .done (), .done ()]", True),
+    ("the same with a kind left out", "covers 1 [.done (), .done ()]", False),
+    ("the same with a kind too many", "covers 1 [.done (), .done (), .done (), .done ()]", False),
+    ("the same where there are cells", "covers 1 [.done (), .done (), .done ()] [ints]", False),
+    ("all sequences rise, which a repeat does not", "covers 2 [.done (), .done (), .done ()]", False),
+    ("a sequence that is there", "reaches 0 [1]", True),
+    ("another sequence in its place", "reaches 0 [2]", False),
+    ("a sequence that is not known to be there", "reaches 9 [1]", False),
 ]
 
 LIMIT = LIMITS["relay"]

@@ -172,4 +172,36 @@ def is5 : Core := .op .eq [.var 0, int 5]
 def upTo (z : Int) : Core := .op (.rel .le) [.var 0, int z]
 def tenOver : Core := .op (.rel .gt) [.op (.arith .div true 64) [int 10, .var 0], int 0]
 
+/-- 0: the sorted sequences of 1, 2 and 3 up to this length. 1: a sequence is sorted. 2: it rises everywhere. -/
+def growing : Prog := ⟨[
+  .ite (.op .eq [.var 0, int 1]) (.op .toSet [.collect (.lit (.list (many 4).tail)) (.list [.list [.var 0]])])
+    (.let_ (.call 0 [sub (.var 0) (int 1)]) (.op .union [.var 0, .op .toSet [.collect (.var 0)
+      (.collect (.lit (.list (many 4).tail)) (.ite (.op (.rel .le) [.op .at [.var 1, sub (.op .len [.var 1]) (int 1)], .var 0])
+        (.list [.op .push [.var 1, .var 0]]) (.lit (.list []))))]])),
+  .all (.op (.range false) [int 1, .op .len [.var 0]])
+    (.op (.rel .le) [.op .at [.var 1, sub (.var 0) (int 1)], .op .at [.var 1, .var 0]]),
+  .all (.op (.range false) [int 1, .op .len [.var 0]])
+    (.op (.rel .lt) [.op .at [.var 1, sub (.var 0) (int 1)], .op .at [.var 1, .var 0]])], [], []⟩
+
+def kinds (n : Int) (fuel : Nat := 64) : Nat :=
+  match cover growing 64 ⟨[], []⟩ [] fuel [] (.call 0 [int n]) with
+  | some k => k.fams.length
+  | none => 0
+/-- Kind `i` of the sequences up to length 3 has this one. -/
+def ofKind (i : Nat) (zs : List Int) : Bool :=
+  match cover growing 64 ⟨[], []⟩ [] 64 [] (.call 0 [int 3]) with
+  | some k => match nth k.fams i with
+    | some f => let σ := items zs
+      Cube.seats ⟨[], []⟩ σ f.cube && Cube.fits ⟨[], []⟩ σ f.term (exactly zs)
+    | none => false
+  | none => false
+/-- Every sequence up to length 3 satisfies function `f`, by these certificates. -/
+def covers (f : Nat) (kids : List (Cert Unit)) (ds : List Dom := []) : Bool :=
+  check (fun _ => growing) (fun x s _ => known x.cube (sev growing x.cube 64 [s] (.call f [.var 0]))) noHoles
+    64 (ctx ds) [] 64 [] (.any (.call 0 [int 3]) (.ret (.var 0))) (.cover kids)
+def reaches (i : Nat) (zs : List Int) : Bool :=
+  match follow growing ⟨[], []⟩ 64 [] 64 [] (.any (.call 0 [int 3]) (.ret (.var 0))) [.member i] with
+  | some s => Cube.equal ⟨[], []⟩ s (exactly zs)
+  | none => false
+
 end Rules

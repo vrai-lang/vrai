@@ -1,4 +1,4 @@
-import SymFrame
+import SymCover
 
 /-!
 # Checking an action against a certificate
@@ -59,6 +59,8 @@ inductive Cert (δ : Type) where
   | done (d : δ)
   /-- Another certificate goes on here. `Holes` says whether it is accepted. -/
   | hole (i : Nat)
+  /-- One for each kind of element that `cover` finds in a domain, before there is any cell. -/
+  | cover (kids : List (Cert δ))
 
 /-- What is still to do with a result: an action for each, innermost first, with its fuel. -/
 abbrev Stack := List (Nat × List Sv × Act)
@@ -110,6 +112,10 @@ def checkAny (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) 
     | .ok vs => x.closed s env && rec (x.add [.fin vs]) s n (.cell x.cube.doms.length :: env) a kid
     | _ => false
   | .maps kid => checkMaps T rec x s n env d a kid
+  | .cover kids => match cover (T .model) deep x.cube [] n env d with
+    | some k => x.cube.doms.isEmpty && (x.closed s env &&
+        zipAll (fun f t => rec ⟨f.cube, []⟩ s n (f.term :: env) a t) k.fams kids)
+    | none => false
   | .any kids => match sElements x.cube (sev (T .model) x.cube n env d) with
     | .ok ss => zipAll (fun e t => rec x s n (e :: env) a t) ss kids
     | _ => false
@@ -371,6 +377,21 @@ theorem any_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a t ρ} 
     | need => rw [k] at r; cases r
   · exact maps_sound ih v h
   · split at h <;> try contradiction
+    rename_i k found
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+    obtain ⟨none_, closed, h⟩ := h
+    simp only [Ctx.closed, Bool.and_eq_true] at closed
+    obtain ⟨ws, val, all, _⟩ := cover_sound v.sat (fun _ m => by cases m) found
+    change Good (Run.after (elements (eval (T .model) n _ d)) _) _
+    rw [val]
+    refine good_runs fun w hw => ?_
+    obtain ⟨f, mf, ρ', sat', rfl⟩ := all w hw
+    obtain ⟨t, h⟩ := zipAll_mem h f mf
+    have same : Same x.cube ρ ρ' := fun i e => by rw [none_] at e; cases e
+    have := ih (x := ⟨f.cube, []⟩) ⟨sat', fun _ m => by cases m⟩ h
+    rw [post_same same closed.2.2.1, List.map_cons, ← insts_map, same_insts same closed.2.1, insts_map] at this
+    exact this
+  · split at h <;> try contradiction
     rename_i ss r
     have d' := elements_agrees v.sat (sev_agrees (p := T .model) (n := n) (env := env) (e := d) v.sat)
     rw [r] at d'
@@ -539,6 +560,11 @@ theorem any_meet {r₁ r₂ r₃ : Checker δ} (m : Meets r₁ r₂ r₃) {x s n
     simp only [e, Bool.and_eq_true] at h₁ h₂ ⊢
     exact ⟨h₁.1, m h₁.2 h₂.2⟩
   · exact maps_meet m h₁ h₂
+  · dsimp only at h₂ ⊢
+    split at h₁ <;> try contradiction
+    rename_i e
+    simp only [e, Bool.and_eq_true] at h₁ h₂ ⊢
+    exact ⟨h₁.1, h₁.2.1, zipAll_meet m h₁.2.2 h₂.2.2⟩
   · dsimp only at h₂ ⊢
     split at h₁ <;> try contradiction
     rename_i e

@@ -205,6 +205,8 @@ inductive Pick where
   | at (i : Nat)
   /-- An element of `maps(keys, values)`: for each key the place of its value. -/
   | map (is : List Nat)
+  /-- An element that `cover` knows to be there. -/
+  | member (i : Nat)
 
 def choose (vs : List V) : List Nat → Option (List V)
   | [] => some []
@@ -251,6 +253,11 @@ def followAct (p : Prog) (c : Cube) (rec : Follower) (s : Stack) (n : Nat) (env 
       | _ => none
     | .map is :: ps => match pickMap p c n env d is with
       | some m => rec s n (.val m :: env) a ps
+      | none => none
+    | .member i :: ps => match cover p deep c [] n env d with
+      | some k => match nth k.has i with
+        | some v => rec s n (.val v :: env) a ps
+        | none => none
       | none => none
     | [] => none
   | .arms as => match ps with
@@ -421,6 +428,14 @@ theorem followAct_sound {p : Prog} {c : Cube} {rec : Follower} (ih : Follows p c
       change Gives (Run.after (elements (eval p n _ d)) _) _
       rw [dom]
       exact gives_maps len all (ih (env := .val _ :: env) sat h)
+    · split at h <;> try contradiction
+      rename_i k found
+      split at h <;> try contradiction
+      rename_i v m
+      obtain ⟨ws, val, _, has⟩ := cover_sound sat (fun _ m => by cases m) found
+      change Gives (Run.after (elements (eval p n _ d)) _) _
+      rw [val]
+      exact gives_runs (has v (nth_mem m)) (ih (env := .val v :: env) sat h)
   | arms as =>
     simp only [followAct] at h
     split at h <;> try contradiction
