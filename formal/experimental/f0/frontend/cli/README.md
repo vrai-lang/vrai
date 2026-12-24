@@ -26,8 +26,8 @@ discharged, and `expect` never supplies evidence.
 
 If the claim covers the model's `step_properties`, the result has their position and names under that
 key, and `omitted` does not list them. The names can be empty. If the result is `refuted` by a state,
-nothing is said about whether the properties hold. If Lean cannot judge one of them, or
-the proof is symbolic, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the
+nothing is said about whether the properties hold. If Lean cannot judge one of them, or the proof is
+symbolic and its registry row does not ask about steps, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the
 details and the 41 results that this changed.
 
 `semantics` names the Lean definitions that the theorem is stated in:
@@ -84,7 +84,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 77 shared modules, up to four at a time, under
+The first invocation builds 78 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -126,6 +126,7 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Any closure, with step properties | Also `safeS` or `safeSC` | [`V11StepFast`](../v11_cert/README.md): the same table, and every step out of its states |
 | Trace whose last step fails | `F0.V11.violationS` | [`V11StepCert`](../v11/TASKS.md): the trace in one piece, in `edge.json` instead of `cert.json` |
 | No states at all | `F0.V11.Sym.safe` | [`SymInduct`](../v11_sym/README.md): an invariant over symbolic states |
+| The same with step properties | Also `F0.V11.Sym.safeS` | [`SymEdge`](../v11_sym/README.md): every step out of the invariant, on the table that the loader links for the properties |
 
 All of them end in `SourceStatementV11.Claim`, or in `StepStatementV11.Claim` if step properties are covered. The threshold of 32 is
 measured. Below it both ways cost the same. At 129 states slots took 22 CPU
@@ -162,7 +163,10 @@ reduce the timeout for individual jobs.
 [symbolic.tsv](symbolic.tsv) lists the models that get a proof by induction over
 symbolic states. A row names a source by the SHA-256 of its text, a model, and a
 hint file of [`v11_sym`](../v11_sym/README.md). A dash means that the model's
-own invariants are the hint. An edited source matches no row and takes the
+own invariants are the hint. A hint named `template` is a file with predicates only,
+and the binary adds the model that asks them. The option `edges=N` asks for a proof
+about the `step_properties` at entry N as well, and the claim then covers them.
+An edited source matches no row and takes the
 ordinary path.
 
 The registry chooses which proof is attempted. It never says what the model
@@ -177,8 +181,12 @@ and the audit works out the claim and the eligibility from the inputs again.
   none, the audit refuses it.
 * [SymSubject](SymSubject.lean) has the program without its starts. The kernel
   checks it against the graph (`AroundC`).
-* The audit requires `Sym.safe` and the theorems that it stands on. It refuses
-  the certificate writer, and every closure theorem.
+* The audit requires `Sym.safe` and the theorems that it stands on. If the claim
+  covers step properties it also requires `Sym.safeS`, the binding of the second
+  load and the reading of a step. It refuses the certificate writer, and every
+  closure theorem.
+* A step that breaks a property leaves the result unverified, not refuted. The writer
+  names the property, and only a trace refutes a model.
 * A step constraint makes a model ineligible. There is no rule for one.
 
 The certificate says where to cut the two checks into pieces. A wrong cut can
@@ -283,8 +291,7 @@ The CLI parses files directly.
   the failing step of another model. The engine's traces and hints of this kind are altered in the same ways.
 * **Safe steps.** A closure that is right for one model is rejected for three others with the same states whose steps
   fail. A proof about states alone is refused as a claim about steps. It passes if it lists the
-  omission and has consent. `Verify` does not compile if a slice says nothing about its steps. A symbolic
-  proof of a model with a step property is projected, and unverified without consent.
+  omission and has consent. `Verify` does not compile if a slice says nothing about its steps.
 * **Cap.** A model with 2,000 states verifies, with and without a constraint or a step property. With
   2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
   or the largest that the option takes. The same holds for a request sent
@@ -304,9 +311,14 @@ The CLI parses files directly.
   consent, and `bakery::two_procs`. One more byte in a source, or a hint of the
   user's, and there is no symbolic proof. The kernel rejects the certificate of
   another model, one with a foreign step and one without predicates. `Verify` does
-  not compile without one of its pieces. The audit refuses the writer, two closure
+  not compile without one of its pieces. The audit refuses the writer, three closure
   theorems, a changed strategy, state count, outcome or semantics, a `cert.json`
   beside the proof, and a job without a hint or with one for another model.
+* **Step properties past the cap.** `coffee_can::thousand_beans` has 501,500 states and both of its step
+  properties are proved, from the binary to the release. With a property that asks for more, or a step that takes
+  no bean out, the same row gives no proof, and the kernel rejects the real certificate for the first of these. A
+  proof about the states alone does not compile as this claim. The audit refuses either claim under
+  the packet of the other. A row without `edges=N` gives a projected claim that lists the setting.
 * **Trace and symbolic hint.** An unsafe model with a row of its own is refuted
   from its trace, and unverified without one. A trace that is none does not stop
   the proof of a safe model.
@@ -359,41 +371,45 @@ No control issues a receipt.
 
 ## Measured results
 
-The CLI reaches 178 conclusions on the 294 identities. This is a run of
-`10a5e4b1a` with the default limits, and no model was left out.
+The CLI reaches 186 conclusions on the 294 identities, with the default limits. The rows
+come from two runs. 286 are from a run of all 294 models at `10a5e4b1a`. The other
+eight got a registered hint after that, and `just corpus-some` replaced their rows at
+`c02205f01`: `voucher_transaction::{redeem,cancel,transfer,issue}`, `nbacc_ray97::two`,
+`fifo::three_messages` and `coffee_can::{hundred_beans,thousand_beans}`. All eight were
+`limit: state count` before.
 
 | Result | Count |
 | --- | ---: |
-| verified-full | 41 |
-| verified-full-constrained | 2 |
-| verified-projected | 91 |
+| verified-full | 45 |
+| verified-full-constrained | 3 |
+| verified-projected | 94 |
 | refuted | 44 |
-| unverified | 116 |
+| unverified | 108 |
 
-All 178 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md),
-except that 37 also cover step properties, which the ledger's proofs omit. Of those 18
+All 186 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md),
+except that 39 also cover step properties, which the ledger's rows omit. Of those 20
 hold, 6 list none, in 7 a step fails and in 6 a state fails first. 13 projected claims
 became full by this and 7 became refuted. [TASKS_W11C.md](TASKS_W11C.md) has each of them.
-Ten are symbolic proofs, 18 are about models with constraints. The ordinary
-check by the same binary agrees with 174: 141 outright, 7 on the step property that
+18 are symbolic proofs, 19 are about models with constraints. The ordinary
+check by the same binary agrees with 182: 149 outright, 7 on the step property that
 fails, 23 where it fails a setting that the result lists as omitted, and 3 where it counts
 fewer states because it reduces by symmetry. It was not asked about the other four, the
 models of `ewd998`, whose states are over a million or were never counted.
 
-The ledger has 221 outcomes. The other 43 have no conclusion here:
+The ledger has 222 outcomes. The other 36 have no conclusion here:
 
-* 38 are closures of more than 2,000 states, which this version does not replay.
-  The ledger marks them `kept`.
+* 31 are closures of more than 2,000 states, which this version does not replay.
+  The ledger marks them `kept`, like seven more that now have a symbolic proof.
 * Four are those of `order_pipeline` and `escrow_ghost`, which the engine refuses.
 * `bcast_byz::no_bcast` reaches a resource limit. `v11_cert` proves it by
   loading it in pieces, which the CLI does not do.
 
-The unverified identities comprise 83 state limits, 23 unsupported sources, 7
+The unverified identities comprise 75 state limits, 23 unsupported sources, 7
 engine refusals, 2 resource limits and 1 timeout. Another run on a quiet host
 might decide the timeout, `coffee_can::three_thousand_beans`, differently.
 
-The last measurement, of `2a30d4940`, had the same 178 conclusions. No status, scope,
-failure or length changed but for the step properties.
+The measurement before, of `2a30d4940`, had 178 conclusions. No status, scope, failure or
+length of those changed but for the step properties.
 
 Of the 52 v1.0.1 outcomes 51 are kept. The other is
 `order_pipeline::unchecked_discount`. No verdict flipped.

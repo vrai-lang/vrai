@@ -40,6 +40,7 @@ Experimental and unsigned. This is what Wave 11C delivers on top of the statemen
 | closure, more states | `slots`, `slotsC` | `Fast.safe`, `Fast.safeS`, or `FastC.safe`, `FastC.safeS` |
 | trace to a failing state | `spansC` | `replayedC`, with constraints or without |
 | trace to a failing step | `edge` | `brokenS_sound`, `violationS` |
+| symbolic invariant, no states | `symbolic` | `Sym.safe` and `Sym.safeS`, with `AroundS`, `boundS`, `readS_of`, `judge_starts` and `holds_within` |
 
 All of them also need `StepStatementV11.claim` and `readS`.
 
@@ -52,7 +53,8 @@ All of them also need `StepStatementV11.claim` and `readS`.
 | `seat_reservations::booking_overwritten` | refuted, step slot 0, 3 states |
 | `history_idioms::ship_held_step` | refuted, step slot 0, 5 states |
 | Cap | 2,000 states with a step property are proved and 2,001 give `limit: state count` |
-| Over the cap by symbolic induction | open, see [below](#the-place-for-11a) |
+| `coffee_can::thousand_beans`, 501,500 states | verified-projected by symbolic induction, both step properties covered |
+| The same with a broken property or step | unverified, and the kernel rejects the real certificate for the broken property |
 
 ## The 41 rows
 
@@ -124,23 +126,38 @@ The whole corpus was run again at `10a5e4b1a`, all 294 models. There are 178 con
 cover step properties, and each of those lost exactly that omission. The other 141 are unchanged in status, scope,
 failure and length. `corpus.py` accepts a difference to the proof ledgers only if it is this one.
 
-Six more models of the census set step properties and have no outcome in any ledger: `thousand_beans`,
-`three_thousand_beans`, `spock_cache_dst`, `spock_check_dst` and two named `four_replicas`. The second runs out of
-time, and the others are over the cap.
+Five more models of the census set step properties and have no outcome in any ledger: `three_thousand_beans`,
+`spock_cache_dst`, `spock_check_dst` and two named `four_replicas`. The first runs out of time, and the others are
+over the cap.
 
-## The place for 11A
+The table is as the finite path left it. [Symbolic induction](#past-the-cap) has since decided `hundred_beans`, which it
+lists as unverified, and `thousand_beans`, which had no outcome.
 
-The edge proof over the cap and its failing mutant come with 11A's second handoff. Until then a symbolic
-proof lists `step_properties` as omitted and needs consent. Nothing in the finite path has to change. These are
-the places:
+## Past the cap
 
-- `Select.propose`, at the comment "A rule for them belongs in this place". It settles the narrow scope
-  before `symbolic`. With a rule, settle `Report.scope plan filters true` and pass the listing to `finish`.
-- `Release.release`, which throws `no symbolic proof covers step properties`. Replace that by the theorems that such a
-  proof goes through, in `symbolicNeeds`. `closures` already bans `StepContext.holds_tree`, so use `holds_within`.
-- `check.py`, `symbolic`: the final theorem is `claimed(plan, ...)` once `plan["steps"]` can be true there.
-- `BoundS` without listing the starts: `readS_of` and `StepContext.judge_starts`.
-- `exercise.py` needs the proof, the failing mutant, and a proof without its steps that is refused.
+11A's [`SymEdge`](../v11_sym/SymEdge.lean) proves step properties without a list of states. The registry
+[symbolic.tsv](symbolic.tsv) asks for such a proof with the option `edges=N`, where N is the entry of the setting.
+
+- **Select** settles the scope without `step_properties` if the row has the option, and puts them in the packet.
+  A row without it keeps the older claim, which lists them as omitted.
+- **check.py** adds the second table to the inputs, one check that `init` runs through on it, and the pieces
+  of `edgeCheck`. The final theorem is `Sym.safeS`.
+- **Release** no longer refuses a symbolic proof about steps. It requires the theorems in the table above, and
+  none that lists states.
+- **Rust** can now read the hints of `v11_sym/templates`, which the four `voucher_transaction` models need. A conclusion
+  must still name the properties that the engine reads.
+
+| Model | States | Result | Was |
+| --- | ---: | --- | --- |
+| `voucher_transaction::{redeem,cancel}` | 4,199 | verified-full | limit: state count |
+| `voucher_transaction::transfer` | 4,197 | verified-full | limit: state count |
+| `nbacc_ray97::two` | 3,016 | verified-full | limit: state count |
+| `fifo::three_messages` | 3,864 | verified-full-constrained | limit: state count |
+| `voucher_transaction::issue` | 4,199 | verified-projected, a refinement is omitted | limit: state count |
+| `coffee_can::hundred_beans` | 5,150 | verified-projected, both step properties hold | limit: state count |
+| `coffee_can::thousand_beans` | 501,500 | verified-projected, both step properties hold | limit: state count |
+
+The first five were full conclusions of the CLI before the cap.
 
 ## Limits
 
@@ -151,4 +168,6 @@ the places:
   disagrees. A model with a symbolic hint is not searched, so there the engine withholds nothing.
 - A hint can be a certificate of a failing step: `{"policy", "model", "step": ["false", 0], "states"}`, with the last
   state first and at most 2,000 states.
+- A step that breaks a property past the cap gives no proof and no refutation. Only a trace refutes a model, and
+  the binary does not search one that has a symbolic hint.
 - `v11_cert/prove.py` still proves the older claim. Its ledger is about states, like that of `v11/`.

@@ -102,8 +102,8 @@ spock/specs/channel.spock	three_data	verified-full	finite	v1.1	[]	[]	[]	-	null	-
 spock/specs/checkpoint_coordination.spock	three	unverified	-	-	"[[""symmetry"", 8]]"	"[[""constraints"", 7]]"	[]	-	null	-	limit: state count	1042	-
 spock/specs/checkpoint_coordination.spock	failure	refuted	finite	v1.1	"[[""symmetry"", 8]]"	"[[""constraints"", 7]]"	[]	-	"{""predicateFalse"": {""slot"": 1}}"	12	-	8716	-
 spock/specs/cigarette_smokers.spock	three_ingredients	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	4129	-
-spock/specs/coffee_can.spock	hundred_beans	unverified	-	-	"[[""fairness"", 5], [""properties"", 6]]"	[]	[]	-	null	-	limit: state count	1886	-
-spock/specs/coffee_can.spock	thousand_beans	unverified	-	-	"[[""fairness"", 5], [""properties"", 6]]"	[]	[]	-	null	-	limit: state count	54109	-
+spock/specs/coffee_can.spock	hundred_beans	verified-projected	induction	v1.1	"[[""fairness"", 5], [""properties"", 6]]"	[]	[]	"{""names"": [""monotonic_decrease"", ""loop_invariant""], ""position"": 4}"	null	-	-	12773	-
+spock/specs/coffee_can.spock	thousand_beans	verified-projected	induction	v1.1	"[[""fairness"", 5], [""properties"", 6]]"	[]	[]	"{""names"": [""monotonic_decrease"", ""loop_invariant""], ""position"": 4}"	null	-	-	29171	-
 spock/specs/coffee_can.spock	three_thousand_beans	unverified	-	-	"[[""fairness"", 5], [""properties"", 6]]"	[]	[]	-	null	-	resource timeout	136549	-
 spock/specs/consensus.spock	inductive	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	2544	-
 spock/specs/consensus.spock	three_values	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	2533	-
@@ -152,7 +152,7 @@ spock/specs/fair_recovery.spock	ordinary	verified-projected	finite	v1.1	"[[""pro
 spock/specs/fair_recovery.spock	fair	verified-projected	finite	v1.1	"[[""fairness"", 3], [""properties"", 4]]"	[]	[]	-	null	-	-	1343	39381
 spock/specs/fair_recovery.spock	unfair_parking	verified-projected	finite	v1.1	"[[""fairness"", 3], [""properties"", 4], [""expect"", 5]]"	[]	[]	-	null	-	-	1370	101351
 spock/specs/fast_paxos.spock	four_replicas	unverified	-	-	"[[""fairness"", 11], [""symmetry"", 12]]"	[]	[]	-	null	-	limit: state count	1143	-
-spock/specs/fifo.spock	three_messages	unverified	-	-	[]	"[[""constraints"", 4]]"	[]	-	null	-	limit: state count	554	-
+spock/specs/fifo.spock	three_messages	verified-full-constrained	induction	v1.1	[]	"[[""constraints"", 4]]"	[]	-	null	-	-	10571	-
 spock/specs/find_highest.spock	mc	verified-full-constrained	finite	v1.1	[]	"[[""constraints"", 6]]"	[]	-	null	-	-	10785	-
 spock/specs/flash_with_mutex.spock	mc	unverified	-	-	"[[""symmetry"", 5]]"	[]	[]	-	null	-	limit: state count	705	-
 spock/specs/flash_with_mutex.spock	live	unverified	-	-	"[[""properties"", 4], [""fairness"", 5]]"	[]	[]	-	null	-	limit: state count	696	-
@@ -207,7 +207,7 @@ spock/specs/mc_reachability.spock	graph_7	unverified	-	-	"[[""fairness"", 6], ["
 spock/specs/missionaries_and_cannibals.spock	three_each	refuted	finite	v1.1	[]	[]	[]	-	"{""predicateFalse"": {""slot"": 0}}"	12	-	3847	-
 spock/specs/multi_paxos.spock	small	unverified	-	-	"[[""symmetry"", 8]]"	[]	[]	-	null	-	limit: state count	851	-
 spock/specs/multi_paxos.spock	mc	unverified	-	-	"[[""symmetry"", 8]]"	[]	[]	-	null	-	limit: state count	1027	-
-spock/specs/nbacc_ray97.spock	two	unverified	-	-	[]	[]	[]	-	null	-	limit: state count	702	-
+spock/specs/nbacc_ray97.spock	two	verified-full	induction	v1.1	[]	[]	[]	-	null	-	-	137904	-
 spock/specs/nbacg_guer01.spock	three	unverified	-	-	"[[""properties"", 4], [""fairness"", 5]]"	[]	[]	-	null	-	limit: state count	740	-
 spock/specs/packet_sequence.spock	wrapped	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	2243	-
 spock/specs/packet_sequence.spock	no_reuse	refuted	finite	v1.1	"[[""expect"", 4]]"	[]	[]	-	"{""predicateFalse"": {""slot"": 2}}"	3	-	2193	-
@@ -284,10 +284,10 @@ spock/specs/vote_proof.spock	three_acceptors	unverified	-	-	"[[""refines"", 8]]"
 spock/specs/voting.spock	three_acceptors	verified-projected	finite	v1.1	"[[""refines"", 8], [""symmetry"", 9]]"	[]	"[[8, [""spock/specs/consensus.spock#main""], [""State"", ""as_consensus""]]]"	-	null	-	-	39939	-
 spock/specs/voting.spock	three_ballots	unverified	-	-	"[[""refines"", 8]]"	[]	"[[8, [""spock/specs/consensus.spock#main""], [""State"", ""as_consensus""]]]"	-	null	-	limit: state count	968	-
 spock/specs/voucher_life_cycle.spock	three_vouchers	verified-full	finite	v1.1	[]	[]	[]	-	null	-	-	2869	42545
-spock/specs/voucher_transaction.spock	issue	unverified	-	-	"[[""refines"", 10]]"	[]	"[[10, [""spock/specs/voucher_life_cycle.spock#main""], [""State"", ""as_life_cycle""]]]"	-	null	-	limit: state count	971	-
-spock/specs/voucher_transaction.spock	transfer	unverified	-	-	[]	[]	[]	-	null	-	limit: state count	916	-
-spock/specs/voucher_transaction.spock	redeem	unverified	-	-	[]	[]	[]	-	null	-	limit: state count	893	-
-spock/specs/voucher_transaction.spock	cancel	unverified	-	-	[]	[]	[]	-	null	-	limit: state count	819	-
+spock/specs/voucher_transaction.spock	issue	verified-projected	induction	v1.1	"[[""refines"", 10]]"	[]	"[[10, [""spock/specs/voucher_life_cycle.spock#main""], [""State"", ""as_life_cycle""]]]"	-	null	-	-	254305	-
+spock/specs/voucher_transaction.spock	transfer	verified-full	induction	v1.1	[]	[]	[]	-	null	-	-	232594	-
+spock/specs/voucher_transaction.spock	redeem	verified-full	induction	v1.1	[]	[]	[]	-	null	-	-	178550	-
+spock/specs/voucher_transaction.spock	cancel	verified-full	induction	v1.1	[]	[]	[]	-	null	-	-	136587	-
 spock/specs/write_through_cache.spock	two_procs	unverified	-	-	"[[""refines"", 8]]"	[]	"[[8, [""spock/specs/internal_memory.spock#main""], [""State"", ""as_internal""]]]"	-	null	-	limit: state count	560	-
 spock/specs/write_through_cache.spock	live	unverified	-	-	"[[""fairness"", 7], [""refines"", 8]]"	[]	"[[8, [""spock/specs/internal_memory.spock#live""], [""State"", ""as_internal""]], [8, [""spock/specs/internal_memory.spock#live_each""], [""State"", ""as_internal""]]]"	-	null	-	limit: state count	593	-
 spock/specs/yo_yo.spock	five_nodes	verified-projected	finite	v1.1	"[[""properties"", 6], [""fairness"", 7]]"	[]	[]	"{""names"": [""no_new_source""], ""position"": 5}"	null	-	-	16786	-
