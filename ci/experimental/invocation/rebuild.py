@@ -74,7 +74,7 @@ def source(root: Path, index: Path) -> dict:
 
 
 def label(target: Path) -> str:
-    outputs = list(target.glob("release/build/spock-cli-*/output"))
+    outputs = list(target.glob("release/build/spock-cli/*/run/stdout"))
     require(len(outputs) == 1, "build script output")
     prefix = "cargo:rustc-env=SPOCK_COMMIT="
     values = [
