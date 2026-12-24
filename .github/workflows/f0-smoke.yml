@@ -5,7 +5,7 @@ name: Experimental f0 smoke
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/f0-hosted-proofs]
     # The front end and the directories that its Lean library reads, the Rust workspace of the binary,
     # and the toolchains.
     paths:
