@@ -1,0 +1,76 @@
+// A rank with a quotient, over more numbers than are listed. The writer needs a cell for `(left + 1) / 2`.
+
+struct State {
+    left: 0..1000,
+    shut: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any left: 0..1000 {
+            State { left, shut: false }
+        }
+    }
+
+    action work(self) -> State {
+        require !self.shut;
+        if self.left == 0 {
+            State {
+                ..self,
+                shut: true,
+            }
+        } else {
+            State {
+                ..self,
+                left: if self.left < 2 { 0 } else { self.left - 2 },
+            }
+        }
+    }
+
+    // An even number may lose one, which the rank does not see.
+    action trim(self) -> State {
+        require self.left % 2 == 0 && self.left > 0;
+        State {
+            ..self,
+            left: self.left - 1,
+        }
+    }
+
+    action rest(self) -> State {
+        self
+    }
+
+    action step(self) -> State {
+        any { self.work(), self.trim(), self.rest() }
+    }
+
+    fn fine(self) -> Bool {
+        true
+    }
+
+    fn open(self) -> Bool {
+        !self.shut
+    }
+
+    fn done(self) -> Bool {
+        self.shut
+    }
+
+    fn rank(self) -> Int {
+        (self.left + 1) / 2
+    }
+
+    fn completes() -> Temporal {
+        leads_to(State::open, State::done)
+    }
+}
+
+model halves {
+    init = State::init;
+    next = State::step;
+    fairness = [weakly_fair(State::work)];
+    invariants = [State::fine];
+    properties = [State::completes];
+    rankings = [ranking(State::completes, [(State::rank, State::work)])];
+    deadlock = false;
+}
