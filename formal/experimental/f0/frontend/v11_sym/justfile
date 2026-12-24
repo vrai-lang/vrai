@@ -1,6 +1,12 @@
 # Absolute paths: `build` and `out` are directories to create, `lean` is stock Lean 4.37.0,
 # `dump` is surface_ast_dump.
 
+# Run targets or control suites of this directory on GitHub's runners, for the head of a pushed
+# branch. `run` holds `all`, `suites`, file::model names, suite names or mutants:file::model.
+# With `sha`, the run fails unless that full commit is the head of the branch.
+hosted ref run="all" sha="":
+    gh workflow run f0-proofs.yml --ref {{quote(ref)}} -f run={{quote(run)}} -f sha={{quote(sha)}}
+
 # Compile this lane's modules and everything they import, warnings as errors.
 build build lean:
     python3 -B build.py "{{build}}" "{{lean}}"
@@ -53,3 +59,31 @@ prove-some build out lean dump writer +models:
 # Check only `n` pieces of each run of these models and project the time. This proves nothing.
 project n build out lean dump writer +models:
     SAMPLE={{n}} python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
+
+# The steps of .github/workflows/f0-proofs.yml.
+hosted-test:
+    python3 -B -m unittest -v test_hosted
+
+# Prints the jobs for the items in the environment variable RUN.
+hosted-plan:
+    python3 -B hosted.py plan
+
+hosted-target build out lean dump writer name:
+    python3 -B hosted.py target "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}"
+
+hosted-suite build out lean dump writer name *models:
+    python3 -B hosted.py suite "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" {{models}}
+
+# A heavy target in stages: `prepare` once, `pieces` once for each share, then `assemble`.
+hosted-prepare build out lean dump writer name:
+    python3 -B hosted.py prepare "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}"
+
+hosted-pieces build out lean dump writer name prepared shard shards:
+    python3 -B hosted.py pieces "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" "{{prepared}}" "{{shard}}" "{{shards}}"
+
+hosted-assemble build out lean dump writer name prepared *shares:
+    python3 -B hosted.py assemble "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" "{{prepared}}" {{shares}}
+
+# Compare the artifacts of a run, one directory each under `found`, with results.tsv.
+hosted-summary found out:
+    python3 -B hosted.py summary "{{found}}" "{{out}}"
