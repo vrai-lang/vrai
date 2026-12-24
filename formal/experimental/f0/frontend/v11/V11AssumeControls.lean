@@ -264,6 +264,19 @@ theorem past_budget_silent : SilentA subject "past_budget" :=
 theorem past_range_silent : SilentA subject "past_range" :=
   silent_of_blocked (i := 0) (why := "set budget") pastRangeBound kernel_rfl%
 
+/-- The source means something by that range all the same. The kernel can list 4097 numbers. -/
+theorem past_range_meant : AssumeU subject "past_range" .assumptionsChecked :=
+  checkedU pastRangeBound rfl (AssumeContext.BeforeU.none.next
+    (AssumeContext.atU_of rfl (r := .ok (.bool true)) kernel_rfl% rfl))
+
+/-- Only ranges and `maps` have no budget. The subsets of 13 numbers are a gap still, and there is no claim. -/
+theorem past_budget_unmeant : SilentU subject "past_budget" :=
+  silentU_of (i := 1) (why := .frame "set budget") pastBudgetBound (AssumeContext.BeforeU.none.next
+    (AssumeContext.atU_of rfl (r := .ok (.bool true)) kernel_rfl% rfl)) rfl kernel_rfl%
+
+theorem past_budget_no_claim {as xs out} : ¬ Claim subject "past_budget" as xs out :=
+  fun h => past_budget_unmeant out (claim_iff.mpr ⟨as, xs, h⟩)
+
 /-- What comes after a failure is not evaluated, as in the engine. -/
 theorem before_budget : AssumeA subject "false_before_budget" (.assumptionFalse 0) :=
   assumeA (ev := [⟨⟨3, 0⟩, "no", .fails⟩]) beforeBudgetBound kernel_rfl%

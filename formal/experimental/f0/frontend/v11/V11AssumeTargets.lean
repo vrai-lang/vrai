@@ -8,10 +8,12 @@ import AssumeStatementV11
 
 - `car_talk_puzzle.spock::model_1` has one assumption and `simple_math.spock::seven_values` has eight. All are
   true.
-- `car_talk_puzzle.spock::model_2` and `sums_even.spock::mc` have no result: a set in an assumption is larger than
-  `budgetSet`. The engine finds both true, and that is no evidence here.
+- `car_talk_puzzle.spock::model_2` and `sums_even.spock::mc` have a set that is larger than `budgetSet`, so the
+  evaluator has no result for them (`carWide_silent`, `sums_silent`).
+- `sums_claim` has the result of `sums_even.spock::mc` all the same, by the rule for ranges. `even(x + x)` is evaluated
+  once for all the numbers from 0 to 1000000, and the range is not listed.
 
-`V11AssumeWide` has the other three models. `controls/assume/run.py` compiles this beside the exported graphs.
+`V11AssumeWide` has the other three models, and `car_talk_puzzle.spock::model_2` by the rule for tables. `controls/assume/run.py` compiles this beside the exported graphs.
 -/
 
 namespace F0.V11.AssumeTargets
@@ -53,7 +55,7 @@ theorem math_claim : Claim math "seven_values"
       (⟨8, 5⟩, "difference"), (⟨8, 6⟩, "membership"), (⟨8, 7⟩, "subset_is_intersection")] []
     .assumptionsChecked := claim mathBound kernel_rfl% math_checked
 
-/-! ## Past the budget -/
+/-! ## Past the budget: the evaluator has no result -/
 
 /-- `maps` of four keys and fifteen values asks for 15^4 = 50625 maps, and the budget is 4096. -/
 theorem carWide_blocked : carWideContext.blocked 0 "set budget" = true := kernel_rfl%
@@ -66,5 +68,25 @@ theorem sums_blocked : sumsContext.blocked 1 "set budget" = true := kernel_rfl%
 theorem sums_silent : SilentA sums "mc" := silent_of_blocked sumsBound sums_blocked
 
 theorem sums_first : sumsContext.At 0 .holds := AssumeContext.at_of rfl (r := .ok (.bool true)) kernel_rfl% rfl
+
+/-! ## Past the budget: the rule for ranges -/
+
+/-- `all x in 0..=1_000_000 { even(x + x) }`. The sum is `2 * x + 0`, from 0 to 2000000, so it does not overflow, and its
+remainder by 2 is 0 for every `x`. -/
+theorem sums_t1 : evalU sumsContext.prog budget [] (.call (pred% "sums_even.json" "mc" 1) []) = .ok (.bool true) :=
+  (evalU_nullary rfl).trans (all_range rfl rfl kernel_rfl%)
+
+theorem sums_checked : AssumeU sums "mc" .assumptionsChecked :=
+  checkedU sumsBound rfl ((AssumeContext.BeforeU.none.next sums_first.meant).next (AssumeContext.atU_of rfl sums_t1 rfl))
+
+theorem sums_claim : Claim sums "mc" [(⟨1, 0⟩, "max_nat_is_natural"), (⟨1, 1⟩, "t1")] [] .assumptionsChecked :=
+  claimU sumsBound kernel_rfl% sums_checked
+
+/-- It is a claim about assumptions and none about states. -/
+theorem sums_no_states :
+    (∀ scope ks pending o, ¬ SourceStatementV11.Claim sums "mc" scope ks pending o) ∧
+    (∀ scope ks ps pending o, ¬ StepStatementV11.Claim sums "mc" scope ks ps pending o) ∧
+    ∀ route scope ks ps rs pending o, ¬ RefineStatementV11.Claim sums "mc" route scope ks ps rs pending o :=
+  claim_no_states sums_claim
 
 end F0.V11.AssumeTargets

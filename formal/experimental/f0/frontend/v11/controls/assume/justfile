@@ -10,8 +10,8 @@ build build lean:
 controls build out lean dump *spock:
     python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{spock}}
 
-# Prove the three corpus models that take several minutes, in pieces. With modules of WIDE as the last arguments,
-# only those.
+# Prove the four corpus models that take several minutes, in pieces. With modules of WIDE or TABLES as the last
+# arguments, only those.
 wide build out lean dump *modules:
     python3 -B wide.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{modules}}
 

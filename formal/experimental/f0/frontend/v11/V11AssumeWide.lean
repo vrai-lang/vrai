@@ -4,6 +4,7 @@ import RunsReaches
 import RunsLemma0
 import RunsLemma1
 import RunsLemma2
+import RunsModel2
 import AssumeStatementV11
 
 /-!
@@ -13,6 +14,8 @@ import AssumeStatementV11
   next one does.
 - `transitive_closure.spock::up_to_three`: both assumptions hold of all 512 relations over three numbers.
 - `reachability_test.spock::all_graphs`: the lemmas hold of all 512 graphs of three nodes.
+- `car_talk_puzzle.spock::model_2`: `breaks` keeps 27 of 50625 tables, and 11 of the 27 are solutions. The set of
+  tables is past `budgetSet`, so the evaluator has no result, and this is one by the rule for tables.
 
 `controls/assume/wide.py` writes and compiles the `Runs` modules. Each proves what one assumption comes to, from
 pieces that together are all the values of its quantifier.
@@ -47,5 +50,42 @@ theorem reachability_checked : AssumeA reachability "all_graphs" .assumptionsChe
 theorem reachability_claim : Claim reachability "all_graphs"
     [(⟨1, 0⟩, "lemma_0"), (⟨1, 1⟩, "lemma_1"), (⟨1, 2⟩, "lemma_2"), (⟨1, 3⟩, "lemma_3")] []
     .assumptionsChecked := claim reachabilityBound kernel_rfl% reachability_checked
+
+/-! ## Past the budget -/
+
+theorem car_checked : AssumeU car "model_2" .assumptionsChecked :=
+  checkedU carBound rfl (AssumeContext.BeforeU.none.next (AssumeContext.atU_of rfl runs_model_2 rfl))
+
+theorem car_claim : Claim car "model_2" [(⟨2, 0⟩, "model_2_prints")] [] .assumptionsChecked :=
+  claimU carBound kernel_rfl% car_checked
+
+/-- It is a claim about assumptions and none about states. -/
+theorem car_no_states :
+    (∀ scope ks pending o, ¬ SourceStatementV11.Claim car "model_2" scope ks pending o) ∧
+    (∀ scope ks ps pending o, ¬ StepStatementV11.Claim car "model_2" scope ks ps pending o) ∧
+    ∀ route scope ks ps rs pending o, ¬ RefineStatementV11.Claim car "model_2" route scope ks ps rs pending o :=
+  claim_no_states car_claim
+
+/-- The filter keeps no other list than the 27 partitions. -/
+theorem breaks_exact {xs} (h : xs ≠ partitions) : evalU carContext.prog 1017 [] (.call 2 []) ≠ .ok (.list xs) :=
+  fun k => by
+    cases runs_breaks.symm.trans k
+    exact h rfl
+
+/-- The comparison of `model_2_prints` is false with any other list than the 11 sequences. -/
+theorem printed_exact {xs} (h : xs ≠ sequences) :
+    evalU carContext.prog 1023 [] (.op .eq [operand% "car_talk_puzzle.json" "model_2" 9 0, .lit (.list xs)]) =
+      .ok (.bool false) := by
+  rw [evalU_op2 printed rfl]
+  change SourceSem.Res.ok (V.bool ((V.list sequences).same (.list xs))) = _
+  cases e : (V.list sequences).same (.list xs)
+  · rfl
+  · exact absurd (V.list.inj (same_iff.mp e)).symm h
+
+/-- So the list without its eighth sequence, 1, 2, 6 and 6, makes the assumption false. -/
+theorem dropped_solution :
+    evalU carContext.prog 1023 [] (.op .eq [operand% "car_talk_puzzle.json" "model_2" 9 0,
+      .lit (.list (sequences.eraseIdx 7))]) = .ok (.bool false) :=
+  printed_exact fun h => absurd (congrArg List.length h) (by decide)
 
 end F0.V11.AssumeWide

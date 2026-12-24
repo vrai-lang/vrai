@@ -1,0 +1,152 @@
+// Assumptions over more values than the evaluator lists. V11AssumeUnboundedControls.lean proves what each one means, by
+// the rules for ranges and tables, and run.py compares that with the Rust engine.
+
+const N: Int;
+
+fn even(x: Int) -> Bool {
+    x % 2 == 0
+}
+
+fn yes() -> Bool {
+    N > 0
+}
+
+// As in sums_even.spock.
+fn doubled() -> Bool {
+    all x in 0..=N { even(x + x) }
+}
+
+// False at the last number only.
+fn below() -> Bool {
+    all x in 0..=N { x < N }
+}
+
+// The range that ends before N.
+fn below_open() -> Bool {
+    all x in 0..N { x < N }
+}
+
+// Undefined at the last number only: N is 1000000, and the sum there is one more than the largest Int.
+fn overflows() -> Bool {
+    all x in 0..=N { even(x + x + 9223372036852775808) }
+}
+
+fn divides() -> Bool {
+    all x in 0..=N { x < N || 1 / (x - N) == 0 }
+}
+
+// False at 500000, before it is undefined at 700000.
+fn false_then_fault() -> Bool {
+    all x in 0..=N { x != 500000 && (x != 700000 || 1 / (x - 700000) == 0) }
+}
+
+// Undefined at 500000, before it is false at 700000.
+fn fault_then_false() -> Bool {
+    all x in 0..=N { x != 700000 && (x != 500000 || 1 / (x - 500000) == 0) }
+}
+
+// No numbers at all.
+fn empty() -> Bool {
+    all x in N..=0 { 1 / 0 == x }
+}
+
+fn total(t: Map<Int, Int>) -> Int {
+    t[1] + t[2] + t[3]
+}
+
+// 17^3 = 4913 tables, of which one has the total 3 and three have 4.
+fn light() -> Bool {
+    { t for t in maps(1..=3, 1..=17) if total(t) <= 4 }.len() == 4
+}
+
+// One of the four is not counted.
+fn light_short() -> Bool {
+    { t for t in maps(1..=3, 1..=17) if total(t) <= 4 }.len() == 3
+}
+
+// Undefined at the last table only. The filter would not keep it.
+fn light_last() -> Bool {
+    { t for t in maps(1..=3, 1..=17) if 1 / (51 - total(t)) >= 0 && total(t) <= 4 }.len() == 4
+}
+
+// Undefined at the first table.
+fn light_first() -> Bool {
+    { t for t in maps(1..=3, 1..=17) if 1 / (total(t) - 3) >= 0 && total(t) <= 4 }.len() == 4
+}
+
+model doubles {
+    const N = 1_000_000;
+    assumptions = [yes, doubled];
+}
+
+// One number fewer. It is another model with another context.
+model short {
+    const N = 999_999;
+    assumptions = [yes, doubled];
+}
+
+model last_false {
+    const N = 1_000_000;
+    assumptions = [yes, below, overflows];
+}
+
+model open_end {
+    const N = 1_000_000;
+    assumptions = [below_open];
+}
+
+model last_overflows {
+    const N = 1_000_000;
+    assumptions = [yes, overflows, below];
+}
+
+model last_divides {
+    const N = 1_000_000;
+    assumptions = [divides];
+}
+
+model false_first {
+    const N = 1_000_000;
+    assumptions = [false_then_fault];
+}
+
+model fault_first {
+    const N = 1_000_000;
+    assumptions = [fault_then_false];
+}
+
+model no_numbers {
+    const N = 1_000_000;
+    assumptions = [empty];
+}
+
+// 2^62 - 1 is the last number whose double fits. No engine lists these.
+model far {
+    const N = 4_611_686_018_427_387_903;
+    assumptions = [doubled];
+}
+
+model far_overflows {
+    const N = 4_611_686_018_427_387_904;
+    assumptions = [doubled];
+}
+
+model tables {
+    const N = 1;
+    assumptions = [light];
+}
+
+model tables_short {
+    const N = 1;
+    assumptions = [light, light_short];
+}
+
+model tables_last {
+    const N = 1;
+    assumptions = [light_last];
+}
+
+model tables_first {
+    const N = 1;
+    assumptions = [light_first];
+}

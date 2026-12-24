@@ -4,12 +4,14 @@
 
 BUILD is a build of this lane (`just build`), and OUT must not exist yet. The run
 
-- searches every model of assume.spock and linked.spock and the cheap targets of the corpus, and compares the
-  result with MODELS and TARGETS. With SPOCK it compares the Rust engine as well. That is observed evidence and
-  never a verdict;
-- compiles V11AssumeControls and V11AssumeTargets beside freshly exported graphs, and audits every theorem;
+- searches every model of assume.spock, linked.spock and unbounded.spock and the cheap targets of the corpus, and
+  compares the result with MODELS and TARGETS. It does so for the evaluator with its budgets, and for what the
+  source means where a range and `maps` have none (MEANT). With SPOCK it compares the Rust engine as well. That is
+  observed evidence and never a verdict;
+- compiles the modules of MODULES beside freshly exported graphs, and audits every theorem;
 - changes one place in a source, and proves that the changed model has no result, or the other result it has then,
   and that the old model is not what the changed source reads as;
+- does the same to the two corpus models that are past the budget (PAST);
 - checks that the statement rests on no evidence checker, and that this check notices one.
 
 wide.py proves the corpus models that take longer.
@@ -51,10 +53,28 @@ MODELS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("assume", "with_states"): ("refused no states for init", "checked"),
     ("linked", "across"): ("checked", None), ("linked", "across_false"): ("false 2", None),
 }
+# Models of unbounded.spock: what the evaluator says, and what they mean. The engine must say the second.
+UNBOUNDED = {
+    "doubles": ("gap 1", "checked"), "short": ("gap 1", "checked"), "last_false": ("gap 1", "false 1"),
+    "open_end": ("gap 0", "checked"), "last_overflows": ("gap 1", "fault 1"), "last_divides": ("gap 0", "fault 0"),
+    "false_first": ("gap 0", "false 0"), "fault_first": ("gap 0", "fault 0"), "no_numbers": ("checked", "checked"),
+    "far": ("gap 0", "checked"), "far_overflows": ("gap 0", "fault 0"), "tables": ("gap 0", "checked"),
+    "tables_short": ("gap 0", "false 1"), "tables_last": ("gap 0", "fault 0"), "tables_first": ("gap 0", "fault 0"),
+}
+MODELS |= {("unbounded", m): (found, means.split()[0]) for m, (found, means) in UNBOUNDED.items()}
+# Nothing can list 2^62 numbers, so only the proofs of V11AssumeUnboundedControls are about what these mean.
+UNLISTED = {("unbounded", "far"), ("unbounded", "far_overflows")}
 TARGETS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("car_talk_puzzle", "model_1"): ("checked", None), ("simple_math", "seven_values"): ("checked", None),
     ("car_talk_puzzle", "model_2"): ("gap 0", "checked"), ("sums_even", "mc"): ("gap 1", "checked"),
 }
+# wide.py proves these three. The search takes long, so only the engine is asked here.
+PROVED_WIDE = [("stones", "forty_pounds"), ("transitive_closure", "up_to_three"), ("reachability_test", "all_graphs")]
+# What the source means, where the evaluator says something else. Subsets past the budget are a gap in both.
+MEANT = {("assume", "past_range"): "checked", ("car_talk_puzzle", "model_2"): "checked", ("sums_even", "mc"): "checked",
+         **{("unbounded", m): means for m, (_, means) in UNBOUNDED.items()}}
+MODULES = [("V11AssumeControls", "F0.V11.AssumeControls"), ("V11AssumeTargets", "F0.V11.AssumeTargets"),
+           ("V11AssumeUnboundedControls", "F0.V11.AssumeUnbounded"), ("V11AssumeBreaks", "F0.V11.AssumeWide")]
 
 LIST = "    assumptions = [yes, also, low, guarded, colors, longest];"
 
@@ -145,6 +165,39 @@ SOURCES: list[Change] = [
      [("const LIMIT = 3;", "const LIMIT = 12;")], "false 0", None),
 ]
 
+# Changes of the corpus models that are past the budget: name, file, model, replacements, and what the changed source
+# means. The engine must say the same. For a range, the number at which it stops. For tables, whether the first one
+# decides, which is proved here. The other results for tables take as long as wide.py, and are observed only.
+Past = tuple[str, str, str, list[tuple[str, str]], str, int | None]
+T1, TOP = "{ even(x + x) }", "const MAX_NAT = 1_000_000;"
+FILTER = "if sum(b, pieces()) == N\n"
+PAST: list[Past] = [
+    ("the last number is left out", "sums_even", "mc", [(TOP, "const MAX_NAT = 999_999;")], "checked", None),
+    ("the range is open", "sums_even", "mc", [("0..=MAX_NAT", "0..MAX_NAT")], "checked", None),
+    ("the first number is left out", "sums_even", "mc", [("0..=MAX_NAT", "1..=MAX_NAT")], "checked", None),
+    ("the last number is false", "sums_even", "mc", [(T1, "{ x != MAX_NAT && even(x + x) }")], "false 1", 1000000),
+    ("the last sum overflows", "sums_even", "mc", [(T1, "{ even(x + x + 9223372036852775808) }")], "fault 1", 1000000),
+    ("the last number divides by zero", "sums_even", "mc",
+     [(T1, "{ even(x + x) && (x < MAX_NAT || 1 / (x - MAX_NAT) == 0) }")], "fault 1", 1000000),
+    ("a number in between divides by zero", "sums_even", "mc",
+     [(T1, "{ x < 600000 || 1 / (x - 600000) == 0 }")], "fault 1", 600000),
+    ("every sum is odd", "sums_even", "mc", [(T1, "{ even(x + x + 1) }")], "false 1", 0),
+    ("a sum in between is false", "sums_even", "mc", [(T1, "{ even(x + x) && x + x != 1000 }")], "false 1", 500),
+    ("a solution is dropped", "car_talk_puzzle", "model_2", [("            [1, 2, 6, 6],\n", "")], "false 0", None),
+    ("a solution is forged", "car_talk_puzzle", "model_2", [("[1, 3, 5, 6],", "[1, 3, 5, 6],\n[1, 4, 4, 6],")],
+     "false 0", None),
+    ("a solution changes", "car_talk_puzzle", "model_2", [("[1, 2, 4, 8]", "[1, 2, 4, 9]")], "false 0", None),
+    ("equal pieces are left out", "car_talk_puzzle", "model_2", [("b[i] <= b[j]", "b[i] < b[j]")], "false 0", None),
+    ("sides may share a piece", "car_talk_puzzle", "model_2", [("(s & t).is_empty() &&", "")], "checked", None),
+    ("the filter is undefined at the first table", "car_talk_puzzle", "model_2",
+     [(FILTER, "if 1 / (sum(b, pieces()) - 4) >= 0 && sum(b, pieces()) == N\n")], "fault 0", 0),
+    ("the filter is undefined at the last table", "car_talk_puzzle", "model_2",
+     [(FILTER, "if 1 / (60 - sum(b, pieces())) >= 0 && sum(b, pieces()) == N\n")], "fault 0", None),
+    ("a break that is no solution is undefined", "car_talk_puzzle", "model_2",
+     [("{ b for b in breaks() if is_solution(b) }", "{ b for b in breaks() if 1 / (b[1] - 3) <= 1 && is_solution(b) }")],
+     "fault 0", None),
+]
+
 
 def lean(d: Path, name: str, text: str) -> tuple[int, str]:
     """A timeout stops the run and is never a refusal."""
@@ -158,7 +211,7 @@ def lean(d: Path, name: str, text: str) -> tuple[int, str]:
 
 def folder(name: str) -> tuple[Path, Path]:
     """Where the files of an entry are, and their place in an export."""
-    here = name in ("assume", "linked")
+    here = name in ("assume", "linked", "unbounded")
     return (HERE, Path("controls/assume")) if here else (ROOT / "spock/specs", Path("spock/specs"))
 
 
@@ -179,9 +232,10 @@ def export(d: Path, name: str, out: str, changed: str = "", edits: list[tuple[st
                                          capture_output=True, timeout=60).stdout)
 
 
-def search(d: Path, graph: str, model: str) -> tuple[str, list[list[str]]]:
-    """The result, as in MODELS, and what each assumption that was evaluated is: its occurrence, name and answer."""
-    r = subprocess.run([LEAN, "-j1", "--run", OUT / "Run.lean", graph, model], cwd=d, capture_output=True, text=True,
+def search(d: Path, graph: str, model: str, *flags: str) -> tuple[str, list[list[str]]]:
+    """The result, as in MODELS, and what each assumption that was evaluated is: its occurrence, name and answer. With
+    the flag `meant` it is what the source means, as in MEANT."""
+    r = subprocess.run([LEAN, "-j1", "--run", OUT / "Run.lean", graph, model, *flags], cwd=d, capture_output=True, text=True,
                        timeout=600, env=dict(os.environ, LEAN_PATH=str(BUILD / "lib")))
     lines = [x.split("\t") for x in (r.stdout + r.stderr).strip().splitlines()]
     kind, *rest = lines[-1]
@@ -214,7 +268,7 @@ def models() -> list[Row]:
     listed = set()
     for name in sorted({name for name, _ in [*MODELS, *TARGETS]}):
         export(d, name, f"{name}.json")
-        if name in ("assume", "linked"):
+        if name in ("assume", "linked", "unbounded"):
             listed |= {(name, m) for m in json.loads((d / f"{name}.json").read_text())["models"]}
     if listed != set(MODELS):
         raise SystemExit(f"MODELS and the sources differ: {listed ^ set(MODELS)}")
@@ -223,13 +277,22 @@ def models() -> list[Row]:
         (name, model), (want, other) = job
         kind, _ = search(d, f"{name}.json", model)
         rows = [(f"{name}::{model}", "ok" if kind == want else "FAILED", kind)]
+        if (name, model) in UNLISTED:
+            return rows
+        means, _ = search(d, f"{name}.json", model, "meant")
+        rows.append((f"meant: {name}::{model}", "ok" if means == MEANT.get((name, model), want) else "FAILED", means))
         if SPOCK:
             says = engine(d, name, model)
             rows.append((f"engine: {name}::{model}", "ok" if says == (other or want.split()[0]) else "FAILED", says))
         return rows
 
+    wide = []
+    for name, model in PROVED_WIDE if SPOCK else []:
+        export(d, name, f"{name}.json")
+        says = engine(d, name, model)
+        wide.append((f"engine: {name}::{model}", "ok" if says == "checked" else "FAILED", says))
     with ThreadPoolExecutor(6) as pool:
-        return [row for rows in pool.map(run, [*MODELS.items(), *TARGETS.items()]) for row in rows]
+        return wide + [row for rows in pool.map(run, [*MODELS.items(), *TARGETS.items()]) for row in rows]
 
 
 def theorems(module: str, space: str) -> list[Row]:
@@ -259,12 +322,23 @@ def soundness() -> list[Row]:
     d = OUT / "soundness"
     d.mkdir()
     rows = []
-    for module, path in (("V11Assume", LANE), ("V11AssumeCert", LANE),
+    for module, path in (("V11AssumeEval", LANE), ("V11Assume", LANE), ("V11AssumeCert", LANE), ("V11AssumeRules", LANE),
                          ("AssumeStatementV11", LANE.parent / "statement_v11")):
-        space = "AssumeStatementV11" if module == "AssumeStatementV11" else "F0.V11"
-        names = re.findall(r"^theorem ([\w.]+)", (path / f"{module}.lean").read_text(), re.M)
-        rows += audit(d, f"{module}Audit", [module], {f"{space}.{n}": "" for n in names})
+        rows += audit(d, f"{module}Audit", [module], {n: "" for n in declared((path / f"{module}.lean").read_text())})
     return rows
+
+
+def declared(text: str) -> list[str]:
+    """The full names of the theorems in a file. Private ones are audited with those that use them."""
+    spaces, names = [], []
+    for word, name in re.findall(r"^(namespace|end|theorem) ([\w.]+)", text, re.M):
+        if word == "namespace":
+            spaces.append(name)
+        elif word == "end":
+            spaces.remove(name)
+        else:
+            names.append(".".join([*spaces, name]))
+    return names
 
 
 def data(model: str) -> str:
@@ -323,17 +397,84 @@ def changed(spec: Change) -> list[Row]:
     rows += [(f"proof: {name}", "FAILED", out[:300])] if code else audit(d, "ControlAudit", ["Control"],
                                                                       {"F0.V11.root": "``F0.V11.readA"})
     rows[-1] = (f"proof: {name}", *rows[-1][1:])
+    rows.append(old_model(d, name, model))
+    return rows
+
+
+def old_model(d: Path, name: str, model: str) -> Row:
+    """The changed source does not read as the old model, so no proof about that one serves."""
     code, out = lean(d, "Old", data(model) + f"""def old : AssumeContext := assume% "old.json" "{model}"
 theorem root : readA graph model = .ok old := kernel_rfl%
 end F0.V11
 """)
-    rows.append((f"old model: {name}", "ok" if code and "(kernel)" in out else "FAILED", "kernel type mismatch"))
+    seen = code != 0 and "(kernel)" in out
+    return f"old model: {name}", "ok" if seen else "FAILED", "kernel type mismatch" if seen else out[:200]
+
+
+def by_range(want: str, at: int | None) -> str:
+    """The proof of a result of sums_even by the rules for ranges."""
+    before = "(AssumeContext.BeforeU.none.next (AssumeContext.atU_of rfl (r := .ok (.bool true)) kernel_rfl% rfl))"
+    kind, *_ = want.split()
+    if kind == "checked":
+        rule, result, joined = "all_range rfl rfl kernel_rfl%", ".assumptionsChecked", f"checkedU same rfl ({before}.next"
+    else:
+        name, joined = ("fails", "failsU") if kind == "false" else ("faults", "faultsU")
+        rule = f"all_range_{name} {at} rfl rfl (by decide) kernel_rfl% kernel_rfl%"
+        result, joined = f"(.assumption{kind.capitalize()} 1)", f"({joined} same {before}"
+    return f"""theorem root : AssumeU graph model {result} :=
+  {joined} (AssumeContext.atU_of rfl ((evalU_nullary rfl).trans ({rule})) rfl))
+"""
+
+
+def by_first_table() -> str:
+    """The proof that model_2 of car_talk_puzzle is undefined, from the first of its tables."""
+    file = '"graph.json" "model_2" 2'
+    columns = ", ".join(f"column% {file} {i}" for i in range(4))
+    ints = lambda n: "[" + ", ".join(f".int {k}" for k in range(1, n + 1)) + "]"  # noqa: E731
+    return f"""def keep (t : V) : SourceSem.Res V := evalU context.prog 1014 [t] (keep% {file})
+theorem fault : sift keep [{columns}] [] = .fault :=
+  sift_fault (sift_fault (sift_fault (sift_fault (f := keep) (rest := [])
+    (done := (([] ++ [entry% {file} 0 0]) ++ [entry% {file} 1 0]) ++ [entry% {file} 2 0]) kernel_rfl%)))
+theorem breaks : evalU context.prog 1017 [] (.call 2 []) = .fault :=
+  (evalU_nullary rfl).trans (evalU_op_fault (collect_maps_fault (keys := {ints(4)}) (vals := {ints(15)})
+    kernel_rfl% kernel_rfl% kernel_rfl% fault))
+theorem solutions : evalU context.prog 1020 [] (.call 5 []) = .fault :=
+  (evalU_nullary rfl).trans (evalU_op_fault (evalU_collect_fault breaks))
+theorem prints : evalU context.prog budget [] (.call 9 []) = .fault :=
+  (evalU_nullary rfl).trans (evalU_op_fault (evalU_op_fault (evalU_collect_fault solutions)))
+theorem root : AssumeU graph model (.assumptionFault 0) := faultsU same .none (AssumeContext.atU_of rfl prints rfl)
+"""
+
+
+def past(spec: Past) -> list[Row]:
+    name, file, model, edits, want, at = spec
+    d = OUT / re.sub(r"\W+", "_", name)
+    d.mkdir()
+    export(d, file, "old.json")
+    export(d, file, "graph.json", file, edits)
+    kind, _ = search(d, "graph.json", model, "meant")
+    rows = [(f"past: {name}", "ok" if kind == want else "FAILED", kind)]
+    if SPOCK:
+        says = engine(d, file, model)
+        rows.append((f"engine: {name}", "ok" if says == want.split()[0] else "FAILED", says))
+    ranged = file == "sums_even"
+    if ranged or at is not None:
+        text = data(model) + CONTEXT.format(model=model)
+        code, out = lean(d, "Control", text + (by_range(want, at) if ranged else by_first_table()) + "end F0.V11\n")
+        rows += [("", "FAILED", out[:300])] if code else audit(d, "ControlAudit", ["Control"],
+                                                              {"F0.V11.root": "``F0.V11.readA"})
+        rows[-1] = (f"proof: {name}", *rows[-1][1:])
+        if ranged and want != "checked":
+            code, out = lean(d, "Checked", text + by_range("checked", None) + "end F0.V11\n")
+            rows.append((f"no proof that it is true: {name}", "ok" if code and "(kernel)" in out else "FAILED",
+                         "refused by the kernel" if code else "proved"))
+    rows.append(old_model(d, name, model))
     return rows
 
 
 # The modules of the lane that give the claim its meaning.
 MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Step",
-           "V11Refine", "V11Assume"]
+           "V11Refine", "V11AssumeEval", "V11Assume"]
 
 
 def statement() -> list[Row]:
@@ -354,7 +495,7 @@ run_cmd
 
     code, out = check("Statement")
     rows = [("the statement rests on no evidence checker", "ok" if code == 0 else "FAILED", out[:200] or "clean")]
-    for module in ("V11AssumeCert", "V11AssumeSearch", "V11AssumeQuote"):
+    for module in ("V11AssumeCert", "V11AssumeRules", "V11AssumeSearch", "V11AssumeQuote"):
         code, out = check(f"With{module}", f"import {module}\n")
         seen = "the statement rests on" in out and module in out
         rows.append((f"the statement with {module}", "ok" if code and seen else "FAILED",
@@ -371,10 +512,8 @@ def main() -> None:
     (OUT / "Run.lean").write_text("import V11AssumeSearch\ndef main := F0.V11.Search.mainA\n")
     rows = models()
     with ThreadPoolExecutor(6) as pool:
-        proved = [pool.submit(theorems, "V11AssumeControls", "F0.V11.AssumeControls"),
-                  pool.submit(theorems, "V11AssumeTargets", "F0.V11.AssumeTargets"),
-                  pool.submit(soundness), pool.submit(statement)]
-        sources = [pool.submit(changed, s) for s in SOURCES]
+        proved = [*(pool.submit(theorems, *m) for m in MODULES), pool.submit(soundness), pool.submit(statement)]
+        sources = [*(pool.submit(changed, s) for s in SOURCES), *(pool.submit(past, s) for s in PAST)]
         rows += [row for f in sources + proved for row in f.result()]
     with (OUT / "controls.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
