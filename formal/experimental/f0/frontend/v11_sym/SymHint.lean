@@ -34,7 +34,7 @@ instance {α} [Enc α] : Enc (Option α) := ⟨fun | none => .arr #[enc 0] | som
 
 def at_ (i : Nat) (args : List Json) : Json := .arr (enc i :: args).toArray
 
-instance : Enc Bit := ⟨fun | .lit b => at_ 0 [enc b] | .cell i => at_ 1 [enc i]⟩
+instance : Enc Bit := ⟨fun | .lit b => at_ 0 [enc b] | .cell i => at_ 1 [enc i] | .any is => at_ 2 [enc is]⟩
 
 partial def encSv : Sv → Json
   | .val v => at_ 0 [enc v]
@@ -45,7 +45,8 @@ partial def encSv : Sv → Json
   | .pick gs xs => at_ 5 [enc gs, .arr (xs.map encSv).toArray]
 instance : Enc Sv := ⟨encSv⟩
 instance : Enc Atom := ⟨fun a => at_ 0 [enc a.k, enc a.ts]⟩
-instance : Enc Dom := ⟨fun | .fin vs => at_ 0 [enc vs] | .int => at_ 1 [] | .any => at_ 2 []⟩
+instance : Enc Dom := ⟨fun
+  | .fin vs => at_ 0 [enc vs] | .int => at_ 1 [] | .any => at_ 2 [] | .mark i vs => at_ 3 [enc i, enc vs]⟩
 instance : Enc Cube := ⟨fun c => at_ 0 [enc c.doms, enc c.facts]⟩
 instance : Enc Table := ⟨fun | .model => at_ 0 [] | .hint => at_ 1 [] | .steps => at_ 2 []⟩
 instance : Enc Move := ⟨fun
@@ -84,13 +85,13 @@ instance {δ} [Enc δ] : Enc (Cert δ) := ⟨encCert⟩
 instance : Enc Why := ⟨fun
   | .case t => at_ 0 [enc t] | .parts t => at_ 1 [enc t] | .hyp i => at_ 2 [enc i]
   | .same i j cs => at_ 3 [enc i, enc j, enc cs]⟩
-instance : Enc Frame := ⟨fun r => at_ 0 [enc r.table, enc r.f, enc r.doms, enc r.pat, enc r.tree]⟩
+instance : Enc Frame := ⟨fun r => at_ 0 [enc r.table, enc r.f, enc r.doms, enc r.pat, enc r.tree, enc r.facts]⟩
 instance : Enc Land := ⟨fun
   | .keep ls cs ps => at_ 0 [enc ls, enc cs, enc ps]
   | .drop b l r is => at_ 1 [enc b, enc l, enc r, enc is]⟩
 instance : Enc Pick := ⟨fun | .at i => at_ 0 [enc i] | .map is => at_ 1 [enc is]⟩
 instance : Enc Live := ⟨fun | .pick ps => at_ 0 [enc ps] | .terminal w => at_ 1 [enc w]⟩
-instance : Enc Own := ⟨fun o => at_ 0 [enc o.range, enc o.invs, enc o.live]⟩
+instance : Enc Own := ⟨fun | .range t => at_ 0 [enc t] | .live t => at_ 1 [enc t] | .inv w => at_ 2 [enc w]⟩
 instance : Enc StepCert := ⟨fun t =>
   at_ 0 [enc t.frames, enc t.run, enc t.subs, enc t.own, enc t.ownSubs]⟩
 instance : Enc Keep := ⟨fun | .same => at_ 0 [] | .all ts => at_ 1 [enc ts]⟩
@@ -256,6 +257,10 @@ partial def skeleton (env : Env) (cap span seq : Nat) (t : Ty) (sample : V) (nam
   | .seq e, _ => match seq, valuesOf env cap e with
     | n + 1, some us => do
       let gs ← (List.range (n + 1)).mapM fun i => bit s!"{name} has {i}"
+      -- The elements that are there come first.
+      for (g, h) in gs.zip (gs.drop 1) do
+        if let (.cell i, .cell j) := (g, h) then
+          modify fun s => { s with facts := s.facts.push ⟨0, [(-1, i), (1, j)]⟩ }
       pure (.pick gs (← (List.range (n + 1)).mapM fun i => newCell (.fin us) s!"{name}[{i}]"))
     | _, _ => flat ()
   | _, _ => flat ()
@@ -289,9 +294,9 @@ partial def faulty (ev : Cube → Sr) (left : Nat) (c : Cube) : Bool × Nat :=
     if bad then (bad, n) else faulty ev n c
   match (ev c).bind (Sv.truth c) with
   | .ok _ => (false, left - 1)
-  | .need (.split i) => match nth c.doms i with
-    | some (.fin vs) => both (vs.map (c.fix i))
-    | _ => (true, 0)
+  | .need (.split i) | .need (.mark i _) => match c.casesOf i with
+    | some ds => both (ds.map (·.2))
+    | none => (true, 0)
   | .need (.ask a) => both [c.know a, c.know a.neg]
   | _ => (true, 0)
 
@@ -380,9 +385,140 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
       let downs := withI.filter fun r => r.ts.any fun (a, j) => j == i && a < 0
       eliminate (rest ++ ups.flatMap fun p => downs.filterMap fun q => p.join q i)
 
+/-- Numbers `y ≥ 0` with `rows · y = rhs`, where no `rhs` is negative: the first phase of the simplex method, with
+Bland's rule. The columns after the first `n` are the artificial ones. -/
+partial def nonneg (n : Nat) (rows : Array (Array Rat)) (rhs : Array Rat) : Option (Array Rat) :=
+  let m := rows.size
+  -- The last row is what is left of the artificial ones, to be made 0.
+  let cost := (List.range n).toArray.map fun j => rows.foldl (fun s r => s + r[j]!) 0
+  let rec go (rows : Array (Array Rat)) (rhs : Array Rat) (cost : Array Rat) (total : Rat) (basis : Array Nat) :
+      Option (Array Rat) :=
+    if total == 0 then
+      some ((basis.zip rhs).foldl (fun y (j, b) => if j < n then y.set! j b else y) (Array.replicate n 0))
+    else match cost.findIdx? (· > 0) with
+    | none => none
+    | some j =>
+      let best := (List.range m).foldl (init := (none : Option (Rat × Nat × Nat))) fun best (i : Nat) =>
+        let a : Rat := (rows[i]!)[j]!
+        if a ≤ 0 then best else
+        let q : Rat := rhs[i]! / a
+        match best with
+        | some (p, b, _) => if q < p || q == p && basis[i]! < b then some (q, basis[i]!, i) else best
+        | none => some (q, basis[i]!, i)
+      match best with
+      | none => none
+      | some (q, _, i) =>
+        let a := (rows[i]!)[j]!
+        let pivot := (rows[i]!).map (· / a)
+        let less := fun (f : Rat) (r : Array Rat) => if f == 0 then r else r.mapIdx fun k x =>
+          let p := pivot[k]!
+          if p == 0 then x else x - f * p
+        let rows' := rows.mapIdx fun k r => if k == i then pivot else less r[j]! r
+        let rhs' := rhs.mapIdx fun k b => if k == i then q else b - (rows[k]!)[j]! * q
+        go rows' rhs' (less cost[j]! cost) (total - cost[j]! * q) (basis.set! i j)
+  go rows rhs cost (rhs.foldl (· + ·) 0) ((List.range m).toArray.map (n + ·))
+
+/-- The columns that such numbers use, found with floating point numbers. Each row ends with its right-hand side. -/
+def support (n : Nat) (rows : Array FloatArray) : Option (List Nat) := Id.run do
+  let less := fun (f : Float) (p r : FloatArray) => Id.run do
+    let mut r := r
+    for k in [0:n + 1] do r := r.set! k (r.get! k - f * p.get! k)
+    return r
+  let mut rows := rows
+  let mut basis := (List.range rows.size).toArray.map (n + ·)
+  let mut cost := rows.foldl (less (-1)) (FloatArray.mk (Array.replicate (n + 1) 0))
+  for turn in [0:2000] do
+    if cost.get! n < 1e-7 then
+      return some ((List.range rows.size).filterMap fun i =>
+        if basis[i]! < n && (rows[i]!).get! n > 1e-9 then some basis[i]! else none)
+    -- The steepest column, and after a while the first, which cannot go round in circles.
+    let mut col := n
+    let mut top := 1e-9
+    for j in [0:n] do
+      if cost.get! j > top then
+        col := j
+        if turn > 300 then break
+        top := cost.get! j
+    if col == n then return none
+    let mut row := rows.size
+    let mut low := 0.0
+    for i in [0:rows.size] do
+      let a := (rows[i]!).get! col
+      if a > 1e-9 then
+        let q := (rows[i]!).get! n / a
+        if row == rows.size || q < low || q == low && basis[i]! < basis[row]! then
+          row := i
+          low := q
+    if row == rows.size then return none
+    let pivot := less (1 - 1 / (rows[row]!).get! col) rows[row]! rows[row]!
+    for i in [0:rows.size] do
+      let r := rows[i]!
+      let f := r.get! col
+      if i != row && f != 0 then
+        rows := rows.set! i default
+        rows := rows.set! i (less f pivot r)
+    rows := rows.set! row pivot
+    cost := less (cost.get! col) pivot cost
+    basis := basis.set! row col
+  return none
+
+/-- What weights of the facts have to satisfy to show that there is no solution, where cells have marks: rows that
+end with their right-hand side, and how many columns there are before that. The marks of one cell count together,
+so each value of the cell gives a bound on what the weighted facts say there. -/
+def system (c : Cube) (facts : Array Atom) : Nat × List (Array Int) :=
+  let n := facts.size
+  let cells := (facts.toList.flatMap fun f => f.ts.map (·.2)).eraseDups
+  let coef := fun (f : Atom) (i : Nat) => ((f.ts.find? (·.2 == i)).map (·.1)).getD 0
+  let free := cells.filter fun i => match nth c.doms i with
+    | some .int => true
+    | _ => false
+  -- For each group of cells that vary together, what the facts have at each value.
+  let plain := cells.filterMap fun i => match nth c.doms i with
+    | some (.fin vs) => some (vs.map fun v => facts.map fun f => coef f i * num v)
+    | _ => none
+  let marks := cells.filterMap fun i => match nth c.doms i with
+    | some (.mark j vs) => some (i, j, vs)
+    | _ => none
+  let marked := (marks.map (·.2.1)).eraseDups.filterMap fun j => match nth c.doms j with
+    | some (.fin us) =>
+      let own := marks.filter (·.2.1 == j)
+      some (us.map fun u => facts.map fun f =>
+        own.foldl (fun (s : Int) (i, _, vs) => if F0.V11.mem u vs then s + coef f i else s) 0)
+    | _ => none
+  let groups := (plain ++ marked).map (·.eraseDups)
+  let g := groups.length
+  let lines := groups.zipIdx.flatMap fun (vs, k) => vs.map fun v => (k, v)
+  -- The weights, the bound of each group as a difference, and what each value leaves over.
+  let width := n + 2 * g + lines.length
+  let weights := fun (v : Array Int) => v.zipIdx.foldl (fun r (a, i) => r.set! i a) (Array.replicate (width + 1) 0)
+  let rows := free.map (fun i => weights (facts.map (coef · i))) ++
+    lines.zipIdx.map (fun ((k, v), l) =>
+      ((weights v).set! (n + 2 * k) (-1)).set! (n + 2 * k + 1) 1 |>.set! (n + 2 * g + l) (-1))
+  let one := (List.range g).foldl (fun r k => (r.set! (n + 2 * k) 1).set! (n + 2 * k + 1) (-1)) (weights (facts.map (·.k)))
+  (width, rows ++ [one.set! width 1])
+
+/-- Weights that show the facts to have no solution, where cells have marks. Floating point numbers say which facts
+it takes, and the weights of those are exact. A fact that a cell is above the least integer of the machine, or below
+the greatest, is left out, and one that it is beyond them counts as a smaller bound. -/
+def contradictionBy (c : Cube) : Option (List Nat) := do
+  let facts := (c.facts.zipIdx.filterMap fun (f, i) => if f.k ≤ -2 ^ 32 then none else
+    some ({ f with k := min f.k (2 ^ 20) }, i)).toArray
+  let (width, rows) := system c (facts.map (·.1))
+  let cols ← support width (rows.toArray.map fun r => FloatArray.mk (r.map Float.ofInt))
+  let used := (List.range facts.size).filter cols.contains |>.toArray.filterMap fun i => facts[i]?
+  let (width, rows) := system c (used.map (·.1))
+  let y ← nonneg width (rows.toArray.map fun r => (r.extract 0 width).map fun (a : Int) => (a : Rat))
+    (rows.toArray.map fun r => ((r[width]! : Int) : Rat))
+  let ws := (y.toList.take used.size).zip (used.toList.map (·.2))
+  let scale := ws.foldl (fun (l : Nat) (w, _) => Nat.lcm l w.den) 1
+  some ((List.range c.facts.length).map fun i => match ws.find? (·.2 == i) with
+    | some (w, _) => (w * (scale : Rat)).num.toNat
+    | none => 0)
+
 /-- Weights that show the facts to have no solution. -/
 def contradiction (c : Cube) : Option (List Nat) :=
   if c.facts.isEmpty then none else
+  if c.doms.any (fun | .mark .. => true | _ => false) then (contradictionBy c).filter c.refutes else
   let n := c.facts.length
   let rows := c.facts.zipIdx.map fun (f, i) => Row.mk f.k f.ts ((List.range n).map fun j => if i == j then 1 else 0)
   let cells := (c.facts.flatMap fun f => f.ts.map (·.2)).eraseDups
@@ -398,10 +534,12 @@ def contradiction (c : Cube) : Option (List Nat) :=
 def moveOf : Want → Option Move
   | .split i => some (.split i)
   | .ask a => some (.ask a)
+  | .mark i _ => some (.split i)
   | .stuck => none
 
 def sameWant : Want → Want → Bool
   | .split i, .split j => i == j
+  | .mark i _, .mark j _ => i == j
   | .ask a, .ask b => a.k == b.k && sameTerms a.ts b.ts
   | _, _ => false
 
@@ -433,7 +571,7 @@ structure Job where
   /-- The first branch that could not be closed. -/
   failed : IO.Ref (Option (Json × Ctx))
 
-instance : Inhabited Own := ⟨⟨.leaf (), [], .leaf (.pick [])⟩⟩
+instance : Inhabited Own := ⟨.range (.leaf ())⟩
 instance {α} : Inhabited (Case α) := ⟨.move (.split 0) []⟩
 instance {δ} : Inhabited (Cert δ) := ⟨.off⟩
 instance : Inhabited Total := ⟨.leaf⟩
@@ -516,6 +654,10 @@ partial def refute (left : IO.Ref Nat) (x : Ctx) : Make (Option (Case Empty)) :=
   return some (.move m out.reverse)
 
 def close (x : Ctx) : Make (Option (Case Empty)) := do refute (← IO.mkRef (← job).limit) x
+
+partial def _root_.F0.V11.Sym.Case.map {α β} (f : α → β) : Case α → Case β
+  | .leaf a => .leaf (f a)
+  | .move m kids => .move m (kids.map (Case.map f))
 
 partial def _root_.F0.V11.Sym.Case.into {α} : Case Empty → Case α
   | .move m kids => .move m (kids.map Case.into)
@@ -641,6 +783,12 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
 
 /-! ## Predicates of a state -/
 
+/-- The cell, and the one that it asks about if it is a mark. -/
+def withSource (c : Cube) (i : Nat) : List Nat :=
+  match nth c.doms i with
+  | some (.mark j _) => [i, j]
+  | _ => [i]
+
 /-- A predicate decided once and for all, with every cell it does not read left open. -/
 partial def frameOf (tb : Table) (f : Nat) : Make (Option Frame) := do
   let j ← job
@@ -660,20 +808,25 @@ partial def frameOf (tb : Table) (f : Nat) : Make (Option Frame) := do
       | none => return none
       | some m =>
         reads.modify ((match m with
-          | .split i => [i]
-          | .ask a => a.ts.map (·.2)
+          | .split i => withSource x.cube i
+          | .ask a => a.ts.flatMap fun t => withSource x.cube t.2
           | _ => []) ++ ·)
         let mut out := []
         for y in m.cases T x do
-          let some t ← go left reads y | return none
+          let t ← if let some d := (contradiction y.cube).map Move.absurd then pure (.move d []) else
+            let some t ← go left reads y | return none
+            pure t
           out := t :: out
         return some (.move m out.reverse)
     | _ => return none
   let reads ← IO.mkRef []
-  let some tree ← go (← IO.mkRef 3000) reads ⟨⟨j.h.cube.doms, []⟩, []⟩ | return none
+  let some _ ← go (← IO.mkRef 3000) reads ⟨⟨j.h.cube.doms, []⟩, []⟩ | return none
+  -- Again with the facts that are only about cells that it reads, which can rule out cases.
   let read ← reads.get
   let doms := j.h.cube.doms.zipIdx.map fun (d, i) => if read.contains i then d else .any
-  let r : Frame := ⟨tb, f, doms, j.h.shape, tree⟩
+  let facts := j.h.cube.facts.filter fun a => a.ts.all fun t => read.contains t.2
+  let some tree ← go (← IO.mkRef 3000) reads ⟨⟨doms, facts⟩, []⟩ | return none
+  let r : Frame := ⟨tb, f, doms, j.h.shape, tree, facts⟩
   return if r.decides T then some r else none
 
 def frameAt (tb : Table) (f place : Nat) : Make (Option Nat) := do
@@ -786,9 +939,11 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
   | .pick gs xs =>
     let put := fun (σ : Array (Option Sv)) (g : Bit) (s : Sv) => match g with
       | .cell i => σ.set! i (some s)
-      | .lit _ => σ
+      | .lit _ | .any _ => σ
     if xs.all fun | .val _ => true | _ => false then match s.setOf c with
-      | some (hs, ws) => .ok ((gs.zip xs).foldl (init := σ) fun σ (g, x) => match x with
+      | some (hs, ws) => match hs.find? (fun | .any _ => true | _ => false) with
+       | some h => Bit.ask c h
+       | none => .ok ((gs.zip xs).foldl (init := σ) fun σ (g, x) => match x with
         | .val u => put σ g (bitOf u hs ws).sv
         | _ => σ)
       | none => undecided c [s]
@@ -799,6 +954,16 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
           | .cell i => σ.set! i (some s)
           | _ => σ)
       | none => undecided c [s]
+
+/-- A term for each cell of the skeleton. An element that is not there may be any, and a mark says what the term
+for its cell says. `none` if there is no term for that. -/
+def seating (c : Cube) (doms : List Dom) (σ : Array (Option Sv)) : List (Option Sv) :=
+  let own := (σ.toList.zip doms).map fun (s, d) => s.getD (match d with
+    | .fin (v :: _) => .val v
+    | _ => .val (.bool false))
+  (own.zip doms).map fun (s, d) => match d with
+    | .mark i vs => (own[i]?).bind (c.marks · vs)
+    | _ => some s
 
 /-- What to do with a state in this context. `first` is the place of a predicate that failed before. -/
 partial def landing (x : Ctx) (s : Sv) : Make Landing := do
@@ -847,12 +1012,15 @@ partial def landing (x : Ctx) (s : Sv) : Make Landing := do
   | .need w => branch w "shape"
   | .fault => closed "the state does not fit the skeleton"
   | .ok σ =>
-    -- An element that is not there may be any.
-    let cells := (σ.toList.zip j.h.cube.doms).map fun (s, d) => s.getD (match d with
-      | .fin (v :: _) => .val v
-      | _ => .val (.bool false))
+    let seats := seating x.cube j.h.cube.doms σ
+    let cells := seats.map (·.getD (.val (.bool false)))
+    for (d, s) in j.h.cube.doms.zip seats do
+      if let (.mark i _, none) := (d, s) then
+        match frees x.cube [cells[i]?.getD (.val (.bool false))] with
+        | some i => return ← branch (.split i) "mark"
+        | none => stop "a mark has no term" x
     for (d, s) in j.h.cube.doms.zip cells do
-      unless x.cube.inDom d s do
+      unless x.cube.inDom cells d s do
         match frees x.cube [s] with
         | some i => return ← branch (.split i) "domain"
         | none => match d, s.form x.cube with
@@ -1097,6 +1265,27 @@ partial def path (p : Prog) (c : Cube) (wants : IO.Ref (List Want)) (left : IO.R
     | none => pure none
   | .unused => pure none
 
+/-- Every value of cell `i` has a successor or is impossible. If not, what the paths lack beside that cell. -/
+def settled (x : Ctx) (i : Nat) : Make (Except (List Want) (Case Live)) := do
+  let j ← job
+  let p := j.c.base
+  let mut out := []
+  let mut lacks := []
+  let mut all := true
+  for y in (Move.split i).cases j.T x do
+    if let some d ← dead y then
+      out := .move d [] :: out
+      continue
+    let wants ← IO.mkRef []
+    let found ← path p.prog y.cube wants (← IO.mkRef 100000) (fun _ => true) [] budget [j.h.shape]
+      (.call p.next [.var 0])
+    match found with
+    | some ps => out := .leaf (.pick ps) :: out
+    | none =>
+      all := false
+      lacks := lacks ++ (← wants.get)
+  return if all then .ok (.move (.split i) out.reverse) else .error lacks
+
 /-- Every case has a successor, or `terminal` holds there. -/
 partial def living (x : Ctx) : Make (Case Live) := do
   let j ← job
@@ -1110,6 +1299,32 @@ partial def living (x : Ctx) : Make (Case Live) := do
     | .ok true => return .leaf (.terminal (.case (.leaf ())))
     | .need w => wants.modify (· ++ [w])
     | _ => pure ()
+  -- Where cells have marks, ask of one cell after the other whether it is among values that all have a
+  -- successor. If there is no such mark, first ask what the paths lack beside these cells.
+  let mut asked := []
+  for w in ← wants.get do
+    let .split i := w | continue
+    for (d, k) in x.cube.doms.zipIdx do
+      let .mark s _ := d | continue
+      if s != i || (x.cube.value k).isSome then continue
+      let some [yes, no] := (Move.split k).open j.T x | continue
+      if (← dead yes).isSome then continue
+      match ← settled yes i with
+      | .ok t =>
+        let rest ← match ← dead no with
+          | some d => pure (.move d [])
+          | none => living no
+        return .move (.split k) [t, rest]
+      | .error ws => asked := asked ++ ws
+  let others := asked.filterMap fun w => match w with
+    | .split i => match nth x.cube.doms i with
+      | some (.fin vs) => if vs.length ≤ 2 then moveOf w else none
+      | _ => none
+    | w => moveOf w
+  if let some m := often others then
+    return .move m (← (m.cases j.T x).mapM fun y => do match ← dead y with
+      | some d => pure (.move d [])
+      | none => living y)
   let mut best : Option (Nat × Move × List (Ctx × Option Move)) := none
   for w in ← wants.get do
     let some m := moveOf w | continue
@@ -1132,33 +1347,39 @@ def Live.asks : Live → List Move
   | .pick _ => []
   | .terminal w => Why.asks w
 
-def Own.weight (o : Own) : Nat :=
-  Case.weight (fun _ => 3) o.range + (o.invs.map Why.weight).sum + Case.weight Live.weight o.live
+def Own.weight : Own → Nat
+  | .range t => Case.weight (fun _ => 3) t
+  | .live t => Case.weight Live.weight t
+  | .inv w => Why.weight w
 
-/-- What the state of the hint owes by itself, in cases if that is too much for one theorem. -/
-partial def owning (x : Ctx) : Make (Case Own) := do
+/-- An invariant of the model, in cases if the whole is too much for one theorem. -/
+partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   let j ← job
-  let p := j.c.base
-  let s := j.h.shape
-  let range ← if p.bounded then
-      let some t ← casesUpTo j.limit (fun c => sWithin p.prog.defs c typeDepth p.state s) x
-        | stop "the range check" x
-      pure t
-    else pure (.leaf ())
-  let invs ← p.invariants.mapM fun f => do
-    let some w ← whyTrue x .model f s none none | stop s!"invariant {f} does not follow" x
-    pure w
-  let live ← if p.deadlock then living x else pure (.leaf (.pick []))
-  let own : Own := ⟨range, invs, live⟩
-  if Own.weight own ≤ j.piece then return .leaf own
-  let some m := often (Case.asks (fun _ => []) range ++ invs.flatMap Why.asks ++ Case.asks Live.asks live)
-    | return .leaf own
+  let some w ← whyTrue x .model f j.h.shape none none | stop s!"invariant {f} does not follow" x
+  if let .case t := w then return t.map fun _ => .inv (.case (.leaf ()))
+  if Why.weight w ≤ j.piece then return .leaf (.inv w)
+  let some m := often (Why.asks w) | return .leaf (.inv w)
   let ys := m.cases j.T x
-  if ys.length < 2 then return .leaf own
+  if ys.length < 2 then return .leaf (.inv w)
   .move m <$> ys.mapM fun y => do
     match ← dead y with
     | some d => pure (.move d [])
-    | none => owning y
+    | none => owningOne f y
+
+/-- What the state of the hint owes by itself, in the order of `duties`. -/
+def owning (x : Ctx) : Make (List (Case Own)) := do
+  let j ← job
+  let p := j.c.base
+  let range ← if p.bounded then
+      let some t ← casesUpTo j.limit (fun c => sWithin p.prog.defs c typeDepth p.state j.h.shape) x
+        | stop "the range check" x
+      pure t
+    else pure (.leaf ())
+  let live ← if p.deadlock then living x else pure (.leaf (.pick []))
+  let invs ← p.invariants.mapM (owningOne · x)
+  let all := range.map (fun _ => .range (.leaf ())) :: live.map (.live ∘ .leaf) :: invs
+  if j.log then (← IO.getStderr).putStrLn s!"own: {all.map (Case.weight Own.weight)}"
+  pure all
 
 /-! ## Pieces
 
@@ -1245,6 +1466,8 @@ structure Options where
   edges : Option Nat := none
   /-- Most values of an integer cell that are taken one by one, where an operator has no rule. -/
   pin : Nat := 0
+  /-- Most marks. Without them a count of unknown cells splits every one of them. -/
+  marks : Nat := 0
 
 /-- The first state that `init` gives within the constraints, and its path. -/
 def firstStart (c : Context) (init : Nat) : IO (List Pick × V) := do
@@ -1258,10 +1481,35 @@ def firstStart (c : Context) (init : Nat) : IO (List Pick × V) := do
     | throw (.userError "init: the path was refused")
   pure (ps, v)
 
+/-- The first mark that an evaluation lacks, in the first `left` cases. A cell that a case has narrowed is no
+measure of which values the mark is about. -/
+partial def lacking (ev : Cube → Sx Bool) (whole : Cube) (left : Nat) (c : Cube) : Option (Nat × List V) × Nat :=
+  if left == 0 then (none, 0) else
+  let each := fun (cs : List Cube) => cs.foldl (init := (none, left - 1)) fun (found, n) c =>
+    if found.isSome then (found, n) else lacking ev whole n c
+  let size := fun (c : Cube) (i : Nat) => match nth c.doms i with
+    | some (.fin vs) => vs.length
+    | _ => 0
+  match ev c with
+  | .need (.mark i vs) => if size c i == size whole i then (some (i, vs), left) else
+      each (((c.casesOf i).getD []).map (·.2))
+  | .need (.split i) => each (((c.casesOf i).getD []).map (·.2))
+  | .need (.ask a) => each [c.know a, c.know a.neg]
+  | _ => (none, left - 1)
+
+/-- The cube with the marks that these evaluations ask for. -/
+partial def marking (most : Nat) (evs : List (Cube → Sx Bool)) (c : Cube) : Cube :=
+  match most with
+  | 0 => c
+  | n + 1 => match evs.findSome? fun ev => (lacking ev c 3000 c).1 with
+    | some (i, vs) => marking n evs { c with doms := c.doms ++ [.mark i vs] }
+    | none => c
+
 /-- The model's functions, one more for each conjunct of the hint's invariants, and the facts among
 them. A conjunct that holds in every state of the skeleton is left out. -/
-def hintOf (q : Program) (shape : Sv) (sk : Skeleton) : Hint × List String × List (Nat × Nat) := Id.run do
-  let mut cube : Cube := ⟨sk.doms.toList, sk.facts.toList⟩
+def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × List String × List (Nat × Nat) := Id.run do
+  let truth := fun (e : Core) (c : Cube) => (sev q.prog c budget [shape] e).bind (Sv.truth c)
+  let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0])) ⟨sk.doms.toList, sk.facts.toList⟩
   let mut funcs := q.prog.funcs
   let mut preds := []
   let mut labels := []
@@ -1272,7 +1520,8 @@ def hintOf (q : Program) (shape : Sv) (sk : Skeleton) : Hint × List String × L
       let text := (encCore e).compress
       if seen.contains text then continue
       seen := text :: seen
-      let ev := fun (c : Cube) => (sev q.prog c budget [shape] e).bind (Sv.truth c)
+      let ev := truth e
+      cube := marking (marks - (cube.doms.length - sk.doms.size)) [ev] cube
       match bounds cube ev with
       | some [] => pure ()
       | some fs => cube := { cube with facts := cube.facts ++ fs }
@@ -1281,6 +1530,9 @@ def hintOf (q : Program) (shape : Sv) (sk : Skeleton) : Hint × List String × L
         labels := labels ++ [s!"{f}: {text.take 1200}"]
         from_ := from_ ++ [(nth, clause)]
         funcs := funcs ++ [e]
+  -- What the model itself asserts has to follow, so its own counts need their marks too.
+  let owed := p.invariants.map fun f => fun (c : Cube) => (sev p.prog c budget [shape] (.call f [.var 0])).bind (Sv.truth c)
+  cube := marking (marks - (cube.doms.length - sk.doms.size)) owed cube
   ({ shape, cube, q := { q.prog with funcs }, preds }, labels, from_)
 
 def stubOf (g : Graph) (m : String) : IO Context :=
@@ -1303,6 +1555,7 @@ def Options.read (o : Options) (text : String) : Except String Options := do
   | "piece" => pure { o with piece := n }
   | "edges" => pure { o with edges := some n }
   | "pin" => pure { o with pin := n }
+  | "marks" => pure { o with marks := n }
   | _ => throw text
 
 /-! ## Diagnostics
@@ -1326,7 +1579,7 @@ partial def assignments (left : IO.Ref Nat) (x : Ctx) (visit : (Nat → V) → M
     return false
   if let some m := want then return ← next m
   -- The hypotheses hold. What is still open are cells that they do not read.
-  let open_ := x.cube.doms.zipIdx.find? fun (d, _) => match d with | .fin [_] => false | _ => true
+  let open_ := x.cube.doms.zipIdx.find? fun (d, _) => match d with | .fin [_] | .mark .. => false | _ => true
   match open_ with
   | none =>
     let value := fun i => (x.cube.value i).getD (.bool false)
@@ -1345,9 +1598,7 @@ def breaks (j : Job) (v : V) : Option (Option Nat) :=
   let nil : Cube := ⟨[], []⟩
   let seated := match fitting nil j.h.shape (.val v) (Array.replicate j.h.cube.doms.length none) with
     | .ok σ =>
-      let cells := (σ.toList.zip j.h.cube.doms).map fun (s, d) => s.getD (match d with
-        | .fin (v :: _) => .val v
-        | _ => .val (.bool false))
+      let cells := (seating nil j.h.cube.doms σ).map (·.getD (.val (.bool false)))
       nil.seats cells j.h.cube && nil.fits cells j.h.shape (.val v)
     | _ => false
   if !seated then some none else
@@ -1388,7 +1639,7 @@ def report (j : Job) (places : List (Nat × Nat)) (branch : Json) (x : Ctx) : IO
   let cti := match ← found.get with
     | none => Json.null
     | some (value, v, why, p, w) => Json.mkObj [("why", why), ("breaks", from_ p), ("state", enc v),
-        ("values", enc ((List.range j.names.size).map fun i => Sv.val (value i))),
+        ("values", enc ((List.range j.h.cube.doms.length).map fun i => Sv.val (value i))),
         ("successor", (w.map enc).getD .null),
         ("cells", .mkObj (j.names.toList.zipIdx.map fun (n, i) => (n, enc (value i))))]
   let place := match branch.getObjVal? "predicate" with
@@ -1412,7 +1663,7 @@ def main (args : List String) : IO UInt32 := do
   let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq t v "s").run {} with
     | .ok r => pure r
     | .error e => throw (.userError e)
-  let (h, labels, places) := hintOf q.base shape sk
+  let (h, labels, places) := hintOf c.base q.base shape sk opts.marks
   let judged ← match opts.edges, judgedOf g model with
     | none, _ => pure none
     | some n, .ok e => if e.setting.position == n then pure (some e) else
@@ -1431,6 +1682,7 @@ def main (args : List String) : IO UInt32 := do
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
   let guarded := fun {α : Type} (j : Job) (m : Make α) => (try m.run j catch e => do
     if let some (branch, x) ← failed.get then
+      if opts.log > 0 then (← IO.getStderr).putStrLn s!"failed {branch.pretty}"
       IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
     throw e : IO α)
   let first ← start_ "start"
@@ -1460,7 +1712,7 @@ def main (args : List String) : IO UInt32 := do
         ("edges", enc (⟨run, subs⟩ : EdgeCert)), ("edgeParts", enc edgeParts)]
   let frames ← second.frames.get
   let (run, subs, stepParts) := inPieces Land.weight opts.piece run
-  let (own, ownSubs, ownParts) := inPieces Own.weight opts.piece (ownCases own)
+  let (own, ownSubs, ownParts) := inPieces Own.weight opts.piece (.arms (own.map ownCases))
   let (start, startSubs, startParts) := inPieces Land.weight opts.piece start
   let step : StepCert := ⟨frames.toList, run, subs, own, ownSubs⟩
   IO.println s!"proved\t{(← IO.monoMsNow) - begin_}"

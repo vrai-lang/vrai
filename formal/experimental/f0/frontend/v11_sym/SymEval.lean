@@ -44,11 +44,21 @@ def Bit.boolean (c : Cube) : Bit → Bool
   | .lit _ => true
   | .cell i => match nth c.doms i with
     | some (.fin vs) => vs.all aBool
+    | some (.mark ..) => true
     | _ => false
+  | .any _ => false
 
+/-- The term of a bit that is `boolean`. -/
 def Bit.sv : Bit → Sv
   | .lit b => .val (.bool b)
   | .cell i => .cell i
+  | .any _ => .val (.bool false)
+
+/-- Ask for the first cell of the bit that is not known. -/
+def Bit.ask {α} (c : Cube) (g : Bit) : Sx α :=
+  match g.free c with
+  | some i => .need (.split i)
+  | none => .need .stuck
 
 /-- A decided bit as a literal. -/
 def Bit.now (c : Cube) (g : Bit) : Bit :=
@@ -88,17 +98,21 @@ def Bit.or (c : Cube) : Bit → Bit → Sx Bit
   | .lit false, b => .ok b
   | a, .lit false => .ok a
   | .cell i, .cell j => if Nat.beq i j then .ok (.cell i) else undecided c [.cell i]
+  | .any is, _ | _, .any is => Bit.ask c (.any is)
 
 def Bit.butNot (c : Cube) : Bit → Bit → Sx Bit
   | .lit false, _ | _, .lit true => .ok (.lit false)
   | a, .lit false => .ok a
   | .lit true, .cell j => undecided c [.cell j]
   | .cell i, .cell j => if Nat.beq i j then .ok (.lit false) else undecided c [.cell j]
+  | .any is, _ | _, .any is => Bit.ask c (.any is)
 
 def Bit.eq (c : Cube) : Bit → Bit → Sx Bool
   | .lit a, .lit b => .ok (match a, b with | true, true | false, false => true | _, _ => false)
   | .cell i, .cell j => if Nat.beq i j then .ok true else undecided c [.cell i]
   | .cell i, _ | _, .cell i => undecided c [.cell i]
+  | .any is, _ => Bit.ask c (.any is)
+  | _, .any is => Bit.ask c (.any is)
 
 def bitsBy (f : V → Sx Bit) : List V → Sx (List Bit)
   | [] => .ok []
@@ -152,7 +166,7 @@ def Cube.sameForm (c : Cube) (a b : Sv) : Sx Bool :=
 
 def Cube.cellIs (c : Cube) (i : Nat) (w : V) : Sx Bool :=
   match nth c.doms i with
-  | some (.fin vs) => if mem w vs then .need (.split i) else .ok false
+  | some (.fin vs) => if mem w vs then .need (.split ((c.markOf i [w]).getD i)) else .ok false
   | _ => c.sameForm (.cell i) (.val w)
 
 def Sv.isPick : Sv → Bool
@@ -257,16 +271,38 @@ def sSum (c : Cube) : List Sv → Sr
     | none => gen c .sum [a]
   | ss => gen c .sum ss
 
+/-- How many elements a `pick` has: one for each bit that is set. -/
+def countBits (c : Cube) : List Bit → List Sv → Option Atom
+  | g :: gs, _ :: xs => match countBits c gs xs with
+    | some a => match g.now c with
+      | .lit true => some (a.add (.const 1))
+      | .lit false => some a
+      | .cell i => if (Bit.cell i).boolean c then some (a.add ⟨0, [(1, i)]⟩) else none
+      | .any _ => none
+    | none => none
+  | _, _ => some (.const 0)
+
 def sLen (c : Cube) : List Sv → Sr
   | [a] => match a.elems c with
     | some ss => .ok (.val (.int (Int.ofNat ss.length)))
-    | none => gen c .len [a]
+    | none => match a.head c with
+      | .pick gs xs => match countBits c gs xs with
+        | some n => .ok n.term
+        | none => gen c .len [a]
+      | _ => gen c .len [a]
   | ss => gen c .len ss
+
+/-- One of these elements is there. -/
+def anyThere (c : Cube) : List Bit → List Sv → Bool
+  | g :: gs, _ :: xs => (match g.known c with | some true => true | _ => false) || anyThere c gs xs
+  | _, _ => false
 
 def sIsEmpty (c : Cube) : List Sv → Sr
   | [a] => match a.elems c with
     | some ss => .ok (bool ss.isEmpty)
-    | none => gen c .isEmpty [a]
+    | none => match a.head c with
+      | .pick gs xs => if anyThere c gs xs then .ok (bool false) else gen c .isEmpty [a]
+      | _ => gen c .isEmpty [a]
   | ss => gen c .isEmpty ss
 
 /-- One known equal element decides, and so do differences from all of them. -/
@@ -280,15 +316,102 @@ def anySame (f : Sv → Sx Bool) : List Sv → Sx Bool
       | .ok true => .ok true
       | _ => .need w
 
+/-- Whether a cell holds one of some known values. -/
+def Sv.memberOf (c : Cube) (x a : Sv) : Option Sv :=
+  match x.head c with
+  | .cell i => match a.known c with
+    | some (.list vs) => c.member i vs
+    | _ => none
+  | _ => none
+
 def sMem (c : Cube) : List Sv → Sr
-  | [x, a] => match a.elems c with
-    | some ss => (anySame (c.same sameDepth x) ss).bind fun b => .ok (bool b)
-    | none => match x.known c, a.setOf c with
-      | some u, some (gs, us) =>
-        let b := bitOf u gs us
-        if b.boolean c then .ok b.sv else gen c .mem [x, a]
-      | _, _ => gen c .mem [x, a]
+  | [x, a] => match x.memberOf c a with
+    | some s => .ok s
+    | none => match a.elems c with
+      | some ss => (anySame (c.same sameDepth x) ss).bind fun b => .ok (bool b)
+      | none => match x.known c, a.setOf c with
+        | some u, some (gs, us) => match bitOf u gs us with
+          | .any is => Bit.ask c (.any is)
+          | b => if b.boolean c then .ok b.sv else gen c .mem [x, a]
+        | _, _ => gen c .mem [x, a]
   | ss => gen c .mem ss
+
+/-! ### Elements that may be there
+
+A list with a bit for each element that it can have. A set of unknown cells becomes such a list over the
+values that the cells can have, with one mark for each cell and value. -/
+
+abbrev Item := Bit × Sv
+
+def Sv.items (c : Cube) (s : Sv) : Option (List Item) :=
+  match s.elems c with
+  | some ss => some (ss.map fun s => (.lit true, s))
+  | none => match s.head c with
+    | .pick gs xs => some ((gs.map (Bit.now c)).zip xs)
+    | _ => none
+
+def itemsSv (xs : List Item) : Sv :=
+  if xs.all fun x => (match x.1 with | .lit true => true | _ => false) then .list (xs.map (·.2)) else
+    .pick (xs.map (·.1)) (xs.map (·.2))
+
+/-- The values that a term can have, if they are listed. -/
+def Sv.range (c : Cube) (s : Sv) : Option (List V) :=
+  match s.known c with
+  | some v => some [v]
+  | none => match s.head c with
+    | .cell i => match nth c.doms i with
+      | some (.fin vs) => some vs
+      | _ => none
+    | _ => none
+
+def ranges (c : Cube) : List Item → Option (List V)
+  | [] => some []
+  | x :: xs => match x.2.range c, ranges c xs with
+    | some us, some vs => some (us ++ vs)
+    | _, _ => none
+
+/-- Whether this item is there and is `u`. -/
+def itemIs (c : Cube) (u : V) (x : Item) : Sx Bit :=
+  match x.1 with
+  | .lit false => .ok (.lit false)
+  | g => match x.2.known c with
+    | some v => .ok (if u.same v then g else .lit false)
+    | none => match x.2.head c with
+      | .cell i => match nth c.doms i with
+        | some (.fin vs) => if mem u vs then match g, c.markOf i [u] with
+            | .lit true, some n => .ok (.cell n)
+            | .lit true, none => .need (.mark i [u])
+            | g, _ => Bit.ask c g
+          else .ok (.lit false)
+        | _ => .need .stuck
+      | _ => .need .stuck
+
+def Bit.cells : Bit → List Nat
+  | .lit _ => []
+  | .cell i => [i]
+  | .any is => is
+
+def Bit.join : Bit → Bit → Bit
+  | .lit true, _ | _, .lit true => .lit true
+  | .lit false, b => b
+  | a, .lit false => a
+  | a, b => .any (a.cells ++ b.cells)
+
+/-- Whether one of the items is there and is `u`. -/
+def someIs (c : Cube) (u : V) : List Item → Sx Bit
+  | [] => .ok (.lit false)
+  | x :: xs => (itemIs c u x).bind fun a => (someIs c u xs).bind fun b => .ok (a.join b)
+
+def sToSet (c : Cube) : List Sv → Sr
+  | [a] => match a.known c, a.setOf c, a.items c with
+    | none, some (gs, us), _ => .ok (.pick gs (us.map .val))
+    | none, none, some xs => match ranges c xs with
+      | some vs =>
+        let us := toSet vs
+        (bitsBy (fun u => someIs c u xs) us).bind fun bs => .ok (.pick bs (us.map .val))
+      | none => gen c .toSet [a]
+    | _, _, _ => gen c .toSet [a]
+  | ss => gen c .toSet ss
 
 /-! ### Maps with known keys -/
 
@@ -435,6 +558,7 @@ def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   | .tail => sTail c
   | .concat => sConcat c
   | .proj i => sProj c i
+  | .toSet => sToSet c
   | o => gen c o
 
 /-! ## Patterns -/
@@ -585,9 +709,93 @@ def sChoose (c : Cube) (f : Sv → Sr) : List Sv → Sr
     | true => .ok s
     | false => sChoose c f ss
 
-def sGather (c : Cube) (f : Sv → Sr) : List Sv → Sx (List Sv)
+/-- What the body gives in each case of a cell, if that is known in all of them. -/
+def rows (f : Cube → Sr) : List (V × Cube) → Option (List (V × List V))
+  | [] => some []
+  | (v, d) :: ds => match sElements d (f d), rows f ds with
+    | .ok ss, some rs => match knowns d ss with
+      | some us => some ((v, us) :: rs)
+      | none => none
+    | _, _ => none
+
+/-- The bit that says whether cell `i` holds a value for which `f` is true. -/
+def Cube.bitFor (c : Cube) (i : Nat) (f : V → Bool) : Option Bit :=
+  match nth c.doms i with
+  | some (.mark ..) => if f (.bool true) && !f (.bool false) then some (.cell i) else none
+  | some (.fin us) => match c.markOf i (us.filter f) with
+    | some n => some (.cell n)
+    | none => none
+  | _ => none
+
+/-- A body that gives one element or none, as a cell decides. -/
+def sTable (c : Cube) (f : Cube → Sr) (i : Nat) : Sx (List Item) :=
+  match c.casesOf i with
+  | some ds => match rows f ds with
+    | some rs => match rs.findSome? (·.2.head?) with
+      | some u => if rs.all fun r => (match r.2 with | [] => true | [w] => w.same u | _ => false) then
+          let vs := (rs.filter fun r => !r.2.isEmpty).map (·.1)
+          match c.bitFor i (mem · vs) with
+          | some b => .ok [(b, .val u)]
+          | none => .need (.mark i vs)
+        else .need (.split i)
+      | none => .ok []
+    | none => .need (.split i)
+  | none => .need (.split i)
+
+/-- A term as a bit, if it is one. -/
+def Sv.bit (c : Cube) (s : Sv) : Option Bit :=
+  match s.known c with
+  | some (.bool b) => some (.lit b)
+  | some _ => none
+  | none => match s.head c with
+    | .cell i => if (Bit.cell i).boolean c then some (.cell i) else none
+    | _ => none
+
+/-- The body of a comprehension with a condition: whether it holds, as a bit, and what the body then gives. This
+evaluates the condition once, where `sTable` evaluates the body in every case. -/
+def sTest (c : Cube) (ev : List Sv → Core → Sr) (env : List Sv) : Core → Option (Bit × List Sv)
+  | .ite g a (.lit (.list [])) => match ev env g with
+    | .ok s => match s.bit c with
+      | some (.lit false) => some (.lit false, [])
+      | some b => match sElements c (ev env a) with
+        | .ok ss => some (b, ss)
+        | _ => none
+      | none => none
+    | _ => none
+  | _ => none
+
+/-- What the body gives for an element that is there if its bit is set. -/
+def sOpen (c : Cube) (f : Cube → Sr) (g : Bit) : Sx (List Item) :=
+  match g with
+  | .lit false => .ok []
+  | .lit true => match sElements c (f c) with
+    | .ok xs => .ok (xs.map fun x => (.lit true, x))
+    | .fault => .fault
+    | .need (.split i) => sTable c f i
+    | .need w => .need w
+  | g => match sElements c (f c) with
+    | .ok xs => .ok (xs.map fun x => (g, x))
+    | .fault => Bit.ask c g
+    | .need w => .need w
+
+/-- The same, where `q` says what `sTest` made of the body. -/
+def sRow (c : Cube) (f : Cube → Sr) (q : Option (Bit × List Sv)) (g : Bit) : Sx (List Item) :=
+  match q with
+  | none => sOpen c f g
+  | some (b, ss) => match g, b with
+    | .lit false, _ | _, .lit false => .ok []
+    | .lit true, b => .ok (ss.map fun s => (b, s))
+    | g, .lit true => .ok (ss.map fun s => (g, s))
+    | g, _ => sOpen c f g
+
+def sGather (c : Cube) (f : Cube → Sv → Sr) (t : Sv → Option (Bit × List Sv)) : List Item → Sx (List Item)
   | [] => .ok []
-  | s :: ss => (sElements c (f s)).bind fun xs => (sGather c f ss).bind fun ys => .ok (xs ++ ys)
+  | x :: xs => (sRow c (fun d => f d x.2) (t x.2) x.1).bind fun a => (sGather c f t xs).bind fun b => .ok (a ++ b)
+
+def sItems (c : Cube) (r : Sr) : Sx (List Item) :=
+  r.bind fun s => match s.items c with
+    | some xs => .ok xs
+    | none => undecided c [s]
 
 def sSelect {β} (c : Cube) (ev : List Sv → Core → Sr) (s : Sv) (env : List Sv) :
     List (Pat × Option Core × β) → Sx (Option (List Sv × β))
@@ -627,6 +835,8 @@ def Srun.after {α} (r : Sx α) (k : α → Srun) : Srun :=
 structure Sinterp where
   ev : List Sv → Core → Sr
   rn : List Sv → Act → Srun
+  /-- `sTest` at this fuel. -/
+  test : List Sv → Core → Option (Bit × List Sv)
 
 def sIte {α} (c : Cube) (r : Sr) (yes no : Unit → α) (fault : α) (need : Want → α) : α :=
   match r.bind (Sv.truth c) with
@@ -656,7 +866,13 @@ def sEnabled : Srun → Sr
   | .done _ true => .need .stuck
   | .need w => .need w
 
-def sevStep (p : Prog) (c : Cube) (I : Sinterp) (env : List Sv) : Core → Sr
+/-- A function of its own, since the kernel instantiates every branch of `sevStep` each time that it unfolds it. -/
+def sCollect (c : Cube) (I : Sinterp) (J : Cube → List Sv → Core → Sr) (env : List Sv) (d b : Core) : Sr :=
+  (sItems c (I.ev env d)).bind fun ss =>
+    (sGather c (fun d s => J d (s :: env) b) (fun s => I.test (s :: env) b) ss).bind fun xs => .ok (itemsSv xs)
+
+/-- `J` evaluates at the same fuel in other cubes, for the cases of a cell. -/
+def sevStep (p : Prog) (c : Cube) (I : Sinterp) (J : Cube → List Sv → Core → Sr) (env : List Sv) : Core → Sr
   | .lit v => .ok (.val v)
   | .var i => sLocal env i
   | .op o args => (sEvals (I.ev env) args).bind (sapply c o)
@@ -668,8 +884,7 @@ def sevStep (p : Prog) (c : Cube) (I : Sinterp) (env : List Sv) : Core → Sr
   | .all d b => (sElements c (I.ev env d)).bind (sQuant c true fun s => I.ev (s :: env) b)
   | .exists_ d b => (sElements c (I.ev env d)).bind (sQuant c false fun s => I.ev (s :: env) b)
   | .choose d b => (sElements c (I.ev env d)).bind (sChoose c fun s => I.ev (s :: env) b)
-  | .collect d b => (sElements c (I.ev env d)).bind fun ss =>
-      (sGather c (fun s => I.ev (s :: env) b) ss).bind fun xs => .ok (.list xs)
+  | .collect d b => sCollect c I J env d b
   | .match_ e arms => sMatch c I.ev env e arms
   | .store t e => (I.ev env e).bind fun s =>
       (sNatural p.defs c typeDepth t s).bind fun _ => .ok s
@@ -704,10 +919,12 @@ def srnStep (p : Prog) (c : Cube) (I : Sinterp) (env : List Sv) : Act → Srun
   | .match_ part e arms => sRnMatch c I env part e arms
   | .unused => .need .stuck
 
-def sinterp (p : Prog) (c : Cube) : Nat → Sinterp
-  | 0 => ⟨fun _ _ => .need .stuck, fun _ _ => .need .stuck⟩
+def sinterp (p : Prog) (c : Cube) (fuel : Nat) : Sinterp :=
+  match fuel with
+  | 0 => ⟨fun _ _ => .need .stuck, fun _ _ => .need .stuck, fun _ _ => none⟩
   -- Written out, so that compiled code makes a level only when it gets there.
-  | n + 1 => ⟨fun env e => sevStep p c (sinterp p c n) env e, fun env a => srnStep p c (sinterp p c n) env a⟩
+  | n + 1 => ⟨fun env e => sevStep p c (sinterp p c n) (fun d => (sinterp p d n).ev) env e,
+      fun env a => srnStep p c (sinterp p c n) env a, fun env e => sTest c (sinterp p c n).ev env e⟩
 
 def sev (p : Prog) (c : Cube) (n : Nat) : List Sv → Core → Sr := (sinterp p c n).ev
 

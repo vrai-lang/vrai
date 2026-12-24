@@ -68,7 +68,7 @@ def many (n : Nat) : List V := (List.range n).map fun i => .int (Int.ofNat i)
 /-- The pattern hides cell 0 and shows cell 1. Function 0 reads the first field of a pair. -/
 def fields : Tables := fun _ => ⟨[.op (.rel .gt) [.op (.proj 0) [.var 0], int 0]], [], []⟩
 def frame (a b : Dom) : Frame := ⟨.model, 0, [a, b], .con 0 [.cell 0, .cell 1],
-  .move (.split 0) [.leaf (), .leaf (), .leaf ()]⟩
+  .move (.split 0) [.leaf (), .leaf (), .leaf ()], []⟩
 def shown : Frame := frame ints .any
 def pair (a b : Sv) : Sv := .con 0 [a, b]
 
@@ -111,5 +111,47 @@ def decides (r : Sx Bool) (b : Bool) : Bool :=
 def room : Sv := .pick [.cell 0, .cell 1] [.cell 2, .cell 3]
 def holding (a b : Bool) (x y : Int) (zs : List Int) : Bool :=
   Cube.fits ⟨[], []⟩ [.val (.bool a), .val (.bool b), .val (.int x), .val (.int y)] room (exactly zs)
+
+/-- Cells 0 and 1 hold an integer up to 2. The others say: cell 0 is one, it is two, cell 1 is two, cell 0 is one or two. -/
+def asked : Cube := ⟨[ints, ints, .mark 0 [.int 1], .mark 0 [.int 2], .mark 1 [.int 2], .mark 0 [.int 1, .int 2]], []⟩
+/-- Two cells that hold one or two, and which of these each holds. -/
+def twice : Cube := ⟨[.fin [.int 1, .int 2], .fin [.int 1, .int 2],
+  .mark 0 [.int 1], .mark 0 [.int 2], .mark 1 [.int 1], .mark 1 [.int 2]], []⟩
+
+def turns (c : Cube) (o : Op) (ss : List Sv) (want : Sv) : Bool :=
+  match sapply c o ss with
+  | .ok s => c.equal s want
+  | _ => false
+
+def alike : Bit → Bit → Bool
+  | .lit a, .lit b => beqBool a b
+  | .cell i, .cell j => Nat.beq i j
+  | .any is, .any js => zipAll Nat.beq is js
+  | _, _ => false
+/-- The set of the two cells of `twice` is one and two, each there if its bit is set. -/
+def among (gs : List Bit) : Bool :=
+  match sapply twice .toSet [.list [.cell 0, .cell 1]] with
+  | .ok (.pick hs us) => zipAll alike hs gs && twice.equal (.list us) (exactly [1, 2])
+  | _ => false
+
+/-- What a comprehension over the one element 7 makes of this condition on cell 0, and what else it gives. -/
+def sieve (cond : Core) (other : V) (want : Sv) : Bool :=
+  match sev model asked 64 [.cell 0] (.collect (.lit (.list [.int 7])) (.ite cond (.list [.var 0]) (.lit other))) with
+  | .ok s => asked.equal s want
+  | _ => false
+def isOne : Core := .op .mem [.var 1, .lit (.list [.int 1])]
+
+/-- These cases decide whether cell 0 is one or two. -/
+def tells (t : Case Unit) : Bool :=
+  Case.check T (fun x _ => known x.cube (sapply x.cube .mem [.cell 0, exactly [1, 2]])) 64 ⟨asked, []⟩ t
+
+/-- These values are an assignment of `asked`. -/
+def seated (a b : Int) (marks : List Bool) : Bool :=
+  Cube.seats ⟨[], []⟩ ([val a, val b] ++ marks.map fun m => .val (.bool m)) asked
+
+/-- The frame `shown`, with only the cases above zero. -/
+def above (facts : List Atom) : Frame :=
+  { shown with tree := .move (.split 0) [.move (.absurd [1]) [], .leaf (), .leaf ()], facts }
+def positiveCell : List Atom := [⟨1, [(-1, 0)]⟩]
 
 end Rules

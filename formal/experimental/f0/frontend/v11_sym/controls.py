@@ -59,6 +59,12 @@ def why(hyps: str, goal: str, reason: str, ds: str = "[ints, ints]", tables: str
     return f"Why.check {tables} (ctx {ds} [] {hyps}) {goal} {reason}"
 
 
+def framed(facts: str) -> str:
+    """The successor by a frame with a fact, in a context that has these facts."""
+    return (f"Why.check fields [above positiveCell] (ctx [ints, ints] {facts} [says .model 0 {OLD}]) "
+            f".model 0 true {NEW} (.same 0 0 {CELLS})")
+
+
 def holes(subs: str, ranges: str, cert: str) -> str:
     return f"runs (ctx []) [] {ONE} {cert} (fills {subs} {ranges})"
 
@@ -198,7 +204,7 @@ CHECKS = [
      "runs (ctx [ints] [] [says .model 0 (.cell 1)]) [.cell 0] (.any (.lit (.list [.int 1])) (.ret (.var 0))) "
      "(.fresh (.done (.case (.move (.split 1) [.leaf ()]))))", False),
     ("a bound on an integer cell", "(Move.open T (ctx [ints]) (.ask ⟨0, [(1, 0)]⟩)).isSome", True),
-    ("a bound on a Boolean cell", "(Move.open T (ctx [bools]) (.ask ⟨0, [(1, 0)]⟩)).isSome", False),
+    ("a bound on a Boolean cell, which counts as 0 or 1", "(Move.open T (ctx [bools]) (.ask ⟨0, [(1, 0)]⟩)).isSome", True),
     ("a bound on an unknown cell", "(Move.open T (ctx [.any]) (.ask ⟨0, [(1, 0)]⟩)).isSome", False),
     ("a bound on an undeclared cell", "(Move.open T (ctx [ints]) (.ask ⟨0, [(1, 1)]⟩)).isSome", False),
     ("a split of an undeclared cell", "(Move.open T (ctx [ints]) (.split 1)).isSome", False),
@@ -309,6 +315,40 @@ CHECKS = [
      why(f"[says .hint 0 {OLD}]", f".hint 0 true {NEW}", f"(.same 0 0 {CELLS})", tables="fields [shown]"), False),
     ("a hypothesis of the hint for a frame of the model",
      why(f"[says .hint 0 {OLD}]", f".model 0 true {NEW}", f"(.same 0 0 {CELLS})", tables="fields [shown]"), False),
+    ("a frame with a fact that rules out a case", "Frame.decides fields (above positiveCell)", True),
+    ("the same frame without the fact", "Frame.decides fields (above [])", False),
+    ("a frame whose fact holds before and after", framed("positiveCell"), True),
+    ("a frame whose fact may be false", framed("[]"), False),
+    # Marks: cells that say whether another cell holds one of some values. `asked` has them.
+    ("two marks of a cell that exclude each other", "asked.entails ⟨-1, [(1, 2), (1, 3)]⟩", True),
+    ("the marks of two cells", "asked.entails ⟨-1, [(1, 2), (1, 4)]⟩", False),
+    ("two marks of a cell with a value in common", "asked.entails ⟨-1, [(1, 2), (1, 5)]⟩", False),
+    ("a mark is at most the sum of its parts", "asked.entails ⟨0, [(1, 5), (-1, 2), (-1, 3)]⟩", True),
+    ("a mark and one of its parts", "asked.entails ⟨0, [(1, 5), (-1, 2)]⟩", False),
+    ("a member is the mark for it", "turns asked .mem [.cell 0, exactly [1]] (.cell 2)", True),
+    ("the values of a mark in another order", "turns asked .mem [.cell 0, exactly [2, 1]] (.cell 5)", True),
+    ("the mark of other values", "turns asked .mem [.cell 0, exactly [1]] (.cell 3)", False),
+    ("the mark of another cell", "turns asked .mem [.cell 1, exactly [2]] (.cell 3)", False),
+    ("a member without a mark", "turns asked .mem [.cell 1, exactly [1]] (.cell 4)", False),
+    ("a count of marks", "turns asked .len [.pick [.cell 2, .cell 4] (items [1, 2])] (.lin 0 [(1, 2), (1, 4)])", True),
+    ("a count that forgets a mark", "turns asked .len [.pick [.cell 2, .cell 4] (items [1, 2])] (.lin 0 [(1, 2)])", False),
+    ("a count of a cell that is no Boolean",
+     "turns asked .len [.pick [.cell 2, .cell 0] (items [1, 2])] (.lin 0 [(1, 2), (1, 0)])", False),
+    ("a set of two unknown elements", "among [.any [2, 4], .any [3, 5]]", True),
+    ("the same set with an element of only one of them", "among [.cell 2, .any [3, 5]]", False),
+    ("the same set with the marks of other values", "among [.any [3, 5], .any [2, 4]]", False),
+    ("the same set as a list of both", "turns twice .toSet [.list [.cell 0, .cell 1]] (.list [.cell 0, .cell 1])", False),
+    ("a comprehension with a condition", "sieve isOne (.list []) (.pick [.cell 2] (items [7]))", True),
+    ("the same with the bit of another condition", "sieve isOne (.list []) (.pick [.cell 3] (items [7]))", False),
+    ("the same as if the condition held", "sieve isOne (.list []) (exactly [7])", False),
+    ("a condition that is false gives something else", "sieve isOne (.list [.int 8]) (.pick [.cell 2] (items [7]))", False),
+    ("a condition that is no Boolean", "sieve (.var 1) (.list []) (.pick [.cell 0] (items [7]))", False),
+    ("the cases of a mark", "tells (.move (.split 5) [.leaf (), .leaf ()])", True),
+    ("the cases of a mark with one left out", "tells (.move (.split 5) [.leaf ()])", False),
+    ("the cases of another mark", "tells (.move (.split 2) [.leaf (), .leaf ()])", False),
+    ("a state with its marks", "seated 1 2 [true, false, true, true]", True),
+    ("a state with a mark that is wrong", "seated 1 2 [true, false, true, false]", False),
+    ("a state with marks that it does not mean", "seated 0 2 [true, false, true, true]", False),
 ]
 
 LIMIT = LIMITS["relay"]
@@ -392,6 +432,8 @@ RELAY = [
     ("the source state with a wrong second piece", step(halves("own", "own [.case exclusive]")), False),
     ("a source state that cannot be", step("own := .off"), False),
     ("no reason for one invariant of the model", step("own := own [.case exclusive]"), False),
+    ("the reasons for two invariants exchanged", step("own := own [yes, .case exclusive]"), False),
+    ("the source state without its range", step("own := (match own with | .arms ks => .arms ks.tail | t => t)"), False),
     ("no frame", step("frames := []"), False),
     ("a reason with the cells of its landing", step(short(1)), True),
     ("the same with a frame that reads a changed cell", step(short(2)), False),

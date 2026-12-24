@@ -127,13 +127,14 @@ inductive Live where
   /-- `terminal` holds. -/
   | terminal (w : Why)
 
-/-- What the source state owes by itself, in one of its cases. -/
-structure Own where
-  /-- Item 2. -/
-  range : Case Unit
-  invs : List Why
+/-- Why the source state has one of the things that it owes by itself, in one of its cases. -/
+inductive Own where
+  /-- It is within its type, for item 2. -/
+  | range (t : Case Unit)
   /-- Item 3. It is not read if the model does not check deadlock. -/
-  live : Case Live
+  | live (t : Case Live)
+  /-- An invariant of the model holds, for item 2. -/
+  | inv (w : Why)
 
 structure StepCert where
   frames : List Frame
@@ -141,7 +142,7 @@ structure StepCert where
   run : Cert Landing
   /-- What fills the holes of `run`. -/
   subs : Subs Landing := []
-  /-- Items 2 and 3, for the action that returns the source state. -/
+  /-- Items 2 and 3, for the action `duties`. -/
   own : Cert (Case Own)
   ownSubs : Subs (Case Own) := []
 
@@ -156,16 +157,31 @@ def alive (c : Context) (h : Hint) (frames : List Frame) (s : Sv) (x : Ctx) : Li
     | some f => w.check (tables c.base.prog h) frames x .model f true s
     | none => false
 
-def owns (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (t : Case Own) : Bool :=
+/-- What the source state owes by itself, by number: its range, a way on, and then the invariants of the model. This
+action returns the state once for each, with the number, so that each can go into a piece of its own. -/
+def duties (c : Context) : Act :=
+  .arms ((List.range (c.base.invariants.length + 2)).map fun i => .ret (.con i [.var 0]))
+
+def ownsOne (c : Context) (h : Hint) (frames : List Frame) (s : Sv) (i : Nat) (x : Ctx) (o : Own) : Bool :=
   let T := tables c.base.prog h
-  Case.check T (fun x o => inRange T c.base x s o.range && (allTrue T frames x s (native c.base.invariants) o.invs &&
-    (!c.base.deadlock || Case.check T (alive c h frames s) deep x o.live))) deep x t
+  match i, o with
+  | 0, .range t => inRange T c.base x s t
+  | 1, .live t => !c.base.deadlock || Case.check T (alive c h frames s) deep x t
+  | i + 2, .inv w => match nth c.base.invariants i with
+    | some f => w.check T frames x .model f true s
+    | none => false
+  | _, _ => false
+
+def owns (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (t : Case Own) : Bool :=
+  match s.fields x.cube with
+  | some (i, [s]) => Case.check (tables c.base.prog h) (ownsOne c h frames s i) deep x t
+  | _ => false
 
 /-- The source state by itself, in pieces like the step. -/
 def stepOwn (c : Context) (h : Hint) (t : StepCert) (a b p q : Nat) : Bool :=
   let T := tables c.base.prog h
   check T (owns c h t.frames) (filled T (owns c h t.frames) t.ownSubs a b p q) deep (source c h) [] budget [h.shape]
-    (.ret (.var 0)) t.own
+    (duties c) t.own
 
 theorem stepOwn_groups {c h t a b d p q} (l : stepOwn c h t a b p q = true) (r : stepOwn c h t b d p q = true) :
     stepOwn c h t a d p q = true := check_meet groups_join l r
@@ -228,42 +244,71 @@ theorem transition_var {p : Program} {v} :
   rw [show budget = 1022 + 2 from rfl]
   rfl
 
-/-- If the step runs through, the state has no failure. -/
-def Stands (c : Context) (v : V) : Prop :=
-  ∀ ws, c.base.transition v = .done ws false → c.base.look v = .ok (ws, none)
+/-- The source state has the thing with this number. -/
+def Owed (c : Context) (h : Hint) (v : V) : Nat → Prop
+  | 0 => c.base.bounded = true → within c.base.prog.defs typeDepth c.base.state v = .ok true
+  | 1 => ∀ ws, c.base.transition v = .done ws false → c.base.deadlock = false ∨ ws ≠ [] ∨
+      ∃ t, c.base.terminal = some t ∧ eval c.base.prog budget [] (.call t [.lit v]) = .ok (.bool true)
+  | i + 2 => ∀ f, nth c.base.invariants i = some f → Tests (tables c.base.prog h) .model f true v
 
 theorem owns_sound {c : Context} {h : Hint} {frames}
     (all : ∀ r ∈ frames, Frame.decides (tables c.base.prog h) r = true) :
-    GoalSound (tables c.base.prog h) (owns c h frames) (Stands c) := by
-  intro x s t ρ v ok
-  refine case_sound (P := Stands c (s.inst ρ)) (fun y o v ok => ?_) v ok
-  simp only [Bool.and_eq_true] at ok
-  obtain ⟨range, invs, live⟩ := ok
-  intro ws step
-  refine look_ok step (slots_hold (T := tables c.base.prog h) rfl (inRange_sound v range)
-    (of_native (allTrue_sound all v invs))) ?_
-  cases d : c.base.deadlock with
-  | false => exact .inl rfl
-  | true =>
-    simp only [d, Bool.not_true, Bool.false_or] at live
-    refine .inr (case_sound (fun y l v ok => ?_) v live)
-    cases l with
-    | pick ps =>
-      obtain ⟨r, f⟩ := Option.isSome_iff_exists.mp ok
-      obtain ⟨w, m, _⟩ := follow_sound (p := c.base.prog) v.sat f ws false (transition_var.symm.trans step)
-      exact .inl (List.ne_nil_of_mem m)
-    | terminal w =>
-      simp only [alive] at ok
-      split at ok
-      · rename_i f e
-        have holds := why_sound all v ok
-        unfold Tests at holds
-        exact .inr ⟨f, e, holds⟩
-      · cases ok
+    GoalSound (tables c.base.prog h) (owns c h frames) fun w => ∀ i v, w = .con i [v] → Owed c h v i := by
+  intro x s t ρ v ok i w e
+  unfold owns at ok
+  split at ok <;> try contradiction
+  rename_i j s' k
+  have shape := fields_sound v.sat k
+  rw [e] at shape
+  injection shape with ij one
+  injection one with one _
+  subst ij one
+  refine case_sound (P := Owed c h (s'.inst ρ) i) (fun y o v ok => ?_) v ok
+  unfold ownsOne at ok
+  split at ok
+  · exact inRange_sound v ok
+  · intro ws step
+    cases d : c.base.deadlock with
+    | false => exact .inl rfl
+    | true =>
+      simp only [d, Bool.not_true, Bool.false_or] at ok
+      refine .inr (case_sound (fun y l v ok => ?_) v ok)
+      cases l with
+      | pick ps =>
+        obtain ⟨r, f⟩ := Option.isSome_iff_exists.mp ok
+        obtain ⟨w, m, _⟩ := follow_sound (p := c.base.prog) v.sat f ws false (transition_var.symm.trans step)
+        exact .inl (List.ne_nil_of_mem m)
+      | terminal w =>
+        simp only [alive] at ok
+        split at ok
+        · rename_i f e
+          have holds := why_sound all v ok
+          unfold Tests at holds
+          exact .inr ⟨f, e, holds⟩
+        · cases ok
+  · split at ok <;> try contradiction
+    rename_i f e
+    intro f' e'
+    cases e.symm.trans e'
+    exact why_sound all v ok
+  · cases ok
 
-theorem returned {p : Prog} {v} : run p budget [v] (.ret (.var 0)) = .done [v] false := by
-  rw [show budget = 1022 + 2 from rfl]
-  rfl
+theorem runs_each {f : Act → Run} {g : Nat → Act} {v : Nat → V} (h : ∀ i, f (g i) = .done [v i] false) :
+    ∀ ks : List Nat, runs f (ks.map g) = .done (ks.map v) false
+  | [] => rfl
+  | k :: ks => by simp only [List.map_cons, runs, h, runs_each h ks]; rfl
+
+theorem duties_run {c : Context} {p : Prog} {v} : run p budget [v] (duties c) =
+    .done ((List.range (c.base.invariants.length + 2)).map fun i => .con i [v]) false :=
+  runs_each (f := (interp p 1023).rn [v]) (fun _ => rfl) _
+
+/-- Together they are all that a state owes, if the step runs through. -/
+theorem owed_stands {c : Context} {h : Hint} {v ws}
+    (all : ∀ i < c.base.invariants.length + 2, Owed c h v i) (step : c.base.transition v = .done ws false) :
+    c.base.look v = .ok (ws, none) :=
+  look_ok step (slots_hold (T := tables c.base.prog h) rfl (all 0 (by omega)) fun f m => by
+    obtain ⟨i, le, e⟩ := List.getElem_of_mem m
+    exact all (i + 2) (by omega) f (by rw [nth_get, List.getElem?_eq_getElem le, e])) (all 1 (by omega) ws step)
 
 theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v}
     (inside : c.lets none v = .ok true) (inv : h.Inv (tables c.base.prog h) v) :
@@ -278,9 +323,9 @@ theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v
     valid body
   have step : c.base.transition (h.shape.inst ρ) = .done ws false :=
     (transition_var (p := c.base) (v := h.shape.inst ρ)).trans ran
-  obtain ⟨vs, one, stands⟩ := filled_sound (owns_sound all) valid own
-  cases returned.symm.trans one
-  exact ⟨ws, stands _ (List.mem_singleton.mpr rfl) ws step, each⟩
+  obtain ⟨vs, ret, owed⟩ := filled_sound (owns_sound all) valid own
+  cases duties_run.symm.trans ret
+  exact ⟨ws, owed_stands (fun i le => owed _ (List.mem_map_of_mem (List.mem_range.mpr le)) i _ rfl) step, each⟩
 
 /-! ## The theorem -/
 

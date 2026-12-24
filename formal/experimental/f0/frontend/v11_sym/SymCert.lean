@@ -364,7 +364,7 @@ theorem any_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a t ρ} 
       change Good (Run.after (elements (eval (T .model) n _ d)) _) _
       rw [sev_ok v.sat k, values_sound v.sat known_]
       refine good_runs fun w hw => ?_
-      have := ih (valid_add v closed (.cons (d := .fin vs) hw .nil)) h
+      have := ih (valid_add v closed (.cons hw .nil)) h
       rw [post_same same_extend wf.2.2.1] at this
       rw [← insts_map] at this ⊢
       have new : extend ρ x.cube.doms.length [w] x.cube.doms.length = w :=

@@ -19,6 +19,8 @@ open SourceSem (Res Gap)
 inductive Bit where
   | lit (b : Bool)
   | cell (i : Nat)
+  /-- One of these cells holds `true`. -/
+  | any (is : List Nat)
 
 /-- A value with unknown parts. `lin k ts` is the integer `k + Σ a · cell i` over `(a, i)` in `ts`.
 `pick gs xs` is the list of those `xs` whose bit is set: a set over known elements, or a sequence of
@@ -44,6 +46,9 @@ inductive Dom where
   | int
   /-- Nothing is known. Reading such a cell is `stuck`. -/
   | any
+  /-- Whether cell `i` holds one of `vs`. Such a cell has no value of its own: it only names a question about
+  another cell, so that a linear form can count the cells for which the answer is yes. -/
+  | mark (i : Nat) (vs : List V)
 
 structure Cube where
   doms : List Dom
@@ -51,9 +56,10 @@ structure Cube where
 
 /-! ## Meaning -/
 
-/-- The integer in a value. `Cube.int` keeps every other kind of value out of linear forms. -/
+/-- What a value counts for in a linear form: an integer itself, and `true` one. -/
 def num : V → Int
   | .int z => z
+  | .bool true => 1
   | _ => 0
 
 def tsum (ρ : Nat → V) : List (Int × Nat) → Int
@@ -70,6 +76,7 @@ def isYes : V → Bool
 def Bit.inst (ρ : Nat → V) : Bit → Bool
   | .lit b => b
   | .cell i => isYes (ρ i)
+  | .any is => is.any fun i => isYes (ρ i)
 
 /-- The elements whose bit is set, in order. -/
 def pickOf {α} : List Bool → List α → List α
@@ -93,14 +100,16 @@ theorem insts_map {ρ} : ∀ {xs}, insts ρ xs = xs.map (Sv.inst ρ)
   | [] => rfl
   | _ :: xs => by rw [insts, insts_map (xs := xs)]; rfl
 
-def Dom.Has : Dom → V → Prop
+/-- The other cells matter only to a mark. -/
+def Dom.Has (ρ : Nat → V) : Dom → V → Prop
   | .fin vs, v => v ∈ vs
   | .int, v => ∃ z, v = .int z
   | .any, _ => True
+  | .mark i vs, v => v = .bool (mem (ρ i) vs)
 
 /-- Every declared cell is in its domain, and every fact holds. -/
 def Cube.Sat (c : Cube) (ρ : Nat → V) : Prop :=
-  (∀ i d, nth c.doms i = some d → d.Has (ρ i)) ∧ ∀ a ∈ c.facts, a.Holds ρ
+  (∀ i d, nth c.doms i = some d → d.Has ρ (ρ i)) ∧ ∀ a ∈ c.facts, a.Holds ρ
 
 /-! ## Well formed terms -/
 
@@ -111,7 +120,7 @@ def isInt : V → Bool
 def Dom.ints : Dom → Bool
   | .fin vs => vs.all isInt
   | .int => true
-  | .any => false
+  | .any | .mark .. => false
 
 /-- The cell is declared and holds integers. -/
 def Cube.int (c : Cube) (i : Nat) : Bool :=
@@ -119,16 +128,28 @@ def Cube.int (c : Cube) (i : Nat) : Bool :=
   | some d => d.ints
   | none => false
 
-/-- Every cell of a linear form holds an integer. -/
+/-- The cell is declared, and something is known of it. -/
+def Cube.read (c : Cube) (i : Nat) : Bool :=
+  match nth c.doms i with
+  | some .any | none => false
+  | some _ => true
+
+/-- A linear form reads such cells only. -/
 def Cube.terms (c : Cube) : List (Int × Nat) → Bool
   | [] => true
-  | (_, i) :: ts => c.int i && c.terms ts
+  | (_, i) :: ts => c.read i && c.terms ts
 
-def Cube.wf (c : Cube) : Bool := c.facts.all fun a => c.terms a.ts
+/-- A mark asks about a declared cell. -/
+def Dom.wf (c : Cube) : Dom → Bool
+  | .mark i _ => (nth c.doms i).isSome
+  | _ => true
+
+def Cube.wf (c : Cube) : Bool := c.facts.all (fun a => c.terms a.ts) && c.doms.all (Dom.wf c)
 
 def Bit.wf (c : Cube) : Bit → Bool
   | .lit _ => true
   | .cell i => (nth c.doms i).isSome
+  | .any is => is.all fun i => (nth c.doms i).isSome
 
 mutual
 def Sv.wf (c : Cube) : Sv → Bool
@@ -161,7 +182,7 @@ theorem int_cell {c : Cube} {ρ i} (sat : c.Sat ρ) (h : c.int i = true) : ρ i 
       have := List.all_eq_true.mp h _ m
       cases k : ρ i <;> simp_all [isInt, num]
     | int => obtain ⟨z, e⟩ := m; simp [e, num]
-    | any => cases h
+    | _ => cases h
   · cases h
 
 /-! ### New cells -/
@@ -179,8 +200,8 @@ theorem below {c : Cube} {i} (h : (nth c.doms i).isSome = true) : i < c.doms.len
   · exact k
   · simp [k] at h
 
-theorem int_declared {c : Cube} {i} (h : c.int i = true) : (nth c.doms i).isSome = true := by
-  unfold Cube.int at h
+theorem read_declared {c : Cube} {i} (h : c.read i = true) : (nth c.doms i).isSome = true := by
+  unfold Cube.read at h
   split at h <;> simp_all
 
 /-- Two assignments that agree on the declared cells. -/
@@ -191,7 +212,7 @@ theorem same_tsum {c : Cube} {ρ ρ'} (same : Same c ρ ρ') : ∀ {ts}, c.terms
   | [], _ => rfl
   | (a, i) :: ts, h => by
     simp only [Cube.terms, Bool.and_eq_true] at h
-    simp only [tsum, same i (int_declared h.1), same_tsum same h.2]
+    simp only [tsum, same i (read_declared h.1), same_tsum same h.2]
 
 theorem same_bits {c : Cube} {ρ ρ'} (same : Same c ρ ρ') {gs : List Bit} (h : gs.all (Bit.wf c) = true) :
     gs.map (Bit.inst ρ') = gs.map (Bit.inst ρ) := by
@@ -200,6 +221,11 @@ theorem same_bits {c : Cube} {ρ ρ'} (same : Same c ρ ρ') {gs : List Bit} (h 
   cases g with
   | lit => rfl
   | cell i => simp only [Bit.inst, same i w]
+  | any is =>
+    simp only [Bit.inst]
+    rw [Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
+    refine exists_congr fun i => and_congr_right fun m => ?_
+    rw [same i (List.all_eq_true.mp w i m)]
 
 mutual
 theorem same_inst {c : Cube} {ρ ρ'} (same : Same c ρ ρ') : ∀ {s : Sv}, s.wf c = true →
@@ -223,13 +249,13 @@ end
 theorem same_extend {c : Cube} {ρ ws} : Same c ρ (extend ρ c.doms.length ws) := fun i h => by
   simp [extend, below h]
 
-/-- Each value is in the domain at its place, and there are as many of one as of the other. -/
+/-- Each value is one of the values at its place, and there are as many of one as of the other. -/
 inductive Fill : List Dom → List V → Prop where
   | nil : Fill [] []
-  | cons {d ds v vs} : d.Has v → Fill ds vs → Fill (d :: ds) (v :: vs)
+  | cons {us ds v vs} : v ∈ us → Fill ds vs → Fill (.fin us :: ds) (v :: vs)
 
-theorem Fill.nth {ds vs} (h : Fill ds vs) : ∀ {i d}, F0.V11.nth ds i = some d →
-    ∃ v, F0.V11.nth vs i = some v ∧ d.Has v := by
+theorem Fill.nth {ds vs ρ} (h : Fill ds vs) : ∀ {i d}, F0.V11.nth ds i = some d →
+    ∃ v, F0.V11.nth vs i = some v ∧ d.Has ρ v := by
   induction h with
   | nil => intro i d e; cases e
   | cons a _ ih =>
@@ -241,18 +267,25 @@ theorem Fill.nth {ds vs} (h : Fill ds vs) : ∀ {i d}, F0.V11.nth ds i = some d 
 /-- Old cells and facts keep their meaning when cells are added. -/
 theorem sat_add {c : Cube} {ρ ds ws} (sat : c.Sat ρ) (wf : c.wf = true) (fill : Fill ds ws) :
     (c.add ds).Sat (extend ρ c.doms.length ws) := by
+  simp only [Cube.wf, Bool.and_eq_true] at wf
   constructor
   · intro i d e
     simp only [Cube.add, nth_get] at e
     by_cases k : i < c.doms.length
     · rw [List.getElem?_append_left k, ← nth_get] at e
-      simp only [extend, k, ite_true]
-      exact sat.1 i d e
+      have own := sat.1 i d e
+      rw [show extend ρ c.doms.length ws i = ρ i by simp [extend, k]]
+      cases d with
+      | mark j vs =>
+        have w := List.all_eq_true.mp wf.2 _ (List.mem_of_getElem? (nth_get.symm.trans e))
+        simp only [Dom.Has] at own ⊢
+        rw [own, same_extend j w]
+      | _ => exact own
     · rw [List.getElem?_append_right (Nat.le_of_not_lt k), ← nth_get] at e
-      obtain ⟨v, hv, m⟩ := fill.nth e
+      obtain ⟨v, hv, m⟩ := fill.nth (ρ := extend ρ c.doms.length ws) e
       simpa only [extend, k, ite_false, hv, Option.getD_some] using m
   · intro a m
-    have w := List.all_eq_true.mp wf a m
+    have w := List.all_eq_true.mp wf.1 a m
     have h := sat.2 a m
     unfold Atom.Holds Atom.eval at *
     rwa [same_tsum same_extend w]
@@ -264,6 +297,8 @@ is checked for itself. -/
 inductive Want where
   | split (cell : Nat)
   | ask (a : Atom)
+  /-- There is no mark that says whether cell `i` holds one of `vs`. -/
+  | mark (i : Nat) (vs : List V)
   /-- There is no rule. The proof fails here. -/
   | stuck
 
@@ -309,10 +344,32 @@ theorem lift_agrees {α β} {f : α → β} {r : Res α} {r' : Res β}
 
 /-! ## Views -/
 
-/-- The value of a cell whose domain has only one. -/
+/-- Whether cell `i` holds one of `vs`, if its domain says so. -/
+def Cube.among (c : Cube) (i : Nat) (vs : List V) : Option Bool :=
+  match nth c.doms i with
+  | some (.fin us) =>
+    if us.all (mem · vs) then some true else if us.all fun u => !mem u vs then some false else none
+  | _ => none
+
+theorem among_sound {c : Cube} {ρ i vs b} (sat : c.Sat ρ) (h : c.among i vs = some b) : mem (ρ i) vs = b := by
+  unfold Cube.among at h
+  split at h
+  · rename_i us e
+    have m := sat.1 i _ e
+    split at h
+    · rename_i all; cases h; exact List.all_eq_true.mp all _ m
+    · split at h <;> cases h
+      rename_i none_
+      simpa using List.all_eq_true.mp none_ _ m
+  · cases h
+
+/-- The value of a cell whose domain has only one, or of a mark that is decided. -/
 def Cube.value (c : Cube) (i : Nat) : Option V :=
   match nth c.doms i with
   | some (.fin [v]) => some v
+  | some (.mark j vs) => match c.among j vs with
+    | some b => some (.bool b)
+    | none => none
   | _ => none
 
 theorem value_sound {c : Cube} {ρ i v} (sat : c.Sat ρ) (h : c.value i = some v) : ρ i = v := by
@@ -321,6 +378,11 @@ theorem value_sound {c : Cube} {ρ i v} (sat : c.Sat ρ) (h : c.value i = some v
   · rename_i e
     cases h
     exact List.mem_singleton.mp (sat.1 i _ e)
+  · rename_i e
+    split at h <;> cases h
+    rename_i k
+    rw [← among_sound sat k]
+    exact sat.1 i _ e
   · cases h
 
 /-- A cell with one value is that value. -/
@@ -358,11 +420,37 @@ theorem fields_sound {c : Cube} {ρ s t as} (sat : c.Sat ρ) (h : Sv.fields c s 
   · rename_i e; rw [e]; rfl
   · rename_i e; rw [e, insts_val]; rfl
 
+/-- Whether one of these cells holds `true`. One that does decides, wherever it is. -/
+def Cube.someYes (c : Cube) : List Nat → Option Bool
+  | [] => some false
+  | i :: is => match c.value i with
+    | some v => if isYes v then some true else c.someYes is
+    | none => match c.someYes is with
+      | some true => some true
+      | _ => none
+
+theorem someYes_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {is b}, c.someYes is = some b →
+    (is.any fun i => isYes (ρ i)) = b
+  | [], _, h => by cases h; rfl
+  | i :: is, b, h => by
+    unfold Cube.someYes at h
+    rw [List.any_cons]
+    split at h
+    · rename_i v e
+      rw [value_sound sat e]
+      split at h
+      · rename_i y; cases h; rw [y]; rfl
+      · rename_i y; rw [Bool.eq_false_iff.mpr y, someYes_sound sat h]; rfl
+    · split at h <;> cases h
+      rename_i e
+      rw [someYes_sound sat e, Bool.or_true]
+
 def Bit.known (c : Cube) : Bit → Option Bool
   | .lit b => some b
   | .cell i => match c.value i with
     | some v => some (isYes v)
     | none => none
+  | .any is => c.someYes is
 
 theorem bit_known {c : Cube} {ρ b} (sat : c.Sat ρ) : ∀ {g : Bit}, g.known c = some b → g.inst ρ = b
   | .lit _, h => Option.some.inj h
@@ -371,6 +459,7 @@ theorem bit_known {c : Cube} {ρ b} (sat : c.Sat ρ) : ∀ {g : Bit}, g.known c 
     cases e : c.value i with
     | none => rw [e] at h; cases h
     | some v => rw [e] at h; simp only [Bit.inst, value_sound sat e]; exact Option.some.inj h
+  | .any _, h => someYes_sound sat h
 
 /-- The elements that are there, if every bit is known. -/
 def picked (c : Cube) : List Bit → List Sv → Option (List Sv)
@@ -411,7 +500,7 @@ theorem elems_sound {c : Cube} {ρ s xs} (sat : c.Sat ρ) (h : Sv.elems c s = so
 def Cube.known (c : Cube) : List (Int × Nat) → Option Int
   | [] => some 0
   | (a, i) :: ts => match c.value i, c.known ts with
-    | some (.int z), some s => some (a * z + s)
+    | some v, some s => some (a * num v + s)
     | _, _ => none
 
 theorem known_tsum {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ts z}, c.known ts = some z → tsum ρ ts = z
@@ -420,7 +509,7 @@ theorem known_tsum {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ts z}, c.known ts = s
     unfold Cube.known at h
     split at h <;> cases h
     rename_i e k
-    simp only [tsum, value_sound sat e, num, known_tsum sat k]
+    simp only [tsum, value_sound sat e, known_tsum sat k]
 
 mutual
 /-- The value of a term in which nothing is unknown. -/
@@ -519,11 +608,15 @@ def Cube.openTerm (c : Cube) : List (Int × Nat) → Option Nat
   | [] => none
   | (_, i) :: ts => match nth c.doms i with
     | some (.fin (_ :: _ :: _)) => some i
+    | some (.mark ..) => match c.value i with
+      | none => some i
+      | some _ => c.openTerm ts
     | _ => c.openTerm ts
 
 def Bit.free (c : Cube) : Bit → Option Nat
   | .lit _ => none
   | .cell i => c.openTerm [(1, i)]
+  | .any is => c.openTerm (is.map fun i => (1, i))
 
 mutual
 /-- The first cell with several known values. -/
@@ -560,5 +653,190 @@ def undecided {α} (c : Cube) (ss : List Sv) : Sx α :=
 theorem undecided_agrees {α β} {f : α → β} {r c ss} : Agrees f r (undecided c ss) := by
   unfold undecided
   split <;> trivial
+
+/-! ## Marks -/
+
+/-- Equality of Booleans that the kernel reduces at once. -/
+def beqBool : Bool → Bool → Bool
+  | true, true | false, false => true
+  | _, _ => false
+
+theorem beqBool_iff {a b} : beqBool a b = true ↔ a = b := by cases a <;> cases b <;> simp [beqBool]
+
+/-- The first of these domains, counted from `n`, that marks what `f` says of cell `i` on `us`. -/
+def findMark (i : Nat) (us : List V) (f : V → Bool) : List Dom → Nat → Option Nat
+  | [], _ => none
+  | d :: ds, n => match d with
+    | .mark j vs => if Nat.beq i j && us.all fun u => beqBool (mem u vs) (f u) then some n else
+        findMark i us f ds (n + 1)
+    | _ => findMark i us f ds (n + 1)
+
+theorem findMark_sound {i us f} : ∀ {ds n k}, findMark i us f ds n = some k →
+    ∃ vs, n ≤ k ∧ nth ds (k - n) = some (.mark i vs) ∧ ∀ u ∈ us, mem u vs = f u
+  | [], _, _, h => by cases h
+  | d :: ds, n, k, h => by
+    have rest : findMark i us f ds (n + 1) = some k →
+        ∃ vs, n ≤ k ∧ nth (d :: ds) (k - n) = some (.mark i vs) ∧ ∀ u ∈ us, mem u vs = f u := fun h => by
+      obtain ⟨vs, le, at_, all⟩ := findMark_sound h
+      refine ⟨vs, by omega, ?_, all⟩
+      rw [show k - n = (k - (n + 1)) + 1 by omega]
+      exact at_
+    unfold findMark at h
+    split at h
+    · split at h
+      · rename_i vs c
+        cases h
+        simp only [Bool.and_eq_true, List.all_eq_true, beqBool_iff] at c
+        cases Nat.eq_of_beq_eq_true c.1
+        exact ⟨vs, Nat.le_refl _, by rw [Nat.sub_self]; rfl, c.2⟩
+      · exact rest h
+    · exact rest h
+
+/-- The cell that says whether `f` holds of cell `i`. -/
+def Cube.markFor (c : Cube) (i : Nat) (f : V → Bool) : Option Nat :=
+  match nth c.doms i with
+  | some (.fin us) => findMark i us f c.doms 0
+  | _ => none
+
+theorem markFor_sound {c : Cube} {ρ i f n} (sat : c.Sat ρ) (h : c.markFor i f = some n) :
+    ρ n = .bool (f (ρ i)) := by
+  unfold Cube.markFor at h
+  split at h
+  · rename_i us e
+    obtain ⟨vs, _, at_, all⟩ := findMark_sound h
+    rw [← all _ (sat.1 i _ e)]
+    exact sat.1 n _ at_
+  · cases h
+
+/-- The first of these domains, counted from `n`, that marks just this list. `findMark` compares all the values of
+the cell with each mark, which is a lot of work for the kernel. -/
+def findList (i : Nat) (vs : List V) : List Dom → Nat → Option Nat
+  | [], _ => none
+  | d :: ds, n => match d with
+    | .mark j ws => if Nat.beq i j && V.same (.list vs) (.list ws) then some n else findList i vs ds (n + 1)
+    | _ => findList i vs ds (n + 1)
+
+theorem findList_sound {i vs} : ∀ {ds n k}, findList i vs ds n = some k → n ≤ k ∧ nth ds (k - n) = some (.mark i vs)
+  | [], _, _, h => by cases h
+  | d :: ds, n, k, h => by
+    have rest : findList i vs ds (n + 1) = some k → n ≤ k ∧ nth (d :: ds) (k - n) = some (.mark i vs) := fun h => by
+      obtain ⟨le, at_⟩ := findList_sound h
+      refine ⟨by omega, ?_⟩
+      rw [show k - n = (k - (n + 1)) + 1 by omega]
+      exact at_
+    unfold findList at h
+    split at h
+    · split at h
+      · rename_i c
+        cases h
+        simp only [Bool.and_eq_true] at c
+        cases Nat.eq_of_beq_eq_true c.1
+        cases same_iff.mp c.2
+        exact ⟨Nat.le_refl _, by rw [Nat.sub_self]; rfl⟩
+      · exact rest h
+    · exact rest h
+
+/-- The cell that says whether cell `i` holds one of `vs`. -/
+def Cube.markOf (c : Cube) (i : Nat) (vs : List V) : Option Nat :=
+  match findList i vs c.doms 0 with
+  | some n => some n
+  | none => c.markFor i (mem · vs)
+
+theorem markOf_sound {c : Cube} {ρ i vs n} (sat : c.Sat ρ) (h : c.markOf i vs = some n) :
+    ρ n = .bool (mem (ρ i) vs) := by
+  unfold Cube.markOf at h
+  split at h
+  · rename_i e
+    cases h
+    exact sat.1 n _ (findList_sound e).2
+  · exact markFor_sound sat h
+
+/-- Whether cell `i` holds one of `vs`, as a term. -/
+def Cube.member (c : Cube) (i : Nat) (vs : List V) : Option Sv :=
+  match c.among i vs with
+  | some b => some (.val (.bool b))
+  | none => match c.markOf i vs with
+    | some n => some (.cell n)
+    | none => none
+
+theorem member_sound {c : Cube} {ρ i vs s} (sat : c.Sat ρ) (h : c.member i vs = some s) :
+    s.inst ρ = .bool (mem (ρ i) vs) := by
+  unfold Cube.member at h
+  split at h
+  · rename_i e; cases h; rw [among_sound sat e]; rfl
+  · split at h <;> cases h
+    rename_i e
+    exact markOf_sound sat e
+
+/-! ## The cases of a cell -/
+
+def Cube.narrow (c : Cube) (i : Nat) (vs : List V) : Cube := { c with doms := c.doms.set i (.fin vs) }
+def Cube.fix (c : Cube) (i : Nat) (v : V) : Cube := c.narrow i [v]
+
+/-- What a cell can hold, each value with what the cube then is. A mark has two cases, which part the values
+of the cell that it asks about. -/
+def Cube.casesOf (c : Cube) (i : Nat) : Option (List (V × Cube)) :=
+  match nth c.doms i with
+  | some (.fin vs) => some (vs.map fun v => (v, c.fix i v))
+  | some (.mark j vs) => match nth c.doms j with
+    | some (.fin us) => some [(.bool true, c.narrow j (us.filter (mem · vs))),
+        (.bool false, c.narrow j (us.filter fun u => !mem u vs))]
+    | _ => none
+  | _ => none
+
+theorem sat_narrow {c : Cube} {ρ i vs} (sat : c.Sat ρ) (h : ρ i ∈ vs) : (c.narrow i vs).Sat ρ := by
+  refine ⟨fun j d e => ?_, sat.2⟩
+  simp only [Cube.narrow, nth_get, List.getElem?_set] at e
+  split at e
+  · rename_i ij
+    split at e <;> cases e
+    subst ij
+    exact h
+  · exact sat.1 j d (by rw [nth_get]; exact e)
+
+theorem sat_fix {c : Cube} {ρ i} (sat : c.Sat ρ) : (c.fix i (ρ i)).Sat ρ :=
+  sat_narrow sat (List.mem_singleton.mpr rfl)
+
+/-- One of the cases has the value of the cell. -/
+theorem casesOf_has {c : Cube} {ρ i ds} (sat : c.Sat ρ) (h : c.casesOf i = some ds) : ∃ d, (ρ i, d) ∈ ds := by
+  unfold Cube.casesOf at h
+  split at h
+  · rename_i vs e
+    cases h
+    exact ⟨_, List.mem_map_of_mem (f := fun v => (v, c.fix i v)) (sat.1 i _ e)⟩
+  · rename_i j vs e
+    split at h <;> cases h
+    rw [show ρ i = _ from sat.1 i _ e]
+    cases mem (ρ j) vs
+    · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self⟩
+    · exact ⟨_, List.mem_cons_self⟩
+  · cases h
+
+/-- Such a case allows the assignment. -/
+theorem casesOf_sat {c : Cube} {ρ i ds d} (sat : c.Sat ρ) (h : c.casesOf i = some ds) (m : (ρ i, d) ∈ ds) :
+    d.Sat ρ := by
+  unfold Cube.casesOf at h
+  split at h
+  · cases h
+    obtain ⟨v, _, e⟩ := List.mem_map.mp m
+    injection e with e e'
+    rw [← e', e]
+    exact sat_fix sat
+  · rename_i j vs e
+    split at h <;> cases h
+    rename_i us k
+    have own : ρ i = .bool (mem (ρ j) vs) := sat.1 i _ e
+    have has := sat.1 j _ k
+    rw [own] at m
+    rcases List.mem_cons.mp m with m | m
+    · injection m with a b
+      injection a with a
+      rw [b]
+      exact sat_narrow sat (List.mem_filter.mpr ⟨has, a⟩)
+    · injection List.mem_singleton.mp m with a b
+      injection a with a
+      rw [b]
+      exact sat_narrow sat (List.mem_filter.mpr ⟨has, by rw [a]; rfl⟩)
+  · cases h
 
 end F0.V11.Sym
