@@ -217,5 +217,88 @@ class CacheBuildIntegrationTests(unittest.TestCase):
         self.assertIn("digest mismatch", str(cache_err.exception))
 
 
+class TestSelectAndAuditCache(unittest.TestCase):
+    def test_leaf_edit_selects_only_leaf_and_dependents(self):
+        # SymHint is a leaf in cli layer; editing it should not pull in base/v11.
+        sel = cb.select_affected(
+            layer="cli",
+            changed_paths=["formal/experimental/f0/frontend/v11_sym/SymHint.lean"],
+        )
+        self.assertFalse(sel["all"])
+        self.assertIn("SymHint", sel["modules"])
+        self.assertNotIn("Surface/Syntax", sel["modules"])
+        self.assertNotIn("V11Float", sel["modules"])
+        self.assertLess(len(sel["modules"]), sel["total"])
+
+    def test_mid_layer_edit_selects_transitive_reverse_closure(self):
+        sel = cb.select_affected(
+            layer="v11",
+            changed_paths=["formal/experimental/f0/frontend/v11/V11Float.lean"],
+        )
+        self.assertFalse(sel["all"])
+        self.assertIn("V11Float", sel["modules"])
+        self.assertIn("V11FloatRound", sel["modules"])
+        self.assertIn("V11Core", sel["modules"])
+        self.assertNotIn("Surface/Syntax", sel["modules"])
+
+    def test_non_lean_or_unknown_file_fails_open_to_all(self):
+        for path in ("formal/Surface/lean-toolchain", "formal/experimental/f0/cache_build.py", "spock/crates/spock_types/src/lib.rs"):
+            with self.subTest(path=path):
+                sel = cb.select_affected(layer="base", changed_paths=[path])
+                self.assertTrue(sel["all"])
+                self.assertEqual(len(sel["modules"]), sel["total"])
+
+    def test_unrelated_f0_layer_file_selects_nothing_in_base(self):
+        sel = cb.select_affected(
+            layer="base",
+            changed_paths=["formal/experimental/f0/frontend/v11/V11Float.lean"],
+        )
+        self.assertFalse(sel["all"])
+        self.assertEqual(sel["modules"], [])
+
+    def test_audit_key_changes_when_olean_or_params_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lean_bin = root / "lean"
+            lean_bin.write_bytes(b"lean-v1")
+            lib = root / "lib"
+            lib.mkdir()
+            (lib / "B0V1Inventory.olean").write_bytes(b"b0-v1")
+            (lib / "Mod.olean").write_bytes(b"mod-v1")
+            k1 = cb.compute_audit_key(
+                lean_sha256=cb.sha256_file(lean_bin),
+                flags=["-j1"],
+                imports=["Mod"],
+                root="my_thm",
+                expected=["a"],
+                banned=[],
+                banned_imports=[],
+                lib=lib,
+            )
+            k2 = cb.compute_audit_key(
+                lean_sha256=cb.sha256_file(lean_bin),
+                flags=["-j1"],
+                imports=["Mod"],
+                root="my_thm",
+                expected=["a"],
+                banned=["bad"],
+                banned_imports=[],
+                lib=lib,
+            )
+            self.assertNotEqual(k1, k2)
+            (lib / "Mod.olean").write_bytes(b"mod-v2")
+            k3 = cb.compute_audit_key(
+                lean_sha256=cb.sha256_file(lean_bin),
+                flags=["-j1"],
+                imports=["Mod"],
+                root="my_thm",
+                expected=["a"],
+                banned=[],
+                banned_imports=[],
+                lib=lib,
+            )
+            self.assertNotEqual(k1, k3)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
