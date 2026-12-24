@@ -115,7 +115,7 @@ pub struct StateSet {
     /// the states reached through starts and steps that they admit. The search checked the
     /// invariants on every state that it left out.
     pub constrained: bool,
-    pub nodes: cert::Nodes,
+    pub nodes: Vec<spock_ir::Value>,
 }
 
 /// [`check`], and then, if nothing was violated, every state that the search kept when there are
@@ -354,8 +354,10 @@ mod state_set_tests {
 
     /// The values of `x` in the exported states, in order.
     fn numbers(set: &StateSet) -> Vec<i64> {
-        let mut found: Vec<i64> = (0..set.nodes.len())
-            .map(|i| match set.nodes.get(i) {
+        let mut found: Vec<i64> = set
+            .nodes
+            .iter()
+            .map(|state| match state {
                 Value::Struct(_, fields) => match fields[..] {
                     [Value::Int(x)] => x,
                     _ => panic!("fields {fields:?}"),

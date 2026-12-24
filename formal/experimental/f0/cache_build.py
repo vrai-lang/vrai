@@ -78,7 +78,8 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/census/induction", "CanonicalInduction"),
     ),
     "v11": (
-        ("frontend/v11", "V11Value V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain "
+        ("frontend/v11", "V11Value V11Float V11FloatRound V11FloatWider V11FloatCodec V11FloatLiteral V11FloatWire "
+                         "V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain "
                          "V11ConstrainCert V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Refuse "
                          "V11Step V11StepCert V11StepQuote V11Refine V11RefineCert V11RefineQuote V11RefineSearch "
                          "V11Handle V11HandleCommit V11HandleRead V11HandleCert V11HandleQuote V11HandleSearch "

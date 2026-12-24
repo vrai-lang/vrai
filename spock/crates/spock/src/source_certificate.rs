@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use spock_engine::{Ending, ErrorKind, Options, Outcome};
+use spock_ir::{TypeDefKind, Value, positional};
 use spock_types::{Constants, Disk, Entry, RefinementRequest, SourceRoot};
 use std::io::Write;
 use std::process::{Command, ExitCode, Stdio};
@@ -62,6 +63,23 @@ struct Handler {
     handler: String,
 }
 
+/// What stands for the generic functions of the source: a copy for each list of types that a call asks
+/// for. Nothing calls the idle ones, and the claim says nothing about them.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Generics {
+    copies: Vec<Copied>,
+    idle: Vec<String>,
+}
+
+/// A copy, by a name that has the types in it.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Copied {
+    function: String,
+    name: String,
+}
+
 /// One entry of `assumptions`: the position of the setting in the model, the place in the list from 0,
 /// and the function.
 #[derive(Clone, Deserialize, Serialize)]
@@ -94,6 +112,8 @@ enum Disposition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handlers: Option<Vec<Handler>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        generics: Option<Generics>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         refinements: Option<Vec<Refinement>>,
     },
     /// Nothing is omitted, but the claim holds only within the listed state constraints.
@@ -106,6 +126,8 @@ enum Disposition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handlers: Option<Vec<Handler>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        generics: Option<Generics>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         refinements: Option<Vec<Refinement>>,
     },
     VerifiedProjected {
@@ -117,6 +139,8 @@ enum Disposition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handlers: Option<Vec<Handler>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        generics: Option<Generics>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         refinements: Option<Vec<Refinement>>,
     },
     Refuted {
@@ -127,6 +151,8 @@ enum Disposition {
         step_properties: Option<Steps>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         handlers: Option<Vec<Handler>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generics: Option<Generics>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         refinements: Option<Vec<Refinement>>,
         failure: serde_json::Value,
@@ -218,10 +244,10 @@ fn closure_limit(asked: Option<u32>) -> u32 {
 /// about. It never decides a verdict, but it can withhold one.
 enum Answer {
     Safe,
-    /// The states of a counterexample, as `spock check --json` writes them. If a step is wrong the
-    /// last one is the target of the step. If a check of it faults the last one is the source.
+    /// The states of a counterexample ([`named_state`]). If a step is wrong the last one is the target
+    /// of the step. If a check of it faults the last one is the source.
     Unsafe(serde_json::Value),
-    /// Safe, with every state that the search kept ([`spock_engine::StateSet`]). Under constraints
+    /// Safe, with every state that the search kept ([`spock_engine::StateSet`], [`tagged`]). Under constraints
     /// those are the states that they admit.
     Closed(serde_json::Value),
     /// More states than a replay may hold. Safe as far as the search went, or in full.
@@ -230,6 +256,79 @@ enum Answer {
     },
     /// The budget ran out, or something else ended the search.
     Unknown,
+}
+
+/// A float on both wires to Lean: its width and its canonical bits. A JSON number would lose the width,
+/// the sign of a zero and some of the bits, and `spock check --json` writes those.
+fn float_wire(value: spock_ir::float::FloatVal) -> serde_json::Value {
+    json!([value.ty.bits(), value.bits])
+}
+
+/// A state of a trace, with names as `spock check --json` writes them, and [`float_wire`].
+fn named_state(program: &spock_ir::Program, state: &spock_engine::State) -> serde_json::Value {
+    named_fields(program, program.state_fields(), &state.fields)
+}
+
+fn named_fields(
+    program: &spock_ir::Program,
+    fields: &[spock_ir::Field],
+    values: &[Value],
+) -> serde_json::Value {
+    fields.iter().zip(values).map(|(f, v)| (f.name.clone(), named(program, v))).collect()
+}
+
+fn named(program: &spock_ir::Program, value: &Value) -> serde_json::Value {
+    let all = |values: &[Value]| values.iter().map(|v| named(program, v)).collect();
+    match value {
+        Value::Float(f) => float_wire(*f),
+        Value::Tuple(vs) | Value::Set(vs) | Value::Seq(vs) => all(vs),
+        Value::Map(pairs) => {
+            pairs.iter().map(|(k, v)| json!([named(program, k), named(program, v)])).collect()
+        }
+        Value::Struct(ty, vs) => match &program.def(*ty).kind {
+            TypeDefKind::Struct(fields) => named_fields(program, fields, vs),
+            _ => all(vs),
+        },
+        Value::Ctor(ty, index, vs) if !vs.is_empty() => match &program.def(*ty).kind {
+            TypeDefKind::Variant(ctors) => match ctors.get(*index as usize) {
+                Some(ctor) => {
+                    let payload = match vs.as_slice() {
+                        [one] if positional(&ctor.fields) => named(program, one),
+                        _ if positional(&ctor.fields) => all(vs),
+                        _ => named_fields(program, &ctor.fields, vs),
+                    };
+                    json!({ctor.name.as_str():payload})
+                }
+                // Lean has no reading of this and searches instead.
+                None => serde_json::Value::Null,
+            },
+            _ => all(vs),
+        },
+        other => spock_report::json::value_json(program, other),
+    }
+}
+
+/// A state of the engine's set, by the constructors of [`Value`], with [`float_wire`].
+fn tagged(value: &Value) -> serde_json::Value {
+    let all = |values: &[Value]| values.iter().map(tagged).collect::<Vec<_>>();
+    match value {
+        Value::Float(f) => json!({"Float":float_wire(*f)}),
+        Value::Struct(ty, vs) => json!({"Struct":[ty, all(vs)]}),
+        Value::Ctor(ty, index, vs) => json!({"Ctor":[ty, index, all(vs)]}),
+        Value::Tuple(vs) => json!({"Tuple":all(vs)}),
+        Value::Set(vs) => json!({"Set":all(vs)}),
+        Value::Seq(vs) => json!({"Seq":all(vs)}),
+        Value::Map(pairs) => {
+            json!({"Map":pairs.iter().map(|(k, v)| (tagged(k), tagged(v))).collect::<Vec<_>>()})
+        }
+        Value::Bool(_)
+        | Value::Int(_)
+        | Value::Atom(..)
+        | Value::BitVec(_)
+        | Value::Rational(_)
+        | Value::Char(_)
+        | Value::String(_) => json!(value),
+    }
 }
 
 /// A model as the engine reads it, with the entries of its `refines` and the checks made for each.
@@ -307,11 +406,11 @@ fn hunt(model: &Model, covered: &[usize], limit: usize) -> Answer {
     whole.model.view = None;
     let (report, states) = spock_engine::check_states(&whole, &options, limit);
     match verdict(&whole, &report.outcome) {
-        Answer::Safe => match states.map(serde_json::to_value) {
-            Some(Ok(set)) => Answer::Closed(set),
+        Answer::Safe => match states {
+            Some(set) => Answer::Closed(json!({"constrained":set.constrained,
+                "nodes":set.nodes.iter().map(tagged).collect::<Vec<_>>()})),
             None if report.distinct > limit as u64 => Answer::Large { safe: true },
-            // A state that the encoding has no form for.
-            _ => Answer::Safe,
+            None => Answer::Safe,
         },
         Answer::Unknown => {
             let large = matches!(report.outcome, Outcome::Error { kind: ErrorKind::Budget, .. });
@@ -340,9 +439,9 @@ fn verdict(program: &spock_ir::Program, outcome: &Outcome) -> Answer {
         | Outcome::Deadlock { trace }
         | Outcome::PropertyViolated { trace, .. }
         | Outcome::TemporalViolated { trace, ending: Ending::Prefix, .. }
-        | Outcome::Error { trace, kind: ErrorKind::Undefined, .. } => {
-            Answer::Unsafe(spock_report::json::trace_json(program, trace))
-        }
+        | Outcome::Error { trace, kind: ErrorKind::Undefined, .. } => Answer::Unsafe(
+            trace.iter().map(|state| json!({"state":named_state(program, state)})).collect(),
+        ),
         _ => Answer::Unknown,
     }
 }
@@ -1101,6 +1200,7 @@ mod tests {
             scope: scope(),
             step_properties: None,
             handlers: None,
+            generics: None,
             refinements: standings.map(|all| {
                 let entry = |(index, standing): (usize, Standing)| Refinement {
                     position: 3,
@@ -1156,6 +1256,7 @@ mod tests {
             scope,
             step_properties: None,
             handlers: None,
+            generics: None,
             refinements: Some(entries),
         };
         let refuted = |entries: Vec<Refinement>, failure| Disposition::Refuted {
@@ -1164,6 +1265,7 @@ mod tests {
             scope: scope_of(&entries),
             step_properties: None,
             handlers: None,
+            generics: None,
             refinements: Some(entries),
             failure,
             states: 2,
@@ -1201,6 +1303,7 @@ mod tests {
             semantics: Semantics::Current,
             step_properties: None,
             handlers: None,
+            generics: None,
             refinements: None,
         };
         assert!(inventoried(&silent, &[]) && !inventoried(&silent, &expected(both)));
@@ -1228,6 +1331,7 @@ mod tests {
             semantics: Semantics::Current,
             step_properties,
             handlers: None,
+            generics: None,
             refinements: None,
         };
         let projected = |step_properties, omitted: &[&str]| Disposition::VerifiedProjected {
@@ -1239,6 +1343,7 @@ mod tests {
             },
             step_properties,
             handlers: None,
+            generics: None,
             refinements: None,
         };
         let refuted = |step_properties, omitted: &[&str], failure| Disposition::Refuted {
@@ -1250,6 +1355,7 @@ mod tests {
             },
             step_properties,
             handlers: None,
+            generics: None,
             refinements: None,
             failure,
             states: 3,
@@ -1341,6 +1447,7 @@ model counter {{
             semantics: Semantics::Current,
             step_properties: None,
             handlers: None,
+            generics: None,
             refinements: None,
         };
         assert!(contradiction(&safe, &Answer::Unknown).is_none());
@@ -1425,11 +1532,74 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             semantics: Semantics::Current,
             step_properties: None,
             handlers: None,
+            generics: None,
             refinements: None,
         };
         assert!(agreed(&full, &names, None, true).is_err());
         let unverified = Disposition::Unverified { reason: "limit".into(), scope: None };
         assert!(agreed(&unverified, &names, Some(False(0)), false).is_ok());
+    }
+
+    #[test]
+    fn floats_cross_both_wires_by_their_bits() {
+        let drift = |model| at("spock/examples/fp_drift_vs_rational", model);
+        let sums = trace(search(&drift("f32_accumulation_drift"), 100), "fp_sum");
+        assert_eq!((sums.len(), &sums[10]), (11, &json!([32, 0x3F80_0001])));
+        let gains = trace(search(&drift("f16_overflow_nan"), 100), "gain_f16");
+        assert_eq!(
+            (gains.len(), &gains[0], &gains[12]),
+            (13, &json!([16, 0x4C00]), &json!([16, 0x7C00]))
+        );
+
+        let floats = |model| search(&control("v11/controls/floats", model), 100);
+        assert_eq!(trace(floats("nan_bad"), "a"), [json!([32, 0]), json!([32, 0x7FC0_0000])]);
+        // The two zeros are two states.
+        let Answer::Closed(set) = floats("zeros") else { panic!("expected every state") };
+        let mut found: Vec<_> =
+            set["nodes"].as_array().unwrap().iter().map(|n| n["Struct"][1][0].clone()).collect();
+        found.sort_by_key(|value| value["Float"][1].as_u64());
+        assert_eq!(found, [json!({"Float":[32, 0]}), json!({"Float":[32, 0x8000_0000_u32]})]);
+
+        use spock_ir::float::{FloatType, FloatVal};
+        let wide = |x: f64| float_wire(FloatVal::from_f64(FloatType::F64, x));
+        assert_eq!(wide(-0.0), json!([64, 1_u64 << 63]));
+        assert_eq!(wide(-f64::NAN), json!([64, 0x7FF8_0000_0000_0000_u64]));
+    }
+
+    #[test]
+    fn a_value_without_floats_is_on_the_wires_as_the_report_and_serde_write_it() {
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        let mut seen = String::new();
+        for (source, model) in [
+            ("spock/specs/lost_update", "two_procs"),
+            ("spock/specs/die_hardest", "five_three_three"),
+            ("spock/examples/seat_reservations", "booking_overwritten"),
+        ] {
+            let program = at(source, model).program;
+            let report = spock_engine::check(&program, &options);
+            let trace = report.outcome.trace();
+            assert!(!trace.is_empty(), "{source} {model}");
+            let written = spock_report::json::trace_json(&program, trace);
+            for (state, step) in trace.iter().zip(written.as_array().unwrap()) {
+                assert_eq!(named_state(&program, state), step["state"], "{source} {model}");
+                let state = Value::Struct(program.state, state.fields.clone());
+                assert_eq!(tagged(&state), json!(state), "{source} {model}");
+                seen += &tagged(&state).to_string();
+            }
+        }
+        assert!(["Struct", "Ctor", "Map"].iter().all(|tag| seen.contains(tag)), "{seen}");
+    }
+
+    #[test]
+    fn a_generic_function_needs_its_own_feature() {
+        let path = format!("{}/../../examples/generic_pipeline.spock", env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let root = SourceRoot::infer_on_disk(&path).unwrap();
+        for model in ["calibrated_batch", "unclipped_gain"] {
+            let read =
+                load(Entry { path: &path, source: &source, root: &root, files: &Disk }, model);
+            assert_eq!(read.is_ok(), cfg!(feature = "experimental-generic-functions"), "{model}");
+        }
     }
 
     #[test]
@@ -1463,6 +1633,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 semantics: semantics(),
                 step_properties: None,
                 handlers: None,
+                generics: None,
                 refinements: None,
             },
             Disposition::VerifiedFullConstrained {
@@ -1471,6 +1642,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 scope: scope(),
                 step_properties: None,
                 handlers: None,
+                generics: None,
                 refinements: None,
             },
             Disposition::VerifiedProjected {
@@ -1479,6 +1651,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 scope: scope(),
                 step_properties: None,
                 handlers: None,
+                generics: None,
                 refinements: None,
             },
         ];
@@ -1488,6 +1661,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             scope: scope(),
             step_properties: None,
             handlers: None,
+            generics: None,
             refinements: None,
             failure: json!("deadlock"),
             states: 1,

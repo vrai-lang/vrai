@@ -35,7 +35,7 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
   write "packet.json" (toJson { p with scope := ← Report.settled p.scope })
   let plan : List (String × Json) := [("semantics",p.semantics), ("safe",p.failure.isNone),
     ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome),
-    ("maps",p.refinements.isSome), ("handled",p.handlers.isSome), ("states",p.states), ("ms",ms)]
+    ("maps",p.refinements.isSome), ("handled",p.handlers.isSome), ("generic",p.generics.isSome), ("states",p.states), ("ms",ms)]
   write "plan.json" (.mkObj (plan ++ more))
 
 /-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
@@ -63,6 +63,8 @@ structure Subject where
   maps : Option (RefineContext × List Obligation) := none
   /-- The effects that the source binds. Then `graph` is its normal form. -/
   handlers : Option (List F0.V11.Handle.Binding) := none
+  /-- The copies of its generic functions. Then `graph` is its first-order form. -/
+  generics : Option Report.Generics := none
 
 def Subject.listing (s : Subject) : Option F0.V11.Listing := s.steps.bind (·.setting)
 
@@ -73,7 +75,7 @@ def Subject.scope (s : Subject) (failure : Option Report.Fault) : Report.Scope :
   | some (_, asked) => Report.scopeOf s.plan s.filters asked failure
 
 def Subject.packet (s : Subject) (failure : Option Report.Fault) (states : Nat) : Report.Packet :=
-  ⟨s.model,"v1.1","replay",s.scope failure,s.handlers,s.listing,s.maps.map fun m => Report.entries m.2 failure,failure,states⟩
+  ⟨s.model,"v1.1","replay",s.scope failure,s.handlers,s.generics,s.listing,s.maps.map fun m => Report.entries m.2 failure,failure,states⟩
 
 /-- Milliseconds to look at `all` states, going by some of them. None if one of those is not
     clean, or has a step that is not. A target may be any state, so every one is looked at. -/
@@ -191,7 +193,7 @@ def engine (s : Subject) (path : String) : IO (Except String Proposal) := do
     sample is examined. A search tree must be in order. Slots work in any order. The set says
     whether constraints bounded it. One that disagrees with the source is dropped. -/
 def reached (s : Subject) (j : Json) : IO (Option Proposal) := do
-  let .ok states := F0.V11.Hint.engineStates j | return none
+  let .ok states := F0.V11.Hint.engineStates s.graph s.model j | return none
   let held := (j.getObjVal? "certificate" >>= (·.getObjValAs? Bool "constrained")).toOption.getD false
   if held == s.context.constraints.isEmpty then return none
   if states.isEmpty || states.length > replayable then return none
@@ -248,7 +250,7 @@ def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (a : Report.
   let files := ["graph.json", a.model, "hint_graph.json", a.hint, "sym.json"]
   try discard <| F0.V11.Sym.Make.main (files ++ a.options)
   catch e => refuse s!"no symbolic certificate: {e}"
-  finish ⟨a.model,"v1.1","symbolic",scope,none,steps,none,none,0⟩ 0
+  finish ⟨a.model,"v1.1","symbolic",scope,none,none,steps,none,none,0⟩ 0
     [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name)]
 
 /-- What a search in Lean with the requests ends with. If one of them has no verdict on a state or a step,
@@ -323,7 +325,7 @@ def least (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters
 /-- A model with what the claim is about beside its states. -/
 def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
     (steps : StepContext) : IO Subject := do
-  let s : Subject := ⟨g,model,plan,filters,steps.context,some steps,none,none⟩
+  let s : Subject := ⟨g,model,plan,filters,steps.context,some steps,none,none,none⟩
   if plan.pending.isEmpty then return { s with steps := if steps.setting.isSome then some steps else none }
   match F0.V11.placed g model .finite with
   | .ok xs =>
@@ -360,32 +362,36 @@ def propose : IO Unit := do
     | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
   if let .assumptions c := form then return ← assume c
   let handlers ← Report.handlers
+  let generics ← Report.generics
+  -- The proof is about another graph than the source, and only a claim about the states says so.
+  let rewritten := handlers.isSome || generics.isSome
   let g ← Report.input
   let (plan,filters) ← match F0.V11.prepare g model with
     | .ok r => pure r
     | .error why => refuse s!"unsupported source: {why}"
+  if handlers.isSome && !plan.pending.isEmpty then refuse "unsupported source: refines in a model with handlers"
   let some limit := (← IO.FS.readFile "limit").toNat? | throw (IO.userError "missing budget")
   let hint ← IO.ofExcept (Json.parse (← IO.FS.readFile "hint.json"))
   let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
   let attempt ← Report.attempt
-  -- No claim about a model with handlers is about its steps, so one that sets step properties omits them.
-  let listing := if handlers.isSome then none else (F0.V11.listing plan model).toOption.join
+  -- Such a claim omits the step properties, if the model sets any.
+  let listing := if rewritten then none else (F0.V11.listing plan model).toOption.join
   let sets := listing.isSome
   -- A claim has to be about the steps if the model sets step properties or `refines`.
-  let stepped := sets || !plan.pending.isEmpty
+  let stepped := sets || (!rewritten && !plan.pending.isEmpty)
   -- Loading can take long. Any claim below omits at least this much, so consent is asked for first.
-  settle (← least g model plan filters sets)
+  settle (← if rewritten then pure (Report.scope plan filters false) else least g model plan filters sets)
   -- A job that ends without an outcome still says what it was about. It has decided no request.
   write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
   -- `readC` lists every start. A symbolic proof must not need that, so it is chosen before. A
   -- trace is worth it: a violation comes before any proof of safety.
   if let some a := attempt then
-    if hint.isNull && handlers.isNone && Report.eligible model filters attempt then
+    if hint.isNull && !rewritten && Report.eligible model filters attempt then
       if (found.getObjVal? "trace").isOk then
         let s ← match F0.V11.readS g model with
           | .ok steps => some <$> subject g model plan filters steps
           | .error _ => pure ((F0.V11.readC g model).toOption.map fun c =>
-              (⟨g,model,plan,filters,c,none,none,none⟩ : Subject))
+              (⟨g,model,plan,filters,c,none,none,none,none⟩ : Subject))
         if let some s := s then
           if let .ok proposal ← engine s "engine.json" then return ← proposal.certify s
       -- A proof by induction judges no request, so its claim leaves all of them open.
@@ -398,7 +404,7 @@ def propose : IO Unit := do
     | .error why =>
       let why := F0.V11.Search.describe why
       refuse (if hint.isNull then s!"unsupported source: {why}" else s!"hint rejected: {why}")
-  let states : Subject := ⟨g,model,plan,filters,c,none,none,handlers⟩
+  let states : Subject := ⟨g,model,plan,filters,c,none,none,handlers,generics⟩
   -- A claim that leaves the step properties out, and says so. It leaves every request open too, because a
   -- request is about the steps that the step properties are about. Without consent there is none.
   let narrower (why : String) : IO Unit := do

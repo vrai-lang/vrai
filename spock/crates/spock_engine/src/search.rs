@@ -2187,12 +2187,14 @@ fn run(
                     && shared.compiled.symmetry.is_none()
                     && program.model.view.is_none()
                 {
-                    // Encoded one at a time, while the seen set is still alive. A state that the
-                    // constraints exclude was checked but never stored, so it isn't here.
-                    let mut nodes = crate::cert::Nodes::new();
-                    for id in search.frontiers.iter().flat_map(|level| level.iter()) {
-                        nodes.push(&Value::Struct(program.state, search.values(*id).fields));
-                    }
+                    // Read while the seen set is still alive, and at most `limit` of them. A state that
+                    // the constraints exclude was checked but never stored, so it isn't here.
+                    let nodes: Vec<Value> = search
+                        .frontiers
+                        .iter()
+                        .flat_map(|level| level.iter())
+                        .map(|id| Value::Struct(program.state, search.values(*id).fields))
+                        .collect();
                     if nodes.len() == search.distinct
                         && let Ok(mut found) = found.lock()
                     {

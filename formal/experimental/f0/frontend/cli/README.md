@@ -1,7 +1,7 @@
 # Experimental unsigned source checks
 
-Use `just build` here for a checkout-local `spock` with the
-`experimental-source-certificate` Cargo feature, at
+Use `just build` here for a checkout-local `spock` with the Cargo features
+`experimental-source-certificate` and `experimental-generic-functions`, at
 `spock/target/gate/spock`. The build is optimized, because a debug build
 spends seconds on a large state set. The default build omits the options and
 the engine code behind them. From the repository root, select one source and one model
@@ -48,7 +48,22 @@ pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the c
 If the model binds effects to local handlers, the result has them under `handlers`, in the order of the source, each
 with its `effect`, its `handler` and the `position` of the binding. The proof is about the normal form that
 [`V11Handle`](../v11/TASKS_HANDLE.md) computes, and the theorem is about the source: it says that this is its normal form.
-Every position is one of the source. Step properties and refinements of such a model are omissions.
+Every position is one of the source. Step properties of such a model are an omission, and one with `refines` is refused.
+
+If the source has generic functions or closures, the result has their copies under `generics`: each has the generic
+`function` and the `name` of the copy with its types, such as `map_seq<Int, Int>`. `idle` lists the generic functions that
+nothing calls, and the claim says nothing about those. The proof is about the first-order form that
+[`V11Specialize`](../v11/TASKS_GENERIC.md) computes, and the theorem is about the source. Settings keep their positions.
+Step properties of such a model are an omission and its refinements stay open. The Rust front end reads generic functions
+only with `experimental-generic-functions`, a feature of its own that allows no other new syntax. Without it such a source
+is unverified.
+
+`f16`, `f32` and `f64` have the meaning of IEEE 754 in [`V11Float`](../v11/TASKS_FLOAT.md), computed on whole numbers and with
+no machine float. `==` between two floats is that of the standard. Inside another value it compares bits, so `-0.0` and `0.0`
+are two states and NaN is one. `+`, `-`, `*`, comparisons, literals, `is_nan`, `is_infinite`, `is_finite`, `nan()`, `inf()`
+and `neg_inf()` have rules. A quotient, any other method, a conversion, `f8` and a set or a key with floats do not, and
+the model is unverified. A float crosses from the engine to Lean as `[width, bits]`, in a trace and in a state set.
+`spock check --json` writes a number or a string, which has lost bits, so its report is no hint for a model with floats.
 
 A model that sets only constants, types and `assumptions` has no states, so nothing about it is safe or unsafe. Its result
 has a shape of its own, without `scope`, `states` and `engine`:
@@ -60,7 +75,7 @@ has a shape of its own, without `scope`, `states` and `engine`:
 `failure` is `{"false": i}` or `{"undefined": i}`, with the place in `assumptions`. The ones before it are true, and
 nothing is said about the ones after it. `expect` is an omission that needs consent, whatever it expects.
 The engine evaluates the same list in the same order. If it says anything else, the result is unverified.
-[TASKS_W13C.md](TASKS_W13C.md) has the details of both.
+[TASKS_W13C.md](TASKS_W13C.md) has the details of all four.
 
 `semantics` names the Lean definitions that the theorem is stated in:
 
@@ -69,7 +84,7 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | [`SourceStatementV11.Claim`](../statement_v11/README.md) | Every replay and every registered symbolic proof, with or without `constraints` |
 | `v1.1` | [`StepStatementV11.Claim`](../statement_v11/README.md) | The same for a claim that covers step properties. It names them |
 | `v1.1` | [`RefineStatementV11.Claim`](../v11/TASKS_REFINE.md) | Every replay of a model with `refines`. It names each request with its standing |
-| `v1.1` | [`LanguageStatementV11.Claim`](../statement_v11/README.md) | A model that binds effects. It names each binding |
+| `v1.1` | [`LanguageStatementV11.Claim`](../statement_v11/README.md) | A model that binds effects, or a source with generic functions. It names each binding or each copy |
 | `v1.1` | [`AssumeStatementV11.Claim`](../v11/TASKS_ASSUME.md) | A model without states. It names each assumption |
 
 It names the omitted settings, the constraints and the open refinements, so
@@ -121,7 +136,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 100 shared modules, up to four at a time, under
+The first invocation builds 108 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -398,7 +413,7 @@ The CLI parses files directly.
   tree is rejected without its last part or its last state.
 * **Sources.** A renamed file keeps its refutation. An unfamiliar model
   verifies. Changing the write in `lost_update` from +1 to +2 refutes slot 0
-  in three states. Missing consent, unsupported floats, a one-state limit, a
+  in three states. Missing consent, a float quotient, a one-state limit, a
   1 ms timeout and a changed cached module return unverified. A module that
   never ends is stopped by its CPU budget.
 * **Shared names.** Eight models use one bare name for two declarations. The
@@ -424,6 +439,13 @@ The CLI parses files directly.
   that is proved in pieces. A wrong answer of the engine changes nothing in what Lean says. The theorem is rejected
   as each claim about states. The audit refuses another outcome, another place, and a `cert.json` beside the proof.
   A plan that calls a false assumption true, or leaves out a value of a quantifier, does not compile.
+* **Generics.** Both models of `generic_pipeline` have their verdicts, and another limit or another captured value in the closure
+  changes one. The kernel rejects the claim about the copies as one about the source, one without the copies, one with a copy
+  for other types, one that calls a used function idle, and the first-order form in place of the source. The audit
+  refuses a packet that says so, and the proof for another closure.
+* **Floats.** The three models of `fp_drift_vs_rational` have their verdicts, and NaN and the two zeros are states of their own.
+  A trace or a state set with another bit, another width, another NaN, a lost sign, a number or a string is dropped, and
+  the report of `spock check --json` is refused as a hint. A certificate with one other bit fails in the kernel.
 
 No control issues a receipt.
 
@@ -439,7 +461,9 @@ No control issues a receipt.
 ## Measured results
 
 The sweep below is older than refinement maps, and so is [corpus.tsv](corpus.tsv). Nine of its rows differ now, those
-of the replayed models with a refinement that the proof judges. [TASKS_W12C.md](TASKS_W12C.md) has them.
+of the replayed models with a refinement that the proof judges. [TASKS_W12C.md](TASKS_W12C.md) has them. It is older than handlers, assumptions, generic functions and floats too. 20 rows
+of corpus.tsv were run again for those, and 16 that had no conclusion have one: 6 verified-full, 3 refuted and 7
+assumptions-checked. The counts below are without them. [TASKS_W13C.md](TASKS_W13C.md) lists them.
 
 The CLI reaches 186 conclusions on the 294 identities, with the default limits. The rows
 come from two runs. 286 are from a run of all 294 models at `10a5e4b1a`. The other

@@ -1,4 +1,5 @@
 import V11Value
+import V11FloatCodec
 import SemFrame
 
 /-!
@@ -30,7 +31,7 @@ inductive Ty where
   | char
   /-- A string, as the list of its characters. -/
   | text
-  /-- `f32` or `f64`. Only whole numbers that both hold exactly have a value: see `exact`. -/
+  /-- `f16`, `f32` or `f64`, by its bits. A value is the key of its bits: see `Ieee.toV`. -/
   | float (width : Nat)
   /-- An atom domain, struct or variant, by position in the declaration table. -/
   | data (decl : Nat)
@@ -71,9 +72,11 @@ inductive Op where
   | toMap | get | put | keys | hasKey | remove | maps
   | at | setAt | push | head | tail | slice | concat
   | proj (i : Nat)
-  /-- Only `add` and `sub` have rules. The result must be exact. -/
+  /-- No program has it and it has no rule. `v11_sym/SymHint.lean` names it. See `float`. -/
   | floatArith (o : Arith)
   | ratNew | ratOf | ratArith (o : Arith) | ratRel (o : Rel) | ratFloor | ratCeil
+  /-- An operation of IEEE 754 at a width. `eq` and `ne` above compare values, and so bits. -/
+  | float (width : Nat) (o : Ieee.Op)
 
 mutual
 inductive Core where
@@ -201,18 +204,30 @@ def ratArith (o : Arith) (a b c d : Int) : Res V :=
   | .div => ratMk (a * d) (b * c)
   | .rem | .intRem => bad "rational remainder"
 
-/-! ## Floats: whole numbers up to 2^24, which `f32` and `f64` represent exactly -/
+/-! ## Floats: `Ieee` on the bits of each value -/
 
-/-- Sums, differences and comparisons of such numbers are exact in both widths, and there is no
-negative zero without a negation or a product. Anything else is a gap. -/
-def exact (z : Int) : Res V :=
-  if ile (-16777216) z && ile z 16777216 then .ok (.int z) else bad "inexact float"
+def floatWidth : Nat → Option Ieee.Width
+  | 16 => some .f16
+  | 32 => some .f32
+  | 64 => some .f64
+  | _ => none
 
-def floatArith (o : Arith) (a b : Int) : Res V :=
-  match o with
-  | .add => exact (a + b)
-  | .sub => exact (a - b)
-  | _ => bad "float operator"
+def floatBits (w : Ieee.Width) : List V → Option (List Nat)
+  | [] => some []
+  | v :: vs => match Ieee.ofV w v, floatBits w vs with
+    | some b, some bs => some (b :: bs)
+    | _, _ => none
+
+/-- An operand that is no float of the width is a gap, and so is an operation without a rule. -/
+def floatOp (width : Nat) (o : Ieee.Op) (vs : List V) : Res V :=
+  match floatWidth width with
+  | none => bad "float width"
+  | some w => match floatBits w vs with
+    | none => bad "float bits"
+    | some bs => match Ieee.eval w o bs with
+      | .float b => .ok (Ieee.toV w b)
+      | .bool b => .ok (.bool b)
+      | .gap _ => bad "float operator"
 
 /-! ## Relations: sets of pairs -/
 
@@ -410,13 +425,14 @@ def apply : Op → List V → Res V
   | .slice => opSlice
   | .concat => opLists fun xs ys => .ok (.list (xs ++ ys))
   | .proj i => opProj i
-  | .floatArith o => opInts (floatArith o)
+  | .floatArith _ => fun _ => bad "float operator"
   | .ratNew => opInts ratMk
   | .ratOf => opInt fun a => .ok (.con 0 [.int a, .int 1])
   | .ratArith o => opRats (ratArith o)
   | .ratRel o => opRats fun a b c d => .ok (.bool (rel o (a * d) (c * b)))
   | .ratFloor => opRat fun a b => .ok (.int (a / b))
   | .ratCeil => opRat fun a b => .ok (.int (-(-a / b)))
+  | .float w o => floatOp w o
 
 /-! ## Patterns -/
 

@@ -41,6 +41,11 @@
   "V11Constrain": "new",
   "V11Core": "new",
   "V11Elab": "new",
+  "V11Float": "new",
+  "V11FloatCodec": "new",
+  "V11FloatLiteral": "new",
+  "V11FloatRound": "new",
+  "V11FloatWider": "new",
   "V11Link": "new",
   "V11Refine": "new",
   "V11Step": "new",
@@ -182,11 +187,31 @@
   },
   "formal/experimental/f0/frontend/v11/V11Core.lean": {
    "group": "new",
-   "sha256": "333c4d640e42080f96b298e87fbfae9e36cd57374f25dffea7fa34c596e719d9"
+   "sha256": "c645f96c102545a48929c01b30ac51fd1a2c86558b1a2c73d924d8bbf9e3e908"
   },
   "formal/experimental/f0/frontend/v11/V11Elab.lean": {
    "group": "new",
-   "sha256": "2915c917f3271f9cca362fbf32cd25f80dd829f13a29fea07e8a8085410b9fbf"
+   "sha256": "453b7662775fee1e1a9f8ee26d03e99239ad3c6490253c14e55b80e4af755c6c"
+  },
+  "formal/experimental/f0/frontend/v11/V11Float.lean": {
+   "group": "new",
+   "sha256": "26473fded46827c42bd75859e1e7f7e1eb41dcbeaf087003f85256ba0f838b68"
+  },
+  "formal/experimental/f0/frontend/v11/V11FloatCodec.lean": {
+   "group": "new",
+   "sha256": "45acb5664145dcda683be441398d73b69de6146789712a95bde27024c2a07bb9"
+  },
+  "formal/experimental/f0/frontend/v11/V11FloatLiteral.lean": {
+   "group": "new",
+   "sha256": "1afa00bec05a0bf67eba2814c5f675013548abb419fba7053ab63003757b928f"
+  },
+  "formal/experimental/f0/frontend/v11/V11FloatRound.lean": {
+   "group": "new",
+   "sha256": "1beaa08cb0cdb60d7968668679e24e956a0d6c31efb8bd74adc6e52c01ef1d21"
+  },
+  "formal/experimental/f0/frontend/v11/V11FloatWider.lean": {
+   "group": "new",
+   "sha256": "f2a8b0e0caf1d0a973431c047d531fb7e38149a5dce69422814a6258ebc85774"
   },
   "formal/experimental/f0/frontend/v11/V11Link.lean": {
    "group": "new",

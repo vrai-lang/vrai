@@ -244,8 +244,10 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   `?` anywhere else is refused.
 - `Char`, and `String` as the list of its characters, with `len`, `is_empty`,
   `chars` and equality.
-- `f32` and `f64` for whole numbers up to 2^24, with `+`, `-` and
-  comparisons. Both widths hold these exactly.
+- `f16`, `f32` and `f64` by IEEE 754, with literals, `+`, `-`, `*`, negation,
+  comparisons, `is_nan`, `is_infinite`, `is_finite`, `nan()`, `inf()` and
+  `neg_inf()`. See [TASKS_FLOAT.md](TASKS_FLOAT.md). `==` is the standard's
+  between two floats, and equality of bits inside any other value.
 - Tables whose key is a tuple of all binders, as in
   `{ (a, b) -> v for a: A, b: B }`.
 - `saturating_add`, `saturating_sub` and `saturating_mul` on fixed widths.
@@ -287,9 +289,8 @@ over it. They stay, and are not proved again.
 - Action constraints are refused.
 - Generic functions, binders over tables and `mod`-level declarations of
   simulation models are refused.
-- A float that is not a whole number up to 2^24, a float product, quotient or
-  negation (the engine has a negative zero), and an ordering or `++` of strings
-  are refused or a gap.
+- A float quotient or remainder, any other float method, a conversion, `f8` and an
+  ordering or `++` of strings are refused.
 - Nothing that holds a rational, string or float can be a set element or a
   table key. The order of the first two differs from the engine's.
 - There is no symmetry reduction. The state count is that of the full graph.

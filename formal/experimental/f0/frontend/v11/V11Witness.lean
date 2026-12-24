@@ -1,4 +1,5 @@
 import V11Cert
+import V11FloatWire
 
 /-!
 # Traces from the Rust engine
@@ -11,9 +12,22 @@ than the search may visit can still get a counterexample.
 namespace F0.V11
 open Lean Surface SourceSem
 
-private def typed {α} : M α → Except String α
+def typed {α} : M α → Except String α
   | .ok a => .ok a
   | .error _ => .error "type"
+
+/-- A float is `[width, bits]`, at the width of its declared type. The report of `spock check --json`
+writes a number or a string instead, which has lost the bits, and is refused. -/
+def readFloat (width : Nat) (j : Json) : Except String V := do
+  let some w := floatWidth width | throw "float width"
+  pure (Ieee.toV w (← Ieee.readFloat w j))
+
+/-- `n` or `n/d`. -/
+def readRational (x : String) : Except String V :=
+  match (x.splitOn "/").map String.toInt? with
+  | [some n] => pure (.con 0 [.int n, .int 1])
+  | [some n, some d] => pure (.con 0 [.int n, .int d])
+  | _ => throw "rational"
 
 /-- `serde` writes a payload as the type it would be: one value bare, several in an array, named
 ones as an object. The linker prefixes a name with its file, which the engine leaves out. -/
@@ -25,8 +39,8 @@ partial def decodeValue (env : Env) (t : Ty) (j : Json) : Except String V := do
   match t, j with
   | .bool, .bool b => pure (.bool b)
   | .int, .num ⟨z, 0⟩ | .nat, .num ⟨z, 0⟩ | .range .., .num ⟨z, 0⟩ => pure (.int z)
-  | .float _, .num ⟨z, e⟩ =>
-    if z % 10 ^ e == 0 then pure (.int (z / 10 ^ e)) else throw "inexact float"
+  | .float w, j => readFloat w j
+  | .rat, .str x => readRational x
   | .char, .str x => match x.toList with
     | [c] => pure (.int c.toNat)
     | _ => throw "character"
@@ -61,21 +75,26 @@ partial def decodeValue (env : Env) (t : Ty) (j : Json) : Except String V := do
     | _, _ => throw "declared value"
   | _, _ => throw "value"
 
+/-- The names of a model, and the type of its states. -/
+def stateType (g : Graph) (m : String) : Except String (Env × Ty) := do
+  let (plan, _) ← prepare g m
+  let .ok (_, items) := entryItems plan.view.graph | throw "unit"
+  let .ok model := selectModel m items | throw "selection"
+  let es := entriesOf model
+  let .ok (_, env) := environment items es | throw "environment"
+  let some (e, _) := setting es "init" | throw "init"
+  let some (owner, _) := pair e | throw "init"
+  let some d := declAt env owner.text | throw "state"
+  pure (env, .data d)
+
 /-- The states of the engine's trace, last first. -/
 def engineTrace (g : Graph) (m path : String) : IO (List V) := do
   let text ← IO.FS.readFile path
   let read : Except String (List V) := do
-    let (plan, _) ← prepare g m
-    let .ok (_, items) := entryItems plan.view.graph | throw "unit"
-    let .ok model := selectModel m items | throw "selection"
-    let es := entriesOf model
-    let .ok (_, env) := environment items es | throw "environment"
-    let some (e, _) := setting es "init" | throw "init"
-    let some (owner, _) := pair e | throw "init"
-    let some d := declAt env owner.text | throw "state"
+    let (env, t) ← stateType g m
     let report ← Json.parse text
     let steps ← (← report.getObjVal? "trace").getArr?
-    steps.toList.reverse.mapM fun s => do decodeValue env (.data d) (← s.getObjVal? "state")
+    steps.toList.reverse.mapM fun s => do decodeValue env t (← s.getObjVal? "state")
   match read with
   | .ok vs => pure vs
   | .error e => throw (.userError s!"witness: {e}")

@@ -166,7 +166,7 @@ theorem literal_exact {want raw w b} (h : literal want raw = .ok (w, b)) :
       cases h
       exact ⟨float_exact .., float_exact _ d ▸ round_canonical ..⟩
 
-/-- A whole decimal is the whole number that `V11Elab.wholeFloat` reads. -/
+/-- A decimal with only zeros after its point is that whole number. -/
 theorem whole_literal {w : Width} {z k : Nat} {x : Suffix} :
     Decimal.float w ⟨z * 10 ^ (k + 1), Int.negSucc k, x⟩ = whole w (Int.ofNat z) := by
   have a : (Int.negSucc k).toNat = 0 := rfl

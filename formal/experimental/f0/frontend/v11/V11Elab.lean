@@ -1,4 +1,5 @@
 import V11Core
+import V11FloatLiteral
 
 /-!
 # From linked source to the typed core
@@ -145,7 +146,7 @@ def disordered (env : Env) : Nat → List String → TypeExpr → Bool
   | n + 1, seen, .mk k _ =>
     let go := disordered env n
     match k with
-    | .path ⟨[x], _⟩ ts => ["String", "f32", "f64"].contains x.text || ts.any (go seen) ||
+    | .path ⟨[x], _⟩ ts => ["String", "f16", "f32", "f64"].contains x.text || ts.any (go seen) ||
       (x.text == "Rational" && !env.ownRational) ||
       (!seen.contains x.text &&
         let seen := x.text :: seen
@@ -232,6 +233,7 @@ def typeOf (env : Env) : Nat → TypeExpr → M Ty
         | "Rational" => pure .rat
         | "Char" => pure .char
         | "String" => if env.ownChar then no "reserved name" s else pure .text
+        | "f16" => pure (.float 16)
         | "f32" => pure (.float 32)
         | "f64" => pure (.float 64)
         | w => match fixedWidth w with
@@ -512,12 +514,18 @@ def mkCon (i : Nat) (args : List Core) : Core :=
 def mkList (args : List Core) : Core :=
   match literals args with | some vs => .lit (.list vs) | none => .list args
 
+/-- The parser reads `-` before a float literal as part of it. -/
+def unsignedText (raw : String) : Bool × String := match raw.toList with
+  | '-' :: cs => (true, String.ofList cs)
+  | _ => (false, raw)
+
 /-- An expression whose type comes only from where it is used. -/
 def needsContext : Nat → Expr → Bool
   | 0, _ => false
   | n + 1, .mk k _ => match k with
     | .path ⟨[x], _⟩ => x.text == "None"
-    | .floatLit _ => true
+    | .floatLit raw => (Ieee.parse (unsignedText raw).2).all (·.suffix = .none)
+    | .unary .neg e => needsContext n e
     | .set xs | .seq xs => xs.all (needsContext n)
     | .map [] => true
     | .call (.mk (.path ⟨[f], _⟩) _) [.mk _ x] =>
@@ -558,16 +566,39 @@ def decimal (raw : String) (s : Span) : M (Core × Ty) :=
     else no "literal" s
   | _ => no "literal" s
 
-/-- `20.0` as a float: digits, a point and zeros. A suffix, an exponent or a fraction is refused. -/
-def wholeFloat (raw : String) (w : Nat) (s : Span) : M (Core × Ty) :=
-  let (z, rest) := digits raw.toList 0
-  match rest, raw.toList.head?.any Char.isDigit with
-  | '.' :: f :: frac, true =>
-    if (f :: frac).all (· == '0') then match exact (Int.ofNat z) with
-      | .ok v => pure (.lit v, .float w)
-      | _ => no "inexact float" s
-    else no "float" s
-  | _, _ => no "float" s
+/-- A float literal, rounded once. A suffix says its type, then the expected type, else it is `f64`. A
+suffix that is not the expected type is a type mismatch where the literal is used. -/
+def floatLit (raw : String) (want : Option Nat) (s : Span) : M (Core × Ty) :=
+  let (negative, raw) := unsignedText raw
+  match Ieee.literal (want.bind floatWidth) raw with
+  | .ok (w, b) => pure (.lit (Ieee.toV w (if negative then Ieee.neg w b else b)), .float w.bits)
+  | .error .f8 => no "float width" s
+  | .error .syntax => no "literal" s
+
+/-- A comparison of two scalars. `==` on floats is that of IEEE 754. Inside any other value it is
+equality of values, as in Rust: the zeros differ, and NaN is itself. -/
+def sameOp (t : Ty) (equal : Bool) : Op := match t with
+  | .float w => .float w (if equal then .eq else .ne)
+  | _ => if equal then .eq else .ne
+
+def floatArith : Arith → Option Ieee.Op
+  | .add => some .add | .sub => some .sub | .mul => some .mul | _ => none
+
+def floatRel : Rel → Ieee.Op
+  | .lt => .lt | .le => .le | .gt => .gt | .ge => .ge
+
+/-- The predicates of a float, by their methods. -/
+def floatTest : String → Option Ieee.Op
+  | "is_nan" => some .isNaN | "is_infinite" => some .isInfinite | "is_finite" => some .isFinite
+  | _ => none
+
+/-- `f32::nan()` and its like. No source can declare a type with such a name. -/
+def floatConst (t m : String) : Option (Nat × Ieee.Op) := do
+  let w ← match t with
+    | "f16" => some 16 | "f32" => some 32 | "f64" => some 64 | _ => none
+  let o ← match m with
+    | "nan" => some Ieee.Op.nan | "inf" => some .inf | "neg_inf" => some .negInf | _ => none
+  pure (w, o)
 
 structure Rec where
   inf : Locals → Option Ty → Expr → M (Core × Ty)
@@ -698,8 +729,8 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
     let .set t := tb | no "membership" s
     return (mkOp .mem [← r.check ls (probe t) a, cb], .bool)
   | .eq | .ne => do
-    let ((x, _), (y, _), _) ← r.pair ls none a b s
-    return (mkOp (match op with | .eq => .eq | _ => .ne) [x, y], .bool)
+    let ((x, _), (y, _), t) ← r.pair ls none a b s
+    return (mkOp (sameOp t (match op with | .eq => true | _ => false)) [x, y], .bool)
   | _ => pure ()
   let sided := (arithOf op).isSome || match op with
     | .union | .intersect | .concat => true
@@ -727,9 +758,9 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
   | _, _ => match arithOf op, relOf op, t with
     | some o, _, .bits sg w => return (mkOp (.arith o sg w) [x, y], t)
     | some .rem, _, .rat => no "operator" s
-    | some o, _, .float _ => match o with
-      | .add | .sub => return (mkOp (.floatArith o) [x, y], t)
-      | _ => no "operator" s
+    | some o, _, .float w => match floatArith o with
+      | some o => return (mkOp (.float w o) [x, y], t)
+      | none => no "operator" s
     | some o, _, .rat => return (mkOp (.ratArith o) [x, y], .rat)
     | some o, _, t => do
       unless t.integral do no "operator" s
@@ -745,7 +776,8 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
       let o := match o with | .rem => Arith.intRem | o => o
       return (mkOp (.arith o true 64) [x, y], out)
     | _, some o, .rat => return (mkOp (.ratRel o) [x, y], .bool)
-    | _, some o, .bits _ _ | _, some o, .float _ => return (mkOp (.rel o) [x, y], .bool)
+    | _, some o, .bits _ _ => return (mkOp (.rel o) [x, y], .bool)
+    | _, some o, .float w => return (mkOp (.float w (floatRel o)) [x, y], .bool)
     | _, some o, t => do
       unless t.integral do no "operator" s
       return (mkOp (.rel o) [x, y], .bool)
@@ -850,9 +882,10 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     if let some d := named env t then
       if let some (owner, _) := nth env.decls d then
         if let some (i, f) := callable env.funcs owner m then return ← invoke owner i f
-    match ctorPath env hint p with
-    | some c => construct c
-    | none => no "call" s
+    match ctorPath env hint p, floatConst t m, args with
+    | some c, _, _ => construct c
+    | none, some (w, o), [] => pure (mkOp (.float w o) [], .float w)
+    | _, _, _ => no "call" s
   | _, _ => no "call" s
 
 def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (args : List Expr)
@@ -922,6 +955,9 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
       | _ => no "method" s
     pure (mkOp o [c, ← r.check ls t e], t)
   | .bits _ _, "to_int", [] => one (.cast true 64) .int
+  | .float w, name, [] => match floatTest name with
+    | some o => one (.float w o) .bool
+    | none => no "method" s
   | t, name, [] => do
     unless t.integral do no "method" s
     if name == "to_rational" then
@@ -998,8 +1034,8 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
     | .bitVec raw => fixedLit raw s
     | .floatLit raw => match hint with
       | some .rat => decimal raw s
-      | some (.float w) => wholeFloat raw w s
-      | _ => no (if env.ownRational then "reserved name" else "float") s
+      | some (.float w) => floatLit raw (some w) s
+      | _ => if env.ownRational then no "reserved name" s else floatLit raw none s
     | .charLit c =>
       if env.ownChar then no "reserved name" s
       else pure (.lit (.int (Int.ofNat c.toNat)), .char)
@@ -1100,6 +1136,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       let (c, t) ← r.inf ls hint e
       match t with
       | .bits sg w => pure (mkOp (.neg sg w) [c], t)
+      | .float w => pure (mkOp (.float w .neg) [c], t)
       | .rat => pure (mkOp (.ratArith .sub) [.lit (.con 0 [.int 0, .int 1]), c], .rat)
       | t => if t.integral then pure (mkOp (.neg true 64) [c], .int) else no "negation" s
     | .binary op a b => r.binary ls hint op a b s

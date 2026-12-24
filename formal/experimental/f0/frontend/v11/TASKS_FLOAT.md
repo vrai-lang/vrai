@@ -1,8 +1,8 @@
 # Floats: the interface of 13F
 
-IEEE 754 binary16, binary32 and binary64 on exact integers. This lane adds files and changes none. No claim of
-v1.1 uses it yet: `V11Core.exact` still holds only whole numbers up to 2^24, and `fp_drift_vs_rational` is still
-refused. 13C connects it after an independent review.
+IEEE 754 binary16, binary32 and binary64 on exact integers. This is the report of the lane, which added files and
+changed none. 13C has since connected it to `V11Core`, `V11Elab` and the CLI:
+[TASKS_W13C.md](../cli/TASKS_W13C.md). What follows about the rest of v1.1 is from before that.
 
 | File | What it is |
 | --- | --- |

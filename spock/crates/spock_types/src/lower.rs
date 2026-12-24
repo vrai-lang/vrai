@@ -867,7 +867,7 @@ pub(super) fn units<'a>(
     // Check declarations across the resolved graph, including uninstantiated bodies.
     // Existing generic structs, traits and impls do not declare function type parameters.
     let ghost = cfg!(feature = "experimental-ghost-carriers");
-    let generic_functions = cfg!(feature = "experimental-upstream");
+    let generic_functions = cfg!(feature = "experimental-generic-functions");
     if !ghost || !generic_functions {
         for unit in &units {
             for item in &unit.file.items {

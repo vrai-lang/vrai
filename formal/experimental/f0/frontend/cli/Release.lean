@@ -107,6 +107,10 @@ elab "claim%" : term => do
   if (← Report.handlers).isSome then
     return ← Term.elabTerm (← `(LanguageStatementV11.Claim (inputGraph% "graph.json") modelName%
       (.handled bindings% sourceScope% sourceSlots% $out))) (some (.sort .zero))
+  if (← Report.generics).isSome then
+    return ← Term.elabTerm (← `(LanguageStatementV11.Claim (inputGraph% "graph.json") modelName%
+      (.generic copies% idle% scope% slots% (SourceStatementV11.pendingOf (genericOf%).graph modelName%) $out)))
+      (some (.sort .zero))
   let stx ← match ← Report.asked, ← Report.steps with
     | some _, _ => `(RefineStatementV11.Claim (inputGraph% "graph.json") modelName% .finite scope% slots% listing%
         standings% (RefineStatementV11.pendingOf (inputGraph% "graph.json") modelName% .finite $out) $out)
@@ -143,6 +147,7 @@ def release (root : Name) : Inspect Unit := do
   if (← Report.form) matches .assumptions _ then return ← releaseAssumptions root
   if ← System.FilePath.pathExists "assume.json" then throwError "assumptions of a model with states"
   let handlers ← Report.handlers
+  let generics ← Report.generics
   let model ← Report.model
   let (_,filters) ← Report.plan
   let steps ← Report.steps
@@ -162,11 +167,12 @@ def release (root : Name) : Inspect Unit := do
   let needs := needs judged (!filters.isEmpty) failure.isSome route ++
     (if asked.isSome && failure.isNone then [``F0.V11.safeR, ``F0.V11.holds_tree] ++ mapNeeds route else [])
   let lifted := if handlers.isSome then
-    [``LanguageStatementV11.handled, ``F0.V11.Handle.normalize, ``F0.V11.Handle.BoundH] else []
+    [``LanguageStatementV11.handled, ``F0.V11.Handle.normalize, ``F0.V11.Handle.BoundH] else if generics.isSome then
+    [``LanguageStatementV11.generic, ``F0.V11.Specialize.specialize, ``F0.V11.Specialize.BoundG] else []
   let statement := if asked.isSome then [``RefineStatementV11.claim, ``F0.V11.placed, ``F0.V11.readR, ``F0.V11.readS]
     else if steps.isSome then [``StepStatementV11.claim, ``F0.V11.readS] else [``SourceStatementV11.claim]
   let packet : Report.Packet :=
-    ⟨model,"v1.1",strategy,← Report.settled scope,handlers,steps,asked.map (Report.entries · failure),failure,states⟩
+    ⟨model,"v1.1",strategy,← Report.settled scope,handlers,generics,steps,asked.map (Report.entries · failure),failure,states⟩
   let actual := (toJson packet).compress
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
   audit root (lifted ++ statement ++ [``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)

@@ -29,11 +29,12 @@ GROUPS = (
     ("../semantics", "SemEvalMatch SemSystemV2 ExpandedMatch ExpandedSystem CanonicalEval"),
     ("../canonical", "Canonical CanonicalQuote"),
     ("../contract-design", "SourceStatement"),
-    ("../v11", "V11Value V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain V11ConstrainCert "
+    ("../v11", "V11Value V11Float V11FloatRound V11FloatWider V11FloatCodec V11FloatLiteral V11FloatWire "
+               "V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain V11ConstrainCert "
                "V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Step V11StepCert V11StepQuote "
                "V11Refine V11RefineCert V11RefineQuote V11RefineSearch V11Handle V11HandleCommit V11HandleRead "
                "V11HandleCert V11HandleQuote V11AssumeEval V11Assume V11AssumeCert V11AssumeRules V11AssumeQuote "
-               "V11Specialize V11SpecializeRead"),
+               "V11Specialize V11SpecializeRead V11SpecializeCert V11SpecializeQuote"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                          "LanguageStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
@@ -260,7 +261,8 @@ MAP_CLAIM = """theorem verified : RefineStatementV11.Claim subject model .finite
 OPENS = "theorem opens : opensAll mapped = true := kernel_rfl%\n"
 
 
-# A model that binds effects is proved on its normal form, and then the claim about that one becomes one about the source.
+# A model that binds effects is proved on its normal form, and one that needs copies of generic functions on its
+# first-order form. Then the claim about that one becomes one about the source.
 SUBJECT = 'def subject : Surface.Graph := inputGraph% "graph.json"\n'
 HANDLED = """def origin : Surface.Graph := inputGraph% "graph.json"
 def normal : Handle.Normal := normalOf%
@@ -275,12 +277,26 @@ theorem verified : LanguageStatementV11.Claim origin model
     kernel_rfl% in_place kernel_rfl% inner kernel_rfl%
 """
 
+GENERIC = """def origin : Surface.Graph := inputGraph% "graph.json"
+def first_order : Specialize.Normal := genericOf%
+def subject : Surface.Graph := first_order.graph
+"""
+COPIED = """def read : Context := contextOf%
+theorem copied : Specialize.BoundG origin model coverageOf% first_order read :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+theorem verified : LanguageStatementV11.Claim origin model
+    (.generic copies% idle% scope% slots% (pendingOf subject model) ({outcome})) :=
+  LanguageStatementV11.generic kernel_rfl% copied kernel_rfl% kernel_rfl% inner
+"""
+
 
 def claimed(plan: dict, outcome: str, proof: str) -> str:
     claim = MAP_CLAIM if plan["maps"] else STEP_CLAIM if plan["steps"] else CLAIM
     text = claim.format(outcome=outcome, proof=proof)
     if plan.get("handled"):
         text = text.replace("theorem verified", "theorem inner") + LIFT.format(outcome=outcome)
+    if plan.get("generic"):
+        text = text.replace("theorem verified", "theorem inner") + COPIED.format(outcome=outcome)
     return text
 
 
@@ -543,10 +559,10 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         return schedule({"Subject": set(), **{name: needs for name, (needs, _) in modules.items()}},
                         lambda name: compile_module(lean, lib, job, name), HEAVY)
     subject = (HERE / "Subject.lean").read_text()
-    if plan["handled"]:
+    if plan["handled"] or plan["generic"]:
         if subject.count(SUBJECT) != 1:
             raise Refusal("subject template")
-        subject = subject.replace(SUBJECT, HANDLED)
+        subject = subject.replace(SUBJECT, HANDLED if plan["handled"] else GENERIC)
     whole = "def context : Context := contextOf%\n"
     if subject.count(whole) != 1:
         raise Refusal("subject template")
@@ -662,6 +678,9 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     if packet["handlers"] is not None:
         # The effects that the source binds, each with the handler that stands for it.
         result["handlers"] = packet["handlers"]
+    if packet["generics"] is not None:
+        # The copies of generic functions that the claim is about, and the functions that it says nothing about.
+        result["generics"] = packet["generics"]
     if packet["steps"] is not None:
         # The claim covers these, so `scope` does not list them as omitted.
         result["step_properties"] = packet["steps"]

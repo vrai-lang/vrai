@@ -1,6 +1,7 @@
 import V11RefineFast
 import V11AssumeFast
 import V11HandleQuote
+import V11SpecializeQuote
 import CanonicalQuote
 import LanguageStatementV11
 
@@ -81,8 +82,19 @@ structure Scope where
 instance : ToJson F0.V11.Handle.Binding where
   toJson b := .mkObj [("position",b.position), ("effect",b.effect), ("handler",b.handler)]
 
+/-- What stands for the generic functions of a source: a copy for each list of types that a call asks for, by the name
+    that has the types in it. Nothing calls the `idle` ones, and a claim says nothing about them. -/
+structure Generics where
+  copies : List F0.V11.Specialize.Instance
+  idle : List String
+
+instance : ToJson Generics where
+  toJson g := .mkObj [("copies",toJson (g.copies.map fun i =>
+      Json.mkObj [("function",i.function), ("name",i.name)])), ("idle",toJson g.idle)]
+
 /-- `handlers` has the bindings of a model that binds its effects, and is null for any other. The scope is then that
-    of the source and not that of the normal form.
+    of the source and not that of the normal form. `generics` has the copies for a source with generic functions or
+    closures that no other reading has a meaning for, and is null for any other.
     `steps` is the setting `step_properties` if the claim covers it. Then `scope` does not list it as
     omitted. It is null if the model does not set it, or if `scope` does list it. `refinements` has every
     request of `refines` if the claim says what became of each. It is null if the model has none, or if the
@@ -94,6 +106,7 @@ structure Packet where
   strategy : String
   scope : Scope
   handlers : Option (List F0.V11.Handle.Binding)
+  generics : Option Generics
   steps : Option F0.V11.Listing
   refinements : Option (List Entry)
   failure : Option Fault
@@ -176,6 +189,8 @@ inductive Form where
   | ordinary
   /-- The model binds effects, and `readC` has to read its normal form. -/
   | handled (normal : F0.V11.Handle.Normal)
+  /-- The file has generic functions or closures, and `readC` has to read its first-order form. -/
+  | generic (normal : F0.V11.Specialize.Normal)
   /-- The model has no states, only assumptions. -/
   | assumptions (context : F0.V11.AssumeContext)
 
@@ -196,7 +211,11 @@ def formOf (g : Surface.Graph) (model : String) : Except F0.V11.Refusal Form :=
       | .error _ => .ok .ordinary
       | .ok (_, _, _, es) => match F0.V11.asks es with
         -- It has states, or nothing to check.
-        | .error why => if why.startsWith "no " then .ok .ordinary else .error (.admission why)
+        | .error why => if !why.startsWith "no " then .error (.admission why)
+          else if g.files.all F0.V11.Specialize.plainFile || !LanguageStatementV11.unhandled g model then .ok .ordinary
+          else match F0.V11.Specialize.specialize g model with
+            | .ok n => .ok (.generic n)
+            | .error why => .error (.admission s!"generics: {why}")
         | .ok _ => .error why
 
 def form : IO Form := do
@@ -204,10 +223,11 @@ def form : IO Form := do
   | .ok f => return f
   | .error _ => throw (IO.userError "a source without a claim")
 
-/-- The graph that the states of a claim are about: the source, or its normal form. -/
+/-- The graph that the states of a claim are about: the source, its normal form, or its first-order form. -/
 def input : IO Surface.Graph := do
   match ← form with
   | .handled n => return n.graph
+  | .generic n => return n.graph
   | _ => source
 
 def context : IO F0.V11.Context := do
@@ -215,7 +235,8 @@ def context : IO F0.V11.Context := do
   | .ok c => return c
   | .error _ => throw (IO.userError "the model has no meaning")
 
-/-- The same scope with its settings at their places in the source. -/
+/-- The same scope with its settings at their places in the source. A first-order form has them where the source does
+    (`Specialize.settings`). -/
 def settled (s : Scope) : IO Scope := do
   match ← form with
   | .handled n =>
@@ -227,6 +248,11 @@ def settled (s : Scope) : IO Scope := do
 def handlers : IO (Option (List F0.V11.Handle.Binding)) := do
   match ← form with
   | .handled n => return some n.bindings
+  | _ => return none
+
+def generics : IO (Option Generics) := do
+  match ← form with
+  | .generic n => return some ⟨n.instances,n.idle⟩
   | _ => return none
 
 def plan : IO (F0.Loading.Plan × List F0.V11.Filter) := do
@@ -265,10 +291,11 @@ def steps : IO (Option F0.V11.Listing) := do
   | none => throw (IO.userError "no step properties to cover")
 
 /-- Every request with its standing, read from the source again, if the claim of this job has them. The packet
-    has no say in this. Only a symbolic proof has none, and a claim that leaves the step properties out. -/
+    has no say in this. Only a symbolic proof has none, a claim that leaves the step properties out, and one about a
+    source with copies of its generic functions. -/
 def asked : IO (Option (List Obligation)) := do
   let (plan, _) ← plan
-  if plan.pending.isEmpty || (← evidence) matches .symbolic then return none
+  if plan.pending.isEmpty || (← evidence) matches .symbolic || (← generics).isSome then return none
   let set ← IO.ofExcept (F0.V11.listing plan (← model))
   if set.isSome && (← steps).isNone then return none
   match F0.V11.placed (← input) (← model) .finite with
@@ -312,6 +339,15 @@ elab "sourceCoverage%" : term => do
   let .handled n ← form | throwError "this model binds no effect"
   let some scope := n.scope (← context).base.scope | throwError "a scope without a place in the source"
   return toExpr scope
+elab "genericOf%" : term => do
+  let .generic n ← form | throwError "this source needs no copies"
+  return toExpr n
+elab "copies%" : term => do
+  let some g ← generics | throwError "this source needs no copies"
+  return toExpr g.copies
+elab "idle%" : term => do
+  let some g ← generics | throwError "this source needs no copies"
+  return toExpr g.idle
 elab "bindings%" : term => do
   let some bs ← handlers | throwError "this model binds no effect"
   return toExpr bs

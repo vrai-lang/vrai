@@ -6,7 +6,7 @@ import V11FloatRound
 Rust compares every width in `f64`, and adds, subtracts and multiplies `f16` in `f64` before it
 rounds back. For both, the wider calculation is exact, so there is only one rounding.
 
-`whole` is the earlier meaning of floats in `V11Core`: whole numbers up to `2^24`, as integers. Its
+`whole` was the meaning of floats in `V11Core` before this one: whole numbers up to `2^24`, as integers. Its
 sums, differences and comparisons are those of this file.
 -/
 
@@ -313,7 +313,7 @@ theorem viaF64_mul :
     (unpack_valid hb) (convert_wider f16_f64 ha) (convert_wider f16_f64 hb)
 end
 
-/-! ## The whole numbers of `V11Core.exact` -/
+/-! ## Whole numbers up to `2^24` -/
 
 /-- A whole number, rounded once. -/
 def whole (w : Width) (z : Int) : Nat := ofUnits w false (z * Int.ofNat (2 ^ w.unit))
