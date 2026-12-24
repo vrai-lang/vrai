@@ -81,7 +81,19 @@ class PathspecFilters(unittest.TestCase):
             ("spock/crates/spock_syntax/tests/roundtrip.rs",
              {"invocation-cover": "true", "spock-perf": "false", "strict": "false", "b3": "false"}),
             ("spock/crates/spock_wasm/src/lib.rs",
-             {"invocation-cover": "true", "spock-perf": "false", "strict": "false", "b3": "false"}),
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("spock/crates/spock_oracle/src/lib.rs",
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("spock/crates/tear_spock/src/lib.rs",
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("spock/editors/tree-sitter/grammar.js",
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("spock/bench/perf/perf.py",
+             {"invocation-cover": "false", "spock-perf": "true", "strict": "false", "b3": "false"}),
+            ("spock/plugins/crosscheck.py",
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            (".github/actions/spock-bins/action.yml",
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
         ]
         for path, expected in cases:
             with self.subTest(path=path):

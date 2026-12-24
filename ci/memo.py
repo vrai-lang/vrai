@@ -36,6 +36,8 @@ import hashlib
 import itertools
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import urllib.parse
@@ -43,6 +45,11 @@ import urllib.request
 
 # Root paths only. A path left out of this list only costs a rerun.
 DEFAULT_EXCLUDED = ("docs", "paper", "research", "README.md", "REVIEW.md", "NOTICE.md", "LICENSE")
+SPEC_FREEZE_SPECS = (
+    ("formal", "justfile", "ci/spec_freeze.py", "ci/spec_freeze_isolated.py",
+     ".github/workflows/spec-freeze.yml", ".github/workflows/gate.yml"),
+    (),
+)
 
 
 def excluded(path, prefixes):
@@ -55,6 +62,38 @@ def gate_filters(path):
     from filters_check import parse_filters
     with open(path) as f:
         return parse_filters(f.read())
+
+
+def gate_pathspecs(path):
+    """{suite: (includes, excludes)} for check_suite pathspec suites and spec-freeze in gate.yml."""
+    text = open(path).read()
+    out = {"spec-freeze": SPEC_FREEZE_SPECS}
+    for m in re.finditer(r"check_suite\s+([\w-]+)\s+((?:[^\n]*\\\n)*[^\n]*)", text):
+        suite = m.group(1)
+        raw = m.group(2).replace("\\\n", " ")
+        includes, excludes = [], []
+        for tok in shlex.split(raw):
+            if tok.startswith(":(exclude,glob)"):
+                excludes.append(("glob", tok[len(":(exclude,glob)"):]))
+            elif tok.startswith(":(exclude)"):
+                excludes.append(("prefix", tok[len(":(exclude)"):]))
+            else:
+                includes.append(tok)
+        out[suite] = (tuple(includes), tuple(excludes))
+    return out
+
+
+def matches_pathspec(path, includes, excludes):
+    if not any(path == p or path.startswith(p + "/") or matches(path, (p,)) for p in includes):
+        return False
+    for kind, pat in excludes:
+        if kind == "glob":
+            if matches(path, (pat,)):
+                return False
+        else:
+            if path == pat or path.startswith(pat + "/"):
+                return False
+    return True
 
 
 @functools.lru_cache
@@ -74,7 +113,7 @@ def matches(path, patterns):
                for pattern in patterns for variant in globstar_variants(pattern))
 
 
-def tree_entries(suite, prefixes, patterns=None):
+def tree_entries(suite, prefixes, patterns=None, pathspec=None):
     out = subprocess.run(
         ["git", "ls-tree", "-r", "--full-tree", "-z", "HEAD"],
         check=True, capture_output=True,
@@ -83,21 +122,34 @@ def tree_entries(suite, prefixes, patterns=None):
         if not entry:
             continue
         _, path = entry.split(b"\t", 1)
+        decoded = path.decode()
+        if pathspec is not None:
+            if matches_pathspec(decoded, *pathspec):
+                yield entry
+            continue
         if patterns is not None:
-            if matches(path.decode(), patterns):
+            if matches(decoded, patterns):
                 yield entry
             continue
         # acceptance.mjs --root . checks every .spock file in the checkout.
         grammar_input = suite == "tree-sitter" and path.endswith(b".spock")
-        if grammar_input or not excluded(path.decode(), prefixes):
+        if grammar_input or not excluded(decoded, prefixes):
             yield entry
 
 
-def suite_key(suite, extra_excludes, filters=None):
+def suite_key(suite, extra_excludes, filters=None, pathspecs=None):
     patterns = (filters or {}).get(suite)
+    pathspec = (pathspecs or {}).get(suite) if patterns is None else None
     prefixes = tuple(p.rstrip("/") for p in DEFAULT_EXCLUDED + tuple(extra_excludes))
     h = hashlib.sha256()
-    if patterns is not None:
+    if pathspec is not None:
+        includes, excludes = pathspec
+        h.update(b"memo v4 pathspecs\0")
+        for p in includes:
+            h.update(b"inc " + p.encode() + b"\0")
+        for kind, pat in excludes:
+            h.update(b"exc " + kind.encode() + b":" + pat.encode() + b"\0")
+    elif patterns is not None:
         # A deletion can otherwise hit an old key that never included the file.
         h.update(b"memo v3 paths\0")
         for p in patterns:
@@ -109,7 +161,7 @@ def suite_key(suite, extra_excludes, filters=None):
     h.update(os.environ.get("RUNNER_ARCH", "local").encode() + b"\0")
     for p in sorted(prefixes):
         h.update(b"exclude " + p.encode() + b"\0")
-    for entry in tree_entries(suite, prefixes, patterns):
+    for entry in tree_entries(suite, prefixes, patterns, pathspec):
         h.update(entry + b"\0")
     return h.hexdigest()
 
@@ -140,10 +192,10 @@ def recorded_by(name):
     return None
 
 
-def lookup(suites, extra_excludes, filters=None):
+def lookup(suites, extra_excludes, filters=None, pathspecs=None):
     outputs = []
     for suite in suites:
-        key = suite_key(suite, extra_excludes, filters)
+        key = suite_key(suite, extra_excludes, filters, pathspecs)
         try:
             run = recorded_by(artifact_name(suite, key))
         except Exception as e:  # an API failure only costs a run
@@ -179,11 +231,12 @@ def main():
     ap.add_argument("--filters", help="gate.yml: key each suite it filters on its filter's paths")
     args = ap.parse_args()
     filters = gate_filters(args.filters) if args.filters else None
+    pathspecs = gate_pathspecs(args.filters) if args.filters else None
     if args.command == "key":
         for s in args.suite:
-            print(suite_key(s, args.exclude, filters))
+            print(suite_key(s, args.exclude, filters, pathspecs))
     else:
-        lookup(args.suite, args.exclude, filters)
+        lookup(args.suite, args.exclude, filters, pathspecs)
 
 
 if __name__ == "__main__":

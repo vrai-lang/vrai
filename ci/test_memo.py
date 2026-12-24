@@ -98,6 +98,33 @@ class MemoTest(unittest.TestCase):
             "README.md", "docs/readme/lost_update_run.jsonl", "tools/spock/ir_dump.rs", "justfile",
         ], ["formal/Pipeline/Pipeline.lean", "ci/elabdiff.py", "docs/STATUS.md"])
 
+    def test_pathspec_and_formal_memos(self):
+        self.check_keys("gate", "invocation-cover", [
+            "formal/experimental/certified/controls.py",
+            "spock/crates/spock_engine/src/lib.rs",
+            "formal/Pipeline/Pipeline.lean",
+            ".github/actions/forge/action.yml",
+        ], [
+            "formal/experimental/f0/F0Audit.lean",
+            "spock/crates/spock/src/source_certificate.rs",
+            "spock/crates/spock_wasm/src/lib.rs",
+            "spock/plugins/crosscheck.py",
+            "README.md",
+        ])
+        self.check_keys("gate", "spec-freeze", [
+            "formal/Pipeline/Pipeline.lean",
+            "ci/spec_freeze.py",
+            ".github/workflows/spec-freeze.yml",
+        ], ["spock/crates/spock_engine/src/lib.rs", "README.md"])
+        self.check_keys("gate", "lean", [
+            "formal/Composed/Composed.lean",
+            "ci/lean_axioms.py",
+        ], ["spock/crates/spock_engine/src/lib.rs", "README.md"])
+        self.check_keys("gate", "review", [
+            "formal/Pipeline/Pipeline.lean",
+            "REVIEW.md",
+        ], ["spock/crates/spock_engine/src/lib.rs", "README.md"])
+
     def test_proof_cert_inputs(self):
         # proof_certs.sh runs from spock/. Include sibling modules imported by
         # the dynamically selected ranking specs, not just literal filenames.
