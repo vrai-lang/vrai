@@ -65,7 +65,8 @@ outside propext, Classical.choice and Quot.sound for the audited roots.
 cold builds of shared F0 Lean layers across worktrees without weakening integrity:
 
 * `just cache-layers` lists the shared module layers (`base`, `f0-core`, `frontend`,
-  `canonical`, `finite`, `induction`, `v11`, `v11-cert`, `cli`). `cache-test` fails if a layer,
+  `canonical`, `finite`, `induction`, `v11`, `v11-cert`, `v11-sym`,
+  `cli`). `cache-test` fails if a layer,
   or the CLI's own module list, lacks a module that one of its members imports.
 * `just cache-build <out> [layer] [workers] [--extra Mod=Path ...]` stages a fresh
   output directory, reuses cached `.olean` files keyed by
