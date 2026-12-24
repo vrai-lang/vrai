@@ -12,7 +12,7 @@ import tomllib
 
 from bundle import ARCHIVE, FEATURE, TARGET, identity, inventory, pack, run_in_image
 from provenance import canonical, require, sha
-from rebuild import TOOLS, digest, label
+from rebuild import digest, label
 
 ROOT = Path(__file__).resolve().parents[3]
 DRIVER = Path(__file__).resolve().relative_to(ROOT)
@@ -20,6 +20,8 @@ PIPELINE = ROOT / "formal/Pipeline"
 SPOCK = ROOT / "spock"
 LOCK = SPOCK / "Cargo.lock"
 RUST = "+1.97"  # Alias in the pinned image. Check both tools against the reviewed build.
+# SHA-256 of `rustc +1.97 -Vv` + `cargo +1.97 -V` in the pinned x86_64 fragment-ci image.
+TOOLS = "214a3f43fef38b04b1457031fccda9ac85fd86041ff29978bcc78c0087b1a903"
 
 
 def output(*args: str | Path, cwd: Path = ROOT) -> str:
