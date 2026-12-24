@@ -103,7 +103,7 @@ jobs:
   # every corpus model: the model's states and steps, and what a refinement reads at them
   # (Cert.Spock's World: the mapping, the spec's steps, the fairness instances; F0014, "The
   # walk diff"). formal/Pipeline diffs elabRefine against the same World.
-  walks:
+  walks-lean:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
@@ -136,19 +136,6 @@ jobs:
           spock/target/release/examples/ir_dump ir ci/walk_specs/views.spock >> census.jsonl
           spock/target/release/examples/walk_dump walks 20 40 ci/walk_specs/views.spock >> walks.log
           echo "walk files: $(ls walks | wc -l)"
-      # The same walks on the VM (`SPOCK_VM=1`), twice, each in a fresh process: the backend
-      # diff below compares them with the machine code's walks above, and with each other.
-      - name: the same walks on spock's VM, twice
-        shell: bash
-        run: |
-          # As above: the corpus from spock/ and views.spock from the root, so that the file
-          # names match.
-          for d in walks-vm walks-vm-again; do
-            mkdir -p $d
-            (cd spock && SPOCK_VM=1 timeout 1200 ./target/release/examples/walk_dump ../$d 20 40 $(cat ../specs.txt)) > $d.log
-            SPOCK_VM=1 spock/target/release/examples/walk_dump $d 20 40 ci/walk_specs/views.spock >> $d.log
-          done
-          echo "VM walk files: $(ls walks-vm | wc -l)"
       # Exits 1 on a disagreement in any dimension (ci/walkdiff.py lists them), on a probe
       # Lean left unanswered, and below the floors: the numbers of agreeing models, overall
       # and per dimension, a little under today's (199 overall; the table in docs/F0014,
@@ -173,6 +160,47 @@ jobs:
       - name: seeded bugs in what a refinement reads
         if: always() && inputs.full
         run: python3 ci/walkdiff.py formal/Cert/.lake/build/bin/spockwalk ir walks work-seeded --timeout 20 --seeded
+
+  walks-vm:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/spock-bins
+      - uses: ./.github/actions/lean
+        with:
+          key: spockwalk
+      - name: build the Lean side
+        shell: bash
+        run: |
+          (cd formal/Cert && lake build spockwalk)
+      - name: dump the corpus IR and random walks of every model, with the engine's probe
+        shell: bash
+        run: |
+          cd spock
+          mkdir -p ../ir ../walks
+          find specs examples -name '*.spock' | sort > ../specs.txt
+          ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../census.jsonl
+          echo "models: $(ls ../ir | wc -l); load errors: $(grep -c '"error"' ../census.jsonl || true)"
+          timeout 1200 ./target/release/examples/walk_dump ../walks 20 40 $(cat ../specs.txt) > ../walks.log
+          cd ..
+          spock/target/release/examples/ir_dump ir ci/walk_specs/views.spock >> census.jsonl
+          spock/target/release/examples/walk_dump walks 20 40 ci/walk_specs/views.spock >> walks.log
+          echo "walk files: $(ls walks | wc -l)"
+      # The same walks on the VM (`SPOCK_VM=1`), twice, each in a fresh process: the backend
+      # diff below compares them with the machine code's walks above, and with each other.
+      - name: the same walks on spock's VM, twice
+        shell: bash
+        run: |
+          # As above: the corpus from spock/ and views.spock from the root, so that the file
+          # names match.
+          for d in walks-vm walks-vm-again; do
+            mkdir -p $d
+            (cd spock && SPOCK_VM=1 timeout 1200 ./target/release/examples/walk_dump ../$d 20 40 $(cat ../specs.txt)) > $d.log
+            SPOCK_VM=1 spock/target/release/examples/walk_dump $d 20 40 ci/walk_specs/views.spock >> $d.log
+          done
+          echo "VM walk files: $(ls walks-vm | wc -l)"
       # The VM against the machine code (docs/F0014, "The walk diff on the VM"): every model's walk document
       # must be the same, exactly, so that the walk diff against Lean above holds for the VM
       # as written. A differing model is diffed against Lean on both backends' walks to say
@@ -289,7 +317,7 @@ jobs:
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/spockir.yml@')
-    needs: [roundtrip, walks, symwalks, symeffects]
+    needs: [roundtrip, walks-lean, walks-vm, symwalks, symeffects]
     permissions:
       actions: read
       contents: read

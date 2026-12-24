@@ -30,6 +30,10 @@ jobs:
   # of spock's per-model certificates (retired: formal/Pipeline proves the verdicts).
   rust-tests:
     if: inputs.mode == 'all' || inputs.mode == 'rust-tests'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
@@ -78,11 +82,10 @@ jobs:
           RUSTUP_TOOLCHAIN: "1.100.1"
         with:
           workspaces: spock
-          key: spock-rust-tests
-          shared-key: spock-rust-tests
+          key: spock-rust-tests-s${{ matrix.shard }}
+          shared-key: spock-rust-tests-s${{ matrix.shard }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: tests of the crates F0014 changes
-        working-directory: spock
+      - name: Install z3
         run: |
           # A mirror can change between fetching the index and the packages.
           for attempt in 1 2 3; do
@@ -93,18 +96,20 @@ jobs:
             if [ "$attempt" -eq 3 ]; then exit 1; fi
             sleep "$((5 * attempt))"
           done
-          rustup toolchain install 1.100.1 --profile minimal
-          cargo +1.100.1 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock_lint -p spock-cli -p spock_trace
+      - name: tests of the crates F0014 changes (core + smt)
+        if: matrix.shard == 0
+        working-directory: spock
+        run: |
+          cargo +1.100.1 test -q --no-fail-fast -p spock_ir -p spock_types -p spock_engine -p spock_lint -p spock_trace
           cargo +1.100.1 test -q -p spock_smt --test sum_expansion --test constrained --test ranking
-          cargo +1.100.1 test -q --locked -p spock_report --features experimental-evidence
-          cargo +1.100.1 test -q --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
-          cargo +1.100.1 test -q --locked -p spock-cli --features experimental-certified-run --test certified_strict
       - name: Compare multi-log search with the interleaving oracle
+        if: matrix.shard == 0
         working-directory: spock
         run: |
           cargo +1.100.1 test --locked -p spock_engine --test trace_logs -- --nocapture
           cargo +1.100.1 test --locked -p spock_engine --example multilog_stats -- --nocapture
       - name: Check guarded map reads and checked integer arithmetic
+        if: matrix.shard == 0
         working-directory: spock
         run: |
           cargo +1.100.1 test --locked -p spock_smt --lib -- --exact \
@@ -116,25 +121,40 @@ jobs:
           cargo +1.100.1 test --locked -p spock_smt --test prove_and_symbolic -- --exact \
             audit12_const_errors_short_circuit_runtime_errors_and_seq_update
       - name: Reduced search keeps every error that exact search reports
+        if: matrix.shard == 0
         working-directory: spock
         run: |
           cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
       - uses: extractions/setup-just@v3
       - name: Check triage progress across pinned Z3 versions
+        if: matrix.shard == 0
         run: just triage-progress
+      - name: tests of the crates F0014 changes (cli + evidence + certified)
+        if: matrix.shard == 1
+        working-directory: spock
+        run: |
+          cargo +1.100.1 test -q --no-fail-fast -p spock-cli
+          cargo +1.100.1 test -q --locked -p spock_report --features experimental-evidence
+          cargo +1.100.1 test -q --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
+          cargo +1.100.1 test -q --locked -p spock-cli --features experimental-certified-run --test certified_strict
       - name: the theater review's wrong answers, answered by spock (ci/wrong_answers.sh)
+        if: matrix.shard == 1
         run: |
           (cd spock && cargo +1.100.1 build -q --bin spock)
           ci/wrong_answers.sh spock/target/debug/spock
       - name: README code blocks match their sources and real spock output (tools/readme/check.py)
+        if: matrix.shard == 1
         run: python3 tools/readme/check.py --spock spock/target/debug/spock
       - uses: actions/setup-node@v4
+        if: matrix.shard == 1
         with:
           node-version: 22
       - uses: ruby/setup-ruby@v1
+        if: matrix.shard == 1
         with:
           ruby-version: "3.3"
       - name: the spock-trace packages, Python, TypeScript and Ruby (plugins, F0022 drive)
+        if: matrix.shard == 1
         env:
           SPOCK_BIN: ${{ github.workspace }}/spock/target/debug/spock
         run: |
@@ -143,6 +163,7 @@ jobs:
           (cd spock/plugins/npm/spock-trace && npm install --no-audit --no-fund && npm test)
           (cd spock/plugins/rubygems/spock-trace && ruby -Ilib -Itest -e 'Dir["test/*_test.rb"].each { |f| require_relative f }')
       - name: quint-connect-ts and drive on the same cache, one test per difference (plugins/compare)
+        if: matrix.shard == 1
         working-directory: spock/plugins/compare/quint-connect
         env:
           SPOCK_BIN: ${{ github.workspace }}/spock/target/debug/spock
@@ -150,14 +171,18 @@ jobs:
           npm install --no-audit --no-fund
           PATH=$PWD/node_modules/.bin:$PATH npm test
       - name: drive in Rust, Python, TypeScript and Ruby makes the same runs (plugins/crosscheck.py)
+        if: matrix.shard == 1
         run: |
           SPOCK_BIN=spock/target/debug/spock CARGO="cargo +1.100.1" python3 spock/plugins/crosscheck.py
       - uses: ./.github/actions/proof-z3
+        if: matrix.shard == 0
       - name: Check initial witnesses and initialization failures
+        if: matrix.shard == 0
         working-directory: spock
         run: |
           cargo +1.100.1 test --locked -p spock_smt --test init_nonempty
       - name: Require each empty-init progress control to pass
+        if: matrix.shard == 0
         working-directory: spock
         shell: bash
         run: |
@@ -177,18 +202,18 @@ jobs:
             fi
           done
       - name: Check non-vacuity across the F0023 inventory
-        if: github.event_name == 'workflow_dispatch'
+        if: matrix.shard == 1 && github.event_name == 'workflow_dispatch'
         run: just nonvacuity-corpus
       - name: Check proof verdicts and timing boundaries
-        if: github.event_name == 'workflow_dispatch'
+        if: matrix.shard == 1 && github.event_name == 'workflow_dispatch'
         run: just proof-timing-test
       - name: Strict CLI lint
-        if: github.event_name == 'workflow_dispatch'
+        if: matrix.shard == 1 && github.event_name == 'workflow_dispatch'
         run: |
           rustup component add clippy --toolchain 1.100.1
           just spock-cli-lint
       - name: Diagnostics help in both builds
-        if: github.event_name == 'workflow_dispatch' && !cancelled()
+        if: matrix.shard == 1 && github.event_name == 'workflow_dispatch' && !cancelled()
         run: just diagnostics-help
   # F0017 M1c: prove ewd998 under checked 64-bit integers. The liveness models target
   # 5 s each, with five as the load reference for six. Four without qb, four without its

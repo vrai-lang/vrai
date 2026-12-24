@@ -50,7 +50,8 @@ jobs:
     runs-on: ${{ (github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'ubuntu-latest') }}
     timeout-minutes: 120
     steps:
-      - name: Mask runner cache credentials
+      - &mask-cache
+        name: Mask runner cache credentials
         shell: bash
         working-directory: .
         env:
@@ -203,13 +204,24 @@ jobs:
           path: |
             work-verdicts/verdicts.json
             spock-counts.jsonl
+
+  specialization:
+    if: github.workflow == 'Gate'
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/spock-bins
+      - uses: ./.github/actions/lean
+        with:
+          key: verdicts
       - name: Compare the deterministic specialization matrix
-        if: github.workflow == 'Gate'
         uses: ./.github/actions/specialization
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/verdicts.yml@')
-    needs: [verdicts]
+    needs: [verdicts, specialization]
     permissions:
       actions: read
       contents: read
