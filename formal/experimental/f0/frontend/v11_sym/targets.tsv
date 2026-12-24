@@ -11,3 +11,7 @@ spock/specs/ewd998.spock	-	small_live	fairness@5,inductive@8,properties@11,ranki
 spock/specs/ewd998.spock	-	four	fairness@5,inductive@8,properties@10,rankings@12,refines@11:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	219000000	hints/ewd998.spock::hint_four	piece=600	1
 spock/specs/ewd998.spock	-	five	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	-	hints/ewd998.spock::hint_five	piece=600	1
 spock/specs/bakery.spock	-	two_procs	-	-	655200	hints/bakery.spock::hint	-	1
+spock/specs/voucher_transaction.spock	-	redeem	-	-	4199	templates/two_phase_commit.spock::template	-	8
+spock/specs/voucher_transaction.spock	-	cancel	-	-	4199	templates/two_phase_commit.spock::template	-	8
+spock/specs/nbacc_ray97.spock	-	two	-	-	3016	-	cap=8	8
+spock/specs/fifo.spock	-	three_messages	-	constraints@4	3864	-	seq=3	8

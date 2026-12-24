@@ -34,12 +34,15 @@ instance {α} [Enc α] : Enc (Option α) := ⟨fun | none => .arr #[enc 0] | som
 
 def at_ (i : Nat) (args : List Json) : Json := .arr (enc i :: args).toArray
 
+instance : Enc Bit := ⟨fun | .lit b => at_ 0 [enc b] | .cell i => at_ 1 [enc i]⟩
+
 partial def encSv : Sv → Json
   | .val v => at_ 0 [enc v]
   | .cell i => at_ 1 [enc i]
   | .con t as => at_ 2 [enc t, .arr (as.map encSv).toArray]
   | .list xs => at_ 3 [.arr (xs.map encSv).toArray]
   | .lin k ts => at_ 4 [enc k, enc ts]
+  | .pick gs xs => at_ 5 [enc gs, .arr (xs.map encSv).toArray]
 instance : Enc Sv := ⟨encSv⟩
 instance : Enc Atom := ⟨fun a => at_ 0 [enc a.k, enc a.ts]⟩
 instance : Enc Dom := ⟨fun | .fin vs => at_ 0 [enc vs] | .int => at_ 1 [] | .any => at_ 2 []⟩
@@ -216,15 +219,19 @@ def newCell (d : Dom) (name : String) (facts : Nat → List Atom := fun _ => [])
   modify fun s => ⟨s.doms.push d, s.facts ++ (facts i).toArray, s.names.push name⟩
   pure (.cell i)
 
-/-- A term with one cell for each part that can change. Maps keep the keys that the sample has. -/
-partial def skeleton (env : Env) (cap span : Nat) (t : Ty) (sample : V) (name : String) :
+/-- A term with one cell for each part that can change. Maps keep the keys that the sample has. A set with
+more than `cap` values has a bit for each possible element, and a sequence has room for `seq` elements. -/
+partial def skeleton (env : Env) (cap span seq : Nat) (t : Ty) (sample : V) (name : String) :
     StateT Skeleton (Except String) Sv := do
   let flat := fun (_ : Unit) => match valuesOf env cap t with
     | some [v] => pure (.val v)
     | some vs => newCell (.fin vs) name
     | none => throw s!"no skeleton for {name}"
   let row := fun (ts : List (String × Ty)) (vs : List V) => do
-    pure (.con 0 (← (ts.zip vs).mapM fun ((x, t), v) => skeleton env cap span t v s!"{name}.{x}"))
+    pure (.con 0 (← (ts.zip vs).mapM fun ((x, t), v) => skeleton env cap span seq t v s!"{name}.{x}"))
+  let bit := fun (what : String) => do
+    let .cell i ← newCell (.fin [.bool false, .bool true]) what | throw "bit"
+    pure (Bit.cell i)
   match t, sample with
   | .data d, .con _ vs => match typed (signature env d) with
     | .ok [fs@(_ :: _)] => row fs vs
@@ -232,12 +239,22 @@ partial def skeleton (env : Env) (cap span : Nat) (t : Ty) (sample : V) (name : 
   | .tuple ts@(_ :: _), .con _ vs => row (ts.zipIdx.map fun (t, i) => (toString i, t)) vs
   | .map _ v, .list ps => do
     pure (.list (← ps.zipIdx.mapM fun (p, i) => match p with
-      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span v w s!"{name}[{i}]"])
+      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq v w s!"{name}[{i}]"])
       | _ => throw "map entry"))
   | .int, _ => newCell .int name
   | .nat, _ => newCell .int name fun i => [⟨0, [(-1, i)]⟩]
   | .range a b, _ => if b - a + 1 ≤ min cap span then flat () else
       newCell .int name fun i => [⟨a, [(-1, i)]⟩, ⟨-b, [(1, i)]⟩]
+  | .set e, _ => match valuesOf env cap t, valuesOf env cap e with
+    | none, some us => do
+      let us := F0.V11.toSet us
+      pure (.pick (← us.mapM fun u => bit s!"{u.toJson.compress} in {name}") (us.map .val))
+    | _, _ => flat ()
+  | .seq e, _ => match seq, valuesOf env cap e with
+    | n + 1, some us => do
+      let gs ← (List.range (n + 1)).mapM fun i => bit s!"{name} has {i}"
+      pure (.pick gs (← (List.range (n + 1)).mapM fun i => newCell (.fin us) s!"{name}[{i}]"))
+    | _, _ => flat ()
   | _, _ => flat ()
 
 /-! ## Conjuncts -/
@@ -402,6 +419,12 @@ structure Job where
   log : Bool
   /-- A landing with more weight than this is split into cases first. -/
   piece : Nat
+  /-- Which certificate is being made: `start`, `step` or `own`. -/
+  phase : String
+  /-- The choices that lead to this branch of the action, the last first. -/
+  trail : List String := []
+  /-- The first branch that could not be closed. -/
+  failed : IO.Ref (Option (Json × Ctx))
 
 instance : Inhabited Own := ⟨⟨.leaf (), [], .leaf (.pick [])⟩⟩
 instance {α} : Inhabited (Case α) := ⟨.move (.split 0) []⟩
@@ -433,7 +456,14 @@ def describe (x : Ctx) : Make String := do
     s!"{f.k} + {String.intercalate " + " sum} <= 0"
   pure (String.intercalate ", " cells ++ " | " ++ String.intercalate "; " facts)
 
-def stop {α} (what : String) (x : Ctx) : Make α := do
+/-- Give up at this branch and record it. The search goes depth first, so it is the first one. `place` is
+the predicate of the hint that is lost. -/
+def stop {α} (what : String) (x : Ctx) (place : Option Nat := none) : Make α := do
+  let j ← job
+  if (← j.failed.get).isNone then
+    j.failed.set (some (Json.mkObj [("phase", j.phase), ("obligation", what),
+      ("predicate", (place.map fun p => (p : Json)).getD .null),
+      ("branch", .arr (j.trail.reverse.map Json.str).toArray), ("known", ← describe x)], x))
   throw (.userError s!"{what}\n  at {← describe x}")
 
 /-- Has this context no assignment, by one hypothesis or by the facts? -/
@@ -723,6 +753,22 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
     | some ss => all ps ss
     | none => undecided c [s]
   | .lin .. => .need .stuck
+  | .pick gs xs =>
+    let put := fun (σ : Array (Option Sv)) (g : Bit) (s : Sv) => match g with
+      | .cell i => σ.set! i (some s)
+      | .lit _ => σ
+    if xs.all fun | .val _ => true | _ => false then match s.setOf c with
+      | some (hs, ws) => .ok ((gs.zip xs).foldl (init := σ) fun σ (g, x) => match x with
+        | .val u => put σ g (bitOf u hs ws).sv
+        | _ => σ)
+      | none => undecided c [s]
+    else match s.elems c with
+      | some ss => if ss.length > xs.length then .fault else
+        let σ := gs.zipIdx.foldl (init := σ) fun σ (g, i) => put σ g (bool (decide (i < ss.length)))
+        .ok ((xs.zip ss).foldl (init := σ) fun σ (x, s) => match x with
+          | .cell i => σ.set! i (some s)
+          | _ => σ)
+      | none => undecided c [s]
 
 /-- What to do with a state in this context. `first` is the place of a predicate that failed before. -/
 partial def landing (x : Ctx) (s : Sv) : Make Landing := do
@@ -771,7 +817,10 @@ partial def landing (x : Ctx) (s : Sv) : Make Landing := do
   | .need w => branch w "shape"
   | .fault => closed "the state does not fit the skeleton"
   | .ok σ =>
-    let cells := σ.toList.map (·.getD (.val (.bool false)))
+    -- An element that is not there may be any.
+    let cells := (σ.toList.zip j.h.cube.doms).map fun (s, d) => s.getD (match d with
+      | .fin (v :: _) => .val v
+      | _ => .val (.bool false))
     for (d, s) in j.h.cube.doms.zip cells do
       unless x.cube.inDom d s do
         match frees x.cube [s] with
@@ -794,7 +843,7 @@ partial def landing (x : Ctx) (s : Sv) : Make Landing := do
     let preds ← j.h.preds.zipIdx.mapM fun ((tb, f), place) => do
       if j.log then (← IO.getStderr).putStrLn s!"predicate {place} at {← describe x}"
       let some w ← whyTrue x tb f s (some cells) (some place)
-        | stop s!"predicate {place} is lost: {j.labels[place]?.getD ""}" x
+        | stop s!"predicate {place} is lost: {j.labels[place]?.getD ""}" x (some place)
       pure w
     light preds (.keep (List.replicate held (.case (.leaf ()))) cells preds)
 
@@ -864,6 +913,9 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
       | some d => pure (.move d [])
       | none => acting y s n env a
     pure (.move m kids)
+  let into := fun (what : String) (go : Make (Cert Landing)) =>
+    withReader (fun j => { j with trail := what :: j.trail }) go
+  let shown := fun (s : Sv) => (enc s).compress
   let on := fun {α : Type} (r : Sx α) (what : String) (go : α → Make (Cert Landing)) =>
     show Make (Cert Landing) from match r with
     | .ok a => go a
@@ -905,11 +957,11 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
     | none => on (sElements x.cube (ev d)) "domain" fun ss => match knowns x.cube ss with
       | some vs => if vs.length > j.fresh then
           .fresh <$> acting (x.add [.fin vs]) s k (.cell x.cube.doms.length :: env) a
-        else .any <$> ss.mapM fun e => acting x s k (e :: env) a
-      | none => .any <$> ss.mapM fun e => acting x s k (e :: env) a
-  | .arms as => .arms <$> as.mapM (acting x s k env)
+        else .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
+      | none => .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
+  | .arms as => .arms <$> as.zipIdx.mapM fun (a, i) => into s!"arm {i}" (acting x s k env a)
   | .call f args => on (sEvals ev args) "arguments" fun vs => match nth (T .model).acts f with
-    | some b => acting x s k (sFrame vs []) b
+    | some b => into s!"action {f}" (acting x s k (sFrame vs []) b)
     | none => stop "no such action" x
   | .bind a b => acting x ((k, env, b) :: s) k env a
   | .match_ part e arms => on (ev e) "scrutinee" fun v => do
@@ -1100,6 +1152,8 @@ structure Options where
   cap : Nat := 16
   /-- Most values of a range that is listed. A longer one is an integer with bounds. -/
   span : Nat := 16
+  /-- The length of the longest sequence in a kept state. Without it a sequence has no skeleton. -/
+  seq : Nat := 0
   limit : Nat := 4000
   guards : Nat := 24
   fresh : Nat := 8
@@ -1122,14 +1176,15 @@ def firstStart (c : Context) (init : Nat) : IO (List Pick × V) := do
 
 /-- The model's functions, one more for each conjunct of the hint's invariants, and the facts among
 them. A conjunct that holds in every state of the skeleton is left out. -/
-def hintOf (q : Program) (shape : Sv) (sk : Skeleton) : Hint × List String := Id.run do
+def hintOf (q : Program) (shape : Sv) (sk : Skeleton) : Hint × List String × List (Nat × Nat) := Id.run do
   let mut cube : Cube := ⟨sk.doms.toList, sk.facts.toList⟩
   let mut funcs := q.prog.funcs
   let mut preds := []
   let mut labels := []
   let mut seen := []
-  for f in q.invariants do
-    for e in pieces q.prog cube shape id [shape] (.call f [.var 0]) do
+  let mut from_ := []
+  for (f, nth) in q.invariants.zipIdx do
+    for (e, clause) in (pieces q.prog cube shape id [shape] (.call f [.var 0])).zipIdx do
       let text := (encCore e).compress
       if seen.contains text then continue
       seen := text :: seen
@@ -1140,8 +1195,9 @@ def hintOf (q : Program) (shape : Sv) (sk : Skeleton) : Hint × List String := I
       | none =>
         preds := preds ++ [(Table.hint, funcs.length)]
         labels := labels ++ [s!"{f}: {text.take 1200}"]
+        from_ := from_ ++ [(nth, clause)]
         funcs := funcs ++ [e]
-  (⟨shape, cube, { q.prog with funcs }, preds⟩, labels)
+  (⟨shape, cube, { q.prog with funcs }, preds⟩, labels, from_)
 
 def stubOf (g : Graph) (m : String) : IO Context :=
   match Loads.readCR (fun _ _ => .done [.bool false] false) g m with
@@ -1155,12 +1211,96 @@ def Options.read (o : Options) (text : String) : Except String Options := do
   match key with
   | "cap" => pure { o with cap := n }
   | "span" => pure { o with span := n }
+  | "seq" => pure { o with seq := n }
   | "limit" => pure { o with limit := n }
   | "guards" => pure { o with guards := n }
   | "fresh" => pure { o with fresh := n }
   | "log" => pure { o with log := n }
   | "piece" => pure { o with piece := n }
   | _ => throw text
+
+/-! ## Diagnostics
+
+What is said of a certificate that could not be made. A counterexample to induction is a state that the
+hint's invariant allows and a step from it that leaves the invariant. Nobody has shown that the state is
+reachable, so it says that the invariant is too weak and nothing about the model. Only a trace from a start
+that is replayed refutes a model, and nothing here makes one. -/
+
+/-- Assignments of the cells that satisfy the cube and every hypothesis, a few of them. -/
+partial def assignments (left : IO.Ref Nat) (x : Ctx) (visit : (Nat → V) → Make Bool) : Make Bool := do
+  if (← left.get) == 0 then return true
+  left.modify (· - 1)
+  if (← dead x).isSome then return false
+  let T := (← job).T
+  let want := x.hyps.findSome? fun h => match verdict T x.cube h with
+    | .need w => moveOf w
+    | _ => none
+  let next := fun (m : Move) => do
+    for y in m.cases T x do if ← assignments left y visit then return true
+    return false
+  if let some m := want then return ← next m
+  -- The hypotheses hold. What is still open are cells that they do not read.
+  let open_ := x.cube.doms.zipIdx.find? fun (d, _) => match d with | .fin [_] => false | _ => true
+  match open_ with
+  | none =>
+    let value := fun i => (x.cube.value i).getD (.bool false)
+    if x.cube.facts.all fun f => decide (f.eval value ≤ 0) then visit value else return false
+  | some (.fin _, i) => next (.split i)
+  | some (_, i) =>
+    -- A few integers: near zero, and near the constants of the facts about the cell.
+    let near := x.cube.facts.flatMap fun f => if f.ts.any (·.2 == i) then [f.k, -f.k, f.k + 1, 1 - f.k] else []
+    for z in ([0, 1, 2, -1, 3] ++ near).eraseDups do
+      if ← assignments left { x with cube := x.cube.fix i (.int z) } visit then return true
+    return false
+
+/-- The first predicate of the hint that is not true of the state, or `none` in front of that if the state
+has another shape. -/
+def breaks (j : Job) (v : V) : Option (Option Nat) :=
+  let nil : Cube := ⟨[], []⟩
+  let seated := match fitting nil j.h.shape (.val v) (Array.replicate j.h.cube.doms.length none) with
+    | .ok σ =>
+      let cells := (σ.toList.zip j.h.cube.doms).map fun (s, d) => s.getD (match d with
+        | .fin (v :: _) => .val v
+        | _ => .val (.bool false))
+      nil.seats cells j.h.cube && nil.fits cells j.h.shape (.val v)
+    | _ => false
+  if !seated then some none else
+  (j.h.preds.findIdx? fun (tb, f) => match eval (j.T tb) budget [] (.call f [.lit v]) with
+    | .ok (.bool true) => false
+    | _ => true).map some
+
+/-- What goes wrong at this state in one step, computed by the canonical evaluator. -/
+def witness (j : Job) (v : V) : Option (String × Option Nat × Option V) :=
+  if (breaks j v).isSome || !holds (j.c.lets none v) then none else
+  match j.c.base.look v with
+  | .fault | .gap _ => some ("the step faults or has no result", none, none)
+  | .ok (_, some _) => some ("the state itself fails a check of the model", none, none)
+  | .ok (ws, none) => ws.findSome? fun w => match j.c.lets (some v) w with
+    | .ok true => (breaks j w).map fun p => ("the successor leaves the invariant", p, some w)
+    | .ok false => if j.c.base.sound w then none else some ("an excluded successor fails a check of the model", none, some w)
+    | _ => some ("a constraint has no result", none, some w)
+
+/-- The branch, with a counterexample to induction if a short search finds one. -/
+def report (j : Job) (places : List (Nat × Nat)) (branch : Json) (x : Ctx) : IO Json := do
+  let from_ := fun (p : Option Nat) => match p.bind (places[·]?) with
+    | some (inv, clause) => Json.mkObj [("invariant", inv), ("clause", clause)]
+    | none => .null
+  let found ← IO.mkRef none
+  if j.phase != "start" then
+    let _ ← (assignments (← IO.mkRef 20000) x fun value => do
+      let v := j.h.shape.inst value
+      match witness j v with
+      | some (why, p, w) => found.set (some (value, v, why, p, w)); return true
+      | none => return false).run j
+  let cti := match ← found.get with
+    | none => Json.null
+    | some (value, v, why, p, w) => Json.mkObj [("why", why), ("breaks", from_ p), ("state", enc v),
+        ("successor", (w.map enc).getD .null),
+        ("cells", .mkObj (j.names.toList.zipIdx.map fun (n, i) => (n, enc (value i))))]
+  let place := match branch.getObjVal? "predicate" with
+    | .ok (.num ⟨z, 0⟩) => some z.toNat
+    | _ => none
+  pure (branch.mergeObj (.mkObj [("lost", from_ place), ("cti", cti), ("refutes_model", false)]))
 
 /-- `<graph> <model> <hint graph> <hint model> <out> [option=number ...]` writes the certificate. -/
 def main (args : List String) : IO UInt32 := do
@@ -1175,26 +1315,31 @@ def main (args : List String) : IO UInt32 := do
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init
-  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span t v "s").run {} with
+  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq t v "s").run {} with
     | .ok r => pure r
     | .error e => throw (.userError e)
-  let (h, labels) := hintOf q.base shape sk
-  let start_ := fun (_ : Unit) => do
+  let (h, labels, places) := hintOf q.base shape sk
+  let failed ← IO.mkRef none
+  let start_ := fun (phase : String) => do
     pure { c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
-           guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece : Job }
+           guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece, phase, failed : Job }
   IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
-  let first ← start_ ()
-  let start ← (acting nothing [] budget [] (.call init [])).run first
+  let guarded := fun {α : Type} (j : Job) (m : Make α) => (try m.run j catch e => do
+    if let some (branch, x) ← failed.get then
+      IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
+    throw e : IO α)
+  let first ← start_ "start"
+  let start ← guarded first (acting nothing [] budget [] (.call init []))
   IO.println s!"start\t{(← IO.monoMsNow) - begin_}"
-  let second ← start_ ()
+  let second ← start_ "step"
   let x := source c h
   if let some m ← (dead x).run second then
     throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
-  let run ← (acting x [] budget [h.shape] (.call c.base.next [.var 0])).run second
+  let run ← guarded second (acting x [] budget [h.shape] (.call c.base.next [.var 0]))
   IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
-  let own ← (owning x).run second
+  let own ← guarded { second with phase := "own" } (owning x)
   let frames ← second.frames.get
   let (run, subs, stepParts) := inPieces Land.weight opts.piece run
   let (own, ownSubs, ownParts) := inPieces Own.weight opts.piece (ownCases own)

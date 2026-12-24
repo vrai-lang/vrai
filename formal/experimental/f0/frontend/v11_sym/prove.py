@@ -45,6 +45,33 @@ open F0.V11 F0.V11.Sym F0.V11.Loads SourceStatementV11
 """
 
 
+TEMPLATE = "template"  # the hint model of a file in templates/, which is made for each target
+
+
+def supplied(path: str) -> list[str]:
+    """The predicates that a template names in its first line."""
+    first = (HERE / path).read_text().splitlines()[0]
+    if not re.fullmatch(r"// invariants: \w+::\w+(, \w+::\w+)*", first):
+        raise ValueError(f"{path}: the first line does not name the invariants")
+    return first.removeprefix("// invariants: ").split(", ")
+
+
+def instance(path: str, model: str) -> str:
+    """A template has predicates and no model. This is the model that asks them of a target."""
+    return f"\nmodel {TEMPLATE} {{\n    ..{model};\n    invariants = [{', '.join(supplied(path))}];\n}}\n"
+
+
+def said(found: dict[str, Any]) -> str:
+    """A diagnosis in one line. The file beside the certificate has all of it."""
+    lost, cti = found["lost"], found["cti"]
+    what = (f"clause {lost['clause']} of {lost.get('name', 'invariant ' + str(lost['invariant']))} is lost" if lost
+            else found["obligation"])
+    where = " / ".join(found["branch"]) or "the source state"
+    says = (f"counterexample to induction: {cti['why']}, so the hint is not inductive, which refutes no model" if cti
+            else "no counterexample to induction found")
+    return " ".join(f"{found['phase']}: {what} at {where}; {says}".split())
+
+
 def joined(lemma: str, names: list[str]) -> str:
     """One proof from neighbours, joined from the left."""
     whole = names[0]
@@ -71,21 +98,21 @@ class Model:
             states=row["states"], scope="full" if row["exclusions"] == "-" else "projected", outcome="-",
             audit_roots=0, detail="-")
 
-    def graph(self, name: str, *adds: str) -> None:
-        """The graph of the entry, with the text of these files of this lane after it."""
+    def graph(self, name: str, *adds: str, more: str = "") -> None:
+        """The graph of the entry, with the text of these files of this lane after it, and then `more`."""
         entry, cwd = self.row["entry"], ROOT
-        if adds:
+        if adds or more:
             cwd = self.dir / name
             place = cwd / entry
             place.parent.mkdir(parents=True)
             for other in (ROOT / entry).parent.glob("*.spock"):  # it may use another module
                 shutil.copy(other, place.parent)
-            place.write_text("\n".join([(ROOT / entry).read_text(), *((HERE / x).read_text() for x in adds)]))
+            place.write_text("\n".join([(ROOT / entry).read_text(), *((HERE / x).read_text() for x in adds), more]))
             name += ".json"
         done = subprocess.run([self.paths["dump"], entry], cwd=cwd, capture_output=True, timeout=90)
         if done.returncode:
             raise RuntimeError(f"{entry}: {done.stderr.decode()[:300]}")
-        pin = None if adds else PINS.get(entry)
+        pin = None if adds or more else PINS.get(entry)
         found = (hashlib.sha256((cwd / entry).read_bytes()).hexdigest(),
                  hashlib.sha256(done.stdout.splitlines()[0]).hexdigest())
         if pin and found != (pin["source_sha256"], pin["graph_sha256"]):
@@ -162,7 +189,7 @@ class Model:
         if self.row["hint"] != "-":
             path, model = self.row["hint"].split("::")
             source = "hint.json"
-            self.graph("hint", *adds, path)
+            self.graph("hint", *adds, path, more=instance(path, self.row["model"]) if model == TEMPLATE else "")
         options = [] if self.row["options"] == "-" else self.row["options"].split()
         before = self.cpu
         said = self.run("hint", ["graph.json", self.row["model"], source, model, "cert.json", *options], None)
@@ -247,11 +274,31 @@ example : {self.statement()} := _root_.result
 """)
         self.record.update(outcome="safe", audit_roots=1)
 
+    def diagnosis(self, cert: str = "cert.json", names: list[str] | None = None) -> dict[str, Any] | None:
+        """What the writer says of the first branch that it could not close, if it got that far. The names are
+        those of the predicates of the hint, by default the ones that its template supplies."""
+        path = self.dir / f"{cert}.failure"
+        if not path.exists():
+            return None
+        found = json.loads(path.read_text())
+        if found["refutes_model"] is not False:
+            raise ValueError("the writer refutes no model")
+        if names is None:
+            path, _, model = self.row["hint"].partition("::")
+            names = supplied(path) if model == TEMPLATE else []
+        for place in (found["lost"], (found["cti"] or {}).get("breaks")):
+            if place and names:
+                place["name"] = names[place["invariant"]]
+        return found
+
     def attempt(self) -> dict[str, object]:
+        """A model is `safe` with a proof and `open` without one. There is no third outcome: a counterexample
+        to induction says that the hint is not inductive, and nothing here looks for a reachable violation."""
         try:
             self.prove()
         except (RuntimeError, ValueError, subprocess.SubprocessError) as e:
-            self.record.update(outcome="open", detail=" ".join(str(e).split())[-400:])
+            found = self.diagnosis()
+            self.record.update(outcome="open", detail=said(found) if found else " ".join(str(e).split())[-400:])
         self.record.update(cpu_s=f"{self.cpu:.1f}", peak_mb=f"{self.peak:.0f}")
         return {k: self.record.get(k, "-") for k in FIELDS}
 

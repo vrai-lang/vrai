@@ -68,4 +68,33 @@ def pair (a b : Sv) : Sv := .con 0 [a, b]
 /-- A cube of two counts with a fact that ties them. -/
 def tied : Cube := ⟨[.int, .int], [⟨0, [(1, 0), (-1, 1)]⟩, ⟨0, [(-1, 0)]⟩, ⟨-5, [(1, 1)]⟩]⟩
 
+/-- Cells 0 to 2 hold Booleans, cell 3 is unknown and cell 4 holds an integer. -/
+def loose : Cube := ⟨[bools, bools, bools, .any, ints], []⟩
+def items (zs : List Int) : List Sv := zs.map fun z => .val (.int z)
+def exactly (zs : List Int) : Sv := .val (.list (zs.map .int))
+/-- 1 is there if cell 0 says so, 2 if cell 1 does, and 3 is not. -/
+def some12 : Sv := .pick [.cell 0, .cell 1, .lit false] (items [1, 2, 3])
+
+/-- The operator is decided, and its result is this term. -/
+def gives (o : Op) (ss : List Sv) (want : Sv) : Bool :=
+  match sapply loose o ss with
+  | .ok s => loose.equal s want
+  | _ => false
+
+/-- The operator asks for this cell first. -/
+def asks (o : Op) (ss : List Sv) (i : Nat) : Bool :=
+  match sapply loose o ss with
+  | .need (.split j) => Nat.beq i j
+  | _ => false
+
+def decides (r : Sx Bool) (b : Bool) : Bool :=
+  match r with
+  | .ok a => beqBool a b
+  | _ => false
+
+/-- Room for two elements. Cells 0 and 1 say how many there are, cells 2 and 3 what they are. -/
+def room : Sv := .pick [.cell 0, .cell 1] [.cell 2, .cell 3]
+def holding (a b : Bool) (x y : Int) (zs : List Int) : Bool :=
+  Cube.fits ⟨[], []⟩ [.val (.bool a), .val (.bool b), .val (.int x), .val (.int y)] room (exactly zs)
+
 end Rules
