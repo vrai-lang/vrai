@@ -496,7 +496,8 @@ def small(spec: tuple[str, str, str, str, str | None]) -> list[Row]:
 
 
 # The modules of the lane that give a verdict its meaning.
-MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Specialize",
+MEANING = ["V11Value", "V11Float", "V11FloatRound", "V11FloatWider", "V11FloatCodec", "V11FloatLiteral",
+           "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Specialize",
            "V11SpecializeRead"]
 
 

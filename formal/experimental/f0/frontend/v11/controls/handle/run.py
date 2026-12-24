@@ -793,7 +793,8 @@ end F0.V11.HandleControl
 
 
 # The modules of the lane that give a verdict its meaning.
-MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Handle",
+MEANING = ["V11Value", "V11Float", "V11FloatRound", "V11FloatWider", "V11FloatCodec", "V11FloatLiteral",
+           "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Handle",
            "V11HandleCommit", "V11HandleRead"]
 
 

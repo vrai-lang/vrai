@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "bounds", "rationals", "valid",
          "types", "constant", "shared", "runtime", "constrained", "nat", "nat_constant", "ambiguous",
-         "texts", "terminal", "omitted", "own_ok", "own_char", "linked",
+         "texts", "floats", "terminal", "omitted", "own_ok", "own_char", "linked",
          "stepped", "own_rational", "driven", "queued", "nested"]
 # What the engine must report for controls/step_props.spock: the kind, the property and the trace. The
 # search reads no step property, so V11StepControls.lean has the v1.1 side. The engine's trace of a

@@ -473,7 +473,8 @@ def past(spec: Past) -> list[Row]:
 
 
 # The modules of the lane that give the claim its meaning.
-MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Step",
+MEANING = ["V11Value", "V11Float", "V11FloatRound", "V11FloatWider", "V11FloatCodec", "V11FloatLiteral",
+           "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Step",
            "V11Refine", "V11AssumeEval", "V11Assume"]
 
 

@@ -98,6 +98,8 @@ SOURCES = [
      "fn one_of(t: Task) -> Bool {", "reserved name"),
     ("a set of structs that hold a rational", TYPES, "elements", "struct Box { r: Int }",
      "struct Box { r: Rational }", "unordered element"),
+    ("a set of structs that hold a float", TYPES, "elements", "struct Box { r: Int }",
+     "struct Box { r: f16 }", "unordered element"),
     ("a set of structs that hold a rational deeper", TYPES, "elements", "struct Crate { box: Box }",
      "struct Crate { box: Frac }", "unordered element"),
     ("a table keyed by a variant that holds a rational", TYPES, "elements", "Low(Int)",
@@ -185,12 +187,13 @@ SOURCES += [
     body("strings are elements", 'self.tag.len() != 3', 'self.tag in {"a"}', "lengths_bad", "unordered element"),
     body("strings are joined", 'self.tag.len() != 3', '(self.tag ++ "x").len() > 0', "lengths_bad", "operator"),
     body("a character is a string", "mark: 'a'", 'mark: "a"', "lengths", "type mismatch"),
-    body("a fraction", "self.heat < 3.0", "self.heat < 3.5", "heats_bad", "float"),
-    body("a float too large to be exact", "self.heat < 3.0", "self.heat < 16777217.0", "heats_bad",
-         "inexact float"),
-    body("a float with an exponent", "self.heat < 3.0", "self.heat < 3.0e0", "heats_bad", "float"),
-    body("a float product", "self.heat < 3.0", "self.heat * 1.0 < 3.0", "heats_bad", "operator"),
-    body("a negated float", "self.heat < 3.0", "-self.heat < 3.0", "heats_bad", "negation"),
+    body("a float of eight bits", "self.heat < 3.0", "self.heat < 3.0f8", "heats_bad", "float width"),
+    body("a literal of another width", "self.heat < 3.0", "self.heat < 3.0f64", "heats_bad", "operand types"),
+    body("a float quotient", "self.heat < 3.0", "self.heat / 1.0 < 3.0", "heats_bad", "operator"),
+    body("a float remainder", "self.heat < 3.0", "self.heat % 1.0 < 3.0", "heats_bad", "operator"),
+    body("a float method without a rule", "self.heat < 3.0", "self.heat.sqrt() < 3.0", "heats_bad", "method"),
+    body("a conversion between widths", "self.heat < 3.0", "self.heat.to_f64() < 3.0", "heats_bad", "method"),
+    body("a float from its bits", "self.heat < 3.0", "self.heat < f32::from_bits(0u32)", "heats_bad", "call"),
     body("two widths of float", "self.heat < 3.0", "self.heat < self.wide", "heats_bad", "operand types"),
     body("floats are elements", "self.heat < 3.0", "self.heat in {3.0}", "heats_bad", "unordered element"),
     body("table keys out of order", GRID, GRID.replace("(a, b) ->", "(b, a) ->"), "grids", "table key"),
@@ -515,6 +518,8 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
+                 *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip")),
+                 *(("floats", m) for m in ("zeros", "tenths", "tenths_single")),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
@@ -554,7 +559,8 @@ RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set b
         ("stepped", "reaches", "violation", ["false", 0]), ("stepped", "stuck", "violation", ["deadlock"]),
         ("linked", "calm", "violation", ["false", 0]), ("linked", "filled", "violation", ["false", 0]),
         ("linked", "theirs", "violation", ["deadlock"]),
-        ("texts", "melt", "loads", "inexact float"),
+        ("floats", "zeros_bad", "violation", ["false", 1]),
+        *(("floats", m, "violation", ["false", 0]) for m in ("nan_bad", "tenths_double_bad")),
         *(("texts", m, "violation", ["false", 0]) for m in ("lengths_bad", "marks_bad", "heats_bad",
                                                            "heats_equal_bad", "grids_bad")),
         *(("texts", m, "violation", ["fault", 0]) for m in ("letters_bad", "mark_order_bad", "stairs_bad"))]
@@ -743,7 +749,8 @@ THEOREMS = [("V11Controls", "Controls", ("constrained", "nat", "terminal", "omit
             ("V11StepControls", "StepControls", ("step_props",))]
 
 # The modules of this directory that give a claim its meaning. None of them checks a certificate.
-MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain"]
+MEANING = ["V11Value", "V11Float", "V11FloatRound", "V11FloatWider", "V11FloatCodec", "V11FloatLiteral",
+           "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain"]
 
 
 def statement() -> list[tuple[str, str, str]]:
