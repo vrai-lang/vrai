@@ -45,17 +45,31 @@ def size(admit: Row, cert: Row, sym: Row, bound: Row) -> str:
     return f">{int(past[1]) - 1}" if past else bound.get("states", "-")
 
 
-def about_states(key: Key, row: Row) -> tuple[Row, dict | None]:
+def about_states(key: Key, row: Row, others: list[Row]) -> tuple[Row, dict | None]:
     """A symbolic row as a claim about the states, like those of the other lanes, and the step properties
-    that its proof also covers. If there are any the setting is no exclusion there, and `detail` names it."""
-    covered = re.fullmatch(r"covers (step_properties@(\d+)): (.*)", row.get("detail", ""))
-    if not covered:
+    that its proof also covers. If there are any the setting is no exclusion there, and `detail` names it. The same
+    goes for the requests of `refines`, whose names only the `others` have then."""
+    detail = row.get("detail", "")
+    covered = re.fullmatch(r"covers (step_properties@(\d+)): (.*)", detail)
+    requests = re.fullmatch(r"covers (refines@\d+): (\d+) of (\d+) requests", detail)
+    if not covered and not requests:
+        if detail not in ("", "-"):
+            raise SystemExit(f"v11_sym covers something that this ledger cannot say: {key}")
         return row, None
     if (row["scope"] == "full") != (row["exclusions"] == "-"):
         raise SystemExit(f"scope and exclusions disagree: {key}")
     left = [] if row["exclusions"] == "-" else row["exclusions"].split(",")
-    left = sorted([*left, covered[1]], key=lambda x: int(re.search(r"@(\d+)", x)[1]))
-    judged = dict(position=int(covered[2]), names=covered[3].split())
+    if requests:
+        named = next((found for other in others if (found := [x for x in other.get("exclusions", "-").split(",")
+                                                              if x.startswith(requests[1] + ":")])), [])
+        # A row with an open request keeps the setting as an exclusion of its own.
+        if requests[2] != requests[3] or len(named) != int(requests[3]):
+            raise SystemExit(f"v11_sym judges requests that no lane omits: {key}")
+        left += named
+    else:
+        left.append(covered[1])
+    left.sort(key=lambda x: int(re.search(r"@(\d+)", x)[1]))
+    judged = dict(position=int(covered[2]), names=covered[3].split()) if covered else None
     return dict(row, scope="projected", exclusions=",".join(left)), judged
 
 
@@ -95,7 +109,7 @@ def refines_of(key: Key, cli: Row, exclusions: str) -> str:
 
 
 def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row) -> Row:
-    sym, judged = about_states(key, sym)
+    sym, judged = about_states(key, sym, [admit, cert])
     proofs = {lane: row for lane, row in zip(LANES, (admit, cert, sym)) if row.get("outcome") in DONE}
     # A model that `v11` could not read has no scope there. The other lanes have one for every row.
     read = [row for row in (admit, cert, sym) if row and not (row is admit and row["scope"] == "-")]

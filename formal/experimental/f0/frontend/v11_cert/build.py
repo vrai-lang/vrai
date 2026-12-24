@@ -5,7 +5,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 F0 = HERE.parents[1]
-GOALS = ["V11Hint", "V11Slice", "V11Load", "V11Span", "V11StepFast", "V11RefineFast", "V11FastAudit", "CanonicalQuote", "SourceStatementV11",
+GOALS = ["V11Hint", "V11Slice", "V11Load", "V11Span", "V11StepFast", "V11RefineFast", "V11TemporalFast", "V11FastAudit", "CanonicalQuote", "SourceStatementV11",
          "StepStatementV11"]
 
 if __name__ == "__main__":

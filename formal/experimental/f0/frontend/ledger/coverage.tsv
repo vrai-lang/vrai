@@ -104,7 +104,7 @@ spock/specs/checkpoint_coordination.spock	failure	violation	projected	symmetry@8
 spock/specs/cigarette_smokers.spock	three_ingredients	safe	full	-	-	6	-	v11	-	-	verified-full	-	-	-
 spock/specs/coffee_can.spock	hundred_beans	safe	projected	step_properties@4,fairness@5,properties@6	-	5150	-	v11+v11_cert+v11_sym	kept	-	verified-projected	holds	-	-
 spock/specs/coffee_can.spock	thousand_beans	safe	projected	step_properties@4,fairness@5,properties@6	-	501500	-	v11_sym	symbolic	-	verified-projected	holds	-	-
-spock/specs/coffee_can.spock	three_thousand_beans	refused	-	-	-	-	-	-	-	-	unverified	-	-	search timeout
+spock/specs/coffee_can.spock	three_thousand_beans	safe	projected	step_properties@4,fairness@5,properties@6	-	4504500	-	v11_sym	symbolic	-	unverified	-	-	-
 spock/specs/consensus.spock	inductive	safe	full	-	-	4	-	v11	-	-	verified-full	-	-	-
 spock/specs/consensus.spock	three_values	safe	full	-	-	4	-	v11	-	-	verified-full	-	-	-
 spock/specs/consensus.spock	live	safe	projected	properties@5,fairness@6	-	4	-	v11	-	-	verified-projected	-	-	-

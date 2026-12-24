@@ -79,22 +79,26 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "v11": (
         ("frontend/v11", "V11Value V11Float V11FloatRound V11FloatWider V11FloatCodec V11FloatLiteral V11FloatWire "
-                         "V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain "
+                         "V11FloatOps V11FloatOrder V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain "
                          "V11ConstrainCert V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Refuse "
                          "V11Step V11StepCert V11StepQuote V11Refine V11RefineCert V11RefineQuote V11RefineSearch "
                          "V11Handle V11HandleCommit V11HandleRead V11HandleCert V11HandleQuote V11HandleSearch "
                          "V11AssumeEval V11Assume V11AssumeCert V11AssumeRules V11AssumeQuote V11AssumeSearch "
-                         "V11Specialize V11SpecializeRead V11SpecializeCert V11SpecializeQuote V11SpecializeSearch"),
+                         "V11Specialize V11SpecializeRead V11SpecializeCert V11SpecializeQuote V11SpecializeSearch "
+                         "V11Temporal V11TemporalCert V11TemporalQuote V11TemporalSearch "
+                         "V11Compose V11ComposeCert V11ComposeQuote V11ComposeSearch "
+                         "V11FairRefine V11FairRefineCert V11FairRefineQuote V11FairRefineSearch"),
         ("frontend/statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
-                                   "LanguageStatementV11"),
+                                   "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 "
+                                   "FairRefineStatementV11"),
     ),
     "v11-cert": (
         ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
-                                "V11AssumeFast V11AssumeHint"),
+                                "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ),
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
-                             "SymEdge SymRead SymAudit SymHint"),
+                             "SymEdge SymRefine SymRead SymAudit SymHint"),
     ),
     "cli": (
         ("frontend/cli", "Report SymReport Select Release"),

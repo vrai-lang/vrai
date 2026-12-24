@@ -1,0 +1,41 @@
+
+// tcp.spock with nothing but the user's opens, sends and closes. `State::single_active_open` is that of the source:
+// it excludes every step of an open or a send. constraints.py puts this after the source.
+impl State {
+    action opens(self) -> State {
+        any local: Peer,
+        remote: Peer {
+            self.active_open(local, remote),
+            self.passive_open(local, remote),
+            self.send(local, remote),
+            self.close_listen(local, remote),
+            self.close_syn_sent(local, remote),
+        }
+    }
+
+    // False after a send of the listener and two closes, which takes a step that the constraint excludes.
+    fn quiet(self) -> Bool {
+        all p: Peer { self.connstate[p] == Closed } ==> exists p: Peer { self.network[p].is_empty() }
+    }
+}
+
+model opens {
+    type Peer = {a, b};
+    init = State::init;
+    next = State::opens;
+    assumptions = [peers_assumption];
+    invariants = [State::inv, State::quiet];
+    constraints = [State::no_retransmission];
+    step_constraints = [State::single_active_open];
+    deadlock = false;
+}
+
+model opens_free {
+    type Peer = {a, b};
+    init = State::init;
+    next = State::opens;
+    assumptions = [peers_assumption];
+    invariants = [State::inv, State::quiet];
+    constraints = [State::no_retransmission];
+    deadlock = false;
+}

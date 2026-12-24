@@ -1,0 +1,21 @@
+# Fair refinements and the binders of a fairness, beside ../../justfile. Absolute paths: `build` and `out` are
+# directories to create, `lean` is stock Lean 4.37.0, `dump` is surface_ast_dump, `spock` is the Rust engine.
+
+# Compile the modules of this lane and everything they import, warnings as errors.
+build build lean:
+    python3 -B ../../build.py "{{build}}" "{{lean}}" V11Audit CanonicalQuote V11FairRefineQuote V11FairRefineSearch FairRefineStatementV11
+
+# Search every model, compile and audit the theorems, and break the sources in turn. With the Rust engine as
+# the last argument, compare each model with it. Observed evidence, never a verdict.
+controls build out lean dump *spock:
+    python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{spock}}
+
+# The files that give a claim its meaning are those of statement_v11/p1_fair_refine.json, and of this build. With
+# `--write`, write the list.
+p1 build *write:
+    python3 -B p1.py "{{build}}" {{write}}
+
+# The pinned v1.0.1 inputs are unchanged, and since the commit `base` only files of this lane differ.
+pins base:
+    python3 -B ../../pins.py
+    python3 -B ../../pins.py "{{base}}" formal/experimental/f0/frontend/v11/controls/fair_refine formal/experimental/f0/frontend/statement_v11/FairRefineStatementV11.lean formal/experimental/f0/frontend/statement_v11/p1_fair_refine.json formal/experimental/f0/frontend/v11/TASKS_FAIR_REFINE.md formal/experimental/f0/frontend/v11/V11FairRefine.lean formal/experimental/f0/frontend/v11/V11FairRefineCert.lean formal/experimental/f0/frontend/v11/V11FairRefineQuote.lean formal/experimental/f0/frontend/v11/V11FairRefineSearch.lean formal/experimental/f0/frontend/v11/V11FairRefineTargets.lean formal/experimental/f0/frontend/v11/V11FairRefineControls.lean

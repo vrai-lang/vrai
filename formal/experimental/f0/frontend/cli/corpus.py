@@ -133,6 +133,28 @@ def map_failure(result: dict) -> tuple[str, dict] | None:
     return None
 
 
+def property_failure(result: dict) -> dict | None:
+    """The occurrence of a property that fails. No proof ledger judges any."""
+    failure = result.get("failure")
+    return failure.get("propertyFalse") if isinstance(failure, dict) else None
+
+
+def temporal(want: dict, result: dict) -> dict:
+    """The same for a claim that decides a property. Both settings are open as long as one property is, and the
+    fairness as long as a request is, too."""
+    entries, failed = result["temporal"]["properties"], property_failure(result)
+    position = next(pos for name, pos in want["omitted"] if name == "properties")
+    assert [(e["position"], e["index"]) for e in entries] == [(position, i) for i in range(len(entries))], (want, result)
+    decided = [e for e in entries if not e["open"]]
+    assert decided and all(e["standing"] == "selected" for e in decided), result
+    assert (failed is None) == (result["status"] != "refuted") == ("lasso" not in result["temporal"]), result
+    if failed is not None:
+        assert [dict(position=e["position"], index=e["index"]) for e in decided] == [failed], result
+        assert len(result["temporal"]["lasso"]["states"]) == result["states"], result
+    closed = set() if len(decided) < len(entries) else {"properties"} if want["pending"] else {"properties", "fairness"}
+    return dict(want, omitted=[entry for entry in want["omitted"] if entry[0] not in closed])
+
+
 def judged(want: dict, result: dict) -> dict:
     """The omissions of the ledger without the requests that the outcome decides. It has every request of the
     source, and all are pending there. One that is open must have a reason."""
@@ -149,11 +171,11 @@ def judged(want: dict, result: dict) -> dict:
 
 
 def widened(want: dict, result: dict) -> dict:
-    """The ledger's conclusion for a claim that covers the step properties or judges requests of `refines`,
-    which its proofs omit. What is covered is then no omission, and a step or a request may fail although
-    every state is safe. Nothing else changes."""
+    """The ledger's conclusion for a claim that covers the step properties, judges requests of `refines` or decides
+    properties, which its proofs omit. What is covered is then no omission, and a step, a request or a property may
+    fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None and "refinements" not in result:
+    if steps is None and "refinements" not in result and "temporal" not in result:
         return want
     if steps is not None:
         setting = ["step_properties", steps["position"]]
@@ -161,10 +183,12 @@ def widened(want: dict, result: dict) -> dict:
         want = dict(want, omitted=[entry for entry in want["omitted"] if entry != setting])
     if "refinements" in result:
         want = judged(want, result)
+    if "temporal" in result:
+        want = temporal(want, result)
     full = "verified-full-constrained" if want["constraints"] else "verified-full"
     status = "refuted" if want["failure"] else "verified-projected" if want["omitted"] else full
     want = dict(want, status=status)
-    if (step_failure(result) or map_failure(result)) and not want["failure"]:
+    if (step_failure(result) or map_failure(result) or property_failure(result)) and not want["failure"]:
         want.update(status="refuted", failure=result["failure"], states=result["states"])
     return want
 
@@ -224,6 +248,22 @@ def stock_map(key: Key, result: dict) -> str:
     return "agrees on the refinement"
 
 
+def stock_property(key: Key, result: dict) -> str:
+    """The ordinary check must say that a property fails. If it shows a loop, that is the one of the claim. If a state
+    is enough, it shows only the way there, and may call the property an invariant."""
+    proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
+                          capture_output=True, timeout=60)
+    answer = json.loads(proc.stdout)
+    kind, length, lasso = answer["outcome"]["kind"], len(answer["trace"]), result["temporal"]["lasso"]
+    if "back_to" in answer:
+        back = length - 1 if lasso["back"] is None else lasso["back"]
+        same = (kind, length, answer["back_to"]) == ("property", result["states"], back)
+    else:
+        same = kind in ("property", "invariant") and length <= result["states"]
+    assert same, (key, answer["outcome"], length, answer.get("back_to"), result)
+    return "agrees on the property"
+
+
 def stock_assumptions(key: Key, result: dict) -> str:
     """The ordinary check must say the same of the assumptions, without any trace. It names one that is false, and
     not one that is undefined."""
@@ -261,6 +301,8 @@ def stock(key: Key, result: dict) -> str:
         return stock_step(key, result)
     if map_failure(result):
         return stock_map(key, result)
+    if property_failure(result):
+        return stock_property(key, result)
     want = expected(key)
     if result["engine"] == "induction":
         assert want, (key, "a symbolic proof that no ledger has")
@@ -384,8 +426,10 @@ def report() -> None:
         if refused(result):
             lost.append("::".join(key))
         else:
-            # Those outcomes are about states. A step or a refinement that fails says nothing against a safe one.
-            broken = result["status"] == "refuted" and not step_failure(result) and not map_failure(result)
+            # Those outcomes are about states. A step, a refinement or a property that fails says nothing against a
+            # safe one.
+            broken = result["status"] == "refuted" and not (
+                step_failure(result) or map_failure(result) or property_failure(result))
             assert broken == (outcome == "violation"), (key, outcome, result)
             assert result["status"] != "unverified", (key, outcome, result)
     print(f"v1.0.1 outcomes kept {len(old) - len(lost)}/{len(old)}, engine refused or not run {lost}")
@@ -410,6 +454,9 @@ def report() -> None:
     print("requests of refines", len(maps), Counter(
         "pending, " + (e["standing"] if isinstance(e["standing"], str) else "unsupported") if e["open"] else
         "fails" if map_failure(r) else "holds" for r, e in maps))
+    asked = [(row["result"], e) for row in runs.values() for e in row["result"].get("temporal", {}).get("properties", [])]
+    print("properties", len(asked), Counter(
+        "open" if e["open"] else "fails" if property_failure(r) else "holds" for r, e in asked))
     counts, reasons = Counter(), Counter()
     with (OUT / "corpus.tsv").open("w") as stream:
         writer = csv.writer(stream, delimiter="\t", lineterminator="\n")

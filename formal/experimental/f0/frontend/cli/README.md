@@ -12,10 +12,10 @@ No installation, signed statement or production issuer is involved.
 
 | Result | Exit | Meaning |
 | --- | ---: | --- |
-| verified-full | 0 | State safety, every step property and every refinement that the model sets. Nothing is omitted and the model has no state constraints |
+| verified-full | 0 | State safety, every step property, every refinement and every temporal property that the model sets, under its fairness. Nothing is omitted and the model has no state constraints |
 | verified-full-constrained | 0 | Nothing is omitted, but safety holds only within the listed `constraints` |
 | verified-projected | 0 | State safety without the listed settings, under explicit `--experimental-allow-projection` consent |
-| refuted | 1 | Checked violation of a state, a step or a refinement, with scope, diagnosis and trace length |
+| refuted | 1 | Checked violation of a state, a step, a refinement or a temporal property, with scope, diagnosis and trace length |
 | assumptions-checked | 0 | The model has no states, and every assumption that it lists is true |
 | assumptions-refuted | 1 | The model has no states. `failure` names the first assumption that is not true |
 | unverified | 15 | No conclusion, with reason, and with scope once the model is linked |
@@ -32,7 +32,7 @@ nothing is said about whether the properties hold. If Lean cannot judge one of t
 symbolic and its registry row does not ask about steps, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the
 details and the 41 results that this changed.
 
-If the model has `refines` and the proof lists states, the result has every request under `refinements`, in the order
+If the model has `refines` and the proof judges them, the result has every request under `refinements`, in the order
 of the source:
 
 ```json
@@ -40,29 +40,58 @@ of the source:
 ```
 
 `position` is that of the setting and `index` the place in its list, so two equal requests differ. The proof judges a
-request whose `standing` is `selected`. One with a `fair` spec, or `{"unsupported": why}`, stays open. A counterexample
+request whose `standing` is `selected`. One with a `fair` spec needs more (below), and one with `{"unsupported": why}` stays open. A symbolic
+proof judges them if its registry row asks for it (`maps=N`). A counterexample
 decides the request that it names and no other. Every open request is in `pending` too, and as long as there is one,
 `omitted` lists `refines` and the result needs consent. A result without `refinements` judges none, and all of them are
 pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the corpus.
 
+If the claim decides an entry of `properties`, the result has all of them under `temporal`, in the order of the source:
+
+```json
+{"request": "e9ca...", "properties": [{"position": 3, "index": 0, "standing": "selected", "open": false}], "lasso": {"states": [["Closed"], ["Open"]], "back": 0}}
+```
+
+`request` is the SHA-256 of the request that the binary sent, and the binary refuses any other. `standing` says whether
+[`V11Temporal`](../v11/TASKS_TEMPORAL.md) can judge the entry: `selected`, `constrained`, `reduced`, `{"unfair": why}` or
+`{"unsupported": why}`. An entry is `open` if this claim does not decide it. As long as one is, `omitted` lists `properties`
+and `fairness`, and the result needs consent. `lasso` is there only if a property fails. It is a whole fair behavior: its
+states in order, and the place that the last one goes back to, or null if the last state repeats forever. `failure` is then
+`{"propertyFalse": {"position": 3, "index": 0}}`, and nothing is said of the other properties. A result without `temporal`
+decides none. [TASKS_W14C.md](TASKS_W14C.md) has the details, the limits and why 95 models still omit theirs.
+
+If the claim decides a request of `refines` whose spec states a fairness, the result has them all under `fair`:
+
+```json
+{"request": "5ffd...", "requests": [{"position": 3, "index": 0, "standing": {"selected": [{"position": 2, "index": 0, "strong": false, "names": [], "values": []}]}, "open": false}], "fairness": [...], "vacant": [], "lasso": {"states": [{"x": 0}, {"x": 1}], "back": 0}}
+```
+
+`selected` lists the clauses that the spec asks for, one for each choice of values of its binders, with the place of the
+clause in the spec. `fairness` has those of the model in the same form, and `vacant` its clauses without any value. The other
+standings are `plain` (the spec states none), `{"vacant": [...]}`, `constrained`, `reduced`, `{"unfair": why}` and
+`{"unsupported": why}`. A request that is decided has `open` false here and under `refinements`. If a clause fails, `failure` is
+`{"fairnessFalse": {"position": 3, "index": 0, "clause": 0}}` and `lasso` is the fair behavior on which it does. If a start or a
+step is none of the spec, `failure` is that of any other request and there is no lasso. `omitted` lists `fairness` as long
+as a property or a request is open or `vacant` has an entry. [TASKS_W14_15.md](TASKS_W14_15.md) has the details.
+
 If the model binds effects to local handlers, the result has them under `handlers`, in the order of the source, each
 with its `effect`, its `handler` and the `position` of the binding. The proof is about the normal form that
 [`V11Handle`](../v11/TASKS_HANDLE.md) computes, and the theorem is about the source: it says that this is its normal form.
-Every position is one of the source. Step properties of such a model are an omission, and one with `refines` is refused.
+Every position is one of the source, also those of step properties and refinements. A model may have handlers, generic
+functions, steps and refinements at once: [`V11Compose`](../v11/TASKS_COMPOSE.md) makes one normal form of all.
 
 If the source has generic functions or closures, the result has their copies under `generics`: each has the generic
 `function` and the `name` of the copy with its types, such as `map_seq<Int, Int>`. `idle` lists the generic functions that
 nothing calls, and the claim says nothing about those. The proof is about the first-order form that
 [`V11Specialize`](../v11/TASKS_GENERIC.md) computes, and the theorem is about the source. Settings keep their positions.
-Step properties of such a model are an omission and its refinements stay open. The Rust front end reads generic functions
+Temporal properties and fair refinements of such a model, and of one with handlers, stay open. The Rust front end reads generic functions
 only with `experimental-generic-functions`, a feature of its own that allows no other new syntax. Without it such a source
 is unverified.
 
-`f16`, `f32` and `f64` have the meaning of IEEE 754 in [`V11Float`](../v11/TASKS_FLOAT.md), computed on whole numbers and with
+`f8`, `f16`, `f32` and `f64` have the meaning of IEEE 754 in [`V11Float`](../v11/TASKS_FLOAT.md), computed on whole numbers and with
 no machine float. `==` between two floats is that of the standard. Inside another value it compares bits, so `-0.0` and `0.0`
-are two states and NaN is one. `+`, `-`, `*`, comparisons, literals, `is_nan`, `is_infinite`, `is_finite`, `nan()`, `inf()`
-and `neg_inf()` have rules. A quotient, any other method, a conversion, `f8` and a set or a key with floats do not, and
-the model is unverified. A float crosses from the engine to Lean as `[width, bits]`, in a trace and in a state set.
+are two states and NaN is one. Every operator, method and constructor of the language has a rule, and floats may be elements
+of sets and keys of maps, in the order of `totalOrder`. `f8` has no infinity. A float crosses from the engine to Lean as `[width, bits]`, in a trace and in a state set.
 `spock check --json` writes a number or a string, which has lost bits, so its report is no hint for a model with floats.
 
 A model that sets only constants, types and `assumptions` has no states, so nothing about it is safe or unsafe. Its result
@@ -84,7 +113,9 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | [`SourceStatementV11.Claim`](../statement_v11/README.md) | Every replay and every registered symbolic proof, with or without `constraints` |
 | `v1.1` | [`StepStatementV11.Claim`](../statement_v11/README.md) | The same for a claim that covers step properties. It names them |
 | `v1.1` | [`RefineStatementV11.Claim`](../v11/TASKS_REFINE.md) | Every replay of a model with `refines`. It names each request with its standing |
-| `v1.1` | [`LanguageStatementV11.Claim`](../statement_v11/README.md) | A model that binds effects, or a source with generic functions. It names each binding or each copy |
+| `v1.1` | [`TemporalStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property. It names each entry with its standing |
+| `v1.1` | [`FairRefineStatementV11.Claim`](../v11/TASKS_FAIR_REFINE.md) | A claim that decides a request whose spec states a fairness. It names every clause |
+| `v1.1` | [`ComposeStatementV11.Claim`](../v11/TASKS_COMPOSE.md) | A model that binds effects, or a source with generic functions. It names each binding and what is idle |
 | `v1.1` | [`AssumeStatementV11.Claim`](../v11/TASKS_ASSUME.md) | A model without states. It names each assumption |
 
 It names the omitted settings, the constraints and the open refinements, so
@@ -106,7 +137,7 @@ constraints.
 
 Then the engine looks for a counterexample to state safety, to a listed step
 property or to a refinement of a spec without fairness, among at most 131,072 states.
-It ignores fairness and temporal properties, which no verdict covers. The front end turns a
+It is asked about the temporal properties apart from that, as described [below](#temporal-properties). The front end turns a
 refinement into a property, a step property and a check of each image. The binary finds
 those by the indices that `spock_types` hands over, never by their names. If it finds none and the model has at most 2,000 states, the same
 search hands over every reachable state. For that it leaves out the model's
@@ -136,7 +167,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 109 shared modules, up to four at a time, under
+The first invocation builds 128 shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -178,12 +209,21 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Any closure, with step properties | Also `safeS` or `safeSC` | [`V11StepFast`](../v11_cert/README.md): the same table, and every step out of its states |
 | Any closure of a model with `refines` | Also `safeR` | [`V11RefineFast`](../v11_cert/README.md): the same table, every raw start, every state and every raw step out of one |
 | Trace that ends where a refinement fails | `F0.V11.violationR` | [`V11RefineCert`](../v11/TASKS_REFINE.md): the trace in one piece, in `map.json` |
+| Any closure, with temporal properties that hold | Also `holdsT_of`, once for each | [`V11TemporalFast`](../v11_cert/README.md): the same table has every reachable state, and a product of it with the property has no fair run |
+| Lasso on which a property fails | `F0.V11.violationT` | [`V11TemporalCert`](../v11/TASKS_TEMPORAL.md): the whole behavior in one piece, in `lasso.json` |
+| Closure on which fair requests hold | `F0.V11.holdsF`, once for each | [`V11FairRefineCert`](../v11/TASKS_FAIR_REFINE.md): always a search tree. Every request is safe on it first, and then no fair run avoids a clause, in `fair.json` |
+| Lasso on which a clause of the spec fails | `F0.V11.violationF` | The same file: the whole behavior and the clause, in `clause.json` |
+| Trace that ends where a fair request fails | `F0.V11.unsafeF` | The same file: the trace in one piece, in `map.json` |
 | Trace whose last step fails | `F0.V11.violationS` | [`V11StepCert`](../v11/TASKS.md): the trace in one piece, in `edge.json` instead of `cert.json` |
 | No states at all | `F0.V11.Sym.safe` | [`SymInduct`](../v11_sym/README.md): an invariant over symbolic states |
 | The same with step properties | Also `F0.V11.Sym.safeS` | [`SymEdge`](../v11_sym/README.md): every step out of the invariant, on the table that the loader links for the properties |
 
+| The same with refinements | `F0.V11.Sym.safeR` or `safeSR` | [`SymRefine`](../v11_sym/README.md): every start, state and step of the invariant through each map |
+
 All of them end in `SourceStatementV11.Claim`, in `StepStatementV11.Claim` if step properties are covered, or in
-`RefineStatementV11.Claim` if a replayed model has `refines`. The threshold of 32 is
+`RefineStatementV11.Claim` if a replayed model has `refines`. If a temporal property is decided it is
+`TemporalStatementV11.Claim`, and if a fair request is, `FairRefineStatementV11.Claim`. A model that is read by way of a
+normal form ends in `ComposeStatementV11.Claim`, whatever it asks. The threshold of 32 is
 measured. Below it both ways cost the same. At 129 states slots took 22 CPU
 seconds and 0.8 GB against 26 seconds and 5.3 GB.
 
@@ -214,6 +254,23 @@ process that hangs. The limits are per
 process, so a divided job can take much longer in total. `SPOCK_SOURCE_TIMEOUT_MS` can
 reduce the timeout for individual jobs.
 
+## Temporal properties
+
+A model with `properties` has a second question for the engine once its states are safe. The binary asks for each property
+apart, and for an answer of `holds` under fairness it also asks whether a fair behavior goes on from every state. The
+answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if the engine shows one. None of it is evidence.
+
+* `Select` attempts only what the engine has a word for. For `fails` it takes the lasso, or finds a fair behavior where the
+  engine shows only the way to a bad state. For `holds` it searches for a proof that no fair run of the product stays.
+* The kernel recomputes the lasso, with its closing edge and its fairness, or the arcs and marks of the product.
+  [Release](Release.lean) reads the properties, the fairness and the standings from the source again and restates the claim.
+* The binary checks the result against its own model: the digest of the request, the position and number of properties,
+  the scope, every step and the closing edge of the lasso, and its own words. Anything else is unverified, with
+  `stale temporal receipt`, `property drift`, `property scope drift`, `lasso drift` or `engine disagrees: ...`.
+* No proof is searched for with more than 512 states, and none with more than 1,000 arcs goes to the kernel. If there is
+  no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
+  them all. A property is never called unverified or true because of that.
+
 ## Symbolic proofs
 
 [symbolic.tsv](symbolic.tsv) lists the models that get a proof by induction over
@@ -221,7 +278,7 @@ symbolic states. A row names a source by the SHA-256 of its text, a model, and a
 hint file of [`v11_sym`](../v11_sym/README.md). A dash means that the model's
 own invariants are the hint. A hint named `template` is a file with predicates only,
 and the binary adds the model that asks them. The option `edges=N` asks for a proof
-about the `step_properties` at entry N as well, and the claim then covers them.
+about the `step_properties` at entry N as well, and `maps=N` for one about the `refines` at entry N. The claim then covers them.
 An edited source matches no row and takes the
 ordinary path.
 
@@ -239,11 +296,13 @@ and the audit works out the claim and the eligibility from the inputs again.
   checks it against the graph (`AroundC`).
 * The audit requires `Sym.safe` and the theorems that it stands on. If the claim
   covers step properties it also requires `Sym.safeS`, the binding of the second
-  load and the reading of a step. It refuses the certificate writer, and every
+  load and the reading of a step, and if it covers refinements `Sym.safeR` or `Sym.safeSR` with the check of every map.
+  It refuses the certificate writer, and every
   closure theorem.
 * A step that breaks a property leaves the result unverified, not refuted. The writer
   names the property, and only a trace refutes a model.
-* A step constraint makes a model ineligible. There is no rule for one.
+* A step constraint makes a model ineligible here. [`v11_sym`](../v11_sym/TASKS_W15S.md) has a rule for one since Wave 15, and no
+  row of the registry needs it.
 
 The certificate says where to cut the two checks into pieces. A wrong cut can
 make a proof fail or run out of time, but it hides nothing: `Verify` states the
@@ -364,6 +423,14 @@ The CLI parses files directly.
   missing, repeated or out of order, with nothing pending and for the other route. A proof about states and steps
   alone is refused for a model with requests, and so is the theorem of a model whose requests differ only in
   number or in the name of a map. `Verify` does not compile if a slice, a part or the starts say nothing about the requests.
+* **Temporal properties.** The three targets have their verdicts, `recurring_windows` and `consensus::live` in full and
+  `windows_missed` refuted with `expect` retained. So have the small models of `v11/controls/temporal`: a stutter, a fair
+  loop, a strong and a weak clause, a property that fails beside others, one that is not closed, and every kind that stays
+  open. A state, a step or a refinement that fails comes first. Whenever a property stays open there is no result without consent.
+* **Forged temporal receipts.** The kernel rejects a lasso with another closing edge, without its start, with a step that the
+  machine does not have, with an unfair loop or for another property, and a proof without a node, an arc or its reason. The audit rejects another property, another
+  fairness, a stale digest and a copy of `holdsT_of`. The binary withholds the receipt of another request, a
+  lasso changed on the way, a property that is both decided and omitted, and any verdict that its engine contradicts.
 * **Cap.** A model with 2,000 states verifies, with and without a constraint, a step property or a refinement. With
   2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
   or the largest that the option takes. The same holds for a request sent
@@ -441,17 +508,24 @@ The CLI parses files directly.
   as each claim about states. The audit refuses another outcome, another place, and a `cert.json` beside the proof.
   A plan that calls a false assumption true, or leaves out a value of a quantifier, does not compile.
 * **Generics.** Both models of `generic_pipeline` have their verdicts, and another limit or another captured value in the closure
-  changes one. The kernel rejects the claim about the copies as one about the source, one without the copies, one with a copy
-  for other types, one that calls a used function idle, and the first-order form in place of the source. The audit
-  refuses a packet that says so, and the proof for another closure.
+  changes one. The kernel rejects the claim about the copies as one about the source, one that calls a used function idle, and
+  the first-order form in place of the source. The audit refuses a packet with other copies, and the proof for another closure.
+* **All of these at once.** 14 small models with handlers, generic functions, steps, step constraints and refinements have the
+  outcome and the places of the source. The kernel rejects the places of the normal form, a handler less, another one or two at each
+  other's places, and a claim without the steps or the requests.
+* **Fair refinements.** 26 small models hold, fail on a lasso or on a step, or stay open, and `par_reach::mc` is verified in full. The
+  kernel rejects another clause, a loop that stutters or stops early, and a proof without a way, a station, an image or a
+  graph. The binary withholds a stale digest, another clause, a behavior given as a step, and a failure given as a proof.
+* **Symbolic refinements.** `voucher_transaction::issue` is proved by induction with its request. The kernel rejects the proof without
+  a piece of the map or without the requests, and the audit a copy of `Sym.safeR`.
 * **Floats.** The three models of `fp_drift_vs_rational` have their verdicts, and NaN and the two zeros are states of their own.
   A trace or a state set with another bit, another width, another NaN, a lost sign, a number or a string is dropped, and
   the report of `spock check --json` is refused as a hint. A certificate with one other bit fails in the kernel.
 
 No control issues a receipt.
 
-`simple::five` and `real_time_hour_clock::mc` are replayed. Below their 723 and
-216 states a limit gives `limit: state count`. Mutants lose the conclusion:
+`simple::five` is replayed, and a limit below its 723 states gives `limit: state count`. `real_time_hour_clock::mc` is
+refuted by its property with a lasso of two states, under any limit. Mutants lose the conclusion:
 
 | Mutant | CLI result |
 | --- | --- |
@@ -461,9 +535,11 @@ No control issues a receipt.
 
 ## Measured results
 
-The results below and [corpus.tsv](corpus.tsv) are older than handlers, assumptions, generic functions and floats.
-16 models without a conclusion here have one now: 6 verified-full, 3 refuted and 7 assumptions-checked.
-[TASKS_W13C.md](TASKS_W13C.md) has them.
+The results below and [corpus.tsv](corpus.tsv) are older than handlers, assumptions, generic functions, floats and
+temporal properties. 16 models without a conclusion here have one now: 6 verified-full, 3 refuted and
+7 assumptions-checked. [TASKS_W13C.md](TASKS_W13C.md) has them. 14 more were run again for temporal properties: 10 are
+now verified-full, 3 are refuted by a property and one omits less. [TASKS_W14C.md](TASKS_W14C.md) has those. Fair and
+symbolic refinements change five more: [TASKS_W14_15.md](TASKS_W14_15.md).
 
 The CLI reaches 187 conclusions on the 294 identities, with the default limits. The rows
 come from several runs, and only the first was of all models:

@@ -70,6 +70,48 @@ three places:
 A model whose step fails can also have a state that fails, and then both violation
 claims hold.
 
+## With temporal properties
+
+`TemporalStatementV11.lean` covers `properties` and `fairness`. It takes `RefineStatementV11` as it is and adds the list
+`asked`, with every entry of `properties` and its standing, and two outcomes: `holds ks` names the entries that are proved,
+and `refuted k l` names one entry and the fair behavior on which it fails.
+
+| Theorem | Says |
+|---|---|
+| `properties_retained`, `fairness_retained` | `properties` is an omission as long as an entry is open, and `fairness` as long as an entry or a refinement is |
+| `expect_retained`, `others_retained` | Every other setting stays as in `RefineStatementV11` |
+| `claim_states`, `claim_below` | An outcome about states is the older claim, and `holds` gives the older safe claim |
+| `open_refuted` | `refuted` leaves every other entry and every refinement open |
+| `claim_exclusive` | No entry holds in one claim and fails in another |
+
+[TASKS_TEMPORAL.md](../v11/TASKS_TEMPORAL.md) has the meaning of the formulas and of fairness.
+
+## With fair refinements
+
+`FairRefineStatementV11.lean` covers the requests of `refines` whose specs state a fairness, and binders in a fairness. It
+takes `TemporalStatementV11` as it is and adds `fairs`: every request with what becomes of it, each clause for each choice of
+values, and the clauses of the model. Its outcomes are the older ones, `holds ps ks` with the properties and the fair requests
+that are proved, `refuted k i l` with a request, a clause of its spec and a fair behavior, and `violation` with the trace to a
+start or a step of a fair request that is none of its spec.
+
+| Theorem | Says |
+|---|---|
+| `claim_older`, `claim_below` | An older outcome is the older claim with the same scope, and `holds` gives the older claim with the fair requests open |
+| `refines_retained` | `refines` is an omission exactly as long as a request is open |
+| `claim_requests`, `claim_holds` | Every request of the source is listed once, in its order, and one that holds is judged by every clause of its spec |
+| `claim_exclusive` | No request holds in one claim and fails in another |
+
+[TASKS_FAIR_REFINE.md](../v11/TASKS_FAIR_REFINE.md) has the meaning of the binders and of a request.
+
+## One claim for handlers, generic functions and refinements
+
+`ComposeStatementV11.lean` is the claim about a source that has to be rewritten before it is read. `Claim graph model route
+idle bindings scope constraints properties requests pending outcome` says that the source has a normal form without effects and
+generic functions, that `RefineStatementV11` holds for that, and that everything the claim names is at its place in
+the source. The CLI uses it for each such model, in place of the two forms of the next section. It names the generic functions
+that nothing calls. The copies that were made are not in it: the audit computes them from the source.
+[TASKS_COMPOSE.md](../v11/TASKS_COMPOSE.md) has the details.
+
 ## Handled models and copies of generic functions
 
 `LanguageStatementV11.lean` is the one claim about a source that the language features of Wave 13 need. `Claim graph model
@@ -91,7 +133,8 @@ scope, and neither statement can be turned into the other.
 that v1.0.1 already pins. The other 4 pinned inputs are listed too. `just p1` in
 `../v11` compares the list with the sources and a build. It is unsigned and
 inactive. `p1_step.json` is the same list for `StepStatementV11`: these files and
-two more, the statement itself and `../v11/V11Step.lean`.
+two more, the statement itself and `../v11/V11Step.lean`. `p1_temporal.json` is the one for `TemporalStatementV11`,
+`p1_compose.json` for `ComposeStatementV11` and `p1_fair_refine.json` for `FairRefineStatementV11`.
 
 Neither statement imports a certificate, state tree or search. What checks those is
 in `../v11/V11Replay.lean`, `../v11/V11ConstrainCert.lean` and

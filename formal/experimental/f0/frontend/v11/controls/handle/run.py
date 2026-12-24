@@ -84,6 +84,15 @@ ENDLESS = "ok_block"
 # This case is no source: the parser stops at it.
 NO_SOURCE = "s_swap"
 
+READS = "reads a handler, a state or an action"
+
+
+def second(setting: str, body: str) -> list[tuple[str, str]]:
+    """Give post.spock a function over the two states of a step, and list it in a setting of `slot`."""
+    return [("    fn few(self)", f"    fn mono(self, next: State) -> Bool {{ {body} }}\n    fn few(self)"),
+            ("model slot {\n", f"model slot {{\n    {setting} = [State::mono];\n")]
+
+
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
@@ -471,16 +480,30 @@ SOURCES = [
          "Tail { Tail { last: self.last } }")],
      "safe 4", None),
     # the rest
-    ("a step property takes a second state", "post", "slot", [
-        ("    fn few(self)",
-         "    fn mono(self, next: State) -> Bool { self.sent <= next.sent }\n"
-         "    fn few(self)"),
-        ("model slot {\n"
-         "    type Net = Slot;",
-         "model slot {\n"
-         "    step_properties = [State::mono];\n"
-         "    type Net = Slot;")],
-     "refused a parameter of mono reads a handler, a state or an action", None),
+    # the second state of a step
+    *(row for setting in ("step_properties", "step_constraints") for row in [
+        (f"{setting}: a function takes the second state", "post", "slot",
+         second(setting, "self.sent <= next.sent"), "safe 32", None),
+        (f"{setting}: it compares handlers", "post", "slot",
+         second(setting, "self.sent <= next.sent && self.net == next.net"), f"refused mono {READS}", None),
+        (f"{setting}: it reads a field of a handler", "post", "slot",
+         second(setting, "self.sent <= next.sent || next.net.full"), f"refused mono {READS}", None),
+        (f"{setting}: it gives the second state another name", "post", "slot",
+         second(setting, "{ let other = next; self.sent <= other.sent }"), f"refused mono {READS}", None),
+        (f"{setting}: it asks whether the second state has a step", "post", "slot",
+         second(setting, "enabled(next.take()) || self.sent <= next.sent"), f"refused mono {READS}", None),
+    ]),
+    ("a step constraint excludes a step", "post", "slot", second("step_constraints", "next.sent <= 1"), "safe 7", None),
+    # This reader lists the step properties and leaves them open. V11Compose judges them (controls/compose).
+    ("a step property is false", "post", "slot", second("step_properties", "self.sent < next.sent"), "safe 32",
+     "step_property"),
+    ("the step into an excluded state breaks a step property", "post", "slot",
+     [*second("step_constraints", "next.sent <= 1"),
+      ("    step_constraints = [State::mono];", "    step_constraints = [State::mono];\n"
+       "    step_properties = [State::mono];")], "safe 7", "step_property"),
+    ("a function takes two states and no setting lists it", "post", "slot",
+     second("step_properties", "self.sent <= next.sent")[:1],
+     f"refused a parameter of mono {READS}", "safe 32"),
     ("a handler has a function in another block", "post", "slot", [
         ("impl Net for Slot {",
          "impl Slot { fn free(self) -> Bool { !self.full } }\n"
@@ -732,8 +755,18 @@ def model : String := "{model}"
 """
 
 
-def proof(kind: str, why: str, model: str) -> str:
-    """A proof of what the search says."""
+def coverage(scope: str) -> str:
+    """The scope that the search prints, as a term. It has no request here."""
+    if scope == "-":
+        return ".full"
+    names = ", ".join(f'("{k}", {i})' for k, i in (x.split("@") for x in scope.split(",")))
+    return f".projected [{names}] []"
+
+
+def proof(kind: str, rest: list[str], model: str, limited: bool) -> str:
+    """A proof of what the search says. A model that is `limited` has a constraint."""
+    # The search prints no scope with a violation. Those models leave nothing out.
+    why, scope = " ".join(rest), coverage(rest[-1]) if kind == "safe" else ".full"
     if kind == "refused":
         return f"theorem root : SilentH graph model := silentH_of_refused (why := {json.dumps(why)}) kernel_rfl%\n"
     text = f"""def normal : Normal := normal% "graph.json" "{model}"
@@ -742,19 +775,22 @@ theorem same : normalize graph model = .ok normal := kernel_rfl%
     if kind == "unread":
         return text + "theorem root : SilentH graph model := silentH_of_unread same kernel_rfl%\n"
     text += f"""def program : Program := handled% "graph.json" "{model}"
-theorem reads : readC normal.graph model = .ok ⟨program, []⟩ := kernel_rfl%
+def limits : List Constraint := {f'handledLimits% "graph.json" "{model}"' if limited else "[]"}
+theorem reads : readC normal.graph model = .ok ⟨program, limits⟩ := kernel_rfl%
 """
     if kind == "uncommitted":
         return text + "theorem root : SilentH graph model := silentH_of_uncommitted same reads kernel_rfl%\n"
-    text += """theorem bound : BoundH graph model .full normal ⟨program, []⟩ :=
+    text += f"""theorem bound : BoundH graph model ({scope}) normal ⟨program, limits⟩ :=
   ⟨same, reads, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
 """
     if kind == "safe":
-        return text + """def states : Tree := tree% "cert.json"
-theorem root : SafeH graph model .full :=
-  safeH (all := states) bound kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)
+        by = ("safeHC (all := states) bound kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%)" if limited
+              else "safeH (all := states) bound kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)")
+        return text + f"""def states : Tree := tree% "cert.json"
+theorem root : SafeH graph model ({scope}) :=
+  {by}
 """
-    return text + """theorem root : ViolationH graph model .full (trace% "cert.json") (failure% "cert.json") :=
+    return text + f"""theorem root : ViolationH graph model ({scope}) (trace% "cert.json") (failure% "cert.json") :=
   violationH bound kernel_rfl%
 """
 
@@ -776,7 +812,8 @@ def changed(spec: tuple[str, str, str, list[tuple[str, str]], str, str | None]) 
         rows.append(row(f"engine: {name}", says == (other or words(seen)), says))
     if short != want:
         return rows
-    code, out = lean(d, "Control", data(model) + proof(kind, " ".join(rest), model) + "end F0.V11.HandleControl\n")
+    limited = any("constraints =" in new for _, new in edits)
+    code, out = lean(d, "Control", data(model) + proof(kind, rest, model, limited) + "end F0.V11.HandleControl\n")
     verdict = kind in ("safe", "violation")
     needs = READERS if verdict or kind in ("unread", "uncommitted") else "``F0.V11.Handle.normalize"
     rows += ([(f"proof: {name}", "FAILED", out[:300])] if code

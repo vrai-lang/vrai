@@ -228,38 +228,53 @@ def linear : Arith → Atom → Atom → Option Atom
 def Cube.wide (c : Cube) (a : Atom) : Bool :=
   a.ts.any fun t => match nth c.doms t.2 with | some .int => true | _ => false
 
-/-- The first cell that counts twice in a form. -/
-def twiceIn : List (Int × Nat) → Option Nat
-  | [] => none
-  | (a, i) :: ts => if isZero (a - 2) then some i else twiceIn ts
+/-- `z` is the quotient of `x` by `d`, rounded down: `d * z ≤ x ≤ d * z + (d - 1)`. -/
+def Cube.isQuot (c : Cube) (x : Atom) (d : Int) (z : Atom) : Bool :=
+  c.entails ((z.scale d).sub x) && c.entails (x.sub ((z.scale d).add (.const (d - 1))))
 
-/-- A cell `q` with `2 * q ≤ x ≤ 2 * q + 1`. The facts only say which cells to try. -/
-def Cube.half (c : Cube) (x : Atom) : List Atom → Option Nat
+/-- A cell for the quotient by `d` of a form that differs from `x` by a constant, moved by that constant. A cell of
+`x` itself is none: with `d = 2` its upper bound looks like one. The facts only say which cells to try. -/
+def quotIn (x : Atom) (d : Int) : List Atom → Option Atom
   | [] => none
-  | f :: fs => match twiceIn f.ts with
-    | some i => if c.entails ((Atom.mk 0 [(2, i)]).sub x) && c.entails (x.sub ⟨1, [(2, i)]⟩) then some i
-      else c.half x fs
-    | none => c.half x fs
+  | f :: fs => match (x.add f).ts with
+    | [(b, i)] => if isZero (b - d) && x.ts.all (fun t => !Nat.beq t.2 i) then some ⟨(x.add f).k / d, [(1, i)]⟩ else quotIn x d fs
+    | _ => quotIn x d fs
 
-/-- The quotient by 2 of a linear form that is not negative, where some cell is that half. `/` rounds toward zero, so
-below zero that cell would be another number. `other` is what there is without this rule. -/
-def sHalf (c : Cube) (s : Bool) (w : Nat) (x y : Atom) (other : Sr) : Sr :=
-  match y.ts with
-  | [] => if isZero (y.k - 2) then match c.half x c.facts with
-      | some i => (c.le (.const 0) x).bind fun
-        | true => c.fit s w ⟨0, [(1, i)]⟩
-        | false => other
-      | none => if c.wide x then .need (.half x) else other
-    else other
+/-- The quotient of a linear form, rounded down. A form that crosses one multiple more than its cell is asked on
+which side it is. A form below the divisor needs no cell. -/
+def Cube.quot (c : Cube) (x : Atom) (d : Int) : Option (Sx Atom) :=
+  match quotIn x d c.facts with
+  | some z => some (if c.isQuot x d z then .ok z else
+      if c.isQuot x d (z.add (.const 1)) then .ok (z.add (.const 1)) else
+        .need (.ask (x.sub ((z.scale d).add (.const (d - 1))))))
+  | none => if c.isQuot x d (.const 0) then some (.ok (.const 0)) else
+      if c.wide x then some (.need (.quot d x)) else none
+
+/-- What division gives from a quotient `z`, at the overflow checks of `arith`. -/
+def sDivide (c : Cube) (o : Arith) (s : Bool) (w : Nat) (x z : Atom) (d : Int) (other : Sr) : Sr :=
+  match o with
+  | .div => c.fit s w z
+  | .rem => (c.fit s w z).bind fun _ => c.fit s w (x.sub (z.scale d))
+  | .intRem => c.fit s w (x.sub (z.scale d))
   | _ => other
+
+/-- Division and remainder of a linear form that is not negative, by a positive constant. Both round toward zero,
+so below zero the quotient would be another number. `other` is what there is without this rule. -/
+def sQuot (c : Cube) (o : Arith) (s : Bool) (w : Nat) (x y : Atom) (other : Sr) : Sr :=
+  match y.ts, x.ts with
+  | [], _ :: _ => if ile 1 y.k then match c.quot x y.k with
+      | some z => (c.le (.const 0) x).bind fun
+        | true => z.bind fun z => sDivide c o s w x z y.k other
+        | false => other
+      | none => other
+    else other
+  | _, _ => other
 
 def sArith (c : Cube) (o : Arith) (s : Bool) (w : Nat) : List Sv → Sr
   | [a, b] => match a.form c, b.form c with
     | some x, some y => match linear o x y with
       | some z => c.fit s w z
-      | none => match o with
-        | .div => sHalf c s w x y (gen c (.arith o s w) [a, b])
-        | _ => gen c (.arith o s w) [a, b]
+      | none => sQuot c o s w x y (gen c (.arith o s w) [a, b])
     | _, _ => gen c (.arith o s w) [a, b]
   | ss => gen c (.arith o s w) ss
 
@@ -580,6 +595,24 @@ def sProj (c : Cube) (i : Nat) : List Sv → Sr
     | none => gen c (.proj i) [a]
   | ss => gen c (.proj i) ss
 
+/-- The entries of a map from the last to the first, as `buildMap` puts them. A key that comes again is a fault. -/
+def sBuild (c : Cube) : List Sv → Sx (List Sv)
+  | [] => .ok []
+  | s :: ss => match entry c s with
+    | some (k, v) => (sBuild c ss).bind fun m => (sFind c k m).bind fun
+      | some _ => .fault
+      | none => sPutIn c k v m
+    | none => undecided c [s]
+
+/-- With known entries the canonical operator does it. -/
+def sToMap (c : Cube) : List Sv → Sr
+  | [a] => match a.elems c with
+    | some ss => match knowns c ss with
+      | some _ => gen c .toMap [a]
+      | none => (sBuild c ss).bind fun m => .ok (.list m)
+    | none => gen c .toMap [a]
+  | ss => gen c .toMap ss
+
 def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   match o with
   | .not => sNot c
@@ -607,6 +640,7 @@ def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   | .concat => sConcat c
   | .proj i => sProj c i
   | .toSet => sToSet c
+  | .toMap => sToMap c
   | o => gen c o
 
 /-! ## Patterns -/
