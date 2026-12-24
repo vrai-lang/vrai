@@ -3,7 +3,7 @@
 
 # Compile the v1.1 modules and everything they import, warnings as errors.
 build build lean:
-    python3 -B build.py "{{build}}" "{{lean}}" V11Search V11Audit V11Refuse V11LinkGate CanonicalQuote SourceStatementV11 V11StepQuote StepStatementV11 V11RefineQuote V11RefineSearch RefineStatementV11 V11HandleQuote V11HandleSearch V11AssumeQuote V11AssumeSearch AssumeStatementV11 V11SpecializeQuote V11SpecializeSearch LanguageStatementV11 V11TemporalQuote V11TemporalSearch TemporalStatementV11
+    python3 -B build.py "{{build}}" "{{lean}}" V11Search V11Audit V11Refuse V11LinkGate CanonicalQuote SourceStatementV11 V11StepQuote StepStatementV11 V11RefineQuote V11RefineSearch RefineStatementV11 V11HandleQuote V11HandleSearch V11AssumeQuote V11AssumeSearch AssumeStatementV11 V11SpecializeQuote V11SpecializeSearch LanguageStatementV11 V11TemporalQuote V11TemporalSearch TemporalStatementV11 V11FloatOps V11FloatOrder V11FloatOcp V11ComposeQuote V11ComposeSearch ComposeStatementV11 V11FairRefineQuote V11FairRefineSearch FairRefineStatementV11
 
 # Search, prove and audit all 294 identities. Writes OUT/v11_coverage.tsv.
 prove build out lean dump spock:
@@ -40,8 +40,9 @@ owned base +paths:
 
 # The files that give a claim its meaning are those of statement_v11/p1.json, and of this build. The
 # same for the claims with step properties (p1_step.json), with refinement maps (p1_refine.json), about models
-# without states (p1_assume.json), about handlers and generic functions (p1_language.json) and with temporal
-# properties (p1_temporal.json). With `--write`, write the lists.
+# without states (p1_assume.json), about handlers and generic functions (p1_language.json) with temporal
+# properties (p1_temporal.json), about handlers, generic functions and refinements at once (p1_compose.json) and with
+# fair refinements (p1_fair_refine.json). With `--write`, write the lists.
 p1 build *write:
     python3 -B p1.py "{{build}}" {{write}}
 

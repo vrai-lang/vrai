@@ -14,7 +14,7 @@ open Lean F0029.B0.V1.Inventory
 /-- Modules and namespaces that propose certificates, in this lane and in earlier ones. -/
 def searchModules : List Name :=
   [`V11Search, `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch,
-   `V11TemporalSearch, `V11FloatWire, `V11Witness, `FiniteSearch, `ExpandedSearch, `BoundSearch, `Witness, `LimitScan]
+   `V11TemporalSearch, `V11ComposeSearch, `V11FairRefineSearch, `V11FloatWire, `V11Witness, `FiniteSearch, `ExpandedSearch, `BoundSearch, `Witness, `LimitScan]
 
 def searchNames : List Name :=
   [`SourceSem.reach, `SourceSem.findTrace, `F0.V11.Search, `F0.V11.engineTrace, `F0.V11.decodeValue,

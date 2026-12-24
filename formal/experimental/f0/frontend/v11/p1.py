@@ -7,7 +7,9 @@ P1 is the whole import closure of SourceStatementV11, in p1.json. StepStatementV
 it and has a list of its own, p1_step.json, so that p1.json does not change with it. RefineStatementV11 adds
 refinement maps to that, with p1_refine.json. AssumeStatementV11 is about models without states, with
 p1_assume.json, and LanguageStatementV11 adds local handlers and generic functions, with p1_language.json.
-TemporalStatementV11 adds temporal properties and fairness to the refinements, with p1_temporal.json. A file is
+TemporalStatementV11 adds temporal properties and fairness to the refinements, with p1_temporal.json.
+ComposeStatementV11 has handlers, generic functions and refinements in one claim, with p1_compose.json, and
+FairRefineStatementV11 adds fair refinements to the temporal one, with p1_fair_refine.json. A file is
 `reused-P0` if v1.0.1 pins it and `new` if not. The v1.0.1 inputs outside the closure are listed as `P0`. A packet pins all of them.
 """
 import hashlib
@@ -20,7 +22,8 @@ from pins import PINS, ROOT
 
 LISTS = {"SourceStatementV11": "p1.json", "StepStatementV11": "p1_step.json",
          "RefineStatementV11": "p1_refine.json", "AssumeStatementV11": "p1_assume.json",
-         "LanguageStatementV11": "p1_language.json", "TemporalStatementV11": "p1_temporal.json"}
+         "LanguageStatementV11": "p1_language.json", "TemporalStatementV11": "p1_temporal.json",
+         "ComposeStatementV11": "p1_compose.json", "FairRefineStatementV11": "p1_fair_refine.json"}
 STATEMENTS = Path(__file__).resolve().parent.parent / "statement_v11"
 
 
