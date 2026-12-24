@@ -31,6 +31,10 @@ ESCROW = "spock/examples/escrow_ghost.spock"
 HARDEST = "spock/specs/die_hardest.spock"
 PARTIES = "spock/specs/acp_sb.spock"
 BAKERY = "spock/specs/bakery.spock"
+SEATS = "spock/examples/seat_reservations.spock"
+IDIOMS = "spock/specs/history_idioms.spock"
+STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
+REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
 HINTS = check.HERE.parent / "v11_sym"
 CAPPED = "formal/experimental/f0/frontend/v11_cert/controls/cap.spock"
 CONSENT = "--experimental-allow-projection"
@@ -39,6 +43,8 @@ CLAIMS = ("verified-full", "verified-full-constrained", "verified-projected", "r
 CLOCK_SCOPE = dict(omitted=[["properties", 6]], constraints=[], pending=[])
 FRAMES_SCOPE = dict(omitted=[], constraints=[["constraints", 2]], pending=[])
 SLOT = {"predicateFalse": {"slot": 0}}
+STEP_SLOT = {"stepPropertyFalse": {"slot": 0}}
+SEATS_KEPT = dict(position=5, names=["bookings_kept"])
 # The shared gate for each kind of claim. Its counts must equal the CLI's.
 GATES = {"v1.1": ("V11Audit", '#eval auditRoot ``Job.verified [``F0.V11.readC] "gate"'),
          "symbolic": ("SymAudit", '#eval auditSym ``Job.verified [] "gate"')}
@@ -596,10 +602,11 @@ run_cmd do
     def cap(self) -> None:
         """2,000 states are replayed and 2,001 are not, at each way in and whatever the user asks for."""
         limit = "--experimental-source-limit"
-        for model, status in [("at_cap", "verified-full"), ("held_at_cap", "verified-full-constrained")]:
+        for model, status in [("at_cap", "verified-full"), ("held_at_cap", "verified-full-constrained"),
+                              ("steady_at_cap", "verified-full")]:
             for args in ((), (limit, "60000")):
                 assert self.run(CAPPED, model, status, *args)["engine"] == "finite"
-        for model in ("past_cap", "held_past_cap"):
+        for model in ("past_cap", "held_past_cap", "steady_past_cap"):
             for args in ((), (limit, "2001"), (limit, "60000"), (limit, str(2 ** 32 - 1))):
                 assert self.run(CAPPED, model, "unverified", *args)["reason"] == "limit: state count", (model, args)
         nodes = self.exported(CAPPED, "at_cap", limit, "60000")["certificate"]["nodes"]
@@ -609,7 +616,7 @@ run_cmd do
         graph = self.graph(CAPPED)
         extra = json.loads(json.dumps(nodes[0]).replace("0", "2000"))
         assert extra not in nodes
-        for model in ("past_cap", "held_past_cap"):
+        for model in ("past_cap", "held_past_cap", "steady_past_cap"):
             for engine in (None, dict(certificate=dict(nodes=[*nodes, extra]))):
                 asked = check.check(dict(graph=graph, model=model, consent=True, limit=60000, engine=engine))
                 assert asked["reason"] == "limit: state count", (model, asked)
@@ -620,7 +627,9 @@ run_cmd do
         assert len(cert["states"]) == 2000 and all(s in states for s in cert["states"])
         for model, count, status in [("at_cap", 2000, "verified-full"), ("past_cap", 2001, "unverified"),
                                      ("held_at_cap", 2000, "verified-full-constrained"),
-                                     ("held_past_cap", 2001, "unverified")]:
+                                     ("held_past_cap", 2001, "unverified"),
+                                     ("steady_at_cap", 2000, "verified-full"),
+                                     ("steady_past_cap", 2001, "unverified")]:
             file = self.home / f"cap-{model}.json"
             file.write_text(json.dumps(dict(cert, model=model, states=states[:count])))
             result = self.run(CAPPED, model, status, HINT, str(file), limit, "60000")
@@ -636,6 +645,224 @@ run_cmd do
 """)
         self.rejected("closure over the cap", "Over failed", check.compile_module, self.lean, self.lib, job, "Over")
         assert (job / "refusal").read_text() == "limit: state count" and not (job / "cert.json").exists()
+
+    def steps(self) -> None:
+        """A model that sets `step_properties` gets a claim that names them, or an omission that says so."""
+        run = self.run
+        assert run(SEATS, "first_booking_wins", "verified-full") == dict(
+            status="verified-full", engine="finite", semantics="v1.1", step_properties=SEATS_KEPT)
+        assert run(BARRIER, "six", "verified-full")["step_properties"] == dict(position=3, names=["barrier_property"])
+        # The setting is no omission any more. The other one still needs consent.
+        scope = dict(omitted=[["expect", 7]], constraints=[], pending=[])
+        denied = run(SEATS, "booking_overwritten", "unverified")
+        assert denied["reason"] == "projection consent required" and denied["scope"] == scope
+        assert run(SEATS, "booking_overwritten", "refuted", CONSENT) == dict(
+            status="refuted", engine="finite", semantics="v1.1", scope=scope, step_properties=SEATS_KEPT,
+            failure=STEP_SLOT, states=3)
+        ship = run(IDIOMS, "ship_held_step", "refuted", CONSENT)
+        assert (ship["failure"], ship["states"]) == (STEP_SLOT, 5) and ship["step_properties"]["names"] == ["s_pd"]
+        false, fault = (lambda slot=0: {"stepPropertyFalse": {"slot": slot}}), {"stepPropertyFault": {"slot": 0}}
+        for model, failure, states in [
+                ("shared", false(), 3), ("falling", false(), 2), ("ordered", false(2), 3), ("false_first", false(), 3),
+                # The engine's trace of a fault ends at the source, and Lean finds the target.
+                ("faulting", fault, 3), ("fault_first", fault, 3),
+                # The constraint excludes the target, and the step to it counts.
+                ("outside", false(), 3), ("outside_step", false(), 3),
+                # A state that breaks an invariant comes first, and no step goes on from one.
+                ("bad_state", SLOT, 3), ("bad_source", SLOT, 2)]:
+            found = run(STEPS, model, "refuted")
+            assert (found["failure"], found["states"]) == (failure, states), found
+            assert found["scope"]["omitted"] == [] and found["step_properties"]["position"] == 3, found
+        for model, status, names in [("climbs", "verified-full", ["rises"]), ("empty", "verified-full", []),
+                                     ("still", "verified-full", ["moves", "faults_on_a_stutter"]),
+                                     ("outside_holds", "verified-full-constrained", ["rises"])]:
+            assert run(STEPS, model, status)["step_properties"] == dict(position=3, names=names)
+        assert "step_properties" not in run(STEPS, "free", "verified-full")
+        for model, why in [("bad_outside", "hidden: "), ("unanswered", "unsupported: constraint faults")]:
+            assert run(STEPS, model, "unverified")["reason"].startswith(why)
+
+        # Lean has no verdict on this property. Nothing hides that: the claim omits it, with consent only.
+        lost = run(STEPS, "too_wide", "unverified")
+        assert lost["reason"].startswith("unsupported step property: ") and lost["scope"]["omitted"] == []
+        narrow = run(STEPS, "too_wide", "verified-projected", CONSENT)
+        assert narrow["scope"]["omitted"] == [["step_properties", 3]] and "step_properties" not in narrow
+        # Here the engine finds a step that breaks the omitted properties, so even that claim is withheld.
+        assert run(STEPS, "wide_last", "unverified", CONSENT)["reason"] == "engine disagrees: it found a violation"
+
+        # The engine reports a failed refinement as a step property. It is none, whether or not there are others.
+        for model, names in [("refined", ["turns"]), ("unrefined", ["turns"]), ("unlisted", [])]:
+            assert (self.report(REFINING, model)["outcome"]["kind"] == "step_property") == (model != "refined")
+            found = run(REFINING, model, "verified-projected", CONSENT)
+            assert found["scope"]["omitted"] == [["refines", 4]] and len(found["scope"]["pending"]) == 1, found
+            assert found["step_properties"] == dict(position=3, names=names), found
+        both = run(REFINING, "both", "refuted", CONSENT)
+        assert (both["failure"], both["states"]) == (STEP_SLOT, 4), both
+
+    def step_traces(self) -> None:
+        """The engine's trace of a failing step, and a certificate of one, are only proposals."""
+        for source, model, omitted in [(IDIOMS, "ship_held_step", [["expect", 11]]), (STEPS, "faulting", [])]:
+            graph, report = self.graph(source), self.report(source, model)
+            # A search of one state finds nothing, so a verdict comes from the trace.
+            ask = lambda engine: check.check(dict(  # noqa: E731
+                graph=graph, model=model, consent=True, limit=1, engine=engine))
+            found = ask(report)
+            assert found["status"] == "refuted" and found["scope"]["omitted"] == omitted, found
+            assert ask(dict(trace=report["trace"], outcome=dict(kind="ok"))) == found
+            trace = report["trace"]
+            if model == "ship_held_step":
+                # Without its target it is like the trace of a fault, and Lean finds the same step.
+                assert ask(dict(report, trace=trace[:-1])) == found
+            for name, steps in [("cut", trace[:1]), ("skipped", trace[:1] + trace[2:]), ("headless", trace[1:]),
+                                ("past the failure", [*trace, trace[0]]), ("empty", [])]:
+                assert ask(dict(report, trace=steps))["reason"] == "limit: state count", (model, name)
+                print("engine trace of a step,", name, "ignored", flush=True)
+        # A failed refinement has a trace as well, and its last step breaks no listed property.
+        report = self.report(REFINING, "unrefined")
+        assert report["trace"] and check.check(dict(graph=self.graph(REFINING), model="unrefined", consent=True, limit=1,
+                                                    engine=report))["reason"] == "limit: state count"
+
+        def hinted(name: str, data: dict, model: str, status: str, *args: str) -> dict:
+            path = self.home / f"step-{name}.json"
+            path.write_text(json.dumps(data))
+            return self.run(STEPS, model, status, HINT, str(path), *args)
+        limit = ("--experimental-source-limit", "1")
+        edge = json.loads((self.job("step-hint", STEPS, "shared")[0] / "edge.json").read_text())
+        assert edge["step"] == ["false", 0] and len(edge["states"]) == 3, edge
+        assert hinted("edge", edge, "shared", "refuted", *limit)["failure"] == STEP_SLOT
+        states = edge["states"]
+        for name, data in [("cut", dict(states=states[1:])), ("skipped", dict(states=[states[0], states[2]])),
+                           ("headless", dict(states=states[:-1])), ("slot", dict(step=["false", 1])),
+                           ("fault", dict(step=["fault", 0])), ("empty", dict(states=[]))]:
+            assert hinted(name, dict(edge, **data), "shared", "unverified")["reason"] == "hint rejected: no proof", name
+        for name, data, why in [("model", dict(model="climbs"), "another model"), ("shape", dict(step=["false"]), "step"),
+                                ("policy", dict(policy="canonical-finite/1"), "certificate policy")]:
+            reason = hinted(name, dict(edge, **data), "shared", "unverified")["reason"]
+            assert reason.startswith("hint rejected: ") and why in reason, reason
+        # Without the setting there is no property to fail.
+        assert hinted("free", dict(edge, model="free"), "free", "unverified")["reason"] == "hint rejected: no proof"
+        # A closure that holds every state, offered for a model whose steps fail. The table is the same.
+        closed = json.loads((self.job("step-closure", STEPS, "climbs")[0] / "cert.json").read_text())
+        assert hinted("closed", closed, "climbs", "verified-full", *limit)["step_properties"]["names"] == ["rises"]
+        for model in ("shared", "faulting", "ordered"):
+            assert hinted(f"closed-{model}", dict(closed, model=model), model,
+                          "unverified")["reason"] == "hint rejected: no proof"
+
+    def step_boundary(self) -> None:
+        """Break the evidence of a failing step and of safe steps, and what the packet says of them."""
+        prove = lambda job, inputs: check.prove(self.lean, self.lib, job, inputs)  # noqa: E731
+        inspect = lambda job, inputs: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
+
+        def refused(name: str, job: Path, inputs: dict, why: str) -> None:
+            self.rejected(name, "Audit failed", inspect, job, inputs)
+            log = (job / "Audit.log").read_text()
+            assert why in log.lower(), (name, log[:2000])
+            # Lean goes on after an error, so a file may be there. The exit code decides, and nobody reads it.
+            (job / "audited.json").unlink(missing_ok=True)
+
+        # A kernel that sees every altered trace, without a proposal in the way.
+        job, inputs = self.job("edge", SEATS, "booking_overwritten", engine=self.report(SEATS, "booking_overwritten"))
+        assert json.loads((job / "plan.json").read_text())["route"] == "edge" and not (job / "cert.json").exists()
+        prove(job, inputs)
+        good = json.loads((job / "edge.json").read_text())
+        states = good["states"]
+        for name, edit in [("another slot", dict(step=["false", 1])), ("a fault", dict(step=["fault", 0])),
+                           ("no last state", dict(states=states[1:])), ("no middle state", dict(states=[states[0], states[2]])),
+                           ("no first state", dict(states=states[:-1])), ("a repeated state", dict(states=[states[0], *states]))]:
+            (job / "edge.json").write_text(json.dumps(dict(good, **edit)))
+            (job / "Verify.olean").unlink(missing_ok=True)
+            self.rejected(f"failing step, {name}", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+            assert "(kernel)" in (job / "Verify.log").read_text(), (job / "Verify.log").read_text()
+        (job / "edge.json").write_text(json.dumps(good))
+        check.compile_module(self.lean, self.lib, job, "Verify")
+
+        packet = json.loads((job / "packet.json").read_text())
+        assert packet["steps"] == SEATS_KEPT and packet["strategy"] == "replay", packet
+        write = lambda job, data: (job / "packet.json").write_text(  # noqa: E731
+            json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+        omitted = dict(packet["scope"], omitted=[["step_properties", 5], ["expect", 7]])
+        for name, edit, why in [
+                ("a failing step without its property", dict(steps=None), "stepviolation"),
+                ("a failing step and an omission", dict(steps=None, scope=omitted), "stepviolation"),
+                ("another property", dict(steps=dict(SEATS_KEPT, names=["bookings_lost"])), "evidence drift"),
+                ("another position", dict(steps=dict(SEATS_KEPT, position=6)), "evidence drift"),
+                ("covered and omitted", dict(scope=omitted), "evidence drift"),
+                ("another failure", dict(failure=SLOT), "evidence drift"), ("no failure", dict(failure=None), "evidence drift"),
+                ("another length", dict(states=4), "evidence drift")]:
+            write(job, dict(packet, **edit))
+            refused(name, job, inputs, why)
+        write(job, packet)
+        shutil.copyfile(job / "edge.json", job / "cert.json")
+        refused("two certificates", job, inputs, "two certificates")
+        (job / "cert.json").unlink()
+        assert inspect(job, inputs)["failure"] == STEP_SLOT
+
+        # Safe states and safe steps. The theorem is about both, and no packet turns it into one about less.
+        safe, inputs = self.job("steady", SEATS, "first_booking_wins")
+        prove(safe, inputs)
+        kept = json.loads((safe / "packet.json").read_text())
+        wide = json.loads((safe / "scope.json").read_text())
+        less = dict(wide, omitted=[["step_properties", 5]])
+        write(safe, dict(kept, steps=None))
+        refused("the older claim of a proof with steps", safe, inputs, "mismatch")
+        write(safe, kept)
+        assert inspect(safe, inputs)["step_properties"] == SEATS_KEPT
+        (safe / "audited.json").unlink()
+        # The proof and the evidence of the failing model do not make this one fail.
+        shutil.copyfile(job / "Verify.olean", safe / "Verify.olean")
+        (safe / "cert.json").rename(safe / "kept.json")
+        shutil.copyfile(job / "edge.json", safe / "edge.json")
+        write(safe, dict(kept, failure=STEP_SLOT, states=3))
+        refused("the failing step of another model", safe, inputs, "mismatch")
+
+        # A proof about the states alone is honest if it says so, and then it needs consent.
+        states_only, inputs = self.job("states-only", SEATS, "first_booking_wins")
+        plan = json.loads((states_only / "plan.json").read_text())
+        (states_only / "plan.json").write_text(json.dumps(dict(plan, steps=False)))
+        write(states_only, dict(kept, steps=None, scope=less))
+        (states_only / "scope.json").write_text(json.dumps(less))
+        prove(states_only, inputs)
+        said = inspect(states_only, inputs)
+        assert said["status"] == "verified-projected" and said["scope"]["omitted"] == [["step_properties", 5]], said
+        assert "step_properties" not in said
+        (states_only / "audited.json").unlink()
+        denied = dict(inputs, consent=b"no")
+        (states_only / "consent").write_bytes(b"no")
+        self.rejected("an omission without consent", "projection consent required", inspect, states_only, denied)
+        (states_only / "consent").write_bytes(b"yes")
+        (states_only / "audited.json").unlink(missing_ok=True)
+        write(states_only, kept)
+        refused("safe states published as safe steps", states_only, inputs, "mismatch")
+        pending = "(SourceStatementV11.pendingOf Job.subject Job.model)"
+        for name, setting in [("none", "none"), ("other", '(some ⟨5, ["bookings_lost"]⟩)'), ("empty", "(some ⟨5, []⟩)")]:
+            text = f"StepStatementV11.Claim Job.subject Job.model .Full [] {setting} {pending} .safe"
+            proved = self.home / "jobs/steady"
+            if name == "none":
+                shutil.copyfile(proved / "kept.json", proved / "cert.json")
+                (proved / "edge.json").unlink()
+                (proved / "Verify.olean").unlink()
+                check.compile_module(self.lean, self.lib, proved, "Verify")
+            (proved / "Forged.lean").write_text(f"import Verify\nexample : {text} := Job.verified\n")
+            self.rejected(f"a claim of steps, {name}", "Forged failed", check.compile_module, self.lean, self.lib, proved, "Forged")
+            assert "mismatch" in (proved / "Forged.log").read_text().lower()
+
+    def step_slices(self) -> None:
+        """The steps of a large closure are proved in the slices of its states. None may be left out."""
+        job, inputs = self.job("step-slices", BARRIER, "six")
+        plan = json.loads((job / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["steps"], plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=2)))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
+        self.recompiled("missing slice of steps", job, "Verify", "import Part10\n", "", "c_10")
+        # A slice of the states that says nothing about their steps.
+        part = (job / "Part01.lean").read_text()
+        assert part.count('heldslice "01"\n') == 1
+        (job / "Part01.lean").write_text(part.replace('heldslice "01"\n', ""))
+        for name in ("Part01", "Verify"):
+            (job / f"{name}.olean").unlink()
+        check.compile_module(self.lean, self.lib, job, "Part01")
+        self.rejected("a slice without its steps", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+        assert "h_01" in (job / "Verify.log").read_text(), (job / "Verify.log").read_text()
 
     def exported(self, source: str, model: str, *args: str, cwd: Path = ROOT) -> dict | None:
         """What the binary sends to `check.py` as the engine's answer."""
@@ -926,7 +1153,8 @@ example : Report.eligible "m" [] none = false := by decide
     def boundary(self) -> None:
         jobs = {}
         for name, source in [("one_proc", LOST), ("two_procs", LOST), ("unfair_parking", FAIR),
-                             ("bounded_telemetry", FRAMES), ("unchecked_drift", FRAMES)]:
+                             ("bounded_telemetry", FRAMES), ("unchecked_drift", FRAMES),
+                             ("first_booking_wins", SEATS), ("booking_overwritten", SEATS)]:
             job, inputs = self.job(name, source, name)
             jobs[name] = job
             check.prove(self.lean, self.lib, job, inputs)
@@ -1023,6 +1251,7 @@ def main(binary: Path, dump: Path) -> None:
         groups = [exercise.hints, exercise.boundary, exercise.constraints, exercise.engine_refusals,
                   exercise.engine_traces, exercise.symbolic, exercise.outcomes, exercise.sources,
                   exercise.shared_names, exercise.parts,
+                  exercise.steps, exercise.step_traces, exercise.step_boundary, exercise.step_slices,
                   exercise.slots, exercise.held_slots, exercise.spans, exercise.held_spans, exercise.induction,
                   exercise.collisions, exercise.symbolic_boundary, exercise.registry, exercise.state_sets,
                   exercise.constrained_sets, exercise.cap]

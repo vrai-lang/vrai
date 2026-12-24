@@ -16,28 +16,46 @@ enum Engine {
     Finite,
 }
 
+/// The setting `step_properties` as the source has it: its position in the model, and the functions that
+/// it lists.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Steps {
+    position: usize,
+    names: Vec<String>,
+}
+
+/// `step_properties` is there if the claim covers them. Then the scope does not list them as omitted.
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case", deny_unknown_fields)]
 enum Disposition {
     VerifiedFull {
         engine: Engine,
         semantics: Semantics,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step_properties: Option<Steps>,
     },
     /// Nothing is omitted, but the claim holds only within the listed state constraints.
     VerifiedFullConstrained {
         engine: Engine,
         semantics: Semantics,
         scope: Scope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step_properties: Option<Steps>,
     },
     VerifiedProjected {
         engine: Engine,
         semantics: Semantics,
         scope: Scope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step_properties: Option<Steps>,
     },
     Refuted {
         engine: Engine,
         semantics: Semantics,
         scope: Scope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step_properties: Option<Steps>,
         failure: serde_json::Value,
         states: usize,
     },
@@ -65,10 +83,12 @@ fn closure_limit(asked: Option<u32>) -> u32 {
     asked.map_or(LIMIT, |asked| asked.min(LIMIT))
 }
 
-/// What the engine says about state safety. It never decides a verdict, but it can withhold one.
+/// What the engine says about the states and the step properties. It never decides a verdict, but it
+/// can withhold one.
 enum Answer {
     Safe,
-    /// The states of a counterexample, as `spock check --json` writes them.
+    /// The states of a counterexample, as `spock check --json` writes them. If a step property is
+    /// false the last one is the target of the step. If it faults the last one is the source.
     Unsafe(serde_json::Value),
     /// Safe, with every state that the search kept ([`spock_engine::StateSet`]). Under constraints
     /// those are the states that they admit.
@@ -81,14 +101,25 @@ enum Answer {
     Unknown,
 }
 
-/// Asks the engine for a counterexample to state safety, and for the states it kept if there
-/// is none. Everything else that the model asks for is dropped, so a failed property can't hide
-/// a failed invariant. One search answers both, unless a reduction is needed to finish it.
+/// The step properties that the source lists. The front end adds one for every refinement, with the
+/// refinement's name. Lean has those as open requests, so they are none of the properties here.
+fn listed(program: &spock_ir::Program) -> Vec<spock_ir::FnId> {
+    let model = &program.model;
+    let refines = |f: &spock_ir::FnId| {
+        model.refinements.iter().any(|r| r.name == program.fns[f.index()].name)
+    };
+    model.step_properties.iter().copied().filter(|f| !refines(f)).collect()
+}
+
+/// Asks the engine for a counterexample to the invariants or the listed step properties, and for the
+/// states it kept if there is none. Everything else that the model asks for is dropped, so it can't
+/// hide a failure that a claim is about. One search answers both, unless a reduction is needed to
+/// finish it.
 fn hunt(program: &spock_ir::Program, limit: usize) -> Answer {
     let limit = limit.min(LIMIT as usize);
     let mut program = program.clone();
     program.model.properties.clear();
-    program.model.step_properties.clear();
+    program.model.step_properties = listed(&program);
     program.model.fairness.clear();
     program.model.refinements.clear();
     let options =
@@ -123,13 +154,19 @@ fn hunt(program: &spock_ir::Program, limit: usize) -> Answer {
     }
 }
 
-/// What an outcome says about state safety alone.
+/// What an outcome says about the states and the listed step properties. A failed refinement has the
+/// outcome of a step property too, but a name that the source doesn't list, and says nothing here.
 fn verdict(program: &spock_ir::Program, outcome: &Outcome) -> Answer {
     match outcome {
         Outcome::Ok => Answer::Safe,
         Outcome::InvariantViolated { trace, .. }
         | Outcome::Deadlock { trace }
         | Outcome::Error { trace, kind: ErrorKind::Undefined, .. } => {
+            Answer::Unsafe(spock_report::json::trace_json(program, trace))
+        }
+        Outcome::PropertyViolated { name, trace }
+            if listed(program).iter().any(|f| program.fns[f.index()].name == *name) =>
+        {
             Answer::Unsafe(spock_report::json::trace_json(program, trace))
         }
         _ => Answer::Unknown,
@@ -314,6 +351,10 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     // The engine's own reading of the model says whether it is constrained.
     let constrained =
         !program.model.constraints.is_empty() || !program.model.step_constraints.is_empty();
+    let expected = listed(&program);
+    let expected: Vec<&str> =
+        expected.iter().map(|f| program.fns[f.index()].name.as_str()).collect();
+    anyhow::ensure!(accounted(&result, &expected), "step property drift");
     match &result {
         Disposition::VerifiedFull { .. } => {
             anyhow::ensure!(!constrained, "constraint drift");
@@ -349,7 +390,34 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     Ok(result)
 }
 
-/// Two readings of one model that contradict each other support no verdict.
+/// Whether a conclusion names the step properties that the engine reads, or lists them as omitted. Lean
+/// names a function without its type. An empty setting is one that the engine does not see.
+fn accounted(result: &Disposition, expected: &[&str]) -> bool {
+    let (covered, scope) = match result {
+        Disposition::VerifiedFull { step_properties, .. } => (step_properties, None),
+        Disposition::VerifiedFullConstrained { step_properties, scope, .. }
+        | Disposition::VerifiedProjected { step_properties, scope, .. }
+        | Disposition::Refuted { step_properties, scope, .. } => (step_properties, Some(scope)),
+        Disposition::Unverified { .. } => return true,
+    };
+    let omitted =
+        scope.is_some_and(|scope| scope.omitted.iter().any(|(name, _)| name == "step_properties"));
+    match covered {
+        Some(steps) => {
+            !omitted
+                && steps.names.len() == expected.len()
+                && steps
+                    .names
+                    .iter()
+                    .zip(expected)
+                    .all(|(name, full)| full.rsplit("::").next() == name.rsplit("::").next())
+        }
+        None => omitted || expected.is_empty(),
+    }
+}
+
+/// Two readings of one model that contradict each other support no verdict. That includes a claim that
+/// leaves the step properties out when the engine finds a step that breaks one.
 fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> {
     match (result, answer) {
         (Disposition::Unverified { .. }, _)
@@ -390,7 +458,17 @@ mod tests {
     }
 
     fn program(source: &str, model: &str) -> spock_ir::Program {
-        let path = format!("{}/../../specs/{source}.spock", env!("CARGO_MANIFEST_DIR"));
+        at(&format!("spock/specs/{source}"), model)
+    }
+
+    /// A model of the Lean controls.
+    fn control(source: &str, model: &str) -> spock_ir::Program {
+        at(&format!("formal/experimental/f0/frontend/{source}"), model)
+    }
+
+    /// A model of a file, named from the repository root.
+    fn at(source: &str, model: &str) -> spock_ir::Program {
+        let path = format!("{}/../../../{source}.spock", env!("CARGO_MANIFEST_DIR"));
         let text = std::fs::read_to_string(&path).unwrap();
         let root = SourceRoot::infer_on_disk(&path).unwrap();
         ready(Entry { path: &path, source: &text, root: &root, files: &Disk }, model)
@@ -400,6 +478,20 @@ mod tests {
         let program = load(entry, model).unwrap();
         admit(&program, true).unwrap();
         program
+    }
+
+    fn names(program: &spock_ir::Program) -> Vec<&str> {
+        listed(program).iter().map(|f| program.fns[f.index()].name.as_str()).collect()
+    }
+
+    /// One field of every state of a counterexample.
+    fn trace(answer: Answer, field: &str) -> Vec<serde_json::Value> {
+        match answer {
+            Answer::Unsafe(states) => {
+                states.as_array().unwrap().iter().map(|s| s["state"][field].clone()).collect()
+            }
+            _ => panic!("expected a counterexample"),
+        }
     }
 
     fn states(answer: Answer) -> usize {
@@ -448,6 +540,96 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_step_that_breaks_a_listed_property_is_a_counterexample() {
+        for (source, model, length) in [
+            ("spock/examples/seat_reservations", "booking_overwritten", 3),
+            ("spock/specs/history_idioms", "ship_held_step", 5),
+        ] {
+            let program = at(source, model);
+            assert!(!listed(&program).is_empty(), "{model}");
+            let Answer::Unsafe(found) = hunt(&program, LIMIT as usize) else {
+                panic!("{model}: expected a counterexample");
+            };
+            assert_eq!(found.as_array().unwrap().len(), length, "{model}");
+        }
+        // The same machine without the bad step hands over its states.
+        assert_eq!(
+            states(hunt(&at("spock/examples/seat_reservations", "first_booking_wins"), usize::MAX)),
+            9
+        );
+        // An empty setting asks for nothing, and an invariant that fails comes first.
+        assert_eq!(states(hunt(&control("v11/controls/step_props", "empty"), usize::MAX)), 5);
+        let broken = control("v11/controls/step_props", "bad_source");
+        assert_eq!(trace(hunt(&broken, usize::MAX), "x"), [0, 1]);
+    }
+
+    #[test]
+    fn a_false_property_gives_the_whole_step_and_a_faulting_one_only_its_source() {
+        for (model, states) in
+            [("false_first", vec![0, 3, 4]), ("faulting", vec![0, 3]), ("fault_first", vec![0, 3])]
+        {
+            let program = control("v11/controls/step_props", model);
+            assert_eq!(trace(hunt(&program, usize::MAX), "x"), states, "{model}");
+        }
+    }
+
+    #[test]
+    fn a_failed_refinement_is_not_a_step_property() {
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        for (model, property) in [("unrefined", vec!["State::turns"]), ("unlisted", vec![])] {
+            let program = control("cli/refining", model);
+            // The front end lists the refinement among the step properties, and it is what fails.
+            assert_eq!(program.model.step_properties.len(), property.len() + 1, "{model}");
+            assert_eq!(names(&program), property, "{model}");
+            let outcome = spock_engine::check(&program, &options).outcome;
+            assert!(
+                matches!(&outcome, Outcome::PropertyViolated { name, .. } if name.starts_with("refines ")),
+                "{model}"
+            );
+            assert!(matches!(verdict(&program, &outcome), Answer::Unknown), "{model}");
+            assert_eq!(states(hunt(&program, usize::MAX)), 3, "{model}");
+        }
+        // Both fail on one step. Only the property is reported.
+        let both = control("cli/refining", "both");
+        assert_eq!(names(&both), ["State::climbs"]);
+        assert_eq!(trace(hunt(&both, usize::MAX), "n"), [0, 1, 2, 0]);
+    }
+
+    #[test]
+    fn a_conclusion_accounts_for_every_step_property() {
+        let steps = |names: &[&str]| {
+            Some(Steps { position: 5, names: names.iter().map(|n| n.to_string()).collect() })
+        };
+        let full = |step_properties| Disposition::VerifiedFull {
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            step_properties,
+        };
+        let projected = |step_properties, omitted: &[&str]| Disposition::VerifiedProjected {
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope: Scope {
+                omitted: omitted.iter().map(|name| (name.to_string(), 5)).collect(),
+                ..scope()
+            },
+            step_properties,
+        };
+        let expected = ["State::kept", "State::turns"];
+        assert!(accounted(&full(steps(&["kept", "turns"])), &expected));
+        assert!(accounted(&full(None), &[]) && accounted(&full(steps(&[])), &[]));
+        assert!(accounted(&projected(None, &["step_properties"]), &expected));
+        assert!(accounted(&projected(steps(&["kept", "turns"]), &["expect"]), &expected));
+        // Left out silently, listed otherwise, and covered and omitted at once.
+        assert!(!accounted(&full(None), &expected));
+        assert!(!accounted(&projected(None, &["expect"]), &expected));
+        for names in [&["kept"][..], &["turns", "kept"], &["kept", "turns", "kept"], &[]] {
+            assert!(!accounted(&full(steps(names)), &expected), "{names:?}");
+        }
+        assert!(!accounted(&full(steps(&["kept"])), &[]));
+        assert!(!accounted(&projected(steps(&["kept", "turns"]), &["step_properties"]), &expected));
+    }
+
     /// A model that counts through `states` states and starts again.
     fn counter(states: u32) -> spock_ir::Program {
         let source = format!(
@@ -486,8 +668,11 @@ model counter {{
 
     #[test]
     fn an_absent_answer_withholds_nothing_and_a_known_one_still_does() {
-        let safe =
-            Disposition::VerifiedFull { engine: Engine::Induction, semantics: Semantics::Current };
+        let safe = Disposition::VerifiedFull {
+            engine: Engine::Induction,
+            semantics: Semantics::Current,
+            step_properties: None,
+        };
         assert!(contradiction(&safe, &Answer::Unknown).is_none());
         assert!(contradiction(&safe, &Answer::Unsafe(json!([]))).is_some());
     }
@@ -518,22 +703,29 @@ model counter {{
     fn a_verdict_never_contradicts_the_engine() {
         let (engine, semantics) = (|| Engine::Finite, || Semantics::Current);
         let safe = [
-            Disposition::VerifiedFull { engine: engine(), semantics: semantics() },
+            Disposition::VerifiedFull {
+                engine: engine(),
+                semantics: semantics(),
+                step_properties: None,
+            },
             Disposition::VerifiedFullConstrained {
                 engine: engine(),
                 semantics: semantics(),
                 scope: scope(),
+                step_properties: None,
             },
             Disposition::VerifiedProjected {
                 engine: engine(),
                 semantics: semantics(),
                 scope: scope(),
+                step_properties: None,
             },
         ];
         let refuted = Disposition::Refuted {
             engine: engine(),
             semantics: semantics(),
             scope: scope(),
+            step_properties: None,
             failure: json!("deadlock"),
             states: 1,
         };
