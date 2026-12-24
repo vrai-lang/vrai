@@ -1,0 +1,115 @@
+# Local handlers: the interface of 13H
+
+`type Counter = Cell;` in a model puts a handler in the place of an effect. `readC` has no meaning for a source
+with effects. This lane gives it one, for the effects of one file and without type parameters. Nothing of the
+other v1.1 files changes: the normal form is an ordinary graph, and `readC` reads it as it reads any other.
+
+| File | What it is |
+| --- | --- |
+| `V11Handle.lean` | The discipline of the source, and the substitution: `normalize`. |
+| `V11HandleCommit.lean` | The check of the compiled actions: nothing after an operation disables the step. |
+| `V11HandleRead.lean` | The relation of source and normal form, and the verdicts. With the two above, part of the statement. |
+| `V11HandleCert.lean` | Boolean checks for the kernel, with their soundness. |
+| `V11HandleQuote.lean` | `normal%`, `handled%` and `handledLimits%`, which write literals. |
+| `V11HandleSearch.lean` | Untrusted search. No proof may import it. |
+| `V11HandleTargets.lean`, `V11HandleControls.lean` | The four corpus models, and the controls. |
+
+```
+cd controls/handle
+just build BUILD LEAN
+just controls BUILD OUT LEAN DUMP [SPOCK]
+```
+
+## Targets
+
+| Model | Verdict | States | Theorem |
+| --- | --- | --- | --- |
+| `init_order::m` | safe, `Full` | 625 | `initOrderSafe` |
+| `two_counters::m` | safe, `Full` | 625 | `twoCountersSafe` |
+| `keyed_log::mem` | safe, `Full` | 103 | `memSafe` |
+| `keyed_log::tail` | safe, `Full` | 83 | `tailSafe` |
+| `token_ring::{bag,fifo,lossy,live}` | none: "effects in several files" | | `ringBag` and so on |
+
+They have no invariants, so `safe` says: no fault, no value outside its type, and no deadlock where the model
+asks for that. `V11HandleTargets` proves what the operations do beside it. `initOrderTwins` says that the first
+two are one model: the same starts, the same reached states, and the same successors in the same order.
+
+## Reading the source
+
+```lean
+structure Binding where effect handler : String; position : Nat      -- of the entry in the model, from 0
+structure Normal where
+  path owner init : String; bindings : List Binding; effects : List Effect
+  entries : List ModelEntry; kept : List Nat                          -- what is left, and its places in the source
+  graph : Graph
+def normalize (g : Graph) (m : String) : Except String Normal
+
+structure BoundH (g m) (scope : Coverage) (n : Normal) (c : Context) : Prop where
+  normal  : normalize g m = .ok n
+  read    : readC n.graph m = .ok c
+  scope   : n.scope c.base.scope = some scope                         -- in the places of the source
+  limits  : (n.limits c).isSome = true                                -- each constraint has a place in the source
+  commits : n.commits m c = true
+def SafeH g m scope := ∃ n c, BoundH g m scope n c ∧ c.Safe
+def ViolationH g m scope tr f := ∃ n c, BoundH g m scope n c ∧ c.Violation tr f
+def SilentH g m := no verdict of either kind, under any scope
+```
+
+`normalize` checks the source as written and substitutes afterwards, because the substitution forgets what the
+check needs. `let (h, r) = x.op(..);` becomes `let ?t = x.op(..); let (h, r) = ?t;`, which the elaborator already
+reads as `Act.bind` and an `Act.match_ false` with one arm. No source can write the name `?t`.
+
+What `normalizes_iff` gives for a normal form:
+
+- `settings`, `accounted`, `binding_source`: an entry of the model is an entry of the normal model at a known
+  place, or a binding that was used. It is never both, and nothing else appears.
+- `bound_once`: each effect has one binding, and no two share a handler.
+- `identity`, `declared`, `handler_kept`, `body_kept`, `elsewhere`: the same file, entry and list of models. Only
+  declarations of effects go. Handlers and pure functions keep their bodies.
+- `operations_named`, `compiled_act`: the actions that `commits` takes for operations are those that the source
+  declares, and the table has their bodies.
+- `recover_full`: under `Full`, every entry of the source has been read.
+
+And for a program with `commits`:
+
+- `BoundH.committed`: whatever follows an operation, up to the state that the step gives, ends with a state, a
+  fault or a gap. It never ends with nothing.
+- `bind_each`: that holds for each result of the operation. One that goes on does not cover for another.
+- `bind_fault`, `bind_gap`: a fault or a gap after an operation is one of the step.
+
+## For 13C
+
+1. Read with `normalize` and `readC n.graph m`, and check `n.scope`, `n.limits` and `n.commits`. `BoundH` has the
+   five equations, and `kernel_rfl%` proves each. Do not claim anything about `n.graph` alone: `readC` accepts
+   a normal form that does not commit.
+2. `safeH bound starts body` without constraints, and `safeHC` with them. `body` splits over subtrees with
+   `Clean.node` and `CleanC.node`, as for other models. `violationH bound h` for a trace.
+3. `safeH_normal` and `violationH_normal` turn a verdict into `SafeC` or `ViolationC` of `n.graph`, and back. So an
+   existing claim about `n.graph` composes with `BoundH`, and the claim has to state `g`, `m` and `n.bindings`.
+4. Report a setting at its place in the source: `n.locate` maps it, and `n.scope` maps a scope. In
+   `post::fair`, `fairness` is entry 2 of the source and entry 0 of the normal form.
+5. `readS` and `readR` are not connected. A model with `refines` has no normal form. A step property takes a
+   second state as a parameter, which holds instances, so it is refused here, and by Rust as well.
+6. A refusal is one of three: `normalize` gives a reason, `readC` refuses the normal form, or `commits` is false.
+   `silentH_of_refused`, `silentH_of_unread` and `silentH_of_uncommitted` say that none has a verdict.
+7. `V11HandleSearch.mainH` takes a graph, a model, a limit and a certificate path. It prints `safe`, `violation`,
+   `refused`, `unread`, `uncommitted`, `gap`, `hidden` or `large`, and writes the certificate for the first two.
+8. A statement that uses `SafeH` rests on `V11Handle`, `V11HandleCommit` and `V11HandleRead` as well. They need to
+   go on its list of files. This lane writes no `p1` list, since it has no statement of its own.
+
+## Where this is stricter than Rust
+
+Rust accepts these, and they have no verdict here. `STRICTER` in `controls/handle/run.py` lists every such case
+of the Rust corpus.
+
+- Effects in more than one file, imports, a model with a base, `refines`, and a handler that serves two effects.
+- An invariant, a property or a function that reads a handler, calls `enabled` or takes the state as a parameter,
+  whether a step reaches it or not.
+- A handler with actions or functions beside its operations, in the `impl` of the effect.
+- A choice with a binder after an operation, also from a type that has values. `any { a, b }` is accepted.
+- `let s = self.step();` in the client, and steps that write every field without `..self`.
+
+Rust refuses nothing in its corpus that is accepted here. An action that ends with nothing after an operation
+is an error of the search in Rust. Here the source is refused.
+
+The search of the engine and its traces are observed evidence. No theorem depends on them.
