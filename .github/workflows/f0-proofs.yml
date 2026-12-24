@@ -1,0 +1,309 @@
+# The experimental f0 proofs (formal/experimental/f0/frontend/v11_sym) on GitHub's runners, so that
+# lanes and reviewers need not run them on a developer machine. Not a gate: gate.yml does not call
+# it, the main ruleset does not require it, so it never blocks a merge.
+#
+# Run it by hand for the head of a pushed branch:
+#   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages controls"
+# `run` holds `all` (every target of targets.tsv), `suites` (every control suite), file::model names
+# of targets.tsv or open.tsv, suite names, or mutants:file::model. `sha` makes the run fail unless
+# that commit is the head.
+#
+# One job builds the library, the certificate writer and surface_ast_dump. Then one job proves each
+# target or runs each suite. A target whose kernel work in results.tsv is heavy is cut into jobs
+# (hosted.py): the certificate, the shares of its pieces, and the assembly with its audit. At most 30
+# jobs of a run are active at once, which leaves half of the account's concurrent jobs to Gate, so
+# start one large run at a time. Nothing here reads or writes an Actions cache: every run compiles
+# every proof from source. Each job's logs, stage times and audit output are in its artifact, and the
+# run's summary holds every result to results.tsv.
+name: Experimental f0 proofs
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "all, suites, file::model, a suite, or mutants:file::model; space separated"
+        type: string
+        default: all
+      sha:
+        description: Fail unless this full commit is the head of the branch
+        type: string
+        default: ""
+
+concurrency:
+  group: >-
+    f0-proofs-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+env:
+  RUN: ${{ inputs.run }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      proofs: ${{ steps.plan.outputs.proofs }}
+      split: ${{ steps.plan.outputs.split }}
+      pieces: ${{ steps.plan.outputs.pieces }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: the commit that is checked
+        env:
+          EXPECTED: ${{ inputs.sha }}
+        run: |
+          echo "checking $(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -n $EXPECTED && $EXPECTED != "$(git rev-parse HEAD)" ]]; then
+            echo "the branch head is not $EXPECTED" >&2
+            exit 1
+          fi
+      - uses: ./.github/actions/f0-lean
+        with:
+          library: "false"
+      - name: plan the jobs
+        id: plan
+        working-directory: formal/experimental/f0/frontend/v11_sym
+        run: |
+          just hosted-test
+          just hosted-plan | tee -a "$GITHUB_OUTPUT"
+      - name: build surface_ast_dump
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          # pipeline.yml builds this example from the checked-in ast_dump.rs.
+          cmp crates/spock_types/examples/{ast_dump,surface_ast_dump}.rs
+          cargo +1.100.1 build -q --locked --release -p spock_types --example surface_ast_dump
+          cp target/release/examples/surface_ast_dump "$F0/"
+      - name: build the proof library and the certificate writer, once
+        working-directory: formal/experimental/f0/frontend/v11_sym
+        run: |
+          just build "$F0/build" "$LEAN"
+          just native "$F0/build" "$F0/native" "$LEAN"
+          cp "$F0/native/symhint" "$F0/"
+      - name: record the commit, the tools and the library
+        run: |
+          mkdir "$F0/record"
+          {
+            echo "commit $(git rev-parse HEAD)"
+            echo "changed files $(git status --porcelain | wc -l)"
+            "$LEAN" --version
+            (cd "$F0" && sha256sum surface_ast_dump symhint)
+            sha256sum "$LEAN"
+          } | tee "$F0/record/build.txt"
+          (cd "$F0/build" && find lib -name '*.olean' -print0 | sort -z | xargs -0 sha256sum) > "$F0/record/library.sha256"
+          tar -C "$F0" -cf "$F0/library.tar" build/lib build/src surface_ast_dump symhint record
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: f0-library
+          path: ${{ runner.temp }}/f0/library.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 5
+
+  # The certificate and Data of each heavy target.
+  prepare:
+    needs: [build]
+    if: needs.build.outputs.split != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.split) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/f0-lean
+      - name: write the certificate and compile Data
+        working-directory: formal/experimental/f0/frontend/v11_sym
+        env:
+          NAME: ${{ matrix.name }}
+        run: just hosted-prepare "$BUILD" "$F0/out" "$LEAN" "$DUMP" "$WRITER" "$NAME"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: f0-prepared-${{ matrix.id }}
+          path: ${{ runner.temp }}/f0/out
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 5
+
+  # One job for each target that is proved whole and for each control suite.
+  prove:
+    needs: [build]
+    if: needs.build.outputs.proofs != '[]'
+    name: prove (${{ matrix.id }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 23
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.proofs) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/f0-lean
+      - name: prove the target
+        if: matrix.kind == 'target'
+        working-directory: formal/experimental/f0/frontend/v11_sym
+        env:
+          NAME: ${{ matrix.name }}
+        run: just hosted-target "$BUILD" "$F0/out" "$LEAN" "$DUMP" "$WRITER" "$NAME"
+      - name: run the control suite
+        if: matrix.kind == 'suite'
+        working-directory: formal/experimental/f0/frontend/v11_sym
+        env:
+          NAME: ${{ matrix.name }}
+          MODELS: ${{ matrix.models }}
+          # A suite runs up to four proofs at once itself.
+          JOBS: "1"
+        run: |
+          read -ra models <<< "$MODELS"
+          just hosted-suite "$BUILD" "$F0/out" "$LEAN" "$DUMP" "$WRITER" "$NAME" ${models[@]+"${models[@]}"}
+      - &record
+        name: record the commit and the runner beside the results
+        if: always()
+        run: |
+          mkdir -p "$F0/out"
+          cp "$F0/record/"* "$F0/out/"
+          { lscpu | grep -E '^(Model name|CPU\(s\))'; grep MemTotal /proc/meminfo; } > "$F0/out/runner.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: f0-result-${{ matrix.id }}
+          path: |
+            ${{ runner.temp }}/f0/out
+            !${{ runner.temp }}/f0/out/**/*.olean
+          if-no-files-found: error
+          overwrite: true
+
+  # The shares of the pieces of the heavy targets.
+  pieces:
+    needs: [build, prepare]
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.pieces != '[]'"
+    name: pieces (${{ matrix.id }} ${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.pieces) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/f0-lean
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: f0-prepared-${{ matrix.id }}
+          path: ${{ runner.temp }}/f0/prepared
+      - name: check this share of the pieces
+        working-directory: formal/experimental/f0/frontend/v11_sym
+        env:
+          NAME: ${{ matrix.name }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+        run: just hosted-pieces "$BUILD" "$F0/out" "$LEAN" "$DUMP" "$WRITER" "$NAME" "$F0/prepared" "$SHARD" "$SHARDS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: f0-pieces-${{ matrix.id }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/f0/out
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 5
+
+  # What joins the pieces of a heavy target, and the audit of its root.
+  assemble:
+    needs: [build, prepare, pieces]
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.split != '[]'"
+    name: assemble (${{ matrix.id }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.split) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/f0-lean
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: f0-prepared-${{ matrix.id }}
+          path: ${{ runner.temp }}/f0/prepared
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: f0-pieces-${{ matrix.id }}-*
+          path: ${{ runner.temp }}/f0/shares
+      - name: assemble and audit the proof
+        working-directory: formal/experimental/f0/frontend/v11_sym
+        env:
+          NAME: ${{ matrix.name }}
+        run: just hosted-assemble "$BUILD" "$F0/out" "$LEAN" "$DUMP" "$WRITER" "$NAME" "$F0/prepared" "$F0"/shares/*
+      - *record
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: f0-result-${{ matrix.id }}
+          path: |
+            ${{ runner.temp }}/f0/out
+            !${{ runner.temp }}/f0/out/**/*.olean
+          if-no-files-found: error
+          overwrite: true
+
+  # One table of the run, held to results.tsv. It fails if anything asked for is missing or differs.
+  summary:
+    needs: [build, prepare, prove, pieces, assemble]
+    if: "!cancelled() && needs.build.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: f0-{result,prepared,pieces}-*
+          path: ${{ runner.temp }}/found
+      - name: compare with the ledger
+        working-directory: formal/experimental/f0/frontend/v11_sym
+        run: |
+          status=0
+          just hosted-summary "$RUNNER_TEMP/found" "$RUNNER_TEMP/summary" || status=$?
+          cat "$RUNNER_TEMP/summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "commit $(git rev-parse HEAD)" > "$RUNNER_TEMP/summary/commit.txt"
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: f0-summary
+          path: ${{ runner.temp }}/summary
+          if-no-files-found: error
+          overwrite: true
+
+  scan-logs:
+    if: always()
+    needs: [build, prepare, prove, pieces, assemble, summary]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
