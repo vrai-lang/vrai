@@ -6,6 +6,16 @@ Tools and measurements for `ewd998::six` of [`open.tsv`](../open.tsv), which was
 Nothing here is part of a proof. `replay.py` runs the proof and audit of `../prove.py` with other options for the
 certificate writer, and `profile.py` reads its output or the artifacts of a hosted run. See the `justfile`.
 
+## Known invariants on one machine
+
+`just hosted <branch> cost` in the directory above replays every case of `bench.tsv` in one job, one process at a time, and leaves
+`work/bench.tsv` in the artifact `f0-result-cost`: predicates, pieces, leaves, CPU seconds by kind of module and peak memory.
+`just bench` here does the same with a build at hand. Run it before and after a change to the checker or the writer. Runners differ, so
+compare the cases of one run, or runs that name the same CPU in `runner.txt`.
+
+**It is an assisted benchmark.** A person or the search of `../synthesis` supplied every invariant, so none of it is automatic
+coverage. The shapes: a learned and a hand-written invariant for the same claim, numbers, sets, a quorum, a queue and a refinement map.
+
 ## Baseline
 
 Hosted runs of `ewd998::six` with `piece=450`, which the row had before:
