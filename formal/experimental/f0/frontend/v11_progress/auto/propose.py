@@ -215,8 +215,8 @@ class Auto(Progress):
         guessed = [None, *ranks(json.loads(self.request.graph), asks["owner"], asks["next"], self.policy.terms, self.policy.weights)]
         done: list[tuple[dict[str, Any], Guess]] = []
         try:
-            if not later and (said := self.attempt(budget, [])):
-                raise Open("safety", said)
+            if not later and (said := self.attempt(budget, [])) is not None:
+                raise Open("safety" if said else "writer", said or "the writer failed and said nothing")
             for d in later:
                 done.append((d, self.first(budget, d, done, guessed, clauses)))
             self.record.update(region="guessed", rank="guessed", helper="guessed")
