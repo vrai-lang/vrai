@@ -2,10 +2,10 @@
  "compiler": "leanprover/lean4:v4.37.0",
  "dispatch": {
   "cli/Release.lean": "cd74959ce8926687171a4d40d306e9c2c720ac0008e06efd07606ddde51933eb",
-  "cli/Report.lean": "1afa267f8b080024948fd6455cf42ea66f51e0b2c9d8ac54f74836c1865b7cd6",
-  "cli/Select.lean": "2158f5af2b941cb650e26a81f21bd40b0d4c1c22f27a15453755f5ca606294c0",
+  "cli/Report.lean": "60b2772ccbc3c5fe0556e82212221f61136877ee8b4381e8d85453fcdc183ab8",
+  "cli/Select.lean": "21e5cb1db5b391d895123e6f2946983fd9f2bef9da32314530b444ffc05dedac",
   "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
-  "cli/check.py": "a137df6c1dd5376b551e657bdd9a895d9b58a6172e21ab2409e962f00e4517cc"
+  "cli/check.py": "175c5211be962360eeeddb25bada850fd41e4072ccf3a71d4b6dcd15179dc3eb"
  },
  "excluded": {
   "constants and namespaces": [
