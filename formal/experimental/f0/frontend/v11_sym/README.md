@@ -290,7 +290,7 @@ theorem. `single` has one bit for each number of the state with a range, in the 
 `drawn=1` an integer from a domain that is not the range of a key is one new cell. `images` is `span` for the images of a refinement. `each` is the least number of theorems in a process: neighbours share one while their parts of the
 certificate have at most `GROUP` nodes together, and a group that reaches the memory limit is checked again piece by piece. `cap` is the most values that a cell lists: a set with
 more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
-may add, and 0 without it. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
+may add, and 0 without it. `tests=N` gives a cell with 3 to N values a mark for each value that the source names, and these do not count for `marks`. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
 clause of an invariant of the model is tried in up to N cases, and the writer first asks what the hypotheses
 answer, which makes the answers facts. `sets=1` follows the starts by kinds of element.
 

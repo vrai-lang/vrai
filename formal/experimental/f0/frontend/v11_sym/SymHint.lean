@@ -2018,8 +2018,8 @@ def testing (p : Prog) (sk : Skeleton) (most : Nat) : List Dom :=
 them. A conjunct that holds in every state of the skeleton is left out. -/
 def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks tests : Nat) : Hint × List String × List (Nat × Nat) := Id.run do
   let truth := fun (e : Core) (c : Cube) => (sev q.prog c budget [shape] e).bind (Sv.truth c)
-  let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0]))
-    ⟨sk.doms.toList ++ testing p.prog sk tests, sk.facts.toList⟩
+  let own := sk.doms.toList ++ testing p.prog sk tests
+  let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0])) ⟨own, sk.facts.toList⟩
   let mut funcs := q.prog.funcs
   let mut preds := []
   let mut labels := []
@@ -2031,7 +2031,7 @@ def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks tests : Nat) : Hi
       if seen.contains text then continue
       seen := text :: seen
       let ev := truth e
-      cube := marking (marks - (cube.doms.length - sk.doms.size)) [ev] cube
+      cube := marking (marks - (cube.doms.length - own.length)) [ev] cube
       match bounds cube ev with
       | some [] => pure ()
       | some fs => cube := { cube with facts := cube.facts ++ fs }
@@ -2042,7 +2042,7 @@ def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks tests : Nat) : Hi
         funcs := funcs ++ [e]
   -- What the model itself asserts has to follow, so its own counts need their marks too.
   let owed := p.invariants.map fun f => fun (c : Cube) => (sev p.prog c budget [shape] (.call f [.var 0])).bind (Sv.truth c)
-  cube := marking (marks - (cube.doms.length - sk.doms.size)) owed cube
+  cube := marking (marks - (cube.doms.length - own.length)) owed cube
   ({ shape, cube, q := { q.prog with funcs }, preds }, labels, from_)
 
 def stubOf (g : Graph) (m : String) : IO Context :=

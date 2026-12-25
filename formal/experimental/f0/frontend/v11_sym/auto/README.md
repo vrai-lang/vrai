@@ -96,6 +96,20 @@ In the receipt, `numbers` says how many are whole and how many are listed, with 
 `cases` says for each phase whether numbers stayed `whole`, were `compared`, or were split into `values`. `strategy.json` has both for
 each number. Rankings are tried only in the way in which the safety proof was found. A range of two values has nothing between them, so there a comparison leaves single values too.
 
+## The rule for tests
+
+A part of the state that is no number, such as `verdict: Open | Passed | Failed`, has its values listed. A question like
+`verdict == Open` then used to give a case to each value, and in the case for `Passed` the invariant can fix the rest of the state.
+Now a part with 3 to `tests` values has a mark for each value that the source names. The question has two cases, the value and all
+others together. A `match` still needs each value.
+
+| Model of `development/` | Audit for general proofs before | After |
+|---|---|---|
+| `committee::six` | enumerated: branches of the step property fix the state | general |
+| `lease::six` | enumerated, five kinds of reason | enumerated, one: the numbers that the source picks are tried one by one |
+
+No model of `spock/` became general by this. The blind pair was run before this rule, so it says nothing about it.
+
 ## The rule for bounds
 
 An `Int` is a checked 64-bit integer, so a step from a state that no run reaches can overflow, and a proof needs a bound. Take the
@@ -162,5 +176,6 @@ requests, one job for each. PATH is from the root of the repository. An open req
 shortcut for one name would show; that a number has its values listed only where the proof needs it (`numbers`); that a broken step property or refinement is left out of the claim; and that weak, foreign and
 overclaimed proposals prove nothing. `kernel` hands the certificate of one model to the kernel for a broken one, without the writer.
 `partial` proves models from a sample of 40 states that is known not to have all of them. `environment` sets `SAMPLE` and `JOBS`,
-`spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away. `settles` proves the models of `development/` and finds the violations of its broken ones.
+`spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away. `tested` proves
+`committee::six` with and without the marks of the rule for tests, and only the first may be general. `settles` proves the models of `development/` and finds the violations of its broken ones.
 These were written for this lane, so that they settle is no evidence of coverage.

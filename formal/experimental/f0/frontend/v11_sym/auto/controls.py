@@ -8,6 +8,7 @@ import csv
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -288,8 +289,31 @@ def unaudited(b: Bench) -> None:
          f"a ranking without its audit: {r['outcome']}, {r['detail']}")
 
 
+def tested(b: Bench) -> None:
+    """A test for one value of a part gives two cases and not one for each value. The audit for general proofs sees that."""
+    plain, made = propose.prover, []
+
+    def prover(proposal: Proposal, request: Request) -> type:
+        class Kept(plain(proposal, request)):  # type: ignore[misc]
+            def __init__(self, *args: Any, **more: Any) -> None:
+                super().__init__(*args, **more)
+                made.append(self)
+        return Kept
+
+    request = Request(graph_of(b.paths["dump"], MODELS / "committee.spock"), "six")
+    with mock.patch.object(propose, "prover", prover):
+        need(attempt(request, b.paths, "two_cases")["outcome"] == "safe", "committee::six has a proof")
+        honest = Proposal(**json.loads((b.paths["out"] / "two_cases/proposal.json").read_text()))
+        each = Proposal(**{**honest.__dict__, "options": [x for x in honest.options if not x.startswith("tests=")]})
+        need(final(request, each, b.paths, b.paths["out"] / "each_value")[0]["outcome"] == "safe",
+             "with a case for each value it has a proof too")
+    audits = runpy.run_path(str(propose.SYM / "general.py"))["Audits"](b.paths)
+    found = [audits.report(model, "General", "Proof", "result")["verdict"] for model in made]
+    need(found == ["general", "enumerated"], f"two cases, and then a case for each value: {found}")
+
+
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, broken, forged, kernel, partial,
-                                                                  environment, spent, unaudited, settles)}
+                                                                  environment, spent, unaudited, tested, settles)}
 
 
 def main() -> None:
