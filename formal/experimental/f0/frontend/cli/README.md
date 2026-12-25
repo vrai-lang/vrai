@@ -581,7 +581,7 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   finite, another bound, and credit for a property that a refutation leaves open.
 * **Branching time.** The two models of the corpus that hold and the two that fail have their verdicts from the binary. Each operator
   has a small model where it holds and one where it fails, with the start, path or run that shows it. A way opened or closed and another
-  operator change the verdict. A request of `refines` holds beside a failure. An operator inside another, a bound and `possibly_fair` stay open.
+  operator change the verdict. An operator inside another, a bound and `possibly_fair` stay open.
 * **Forged receipts of those.** The kernel rejects missing or surplus numbers, a run that waits, starts elsewhere or passes the goal, and
   a failure in the form of another operator. The audit rejects another question, a count of states that is not the model's, and a missing part of a
   claim with all three kinds. The binary withholds the same, and credit for a property that is open.

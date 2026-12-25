@@ -2473,7 +2473,7 @@ print(json.dumps(result))
                 ("not_inevitable", 4, named("place", "Home", "Ring", back=0)), ("not_next", 4, dict(start=home_)),
                 ("not_both", 4, dict(start=home_)), ("no_way_to_stay", 3, dict(start=home_)),
                 ("dead_end", 2, named("place", "Home", "Road")), ("one_start_fails", 3, dict(start=town)),
-                ("no_other_town", 3, dict(start=town))]:
+                ("no_other_town", 3, dict(start=home_))]:
             assert fails(TOWNS, model, 5, count, "branching") == shows, model
 
         # One change to the source, under another name, and the answer is another one.
@@ -2503,27 +2503,6 @@ print(json.dumps(result))
                 ("unchecked", "init() -> State { State { step: Asked } }", "init() -> State { State { step: Granted } }", "past")]:
             first = run(self.mutate(f"{name}.spock", BESIDE, (old, new)), "all_three", "refuted", CONSENT, cwd=home)
             assert "branching" not in first and first[block]["properties"][2]["open"], first
-
-        # Beside one that fails every request of `refines` still holds. If a request fails, that is the claim.
-        text = """
-impl State {
-    fn at_three(self) -> Bool { self.x == 3 }
-    fn at_seven(self) -> Bool { self.x == 7 }
-    fn must_pass() -> Temporal { inevitably(State::at_three) }
-    fn can_leave() -> Temporal { possibly(State::at_seven) }
-}
-model passes { ..capped; properties = [State::must_pass]; }
-model leaves { ..capped; properties = [State::can_leave]; }
-model leaves_illegal { ..leaves; refines = [high::count via State::same]; }
-"""
-        low = self.variant("branching_maps", text)
-        full = run(low, "passes", "verified-full", cwd=home)
-        assert recalled(full) == ["branching"] and said_of(full) == ["selected"], full
-        bad = run(low, "leaves", "refuted", cwd=home)
-        assert recalled(bad) == ["branching"] and said_of(bad) == ["selected"] and bad["states"] == 5, bad
-        assert bad["scope"] == dict(omitted=[], constraints=[], pending=[]), bad
-        bad = run(low, "leaves_illegal", "refuted", CONSENT, cwd=home)
-        assert "refinementStep" in bad["failure"] and "branching" not in bad, bad
 
         # No credit for a form that has no meaning here.
         for name, form in [("nested", "always_branch(possibly(State::parked))"), ("bounded", "within(1) { possibly(State::parked) }"),
@@ -2568,8 +2547,8 @@ model leaves_illegal { ..leaves; refines = [high::count via State::same]; }
         # Credit for the one that a refutation leaves open, and for the one that has no meaning.
         decided = f"[e.update(open=False) for e in {said}['properties']]"
         self.tampered("branching, all as decided", decided, "property scope drift", BESIDE, "last_fails")
-        self.tampered("branching, the nested one", decided + "; result['scope']['omitted'] = []; result['status'] = 'verified-full'",
-                      claim, BESIDE, "one_open")
+        self.tampered("branching, the nested one", decided + "; del result['scope']; result['status'] = 'verified-full'", claim,
+                       BESIDE, "one_open")
         self.tampered("branching, without the older one", f"del {said}['properties'][0]", claim, BESIDE, "all_three")
         self.tampered("branching as the past", f"result['past'] = result.pop('branching'); "
                       "result['receipt']['statement'] = 'PastStatementV11.Claim'", claim, BESIDE, "all_three")

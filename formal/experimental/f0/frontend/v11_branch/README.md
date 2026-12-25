@@ -85,5 +85,8 @@ outcome, and the 3 of [`mixed.spock`](controls/mixed.spock). There one claim has
   turns it away.
 - These properties under a constraint or a symmetry, which the engine refuses as well. Under a fairness the engine has
   `possibly_fair` alone.
+- A source with `refines` or an import that names one of these operators, or one of the past. `V11Link` does not know the names and
+  refuses the whole model, its states too. No model of the corpus has both. The rule for a failure beside refinements is in place,
+  and only the tests of the binary have one.
 - Probability. Its operators need another meaning than this one: which choices are random is not in the set of steps.
 - A general proof. No result here holds for every size of a model.
