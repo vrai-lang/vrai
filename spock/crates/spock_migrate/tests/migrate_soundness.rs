@@ -503,15 +503,20 @@ fn kept_typeok_checks_a_record_field_set_and_a_sequence_domain() {
 fn a_cfg_override_replaces_the_operator_everywhere() {
     // `S <- SmallS` outside `TypeOK`: an invariant, a quantifier, an initial domain, a next
     // domain and a guard must all read `SmallS`, which is `{0, 2}`.
-    let cfg = "CONSTANT S <- SmallS\nSPECIFICATION Spec\nINVARIANT Inv\n";
-    for (case, inv, init, next, expected) in [
-        ("invariant", "x \\in S", "x = 1", "x' = x", "violated"),
-        ("quantifier", "\\A s \\in S : x # s + 1", "x = 2", "x' = x", "ok"),
-        ("initial domain", "x # 1", "x \\in S", "x' = x", "ok"),
-        ("next domain", "x # 1", "x = 0", "x' \\in S", "ok"),
-        // `1` is not in `SmallS`, so the guard never holds.
-        ("guard", "x # 9", "x = 1", "x \\in S /\\ x' = 9", "deadlock"),
-    ] {
+    // `S = {0, 2}` gives the same set as a value.
+    let replaced = "CONSTANT S <- SmallS\nSPECIFICATION Spec\nINVARIANT Inv\n";
+    let valued = "CONSTANT S = {0, 2}\nSPECIFICATION Spec\nINVARIANT Inv\n";
+    for (cfg, (case, inv, init, next, expected)) in [replaced, valued].into_iter().flat_map(|cfg| {
+        [
+            ("invariant", "x \\in S", "x = 1", "x' = x", "violated"),
+            ("quantifier", "\\A s \\in S : x # s + 1", "x = 2", "x' = x", "ok"),
+            ("initial domain", "x # 1", "x \\in S", "x' = x", "ok"),
+            ("next domain", "x # 1", "x = 0", "x' \\in S", "ok"),
+            // `1` is not in `SmallS`, so the guard never holds.
+            ("guard", "x # 9", "x = 1", "x \\in S /\\ x' = 9", "deadlock"),
+        ]
+        .map(|row| (cfg, row))
+    }) {
         let tla = format!(
             "---- MODULE Override ----\nEXTENDS Integers\nVARIABLE x\n\nS == 0..3\n\
              SmallS == {{0, 2}}\nInv == {inv}\nInit == {init}\nNext == {next}\n\
@@ -580,4 +585,211 @@ fn a_cfg_override_replaces_an_action_and_still_bounds_the_states_it_reaches() {
             );
         }
     }
+}
+
+#[test]
+fn typeok_is_checked_against_a_cfg_value_not_the_operator_it_replaces() {
+    // `S = {0, 2}`: TLC reads that value wherever the module says `S`.
+    let cfg = "CONSTANT S = {0, 2}\nSPECIFICATION Spec\nINVARIANT TypeOK\n";
+    let s = "S == 0..3";
+    let mut failures = frozen_failures(
+        cfg,
+        &[
+            ("member", s, "x \\in S", "2", "1"),
+            ("range extended", s, "x \\in S \\cup {4}", "4", "1"),
+            ("subset", s, "x \\subseteq S", "{2}", "{1}"),
+            ("powerset", s, "x \\in SUBSET S", "{2}", "{1}"),
+            (
+                "function",
+                s,
+                "x \\in [{1, 2} -> S]",
+                "[k \\in {1, 2} |-> 2]",
+                "[k \\in {1, 2} |-> 1]",
+            ),
+            ("record", s, "x \\in [a: S]", "[a |-> 2]", "[a |-> 1]"),
+            ("sequence", s, "x \\in Seq(S)", "<<2>>", "<<1>>"),
+            ("named alias", "S == 0..3\nT == S", "x \\in T", "2", "1"),
+            ("negated", s, "x \\notin S", "1", "2"),
+        ],
+    );
+    failures.extend(frozen_failures(
+        "CONSTANT S = 1\nSPECIFICATION Spec\nINVARIANT TypeOK\n",
+        &[("bound", "S == 3", "x \\in 0..S", "1", "2")],
+    ));
+    // A model value given to a `CHOOSE` outside a set stays the value outside that set.
+    failures.extend(frozen_failures(
+        "CONSTANT None = None\nSPECIFICATION Spec\nINVARIANT TypeOK\n",
+        &[(
+            "sentinel",
+            "V == {0, 1}\nNone == CHOOSE v : v \\notin V",
+            "x \\in V \\cup {None}",
+            "None",
+            "2",
+        )],
+    ));
+    // `S <- C`, where `C` is a constant the `.cfg` gives a value.
+    failures.extend(frozen_failures(
+        "CONSTANT C = {0, 2}\nCONSTANT S <- C\nSPECIFICATION Spec\nINVARIANT TypeOK\n",
+        &[
+            ("constant override", "CONSTANT C\nS == 0..3", "x \\in S", "2", "1"),
+            (
+                "constant override, record",
+                "CONSTANT C\nS == 0..3",
+                "x \\in [a: S]",
+                "[a |-> 2]",
+                "[a |-> 1]",
+            ),
+        ],
+    ));
+    // An operator with parameters is replaced as a whole too.
+    failures.extend(frozen_failures(
+        "CONSTANT S <- SmallS\nSPECIFICATION Spec\nINVARIANT TypeOK\n",
+        &[("parameterized", "S(n) == 0..n\nSmallS(n) == {0, 2}", "x \\in S(3)", "2", "1")],
+    ));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn an_override_written_in_terms_of_what_it_replaces_is_refused() {
+    // TLC would not finish evaluating it, and keeping the old definition would check the model
+    // against a set the `.cfg` replaced.
+    for helpers in ["T == S \\ {1}", "T == Helper\nHelper == S \\ {1}"] {
+        let tla = format!(
+            "---- MODULE Loop ----\nEXTENDS Integers\nVARIABLE x\n\nS == 0..3\n{helpers}\n\
+             TypeOK == x \\in S\nInit == x = 2\nNext == x' = x\nSpec == Init /\\ [][Next]_x\n====\n"
+        );
+        let cfg = "CONSTANT S <- T\nSPECIFICATION Spec\nINVARIANT TypeOK\n";
+        let refused = migrate_str(&tla, Some(cfg), &MigrateOptions::default());
+        assert!(
+            refused.is_err_and(|err| err.contains("written in terms of `S`")),
+            "{helpers} must be refused"
+        );
+    }
+    // Nor can a replacement that takes other arguments stand in for an operator.
+    let tla = "---- MODULE Arity ----\nEXTENDS Integers\nVARIABLE x\n\nS(n) == 0..n\nT == {0}\n\
+               TypeOK == x \\in S(3)\nInit == x = 2\nNext == x' = x\nSpec == Init /\\ [][Next]_x\n====\n";
+    let cfg = "CONSTANT S <- T\nSPECIFICATION Spec\nINVARIANT TypeOK\n";
+    let refused = migrate_str(tla, Some(cfg), &MigrateOptions::default());
+    assert!(refused.is_err_and(|err| err.contains("not an operator of 1 arguments")));
+}
+
+#[test]
+fn membership_guard_does_not_narrow_through_a_set_defined_later() {
+    // The guard is read before the set it names, so the set's elements have no type yet.
+    let sets = [
+        "{s \\in Seats : s > 0}",
+        "Seats \\ {0}",
+        "Seats \\ {0} \\cup {1}",
+        "UNION {Seats \\ {0}}",
+        "IF TRUE THEN Seats \\ {0} ELSE {}",
+        "Above(0)",
+    ];
+    let mut failures = Vec::new();
+    for set in sets {
+        for negated in [false, true] {
+            let op = if negated { "\\notin" } else { "\\in" };
+            let next = |test: &str| {
+                if negated {
+                    format!(
+                        "Next == \\/ {test} /\\ owner' = 0\n        \\/ owner = 0 /\\ owner' = 5"
+                    )
+                } else {
+                    format!(
+                        "Next == \\/ {test} /\\ owner' = 5\n        \\/ owner = 5 /\\ owner' = 1"
+                    )
+                }
+            };
+            let active = format!("Above(n) == {{s \\in Seats : s > n}}\nActiveSeats == {set}");
+            let init = "Init == owner = 5";
+            for (order, defs) in [
+                (
+                    "Next first",
+                    format!("{}\n{active}\n{init}", next(&format!("owner {op} ActiveSeats"))),
+                ),
+                (
+                    "helper first",
+                    format!("Guard == owner {op} ActiveSeats\n{active}\n{init}\n{}", next("Guard")),
+                ),
+                (
+                    "parameter",
+                    format!(
+                        "Free(who) == who {op} ActiveSeats\n{active}\n{init}\n{}",
+                        next("Free(owner)")
+                    ),
+                ),
+                (
+                    "set first",
+                    format!("{active}\n{init}\n{}", next(&format!("owner {op} ActiveSeats"))),
+                ),
+            ] {
+                let tla = format!(
+                    "---- MODULE Later ----\nEXTENDS Integers\nVARIABLE owner\n\n\
+                     Seats == 0..2\n{defs}\nSpec == Init /\\ [][Next]_owner\n====\n"
+                );
+                for optimize in [true, false] {
+                    let case = format!("{set} negated={negated} {order} optimize={optimize}");
+                    let opts = MigrateOptions { optimize, ..MigrateOptions::default() };
+                    let res = migrate_str(&tla, Some("SPECIFICATION Spec\n"), &opts)
+                        .expect("Later.tla must migrate");
+                    if !res.typecheck_errors.is_empty() {
+                        failures.push(format!("{case}: {:?}", res.typecheck_errors));
+                        continue;
+                    }
+                    let report = check_migrated("later.spock", &res.code);
+                    if report.outcome != Outcome::Ok || report.distinct != 2 {
+                        failures.push(format!("{case}: {:.100?}", report.outcome));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn membership_guard_does_not_narrow_through_a_compound_set() {
+    // The set's integer bounds sit inside another type, whether or not it has a name.
+    let mut failures = Vec::new();
+    for (case, init, guard, other) in [
+        ("subset", "{5}", "owner \\in SUBSET Seats", "{1}"),
+        ("sentinel union", "5", "owner \\in Seats \\cup {NoSeat}", "1"),
+        ("named sentinel union", "5", "owner \\in ActiveSeats \\cup {NoSeat}", "1"),
+        (
+            "function set",
+            "[i \\in {1, 2} |-> 5]",
+            "owner \\in [{1, 2} -> Seats]",
+            "[i \\in {1, 2} |-> 1]",
+        ),
+        ("sequence set", "<<5>>", "owner \\in Seq(Seats)", "<<1>>"),
+        ("tuple", "5", "<<owner, 0>> \\in Seats \\X Seats", "1"),
+        ("record", "5", "[s |-> owner] \\in [s : Seats]", "1"),
+        (
+            "function value",
+            "[i \\in {1, 2} |-> 5]",
+            "owner[1] \\in ActiveSeats",
+            "[i \\in {1, 2} |-> 1]",
+        ),
+        ("quantified element", "{5}", "\\E o \\in owner : o \\in ActiveSeats", "{1}"),
+    ] {
+        let tla = format!(
+            "---- MODULE Compound ----\nEXTENDS Integers, Sequences\nVARIABLE owner\n\n\
+             Seats == 0..2\nNoSeat == CHOOSE v : v \\notin Seats\nActiveSeats == Seats \\ {{0}}\n\
+             Init == owner = {init}\nNext == \\/ {guard} /\\ owner' = {init}\n        \
+             \\/ owner = {init} /\\ owner' = {other}\nSpec == Init /\\ [][Next]_owner\n====\n"
+        );
+        for optimize in [true, false] {
+            let opts = MigrateOptions { optimize, ..MigrateOptions::default() };
+            let res = migrate_str(&tla, Some("SPECIFICATION Spec\n"), &opts)
+                .expect("Compound.tla must migrate");
+            if !res.typecheck_errors.is_empty() {
+                failures.push(format!("{case} optimize={optimize}: {:?}", res.typecheck_errors));
+                continue;
+            }
+            let report = check_migrated("compound.spock", &res.code);
+            if report.outcome != Outcome::Ok || report.distinct != 2 {
+                failures.push(format!("{case} optimize={optimize}: {:.100?}", report.outcome));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
