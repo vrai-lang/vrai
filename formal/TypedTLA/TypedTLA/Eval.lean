@@ -76,8 +76,9 @@ compiled form of each function that can list that many ends the process, and no 
 printed. Whenever it returns, it returns what the function says: the definitions, which the
 kernel and the proofs see, have no limit. -/
 
-/-- The most elements compiled code lists in one set, or in the values of one comprehension:
-spock's `MAX_ELEMENTS` (`spock_engine/src/rt.rs`), which is also `SpockIR.maxElements`. -/
+/-- The most elements compiled code lists for one set or comprehension, counting the members of
+each collection it holds: spock's `MAX_ELEMENTS` (`spock_engine/src/rt.rs`), which is also
+`SpockIR.maxElements`. -/
 def maxListed : Nat := 2 ^ 24
 
 private def refuse {α : Type} (what : String) : IO α := do
@@ -392,9 +393,10 @@ theorem mem_sublistsBySize {ys xs : List Val} : ys ∈ sublistsBySize xs ↔ ys.
   simp only [sublistsBySize, List.mem_flatMap, List.mem_range, mem_sublistsLen]
   exact ⟨fun ⟨_, _, h, _⟩ => h, fun h => ⟨ys.length, Nat.lt_succ_of_le h.length_le, h, rfl⟩⟩
 
-/-- What `powersetVals` runs as. spock stops sooner, at 20 elements. -/
+/-- What `powersetVals` runs as. It counts each subset and each member of one, `(n + 2) 2^(n-1)`
+for `n` elements, so it stops above 20 elements, as spock does. -/
 private unsafe def powersetValsBounded (xs : List Val) : List Val :=
-  if maxListed < 2 ^ min xs.length 25 then
+  if maxListed < (xs.length + 2) * 2 ^ min xs.length 25 / 2 then
     refused s!"the set of subsets of a set of {xs.length} elements"
   else canonSet ((sublistsBySize xs).map Val.set)
 
@@ -436,10 +438,10 @@ theorem mem_mapRows {vs : List Val} : ∀ {ks : List Val} {es : List (Val × Val
         exact ⟨v, hr _ List.mem_cons_self, rest,
           ⟨hk, fun q hq => hr q (List.mem_cons_of_mem _ hq)⟩, rfl⟩
 
-/-- What `mapsVals` runs as. -/
+/-- What `mapsVals` runs as. It counts the entries of the maps, `|ks| * |vs| ^ |ks|`, the power not
+counted past the limit. -/
 private unsafe def mapsValsBounded (ks vs : List Val) : List Val :=
-  -- `|vs| ^ |ks|`, not counted past the limit.
-  if maxListed < ks.foldl (fun n _ => min (n * vs.length) (maxListed + 1)) 1 then
+  if maxListed < max 1 ks.length * ks.foldl (fun n _ => min (n * vs.length) (maxListed + 1)) 1 then
     refused "the set of maps between two sets"
   else canonSet ((mapRows ks vs).map Val.map)
 

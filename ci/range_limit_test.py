@@ -69,10 +69,11 @@ SHORT = {"type_bound_short": type_bound(99_999), "expression_short": expression(
 UNLISTED = ("membership_max", program("Int", MAX, "0 in (0..=self.x)"))
 
 # A set built from sets, by the size of the state variable that makes it: (safe, short, past).
-# Each part of the short and the long ones is a range within the limit.
+# Each range in them is within the limit, and each `past` is at or just past the smallest size
+# that is refused, but for `union`, whose two parts must pass it together.
 BUILT = {
-    "subsets": ("{} in (0..self.x).subsets()", 10, 25),
-    "maps": ("maps(0..self.x, {true, false}).len() > 0", 10, 25),
+    "subsets": ("{} in (0..self.x).subsets()", 10, 21),
+    "maps": ("maps(0..self.x, {true, false}).len() > 0", 10, 20),
     "union": ("{0..self.x, 1..self.x + 1}.flatten().len() > 0", 1000, 2**23 + 1),
     "two_binders": ("{a * 5000 + b for a in 0..self.x, b in 0..4097}.len() > 0", 10, 4096),
     "map_of_sets": ("{i -> 0..self.x for i in 0..self.x}.len() > 0", 100, 4097),
