@@ -23,6 +23,7 @@ MODULES = (
     "ActionReader",
     "ScalarReaders",
     "ProgramRule",
+    "Producer",
     "Models",
     "Controls",
 )

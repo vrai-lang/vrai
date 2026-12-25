@@ -28,17 +28,17 @@ may call only methods declared before it, which is also what the producer accept
 | File | Contents |
 |---|---|
 | `ScalarReaders` | Three proved scalar readers and a union: the whole B1 scalar language with free helper calls (`core`), the same without calls and blocks but independent of B1 admission (`simple`), and the `%`, `&&` and two-integer membership rules of `../p2` (`extended`). |
-| `ProgramRule` | `Translates g m`: the producer issues a core model for the source model, and its transition is the source transition in every state of the declared types, reachable or not. `classified` gives it to every program that the B1 classifier admits. `produced` gives it to every program that `admit` admits and whose emitted transition is the one the rules read. `refused`: a core model that differs in one state is not a translation. |
+| `ProgramRule` | `Translates g m`: the producer issues a core model for the source model, and its transition is the source transition in every state of the declared types, reachable or not. `classified` gives it to every program that the B1 classifier admits. `translated`: every program that `admit` admits, in every layout of functions and methods that the producer can reach. `refused`: a core model that differs in one state is not a translation. |
+| `Producer` | `accepted g m` reads the requested source only: `admit` on its frame, and a file with one state, one `impl` and no type or constant. `emitted`: for every accepted source, every core model that the producer issues has the source transition. The proof follows the producer through its passes over functions, methods and helpers (`linked`), so no emitted term is computed or compared. |
 | `Models` | `die_hard`, `two_phase_handshake` and `hour_clock` from the exporter's output for the unchanged corpus files, and one changed guard for each of the first two, which is refused. |
 | `Controls` | `calls.spock`: nested calls, a repeated call, a fault beside four candidates, and a caller's local with the callee's name. Another order, a missing repetition and a removed fault are refused. A forward call and a recursive call are not admitted, also not by the producer. |
 
-`admit` reads only the loaded source frame. The equality between the emitted transition and
-the one the rules read is computed by the kernel for each program. A theorem that it holds
-for every admitted program is the next step, and then the check is `admit` alone.
+`emitted` does not say that the producer issues a core model. For each program in `Models` the
+kernel still runs the producer once to see that it does.
 
 ## Limits
 
-* `produced` is about the transition. The initial states and the predicates of a program
+* `emitted` is about the transition. The initial states and the predicates of a program
   outside the B1 classifier are not covered. For `die_hard`, `Production.Produced` covers them.
 * No model constants, draws, `if` between actions, call with arguments, or call whose
   result is bound. Remainder, `&&` and membership do not yet nest under a comparison or a sum.

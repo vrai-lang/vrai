@@ -1,4 +1,4 @@
-import ProgramRule
+import Producer
 import SurfaceQuote
 import ModelCheck
 
@@ -62,12 +62,11 @@ def handshake : Graph := graph% "handshake"
 def handshakeGuard : Graph := graph% "handshake_guard"
 
 def ctx : SourceSem.Ctx := ((ready handshake "mc").get (by decide +kernel)).1
-theorem admitted : (admit ctx).isSome = true := by decide +kernel
+theorem admitted : accepted handshake "mc" = true := by decide +kernel
 
-theorem two_phase_handshake : Translates handshake "mc" := by
-  let c := (Machine.produce handshake "mc").get (by decide +kernel)
-  exact ⟨ctx,_,loads (by decide +kernel),c,by rfl',
-    produced c admitted (by rfl')⟩
+theorem two_phase_handshake : Translates handshake "mc" :=
+  translates admitted (loads (by decide +kernel))
+    (c := (Machine.produce handshake "mc").get (by decide +kernel)) (by rfl')
 
 def otherCore := (Machine.produce handshakeGuard "mc").get (by decide +kernel)
 
@@ -79,17 +78,15 @@ theorem handshake_guard : ∃ ctx starts, SourceSem.load handshake "mc" = .ready
         (otherCore.model.evA (Pipeline.Model.env (value σ)) otherCore.model.next) := by
   let c := (Machine.produce handshake "mc").get (by decide +kernel)
   have good := ints (cs := columns ctx.frame.state) [0,0,0] (by decide +kernel)
-  exact ⟨ctx,_,loads (by decide +kernel),_,good,
-    refused (produced c admitted (by rfl') _ good) (by decide +kernel)⟩
+  have load := loads (g := handshake) (m := "mc") (by decide +kernel)
+  exact ⟨ctx,_,load,_,good,refused (emitted admitted load c _ good) (by decide +kernel)⟩
 
 -- A corpus file that needed no change to a rule, a reader or a proof.
 def clock : Graph := graph% "hour_clock"
-def clockCtx : SourceSem.Ctx := ((ready clock "hc").get (by decide +kernel)).1
 
-theorem hour_clock : Translates clock "hc" := by
-  let c := (Machine.produce clock "hc").get (by decide +kernel)
-  exact ⟨clockCtx,_,loads (by decide +kernel),c,by rfl',
-    produced c (by decide +kernel) (by rfl')⟩
+theorem hour_clock : Translates clock "hc" :=
+  translates (by decide +kernel) (loads (by decide +kernel))
+    (c := (Machine.produce clock "hc").get (by decide +kernel)) (by rfl')
 
 #print axioms hour_clock
 #print axioms die_hard
