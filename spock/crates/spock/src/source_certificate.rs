@@ -986,6 +986,12 @@ impl Model {
         asks(&self.program.model.properties[property].formula)
     }
 
+    /// Whether the reader of the older properties can say this of one. It decides only those it selects, and it has no
+    /// meaning for the past or a deadline.
+    fn older(&self, property: usize, standing: &Judging, open: bool) -> bool {
+        open || *standing == Judging::Selected && self.asks(property).is_none()
+    }
+
     /// [`Model::asking`] with one property besides, under the fairness of the model.
     fn asking_property(&self, covered: &[usize], property: usize) -> spock_ir::Program {
         let mut program = self.asking(covered);
@@ -1812,12 +1818,13 @@ fn judged(
     };
     anyhow::ensure!(temporal.request == sent, "stale temporal receipt");
     let Some(heard) = heard else { anyhow::bail!("property drift") };
-    let entries = &temporal.properties;
-    let listed = entries.len() == heard.words.len()
-        && entries.iter().enumerate().all(|(i, entry)| {
+    let (entries, properties) = (&temporal.properties, model.properties());
+    let listed = entries.len() == properties.len()
+        && entries.len() == heard.words.len()
+        && entries.iter().zip(&properties).enumerate().all(|(i, (entry, property))| {
             entry.index == i
                 && entry.position == entries[0].position
-                && (entry.open || entry.standing == Judging::Selected)
+                && model.older(*property, &entry.standing, entry.open)
         });
     let decided: Vec<&Property> = entries.iter().filter(|entry| !entry.open).collect();
     anyhow::ensure!(listed && !decided.is_empty(), "property drift");
@@ -1888,7 +1895,7 @@ fn recalled(
                     model.asks(*property) == Some(asks)
                         && matches!(entry.standing, Judging::Unsupported(_))
                 }
-                None => entry.open || entry.standing == Judging::Selected,
+                None => model.older(*property, &entry.standing, entry.open),
             };
             entry.index == i && entry.position == entries[0].position && read
         });
@@ -2039,11 +2046,12 @@ fn behaves(
     anyhow::ensure!(claimed.temporal.is_none() && claimed.fair.is_none(), "fairness drift");
     // Without any request there is no list of them. The lengths below notice one that is missing.
     let entries = claimed.refinements.unwrap_or_default();
-    let properties = all.properties.len() == model.properties().len()
-        && all.properties.iter().enumerate().all(|(i, entry)| {
+    let listed = model.properties();
+    let properties = all.properties.len() == listed.len()
+        && all.properties.iter().zip(&listed).enumerate().all(|(i, (entry, property))| {
             entry.index == i
                 && entry.position == all.properties[0].position
-                && (entry.open || entry.standing == Judging::Selected)
+                && model.older(*property, &entry.standing, entry.open)
         });
     let requests = all.requests.len() == model.requests.len()
         && all.requests.len() == entries.len()
@@ -3208,6 +3216,63 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         // The same claim for the model with the shorter deadline.
         let read = at("spock/examples/lease_deadline", "one_change");
         assert_eq!(forgotten(&good, &read, &heard).as_deref(), Some("property drift"));
+    }
+
+    /// `kept` has an older property, one of the past and a deadline, and all three hold.
+    #[test]
+    fn no_older_reader_decides_the_past_or_a_deadline() {
+        let read = at("formal/experimental/f0/frontend/v11_past/controls/mixed", "kept");
+        let heard = hear(&read).unwrap();
+        assert_eq!(heard.words, [Word::Holds; 3]);
+        let older = |index: usize, open: bool| json!({"position":5,"index":index,"standing":"selected","open":open});
+        let why = |part: &str, entries: serde_json::Value| {
+            let whole = entries.as_array().unwrap().iter().all(|entry| entry["open"] == false);
+            let mut said = json!({"status":"verified-full","engine":"finite","semantics":"v1.1"});
+            if !whole {
+                said["status"] = json!("verified-projected");
+                said["scope"] = json!({"omitted":[["properties",5]],"constraints":[],"pending":[]});
+            }
+            said[part] = json!({"request":"sent","properties":entries});
+            if part == "behavior" {
+                for list in ["requests", "fairness", "vacant", "views"] {
+                    said[part][list] = json!([]);
+                }
+            }
+            let result: Disposition = serde_json::from_value(said.clone()).unwrap();
+            forgotten(&said, &read, &heard).or_else(|| {
+                behaves(&result, &read, Some(&heard), None, "sent").err().map(|e| e.to_string())
+            })
+        };
+        let with = |mut entry: serde_json::Value, asks: serde_json::Value| {
+            entry["standing"] = json!({"unsupported":"temporal"});
+            entry["asks"] = asks;
+            entry
+        };
+        let past = with(older(1, false), json!("past"));
+        let deadline = with(older(2, false), json!({"within":2}));
+        assert_eq!(why("past", json!([older(0, false), past, deadline])), None);
+        // One of them as an older property beside the other, which is decided as it should be.
+        let drift = Some("property drift".to_string());
+        assert_eq!(why("past", json!([older(0, false), older(1, false), deadline])), drift);
+        assert_eq!(why("past", json!([older(0, false), past, older(2, false)])), drift);
+        // An older claim decides the first alone.
+        for part in ["temporal", "behavior"] {
+            assert_eq!(
+                why(part, json!([older(0, false), older(1, true), older(2, true)])),
+                None,
+                "{part}"
+            );
+            assert_eq!(
+                why(part, json!([older(0, false), older(1, false), older(2, true)])),
+                drift,
+                "{part}"
+            );
+            assert_eq!(
+                why(part, json!([older(0, false), older(1, true), older(2, false)])),
+                drift,
+                "{part}"
+            );
+        }
     }
 
     #[test]
