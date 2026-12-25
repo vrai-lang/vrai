@@ -54,6 +54,7 @@ jobs:
         id: plan
         working-directory: formal/experimental/f0/frontend/ledger
         run: |
+          set -euo pipefail
           just check
           just hosted-test
           (cd ../cli && just judge-test)

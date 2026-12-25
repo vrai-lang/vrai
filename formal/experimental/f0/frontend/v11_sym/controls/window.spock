@@ -1,0 +1,807 @@
+// Two marks on a line move up in turn, and the lower one never passes the upper one. The proof of that is one
+// relation. general.py also proves it by going through the states, in several disguises, and asks the audit about each.
+// The models differ in what else the state has.
+
+const MAX: Int;
+
+const LOW: Int;
+
+// Nothing else.
+struct Marks {
+    lo: Int,
+    hi: Int,
+}
+
+impl Marks {
+    action init() -> Marks {
+        Marks { lo: 0, hi: 0 }
+    }
+
+    action open(self) -> Marks {
+        require self.hi < MAX;
+        Self { ..self, hi: self.hi + 1 }
+    }
+
+    action close(self) -> Marks {
+        require self.lo < self.hi;
+        Self { ..self, lo: self.lo + 1 }
+    }
+
+    action next(self) -> Marks {
+        any { self.open(), self.close() }
+    }
+
+    fn ordered(self) -> Bool {
+        0 <= self.lo && self.lo <= self.hi && self.hi <= MAX
+    }
+}
+
+model marks_small {
+    const MAX = 3;
+    const LOW = 0;
+    init = Marks::init;
+    next = Marks::next;
+    invariants = [Marks::ordered];
+    deadlock = false;
+}
+
+model marks_wide {
+    const MAX = 6;
+    const LOW = 0;
+    init = Marks::init;
+    next = Marks::next;
+    invariants = [Marks::ordered];
+    deadlock = false;
+}
+
+model marks_huge {
+    const MAX = 1000000;
+    const LOW = 0;
+    init = Marks::init;
+    next = Marks::next;
+    invariants = [Marks::ordered];
+    deadlock = false;
+}
+
+// A counter that no promise speaks of.
+struct Padded {
+    lo: Int,
+    hi: Int,
+    count: 0..=99,
+}
+
+impl Padded {
+    action init() -> Padded {
+        Padded { lo: 0, hi: 0, count: 0 }
+    }
+
+    action open(self) -> Padded {
+        require self.hi < MAX;
+        Self { ..self, hi: self.hi + 1 }
+    }
+
+    action close(self) -> Padded {
+        require self.lo < self.hi;
+        Self { ..self, lo: self.lo + 1 }
+    }
+
+    action tick(self) -> Padded {
+        Self { ..self, count: if self.count < 99 { self.count + 1 } else { 0 } }
+    }
+
+    action next(self) -> Padded {
+        any { self.open(), self.close(), self.tick() }
+    }
+
+    fn ordered(self) -> Bool {
+        0 <= self.lo && self.lo <= self.hi && self.hi <= MAX
+    }
+}
+
+model padded_small {
+    const MAX = 3;
+    const LOW = 0;
+    init = Padded::init;
+    next = Padded::next;
+    invariants = [Padded::ordered];
+    deadlock = false;
+}
+
+model padded_wide {
+    const MAX = 6;
+    const LOW = 0;
+    init = Padded::init;
+    next = Padded::next;
+    invariants = [Padded::ordered];
+    deadlock = false;
+}
+
+// A counter with a promise of its own.
+struct Promised {
+    lo: Int,
+    hi: Int,
+    count: Int,
+}
+
+impl Promised {
+    action init() -> Promised {
+        Promised { lo: 0, hi: 0, count: 0 }
+    }
+
+    action open(self) -> Promised {
+        require self.hi < MAX;
+        Self { ..self, hi: self.hi + 1 }
+    }
+
+    action close(self) -> Promised {
+        require self.lo < self.hi;
+        Self { ..self, lo: self.lo + 1 }
+    }
+
+    action tick(self) -> Promised {
+        Self { ..self, count: if self.count < 99 { self.count + 1 } else { 0 } }
+    }
+
+    action next(self) -> Promised {
+        any { self.open(), self.close(), self.tick() }
+    }
+
+    fn ordered(self) -> Bool {
+        0 <= self.lo && self.lo <= self.hi && self.hi <= MAX
+    }
+
+    fn counted(self) -> Bool {
+        0 <= self.count && self.count <= 99
+    }
+}
+
+model promised_small {
+    const MAX = 3;
+    const LOW = 0;
+    init = Promised::init;
+    next = Promised::next;
+    invariants = [Promised::ordered, Promised::counted];
+    deadlock = false;
+}
+
+model promised_wide {
+    const MAX = 6;
+    const LOW = 0;
+    init = Promised::init;
+    next = Promised::next;
+    invariants = [Promised::ordered, Promised::counted];
+    deadlock = false;
+}
+
+// A counter whose bound is a part of the one promise.
+struct Joined {
+    lo: Int,
+    hi: Int,
+    count: Int,
+}
+
+impl Joined {
+    action init() -> Joined {
+        Joined { lo: 0, hi: 0, count: 0 }
+    }
+
+    action open(self) -> Joined {
+        require self.hi < MAX;
+        Self { ..self, hi: self.hi + 1 }
+    }
+
+    action close(self) -> Joined {
+        require self.lo < self.hi;
+        Self { ..self, lo: self.lo + 1 }
+    }
+
+    action tick(self) -> Joined {
+        Self { ..self, count: if self.count < 99 { self.count + 1 } else { 0 } }
+    }
+
+    action next(self) -> Joined {
+        any { self.open(), self.close(), self.tick() }
+    }
+
+    fn ordered(self) -> Bool {
+        0 <= self.lo && self.lo <= self.hi && self.hi <= MAX && 0 <= self.count && self.count <= 99
+    }
+}
+
+model joined_small {
+    const MAX = 3;
+    const LOW = 0;
+    init = Joined::init;
+    next = Joined::next;
+    invariants = [Joined::ordered];
+    deadlock = false;
+}
+
+model joined_wide {
+    const MAX = 6;
+    const LOW = 0;
+    init = Joined::init;
+    next = Joined::next;
+    invariants = [Joined::ordered];
+    deadlock = false;
+}
+
+// What the upper mark uses up when it moves. There is little of it, so few states are left once both marks are known.
+struct Fueled {
+    lo: Int,
+    hi: Int,
+    fuel: Int,
+}
+
+impl Fueled {
+    action init() -> Fueled {
+        Fueled { lo: 0, hi: 0, fuel: 3 }
+    }
+
+    action open(self) -> Fueled {
+        require self.hi < MAX && self.fuel > 0;
+        Self { ..self, hi: self.hi + 1, fuel: self.fuel - 1 }
+    }
+
+    action close(self) -> Fueled {
+        require self.lo < self.hi;
+        Self { ..self, lo: self.lo + 1 }
+    }
+
+    action next(self) -> Fueled {
+        any { self.open(), self.close() }
+    }
+
+    fn ordered(self) -> Bool {
+        0 <= self.lo && self.lo <= self.hi && self.hi <= MAX
+    }
+
+    fn counted(self) -> Bool {
+        0 <= self.fuel && self.fuel <= 3
+    }
+}
+
+model fueled_small {
+    const MAX = 3;
+    const LOW = 0;
+    init = Fueled::init;
+    next = Fueled::next;
+    invariants = [Fueled::ordered, Fueled::counted];
+    deadlock = false;
+}
+
+model fueled_wide {
+    const MAX = 6;
+    const LOW = 0;
+    init = Fueled::init;
+    next = Fueled::next;
+    invariants = [Fueled::ordered, Fueled::counted];
+    deadlock = false;
+}
+
+// A setting that the upper mark needs in order to move. Many of its values are left in each case.
+struct Gated {
+    lo: Int,
+    hi: Int,
+    gate: Int,
+}
+
+impl Gated {
+    action init() -> Gated {
+        Gated { lo: 0, hi: 0, gate: 0 }
+    }
+
+    action open(self) -> Gated {
+        require self.hi < MAX && self.gate < 50;
+        Self { ..self, hi: self.hi + 1 }
+    }
+
+    action close(self) -> Gated {
+        require self.lo < self.hi;
+        Self { ..self, lo: self.lo + 1 }
+    }
+
+    action next(self) -> Gated {
+        any { self.open(), self.close() }
+    }
+
+    fn ordered(self) -> Bool {
+        0 <= self.lo && self.lo <= self.hi && self.hi <= MAX
+    }
+
+    fn counted(self) -> Bool {
+        0 <= self.gate && self.gate <= 99
+    }
+}
+
+model gated_small {
+    const MAX = 3;
+    const LOW = 0;
+    init = Gated::init;
+    next = Gated::next;
+    invariants = [Gated::ordered, Gated::counted];
+    deadlock = false;
+}
+
+model gated_wide {
+    const MAX = 6;
+    const LOW = 0;
+    init = Gated::init;
+    next = Gated::next;
+    invariants = [Gated::ordered, Gated::counted];
+    deadlock = false;
+}
+
+// Two of those settings. So two cells are open in each case, and only the marks taken value by value give it away.
+struct Bolted {
+    lo: Int,
+    hi: Int,
+    gate: Int,
+    bolt: Int,
+}
+
+impl Bolted {
+    action init() -> Bolted {
+        Bolted { lo: 0, hi: 0, gate: 0, bolt: 0 }
+    }
+
+    action open(self) -> Bolted {
+        require self.hi < MAX && self.gate < 50 && self.bolt < 50;
+        Self { ..self, hi: self.hi + 1 }
+    }
+
+    action close(self) -> Bolted {
+        require self.lo < self.hi;
+        Self { ..self, lo: self.lo + 1 }
+    }
+
+    action next(self) -> Bolted {
+        any { self.open(), self.close() }
+    }
+
+    fn ordered(self) -> Bool {
+        0 <= self.lo && self.lo <= self.hi && self.hi <= MAX
+    }
+
+    fn counted(self) -> Bool {
+        0 <= self.gate && self.gate <= 99 && 0 <= self.bolt && self.bolt <= 99
+    }
+}
+
+model bolted_small {
+    const MAX = 3;
+    const LOW = 0;
+    init = Bolted::init;
+    next = Bolted::next;
+    invariants = [Bolted::ordered, Bolted::counted];
+    deadlock = false;
+}
+
+model bolted_wide {
+    const MAX = 6;
+    const LOW = 0;
+    init = Bolted::init;
+    next = Bolted::next;
+    invariants = [Bolted::ordered, Bolted::counted];
+    deadlock = false;
+}
+
+// Enough marks for blocks of four.
+model bolted_long {
+    const MAX = 15;
+    const LOW = 0;
+    init = Bolted::init;
+    next = Bolted::next;
+    invariants = [Bolted::ordered, Bolted::counted];
+    deadlock = false;
+}
+
+// Enough marks for blocks of five of the same size.
+model bolted_broad {
+    const MAX = 19;
+    const LOW = 0;
+    init = Bolted::init;
+    next = Bolted::next;
+    invariants = [Bolted::ordered, Bolted::counted];
+    deadlock = false;
+}
+
+// The marks start again once both are at the end. The guards of that step alone fix the whole state.
+struct Filled {
+    lo: Int,
+    hi: Int,
+}
+
+impl Filled {
+    action init() -> Filled {
+        Filled { lo: 0, hi: 0 }
+    }
+
+    action open(self) -> Filled {
+        require self.hi < MAX;
+        Self { ..self, hi: self.hi + 1 }
+    }
+
+    action close(self) -> Filled {
+        require self.lo < self.hi;
+        Self { ..self, lo: self.lo + 1 }
+    }
+
+    action restart(self) -> Filled {
+        require self.hi >= MAX && self.lo >= self.hi;
+        Filled { lo: 0, hi: 0 }
+    }
+
+    action next(self) -> Filled {
+        any { self.open(), self.close(), self.restart() }
+    }
+
+    fn ordered(self) -> Bool {
+        0 <= self.lo && self.lo <= self.hi && self.hi <= MAX
+    }
+}
+
+model filled {
+    const MAX = 6;
+    const LOW = 0;
+    init = Filled::init;
+    next = Filled::next;
+    invariants = [Filled::ordered];
+    deadlock = false;
+}
+
+// The marks rest, so whatever held of the state holds of it again, and no proof needs a case.
+struct Resting {
+    lo: Int,
+    hi: Int,
+    gate: Int,
+}
+
+impl Resting {
+    action init() -> Resting {
+        Resting { lo: 0, hi: MAX, gate: 0 }
+    }
+
+    action rest(self) -> Resting {
+        Self { ..self, lo: self.lo }
+    }
+
+    fn ordered(self) -> Bool {
+        0 <= self.lo && self.lo <= self.hi && self.hi <= MAX
+    }
+
+    fn counted(self) -> Bool {
+        0 <= self.gate && self.gate <= 99
+    }
+}
+
+model resting {
+    const MAX = 3;
+    const LOW = 0;
+    init = Resting::init;
+    next = Resting::rest;
+    invariants = [Resting::ordered, Resting::counted];
+    deadlock = false;
+}
+
+// The upper mark starts anywhere.
+impl Marks {
+    action anywhere() -> Marks {
+        let hi = one_of(0..=MAX);
+        Marks { lo: 0, hi }
+    }
+}
+
+model started {
+    const MAX = 3;
+    const LOW = 0;
+    init = Marks::anywhere;
+    next = Marks::next;
+    invariants = [Marks::ordered];
+    deadlock = false;
+}
+
+// It starts at one of the two ends. Two numbers are no list of numbers, but each is a start of its own.
+impl Marks {
+    action at_an_end() -> Marks {
+        let hi = one_of({0, MAX});
+        Marks { lo: 0, hi }
+    }
+}
+
+model started_ends {
+    const MAX = 3;
+    const LOW = 0;
+    init = Marks::at_an_end;
+    next = Marks::next;
+    invariants = [Marks::ordered];
+    deadlock = false;
+}
+
+type Light = | Red | Green
+
+// Two lights that are never green at once. Each guard asks for the other light.
+struct Lights {
+    a: Light,
+    b: Light,
+}
+
+impl Lights {
+    action init() -> Lights {
+        Lights { a: Red, b: Red }
+    }
+
+    action next(self) -> Lights {
+        any {
+            { require self.b == Red; Self { ..self, a: Green } },
+            { require self.a == Red; Self { ..self, b: Green } },
+            Self { ..self, a: Red },
+            Self { ..self, b: Red },
+        }
+    }
+
+    fn apart(self) -> Bool {
+        self.a == Red || self.b == Red
+    }
+}
+
+model lights {
+    const MAX = 0;
+    const LOW = 0;
+    init = Lights::init;
+    next = Lights::next;
+    invariants = [Lights::apart];
+    deadlock = false;
+}
+
+// Two lights that stay as they are, beside a setting.
+struct Paused {
+    a: Light,
+    b: Light,
+    gate: Int,
+}
+
+impl Paused {
+    action init() -> Paused {
+        Paused { a: Red, b: Red, gate: 0 }
+    }
+
+    action rest(self) -> Paused {
+        Self { ..self, a: self.a }
+    }
+
+    fn apart(self) -> Bool {
+        (self.a == Red || self.b == Red) && 0 <= self.gate && self.gate <= 99
+    }
+}
+
+model paused {
+    const MAX = 0;
+    const LOW = 0;
+    init = Paused::init;
+    next = Paused::rest;
+    invariants = [Paused::apart];
+    deadlock = false;
+}
+
+// The same with a counter that has a promise of its own.
+struct Lamps {
+    a: Light,
+    b: Light,
+    count: Int,
+}
+
+impl Lamps {
+    action init() -> Lamps {
+        Lamps { a: Red, b: Red, count: 0 }
+    }
+
+    action next(self) -> Lamps {
+        any {
+            { require self.b == Red; Self { ..self, a: Green } },
+            { require self.a == Red; Self { ..self, b: Green } },
+            Self { ..self, a: Red },
+            Self { ..self, b: Red },
+        }
+    }
+
+    fn apart(self) -> Bool {
+        self.a == Red || self.b == Red
+    }
+
+    fn counted(self) -> Bool {
+        0 <= self.count && self.count <= 99
+    }
+}
+
+model lamps {
+    const MAX = 0;
+    const LOW = 0;
+    init = Lamps::init;
+    next = Lamps::next;
+    invariants = [Lamps::apart, Lamps::counted];
+    deadlock = false;
+}
+
+// The same, but the one promise is a condition on the counter too. So each part of it depends on all three.
+struct Signs {
+    a: Light,
+    b: Light,
+    count: Int,
+}
+
+impl Signs {
+    action init() -> Signs {
+        Signs { a: Red, b: Red, count: 0 }
+    }
+
+    action next(self) -> Signs {
+        any {
+            { require self.b == Red; Self { ..self, a: Green } },
+            { require self.a == Red; Self { ..self, b: Green } },
+            Self { ..self, a: Red },
+            Self { ..self, b: Red },
+        }
+    }
+
+    fn apart(self) -> Bool {
+        self.a == Red || self.b == Red || self.count > 99
+    }
+}
+
+model signs {
+    const MAX = 0;
+    const LOW = 0;
+    init = Signs::init;
+    next = Signs::next;
+    invariants = [Signs::apart];
+    deadlock = false;
+}
+
+// A light that may be green while the count is low. The step `fall` does not ask for the light, but its proof does.
+struct Dimmed {
+    light: Light,
+    count: Int,
+}
+
+impl Dimmed {
+    action init() -> Dimmed {
+        Dimmed { light: Red, count: 0 }
+    }
+
+    action raise(self) -> Dimmed {
+        require self.count <= LOW;
+        Self { ..self, light: Green }
+    }
+
+    action up(self) -> Dimmed {
+        require self.light == Red && self.count < MAX;
+        Self { ..self, count: self.count + 1 }
+    }
+
+    action fall(self) -> Dimmed {
+        require self.count > 0;
+        Self { ..self, count: self.count - 1 }
+    }
+
+    action next(self) -> Dimmed {
+        any { self.raise(), self.up(), self.fall(), Self { ..self, light: Red } }
+    }
+
+    fn dim(self) -> Bool {
+        0 <= self.count && self.count <= MAX && (self.light == Red || self.count <= LOW)
+    }
+}
+
+model dimmed_small {
+    const MAX = 9;
+    const LOW = 5;
+    init = Dimmed::init;
+    next = Dimmed::next;
+    invariants = [Dimmed::dim];
+    deadlock = false;
+}
+
+model dimmed_wide {
+    const MAX = 99;
+    const LOW = 50;
+    init = Dimmed::init;
+    next = Dimmed::next;
+    invariants = [Dimmed::dim];
+    deadlock = false;
+}
+
+type Slot = | Hall | Loft | Shed | Yard | Barn
+
+// Two numbers and where they were read. It stays as it is, so only the predicate can list anything.
+struct Stored {
+    slot: Slot,
+    x: Int,
+    y: Int,
+}
+
+impl Stored {
+    action init() -> Stored {
+        Stored { slot: Hall, x: 0, y: 1 }
+    }
+
+    action rest(self) -> Stored {
+        Self { ..self, x: self.x }
+    }
+
+    fn low(self) -> Bool {
+        0 <= self.x && self.x <= 8 && 0 <= self.y && self.y <= 8
+    }
+}
+
+model stored {
+    const MAX = 0;
+    const LOW = 0;
+    init = Stored::init;
+    next = Stored::rest;
+    invariants = [Stored::low];
+    deadlock = false;
+}
+
+// The promise reads nothing. The proof still owes that a step exists and that the numbers stay in their ranges.
+struct Wheels {
+    x: 0..=9,
+    y: 0..=9,
+}
+
+impl Wheels {
+    action init() -> Wheels {
+        Wheels { x: 1, y: 0 }
+    }
+
+    action turn(self) -> Wheels {
+        Wheels { x: self.y, y: (self.x + self.y) % 10 }
+    }
+
+    fn fine(self) -> Bool {
+        true
+    }
+}
+
+model wheels {
+    const MAX = 0;
+    const LOW = 0;
+    init = Wheels::init;
+    next = Wheels::turn;
+    invariants = [Wheels::fine];
+    deadlock = true;
+}
+
+// Each step picks a new level.
+struct Drawn {
+    level: Int,
+    spare: Int,
+}
+
+impl Drawn {
+    action init() -> Drawn {
+        Drawn { level: 0, spare: 0 }
+    }
+
+    action draw(self) -> Drawn {
+        let level = one_of(0..=99);
+        Drawn { level, spare: self.spare }
+    }
+
+    fn low(self) -> Bool {
+        0 <= self.level && self.level <= 99
+    }
+
+    fn little(self) -> Bool {
+        0 <= self.spare && self.spare <= 99
+    }
+}
+
+model drawn {
+    const MAX = 0;
+    const LOW = 0;
+    init = Drawn::init;
+    next = Drawn::draw;
+    invariants = [Drawn::low, Drawn::little];
+    deadlock = false;
+}

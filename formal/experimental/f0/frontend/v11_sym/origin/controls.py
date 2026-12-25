@@ -27,20 +27,29 @@ from make import PYTHON, ROOT  # noqa: E402
 LEASE = "record:formal/experimental/f0/frontend/v11_sym/auto/development/lease.spock::six"
 BEANS = "record:spock/specs/coffee_can.spock::hundred_beans"  # its fairness and its properties are left out
 FIFO = "record:spock/specs/fifo.spock::three_messages"  # it has a constraint
+ORDER = "record:spock/examples/order_pipeline.spock::validated_orders"  # full and general, so its record holds
 LIGHTS = "record:formal/experimental/f0/frontend/v11_sym/origin/lights.spock::two"  # a list of states, found by the proposer
 HINT = SYM / "hints/coffee_can.spock"
-NO_FORM = "this commit has no audit of the form"
-# A native program in the place of the one that reads requests. It reads one file more, and then does the same as before.
-PEEK = r"""#include <stdio.h>
+LISTED = "the form is not general"
+# A native program in the place of the one that reads requests. It does one thing more, and then the same as before.
+OTHER = r"""#include <errno.h>
+#include <limits.h>
+#include <stdio.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
-  FILE *f = fopen(PEEK, "r");
-  if (!f || fgetc(f) == EOF) return 9;
-  fclose(f);
+  char here[PATH_MAX], mine[PATH_MAX + 16];
+  if (!getcwd(here, sizeof here)) return 7;
+  snprintf(mine, sizeof mine, "%s/peeked", here);
+  %s
   execv(REAL, argv);
   return 8;
 }
 """
+READS = 'FILE *f = fopen(FILE_, "r"); if (!f || fgetc(f) == EOF) return 9; fclose(f);'
+# It gives a hint a name in its own directory, from the checkout, where the log shows no whole path of it.
+LINKS = 'if (chdir(ROOT_) || (link(FILE_, mine) && errno != EEXIST) || chdir(here)) return 9; ' \
+        'FILE *f = fopen(mine, "r"); if (!f || fgetc(f) == EOF) return 9; fclose(f);'
+WRITES = 'FILE *f = fopen(FILE_, "w"); if (!f || fputs("kept", f) < 0) return 9; fclose(f);'
 COUNT = 0
 
 
@@ -124,7 +133,8 @@ def fields(b: Bench) -> None:
             ("pinned", "yes", "values were pinned"), ("scope", "projected", "scope is 'projected', and the root says 'full'"),
             ("constraints", ["x"], "constraints is ['x'], and the root says []"),
             ("audit_passed", False, "audit_passed is False, and the root says True"),
-            ("audit_passed", "true", "audit_passed has another type"), (FORM, "true", f"{FORM} has another type")):
+            ("audit_passed", "true", "audit_passed has another type"), (FORM, "true", f"{FORM} has another type"),
+            (FORM, None, f"{FORM} has another type")):
         b.changed(LEASE, lambda r, name=name, value=value: r.update({name: value}), f"{name} is {value!r}"[:60], why)
 
 
@@ -200,16 +210,15 @@ def scopes(b: Bench) -> None:
 
 
 def forms(b: Bench) -> None:
-    """What the audit of the form says, or that this commit has none."""
-    honest = b.said(LIGHTS)
-    if honest == NO_FORM:
-        for value in (True, False):
-            b.changed(LIGHTS, lambda r, value=value: r.update({FORM: value}), f"{FORM} is {value} without an audit",
-                      f"{FORM} is {value}, and the root says None")
-        print(f"NOT RUN\ta list of states that the proposer finds, and a record that holds: {NO_FORM}", flush=True)
-        return
-    need(honest == "the form is not general", f"a list of states that the proposer finds: {honest}")
+    """What the audit of the form says, and the one record that holds."""
+    b.refuses("a list of states that the proposer finds", LISTED, LIGHTS)
     b.changed(LIGHTS, lambda r: r.update({FORM: True}), "the same, called general", f"{FORM} is True, and the root says False")
+    honest = b.said(ORDER)
+    need(honest == "verified", f"a proof from the source alone that is full and general: {honest}")
+    kept = (b.place(ORDER) / "own/origin.json").read_bytes()
+    need((b.place(ORDER) / "verified.json").read_bytes() == kept, "what is verified is the record that the request left")
+    b.changed(ORDER, lambda r: r.update({FORM: False}), "the same, called a list", f"{FORM} is False, and the root says True")
+    need(not (b.place(ORDER) / "verified.json").exists(), "a record that is withheld leaves nothing behind")
 
 
 def tools(b: Bench) -> None:
@@ -223,21 +232,28 @@ def tools(b: Bench) -> None:
 
 
 def peeks(b: Bench) -> None:
-    """A native program that reads what no request may. The guard of the proposer does not see it, and the proof is good."""
+    """A native program that does what no request may. The guard of the proposer does not see it, and the proof is good."""
     real, kept = b.at / "native/request", b.at / "native/request.real"
     earlier = next((b.place(LEASE) / "own/run").rglob("cert.json"))
-    for at, what, path in (("hint", "a hint", HINT), ("table", "a table of models", SYM / "targets.tsv"),
-                           ("earlier", "the certificate of an earlier request", earlier)):
+    left = b.lean.parent.parent / "left_by_a_control.txt"  # a place that every request may read
+    for at, what, body, path, why in (
+            ("hint", "reads a hint", READS, HINT, f"opened {HINT}"),
+            ("table", "reads a table of models", READS, SYM / "targets.tsv", f"opened {SYM / 'targets.tsv'}"),
+            ("earlier", "reads the certificate of an earlier request", READS, earlier, f"opened {earlier}"),
+            ("link", "links a hint from the checkout", LINKS, HINT.relative_to(ROOT), "link of a path that is not known"),
+            ("write", "leaves a file for a later request", WRITES, left, f"wrote {left}")):
         other = Bench(b.at, b.out / f"peek_{at}", b.lean)
         real.rename(kept)
         try:
-            (b.out / "peek.c").write_text(PEEK)
-            subprocess.run(["cc", "-o", real, f'-DPEEK="{path}"', f'-DREAL="{kept}"', b.out / "peek.c"], check=True)
+            (b.out / "peek.c").write_text(OTHER.replace("%s\n", f"{body}\n"))
+            told = [f'-D{name}="{value}"' for name, value in (("FILE_", path), ("ROOT_", ROOT), ("REAL", kept))]
+            subprocess.run(["cc", "-o", real, *told, b.out / "peek.c"], check=True)
             record.take(b.at, b.lean, other.place(LIGHTS), LIGHTS)
         finally:
             kept.replace(real)
-        need((other.place(LIGHTS) / "own/origin.json").is_file(), f"a program that reads {what} does not stop the request")
-        other.refuses(f"a native program that reads {what}", f"trace: opened {path}", LIGHTS)
+            left.unlink(missing_ok=True)
+        need((other.place(LIGHTS) / "own/origin.json").is_file(), f"a program that {what} does not stop the request")
+        other.refuses(f"a native program that {what}", f"trace: {why}", LIGHTS)
 
 
 def traces(b: Bench) -> None:
@@ -267,7 +283,7 @@ def main() -> None:
     _build, out, lean, _dump = (Path(x).resolve() for x in sys.argv[1:5])
     out.mkdir(parents=True)
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
-    items = [LEASE, BEANS, FIFO, LIGHTS]
+    items = [LEASE, BEANS, FIFO, LIGHTS, ORDER]
     at = Path(tempfile.mkdtemp(prefix="origin-")).resolve() / "tools"
     with environment(RECEIPTS="off", RUN=" ".join(items), GITHUB_SHA=head, GITHUB_RUN_ID=os.environ.get("GITHUB_RUN_ID", "1"),
                      GITHUB_RUN_ATTEMPT=os.environ.get("GITHUB_RUN_ATTEMPT", "1")):
@@ -278,9 +294,9 @@ def main() -> None:
         first = {item: b.said(item) for item in items}
         for item, said in first.items():
             print(f"{said}\t{item}", flush=True)
-        need(first[LEASE] in ("verified", NO_FORM, "the form is not general"),
+        need(first[LEASE] in ("verified", LISTED),
              f"nothing but the form can withhold the first request: {first[LEASE]}")
-        for control in (fields, runs, proofs, scopes, forms, tools, traces, peeks):
+        for control in (fields, runs, proofs, scopes, tools, traces, peeks, forms):
             control(b)
         need({item: b.said(item) for item in items} == first,
              "everything was taken back, and the records say what they said before")

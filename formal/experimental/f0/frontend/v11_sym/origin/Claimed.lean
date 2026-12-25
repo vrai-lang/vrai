@@ -38,9 +38,16 @@ partial def listed (e : Expr) : MetaM (Array String) := do
   unless e.isAppOfArity ``List.cons 3 do throwError "the constraints are no list"
   return #[toString (← ppExpr e.appFn!.appArg!)] ++ (← listed e.appArg!)
 
+/-- What the ordinary audit asks of a root with this claim, as `prove.py` has it for the options of a proposal. -/
+def needsOf (kind : Name) (properties : Bool) : List Name :=
+  [`F0.V11.prepare, `F0.V11.readC, `F0.V11.Program.look] ++
+    if kind == `RefineStatementV11.Claim then refineNeeds ++ (if properties then edgeTable else [])
+    else if kind == `StepStatementV11.Claim then edgeNeeds
+    else [`SourceStatementV11.claim]
+
 /-- The kind of the claim, what it leaves out and what it assumes. It has to be about `graph` and `model`, which
 `audit.py` holds to the request, and its outcome has to be `safe`. -/
-def claimOf (root : Name) : MetaM Json := do
+def claimOf (root : Name) : MetaM (Json × List Name) := do
   let type := (← getConstInfo root).type.consumeMData
   let kind := type.getAppFn.constName?.getD .anonymous
   unless followed.contains kind do throwError "{kind} is no claim that is followed here"
@@ -51,16 +58,20 @@ def claimOf (root : Name) : MetaM Json := do
   unless out matches .str _ "safe" do throwError "the claim ends in {out}"
   let scope ← headOf (← arg `scope)
   let full := scope == ``SourceDraft.Scope.Full
-  return .mkObj [("kind", kind.toString), ("scope", if full then "full" else "projected"),
-    ("constraints", toJson (← listed (← arg `constraints)))]
+  let properties ← if kind == `SourceStatementV11.Claim then pure false else
+    (· != ``Option.none) <$> (arg `properties >>= headOf)
+  let needs := needsOf kind properties
+  return (.mkObj [("kind", kind.toString), ("scope", if full then "full" else "projected"),
+    ("constraints", toJson (← listed (← arg `constraints))), ("needs", toJson (needs.map (·.toString)))], needs)
 
 /-- The module of the proof is loaded and never imported, so no notation or macro of it is in force here. -/
-def auditOf (module root : Name) (needs : List Name) (file : String) : Inspect Unit := do
+def auditOf (module root : Name) (file : String) : Inspect Unit := do
   let here ← getEnv
   let env ← importModules (loadExts := false) #[{ module }, { module := `Claimed }] {}
   setEnv env
   try
-    logInfo m!"CLAIM {(← Elab.Command.liftTermElabM (claimOf root)).compress}"
+    let (claim, needs) ← Elab.Command.liftTermElabM (claimOf root)
+    logInfo m!"CLAIM {claim.compress}"
     auditSym root needs file
   finally setEnv here
 

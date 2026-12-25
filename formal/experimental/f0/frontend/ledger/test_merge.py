@@ -324,6 +324,15 @@ class Attempts(unittest.TestCase):
                              ("commit", "0" * 40)]:
             with self.subTest(column=column), self.assertRaises(SystemExit):
                 self.attempted(PLAIN, [earlier | {column: said}, second])
+        # A proof by induction that says less than the result is kept beside it. One that says more, or that
+        # refutes, is not.
+        weaker = earlier | dict(status="verified-projected", statement="S", reason="-", engine="induction")
+        self.attempted(PLAIN, [weaker, second])
+        for status, result in [("verified-full", "verified-projected"), ("refuted", "verified-full")]:
+            with self.subTest(status=status), self.assertRaises(SystemExit):
+                merge["attempted"](PLAIN, CLI[PLAIN] | dict(status=result), None,
+                                   [weaker | dict(status=status), second | dict(status=result, statement="-")],
+                                   corpus)
 
     def test_each_logged_attempt_is_a_row_and_only_the_last_has_the_costs_of_the_run(self) -> None:
         stage = dict(cpu_s=2.0, processes=1, peak_mb=9)

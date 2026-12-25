@@ -13,6 +13,7 @@ The rows are run and judged by cli/corpus.py, and their columns of the ledger ar
 """
 import csv
 import json
+from math import ceil
 import os
 import re
 import resource
@@ -38,10 +39,18 @@ Key = tuple[str, str]
 
 # The cap of the symbolic proofs: for each Lean process, and for the peak of every process of a row.
 LIMIT_MB = runpy.run_path(str(HERE.parent / "v11_sym/slots.py"))["MEMORY"]
+# A proof from a proposal stops at 600 CPU seconds (`PROOF_SECONDS` of `cli/check.py`). One that comes near may end
+# otherwise on a busier runner, so the summary names it.
+NEAR_SECONDS = 450
+# The same for the search of the proposer, which stops at 120 CPU seconds (`cli/induction.py`). The figure is of its
+# whole process.
+NEAR_DISCOVERY = 90
+# The digest of the proposer's policy in this tree, which every row has.
+POLICY = runpy.run_path(str(HERE.parent / "v11_sym/auto/policy.py"))["DIGEST"]
 SHARDS = 20  # leaves a third of the account's concurrent jobs to Gate
 NEW_MS = 30_000  # the weight of a model that corpus.tsv has no time for
 COLUMNS = ("entry model status ledger_cli cli_steps ledger_cli_steps cli_refines ledger_cli_refines states "
-           "reason wall_ms cpu_s peak_mb host_mb ordinary differs").split()
+           "reason wall_ms added_s cpu_s peak_mb host_mb ordinary differs policy").split()
 
 
 def head() -> str:
@@ -169,8 +178,8 @@ def library(home: Path) -> None:
     check = runpy.run_path(str(CLI / "check.py"))
     lean = check["compiler"]()
     lib = check["library"](lean)
-    if "writer" in check:  # a tree whose CLI compiles the certificate writer
-        check["writer"](lean, lib)
+    for named in check["WRITERS"]:
+        check["writer"](lean, lib, named)
     (home / "commit").write_text(head())
 
 
@@ -210,7 +219,7 @@ def shard(binary: Path, home: Path, out: Path, index: int) -> None:
             found = dict(entry=key[0], model=key[1], error=f"the run ended with {code}")
         else:
             found = json.loads(place.read_text())
-        place.write_text(json.dumps(found | dict(commit=commit) | ({} if used is None else dict(host_mb=used))))
+        place.write_text(json.dumps(found | dict(commit=commit, policy=POLICY) | ({} if used is None else dict(host_mb=used))))
         print(f"{at + 1}/{len(keys)} {named(key)} {time.monotonic() - started:.0f}s, {used} MB in use", flush=True)
 
 
@@ -220,6 +229,9 @@ def compared(module: dict[str, Any], key: Key, want: dict[str, str], run: dict[s
     record.update(entry=key[0], model=key[1], ledger_cli=want["cli"], ledger_cli_steps=want["cli_steps"],
                   ledger_cli_refines=want["cli_refines"])
     record["host_mb"] = run.get("host_mb", "-")
+    # The time of the attempt at a proof by induction, which is what it adds to the finite route.
+    if tried := [line["wall_s"] for line in run.get("attempts", []) if "wall_s" in line]:
+        record["added_s"] = round(sum(tried), 1)
     if "error" in run:
         record["status"] = "error"
         return record, [run["error"]]
@@ -247,6 +259,19 @@ def compared(module: dict[str, Any], key: Key, want: dict[str, str], run: dict[s
     return record, wrong
 
 
+def candidate(run: dict[str, Any], commit: str) -> bool:
+    """A full proof by induction from what the proposer found in the source: no constraint, nothing left out, and no
+    invariant of the author. Only a `record:` job of f0-proofs.yml can show where it comes from. A row of another
+    commit or policy, or one that failed or that the ordinary check did not agree to, is none."""
+    ordinary = str(run.get("ordinary", "not asked"))
+    if (run.get("commit") != commit or run.get("policy") != POLICY or "error" in run
+            or ordinary == "not asked" or ordinary.startswith("FAILED")):
+        return False
+    result = run.get("result", {})
+    return (result.get("status") == "verified-full" and result.get("engine") == "induction"
+            and result.get("receipt", {}).get("invariants") == "proposed")
+
+
 def summary(run: str, found: Path, out: Path) -> int:
     module, rows, bad, extra = corpus(Path("-"), out), [], [], []
     want, keys, commit = ledger(), chosen(run), head()
@@ -263,6 +288,9 @@ def summary(run: str, found: Path, out: Path) -> int:
         record, wrong = compared(module, key, want[key], one or dict(error="no result"))
         if one is not None and one.get("commit") != commit:
             wrong.append(f"a row of another commit, {one['commit']}" if one.get("commit") else "a row with no commit")
+        if one is not None and one.get("policy") != POLICY:
+            wrong.append(f"a row of another policy, {one['policy']}" if one.get("policy") else "a row with no policy")
+        record["policy"] = (one or {}).get("policy") or "-"
         record["differs"] = "; ".join(wrong).replace("\t", " ").replace("\n", " ") or "-"
         rows.append(record)
         if wrong:
@@ -274,7 +302,8 @@ def summary(run: str, found: Path, out: Path) -> int:
         writer.writerows(rows)
     hosted, listed = Counter(r["status"] for r in rows), Counter(want[k]["cli"] for k in keys)
     title = "Baseline" if len(keys) == len(want) else "Trial, not the baseline"
-    lines = [f"## {title}: {len(keys)} of {len(want)} identities of coverage.tsv", "", f"Commit {commit}.", "",
+    lines = [f"## {title}: {len(keys)} of {len(want)} identities of coverage.tsv", "",
+             f"Commit {commit}. Policy of the proposer {POLICY}.", "",
              f"{sum(r['differs'] == '-' for r in rows)} as the ledger says, "
              f"{sum(r['differs'] != '-' for r in rows)} missing or different.", "",
              "| CLI status | hosted | coverage.tsv |", "|---|---:|---:|"]
@@ -286,6 +315,24 @@ def summary(run: str, found: Path, out: Path) -> int:
                       f"peak of one process {max(r['peak_mb'] for r in measured)} MB (cap {LIMIT_MB} MB)."]
     if used := [r["host_mb"] for r in rows if r["host_mb"] != "-"]:
         lines += [f"Most memory in use on a runner: {max(used)} MB."]
+    if added := sorted(r["added_s"] for r in rows if r["added_s"] != "-"):
+        lines += ["", f"Time added by the attempt at a proof by induction, for {len(added)} models: median "
+                      f"{added[ceil(len(added) / 2) - 1]} s, p95 {added[ceil(len(added) * 95 / 100) - 1]} s, "
+                      f"{sum(added) / 3600:.2f} h in all. `added_s` of results.tsv has each."]
+    near = [(key, line) for key in keys for line in runs.get(key, {}).get("attempts", [])
+            if line.get("proof_cpu_s", 0) > NEAR_SECONDS]
+    lines += ["", f"Proofs from a proposal that used more than {NEAR_SECONDS} CPU seconds of their 600: {len(near)}."]
+    lines += [f"- {named(key)}: {line['proof_cpu_s']:.0f} CPU s, {line['status']}" for key, line in near]
+    searched = [(key, line) for key in keys for line in runs.get(key, {}).get("attempts", [])
+                if line.get("discovery_cpu_s", 0) > NEAR_DISCOVERY]
+    lines += ["", f"Searches of the proposer that used more than {NEAR_DISCOVERY} CPU seconds of their 120: "
+                  f"{len(searched)}."]
+    lines += [f"- {named(key)}: {line['discovery_cpu_s']:.0f} CPU s, {line['status']}" for key, line in searched]
+    candidates = [f"record:{entry}::{model}" for entry, model in keys if candidate(runs.get((entry, model), {}), commit)]
+    (out / "candidates.txt").write_text("".join(f"{x}\n" for x in candidates))
+    lines += ["", f"Candidates, complete proofs by induction from the source alone: {len(candidates)}. They are not counted: "
+                  "the form of no proof is checked here. `candidates.txt` has them as items of a `record:` run."]
+    lines += [f"- {x}" for x in candidates]
     differing = [r for r in rows if r["differs"] != "-"]
     if differing:
         lines += ["", "| identity | hosted | ledger | reason | peak MB | differs |", "|---|---|---|---|---:|---|"]
