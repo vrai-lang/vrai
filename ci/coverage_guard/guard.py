@@ -1,0 +1,273 @@
+"""Automatic coverage may not depend on which model it is.
+
+    python3 -B guard.py BINARY [finite] [symbolic]
+
+Each fixture is checked by the installed route in a home of its own that starts empty, then once more after it was moved,
+after everything in it was renamed, and after it was laid out anew. Nothing but those three things differs, so the
+strategy, the obligations, the budgets and the verdict have to be the same. For the first fixture a budget that is keyed
+by the name, the path or the text of the model is then planted, and the same comparison has to find each.
+
+On Linux no process may read a file of the checkout besides the checker and its Lean sources (strace).
+"""
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from time import perf_counter
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+FRONTEND = "formal/experimental/f0/frontend"
+# What the checker may read of this checkout, besides Lean. A table, a hint or a saved proof is none of it.
+READS = {f"{FRONTEND}/cli/check.py", f"{FRONTEND}/v11_sym/native.py", f"{FRONTEND}/review_v11/index.json",
+         "formal/Surface/lean-toolchain", "ci/coverage_guard/observe.py"}
+OPENED = re.compile(r'\bopen(?:at)?\((?:AT_FDCWD, |\d+(?:<[^>]*>)?, )?"((?:[^"\\]|\\.)*)"')
+SECONDS = 1200
+
+
+class Failure(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Fixture:
+    file: str
+    model: str
+    engine: str
+    route: str | None
+    renames: dict[str, str]
+
+
+FIXTURES = {
+    "finite": Fixture("finite.spock", "shared_lock", "finite", None, dict(
+        Phase="DeskPhase", Idle="Resting", Waiting="Queueing", Holding="Occupying", State="DeskPair", left="north_desk",
+        right="south_desk", init="desk_opening", next="desk_advance", ask_left="queue_north", ask_right="queue_south",
+        take_left="grab_north", take_right="grab_south", drop_left="free_north", drop_right="free_south",
+        exclusive="at_most_one", shared_lock="z9_unseen")),
+    "symbolic": Fixture("symbolic.spock", "busy_gate", "induction", "symbolic", dict(
+        VISITORS="TALLY_MAX", State="TallyPair", entered="ups_seen", gone="downs_seen", init="tally_opening",
+        next="tally_advance", enter="count_up", leave="count_down", ordered="tally_in_order", bounded="tally_in_range",
+        busy_gate="z9_unseen")),
+}
+# The keys of a model that are its own. The left side of these settings is the language.
+SETTINGS = re.compile(r"^(\s*)(init|next)( = )", re.M)
+
+
+@dataclass(frozen=True)
+class Variant:
+    name: str
+    path: str
+    text: str
+    model: str
+    renames: dict[str, str] = field(default_factory=dict)
+
+
+def renamed(text: str, names: dict[str, str]) -> str:
+    """Every declared name replaced, in one pass. The settings `init` and `next` are words of the language."""
+    kept = SETTINGS.sub(lambda m: f"{m[1]}@{m[2]}@{m[3]}", text)
+    word = re.compile(r"(?<![\w@])(" + "|".join(sorted(map(re.escape, names), key=len, reverse=True)) + r")(?![\w@])")
+    return re.sub(r"@(\w+)@", r"\1", word.sub(lambda m: names[m[1]], kept))
+
+
+def reformatted(text: str) -> str:
+    """The same tokens on other lines and columns, with other comments."""
+    code = [line for line in text.splitlines() if not line.lstrip().startswith("//")]
+    spread = "\n".join(line.replace("{ ", "{\n        ").replace(" }", "\n }") for line in code)
+    return "// Laid out anew.\n\n\n" + re.sub(r"^ +", lambda m: "   " + m[0], spread, flags=re.M) + "\n\n// The end.\n"
+
+
+def variants(fixture: Fixture) -> list[Variant]:
+    text = (HERE / fixture.file).read_text()
+    new = fixture.renames
+    if len(set(new.values())) != len(new) or any(re.search(rf"\b{re.escape(x)}\b", text) for x in new.values()):
+        raise Failure(f"{fixture.file}: the new names must be new and distinct")
+    return [Variant("base", fixture.file, text, fixture.model),
+            Variant("moved", "elsewhere/deeper/other.spock", text, fixture.model),
+            Variant("renamed", fixture.file, renamed(text, new), new[fixture.model], new),
+            Variant("reformatted", fixture.file, reformatted(text), fixture.model)]
+
+
+def restored(value: object, names: dict[str, str]) -> object:
+    """An observation in the names of the base."""
+    if isinstance(value, str):
+        return renamed(value, {new: old for old, new in names.items()}) if names else value
+    if isinstance(value, list):
+        return [restored(x, names) for x in value]
+    if isinstance(value, dict):
+        return {restored(k, names): restored(v, names) for k, v in value.items()}
+    return value
+
+
+def differences(a: object, b: object, at: str = "") -> Iterator[str]:
+    if isinstance(a, dict) and isinstance(b, dict):
+        for key in sorted(a.keys() | b.keys(), key=str):
+            if key not in a or key not in b:
+                yield f"{at}.{key}: only in one"
+            else:
+                yield from differences(a[key], b[key], f"{at}.{key}")
+    elif isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            yield f"{at}: {len(a)} and {len(b)} entries"
+        for i, (x, y) in enumerate(zip(a, b)):
+            yield from differences(x, y, f"{at}[{i}]")
+    elif type(a) is not type(b) or a != b:
+        yield f"{at}: {str(a)[:200]!r} and {str(b)[:200]!r}"
+
+
+def shape(seen: dict, exit_code: int, result: dict, names: dict[str, str]) -> dict:
+    """What must not depend on the model's identity. Only the digest of the request does, by design."""
+    result = json.loads(json.dumps(result))
+    result.get("receipt", {}).pop("request", None)
+    jobs = seen["jobs"]
+    return restored(dict(
+        strategy=dict(settings=seen["settings"], routes=[j["route"] for j in jobs],
+                      commands=[p["command"] for p in seen["processes"]],
+                      certificates=[j["certificates"] for j in jobs]),
+        obligations=[j["obligations"] for j in jobs],
+        budgets=[dict(process=p["command"][0], **p["limits"]) for p in seen["processes"]],
+        verdict=dict(exit=exit_code, result=result)), names)
+
+
+def forbidden(trace: str, root: Path = ROOT) -> list[str]:
+    """The files of the checkout that a process opened and that the automatic route has no use for."""
+    found = set()
+    for path in OPENED.findall(trace):
+        full = Path(os.path.normpath(path))
+        if full.is_absolute() and full.is_relative_to(root) and full.is_file():
+            name = str(full.relative_to(root))
+            if name not in READS and not name.endswith(".lean") and not name.startswith("spock/target/"):
+                found.add(name)
+    return sorted(found)
+
+
+@dataclass(frozen=True)
+class Bench:
+    """A place outside the checkout with an empty home. Only the toolchains come from outside."""
+    binary: Path
+    place: Path
+
+    def prepare(self) -> None:
+        for name in ("home", "tmp", "bin", "specs"):
+            (self.place / name).mkdir()
+        shim = self.place / "bin/python3"
+        shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -B "{HERE / "observe.py"}" "$@"\n')
+        shim.chmod(0o755)
+
+    def observe(self, label: str, variant: Variant, seed: dict[str, str] | None = None) -> tuple[dict, dict[str, str]]:
+        """The shape of one check, and what the model was known by."""
+        source = self.place / "specs" / label / variant.path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(variant.text)
+        record, trace = self.place / f"{label}.json", self.place / f"{label}.trace"
+        env = {k: os.environ[k] for k in ("LANG", "LC_ALL", "USER") if k in os.environ}
+        env |= dict(HOME=str(self.place / "home"), TMPDIR=str(self.place / "tmp"),
+                    PATH=f"{self.place / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                    ELAN_HOME=os.environ.get("ELAN_HOME", str(Path.home() / ".elan")),
+                    COVERAGE_GUARD_RECORD=str(record))
+        if seed is not None:
+            env["COVERAGE_GUARD_SEED"] = json.dumps(seed)
+        command = [str(self.binary), "check", str(source), "--model", variant.model, "--experimental-source-certificate"]
+        if sys.platform == "linux":
+            command = ["strace", "-f", "--seccomp-bpf", "-qq", "-s", "4096", "-e", "trace=open,openat", "-o", str(trace),
+                       *command]
+        start = perf_counter()
+        done = subprocess.run(command, cwd=self.place, env=env, stdout=subprocess.PIPE, timeout=SECONDS)
+        if not record.exists():
+            raise Failure(f"{label}: the checker was not observed, exit {done.returncode}: {done.stdout[:2000]!r}")
+        seen, result = json.loads(record.read_text()), json.loads(done.stdout)["result"]
+        print(f"{label}: {perf_counter() - start:.1f}s, exit {done.returncode}, {result['status']}, "
+              f"{result.get('engine') or result.get('reason')}", flush=True)
+        if trace.exists() and (extra := forbidden(trace.read_text(errors="replace"))):
+            raise Failure(f"{label}: the automatic route read {extra}")
+        return shape(seen, done.returncode, result, variant.renames), seen["identity"]
+
+
+def sound(label: str, fixture: Fixture, seen: dict) -> None:
+    """The base is settled by the route that it is here for, and nobody helped."""
+    result, strategy = seen["verdict"]["result"], seen["strategy"]
+    if (seen["verdict"]["exit"], result["status"], result.get("engine")) != (0, "verified-full", fixture.engine):
+        raise Failure(f"{label}: expected a full proof by {fixture.engine}: {json.dumps(seen['verdict'])}")
+    if fixture.route is not None and strategy["routes"] != [fixture.route]:
+        raise Failure(f"{label}: expected the route {fixture.route}: {strategy['routes']}")
+    if not seen["budgets"] or not seen["obligations"] or not all(seen["obligations"]):
+        raise Failure(f"{label}: nothing to compare")
+    # A hint or a row of a table that comes with the request. It is null or not there without one.
+    helped = {k: v for k, v in strategy["settings"].items() if k not in ("consent", "limit") and v is not None}
+    if helped or strategy["settings"].get("consent") is not False:
+        raise Failure(f"{label}: the request has more than the source: {helped or strategy['settings']}")
+
+
+# What each variant changes, and must be seen to change. Otherwise its comparison says nothing.
+CHANGES = dict(moved="path", renamed="name", reformatted="text")
+
+
+def same(label: str, base: dict, other: dict) -> None:
+    if found := list(differences(base, other)):
+        raise Failure(f"{label}: automatic coverage depends on which model it is:\n  " + "\n  ".join(found[:20]))
+
+
+Observer = Callable[..., tuple[dict, dict[str, str]]]
+
+
+def compare(name: str, fixture: Fixture, observe: Observer) -> dict[str, tuple[dict, dict[str, str]]]:
+    seen = {}
+    for variant in variants(fixture):
+        label = f"{name}-{variant.name}"
+        seen[variant.name] = observe(label, variant)
+        if variant.name == "base":
+            sound(label, fixture, seen["base"][0])
+            continue
+        key = CHANGES[variant.name]
+        if seen[variant.name][1][key] == seen["base"][1][key]:
+            raise Failure(f"{label}: the {key} is still the same")
+        same(label, seen["base"][0], seen[variant.name][0])
+    return seen
+
+
+def planted(name: str, fixture: Fixture, observe: Observer, seen: dict[str, tuple[dict, dict[str, str]]]) -> None:
+    """A budget keyed by one part of the base's identity leaves the verdict as it is, and must still be found."""
+    base = variants(fixture)[0]
+    for variant, key in CHANGES.items():
+        faulty, _ = observe(f"{name}-seeded-{key}", base, {key: seen["base"][1][key]})
+        if faulty["verdict"] != seen["base"][0]["verdict"]:
+            raise Failure(f"the planted {key} override changed the verdict, so it shows nothing about the comparison")
+        try:
+            same(f"{name}-seeded-{key}", faulty, seen[variant][0])
+        except Failure as error:
+            if ".budgets" not in str(error):
+                raise
+            print(f"found the planted override by {key}", flush=True)
+        else:
+            raise Failure(f"the guard missed a budget that is keyed by the {key} of the model")
+
+
+def main() -> None:
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    names = sys.argv[2:] or list(FIXTURES)
+    if unknown := set(names) - FIXTURES.keys():
+        raise SystemExit(f"coverage guard: no fixture {sorted(unknown)}")
+    if sys.platform != "linux":
+        print("not Linux: which files the checker reads is not looked at", flush=True)
+    elif shutil.which("strace") is None:
+        raise SystemExit("coverage guard: strace is not installed")
+    with tempfile.TemporaryDirectory() as place:
+        bench = Bench(binary, Path(place).resolve())
+        bench.prepare()
+        try:
+            for i, name in enumerate(names):
+                seen = compare(name, FIXTURES[name], bench.observe)
+                if i == 0:
+                    planted(name, FIXTURES[name], bench.observe, seen)
+        except Failure as error:
+            raise SystemExit(f"coverage guard failed: {error}") from None
+    print(f"passed: {', '.join(names)}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
