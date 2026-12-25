@@ -1,0 +1,17 @@
+{
+ "commit": "467ad9735ede0dfa4e8157547e9767211b692c99",
+ "run_id": "51798036108",
+ "run_attempt": "1",
+ "receipts": "off",
+ "entry": "formal/experimental/f0/frontend/v11_sym/auto/development/lease.spock",
+ "model": "six",
+ "graph_sha256": "202745d8df1eaf7f9ed12925fbce399824c7259d6a7e6ca7a04ef698127e2800",
+ "policy_sha256": "c788eb160a01da892dbff08c52034ad40245abd55f5b47e7a4b5fd27228a15f2",
+ "outcome": "safe",
+ "scope": "full",
+ "constraints": [],
+ "pinned": "no",
+ "audit_passed": true,
+ "proof_sha256": "f2d9ff4bb13659300683f001cfef113523aa9d9ab0976b0e267832dbedc5fe1f",
+ "form_general": null
+}

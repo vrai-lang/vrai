@@ -1,0 +1,17 @@
+{
+ "commit": "467ad9735ede0dfa4e8157547e9767211b692c99",
+ "run_id": "51798036108",
+ "run_attempt": "1",
+ "receipts": "off",
+ "entry": "spock/specs/two_phase.spock",
+ "model": "three_rms",
+ "graph_sha256": "9ad1a25e04623996c4da8f112e9074a99d014aabfefff1194b7c36e4c7de2e96",
+ "policy_sha256": "c788eb160a01da892dbff08c52034ad40245abd55f5b47e7a4b5fd27228a15f2",
+ "outcome": "safe",
+ "scope": "full",
+ "constraints": [],
+ "pinned": "no",
+ "audit_passed": true,
+ "proof_sha256": "04ab404e4d03518d6d2292e7e5aa9e029e51682c623da010017e4bab43bca30b",
+ "form_general": null
+}

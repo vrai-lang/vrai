@@ -1,0 +1,4 @@
+request	verdict	why
+record:formal/experimental/f0/frontend/v11_sym/auto/development/lease.spock::six	withheld	this commit has no audit of the form
+record:spock/specs/two_phase.spock::three_rms	withheld	this commit has no audit of the form
+record:spock/specs/fifo.spock::three_messages	withheld	the claim is constrained: ['{ fst := "constraints", snd := 4 }']
