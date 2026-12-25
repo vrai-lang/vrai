@@ -109,6 +109,8 @@ proposer `9582f23a355bab72`):
 
 "Safety" here means that the certificate writer closed it. This search asks the kernel only when there is a rank, and none of these has one. For `coffee_can` the kernel did check the same claim with the frozen proposer, see above. A
 [run](https://github.com/vrai-lang/vrai/actions/runs/51786082650) before the repair of the writer (`64a2fbb66`, policy `487c54b9ecd18253`) gave the same for all but `ddmin`, which used up its time there.
+A [later run](https://github.com/vrai-lang/vrai/actions/runs/51791636185) (`023408983`, policy `82298557c6833c8a`, proposer `0938fe185646d687`) gave the same for all ten. Main's faster
+writer and a repair of the driver had changed both digests. No rule and no number changed.
 
 ## Controls
 
