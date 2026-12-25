@@ -4,6 +4,7 @@
 #
 # Run it by hand for the head of a pushed branch:
 #   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages controls"
+# `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml).
 # `run` holds `all` (every target of targets.tsv), `suites` (every control suite), file::model names
 # of targets.tsv or open.tsv, suite names, or mutants:file::model. `sha` makes the run fail unless
 # that commit is the head.
@@ -21,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: "all, suites, file::model, a suite, or mutants:file::model; space separated"
+        description: "all, suites, file::model, a suite, mutants:file::model (space separated), or baseline"
         type: string
         default: all
       sha:
@@ -48,7 +49,18 @@ env:
   RUN: ${{ inputs.run }}
 
 jobs:
+  # `baseline`, or `baseline file::model ...` for a trial. None of the jobs of the proofs runs then.
+  baseline:
+    if: inputs.run == 'baseline' || startsWith(inputs.run, 'baseline ')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/f0-baseline.yml
+    with:
+      run: ${{ inputs.run }}
+      sha: ${{ inputs.sha }}
+
   build:
+    if: inputs.run != 'baseline' && !startsWith(inputs.run, 'baseline ')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -302,7 +314,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [build, prepare, prove, pieces, assemble, summary]
+    needs: [baseline, build, prepare, prove, pieces, assemble, summary]
     permissions:
       actions: read
       contents: read
