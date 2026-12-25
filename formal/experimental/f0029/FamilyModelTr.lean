@@ -27,7 +27,7 @@ theorem modelTranslation {n : Nat} {s : Check.St} (c : Components n s) (r : Sett
   have inv := r.invs
   unfold Family.requests at inv
   have ranges : typeOkOf s (.def_ stateId) stateShape route.init.2.1 = .ok generatedTm := c.ranges
-  simp only [trModel,r.stateful,Bool.false_eq_true,↓reduceIte,c.state,c.behavior,r.assumptions,
+  simp only [trModel,trModelWith,r.stateful,Bool.false_eq_true,↓reduceIte,c.state,c.behavior,r.assumptions,
     r.constraints,r.steps,r.props,r.terminal,r.deadlock,inv,Option.map_none,Option.getD_none,
     List.mapM_nil,Option.mapM_none,Bind.bind,Except.bind,pure,Except.pure,
     c.start,c.step,ranges,c.goals.terms,fairOf,r.fairness]

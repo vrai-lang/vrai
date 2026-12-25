@@ -1,5 +1,5 @@
 import Fair
-import Progress
+import ProgressBind
 
 /-!
 # With a broken parity the second eventuality is false
@@ -7,7 +7,7 @@ import Progress
 A control. `controls.py` changes one step of `coffee_can`: of two white beans it now takes out one and puts none in.
 Each step still takes a bean out, and the states are as safe as before. But two white beans may end as a white one, and
 then `termination_hypothesis` is false of a fair behavior. No certificate passes the check of the step properties, which
-is where `CoffeeCan.lean` has the parity from.
+is where `CoffeeCan.lean` has the parity from, and there is no `Full` claim.
 -/
 
 set_option Elab.async false
@@ -48,7 +48,9 @@ def ending : Nat → V
 theorem odd : (∀ t : EdgeCert, edgeCheck context hinted properties.properties t = false) ∧
     ∃ raw, BoundC graph model scope (startAt context raw) ∧ asks graph model = some (fairness, eventualities) ∧
       (startAt context raw).base.Behaves ending ∧ fairness.Fair ending ∧ ¬ eventualities[1].Sat ending ∧
-      ¬ Holds (startAt context raw).base fairness eventualities[1] := by
+      ¬ Holds (startAt context raw).base fairness eventualities[1] ∧
+      (∀ scope ks ps rs pending asked fs, ¬ ProgressStatementV11.Claim graph model scope ks ps rs pending asked fs) ∧
+      ∀ ks ps rs pending asked out, ¬ TemporalStatementV11.Claim graph model .Full ks ps rs pending asked out := by
   obtain ⟨raw, ran, _, bound, _, inside⟩ := covers hint around same_scope starts steps
   have start := start_of two_starts ran
   have step : one ∈ (startAt context raw).base.edges two :=
@@ -82,7 +84,10 @@ theorem odd : (∀ t : EdgeCert, edgeCheck context hinted properties.properties 
     cases m with
     | zero => cases not_black.symm.trans h
     | succ m => cases still_not_black.symm.trans h
-  refine ⟨fun t => ?_, raw, bound, asked_ok, behaves, fair, fails, fun h => fails (h.sat _ behaves fair)⟩
+  obtain ⟨never, open_⟩ := withheld bound asked_ok (List.getElem_mem (by decide : 1 < eventualities.length)) behaves
+    fair fails
+  refine ⟨fun t => ?_, raw, bound, asked_ok, behaves, fair, fails, fun h => fails (h.sat _ behaves fair), never,
+    open_ (Nat.le_refl 2)⟩
   cases ok : edgeCheck context hinted properties.properties t
   · rfl
   · have inv := inside two (within_reached rfl (.start start))

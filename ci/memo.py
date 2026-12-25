@@ -18,6 +18,12 @@ covered. Excluding a path the suite does read, or leaving one out of its gate fi
 way to skip wrongly, so exclusions name only what that suite cannot reach. Tree-sitter scans .spock files even under docs, paper
 and research.
 
+Some suites trigger on git pathspecs with exclusions, or compare with a base commit, so the key
+above does not describe them. For those, a passing push to main records an artifact named
+`passed-<suite>`, and `passed` returns the newest such commit. The workflow skips the suite only
+when the suite's inputs are unchanged since that commit, not since the previous push, so a suite
+that failed keeps running until it passes. No record means run it.
+
 Only markers recorded by runs whose head is this repository count. A fork's pull request runs
 its own copy of the workflows and could upload any artifact name; its markers are ignored.
 
@@ -26,6 +32,9 @@ its own copy of the workflows and could upload any artifact name; its markers ar
       (also `key` and `hit` when there is one suite), and prints where each hit was recorded.
   memo.py key --suite S [--exclude P ...] [--filters gate.yml]
       prints the key.
+  memo.py passed --suite S [--suite T ...]
+      writes `<suite>-passed` (also `passed` when there is one suite): the newest ancestor of HEAD
+      that a run on main recorded as passing the suite, or nothing.
 
 Needs GITHUB_REPOSITORY and a token with actions: read in GH_TOKEN for lookups.
 No dependencies beyond Python 3 and git.
@@ -125,8 +134,8 @@ def artifact_name(suite, key):
     return f"memo-{suite}-{key}"
 
 
-def recorded_by(name):
-    """The run that recorded a trusted, unexpired marker with this name, or None."""
+def trusted_markers(name):
+    """The unexpired markers with this name from runs of this repository, each with its run."""
     repo = os.environ["GITHUB_REPOSITORY"]
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     url = f"{api}/repos/{repo}/actions/artifacts?per_page=100&name={urllib.parse.quote(name)}"
@@ -143,11 +152,59 @@ def recorded_by(name):
             continue
         if run.get("head_repository_id") != run.get("repository_id"):
             continue  # a fork's run: untrusted
+        yield a, run
+
+
+def recorded_by(name):
+    """The run that recorded a trusted, unexpired marker with this name, or None."""
+    for _, run in trusted_markers(name):
         # A lane branch runs its own copy of the workflows: only main may skip the fragment.
         if name.startswith("memo-fragment-") and run.get("head_branch") != "main":
             continue
         return run
     return None
+
+
+def ancestor_of_head(commit):
+    return subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"],
+                          capture_output=True).returncode == 0
+
+
+def last_passed(suite):
+    """The newest ancestor of HEAD that a run on main recorded as passing the suite, or None."""
+    markers = sorted(trusted_markers(f"passed-{suite}"),
+                     key=lambda m: m[0].get("created_at", ""), reverse=True)
+    for _, run in markers:
+        sha = run.get("head_sha", "")
+        if run.get("head_branch") == "main" and sha and ancestor_of_head(sha):
+            return sha
+    return None
+
+
+def passed(suites):
+    outputs = []
+    for suite in suites:
+        try:
+            sha = last_passed(suite)
+        except Exception as e:  # an API failure only costs a run
+            print(f"{suite}: lookup failed ({e}); running it")
+            sha = None
+        print(f"{suite}: last passed at {sha[:12]}" if sha else f"{suite}: no passing run; running it")
+        outputs.append((f"{suite}-passed", sha or ""))
+        if len(suites) == 1:
+            outputs.append(("passed", sha or ""))
+    write_outputs(outputs)
+
+
+def write_outputs(outputs):
+    target = os.environ.get("GITHUB_OUTPUT")
+    if target:
+        with open(target, "a") as f:
+            for k, v in outputs:
+                f.write(f"{k}={v}\n")
+    else:
+        for k, v in outputs:
+            print(f"{k}={v}")
 
 
 def lookup(suites, extra_excludes, filters=None):
@@ -171,25 +228,20 @@ def lookup(suites, extra_excludes, filters=None):
             outputs.append(("key", key))
             outputs.append(("hit", "true" if hit else "false"))
             outputs.append(("artifact", artifact_name(suite, key)))
-    target = os.environ.get("GITHUB_OUTPUT")
-    if target:
-        with open(target, "a") as f:
-            for k, v in outputs:
-                f.write(f"{k}={v}\n")
-    else:
-        for k, v in outputs:
-            print(f"{k}={v}")
+    write_outputs(outputs)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["lookup", "key"])
+    ap.add_argument("command", choices=["lookup", "key", "passed"])
     ap.add_argument("--suite", action="append", required=True)
     ap.add_argument("--exclude", action="append", default=[])
     ap.add_argument("--filters", help="gate.yml: key each suite it filters on its filter's paths")
     args = ap.parse_args()
     filters = gate_filters(args.filters) if args.filters else None
-    if args.command == "key":
+    if args.command == "passed":
+        passed(args.suite)
+    elif args.command == "key":
         for s in args.suite:
             print(suite_key(s, args.exclude, filters))
     else:

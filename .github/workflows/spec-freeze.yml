@@ -1,6 +1,11 @@
 name: Spec freeze
 on:
   workflow_call:
+    inputs:
+      passed:
+        description: on pushes, the last commit on main that passed this workflow
+        type: string
+        default: ""
     secrets:
       JOG_TOKEN:
         required: false
@@ -58,6 +63,17 @@ jobs:
           ref: ${{ env.SOURCE }}
           fetch-depth: 0
           persist-credentials: false
+      # A push's BASE is the previous push, which may be the commit that failed. The manifest is
+      # immutable, so also hold it to the last commit that passed. Only the data is compared: the
+      # tooling still comes from BASE, so a broken control can be fixed by a later push.
+      - name: Keep the freeze manifest of the last passing push
+        if: inputs.passed != ''
+        env:
+          PASSED: ${{ inputs.passed }}
+        run: |
+          if git cat-file -e "$PASSED:formal/spec-freeze.json" 2>/dev/null; then
+            git diff --exit-code "$PASSED" "$SOURCE" -- formal/spec-freeze.json
+          fi
       - uses: extractions/setup-just@v3
       - name: Install elan for a clean build
         run: |

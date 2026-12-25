@@ -60,11 +60,11 @@ class Cap(unittest.TestCase):
 
 
 class Summary(unittest.TestCase):
-    """One identity that coverage.tsv has as unverified by the CLI, with a result made up for it."""
+    """One identity without a verdict of a lane or of the CLI, with a result made up for it."""
 
     def setUp(self) -> None:
         want = hosted.ledger()
-        self.key = next(k for k, r in want.items() if r["cli"] == "unverified")
+        self.key = next(k for k, r in want.items() if r["cli"] == "unverified" and r["outcome"] not in hosted.merge["DONE"])
         self.run = f"baseline {hosted.named(self.key)}"
 
     def held(self, result: dict | None, **more: object) -> tuple[int, str]:

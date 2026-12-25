@@ -42,11 +42,11 @@ theorem assemble {s : St} {S : TypedTLA.Ty} {b : Tr.Behavior} {c : Check.Ty}
   obtain ⟨live,dead,refs,a,f,x,y,z,u,_⟩ := frm
   obtain ⟨⟨i,init,ie⟩,⟨n,step,ne⟩,⟨ps,pred,pe⟩⟩ := typed
   unfold Family.requests at refs
-  simp only [Tr.trModel,live,Bool.false_eq_true,↓reduceIte,state,actions,Bind.bind,
+  simp only [Tr.trModel,Tr.trModelWith,Tr.fairOf,f,live,Bool.false_eq_true,↓reduceIte,state,actions,Bind.bind,
     Except.bind,a,x,y,z,u,refs,Option.map_none,Option.getD_none,List.mapM_nil,
     Option.mapM_none,pure,Except.pure,init,step,gen,pred,dead]
   refine ⟨_,rfl,rfl,?_⟩
-  simp only [ordinaryModel,Tr.fairOf,f,Option.toList_none,List.nil_append,List.map_nil,
+  simp only [ordinaryModel,Option.toList_none,List.nil_append,List.map_nil,
     ie,ne,pe]
 
 theorem productionModel :
@@ -110,11 +110,11 @@ theorem completeModel {s : St} {S : TypedTLA.Ty} {b : Tr.Behavior} {c : Check.Ty
   obtain ⟨live,_,refs,_,f,x,y,z,u,p⟩ := frm
   obtain ⟨m,ok,rfl,rfl⟩ := model
   unfold Family.requests at refs
-  simp only [Tr.trFull,ok,live,Bool.false_eq_true,↓reduceIte,state,actions,Bind.bind,
+  simp only [Tr.trFull,Tr.trFullFrom,ok,live,Bool.false_eq_true,↓reduceIte,state,actions,Bind.bind,
     Except.bind,x,y,z,u,refs,Option.map_none,Option.getD_none,List.mapM_nil,
     Option.mapM_none,pure,Except.pure,gen,read]
   refine ⟨_,rfl,rfl,rfl,rfl,rfl,rfl,?_,?_,?_⟩
-  all_goals simp only [Tr.propsOf,f,p,Option.map_none,Option.getD_none,List.foldl_nil,
+  all_goals simp only [Tr.propsOf,p,Option.map_none,Option.getD_none,List.foldl_nil,
     noneIgnored]
 
 theorem translation :
