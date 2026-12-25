@@ -90,11 +90,15 @@ class Progress(prove["Model"]):
             raise Refused(self.lost() or " ".join(str(e).split())[-400:]) from e
         finally:
             self.paths = safety
+        self.adopt()
+        self.record["progress_hint_s"] = f"{self.cpu - before:.1f}"
+
+    def adopt(self) -> None:
+        """Take both certificates as they are written, with one program."""
         self.found = json.loads((self.dir / "progress.json").read_text())
         cert = json.loads((self.dir / "cert.json").read_text())
         cert["hint"][3] = self.found["program"]
         (self.dir / "cert.json").write_text(json.dumps(cert, separators=(",", ":")))
-        self.record["progress_hint_s"] = f"{self.cpu - before:.1f}"
 
     def lost(self) -> str | None:
         """What the writer could not close first. It refutes no model: the invariant or the measure may be too weak."""

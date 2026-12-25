@@ -20,3 +20,12 @@ check build out lean dump writer *models:
 # Prove the models of controls/ that hold. Those that are broken in one place must have no proof at all.
 check-controls build out lean dump writer:
     python3 -B check_controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Find ranks from the source alone for these requests, PATH.spock::MODEL from the root of the repository (without a name, for
+# all that requests.tsv calls ready), and prove what is found. This measures, so an open request is no error.
+auto build out lean dump writer *requests:
+    python3 -B auto/propose.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{requests}}
+
+# Win the models of auto/controls/ that hold. Those that are broken in one place must give the same policy nothing.
+auto-controls build out lean dump writer:
+    python3 -B auto/controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
