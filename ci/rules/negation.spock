@@ -1,0 +1,25 @@
+// The least Int has no negation. Folding the literal must keep the overflow.
+struct State {
+    n: 0..=1,
+}
+
+impl State {
+    action init() -> State {
+        State { n: 0 }
+    }
+
+    action next(self) -> State {
+        State { n: 1 }
+    }
+
+    fn negated(self) -> Bool {
+        -(-9223372036854775808) > self.n
+    }
+}
+
+model negated_minimum {
+    init = State::init;
+    next = State::next;
+    invariants = [State::negated];
+    deadlock = false;
+}
