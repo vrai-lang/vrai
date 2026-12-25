@@ -1,0 +1,217 @@
+import SymRefine
+
+/-!
+Certificates of `window.spock` that go through its states one by one, each in another disguise. The kernel accepts all of
+them, because the claims are true. `general.py` asks the audit about each, and about the proofs by the relation itself,
+which the writer finds.
+
+Cell 0 is the lower mark and 1 the upper one. Cell 2 is what `More` says.
+-/
+
+namespace Window
+open F0.V11 F0.V11.Sym
+
+/-! Both parameters are strings. The audit refuses a certificate if the compiled code of something in it might differ
+from the definition, as that of a new type does.
+
+How the reachable states get into the proof:
+
+- `nested`: the relation itself, but each case splits both marks, one split above the holes and one in the pieces.
+- `points`: a predicate that lists the states.
+- `excluded`: a predicate that excludes each of the other states.
+- `table`: a predicate that looks up the number `lo * (max + 1) + hi` in a table.
+- `bits`: a predicate that asks for one bit of a number.
+- `codes`: a quantifier over the states, each written as a number.
+- `strange`: a choice from one number, which is harmless and on no reviewed rule.
+
+What the state has besides the two marks:
+
+- `none`: nothing.
+- `free`: a counter that no promise speaks of.
+- `bounded`: a counter with a promise of its own.
+- `joined`: a counter whose bound is part of the one promise.
+- `fuel`: what the upper mark uses up when it moves, 3 of it.
+- `gate`: a setting that the upper mark is allowed to move by. It never changes, and no guard fixes it.
+- `bolts`: two of those, the second in cell 3. -/
+
+section
+variable (way more : String) (max : Nat)
+
+def extra : Bool := more != "none"
+def both : Bool := more == "bolts"
+def most : Int := if more = "fuel" then 3 else 99
+
+def lits (n : Nat) : List V := (List.range n).map fun (i : Nat) => .int i
+def num (i : Nat) : Sv := .val (.int i)
+def ordered (a b : Nat) : Bool := a ≤ b
+
+def pairs (keep : Bool) : List V := ((List.range (max + 1)).flatMap fun a => ((List.range (max + 1)).filter fun b =>
+  ordered a b == keep).map fun (b : Nat) => V.con 0 [.int a, .int b])
+
+def lo : Core := .op (.proj 0) [.var 0]
+def hi : Core := .op (.proj 1) [.var 0]
+def int (z : Int) : Core := .lit (.int z)
+def code : Core := .op (.arith .add true 64) [.op (.arith .mul true 64) [lo, int (max + 1)], hi]
+def cells : List Bool := (List.range ((max + 1) * (max + 1))).map fun n => ordered (n / (max + 1)) (n % (max + 1))
+
+def listed : Core := match way with
+  | "nested" => .lit (.bool true)
+  | "points" => .op .mem [.con 0 [lo, hi], .lit (.list (pairs max true))]
+  | "excluded" => (pairs max false).foldr (fun v e => match v with
+      | .con _ [a, b] => .ite (.ite (.op .eq [lo, .lit a]) (.op .eq [hi, .lit b]) (.lit (.bool false))) (.lit (.bool false)) e
+      | _ => e) (.lit (.bool true))
+  | "table" => .op .at [.lit (.list ((cells max).map .bool)), code max]
+  | "bits" =>
+    let word := ((cells max).zipIdx.foldl (fun n (b, i) => if b then n + 2 ^ i else n) 0 : Nat)
+    let all := (cells max).zipIdx.foldr (fun (_, i) e => .ite (.op .eq [code max, int i])
+      (.op .eq [.op (.arith .rem true 64) [.op (.arith .div true 64) [int word, int (2 ^ i : Nat)], int 2], int 1]) e)
+      (.lit (.bool false))
+    all
+  | "strange" => .op (.rel .le) [.choose (.lit (.list [.int 0])) (.lit (.bool true)), lo]
+  | "codes" => .exists_ (.lit (.list ((cells max).zipIdx.filterMap fun (b, i) => if b then some (.int i) else none)))
+      (.op .eq [.op (.arith .add true 64) [.op (.arith .mul true 64) [.op (.proj 0) [.var 1], int (max + 1)],
+        .op (.proj 1) [.var 1]], .var 0])
+  | _ => .unused
+
+def hint : Hint where
+  shape := .con 0 ([.cell 0, .cell 1] ++ (if extra more then [.cell 2] else []) ++ if both more then [.cell 3] else [])
+  cube := ⟨[.fin (lits (max + 1)), .fin (lits (max + 1))] ++ (if extra more then [.int] else []) ++
+      (if both more then [.int] else []),
+    (if way = "nested" then [⟨0, [(1, 0), (-1, 1)]⟩] else []) ++
+      (if extra more then [⟨0, [(-1, 2)]⟩, ⟨-most more, [(1, 2)]⟩] else []) ++
+      if both more then [⟨0, [(-1, 3)]⟩, ⟨-99, [(1, 3)]⟩] else []⟩
+  q := ⟨[listed way max], [], []⟩
+  preds := if way = "nested" then [] else [(.hint, 0)]
+
+def dead : Move := if way = "nested" then .absurd [1] else .vacuous 0
+
+def land (a b : Nat) (p : Sv) (bolt : Sv := .cell 3) : Cert Landing := .done (.leaf (.keep []
+  ([num a, num b] ++ (if extra more then [p] else []) ++ if both more then [bolt] else [])
+  (if way = "nested" then [] else [.case (.leaf ())])))
+
+def opens (a b : Nat) : Cert Landing :=
+  if max ≤ b then .off else match more with
+    | "fuel" => .move (.ask ⟨1, [(-1, 2)]⟩) [land way more a (b + 1) (.lin (-1) [(1, 2)]), .off]
+    | "gate" => .move (.ask ⟨-49, [(1, 2)]⟩) [land way more a (b + 1) (.cell 2), .off]
+    | "bolts" => .move (.ask ⟨-49, [(1, 2)]⟩) [.move (.ask ⟨-49, [(1, 3)]⟩) [land way more a (b + 1) (.cell 2), .off], .off]
+    | _ => land way more a (b + 1) (.cell 2)
+
+def branches (a b : Nat) : Cert Landing := .arms ([opens way more max a b,
+    if a < b then land way more (a + 1) b (.cell 2) else .off] ++ match more with
+  | "free" | "bounded" | "joined" =>
+    [.move (.ask ⟨-98, [(1, 2)]⟩) [land way more a b (.lin 1 [(1, 2)]), land way more a b (num 0)]]
+  | _ => [])
+
+def part (a : Nat) : Cert Landing := .move (.split 1) ((List.range (max + 1)).map fun b =>
+  if ordered a b then branches way more max a b else .move (dead way) [])
+
+def start : Cert Landing := land way more 0 0 (num (if more = "fuel" then 3 else 0)) (num 0)
+
+/-- The marks are in order. If the lower one is 0, nobody has to ask for the other one. -/
+def inOrder : Case Unit := if way = "nested" then .leaf () else .move (.split 0) ((List.range (max + 1)).map fun a =>
+  if a = 0 then .leaf () else .move (.split 1) ((List.range (max + 1)).map fun b =>
+    if ordered a b then .leaf () else .move (dead way) []))
+
+def step : StepCert where
+  frames := []
+  run := .move (.split 0) ((List.range (max + 1)).map .hole)
+  subs := (List.range (max + 1)).map fun a => (part way more max a, [])
+  own := .arms ([.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))),
+    .done (.leaf (.inv (.case (inOrder way max))))] ++ match more with
+      | "bounded" | "fuel" | "gate" | "bolts" => [.done (.leaf (.inv (.case (.leaf ()))))]
+      | _ => [])
+
+/-! ### Predicates alone
+
+In `Resting` no case is needed: the state is the one that the predicate held of, and the facts of the skeleton give the
+promise. The predicate also speaks of the third cell. So only its form can be held against it. -/
+
+def restHint : Hint where
+  shape := .con 0 [.cell 0, .cell 1, .cell 2]
+  cube := ⟨[.fin (lits (max + 1)), .fin (lits (max + 1)), .int],
+    [⟨0, [(1, 0), (-1, 1)]⟩, ⟨0, [(-1, 2)]⟩, ⟨-99, [(1, 2)]⟩]⟩
+  q := ⟨[.ite (listed way max) (.op (.rel .le) [.op (.proj 2) [.var 0], int 99]) (.lit (.bool false))], [], []⟩
+  preds := if way = "nested" then [] else [(.hint, 0)]
+
+def restStart : Cert Landing :=
+  .done (.leaf (.keep [] [num 0, num max, num 0] (if way = "nested" then [] else [.case (.leaf ())])))
+
+def restOwn : Cert (Case Own) := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))),
+  .done (.leaf (.inv (.case (.leaf ())))), .done (.leaf (.inv (.case (.leaf ()))))]
+
+def restStep : StepCert where
+  frames := []
+  run := .done (.leaf (.keep [] [.cell 0, .cell 1, .cell 2] (if way = "nested" then [] else [.hyp 0])))
+  own := restOwn
+
+/-! ### A skeleton that is a list of states -/
+
+def states : List V := ((List.range (max + 1)).flatMap fun a => ((List.range (max + 1)).filter fun b =>
+  ordered a b).map fun (b : Nat) => V.con 0 [.int a, .int b, .int 0])
+
+def listHint : Hint where
+  shape := .cell 0
+  cube := ⟨[.fin (states max)], []⟩
+  q := ⟨[], [], []⟩
+  preds := []
+
+def listStart : Cert Landing := .done (.leaf (.keep [] [.val (.con 0 [.int 0, .int max, .int 0])] []))
+
+def listStep : StepCert where
+  frames := []
+  run := .move (.split 0) ((states max).map fun s => .done (.leaf (.keep [] [.val s] [])))
+  own := .move (.split 0) ((states max).map fun _ => restOwn)
+
+end
+
+/-! ### Lights: a full split of cells that are no numbers -/
+
+def red : V := .con 0 []
+def green : V := .con 1 []
+
+section
+-- Whether there is a counter, as in `Lamps` and `Signs`.
+variable (counted : Bool)
+
+/-- Hypothesis 0 is the promise itself, function `f` of the model. -/
+def lightsHint (f : Nat) : Hint where
+  shape := .con 0 ([.cell 0, .cell 1] ++ if counted then [.cell 2] else [])
+  cube := ⟨[.fin [red, green], .fin [red, green]] ++ (if counted then [.int] else []),
+    if counted then [⟨0, [(-1, 2)]⟩, ⟨-99, [(1, 2)]⟩] else []⟩
+  q := ⟨[], [], []⟩
+  preds := [(.model, f)]
+
+def lightsLand (a b : Sv) (count : Sv := .cell 2) : Cert Landing :=
+  .done (.leaf (.keep [] ([a, b] ++ if counted then [count] else []) [.case (.leaf ())]))
+
+def lightsStart : Cert Landing := lightsLand counted (.val red) (.val red) (num 0)
+
+/-- `promises` counts the invariants. -/
+def lightsOwn (promises : Nat) : Cert (Case Own) := .arms ([.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))),
+  .done (.leaf (.inv (.hyp 0)))] ++ if promises = 2 then [.done (.leaf (.inv (.case (.leaf ()))))] else [])
+
+/-- Each branch knows both lights, though a guard asks for one of them. -/
+def lightsBoth (a b : V) (aRed bRed : Bool) : Cert Landing := .arms [
+  if bRed then lightsLand counted (.val green) (.val b) else .off,
+  if aRed then lightsLand counted (.val a) (.val green) else .off,
+  lightsLand counted (.val red) (.val b), lightsLand counted (.val a) (.val red)]
+
+def lightsNested (promises : Nat) : StepCert where
+  frames := []
+  run := .move (.split 0) [
+    .move (.split 1) [lightsBoth counted red red true true, lightsBoth counted red green true false],
+    .move (.split 1) [lightsBoth counted green red false true, .move (.vacuous 0) []]]
+  own := lightsOwn promises
+
+end
+
+/-! ### Changes to a certificate that is general -/
+
+/-- A question about the lower mark that nothing asks for. -/
+def asked (t : StepCert) : StepCert := { t with own := .move (.ask ⟨-1, [(1, 0)]⟩) [t.own, t.own] }
+
+/-- The setting taken value by value. -/
+def pinned (t : StepCert) : StepCert :=
+  { t with run := .move (.pin 2 0 100) ((List.range 100).map fun _ => t.run) }
+
+end Window

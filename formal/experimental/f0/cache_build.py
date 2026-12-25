@@ -131,7 +131,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
-                             "SymEdge SymRefine SymRead SymAudit SymHint"),
+                             "SymEdge SymRefine SymRead SymAudit SymGeneral SymHint"),
         ("frontend/v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ),
     "cli": (

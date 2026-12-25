@@ -29,6 +29,7 @@ and a proof that needs a hint, a template or a setting of its own does not count
 | `SymRefine` | Refinement maps: `MapCheck`, `AroundR`, `boundR`, `Sym.safeR`, `Sym.safeSR` |
 | `SymHint` | Untrusted. Finds a certificate and writes it as JSON. No proof may import it |
 | `SymRead` | `sym%`, which reads that JSON back as a term |
+| `SymGeneral` | `auditGeneral`: is the proof general, or does it go through the states in some disguise? Runs `auditSym` first |
 | `SymAudit` | `auditSym`: `auditRoot`, no hints, no state sets, and the theorems a root must use |
 
 ## What a reviewer should look at
@@ -57,6 +58,40 @@ and a proof that needs a hint, a template or a setting of its own does not count
   soundness does not depend on it.
 - `begun` is the result about the starts alone: they are those of the source, there is one, and each
   enters the invariant or is excluded.
+
+## Is a proof general?
+
+A certificate can go through the states of a model and still pass every check above, because the claim is true.
+`auditGeneral` reads an audited root and prints one line of JSON after the word GENERALITY. It is experimental: no gate
+and no table reads it. It changes no verdict about the claim, it only says whether the proof earns credit as a general one.
+
+| Verdict | Meaning |
+|---|---|
+| `general` | No rule below objects. The only verdict with credit |
+| `enumerated` | At least one rule objects. `reasons` lists them |
+| `mixed`, `finite` | A duty, or the whole claim, is proved by a list of states or orbits |
+| `unclassified` | The audit cannot follow the proof, or does not know what the claim depends on |
+
+- The root must be one of the `Sym.safe` theorems, applied to certificates whose compiled code is their definition.
+- A predicate of the hint must be made of reviewed relational forms. A list of combined values, a lookup in a constant
+  table, a condition that compares several numbers with constants, a number that codes several parts, a quantifier over
+  a chosen list, and any form that is not listed are refused.
+- Starts are symbolic, and no `Move.pin` is used. Each split and question is about a cell that the source reads, and
+  something below it needs the answer.
+- A branch must not fix every cell that the claim depends on. For each duty (a conjunct of a promise, or of a predicate)
+  it must also leave more than 16 states of the cells that this duty depends on, and more than one cell if there are
+  three or more. Dependence goes backwards over what the steps change, so a counter that has nothing to do with a duty
+  does not hide that the rest is enumerated. A number may not be taken one value at a time.
+- A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
+
+The rules cannot always tell a relation from an enumeration, and then they refuse. This costs relational proofs their
+credit: of models with a small state, of models where one step fixes the state by its guards, and of promises about two
+or more flags and one other cell where the proof looks at all the flags (`lights`, `filled`, `dimmed_small` and `signs`
+of `controls/window.spock`). What they do not find: flags that are enumerated while two or more other cells of the same
+duty stay open, and a hint that somebody wrote by hand. `leaves` and `live` in the report are for a reviewer. No rule
+reads them.
+
+`just general` proves disguised certificates to a claim, and takes each rule out in turn to show that it is needed.
 
 ## Marks: counting without states
 
@@ -283,7 +318,8 @@ just hosted <branch> "<items>" [full-sha]
 
 An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
 `constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md), and `past`,
-`past_controls` of [`v11_past`](../v11_past/README.md)), `mutants:file::model`, `all` (every target) or `suites` (every suite). With a
+`past_controls` of [`v11_past`](../v11_past/README.md)), `mutants:file::model`,
+`general:file::model` (what `auditGeneral` says of it), `all` (every target) or `suites` (every suite). With a
 SHA the run fails unless that commit is the head of the branch. The workflow is `.github/workflows/f0-proofs.yml`.
 It is not part of Gate and blocks no merge. A push to `main` that changes the proofs or what they build from runs
 `all suites`. Start one large run at a time: a dispatched run holds up to 30 of the account's
@@ -306,7 +342,7 @@ time.
 ## Commands
 
 `just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges`,
-`just constraints`, `just refines`, `just mutants` and `just prove`. The justfile says what
+`just constraints`, `just refines`, `just mutants`, `just general` and `just prove`. The justfile says what
 each takes. The toy model is
 `controls/relay.spock`, and its certificate `controls/Relay.lean`. The same certificate, up to one
 number, proves the model with a limit of 10 and of 1,000,000.

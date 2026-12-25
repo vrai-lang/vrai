@@ -28,11 +28,13 @@ prove = runpy.run_path(str(HERE / "prove.py"))
 Model, OverMemory, named, table = prove["Model"], prove["OverMemory"], prove["named"], prove["v11"]["table"]
 
 # The control suites: the script of each recipe of the justfile, and whether it takes the writer.
-SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True,
+SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True, "general": True,
           "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True,
           "progress_check": True, "progress_check_controls": True, "progress_auto": True,
           "progress_auto_controls": True,
           "past": False, "past_controls": False}
+# The suites that also run for some models, as suite:file::model.
+MODELS = ("mutants", "general")
 # The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines, the
 # controls of each, and the measurement of the automatic ranks, which passes if it ran.
 SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
@@ -62,12 +64,12 @@ def ledger() -> dict[str, dict[str, str]]:
 
 
 def plan(run: str) -> dict[str, list[dict[str, Any]]]:
-    """The jobs for the items of RUN: `all`, `suites`, file::model, a suite, or mutants:file::model."""
+    """The jobs for the items of RUN: `all`, `suites`, file::model, a suite, or mutants:file::model and the like."""
     listed = [named(r) for r in table(HERE / "targets.tsv")]
     unproved = [named(r) for r in table(HERE / "open.tsv")]
     targets: list[str] = []
     suites: list[str] = []
-    mutated: list[str] = []
+    asked: dict[str, list[str]] = {suite: [] for suite in MODELS}
     for item in run.replace(",", " ").split():
         if item == "all":
             targets += listed
@@ -77,12 +79,12 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
             targets.append(item)
         elif item in SUITES:
             suites.append(item)
-        elif item.startswith("mutants:") and item.removeprefix("mutants:") in listed:
-            mutated.append(item.removeprefix("mutants:"))
+        elif item.partition(":")[0] in MODELS and item.partition(":")[2] in listed:
+            asked[item.partition(":")[0]].append(item.partition(":")[2])
         else:
             raise SystemExit(f"unknown item {item!r}: use all, suites, a suite ({', '.join(SUITES)}), "
-                             "mutants:file::model, or a file::model of targets.tsv or open.tsv")
-    if not (targets or suites or mutated):
+                             "mutants:file::model, general:file::model, or a file::model of targets.tsv or open.tsv")
+    if not (targets or suites or any(asked.values())):
         raise SystemExit("nothing to run")
     proofs, split, pieces = [], [], []
     known = ledger()
@@ -99,8 +101,11 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
     # `mutants` alone is every mutant, so it takes the place of the ones asked for by model.
     for suite in dict.fromkeys(suites):
         proofs.append(dict(kind="suite", name=suite, id=suite, models=""))
-    if mutated and "mutants" not in suites:
-        proofs.append(dict(kind="suite", name="mutants", id="mutants", models=" ".join(dict.fromkeys(mutated))))
+    if asked["mutants"] and "mutants" not in suites:
+        proofs.append(dict(kind="suite", name="mutants", id="mutants", models=" ".join(dict.fromkeys(asked["mutants"]))))
+    # `general` alone runs the controls, and with a model it says what the audit finds. So neither holds the other.
+    for name in dict.fromkeys(asked["general"]):
+        proofs.append(dict(kind="suite", name="general", id=f"general_{ident(name)}", models=name))
     return dict(proofs=proofs, split=split, pieces=pieces)
 
 

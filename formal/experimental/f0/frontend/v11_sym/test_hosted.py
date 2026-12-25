@@ -43,6 +43,12 @@ class Plan(unittest.TestCase):
         everything = hosted.plan("mutants mutants:barriers::six")
         self.assertEqual([(j["name"], j["models"]) for j in everything["proofs"]], [("mutants", "")])
 
+    def test_the_audit_of_a_model_does_not_stand_in_for_its_controls(self) -> None:
+        jobs = hosted.plan("general general:barriers::six general:fifo::three_messages general:barriers::six")
+        self.assertEqual([(j["name"], j["models"]) for j in jobs["proofs"]],
+                         [("general", ""), ("general", "barriers::six"), ("general", "fifo::three_messages")])
+        self.assertEqual(len({j["id"] for j in jobs["proofs"]}), 3)
+
     def test_suites_hold_the_proofs_of_other_directories_and_their_controls(self) -> None:
         planned = names(hosted.plan("all suites")["proofs"])
         for suite in ("progress", "progress_controls", "progress_check", "progress_check_controls", "progress_auto",
@@ -52,7 +58,8 @@ class Plan(unittest.TestCase):
             self.assertTrue(hosted.script(suite).is_file(), suite)
 
     def test_what_is_not_listed_is_refused(self) -> None:
-        for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "$(true)"):
+        for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "general:nothing::here",
+                    "controls:barriers::six", "$(true)"):
             with self.subTest(run=run), self.assertRaises(SystemExit):
                 hosted.plan(run)
 
