@@ -122,7 +122,11 @@ fn ended(dir: &std::path::Path, child: std::process::Child) -> (Option<i32>, Vec
         let alive = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
         let state = String::from_utf8(alive.stdout).unwrap();
         // One that has ended and waits for init to say so is no process any more.
-        assert!(state.trim().is_empty() || state.starts_with('Z'), "{pid} is left: {state}");
+        assert!(
+            state.trim().is_empty() || state.starts_with('Z'),
+            "{pid} is left: {state} after {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
     }
     let left: Vec<_> = std::fs::read_dir(dir.join("tmp")).unwrap().collect();
     assert!(left.is_empty(), "{left:?}");
