@@ -83,12 +83,18 @@ def oneOf {α} (what : String) (x : Ctx) (ways : List (Way α)) (more : List Wan
     | none => stop what x
 
 /-- Why a step is in order: `e` is what the measure owes for it. -/
-partial def reasoning (what : String) (goal : Form Nat) (e : Core) (x : Ctx) (p : Sv) : Make (Case Reason) := do
+partial def reasoning (what : Ctx → Sv → Make String) (goal : Form Nat) (e : Core) (x : Ctx) (p : Sv) : Make (Case Reason) := do
   let some (_, [a, s]) := p.fields x.cube | stop "a step is no pair" x
   let same := x.cube.same sameDepth a s
   if let .ok true := same then return .leaf .same
-  oneOf what x [⟨.hint, [a, s], e, true, .measured⟩, ⟨.steps, [a], coreAt 0 goal, true, .past⟩,
+  oneOf (← what x s) x [⟨.hint, [a, s], e, true, .measured⟩, ⟨.steps, [a], coreAt 0 goal, true, .past⟩,
     ⟨.steps, [s], coreAt 0 goal, true, .goal⟩] (needs same) (reasoning what goal e · p)
+
+/-- What is lost if a step is in no order: the region, or else the rank. -/
+def leaves (r : Measure) (x : Ctx) (s : Sv) : Make String := do
+  return match (sev ((← job).T .hint) x.cube budget [s] (on r.region 0)).bind (Sv.truth x.cube) with
+    | .ok false => "kept: a step leaves the region"
+    | _ => "kept: a step raises the rank"
 
 /-- Why a state is in order by itself. The clause that helps needs a path to another state. -/
 partial def resting₁ (f : Fairness) (goal : Form Nat) (r : Measure) (x : Ctx) (s : Sv) : Make (Case PRest) := do
@@ -270,11 +276,11 @@ def progressMain (args : List String) : IO UInt32 := do
           parts := parts ++ written restWeight opts.piece s!"rest{at_}" t
           for (l, k) in f.clauses.zipIdx do
             let t ← guarded s!"fall{at_}x{k}" (views f.table j.table) (pair (pairs₁ reasonWeight
-              (reasoning s!"falls: a step of clause {k} does not lower the rank" d.goal (fallCore r k))
+              (reasoning (fun _ _ => pure s!"falls: a step of clause {k} does not lower the rank") d.goal (fallCore r k))
               fun T => reasons T d.goal (fallCore r k)) l.act)
             parts := parts ++ written reasonWeight opts.piece s!"fall{at_}x{k}" t
           let t ← guarded s!"near{at_}" here (pair (pairs₁ reasonWeight
-            (reasoning "kept: a step leaves the region or raises the rank" d.goal (F0.V11.Progress.nearCore r))
+            (reasoning (leaves r) d.goal (F0.V11.Progress.nearCore r))
             fun T => reasons T d.goal (F0.V11.Progress.nearCore r)) c.base.next)
           parts := parts ++ written reasonWeight opts.piece s!"near{at_}" t
         duties := duties ++ [Json.mkObj [("later", .bool d.later), ("measure", match measure with

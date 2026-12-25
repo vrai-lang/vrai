@@ -1,9 +1,10 @@
 """Prove the progress properties of a model from a proposed region, rank and helpful clause, without listing a state.
 
-    python3 -B check.py BUILD OUT LEAN DUMP WRITERS [FILE::MODEL ...]
+    python3 -B check.py BUILD OUT LEAN DUMP WRITER [FILE::MODEL ...]
 
-BUILD holds the library that build.py makes, WRITERS the two programs of native.py, and OUT must not exist yet. For each
-row of targets.tsv, `v11_sym/prove.py` proves the states first. Then `progresshint` makes the certificates of the proposal, the
+BUILD holds the library that ../v11_sym/build.py makes and WRITER is its symhint. OUT must not exist yet. What that library
+does not have is compiled first, with `progresshint`. For each row of targets.tsv, `v11_sym/prove.py` proves the states.
+Then `progresshint` makes the certificates of the proposal, the
 kernel checks them, and an audit says what `settled`, the claim of ProgressStatementV11, rests on.
 
 The proposals are written by hand. They are test inputs of the checker and earn no coverage: only a proof whose region, rank
@@ -11,6 +12,7 @@ and clause were found from the source alone may count (README.md).
 """
 import json
 import runpy
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -23,8 +25,36 @@ v11 = prove["v11"]
 NEEDS = ["ProgressStatementV11.claim", "TemporalStatementV11.claim", "F0.V11.readT", "F0.V11.answers", "F0.V11.Fairness.Fair",
          *(f"F0.V11.Progress.{x}" for x in ("proved", "holds_of", "asks", "dutiesOf", "duty_sat", "serves", "Helped.eventually",
                                             "measured", "entry_sound", "served_sound", "answered_sound", "pair_sound"))]
-NAMES = ("build", "out", "lean", "dump", "writers")
+NAMES = ("build", "out", "lean", "dump", "writer")
 P = "F0.V11.Progress"
+MAIN = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
+GOALS = ["ProgressProve", "ProgressStatementV11", MAIN[0]]
+
+
+def library(paths: dict[str, Path], goals: list[str]) -> None:
+    """Compile what these modules import and BUILD does not have, into a library in OUT, and then the second writer."""
+    shared = runpy.run_path(str(HERE / "run.py"))["Shared"]
+    build = paths["out"] / "build"
+    for part in ("lib", "src"):
+        (build / part).mkdir(parents=True)
+        for x in (paths["build"] / part).iterdir():
+            (build / part / x.name).symlink_to(x)
+    paths["build"] = build
+    roots = runpy.run_path(str(HERE.parent / "v11/build.py"))
+    roots["ROOTS"][:0] = [HERE, HERE.parent / "v11_rank", SYM, HERE.parent / "v11_cert"]
+    roots["ROOTS"].append(HERE.parents[1] / "generic")
+    graph = roots["closure"](goals)
+    todo = [m for m in graph if not (build / "lib" / f"{m.replace('.', '/')}.olean").exists()]
+    while todo:
+        name = next(m for m in todo if not any(x in todo for x in graph[m]))
+        todo.remove(name)
+        for part in ("lib", "src"):
+            shutil.copy(roots["locate"](name), build / part)
+        prove["Model"].run(shared(paths, build / "lib"), name, [*prove["FLAGS"], "-o", f"{name}.olean", f"{name}.lean"],
+                           prove["MEMORY"])
+    link = runpy.run_path(str(SYM / "native.py"))["link"]
+    paths["progress_writer"] = link(build / "src", build / "lib", sorted(roots["closure"]([MAIN[0]])),
+                                    paths["out"] / "native", paths["lean"], main=MAIN)
 
 
 class Refused(RuntimeError):
@@ -35,8 +65,14 @@ class Progress(prove["Model"]):
     """One row in a directory of its own."""
 
     def __init__(self, row: dict[str, str], paths: dict[str, Path]) -> None:
-        super().__init__(row, {**paths, "writer": paths["writers"] / "symhint"})
+        super().__init__(row, paths)
         self.found: dict[str, Any] = {}
+
+    def graph(self, name: str, *adds: str, more: str = "") -> None:
+        """The hint also gets the functions that the proposal names, if they are not in the source."""
+        if adds and self.row["functions"] != "-":
+            adds = (*adds, f"../v11_progress/{self.row['functions']}")
+        super().graph(name, *adds, more=more)
 
     def hint(self) -> None:
         """Both certificates. The hint's program is that of the second, where the functions of the proposal are linked."""
@@ -46,7 +82,7 @@ class Progress(prove["Model"]):
             source, model = "hint.json", self.row["hint"].split("::")[1]
         options = [] if self.row["options"] == "-" else self.row["options"].split()
         safety, before = self.paths, self.cpu
-        self.paths = {**safety, "writer": safety["writers"] / "progresshint"}
+        self.paths = {**safety, "writer": safety["progress_writer"]}
         try:
             self.run("progresshint", ["graph.json", self.row["model"], source, model, "cert.json",
                                       HERE / self.row["proposal"], "progress.json", *options], None)
@@ -195,7 +231,7 @@ def rows(names: list[str], table: str = "targets.tsv") -> list[dict[str, str]]:
 
 def main() -> None:
     paths = {k: Path(x).resolve() for k, x in zip(NAMES, sys.argv[1:6], strict=True)}
-    paths["out"].mkdir(parents=True)
+    library(paths, GOALS)
     failed = False
     for row in rows(sys.argv[6:]):
         model = Progress(row, paths)
