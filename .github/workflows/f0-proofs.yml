@@ -8,7 +8,8 @@
 #   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages controls"
 # `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml).
 # `run` holds `all` (every target of targets.tsv), `suites` (every control suite), file::model names
-# of targets.tsv or open.tsv, suite names, or mutants:file::model. `sha` makes the run fail unless
+# of targets.tsv or open.tsv, suite names, mutants:file::model, or auto:PATH.spock::model. A run of record:PATH.spock::model
+# takes nothing else: it records where each automatic proof comes from (frontend/v11_sym/origin). `sha` makes the run fail unless
 # that commit is the head. The suites `progress` and `progress_controls` are those of frontend/v11_progress:
 # the eventualities of coffee_can under its fairness, and the changed sources that must be refused. `progress_check` and
 # `progress_check_controls` are the general checker there and its controls, and `progress_auto` measures the ranks that are
@@ -49,7 +50,7 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: "all, suites, file::model, a suite, mutants:file::model (space separated), or baseline"
+        description: "all, suites, file::model, a suite, mutants:file::model, auto:PATH.spock::model (space separated), only record:PATH.spock::model, or baseline"
         type: string
         default: all
       sha:
@@ -97,6 +98,7 @@ jobs:
       proofs: ${{ steps.plan.outputs.proofs }}
       split: ${{ steps.plan.outputs.split }}
       pieces: ${{ steps.plan.outputs.pieces }}
+      records: ${{ steps.plan.outputs.records }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -118,8 +120,11 @@ jobs:
         working-directory: formal/experimental/f0/frontend/v11_sym
         run: |
           just hosted-test
+          just -f origin/justfile test
           just hosted-plan | tee -a "$GITHUB_OUTPUT"
+      # The jobs of `record:` take nothing from another job.
       - name: build surface_ast_dump
+        if: steps.plan.outputs.records == '[]'
         working-directory: spock
         run: |
           rustup toolchain install 1.100.1 --profile minimal
@@ -128,12 +133,14 @@ jobs:
           cargo +1.100.1 build -q --locked --release -p spock_types --example surface_ast_dump
           cp target/release/examples/surface_ast_dump "$F0/"
       - name: build the proof library and the certificate writer, once
+        if: steps.plan.outputs.records == '[]'
         working-directory: formal/experimental/f0/frontend/v11_sym
         run: |
           just build "$F0/build" "$LEAN"
           just native "$F0/build" "$F0/native" "$LEAN"
           cp "$F0/native/symhint" "$F0/"
       - name: record the commit, the tools and the library
+        if: steps.plan.outputs.records == '[]'
         run: |
           mkdir "$F0/record"
           {
@@ -146,6 +153,7 @@ jobs:
           (cd "$F0/build" && find lib -name '*.olean' -print0 | sort -z | xargs -0 sha256sum) > "$F0/record/library.sha256"
           tar -C "$F0" -cf "$F0/library.tar" build/lib build/src surface_ast_dump symhint record
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.plan.outputs.records == '[]'
         with:
           name: f0-library
           path: ${{ runner.temp }}/f0/library.tar
@@ -205,6 +213,9 @@ jobs:
         env:
           NAME: ${{ matrix.name }}
         run: just hosted-target "$BUILD" "$F0/out" "$LEAN" "$DUMP" "$WRITER" "$NAME"
+      - name: strace, for the controls of the origin record
+        if: matrix.kind == 'suite' && matrix.name == 'origin'
+        run: just -f formal/experimental/f0/frontend/v11_sym/origin/justfile strace
       - name: run the control suite
         if: matrix.kind == 'suite'
         working-directory: formal/experimental/f0/frontend/v11_sym
@@ -230,6 +241,44 @@ jobs:
           name: f0-result-${{ matrix.id }}
           path: |
             ${{ runner.temp }}/f0/out
+            !${{ runner.temp }}/f0/out/**/*.olean
+          if-no-files-found: error
+          overwrite: true
+
+  # Requests from their sources alone, each with a record of where its proof comes from. A job makes its own tools and downloads
+  # none. It passes if every request has a line in records.tsv, and says there which records hold.
+  record:
+    needs: [build]
+    if: needs.build.outputs.records != '[]'
+    name: record (${{ matrix.id }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 23
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.records) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/f0-lean
+        with:
+          library: "false"
+      - name: take the requests and verify their records
+        env:
+          REQUESTS: ${{ matrix.requests }}
+        run: |
+          read -ra requests <<< "$REQUESTS"
+          just -f formal/experimental/f0/frontend/v11_sym/origin/justfile strace
+          just -f formal/experimental/f0/frontend/v11_sym/origin/justfile record "$F0/tools" "$F0/out" "$LEAN" "${requests[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: f0-result-${{ matrix.id }}
+          path: |
+            ${{ runner.temp }}/f0/out
+            ${{ runner.temp }}/f0/tools.*
             !${{ runner.temp }}/f0/out/**/*.olean
           if-no-files-found: error
           overwrite: true
@@ -314,7 +363,7 @@ jobs:
 
   # One table of the run, held to results.tsv. It fails if anything asked for is missing or differs.
   summary:
-    needs: [build, prepare, prove, pieces, assemble]
+    needs: [build, prepare, prove, record, pieces, assemble]
     if: "!cancelled() && needs.build.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -345,7 +394,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [baseline, build, prepare, prove, pieces, assemble, summary]
+    needs: [baseline, build, prepare, prove, record, pieces, assemble, summary]
     permissions:
       actions: read
       contents: read

@@ -61,9 +61,21 @@ class Plan(unittest.TestCase):
         self.assertEqual(len({j["id"] for j in jobs}), 3)
         self.assertFalse(any(c in j["id"] for j in jobs for c in ":/"))
 
+    def test_recorded_requests_share_jobs_and_a_run_with_nothing_else(self) -> None:
+        sources = sorted((hosted.ROOT / "spock/specs").glob("*.spock"))[:hosted.RECORDS + 1]
+        items = [f"record:{path.relative_to(hosted.ROOT)}::m" for path in sources]
+        jobs = hosted.plan(" ".join([*items, items[0]]))
+        self.assertEqual([job["requests"].split() for job in jobs["records"]], [items[:-1], items[-1:]])
+        self.assertEqual((jobs["proofs"], jobs["split"], jobs["pieces"]), ([], [], []))
+        self.assertEqual(hosted.plan("controls")["records"], [])
+        for other in ("controls", "suites", "fifo::three_messages", "mutants:barriers::six", items[0].replace("record:", "auto:")):
+            with self.subTest(other=other), self.assertRaisesRegex(SystemExit, "takes nothing else"):
+                hosted.plan(f"{items[0]} {other}")
+
     def test_what_is_not_listed_is_refused(self) -> None:
         for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "$(true)", "auto:nothing.spock::here",
-                    "auto:/etc/hosts::x", "auto:spock/../README.md::x", "auto:formal"):
+                    "auto:/etc/hosts::x", "auto:spock/../README.md::x", "auto:formal", "record:nothing.spock::here",
+                    "record:formal"):
             with self.subTest(run=run), self.assertRaises(SystemExit):
                 hosted.plan(run)
 
@@ -283,6 +295,16 @@ class Summary(unittest.TestCase):
     def test_a_safe_proof_that_covers_something_else_fails(self) -> None:
         row = dict(hosted.ledger()[self.COVERED], detail="-")
         self.assertEqual(self.verdict(self.COVERED, row), 1)
+
+    def test_a_withheld_record_is_a_result_and_a_missing_one_is_not(self) -> None:
+        items = ["record:spock/specs/fifo.spock::three_messages", "record:spock/specs/lock.spock::two_procs"]
+        for lines, code in (([f"{items[0]}\twithheld\twhy", f"{items[1]}\tverified\t-"], 0), ([f"{items[0]}\twithheld\twhy"], 1)):
+            with self.subTest(lines=lines), tempfile.TemporaryDirectory() as holder:
+                place = Path(holder) / "found/f0-result-record-0"
+                place.mkdir(parents=True)
+                (place / "records.tsv").write_text("\n".join(["request\tverdict\twhy", *lines]) + "\n")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(hosted.summary(" ".join(items), place.parent, Path(holder) / "out"), code)
 
     def test_a_safe_proof_without_an_audit_root_fails_with_no_ledger_row(self) -> None:
         name = "ewd998::six"  # of open.tsv
