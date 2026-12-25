@@ -1,0 +1,52 @@
+// A belt with room for three parcels. The counters say how many were put on it and taken off.
+
+type Size = | Small | Large
+
+struct State {
+    belt: Seq<Size>,
+    loaded: 0..=400,
+    unloaded: 0..=400,
+}
+
+impl State {
+    action init() -> State {
+        State { belt: [], loaded: 0, unloaded: 0 }
+    }
+
+    action load(self, size: Size) -> State {
+        require self.belt.len() < 3 && self.loaded < 400;
+        Self { ..self, belt: self.belt.push(size), loaded: self.loaded + 1 }
+    }
+
+    action unload(self) -> State {
+        require !self.belt.is_empty();
+        Self { ..self, belt: self.belt.tail(), unloaded: self.unloaded + 1 }
+    }
+
+    action next(self) -> State {
+        any {
+            any size: Size { self.load(size) },
+            self.unload(),
+        }
+    }
+
+    fn room(self) -> Bool {
+        self.belt.len() <= 3
+    }
+
+    fn balanced(self) -> Bool {
+        self.unloaded + self.belt.len() == self.loaded
+    }
+
+    fn ordered(self) -> Bool {
+        self.unloaded <= self.loaded
+    }
+}
+
+// `balanced` is in the source, and no model asks for it.
+model three {
+    init = State::init;
+    next = State::next;
+    invariants = [State::room, State::ordered];
+    deadlock = false;
+}
