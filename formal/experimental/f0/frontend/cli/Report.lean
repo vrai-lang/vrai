@@ -16,6 +16,8 @@ import V11BehaviorQuote
 import V11OrbitQuote
 import PastStatementV11
 import V11PastQuote
+import ConfinedStatementV11
+import V11ConfinedQuote
 
 /-! What a job reports, and the inputs that each of its phases reads again. -/
 namespace Report
@@ -163,6 +165,47 @@ structure Past where
 instance : ToJson Past where
   toJson t := .mkObj [("request",t.request), ("properties",toJson t.properties), ("lasso",t.lasso.getD .null)]
 
+/-- What a part of a property is about, for a model with constraints. -/
+instance : ToJson F0.V11.Matter where
+  toJson
+    | .initial => "initial"
+    | .invariant => "invariant"
+    | .step => "step"
+    | .live => "live"
+
+/-- What becomes of a property of a model with constraints. Only a selected one is judged, by its parts. -/
+instance : ToJson F0.V11.AskedQ where
+  toJson
+    | .selected parts => .mkObj [("selected", toJson parts)]
+    | .free => "free"
+    | .reduced => "reduced"
+    | .unfair why => .mkObj [("unfair", gapText why)]
+    | .viewed ks => .mkObj [("viewed", toJson ks)]
+    | .vacant ks => .mkObj [("vacant", toJson ks)]
+    | .unsupported why => .mkObj [("unsupported", gapText why)]
+
+/-- An entry of `properties` in a claim about properties within constraints. -/
+structure Bounded where
+  at_ : Occurrence
+  standing : F0.V11.AskedQ
+  left : Bool
+
+instance : ToJson Bounded where
+  toJson e := .mkObj [("position",e.at_.position), ("index",e.at_.index), ("standing",toJson e.standing),
+    ("open",e.left)]
+
+/-- What such a claim says of the properties. A property fails on a lasso as in `Temporal`, or at the end of `trace`: at a
+    state or on the last step, whether or not the constraints admit it. First state first. -/
+structure Confined where
+  request : String
+  properties : List Bounded
+  lasso : Option Json
+  trace : Option Json
+
+instance : ToJson Confined where
+  toJson t := .mkObj [("request",t.request), ("properties",toJson t.properties), ("lasso",t.lasso.getD .null),
+    ("trace",t.trace.getD .null)]
+
 /-- A clause of a fairness for one choice of values of its binders: where the source writes it, and the values as
     `V.toJson` has them. -/
 instance : ToJson F0.V11.Instance where
@@ -241,6 +284,13 @@ structure Recalling where
   timed : List (Occurrence × F0.V11.Kind)
   out : PastStatementV11.Outcome
 
+/-- The same for a model with constraints: `answers` has why the older statement judges none, and `bounds` what becomes of
+    each here. -/
+structure Confining where
+  answers : List (Occurrence × AskedT)
+  bounds : List (Occurrence × F0.V11.AskedQ)
+  out : ConfinedStatementV11.Outcome
+
 /-- Every setting of the model that the statement is about or leaves out. -/
 structure Scope where
   omitted : List Setting
@@ -286,7 +336,7 @@ instance : ToJson Imports where
     the evidence, and the proposal, the final theorem and the gate all ask it. `review_v11/index.json` has a row for
     each. -/
 inductive Statement where
-  | assumptions | source | step | refine | temporal | past | fairRefine | behavior | compose | imports | placedBehavior
+  | assumptions | source | step | refine | temporal | past | confined | fairRefine | behavior | compose | imports | placedBehavior
   | orbit | ranking
   deriving BEq
 
@@ -298,6 +348,7 @@ def Statement.claim : Statement → Name
   | .refine => ``RefineStatementV11.Claim
   | .temporal => ``TemporalStatementV11.Claim
   | .past => ``PastStatementV11.Claim
+  | .confined => ``ConfinedStatementV11.Claim
   | .fairRefine => ``FairRefineStatementV11.Claim
   | .behavior => ``BehaviorStatementV11.Claim
   | .compose => ``ComposeStatementV11.Claim
@@ -309,22 +360,23 @@ def Statement.claim : Statement → Name
 def Statement.name (s : Statement) : String := s.claim.toString
 
 def Statement.all : List Statement :=
-  [.assumptions, .source, .step, .refine, .temporal, .past, .fairRefine, .behavior, .compose, .imports, .placedBehavior,
-    .orbit, .ranking]
+  [.assumptions, .source, .step, .refine, .temporal, .past, .confined, .fairRefine, .behavior, .compose, .imports,
+    .placedBehavior, .orbit, .ranking]
 
 /-- A part of a result that says what the claim is about beside its states, by its field there. -/
 inductive Part where
-  | steps | refinements | temporal | past | fair | behavior | handlers | generics | imports | symmetry | ranking
+  | steps | refinements | temporal | past | confined | fair | behavior | handlers | generics | imports | symmetry | ranking
   deriving BEq
 
 def Part.all : List Part :=
-  [.steps, .refinements, .temporal, .past, .fair, .behavior, .handlers, .generics, .imports, .symmetry, .ranking]
+  [.steps, .refinements, .temporal, .past, .confined, .fair, .behavior, .handlers, .generics, .imports, .symmetry, .ranking]
 
 def Part.name : Part → String
   | .steps => "step_properties"
   | .refinements => "refinements"
   | .temporal => "temporal"
   | .past => "past"
+  | .confined => "confined"
   | .fair => "fair"
   | .behavior => "behavior"
   | .handlers => "handlers"
@@ -350,6 +402,7 @@ def Statement.shape : Statement → Shape
   | .refine => ⟨[[.refinements]],[.steps]⟩
   | .temporal => ⟨[[.temporal]],[.steps, .refinements]⟩
   | .past => ⟨[[.past]],[.steps, .refinements]⟩
+  | .confined => ⟨[[.confined]],[.steps, .refinements]⟩
   | .fairRefine => ⟨[[.fair], [.refinements]],[.steps, .temporal]⟩
   | .behavior => ⟨[[.behavior]],[.steps, .refinements]⟩
   | .compose => ⟨[[.handlers, .generics]],[.steps, .refinements]⟩
@@ -372,7 +425,8 @@ structure Receipt where
     omitted. It is null if the model does not set it, or if `scope` does list it. `refinements` has every
     request of `refines` if the claim says what became of each. It is null if the model has none, or if the
     claim leaves all of them open. `temporal` has every entry of `properties` if the claim decides one of them, and
-    is null for any other claim. `past` is there instead if it decides one about the past or a deadline. `fair` is there if it decides a request whose spec states a fairness. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
+    is null for any other claim. `past` is there instead if it decides one about the past or a deadline,
+    and `confined` if it decides one within constraints. `fair` is there if it decides a request whose spec states a fairness. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
     a symbolic proof. `imports` has the places of a source that was made one file, `behavior` is there instead of
     `temporal` and `fair` if one reading of the fairness decides both, `symmetry` if the claim covers that setting, and
     `ranking` if it proves one. -/
@@ -388,6 +442,7 @@ structure Packet where
   refinements : Option (List Entry)
   temporal : Option Temporal := none
   past : Option Past := none
+  confined : Option Confined := none
   fair : Option Fair := none
   imports : Option Imports := none
   behavior : Option Behavior := none
@@ -399,10 +454,10 @@ structure Packet where
 
 /-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
 def Packet.parts : Packet → List Part
-  | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, fair,
-      imports, behavior, symmetry, ranking, _failure, _states⟩ =>
+  | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, confined,
+      fair, imports, behavior, symmetry, ranking, _failure, _states⟩ =>
     ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.past,past.isSome),
-      (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
+      (.confined,confined.isSome), (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
       (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
         fun (p, there) => if there then some p else none
 
@@ -424,6 +479,10 @@ inductive Evidence where
   | lasso
   /-- `miss.json`: the same for a property of the past or a deadline, with the place where it fails. -/
   | miss
+  /-- `exit.json`: a trace, and the property that fails at its end in a model with constraints. -/
+  | exit
+  /-- `round.json`: the same for a property that fails on a behavior within the constraints. -/
+  | round
   /-- `clause.json`: such a behavior, and the clause of a request's fairness that fails on it. -/
   | clause
   /-- `orbit.json`: representatives of a closure or a trace, with the renamings between them. -/
@@ -452,6 +511,10 @@ inductive Route where
   | lasso
   /-- `V11PastCert`: such a behavior for a property of the past or a deadline. -/
   | miss
+  /-- `V11ConfinedCert`: a trace that ends where a property fails, in one piece. -/
+  | exit
+  /-- The same for a behavior within the constraints. -/
+  | round
   /-- `V11FairRefineCert`: such a behavior for a clause of a request's fairness. -/
   | clause
   /-- `V11OrbitCert`: a closure up to renaming, or a trace that is replayed as it is. -/
@@ -470,6 +533,8 @@ def Route.name : Route → String
   | .map => "map"
   | .lasso => "lasso"
   | .miss => "miss"
+  | .exit => "exit"
+  | .round => "round"
   | .clause => "clause"
   | .orbit => "orbit"
   | .symbolic => "symbolic"
@@ -486,6 +551,8 @@ def route (evidence : Evidence) (scope : Scope) (steps failed : Bool) (states : 
   | .map, _ => .map
   | .lasso, _ => .lasso
   | .miss, _ => .miss
+  | .exit, _ => .exit
+  | .round, _ => .round
   | .clause, _ => .clause
   | .orbit, _ => .orbit
   | .replay, false => if fair || states ≤ 32 then .whole else if held then .slotsC else .slots
@@ -514,6 +581,12 @@ def scopeT (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Ob
 def scopeP (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Obligation) (r : Recalling) : Scope :=
   let left := RefineStatementV11.leaves r.out.below.older asked
   ⟨PastStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left r.answers r.out,
+    SourceStatementV11.slots filters, left.map (line ·.pending)⟩
+
+/-- The same for one that decides a property within constraints. -/
+def scopeC (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Obligation) (r : Confining) : Scope :=
+  let left := RefineStatementV11.leaves r.out.below.older asked
+  ⟨ConfinedStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left r.answers r.out,
     SourceStatementV11.slots filters, left.map (line ·.pending)⟩
 
 /-- The scope of a claim that decides a fair request. It covers all that one about a property does. -/
@@ -700,7 +773,7 @@ def plan : IO (F0.Loading.Plan × List F0.V11.Filter) := do
 
 def evidence : IO Evidence := do
   let there ← [("cert.json",Evidence.replay), ("edge.json",.edge), ("map.json",.map), ("lasso.json",.lasso),
-      ("miss.json",.miss), ("clause.json",.clause), ("orbit.json",.orbit)].filterM
+      ("miss.json",.miss), ("exit.json",.exit), ("round.json",.round), ("clause.json",.clause), ("orbit.json",.orbit)].filterM
     fun (name, _) => System.FilePath.pathExists name
   match there with
   | [] => return .symbolic
@@ -790,6 +863,54 @@ def recalling : IO (Option Recalling) := do
     let older ← if ← there "temporal.json" then read "temporal.json" (answers.map (·.1)) else pure []
     return some ⟨answers, timed, .holds older (← read "past.json" (timed.map (·.1)))⟩
   | _ => throw (IO.userError "proofs without a closure")
+
+/-- Every property of a model with constraints, with what becomes of it. -/
+def bounds : IO (List (Occurrence × F0.V11.AskedQ)) := do
+  match F0.V11.confined (← input) (← model) with
+  | .ok (_, as) => return as.map (·.brief)
+  | .error _ => throw (IO.userError "the properties have no meaning within the constraints")
+
+/-- The one property of a file, and what the file has for it. -/
+private def boundEntry {α} (path kind : String) (read : Json → Except String α) : IO (Occurrence × α) := do
+  let [key] ← keys path | throw (IO.userError s!"{path} is about one property")
+  let [(k, _)] := (← bounds).filter (F0.V11.occurrenceKey ·.1 == key) | throw (IO.userError s!"{path} without a property")
+  return (k, ← F0.V11.entry path key kind read)
+
+/-- The property of `exit.json` and the trace, last state first, at whose end it fails. -/
+def exit_ : IO (Occurrence × List V) := boundEntry "exit.json" "trace" F0.V11.traceOfJson
+/-- The property of `round.json` and the behavior on which it fails. -/
+def round : IO (Occurrence × Loop V) := boundEntry "round.json" "lasso" F0.V11.Loop.ofJson
+
+/-- What the evidence says of the properties within the constraints: one fails, or some hold (`confined.json`, beside a closed
+    set of states). -/
+def confining : IO (Option Confining) := do
+  let there := fun name => System.FilePath.pathExists name
+  let proofs ← there "confined.json"
+  let alone := do
+    if (← composed).isSome then throw (IO.userError "properties within constraints of a normal form")
+    for name in ["temporal.json", "past.json", "fair.json"] do
+      if ← there name then throw (IO.userError s!"{name} beside properties within constraints")
+  match ← evidence with
+  | .exit =>
+    if proofs then throw (IO.userError "proofs beside a trace")
+    alone
+    let (k, tr) ← exit_
+    return some ⟨← answers, ← bounds, .broken k tr⟩
+  | .round =>
+    if proofs then throw (IO.userError "proofs beside a lasso")
+    alone
+    let (k, l) ← round
+    return some ⟨← answers, ← bounds, .refuted k l⟩
+  | .replay =>
+    unless proofs do return none
+    alone
+    if (← F0.V11.certificate "cert.json").failure.isSome then throw (IO.userError "proofs beside a trace")
+    let keys ← keys "confined.json"
+    let bounds ← bounds
+    let ks := (bounds.map (·.1)).filter fun k => keys.contains (F0.V11.occurrenceKey k)
+    if ks.isEmpty || ks.length != keys.length then throw (IO.userError "a proof without a property")
+    return some ⟨← answers, bounds, .holds ks⟩
+  | _ => if proofs then throw (IO.userError "proofs without a closure") else return none
 
 /-- What the evidence says of the properties: one fails (`lasso.json`), or some hold (`temporal.json`, beside a closed
     set of states). Else the claim is an older one, and leaves all of them open. -/
@@ -929,6 +1050,23 @@ def past (r : Recalling) (lasso : Option Json) : IO Past := do
   return ⟨← IO.FS.readFile "request", r.answers.map fun (k, a) =>
     ⟨⟨k,a,left.contains k⟩,(r.timed.find? fun x => decide (x.1 = k)).map (·.2)⟩, lasso⟩
 
+/-- The same if it decides one within constraints. `shown` is the lasso or the trace of the evidence, by name. -/
+def confinement (r : Confining) (shown : Option Json) : IO Confined := do
+  let left := ConfinedStatementV11.leaves r.out r.answers
+  let properties := r.bounds.map fun (k, a) => ⟨k,a,left.contains k⟩
+  let request ← IO.FS.readFile "request"
+  match r.out with
+  | .broken .. => return ⟨request, properties, none, ← shown.mapM fun j => IO.ofExcept (j.getObjVal? "states")⟩
+  | _ => return ⟨request, properties, shown, none⟩
+
+/-- The behavior or the trace on which a property fails, by the names of the source, which `named` gives. -/
+def shownBy (named : Loop V → Except String Json) : ConfinedStatementV11.Outcome → Except String (Option Json)
+  | .refuted _ l => some <$> named l
+  | .broken _ tr => match Loop.of tr.reverse .stutters with
+    | some l => some <$> named l
+    | none => throw "empty trace"
+  | _ => pure none
+
 /-- The outcome that the evidence shows, and the number of its states. -/
 def shown : IO (Option Fault × Nat) := do
   match ← evidence with
@@ -946,6 +1084,12 @@ def shown : IO (Option Fault × Nat) := do
     return (some (.property k), l.states.length)
   | .miss =>
     let (k, l, _) ← miss
+    return (some (.property k), l.states.length)
+  | .exit =>
+    let (k, tr) ← exit_
+    return (some (.property k), tr.length)
+  | .round =>
+    let (k, l) ← round
     return (some (.property k), l.states.length)
   | .clause =>
     let (k, i, l) ← clause
@@ -996,7 +1140,7 @@ def steps : IO (Option F0.V11.Listing) := do
     of them is not `judgeable`. A claim that decides a property or a fair request always has them, also if there are none, and so has one by way of a normal form. -/
 def asked : IO (Option (List Obligation)) := do
   let (plan, _) ← plan
-  let all := (← judged).isSome || (← recalling).isSome || (← fairly).isSome || (← behaving).isSome || (← composed).isSome
+  let all := (← judged).isSome || (← recalling).isSome || (← confining).isSome || (← fairly).isSome || (← behaving).isSome || (← composed).isSome
   if plan.pending.isEmpty && !all then return none
   if (← evidence) matches .orbit then return none
   if (← ranking).isSome then return none
@@ -1021,6 +1165,7 @@ def claimed : IO Scope := do
   | none => return scope plan filters (← steps).isSome
   | some os =>
     if let some r ← recalling then return scopeP plan filters os r
+    if let some r ← confining then return scopeC plan filters os r
     match ← behaving, ← fairly, ← judged with
     | some b, _, _ => return scopeB plan filters os b
     | none, some f, _ => return scopeF plan filters os f
@@ -1037,6 +1182,7 @@ def statement : IO Statement := do
   if (← behaving).isSome then return if form matches .composed .. then .placedBehavior else .behavior
   if let .composed flat _ := form then return if flat.isSome then .imports else .compose
   if (← recalling).isSome then return .past
+  if (← confining).isSome then return .confined
   if (← fairly).isSome then return .fairRefine
   if (← judged).isSome then return .temporal
   if (← asked).isSome then return .refine
@@ -1174,6 +1320,25 @@ elab "recalled%" : term => return toExpr (← recalled)
 elab "recalledAt% " i:num : term => do
   let some k := (← recalled)[i.getNat]? | throwError "no such property"
   return toExpr k
+/-- `confiningOf% r`: the one fairness and every property, beside what `r` says of the refinements. -/
+elab "confiningOf% " r:term : term => do
+  let c ← readable "properties within constraints" (F0.V11.readQ (← input) (← model))
+  return mkAppN (mkConst ``F0.V11.ConfinedContext.mk)
+    #[← Elab.Term.elabTerm r (some (mkConst ``F0.V11.RefineContext)), toExpr c.model, toExpr c.standings, toExpr c.judged]
+/-- Every property with what becomes of it within the constraints. -/
+elab "bounds%" : term => return toExpr (← bounds)
+/-- Those that hold there, and the one at a place among them. -/
+private def confinedKept : Elab.Term.TermElabM (List Occurrence) := do
+  let some ⟨_, _, .holds ks⟩ ← confining | throwError "no property holds within the constraints"
+  return ks
+elab "boundsKept%" : term => return toExpr (← confinedKept)
+elab "boundAt% " i:num : term => do
+  let some k := (← confinedKept)[i.getNat]? | throwError "no such property"
+  return toExpr k
+elab "exitAt%" : term => return toExpr (← exit_).1
+elab "exitOn%" : term => return toExpr (← exit_).2
+elab "roundAt%" : term => return toExpr (← round).1
+elab "roundOn%" : term => return toExpr (← round).2
 elab "missedAt%" : term => return toExpr (← miss).1
 elab "missedOn%" : term => return toExpr (← miss).2.1
 elab "missedBy%" : term => return toExpr (← miss).2.2

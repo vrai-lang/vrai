@@ -40,6 +40,10 @@ ROWS = {
     "PastStatementV11.Claim": ("past", "p1_past.json", ["whole", "slots", "miss"], ["v11_past/controls.py"],
                                "Every result is finite: a proof lists the states of the model. Only without a fairness, a constraint "
                                "and a symmetry."),
+    "ConfinedStatementV11.Claim": ("confined", "p1_confined.json", ["whole", "slotsC", "exit", "round"],
+                                   ["v11_confined/controls.py"],
+                                   "Only a model with constraints and without a symmetry. Every result is finite, and full only within "
+                                   "the constraints."),
     "FairRefineStatementV11.Claim": ("fairRefine", "p1_fair_refine.json", ["whole", "map", "clause"],
                                      ["v11/controls/fair_refine"], "Binders and views in the fairness of properties are not read."),
     "BehaviorStatementV11.Claim": ("behavior", "p1_behavior.json", ["whole", "map", "lasso", "clause"],

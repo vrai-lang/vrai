@@ -12,6 +12,7 @@ import SymRefine
 import V11BehaviorCert
 import V11OrbitCert
 import V11PastCert
+import V11ConfinedFast
 import RankAudit
 import B0V1Inventory
 import Lean.Util.CollectAxioms
@@ -32,7 +33,7 @@ def banned : List Name := [``SourceSem.load, ``SourceSem.readFrame, ``F0.Loading
 
 def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11Search,
   `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch, `V11TemporalSearch, `V11ComposeSearch,
-  `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11FloatWire, `V11Witness, `V11Hint,
+  `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11ConfinedSearch, `V11FloatWire, `V11Witness, `V11Hint,
   `SymHint, `RankHint, `LimitScan, `Witness, `Select]
 
 def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
@@ -100,6 +101,8 @@ def needs (steps constrained failed : Bool) : Report.Route → List Name
   | .map => [``F0.V11.brokenR_sound, ``F0.V11.violationR]
   | .lasso => [``F0.V11.TemporalContext.refutes_sound, ``F0.V11.violationT]
   | .miss => [``F0.V11.PastContext.refutes_sound, ``F0.V11.violationP]
+  | .exit => [``F0.V11.ConfinedContext.breaks_sound, ``F0.V11.violationQ]
+  | .round => [``F0.V11.ConfinedContext.refutes_sound, ``F0.V11.lassoQ]
   | .clause => [``F0.V11.FairContext.refutes_sound, ``F0.V11.violationF]
   | .orbit => if failed then [``F0.V11.violationO, ``F0.V11.brokenO_sound, ``F0.V11.broken_sound, ``F0.V11.lift]
     else [``F0.V11.safeO, ``F0.V11.closedO_sound, ``F0.V11.lookO]
@@ -121,6 +124,13 @@ def judgedNeeds : TemporalStatementV11.Outcome → List Name
 def recallingNeeds : PastStatementV11.Outcome → List Name
   | .holds ks _ => [``F0.V11.safeP_nil, ``F0.V11.safeT_nil, ``F0.V11.holdsP_in, ``F0.V11.provesP, ``F0.V11.holdsP_of] ++
       (if ks.isEmpty then [] else [``F0.V11.holdsT_of, ``F0.V11.proves, ``F0.V11.closes_sound, ``F0.V11.sat_all])
+  | _ => []
+
+/-- What a claim about properties within constraints goes through: for those that hold, that the list has every state within
+    the constraints, that a fair behavior goes on from each, and the proof of every part. -/
+def confiningNeeds : ConfinedStatementV11.Outcome → List Name
+  | .holds _ => [``F0.V11.safeQ_nil, ``F0.V11.holdsQ, ``F0.V11.provesQ, ``F0.V11.closesQ_sound,
+      ``F0.V11.ConfinedContext.owesAll_sound]
   | _ => []
 
 /-- What a claim about the fair requests goes through: the reading of every fairness with its binders. For those that
@@ -155,6 +165,7 @@ def roots : Report.Statement → List Name
   | .refine => ``RefineStatementV11.claim :: requests
   | .temporal => ``TemporalStatementV11.claim :: requests
   | .past => [``PastStatementV11.claim, ``F0.V11.readP, ``F0.V11.timely, ``F0.V11.readT, ``F0.V11.answers] ++ requests
+  | .confined => [``ConfinedStatementV11.claim, ``F0.V11.readQ, ``F0.V11.confined, ``F0.V11.answers] ++ requests
   | .fairRefine => ``FairRefineStatementV11.claim :: requests
   | .behavior => behavior
   | .compose => composed ++ ``RefineStatementV11.claim :: requests
@@ -244,6 +255,13 @@ elab "claim%" : term => do
       let out ← if failure.isNone then `(.holds holding% recalled%) else `(.refuted missedAt% missedOn%)
       `(PastStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
         standings% (PastStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% timed% $out)
+    | .confined => do
+      let out ← match ← Report.evidence with
+        | .exit => `(.broken exitAt% exitOn%)
+        | .round => `(.refuted roundAt% roundOn%)
+        | _ => `(.holds boundsKept%)
+      `(ConfinedStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
+        standings% (ConfinedStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% bounds% $out)
     | .refine => `(RefineStatementV11.Claim (inputGraph% "graph.json") modelName% .finite scope% slots% listing%
         standings% (RefineStatementV11.pendingOf (inputGraph% "graph.json") modelName% .finite $out) $out)
     | .step => `(StepStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
@@ -266,14 +284,14 @@ def assumeNeeds : F0.V11.AssumeOutcome → List Name
 /-- Whatever is about states. No claim about assumptions has any of it under it. -/
 def stateful : List Name := [``F0.V11.readC, ``F0.V11.Context, ``F0.V11.SafeC, ``F0.V11.ViolationC,
   ``SourceDraft.Scope.Full, ``SourceStatementV11.claim, ``StepStatementV11.claim, ``RefineStatementV11.claim,
-  ``LanguageStatementV11.Claim, ``TemporalStatementV11.claim, ``PastStatementV11.claim, ``ComposeStatementV11.claim,
+  ``LanguageStatementV11.Claim, ``TemporalStatementV11.claim, ``PastStatementV11.claim, ``ConfinedStatementV11.claim, ``ComposeStatementV11.claim,
   ``FairRefineStatementV11.claim,
   ``BehaviorStatementV11.claim, ``PlacedBehaviorStatementV11.claim, ``OrbitStatementV11.claim, ``RankingStatementV11.claim]
 
 /-- The same for a model without states. It has no certificate of states. -/
 def releaseAssumptions (root : Name) : Inspect Unit := do
   for name in ["cert.json", "edge.json", "map.json", "lasso.json", "temporal.json", "miss.json", "past.json",
-      "clause.json", "fair.json", "orbit.json", "sym.json", "rank.json"] do
+      "exit.json", "round.json", "confined.json", "clause.json", "fair.json", "orbit.json", "sym.json", "rank.json"] do
     if ← System.FilePath.pathExists name then throwError "states of a model without any"
   let out ← Report.assumeOutcome
   let actual := (toJson (← Report.assumePacket out)).compress
@@ -308,6 +326,9 @@ def release (root : Name) : Inspect Unit := do
       | .refuted _ l => some <$> IO.ofExcept (F0.V11.lassoReport (← Report.input) model l)
       | _ => pure none
     Report.past r named
+  let confining ← Report.confining
+  let confined ← confining.mapM fun r => do
+    Report.confinement r (← IO.ofExcept (Report.shownBy (F0.V11.lassoReport (← Report.input) model) r.out))
   let fairly ← Report.fairly
   let fair ← fairly.mapM fun f => do
     let named ← match f.out with
@@ -342,10 +363,11 @@ def release (root : Name) : Inspect Unit := do
       | .symbolic, none, _ => if ranking.isSome then [``F0.V11.Sym.live] else [``F0.V11.Sym.safe]
       | .symbolic, some _, none => [``F0.V11.Sym.safeR]
       | .symbolic, some _, some _ => [``F0.V11.Sym.safeSR]
-      | _, _, _ => []) ++ (judged.map (judgedNeeds ·.out)).getD [] ++ (recalling.map (recallingNeeds ·.out)).getD []
+      | _, _, _ => []) ++ (judged.map (judgedNeeds ·.out)).getD [] ++ (recalling.map (recallingNeeds ·.out)).getD [] ++
+      (confining.map (confiningNeeds ·.out)).getD []
   let packet ← Report.sourced
     { receipt := ← Report.receipt statement, model, semantics := "v1.1", strategy, scope, handlers, generics, steps,
-      refinements := Report.refinements asked failure decided, temporal, past, fair, imports := ← Report.imports, behavior,
+      refinements := Report.refinements asked failure decided, temporal, past, confined, fair, imports := ← Report.imports, behavior,
       symmetry := ← Report.symmetry, ranking, failure, states }
   packet.fits statement
   let actual := (toJson packet).compress

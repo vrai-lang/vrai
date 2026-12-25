@@ -118,6 +118,7 @@ PARTS = {
     "refinements": lambda v: isinstance(v, list) and bool(v),
     "temporal": lambda v: isinstance(v, dict),
     "past": lambda v: isinstance(v, dict),
+    "confined": lambda v: isinstance(v, dict),
     "fair": lambda v: isinstance(v, dict),
     "behavior": lambda v: isinstance(v, dict),
     "handlers": lambda v: isinstance(v, list) and bool(v)
@@ -136,6 +137,7 @@ SHAPES = {
     "RefineStatementV11.Claim": ([["refinements"]], ["step_properties"]),
     "TemporalStatementV11.Claim": ([["temporal"]], ["step_properties", "refinements"]),
     "PastStatementV11.Claim": ([["past"]], ["step_properties", "refinements"]),
+    "ConfinedStatementV11.Claim": ([["confined"]], ["step_properties", "refinements"]),
     "FairRefineStatementV11.Claim": ([["fair"], ["refinements"]], ["step_properties", "temporal"]),
     "BehaviorStatementV11.Claim": ([["behavior"]], ["step_properties", "refinements"]),
     "ComposeStatementV11.Claim": ([["handlers", "generics"]], ["step_properties", "refinements"]),
@@ -158,7 +160,7 @@ def parts(result: dict) -> None:
     assert all(present & set(group) for group in groups), ("a part of the statement is missing", result)
     assert present <= {*others, *(part for group in groups for part in group)}, ("a part that it cannot have", result)
     assert all(PARTS[name](result[name]) for name in present), ("a part that says nothing", result)
-    for name in present & {"temporal", "past", "fair", "behavior"}:
+    for name in present & {"temporal", "past", "confined", "fair", "behavior"}:
         assert result[name].get("request") == request, ("evidence of another request", result)
 
 
@@ -196,7 +198,7 @@ def way(failure: object) -> str:
 
 def evidenced(result: dict) -> None:
     """Hold the status of a claim and what it says fails to the parts that carry that. Anything else is rejected."""
-    status, blocks = result["status"], [result[n] for n in ("temporal", "past", "behavior") if n in result]
+    status, blocks = result["status"], [result[n] for n in ("temporal", "past", "confined", "behavior") if n in result]
     if status == "assumptions-refuted":
         failure = result.get("failure")
         assert isinstance(failure, dict) and len(failure) == 1 and set(failure) <= {"false", "undefined"}, result
@@ -204,7 +206,7 @@ def evidenced(result: dict) -> None:
         return
     if status != "refuted":
         assert status in (*VERIFIED, "assumptions-checked") and "failure" not in result, ("no verdict", result)
-        assert not any("lasso" in block for block in blocks), ("a loop that fails nothing", result)
+        assert not any({"lasso", "trace"} & block.keys() for block in blocks), ("a loop that fails nothing", result)
         return
     name = way(result.get("failure"))
     assert result["engine"] == "finite" and count(result.get("states")) and result["states"] > 0, (
@@ -218,14 +220,21 @@ def evidenced(result: dict) -> None:
         # `requests` holds the one that it names to its evidence.
         assert result.get(part), ("no requests", result)
     if name != "propertyFalse":
-        assert not any("lasso" in block for block in blocks), ("a loop that fails nothing", result)
+        assert not any({"lasso", "trace"} & block.keys() for block in blocks), ("a loop that fails nothing", result)
         return
     assert len(blocks) == 1 and isinstance(blocks[0], dict), ("no properties", result)
     entries, lasso = blocks[0].get("properties"), blocks[0].get("lasso")
     assert isinstance(entries, list), ("no properties", result)
     decided = [e for e in entries if e.get("open") is False]
     assert [dict(position=e.get("position"), index=e.get("index")) for e in decided] == [result["failure"][name]] and (
-        readable(decided[0])), ("the failure is of no property", result)
+        readable(decided[0], "confined" in result)), ("the failure is of no property", result)
+    trace = blocks[0].get("trace")
+    if "confined" in result and trace is not None:
+        # A state or a step that breaks it. What a behavior has to do has no such end.
+        assert lasso is None and isinstance(trace, list) and len(trace) == result["states"], ("no trace", result)
+        assert decided[0]["standing"]["selected"] != ["live"], ("a trace says nothing of a behavior", result)
+        return
+    assert trace is None, ("a trace within no constraints", result)
     assert isinstance(lasso, dict) and set(lasso) == {"back", "states"}, ("no loop", result)
     assert lasso["back"] is None or count(lasso["back"]) and lasso["back"] < result["states"], ("no loop", result)
     assert isinstance(lasso["states"], list) and len(lasso["states"]) == result["states"], ("no loop", result)
@@ -302,14 +311,17 @@ def property_failure(result: dict) -> dict | None:
 
 def about_properties(result: dict) -> dict:
     """The block of a claim that decides a property: `temporal`, `past` if it decides one of the past or a deadline, or
-    `behavior` if one reading of the fairness decides the properties and the requests."""
-    return next(result[name] for name in ("behavior", "past", "temporal") if name in result)
+    `behavior` if one reading of the fairness decides the properties and the requests, and `confined` in a model with constraints."""
+    return next(result[name] for name in ("behavior", "past", "confined", "temporal") if name in result)
 
 
-def readable(entry: dict) -> bool:
+def readable(entry: dict, within: bool = False) -> bool:
     """Whether a decided property is one that its reader judges. The one of the past and of deadlines takes what the older
-    one has no meaning for."""
+    one has no meaning for. The one of models with constraints, `within`, says what each part of the property is about."""
     asks, standing = entry.get("asks"), entry["standing"]
+    if within:
+        parts = standing.get("selected") if isinstance(standing, dict) and len(standing) == 1 else None
+        return isinstance(parts, list) and bool(parts) and set(parts) <= {"initial", "invariant", "step", "live"}
     if asks is None:
         return standing == "selected"
     timed = isinstance(asks, dict) and set(asks) == {"within"} and type(asks["within"]) is int
@@ -323,16 +335,20 @@ def temporal(want: dict, result: dict) -> dict:
     # A proof about the past or a deadline lists every state. It is never a general one.
     if "past" in result:
         assert result["engine"] == "finite" and not {"temporal", "behavior", "fair"} & result.keys(), result
+    # The same for one within constraints, and the ledger has to list those.
+    if "confined" in result:
+        assert result["engine"] == "finite" and want["constraints"], (want, result)
+        assert not {"temporal", "past", "behavior", "fair"} & result.keys(), result
     entries, failed = said["properties"], property_failure(result)
     position = next(pos for name, pos in want["omitted"] if name == "properties")
     assert [(e["position"], e["index"]) for e in entries] == [(position, i) for i in range(len(entries))], (want, result)
     decided = [e for e in entries if not e["open"]]
-    assert decided and all(readable(e) for e in decided), result
+    assert decided and all(readable(e, "confined" in result) for e in decided), result
     assert "past" not in result or any(e["asks"] is not None for e in decided), result
-    assert (failed is None) == (result["status"] != "refuted") == ("lasso" not in said), result
+    assert (failed is None) == (result["status"] != "refuted") == (not {"lasso", "trace"} & said.keys()), result
     if failed is not None:
         assert [dict(position=e["position"], index=e["index"]) for e in decided] == [failed], result
-        assert len(said["lasso"]["states"]) == result["states"], result
+        assert len(said["trace"] if "trace" in said else said["lasso"]["states"]) == result["states"], result
     unread = want["pending"] or said.get("vacant")
     closed = set() if len(decided) < len(entries) else {"properties"} if unread else {"properties", "fairness"}
     return dict(want, omitted=[entry for entry in want["omitted"] if entry[0] not in closed])
@@ -350,7 +366,7 @@ def reduced(want: dict, result: dict) -> dict:
 
 
 # Such a claim is about the states alone.
-NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "past", "fair", "behavior", "ranking"}
+NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "past", "confined", "fair", "behavior", "ranking"}
 
 
 def ranked(want: dict, result: dict) -> dict:
@@ -479,7 +495,7 @@ def widened(want: dict, result: dict) -> dict:
     `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None and not {"refinements", "temporal", "past", "behavior", "symmetry", "ranking"} & result.keys():
+    if steps is None and not {"refinements", "temporal", "past", "confined", "behavior", "symmetry", "ranking"} & result.keys():
         return want
     if steps is not None:
         setting = ["step_properties", steps["position"]]
@@ -487,7 +503,7 @@ def widened(want: dict, result: dict) -> dict:
         want = dict(want, omitted=[entry for entry in want["omitted"] if entry != setting])
     if "refinements" in result:
         want = judged(want, result)
-    if {"temporal", "past"} & result.keys() or any(not e["open"] for e in result.get("behavior", {}).get("properties", [])):
+    if {"temporal", "past", "confined"} & result.keys() or any(not e["open"] for e in result.get("behavior", {}).get("properties", [])):
         want = temporal(want, result)
     if "symmetry" in result:
         want = reduced(want, result)
@@ -573,8 +589,11 @@ def stock_property(key: Key, result: dict) -> str:
     proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
                           capture_output=True, timeout=60)
     answer = json.loads(proc.stdout)
-    kind, length, lasso = answer["outcome"]["kind"], len(answer["trace"]), about_properties(result)["lasso"]
-    if "back_to" in answer:
+    kind, length, lasso = answer["outcome"]["kind"], len(answer["trace"]), about_properties(result).get("lasso")
+    if lasso is None:
+        # A start, a state or a step within constraints. The engine shows a shortest way there.
+        same = "back_to" not in answer and kind in ("property", "invariant", "step_property") and length <= result["states"]
+    elif "back_to" in answer:
         back = length - 1 if lasso["back"] is None else lasso["back"]
         same = (kind, length, answer["back_to"]) == ("property", result["states"], back)
     else:
@@ -790,7 +809,7 @@ def report() -> None:
         "pending, " + (e["standing"] if isinstance(e["standing"], str) else "unsupported") if e["open"] else
         "fails" if map_failure(r) else "holds" for r, e in maps))
     asked = [(row["result"], e) for row in runs.values()
-             for e in (about_properties(row["result"]) if {"behavior", "past", "temporal"} & row["result"].keys() else {}).get(
+             for e in (about_properties(row["result"]) if {"behavior", "past", "confined", "temporal"} & row["result"].keys() else {}).get(
                  "properties", [])]
     print("properties", len(asked), Counter(
         "open" if e["open"] else "fails" if property_failure(r) else "holds" for r, e in asked))
