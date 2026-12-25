@@ -1,11 +1,11 @@
 {
  "compiler": "leanprover/lean4:v4.37.0",
  "dispatch": {
-  "cli/Release.lean": "8536dcc00a4517b797739e4bdad26b494ffa4e3a14b125882d62fc1b27833cdd",
-  "cli/Report.lean": "14861cde925aba89af6bc06ad9b3c8eaf17a8f66420900c06ec32578c33566a7",
-  "cli/Select.lean": "66fa2dc6f6f0e6323645ae319581c0a00418ad868c25fd1d49e66c5ae1522766",
+  "cli/Release.lean": "3cb294dea8d709aaea31458dbe7bc538e8faf5abda6dd548a6443f21bcf741e4",
+  "cli/Report.lean": "f7963c7d8c4d0554af3a0faf6b12f208a0d8351299e54898a54fe4013df2d12a",
+  "cli/Select.lean": "586b1e64b24dbd29f664df7f7e9a7623a4c100bea6e4547ecf357f0b039d3b76",
   "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
-  "cli/check.py": "8f6de0557a4425cd5dc977b6060214ded1f991d7162158aca2c238954465d721"
+  "cli/check.py": "b12353d4f9efcf61377b1c839b0815a368a199fec48d2ddf4e4629bbf142a80a"
  },
  "excluded": {
   "constants and namespaces": [
@@ -65,6 +65,7 @@
    "V11AssumeHint",
    "V11SpecializeSearch",
    "V11TemporalSearch",
+   "V11TemporalLinear",
    "V11ComposeSearch",
    "V11FairRefineSearch",
    "V11LinkImportsSearch",
@@ -108,10 +109,10 @@
    "F0.V11.holdsP_in",
    "F0.V11.provesP",
    "F0.V11.holdsP_of",
-   "F0.V11.holdsT_of",
-   "F0.V11.proves",
-   "F0.V11.closes_sound",
-   "F0.V11.sat_all"
+   "F0.V11.holdsT_each",
+   "F0.V11.judged_each",
+   "F0.V11.goes_on_sound",
+   "F0.V11.sat_each"
   ],
   "behavior: fair requests hold": [
    "F0.V11.baseB",
@@ -160,10 +161,10 @@
    "F0.V11.holdsW_in",
    "F0.V11.provesW",
    "F0.V11.Branch.value_iff",
-   "F0.V11.holdsT_of",
-   "F0.V11.proves",
-   "F0.V11.closes_sound",
-   "F0.V11.sat_all",
+   "F0.V11.holdsT_each",
+   "F0.V11.judged_each",
+   "F0.V11.goes_on_sound",
+   "F0.V11.sat_each",
    "F0.V11.holdsP_in",
    "F0.V11.provesP",
    "F0.V11.holdsP_of"
@@ -172,10 +173,10 @@
    "F0.V11.readT",
    "F0.V11.answers",
    "F0.V11.safeT_nil",
-   "F0.V11.holdsT_of",
-   "F0.V11.proves",
-   "F0.V11.closes_sound",
-   "F0.V11.sat_all"
+   "F0.V11.holdsT_each",
+   "F0.V11.judged_each",
+   "F0.V11.goes_on_sound",
+   "F0.V11.sat_each"
   ],
   "the past or a deadline holds": [
    "F0.V11.safeP_nil",

@@ -3,7 +3,7 @@
 
 # Compile the modules of this lane and everything they import, warnings as errors.
 build build lean:
-    python3 -B ../../build.py "{{build}}" "{{lean}}" V11Audit CanonicalQuote V11TemporalQuote V11TemporalSearch TemporalStatementV11
+    python3 -B ../../build.py "{{build}}" "{{lean}}" V11Audit CanonicalQuote V11TemporalSplit V11TemporalQuote V11TemporalSearch TemporalStatementV11
 
 # Search every model, compile and audit the theorems, and break the sources in turn. With the Rust engine as
 # the last argument, compare each model with it. Observed evidence, never a verdict.
@@ -18,7 +18,7 @@ p1 build *write:
 # The pinned v1.0.1 inputs are unchanged, and since the commit `base` only files of this lane differ.
 pins base:
     python3 -B ../../pins.py
-    python3 -B ../../pins.py "{{base}}" formal/experimental/f0/frontend/v11/controls/temporal formal/experimental/f0/frontend/v11_temporal formal/experimental/f0/frontend/statement_v11/TemporalStatementV11.lean formal/experimental/f0/frontend/statement_v11/p1_temporal.json formal/experimental/f0/frontend/v11/TASKS_TEMPORAL.md formal/experimental/f0/frontend/v11/V11Temporal.lean formal/experimental/f0/frontend/v11/V11TemporalCert.lean formal/experimental/f0/frontend/v11/V11TemporalQuote.lean formal/experimental/f0/frontend/v11/V11TemporalSearch.lean formal/experimental/f0/frontend/v11/V11TemporalTargets.lean formal/experimental/f0/frontend/v11/V11TemporalControls.lean
+    python3 -B ../../pins.py "{{base}}" formal/experimental/f0/frontend/v11/controls/temporal formal/experimental/f0/frontend/v11_temporal formal/experimental/f0/frontend/statement_v11/TemporalStatementV11.lean formal/experimental/f0/frontend/statement_v11/p1_temporal.json formal/experimental/f0/frontend/v11/TASKS_TEMPORAL.md formal/experimental/f0/frontend/v11/V11Temporal.lean formal/experimental/f0/frontend/v11/V11TemporalCert.lean formal/experimental/f0/frontend/v11/V11TemporalSplit.lean formal/experimental/f0/frontend/v11/V11TemporalQuote.lean formal/experimental/f0/frontend/v11/V11TemporalSearch.lean formal/experimental/f0/frontend/v11/V11TemporalLinear.lean formal/experimental/f0/frontend/v11/V11TemporalTargets.lean formal/experimental/f0/frontend/v11/V11TemporalControls.lean
 
 # Audit the pinned Lasso library by itself. `work` is a directory to create. This needs its four packages, from
 # the network or a cache of lake, and nothing of the lane depends on it.

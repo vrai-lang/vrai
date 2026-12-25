@@ -33,7 +33,7 @@ def banned : List Name := [``SourceSem.load, ``SourceSem.readFrame, ``F0.Loading
   `F0.V11.engineLasso, `F0.V11.encodeValue, `F0.V11.lassoReport, `F0.V11.failingReport, `F0.V11.Hint, `F0.V11.Sym.Make, `Select]
 
 def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11Search,
-  `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch, `V11TemporalSearch, `V11ComposeSearch,
+  `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch, `V11TemporalSearch, `V11TemporalLinear, `V11ComposeSearch,
   `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11BranchSearch, `V11FloatWire, `V11Witness,
   `V11BranchWitness, `V11Hint, `SymHint, `RankHint, `LimitScan, `Witness, `Select]
 
@@ -111,18 +111,21 @@ def needs (steps constrained failed : Bool) : Report.Route → List Name
     | false, false => if steps then [``F0.V11.closed_safe, ``F0.V11.Tree.safeS] else [``F0.V11.closed_safe]
     | false, true => if steps then [``F0.V11.closedC, ``F0.V11.Tree.safeSC] else [``F0.V11.closedC]
 
+/-- What a property that holds goes through, state by state: a fair behavior goes on from every state, and no fair run
+    breaks it. -/
+def holdingNeeds : List Name := [``F0.V11.holdsT_each, ``F0.V11.judged_each, ``F0.V11.goes_on_sound, ``F0.V11.sat_each]
+
 /-- What a claim about the properties goes through: the reading with the fairness, and for those that hold a proof
     that a fair behavior goes on from every state and that none breaks the property. -/
 def judgedNeeds : TemporalStatementV11.Outcome → List Name
-  | .holds _ => [``F0.V11.readT, ``F0.V11.answers, ``F0.V11.safeT_nil, ``F0.V11.holdsT_of, ``F0.V11.proves,
-      ``F0.V11.closes_sound, ``F0.V11.sat_all]
+  | .holds _ => [``F0.V11.readT, ``F0.V11.answers, ``F0.V11.safeT_nil] ++ holdingNeeds
   | _ => [``F0.V11.readT, ``F0.V11.answers]
 
 /-- What a claim about the past and deadlines goes through: their own reading beside the older one, and for those that
     hold a proof of each over a list of states. No other theorem says so of an older property beside them. -/
 def recallingNeeds : PastStatementV11.Outcome → List Name
   | .holds ks _ => [``F0.V11.safeP_nil, ``F0.V11.safeT_nil, ``F0.V11.holdsP_in, ``F0.V11.provesP, ``F0.V11.holdsP_of] ++
-      (if ks.isEmpty then [] else [``F0.V11.holdsT_of, ``F0.V11.proves, ``F0.V11.closes_sound, ``F0.V11.sat_all])
+      (if ks.isEmpty then [] else holdingNeeds)
   | _ => []
 
 /-- What a claim about branching time goes through: the model is safe with the older properties that hold, and then a proof
@@ -130,7 +133,7 @@ def recallingNeeds : PastStatementV11.Outcome → List Name
 def forkingNeeds : BranchStatementV11.Outcome → List Name
   | .holds ks ps _ => [``F0.V11.safeW_nil, ``F0.V11.safeP_nil, ``F0.V11.safeT_nil, ``F0.V11.holdsW_in, ``F0.V11.provesW,
       ``F0.V11.Branch.value_iff] ++
-      (if ks.isEmpty then [] else [``F0.V11.holdsT_of, ``F0.V11.proves, ``F0.V11.closes_sound, ``F0.V11.sat_all]) ++
+      (if ks.isEmpty then [] else holdingNeeds) ++
       (if ps.isEmpty then [] else [``F0.V11.holdsP_in, ``F0.V11.provesP, ``F0.V11.holdsP_of])
   | .refuted .. => [``F0.V11.safeP_nil, ``F0.V11.safeT_nil, ``F0.V11.violationW_in, ``F0.V11.failsW,
       ``F0.V11.BranchContext.shown_sound, ``F0.V11.Branch.value_iff]
