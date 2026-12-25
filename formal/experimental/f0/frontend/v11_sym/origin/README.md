@@ -43,7 +43,7 @@ a green job says nothing about a proof.
 | `scope`, `constraints` | `full` and empty. Both are read from the type of the root, because the proposer calls a proof full that assumes a constraint |
 | `pinned` | `no` |
 | `audit_passed` | `true` |
-| `form_general` | `true`. It is `null` on a commit without the audit of the form (#731), and then nothing is verified |
+| `form_general` | `true`, which is what `auditGeneral` says of the root |
 | `proof_sha256` | the digest of all files that the proposer left |
 
 A field that is missing, unknown, there twice or of another type withholds the record. So does a claim of a kind that

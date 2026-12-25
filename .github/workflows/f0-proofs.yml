@@ -8,9 +8,10 @@
 #   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages controls"
 # `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml).
 # `run` holds `all` (every target of targets.tsv), `suites` (every control suite), file::model names
-# of targets.tsv or open.tsv, suite names, mutants:file::model, or auto:PATH.spock::model. A run of record:PATH.spock::model
-# takes nothing else: it records where each automatic proof comes from (frontend/v11_sym/origin). `sha` makes the run fail unless
-# that commit is the head. The suites `progress` and `progress_controls` are those of frontend/v11_progress:
+# of targets.tsv or open.tsv, suite names, mutants:file::model, general:file::model, or auto:PATH.spock::model. A run of
+# record:PATH.spock::model takes nothing else: it records where each automatic proof comes from (frontend/v11_sym/origin).
+# `sha` makes the run fail unless that commit is the head.
+# The suites `progress` and `progress_controls` are those of frontend/v11_progress:
 # the eventualities of coffee_can under its fairness, and the changed sources that must be refused. `progress_check` and
 # `progress_check_controls` are the general checker there and its controls, and `progress_auto` measures the ranks that are
 # found from the source alone, with controls in `progress_auto_controls`. `past` and `past_controls` are those of frontend/v11_past: properties of the past and deadlines, and their controls.
@@ -50,7 +51,7 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: "all, suites, file::model, a suite, mutants:file::model, auto:PATH.spock::model (space separated), only record:PATH.spock::model, or baseline"
+        description: "all, suites, file::model, a suite, mutants:file::model, general:file::model, auto:PATH.spock::model (space separated), only record:PATH.spock::model, or baseline"
         type: string
         default: all
       sha:

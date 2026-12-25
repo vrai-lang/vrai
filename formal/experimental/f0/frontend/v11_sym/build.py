@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 F0 = HERE.parents[1]
 GOALS = ["SymInduct", "SymEdge", "SymRefine", "StepStatementV11", "RefineStatementV11", "V11RefineQuote", "SymAudit",
          "SymRead", "SymHint", "V11Search", "V11RefineSearch", "CanonicalQuote", "SourceStatementV11",
+         "SymGeneral",
          "V11TemporalQuote",  # for ../v11_progress
          "RankHint", "RankAudit", "RankingStatementV11"]  # for auto/, which also proposes rankings
 

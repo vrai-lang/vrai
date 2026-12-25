@@ -26,7 +26,7 @@ class Audited:
     scope: str
     constraints: list[str]
     audit_passed: bool
-    form_general: bool | None  # None if the library has no audit of the form
+    form_general: bool
 
 
 class Unread(Exception):
@@ -69,10 +69,7 @@ example : model = {json.dumps(model)} := rfl
                     f"import Claimed\n{OPTIONS}\n#eval Origin.auditOf `Proof `result \"result\"\n")
     claim = one("CLAIM", said)
     passed = ok and all(x in said.splitlines() for x in propose.AUDIT)
-    form = None
     asked = f"[{', '.join(f'`{x}' for x in claim['needs'])}]"
-    if (build / "lib/SymGeneral.olean").is_file():
-        ok, said = lean(build, program, cwd, proof, "Form",
-                        f"import SymGeneral\n{OPTIONS}\n#eval auditGeneralOf `Proof [`result] {asked} \"result\"\n")
-        form = ok and one("GENERALITY", said).get(FORM) is True
-    return Audited(claim["scope"], claim["constraints"], passed, form)
+    ok, said = lean(build, program, cwd, proof, "Form",
+                    f"import SymGeneral\n{OPTIONS}\n#eval auditGeneralOf `Proof [`result] {asked} \"result\"\n")
+    return Audited(claim["scope"], claim["constraints"], passed, ok and one("GENERALITY", said).get(FORM) is True)

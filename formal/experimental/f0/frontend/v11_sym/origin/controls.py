@@ -27,9 +27,10 @@ from make import PYTHON, ROOT  # noqa: E402
 LEASE = "record:formal/experimental/f0/frontend/v11_sym/auto/development/lease.spock::six"
 BEANS = "record:spock/specs/coffee_can.spock::hundred_beans"  # its fairness and its properties are left out
 FIFO = "record:spock/specs/fifo.spock::three_messages"  # it has a constraint
+ORDER = "record:spock/examples/order_pipeline.spock::validated_orders"  # full and general, so its record holds
 LIGHTS = "record:formal/experimental/f0/frontend/v11_sym/origin/lights.spock::two"  # a list of states, found by the proposer
 HINT = SYM / "hints/coffee_can.spock"
-NO_FORM = "this commit has no audit of the form"
+LISTED = "the form is not general"
 # A native program in the place of the one that reads requests. It does one thing more, and then the same as before.
 OTHER = r"""#include <errno.h>
 #include <limits.h>
@@ -132,7 +133,8 @@ def fields(b: Bench) -> None:
             ("pinned", "yes", "values were pinned"), ("scope", "projected", "scope is 'projected', and the root says 'full'"),
             ("constraints", ["x"], "constraints is ['x'], and the root says []"),
             ("audit_passed", False, "audit_passed is False, and the root says True"),
-            ("audit_passed", "true", "audit_passed has another type"), (FORM, "true", f"{FORM} has another type")):
+            ("audit_passed", "true", "audit_passed has another type"), (FORM, "true", f"{FORM} has another type"),
+            (FORM, None, f"{FORM} has another type")):
         b.changed(LEASE, lambda r, name=name, value=value: r.update({name: value}), f"{name} is {value!r}"[:60], why)
 
 
@@ -208,16 +210,15 @@ def scopes(b: Bench) -> None:
 
 
 def forms(b: Bench) -> None:
-    """What the audit of the form says, or that this commit has none."""
-    honest = b.said(LIGHTS)
-    if honest == NO_FORM:
-        for value in (True, False):
-            b.changed(LIGHTS, lambda r, value=value: r.update({FORM: value}), f"{FORM} is {value} without an audit",
-                      f"{FORM} is {value}, and the root says None")
-        print(f"NOT RUN\ta list of states that the proposer finds, and a record that holds: {NO_FORM}", flush=True)
-        return
-    need(honest == "the form is not general", f"a list of states that the proposer finds: {honest}")
+    """What the audit of the form says, and the one record that holds."""
+    b.refuses("a list of states that the proposer finds", LISTED, LIGHTS)
     b.changed(LIGHTS, lambda r: r.update({FORM: True}), "the same, called general", f"{FORM} is True, and the root says False")
+    honest = b.said(ORDER)
+    need(honest == "verified", f"a proof from the source alone that is full and general: {honest}")
+    kept = (b.place(ORDER) / "own/origin.json").read_bytes()
+    need((b.place(ORDER) / "verified.json").read_bytes() == kept, "what is verified is the record that the request left")
+    b.changed(ORDER, lambda r: r.update({FORM: False}), "the same, called a list", f"{FORM} is False, and the root says True")
+    need(not (b.place(ORDER) / "verified.json").exists(), "a record that is withheld leaves nothing behind")
 
 
 def tools(b: Bench) -> None:
@@ -282,7 +283,7 @@ def main() -> None:
     _build, out, lean, _dump = (Path(x).resolve() for x in sys.argv[1:5])
     out.mkdir(parents=True)
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
-    items = [LEASE, BEANS, FIFO, LIGHTS]
+    items = [LEASE, BEANS, FIFO, LIGHTS, ORDER]
     at = Path(tempfile.mkdtemp(prefix="origin-")).resolve() / "tools"
     with environment(RECEIPTS="off", RUN=" ".join(items), GITHUB_SHA=head, GITHUB_RUN_ID=os.environ.get("GITHUB_RUN_ID", "1"),
                      GITHUB_RUN_ATTEMPT=os.environ.get("GITHUB_RUN_ATTEMPT", "1")):
@@ -293,9 +294,9 @@ def main() -> None:
         first = {item: b.said(item) for item in items}
         for item, said in first.items():
             print(f"{said}\t{item}", flush=True)
-        need(first[LEASE] in ("verified", NO_FORM, "the form is not general"),
+        need(first[LEASE] in ("verified", LISTED),
              f"nothing but the form can withhold the first request: {first[LEASE]}")
-        for control in (fields, runs, proofs, scopes, forms, tools, traces, peeks):
+        for control in (fields, runs, proofs, scopes, tools, traces, peeks, forms):
             control(b)
         need({item: b.said(item) for item in items} == first,
              "everything was taken back, and the records say what they said before")

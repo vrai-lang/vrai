@@ -21,11 +21,11 @@ from audit import FORM, Unread, audited, propose  # noqa: E402
 from make import ROOT, graph_of, proof_of, sealed  # noqa: E402
 
 WORD = "record:"
-# Each field once, with its type. `None` says that this commit has no audit of the form.
+# Each field once, with its type.
 FIELDS: dict[str, tuple[type, ...]] = dict(
     commit=(str,), run_id=(str,), run_attempt=(str,), receipts=(str,), entry=(str,), model=(str,), graph_sha256=(str,),
     policy_sha256=(str,), outcome=(str,), scope=(str,), constraints=(list,), pinned=(str,), audit_passed=(bool,),
-    proof_sha256=(str,)) | {FORM: (bool, type(None))}
+    proof_sha256=(str,)) | {FORM: (bool,)}
 # What the automatic route reads of the checkout: what `policy.DIGEST` binds, what those files load, and this directory.
 ROUTE = ("receipts.py", "../worker_limit.py", "../v11/prove.py", "../canonical/jobs.py", "../../cache_build.py", "origin/make.py",
          "origin/audit.py", "origin/Claimed.lean")
@@ -155,7 +155,6 @@ def verify(at: Path, lean: Path, place: Path, item: str) -> None:
     need(record["scope"] == "full", "the claim is projected")
     need(record["constraints"] == [], f"the claim is constrained: {record['constraints']}")
     need(record["audit_passed"] is True, "the audit of the root does not pass")
-    need(record[FORM] is not None, "this commit has no audit of the form")
     need(record[FORM] is True, "the form is not general")
     (place / "verified.json").write_text(text)
 
