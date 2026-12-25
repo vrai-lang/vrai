@@ -2469,10 +2469,16 @@ theorem verified""").encode()
         ledger = self.mutate("seventy.spock", STOCK, SEVENTY)
         assert run(ledger, "conserved", "verified-projected", CONSENT, cwd=home) == dict(
             full, status="verified-projected", scope=dict(omitted=[["inductive", 6]], constraints=[], pending=[]))
-        # These have a proof with a fixture (`symbolic_boundary`, `symbolic_maps`). The CLI does not know it.
+        # No fixture is known to the checker: from what these sources declare there is no certificate, although
+        # `symbolic_boundary` proves the first with a fixture.
         stock = self.added(STOCK)
         for source, model, cwd in [(stock, "large", home), (VOUCHER, "transfer", ROOT)]:
-            assert run(source, model, "unverified", cwd=cwd)["reason"].startswith("no symbolic certificate: "), model
+            declared = self.finite(dict(graph=self.graph(source, cwd), model=model, consent=False, limit=2000, engine=PAST))
+            assert declared["status"] == "unverified", (model, declared)
+            assert declared["reason"].startswith("no symbolic certificate: "), (model, declared)
+        # The proposer finds a proof of the first by itself. For `transfer` it needs nearly all of its limits, so what
+        # it ends with there is no control.
+        assert run(stock, "large", "verified-full", cwd=home) == full
         # A hint of the user's comes first, and a false one does not fall back on the symbolic proof.
         (home / "alarm.json").write_text(json.dumps(dict(
             policy="canonical-v11/1", model="eight", failure=["false", 0], states=[])))
