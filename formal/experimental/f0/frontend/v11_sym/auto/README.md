@@ -29,6 +29,18 @@ evidence of generality and has to stand next to this one.
 | `init_order::m` | open | the v1.1 loader: unresolved model entry |
 | `token_ring::lossy` | open | the v1.1 loader: unsupported declaration |
 
+### After two rules made with those failures in view: 3 of 12, next to the first look of 1 of 12
+
+At `419562e7a`, policy `f28a1b87135e5e89` ([hosted run](https://github.com/vrai-lang/vrai/actions/runs/51764303524)). The panel
+was a development set by then, so this is no evidence of generality.
+
+| Rule | Moved to Full | Did not move, and what fails next |
+|---|---|---|
+| Bounds for integers | `lost_update` | `increment_locked`: needs an equality that holds only at one control point, which is no bound. `pcr_stages`: the checker has no rule for `any k in 1..=EXPR` when the state decides EXPR. `pcr_product`: a step can still overflow when the 128 clauses are used up |
+| Named arguments of constructors | `two_phase` | |
+
+The other six are open for the reasons above.
+
 ## What it does
 
 1. **Read** (`Request.lean`). What the claim can cover, the shape of the state, and a bounded sample of states that runs reach.
@@ -88,8 +100,7 @@ receipt = propose.attempt(request, paths, name)    # `name` is only a directory 
 
 A caller must read `scope` too: `safe` with a projected scope is no Full result. `sample_all` says whether the sample had every
 state that a run reaches. `origins` says how many invariants of the proof the source declares, and how many came from the init
-rule, the bounds rule, the sample or the search. `discovery_cpu_s`, `replay_cpu_s` and
-`audit_cpu_s` are apart.
+rule, the bounds rule, the sample or the search. `discovery_cpu_s`, `replay_cpu_s` and `audit_cpu_s` are apart.
 
 ## Commands
 
