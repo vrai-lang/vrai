@@ -115,8 +115,9 @@ state of each orbit, and the kernel checks a renaming for every start and step. 
 Without such a proof the job runs again and gives the older claim, which omits the symmetry.
 
 If the model gets a [symbolic proof](#symbolic-proofs) and has `rankings`, the claim is about the first entry that Lean can read
-and the property that it names. The result has them under `ranking`. Such a claim is always `verified-projected`: the other properties, `rankings`
-itself, and whatever else the model sets stay omitted. A full one is refused by [check.py](check.py) and by the binary.
+and the property that it names. The result has them under `ranking`. Such a claim is always `verified-projected`. It covers the fairness, the property if the model has no other,
+and `rankings` if that has no other entry. Whatever else the model sets stays omitted. If nothing would be, [check.py](check.py) and the binary
+still refuse a full claim, and the model ends as `unverified`.
 
 Every conclusion has a `receipt` with the SHA-256 of the `request` and the name of the `statement` that is proved:
 
@@ -254,7 +255,8 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
 5. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
 
 A model with more than 2,000 states and no symbolic proof is unverified. The reason is that of
-the attempt, or `limit: state count` for a model that gets none.
+the attempt. A model that gets none has `limit: state count, without an attempt by induction: ` and why: there is no rule for
+its handlers, generic functions, imports or step constraint, or the engine did not find it too large.
 
 A replayed closure has at most 2,000 states, with or without constraints, and a
 search in Lean stops there too. `--experimental-source-limit` can lower this but
@@ -536,8 +538,8 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   bound, an older property that is left out, and the proof for another deadline. The binary withholds a result that is not
   finite, another bound, and credit for a property that a refutation leaves open.
 * **Cap.** A model with 2,000 states verifies, with and without a constraint, a step property or a refinement. With
-  2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
-  or the largest that the option takes. The same holds for a request sent
+  2,001 it is not replayed and has no conclusion, whether the limit is left out or is 2,001, 60,000
+  or the largest that the option takes. A replay of more is also refused for a request sent
   to `check.py` directly, for a hint, and for a certificate handed to
   `Select.certify`.
 * **Slots and slices.** The kernel rejects a slot that names another state, one

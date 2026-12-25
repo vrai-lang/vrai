@@ -48,6 +48,10 @@ impl State {
     fn meet() -> Temporal {
         eventually(fn(s: State) { s.low == s.high })
     }
+
+    fn touch() -> Temporal {
+        eventually(fn(s: State) { s.high <= s.low })
+    }
 }
 
 model holds {
@@ -74,4 +78,10 @@ model elsewhere {
 model raising {
     ..holds;
     next = State::raising_step;
+}
+
+// Two properties, so that the search for the second starts from the measure of the first.
+model both {
+    ..holds;
+    properties = [State::meet, State::touch];
 }
