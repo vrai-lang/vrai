@@ -1,0 +1,13 @@
+# Every path is absolute. BUILD, LEAN, DUMP and WRITER are those of ../justfile.
+
+# Prove and audit one row from nothing, with other writer options, such as piece=1500.
+replay build out lean dump writer name *options:
+    python3 -B replay.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" {{options}}
+
+# The same with only `n` modules of each run, and the time projected. This proves nothing.
+project n build out lean dump writer name *options:
+    SAMPLE={{n}} python3 -B replay.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" {{options}}
+
+# CPU time by kind of module, and what the step certificate is made of, for model directories.
+profile +dirs:
+    python3 -B profile.py {{dirs}}
