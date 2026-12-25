@@ -67,6 +67,8 @@ jobs:
           fi
           if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$BASE" "$SOURCE" -- \
             .github/workflows/strict-acceptance.yml \
+            .github/workflows/cache-log-scan.yml \
+            ci/scan_cache_logs.py \
             .github/actions/lean \
             ci/baseline \
             formal/experimental \

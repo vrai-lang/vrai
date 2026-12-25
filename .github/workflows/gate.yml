@@ -254,13 +254,15 @@ jobs:
             ':(exclude)spock/crates/spock/src/certified_strict.rs' \
             ':(exclude)spock/crates/spock/src/certified_strict' \
             ':(exclude)spock/crates/spock/src/certified_run.py' \
-            ':(exclude)spock/crates/spock_wasm' \
-            ':(exclude)spock/crates/spock_oracle' \
-            ':(exclude)spock/crates/tear_spock' \
+            ':(exclude)spock/crates/spock_wasm/src' \
+            ':(exclude)spock/crates/spock_oracle/src' \
+            ':(exclude)spock/crates/tear_spock/src' \
             spock/Cargo.toml \
             spock/Cargo.lock \
             spock/specs \
             spock/bench/perf \
+            spock/rust-toolchain.toml \
+            spock/.cargo \
             research/upstream-parity/exact.spock \
             spock.toml \
             .cargo/config.toml \
@@ -306,6 +308,7 @@ jobs:
               - ".cargo/config.toml"
               - ".cargo/config"
               - ".github/actions/lean/**"
+              - "tools/spock/**"
               - ".github/workflows/gate.yml"
             discipline:
               - "spock/**"
@@ -345,6 +348,10 @@ jobs:
               - "ci/**/*.spock"
               - "formal/**/*.spock"
               - ".github/workflows/parser-roundtrip.yml"
+              - "spock/.cargo/**"
+              - "spock/crates/*/Cargo.toml"
+              - ".cargo/config.toml"
+              - ".cargo/config"
               - ".github/workflows/gate.yml"
             review:
               - "formal/**"
@@ -375,6 +382,7 @@ jobs:
               - "spock.toml"
               - ".cargo/config.toml"
               - ".cargo/config"
+              - "ci/props_expected.txt"
               - ".github/workflows/gate.yml"
             spockir:
               - "formal/SpockIR/**"
@@ -409,6 +417,13 @@ jobs:
               - ".cargo/config.toml"
               - ".cargo/config"
               - ".github/actions/lean/**"
+              - "spock/Cargo.toml"
+              - "spock/Cargo.lock"
+              - "spock/rust-toolchain.toml"
+              - "spock/.cargo/**"
+              - "spock/crates/*/Cargo.toml"
+              - "spock/crates/spock_ir/**"
+              - "tools/spock/**"
               - ".github/workflows/gate.yml"
             tlc-certificates:
               - "tlc/**"
@@ -425,6 +440,7 @@ jobs:
               - ".cargo/config"
               - "formal/Composed/**"
               - "formal/TypedTLA/**"
+              - "tools/spock/**"
               - ".github/workflows/gate.yml"
             tree-sitter:
               - "spock/Cargo.toml"
@@ -436,6 +452,10 @@ jobs:
               - "spock/redteam/frontend/deep_nesting.py"
               - "**/*.spock"
               - ".github/workflows/tree-sitter.yml"
+              - "spock/.cargo/**"
+              - "spock/crates/*/Cargo.toml"
+              - ".cargo/config.toml"
+              - ".cargo/config"
               - ".github/workflows/gate.yml"
             verdicts:
               - "spock/crates/**"
@@ -469,6 +489,10 @@ jobs:
               - ".cargo/config.toml"
               - ".cargo/config"
               - ".github/actions/lean/**"
+              - "spock/Cargo.toml"
+              - "spock/rust-toolchain.toml"
+              - "spock/.cargo/**"
+              - "tools/spock/**"
               - ".github/workflows/gate.yml"
 
   # spock and its corpus dumpers, built once for every suite below that runs them
