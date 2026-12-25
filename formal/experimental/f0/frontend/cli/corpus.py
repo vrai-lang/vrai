@@ -180,7 +180,7 @@ def reduced(want: dict, result: dict) -> dict:
 
 
 # Such a claim is about the states alone.
-NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "fair", "behavior", "ranking"}
+NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "fair", "behavior", "ranking", "progress"}
 
 
 def ranked(want: dict, result: dict) -> dict:
@@ -304,17 +304,31 @@ def judged(want: dict, result: dict) -> dict:
     return dict(want, omitted=omitted, pending=pending)
 
 
+def progressed(want: dict, result: dict) -> dict:
+    """The same for a claim that every property holds, by induction. It names the fairness, so it closes both settings."""
+    entries = result["progress"]["properties"]
+    assert result["engine"] == "induction" and result["status"] != "refuted" and not want["pending"], result
+    assert not (NOT_WITH_SYMMETRY - {"progress", "step_properties"}) & result.keys(), result
+    position = next(pos for name, pos in want["omitted"] if name == "properties")
+    assert entries == [dict(position=position, index=i, standing="selected", open=False) for i in range(len(entries))], result
+    # The ledger does not say how many properties a model has. The binary compared that.
+    assert entries and result["progress"]["fairness"], result
+    return dict(want, omitted=[entry for entry in want["omitted"] if entry[0] not in ("properties", "fairness")])
+
+
 def widened(want: dict, result: dict) -> dict:
     """The ledger's conclusion for a claim that covers the step properties or the symmetry, judges requests of
-    `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
+    `refines`, decides properties, proves a ranking or makes progress, which its proofs omit. What is covered is then no omission, and a
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None and not {"refinements", "temporal", "behavior", "symmetry", "ranking"} & result.keys():
+    if steps is None and not {"refinements", "temporal", "behavior", "symmetry", "ranking", "progress"} & result.keys():
         return want
     if steps is not None:
         setting = ["step_properties", steps["position"]]
         assert setting in want["omitted"], (want, result)
         want = dict(want, omitted=[entry for entry in want["omitted"] if entry != setting])
+    if "progress" in result:
+        want = progressed(want, result)
     if "refinements" in result:
         want = judged(want, result)
     if "temporal" in result or any(not e["open"] for e in result.get("behavior", {}).get("properties", [])):

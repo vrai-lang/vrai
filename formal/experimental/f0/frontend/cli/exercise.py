@@ -1,5 +1,7 @@
 """Exercise an opt-in binary and attack the boundary between the Lean phases."""
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
@@ -1472,6 +1474,7 @@ print(json.dumps(result))
                 (MUSEUM, "ticketed_entry", "verified-full", "OrbitStatementV11.Claim"),
                 (PRISONER, "solo", "verified-full", "BehaviorStatementV11.Claim"),
                 (RING, "live", "verified-full", "PlacedBehaviorStatementV11.Claim"),
+                (BEANS, "hundred_beans", "verified-full", "ProgressStatementV11.Claim"),
                 (MEANING, "divided", "assumptions-checked", "AssumeStatementV11.Claim")]:
             self.run(path, model, status)
             assert self.stated[path, model] == statement, (path, model, self.stated[path, model])
@@ -2316,16 +2319,159 @@ example : Report.eligible "m" [] none = false := by decide
         check.compile_module(self.lean, self.lib, job, "Step")
         assert inspect()["status"] == "verified-full"
 
+    @contextmanager
+    def enrolled(self, *rows: list[str]) -> Iterator[None]:
+        """The registry with these rows as well. Only for a group that runs alone."""
+        registry = self.home / "enrolled.tsv"
+        registry.write_text(check.REGISTRY.read_text() + "".join("\t".join(row) + "\n" for row in rows))
+        kept, check.REGISTRY = check.REGISTRY, registry
+        try:
+            yield
+        finally:
+            check.REGISTRY = kept
+
+    def progress(self) -> None:
+        """Every property of coffee_can under its fairness, without a list of its states. Nothing less is a full claim."""
+        entry = lambda index: dict(position=6, index=index, standing="selected", open=False)  # noqa: E731
+        said = dict(properties=[entry(0), entry(1)], fairness=[dict(strong=False, action="State::next")])
+        full = dict(status="verified-full", engine="induction", semantics="v1.1",
+                    step_properties=dict(position=4, names=["monotonic_decrease", "loop_invariant"]))
+        for model in ("hundred_beans", "thousand_beans"):
+            found = self.run(BEANS, model, "verified-full")
+            assert len(found["progress"].pop("request")) == 64
+            assert found == dict(full, progress=said), found
+            assert self.stated[BEANS, model] == "ProgressStatementV11.Claim"
+        for name, edit, why in [
+                ("a claim of progress for another request", "result['progress']['request'] = '0' * 64", "stale progress receipt"),
+                ("one property for two", "result['progress']['properties'].pop()", "progress drift"),
+                ("an open property", "result['progress']['properties'][1]['open'] = True", "progress drift"),
+                ("progress without the fairness", "result['progress']['fairness'] = []", "progress fairness drift"),
+                ("progress under strong fairness", "result['progress']['fairness'][0]['strong'] = True", "progress fairness drift"),
+                ("progress under another action", "result['progress']['fairness'][0]['action'] = 'State::termination'",
+                 "progress fairness drift"),
+                ("progress by a state set", "result['engine'] = 'finite'", "progress drift"),
+                ("full without the progress", "del result['progress']", "swapped statement"),
+                ("a proof of the steps as full",
+                 "del result['progress']; result['receipt']['statement'] = 'StepStatementV11.Claim'", "fairness scope drift")]:
+            self.tampered(name, edit, why, BEANS, "hundred_beans")
+        self.tampered("progress of a source without a proof",
+                      f"result['progress'] = dict({said!r}, request=hashlib.sha256(raw).hexdigest()); "
+                      "result['receipt']['statement'] = 'ProgressStatementV11.Claim'",
+                      "progress without a registered proof", LOST, "one_proc")
+
+        # Mutants, each under a row of its own that asks for the same proof.
+        text, rows, hints = (ROOT / BEANS).read_text(), [], {}
+        for name, old, new, count in [
+                ("no_fairness", "weakly_fair(State::next)", "", 3),
+                ("idle_fairness", "weakly_fair(State::next)", "weakly_fair(State::termination)", 3),
+                ("odd", "            black: self.black + 1,\n            white: self.white - 2,\n",
+                 "            white: self.white - 1,\n", 1),
+                ("unknown", "", "", 0)]:
+            assert not count or text.count(old) == count, name
+            # A comment, so that not even the last one is the text of the real row.
+            self.place(f"beans_{name}.spock", (text.replace(old, new) if count else text) + f"\n// {name}\n")
+            hints[name] = self.hinted(f"beans_{name}.spock", self.home, "coffee_can.spock")
+            rows.append([hints[name]["source"], f"beans_{name}.spock", "-", "hundred_beans",
+                         "hints/coffee_can.spock::hint_hundred",
+                         "edges=4 progress=" + ("Another" if name == "unknown" else "CoffeeCan"), "8"])
+        with self.enrolled(*rows):
+            self.stalled(hints)
+
+    def stalled(self, hints: dict[str, dict]) -> None:
+        def ask(name: str) -> str:
+            found = check.check(dict(graph=self.graph(f"beans_{name}.spock", self.home), model="hundred_beans",
+                                     consent=True, limit=2000, symbolic=hints[name]))
+            assert found["status"] == "unverified", (name, found)
+            print("coffee_can,", name + ":", found["reason"][:160], flush=True)
+            return found["reason"]
+
+        assert ask("unknown") == "no proof of progress"
+        # The writer names the parity that a step breaks.
+        lost = ask("odd")
+        assert lost.startswith("no symbolic certificate") and "loop_invariant" in lost, lost
+        real, given = self.full_job("beans-progress", BEANS, "hundred_beans",
+                                    symbolic=self.hinted(BEANS, ROOT, "coffee_can.spock"))
+        # And the kernel does not take the certificate of the real source for it.
+        odd, inputs = self.job("beans-odd", "beans_odd.spock", "hundred_beans", self.home, propose=False,
+                               symbolic=hints["odd"])
+        for file in ("plan.json", "packet.json", "scope.json", "sym.json"):
+            shutil.copyfile(real / file, odd / file)
+        try:
+            check.prove(self.lean, self.lib, odd, inputs)
+        except check.Refusal as error:
+            part = str(error).removesuffix(" failed")
+            print("odd with the certificate of the real source rejected:", error, flush=True)
+        else:
+            raise AssertionError("odd")
+        assert "(kernel)" in (odd / f"{part}.log").read_text() and not (odd / "Verify.olean").exists(), part
+        # Without the fairness every state and every step is as safe as before, and only the last part has no proof.
+        for name in ("no_fairness", "idle_fairness"):
+            assert ask(name) == "no symbolic proof: Eventual failed"
+            job, inputs = self.job(f"beans-{name}", f"beans_{name}.spock", "hundred_beans", self.home, symbolic=hints[name])
+            self.rejected(f"coffee_can with {name}", "Eventual failed", check.prove, self.lean, self.lib, job, inputs)
+            lines = (job / "Eventual.lean").read_text().splitlines()
+            at = int(re.search(r"Eventual\.lean:(\d+):\d+: error", (job / "Eventual.log").read_text())[1])
+            theorem = next(line.split()[1] for line in reversed(lines[:at]) if line.startswith("theorem "))
+            assert theorem == "one_clause", (name, theorem)
+            assert (job / "Joined.olean").exists() and not (job / "Verify.olean").exists()
+
+        # The audit of the real job, whose packet or proof is changed.
+        audit = lambda: check.inspect_job(self.lean, self.lib, real, given)  # noqa: E731
+        true = (real / "packet.json").read_text()
+        packet = json.loads(true)
+        said = packet["progress"]
+        for name, edit in [
+                ("an open property in the packet", dict(progress=dict(said, properties=[said["properties"][0],
+                                                                          dict(said["properties"][1], open=True)]))),
+                ("a clause less in the packet", dict(progress=dict(said, fairness=[]))),
+                ("another request in the packet", dict(progress=dict(said, request="0" * 64))),
+                ("a packet without the progress", dict(progress=None)),
+                ("a packet of the steps", dict(progress=None, receipt=dict(packet["receipt"], statement="StepStatementV11.Claim")))]:
+            assert dict(packet, **edit) != packet, name
+            (real / "packet.json").write_text(json.dumps(dict(packet, **edit), separators=(",", ":")))
+            self.rejected(name, "Audit failed", audit)
+            assert "evidence drift" in (real / "Audit.log").read_text(), (real / "Audit.log").read_text()
+        (real / "packet.json").write_text(true)
+        verify = (real / "Verify.lean").read_text()
+        for name, text, why in [
+                ("a proof of less than the progress", verify.replace("theorem verified", "theorem kept_").removesuffix("end Job\n")
+                 + "theorem verified : ∃ claim : Prop, claim := ⟨_, kept_⟩\nend Job\n", "mismatch"),
+                ("progress without its constructor", verify.replace(
+                    "ProgressStatementV11.claim (coverage := scope) kernel_rfl% progress", "settled_"), "missing proof dependency")]:
+            assert text != verify and verify.endswith("end Job\n"), name
+            if "settled_" in text:
+                # The kernel takes the claim by its parts, and the list of what it must go through does not.
+                text = text.replace("theorem verified", """theorem settled_ : ProgressStatementV11.Claim subject model scope% slots% listing% []
+    (ProgressStatementV11.pendingOf subject model answers%) answers% clauses% :=
+  ⟨by decide, TemporalStatementV11.claim (coverage := scope) kernel_rfl% progress, _, _, kernel_rfl%, rfl⟩
+theorem verified""")
+            (real / "Verify.lean").write_text(text)
+            given["Verify.lean"] = text.encode()
+            check.compile_module(self.lean, self.lib, real, "Verify")
+            self.rejected(name, "Audit failed", audit)
+            assert why in (real / "Audit.log").read_text().lower(), (real / "Audit.log").read_text()
+
     def symbolic_steps(self) -> None:
-        """Step properties of a model with 501,500 states, and a proof that says nothing about them."""
+        """Step properties of a model with 501,500 states, and a proof that says nothing about them. The rows of the real
+        source ask for its properties as well (`progress`), so this copy of it has a row that does not."""
+        self.place("stepping.spock", (ROOT / BEANS).read_text() + "\n// steps\n")
+        hint = self.hinted("stepping.spock", self.home, "coffee_can.spock")
+        with self.enrolled([hint["source"], "stepping.spock", "-", "thousand_beans",
+                            "hints/coffee_can.spock::hint_thousand", "edges=4", "1"]):
+            self.stepping(hint)
+
+    def stepping(self, hint: dict) -> None:
         scope = dict(omitted=[["fairness", 5], ["properties", 6]], constraints=[], pending=[])
         covered = dict(position=4, names=["monotonic_decrease", "loop_invariant"])
-        denied = self.run(BEANS, "thousand_beans", "unverified")
+        ask = lambda consent: check.check(dict(  # noqa: E731
+            graph=self.graph("stepping.spock", self.home), model="thousand_beans", consent=consent, limit=2000,
+            symbolic=hint))
+        denied = ask(False)
         assert denied["reason"] == "projection consent required" and denied["scope"] == scope
-        assert self.run(BEANS, "thousand_beans", "verified-projected", CONSENT) == dict(
+        assert bare(ask(True)) == dict(
             status="verified-projected", engine="induction", semantics="v1.1", scope=scope, step_properties=covered)
 
-        job, inputs = self.job("symbolic-beans", BEANS, "thousand_beans", symbolic=self.hinted(BEANS, ROOT, "coffee_can.spock"))
+        job, inputs = self.job("symbolic-beans", "stepping.spock", "thousand_beans", self.home, symbolic=hint)
         packet = json.loads((job / "packet.json").read_text())
         assert (packet["strategy"], packet["states"], packet["steps"]) == ("symbolic", 0, covered), packet
         check.prove(self.lean, self.lib, job, inputs)
@@ -3094,14 +3240,14 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.steps, exercise.step_traces, exercise.step_boundary, exercise.step_slices,
                   exercise.maps, exercise.map_sources, exercise.map_traces, exercise.map_boundary, exercise.map_slices,
                   exercise.slots, exercise.held_slots, exercise.spans, exercise.held_spans, exercise.induction,
-                  exercise.collisions, exercise.symbolic_boundary, exercise.symbolic_steps, exercise.registry, exercise.state_sets,
+                  exercise.collisions, exercise.symbolic_boundary, exercise.registry, exercise.state_sets,
                   exercise.constrained_sets, exercise.cap, exercise.handlers, exercise.assumptions,
                   exercise.generics, exercise.composed, exercise.fair, exercise.fair_boundary, exercise.fair_corpus,
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
                   exercise.temporal_boundary, exercise.temporal_slices,
                   exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings]
-        # Groups share only the sealed library, the review index and the budgets. The last ones change those.
-        last = [exercise.forged_receipts, exercise.writers, exercise.cpu_budget, exercise.cache]
+        # Groups share only the sealed library, the registry, the review index and the budgets. The last ones change those.
+        last = [exercise.progress, exercise.symbolic_steps, exercise.forged_receipts, exercise.writers, exercise.cpu_budget, exercise.cache]
         if names:
             known = {g.__name__: g for g in [*groups, *last]}
             groups, last = [known[n] for n in names if known[n] in groups], [known[n] for n in names if known[n] in last]

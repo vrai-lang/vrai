@@ -5,7 +5,7 @@
 BUILD holds the library that ../v11_sym/build.py makes, and OUT must not exist yet. For each model
 `v11_sym/prove.py` proves the states and the step properties first. Then Fair.lean is made from the same graph and
 CoffeeCan.lean is checked as it stands here. An audit says what `settled`, the claim of ProgressStatementV11, rests on.
-The CLI does not read it yet.
+The CLI makes the same claim in a job of its own (../cli/check.py).
 """
 import runpy
 import shutil

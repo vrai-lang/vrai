@@ -345,6 +345,34 @@ class Symmetry(Judging):
         self.refused(DOOR, failed, scope=scope | dict(omitted=[]))
 
 
+BEANS = ("spock/specs/coffee_can.spock", "hundred_beans")
+PROGRESS = dict(engine="induction", semantics="v1.1", status="verified-full",
+                step_properties=dict(position=4, names=["monotonic_decrease", "loop_invariant"]),
+                progress=dict(request="4d" * 32, fairness=[dict(strong=False, action="State::next")],
+                              properties=[dict(position=6, index=i, standing="selected", open=False) for i in range(2)]))
+
+
+class Progress(Judging):
+    def refused(self, **changed: object) -> None:
+        with self.assertRaises(AssertionError):
+            self.judge(BEANS, PROGRESS, **changed)
+
+    def test_it_is_full_only_with_every_property_and_the_fairness(self) -> None:
+        self.judge(BEANS, PROGRESS)
+        self.refused(progress=None)
+        self.refused(step_properties=None)
+        self.refused(engine="finite")
+        self.refused(temporal={})
+        self.refused(status="verified-projected", scope=dict(omitted=[["fairness", 5]], constraints=[], pending=[]))
+        first, second = PROGRESS["progress"]["properties"]
+        for name, changed in [("open", dict(properties=[first, second | dict(open=True)])),
+                              ("order", dict(properties=[second, first])), ("none", dict(properties=[])),
+                              ("reduced", dict(properties=[first | dict(standing="reduced"), second])),
+                              ("no fairness", dict(fairness=[]))]:
+            with self.subTest(name):
+                self.refused(progress=PROGRESS["progress"] | changed)
+
+
 class Ranking(Judging):
     def refused(self, **changed: object) -> None:
         with self.assertRaises(AssertionError):

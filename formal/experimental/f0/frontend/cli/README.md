@@ -105,6 +105,12 @@ If a row of [symbolic.tsv](symbolic.tsv) has the option `rank=N`, the claim is a
 property that it names. The result has them under `ranking`. Such a claim is always `verified-projected`: the other properties, `rankings`
 itself, and whatever else the model sets stay omitted. A full one is refused by [check.py](check.py) and by the binary.
 
+If a row has the option `progress=NAME`, the claim is that every entry of `properties` holds, by a proof written by hand for the models of
+that source ([`v11_progress`](../v11_progress/README.md)). `PROGRESS` in [check.py](check.py) says which file a name is, and the kernel
+checks it against the graph of the source in every job. The result has `progress` with each property and each clause of the fairness, by the
+name of its action, so neither setting is omitted. The binary compares both with its own model. If the proof fails there is no
+conclusion, not a smaller one.
+
 Every conclusion has a `receipt` with the SHA-256 of the `request` and the name of the `statement` that is proved:
 
 ```json
@@ -129,10 +135,11 @@ least one part from each list under "needs", any under "may", and no others:
 | `PlacedBehaviorStatementV11.Claim` | `behavior`; `handlers`, `generics` or `imports` | `step_properties`, `refinements` |
 | `OrbitStatementV11.Claim` | `symmetry` | |
 | `RankingStatementV11.Claim` | `ranking` | |
+| `ProgressStatementV11.Claim` | `progress` | `step_properties` |
 
 The table is `Statement.shape` in [Report.lean](Report.lean), which the proposal and the audit ask, and `Statement::shape` in the binary. The
 index has a copy of the first, and a test compares it with the second. Any other set of parts is refused, whatever the receipt names. The [review index](../review_v11/index.json) (#577) lists
-all twelve with their imports, pins, obligations, exclusions and controls. It is unsigned and inactive, and `just index` in
+all thirteen with their imports, pins, obligations, exclusions and controls. It is unsigned and inactive, and `just index` in
 [review_v11](../review_v11/justfile) checks it. A result by a statement whose sources differ from the index is withheld. The refusals are
 `parts that no statement has together`, `stale receipt`, `no receipt`, `swapped statement`, `a statement without a review entry` and `stale review index`.
 
@@ -169,6 +176,7 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | `PlacedBehaviorStatementV11.Claim` | The same for a model with a normal form of its own: handlers, generic functions or imports |
 | `v1.1` | [`OrbitStatementV11.Claim`](../v11/TASKS_ORBIT.md) | A model with a symmetry that a proof by orbits covers. It names the symmetry |
 | `v1.1` | `RankingStatementV11.Claim` | One ranking and its property. Always projected |
+| `v1.1` | [`ProgressStatementV11.Claim`](../v11_progress/README.md) | A registered symbolic proof that every property holds under the fairness of the model. It names every clause |
 | `v1.1` | [`AssumeStatementV11.Claim`](../v11/TASKS_ASSUME.md) | A model without states. It names each assumption |
 
 It names the omitted settings, the constraints and the open refinements, so
@@ -329,7 +337,7 @@ symbolic states. A row names a source by the SHA-256 of its text, a model, and a
 hint file of [`v11_sym`](../v11_sym/README.md). A dash means that the model's
 own invariants are the hint. A hint named `template` is a file with predicates only,
 and the binary adds the model that asks them. The option `edges=N` asks for a proof
-about the `step_properties` at entry N as well, `maps=N` for one about the `refines` at entry N, and `rank=N` for one ranking. The claim then covers them.
+about the `step_properties` at entry N as well, `maps=N` for one about the `refines` at entry N, `rank=N` for one ranking, and `progress=NAME` for every property. The claim then covers them.
 An edited source matches no row and takes the
 ordinary path.
 
@@ -585,7 +593,7 @@ It checks the path, not the breadth. `just exercise` is the full attack.
 * **Fair refinements.** 26 small models hold, fail on a lasso or on a step, or stay open, and `par_reach::mc` is verified in full. The
   kernel rejects another clause, a loop that stutters or stops early, and a proof without a way, a station, an image or a
   graph. The binary withholds a stale digest, another clause, a behavior given as a step, and a failure given as a proof.
-* **One dispatch.** A model for each of the twelve statements has the receipt that names it. An edited receipt, one of another request,
+* **One dispatch.** A model for each of the thirteen statements has the receipt that names it. An edited receipt, one of another request,
   one that names another statement, no receipt, and a changed or missing entry of the review index withhold the result. So do properties or
   fair requests beside imports, handlers or generics, and a symmetry beside assumptions.
 * **Forged packets.** `verified-full` for a projected claim, and a claim put under the statement of another route, are refused by the
@@ -595,6 +603,10 @@ It checks the path, not the breadth. `just exercise` is the full attack.
 * **Imports, behaviors, symmetries and rankings.** The models of the lanes have their verdicts from the binary, and the mutants lose them. Lean
   refuses a symmetry proof without a representative, with a lower count or without starts, and the kernel a ranking without some of its pieces or
   with another sum of inequalities. The three rankings stay projected.
+* **Progress.** The models of `coffee_can` are verified in full. The binary withholds a stale digest, a property less or open, another, a strong or
+  no clause, and the claim about the steps called full. Copies of the source under rows of their own have no conclusion without the fairness, with
+  that of an idle action, or with a step that breaks the parity, and the kernel rejects the certificate of the real source there. The audit
+  refuses a changed packet, a proof of less, and one that goes around `ProgressStatementV11.claim`.
 * **Symbolic refinements.** `voucher_transaction::issue` is proved by induction with its request. The kernel rejects the proof without
   a piece of the map or without the requests, and the audit a copy of `Sym.safeR`.
 * **Floats.** The three models of `fp_drift_vs_rational` have their verdicts, and NaN and the two zeros are states of their own.

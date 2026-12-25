@@ -12,6 +12,7 @@ import SymRefine
 import V11BehaviorCert
 import V11OrbitCert
 import RankAudit
+import ProgressBind
 import B0V1Inventory
 import Lean.Util.CollectAxioms
 
@@ -154,6 +155,8 @@ def roots : Report.Statement → List Name
       ``F0.V11.Compose.BoundQ] ++ behavior
   | .orbit => [``OrbitStatementV11.claim, ``F0.V11.readO]
   | .ranking => rankNeeds
+  | .progress => [``ProgressStatementV11.claim, ``TemporalStatementV11.claim, ``F0.V11.answers, ``F0.V11.readT, ``F0.V11.readR,
+      ``F0.V11.readS, ``F0.V11.Fairness.Fair, ``F0.V11.Progress.asks, ``F0.V11.Progress.safeT]
 where
   requests : List Name := [``F0.V11.placed, ``F0.V11.readR, ``F0.V11.readS]
   behavior : List Name := [``BehaviorStatementV11.claim, ``F0.V11.readB, ``F0.V11.behaviors] ++ requests
@@ -193,6 +196,8 @@ elab "claim%" : term => do
         (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
     | .ranking => `(RankingStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% rankings% rankSource%
         (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%))
+    | .progress => `(ProgressStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing% []
+        (ProgressStatementV11.pendingOf (inputGraph% "graph.json") modelName% answers%) answers% clauses%)
     | .placedBehavior => do
       let (out, at_) ← match failure with
         | none => pure (kept, ← `(.holds sourceKeptProperties% sourceKeptRequests%))
@@ -253,7 +258,8 @@ def assumeNeeds : F0.V11.AssumeOutcome → List Name
 def stateful : List Name := [``F0.V11.readC, ``F0.V11.Context, ``F0.V11.SafeC, ``F0.V11.ViolationC,
   ``SourceDraft.Scope.Full, ``SourceStatementV11.claim, ``StepStatementV11.claim, ``RefineStatementV11.claim,
   ``LanguageStatementV11.Claim, ``TemporalStatementV11.claim, ``ComposeStatementV11.claim, ``FairRefineStatementV11.claim,
-  ``BehaviorStatementV11.claim, ``PlacedBehaviorStatementV11.claim, ``OrbitStatementV11.claim, ``RankingStatementV11.claim]
+  ``BehaviorStatementV11.claim, ``PlacedBehaviorStatementV11.claim, ``OrbitStatementV11.claim, ``RankingStatementV11.claim,
+  ``ProgressStatementV11.claim]
 
 /-- The same for a model without states. It has no certificate of states. -/
 def releaseAssumptions (root : Name) : Inspect Unit := do
@@ -325,7 +331,7 @@ def release (root : Name) : Inspect Unit := do
   let packet ← Report.sourced
     { receipt := ← Report.receipt statement, model, semantics := "v1.1", strategy, scope, handlers, generics, steps,
       refinements := Report.refinements asked failure decided, temporal, fair, imports := ← Report.imports, behavior,
-      symmetry := ← Report.symmetry, ranking, failure, states }
+      symmetry := ← Report.symmetry, ranking, progress := ← Report.progress, failure, states }
   packet.fits statement
   let actual := (toJson packet).compress
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"

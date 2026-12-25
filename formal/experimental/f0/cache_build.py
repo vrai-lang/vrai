@@ -123,7 +123,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                                    "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 "
                                    "FairRefineStatementV11 BehaviorStatementV11 PlacedBehaviorStatementV11 "
-                                   "OrbitStatementV11 RankingStatementV11"),
+                                   "OrbitStatementV11 RankingStatementV11 ProgressStatementV11"),
     ),
     "v11-cert": (
         ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
@@ -133,6 +133,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
                              "SymEdge SymRefine SymRead SymAudit SymHint"),
         ("frontend/v11_rank", "RankSym RankAudit RankRefute RankHint"),
+        ("frontend/v11_progress", "Progress ProgressRead ProgressBind"),
     ),
     "cli": (
         ("frontend/cli", "Report SymReport Select Release"),

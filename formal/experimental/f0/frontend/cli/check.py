@@ -47,16 +47,21 @@ GROUPS = (
                "V11OrbitSearch V11Ranking"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
-                         "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11"),
+                         "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
+                         "ProgressStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
                    "SymEdge SymRefine SymRead SymAudit SymHint"),
     ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
+    ("../v11_progress", "Progress ProgressRead ProgressBind"),
     (".", "Report SymReport Select Release"),
 )
 # Which sources get a symbolic proof, and from which hint.
 REGISTRY = HERE / "symbolic.tsv"
+# The proofs that every property of a model holds under its fairness, by their names in the registry. Each is written by
+# hand for the models of one source, and compiled in every job that asks for it.
+PROGRESS = {"CoffeeCan": HERE.parent / "v11_progress/CoffeeCan.lean"}
 # What each statement is for a review: unsigned, and without a say in any proof. `review_v11/index.py` makes it.
 REVIEW = HERE.parent / "review_v11/index.json"
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
@@ -93,7 +98,7 @@ open F0.V11 SourceStatementV11
 """
 
 # How a job ends whose proposal is no closure or no trace.
-UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Keep|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
+UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Keep|(Here|Closed|Covers|Stations|Images|Dead)\d+|Joined|Eventual|Verify) failed|no closure: .*", re.S)
 
 
 class Refusal(Exception):
@@ -337,7 +342,7 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> N
     another writer makes a second certificate from that one."""
     asked = json.loads(inputs["symbolic.json"])
     ranks = [x.removeprefix("rank=") for x in asked["options"] if x.startswith("rank=")]
-    options = [x for x in asked["options"] if not x.startswith("rank=")]
+    options = [x for x in asked["options"] if not x.startswith(("rank=", "progress="))]
     source = ["graph.json", asked["model"], "hint_graph.json", asked["hint"]]
     copies = {name: inputs[name] for name in ("graph.json", "hint_graph.json")}
     written(lean, lib, job, "symhint", [*source, "sym.json", *options], copies, "sym.json")
@@ -746,16 +751,42 @@ theorem verified : RankingStatementV11.Claim subject model scope% slots% ranking
   RankingStatementV11.claim (coverage := scope) kernel_rfl%
     (Sym.live hint quots around same_scope starts steps from_source rfl ranks)
 """
+# What a proof of every property rests on: the fairness and the properties of the source, each with its own table. The
+# proof calls the source `graph`.
+SYM_PROGRESS = """abbrev graph : Surface.Graph := subject
+def fairness : Fairness := fairnessOf%
+def eventualities : List JudgedT := propertiesOf%
+"""
+SYM_ASKED = "theorem asked_ok : Progress.asks subject model = some (fairness, eventualities) := kernel_rfl%\n"
+PROGRESS_CLAIM = """theorem verified : ProgressStatementV11.Claim subject model scope% slots% listing% []
+    (ProgressStatementV11.pendingOf subject model answers%) answers% clauses% :=
+  ProgressStatementV11.claim (coverage := scope) kernel_rfl% progress
+"""
 SYM_BOUND = """theorem properties : AroundS subject model judged := fun _ => kernel_rfl%
 theorem numbers : numbered 0 judged.setting.names judged.preds = some judged.properties := kernel_rfl%
 theorem first_judged : startRest judged.states judged.place judgedPick = true := kernel_rfl%
 """
 
 
-def symbolic(plan: dict, cert: dict, each: int, rank: dict | None = None) -> dict[str, tuple[set[str], str]]:
+def eventual(asked: dict) -> str:
+    """The proof that the registry names, for the names of a job. It ends in `progress`, which is about every property."""
+    names = [x.removeprefix("progress=") for x in asked["options"] if x.startswith("progress=")]
+    if len(names) != 1 or names[0] not in PROGRESS:
+        raise Refusal("no proof of progress")
+    text = PROGRESS[names[0]].read_text()
+    for old, new in (("import Fair\n", ""), ("import ProgressBind\n", ""), ("_root_.judged", "Job.judged"),
+                     ("table_starts", "judged_starts")):
+        if old not in text:
+            raise Refusal("no proof of progress")
+        text = text.replace(old, new)
+    return text
+
+
+def symbolic(plan: dict, cert: dict, each: int, rank: dict | None = None,
+             progress: str | None = None) -> dict[str, tuple[set[str], str]]:
     """A proof that lists no state: the source around its starts, then the pieces of the two checks, of two
-    more if the claim covers step properties, and of five for each request if it covers `refines`. `cert`
-    says where to cut. The joins hold only if the pieces cover everything."""
+    more if the claim covers step properties, and of five for each request if it covers `refines`. `progress` is the
+    proof of the properties, if the claim is about them: it needs all of these joined first. `cert` says where to cut. The joins hold only if the pieces cover everything."""
     stepping, count = "edges" in cert, len(cert["mapParts"]) if plan["maps"] else 0
     named = ", ".join(f"refined{i}" for i in range(count))
     asking = f"theorem requests : AroundR subject model .finite requested [{named}] := aroundR kernel_rfl%\n"
@@ -763,7 +794,7 @@ def symbolic(plan: dict, cert: dict, each: int, rank: dict | None = None) -> dic
   aroundC asked kernel_rfl% fun _ => kernel_rfl%
 theorem same_scope : context.base.scope = scope := kernel_rfl%
 theorem first_start : startRest context place pick = true := kernel_rfl%
-""" + (SYM_BOUND if stepping else "") + (asking if plan["maps"] else ""))}
+""" + (SYM_BOUND if stepping else "") + (asking if plan["maps"] else "") + (SYM_ASKED if progress else ""))}
 
     def theorems(name: str, claims: list[str]) -> list[str]:
         texts = [f"theorem {name}{i} : {claim} = true := kernel_rfl%\n" for i, claim in enumerate(claims)]
@@ -817,12 +848,17 @@ theorem kept : edgeCheck context hint judged.properties edges = true := edgeChec
         ranking = RANKING_CLAIM.format(fields="".join(
             f"  {n} := all_of {pieces(f'{n}x', f'{n}Run', 'context rankHint ranked rank', rank[f'{n}Parts'])} kernel_rfl%\n"
             for n in ("rest", "near", "help")))
-    modules["Verify"] = (modules.keys() - {"Subject"}, f"""
+    joined = f"""
 theorem starts : startCheck context hint place startFrames start pick startSubs = true :=
   startCheck_of first_start (k := {len(cert["startFrames"])}) {" ".join(begun)} kernel_rfl%
 theorem steps : stepCheck context hint step = true :=
   stepCheck_of (k := {len(cert["step"][1])}) {" ".join(done)} kernel_rfl%
-""" + stepped + mapped + (claimed(plan, ".safe", proof) if rank is None else ranking))
+""" + stepped + mapped
+    pieces_ = modules.keys() - {"Subject"}
+    if progress is not None:
+        modules |= {"Joined": (pieces_, joined), "Eventual": ({"Joined"}, progress), "Verify": ({"Eventual"}, PROGRESS_CLAIM)}
+        return modules
+    modules["Verify"] = (pieces_, joined + (claimed(plan, ".safe", proof) if rank is None else ranking))
     return modules
 
 
@@ -952,11 +988,14 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         if plan["route"] == "symbolic":
             each, cert = json.loads(inputs["symbolic.json"])["each"], json.loads((job / "sym.json").read_bytes())
             rank = json.loads((job / "rank.json").read_bytes()) if plan["ranking"] else None
-            modules = symbolic(plan, cert, each, rank)
+            progress = eventual(json.loads(inputs["symbolic.json"])) if plan["progress"] else None
+            modules = symbolic(plan, cert, each, rank, progress)
             subject = (HERE / "SymSubject.lean").read_text()
             if subject.count(SYM_HINT) != 1:
                 raise Refusal("subject template")
             hint = SYM_RANKED if plan["ranking"] else SYM_STEPPED if "edges" in cert else SYM_HINT
+            if plan["progress"]:
+                hint += SYM_PROGRESS
             if plan["maps"]:
                 hint += SYM_MAPPED + "".join(SYM_REQUEST.format(i=i) for i in range(len(cert["mapParts"])))
             subject = subject.replace(SYM_HINT, hint)
@@ -1095,6 +1134,13 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         if not projected:
             raise Refusal("ranking scope")
         result["ranking"] = packet["ranking"]
+    if packet["progress"] is not None:
+        # Every property, none of them open, and every clause of the fairness that they hold under.
+        if packet["progress"]["request"] != inputs["request"].decode():
+            raise Refusal("stale progress receipt")
+        if engine != "induction" or packet["failure"] is not None:
+            raise Refusal("progress without a proof")
+        result["progress"] = packet["progress"]
     if packet["behavior"] is not None:
         # Every property and every request that states a fairness, by one reading of the fairness.
         if packet["behavior"]["request"] != inputs["request"].decode():

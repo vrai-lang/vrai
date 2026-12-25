@@ -6,8 +6,9 @@ both properties of `spock/specs/coffee_can.spock`, for its models of 100, 1,000 
 Each of the three models has a `Full` claim of
 [`ProgressStatementV11`](../statement_v11/ProgressStatementV11.lean) here: nothing of the source is omitted.
 
-**This earns no CLI credit yet.** `cli/` does not read the claim, no ledger counts it, and `fairness` and `properties` of
-`coffee_can` stay excluded there. See [what is missing](#what-is-missing).
+`cli/` compiles `CoffeeCan.lean` in the job of each of these models and gives out that claim, by the option
+`progress=CoffeeCan` of [symbolic.tsv](../cli/symbolic.tsv). It is unsigned, and no ledger counts it yet. See
+[what is missing](#what-is-missing).
 
 ## The rule
 
@@ -78,8 +79,7 @@ proofs runs them, and `just hosted <branch> "progress progress_controls"` in `v1
 
 ## What is missing
 
-- The CLI. It needs an entry for the claim in its dispatch, its audit and the review index, and the list of files that
-  give the claim its meaning (`p1_progress.json`).
+- The ledgers. `coverage.tsv` and `corpus.tsv` still have the older outcomes of the three models.
 - A search. The rank and the invariant are written by hand for `coffee_can`. The ranking driver should propose them.
 - A second model. Only `coffee_can` has used the rule.
 - `CoffeeCan.lean` is for up to 3,000 beans, so that no sum overflows, and for the numbers that the loader gives the

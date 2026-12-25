@@ -56,7 +56,8 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
     ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome || judged || composed),
     ("maps",p.refinements.isSome || judged || composed), ("temporal",p.temporal.isSome), ("holding",toJson holding),
     ("fair",fair), ("behavior",behavior), ("keeping",toJson keeping),
-    ("composed",composed), ("imported",p.imports.isSome), ("ranking",p.ranking.isSome), ("states",p.states), ("ms",ms)]
+    ("composed",composed), ("imported",p.imports.isSome), ("ranking",p.ranking.isSome), ("progress",p.progress.isSome),
+    ("states",p.states), ("ms",ms)]
   write "plan.json" (.mkObj (plan ++ more))
 
 /-- Slices of a closure: many enough to keep every core busy, none long enough to time out. The
@@ -305,9 +306,11 @@ def explore (s : Subject) (limit : Nat) : Found :=
     about, and `scope` lists them as omitted if there are none. `asked` has every request of `refines` if it is
     about those, and else `scope` leaves all of them open. -/
 def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (asked : Option (List Obligation))
-    (a : Report.Attempt) (ranking : Option Report.Ranks := none) : IO Unit := do
+    (a : Report.Attempt) (ranking : Option Report.Ranks := none) (progress : Option Report.Progress := none) :
+    IO Unit := do
   finish { receipt := ⟨"",""⟩, model := a.model, semantics := "v1.1", strategy := "symbolic", scope, handlers := none,
-           generics := none, steps, refinements := Report.refinements asked none, ranking, failure := none, states := 0 } 0
+           generics := none, steps, refinements := Report.refinements asked none, ranking, progress, failure := none,
+           states := 0 } 0
     [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name)]
 
 /-- What a search in Lean with the requests ends with. If one of them has no verdict on a state or a step,
@@ -648,13 +651,18 @@ def propose : IO Unit := do
       if (← IO.FS.readFile "consent") == "yes" || (Report.scopeO plan).omitted.isEmpty then
         settle (Report.scopeO plan)
         if ← reduced model plan o limit then return
+  let progress ← if hint.isNull && !rewritten && Report.eligible model filters attempt then
+      try Report.progressing catch e => refuse s!"unsupported progress: {e}"
+    else pure none
   -- Loading can take long. Any claim below omits at least this much, so consent is asked for first.
   let broad := broad.filter fun _ => some' (((said found).map (·.answers)).getD [] ++ saidFairly found)
   match broad, F0.V11.placed g model .finite with
   | some lists, .ok xs =>
     settle (Report.scopeB plan filters (xs.map (·.1)) ⟨lists,.holds
       ((lists.asked.filter (·.2.judged)).map (·.1)) ((lists.owed.filter (·.2.judged)).map (·.1))⟩)
-  | _, _ => settle (← least g model plan filters sets words fair)
+  | _, _ =>
+    -- A proof of every property leaves less open than any claim by a state set, and it alone is attempted then.
+    if progress.isNone then settle (← least g model plan filters sets words fair)
   -- A job that ends without an outcome still says what it was about. It has decided no request.
   write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
   -- `readC` lists every start. A symbolic proof must not need that, so it is chosen before. A
@@ -674,6 +682,11 @@ def propose : IO Unit := do
         let scope := Report.scopeK plan filters ⟨settings,source⟩
         settle scope
         return ← symbolic scope none none a (some ⟨settings,source⟩)
+      if let some p := progress then
+        unless a.judges && sets do refuse "unsupported progress: no proof about the steps"
+        let scope := Report.scopeP plan filters p
+        settle scope
+        return ← symbolic scope listing none a none (← Report.progress)
       let steps := if a.judges then listing else none
       -- Requests are about the steps, so a claim that has them cannot leave the step properties out.
       let asked ← if a.maps && !plan.pending.isEmpty && steps.isSome == sets then

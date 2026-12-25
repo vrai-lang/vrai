@@ -53,6 +53,8 @@ ROWS = {
                                 "Only a model without constraints, step properties and requests has one here."),
     "RankingStatementV11.Claim": ("ranking", "p1_ranking.json", ["symbolic"], ["v11_rank/controls.py"],
                                   "Always projected. `cli/check.py` and the binary refuse a full one."),
+    "ProgressStatementV11.Claim": ("progress", "p1_progress.json", ["symbolic"], ["v11_progress/controls.py"],
+                                   "Every property holds or there is no claim. The proof is written by hand for the models of one source."),
 }
 # The files that decide which statement a job proves, and that check it.
 DISPATCH = ["cli/Report.lean", "cli/SymReport.lean", "cli/Select.lean", "cli/Release.lean", "cli/check.py"]

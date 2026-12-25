@@ -295,6 +295,25 @@ struct Ranked {
     properties: usize,
 }
 
+/// Every entry of `properties`, for a claim that all of them hold, by a proof that lists no state. `fairness` has every
+/// clause of the model, in the order of the source.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Progress {
+    /// The digest of the request that the claim answers.
+    request: String,
+    properties: Vec<Property>,
+    fairness: Vec<Weighed>,
+}
+
+/// A clause of the fairness of the model without binders or a view: an action by its name.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Weighed {
+    strong: bool,
+    action: String,
+}
+
 /// What a conclusion has beside its disposition. An answer without a conclusion has none of it.
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -307,16 +326,19 @@ struct Attested {
     symmetry: Option<Symmetric>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ranking: Option<Ranked>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progress: Option<Progress>,
 }
 
 impl Attested {
-    const FIELDS: [&str; 4] = ["receipt", "imports", "symmetry", "ranking"];
+    const FIELDS: [&str; 5] = ["receipt", "imports", "symmetry", "ranking", "progress"];
 
     fn is_empty(&self) -> bool {
         self.receipt.is_none()
             && self.imports.is_none()
             && self.symmetry.is_none()
             && self.ranking.is_none()
+            && self.progress.is_none()
     }
 }
 
@@ -333,6 +355,7 @@ enum Part {
     Imports,
     Symmetry,
     Ranking,
+    Progress,
 }
 
 /// The parts of a conclusion by one statement: at least one of each list in `needs`, and any in `may`. It has no others.
@@ -365,10 +388,11 @@ enum Statement {
     PlacedBehavior,
     Orbit,
     Ranking,
+    Progress,
 }
 
 impl Statement {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Assumptions,
         Self::Source,
         Self::Step,
@@ -381,6 +405,7 @@ impl Statement {
         Self::PlacedBehavior,
         Self::Orbit,
         Self::Ranking,
+        Self::Progress,
     ];
 
     /// Its name in Lean.
@@ -398,6 +423,7 @@ impl Statement {
             Self::PlacedBehavior => "PlacedBehaviorStatementV11.Claim",
             Self::Orbit => "OrbitStatementV11.Claim",
             Self::Ranking => "RankingStatementV11.Claim",
+            Self::Progress => "ProgressStatementV11.Claim",
         }
     }
 
@@ -420,6 +446,7 @@ impl Statement {
             }
             Self::Orbit => (&[&[Symmetry]], &[]),
             Self::Ranking => (&[&[Ranking]], &[]),
+            Self::Progress => (&[&[Progress]], &[Steps]),
         };
         Shape { needs, may }
     }
@@ -470,11 +497,12 @@ impl Reply {
 
     /// Every part that this conclusion has. Both patterns are complete, so a new field has to be placed here.
     fn parts(&self) -> Vec<Part> {
-        let Attested { receipt: _, imports, symmetry, ranking } = &self.attested;
+        let Attested { receipt: _, imports, symmetry, ranking, progress } = &self.attested;
         let mut there = vec![
             (Part::Imports, imports.is_some()),
             (Part::Symmetry, symmetry.is_some()),
             (Part::Ranking, ranking.is_some()),
+            (Part::Progress, progress.is_some()),
         ];
         if let Some(claimed) = self.result.claimed() {
             let Claimed {
@@ -1510,7 +1538,14 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
     anyhow::ensure!(inventoried(result, &read.entries()), "refinement drift");
     complete(result, &reply.attested, &read)?;
     if reply.attested.ranking.is_none() {
-        judged(result, &read, heard.as_ref(), sent)?;
+        match &reply.attested.progress {
+            None => judged(result, &read, heard.as_ref(), sent)?,
+            Some(progress) => {
+                // Only the registry asks for one, by the digest of the source. So a source that was changed has none.
+                anyhow::ensure!(symbolic.is_some(), "progress without a registered proof");
+                progresses(result, progress, &read, heard.as_ref(), sent)?;
+            }
+        }
         fairly(result, &read, attended.as_deref(), sent)?;
         behaves(result, &read, heard.as_ref(), attended.as_deref(), sent)?;
     }
@@ -1567,7 +1602,11 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
     anyhow::ensure!(m.inductive.is_empty() || left("inductive"), "inductive scope drift");
     let judged = claimed.temporal.is_some() || claimed.fair.is_some() || claimed.behavior.is_some();
     anyhow::ensure!(
-        m.fairness.is_empty() || left("fairness") || judged || attested.ranking.is_some(),
+        m.fairness.is_empty()
+            || left("fairness")
+            || judged
+            || attested.ranking.is_some()
+            || attested.progress.is_some(),
         "fairness scope drift"
     );
     match &attested.symmetry {
@@ -1589,7 +1628,8 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
                 && !claimed.handlers
                 && !claimed.generics
                 && attested.imports.is_none()
-                && attested.ranking.is_none();
+                && attested.ranking.is_none()
+                && attested.progress.is_none();
             anyhow::ensure!(counted && named && bare && !left("symmetry"), "symmetry drift");
         }
     }
@@ -1607,7 +1647,8 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
         && !judged
         && !claimed.handlers
         && !claimed.generics
-        && attested.imports.is_none();
+        && attested.imports.is_none()
+        && attested.progress.is_none();
     let symbolic =
         matches!(result, Disposition::VerifiedProjected { engine: Engine::Induction, .. });
     anyhow::ensure!(known && bare && symbolic, "ranking drift");
@@ -2066,6 +2107,59 @@ fn behaves(
         _ => false,
     };
     anyhow::ensure!(shaped, "lasso drift");
+    Ok(())
+}
+
+/// Whether a claim that every property holds may be given out. It is a proof by induction about this very request. It
+/// lists every property of the source in order and leaves none open, and it names the clauses of the fairness that the
+/// engine reads, each by its action, and no others. So nothing of the two settings is omitted. The engine does not
+/// search such a model, but if it has a word on a property that has to be the same.
+fn progresses(
+    result: &Disposition,
+    progress: &Progress,
+    model: &Model,
+    heard: Option<&Heard>,
+    sent: &str,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(progress.request == sent, "stale progress receipt");
+    let proved = matches!(
+        result,
+        Disposition::VerifiedFull { engine: Engine::Induction, .. }
+            | Disposition::VerifiedProjected { engine: Engine::Induction, .. }
+    );
+    let Some(claimed) = result.claimed() else { anyhow::bail!("progress drift") };
+    let entries = &progress.properties;
+    let listed = !entries.is_empty()
+        && entries.len() == model.properties().len()
+        && entries.iter().enumerate().all(|(i, entry)| {
+            entry.index == i
+                && entry.position == entries[0].position
+                && entry.standing == Judging::Selected
+                && !entry.open
+        });
+    // There is no proof of this kind for a model with constraints, a symmetry or requests.
+    let plain = !model.bounded() && model.requests.is_empty();
+    anyhow::ensure!(proved && listed && plain, "progress drift");
+    let program = &model.program;
+    let fairness = &program.model.fairness;
+    let weighed = progress.fairness.len() == fairness.len()
+        && progress.fairness.iter().zip(fairness).all(|(said, read)| {
+            let named = program.actions.get(read.action.index()).map(|action| &action.name[..]);
+            said.strong == read.strong
+                && named == Some(&said.action)
+                && read.binders.is_empty()
+                && read.args.is_empty()
+                && read.changes.is_none()
+        });
+    anyhow::ensure!(weighed, "progress fairness drift");
+    let pending = claimed.scope.is_some_and(|scope| !scope.pending.is_empty());
+    anyhow::ensure!(
+        !claimed.omits("properties") && !claimed.omits("fairness") && !pending,
+        "progress scope drift"
+    );
+    if let Some(at) = heard.and_then(|heard| heard.words.iter().position(|w| *w == Word::Fails)) {
+        anyhow::bail!("engine disagrees: it finds that property {at} fails");
+    }
     Ok(())
 }
 
@@ -3366,6 +3460,11 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 vec![("scope", scope), ("ranking", ranking)],
                 "RankingStatementV11.Claim",
             ),
+            (
+                full,
+                vec![("step_properties", steps.clone()), ("progress", part("progress"))],
+                "ProgressStatementV11.Claim",
+            ),
         ];
         for (status, parts, right) in &routes {
             for (_, _, named) in &routes {
@@ -3396,7 +3495,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     }
 
     const STEPS: &str = "step_properties";
-    const PARTS: [&str; 11] = [
+    const PARTS: [&str; 12] = [
         STEPS,
         "refinements",
         "temporal",
@@ -3407,6 +3506,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         "imports",
         "symmetry",
         "ranking",
+        "progress",
         // No statement has this one. A result with a part that nobody knows is no result.
         "signed",
     ];
@@ -3416,7 +3516,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
 
     /// The parts of a conclusion by each statement about states, written out apart from the table that is tested: any
     /// one of the lists in the middle, with whatever there is of the last one. Nothing else is a conclusion.
-    const ACCEPTED: [Row; 11] = [
+    const ACCEPTED: [Row; 12] = [
         ("SourceStatementV11.Claim", &[&[]], &[]),
         ("StepStatementV11.Claim", &[&[STEPS]], &[]),
         ("RefineStatementV11.Claim", &[&["refinements"]], &[STEPS]),
@@ -3440,6 +3540,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         ),
         ("OrbitStatementV11.Claim", &[&["symmetry"]], &[]),
         ("RankingStatementV11.Claim", &[&["ranking"]], &[]),
+        ("ProgressStatementV11.Claim", &[&["progress"]], &[STEPS]),
     ];
 
     fn part(name: &str) -> serde_json::Value {
@@ -3458,6 +3559,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             "symmetry" => json!({"position":3,"type":"Visitor","states":7}),
             "ranking" => json!({"position":6,"index":1,"property":"liveness","helper":"system",
                 "fairness":2,"properties":4}),
+            "progress" => json!({"request":"sent","properties":[],"fairness":[]}),
             _ => json!(true),
         }
     }
@@ -3528,6 +3630,14 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             &["temporal", "behavior"],
             &["fair", "refinements", "behavior", "imports"],
             &["symmetry", "ranking"],
+            &["progress", "temporal"],
+            &["progress", "refinements"],
+            &["progress", "fair", "refinements"],
+            &["progress", "behavior"],
+            &["progress", "handlers"],
+            &["progress", "imports"],
+            &["progress", "symmetry"],
+            &["progress", "ranking"],
             &["symmetry", "handlers"],
             &["ranking", "imports"],
         ] {
@@ -3540,7 +3650,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 );
             }
         }
-        for beside in ["imports", "symmetry", "ranking"] {
+        for beside in ["imports", "symmetry", "ranking", "progress"] {
             for status in ["assumptions-checked", "assumptions-refuted"] {
                 let mut said = json!({"status":status,"semantics":"v1.1","assumptions":[],"omitted":[],
                     "receipt":{"request":"sent","statement":"AssumeStatementV11.Claim"}});
@@ -3578,6 +3688,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                     Part::Imports => "imports",
                     Part::Symmetry => "symmetry",
                     Part::Ranking => "ranking",
+                    Part::Progress => "progress",
                 })
                 .collect()
         };
@@ -3656,6 +3767,147 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         full["status"] = json!("verified-full");
         full.as_object_mut().unwrap().remove("scope");
         assert!(incomplete(&full, &ring).is_some());
+    }
+
+    const BEANS: &str = "spock/specs/coffee_can";
+    const FAIR: &str = "fairness = [weakly_fair(State::next)];";
+
+    /// The claim that Lean makes about `coffee_can::hundred_beans`.
+    fn progress_claim() -> serde_json::Value {
+        let entry = |index| json!({"position":6,"index":index,"standing":"selected","open":false});
+        json!({"status":"verified-full","engine":"induction","semantics":"v1.1",
+            "receipt":{"request":"sent","statement":"ProgressStatementV11.Claim"},
+            "step_properties":{"position":4,"names":["monotonic_decrease","loop_invariant"]},
+            "progress":{"request":"sent","properties":[entry(0), entry(1)],
+                "fairness":[{"strong":false,"action":"State::next"}]}})
+    }
+
+    /// Why the binary withholds such a claim, if it does, by all the checks that a claim of progress goes through.
+    fn stalled(said: &serde_json::Value, read: &Model, heard: Option<&Heard>) -> Option<String> {
+        let checked = || -> anyhow::Result<()> {
+            let reply = Reply::read(said.to_string().as_bytes(), "sent".into())?;
+            reply.attests()?;
+            anyhow::ensure!(accounted(&reply.result, &read.names()), "step property drift");
+            anyhow::ensure!(inventoried(&reply.result, &read.entries()), "refinement drift");
+            complete(&reply.result, &reply.attested, read)?;
+            match &reply.attested.progress {
+                Some(progress) => progresses(&reply.result, progress, read, heard, &reply.sent),
+                None => judged(&reply.result, read, heard, &reply.sent),
+            }
+        };
+        checked().err().map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_claim_of_progress_has_every_property_and_the_fairness_of_the_source() {
+        let beans = at(BEANS, "hundred_beans");
+        let good = progress_claim();
+        assert_eq!(stalled(&good, &beans, None), None);
+        let property = json!({"position":6,"index":2,"standing":"selected","open":false});
+        let next = json!({"strong":false,"action":"State::next"});
+        let (claim, fairness) = ("progress drift", "progress fairness drift");
+        for (at, why, value) in [
+            ("/receipt/request", "stale receipt", json!("another")),
+            ("/receipt/statement", "swapped statement", json!("StepStatementV11.Claim")),
+            ("/receipt/statement", "swapped statement", json!("TemporalStatementV11.Claim")),
+            // The receipt is right, and the claim under it is about another request.
+            ("/progress/request", "stale progress receipt", json!("another")),
+            ("/engine", claim, json!("finite")),
+            ("/progress/properties", claim, json!([])),
+            ("/progress/properties/1/open", claim, json!(true)),
+            ("/progress/properties/1/index", claim, json!(0)),
+            ("/progress/properties/1/position", claim, json!(5)),
+            ("/progress/properties/0/standing", claim, json!("reduced")),
+            ("/progress/properties/0/standing", claim, json!({"unfair":"fairness"})),
+            ("/progress/fairness", fairness, json!([])),
+            ("/progress/fairness", fairness, json!([next, next])),
+            ("/progress/fairness/0/strong", fairness, json!(true)),
+            ("/progress/fairness/0/action", fairness, json!("State::termination")),
+            ("/step_properties/names/1", "step property drift", json!("monotonic_decrease")),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(stalled(&bad, &beans, None).as_deref(), Some(why), "{at}");
+        }
+        for count in [1, 3] {
+            let mut bad = good.clone();
+            let entries = bad["progress"]["properties"].as_array_mut().unwrap();
+            entries.push(property.clone());
+            entries.truncate(count);
+            assert_eq!(stalled(&bad, &beans, None).as_deref(), Some(claim), "{count} properties");
+        }
+        // What the claim is about cannot be left out of it, and a claim without it is no full one.
+        for name in ["step_properties", "progress"] {
+            let mut bad = good.clone();
+            bad.as_object_mut().unwrap().remove(name);
+            assert!(stalled(&bad, &beans, None).is_some(), "{name}");
+        }
+        for omitted in ["fairness", "properties"] {
+            let mut bad = good.clone();
+            bad["status"] = json!("verified-projected");
+            bad["scope"] = json!({"omitted":[[omitted,5]],"constraints":[],"pending":[]});
+            assert_eq!(stalled(&bad, &beans, None).as_deref(), Some("progress scope drift"));
+        }
+        let mut failing = good.clone();
+        failing["status"] = json!("refuted");
+        failing["scope"] = json!({"omitted":[],"constraints":[],"pending":[]});
+        failing["failure"] = json!("deadlock");
+        failing["states"] = json!(1);
+        assert_eq!(stalled(&failing, &beans, None).as_deref(), Some(claim));
+    }
+
+    #[test]
+    fn the_older_claims_about_the_same_source_are_not_full() {
+        let beans = at(BEANS, "hundred_beans");
+        let mut steps = progress_claim();
+        steps.as_object_mut().unwrap().remove("progress");
+        assert_eq!(stalled(&steps, &beans, None).as_deref(), Some("swapped statement"));
+        steps["receipt"]["statement"] = json!("StepStatementV11.Claim");
+        assert_eq!(stalled(&steps, &beans, None).as_deref(), Some("fairness scope drift"));
+    }
+
+    #[test]
+    fn a_claim_of_progress_is_withheld_from_a_source_with_another_fairness() {
+        let source = std::fs::read_to_string(format!(
+            "{}/../../../{BEANS}.spock",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        for changed in [
+            "",
+            "fairness = [];",
+            "fairness = [weakly_fair(State::termination)];",
+            "fairness = [strongly_fair(State::next)];",
+            "fairness = [weakly_fair(State::next), weakly_fair(State::termination)];",
+        ] {
+            assert_eq!(source.matches(FAIR).count(), 3);
+            let source = source.replace(FAIR, changed);
+            assert!(registered(&source, "hundred_beans").unwrap().is_none(), "{changed}");
+            let path = format!("{}/../../../{BEANS}.spock", env!("CARGO_MANIFEST_DIR"));
+            let root = SourceRoot::infer_on_disk(&path).unwrap();
+            let entry = Entry { path: &path, source: &source, root: &root, files: &Disk };
+            let read = ready(entry, "hundred_beans");
+            assert_eq!(
+                stalled(&progress_claim(), &read, None).as_deref(),
+                Some("progress fairness drift"),
+                "{changed}"
+            );
+        }
+        assert!(registered(&source, "hundred_beans").unwrap().is_some());
+    }
+
+    #[test]
+    fn a_claim_of_progress_does_not_contradict_the_engine() {
+        let beans = at(BEANS, "hundred_beans");
+        let heard = |words: &[Word]| Heard { words: words.to_vec(), lasso: None };
+        for words in [[Word::Holds, Word::Holds], [Word::Unknown, Word::Holds]] {
+            assert_eq!(stalled(&progress_claim(), &beans, Some(&heard(&words))), None);
+        }
+        assert_eq!(
+            stalled(&progress_claim(), &beans, Some(&heard(&[Word::Holds, Word::Fails])))
+                .as_deref(),
+            Some("engine disagrees: it finds that property 1 fails")
+        );
     }
 
     #[test]

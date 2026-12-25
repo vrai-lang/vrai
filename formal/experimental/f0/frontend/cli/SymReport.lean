@@ -3,6 +3,7 @@ import V11Load
 import SymEdge
 import SymRefine
 import RankSym
+import ProgressBind
 
 /-! Literals for a symbolic proof. None of them runs `init`, which may have too many results to
 list. The kernel checks each against its own reading of the graph (`AroundC`). -/
@@ -30,5 +31,9 @@ elab "rankings%" : term => return toExpr (← ranked).1
 elab "rankSource%" : term => return toExpr (← ranked).2.source
 elab "rankedOf%" : term => return toExpr (← ranked).2
 elab "rankPlace%" : term => return toExpr (← ranked).2.source.index
+
+/-- The fairness of the source and its properties, each with the table that it runs on. -/
+elab "fairnessOf%" : term => do elabTerm (← `(fairness% "graph.json" $(← name):str)) none
+elab "propertiesOf%" : term => do elabTerm (← `(properties% "graph.json" $(← name):str)) none
 
 end Report

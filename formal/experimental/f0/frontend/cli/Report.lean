@@ -11,6 +11,7 @@ import TemporalStatementV11
 import PlacedBehaviorStatementV11
 import OrbitStatementV11
 import RankingStatementV11
+import ProgressStatementV11
 import V11LinkImportsQuote
 import V11BehaviorQuote
 import V11OrbitQuote
@@ -203,6 +204,24 @@ instance : ToJson Ranks where
   toJson r := .mkObj [("position",r.settings.position), ("index",r.source.index), ("property",r.source.property),
     ("helper",r.source.helper), ("fairness",r.settings.fairness), ("properties",r.settings.properties)]
 
+/-- What the source says of its properties and its fairness, for a claim that every property holds. `names` has the
+action of each clause by its name, where the claim has its place among the actions. -/
+structure Progressing where
+  answers : List (Occurrence × AskedT)
+  clauses : List F0.V11.Clause
+  names : List String
+
+/-- What a claim says of a model all of whose properties hold, proved without a list of its states: every property, and
+every clause of the fairness that they hold under. `request` is as in `Temporal`. -/
+structure Progress where
+  request : String
+  properties : List Property
+  clauses : List (F0.V11.Clause × String)
+
+instance : ToJson Progress where
+  toJson p := .mkObj [("request",p.request), ("properties",toJson p.properties),
+    ("fairness",.arr (p.clauses.map fun (k, name) => Json.mkObj [("strong",k.strong), ("action",name)]).toArray)]
+
 /-- Every property with what becomes of it, and an outcome about some of them. -/
 structure Judged where
   answers : List (Occurrence × AskedT)
@@ -254,7 +273,7 @@ instance : ToJson Imports where
     each. -/
 inductive Statement where
   | assumptions | source | step | refine | temporal | fairRefine | behavior | compose | imports | placedBehavior | orbit
-  | ranking
+  | ranking | progress
   deriving BEq
 
 /-- The claim, by its name in Lean. -/
@@ -271,20 +290,22 @@ def Statement.claim : Statement → Name
   | .placedBehavior => ``PlacedBehaviorStatementV11.Claim
   | .orbit => ``OrbitStatementV11.Claim
   | .ranking => ``RankingStatementV11.Claim
+  | .progress => ``ProgressStatementV11.Claim
 
 def Statement.name (s : Statement) : String := s.claim.toString
 
 def Statement.all : List Statement :=
   [.assumptions, .source, .step, .refine, .temporal, .fairRefine, .behavior, .compose, .imports, .placedBehavior, .orbit,
-    .ranking]
+    .ranking, .progress]
 
 /-- A part of a result that says what the claim is about beside its states, by its field there. -/
 inductive Part where
-  | steps | refinements | temporal | fair | behavior | handlers | generics | imports | symmetry | ranking
+  | steps | refinements | temporal | fair | behavior | handlers | generics | imports | symmetry | ranking | progress
   deriving BEq
 
 def Part.all : List Part :=
-  [.steps, .refinements, .temporal, .fair, .behavior, .handlers, .generics, .imports, .symmetry, .ranking]
+  [.steps, .refinements, .temporal, .fair, .behavior, .handlers, .generics, .imports, .symmetry, .ranking,
+    .progress]
 
 def Part.name : Part → String
   | .steps => "step_properties"
@@ -297,6 +318,7 @@ def Part.name : Part → String
   | .imports => "imports"
   | .symmetry => "symmetry"
   | .ranking => "ranking"
+  | .progress => "progress"
 
 /-- The parts of a result by one statement: at least one of each list in `needs`, and any in `may`. It has no others. -/
 structure Shape where
@@ -321,6 +343,7 @@ def Statement.shape : Statement → Shape
   | .placedBehavior => ⟨[[.behavior], [.handlers, .generics, .imports]],[.steps, .refinements]⟩
   | .orbit => ⟨[[.symmetry]],[]⟩
   | .ranking => ⟨[[.ranking]],[]⟩
+  | .progress => ⟨[[.progress]],[.steps]⟩
 
 /-- What a result is an answer to: the digest of the very request, and the statement that is proved. A receipt for
     another request, or one that names another statement, is known by it. -/
@@ -338,8 +361,8 @@ structure Receipt where
     claim leaves all of them open. `temporal` has every entry of `properties` if the claim decides one of them, and
     is null for any other claim. `fair` is there if it decides a request whose spec states a fairness. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
     a symbolic proof. `imports` has the places of a source that was made one file, `behavior` is there instead of
-    `temporal` and `fair` if one reading of the fairness decides both, `symmetry` if the claim covers that setting, and
-    `ranking` if it proves one. -/
+    `temporal` and `fair` if one reading of the fairness decides both, `symmetry` if the claim covers that setting,
+    `ranking` if it proves one, and `progress` if it proves every property without a list of states. -/
 structure Packet where
   receipt : Receipt
   model : String
@@ -356,6 +379,7 @@ structure Packet where
   behavior : Option Behavior := none
   symmetry : Option Symmetry := none
   ranking : Option Ranks := none
+  progress : Option Progress := none
   failure : Option Fault
   states : Nat
   deriving ToJson
@@ -363,10 +387,11 @@ structure Packet where
 /-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
 def Packet.parts : Packet → List Part
   | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, fair, imports,
-      behavior, symmetry, ranking, _failure, _states⟩ =>
+      behavior, symmetry, ranking, progress, _failure, _states⟩ =>
     ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.fair,fair.isSome),
       (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
-      (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
+      (.symmetry,symmetry.isSome), (.ranking,ranking.isSome),
+      (.progress,progress.isSome)] : List (Part × Bool)).filterMap
         fun (p, there) => if there then some p else none
 
 /-- A packet by this statement has the parts that it proves, and no others. The proposal and the audit both ask here. -/
@@ -507,6 +532,12 @@ def Attempt.maps (a : Attempt) : Bool := a.options.any (·.startsWith "maps=")
 /-- The entry of `rankings` that the proof is about, if it is about one. -/
 def Attempt.ranks (a : Attempt) : Option Nat :=
   a.options.findSome? fun o => if o.startsWith "rank=" then (o.drop 5).toString.toNat? else none
+
+/-- The proof under the fairness of the model that the claim about its properties rests on, by its name in
+`check.py`, if there is one. Only a model without a ranking to prove has it. -/
+def Attempt.progress (a : Attempt) : Option String :=
+  if a.ranks.isSome then none else
+    a.options.findSome? fun o => if o.startsWith "progress=" then some (o.drop 9).toString else none
 
 /-- The graph of the source. -/
 def source : IO Surface.Graph := F0.V11.graphFile "graph.json"
@@ -871,6 +902,37 @@ def ranking : IO (Option Ranks) := do
   let settings ← IO.ofExcept (F0.V11.rankingsOf plan (← model))
   return some ⟨settings, ← IO.ofExcept (F0.V11.rankSource plan (← model) settings k)⟩
 
+/-- The action of a clause by its name in the source. -/
+private def actionOf (plan : F0.Loading.Plan) (model : String) (k : F0.V11.Clause) : IO String := do
+  let .ok (env, _, _) := F0.V11.scene plan model | throw (IO.userError "a fairness without a meaning")
+  let some c := env.acts[k.act]? | throw (IO.userError "a clause without an action")
+  let name := c.item.name.text
+  return if c.owner.isEmpty then name else s!"{c.owner}::{name}"
+
+/-- What a symbolic proof has to say of the properties if the registry asks it for all of them, read from the source.
+The statement has room for less, but there is no proof here for a model with constraints or requests, or with a
+property that is not judged. -/
+def progressing : IO (Option Progressing) := do
+  unless (← evidence) matches .symbolic do return none
+  unless (← attempt).any (·.progress.isSome) do return none
+  if (← composed).isSome then throw (IO.userError "progress of a normal form")
+  let (plan, filters) ← plan
+  unless plan.pending.isEmpty && filters.isEmpty do throw (IO.userError "progress beside requests or constraints")
+  match F0.V11.answers (← source) (← model) with
+  | .error _ => throw (IO.userError "the properties have no meaning")
+  | .ok (f, as) =>
+    if as.isEmpty || !as.all (·.asked.judged) then throw (IO.userError "a property that is not judged")
+    return some ⟨as.map (·.brief), f.clauses, ← f.clauses.mapM (actionOf plan (← model))⟩
+
+/-- What the packet says of that. No property is left open. -/
+def progress : IO (Option Progress) := do
+  let some p ← progressing | return none
+  return some ⟨← IO.FS.readFile "request", p.answers.map fun (k, a) => ⟨k,a,false⟩, p.clauses.zip p.names⟩
+
+/-- The scope of a claim that every property holds. -/
+def scopeP (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (all : Progressing) : Scope :=
+  scopeT p filters [] ⟨all.answers, .holds (all.answers.map (·.1))⟩
+
 /-- The step properties that the claim of this job covers. The packet only says whether it does. Both
     answers are honest claims, and the one that does not cover them lists them as omitted. What they are
     is read from the source again. -/
@@ -904,6 +966,7 @@ def claimed : IO Scope := do
   let (plan, filters) ← plan
   if (← symmetry).isSome then return scopeO plan
   if let some r ← ranking then return scopeK plan filters r
+  if let some p ← progressing then return scopeP plan filters p
   match ← asked with
   | none => return scope plan filters (← steps).isSome
   | some os => match ← behaving, ← fairly, ← judged with
@@ -919,6 +982,7 @@ def statement : IO Statement := do
   if form matches .assumptions _ then return .assumptions
   if (← symmetry).isSome then return .orbit
   if (← ranking).isSome then return .ranking
+  if (← progressing).isSome then return .progress
   if (← behaving).isSome then return if form matches .composed .. then .placedBehavior else .behavior
   if let .composed flat _ := form then return if flat.isSome then .imports else .compose
   if (← fairly).isSome then return .fairRefine
@@ -1032,6 +1096,10 @@ elab "clausePlace%" : term => return toExpr (← clause).2.1
 elab "clauseOn%" : term => return toExpr (← clause).2.2
 /-- Every property of the source, with what becomes of it. -/
 elab "answers%" : term => return toExpr (← answers)
+/-- The clauses of the fairness that every property of the model holds under. -/
+elab "clauses%" : term => do
+  let some p ← progressing | throwError "no claim about every property"
+  return toExpr p.clauses
 /-- The properties that hold, in the order of the source. -/
 elab "holding%" : term => do
   let some ⟨_, .holds ks⟩ ← judged | throwError "no property holds"
