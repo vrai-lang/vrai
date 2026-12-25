@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 from time import monotonic
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 SURFACE = HERE.parents[3] / "Surface"
@@ -55,8 +56,6 @@ GROUPS = (
     ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
     (".", "Report SymReport Select Release"),
 )
-# Which sources get a symbolic proof, and from which hint.
-REGISTRY = HERE / "symbolic.tsv"
 # What each statement is for a review: unsigned, and without a say in any proof. `review_v11/index.py` makes it.
 REVIEW = HERE.parent / "review_v11/index.json"
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
@@ -65,11 +64,18 @@ SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
 
 # CPU seconds that one Lean process may use.
 LIBRARY_SECONDS, JOB_SECONDS = 45, 120
-# The same for the writer of a symbolic certificate, which is a program of its own, and for a proposal about a model
-# without states, which evaluates the assumptions in the interpreter.
-WRITER_SECONDS = 1800
-# Megabytes that a process of a job may use. Lean enforces it, and the writer is measured.
-JOB_MEMORY = 8192
+# The same for a proposal about a model without states, which evaluates the assumptions in the interpreter.
+STATELESS_SECONDS = 1800
+# A model past the cap gets one attempt at a proof by induction. It has these CPU seconds in all, and at most so many
+# for each program that writes a certificate. A model without a proof usually ends there.
+ATTEMPT_SECONDS, WRITER_SECONDS = 1800, 600
+OVERSPENT = f"the attempt reached its limit of {ATTEMPT_SECONDS} CPU seconds"
+# Its settings, which are the same for every model. Nothing here may depend on which model it is. Without a bound the
+# writer has no pattern for a sequence at all, so there is one: up to 8 elements, and integers up to 8 in them. `pin` and `marks` allow cases on up to 8 integers and counts over up to 64 facts. `piece`
+# only divides the kernel's work. The writer has a default for everything else.
+SETTINGS = ("seq=8", "ints=8", "pin=8", "marks=64", "piece=600")
+# Megabytes that a process of a job may use. Lean enforces it, and a writer is watched and stopped.
+JOB_MEMORY = WRITER_MEMORY = 8192
 # At most this many Lean processes at once, for the library and for parts of a search tree.
 WORKERS = min(4, os.cpu_count() or 1)
 # Slices and spans stay below 1 GB each, so more of them fit. This leaves some cores alone.
@@ -124,10 +130,17 @@ def schedule(deps: dict[str, set[str]], run: Callable[[str], None], workers: int
                 waiting.cancel()
 
 
+def resident(pid: int) -> float:
+    """The megabytes that a process holds now, or 0 if it has ended."""
+    said = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return int(said) / 1024 if said.isdigit() else 0
+
+
 def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
-            env: dict[str, str]) -> tuple[int, dict[str, float]]:
-    """Run a process within CPU seconds, and elapsed ones that only stop it if it hangs. Its exit code and its cost."""
-    begin, late = monotonic(), threading.Event()
+            env: dict[str, str], memory: int | None = None) -> tuple[int, dict[str, float]]:
+    """Run a process within CPU seconds, and elapsed ones that only stop it if it hangs. Its exit code and its cost.
+    Lean keeps to its own limit of memory. Any other program is stopped once it holds more than `memory`."""
+    begin, late, done, large = monotonic(), threading.Event(), threading.Event(), threading.Event()
     with log.open("wb") as out:
         process = subprocess.Popen(["/bin/sh", "-c", 'ulimit -t "$0" && exec "$@"', str(seconds), *cmd], cwd=cwd, env=env,
                                    stdout=out, stderr=subprocess.STDOUT)
@@ -136,8 +149,17 @@ def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
             late.set()
             process.kill()
 
+        def watch() -> None:
+            while not done.wait(0.5):
+                if resident(process.pid) > memory:
+                    large.set()
+                    process.kill()
+                    return
+
         timer = threading.Timer(timeout, stop)
         timer.start()
+        if memory is not None:
+            threading.Thread(target=watch, daemon=True).start()
         try:
             _, status, used = os.wait4(process.pid, 0)
         except BaseException:
@@ -145,9 +167,12 @@ def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
             raise
         finally:
             timer.cancel()
+            done.set()
         code = process.returncode = os.waitstatus_to_exitcode(status)
     cost = dict(cpu_s=used.ru_utime + used.ru_stime, wall_s=monotonic() - begin,
                 peak_mb=used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10))
+    if large.is_set() and code == -signal.SIGKILL:
+        raise MemoryError
     if late.is_set() and code == -signal.SIGKILL:
         raise subprocess.TimeoutExpired(cmd, timeout)
     if code == -signal.SIGXCPU:
@@ -161,7 +186,8 @@ def spend(job: Path, name: str, cost: dict[str, float]) -> None:
         log.write(json.dumps(dict(process=name, **cost)) + "\n")
 
 
-def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | None = None) -> None:
+def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | None = None) -> float:
+    """Compile one module within the limits of a process. Returns its CPU seconds."""
     env = {"LEAN_PATH": str(lib) if job == lib else os.pathsep.join(map(str, (lib, job)))}
     # The library is checked in, so its needs are known. A model's are not.
     memory = 4096 if job == lib else JOB_MEMORY
@@ -183,6 +209,7 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
                                      b"recursion depth", b"stack overflow")):
             raise Refusal("resource limit")
         raise Refusal(f"{name} failed")
+    return cost["cpu_s"]
 
 
 def digest(file: Path) -> str:
@@ -280,37 +307,12 @@ def sealed(cache: Path, place: Path, named: str) -> dict[str, str]:
     return {"library": digest(cache / "seal.json"), "program": digest(place / named)}
 
 
-def registered(source: str, model: str) -> dict[str, str] | None:
-    """The registry's row for a source with this SHA-256. It chooses a proof to attempt, and no more."""
-    lines = REGISTRY.read_text().splitlines()
-    rows = [dict(zip(lines[0].split("\t"), line.split("\t"), strict=True)) for line in lines[1:]]
-    found = [row for row in rows if (row["source"], row["model"]) == (source, model)]
-    if len(found) > 1:
-        raise Refusal("symbolic registry")
-    return found[0] if found else None
-
-
-def attempted(request: dict) -> tuple[dict | None, dict]:
-    """What a job reads about its symbolic hint, and the graph of the hint."""
-    asked = request.get("symbolic")
-    if asked is None:
-        return None, {}
-    row = registered(asked["source"], request["model"])
-    if row is None:
-        raise Refusal("no symbolic hint for this source")
-    hint = request["model"] if row["hint"] == "-" else row["hint"].split("::")[1]
-    options = [] if row["options"] == "-" else row["options"].split()
-    return dict(source=asked["source"], model=request["model"], hint=hint, options=options,
-                each=int(row["each"])), asked["graph"] or request["graph"]
-
-
 def digest_of(request: dict) -> str:
     """The digest of a request that did not come as bytes."""
     return sha256(json.dumps(request).encode()).hexdigest()
 
 
 def stage(job: Path, request: dict, digest: str | None = None, plain: bool = False) -> dict[str, bytes]:
-    attempt, hint_graph = attempted(request)
     inputs = {
         # What a claim about a property says that it answers.
         "request": (digest or digest_of(request)).encode(),
@@ -322,8 +324,6 @@ def stage(job: Path, request: dict, digest: str | None = None, plain: bool = Fal
         "plain": b"yes" if plain else b"no",
         "hint.json": json.dumps(request.get("hint")).encode(),
         "engine.json": json.dumps(request.get("engine")).encode(),
-        "symbolic.json": json.dumps(attempt).encode(),
-        "hint_graph.json": json.dumps(hint_graph, ensure_ascii=False).encode(),
         "Propose.lean": (HERE / "Propose.lean").read_bytes(),
         "Audit.lean": (HERE / "Audit.lean").read_bytes(),
     }
@@ -332,18 +332,57 @@ def stage(job: Path, request: dict, digest: str | None = None, plain: bool = Fal
     return inputs
 
 
-def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
+def asserted(graph: dict, model: str) -> tuple[dict, str]:
+    """Where the writers take their candidates for an invariant: the source with one more model, whose invariants are
+    what the author states of the states of this one. Those are its `constraints`, `invariants` and `inductive`. There is
+    no other place to take one from. Nothing trusts the choice, because the claim is about `graph` alone."""
+    entry, *others = graph["files"]
+    models = {item["Model"]["name"]["text"]: item["Model"] for item in entry["ast"]["items"] if "Model" in item}
+    stated: dict[str, list] = {}
+    at = models[model]
+    while at is not None:
+        for key, value in ((x["Set"]["key"]["text"], x["Set"]["value"]) for x in at["entries"] if "Set" in x):
+            if key in ("constraints", "invariants", "inductive") and "Seq" in value["kind"]:
+                stated.setdefault(key, value["kind"]["Seq"])
+        if at["base"] is not None and at["base"]["text"] not in models:
+            return graph, model  # The rest is in another file. The invariants that the model has are all it gets.
+        at = models[at["base"]["text"]] if at["base"] is not None else None
+    if not (stated.get("constraints") or stated.get("inductive")):
+        return graph, model
+    name, span = "asserted", models[model]["span"]
+    while name in graph["models"]:
+        name += "_"
+    word = lambda text: dict(text=text, span=span)  # noqa: E731
+    every = [x for key in ("constraints", "invariants", "inductive") for x in stated.get(key, [])]
+    setting = dict(key=word("invariants"), span=span, value=dict(kind=dict(Seq=every), span=span))
+    added = dict(name=word(name), base=word(model), span=span, entries=[dict(Set=setting)])
+    ast = dict(entry["ast"], items=[*entry["ast"]["items"], dict(Model=added)])
+    return dict(graph, files=[dict(entry, ast=ast), *others], models=[*graph["models"], name]), name
+
+
+class Fixture(NamedTuple):
+    """What the controls of the proof engine give the writers instead: a hint of `v11_sym`, and more settings. No request
+    has one, so nothing that the binary sends can."""
+    graph: dict
+    model: str
+    settings: tuple[str, ...] = ()
+
+
+def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixture: Fixture | None = None) -> None:
     """Run the writer on copies of the inputs in a directory of its own, and take one file from there. For a ranking
     another writer makes a second certificate from that one."""
-    asked = json.loads(inputs["symbolic.json"])
-    ranks = [x.removeprefix("rank=") for x in asked["options"] if x.startswith("rank=")]
-    options = [x for x in asked["options"] if not x.startswith("rank=")]
-    source = ["graph.json", asked["model"], "hint_graph.json", asked["hint"]]
-    copies = {name: inputs[name] for name in ("graph.json", "hint_graph.json")}
-    written(lean, lib, job, "symhint", [*source, "sym.json", *options], copies, "sym.json")
-    if ranks:
+    graph, model = json.loads(inputs["graph.json"]), inputs["model"].decode()
+    hint = fixture or Fixture(*asserted(graph, model))
+    plan = json.loads((job / "plan.json").read_bytes())
+    settings = [*SETTINGS, *hint.settings]
+    settings += [f"{name}={plan[of]}" for name, of in (("edges", "edges"), ("maps", "requests")) if plan[of] is not None]
+    copies = {"graph.json": inputs["graph.json"], "hint_graph.json": json.dumps(hint.graph, ensure_ascii=False).encode()}
+    source = ["graph.json", model, "hint_graph.json", hint.model]
+    written(lean, lib, job, "symhint", [*source, "sym.json", *settings], copies, "sym.json")
+    if plan["rank"] is not None:
         copies["sym.json"] = (job / "sym.json").read_bytes()
-        written(lean, lib, job, "rankhint", [*source, "sym.json", ranks[0], "rank.json", *options], copies, "rank.json")
+        written(lean, lib, job, "rankhint", [*source, "sym.json", str(plan["rank"]), "rank.json", *settings], copies,
+                "rank.json")
 
 
 def written(lean: Path, lib: Path, job: Path, named: str, args: list[str], copies: dict[str, bytes], out: str) -> None:
@@ -352,11 +391,14 @@ def written(lean: Path, lib: Path, job: Path, named: str, args: list[str], copie
     place.mkdir()
     for name, data in copies.items():
         (place / name).write_bytes(data)
-    code, cost = limited([program, *args], WRITER_SECONDS, 20 * WRITER_SECONDS, job / (named + ".log"), place,
-                         dict(os.environ))
+    try:
+        code, cost = limited([program, *args], WRITER_SECONDS, 20 * WRITER_SECONDS, job / (named + ".log"), place,
+                             dict(os.environ), WRITER_MEMORY)
+    except subprocess.TimeoutExpired as error:
+        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_SECONDS} CPU seconds") from error
+    except MemoryError as error:
+        raise Refusal(f"no symbolic certificate: the writer reached its limit of {WRITER_MEMORY} MB") from error
     spend(job, named, cost)
-    if cost["peak_mb"] > JOB_MEMORY:
-        raise Refusal("resource limit")
     if code:
         said = (job / (named + ".log")).read_text(errors="replace").strip()
         raise Refusal(f"no symbolic certificate: {said.rpartition('uncaught exception: ')[2][:8192]}")
@@ -366,11 +408,12 @@ def written(lean: Path, lib: Path, job: Path, named: str, args: list[str], copie
     shutil.copyfile(found, job / out)
 
 
-def propose(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], budget: int | None = None) -> None:
+def propose(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], budget: int | None = None,
+            fixture: Fixture | None = None) -> None:
     """Choose a path, and for a symbolic one get the certificate. Nothing here is trusted."""
     compile_module(lean, lib, job, "Propose", budget)
     if json.loads((job / "plan.json").read_bytes())["route"] == "symbolic":
-        certificate(lean, lib, job, inputs)
+        certificate(lean, lib, job, inputs, fixture)
 
 
 def turns(depth: int) -> list[str]:
@@ -752,7 +795,7 @@ theorem first_judged : startRest judged.states judged.place judgedPick = true :=
 """
 
 
-def symbolic(plan: dict, cert: dict, each: int, rank: dict | None = None) -> dict[str, tuple[set[str], str]]:
+def symbolic(plan: dict, cert: dict, rank: dict | None = None) -> dict[str, tuple[set[str], str]]:
     """A proof that lists no state: the source around its starts, then the pieces of the two checks, of two
     more if the claim covers step properties, and of five for each request if it covers `refines`. `cert`
     says where to cut. The joins hold only if the pieces cover everything."""
@@ -767,8 +810,8 @@ theorem first_start : startRest context place pick = true := kernel_rfl%
 
     def theorems(name: str, claims: list[str]) -> list[str]:
         texts = [f"theorem {name}{i} : {claim} = true := kernel_rfl%\n" for i, claim in enumerate(claims)]
-        for i in range(0, len(texts), each):
-            modules[f"Part{len(modules) - 2}"] = ({"Subject"}, "".join(texts[i:i + each]))
+        for text in texts:
+            modules[f"Part{len(modules) - 2}"] = ({"Subject"}, text)
         return [f"{name}{i}" for i in range(len(texts))]
 
     def frames(name: str, of: str, ranges: list) -> str:
@@ -950,9 +993,9 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     if plan["route"] != "whole":
         opened, workers = "", SMALL
         if plan["route"] == "symbolic":
-            each, cert = json.loads(inputs["symbolic.json"])["each"], json.loads((job / "sym.json").read_bytes())
+            cert = json.loads((job / "sym.json").read_bytes())
             rank = json.loads((job / "rank.json").read_bytes()) if plan["ranking"] else None
-            modules = symbolic(plan, cert, each, rank)
+            modules = symbolic(plan, cert, rank)
             subject = (HERE / "SymSubject.lean").read_text()
             if subject.count(SYM_HINT) != 1:
                 raise Refusal("subject template")
@@ -983,8 +1026,17 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
             # The first module holds the inputs. The others import what they need of the rest.
             head = "".join(f"import {need}\n" for need in sorted(needs) if not need.startswith("Slots"))
             emit(name, (head or subject) + wrap(opened + body))
-        return schedule({name: needs for name, (needs, _) in modules.items()},
-                        lambda name: compile_module(lean, lib, job, name), workers)
+        spent = [costs(job)["proposal"]["cpu_s"]] if plan["route"] == "symbolic" else []
+
+        def compiled(name: str) -> None:
+            # Only a proof by induction has no other bound on its pieces.
+            if spent and sum(spent) > ATTEMPT_SECONDS:
+                raise Refusal(OVERSPENT)
+            seconds = compile_module(lean, lib, job, name)
+            if spent:
+                spent.append(seconds)
+
+        return schedule({name: needs for name, (needs, _) in modules.items()}, compiled, workers)
     data, parts, join = closure(plan) if plan["safe"] else ("", {}, counterexample(plan))
     data = bounded(plan, BOUND[False]) + data
     if len(parts) <= 1:
@@ -1014,10 +1066,10 @@ def scope_at(job: Path) -> dict:
     return scope
 
 
-def listed(inputs: dict[str, bytes]) -> bool:
-    """Whether the registry has a symbolic hint for the source of this job, read once more."""
-    attempt = json.loads(inputs["symbolic.json"])
-    return attempt is not None and registered(attempt["source"], inputs["model"].decode()) is not None
+def past(inputs: dict[str, bytes]) -> bool:
+    """Whether the engine found more states than a replay may hold. Only then is there an attempt by induction."""
+    said = json.loads(inputs["engine.json"])
+    return isinstance(said, dict) and "large" in said
 
 
 def assumed(packet: dict, inputs: dict[str, bytes], scope: dict) -> dict:
@@ -1068,7 +1120,7 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     if packet["strategy"] == "replay" and packet["states"] > 0:
         engine = "finite"
     elif (packet["strategy"] == "symbolic" and packet["failure"] is None and packet["states"] == 0
-            and listed(inputs)):
+            and past(inputs)):
         engine = "induction"
     else:
         raise Refusal("strategy mismatch")
@@ -1151,6 +1203,13 @@ def check(request: dict, digest: str | None = None) -> dict:
     return result
 
 
+def ended(job: Path, reason: str) -> str:
+    """The reason of a job that has a symbolic certificate and no proof from it says so. That also keeps `check` from
+    asking again: there is one attempt by induction and no more."""
+    lost = UNPROVED.fullmatch(reason) or reason in ("resource timeout", "resource limit", OVERSPENT)
+    return f"no symbolic proof: {reason}" if (job / "sym.json").exists() and lost else reason
+
+
 def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, plain: bool = False,
             routes: list[str] | None = None) -> dict:
     with tempfile.TemporaryDirectory() as directory:
@@ -1159,7 +1218,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
         result = dict(status="unverified")
         try:
             try:
-                propose(lean, lib, job, inputs, WRITER_SECONDS if request.get("stateless") else None)
+                propose(lean, lib, job, inputs, STATELESS_SECONDS if request.get("stateless") else None)
             finally:
                 if routes is not None and (job / "orbit.begun").exists():
                     routes.append("orbit")
@@ -1170,11 +1229,9 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
             return result
         except subprocess.TimeoutExpired:
             scope = scope_at(job) if (job / "scope.json").exists() else None
-            return dict(status="unverified", reason="resource timeout", scope=scope)
+            return dict(status="unverified", reason=ended(job, "resource timeout"), scope=scope)
         except Refusal as error:
-            reason = (job / "refusal").read_text() if (job / "refusal").exists() else str(error)
-            if (job / "sym.json").exists() and UNPROVED.fullmatch(reason):
-                reason = f"no symbolic proof: {reason}"
+            reason = ended(job, (job / "refusal").read_text() if (job / "refusal").exists() else str(error))
             if request.get("hint") is not None and UNPROVED.fullmatch(reason):
                 reason = "hint rejected: no proof"
             scope = scope_at(job) if (job / "scope.json").exists() else None

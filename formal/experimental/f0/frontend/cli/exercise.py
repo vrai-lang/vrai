@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -48,6 +49,8 @@ BEANS = "spock/specs/coffee_can.spock"
 FIFO = "spock/specs/fifo.spock"
 VOUCHER = "spock/specs/voucher_transaction.spock"
 HINTS = check.HERE.parent / "v11_sym"
+# What the engine says of a model with more states than a replay may hold.
+PAST = {"large": True}
 CAPPED = "formal/experimental/f0/frontend/v11_cert/controls/cap.spock"
 COUNTERS = "spock/examples/effects/init_order.spock"
 LOGS = "spock/examples/effects/keyed_log.spock"
@@ -125,6 +128,7 @@ BAD_HOUR = ("else { 1 }", "else { 0 }")
 # Instances of two sources with more states than a replay may hold: 70,001 for the ledger.
 EIGHT = ("const N = 5;", "const N = 8;")
 SEVENTY = ("const STOCK = 2;", "const STOCK = 70000;")
+REGULAR = "spock/specs/simple_regular.spock"
 # How a Lean snippet hands the certificate `c` of its job to the last step of a proposal.
 CERTIFY = """  let g ← Report.input
   let (plan, filters) ← Report.plan
@@ -199,7 +203,7 @@ class Exercise:
         return json.loads(proc.stdout)
 
     def added(self, source: str) -> str:
-        """The source with the model that `v11_sym` adds to it. The registry knows this very text."""
+        """The source with the model that `v11_sym` adds to it."""
         name = Path(source).name
         text = "\n".join([(ROOT / source).read_text(), (HINTS / "models" / name).read_text()])
         self.place(name, text)
@@ -211,24 +215,32 @@ class Exercise:
             part.write(text)
         os.replace(part.name, self.home / name)
 
-    def hinted(self, source: str, cwd: Path, hint: str = "") -> dict:
-        """What the binary sends for a source in the registry. `hint` is a file of `v11_sym/hints`."""
-        text, graph = (cwd / source).read_text(), None
-        if hint:
-            self.place(f"hinted_{hint}", text + "\n" + (HINTS / "hints" / hint).read_text())
-            graph = self.graph(f"hinted_{hint}", self.home)
-        return dict(source=sha256(text.encode()).hexdigest(), graph=graph)
+    def fixture(self, entry: str, model: str, source: str = "", cwd: Path = ROOT) -> check.Fixture:
+        """The hint of `v11_sym/targets.tsv` for a model, with its settings. It is for the controls of the proof engine,
+        which hand it to the writers themselves. The claim's extent is the CLI's own choice, as it is without one."""
+        lines = [line.split("\t") for line in (HINTS / "targets.tsv").read_text().splitlines()]
+        [row] = [r for r in (dict(zip(lines[0], line, strict=True)) for line in lines[1:])
+                 if (r["entry"], r["model"]) == (entry, model)]
+        file, name = row["hint"].split("::")
+        prover = runpy.run_path(str(HINTS / "prove.py"))
+        more = prover["instance"](file, model) if name == prover["TEMPLATE"] else ""
+        source = source or entry
+        place = f"fixture_{model}_{Path(source).name}"
+        self.place(place, "\n".join([(cwd / source).read_text(), (HINTS / file).read_text(), more]))
+        options = [] if row["options"] == "-" else row["options"].split()
+        return check.Fixture(self.graph(place, self.home), name,
+                             tuple(x for x in options if not x.startswith(("edges=", "maps=", "rank="))))
 
     def job(self, name: str, source: str, model: str, cwd: Path = ROOT, propose: bool = True,
-            engine: dict | None = None, symbolic: dict | None = None) -> tuple[Path, dict]:
-        """Stage one job by hand, with its real proposal or with none."""
+            engine: dict | None = None, fixture: check.Fixture | None = None) -> tuple[Path, dict]:
+        """Stage one job by hand, with its real proposal or with none. `PAST` as the engine's word asks for a proof by
+        induction."""
         graph = self.graph(source, cwd)
         job = self.home / "jobs" / name
         job.mkdir(parents=True)
-        inputs = check.stage(job, dict(graph=graph, model=model, consent=True, limit=4200, engine=engine,
-                                       symbolic=symbolic))
+        inputs = check.stage(job, dict(graph=graph, model=model, consent=True, limit=4200, engine=engine))
         if propose:
-            check.propose(self.lean, self.lib, job, inputs)
+            check.propose(self.lean, self.lib, job, inputs, fixture=fixture)
         return job, inputs
 
     def rejected(self, name: str, reason: str, step, *args) -> str:
@@ -1547,9 +1559,9 @@ print(json.dumps(result))
 
     def writers(self) -> None:
         """The compiled writer proposes, and the kernel decides. Whatever it leaves or does, no proof comes of it unless
-        its certificate is one. The barriers are the largest model with a proof."""
+        its certificate is one."""
         costs = self.home / "costs.jsonl"
-        assert self.run(BARRIERS, "six", "verified-full", SPOCK_SOURCE_COSTS=str(costs))["engine"] == "induction"
+        assert self.run(REGULAR, "eight", "verified-full", SPOCK_SOURCE_COSTS=str(costs))["engine"] == "induction"
         [row] = map(json.loads, costs.read_text().splitlines())
         assert row["status"] == "verified-full" and row["proposal"]["processes"] == 2, row
         assert row["audit"]["processes"] == 1 and row["replay"]["processes"] > 2, row
@@ -1557,11 +1569,10 @@ print(json.dumps(result))
         assert max(row[k]["peak_mb"] for k in ("proposal", "replay", "audit")) <= check.JOB_MEMORY, row
         print("costs", row, flush=True)
 
-        hint = self.sent(BARRIERS, "six")["symbolic"]
-        job, inputs = self.job("barriers", BARRIERS, "six", symbolic=hint)
+        # The largest model with a proof has one only from its fixture.
+        job, inputs = self.job("barriers", BARRIERS, "six", engine=PAST, fixture=self.fixture(BARRIERS, "six"))
         cert = json.loads((job / "sym.json").read_text())
-        other, _ = self.job("barriers-other", self.added(SIMPLE), "eight", self.home,
-                            symbolic=self.hinted("simple.spock", self.home))
+        other, _ = self.job("barriers-other", self.added(SIMPLE), "eight", self.home, engine=PAST)
         foreign = json.loads((other / "sym.json").read_text())
         head, tail = cert["hint"][:4], cert["hint"][5:]
         for name, edit in [("barriers without predicates", dict(cert, hint=[*head, [], *tail])),
@@ -1578,9 +1589,8 @@ print(json.dumps(result))
                 raise AssertionError(name)
             assert not (broken / "Verify.olean").exists(), name
 
-        stock = self.added(STOCK)
-        request = dict(graph=self.graph(stock, self.home), model="large", consent=True, limit=2000,
-                       symbolic=self.hinted(stock, self.home, "stock_ledger.spock"))
+        eight = self.added(SIMPLE)
+        request = dict(graph=self.graph(eight, self.home), model="eight", consent=True, limit=2000, engine=PAST)
         assert check.check(request)["status"] == "verified-full"
         true = check.writer
         for name, script, why in [
@@ -1602,6 +1612,31 @@ print(json.dumps(result))
                 check.writer = true
             assert result["status"] == "unverified" and (why is None or result["reason"] == why), (name, result)
             print(name, "rejected:", result["reason"], flush=True)
+
+        # An attempt ends, and says why. No other one follows it.
+        hoard = f"exec '{sys.executable}' -c 'import time; kept = b\"x\" * (300 << 20); time.sleep(600)'"
+        program, attempt = self.home / "rogue", check.attempt
+        for name, limit, script, why in [
+                ("a writer that does not end", dict(WRITER_SECONDS=1), "while :; do :; done",
+                 "no symbolic certificate: the writer reached its limit of 1 CPU seconds"),
+                ("a writer that takes all memory", dict(WRITER_MEMORY=200), hoard,
+                 "no symbolic certificate: the writer reached its limit of 200 MB"),
+                ("a proof that takes too long", dict(ATTEMPT_SECONDS=0), '"$REAL" "$@"',
+                 f"no symbolic proof: {check.OVERSPENT}")]:
+            program.write_text(f"#!/bin/sh\nREAL='{true(self.lean, self.lib)}'\n{script}\n")
+            kept, asked = {k: getattr(check, k) for k in limit}, []
+            check.writer = lambda *_: program
+            check.attempt = lambda *args, **more: asked.append(name) or attempt(*args, **more)
+            try:
+                for key, value in limit.items():
+                    setattr(check, key, value)
+                result = check.check(request)
+            finally:
+                check.writer, check.attempt = true, attempt
+                for key, value in kept.items():
+                    setattr(check, key, value)
+            assert (result["status"], result["reason"], len(asked)) == ("unverified", why, 1), (name, result, asked)
+            print(name, "stopped:", result["reason"], flush=True)
 
     def imported(self) -> None:
         """Effects and generic functions of other files, by way of one flat file. Each place has its source."""
@@ -1700,8 +1735,7 @@ print(json.dumps(result))
                 ("no other ranking open", "result['scope']['omitted'].pop()", "ranking scope drift"),
                 ("the property without its ranking", "del result['ranking']", "swapped statement")]:
             self.tampered(name, edit, why, RINGS, "small_live")
-        hint = self.sent(RINGS, "small_live")["symbolic"]
-        job, inputs = self.job("ranking", RINGS, "small_live", symbolic=hint)
+        job, inputs = self.job("ranking", RINGS, "small_live", engine=PAST)
         rank = json.loads((job / "rank.json").read_text())
         # Its three parts say why the property waits, why the helper stays enabled, and why each step of it lowers the rank.
         # Each has its proof and the pieces that this one refers to.
@@ -2039,60 +2073,55 @@ theorem verified""").encode()
         assert "missing proof dependency F0.V11.holdsT_of" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
 
     def induction(self) -> None:
-        """From the binary to the release: symbolic proofs in v1.1 of models that nobody lists."""
+        """From the binary to the release: symbolic proofs in v1.1, from what the source says and nothing else."""
         run, home = self.run, self.home
-        stock, simple = self.added(STOCK), self.added(SIMPLE)
+        simple = self.added(SIMPLE)
         full = dict(status="verified-full", engine="induction", semantics="v1.1")
-        assert run(stock, "large", "verified-full", cwd=home) == full  # 70,001 states
         assert run(simple, "eight", "verified-full", cwd=home) == full
+        # No list has the model: another name and other bytes change nothing.
+        text = (home / simple).read_text()
+        assert text.count("model eight") == 1
+        self.place("renamed.spock", text.replace("model eight", "model another") + "\n// more\n")
+        assert run("renamed.spock", "another", "verified-full", cwd=home) == full
         # Every cell of this one has finitely many values. Consent comes before any proof.
         scope = dict(omitted=[["fairness", 3]], constraints=[], pending=[])
         denied = run(PARTIES, "three_participants", "unverified")
         assert denied["reason"] == "projection consent required" and denied["scope"] == scope
         assert run(PARTIES, "three_participants", "verified-projected", CONSENT) == dict(
             full, status="verified-projected", scope=scope)
-        # 655,200 states, and too many starts for the kernel to list. The engine is not asked.
+        # 655,200 states, and too many starts for the kernel to list. The engine says only that they are too many.
         sent = self.sent(BAKERY, "two_procs")
-        assert sent["engine"] is None and sent["symbolic"]["graph"]["models"][-1] == "hint", sent["symbolic"]["source"]
-        assert "hint" not in sent["graph"]["models"]
+        assert sent["engine"] == PAST and "symbolic" not in sent, sorted(sent)
         assert run(BAKERY, "two_procs", "verified-full") == full
         # 3,864 states within a constraint.
         assert run(FIFO, "three_messages", "verified-full-constrained") == dict(
             full, status="verified-full-constrained", scope=dict(omitted=[], constraints=[["constraints", 4]], pending=[]))
-        # The hint of these is a template, which the binary turns into a model for each.
-        sent = self.sent(VOUCHER, "transfer")
-        assert sent["engine"] is None and sent["symbolic"]["graph"]["models"][-1] == "template"
-        assert "template" not in sent["graph"]["models"]
-        # One more byte and the registry does not know the source. The engine is asked, as for any other.
-        (home / "longer.spock").write_text((home / stock).read_text() + "\n")
-        sent = self.sent("longer.spock", "large", cwd=home)
-        assert sent["engine"] == {"large": True} and sent["symbolic"] is None
+        # 70,001 states. The invariants alone are not inductive. With the author's own `inductive` they are.
+        ledger = self.mutate("seventy.spock", STOCK, SEVENTY)
+        assert run(ledger, "conserved", "verified-projected", CONSENT, cwd=home) == dict(
+            full, status="verified-projected", scope=dict(omitted=[["inductive", 6]], constraints=[], pending=[]))
+        # These have a proof with a fixture (`symbolic_boundary`, `symbolic_maps`). The CLI does not know it.
+        stock = self.added(STOCK)
+        for source, model, cwd in [(stock, "large", home), (VOUCHER, "transfer", ROOT)]:
+            assert run(source, model, "unverified", cwd=cwd)["reason"].startswith("no symbolic certificate: "), model
         # A hint of the user's comes first, and a false one does not fall back on the symbolic proof.
         (home / "alarm.json").write_text(json.dumps(dict(
-            policy="canonical-v11/1", model="large", failure=["false", 0], states=[])))
-        sent = self.sent(stock, "large", HINT, str(home / "alarm.json"), cwd=home)
-        assert sent["symbolic"] is None and sent["hint"]["model"] == "large"
-        assert run(stock, "large", "unverified", HINT, str(home / "alarm.json"),
+            policy="canonical-v11/1", model="eight", failure=["false", 0], states=[])))
+        sent = self.sent(simple, "eight", HINT, str(home / "alarm.json"), cwd=home)
+        assert sent["hint"]["model"] == "eight"
+        assert run(simple, "eight", "unverified", HINT, str(home / "alarm.json"),
                    cwd=home)["reason"].startswith("hint rejected: ")
 
     def collisions(self) -> None:
-        """A trace and a symbolic hint for one source. A violation that checks comes first."""
-        # Give a model that fails a row of its own, beside the real ones.
+        """A trace and a model past the cap. A violation that checks comes first, and a mutant gets no conclusion."""
         text = (ROOT / STOCK).read_text().replace("expect = invariant(State::conservation);", "")
         (self.home / "leaky.spock").write_text(text)
-        leaky = self.hinted("leaky.spock", self.home)
-        rows = [[leaky["source"], "leaky.spock", "-", "lost_unit", "-", "-", "8"]]
-        # Mutants of a source with a row, each under a row of its own as well.
-        mutants = {}
         for name, edit in [("unchanged", None), ("weak", WEAK), ("bad_write", BAD_WRITE), ("bad_route", BAD_ROUTE)]:
             changed = (ROOT / SIMPLE).read_text()
             if edit:
                 assert changed.count(edit[0]) == 1, edit
                 changed = changed.replace(*edit)
-            # A comment, so that not even the first one is the text of the real row.
-            self.place(f"mutant_{name}.spock", f"{changed}\n{(HINTS / 'models/simple.spock').read_text()}\n// {name}\n")
-            mutants[name] = self.hinted(f"mutant_{name}.spock", self.home)
-            rows.append([mutants[name]["source"], f"mutant_{name}.spock", "-", "eight", "-", "-", "8"])
+            self.place(f"mutant_{name}.spock", f"{changed}\n{(HINTS / 'models/simple.spock').read_text()}\n")
         # The unchanged model again, with a step property.
         eight = (HINTS / "models/simple.spock").read_text()
         added = eight.replace("State::inv];", "State::inv];\n    step_properties = [State::steady];")
@@ -2100,123 +2129,98 @@ theorem verified""").encode()
         source = (ROOT / SIMPLE).read_text().replace(
             "impl State {", "impl State {\n    fn steady(self, next: State) -> Bool { true }", 1)
         self.place("mutant_steady.spock", f"{source}\n{added}\n")
-        steady = self.hinted("mutant_steady.spock", self.home)
-        rows.append([steady["source"], "mutant_steady.spock", "-", "eight", "-", "-", "8"])
-        # And under a row that asks for a proof about the steps.
-        self.place("mutant_judged.spock", f"{source}\n{added}\n// judged\n")
-        judged = self.hinted("mutant_judged.spock", self.home)
-        rows.append([judged["source"], "mutant_judged.spock", "-", "eight", "-", "edges=5", "8"])
-        beans = {}
+
+        report = subprocess.run([self.binary, "check", "leaky.spock", "--model", "lost_unit", "--json", "--no-cache"],
+                                cwd=self.home, stdout=subprocess.PIPE, timeout=60)
+        engine = json.loads(report.stdout)
+        graph = self.graph("leaky.spock", self.home)
+        ask = lambda engine: check.check(dict(  # noqa: E731
+            graph=graph, model="lost_unit", consent=True, limit=2000, engine=engine))
+        found = ask(engine)
+        assert found["status"] == "refuted" and found["engine"] == "finite" and found["states"] == 3, found
+        # An engine that calls an unsafe model too large gets no proof of it.
+        for name, answer in [("no trace", PAST), ("only a verdict", dict(engine, trace=[], **PAST))]:
+            lost = ask(answer)
+            assert lost["status"] == "unverified" and lost["reason"].startswith("no symbolic "), (name, lost)
+            print("unsafe model past the cap with", name + ":", lost["reason"][:120], flush=True)
+        # The writer finds nothing for a mutant that loses the proof. Two safe sources pass in the same harness.
+        over = lambda name, consent: check.check(dict(  # noqa: E731
+            graph=self.graph(f"mutant_{name}.spock", self.home), model="eight", consent=consent, limit=2000, engine=PAST))
+        for name in ("unchanged", "weak", "bad_write", "bad_route"):
+            proved = over(name, True)
+            # In `bad_route` every process reads its other neighbour. That is the same ring the other
+            # way round, so it is safe as well. A rule of v1.0.1 refused it for its text.
+            if name in ("unchanged", "bad_route"):
+                assert bare(proved) == dict(status="verified-full", engine="induction", semantics="v1.1"), proved
+            else:
+                assert proved["status"] == "unverified" and proved["reason"].startswith("no symbolic "), (name, proved)
+            print("mutant past the cap,", name + ":", proved.get("reason", proved["status"])[:120], flush=True)
+        # What the source lists is in the claim, without a word from anyone. So nothing is left open.
+        assert bare(over("steady", False)) == dict(
+            status="verified-full", engine="induction", semantics="v1.1", step_properties=dict(position=5, names=["steady"]))
+        # Over the cap a step that breaks a property has no proof, also with the fixture that proves the real source.
+        # The writer names the property.
         for name, edit in BAD_BEANS.items():
             self.mutate(f"beans_{name}.spock", BEANS, edit)
-            beans[name] = self.hinted(f"beans_{name}.spock", self.home, "coffee_can.spock")
-            rows.append([beans[name]["source"], f"beans_{name}.spock", "-", "thousand_beans",
-                         "hints/coffee_can.spock::hint_thousand", "edges=4 pin=1001", "1"])
-        registry = self.home / "symbolic.tsv"
-        registry.write_text(check.REGISTRY.read_text() + "".join("\t".join(row) + "\n" for row in rows))
-        kept, check.REGISTRY = check.REGISTRY, registry
+            hint = self.fixture(BEANS, "thousand_beans", f"beans_{name}.spock", self.home)
+            try:
+                self.job(f"beans-hinted-{name}", f"beans_{name}.spock", "thousand_beans", self.home, engine=PAST,
+                         fixture=hint._replace(settings=("pin=1001",)))
+            except check.Refusal as error:
+                lost = str(error)
+            else:
+                raise AssertionError(name)
+            assert lost.startswith("no symbolic certificate") and "monotonic_decrease" in lost, lost
+            print("mutant of 501,500 states,", name + ":", lost[:160], flush=True)
+        # Nor does the kernel take the certificate of the real source. For `greedy` only the steps are wrong.
+        real, given = self.job("beans-real", BEANS, "thousand_beans", engine=PAST,
+                               fixture=self.fixture(BEANS, "thousand_beans"))
+        forced, given = self.job("beans-greedy", "beans_greedy.spock", "thousand_beans", self.home, propose=False, engine=PAST)
+        for file in ("plan.json", "packet.json", "scope.json", "sym.json", "costs.jsonl"):
+            shutil.copyfile(real / file, forced / file)
         try:
-            report = subprocess.run([self.binary, "check", "leaky.spock", "--model", "lost_unit", "--json", "--no-cache"],
-                                    cwd=self.home, stdout=subprocess.PIPE, timeout=60)
-            engine = json.loads(report.stdout)
-            graph = self.graph("leaky.spock", self.home)
-            ask = lambda engine: check.check(dict(  # noqa: E731
-                graph=graph, model="lost_unit", consent=True, limit=2000, engine=engine, symbolic=leaky))
-            found = ask(engine)
-            assert found["status"] == "refuted" and found["engine"] == "finite" and found["states"] == 3, found
-            for name, answer in [("no trace", None), ("a cut trace", dict(engine, trace=engine["trace"][:-1])),
-                                 ("only a verdict", dict(engine, trace=[]))]:
-                lost = ask(answer)
-                assert lost["status"] == "unverified" and lost["reason"].startswith("no symbolic "), (name, lost)
-                print("unsafe model with a symbolic hint and", name + ":", lost["reason"][:120], flush=True)
-            # The writer finds nothing for a mutant that loses the proof. Two safe sources pass in the same harness.
-            for name, symbolic in mutants.items():
-                proved = check.check(dict(graph=self.graph(f"mutant_{name}.spock", self.home), model="eight",
-                                          consent=True, limit=2000, symbolic=symbolic))
-                # In `bad_route` every process reads its other neighbour. That is the same ring the other
-                # way round, so it is safe as well. A rule of v1.0.1 refused it for its text.
-                if name in ("unchanged", "bad_route"):
-                    assert bare(proved) == dict(status="verified-full", engine="induction", semantics="v1.1"), proved
-                else:
-                    assert proved["status"] == "unverified" and proved["reason"].startswith("no symbolic "), (name, proved)
-                print("registered mutant,", name + ":", proved.get("reason", proved["status"])[:120], flush=True)
-            # This row asks for no proof about the steps. The proof is the same, and the claim omits the setting.
-            ask = lambda consent: check.check(dict(  # noqa: E731
-                graph=self.graph("mutant_steady.spock", self.home), model="eight", consent=consent, limit=2000,
-                symbolic=steady))
-            omission = dict(omitted=[["step_properties", 5]], constraints=[], pending=[])
-            assert ask(False) == dict(status="unverified", reason="projection consent required", scope=omission)
-            assert bare(ask(True)) == dict(status="verified-projected", engine="induction", semantics="v1.1", scope=omission)
-            assert bare(check.check(dict(graph=self.graph("mutant_judged.spock", self.home), model="eight", consent=False,
-                                    limit=2000, symbolic=judged))) == dict(
-                status="verified-full", engine="induction", semantics="v1.1",
-                step_properties=dict(position=5, names=["steady"]))
-            # Over the cap a step that breaks a property has no proof. The writer names the property.
-            for name, symbolic in beans.items():
-                lost = check.check(dict(graph=self.graph(f"beans_{name}.spock", self.home), model="thousand_beans",
-                                        consent=True, limit=2000, symbolic=symbolic))
-                assert lost["status"] == "unverified" and lost["reason"].startswith("no symbolic certificate"), lost
-                assert "monotonic_decrease" in lost["reason"], lost
-                print("registered mutant of 501,500 states,", name + ":", lost["reason"][:160], flush=True)
-            # Nor does the kernel take the certificate of the real source. For `greedy` only the steps are wrong.
-            real, given = self.job("beans-real", BEANS, "thousand_beans",
-                                   symbolic=self.hinted(BEANS, ROOT, "coffee_can.spock"))
-            forced, given = self.job("beans-greedy", "beans_greedy.spock", "thousand_beans", self.home, propose=False,
-                                     symbolic=beans["greedy"])
-            for file in ("plan.json", "packet.json", "scope.json", "sym.json"):
-                shutil.copyfile(real / file, forced / file)
+            check.prove(self.lean, self.lib, forced, given)
+        except check.Refusal as error:
+            part = str(error).removesuffix(" failed")
+            print("a mutant of 501,500 states with a certificate rejected:", error, flush=True)
+        else:
+            raise AssertionError("greedy")
+        assert "edgeRun" in (forced / f"{part}.lean").read_text(), part
+        assert "(kernel)" in (forced / f"{part}.log").read_text() and not (forced / "Verify.olean").exists()
+        # The writer is not trusted, so the kernel must refuse these mutants as well. It gets the
+        # certificate that proves the unchanged source.
+        good, given = self.job("mutant-unchanged", "mutant_unchanged.spock", "eight", self.home, engine=PAST)
+        check.prove(self.lean, self.lib, good, given)
+        for name in ("weak", "bad_write"):
+            forced, given = self.job(f"mutant-{name}", f"mutant_{name}.spock", "eight", self.home, propose=False, engine=PAST)
+            for file in ("plan.json", "packet.json", "sym.json", "costs.jsonl"):
+                shutil.copyfile(good / file, forced / file)
             try:
                 check.prove(self.lean, self.lib, forced, given)
             except check.Refusal as error:
-                part = str(error).removesuffix(" failed")
-                print("a mutant of 501,500 states with a certificate rejected:", error, flush=True)
+                failed = (forced / f"{str(error).removesuffix(' failed')}.log").read_text()
+                print("mutant past the cap,", name, "with a certificate rejected:", error, flush=True)
             else:
-                raise AssertionError("greedy")
-            assert "edgeRun" in (forced / f"{part}.lean").read_text(), part
-            assert "(kernel)" in (forced / f"{part}.log").read_text() and not (forced / "Verify.olean").exists()
-            # The writer is not trusted, so the kernel must refuse these mutants as well. It gets the
-            # certificate that proves the unchanged source.
-            good, given = self.job("mutant-unchanged", "mutant_unchanged.spock", "eight", self.home,
-                                   symbolic=mutants["unchanged"])
-            check.prove(self.lean, self.lib, good, given)
-            for name in ("weak", "bad_write"):
-                forced, given = self.job(f"mutant-{name}", f"mutant_{name}.spock", "eight", self.home, propose=False,
-                                         symbolic=mutants[name])
-                for file in ("plan.json", "packet.json", "sym.json"):
-                    shutil.copyfile(good / file, forced / file)
-                try:
-                    check.prove(self.lean, self.lib, forced, given)
-                except check.Refusal as error:
-                    failed = (forced / f"{str(error).removesuffix(' failed')}.log").read_text()
-                    print("registered mutant,", name, "with a certificate rejected:", error, flush=True)
-                else:
-                    raise AssertionError(name)
-                assert "(kernel)" in failed, failed
-                assert not (forced / "Verify.olean").exists()
-        finally:
-            check.REGISTRY = kept
-        # The other way round: a trace that is none does not stop a symbolic proof.
-        stock = self.added(STOCK)
-        safe = check.check(dict(graph=self.graph(stock, self.home), model="large", consent=True, limit=2000,
-                                engine=dict(trace=engine["trace"]),
-                                symbolic=self.hinted(stock, self.home, "stock_ledger.spock")))
-        assert bare(safe) == dict(status="verified-full", engine="induction", semantics="v1.1"), safe
+                raise AssertionError(name)
+            assert "(kernel)" in failed, failed
+            assert not (forced / "Verify.olean").exists()
 
     def symbolic_boundary(self) -> None:
         """Break a symbolic proof, its evidence and its eligibility in turn."""
         stock = self.added(STOCK)
-        hint = self.hinted(stock, self.home, "stock_ledger.spock")
-        graph = self.graph(stock, self.home)
-        request = dict(graph=graph, model="large", consent=True, limit=2000)
-        self.rejected("an unregistered source", "no symbolic hint for this source", check.check,
-                      dict(request, symbolic=dict(hint, source="0" * 64)))
-        self.rejected("a hint for another model", "no symbolic hint for this source", check.check,
-                      dict(request, model="conserved", symbolic=hint))
-        # The hint of another source under the row of this one: there is no such model to take it from.
-        crossed = check.check(dict(request, symbolic=dict(hint, graph=self.graph(SIMPLE))))
-        assert crossed["reason"].startswith("no symbolic certificate"), crossed
+        fixture = self.fixture(STOCK, "large", stock, self.home)
+        # The hint of another source: there is no such model to take it from.
+        self.job("inductive-crossed", stock, "large", self.home, propose=False, engine=PAST)
+        crossed = self.home / "jobs/inductive-crossed"
+        inputs = {p.name: p.read_bytes() for p in crossed.iterdir()}
+        try:
+            check.propose(self.lean, self.lib, crossed, inputs, fixture=fixture._replace(graph=self.graph(SIMPLE)))
+        except check.Refusal as error:
+            assert str(error).startswith("no symbolic certificate"), error
+        else:
+            raise AssertionError("the hint of another source")
 
-        job, inputs = self.job("inductive", stock, "large", self.home, symbolic=hint)
+        job, inputs = self.job("inductive", stock, "large", self.home, engine=PAST, fixture=fixture)
         packet = json.loads((job / "packet.json").read_text())
         assert (packet["semantics"], packet["strategy"], packet["states"]) == ("v1.1", "symbolic", 0), packet
         assert not (job / "cert.json").exists()
@@ -2235,8 +2239,7 @@ theorem verified""").encode()
 
         # The certificate. The kernel must refuse each change, whatever the writer would have done.
         assert list(job.glob("Part*.lean"))
-        other, _ = self.job("inductive-other", self.added(SIMPLE), "eight", self.home,
-                            symbolic=self.hinted("simple.spock", self.home))
+        other, _ = self.job("inductive-other", self.added(SIMPLE), "eight", self.home, engine=PAST)
         foreign = json.loads((other / "sym.json").read_text())
         # A hint is its shape, its facts, its predicate, the predicates that this one calls, and more.
         head, called, tail = cert["hint"][:4], cert["hint"][4], cert["hint"][5:]
@@ -2245,7 +2248,8 @@ theorem verified""").encode()
         for name, edit in [("another model's certificate", foreign),
                            ("another model's step", dict(cert, step=foreign["step"])),
                            ("no predicates", dict(cert, hint=[*head, [], *tail]))]:
-            broken, given = self.job(f"broken {name}".replace(" ", "-"), stock, "large", self.home, symbolic=hint)
+            broken, given = self.job(f"broken {name}".replace(" ", "-"), stock, "large", self.home, engine=PAST,
+                                     fixture=fixture)
             (broken / "sym.json").write_text(json.dumps(edit))
             try:
                 check.prove(self.lean, self.lib, broken, given)
@@ -2297,21 +2301,17 @@ theorem verified""").encode()
         self.rejected("a finite certificate beside it", "Audit failed", inspect)
         assert "evidence drift" in (job / "Audit.log").read_text()
         (job / "cert.json").unlink()
-        # Without a hint in the job there is nothing that allows a symbolic proof, whoever wrote it.
-        staged = inputs["symbolic.json"]
-        for name, text in [("no hint in the job", b"null"),
-                           ("the hint of another model in the job", staged.replace(b'"large"', b'"conserved"'))]:
-            assert text != staged
-            (job / "symbolic.json").write_bytes(text)
-            inputs["symbolic.json"] = text
-            self.rejected(name, "Audit failed", inspect)
-            assert "no symbolic proof for this source" in (job / "Audit.log").read_text()
-        (job / "symbolic.json").write_bytes(staged)
-        inputs["symbolic.json"] = staged
+        # Without the engine's word that the model is too large nothing allows a symbolic proof, whoever wrote it.
+        staged = inputs["engine.json"]
+        for name, text in [("no word of the engine", b"null"), ("a closed set of the engine", b'{"states":[]}')]:
+            (job / "engine.json").write_bytes(text)
+            inputs["engine.json"] = text
+            self.rejected(name, "strategy mismatch", inspect)
+        (job / "engine.json").write_bytes(staged)
+        inputs["engine.json"] = staged
         (job / "Step.lean").write_text("""import Report
-example : Report.eligible "m" [⟨.state,3,"p"⟩] (some ⟨"m","m",[]⟩) = true := by decide
-example : Report.eligible "m" [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] (some ⟨"m","m",[]⟩) = false := by decide
-example : Report.eligible "m" [] none = false := by decide
+example : Report.eligible [⟨.state,3,"p"⟩] = true := by decide
+example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by decide
 """)
         check.compile_module(self.lean, self.lib, job, "Step")
         assert inspect()["status"] == "verified-full"
@@ -2322,15 +2322,18 @@ example : Report.eligible "m" [] none = false := by decide
         covered = dict(position=4, names=["monotonic_decrease", "loop_invariant"])
         denied = self.run(BEANS, "thousand_beans", "unverified")
         assert denied["reason"] == "projection consent required" and denied["scope"] == scope
-        assert self.run(BEANS, "thousand_beans", "verified-projected", CONSENT) == dict(
-            status="verified-projected", engine="induction", semantics="v1.1", scope=scope, step_properties=covered)
+        # The source states no invariant that is inductive, so only the fixture of the engine leads to a proof.
+        lost = self.run(BEANS, "thousand_beans", "unverified", CONSENT)
+        assert lost["reason"].startswith("no symbolic certificate: "), lost
 
-        job, inputs = self.job("symbolic-beans", BEANS, "thousand_beans", symbolic=self.hinted(BEANS, ROOT, "coffee_can.spock"))
+        job, inputs = self.job("symbolic-beans", BEANS, "thousand_beans", engine=PAST,
+                               fixture=self.fixture(BEANS, "thousand_beans"))
         packet = json.loads((job / "packet.json").read_text())
         assert (packet["strategy"], packet["states"], packet["steps"]) == ("symbolic", 0, covered), packet
         check.prove(self.lean, self.lib, job, inputs)
         inspect = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
-        assert inspect()["step_properties"] == covered
+        assert bare(inspect()) == dict(
+            status="verified-projected", engine="induction", semantics="v1.1", scope=scope, step_properties=covered)
         log = (job / "Audit.log").read_text()
         assert log.count("(0 banned)") == 2 and "legacy 0/0, search 0/0" in log, log
         (job / "Gate.lean").write_text("import Verify\nimport SymAudit\n"
@@ -2368,9 +2371,7 @@ example : Report.eligible "m" [] none = false := by decide
 
     def symbolic_maps(self) -> None:
         """The requests of `refines` under an induction: for each a certificate, and pieces that the kernel checks."""
-        sent = self.sent(VOUCHER, "issue")
-        assert sent["engine"] is None and sent["symbolic"], sent["model"]
-        job, inputs = self.job("inductive-maps", VOUCHER, "issue", symbolic=sent["symbolic"])
+        job, inputs = self.job("inductive-maps", VOUCHER, "issue", engine=PAST, fixture=self.fixture(VOUCHER, "issue"))
         packet = json.loads((job / "packet.json").read_text())
         assert packet["strategy"] == "symbolic" and [e["open"] for e in packet["refinements"]] == [False], packet
         check.prove(self.lean, self.lib, job, inputs)
@@ -2927,16 +2928,30 @@ example : Report.eligible "m" [] none = false := by decide
         else:
             raise AssertionError(name)
 
-    def registry(self) -> None:
-        """Every row names a source of this checkout by its present bytes, and hints that exist."""
-        lines = [line.split("\t") for line in (check.HERE / "symbolic.tsv").read_text().splitlines()]
-        rows = [dict(zip(lines[0], line, strict=True)) for line in lines[1:]]
-        assert len({(r["source"], r["model"]) for r in rows}) == len(rows) == 24
-        for row in rows:
-            text = "\n".join([(ROOT / row["entry"]).read_text(),
-                              *((HINTS / row["adds"]).read_text() for _ in range(row["adds"] != "-"))])
-            assert sha256(text.encode()).hexdigest() == row["source"], row
-            assert row["hint"] == "-" or (HINTS / row["hint"].split("::")[0]).is_file(), row
+    def defaults(self) -> None:
+        """What an attempt depends on: the source, and settings that are the same for every model."""
+        # Neither the binary nor anything that it starts names a hint, a template or a table of models.
+        binary = ROOT / "spock/crates/spock/src/source_certificate.rs"
+        for path in [binary, check.HERE / "check.py", *check.HERE.glob("*.lean")]:
+            text = path.read_text()
+            for word in ("symbolic.tsv", "targets.tsv", "hints/", "templates/", "v11_sym/models", "corpus.tsv"):
+                assert word not in text, (path.name, word)
+        assert not (check.HERE / "symbolic.tsv").exists()
+        # The candidates are what the author states of the states, with the base models, and nothing is added to them.
+        graph = self.graph(RINGS)
+        items = {x["Model"]["name"]["text"]: x["Model"] for x in graph["files"][0]["ast"]["items"] if "Model" in x}
+        settings = {x["Set"]["key"]["text"]: x["Set"]["value"]["kind"] for x in items["small"]["entries"] if "Set" in x}
+        stated = [x for key in ("constraints", "invariants", "inductive") for x in settings[key]["Seq"]]
+        for model in ("small", "small_live"):
+            hint, name = check.asserted(graph, model)
+            added = hint["files"][0]["ast"]["items"][-1]["Model"]
+            [entry] = added["entries"]
+            assert (added["name"]["text"], added["base"]["text"]) == (name, model) and name not in graph["models"]
+            assert entry["Set"]["key"]["text"] == "invariants" and entry["Set"]["value"]["kind"]["Seq"] == stated, model
+            assert hint["files"][0]["ast"]["items"][:-1] == graph["files"][0]["ast"]["items"], model
+        # A model that states no more than its invariants is asked as it is.
+        plain = self.graph(SIMPLE)
+        assert check.asserted(plain, "five") == (plain, "five")
 
     def symbolic(self) -> None:
         run, home = self.run, self.home
@@ -2950,16 +2965,13 @@ example : Report.eligible "m" [] none = false := by decide
             assert late["temporal"]["lasso"] == dict(
                 states=[dict(hr=1, now=1, t=0), dict(hr=1, now=4, t=3)], back=None), late
         # A limit below the closure is no way back to the old statement.
-        for source, model, limit in [(SIMPLE, "five", "1"), (SIMPLE, "five", "722")]:
-            assert run(source, model, "unverified", CONSENT, "--experimental-source-limit",
-                       limit)["reason"] == "limit: state count"
+        for limit in ("1", "722"):
+            assert run(SIMPLE, "five", "verified-full", "--experimental-source-limit", limit) == dict(
+                status="verified-full", engine="induction", semantics="v1.1")
 
-        # Past the cap only the registry leads to a proof. The rules of v1.0.1 fitted both of these
-        # sources, which no row names. `induction` proves the same instances under their rows.
+        # Past the cap a proof by induction says so.
         eight = self.mutate("eight.spock", SIMPLE, EIGHT)
-        stock = self.mutate("stock.spock", STOCK, SEVENTY)
-        for source, model in [(eight, "five"), (stock, "conserved")]:
-            assert run(source, model, "unverified", CONSENT, cwd=home)["reason"] == "limit: state count"
+        assert run(eight, "five", "verified-full", cwd=home)["engine"] == "induction"
         small = run(STOCK, "conserved", "verified-projected", CONSENT)
         assert small["engine"] == "finite" and small["semantics"] == "v1.1"
 
@@ -2967,7 +2979,7 @@ example : Report.eligible "m" [] none = false := by decide
         weak = self.mutate("weak.spock", SIMPLE, WEAK)
         # Replay decides this one: its 723 states are safe, only the induction is lost.
         assert run(weak, "five", "unverified", "--experimental-source-limit", "512",
-                   cwd=home)["reason"] == "limit: state count"
+                   cwd=home)["reason"].startswith("no symbolic certificate: ")
         write = self.mutate("bad_write.spock", SIMPLE, BAD_WRITE)
         refuted = run(write, "five", "refuted", cwd=home)
         assert refuted["failure"] == {"predicateFalse": {"slot": 2}} and refuted["states"] == 2
@@ -3094,7 +3106,7 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.steps, exercise.step_traces, exercise.step_boundary, exercise.step_slices,
                   exercise.maps, exercise.map_sources, exercise.map_traces, exercise.map_boundary, exercise.map_slices,
                   exercise.slots, exercise.held_slots, exercise.spans, exercise.held_spans, exercise.induction,
-                  exercise.collisions, exercise.symbolic_boundary, exercise.symbolic_steps, exercise.registry, exercise.state_sets,
+                  exercise.collisions, exercise.symbolic_boundary, exercise.symbolic_steps, exercise.defaults, exercise.state_sets,
                   exercise.constrained_sets, exercise.cap, exercise.handlers, exercise.assumptions,
                   exercise.generics, exercise.composed, exercise.fair, exercise.fair_boundary, exercise.fair_corpus,
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,

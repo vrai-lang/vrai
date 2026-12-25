@@ -1189,54 +1189,9 @@ struct Scope {
     pending: Vec<(usize, Vec<String>, Vec<String>)>,
 }
 
-/// The source reader and the registry of symbolic hints, in this checkout.
+/// The source reader, in this checkout.
 const FRONTEND: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../../formal/experimental/f0/frontend");
-
-/// What the registry has for this very source and model: nothing, or the text and the model of a
-/// hint. Without a text the model's own invariants are the hint. It chooses which proof Lean
-/// attempts, never what the model means.
-struct Registered {
-    source: String,
-    hint: Option<(String, String)>,
-}
-
-/// The model of a hint in `v11_sym/templates`. The file itself has only predicates.
-const TEMPLATE: &str = "template";
-
-/// A template with the model that asks its predicates of `model`, as `v11_sym/prove.py` writes it. The
-/// first line of the file names them.
-fn instance(text: &str, model: &str) -> anyhow::Result<String> {
-    let invariants = text
-        .lines()
-        .next()
-        .and_then(|line| line.strip_prefix("// invariants: "))
-        .ok_or_else(|| anyhow::anyhow!("symbolic hint: the template names no invariants"))?;
-    Ok(format!(
-        "{text}\nmodel {TEMPLATE} {{\n    ..{model};\n    invariants = [{invariants}];\n}}\n"
-    ))
-}
-
-fn registered(source: &str, model: &str) -> anyhow::Result<Option<Registered>> {
-    let digest = format!("{:x}", Sha256::digest(source));
-    let table = std::fs::read_to_string(format!("{FRONTEND}/cli/symbolic.tsv"))?;
-    for row in table.lines().skip(1) {
-        let row: Vec<&str> = row.split('\t').collect();
-        let [of, _, _, name, hint, _, _] = row[..] else { anyhow::bail!("symbolic registry") };
-        if (of, name) == (digest.as_str(), model) {
-            let hint = match hint.split_once("::") {
-                Some((file, name)) => {
-                    let text = std::fs::read_to_string(format!("{FRONTEND}/v11_sym/{file}"))?;
-                    let text = if name == TEMPLATE { instance(&text, model)? } else { text };
-                    Some((text, name.to_owned()))
-                }
-                None => None,
-            };
-            return Ok(Some(Registered { source: digest, hint }));
-        }
-    }
-    Ok(None)
-}
 
 /// Loads the model as `spock check` does and gives what it says when it won't check it. Lean
 /// accepts some programs that the engine refuses, and those must not get a verdict.
@@ -1266,16 +1221,11 @@ fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
 }
 
 /// Compiles the model and finds what the engine doesn't support. One state is enough for that,
-/// but `init` runs in full. A model that will not be searched is only compiled, so its starts may
-/// be too many to list. Any answer about the model itself is ignored here.
-fn admit(program: &spock_ir::Program, search: bool) -> anyhow::Result<()> {
+/// but `init` runs in full. Any answer about the model itself is ignored here.
+fn admit(program: &spock_ir::Program) -> anyhow::Result<()> {
     let options =
         Options { workers: 1, progress: false, max_distinct: Some(1), ..Options::default() };
-    let outcome = match search {
-        true => spock_engine::check(program, &options).outcome,
-        false => spock_engine::compiles(program, &options),
-    };
-    if let Outcome::Error { message, kind, .. } = outcome
+    if let Outcome::Error { message, kind, .. } = spock_engine::check(program, &options).outcome
         && matches!(kind, ErrorKind::Internal | ErrorKind::Limit | ErrorKind::EmptyInit)
     {
         anyhow::bail!("engine refused: {message}");
@@ -1412,14 +1362,8 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
     let stateless = read.program.model.assumptions_only;
     anyhow::ensure!(!stateless || hint.is_null(), "hint rejected: a model without states");
     let unmet = if stateless { assume(&read.program)? } else { None };
-    // A supplied hint comes first. No symbolic rule covers a step constraint.
-    let symbolic =
-        match !stateless && hint.is_null() && read.program.model.step_constraints.is_empty() {
-            true => registered(&source, model)?,
-            false => None,
-        };
     if !stateless {
-        admit(&read.program, symbolic.is_none())?;
+        admit(&read.program)?;
     }
     let ast = spock_syntax::parse(&source).map_err(|e| anyhow::anyhow!("{}", e.message))?;
     let used = spock_types::used_files(&ast, entry, &root, &Disk)
@@ -1441,39 +1385,16 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
         };
         let consent = args.experimental_allow_projection;
         let reply = ask(&json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
-            "hint":null,"engine":said,"symbolic":null,"stateless":true}))?;
+            "hint":null,"engine":said,"stateless":true}))?;
         let expected: Vec<&str> =
             read.program.model.assumptions.iter().map(|f| read.name(*f)).collect();
         agreed(&reply.result, &expected, unmet, consent)?;
         reply.attests()?;
         return Ok(reply);
     }
-    let symbolic = symbolic
-        .map(|found| -> anyhow::Result<_> {
-            let hinted = match found.hint {
-                None => serde_json::Value::Null,
-                // The hint is a model that is added to the source. The claim is about `graph` alone.
-                Some((text, name)) => {
-                    let ast = spock_syntax::parse(&format!("{source}\n{text}"))
-                        .map_err(|e| anyhow::anyhow!("symbolic hint: {}", e.message))?;
-                    let models = spock_types::models(&ast);
-                    anyhow::ensure!(models.contains(&name), "symbolic hint: unknown model");
-                    let mut hinted = graph.clone();
-                    hinted["files"][0]["ast"] = serde_json::to_value(ast)?;
-                    hinted["models"] = json!(models);
-                    hinted
-                }
-            };
-            Ok(json!({"source":found.source,"graph":hinted}))
-        })
-        .transpose()?;
     let limit = closure_limit(args.experimental_source_limit);
-    // A symbolic proof is for a model that is too large to search. The engine then has no answer,
-    // which agrees with everything and proves nothing.
-    let answer = match symbolic {
-        Some(_) => Answer::Unknown,
-        None => hunt(&read, &read.coverable(), limit as usize),
-    };
+    // For a model that is too large to replay Lean attempts one proof by induction, from this source alone.
+    let answer = hunt(&read, &read.coverable(), limit as usize);
     // A property is judged only where nothing else fails, and so is a fairness. A hint proposes a claim about
     // something else.
     let (heard, attended) = match &answer {
@@ -1499,7 +1420,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
         }
     }
     let request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
-        "limit":limit,"hint":hint,"engine":found,"symbolic":symbolic});
+        "limit":limit,"hint":hint,"engine":found});
     let reply = ask(&request)?;
     let (result, sent) = (&reply.result, &reply.sent);
     reply.attests()?;
@@ -2147,7 +2068,7 @@ mod tests {
 
     fn ready(entry: Entry<'_>, model: &str) -> Model {
         let program = load(entry, model).unwrap();
-        admit(&program.program, true).unwrap();
+        admit(&program.program).unwrap();
         program
     }
 
@@ -2611,36 +2532,6 @@ model counter {{
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/counter.spock");
         let root = SourceRoot::infer_on_disk(path).unwrap();
         ready(Entry { path, source: &source, root: &root, files: &Disk }, "counter")
-    }
-
-    #[test]
-    fn a_template_asks_its_predicates_of_the_model_under_proof() {
-        let path = format!("{}/../../specs/voucher_transaction.spock", env!("CARGO_MANIFEST_DIR"));
-        let source = std::fs::read_to_string(&path).unwrap();
-        for model in ["redeem", "cancel", "transfer", "issue"] {
-            let (text, name) = registered(&source, model).unwrap().unwrap().hint.unwrap();
-            assert_eq!(name, TEMPLATE);
-            assert!(text.contains(&format!("model template {{\n    ..{model};\n")), "{text}");
-            // The binary sends the hint as one more model of the source.
-            let ast = spock_syntax::parse(&format!("{source}\n{text}")).unwrap();
-            assert!(spock_types::models(&ast).contains(&name));
-        }
-        assert!(instance("fn free() -> Bool { true }", "redeem").is_err());
-    }
-
-    #[test]
-    fn the_registry_knows_a_source_by_its_bytes_and_its_model() {
-        let path = format!("{}/../../specs/bakery.spock", env!("CARGO_MANIFEST_DIR"));
-        let text = std::fs::read_to_string(&path).unwrap();
-        let found = registered(&text, "two_procs").unwrap().expect("a hint");
-        assert_eq!(found.hint.expect("a text").1, "hint");
-        assert!(registered(&text, "another").unwrap().is_none());
-        assert!(registered(&format!("{text}\n"), "two_procs").unwrap().is_none());
-        // The starts of this model are too many for a search in a test. It still compiles.
-        let root = SourceRoot::infer_on_disk(&path).unwrap();
-        let program =
-            load(Entry { path: &path, source: &text, root: &root, files: &Disk }, "two_procs");
-        admit(&program.unwrap().program, false).unwrap();
     }
 
     #[test]
