@@ -8,7 +8,8 @@ claim. Nothing else about a model is given to Lean, and the source is not change
 bound, or as `open`, with the reason.
 
 Without a request, every row of targets.tsv runs, and then the controls. Its other columns say what must come out: `safe`, or `read`
-if only the reader's part is proved, and whether the claim covers deadlock. The source is the pinned one of the census. If it has
+if only the reader's part is proved, and whether the claim covers deadlock, and the settings that the claim
+names as not covered, with their places. The source is the pinned one of the census. If it has
 a `base`, then an author wrote more invariants into a copy of that pinned source, and such a proof is no automatic one.
 
 OUT/cost.tsv has the CPU seconds and the peak memory of each Lean process. A target over LIMIT fails.
@@ -24,7 +25,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
-MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyBridge FamilyRead FamilyShape FamilyExpr "
+MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
            "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak").split()
 AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 READ, SAFE = "varies described reads today claimed".split(), "safe every source".split()
@@ -121,11 +122,25 @@ class Family:
         return ran
 
 
-def stated(name: str, model: str, kind: str, deadlock: str = "false") -> str:
+def described(name: str, model: str, scope: str) -> str:
+    """What a claim says beside the outcome. SCOPE is `-`, or the settings that are not covered, as `fairness@6`."""
+    left = [f'("{key}", {place})' for key, _, place in (s.partition("@") for s in scope.split() if s != "-")]
+    covers = f"(.Projected {left[0]} [{', '.join(left[1:])}])" if left else ".Full"
+    return f'{covers} [] (SourceStatementV11.pendingOf {name}.graph "{model}")'
+
+
+def stated(name: str, model: str, kind: str, deadlock: str = "false", scope: str = "-") -> str:
     """The claims, written here and not by the command. `deadlock` says whether they cover it."""
-    rest = f'.Full [] (SourceStatementV11.pendingOf {name}.graph "{model}")'
+    rest = described(name, model, scope)
     return (f'example : FamilyStatementV11.FamilyClaim {name}.graph "{model}" "{kind}" {rest} {deadlock} := {name}.every\n'
             f'example : SourceStatementV11.Claim {name}.graph "{model}" {rest} .safe := {name}.source\n')
+
+
+def reduced(name: str, model: str, kind: str, deadlock: str, scope: str) -> str:
+    """The claim, if the program is safe at every size."""
+    return (f"example (safe : ∀ N, 0 < N → SafeAt {name}.program {name}.constraints {name}.start N) :\n"
+            f'    FamilyStatementV11.FamilyClaim {name}.graph "{model}" "{kind}" {described(name, model, scope)} {deadlock} :=\n'
+            f"  {name}.claimed safe\n")
 
 
 def method(ran: Ran) -> str:
@@ -163,10 +178,12 @@ def asked(family: Family, request: Request) -> None:
     ran = done(family.compile("Read", HEADER + family.read(name, model, kind) + f"#check @{name}.claimed\n"))
     deadlock = re.search(r"(true|false)\s*$", ran.log)
     need(deadlock is not None, f"{label}: another claim\n{ran.log}")
-    text = family.safe(name, model, kind) + stated(name, model, kind, deadlock[1])
+    scope = " ".join(f"{key}@{place}" for key, place in re.findall(r'\("(\w+)", (\d+)\)', ran.log)) or "-"
+    text = family.safe(name, model, kind) + stated(name, model, kind, deadlock[1], scope)
     ran = family.audited("Request", done(family.compile("Request", family.whole(text, roots))), roots)
     need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"open     {label}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
     covers = "deadlock included" if deadlock[1] == "true" else "deadlock is not checked"
+    covers += "" if scope == "-" else f", without {scope}"
     print(f"safe     {label}, {method(ran)}, {covers}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
 
@@ -197,9 +214,10 @@ def main() -> None:
         else:
             need(strengthened((ROOT / base).read_text(), (ROOT / entry).read_text()), f"{entry} is not {base} with more invariants")
         if proof == "safe":
-            text, parts = family.safe(name, model, kind) + stated(name, model, kind, row["deadlock"]), READ + SAFE
+            text, parts = family.safe(name, model, kind) + stated(name, model, kind, row["deadlock"], row["scope"]), READ + SAFE
         else:
-            text, parts = family.read(name, model, kind), READ
+            text = family.read(name, model, kind) + reduced(name, model, kind, row["deadlock"], row["scope"])
+            parts = READ
         ran = family.proved(f"Target_{name}", text, [f"{name}.{p}" for p in parts])
         need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"{name}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
         by = "" if base == "-" else ", with the author's invariants"
@@ -231,12 +249,17 @@ def main() -> None:
                    f'example : ReadsAs broken.graph "{model}" "{kind}" tcommit.program tcommit.constraints '
                    "tcommit.start := broken.reads\n", "Type mismatch")
     family.refused("Fixed", family.read("tcommit", model, "RMState"), "does not give RMState its atoms once")
-    for name in ("plain", "named", "inner", "late", "some", "stuck"):
+    for name in ("plain", "named", "inner", "late", "some", "stuck", "sized", "symmetric"):
         family.graph(name, HERE / f"controls/{name}.spock")
     family.proved("Plain", family.safe("plain", "three", kind) + stated("plain", "three", kind), ["plain.every", "plain.source"])
     print("safe     controls/plain.spock", flush=True)
+    # Admission looks at the names of the atoms here, and the claim says that symmetry is not covered.
+    family.proved("Symmetric", family.safe("symmetric", "three", kind) + stated("symmetric", "three", kind, scope="symmetry@4"),
+                  ["symmetric.every", "symmetric.source"])
+    print("safe     controls/symmetric.spock", flush=True)
     family.refused("Named", family.read("named", "three", kind), "unknown name r1")
     family.refused("Inner", family.read("inner", "three", kind), "(kernel) application type mismatch")
+    family.refused("Sized", family.read("sized", "three", kind), "(kernel) application type mismatch")
     family.refused("Late", family.safe("late", "three", kind), "the invariants are not preserved by a step that involves 3 atoms")
     family.refused("Some", family.safe("some", "three", kind), "no fixed number of atoms decides a step")
     family.refused("Stuck", family.safe("stuck", "three", kind), "the invariants allow a state without a step, seen on 1 atom")

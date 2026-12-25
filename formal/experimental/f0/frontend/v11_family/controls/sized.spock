@@ -1,0 +1,31 @@
+// A constant whose value depends on the number of atoms, so the reader has no one value for it.
+type RM;
+
+const FULL: Set<RM>;
+
+struct State {
+    on: Map<RM, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { on: { rm -> false for rm: RM } }
+    }
+
+    action next(self) -> State {
+        any rm: RM { Self { ..self, on: self.on.update(rm, rm in FULL) } }
+    }
+
+    fn known(self) -> Bool {
+        all rm: RM { self.on[rm] || !self.on[rm] }
+    }
+}
+
+model three {
+    type RM = {r1, r2, r3};
+    const FULL = {rm for rm: RM};
+    init = State::init;
+    next = State::next;
+    invariants = [State::known];
+    deadlock = false;
+}

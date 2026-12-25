@@ -2,7 +2,8 @@
 
 A proof that a model is safe for **every positive number** of elements of one of its types, taken from the source alone.
 `tcommit::three_rms` has one, for the model and its invariant as they are published. `two_phase` has one too, but only for a copy in
-which an author wrote three more invariants (`models/two_phase_inductive.spock`), so it is no automatic proof. These claims are
+which an author wrote three more invariants (`models/two_phase_inductive.spock`), so it is no automatic proof. For `two_phase_btm`
+only the bridge below is there, and no proof of safety yet. These claims are
 counted apart from the results for single models.
 
     just prove BUILD OUT LEAN DUMP spock/specs/tcommit.spock::three_rms RM=1..
@@ -34,6 +35,7 @@ gives the program `p.program N` with `N` as a variable, and these theorems:
 | --- | --- |
 | `p.varies` | the source gives `T` its atoms once, under free names |
 | `p.described` | scope, constraints and open requests are the same at every size |
+| `p.admitted` | admission passes for all free names, with the same plan |
 | `p.reads` | for all names, `readC` gives `p.program N` with the states that `init` returns |
 | `p.today` | `readC` gives `p.program` at the size of the source, on the graph as it is |
 | `p.claimed` | `FamilyClaim` holds if `p.program N` starts and is safe for all `N > 0` (`SafeAt`) |
@@ -41,6 +43,11 @@ gives the program `p.program N` with `N` as a variable, and these theorems:
 The command gets a graph, a model and a type, and has no other input. `FamilyReader`, `FamilyLoad` and `FamilyBridge` prove once, for any
 source, the parts of the reader that look at the names: that they are distinct and not reserved, the table of constructors, and
 the domain of a binder. The kernel evaluates the rest with the names as a variable.
+
+There is one more place. If a source quantifies over `T` in `fairness`, or lists `T` in `symmetry`, admission checks that `T` has atoms and that their
+names differ. For a variable list of names these are facts and no computation. `FamilyEval` evaluates admission with those two facts, and
+`p.admitted` is the result. Such settings are not covered by the claim, which names them in its scope.
+Constants are covered if their values do not depend on `T`.
 
 For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with
 that function as a parameter, and the kernel checks that the copy is `readC` again when the parameter is the original. No statement mentions the copy.
@@ -83,7 +90,7 @@ Each of these is refused, and none is read wrongly:
 
 - a source that names an atom of `T` (`controls/named.spock`);
 - a binder over a type that contains `T`, such as `(T, T)` or `Set<T>` (`controls/inner.spock`). `all a: T, b: T` is two binders, and is covered;
-- a model with constants;
+- a constant whose value depends on the atoms of `T` (`controls/sized.spock`);
 - more than one type that varies;
 - a model that has constraints or a `terminal` predicate, or bounds its state type;
 - deadlock, if it takes a guard over all atoms to see that an action under `any a: T` is not enabled;

@@ -13,30 +13,32 @@ open Surface
 open SourceSem (Gap Res)
 
 /-- The environment before names are checked. -/
-def envOf (items : List Item) (ds : List (String × Decl)) : Env :=
-  { decls := ds, aliases := aliasesOf items, waiting := [], funcs := callablesOf false items
+def envOf (items : List Item) (gs : List Given) (ds : List (String × Decl)) : Env :=
+  { decls := ds, aliases := aliasesOf items, waiting := gs.map (·.name), funcs := callablesOf false items
     acts := callablesOf true items }
 
-theorem environment_atoms {dom items es ds env T} {ls : List String}
-    (none : givens items es = .ok [])
+/-- The constants are evaluated with the names as a variable, so they cannot depend on them. -/
+theorem environment_atoms {dom items es ds gs bare env T} {ls : List String}
+    (given_ : givens items es = .ok gs)
     (decls : declsOf items es = .ok (relabel T ls ds))
-    (apart : unambiguous (envOf items ds) = true)
-    (names : unreserved (envOf items ds) [] = .ok env)
-    (plain : disorderedDecls (reenv T ls env) = [])
+    (apart : unambiguous (envOf items gs ds) = true)
+    (names : unreserved (envOf items gs ds) (gs.map (·.name)) = .ok bare)
+    (plain : disorderedDecls (reenv T ls bare) = [])
+    (consts : Wide.constants dom gs.length (reenv T ls bare) gs = .ok (reenv T ls env))
     (distinct_ : distinct ls = true) (free : ∀ x ∈ ls, builtinNames.contains x = false) :
-    Wide.environment dom items es = .ok ([], reenv T ls env) := by
+    Wide.environment dom items es = .ok (gs, reenv T ls env) := by
   have a := unambiguous_relabel (T := T) apart distinct_
   have b := unreserved_relabel (T := T) names free
   have pre : ∀ {α β} (a : α) (f : α → Load β), (Load.ok a >>= f) = f a := fun _ _ => rfl
-  have e1 : Load.of (givens items es) = .ok [] := by rw [none]; rfl
+  have e1 : Load.of (givens items es) = .ok gs := by rw [given_]; rfl
   have e2 : Load.of (declsOf items es) = .ok (relabel T ls ds) := by rw [decls]; rfl
-  have e3 : Load.of (unreserved (reenv T ls (envOf items ds)) []) = .ok (reenv T ls env) := by rw [b]; rfl
+  have e3 : Load.of (unreserved (reenv T ls (envOf items gs ds)) (gs.map (·.name))) = .ok (reenv T ls bare) := by rw [b]; rfl
   delta Wide.environment
-  simp only [e1, e2, pre, List.map_nil]
-  change (if !unambiguous (reenv T ls (envOf items ds)) then _ else
-    Load.of (unreserved (reenv T ls (envOf items ds)) []) >>= _) = _
+  simp only [e1, e2, pre]
+  change (if !unambiguous (reenv T ls (envOf items gs ds)) then _ else
+    Load.of (unreserved (reenv T ls (envOf items gs ds)) (gs.map (·.name))) >>= _) = _
   rw [a, e3]
-  simp only [Bool.not_true, Bool.false_eq_true, ite_false, pre, plain]
+  simp only [Bool.not_true, Bool.false_eq_true, ite_false, pre, plain, consts]
   rfl
 
 theorem blank {ls : List String} : ((ls.map fun _ => ([] : List (String × Ty))).map (·.map (·.2))) =
@@ -45,7 +47,7 @@ theorem blank {ls : List String} : ((ls.map fun _ => ([] : List (String × Ty)))
   | nil => rfl
   | cons l ls ih => simp only [List.map_cons, ih, List.length_cons, List.replicate_succ, List.map_nil]
 
-theorem read_atoms {g m plan fs x all model ds env T d ls N R row defs p init more vs ks}
+theorem read_atoms {g m plan fs x all model ds gs bare env T d ls N R row defs p init more vs ks}
     (named : (let paths := g.files.map (·.path)
       paths.contains g.entry && distinct paths && g.models.contains m && distinct g.models) = true)
     (planned : prepare g m = .ok (plan, fs))
@@ -53,12 +55,13 @@ theorem read_atoms {g m plan fs x all model ds env T d ls N R row defs p init mo
     (items : SourceSem.itemsRead (all.filter (!isTest ·)) = .ok ())
     (selected : SourceSem.selectModel m (all.filter (!isTest ·)) = .ok model)
     (entries : SourceSem.entriesRead ((entriesOf model).filter (!isTerminal ·)) = .ok ())
-    (noConsts : givens (all.filter (!isTest ·)) (entriesOf model) = .ok [])
+    (given_ : givens (all.filter (!isTest ·)) (entriesOf model) = .ok gs)
     (decls : declsOf (all.filter (!isTest ·)) (entriesOf model) = .ok (relabel T ls ds))
-    (apart : unambiguous (envOf (all.filter (!isTest ·)) ds) = true)
-    (names : unreserved (envOf (all.filter (!isTest ·)) ds) [] = .ok env)
-    (unbound : env.consts = [])
-    (plain : disorderedDecls (reenv T ls env) = [])
+    (apart : unambiguous (envOf (all.filter (!isTest ·)) gs ds) = true)
+    (names : unreserved (envOf (all.filter (!isTest ·)) gs ds) (gs.map (·.name)) = .ok bare)
+    (plain : disorderedDecls (reenv T ls bare) = [])
+    (consts : constants gs.length (reenv T ls bare) gs = .ok (reenv T ls env))
+    (bounded : constBounds (setRow (List.replicate N []) defs d) gs env.consts = .ok ())
     (place : nth (reenv T ls env).decls d = some (T, .atoms ls))
     (rowsOld : rows env = .ok R)
     (rowsNow : rows (reenv T ls env) = .ok (setRow ((ls.map fun _ => ([] : List (String × Ty))).map (·.map (·.2))) R d))
@@ -80,9 +83,7 @@ theorem read_atoms {g m plan fs x all model ds env T d ls N R row defs p init mo
   have linked : Wide.link domainOf (reenv T ls env) = Wide.link (domain d ls.length) (reenv T ls env) :=
     link_domain fun owner => domain_eq (env := { reenv T ls env with owner }) place
   have parts := load_parts (dom := domainOf) (extra := fs.map fun f => (f.kind, f.name)) unit items selected entries
-    (environment_atoms noConsts decls apart names plain distinct_ free) table (by
-      change constBounds _ [] env.consts = _
-      rw [unbound]; rfl)
+    (environment_atoms given_ decls apart names plain (Wide.constants.same ▸ consts) distinct_ free) table bounded
   have shape : (fun e => (erase (setRow (List.replicate ls.length []) defs d) depth (.data e),
       holdsRange (setRow (List.replicate ls.length []) defs d) typeDepth [] (.data e))) =
       fun e => (erase defs depth (.data e), holdsRange defs typeDepth [] (.data e)) := by
