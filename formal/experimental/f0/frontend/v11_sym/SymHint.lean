@@ -1281,10 +1281,11 @@ partial def awaits (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
     | some b => awaits x s k (sFrame vs []) b
     | none => return false
   | .bind a b => awaits x ((k, env, b) :: s) k env a
-  | .match_ _ e arms => on (ev e) fun v =>
-    on (sSelect x.cube (sev (T .model) x.cube k) v env arms) fun
-      | some (env', b) => awaits x s k env' b
-      | none => pure false
+  | .match_ _ e arms =>
+    on (ev e) fun v =>
+      on (sSelect x.cube (sev (T .model) x.cube k) v env arms) fun
+        | some (env', b) => awaits x s k env' b
+        | none => pure false
   | .any .. | .arms .. | .unused => return false
 
 partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : Make (Cert (Case δ)) := do
