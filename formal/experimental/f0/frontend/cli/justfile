@@ -6,6 +6,19 @@ exercise binary dump:
 exercise-some binary dump +groups:
     python3 -B exercise.py {{quote(binary)}} {{quote(dump)}} {{groups}}
 
+# Run groups of it, and the controls and proofs of ../v11_rank, on GitHub's runners for the head of a pushed branch.
+# Without items: every group that replays a proof by induction, `rank_controls` and `rank_prove`. With `sha`, the run fails
+# unless that full commit is the head.
+hosted ref items="" sha="":
+    gh workflow run f0-proofs.yml --ref {{quote(ref)}} -f run={{quote(trim("cli " + items))}} -f sha={{quote(sha)}}
+
+# The steps of .github/workflows/f0-cli.yml.
+hosted-test:
+    python3 -B -m unittest -v test_hosted
+
+hosted-plan run:
+    python3 -B hosted.py {{quote(run)}}
+
 # Four claims from the binary to the audit (smoke.py), as f0-smoke.yml runs them on main.
 smoke binary:
     python3 -B smoke.py "{{binary}}"
