@@ -8,7 +8,7 @@
 //! `Init == x = 0`, `InitTwo == x \in {0, 5}`, `Next == x' = x + 1`,
 //! `Wrap == x' = (x + 1) % 3`, with the configs named after each model.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Report};
 

@@ -1,5 +1,5 @@
 //! F0017, #163. Exact finite cases from docs/research/temporal-obligations.md.
-mod common;
+use crate::common;
 
 use spock_engine::{
     Value,

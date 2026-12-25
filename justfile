@@ -286,10 +286,10 @@ diagnostics-help:
     #!/usr/bin/env bash
     set -euo pipefail
     cd spock
-    name=diagnostics_require_the_experimental_feature
+    name=diagnostics_cli::diagnostics_require_the_experimental_feature
     check_help() {
         # Cargo also succeeds when the integration target contains no matching test.
-        cargo +1.100.1 test --locked -p spock-cli --test diagnostics_cli "$@" -- --exact "$name" --format pretty --color never |
+        cargo +1.100.1 test --locked -p spock-cli --test it "$@" -- --exact "$name" --format pretty --color never |
             awk -v expected="test $name ... ok" '
                 { print }
                 $0 == expected { passed = 1 }
@@ -378,7 +378,7 @@ replay-order:
 
 # F0024 M1. Runs the cache adapter and checker as separate processes.
 replay-m1:
-    cd spock && cargo +1.100.1 test --locked -p spock-cli --test replay
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --test it replay::
 
 # Check the two crates involved in failure capture.
 replay-m1-check:
@@ -408,10 +408,10 @@ replay-m1-package:
     pkg=$(echo "$tmp"/spock-cli-*)
     cargo +1.100.1 build --offline --locked --config "$config" --manifest-path "$pkg/Cargo.toml" --target-dir "$target/standalone"
     REPLAY_TEST_CLI="$target/standalone/debug/spock" REPLAY_TEST_LOCK="$pkg/Cargo.lock" \
-        cargo +1.100.1 test --offline --locked -p spock-cli --test replay relocated_flush_failure_agrees_with_batch
+        cargo +1.100.1 test --offline --locked -p spock-cli --test it replay::relocated_flush_failure_agrees_with_batch
 
 replay-m1-tally model=(home_directory() / "github/vrai-demo/model/sync.spock"):
-    cd spock && REPLAY_TALLY_MODEL={{quote(model)}} cargo +1.100.1 test --locked -p spock-cli --test replay tally_
+    cd spock && REPLAY_TALLY_MODEL={{quote(model)}} cargo +1.100.1 test --locked -p spock-cli --test it replay::tally_
 
 # F0024 EXPERIMENTAL. Supply the same private directory to both recipes.
 replay-m2 target:
@@ -421,10 +421,11 @@ replay-m2 target:
     [[ "$target" == /private/tmp/* && ! -L "$target" && -O "$target" && -d "$target" ]]
     cd spock
     rustfmt --edition 2024 --check --config skip_children=true crates/spock/src/trace.rs crates/spock/src/trace/package.rs crates/spock/src/trace/package/{replay.rs,replay/*.rs} crates/spock/tests/replay.rs crates/spock_types/src/{lib,trace}.rs crates/spock_report/src/json.rs
-    cargo +1.100.1 test --offline --locked -p spock-cli --bin spock --test replay --no-run --target-dir "$target" --message-format=json-render-diagnostics >"$target/build.jsonl"
-    for name in spock replay; do
-        exe=$(jq -ser --arg name "$name" '[.[] | select(.target.name == $name and .profile.test and .executable) | .executable] | if length == 1 then .[0] else error("expected one test executable") end' "$target/build.jsonl")
-        cp "$exe" "$target/$name-tests"
+    cargo +1.100.1 test --offline --locked -p spock-cli --bin spock --test it --no-run --target-dir "$target" --message-format=json-render-diagnostics >"$target/build.jsonl"
+    # tests/replay.rs is a module of the `it` program, so its runs below filter on `replay::`.
+    for pair in spock:spock it:replay; do
+        exe=$(jq -ser --arg name "${pair%:*}" '[.[] | select(.target.name == $name and .profile.test and .executable) | .executable] | if length == 1 then .[0] else error("expected one test executable") end' "$target/build.jsonl")
+        cp "$exe" "$target/${pair#*:}-tests"
     done
     python="$HOME/.local/share/mise/installs/python/latest/bin/python3"
     echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  $python" | shasum -a 256 -c -
@@ -435,7 +436,7 @@ replay-m2 target:
     cd crates/spock
     export REPLAY_TEST_CLI="$target/m2-spock"
     unset REPLAY_EVIDENCE REPLAY_TALLY_MODEL REPLAY_TEST_LOCK
-    "$target/replay-tests" | tee "$target/replay.log"
+    "$target/replay-tests" replay:: | tee "$target/replay.log"
     grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$target/replay.log"
 
 # EXPERIMENTAL. Capture, seal and confirm with the same pinned local binary.
@@ -452,7 +453,7 @@ replay-m2-positive target:
     evidence=$(mktemp -d "$target/positive.XXXXXXXX")
     echo "Evidence $evidence"
     cd spock/crates/spock
-    PYTHONOPTIMIZE=2 REPLAY_EVIDENCE="$evidence" "$target/replay-tests" --exact relocated_flush_failure_agrees_with_batch | tee "$evidence/capture.log"
+    PYTHONOPTIMIZE=2 REPLAY_EVIDENCE="$evidence" "$target/replay-tests" --exact replay::relocated_flush_failure_agrees_with_batch | tee "$evidence/capture.log"
     grep -Fq 'test result: ok. 1 passed' "$evidence/capture.log"
     cd ../../..
     just replay-m2-eof "$target" "$evidence/broken-true" spock/crates/spock/tests/fixtures/replay.py
@@ -518,7 +519,7 @@ replay-m2-controls target before="": (replay-m2-positive target)
     echo "c8a41706db062af069cf32b388a29eb2879b810d2d8dd4a5fd5bda3d163132ac  $python" | shasum -a 256 -c -
     unset REPLAY_EVIDENCE REPLAY_TEST_LOCK
     export PATH="$(dirname "$python"):$PATH" REPLAY_TEST_CLI="$M2_CLI"
-    PYTHONOPTIMIZE=2 REPLAY_TALLY_MODEL="$M2_TALLY_MODEL" "$target/replay-tests" tally_ experimental_replay_is_hidden | tee "$target/demo.log"
+    PYTHONOPTIMIZE=2 REPLAY_TALLY_MODEL="$M2_TALLY_MODEL" "$target/replay-tests" replay::tally_ replay::experimental_replay_is_hidden | tee "$target/demo.log"
     grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$target/demo.log"
 
     cd ../../..
@@ -531,7 +532,7 @@ replay-m2-controls target before="": (replay-m2-positive target)
     [[ $("$M2_BATCH_BASE" --version) == *"($(git -C "$base" rev-parse --short HEAD))" ]]
     cd "$base/spock/crates/spock"
     evidence=$(mktemp -d "$target/base-evidence.XXXXXXXX")
-    PYTHONOPTIMIZE=2 REPLAY_TEST_CLI="$M2_BATCH_BASE" REPLAY_TEST_LOCK="$base/spock/Cargo.lock" REPLAY_EVIDENCE="$evidence" "$target/replay-tests" --exact relocated_flush_failure_agrees_with_batch | tee "$evidence/capture.log"
+    PYTHONOPTIMIZE=2 REPLAY_TEST_CLI="$M2_BATCH_BASE" REPLAY_TEST_LOCK="$base/spock/Cargo.lock" REPLAY_EVIDENCE="$evidence" "$target/replay-tests" --exact replay::relocated_flush_failure_agrees_with_batch | tee "$evidence/capture.log"
     grep -Fq 'test result: ok. 1 passed' "$evidence/capture.log"
     id=$(cat "$evidence/id")
     status=0
@@ -753,7 +754,7 @@ experimental-f0029-foundation: evidence-test experimental-f0029-verify
 
 # Legacy guard coverage and the experimental refusal baseline (#418).
 negated-guards-test:
-    cd spock && SPOCK_CORPUS="$(find specs examples -name '*.spock' | sort)" cargo test --locked -p spock_engine --test negated_guards -- --include-ignored --nocapture
+    cd spock && SPOCK_CORPUS="$(find specs examples -name '*.spock' | sort)" cargo test --locked -p spock_engine --test it negated_guards:: -- --include-ignored --nocapture
 
 # Generated cases and whole-action refusal replay through the CLI (#541).
 negated-guards-cli-test:
@@ -802,7 +803,7 @@ history-carriers:
     cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers --test ghost_carriers
     cd spock && cargo +1.100.1 test --locked -p spock_check --features experimental-ghost-carriers,experimental-upstream --test ghost --test ghost_carriers
     cd spock && SPOCK_VM=1 cargo +1.100.1 test --locked -p spock_check --features experimental-ghost-carriers --test ghost_carriers
-    cd spock && cargo +1.100.1 test --locked -p spock_engine --test effects --test traits
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --test it -- effects:: traits::
 
 # P0. Each experimental flag admits only its own syntax, alone and combined.
 admission-test:
@@ -830,7 +831,7 @@ history-ladder:
     cd spock && SPOCK_VM=1 SPOCK_PACK=0 SPOCK_FLAT=0 cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --test history ladder::
     cd spock && cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --lib history::tests
     cd spock && cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
-    cd spock && cargo +1.100.1 test --locked -p spock_engine --test cover
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --test it cover::
 
 history-cases:
     cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-history-goals --bin spock cases::tests
@@ -969,8 +970,8 @@ symmetry-verdict:
     git archive HEAD spock | tar -x -C "$scratch"
     cd "$scratch/spock"
     export CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0
-    check=(cargo +1.100.1 test --locked -p spock_engine --test symmetry_verdict --config 'profile.dev.package."*".opt-level=0')
-    "${check[@]}" -- --nocapture | tee ../clean.log
+    check=(cargo +1.100.1 test --locked -p spock_engine --test it --config 'profile.dev.package."*".opt-level=0')
+    "${check[@]}" symmetry_verdict:: -- --nocapture | tee ../clean.log
     grep -F 'test result: ok. 2 passed;' ../clean.log
 
     # Make all one-slot states share a key. Only the specific false pass counts.
@@ -980,7 +981,7 @@ symmetry-verdict:
             if state.len() == 1 { self.best.clear(); self.best.push(Word::int(0)); return &self.best; }
     ' ../original.rs > "$sym"
     rc=0
-    "${check[@]}" open_door -- --exact --nocapture > ../red.log 2>&1 || rc=$?
+    "${check[@]}" symmetry_verdict::open_door -- --exact --nocapture > ../red.log 2>&1 || rc=$?
     cat ../red.log
     test "$rc" = 101
     grep -F 'open_door: reduced Safe, exhaustive OverCapacity(3)' ../red.log

@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use spock_engine::Outcome;
 

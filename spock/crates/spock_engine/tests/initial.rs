@@ -4,7 +4,7 @@
 //! with 1 and 4), and they are those of a brute-force enumeration: `a` outer, `b` inner,
 //! keeping `(a + b) % 7 != 0`.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Report, Value};
 

@@ -4,7 +4,7 @@
 //! arithmetic that fails, or a range too large to build when compiling, is still an error only
 //! where it is evaluated. Every value is by hand.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Value};
 

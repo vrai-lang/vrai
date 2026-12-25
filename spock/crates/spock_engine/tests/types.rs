@@ -3,7 +3,7 @@
 //! outside its range type is an error at its declaration. Each spec
 //! here breaks a range through one kind of value; the trace lengths are counted by hand.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Report};
 

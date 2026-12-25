@@ -5,7 +5,7 @@
 //! or a value kept after what it reads has changed, changes their answer. Every count is by
 //! hand.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Report, Value};
 
