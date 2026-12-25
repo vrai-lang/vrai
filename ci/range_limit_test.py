@@ -50,8 +50,9 @@ def type_bound(last: int) -> str:
 
 
 def expression(last: int) -> str:
-    """The bound is a state variable, so it is known only while the model is evaluated."""
-    return program("Int", last, "0 in (0..=self.x)")
+    """The bound is a state variable, so it is known only while the model is evaluated. A
+    quantifier needs the elements, so it lists the range."""
+    return program("Int", last, "all i in 0..=self.x { i >= 0 }")
 
 
 # The smallest range past the limit goes first. Listing it is slow but small, so a translator
@@ -64,6 +65,8 @@ LONG = {
     "both_ends": program(f"{-MAX - 1}..={MAX}", 0, "true"),
 }
 SHORT = {"type_bound_short": type_bound(99_999), "expression_short": expression(99_999)}
+# Membership is two comparisons with the bounds, so no length of range is too long for it.
+UNLISTED = ("membership_max", program("Int", MAX, "0 in (0..=self.x)"))
 
 # A set built from sets, by the size of the state variable that makes it: (safe, short, past).
 # Each part of the short and the long ones is a range within the limit.
@@ -77,9 +80,11 @@ BUILT = {
 
 
 class RangeLimit(unittest.TestCase):
-    def check(self, short: dict[str, str], first: dict[str, str], long: dict[str, str]):
-        """The short ones are safe; then each of the others is refused, the first ones first."""
-        sources = {**short, **first, **long}
+    def check(self, short: dict[str, str], first: dict[str, str], long: dict[str, str],
+              unlisted: dict[str, str]):
+        """The short ones are safe; then each of the others is refused, the first ones first;
+        then the ones that list nothing are safe."""
+        sources = {**short, **first, **long, **unlisted}
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
             for name, source in sources.items():
@@ -97,24 +102,29 @@ class RangeLimit(unittest.TestCase):
                 self.assertEqual((got.returncode, got.stdout), (1, ""), f"{name}: {got.stderr}")
                 self.assertIn("has more elements than pipeline lists (16777216)", got.stderr, name)
 
-            for name in short:
+            def safe(name):
                 got = run(name)
                 self.assertEqual(got.returncode, 0, f"{name}: {got.stderr}")
                 self.assertEqual(diff.last_json(got).get("verdict"), "safe", name)
+
+            for name in short:
+                safe(name)
             for name in first:
                 refused(name)
             for name in long:
                 with self.subTest(name=name):
                     refused(name)
+            for name in unlisted:
+                safe(name)
 
     def test_a_range_too_long_to_list_gets_an_error_and_no_verdict(self):
-        self.check(SHORT, dict([FIRST]), LONG)
+        self.check(SHORT, dict([FIRST]), LONG, dict([UNLISTED]))
 
     def test_a_set_built_from_sets_past_the_limit_gets_an_error_and_no_verdict(self):
         short = {f"short_{name}": program("Int", small, safe)
                  for name, (safe, small, _) in BUILT.items()}
         past = {name: program("Int", large, safe) for name, (safe, _, large) in BUILT.items()}
-        self.check(short, {}, past)
+        self.check(short, {}, past, {})
 
 
 if __name__ == "__main__":

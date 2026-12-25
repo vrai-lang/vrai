@@ -29,19 +29,22 @@ prove = runpy.run_path(str(HERE / "prove.py"))
 Model, OverMemory, named, table = prove["Model"], prove["OverMemory"], prove["named"], prove["v11"]["table"]
 
 # The control suites: the script of each recipe of the justfile, and whether it takes the writer.
-SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True,
+SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True, "general": True,
           "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True,
           "progress_check": True, "progress_check_controls": True, "progress_auto": True,
-          "progress_auto_controls": True,
+          "progress_auto_controls": True, "progress_proposed": True,
           "past": False, "past_controls": False, "auto": True}
+# The suites that also run for some models, as suite:file::model.
+MODELS = ("mutants", "general")
 # The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines, the
-# controls of each, the measurement of the automatic ranks, which passes if it ran, and the proposer.
+# controls of each, the two measurements of the automatic ranks, which pass if they ran, and the proposer.
 SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_controls": HERE.parent / "v11_progress/controls.py",
            "progress_check": HERE.parent / "v11_progress/check.py",
            "progress_check_controls": HERE.parent / "v11_progress/check_controls.py",
            "progress_auto": HERE.parent / "v11_progress/auto/propose.py",
            "progress_auto_controls": HERE.parent / "v11_progress/auto/controls.py",
+           "progress_proposed": HERE.parent / "v11_progress/auto/proposed.py",
            "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py",
            "auto": HERE / "auto/suite.py"}
 ROOT = HERE.parents[4]
@@ -66,13 +69,13 @@ def ledger() -> dict[str, dict[str, str]]:
 
 
 def plan(run: str) -> dict[str, list[dict[str, Any]]]:
-    """The jobs for the items of RUN: `all`, `suites`, file::model, a suite, mutants:file::model, or
+    """The jobs for the items of RUN: `all`, `suites`, file::model, a suite, mutants:file::model and the like, or
     auto:PATH.spock::model, which has the automatic proposer take a request of any source."""
     listed = [named(r) for r in table(HERE / "targets.tsv")]
     unproved = [named(r) for r in table(HERE / "open.tsv")]
     targets: list[str] = []
     suites: list[str] = []
-    mutated: list[str] = []
+    chosen: dict[str, list[str]] = {suite: [] for suite in MODELS}
     requests: list[str] = []
     for item in run.replace(",", " ").split():
         if item == "all":
@@ -83,14 +86,15 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
             targets.append(item)
         elif item in SUITES:
             suites.append(item)
-        elif item.startswith("mutants:") and item.removeprefix("mutants:") in listed:
-            mutated.append(item.removeprefix("mutants:"))
+        elif item.partition(":")[0] in MODELS and item.partition(":")[2] in listed:
+            chosen[item.partition(":")[0]].append(item.partition(":")[2])
         elif item.startswith("auto:") and asked(item.removeprefix("auto:")):
             requests.append(item.removeprefix("auto:"))
         else:
             raise SystemExit(f"unknown item {item!r}: use all, suites, a suite ({', '.join(SUITES)}), "
-                             "mutants:file::model, auto:PATH.spock::model, or a file::model of targets.tsv or open.tsv")
-    if not (targets or suites or mutated or requests):
+                             "mutants:file::model, general:file::model, auto:PATH.spock::model, or a file::model of "
+                             "targets.tsv or open.tsv")
+    if not (targets or suites or requests or any(chosen.values())):
         raise SystemExit("nothing to run")
     proofs, split, pieces = [], [], []
     known = ledger()
@@ -107,8 +111,11 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
     # `mutants` alone is every mutant, so it takes the place of the ones asked for by model.
     for suite in dict.fromkeys(suites):
         proofs.append(dict(kind="suite", name=suite, id=suite, models=""))
-    if mutated and "mutants" not in suites:
-        proofs.append(dict(kind="suite", name="mutants", id="mutants", models=" ".join(dict.fromkeys(mutated))))
+    if chosen["mutants"] and "mutants" not in suites:
+        proofs.append(dict(kind="suite", name="mutants", id="mutants", models=" ".join(dict.fromkeys(chosen["mutants"]))))
+    # `general` alone runs the controls, and with a model it says what the audit finds. So neither holds the other.
+    for name in dict.fromkeys(chosen["general"]):
+        proofs.append(dict(kind="suite", name="general", id=f"general_{ident(name)}", models=name))
     for request in dict.fromkeys(requests):
         proofs.append(dict(kind="suite", name="auto", id=f"auto-{ident(request).replace('/', '_')}", models=request))
     return dict(proofs=proofs, split=split, pieces=pieces)

@@ -22,6 +22,9 @@ if not __debug__:
 
 judge = runpy.run_path(str(check.HERE.parent / "v11/differential.py"))["judge"]
 
+sys.path.append(str(check.HERE.parent))
+from worker_limit import limited  # noqa: E402
+
 ROOT = check.HERE.parents[4]
 BINARY = Path(sys.argv[1]).resolve()
 OUT = Path(sys.argv[2]).resolve()
@@ -94,7 +97,11 @@ def shaped(result: dict) -> None:
 def statement(result: dict, name: str) -> str:
     """The receipt of a claim, which names its statement and the request that it answers."""
     receipt = result.get("receipt")
-    assert isinstance(receipt, dict) and set(receipt) == {"request", "statement"}, ("no receipt", result)
+    assert isinstance(receipt, dict), ("no receipt", result)
+    # A proof by induction also says whose invariants it stands on. An older claim does not.
+    whose = receipt.get("invariants")
+    assert whose is None or result.get("engine") == "induction" and whose in ("proposed", "declared"), ("no receipt", result)
+    assert set(receipt) - {"invariants"} == {"request", "statement"}, ("no receipt", result)
     assert re.fullmatch(r"[0-9a-f]{64}", str(receipt["request"])), ("no request digest", result)
     assert receipt["statement"] == name, ("another statement", result)
     return receipt["request"]
@@ -233,7 +240,7 @@ def cold(key: Key) -> dict:
 
 
 def batch(name: str, keys: Iterable[Key], run: Callable[[Key], dict], workers: int) -> None:
-    with ThreadPoolExecutor(workers) as pool, (OUT / (name + ".jsonl")).open("x") as stream:
+    with ThreadPoolExecutor(limited(workers)) as pool, (OUT / (name + ".jsonl")).open("x") as stream:
         for row in pool.map(run, keys):
             print(json.dumps(row), file=stream, flush=True)
 
@@ -687,7 +694,7 @@ def compared(keys: list[Key]) -> dict[Key, dict]:
     pinned()
     runs = read_run("some", set(keys))
     asked = [key for key in keys if runs[key]["result"]["status"] != "unverified" or refused(runs[key]["result"])]
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         verdicts = list(pool.map(lambda key: stock(key, runs[key]["result"]), asked))
     for key, verdict in zip(asked, verdicts):
         runs[key]["ordinary"] = verdict
@@ -762,7 +769,7 @@ def report() -> None:
             assert result["status"] != "unverified", (key, outcome, result)
     print(f"v1.0.1 outcomes kept {len(old) - len(lost)}/{len(old)}, engine refused or not run {lost}")
     claimed = [key for key, row in runs.items() if row["result"]["status"] != "unverified"]
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         asked = claimed + [key for key, row in runs.items() if refused(row["result"])]
         print("ordinary check", Counter(pool.map(lambda key: stock(key, runs[key]["result"]), asked)))
     for key in claimed:

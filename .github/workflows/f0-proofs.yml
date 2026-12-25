@@ -8,7 +8,7 @@
 #   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages controls"
 # `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml).
 # `run` holds `all` (every target of targets.tsv), `suites` (every control suite), file::model names
-# of targets.tsv or open.tsv, suite names, or mutants:file::model. `sha` makes the run fail unless
+# of targets.tsv or open.tsv, suite names, mutants:file::model, or general:file::model. `sha` makes the run fail unless
 # that commit is the head. The suites `progress` and `progress_controls` are those of frontend/v11_progress:
 # the eventualities of coffee_can under its fairness, and the changed sources that must be refused. `progress_check` and
 # `progress_check_controls` are the general checker there and its controls, and `progress_auto` measures the ranks that are
@@ -49,7 +49,7 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: "all, suites, file::model, a suite, mutants:file::model (space separated), or baseline"
+        description: "all, suites, file::model, a suite, mutants:file::model, general:file::model (space separated), or baseline"
         type: string
         default: all
       sha:
@@ -212,8 +212,9 @@ jobs:
           NAME: ${{ matrix.name }}
           MODELS: ${{ matrix.models }}
           # A suite runs up to four proofs at once itself. slots.py lets their Lean processes run only as
-          # far as their memory caps fit in the runner.
-          JOBS: "1"
+          # far as their memory caps fit in the runner. JOBS is the limit for all of them together
+          # (frontend/worker_limit.py), so inside such a suite each proof checks one piece at a time.
+          JOBS: "4"
         run: |
           read -ra models <<< "$MODELS"
           just hosted-suite "$BUILD" "$F0/out" "$LEAN" "$DUMP" "$WRITER" "$NAME" ${models[@]+"${models[@]}"}

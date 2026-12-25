@@ -33,6 +33,7 @@ import { findSpockBinary } from "./binary.js";
 import { createRecorder, withRecorder } from "./recorder.js";
 import { checkTrace } from "./runner.js";
 import { sanitizeState } from "./sanitize.js";
+import { stringifyJson } from "./trace.js";
 import {
   SpockConformanceError,
   SpockProtocolError,
@@ -501,7 +502,7 @@ export async function runDrive<S extends TraceState = TraceState>(
       const result = await dispatch(line);
       if (result.response !== undefined) {
         options?.onMessage?.("out", result.response);
-        await writeLine(output, `${JSON.stringify(result.response)}\n`);
+        await writeLine(output, `${stringifyJson(result.response)}\n`);
       }
       if (result.quit) {
         rl.close();
