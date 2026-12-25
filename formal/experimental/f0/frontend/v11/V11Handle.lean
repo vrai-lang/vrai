@@ -130,7 +130,7 @@ def every (rule : Node → Bool) : Nat → Node → Bool
   | 0, _ => false
   | n + 1, x => rule x && (parts x).all (every rule n)
 
-def deep : Nat := 256
+def deep : Nat := depth
 
 /-! ## The declarations of the effects -/
 

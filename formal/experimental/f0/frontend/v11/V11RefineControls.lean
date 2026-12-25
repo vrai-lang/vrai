@@ -58,7 +58,7 @@ def earlyStart : RefineContext := refine% "low.json" "early_start"
 def earlyProperty : RefineContext := refine% "low.json" "early_property"
 def earlyState : RefineContext := refine% "low.json" "early_state"
 def earlyOutside : RefineContext := refine% "low.json" "early_outside"
-def tooWide : RefineContext := refine% "low.json" "too_wide"
+def tooMany : RefineContext := refine% "low.json" "too_many"
 def unsupported : RefineContext := refine% "low.json" "unsupported"
 def ranged : RefineContext := refine% "low.json" "ranged"
 def bare : RefineContext := refine% "low.json" "none"
@@ -98,7 +98,7 @@ theorem earlyStartBound : Bound "early_start" earlyStart := ⟨kernel_rfl%, rfl�
 theorem earlyPropertyBound : Bound "early_property" earlyProperty := ⟨kernel_rfl%, rfl⟩
 theorem earlyStateBound : Bound "early_state" earlyState := ⟨kernel_rfl%, rfl⟩
 theorem earlyOutsideBound : Bound "early_outside" earlyOutside := ⟨kernel_rfl%, rfl⟩
-theorem tooWideBound : Bound "too_wide" tooWide := ⟨kernel_rfl%, rfl⟩
+theorem tooManyBound : Bound "too_many" tooMany := ⟨kernel_rfl%, rfl⟩
 theorem unsupportedBound : Bound "unsupported" unsupported := ⟨kernel_rfl%, rfl⟩
 theorem rangedBound : Bound "ranged" ranged := ⟨kernel_rfl%, rfl⟩
 theorem bareBound : Bound "none" bare := ⟨kernel_rfl%, rfl⟩
@@ -255,8 +255,9 @@ theorem unsupported_safe : SafeR subject "unsupported" .finite unsupported.steps
     kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%)
 
 /-- It stays open with its reason, and the other request is judged. -/
-theorem unsupported_open : unsupported.standings =
-      [(⟨3, 0⟩, .unsupported (.frame "binder budget")), (⟨3, 1⟩, .selected)] ∧
+theorem unsupported_open :
+    (unsupported.standings.map fun (o, s) => (o, s matches .unsupported (.construct ..), s matches .selected)) =
+      [(⟨3, 0⟩, true, false), (⟨3, 1⟩, false, true)] ∧
     (pendingOf subject "unsupported" .finite .safe).map (·.at_) = [⟨3, 0⟩] := by
   refine ⟨?_, kernel_rfl%⟩
   decide +kernel
@@ -421,10 +422,10 @@ theorem undefined_second_no_verdict : undefinedSecond.refined.map (·.moves (ste
   ⟨by decide +kernel,
     faulted undefinedSecondBound (taken (before := [at' 2, at' 1, at' 0]) kernel_rfl%) (by decide +kernel)⟩
 
-/-- A budget of the evaluator is a gap. The engine has none and accepts the model. -/
-theorem too_wide_no_verdict : tooWide.opens (at' 0) = .gap (.frame "set budget") ∧
-    (∀ f, ¬ tooWide.Violation [at' 0] f) ∧ ¬ tooWide.Safe := by
-  have no : tooWide.opens (at' 0) = .gap (.frame "set budget") := by decide +kernel
+/-- A set past the limit of the engine is a gap here. The engine has an error there. -/
+theorem too_many_no_verdict : tooMany.opens (at' 0) = .gap (.frame "set budget") ∧
+    (∀ f, ¬ tooMany.Violation [at' 0] f) ∧ ¬ tooMany.Safe := by
+  have no : tooMany.opens (at' 0) = .gap (.frame "set budget") := by decide +kernel
   exact ⟨no, fun f => RefineContext.unanswered_start (by simp [no]),
     RefineContext.owed_start (v := at' 0) (by decide +kernel) (by rw [no]; nofun)⟩
 

@@ -45,10 +45,10 @@ def sequences : List V := [
   .list [.int 1, .int 3, .int 5, .int 6]]
 
 /-- The body of the comprehension in `breaks`, at the fuel that it has there. It gives the table or nothing. -/
-def breaksKeep (t : V) : SourceSem.Res V := evalU carContext.prog 1014 [t] (keep% "car_talk_puzzle.json" "model_2" 2)
+def breaksKeep (t : V) : SourceSem.Res V := evalU carContext.prog (budget - 10) [t] (keep% "car_talk_puzzle.json" "model_2" 2)
 
 /-- The body of the comprehension in `all_solutions`. -/
-def solves (t : V) : SourceSem.Res V := evalU carContext.prog 1017 [t] (keep% "car_talk_puzzle.json" "model_2" 5)
+def solves (t : V) : SourceSem.Res V := evalU carContext.prog (budget - 7) [t] (keep% "car_talk_puzzle.json" "model_2" 5)
 
 /-! ## How the solutions weigh -/
 
@@ -103,7 +103,7 @@ def balances (b : V) (w : Int) (s t : List Int) : Bool :=
   mem (piecesOf s) (subsets [.int 1, .int 2, .int 3, .int 4]) &&
   mem (piecesOf t) (subsets [.int 1, .int 2, .int 3, .int 4]) &&
   (s.map V.int).all (fun x => !mem x (t.map V.int)) &&
-  match evalU carContext.prog 1000 [] (.call 3 [.lit (.int w), .lit b, .lit (piecesOf s), .lit (piecesOf t)]) with
+  match evalU carContext.prog (budget - 24) [] (.call 3 [.lit (.int w), .lit b, .lit (piecesOf s), .lit (piecesOf t)]) with
   | .ok (.bool true) => true
   | _ => false
 

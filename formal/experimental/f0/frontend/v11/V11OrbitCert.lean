@@ -25,7 +25,7 @@ open SourceSem (Res Gap Pred Verdict Failure isGap firstIndex)
 /-! ## One state -/
 
 /-- Fuel under the call that `transition` and `slots` make. -/
-def inner : Nat := 1023
+def inner : Nat := budget - 1
 
 def predO (G : Group) (p : Program) (s : Shape) (v : V) (f : Nat) : Pred :=
   match nth p.prog.funcs f with

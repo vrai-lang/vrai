@@ -172,7 +172,8 @@ A pinned hint has no tuples. Here a tuple type is a type of its own, named by ho
 its components are its fields. Equal spellings have equal components. A hint only picks among
 constructors of one name: the loader checks every type again, so a wrong one is refused there. -/
 
-def depth : Nat := 64
+/-- As deep as the engine's parser lets a source nest. -/
+def depth : Nat := 12000
 
 def spell : Nat → TypeExpr → String
   | 0, _ => "?"
@@ -309,7 +310,7 @@ def pattern : Nat → Scope → Pattern → Bool → Check (Pattern × Scope)
 
 /-- The names that a pattern binds are distinct. -/
 def destructure (s : Scope) (p : Pattern) (binding : Bool) : Check (Pattern × Scope) := do
-  let (q, env) ← pattern 256 s p binding
+  let (q, env) ← pattern depth s p binding
   distinct (env.locals.take (env.locals.length - s.locals.length)) "repeated binder"
   return (q, env)
 
@@ -486,11 +487,11 @@ def kind (w : Walker) (s : Scope) (k : ExprKind) : Check ExprKind := do
 def walker : Nat → Walker
   | 0 => ⟨fun _ _ => throw "depth", fun _ _ => throw "depth", fun _ _ => throw "depth"⟩
   | n+1 =>
-    let w := walker n
-    ⟨fun s => fun | .mk k pos => (fun k' => .mk k' pos) <$> kind w s k,
-     visitType w, visitBlock w⟩
+    -- The level below is built only where it is used.
+    ⟨fun s => fun | .mk k pos => (fun k' => .mk k' pos) <$> kind (walker n) s k,
+     fun s t => visitType (walker n) s t, fun s b => visitBlock (walker n) s b⟩
 
-def walk := walker 256
+def walk := walker depth
 
 /-! ## One selected model -/
 

@@ -119,10 +119,9 @@ theorem quant_places {g f : V → Res V} {xs : List V} :
     simp only [List.length_cons, List.range'_succ, List.map_cons, quant, same i x here,
       quant_places rest (i + 1) next same]
 
-/-- `all`: `quant true` on the elements themselves. It goes from the left and ends at the first `false`. The bound is
-the one on built sets. A longer sequence is a gap, so it has no verdict. -/
+/-- `all`: `quant true` on the elements themselves. It goes from the left and ends at the first `false`. -/
 theorem all_core {p : Prog} {k b c xs env M} {g : V → Res V} (body : nth p.funcs k = some b)
-    (few : xs.length ≤ budgetSet) (step : ∀ m, M ≤ m → ∀ x ∈ xs, eval p m [x, c] b = g x) {m}
+    (step : ∀ m, M ≤ m → ∀ x ∈ xs, eval p m [x, c] b = g x) {m}
     (fuel : M + 5 ≤ m) : eval p m (c :: .list xs :: env) (allCore k) = quant true g xs := by
   obtain ⟨n, rfl⟩ := Nat.exists_eq_add_of_le' fuel
   have n5 : n + (M + 5) = (n + M) + 1 + 1 + 1 + 1 + 1 := by omega
@@ -133,7 +132,7 @@ theorem all_core {p : Prog} {k b c xs env M} {g : V → Res V} (body : nth p.fun
         .ok (.list ((List.range' 0 xs.length).map fun j => .int (Int.ofNat j))) := by
     change rangeSet 0 (Int.ofNat xs.length) false = _
     have len : ((Int.ofNat xs.length : Int) - 0).toNat = xs.length := by simp
-    simp only [rangeSet, Bool.false_eq_true, ite_false, len, Nat.ble_eq.mpr few, ite_true,
+    simp only [rangeSet, Bool.false_eq_true, ite_false, len,
       List.range_eq_range', Int.zero_add]
   rw [places]
   simp only [elements, Res.bind]

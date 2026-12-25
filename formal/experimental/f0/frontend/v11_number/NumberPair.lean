@@ -133,8 +133,8 @@ theorem asks_drops {q : Prog} {w : Prog} {ar next init i v r} (h : Drops n ar (p
     (one : takes ar.funcs 1 i = true) (lt : i < w.funcs.length)
     (e : eval (pairedProg w next init) budget [] (.call (w.funcs.length + i) [.lit (pair n v)]) = r)
     (some : ∀ g, r ≠ .gap g) : eval q budget [] (.call i [.lit v]) = r :=
-  Sym.eval_mono (n := 1020 + 3) (by decide)
-    (call_drops (m := 1020 + 1) (vs := [v]) h (takes_iff one) ((asks_eval (m := 1020) lt).symm.trans e) some) some
+  Sym.eval_mono (n := budget - 4 + 3) (by decide)
+    (call_drops (m := budget - 4 + 1) (vs := [v]) h (takes_iff one) ((asks_eval (m := budget - 4) lt).symm.trans e) some) some
 
 theorem within_more {defs} : ∀ {k t v}, More (within defs k t v) (within defs (k + 1) t v) := by
   have each : ∀ {α} {f g : α → Res Bool}, (∀ a, More (f a) (g a)) → ∀ {xs}, More (allOk f xs) (allOk g xs) := by
@@ -163,16 +163,16 @@ theorem within_more {defs} : ∀ {k t v}, More (within defs k t v) (within defs 
 
 theorem pair_within {defs t v} (some : ∀ g, within defs typeDepth (.tuple [.int, t]) (pair n v) ≠ .gap g) :
     within defs typeDepth t v = within defs typeDepth (.tuple [.int, t]) (pair n v) := by
-  have e : within defs typeDepth (.tuple [.int, t]) (pair n v) = within defs 31 t v := by
-    rw [show typeDepth = 31 + 1 from rfl]
-    change (match within defs 31 t v with
+  have e : within defs typeDepth (.tuple [.int, t]) (pair n v) = within defs 12031 t v := by
+    rw [show typeDepth = 12031 + 1 from rfl]
+    change (match within defs 12031 t v with
       | .ok true => Res.ok true
       | r => r) = _
     split
     · rename_i h; exact h.symm
     · rfl
   rw [e] at some ⊢
-  rcases within_more (defs := defs) (k := 31) (t := t) (v := v) with ⟨g, h⟩ | h
+  rcases within_more (defs := defs) (k := 12031) (t := t) (v := v) with ⟨g, h⟩ | h
   · exact absurd h (some g)
   · exact h.symm
 
@@ -218,16 +218,16 @@ theorem steps_drops {q : Prog} {w : Prog} {ar next init v ws f} (h : Drops n ar 
     (one : takes ar.acts 1 next = true)
     (e : run (pairedProg w next init) budget [] (.call w.acts.length [.lit (pair n v)]) = .done ws f) :
     ∃ us, run q budget [] (.call next [.lit v]) = .done us f ∧ ws = us.map (pair n) := by
-  obtain ⟨us, r, m⟩ := numbered (fun _ => rfl) ((steps_run (m := 1019)).symm.trans e)
-  exact ⟨us, Sym.run_mono (n := 1019 + 3) (by decide) (run_drops (m := 1019 + 1) (vs := [v]) h (takes_iff one) r), m⟩
+  obtain ⟨us, r, m⟩ := numbered (fun _ => rfl) ((steps_run (m := budget - 5)).symm.trans e)
+  exact ⟨us, Sym.run_mono (n := budget - 5 + 3) (by decide) (run_drops (m := budget - 5 + 1) (vs := [v]) h (takes_iff one) r), m⟩
 
 /-- The start of a pair is the start of the source. -/
 theorem begins_drops {q : Prog} {w : Prog} {ar next init ws f} (h : Drops n ar (pairedProg w next init) q)
     (none_ : takes ar.acts 0 init = true)
     (e : run (pairedProg w next init) budget [.int n] (.call (w.acts.length + 1) [.var 0]) = .done ws f) :
     ∃ us, run q budget [] (.call init []) = .done us f ∧ ws = us.map (pair n) := by
-  obtain ⟨us, r, m⟩ := numbered (fun _ => rfl) ((begins_run (m := 1019)).symm.trans e)
-  exact ⟨us, Sym.run_mono (n := 1019 + 3) (by decide) (run_drops (m := 1019 + 1) (vs := []) h (takes_iff none_) r), m⟩
+  obtain ⟨us, r, m⟩ := numbered (fun _ => rfl) ((begins_run (m := budget - 5)).symm.trans e)
+  exact ⟨us, Sym.run_mono (n := budget - 5 + 3) (by decide) (run_drops (m := budget - 5 + 1) (vs := []) h (takes_iff none_) r), m⟩
 
 theorem predOf_same {r s : Res V} (h : (∀ g, r ≠ .gap g) → s = r) (some : SourceSem.isGap (predOf r) = false) :
     predOf s = predOf r := by

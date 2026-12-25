@@ -87,7 +87,7 @@ DISCOVERY_SECONDS, DISCOVERY_TIMEOUT = 150, 1800
 # writer has no pattern for a sequence at all, so there is one: up to 8 elements, and integers up to 8 in them. `pin` and `marks` allow cases on up to 8 integers and counts over up to 64 facts. `piece`
 # only divides the kernel's work. The writer has a default for everything else.
 SETTINGS = ("seq=8", "ints=8", "pin=8", "marks=64", "piece=600")
-# Megabytes that a process of a job may use. Lean enforces it, and a writer is watched and stopped.
+# Megabytes that a process of a job may use. Each is watched and stopped, and Lean also stops itself.
 JOB_MEMORY = WRITER_MEMORY = 8192
 # What tells how much a writer holds.
 PS = "ps"
@@ -161,7 +161,7 @@ def resident(pid: int) -> float:
 def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
             env: dict[str, str], memory: int | None = None) -> tuple[int, dict[str, float]]:
     """Run a process within CPU seconds, and elapsed ones that only stop it if it hangs. Its exit code and its cost.
-    Lean keeps to its own limit of memory. Any other program is stopped once it holds more than `memory`."""
+    A process is stopped once it holds more than `memory`, if there is one."""
     if memory is not None and not resident(os.getpid()):
         raise Refusal(f"no limit of memory: {PS} does not say what a process holds")
     begin, late, done, large = monotonic(), threading.Event(), threading.Event(), threading.Event()
@@ -231,7 +231,11 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
     if job != lib:
         # The optional override can only reduce the time that a phase may take.
         timeout = min(timeout, max(1, int(os.getenv("SPOCK_SOURCE_TIMEOUT_MS", str(1000 * timeout)))) / 1000)
-    code, cost = limited(cmd, seconds, timeout, job / (name + ".log"), job, env)
+    try:
+        # Lean only looks at its limit between steps of its own. A compiled function that lists a set goes past it.
+        code, cost = limited(cmd, seconds, timeout, job / (name + ".log"), job, env, None if job == lib else memory)
+    except MemoryError as error:
+        raise Refusal("resource limit") from error
     if job != lib:
         spend(job, name, cost)
     if code:

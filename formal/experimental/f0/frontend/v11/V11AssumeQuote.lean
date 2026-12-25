@@ -125,10 +125,10 @@ elab "entry% " path:str model:str f:num i:num j:num : term => do
   let some entry := columns[i.getNat]?.bind (·[j.getNat]?) | throwError "no such entry"
   return toExpr entry
 
-/-- What the comprehension keeps of the tables that start with the picked entries. `fuel` is that of the body of the
-function. -/
-elab "kept% " path:str model:str f:num fuel:num "[" picks:num,* "]" : term => do
-  let (c, n, _, b) ← collectFile path.getString model.getString f.getNat fuel.getNat
+/-- What the comprehension keeps of the tables that start with the picked entries. The body of the function is evaluated
+with `spent` less than `budget`. -/
+elab "kept% " path:str model:str f:num spent:num "[" picks:num,* "]" : term => do
+  let (c, n, _, b) ← collectFile path.getString model.getString f.getNat (budget - spent.getNat)
   let columns ← columnsFile path.getString model.getString f.getNat
   let picked := (columns.zip (numbers picks)).filterMap fun (column, i) => column[i]?
   match sift (fun t => evalU c.prog n [t] b) (columns.drop picked.length) picked with

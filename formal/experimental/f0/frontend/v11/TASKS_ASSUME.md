@@ -4,8 +4,9 @@ A model that has `assumptions` and no `spec`, `init` or `next` has no states. Th
 keeps doing so: nothing of the earlier lanes changes. This lane reads such a model on its own and claims what
 its list comes to. There is no scope, no trace and no safety in it, and it is never `Full`.
 
-14A ([#662](https://github.com/vrai-lang/vrai/issues/662)) closes the last two of the seven models of the corpus. They ask for
-sets past `budgetSet = 4096`, which has not changed, and neither has the evaluator. What is new is a meaning for
+14A ([#662](https://github.com/vrai-lang/vrai/issues/662)) closed the last two of the seven models of the corpus. They ask for
+sets of more than 4,096 elements, which the evaluator then refused to make. It has no such limit now, but the kernel would
+need far too much memory to list them. What 14A added is a meaning for
 ranges and `maps` of any size (`evalU`), a proof that it agrees with the evaluator, and rules that prove results
 about it without listing the set.
 
@@ -65,9 +66,9 @@ theorem AssumeA.meant : AssumeA g m out → AssumeU g m out
 - `assumeA_unique`, `assumeU_unique`: a model has at most one outcome.
 - `AssumeContext.unverified`, `BeforeBy.unverified`: a gap after true entries leaves no outcome. What comes after the
   first failure is not evaluated, so a gap there is harmless.
-- For `AssumeA`, fuel, a set past `budgetSet = 4096` and an unsupported form are gaps. For `AssumeU` a range or `maps`
-  past the budget is none, and everything else is as before. The subsets of 13 numbers are still a gap
-  (`past_budget_unmeant`).
+- For `AssumeA`, fuel, more than 2^55 - 1 tables, the subsets of more than 54 elements and an unsupported form are gaps.
+  For `AssumeU` a set of `maps` of any size is none, and everything else is as before. The subsets of 55 numbers are still a
+  gap (`past_limit_unmeant`).
 - `gives_loader`: on the same list, the state loader's own check of assumptions comes to the same.
 
 ## Ranges and tables of any size
@@ -75,7 +76,7 @@ theorem AssumeA.meant : AssumeA g m out → AssumeU g m out
 `evalU` is `evalStep` and `runStep` of `V11Core` with two operators changed: `a..b` is all the numbers between its ends
 (`mem_rangeAll`), and `maps` is all the tables in the order of `opMaps`. `evalU_eval`: **wherever `eval` has a value or
 a fault, `evalU` has the same one.** So it fills gaps, and changes no result. It is a meaning and not a way to
-compute. The proofs use these rules, which are theorems about it:
+compute. For a range the two are now the same operator. The proofs use these rules, which are theorems about it:
 
 | Rule | What it proves |
 | --- | --- |
@@ -120,8 +121,9 @@ def AssumeStatementV11.Claim (g m) (assumptions : List (Occurrence × String)) (
 | `sums_even::mc` | 1.0, 1.1 | `assumptionsChecked` (`sums_claim`) | 1.1 by `all_range` |
 | `car_talk_puzzle::model_2` | 2.0 | `assumptionsChecked` (`AssumeWide.car_claim`) | by `collect_maps`, in pieces |
 
-The evaluator still has no result for the last two (`sums_silent`, `carWide_silent`). The Rust engine finds all seven
-true, which is observed and no evidence.
+The evaluator has a result for the last two as well, but the kernel cannot list 1,000,001 numbers or 50,625 tables in
+reasonable memory. Until the set budget went, theorems said that there was none (`sums_silent`, `carWide_silent`). The
+Rust engine finds all seven true, which is observed and no evidence.
 
 - `sums_even::mc` ranges over 0 to 1000000, both included. `x + x` is at most 2000000, so it does not overflow.
 - `car_talk_puzzle::model_2` filters 15^4 = 50625 tables. The filter is defined at every one of them and keeps the 27
@@ -130,8 +132,8 @@ true, which is observed and no evidence.
   two disjoint sets of pieces for each solution and each weight from 1 to 15, checked by `is_representation` of the
   source. With any other list than those 11 the comparison is false (`printed_exact`).
 
-"In pieces" is about the size of a proof. Where the evaluator has a result, the domain is evaluated whole, under
-`budgetSet`, and the body is proved at every value (`Every.append`, `eval_all`, `eval_exists`). `wide.py` writes
+"In pieces" is about the size of a proof. Where the evaluator has a result, the domain is evaluated whole,
+and the body is proved at every value (`Every.append`, `eval_all`, `eval_exists`). `wide.py` writes
 these modules. The domain of `stones` takes about 7 GB, so that one module may use 12 GB. The others keep the
 6 GB of `build.py`.
 

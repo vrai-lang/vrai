@@ -338,8 +338,8 @@ CHECKS = [
      fault("(.op .sum [.list [.var 0, int 1, int (-1)]])", TOP), True),
     # Maps.
     ("all maps", "runs (ctx []) [] (maps (many 2) (many 3)) (.maps (.done (.case (.leaf ()))))", True),
-    ("maps past the budget of a set",
-     "runs (ctx []) [] (maps (many 5) (many 6)) (.maps (.done (.case (.leaf ()))))", False),
+    ("maps past what the engine goes over",
+     "runs (ctx []) [] (maps (many 20) (many 10)) (.maps (.done (.case (.leaf ()))))", False),
     # Frames.
     ("a frame that reads what it shows", "Frame.decides fields shown", True),
     ("a frame that hides what it reads", "Frame.decides fields (frame .any ints)", False),

@@ -301,9 +301,14 @@ model too_wide {
     refines = [high::wide via State::capped];
 }
 
+model too_many {
+    ..capped;
+    refines = [high::many via State::capped];
+}
+
 model unsupported {
     ..capped;
-    refines = [high::huge via State::capped, high::count via State::capped];
+    refines = [high::worded via State::capped, high::count via State::capped];
 }
 
 // 4 is outside the range that the spec declares.

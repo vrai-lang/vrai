@@ -62,7 +62,7 @@ Decisions by Josh, 2026-12-23:
 | --- | --- |
 | J1 | A model that only has assumptions gets no claim. `Outcome` does not change |
 | J2 | The target of a step that `step_constraints` excludes is still checked against the invariants |
-| J3 | The set budget in `V11Core` stays at 4,096 |
+| J3 | The set budget in `V11Core` stays at 4,096. Replaced on 2026-12-25: no limit that the language does not have |
 | J4 | Simple effects are not part of Wave 10 |
 
 ## Rebuild and attack it
