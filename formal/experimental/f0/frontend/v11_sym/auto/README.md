@@ -1,0 +1,71 @@
+# Symbolic proofs from the source alone
+
+`propose.py` takes a source and the name of a model, and tries to prove the model for all of its states. No hint, table, option or
+name is an input. Everything here is untrusted: a result counts only when `../prove.py` or `../../v11_rank/rank.py` has the
+kernel check it and the audits pass.
+
+This says nothing yet about how many models it covers. That is for a holdout that this lane has not seen.
+
+## What it does
+
+1. **Read** (`Request.lean`). What the claim can cover, the shape of the state, and a bounded sample of states that runs reach.
+2. **Split** (`policy.splits`). One or two ways to split the state, chosen by its shape.
+3. **Strengthen.** The declared invariants alone. If they are not inductive, more candidates:
+   - what `init` requires of its choices, said of the state (`guards.py`)
+   - the predicates that the source has
+   - linear laws of the sample (`laws.py`), and pairs of literals that exclude each other (`pairs.py`)
+   - clauses from the counterexamples to induction, by the loop of [`../synthesis`](../synthesis/README.md)
+
+   A candidate that a step does not keep is dropped.
+4. **Cover.** Step properties, refinements and rankings. The claim is the one that leaves out least.
+5. **Prove.** The kernel checks the certificate, and the audits decide.
+
+## Rules it keeps
+
+- **One policy.** Every number is in `policy.py`, the same for each request. `DIGEST` binds all files that decide a proposal, and
+  each receipt has it. A result counts for one digest.
+- **The sample only suggests.** It guesses candidates and discards those that are false. No proof mentions it, and no candidate
+  lists states or excludes a point. It does not come from the finite search of the CLI.
+- **The sample is counted, not timed.** Steps through `init` and states have limits, so each machine gets the same sample. If the
+  clock still stops it, the receipt has `sample_cut=yes`.
+- **No pinning.** An operator without a rule leaves the request open.
+- **The repository is closed** while a proposal is made. A hook refuses to open any file in it.
+
+The limits are CPU seconds and still depend on the machine: 120 to propose, 600 to replay and audit, and 8,000 MB for each process.
+
+## Entry point for the CLI
+
+```python
+request = propose.Request(graph, model)            # the bytes of surface_ast_dump, and the name of the model
+receipt = propose.attempt(request, paths, name)    # `name` is only a directory below paths["out"]
+```
+
+`propose.setting([build, out, lean, dump, native])` makes `paths`. `native` is what `just native` made, and `build` is a library of
+`../build.py`. With `prove_it=False` it stops at the proposal, in `proposal.json`.
+
+| `outcome` | Means |
+|---|---|
+| `safe` | The kernel checked a proof and the audits pass. `scope` is `full`, or `projected` with the settings that are left out |
+| `violation` | The kernel replayed a run that breaks the model |
+| `open` | Nothing is known. `kind` and `detail` say why, and `first_failed` and `last_failed` what the writer could not close |
+
+A caller must read `scope` too: `safe` with a projected scope is no Full result. `discovery_cpu_s`, `replay_cpu_s` and
+`audit_cpu_s` are apart.
+
+## Commands
+
+```
+just native BUILD OUT LEAN
+just propose BUILD OUT LEAN DUMP TOOLS PATH.spock::model ...
+just controls BUILD OUT LEAN DUMP TOOLS
+```
+
+Hosted, from `..`: `just hosted <branch> "auto"` runs the controls, and `just hosted <branch> "auto:PATH.spock::model ..."` takes
+requests, one job for each. PATH is from the root of the repository. An open request fails its job.
+
+## Controls
+
+`controls.py` checks that a proposal cannot read the repository; that names, places, layout and comments change nothing; that a
+shortcut for one name would show; that a broken step property or refinement is left out of the claim; and that weak, foreign and
+overclaimed proposals prove nothing. `settles` proves the models of `development/` and finds the violations of its broken ones.
+These were written for this lane, so that they settle is no evidence of coverage.
