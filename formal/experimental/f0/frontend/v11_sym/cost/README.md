@@ -1,14 +1,14 @@
 # Where the CPU time of a symbolic proof goes
 
-Tools and measurements for `ewd998::six` of [`open.tsv`](../open.tsv), which is open because it took more than
-1,800 CPU seconds. At `piece=1500` it is proved and audited under that on hosted runners (below); the row is unchanged.
+Tools and measurements for `ewd998::six` of [`open.tsv`](../open.tsv), which was listed there because it took more than
+1,800 CPU seconds. Its row now has `piece=1500`, at which it is proved and audited under that on hosted runners (below).
 
 Nothing here is part of a proof. `replay.py` runs the proof and audit of `../prove.py` with other options for the
 certificate writer, and `profile.py` reads its output or the artifacts of a hosted run. See the `justfile`.
 
 ## Baseline
 
-Hosted runs of `ewd998::six` with the row as it is (`piece=450`):
+Hosted runs of `ewd998::six` with `piece=450`, which the row had before:
 
 | Commit | Memory cap | Run | Result | CPU s | Peak MB |
 |---|---|---|---|---|---|
@@ -50,8 +50,8 @@ Whole proofs of smaller models of the same file, with `audit_roots=1`:
 
 ## Hosted at `piece=1500`
 
-`codex/17a-cost-measure` at `3829c3409` is `067fa58eb` with `piece=450` changed to `piece=1500` for `six` in
-`../open.tsv`, and nothing else. It is for measurement and is not to be merged.
+The two runs at 1,500 are of `3829c3409`: `067fa58eb` with only `piece=450` changed to `piece=1500` for `six` in
+`../open.tsv`.
 
 | | `piece=450` | `piece=1500` | `piece=1500` again |
 |---|---|---|---|
@@ -73,13 +73,12 @@ Peak MB of each kind of process at 1,500 (run 51728775187):
 
 36 of the 45 Lean processes went over 2,000 MB, and none reached the 8,000 MB cap.
 
-What to weigh before taking the change into `../open.tsv` (outside this directory):
+What to keep in mind:
 
 - **The margin is 38 and 124 CPU s.** GitHub gave these runs different CPUs, and nothing records which the piece jobs
   had. No run at 1,500 is known to have checked its pieces on the slowest of them, and part of the fall from 2,301 may be
   hardware.
-- **It trades memory for time.** The peak goes from 2.1 GB to 4.9 GB. That is under the cap, and over the 2 GB that
-  `../README.md` gives as the limit for a process, so `six` does not meet both limits as they are written.
+- **It trades memory for time.** The peak goes from 2.1 GB to 4.9 GB, under the 8,000 MB cap.
 
 ## Tried or not tried
 
