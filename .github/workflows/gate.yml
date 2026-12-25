@@ -350,6 +350,8 @@ jobs:
               - "formal/SpockIR/**"
               - "formal/Composed/**"
               - "tools/spock/**"
+              - ".cargo/config.toml"
+              - ".cargo/config"
               - "ci/discipline*"
               - ".github/workflows/discipline.yml"
               - ".github/actions/lean/**"
