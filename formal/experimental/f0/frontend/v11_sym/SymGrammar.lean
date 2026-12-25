@@ -12,8 +12,8 @@ The clauses that are known:
 
 - A clause speaks of at most two parts of the state. A part is one cell, or all cells of a family at once, as in a count
   over all keys of a map or an element of it that exists.
-- At most one of its parts is a comparison of numbers: a linear form that is at most 0, or that is 0. A form with a
-  constant other than 0 and 1 in it has factors of one size.
+- At most one of its parts is a comparison of numbers: a linear form that is at most 0, or that is 0. A form has
+  factors of one size, and a cell that is no number adds one of two numbers to it.
 - Of a cell that is no number it may say which of its values it has. A list of values in the text of the hint has to be
   in the text of the source too, or a range, or all of a type.
 
@@ -22,7 +22,7 @@ is why no list of points fits, other than one that has a point for each value of
 
 - No more than one number has a single value, in all cases of all clauses together.
 
-This decides what gets credit and proves nothing. A true relation that does not fit gets none.
+This decides which predicates have a general form and proves nothing. A true relation that does not fit is refused.
 -/
 
 namespace F0.V11.Sym.Grammar
@@ -730,6 +730,23 @@ def Lin.at_ (i : Nat) (v : V) : Lin → Option Int
     | .cell j => if i == j then some (sum + a * num v) else none
     | .count fs => return sum + a * ((← fs.mapM (truthAt i v)).filter id).length
 
+/-- The form where cell `i` has the value `v`. -/
+def Lin.when (i : Nat) (v : V) : Lin → Lin
+  | .mk k ts => ts.foldl (init := .const k) fun sum (a, t) => match t with
+    | .cell j => sum.add (if i == j && General.isNumber v then .const (a * num v) else .mk 0 [(a, t)])
+    | .count fs =>
+      let known := fs.filterMap (truthAt i v)
+      let rest := fs.filter fun f => (truthAt i v f).isNone
+      (sum.add (.const (a * (known.filter id).length))).add (if rest.isEmpty then .const 0 else .mk 0 [(a, .count rest)])
+
+def Lit.when (i : Nat) (v : V) : Lit → Lit
+  | .le a => .le (a.when i v)
+  | .zero a => .zero (a.when i v)
+  | l => l
+
+/-- The cells that a condition speaks of. -/
+partial def F.cells (f : F) : List Nat := f.form.2.eraseDups
+
 /-- A comparison as a literal. One about a cell with a few listed values says which of them it has. -/
 def Rules.compared (r : Rules) (a : Lin) (f : Int → Bool) (lit : Lin → Lit) : M (Option Lit) := do
   let .mk k ts := a
@@ -766,10 +783,9 @@ def product (s : Scene) (xs ys : List Clause) : M (List Clause) := do
 
 /-- What a comparison speaks of: its flags, a family as one, and whether there is a number in it. -/
 def Rules.partsOf (r : Rules) (a : Lin) (unit : F → M (Nat × String)) : M (List String × Bool) := do
-  let .mk k ts := a
+  let .mk _ ts := a
   if ts.any fun t => t.1.natAbs > 8 then refuse "a form with a large factor"
-  if k.natAbs > 1 && (ts.map (·.1.natAbs)).eraseDups.length > 1 then
-    refuse "a constant and several factors in one form"
+  if (ts.map (·.1.natAbs)).eraseDups.length > 1 then refuse "several factors in one form"
   let mut groups : Array ((Int × String) × List Nat) := #[]
   let mut number := false
   for (b, t) in ts do
@@ -781,6 +797,13 @@ def Rules.partsOf (r : Rules) (a : Lin) (unit : F → M (Nat × String)) : M (Li
       match groups.findIdx? (·.1 == (b, what)) with
       | some at_ => groups := groups.modify at_ fun (key, is) => (key, i :: is)
       | none => groups := groups.push ((b, what), [i])
+  -- A cell says one of two things in a form. With a third number for a third value the form looks them up in a table.
+  for i in (groups.toList.flatMap (·.2)).eraseDups do
+    let terms ← ts.filterMapM fun (b, t) => do match t with
+      | .cell j => return if i == j then some (b, t) else none
+      | .count fs => return some (b, Part.count (← fs.filterM fun f => return (← unit f).1 == i))
+    let some sums := (domain r.s i).mapM (Lin.at_ i · (Lin.mk 0 terms)) | refuse "an unknown number"
+    if sums.eraseDups.length > 2 then refuse "a number for each value of a cell"
   let names := groups.toList.flatMap fun (_, is) => match familyOf r.family is with
     | some name => if is.eraseDups.length == is.length then [name] else is.map fun i => s!"cell {i}"
     | none => is.map fun i => s!"cell {i}"
@@ -925,6 +948,12 @@ def Rules.spans (r : Rules) (forms : List Lit) : Option (Array General.Span × L
   unless done do none
   return (spans, single facts.toList)
 
+/-- How many values are left of a number, if there is a bound. -/
+def width (x : Array General.Span × List Nat) (i : Nat) : Option Nat :=
+  if x.2.contains i then some 1 else match x.1[i]?.getD (none, none) with
+    | (some a, some b) => some (b - a + 1).toNat
+    | _ => none
+
 /-- How many values are left of a number. More than two are all the same. -/
 def left (x : Array General.Span × List Nat) (i : Nat) : Nat :=
   if x.2.contains i then 1 else match x.1[i]?.getD (none, none) with
@@ -1009,18 +1038,28 @@ def outside (source : Prog) (shape : Sv) (cube : Cube) (quots : List Atom) (pred
   let cells := (List.range cube.doms.length).filter (Grammar.isNumber rules.s)
   let some base := rules.spans always | return (out.push "the bounds of the numbers do not settle").toList
   let small := cells.filter fun i => left base i ≤ 2
+  -- A form that counts or adds a flag says something else for each value of it, like a clause for each would.
   let mut cases : Array (String × List Lit) := #[]
   for (_, _, c) in clauses do
     for l in c do
+      let .mk _ ts := match l with
+        | .le a | .zero a => a
+        | _ => .mk 0 []
       unless number l do continue
-      for m in c do
-        let keys := match m with
-          | .is i vs => ((domain rules.s i).filter (!vs.contains ·)).map fun v => s!"cell {i} {V.text v}"
-          | m => if m.key == l.key then [] else [m.key]
-        for key in keys do
-          match cases.findIdx? (·.1 == key) with
-          | some at_ => cases := cases.modify at_ fun (key, ls) => (key, l :: ls)
-          | none => cases := cases.push (key, [l])
+      let counted := if c.length > 1 then [] else (ts.flatMap fun (_, t) => match t with
+        | .cell i => if small.contains i then [i] else []
+        | .count fs => fs.flatMap F.cells).eraseDups
+      let values := fun (i : Nat) => match domain rules.s i, base.1[i]? with
+        | [], some (some a, some b) => (List.range (min 3 (b - a + 1).toNat)).map fun (k : Nat) => V.int (a + k)
+        | vs, _ => vs
+      let own := counted.flatMap fun i => (values i).map fun v => (s!"cell {i} {V.text v}", l.when i v)
+      let others := c.flatMap fun
+        | .is i vs => ((domain rules.s i).filter (!vs.contains ·)).map fun v => (s!"cell {i} {V.text v}", l.when i v)
+        | m => if m.key == l.key then [] else [(m.key, l)]
+      for (key, l) in own ++ others do
+        match cases.findIdx? (·.1 == key) with
+        | some at_ => cases := cases.modify at_ fun (key, ls) => (key, l :: ls)
+        | none => cases := cases.push (key, [l])
   -- A flag that has one value in every state is as fixed as a number.
   let flags := (List.range cube.doms.length).filter fun i => !cells.contains i && (domain rules.s i).length > 1 &&
     ((domain rules.s i).filter fun v => clauses.all fun
@@ -1031,12 +1070,12 @@ def outside (source : Prog) (shape : Sv) (cube : Cube) (quots : List Atom) (pred
   for (_, forms) in cases do
     let some here := rules.spans (forms ++ always) | return (out.push "the bounds of the numbers do not settle").toList
     fixed := fixed ++ cells.filter fun i => !small.contains i && left here i ≤ 2
-    paired := paired ++ cells.filter fun i => left base i > 1 && left here i ≤ 1
+    paired := paired ++ cells.filter fun i => width base i != width here i && General.isBlock (width base i) (width here i)
   if fixed.eraseDups.length > 1 then
     out := out.push s!"the cells {fixed.eraseDups.mergeSort} have single values in some case"
-  -- The case fixes another part, so that is a pair of constants.
+  -- The case fixes another part, so that is a pair of constants, or of a constant and a block.
   if !paired.isEmpty then
-    out := out.push s!"the numbers {paired.eraseDups.mergeSort} have a single value in a case of another part"
+    out := out.push s!"the numbers {paired.eraseDups.mergeSort} have a few values in a case of another part"
   for (name, rules, c) in clauses do
     if let .error why := run (Rules.known { rules with small := small } c) then out := out.push s!"{name}: {why}"
   for a in quots do

@@ -189,11 +189,11 @@ def clash (c : Cube) : Option (List Nat) :=
 
 /-- A question about something that the case already knows, or that the promise says. -/
 def known (c : Cube) (a : Atom) (go : Cube → Cert Landing) : Cert Landing :=
-  .move (.ask a) [go (c.know a), .move (((clash (c.know a.neg)).map .absurd).getD (.vacuous 0)) []]
+  if c.entails a then go c else .move (.ask a) [go (c.know a), .move (((clash (c.know a.neg)).map .absurd).getD (.vacuous 0)) []]
 
 /-- A question that a guard asks. -/
 def asks (c : Cube) (a : Atom) (go : Cube → Cert Landing) : Cert Landing :=
-  .move (.ask a) [((clash (c.know a)).map fun ws => .move (.absurd ws) []).getD (go (c.know a)),
+  if c.entails a then go c else if c.entails a.neg then .off else .move (.ask a) [((clash (c.know a)).map fun ws => .move (.absurd ws) []).getD (go (c.know a)),
     ((clash (c.know a.neg)).map fun ws => .move (.absurd ws) []).getD .off]
 
 def blocksLand (a b : Sv) (gate : Sv := .cell 2) (bolt : Sv := .cell 3) : Cert Landing :=
@@ -226,7 +226,93 @@ def blocksStep : StepCert where
   own := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))),
     .done (.leaf (.inv (.hyp 0))), .done (.leaf (.inv (.case (.leaf ()))))]
 
+/-- The marks stay open, and their distance is taken value by value. Each case still answers the guard of `close`. -/
+def placesStep (cuts : List Nat) : StepCert :=
+  { blocksStep width most with run := cut (blocksHint most 0).cube cuts }
+where
+  cut (c : Cube) : List Nat → Cert Landing
+    | [] => inBlock most c
+    | n :: ns =>
+      let atom : Atom := ⟨n, [(1, 0), (-1, 1)]⟩
+      .move (.ask atom) [inBlock most (c.know atom), cut (c.know atom.neg) ns]
+
 end
+
+/-! ### Frames that go through the states
+
+The frames of a certificate are checked whether something uses them or not. -/
+
+/-- Every pair of marks, for the promise that they are in order, which is function `f` of the model. -/
+def pairsFrame (f : Nat) : Frame where
+  table := .model
+  f
+  doms := [.fin (lits 4), .fin (lits 4), .any]
+  pat := .con 0 [.cell 0, .cell 1, .cell 2]
+  tree := .move (.split 0) ((List.range 4).map fun a =>
+    if a = 0 then .leaf () else .move (.split 1) ((List.range 4).map fun _ => .leaf ()))
+
+/-- The lower mark is known here, so the skeleton has fewer open cells than the frame below. -/
+def lowHint : Hint where
+  shape := .con 0 [.cell 0, .cell 1, .cell 2]
+  cube := ⟨[.int, .int, .int], [⟨0, [(-1, 0)]⟩, ⟨0, [(1, 0)]⟩, ⟨0, [(1, 0), (-1, 1)]⟩, ⟨-3, [(1, 1)]⟩, ⟨0, [(-1, 2)]⟩, ⟨-99, [(1, 2)]⟩]⟩
+  q := ⟨[], [], []⟩
+  preds := []
+
+/-- The setting in blocks of ten, for its bounds, which are function `f` of the model. -/
+def shiftedStep (f : Nat) : StepCert where
+  frames := [{
+    table := .model
+    f
+    doms := [.int, .int, .int]
+    pat := .con 0 [.cell 0, .cell 1, .cell 2]
+    tree := .move (.ask ⟨0, [(-1, 2)]⟩) [
+      (List.range 10).foldr (fun (n : Nat) t => .move (.ask ⟨-(10 * n + 9 : Int), [(1, 2)]⟩) [.leaf (), t]) (.leaf ()), .leaf ()] }]
+  run := .done (.leaf (.keep [] [.cell 0, .cell 1, .cell 2] []))
+  own := restOwn
+
+/-! ### What the source reads and picks -/
+
+/-- Every pair of numbers, where no promise reads either. -/
+def wheelsHint : Hint where
+  shape := .con 0 [.cell 0, .cell 1]
+  cube := ⟨[.fin (lits 10), .fin (lits 10)], []⟩
+  q := ⟨[], [], []⟩
+  preds := []
+
+def wheelsStart : Cert Landing := .done (.leaf (.keep [] [num 1, num 0] []))
+
+def wheelsStep : StepCert where
+  frames := []
+  run := .move (.split 0) ((List.range 10).map fun a =>
+    if a = 0 then .done (.leaf (.keep [] [.cell 1, .cell 1] [])) else .move (.split 1) ((List.range 10).map fun b =>
+      .done (.leaf (.keep [] [num b, num ((a + b) % 10)] []))))
+  own := .arms [.done (.leaf (.range (.leaf ()))),
+    .done (.leaf (.live (.move (.split 0) ((List.range 10).map fun a =>
+      if a = 0 then .leaf (.pick []) else .move (.split 1) ((List.range 10).map fun _ => .leaf (.pick [])))))),
+    .done (.leaf (.inv (.case (.leaf ()))))]
+
+def drawnHint : Hint where
+  shape := .con 0 [.cell 0, .cell 1]
+  cube := ⟨[.int, .int], [⟨0, [(-1, 0)]⟩, ⟨-99, [(1, 0)]⟩, ⟨0, [(-1, 1)]⟩, ⟨-99, [(1, 1)]⟩]⟩
+  q := ⟨[], [], []⟩
+  preds := []
+
+def drawnStart : Cert Landing := .done (.leaf (.keep [] [num 0, num 0] []))
+
+def drawnLand (level : Sv) : Cert Landing := .done (.leaf (.keep [] [level, .cell 1] []))
+
+def drawnOwn : Cert (Case Own) := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))),
+  .done (.leaf (.inv (.case (.leaf ())))), .done (.leaf (.inv (.case (.leaf ()))))]
+
+/-- One case for each number that a step can pick. -/
+def drawnOne : StepCert := { frames := [], run := .any ((List.range 100).map fun n => drawnLand (num n)), own := drawnOwn }
+
+/-- One case for each block of ten of them. -/
+def drawnBlocks : StepCert where
+  frames := []
+  run := .fresh ((List.range 9).foldr
+    (fun (n : Nat) t => .move (.ask ⟨-(10 * n + 9 : Int), [(1, 2)]⟩) [drawnLand (.cell 2), t]) (drawnLand (.cell 2)))
+  own := drawnOwn
 
 /-! ### Lights: a full split of cells that are no numbers -/
 
@@ -285,6 +371,32 @@ def pausedStep : StepCert where
   frames := []
   run := .done (.leaf (.keep [] [.cell 0, .cell 1, .cell 2] [.hyp 0, .hyp 1]))
   own := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))), .done (.leaf (.inv (.hyp 0)))]
+
+/-- The step puts the predicate to the test again, light by light. No guard reads a light, so the source has no such cases. -/
+def unreadStep : StepCert := { pausedStep with
+  run := .done (.leaf (.keep [] [.cell 0, .cell 1, .cell 2] [.hyp 0, .case (.move (.split 0) [.leaf (), .leaf ()])])) }
+
+def unreadHint : Nat → Hint := pausedHint (.ite (.op .eq [.op (.proj 0) [.var 0], .lit red]) (.lit (.bool true))
+  (.op (.rel .le) [.op (.proj 2) [.var 0], int 99]))
+
+/-! ### Two numbers for each of five places -/
+
+def slots : List V := (List.range 5).map fun i => .con i []
+
+def storedHint (e : Core) (f : Nat) : Hint where
+  shape := .con 0 [.cell 0, .cell 1, .cell 2]
+  cube := ⟨[.fin slots, .int, .int], [⟨0, [(-1, 1)]⟩, ⟨-8, [(1, 1)]⟩, ⟨0, [(-1, 2)]⟩, ⟨-8, [(1, 2)]⟩]⟩
+  q := ⟨[e], [], []⟩
+  preds := [(.model, f), (.hint, 0)]
+
+def storedStart : Cert Landing := .done (.leaf (.keep [] [.val (.con 0 []), num 0, num 1] [.case (.leaf ()), .case (.leaf ())]))
+
+/-- The same with two predicates beside the promise. -/
+def twoStart : Cert Landing :=
+  .done (.leaf (.keep [] [.val (.con 0 []), num 0, num 1] [.case (.leaf ()), .case (.leaf ()), .case (.leaf ())]))
+
+def twoStep : StepCert :=
+  { pausedStep with run := .done (.leaf (.keep [] [.cell 0, .cell 1, .cell 2] [.hyp 0, .hyp 1, .hyp 2])) }
 
 /-! ### Changes to a certificate that is general -/
 

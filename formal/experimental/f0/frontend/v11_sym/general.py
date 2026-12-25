@@ -7,9 +7,9 @@ disguise is as true as any other, so the kernel accepts it, and only `auditGener
 relation. Every case below is proved from its source to a claim, and the audit reads the root.
 
 - The models of `controls/window.spock`, by the relation that the writer finds and by the disguises of
-  `controls/Window.lean`. No disguise may get credit, for the reason that is named here.
-- One list of states in the many forms of `controls/Disguise.lean`. None may get credit. The relation that the list is
-  the same as is written in those ways as well, and keeps its credit in most.
+  `controls/Window.lean`. No disguise may be called general, for the reason that is named here.
+- One list of states in the many forms of `controls/Disguise.lean`. None may be called general. The relation that the
+  list is the same as is written in those ways as well, and is general in most.
 - For each rule a proof that only this rule holds back: without the rule the audit must call it general. The rule is
   taken out of a copy of the library.
 - Roots of another form, and modules that hold more than certificates and theorems.
@@ -47,7 +47,14 @@ LISTED = "a list of values that the source does not have"
 OTHER = "a number that is not a certain one"
 LONG = "a clause about more than two parts of the state"
 UNKNOWN = "an expression that is not in the grammar"
+PLACES = "a form is cut at"
+PICKED = "a number that the source picks is taken a few values at a time"
+ONES = "the numbers that the source picks from are tried one by one"
+UNREAD = "no branch or guard of the source reads the cells"
 WAYS = dict(nested=COUNTED, points=LISTED, excluded=OTHER, table=LISTED, bits=LONG, codes=LISTED)
+
+
+PROMISE = "(context.base.invariants.headD 0)"  # the first invariant
 
 
 class Case(NamedTuple):
@@ -78,9 +85,13 @@ def resting(way: str, reason: str, rule: str = "") -> Case:
 
 
 def blocks(model: str, width: int, most: int) -> Case:
-    promise = "(context.base.invariants.headD 0)"  # the first invariant
-    return Case(model, f"blocks{width}", "enumerated", COUNTED, f"(Window.blocksHint {most} {promise})", "[]",
+    return Case(model, f"blocks{width}", "enumerated", COUNTED, f"(Window.blocksHint {most} {PROMISE})", "[]",
                 "Window.blocksStart", "[]", f"(Window.blocksStep {width} {most})", "numbers")
+
+
+def changed(model: str, name: str, reason: str, rule: str = "", **parts: str) -> Case:
+    """A certificate of its own, without frames unless it names some."""
+    return Case(model, name, "enumerated", reason, **{"frames": "[]", "subs": "[]", **parts}, rule=rule)
 
 
 def lights(model: str, reason: str, rule: str = "") -> Case:
@@ -97,7 +108,7 @@ FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS f
          Case("marks_huge", "relation", "general"), Case("resting", "relation", "general"),
          Case("dimmed_wide", "relation", "general"),
          Case("started", "relation", "enumerated", "4 starts are tried one by one", rule="starts"),
-         # These proofs are by a relation too, and the rules cost them the credit. In `lights` two flags are the whole
+         # These proofs are by a relation too, and the rules refuse them all the same. In `lights` two flags are the whole
          # state. In `filled` the guards of one step fix it. `dimmed_small` has the proof of `dimmed_wide`, but with
          # ten counts, so what is left of the state in a branch is as little as in a disguise.
          Case("lights", "relation", "enumerated", FIXED), Case("filled", "relation", "enumerated", FIXED, rule="whole"),
@@ -118,14 +129,35 @@ MADE = [
     Case("marks_small", "asked", "enumerated", "a question that nothing below it needs", step="(Window.asked step)",
          rule="idle"),
     Case("resting", "pinned", "enumerated", "Move.pin", step="(Window.pinned step)"),
+    # Blocks of five and of seven, and one form taken value by value while each number in it stays open.
+    # Three cuts or more break the rule about places as well.
+    blocks("bolted_broad", 5, 19)._replace(rule=""), blocks("bolted_broad", 7, 19),
+    blocks("bolted_broad", 20, 19)._replace(name="distance", reason=PLACES, rule="places",
+                                            step="(Window.placesStep 20 19 [6, 5, 4, 3, 2])"),
+    # Frames: one that only the starts have, and one that has more open cells than the skeleton.
+    changed("resting", "started", COUNTED, "frames", hint='(Window.restHint "nested" 3)', start='(Window.restStart "nested" 3)',
+            frames=f"[Window.pairsFrame {PROMISE}]", step='(Window.restStep "nested")'),
+    changed("resting", "shifted", COUNTED, hint="Window.lowHint", start='(Window.restStart "nested" 3)',
+            step="(Window.shiftedStep (context.base.invariants.getD 1 0))"),
+    # Cells that no promise reads, numbers that a step picks, and a split that only the hint asks for.
+    changed("wheels", "nested", COUNTED, "duties", hint="Window.wheelsHint", start="Window.wheelsStart", step="Window.wheelsStep"),
+    changed("drawn", "one", ONES, "picked", hint="Window.drawnHint", start="Window.drawnStart", step="Window.drawnOne"),
+    changed("drawn", "blocks", PICKED, hint="Window.drawnHint", start="Window.drawnStart", step="Window.drawnBlocks"),
+    changed("paused", "unread", UNREAD, "unread", hint=f"(Window.unreadHint {PROMISE})", start="Window.pausedStart",
+            step="Window.unreadStep"),
+    Case("stored", "tables", "unclassified", "several factors in one form", f"(Disguise.twoTables {PROMISE})", "[]",
+         "Window.twoStart", "[]", "Window.twoStep"),
 ]
 # Lists of hints that have one certificate: the model, the list, its start and its step.
 FORMS = ("resting", "Disguise.all", '(Window.restStart "points" 3)', '(Window.restStep "points")')
 SINGLE = [("resting", "Disguise.single", *FORMS[2:]),
-          ("paused", "(Disguise.singleOf (context.base.invariants.headD 0))", "Window.pausedStart", "Window.pausedStep")]
+          ("paused", "(Disguise.singleOf (context.base.invariants.headD 0))", "Window.pausedStart", "Window.pausedStep"),
+          ("stored", f"(Disguise.singleSum {PROMISE})", "Window.storedStart", "Window.pausedStep")]
+# Tables of numbers without a list in them. None may be called general.
+TABLES = ("stored", f"(Disguise.tables {PROMISE})", *SINGLE[-1][2:])
 EACH = 45  # hints in one module
 # The forms of the relation that the grammar does not know. They say what the list says of single numbers.
-UNCREDITED = {"relation.arms", "relation.gate"}
+REFUSED = {"relation.arms", "relation.gate"}
 # The text of each rule, by its module, and what stands there without it.
 RULES = {
     "numbers": [("SymGeneral", "(if !blocks.isEmpty then", "(if !blocks.isEmpty && false then")],
@@ -144,9 +176,20 @@ RULES = {
     "unequal": [("SymGrammar", "    | .other _ => refuse \"a number that is not a certain one\"", "    | .other _ => pure ()")],
     "declared": [("SymGrammar", "def isChosen (vs : List V) : Bool := !(", "def isChosen (vs : List V) : Bool := false && !(")],
     "parts": [("SymGrammar", "if parts.eraseDups.length + numbers > 2 then", "if false then")],
+    "factors": [("SymGrammar", "if (ts.map (·.1.natAbs)).eraseDups.length > 1 then", "if false then")],
+    "values": [("SymGrammar", "if sums.eraseDups.length > 2 then", "if sums.eraseDups.length > 2 && false then")],
+    "counted": [("SymGrammar", "let counted := if c.length > 1 then [] else", "let counted := if true then [] else")],
+    "places": [("SymGeneral", "if t.sliced > places then", "if t.sliced > places && false then")],
+    "picked": [("SymGeneral", "if ss.length > 2 && ss.any", "if false && ss.any")],
+    # The steps as a duty, and the range of each number. Either is enough for `wheels`.
+    "duties": [("SymGeneral", "let duties := duties ++ [(⟨\"steps\", none⟩, read)]", "let duties := duties"),
+               ("SymGeneral", "if c.base.bounded then\n    for i in", "if false then\n    for i in"),
+               ("SymGeneral", "else read.map (fun i => (⟨\"claim\", none⟩, [i])) ++ duties", "else duties")],
+    "frames": [("SymGeneral", "r := alone place t (r.add", "r := (fun (_ : Place) (_ : Tally) r => r) place t (r.add")],
+    "unread": [("SymGeneral", "unless unread.isEmpty do", "unless unread.isEmpty || true do")],
 }
 PINNED = "have single values in some case"
-# Without this rule the root is read all the same, and by the kernel. So it gets no credit then either.
+# Without this rule the root is read all the same, and by the kernel. So it is not general then either.
 STRANGE = [("SymGeneral", "unless strange.isEmpty do return", "unless true do return")]
 RENAMED = {"Marks": "Beads", "State": "Beads", "lo": "tail", "hi": "nose", "ordered": "sorted", "open": "stretch",
            "close": "shrink", "marks_small": "another", "MAX": "TOP"}
@@ -260,7 +303,7 @@ def judged(audits: Audits, model: Any, case: Case, libraries: dict[str, Path]) -
     found = audits.report(model, f"{module}General", module, "result")
     label = f"{case.model} {case.name}"
     need(found["verdict"] == case.verdict and any(case.reason in x for x in found["reasons"] or [""]), f"{label}: {found}")
-    need(found["credit"] == (case.verdict == "general"), f"{label}: {found}")
+    need(found["form_general"] == (case.verdict == "general"), f"{label}: {found}")
     line = f"{found['verdict']}\t{label}: {found['leaves']} leaves" + (f", {case.reason}" if case.reason else "")
     if case.rule:
         found = audits.report(model, f"{module}Without", module, "result", libraries[case.rule])
@@ -298,20 +341,25 @@ def forms(audits: Audits, models: dict[str, Any], libraries: dict[str, Path]) ->
         for mine, said in zip(parts, pool.map(lambda module, mine: audits.reports(
                 model, f"{module}General", module, [f"result{i}" for i in mine]), modules, parts)):
             verdicts.update(zip((names[i] for i in mine), said))
-    kept = {name for name, said in verdicts.items() if said["credit"]}
+    kept = {name for name, said in verdicts.items() if said["form_general"]}
     relations = {name for name in names if name.startswith("relation")}
-    need(len(names) == len(set(names)) and kept == relations - UNCREDITED, f"credit goes to {sorted(kept)}")
+    need(len(names) == len(set(names)) and kept == relations - REFUSED, f"called general: {sorted(kept)}")
     need(all(said["verdict"] in ("enumerated", "unclassified") and said["reasons"] for name, said in verdicts.items()
-             if name not in kept), "a form without credit and without a reason")
-    found.append(f"no credit\t{len(names) - len(relations)} forms of one list of states")
-    found.append(f"general\t{len(kept)} forms of the relation, and not {' or '.join(sorted(UNCREDITED))}")
+             if name not in kept), "a form that is refused without a reason")
+    found.append(f"not general\t{len(names) - len(relations)} forms of one list of states")
+    found.append(f"general\t{len(kept)} forms of the relation, and not {' or '.join(sorted(REFUSED))}")
+    model = models[TABLES[0]]
+    names, (module,) = many(audits, model, "Tables", *TABLES[1:])
+    for name, said in zip(names, audits.reports(model, "TablesGeneral", module, [f"result{i}" for i in range(len(names))])):
+        need(not said["form_general"] and said["reasons"], f"{name}: {said}")
+        found.append(f"{said['verdict']}\t{TABLES[0]} {name}: {said['reasons'][0]}")
     for model_name, *rest in SINGLE:
         model = models[model_name]
         names, (module,) = many(audits, model, "Single", *rest)
         roots = [f"result{i}" for i in range(len(names))]
         for name, root, said in zip(names, roots, audits.reports(model, "SingleGeneral", module, roots)):
             if name == "pinned":
-                need(not said["credit"] and any(PINNED in x for x in said["reasons"]), f"{name}: {said}")
+                need(not said["form_general"] and any(PINNED in x for x in said["reasons"]), f"{name}: {said}")
                 found.append(f"{said['verdict']}\t{model_name} {name}: the cells {PINNED}")
                 continue
             need(said["verdict"] == "unclassified" and len(said["reasons"]) == 1, f"{name}: {said}")
@@ -383,7 +431,7 @@ def roots(audits: Audits, model: Any) -> list[str]:
 
 
 def others(paths: dict[str, Path]) -> list[str]:
-    """Proofs of progress and of a ranking. They pass their own audits, and get no credit here. The writers of their
+    """Proofs of progress and of a ranking. They pass their own audits, and are not general here. The writers of their
     certificates are found below a proof, although no list has them."""
     check, rank = (runpy.run_path(str(HERE.parent / x)) for x in ("v11_progress/check.py", "v11_rank/rank.py"))
     paths = {**paths, "out": paths["out"] / "others"}
@@ -407,15 +455,19 @@ def others(paths: dict[str, Path]) -> list[str]:
                                        (ranking, "Proof", "result", "RankingStatementV11.Claim")):
         model.prove()
         said = audits.report(model, "OtherGeneral", module, root, needs="[]")
-        need(said["verdict"] == "unclassified" and not said["credit"] and claim in said["reasons"][0], f"{claim}: {said}")
+        need(said["verdict"] == "unclassified" and not said["form_general"] and claim in said["reasons"][0], f"{claim}: {said}")
         found.append(f"unclassified\ta proof of {claim}: is no claim whose certificates are followed")
     says = "ProgressStatementV11.Claim " + progress.statement_of().format("[] ")
     # The programs of the automatic proposer, which no library has.
     for program in ("synthesis/Probe", "auto/Request"):
         audits.lean(paths["out"], Path(program).name, (HERE / f"{program}.lean").read_text())
-    for writer in ("", "RankHint", "ProgressHint", "Probe", "Request"):
+    # A module of the proof may have any first name. These two are no part of Lean.
+    for local in ("Lake", "Lean"):
+        (progress.dir / local).mkdir()
+        audits.lean(progress.dir, f"{local}/Local", "def main : IO Unit := pure ()\n")
+    for writer in ("", "RankHint", "ProgressHint", "Probe", "Request", "Lake.Local", "Lean.Local"):
         # An older check of the audit fires first, because these writers import a search. So ask the rule itself.
-        name = f"With{writer or 'Nothing'}"
+        name = f"With{writer.replace('.', '') or 'Nothing'}"
         audits.lean(progress.dir, name, "import Settled\n" + (f"import {writer}\n" if writer else "") +
                     f"{prove['HEADER']}\ntheorem bad : {says} := _root_.settled\n")
         said = audits.lean(progress.dir, f"{name}Writers", f"import {name}\nimport SymAudit\nopen Lean\n"

@@ -14,7 +14,7 @@ import CanonicalQuote
 The kernel accepts a proof that lists the states in some form as gladly as one by a relation. This module tells them
 apart, for the audit of a root. It decides nothing about what is true.
 
-Credit is for what is recognised, and everything else is `unclassified`. A certificate is read from the proof term by the
+Only what is recognised is `general`, and everything else is `unclassified`. A certificate is read from the proof term by the
 kernel (`SymTerm`), so no code of the proof runs. The skeleton and the predicates of the hint have to be in the grammar of
 `SymGrammar`. Then the certificate is followed as the kernel follows it, and what is left of the state at each leaf is
 held against what each duty depends on.
@@ -26,7 +26,7 @@ namespace F0.V11.Sym.General
 
 This follows a certificate as `check` does. Nothing here decides whether it is accepted: the kernel has done that.
 Wherever the two could part, for example if a tree has another number of cases than its move opens, the replay stops,
-and a proof that cannot be replayed gets no credit. -/
+and the form of a proof that cannot be replayed is `unclassified`. -/
 
 structure Place where
   T : Tables
@@ -38,6 +38,8 @@ structure Place where
   chosen : Bool := false
   /-- The cases on the way here, by number, each with what takes it back. -/
   asked : List (Nat × Move × (Cube → Cube)) := []
+  /-- How many values each number of the arbitrary state has before any case. -/
+  full : List (Nat × Option Nat) := []
   /-- The predicate that is proved here, if it is just one. -/
   duty : Option (Table × Nat) := none
   what : String := ""
@@ -55,15 +57,18 @@ def codeOf : Table → Nat
   | .steps => 2
 
 /-- What a leaf leaves of the state. `fixed` are the cells with one value, as bits. `sizes` says how many values each cell
-has if the questions of the source itself are not counted, and one more than `small` stands for any larger number. -/
+has if the questions of the source itself are not counted, and one more than `small` stands for any larger number.
+`blocks` are the numbers of which it has a block. Everything is by the number of the cell, and never by its place in a list,
+because a frame may have other cells open than the skeleton. -/
 structure Rest_ where
   /-- The predicate that is proved here, if it is just one. -/
   duty : Option (Table × Nat)
   fixed : Nat
-  sizes : List Nat
+  sizes : List (Nat × Nat)
+  blocks : List Nat
   deriving BEq
 
-def Rest_.key (r : Rest_) : String := s!"{r.duty.map fun (tb, f) => (codeOf tb, f)} {r.fixed} {r.sizes}"
+def Rest_.key (r : Rest_) : String := s!"{r.duty.map fun (tb, f) => (codeOf tb, f)} {r.fixed} {r.sizes} {r.blocks}"
 
 /-- The most values of a small domain. The certificate writer splits a cell into so many cases by default. -/
 def small : Nat := 16
@@ -89,6 +94,10 @@ structure Tally where
   played : List Nat := []
   /-- Those that a guard or a branch of an action asks for. -/
   guarded : List Nat := []
+  /-- The questions of the certificate alone, by number: the form, and the number below which it is cut. -/
+  cuts : List (Nat × String × Int) := []
+  /-- The leaves with a state in them. -/
+  open_ : Nat := 0
   fresh : Nat := 0
   untraced : Nat := 0
 
@@ -208,15 +217,38 @@ def settledBy (T : Tables) (hyps : List Hyp) (c : Cube) : Walk Cube := do
 def leaf : Walk Unit := do
   modify fun t => { t with leaves := t.leaves + 1 }
 
+/-- A form without its constant and its scale, and where the question cuts it: into the numbers up to there and the rest. -/
+def cutOf (a : Atom) : Option (String × Int) :=
+  let ts := (a.ts.foldl (init := ([] : List (Nat × Int))) fun ts (b, i) =>
+    if ts.any (·.1 == i) then ts.map fun (j, c) => if i == j then (j, c + b) else (j, c) else (i, b) :: ts).filter (·.2 != 0)
+  let ts := ts.mergeSort fun x y => x.1 ≤ y.1
+  match ts with
+  | [] => none
+  | (_, b) :: _ =>
+    let g : Int := (ts.foldl (fun (g : Nat) (_, c) => Nat.gcd g c.natAbs) 0 : Nat)
+    let up := decide (0 < b)
+    some (toString (ts.map fun (i, c) => (i, if up then c / g else -c / g)),
+      if up then (-a.k).fdiv g else -((-a.k).fdiv g) - 1)
+
+/-- The cut is at the limit of a number of 64 bits. Every sum asks there whether it overflows. -/
+def atLimit (z : Int) : Bool := z == 2 ^ 63 - 1 || z == -2 ^ 63 - 1
+
 /-- How much of the state is left at the end of a branch. -/
 def ended (x : Ctx) : Walk Unit := do
   leaf
   let p ← here
-  unless p.cells.isEmpty do
-    let c ← settledBy p.T x.hyps x.cube
-    let spans ← boundsOf c
+  let c ← settledBy p.T x.hyps x.cube
+  let spans ← boundsOf c
+  if empty c spans then return
+  let { played, guarded, .. } ← get
+  let cuts := p.asked.filterMap fun (id, m, _) => match m with
+    | .ask a => if played.contains id then none else ((cutOf a).filter fun (_, z) => !atLimit z).map (id, ·)
+    | _ => none
+  modify fun t => { t with open_ := t.open_ + 1, cuts := cuts.filter (!t.cuts.contains ·) ++ t.cuts }
+  -- What a step or a start picks is a number like any other.
+  let picked := (List.range x.cube.doms.length).filter fun i => i ≥ p.root.doms.length && isCount x.cube i
+  unless picked.isEmpty && p.cells.isEmpty do
     let shut := p.cells.filter (fixed c spans)
-    let { played, guarded, .. } ← get
     -- A number that is split into its values was not asked for, even if the evaluator then reads the value.
     let given := p.asked.filter fun (id, m, _) => match m with
       | .split i => guarded.contains id && !isCount p.root (about x.cube i)
@@ -224,9 +256,16 @@ def ended (x : Ctx) : Walk Unit := do
     let own ← if given.isEmpty then pure c
       else settledBy p.T x.hyps (given.foldl (fun c (_, _, undo) => undo c) x.cube)
     let ownSpans ← boundsOf own
-    let rest : Rest_ := ⟨p.duty, shut.foldl (fun b i => b ||| (1 <<< i)) 0, p.cells.map (sizeOf_ own ownSpans small)⟩
-    unless empty c spans do modify fun t =>
-      { t with shut := t.shut.insertIfNew rest.key (rest, p.what) }
+    unless picked.isEmpty do
+      let all ← settledBy p.T x.hyps (p.asked.foldl (fun c (_, _, undo) => undo c) x.cube)
+      let allSpans ← boundsOf all
+      for i in picked do
+        let (n, k) := (widthOf all allSpans i, widthOf own ownSpans i)
+        if n != k && isBlock n k then note "a number that the source picks is taken a few values at a time"
+    let blocks := p.cells.filter fun i => isCount p.root i && isBlock ((p.full.lookup i).getD none) (widthOf own ownSpans i)
+    let rest : Rest_ := ⟨p.duty, shut.foldl (fun b i => b ||| (1 <<< i)) 0,
+      p.cells.map fun i => (i, sizeOf_ own ownSpans small i), blocks⟩
+    unless p.cells.isEmpty do modify fun t => { t with shut := t.shut.insertIfNew rest.key (rest, p.what) }
 
 /-- The cases of a move. `want` is what the evaluator asked for at this place, and `source` whether it ran the source. -/
 def cases {α} (x : Ctx) (m : Move) (want : Option Want) (source : Bool) (kids : List α) (go : Ctx → α → Walk Unit) :
@@ -272,8 +311,13 @@ def cases {α} (x : Ctx) (m : Move) (want : Option Want) (source : Bool) (kids :
     | some undo => [(id, m, undo)]
     | none => []
   if met && source then modify fun t => { t with played := id :: t.played }
+  let mut taken := 0
   for (y, kid) in ys.zip kids do
+    let before := (← get).open_
     branch_ (withReader (fun p => { p with chosen := p.chosen || ys.length > 1, asked := asked ++ p.asked }) (go y kid))
+    if (← get).open_ > before then taken := taken + 1
+  -- A question with one answer cuts nothing.
+  if taken < 2 then modify fun t => { t with cuts := t.cuts.filter (·.1 != id) }
   let idle := !met && undo.isSome && (← get).owed.any (·.id == id)
   if idle then
     modify fun t => { t with owed := t.owed.filter (·.id != id), untraced := t.untraced + 1 }
@@ -520,6 +564,7 @@ partial def action (goal : Ctx → Sv → δ → Walk Unit) (fills : Fill δ) (x
         seek true x.cube (fun c => sElements c (ev d c)) (guard := true)
         let .ok ss := sElements x.cube (ev d x.cube) | lost "a domain"
         if ss.length != kids.length then lost "another number of elements"
+        if ss.length > 2 && ss.any (· matches .val (.int _)) then note "the numbers that the source picks from are tried one by one"
         for (e, t) in ss.zip kids do branch_ (wide (ss.length > 1) (go x s m (e :: env) b t))
       | _ => lost "no domain"
     | .arms as => match t with
@@ -657,7 +702,7 @@ def reads (p : Prog) (c : Cube) (env : List Sv) (f : Nat) (args : List Core) : O
 
 /-! ## The hint -/
 
-/-- What keeps a hint from credit: what the grammar does not know, and predicates that fix all that they depend on.
+/-- What keeps the form of a hint from being general: what the grammar does not know, and predicates that fix all that they depend on.
 `slices` says what each predicate depends on. -/
 def hintReasons (source : Prog) (T : Tables) (h : Hint) (slices : List (Name_ × List Nat)) : List String × List String :=
   Id.run do
@@ -674,20 +719,35 @@ end F0.V11.Sym.General
 namespace F0.V11.Sym.General
 open SourceSem (Res Gap)
 
-/-- One frame. It has cells of its own, unless its pattern is the skeleton. -/
-def deciding (T : Tables) (h : Hint) (f : Frame) (what : String) : IO (Tally × Bool) := do
+/-- A place in the proof about an arbitrary state, with the width of each of its numbers. The hypotheses hold before any
+case, so what they leave of a number is no work of the certificate. -/
+def Place.arbitrary (p : Place) (hyps : List Hyp := []) : IO Place := do
+  let (c, done) := settle p.T hyps p.root
+  let (spans, near) := spansIn c
+  unless done && near do throw (.userError s!"{p.what}: the bounds of its cells do not settle")
+  return { p with full := p.cells.map fun i => (i, widthOf c spans i) }
+
+/-- One frame. It has cells of its own, unless its pattern is the skeleton. Then it is held against the open cells of the
+skeleton and their widths there, whatever its own cube says of them. A frame may leave out what bounds a number. -/
+def deciding (T : Tables) (h : Hint) (skeleton : Place) (f : Frame) (what : String) : IO (Tally × Bool × Place) := do
   let src := ofSource f.table
   let ev := fun (c : Cube) => match sev (T f.table) c budget [f.pat] (.call f.f [.var 0]) with
     | .ok s => if (s.known c).isSome then .ok () else (.need .stuck : Sx Unit)
     | .fault => .ok ()
     | .need w => .need w
-  let place : Place := { T, root := f.cube, cells := openCells f.cube f.pat, what }
-  unless (spansIn f.cube).2 do throw (.userError s!"{what}: the bounds of its cells do not settle")
-  let ((), t) ← ((tree ⟨f.cube, []⟩ ev src f.tree fun y _ => do seek src y.cube ev; ended y).run place).run {}
   -- The same term, cell for cell, once each cell has a value of its own.
   let name := fun (i : Nat) => V.con i []
   let names : Cube := ⟨(List.range (max f.doms.length h.cube.doms.length)).map fun i => .fin [name i], []⟩
-  return (t, names.equal f.pat h.shape)
+  let same := names.equal f.pat h.shape
+  let place ← if same then pure { skeleton with frames := [], root := f.cube, what }
+    else ({ T, root := f.cube, cells := openCells f.cube f.pat, what } : Place).arbitrary
+  let ((), t) ← ((tree ⟨f.cube, []⟩ ev src f.tree fun y _ => do seek src y.cube ev; ended y).run place).run {}
+  return (t, same, place)
+
+/-- An arbitrary state of the invariant. -/
+def skeletonOf (c : Context) (h : Hint) (frames : List Frame) : IO Place :=
+  ({ T := tables c.base.prog h, frames, root := h.room, cells := openCells h.room h.shape, what := "the skeleton" }
+    : Place).arbitrary (source c h).hyps
 
 /-- No more than a few states are left of this one. -/
 def few (c : Cube) (s : Sv) : Bool :=
@@ -871,9 +931,17 @@ structure Report where
   /-- The audit could not follow the proof, so it does not say that states are listed. -/
   lost : Bool := false
 
+/-- The most places where a certificate cuts one form by itself. A relation needs three cases, less, equal and more, and so
+two places. With more, the values of the form are taken in blocks, even if each number in it stays open. -/
+def places : Nat := 2
+
+def Tally.sliced (t : Tally) : Nat :=
+  (t.cuts.map (·.2.1)).eraseDups.foldl (fun n f => max n ((t.cuts.filter (·.2.1 == f)).map (·.2.2)).eraseDups.length) 0
+
 def Report.add (r : Report) (name : String) (t : Tally) : Report :=
   { r with
-    reasons := r.reasons ++ t.reasons.filter (!r.reasons.contains ·)
+    reasons := r.reasons ++ (if t.sliced > places then t.reasons.push s!"{name}: a form is cut at {t.sliced} places that the source does not ask for"
+      else t.reasons).filter (!r.reasons.contains ·)
     leaves := r.leaves.push (name, t.leaves)
     starts := r.starts + t.starts
     untraced := r.untraced + t.untraced }
@@ -901,16 +969,15 @@ def liveCells (flows : Nat → List Nat) (goal : List Nat) : List Nat := Id.run 
 one. A comparison leaves a number open, unless the source itself asks for the one value. So a number with one value left
 was taken value by value, however much of the rest of the state is still open. Of two cells one may be split, or no flag
 could be. -/
-def enumerates (root : Cube) (cells slice : List Nat) (r : Rest_) : List String :=
-  let size := fun i => (cells.zip r.sizes).lookup i |>.getD (small + 1)
+def enumerates (root : Cube) (slice : List Nat) (r : Rest_) : List String :=
+  -- A cell of which nothing is written down counts as known.
+  let size := fun i => (r.sizes.lookup i).getD 1
   let parts := fun i => match nth root.doms i with
     | some (.fin vs) => vs.any composite
     | _ => false
   let single := slice.filter (size · == 1)
   -- A number that is cut into blocks of a few values is as good as listed.
-  let spans := spansOf root
-  let blocks := (slice.filter (isCount root)).filter fun i =>
-    size i == 1 || size i ≤ 2 && sizeOf_ root spans small i > 2 || 4 * size i ≤ sizeOf_ root spans small i
+  let blocks := slice.filter r.blocks.contains
   (if slice.length ≥ 2 && !single.isEmpty && slice.foldl (fun n i => min (n * size i) (small + 1)) 1 ≤ small then
     [s!"leaves no more than {small} states of the cells that it depends on"] else []) ++
   (if slice.length ≥ 3 && single.length + 1 == slice.length then
@@ -931,40 +998,45 @@ def together (root : Cube) (duties : Option (List (Name_ × List Nat))) (cells :
         "which are split or asked about"]
   let some duties := duties
     | return ({ r.say ["what the claim depends on is not known"] with lost := true }, [(⟨"state", none⟩, cells)])
-  -- A claim without properties is about the steps themselves, and so about each cell that they read.
-  let duties := if duties.any (·.1.name == "claim") then duties
+  -- A claim that reads no cell is about the steps themselves, and so about each cell that they read.
+  let duties := if duties.any fun d => d.1.name == "claim" && !d.2.isEmpty then duties
     else read.map (fun i => (⟨"claim", none⟩, [i])) ++ duties
+  -- Every claim is about the steps as well: that there is one, and where it goes. That is one duty about all that the
+  -- source reads, so no cell that a branch may split is without a duty.
+  let duties := duties ++ [(⟨"steps", none⟩, read)]
   let flows := fun i => runs.flatMap fun t => t.flows.getD i []
   let slices := (duties.map fun (name, goal) =>
     let slice := (liveCells flows (goal.filter cells.contains)).filter cells.contains
     (name, cells.filter slice.contains)).eraseDups
   r := { r with live := (slices.flatMap (·.2)).eraseDups.length, slices := slices.map (·.2.length) }
-  let whole := cells.filter fun i => slices.any (·.2.contains i)
+  let whole := cells.filter fun i => slices.any fun (name, slice) => name.name != "steps" && slice.contains i
+  let moved := cells.filter fun i => slices.any fun (name, slice) => name.name == "steps" && slice.contains i
   for t in runs ++ frames do
     for (_, rest, what) in t.shut.toList do
-      if whole.length ≥ 2 && whole.all fun i => rest.fixed &&& (1 <<< i) != 0 then
-        r := r.say [s!"{what}: a branch fixes every cell that the claim depends on"]
+      for (whole, about) in [(whole, "the claim depends on"), (moved, "the steps depend on")] do
+        if whole.length ≥ 2 && whole.all fun i => rest.fixed &&& (1 <<< i) != 0 then
+          r := r.say [s!"{what}: a branch fixes every cell that {about}"]
       -- A branch in the proof of one duty is held against that duty, and one that all share against each.
       let mine := match rest.duty with
         | some d => slices.filter (·.1.is == some d)
         | none => []
       for (name, slice) in if mine.isEmpty then slices else mine do
-        for why in enumerates root cells slice rest do
+        for why in enumerates root slice rest do
           r := r.say [s!"{what}: for a duty of the {name.name}, a branch {why}"]
   return (r, slices)
 
 /-- The same for cells of their own. -/
 def alone (p : Place) (t : Tally) (r : Report) : Report :=
   r.say (t.shut.toList.flatMap fun (_, rest, what) =>
-    (enumerates p.root p.cells p.cells rest).map fun why => s!"{what}: a branch {why}")
+    (enumerates p.root p.cells rest).map fun why => s!"{what}: a branch {why}")
 
 def starting' (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing) (subs : Subs Landing)
     (what : String) (r : Report) : IO Report := do
   let T := tables c.base.prog h
   let mut r := r
   for (f, i) in frames.zipIdx do
-    let (t, _) ← deciding T h f s!"{what} frame {i}"
-    r := r.add s!"{what} frame {i}" t
+    let (t, _, place) ← deciding T h (← skeletonOf c h []) f s!"{what} frame {i}"
+    r := alone place t (r.add s!"{what} frame {i}" t)
   let t ← run { T, frames, what } (starting c h i cert subs)
   r := r.add what t
   if t.starts > 0 then r := { r with reasons := r.reasons.push s!"{what}: {t.starts} starts are tried one by one" }
@@ -976,16 +1048,15 @@ def Parts.report (p : Parts) : IO Report := do
   let T := tables c.base.prog h
   let root := h.room
   let cells := openCells root h.shape
-  unless (spansIn root).2 do throw (.userError "the bounds of the skeleton do not settle")
-  let base : Place := { T, frames := p.step.frames, root, cells }
+  let base ← skeletonOf c h p.step.frames
   let mut r : Report := { cells := cells.length }
   r ← starting' c h p.place p.frames p.start p.startSubs "start" r
   let mut whole := []
   for (f, i) in p.step.frames.zipIdx do
-    let (t, same) ← deciding T h f s!"frame {i}"
+    let (t, same, place) ← deciding T h base f s!"frame {i}"
     r := r.add s!"frame {i}" t
     if same then whole := t :: whole
-    else r := alone { base with root := f.cube, cells := openCells f.cube f.pat, what := s!"frame {i}" } t r
+    else r := alone place t r
   let own ← run { base with what := "own" } (owning c h p.step)
   let step ← run { base with what := "step" } (stepping c h p.step)
   r := (r.add "own" own).add "step" step
@@ -997,6 +1068,18 @@ def Parts.report (p : Parts) : IO Report := do
     duties := more ⟨"claim", some (.model, f)⟩ (reads (T .model) (bare root) [h.shape] f [.var 0]) duties
   for ((tb, f), i) in h.preds.zipIdx do
     duties := more ⟨s!"predicate {i}", some (tb, f)⟩ (reads (T tb) (bare root) [h.shape] f [.var 0]) duties
+  -- What the source asks for besides its promises: the ranges of its numbers, its constraints and where it may end.
+  if c.base.bounded then
+    for i in cells.filter (isCount root) do duties := more ⟨"range", none⟩ (some [[i]]) duties
+  for k in c.filters do
+    duties := more ⟨"constraints", some (.model, k.pred)⟩ (reads (T .model) (bare root) [h.shape] k.pred [.var 0]) duties
+  if c.base.deadlock then
+    if let some f := c.base.terminal then
+      duties := more ⟨"end", some (.model, f)⟩ (reads (T .model) (bare root) [h.shape] f [.var 0]) duties
+  let n := root.doms.length
+  let paired := fun (q : Prog) (f : Nat) => (reads q (twice (bare root)) [h.shape, shift n h.shape] f [.var 0, .var 1]).map
+    (·.map fun is => (is.map (· % n)).eraseDups)
+  for k in c.steps do duties := more ⟨"step constraints", none⟩ (paired (T .model) k.pred) duties
   if let some (e, h', frames, cert, subs, t) := p.edges then
     let (unknown, listed) := hintReasons e.states.base.prog (tables e.states.base.prog h') h' []
     r := (r.ask (unknown.map ("table " ++ ·))).say (listed.map ("table " ++ ·))
@@ -1004,15 +1087,11 @@ def Parts.report (p : Parts) : IO Report := do
     let edge ← run { base with what := "edge" } (edging c h e.properties t)
     r := r.add "edge" edge
     runs := edge :: runs
-    let n := root.doms.length
-    for k in e.properties do
-      let two := reads (T .steps) (twice (bare root)) [h.shape, shift n h.shape] k.pred [.var 0, .var 1]
-      duties := more ⟨"claim", none⟩ (two.map (·.map fun is => (is.map (· % n)).eraseDups)) duties
+    for k in e.properties do duties := more ⟨"claim", none⟩ (paired (T .steps) k.pred) duties
   for ((q, t), i) in p.maps.zipIdx do
     let im := t.image
-    let spec : Place :=
-      { T := fun _ => q.table, root := im.cube, cells := openCells im.cube im.shape, what := s!"image {i}" }
-    unless (spansIn im.cube).2 do throw (.userError s!"image {i}: the bounds of its cells do not settle")
+    let spec ← ({ T := fun _ => q.table, root := im.cube, cells := openCells im.cube im.shape, what := s!"image {i}" }
+      : Place).arbitrary
     r := r.ask ((Grammar.outside q.table im.shape im.cube [] []).map (s!"image {i}: " ++ ·))
     let next ← run spec (answering ⟨im.cube, []⟩ [im.shape] (.call q.next [.var 0]) im.next im.nextSubs)
     r := alone spec next (r.add s!"image {i}" next)
@@ -1040,7 +1119,7 @@ application as the checks. So they are taken from there, and not from constants 
 namespace F0.V11.Sym.General
 open Lean Meta
 
-/-- What a proof is, as far as the audit can tell. Only `general` gets credit. -/
+/-- What a proof is, as far as the audit can tell from its form. -/
 inductive Verdict where
   /-- An induction over an arbitrary state, by reviewed relations. -/
   | general
@@ -1062,18 +1141,7 @@ def Verdict.name : Verdict → String
   | .unclassified => "unclassified"
 
 /-- The modules that this one is made of. What they define is reviewed, and what a proof adds is not. -/
-def library (env : Environment) : NameSet := Id.run do
-  let mut table : NameMap (Array Name) := {}
-  for m in env.header.moduleNames, d in env.header.moduleData do table := table.insert m (d.imports.map (·.module))
-  let some i := env.getModuleIdxFor? ``Tally | return {}
-  let mut seen : NameSet := {}
-  let mut todo := [env.header.moduleNames[i.toNat]!]
-  while let m :: rest := todo do
-    todo := rest
-    if seen.contains m then continue
-    seen := seen.insert m
-    todo := ((table.find? m).getD #[]).toList ++ todo
-  return seen
+def library (env : Environment) : NameSet := madeOf env ``Tally
 
 def reviewed (env : Environment) (lib : NameSet) (n : Name) : Bool := match env.getModuleIdxFor? n with
   | some i => lib.contains env.header.moduleNames[i.toNat]!
@@ -1121,7 +1189,7 @@ so that nobody has to think about what it could do. -/
 def strange (env : Environment) (lib : NameSet) : Array String := Id.run do
   let mut out := #[]
   for m in env.header.moduleNames, d in env.header.moduleData do
-    if lib.contains m || [`Init, `Std, `Lean].contains m.getRoot then continue
+    if lib.contains m then continue
     for (n, entries) in d.entries do
       let n := privateToUserName n
       unless entries.isEmpty || bookkeeping.contains n do out := out.push s!"{m} has entries of {n}"
@@ -1183,7 +1251,7 @@ end
 
 def Report.json (r : Report) (v : Verdict) (reasons : Array String) : Json :=
   let leaves : Nat := r.leaves.foldl (fun n (_, k) => n + k) 0
-  .mkObj [("verdict", v.name), ("credit", v == .general), ("reasons", toJson reasons), ("leaves", toJson leaves),
+  .mkObj [("verdict", v.name), ("form_general", v == .general), ("reasons", toJson reasons), ("leaves", toJson leaves),
     ("runs", .mkObj (r.leaves.toList.map fun (name, k) => (name, toJson k))), ("cells", r.cells), ("live", r.live),
     ("starts", r.starts)]
 
@@ -1194,8 +1262,9 @@ open Lean F0029.B0.V1.Inventory
 /-! ## Is the proof general?
 
 The kernel says that the claim holds. This says how it was proved, which the claim leaves open. A proof that lists the
-states in some form is as true as any other, but it says nothing about a larger model. So it keeps its verdict and gets
-no credit as a general proof. Whatever the rules do not cover gets none either.
+states in some form is as true as any other, but it says nothing about a larger model. So it keeps its verdict, and
+`form_general` is false. It is false as well for whatever the rules do not cover. The answer is about the form alone: who wrote the hint is
+not asked, and `form_general` is no credit for anything.
 
 No rule looks at the name of a model, a file or a digest. -/
 
@@ -1207,7 +1276,7 @@ def finiteProofs : List Name := closures ++
    `F0.V11.Handle.safeHC, `F0.V11.Tree.safeS, `F0.V11.Tree.safeSC, `F0.V11.Tree.safeR,
    `F0.V11.Tree.safeRC, `F0.V11.Clean, `F0.V11.CleanC, `F0.V11.startsC]
 
-/-- The claims whose certificates are followed. Any other claim gets no credit, and so does one that is added later.
+/-- The claims whose certificates are followed. Any other claim is `unclassified`, and so is one that is added later.
 Progress and rankings are among them: they rest on a region, a rank and a helper as well, which can list states like an
 invariant can, and nothing here looks at those. -/
 def followed : List Name := [`SourceStatementV11.Claim, `StepStatementV11.Claim, `RefineStatementV11.Claim]

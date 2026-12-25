@@ -66,17 +66,18 @@ and a proof that needs a hint, a template or a setting of its own does not count
 
 A certificate can go through the states of a model and still pass every check above, because the claim is true.
 `auditGeneral` reads an audited root and prints one line of JSON after the word GENERALITY. It is experimental: no gate
-and no table reads it. It changes no verdict about the claim, it only says whether the proof earns credit as a general one.
+and no table reads it. It classifies the form of a proof and nothing else. It changes no verdict about the claim, and it is
+no credit: a coverage count also has to know where the proof came from, which nothing here looks at. In the JSON
+`form_general` is true for the verdict `general` and false for every other.
 
 | Verdict | Meaning |
 |---|---|
-| `general` | Every part of the proof is of a form that the audit knows, and no rule objects. The only verdict with credit. **It does not mean automatic**: the audit does not know who wrote the hint, and a hint or a template written by hand can be general |
+| `general` | Every part of the proof is of a form that the audit knows, and no rule objects. **It does not mean automatic**: the audit does not know who wrote the hint, and a hint or a template written by hand can be general |
 | `enumerated` | At least one rule finds that the proof goes through the states. `reasons` lists them |
 | `mixed`, `finite` | A duty, or the whole claim, is proved by a list of states or orbits |
 | `unclassified` | Something is not known to be good: a predicate outside the grammar, a module with more than a proof in it, a claim that is not covered, bounds that do not settle, or a proof that the audit cannot follow |
 
-Credit is for what is recognised. A new disguise does not have to be found first, because a form that nobody has thought of
-is `unclassified`.
+Only what is recognised is `general`. A form that nobody has thought of is `unclassified`.
 
 Only the claims of `SourceStatementV11`, `StepStatementV11` and `RefineStatementV11` can be `general`. Progress and rankings
 rest on a region, a rank and a helper as well. Those can list states like an invariant can, and nothing here looks at
@@ -103,8 +104,11 @@ go the same way. A predicate is known if all of this holds:
 - A clause has at most one comparison of numbers and speaks of at most two parts of the state. A complete family (the cells
   that differ only in their key) counts as one part under `exists` and in a count.
 - No number is only said not to be a constant.
-- At most one part of the state has a single value in all states, and no number has a single value in a case of another part.
-  The equations are solved together, so it does not matter how they are written.
+- The factors of a form have one size, and each cell that is no number adds one of two numbers to it. So a sum of conditions
+  is a count and not a table.
+- At most one part of the state has a single value in all states, and no number has a single value or a block of a few in a
+  case of another part. A sum that counts a flag is looked at for each value of the flag. The equations are solved
+  together, so it does not matter how they are written.
 
 What costs too much to check is unknown as well.
 
@@ -115,28 +119,42 @@ What costs too much to check is unknown as well.
 - A branch must not fix every cell that the claim depends on. For each duty (a conjunct of a promise, or of a predicate)
   it must also leave more than 16 states of the cells that this duty depends on, and more than one cell if there are
   three or more. Dependence goes backwards over what the steps change, so a counter that has nothing to do with a duty
-  does not hide that the rest is enumerated. A number may not be taken one value or a small block of values at a time.
+  does not hide that the rest is enumerated.
+- What the source asks for besides its promises is a duty too: the range of each number, the constraints, where a run may
+  end, and the steps themselves, which depend on all that the source reads. So no cell that is split is without a duty.
+- A number may not be taken in blocks. A block is at most a third of the values that the number can have, and any finite part
+  of a number without a bound. However a range is cut into three parts or more, one of them is a block. This goes for the
+  numbers that a step or a start picks as well. A form of several cells may be cut at two places, for less, equal and more.
+- Every frame is held to the same rules, those of the starts too.
 - A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
 
 ### What it costs and what it misses
 
-The rules cannot always tell a relation from an enumeration, and then they refuse. This costs relational proofs their
-credit: of models with a small state, of models where one step fixes the state by its guards, of promises about two or more
+The rules cannot always tell a relation from an enumeration, and then they refuse. This hits relational proofs too: of models with a small state, of models where one step fixes the state by its guards, of promises about two or more
 flags and one other cell where the proof looks at all the flags (`lights`, `filled`, `dimmed_small` and `signs` of
 `controls/window.spock`), and of invariants with wide clauses, such as "if this process is here and that one there, then
 one of these numbers is smaller". No rule may be widened for the sake of one model.
 
-What the rules do not find: flags that are enumerated while two or more other cells of the same duty stay open, a list of
-the values of one pair of flags (over two flags every relation is such a list), a list that the source itself declares, and
-who wrote the hint. `leaves` and `live` in the report are for a reviewer. No rule reads them.
+Known limits, which are so by design. Nobody has shown that a certificate cannot reach them:
+
+- **The threshold is 16.** A branch is refused if it leaves at most `small = 16` states of what a duty depends on. Flags that are
+  enumerated while two or more other cells of the same duty stay open are not found.
+- **Lists of the source.** A list or table that the source has in its own text is allowed in a predicate.
+- **Clauses of two parts.** A clause about more than two parts of the state is refused, also where it is a relation. Within two
+  parts, a list of the values of one pair of flags passes, since every relation over two flags is such a list. So does an
+  equation between two numbers for each value of a flag.
+- **Two blocks.** A number that is cut once, into two parts of more than a third each, and a form that is cut at two places.
+- **The author.** Whether a person or a program wrote the hint.
+
+`leaves` and `live` in the report are for a reviewer. No rule reads them.
 
 `just general` proves disguised certificates to a claim. Among them is one list of states in several hundred forms
-(`controls/Disguise.lean`), and none may get credit, while the relation that the list is the same as keeps its credit in most
+(`controls/Disguise.lean`), and none may be called general, while the relation that the list is the same as is general in most
 of those forms. It takes each rule out in turn to show that it is needed.
 
 `auditSym` finds a writer below a root without a list: it is a module that has a program (`main`, or a function from the
 words of a command line to `IO`), or whose name ends like that of a writer (`Hint`, `Search`, `Propose`, `Proposer`,
-`Writer`). A module that proposes something, is no program and has another name is not found.
+`Writer`). Only the modules that the audit itself is made of are left out, and none for its name. A module that proposes something, is no program and has another name is not found.
 
 ## Marks: counting without states
 

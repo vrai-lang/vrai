@@ -396,6 +396,16 @@ model bolted_long {
     deadlock = false;
 }
 
+// Enough marks for blocks of five of the same size.
+model bolted_broad {
+    const MAX = 19;
+    const LOW = 0;
+    init = Bolted::init;
+    next = Bolted::next;
+    invariants = [Bolted::ordered, Bolted::counted];
+    deadlock = false;
+}
+
 // The marks start again once both are at the end. The guards of that step alone fix the whole state.
 struct Filled {
     lo: Int,
@@ -681,5 +691,100 @@ model dimmed_wide {
     init = Dimmed::init;
     next = Dimmed::next;
     invariants = [Dimmed::dim];
+    deadlock = false;
+}
+
+type Slot = | Hall | Loft | Shed | Yard | Barn
+
+// Two numbers and where they were read. It stays as it is, so only the predicate can list anything.
+struct Stored {
+    slot: Slot,
+    x: Int,
+    y: Int,
+}
+
+impl Stored {
+    action init() -> Stored {
+        Stored { slot: Hall, x: 0, y: 1 }
+    }
+
+    action rest(self) -> Stored {
+        Self { ..self, x: self.x }
+    }
+
+    fn low(self) -> Bool {
+        0 <= self.x && self.x <= 8 && 0 <= self.y && self.y <= 8
+    }
+}
+
+model stored {
+    const MAX = 0;
+    const LOW = 0;
+    init = Stored::init;
+    next = Stored::rest;
+    invariants = [Stored::low];
+    deadlock = false;
+}
+
+// The promise reads nothing. The proof still owes that a step exists and that the numbers stay in their ranges.
+struct Wheels {
+    x: 0..=9,
+    y: 0..=9,
+}
+
+impl Wheels {
+    action init() -> Wheels {
+        Wheels { x: 1, y: 0 }
+    }
+
+    action turn(self) -> Wheels {
+        Wheels { x: self.y, y: (self.x + self.y) % 10 }
+    }
+
+    fn fine(self) -> Bool {
+        true
+    }
+}
+
+model wheels {
+    const MAX = 0;
+    const LOW = 0;
+    init = Wheels::init;
+    next = Wheels::turn;
+    invariants = [Wheels::fine];
+    deadlock = true;
+}
+
+// Each step picks a new level.
+struct Drawn {
+    level: Int,
+    spare: Int,
+}
+
+impl Drawn {
+    action init() -> Drawn {
+        Drawn { level: 0, spare: 0 }
+    }
+
+    action draw(self) -> Drawn {
+        let level = one_of(0..=99);
+        Drawn { level, spare: self.spare }
+    }
+
+    fn low(self) -> Bool {
+        0 <= self.level && self.level <= 99
+    }
+
+    fn little(self) -> Bool {
+        0 <= self.spare && self.spare <= 99
+    }
+}
+
+model drawn {
+    const MAX = 0;
+    const LOW = 0;
+    init = Drawn::init;
+    next = Drawn::draw;
+    invariants = [Drawn::low, Drawn::little];
     deadlock = false;
 }

@@ -143,17 +143,28 @@ def isCount (root : Cube) (i : Nat) : Bool := match nth root.doms i with
   | some .int => true
   | _ => false
 
-/-- How many values the cube leaves this cell. Every number above `most` is given as the next one. -/
-def sizeOf_ (c : Cube) (spans : Array Span) (most : Nat) (i : Nat) : Nat :=
+/-- How many values the cube leaves this cell, if there is a bound. -/
+def widthOf (c : Cube) (spans : Array Span) (i : Nat) : Option Nat :=
   let (lo, hi) := spans[i]?.getD (none, none)
   let inside := fun (v : V) => !isNumber v || (lo.all (fun a => decide (a ≤ num v)) && hi.all (fun b => decide (num v ≤ b)))
-  let n := match nth c.doms i with
-    | some (.fin vs) => (vs.filter inside).length
-    | some .int => match lo, hi with
-      | some a, some b => (b - a + 1).toNat
-      | _, _ => most + 1
-    | some .any => most + 1
-    | some (.mark ..) | none => 1
-  min n (most + 1)
+  match nth c.doms i with
+  | some (.fin vs) => some (vs.filter inside).length
+  | some .int => match lo, hi with
+    | some a, some b => some (b - a + 1).toNat
+    | _, _ => none
+  | some .any => none
+  | some (.mark ..) | none => some 1
+
+/-- The same, with every number above `most` given as the next one. -/
+def sizeOf_ (c : Cube) (spans : Array Span) (most : Nat) (i : Nat) : Nat :=
+  ((widthOf c spans i).map (min · (most + 1))).getD (most + 1)
+
+/-- A case that has `here` of the `all` values of a number has a block of them: at most a third, or one or two of more.
+However a range is cut into three parts or more, whatever their sizes, one of them is such a block. A number without
+a bound has infinitely many blocks of any size. -/
+def isBlock (all here : Option Nat) : Bool := match all, here with
+  | _, none => false
+  | none, some _ => true
+  | some n, some k => decide (k ≤ 1) || decide (k ≤ 2) && decide (n > 2) || decide (3 * k ≤ n)
 
 end F0.V11.Sym.General

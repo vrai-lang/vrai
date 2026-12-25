@@ -1,7 +1,7 @@
 import Window
 
 /-!
-One list of states, written in many ways. `general.py` proves `resting` by each of them, and none may get credit.
+One list of states, written in many ways. `general.py` proves `resting` by each of them, and none may be called general.
 
 The states are the pairs of marks from 0 to 3 of which the lower one is first. In `resting` the state stays the same, so
 whatever holds at the start is an invariant, and a proof by a predicate needs no more than the predicate. What is asked is
@@ -89,7 +89,7 @@ def forms : List (String × Form) :=
     ("blocks_any", fun d => [(0, 0), (0, 1), (1, 1)].foldr (fun ((a, b) : Int × Int) e => either
       (both (both (ge (lo d) (int (2 * a))) (le (lo d) (int (2 * a + 1)))) (both (ge (hi d) (int (2 * b))) (le (hi d) (int (2 * b + 1))))) e) off) ]
 
-/-- The relation that the list is the same as. It gets credit in every form in which no state is listed. -/
+/-- The relation that the list is the same as. It is general in every form in which no state is listed. -/
 def relation : Form := fun d => le (lo d) (hi d)
 
 /-- A predicate that calls it, and what comes after it in the table. The first number is the place of the call. -/
@@ -141,7 +141,7 @@ What only one rule of the grammar holds back, by the name of the rule. -/
 
 def single : List (String × Hint) := [
   ("pinned", fun d => both (eq (lo d) (int 0)) (eq (hi d) (int 3))),
-  ("compared", fun d => either (le (lo d) (int 1)) (le (part 2 d) (int 50))),
+  ("compared", fun d => either (le (lo d) (int 2)) (le (part 2 d) (int 50))),
   ("unequal", fun d => .op .ne [lo d, int 2])].map fun (name, f) => (name, hintOf f [])
 
 /-- The same for two lights that are not green at once. `f` is the promise. -/
@@ -153,5 +153,42 @@ def singleOf (f : Nat) : List (String × Hint) := [
     (either (le (part 2 0) (int 50)) (eq (hi 0) (.lit Window.red)))),
   ("parts", either (eq (lo 0) (.lit Window.red)) (either (eq (hi 0) (.lit Window.red)) (le (part 2 0) (int 50))))].map
     fun (name, e) => (name, Window.pausedHint (both e (le (part 2 0) (int 99))) f)
+
+/-! ### Tables without a list
+
+A sum of conditions on the place is a table of numbers: the state is known once the place is. -/
+
+def at_ (ks : List Nat) : Core := ks.foldr (fun k e => either (eq (part 0 0) (.lit (.con k []))) e) off
+def one (ks : List Nat) : Core := .ite (at_ ks) (int 1) (int 0)
+def sum (xs : List Core) : Core := xs.foldr add (int 0)
+def x : Core := part 1 0
+def y : Core := part 2 0
+
+def tableX : Core := eq x (sum [mul (int 2) (one [1]), mul (int 5) (one [2]), mul (int 7) (one [3]), mul (int 8) (one [4])])
+def tableY : Core := eq y (sum [one [0], mul (int 4) (one [1]), mul (int 3) (one [2]), mul (int 8) (one [3])])
+
+/-- The five states `(0, 0, 1)`, `(1, 2, 4)`, `(2, 5, 3)`, `(3, 7, 8)` and `(4, 8, 0)`, as two predicates. Each has a harmless
+bound of the other number, so that neither fixes all that it speaks of. -/
+def twoTables (f : Nat) : Hint :=
+  { Window.storedHint off f with
+    q := ⟨[both tableX (le y (int 8)), both tableY (le x (int 8))], [], []⟩
+    preds := [(.model, f), (.hint, 0), (.hint, 1)] }
+
+/-- `f` is the promise. Each has the same harmless bound. -/
+def tables (f : Nat) : List (String × Hint) := [
+  ("table_weights", tableX),
+  -- The same numbers, each as a sum of ones.
+  ("table_ones", eq x (sum [one [1, 2, 3, 4], one [2, 3, 4], one [3, 4], one [4]])),
+  ("table_most", le x (sum [one [1, 2, 3, 4], one [2, 3, 4], one [3, 4], one [4]])),
+  ("table_two", eq x (.ite (at_ [1]) (int 8) (int 0))),
+  ("table_blocks", both (either (at_ [0, 1]) (both (ge x (int 3)) (le x (int 5)))) (either (at_ [2, 3, 4]) (le x (int 2)))),
+  ("table_turned", both (eq (add x y) (add (int 1) (mul (int 4) (one [1])))) (eq (sub y x) (add (int 1) (mul (int 2) (one [2])))))].map
+    fun (name, e) => (name, Window.storedHint (both e (le y (int 8))) f)
+
+/-- What only one rule about sums holds back. -/
+def singleSum (f : Nat) : List (String × Hint) := [
+  ("factors", le (mul (int 2) x) (add y (int 3))),
+  ("values", le x (add (int 3) (add (one [1]) (one [1, 2])))),
+  ("counted", both (eq x (one [1])) (le y (int 8)))].map fun (name, e) => (name, Window.storedHint e f)
 
 end Disguise
