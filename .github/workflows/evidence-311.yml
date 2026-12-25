@@ -1,0 +1,39 @@
+# Disposable evidence for PR 311. Never merge this branch.
+name: MultiPaxos commit notice evidence
+on:
+  push:
+    branches: [evidence/311-multi-paxos]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      - name: only this workflow differs from the PR head
+        run: |
+          test "$(git rev-parse HEAD^)" = ad79c3b5093e371f247900c33eadeac3294a16b7
+          test "$(git diff --no-ext-diff --name-only HEAD^ HEAD)" = .github/workflows/evidence-311.yml
+          free -g
+      - name: build
+        working-directory: spock
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 build --release --locked -p spock-cli
+      - name: regression
+        working-directory: research/settle40-model
+        run: |
+          set -o pipefail
+          /usr/bin/time -v just regression-hosted "$GITHUB_WORKSPACE/spock/target/release/spock" "$RUNNER_TEMP/regression" 2>&1 | tee "$RUNNER_TEMP/regression.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: multi-paxos-regression
+          path: |
+            ${{ runner.temp }}/regression
+            ${{ runner.temp }}/regression.log
