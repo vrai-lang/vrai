@@ -30,9 +30,9 @@ open F0.Loading (Pending)
 
 /-- What the reader makes of the graphs of a family, up to the run of `init`. -/
 def ReadsAs (g : Graph) (m T : String) (P : Nat → Program) (K : Nat → List Constraint) (init : Nat) : Prop :=
-  ∀ ls : List Ident, fresh g T ls = true → ∀ limit, budgetSet ≤ limit → ls.length ≤ limit →
+  ∀ ls : List Ident, fresh g T ls = true →
     ∀ vs, run (P ls.length).prog budget [] (.call init []) = .done vs false → vs.isEmpty = false →
-      readUpTo limit (withAtoms g m T ls) m = .ok ⟨{ P ls.length with starts := compact vs }, K ls.length⟩
+      readC (withAtoms g m T ls) m = .ok ⟨{ P ls.length with starts := compact vs }, K ls.length⟩
 
 /-- The source is described in the same way at every size. -/
 def DescribedAs (g : Graph) (m T : String) (scope : Scope) (constraints : List Setting) (pending : List Pending)
@@ -89,11 +89,11 @@ theorem family_claim {g m T P K init scope ks pending coverage dl} (v : varies g
       exact ⟨old, e, v⟩
     · cases v
   every := by
-    rintro N some ls rfl free limit today small
+    rintro N some ls rfl free
     obtain ⟨vs, start, nonempty, ok⟩ := safe _ some
     obtain ⟨d, rfl⟩ := described ls
     obtain ⟨plan, fs, d, covered⟩ := describes_of d
-    refine ⟨plan, fs, d, _, ⟨reads ls free limit today small vs start nonempty, ?_⟩, deadlock _, ok⟩
+    refine ⟨plan, fs, d, _, ⟨reads ls free vs start nonempty, ?_⟩, deadlock _, ok⟩
     exact (covers _).trans covered.symm
 
 /-- A program with the states that it starts in. -/
@@ -101,14 +101,14 @@ abbrev startsWith (p : Program) (vs : List V) : Program := { p with starts := vs
 
 /-- At the size of the source this is about today's reader and the graph as it is. -/
 theorem today_of {g m T P K init old vs} (v : varies g m T = true) (is : domains g m T = [old])
-    (reads : ReadsAs g m T P K init) (small : Nat.ble old.length budgetSet = true)
+    (reads : ReadsAs g m T P K init)
     (start : run (P old.length).prog budget [] (.call init []) = .done vs false) (some : vs.isEmpty = false) :
     readC g m = .ok ⟨{ P old.length with starts := compact vs }, K old.length⟩ := by
   unfold varies at v
   rw [is] at v
   simp only [Bool.and_eq_true] at v
-  have r := reads old v.2 budgetSet (Nat.le_refl _) (Nat.ble_eq.mp small) vs start some
-  rwa [readUpTo_budget, withAtoms_self is] at r
+  have r := reads old v.2 vs start some
+  rwa [withAtoms_self is] at r
 
 /-! ## The command -/
 
@@ -156,7 +156,7 @@ def partsOf (g : Graph) (m : String) : MetaM Parts := do
   let rows ← ofM "constructors" (rows env)
   let defs ← ofM "constructors" (defsOf env)
   let (program, init, more) ← ofLoad "functions" <|
-    front (link env) (fun d => (erase defs depth (.data d), holdsRange defs 64 [] (.data d)))
+    front (link env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
       plan (filters.map fun f => (f.kind, f.name)) es env defs
   pure { plan, filters, all, model, env, rows, defs, program, init, more }
 
@@ -286,7 +286,7 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
   let readsAs := mkAppN (mkConst ``ReadsAs) #[graph, mE, tE, program, constraints, start]
   let some target ← unfoldDefinition? readsAs | throwError "ReadsAs"
   let proof ← forallTelescope target.headBeta fun xs _ => do
-    let #[ls, free, limit, today, small, vs, run_, some_] := xs | throwError "ReadsAs"
+    let #[ls, free, vs, run_, some_] := xs | throwError "ReadsAs"
     let named ← mkAppM ``fresh_names #[free]
     let N ← mkAppM ``List.length #[ls]
     let g' ← mkAppM ``withAtoms #[graph, mE, tE, ls]
@@ -304,11 +304,11 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
     let ds ← value "declarations" (← mkAppM ``declsOf #[was[5]!, was[6]!])
     let env ← value "names" (← mkAppM ``unreserved #[← mkAppM ``envOf #[now[5]!, ds], ← mkListLit (mkConst ``String) []])
     let (P, K) := (mkApp program N, mkApp constraints N)
-    let known : List (Name × Lean.Expr) := [(`limit, limit), (`g, g'), (`m, mE), (`plan, now[0]!), (`fs, now[1]!),
+    let known : List (Name × Lean.Expr) := [(`g, g'), (`m, mE), (`plan, now[0]!), (`fs, now[1]!),
       (`x, now[2]!), (`all, now[3]!), (`model, now[4]!), (`ds, ds), (`env, env), (`T, tE), (`d, mkRawNatLit d), (`ls, labels), (`N, N),
       (`R, toExpr old.rows), (`row, toExpr row), (`defs, toExpr old.defs), (`p, P), (`init, start), (`more, toExpr new.more), (`vs, vs),
       (`ks, K), (`distinct_, ← mkAppM ``And.left #[named]), (`free, ← mkAppM ``And.right #[named]),
-      (`count, ← mkAppM ``count_names #[ls]), (`today, today), (`small, small), (`start, run_), (`some_, some_)]
+      (`count, ← mkAppM ``count_names #[ls]), (`start, run_), (`some_, some_)]
     mkLambdaFVars xs (← fill ``read_atoms known)
   declare (ns ++ `reads) readsAs proof true
   -- Today's reader, at the size of the source.

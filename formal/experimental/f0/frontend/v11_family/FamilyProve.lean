@@ -208,14 +208,15 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck]) (toExpr (some b)))
   let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, mkRawNatLit b, bounded, checked]
   declare (ns ++ `safe) (← safeGoal P K init) safe true
+  -- How it is proved. The kernel has just checked that `bound` gives this number.
+  logInfo m!"cutoff-enumeration (bound={b})"
   -- The claims.
   let claimed := mkApp (mkConst (ns ++ `claimed)) (mkConst (ns ++ `safe))
   declare (ns ++ `every) (← inferType claimed) claimed true
   let [own] := domains g m T | throwError "atoms"
   let graph := mkConst (ns ++ `graph)
   let is ← evaluated (← mkEq (← mkAppM ``domains #[graph, toExpr m, toExpr T]) (toExpr [own]))
-  let small ← evaluated (← mkEq (← mkAppM ``Nat.ble #[← mkAppM ``List.length #[toExpr own], mkConst ``budgetSet]) (mkConst ``Bool.true))
-  let source ← mkAppM ``at_source #[mkConst (ns ++ `every), is, ← mkAppM ``Nat.le_of_ble_eq_true #[small]]
+  let source ← mkAppM ``at_source #[mkConst (ns ++ `every), is]
   declare (ns ++ `source) (← inferType source) source true
 
 end F0.V11.Family

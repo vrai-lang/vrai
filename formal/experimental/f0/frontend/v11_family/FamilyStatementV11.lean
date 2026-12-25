@@ -1,4 +1,3 @@
-import V11Wide
 import SourceStatementV11
 
 /-!
@@ -9,12 +8,9 @@ that a model gives to an abstract type. `FamilyClaim g m T` says the same of eve
 `g` only in the atoms that model `m` gives to `T`: any positive number of them, under any names that
 are free in the source. The number is a variable of the statement, and nothing in it is bounded.
 
-It is a claim beside `Claim` and no change to it. Two things differ:
-
-- The reader is `readUpTo limit`, for every `limit` from the size of the type and today's 4,096 up.
-  With today's limit it is `readC` (`readUpTo_budget`). So for up to 4,096 atoms a family claim gives
-  `Claim` itself (`at_size`), also on the source as it was written (`at_source`).
-- It says whether deadlock is checked. `Claim` leaves that to the source.
+It is a claim beside `Claim` and no change to it. The reader is the same `readC`. So a family claim gives `Claim` itself for every
+number of atoms (`at_size`), also on the source as it was written (`at_source`). It says one thing more, whether deadlock
+is checked. `Claim` leaves that to the source.
 
 That a model loads at every size is part of what is claimed, and no premise. `exists_fresh` shows that every size has a graph.
 -/
@@ -71,14 +67,14 @@ def fresh (g : Graph) (T : String) (ls : List Ident) : Bool :=
 /-! ## The claim -/
 
 /-- The model loads, it checks deadlock or not as stated, and no reachable state fails or has a gap. -/
-def SafeUpTo (limit : Nat) (g : Graph) (m : String) (scope : F0.Canonical.Coverage) (deadlock : Bool) : Prop :=
-  ∃ c, (readUpTo limit g m = .ok c ∧ c.base.scope = scope) ∧ c.base.deadlock = deadlock ∧ c.Safe
+def SafeWith (g : Graph) (m : String) (scope : F0.Canonical.Coverage) (deadlock : Bool) : Prop :=
+  ∃ c, (readC g m = .ok c ∧ c.base.scope = scope) ∧ c.base.deadlock = deadlock ∧ c.Safe
 
-/-- `Claim` for safety, read with this limit. -/
-def ClaimUpTo (limit : Nat) (g : Graph) (m : String) (scope : Scope) (constraints : List Setting)
+/-- `Claim` for safety, and whether deadlock is checked. -/
+def ClaimWith (g : Graph) (m : String) (scope : Scope) (constraints : List Setting)
     (pending : List Pending) (deadlock : Bool) : Prop :=
   ∃ plan filters, Describes g m scope constraints pending plan filters ∧
-    SafeUpTo limit g m (coverageOf plan) deadlock
+    SafeWith g m (coverageOf plan) deadlock
 
 /-- Model `m` is safe for every positive number of elements of `T`. The source gives `T` its atoms
 exactly once, and the source as written is one of the graphs. -/
@@ -86,22 +82,20 @@ structure FamilyClaim (g : Graph) (m T : String) (scope : Scope) (constraints : 
     (pending : List Pending) (deadlock : Bool) : Prop where
   varies : ∃ old, domains g m T = [old] ∧ old ≠ [] ∧ fresh g T old = true
   every : ∀ N, 0 < N → ∀ ls : List Ident, ls.length = N → fresh g T ls = true →
-    ∀ limit, budgetSet ≤ limit → N ≤ limit →
-      ClaimUpTo limit (withAtoms g m T ls) m scope constraints pending deadlock
+    ClaimWith (withAtoms g m T ls) m scope constraints pending deadlock
 
 /-! ## What it gives for one size -/
 
-theorem claim_budget {g m scope ks pending dl} (h : ClaimUpTo budgetSet g m scope ks pending dl) :
+theorem claim_of {g m scope ks pending dl} (h : ClaimWith g m scope ks pending dl) :
     Claim g m scope ks pending .safe := by
   obtain ⟨plan, fs, d, c, ⟨r, s⟩, _, safe⟩ := h
-  rw [readUpTo_budget] at r
   exact ⟨plan, fs, d, c, ⟨r, s⟩, safe⟩
 
-/-- For up to 4,096 atoms, today's claim. -/
+/-- For any number of atoms, today's claim. -/
 theorem at_size {g m T scope ks pending dl} (h : FamilyClaim g m T scope ks pending dl)
-    (ls : List Ident) (some : ls ≠ []) (free : fresh g T ls = true) (small : ls.length ≤ budgetSet) :
+    (ls : List Ident) (some : ls ≠ []) (free : fresh g T ls = true) :
     Claim (withAtoms g m T ls) m scope ks pending .safe :=
-  claim_budget (h.every _ (List.length_pos_iff.mpr some) ls rfl free _ (Nat.le_refl _) small)
+  claim_of (h.every _ (List.length_pos_iff.mpr some) ls rfl free)
 
 private theorem map_id' {α} {f : α → α} : ∀ {xs : List α}, (∀ x ∈ xs, f x = x) → xs.map f = xs
   | [], _ => rfl
@@ -144,10 +138,10 @@ theorem withAtoms_self {g m T old} (h : domains g m T = [old]) : withAtoms g m T
 
 /-- And so today's claim about the source as it is written. -/
 theorem at_source {g m T scope ks pending dl old} (h : FamilyClaim g m T scope ks pending dl)
-    (is : domains g m T = [old]) (small : old.length ≤ budgetSet) : Claim g m scope ks pending .safe := by
+    (is : domains g m T = [old]) : Claim g m scope ks pending .safe := by
   obtain ⟨old', d, some, free⟩ := h.varies
   cases List.cons.inj (d.symm.trans is) |>.1
-  have := at_size h old some free small
+  have := at_size h old some free
   rwa [withAtoms_self is] at this
 
 /-! ## No size is left out -/

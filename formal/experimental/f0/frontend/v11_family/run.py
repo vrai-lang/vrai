@@ -4,7 +4,8 @@
 
 BUILD holds the library that `just build` makes, and OUT must not exist yet. A request names a source, a model, the type that varies
 and the numbers of its elements. These are all numbers from 1 up, and no other domain is accepted: an upper bound would be another
-claim. Nothing else about a model is given to Lean, and the source is not changed. A request ends as `safe` or as `open`, with the reason.
+claim. Nothing else about a model is given to Lean, and the source is not changed. A request ends as `safe`, with the method and its
+bound, or as `open`, with the reason.
 
 Without a request, every row of targets.tsv runs, and then the controls. Its other columns say what must come out: `safe`, or `read`
 if only the reader's part is proved, and whether the claim covers deadlock. The source is the pinned one of the census. If it has
@@ -23,7 +24,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
-MODULES = ("WideAbstract V11Wide FamilyStatementV11 FamilyReader FamilyLoad FamilyBridge FamilyRead FamilyShape FamilyExpr "
+MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyBridge FamilyRead FamilyShape FamilyExpr "
            "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak").split()
 AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 READ, SAFE = "varies described reads today claimed".split(), "safe every source".split()
@@ -127,6 +128,13 @@ def stated(name: str, model: str, kind: str, deadlock: str = "false") -> str:
             f'example : SourceStatementV11.Claim {name}.graph "{model}" {rest} .safe := {name}.source\n')
 
 
+def method(ran: Ran) -> str:
+    """The method that Lean reports for the one proof in this file, with its bound."""
+    found = re.findall(r"cutoff-enumeration \(bound=\d+\)", ran.log)
+    need(len(found) == 1, f"no method\n{ran.log[:2000]}")
+    return found[0]
+
+
 def strengthened(base: str, text: str) -> bool:
     """Is TEXT the source BASE with more invariants listed, more lines, and nothing taken out?"""
     listed = re.compile(r"(\s*invariants = \[)(.*)\];")
@@ -159,7 +167,7 @@ def asked(family: Family, request: Request) -> None:
     ran = family.audited("Request", done(family.compile("Request", family.whole(text, roots))), roots)
     need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"open     {label}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
     covers = "deadlock included" if deadlock[1] == "true" else "deadlock is not checked"
-    print(f"safe     {label}, {covers}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
+    print(f"safe     {label}, {method(ran)}, {covers}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
 
 def main() -> None:
@@ -195,6 +203,7 @@ def main() -> None:
         ran = family.proved(f"Target_{name}", text, [f"{name}.{p}" for p in parts])
         need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"{name}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
         by = "" if base == "-" else ", with the author's invariants"
+        by += f", {method(ran)}" if proof == "safe" else ""
         print(f"{proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
     for domain in ("RM=1..4096", "RM=0..", "RM=3..", "RM"):
@@ -217,7 +226,9 @@ def main() -> None:
     print("replayed a trace of broken.spock that ends where the invariant is false", flush=True)
     # The bridge of one source is none of the other.
     whole = family.read("tcommit", model, kind) + family.read("broken", model, kind)
-    family.refused("Swapped", whole + f'example : ReadsAs broken.graph "{model}" "{kind}" tcommit.program tcommit.constraints '
+    # Lean compares the two programs as they stand. With `ReadsAs` open it would run both readers.
+    family.refused("Swapped", whole + "attribute [local irreducible] ReadsAs in\n"
+                   f'example : ReadsAs broken.graph "{model}" "{kind}" tcommit.program tcommit.constraints '
                    "tcommit.start := broken.reads\n", "Type mismatch")
     family.refused("Fixed", family.read("tcommit", model, "RMState"), "does not give RMState its atoms once")
     for name in ("plain", "named", "inner", "late", "some", "stuck"):
@@ -239,22 +250,20 @@ def main() -> None:
     (out / "unvoted.spock").write_text(text.replace(VOTES, ""))
     family.graph("unvoted", out / "unvoted.spock")
     family.refused("Unvoted", family.safe("unvoted", model, kind), "the invariants are not preserved by a step that involves 1 atom")
-    # Today's reader stops at 4,096 atoms, and this is why the claim is not about it.
-    ran = family.compile("Limit", HEADER + f'''open Lean in
+    # The reader has no limit on the number of atoms. This runs it past the 4,096 that it once had.
+    ran = family.compile("Many", HEADER + f'''open Lean in
 run_meta do
   let .ok g := Json.parse (← IO.FS.readFile "tcommit.json") >>= Surface.decodeGraph | throwError "graph"
-  let answer (n : Nat) : String :=
-    match prepare (FamilyStatementV11.withAtoms g "{model}" "{kind}" ((List.range n).map fun i => ⟨s!"atom{{i}}", default⟩)) "{model}" with
-    | .ok (plan, fs) => match loadWith plan "{model}" (fs.map fun f => (f.kind, f.name)) with
-      | .ok _ => "read"
-      | .gap (.frame w) => w
-      | _ => "another gap"
-    | .error e => e
-  unless answer 64 == "read" do throwError answer 64
-  unless answer (budgetSet + 1) == "binder budget" do throwError answer (budgetSet + 1)
+  let many := (List.range 4097).map fun i => (⟨s!"atom{{i}}", default⟩ : Surface.Ident)
+  match prepare (FamilyStatementV11.withAtoms g "{model}" "{kind}" many) "{model}" with
+  | .ok (plan, fs) => match loadWith plan "{model}" (fs.map fun f => (f.kind, f.name)) with
+    | .ok _ => pure ()
+    | .gap (.frame w) => throwError w
+    | _ => throwError "another gap"
+  | .error e => throwError e
 ''')
-    need(ran.code == 0, f"limit\n{ran.log[:2000]}")
-    print("observed today's reader refuses 4,097 atoms: binder budget", flush=True)
+    need(ran.code == 0, f"many\n{ran.log[:2000]}")
+    print("observed the reader takes 4,097 atoms", flush=True)
 
 
 if __name__ == "__main__":

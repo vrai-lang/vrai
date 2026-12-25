@@ -214,18 +214,21 @@ end
 section
 variable {P : Nat → Program} {fs : List Core} {ts : List Act} {S : Sh} {next init : Nat} {invs : List Nat} {stuck : Bool} {N : Nat}
 
-theorem enter {p : Prog} {i v b} (h : nth p.funcs i = some b) : eval p budget [] (.call i [.lit v]) = eval p 1023 [v] b := by
-  change evCall p (interp p 1023).ev [] i [.lit v] = _
+/-- The evaluator has more fuel than the checks of the text ask for. -/
+theorem enough : 1000 ≤ budget - 1 := Nat.le_of_ble_eq_true rfl
+
+theorem enter {p : Prog} {i v b} (h : nth p.funcs i = some b) : eval p budget [] (.call i [.lit v]) = eval p (budget - 1) [v] b := by
+  change evCall p (interp p (budget - 1)).ev [] i [.lit v] = _
   simp only [evCall, h]
   rfl
 
-theorem enterA {p : Prog} {i v b} (h : nth p.acts i = some b) : run p budget [] (.call i [.lit v]) = run p 1023 [v] b := by
-  change rnCall p (interp p 1023) [] i [.lit v] = _
+theorem enterA {p : Prog} {i v b} (h : nth p.acts i = some b) : run p budget [] (.call i [.lit v]) = run p (budget - 1) [v] b := by
+  change rnCall p (interp p (budget - 1)) [] i [.lit v] = _
   simp only [rnCall, h]
   rfl
 
-theorem enter0 {p : Prog} {i b} (h : nth p.acts i = some b) : run p budget [] (.call i []) = run p 1023 [] b := by
-  change rnCall p (interp p 1023) [] i [] = _
+theorem enter0 {p : Prog} {i b} (h : nth p.acts i = some b) : run p budget [] (.call i []) = run p (budget - 1) [] b := by
+  change rnCall p (interp p (budget - 1)) [] i [] = _
   simp only [rnCall, h]
   rfl
 
@@ -254,9 +257,9 @@ theorem nice_view (T : ∀ N, (P N).prog.funcs = fills N fs) : ∀ {is m}, widI 
     have zero : w.t.getD 0 = 0 := by simpa using zero
     obtain ⟨b, hb, hw⟩ := Option.bind_eq_some_iff.mp e1
     have ih := nice_view T e2 v
-    have at_ : ∀ M u, eval (P M).prog budget [] (.call i [.lit u]) = eval (P M).prog 1023 [u] (fill M b) :=
+    have at_ : ∀ M u, eval (P M).prog budget [] (.call i [.lit u]) = eval (P M).prog (budget - 1) [u] (fill M b) :=
       fun M u => enter (by rw [T]; exact nth_fills hb)
-    have s := wid_seen (P := fun N => (P N).prog) (N := N) ⟨T⟩ hw 1023 (by omega) [v]
+    have s := wid_seen (P := fun N => (P N).prog) (N := N) ⟨T⟩ hw (budget - 1) enough [v]
     dsimp only at s
     constructor
     · intro n js W u r
@@ -272,7 +275,7 @@ theorem nice_view (T : ∀ N, (P N).prog.funcs = fills N fs) : ∀ {is m}, widI 
       subst this
       exact same_true (s js W (fun _ h => by cases h) [u] (alone r))
     · intro n
-      by_cases t : eval (P N).prog 1023 [v] (fill N b) = .ok (.bool true)
+      by_cases t : eval (P N).prog (budget - 1) [v] (fill N b) = .ok (.bool true)
       · have : nice (P N).prog is v = false := by
           cases e : nice (P N).prog is v
           · rfl
@@ -288,7 +291,7 @@ theorem nice_view (T : ∀ N, (P N).prog.funcs = fills N fs) : ∀ {is m}, widI 
       · obtain ⟨k, W, l, len, s⟩ := s
         refine ⟨W, ?_, len.2, fun js W sub u r => ?_⟩
         · have := len.1
-          rcases three (eval (P N).prog 1023 [v] (fill N b)) with e | e | ⟨e, _⟩
+          rcases three (eval (P N).prog (budget - 1) [v] (fill N b)) with e | e | ⟨e, _⟩
           · exact absurd e t
           · rw [e] at l
             have l : w.f = some k := l
@@ -304,7 +307,7 @@ theorem nice_view (T : ∀ N, (P N).prog.funcs = fills N fs) : ∀ {is m}, widI 
             rw [at_] at this
             dsimp only at s
             rw [this] at s
-            generalize eval (P N).prog 1023 [v] (fill N b) = x at s t
+            generalize eval (P N).prog (budget - 1) [v] (fill N b) = x at s t
             cases x <;> try exact s.elim
             obtain ⟨c, rfl, e⟩ := s
             cases e
@@ -338,11 +341,11 @@ theorem run_well (T : ∀ N, (P N).prog.funcs = fills N fs) (TA : ∀ N, (P N).p
     (hw : widA fs ts S 1000 Γ a = some w) (hi : widI fs S invs = some i) {b} (one : 1 ≤ b) (to : w.to + i ≤ b) (x : w.x ≤ b)
     (own : RelAll N (List.range N) Γ env env)
     (small : ∀ is, Win N is → ∀ k, k < b → is.length = k + 1 → ∃ env', RelAll N is Γ env env' ∧
-      ∃ ws, run (P is.length).prog 1023 env' (fillA is.length a) = .done ws false ∧ ws.all (nice (P is.length).prog invs) = true) :
-    ∃ ws, run (P N).prog 1023 env (fillA N a) = .done ws false ∧ ∀ v ∈ ws, Fits N S v ∧ nice (P N).prog invs v = true := by
-  have seen := fun e h => widA_seen (P := fun N => (P N).prog) (N := N) ⟨T⟩ TA hw 1023 (by omega) env e h
+      ∃ ws, run (P is.length).prog (budget - 1) env' (fillA is.length a) = .done ws false ∧ ws.all (nice (P is.length).prog invs) = true) :
+    ∃ ws, run (P N).prog (budget - 1) env (fillA N a) = .done ws false ∧ ∀ v ∈ ws, Fits N S v ∧ nice (P N).prog invs v = true := by
+  have seen := fun e h => widA_seen (P := fun N => (P N).prog) (N := N) ⟨T⟩ TA hw (budget - 1) enough env e h
   dsimp only at seen
-  have no : ∀ e, (∀ v, e ≠ .to v) → ¬ Has (run (P N).prog 1023 env (fillA N a)) e := by
+  have no : ∀ e, (∀ v, e ≠ .to v) → ¬ Has (run (P N).prog (budget - 1) env (fillA N a)) e := by
     intro e odd h
     obtain ⟨m, W, l, len, s⟩ := seen e h
     have lim : m ≤ b := by
@@ -359,10 +362,10 @@ theorem run_well (T : ∀ N, (P N).prog.funcs = fills N fs) (TA : ∀ N, (P N).p
     | to v => exact absurd rfl (odd v)
     | gap => exact s
     | fault => rcases s with s | s <;> cases s
-  have clean : ∃ ws, run (P N).prog 1023 env (fillA N a) = .done ws false := by
+  have clean : ∃ ws, run (P N).prog (budget - 1) env (fillA N a) = .done ws false := by
     have g := no .gap (by simp)
     have f := no .fault (by simp)
-    generalize run (P N).prog 1023 env (fillA N a) = r at g f
+    generalize run (P N).prog (budget - 1) env (fillA N a) = r at g f
     cases r with
     | gap => exact absurd trivial g
     | done ws f' => cases f' with
@@ -444,11 +447,11 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
   have hb := Option.some.inj hb
   obtain ⟨a, ha, hw⟩ := Option.bind_eq_some_iff.mp hw
   have small := c.small
-  have nextAt : ∀ M v, (P M).transition v = run (P M).prog 1023 [v] (fillA M a) := fun M v => by
+  have nextAt : ∀ M v, (P M).transition v = run (P M).prog (budget - 1) [v] (fillA M a) := fun M v => by
     unfold Program.transition
     rw [U.next]
     exact enterA (by rw [U.acts]; exact nth_fillAs ha)
-  have initAt : ∀ M, run (P M).prog budget [] (.call init []) = run (P M).prog 1023 [] (fillA M (.ret e)) := fun M =>
+  have initAt : ∀ M, run (P M).prog budget [] (.call init []) = run (P M).prog (budget - 1) [] (fillA M (.ret e)) := fun M =>
     enter0 (by rw [U.acts]; exact nth_fillAs he)
   obtain ⟨vs, hvs, start⟩ := run_well (N := N) U.funcs U.acts whole pos (b := b) (env := []) hu hi (by omega) (by omega) (by omega)
     ⟨rfl, rfl⟩ fun is W k hk len => by
@@ -461,8 +464,9 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
         exact ⟨ws, by rw [← initAt]; exact h, this⟩
       · cases this
   refine ⟨vs, by rw [initAt]; exact hvs, ?_, ?_⟩
-  · change Run.after (eval (P N).prog 1022 [] (fill N e)) (fun v => .done [v] false) = _ at hvs
-    generalize eval (P N).prog 1022 [] (fill N e) = r at hvs
+  · rw [show budget - 1 = budget - 2 + 1 from rfl] at hvs
+    change Run.after (eval (P N).prog (budget - 2) [] (fill N e)) (fun v => .done [v] false) = _ at hvs
+    generalize eval (P N).prog (budget - 2) [] (fill N e) = r at hvs
     cases r <;> cases hvs
     rfl
   · unfold Context.Safe
@@ -490,7 +494,7 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
         | nil =>
           obtain ⟨o, ho, hd⟩ := Option.map_eq_some_iff.mp hd
           rw [ha] at ho
-          obtain ⟨m, W, l, len, s⟩ := widB_seen (P := fun N => (P N).prog) (N := N) ⟨U.funcs⟩ U.acts ho 1023 (by omega) [v] hws
+          obtain ⟨m, W, l, len, s⟩ := widB_seen (P := fun N => (P N).prog) (N := N) ⟨U.funcs⟩ U.acts ho (budget - 1) enough [v] hws
           subst l
           have hd : m = d := hd
           obtain ⟨is, w, sub, k, hk, len⟩ := keep_few pos len.2 (Nat.le_trans len.1 (by omega : m ≤ b)) (by omega)
