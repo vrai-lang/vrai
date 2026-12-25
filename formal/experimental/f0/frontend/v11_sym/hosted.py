@@ -57,7 +57,9 @@ REQUEST = re.compile(r"[\w./-]+\.spock::\w+")  # what `auto:` takes: a source fr
 # The modules of a proof that join the pieces. Every other module is a piece.
 JOINS = ("Data", "Loaded", "Begun", "Proof", "ProofAudit")
 SPLIT_AT = 400  # CPU seconds of kernel work in the ledger for each job of a heavy target
-RECORDS = 12  # requests of one job of `record:`, which makes its tools once and takes them one after the other
+# Requests of one job of `record:`, which makes its tools once and takes them one after the other. At 45 minutes for each, which
+# is the most that origin/record.py gives, they end before the job does.
+RECORDS = 4
 OPEN_SHARDS = 4  # for a target of open.tsv, which has no figure in the ledger
 # What a hosted result must share with the ledger, and what is only shown when it differs.
 CLAIMED = ("outcome", "scope", "exclusions", "constraints", "states", "audit_roots")
