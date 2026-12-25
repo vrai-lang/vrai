@@ -205,7 +205,8 @@ class Assisted(unittest.TestCase):
     def test_the_totals_say_both_numbers(self) -> None:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            merge["report"](merge["merged"]())
+            rows = merge["merged"]()
+            merge["report"](rows, merge["general_rows"](rows))
         self.assertIn("C10 automatic 190, with 22 hand-assisted 212", out.getvalue())
         self.assertIn("CLI leaves out nothing, automatic 73, with hand-assisted 83", out.getvalue())
 
@@ -242,7 +243,8 @@ class Assisted(unittest.TestCase):
 def reported() -> str:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        merge["report"](merge["merged"]())
+        rows = merge["merged"]()
+        merge["report"](rows, merge["general_rows"](rows))
     return out.getvalue()
 
 
