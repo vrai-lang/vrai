@@ -29,10 +29,13 @@ Model, OverMemory, named, table = prove["Model"], prove["OverMemory"], prove["na
 
 # The control suites: the script of each recipe of the justfile, and whether it takes the writer.
 SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True,
-          "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True}
-# The scripts that do not have the name of their suite: the proofs under fairness, and their controls.
+          "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True,
+          "past": False, "past_controls": False}
+# The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines,
+# and the controls of each.
 SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
-           "progress_controls": HERE.parent / "v11_progress/controls.py"}
+           "progress_controls": HERE.parent / "v11_progress/controls.py",
+           "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py"}
 # The modules of a proof that join the pieces. Every other module is a piece.
 JOINS = ("Data", "Loaded", "Begun", "Proof", "ProofAudit")
 SPLIT_AT = 400  # CPU seconds of kernel work in the ledger for each job of a heavy target

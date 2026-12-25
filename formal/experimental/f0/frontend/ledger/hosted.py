@@ -6,6 +6,7 @@
     python3 -B hosted.py library HOME                  build the proof library (and the writer) under HOME
     python3 -B hosted.py shard BINARY HOME OUT I       run share I, one model after the other
     python3 -B hosted.py summary FOUND OUT             join the shards under FOUND and compare them with coverage.tsv
+    python3 -B hosted.py record FOUND                  write cli/corpus.tsv and claims.jsonl from a whole baseline
 
 The rows are run and judged by cli/corpus.py, and their columns of the ledger are computed by merge.py. RUN is
 `baseline`, or `baseline` and some file::model names, which is a trial and no baseline.
@@ -13,6 +14,7 @@ The rows are run and judged by cli/corpus.py, and their columns of the ledger ar
 import csv
 import json
 import os
+import re
 import resource
 import runpy
 import shlex
@@ -296,6 +298,30 @@ def summary(run: str, found: Path, out: Path) -> int:
     return int(bool(bad))
 
 
+def record(found: Path) -> None:
+    """Write corpus.tsv and claims.jsonl from a whole baseline: every identity once, run, and of one commit."""
+    module, keys = corpus(Path("-"), Path("-")), list(ledger())
+    runs = {}
+    for path in sorted(found.rglob("row-*.json")):
+        one = json.loads(path.read_text())
+        key = (one["entry"], one["model"])
+        if key in runs or key not in keys:
+            raise SystemExit(f"a result that was not asked for, or a second one: {named(key)}")
+        runs[key] = one
+    if missing := [named(k) for k in keys if k not in runs or "error" in runs[k]]:
+        raise SystemExit(f"no result for {' '.join(missing)}")
+    commits = {run.get("commit", "") for run in runs.values()}
+    if len(commits) != 1 or not re.fullmatch(r"[0-9a-f]{40}", next(iter(commits))):
+        raise SystemExit(f"the rows are not of one commit: {sorted(commits)}")
+    with (CLI / "corpus.tsv").open("w") as f:
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+        writer.writerow(module["COLUMNS"])
+        writer.writerows(module["cells"](key, runs[key], "-") for key in keys)
+    listed = merge["hinted"](next(iter(commits)))
+    merge["write_claims"]({key: merge["claim"](key, run, run["commit"], listed) for key, run in runs.items()
+                           if run["result"]["status"] != "unverified"}, keys)
+
+
 def main() -> None:
     command, *args = sys.argv[1:]
     if command == "plan":
@@ -312,6 +338,8 @@ def main() -> None:
     elif command == "row":
         binary, out, entry, model, place = args
         Path(place).write_text(json.dumps(row(Path(binary), Path(out), (entry, model))))
+    elif command == "record":
+        record(Path(args[0]).resolve())
     elif command == "summary":
         raise SystemExit(summary(os.environ["RUN"], Path(args[0]), Path(args[1])))
     else:
