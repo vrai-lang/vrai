@@ -47,6 +47,9 @@ JOBS = int(os.environ.get("JOBS", "4"))  # processes for the pieces of one model
 # Neighbours share a process up to this weight, in nodes of the certificate. 1,000 nodes cost at most about 2.6 CPU s
 # on the targets and a process 0.6. It is a constant, because another cut makes other modules and so other receipts.
 GROUP = 9000
+# What a theorem weighs when shares are dealt, if nobody weighed it: a piece of the refinement of barriers::six takes
+# 1.8 CPU s on average, the time of about this many nodes there.
+UNWEIGHED = 1200
 UNSAVED = ("Data", "ProofAudit")  # Data proves nothing and is large, and the audit runs every time
 FLAGS = ["-DwarningAsError=true"]
 FIELDS = ("entry model outcome scope exclusions constraints states cells facts predicates parts hint_s kernel_s cpu_s "
@@ -201,16 +204,17 @@ class Model:
             lean.returncode = os.waitstatus_to_exitcode(status)
         seconds = usage.ru_utime + usage.ru_stime
         peak = usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
-        self.tally(name, seconds, peak)
         said = (self.dir / f"{name}.log").read_text(errors="replace")
+        over = bool(lean.returncode) and memory is not None and "excessive memory consumption" in said
+        self.tally(name, seconds, peak, kept=not over)
         if lean.returncode:
-            over = memory is not None and "excessive memory consumption" in said
             raise (OverMemory if over else RuntimeError)(f"{name}: {lean.returncode} {said.strip()[-600:]}")
         return said
 
-    def tally(self, name: str, seconds: float, peak: float) -> None:
+    def tally(self, name: str, seconds: float, peak: float, kept: bool = True) -> None:
+        """Count a process. One that reached the memory limit made no part of the proof, so only its time counts."""
         with self.lock:
-            self.cpu, self.peak = self.cpu + seconds, max(self.peak, peak)
+            self.cpu, self.peak = self.cpu + seconds, max(self.peak, peak) if kept else self.peak
             self.costs[name] = seconds, peak
             with (self.dir / "stages.tsv").open("a") as f:
                 f.write(f"{name}\t{seconds:.2f}\t{peak:.0f}\n")
@@ -269,6 +273,8 @@ class Model:
         texts = [f"theorem {name}{i} : {claim} = true := kernel_rfl%\n" for i, claim in enumerate(claims)]
         groups = grouped(weights or [GROUP] * len(texts), int(self.row["each"]))
         modules = [(f"{name.capitalize()}{i}", [texts[t] for t in group]) for i, group in enumerate(groups)]
+        costs = weights or [UNWEIGHED] * len(texts)
+        self.planned({module: sum(costs[t] for t in group) for (module, _), group in zip(modules, groups)})
         chosen, before = modules, self.cpu
         if SAMPLE and len(modules) > SAMPLE:
             chosen = [modules[(2 * i + 1) * len(modules) // (2 * SAMPLE)] for i in range(SAMPLE)]
@@ -280,12 +286,13 @@ class Model:
         self.record["parts"] = int(self.record.get("parts", 0)) + len(claims)
         return [f"{name}{i}" for i in range(len(claims))]
 
+    def planned(self, weights: dict[str, int]) -> None:
+        """Called with the groups of a run before any is checked. A job that has a share of them chooses here."""
+
     def group(self, name: str, texts: list[str]) -> list[str]:
         """Check pieces in one process, and each alone if together they reach the memory limit. Returns the modules."""
-        # The number of the group stays last, by which a run on several machines shares the modules out.
-        stem, number = re.fullmatch(r"(.*?)(\d+)", name).groups()
         whole = f"import Data\n{HEADER}\n"
-        alone = {f"{stem}Alone{i}_{number}": whole + text for i, text in enumerate(texts)}
+        alone = {f"{name}Alone{i}": whole + text for i, text in enumerate(texts)}
         if len(texts) == 1 or not self.known(alone):
             try:
                 self.module(name, whole + "".join(texts))

@@ -232,7 +232,8 @@ wrote. To use it, download the artifact `f0-receipts` of such a run to `DIR` and
 workflow made the list on `refs/heads/main`. A receipt that is not on it is refused, by name, and its piece is proved.
 Receipts are for one platform, because the toolchains differ.
 
-`cpu_s` and `peak_mb` in `results.tsv` are what the proof cost when its pieces were checked. `receipts.tsv` beside a proof
+`cpu_s` and `peak_mb` in `results.tsv` are what the proof cost when its pieces were checked. A group that reached the
+memory limit adds its time and not its peak. `receipts.tsv` beside a proof
 says which pieces this run checked, and the last line of the output what it spent. `just receipts` has the controls.
 
 ## What the claims say
@@ -297,8 +298,9 @@ one `f0-result-<file>_<model>` or `f0-result-<suite>` with the logs, `stages.tsv
 (`ProofAudit.log`), the commit and the runner. CPU seconds are those of hosted threads and are not comparable with
 a run on another machine.
 
-A heavy target is cut into jobs (`hosted.py`). Its assembly imports the `.olean` files of the other jobs of the
-same run, which Lean does not check again.
+A heavy target is cut into jobs (`hosted.py`), with about the same weight of the certificate in each share. Its
+assembly imports the `.olean` files of the other jobs of the same run, which Lean does not check again. If a group
+reaches the memory limit in its job, that job checks its pieces alone and the assembly takes those. Hosted runs use no receipts.
 
 ## Commands
 
