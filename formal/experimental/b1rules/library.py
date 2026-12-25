@@ -21,7 +21,10 @@ sys.path.insert(0, str(HERE.parent / "b1provider"))
 import build  # noqa: E402
 
 # bin/lean of stock Lean 4.37.0 on macOS arm64, which made the pins, and on Linux x86-64.
-COMPILERS = (build.COMPILER, "LINUX")
+COMPILERS = (
+    build.COMPILER,
+    "d42bdbe506509e88ecadfef183c0df6f55ddb4dd0c7a9933cb224000c0688490",
+)
 IMPORT = re.compile(r"^(?:public |private |meta )*import (?:all )?(\S+)", re.MULTILINE)
 
 
