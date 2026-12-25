@@ -23,6 +23,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 from prove import FRONTEND, HEADER, ROOT, coverage, settings, table
 
@@ -874,7 +876,7 @@ def main() -> None:
         (theorems, (lab,)),
         (statement, (lab,)),
     ]
-    with ThreadPoolExecutor(JOBS) as pool:
+    with ThreadPoolExecutor(limited(JOBS)) as pool:
         done = [pool.submit(run, *args) for run, args in jobs]
         parts = [f.result() for f in done]
     proved = [row for part in parts[: len(MODELS)] for row in part]

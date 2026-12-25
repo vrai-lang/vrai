@@ -15,6 +15,9 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from worker_limit import limited  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[5]
 EXCUSED = {"property": "properties", "step_property": "step_properties"}
 
@@ -45,7 +48,7 @@ def main() -> None:
     ledger, spock = Path(sys.argv[1]), Path(sys.argv[2]).resolve()
     with ledger.open() as f:
         rows = [r for r in csv.DictReader(f, delimiter="\t") if r["outcome"] in {"safe", "violation"}]
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         found = list(pool.map(lambda r: judge(r, spock), rows))
     for row, (result, note) in zip(rows, found, strict=True):
         print(result, row["entry"], row["model"], row["outcome"], row["states"], note, sep="\t")

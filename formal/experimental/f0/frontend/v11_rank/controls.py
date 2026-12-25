@@ -23,6 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 rank = runpy.run_path(str(HERE / "rank.py"))
 sym, Ranking = rank["sym"], rank["Ranking"]
 HEADER, ROOT = sym["HEADER"], sym["ROOT"]
@@ -292,7 +294,7 @@ def main() -> None:
     paths = {k: Path(x).resolve() for k, x in zip((*rank["NAMES"], "spock"), sys.argv[1:], strict=True)}
     paths["out"].mkdir(parents=True)
     row = {sym["named"](r): r for r in sym["v11"]["table"](HERE / "targets.tsv")}[TARGET]
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(limited(3)) as pool:
         good = [pool.submit(holds, paths, case) for case in HOLD]
         rest = [pool.submit(breaks, paths, case) for case in BREAK]
         rest += [pool.submit(mutant, paths, row, i) for i in range(len(MUTANTS))]

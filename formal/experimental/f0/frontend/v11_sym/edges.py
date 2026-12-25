@@ -18,6 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 prove = runpy.run_path(str(HERE / "prove.py"))
 TARGET = "coffee_can::thousand_beans"
 LESS = "next.bean_count() < self.bean_count()"
@@ -177,7 +179,7 @@ def main() -> None:
     need(record["outcome"] == "safe" and record["audit_roots"] == 1, f"{TARGET}: {record['detail']}")
     lines = [f"proved\t{TARGET}: {record['detail']}"]
     names = model.setting["names"]
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(limited(3)) as pool:
         jobs = [pool.submit(mutant, paths, row, model.dir / "cert.json", names, i) for i in range(len(MUTANTS))]
         jobs += [pool.submit(small, paths, m, c, None) for m, c in HOLD]
         jobs += [pool.submit(small, paths, m, c, (name, how)) for m, c, name, how in BREAK]

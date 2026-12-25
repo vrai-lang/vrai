@@ -112,6 +112,12 @@ class ReceiptControls(unittest.TestCase):
         for name in ("Step0.olean", "Proof.olean"):
             self.assertEqual((first.dir / name).read_bytes(), (second.dir / name).read_bytes())
 
+    def test_the_audits_run_every_time(self) -> None:
+        for _ in range(2):
+            model, _ = self.prove()
+            for name in ("ProofAudit", "SettledAudit"):
+                self.assertIn("axioms", model.module(name, "import Proof\n#print axioms result\n"), name)
+
     def test_a_changed_certificate_misses(self) -> None:
         self.prove()
         self.assertEqual(self.prove(cert="6")[1], self.ALL_PROVED)

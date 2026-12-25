@@ -68,6 +68,50 @@ Every number is in `policy.py`, the same for each request, and `DIGEST` binds th
 
 No state is listed or sampled. `propose.py` says what each `blame` means.
 
+## With invariants from the proposer
+
+Safety stops most requests before a rank is looked for. `proposed.py` is the same search, but where the declared invariants are not enough it
+asks the proposer of `v11_sym/auto`. That gives invariants and a split of the state, and the ranks are looked for with those. The step
+properties have to be covered, as before.
+
+This runs on the ten requests of the 14 that stop at safety: `coffee_can` (3), `ddmin` (4), `binary_search`, `span_tree` and `span_tree_test`.
+The proposer or its author had seen the first eight before it was measured, and the failures of all ten have been read here. Each result is
+**development evidence** and none is a clean one.
+
+**The proposer alone**, at `cdcbc7d37`, where it was frozen ([hosted](https://github.com/vrai-lang/vrai/actions/runs/51778507734), policy `f28a1b87135e5e89`):
+
+| Requests | Outcome | Scope | Why |
+|---|---|---|---|
+| `coffee_can` (3) | safe | projected: without fairness and properties. The step properties are covered | two invariants from the init rule: at least 1 bean and at most `MAX_BEAN_COUNT` |
+| `ddmin` (4) | open | | one call of the writer reached its 60 CPU s. It had the endless loop described under Next, also with the split of the proposer |
+| `binary_search::five_values` | open | | the start does not fit the cells of the state |
+
+**Expected of the search with it**, written before its first hosted run: 0 of 8. In `coffee_can` the first property should get a rank, and the
+second should not. It says which color the last bean has if the number of white beans is even, and which if it is odd. The region is the
+whole invariant, so it also has the states of the other case, where the goal never comes. That needs a smaller region and no other rank.
+
+**Found: 0 of 8**, for the expected reasons ([hosted](https://github.com/vrai-lang/vrai/actions/runs/51780083064), `bd34ed061`, policy `d7d22db492f6dd8c`, with
+the frozen proposer). `proposed.tsv` has every row.
+
+**Expected of `span_tree::five_nodes` and `span_tree_test::four_nodes`**, written before their first run with the proposer: both stay open at
+safety. Their state where nothing can change has to be a spanning tree, which needs a relation between the distance of a node and that of
+its `mom`. And the writer was stuck at the domain of the choice of a distance, which an invariant does not repair.
+
+**All ten with the merged proposer: safety for 3, and 0 of 10 won** ([hosted](https://github.com/vrai-lang/vrai/actions/runs/51788960567), `adc54bfe6`, policy `94df5af1f9a49925`,
+proposer `9582f23a355bab72`):
+
+| Requests | Safety | First reason to stop | What is missing |
+|---|---|---|---|
+| `coffee_can` (3) | proposed: at least 1 bean and at most `MAX_BEAN_COUNT`, both from the init rule | enabledness, after 3 guesses. The first property has a rank, the second has none | a region for each case of the second property |
+| `ddmin` (4) | open | the start: `best` holds 0, and the writer has cells for integers from 1 | a cell for 0. No rule of the proposer |
+| `binary_search::five_values` | open | the start: the proposer splits with `seq=4`, the longest sequence among the 513 states that it sampled. The source has sequences of up to 8 | the length from the source and not from the states seen |
+| `span_tree::five_nodes`, `span_tree_test::four_nodes` | open | a step: the writer is stuck at the choice of a distance from a range whose two ends are parts of the state. Then the proposer adds clauses until its 120 CPU s are used up | a split for such a choice. No upper bound for `dist` is known where it stops. Whether one is enough was not tried |
+
+"Safety" here means that the certificate writer closed it. This search asks the kernel only when there is a rank, and none of these has one. For `coffee_can` the kernel did check the same claim with the frozen proposer, see above. A
+[run](https://github.com/vrai-lang/vrai/actions/runs/51786082650) before the repair of the writer (`64a2fbb66`, policy `487c54b9ecd18253`) gave the same for all but `ddmin`, which used up its time there.
+A [later run](https://github.com/vrai-lang/vrai/actions/runs/51791636185) (`023408983`, policy `82298557c6833c8a`, proposer `0938fe185646d687`) gave the same for all ten. Main's faster
+writer and a repair of the driver had changed both digests. No rule and no number changed.
+
 ## Controls
 
 `controls.py` has two models that the policy must win, and breaks each in three places: no fairness, fairness only of an action that
@@ -85,7 +129,12 @@ attempt left says nothing about the next one. A duty that had its measure and fa
 ```
 just auto BUILD OUT LEAN DUMP WRITER [PATH.spock::model ...]
 just auto-controls BUILD OUT LEAN DUMP WRITER
+just proposed BUILD OUT LEAN DUMP WRITER
 ```
+
+`proposed.py` starts with controls of its own on `controls/short.spock`, whose declared invariants are not enough. It is open without the
+proposer and won with it. Without fairness it is not, and the kernel proves that the source has no claim. A proposal with a bound that a
+start breaks gets no proof.
 
 These run in `..`. Hosted they are the suites `progress_auto`, which measures and passes if it ran, and `progress_auto_controls`.
 
@@ -97,6 +146,6 @@ These run in `..`. Hosted they are the suites `progress_auto`, which measures an
   region has to hold each of those: in `cat` every state is a start. No quantity there exceeds 6, so the weight 16 already tried every ordered
   pair of them.
 - `ddmin` does not need more time. Its `best` starts as `[0, 1, 2, 3]`, and the certificate writer has cells only for the integers 1 to 8 in a
-  sequence. The start does not fit, and `landing` in `v11_sym/SymHint.lean` does not stop there: it asks whether 0 is at least 1, and in the
-  case that it is not, it asks again. A local run spent all its time in the start state, and a trace showed only this one question.
+  sequence, so the start does not fit. The writer asked for ever whether 0 is at least 1, until `landing` in `v11_sym/SymHint.lean` was
+  repaired. Now it stops there. A cell for 0 would change existing certificates, so there is none for now.
 - `coffee_can` needs what `init` requires, said of the state. The proposer of `v11_sym/auto` suggests that.

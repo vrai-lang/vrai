@@ -15,6 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "bounds", "rationals", "valid",
          "types", "constant", "shared", "runtime", "constrained", "nat", "nat_constant", "ambiguous",
          "texts", "floats", "terminal", "omitted", "own_ok", "own_char", "linked",
@@ -104,7 +106,7 @@ def main() -> None:
         found = ours(d, name, models, build, lean, dump)
         return [(*judge(name, m, found[m], spock), name, m) for m in models]
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         rows = [row for rows in pool.map(compare, FILES) for row in rows]
         listed = re.findall(r"^model (\w+)", (HERE / "controls/step_props.spock").read_text(), re.M)
         if sorted(listed) != sorted(STEPS):

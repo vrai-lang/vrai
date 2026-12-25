@@ -29,7 +29,8 @@ WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt:
         "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-"),
         "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
-        "library::two": ("safe", "full"), "library::twice": ("violation", "-"), "porters::three": ("safe", "full")}
+        "gauge::five": ("safe", "full"), "porters::three": ("safe", "full"),
+        "library::two": ("safe", "full"), "library::twice": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
@@ -103,7 +104,7 @@ def keyed(b: Bench) -> None:
     honest = propose.splits
 
     def cheat(auto: list[str]) -> Any:
-        return lambda shape, sample, policy: [{**x, "guards": 7} if "six" in auto else x for x in honest(shape, sample, policy)]
+        return lambda common, parts: [{**x, "guards": 7} if "six" in auto else x for x in honest(common, parts)]
 
     def strategy(at: str, model: str, text: str) -> dict[str, Any]:
         with mock.patch.object(propose, "splits", cheat([model])):
@@ -112,6 +113,28 @@ def keyed(b: Bench) -> None:
     text = source("lease")
     need(strategy("keyed", "six", text) != strategy("keyed_renamed", NAMES["six"], renamed(text, NAMES)),
          "a shortcut for one name shows as another strategy")
+
+
+def numbers(b: Bench) -> None:
+    """A number has its values listed only where a proof needs that, and the receipt says what fails without."""
+    honest, request = propose.splits, b.request("gauge", {"gauge": source("gauge")}, "five")
+
+    def treated(at: str, ways: Callable[[list[dict[str, int]]], list[dict[str, int]]]) -> dict[str, Any]:
+        with mock.patch.object(propose, "splits", lambda common, parts: ways(honest(common, parts))):
+            return b.proposed(at, request)
+
+    first = treated("in_order", lambda ways: ways)
+    need([(x["values"], x["listed"]) for x in first["numbers"]] == [(6, False), (6, False), (4, True)],
+         f"the level and the mark stay whole, and the edition is listed: {first['numbers']}")
+    need(first["numbers"][2]["without"] is not None, f"the receipt says what fails without: {first['numbers'][2]['without']}")
+    need(first["drawn"]["taken"] == "whole", f"the amount is not taken value by value: {first['drawn']}")
+    last = treated("values_first", lambda ways: ways[::-1])
+    need((last["numbers"], last["drawn"]) == (first["numbers"], first["drawn"]), "what a proof does not need is taken back")
+    with mock.patch.object(propose, "splits", lambda common, parts: honest(common, parts)[:1]):
+        r = attempt(request, b.paths, "never_listed", prove_it=False)
+    need((r["outcome"], r["kind"]) == ("open", "no-witness"), f"with no number listed the model stays open: {r['outcome']} {r['kind']}")
+    ways = json.loads((b.paths["out"] / "in_order/strategy.json").read_text())["trail"]
+    need(["declared", 1, "closed"] in ways, "the edition alone is listed before all numbers are")
 
 
 def withheld(b: Bench) -> None:
@@ -265,7 +288,7 @@ def unaudited(b: Bench) -> None:
          f"a ranking without its audit: {r['outcome']}, {r['detail']}")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, broken, forged, kernel, partial,
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, broken, forged, kernel, partial,
                                                                   environment, spent, unaudited, settles)}
 
 

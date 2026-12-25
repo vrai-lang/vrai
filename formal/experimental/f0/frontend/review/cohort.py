@@ -13,6 +13,9 @@ import sys
 
 from packet import HERE, LEAN, digest
 
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
+
 CENSUS = HERE.parent / "census/unified/unified.tsv"
 
 
@@ -101,7 +104,7 @@ def replay(out: Path, packet: Path, evidence: Path) -> None:
             build(job, libs, f"Proof{i}")
         apply(job, libs, row)
 
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(limited(2)) as pool:
         # Check the longest replays first to surface resource failures early.
         list(pool.map(check, sorted(rows, key=lambda i: -int(rows[i]["finite_replay_ms"]))))
 
