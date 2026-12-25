@@ -52,7 +52,7 @@ EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected"
 
 # A run stops by default at 10 minutes or 8 GB, which is for a user's own machine. On a hosted runner each has the whole
 # machine, and a little less time than `invoke` waits.
-HOSTED = ("--experimental-source-seconds", "7000", "--experimental-source-memory", "16G")
+HOSTED = ()
 
 
 def invoke(key: Key, home: Path, mode: str) -> dict:
