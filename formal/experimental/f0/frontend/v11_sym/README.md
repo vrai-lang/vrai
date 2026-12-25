@@ -126,6 +126,12 @@ What costs too much to check is unknown as well.
   of a number without a bound. However a range is cut into three parts or more, one of them is a block. This goes for the
   numbers that a step or a start picks as well. A form of several cells may be cut at two places, for less, equal and more.
 - Every frame is held to the same rules, those of the starts too.
+- Starts may not be tried one by one: no choice of a start, by cases or by the elements of a domain, may leave 16 states or
+  fewer. Kinds of element (`.cover`) that have one value each are such elements, in a step too, where more than two numbers
+  may not be picked one by one.
+- What is proved of a start, or of a start of a refinement, may look at a flag both ways if the rule that it proves asks for
+  the flag. It may not split a number or a cell with more than two values, nor add a case that the rule does not ask for and
+  that leaves 16 starts or fewer.
 - A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
 
 ### What it costs and what it misses
@@ -144,6 +150,8 @@ Known limits, which are so by design. Nobody has shown that a certificate cannot
   parts, a list of the values of one pair of flags passes, since every relation over two flags is such a list. So does an
   equation between two numbers for each value of a flag.
 - **Two blocks.** A number that is cut once, into two parts of more than a third each, and a form that is cut at two places.
+- **Flags of a start.** Where the promise asks for several flags that a start picks, its proof may look at each of them, so it may go
+  through all their combinations. The start itself must still take them as unknowns.
 - **The author.** Whether a person or a program wrote the hint.
 
 `leaves` and `live` in the report are for a reviewer. No rule reads them.
@@ -383,8 +391,8 @@ just hosted <branch> "<items>" [full-sha]
 
 An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
 `constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md), and `past`,
-`past_controls` of [`v11_past`](../v11_past/README.md), and `branch`, `branch_controls` of
-[`v11_branch`](../v11_branch/README.md)), `mutants:file::model`,
+`past_controls` of [`v11_past`](../v11_past/README.md), `branch`, `branch_controls` of
+[`v11_branch`](../v11_branch/README.md), and `number` of [`v11_number`](../v11_number/README.md)), `mutants:file::model`,
 `general:file::model` (what `auditGeneral` says of it), `auto` and `auto:PATH.spock::model` of the
 [automatic proposer](auto/README.md), `origin`, `cost` (the [assisted benchmark](cost/README.md), which `suites` leaves out),
 `all` (every target) or `suites` (every suite). A run of `record:PATH.spock::model` takes nothing else and

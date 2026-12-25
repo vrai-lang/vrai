@@ -8,6 +8,13 @@ the engine code behind them. From the repository root, select one source and one
 with `spock check spock/specs/lost_update.spock --model one_proc --experimental-source-certificate`.
 This path bypasses suite grading and rejects other explicit check options.
 It emits a single unsigned experimental JSON result and persists no receipt.
+`profile` in it names the language features that the build reads beyond the
+default ones, the same for every request. With `experimental-source-certificate`
+it always has `experimental-ghost-carriers`, so `#field` ghost fields are
+state fields, to the engine and to Lean. That feature also makes the loader take
+`covers`, whose goals neither searches: `spock check` in this build refuses a
+model that sets one (the history family, `experimental-history-goals`, is
+separate and not turned on).
 No installation, signed statement or production issuer is involved.
 
 | Result | Exit | Meaning |
@@ -207,7 +214,7 @@ v1.0.1 claims of earlier versions are gone, with the rules that proved them.
 ## No verdict against the engine
 
 Lean accepts a few programs that the Rust engine refuses, such as a struct
-pattern in a `let` (without its feature) or ghost fields (`escrow_ghost`). A
+pattern in a `let` or a match guard in an action, each without its feature. A
 verdict there would certify a model that `spock check` rejects. So the CLI
 first loads the model as the ordinary check does and lets the engine compile
 it, with a budget of one state. If the
@@ -292,7 +299,7 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Any closure, with step properties | Also `safeS` or `safeSC` | [`V11StepFast`](../v11_cert/README.md): the same table, and every step out of its states |
 | Any closure of a model with `refines` | Also `safeR` | [`V11RefineFast`](../v11_cert/README.md): the same table, every raw start, every state and every raw step out of one |
 | Trace that ends where a refinement fails | `F0.V11.violationR` | [`V11RefineCert`](../v11/TASKS_REFINE.md): the trace in one piece, in `map.json` |
-| Any closure, with temporal properties that hold | Also `holdsT_of`, once for each | [`V11TemporalFast`](../v11_cert/README.md): the same table has every reachable state, and a product of it with the property has no fair run |
+| Any closure, with temporal properties that hold | Also `holdsT_each`, once for each | [`V11TemporalSplit`](../v11/TASKS_TEMPORAL.md): at each state of the same table, a fair behavior goes on, and no arc of the product with the property breaks the proof that it has no fair run. A claim by the one reading of the fairness has `propertyB` instead, which checks the whole product in one piece |
 | Lasso on which a property fails | `F0.V11.violationT` | [`V11TemporalCert`](../v11/TASKS_TEMPORAL.md): the whole behavior in one piece, in `lasso.json` |
 | Any closure, with properties of the past or deadlines that hold | Also `holdsP_in`, once for each | [`V11PastCert`](../v11_past/README.md): on the same table, every history of each state, or how many changes are left before the goal, in `past.json` |
 | Lasso on which one of those fails | `F0.V11.violationP` | The same file: the behavior and the place, in `miss.json` |
@@ -346,7 +353,8 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
 
 * `Select` attempts only what the engine has a word for. For `fails` it takes the lasso, or finds a fair behavior where the
   engine shows only the way to a bad state. For `holds` it searches for a proof that no fair run of the product stays.
-* The kernel recomputes the lasso, with its closing edge and its fairness, or the arcs and marks of the product.
+* The kernel recomputes the lasso, with its closing edge and its fairness, or the arcs and marks of the product,
+  state by state.
   [Release](Release.lean) reads the properties, the fairness and the standings from the source again and restates the claim.
 * The binary checks the result against its own model: the digest of the request, the position and number of properties,
   the scope, every step and the closing edge of the lasso, and its own words. Anything else is unverified, with
@@ -511,9 +519,14 @@ It checks the path, not the breadth. `just exercise` is the full attack.
 
 ## Controls
 
-* **Engine.** Both models of `escrow_ghost` return
-  `engine refused`. The same graphs passed to Lean directly do get verdicts,
-  so it is the engine's refusal that withholds them.
+* **Engine.** A model with an action match guard, which this build leaves out,
+  returns `engine refused`. The same graph passed to Lean directly does get a
+  verdict, so it is the engine's refusal that withholds it.
+* **Ghost fields.** `escrow_ghost::conserved_escrow` is
+  `verified-full-constrained` and `leaked_fee` is refuted, with and without its
+  `expect`. A deposit that records no ghost is refuted. With a budget below the
+  closure the engine's states give the verdict, and so does its trace; either
+  with one ghost value changed gives none. A model with `covers` is refused.
 * **Engine traces.** `die_hardest::five_three_three` is past a budget of 300
   states without the engine's trace and refuted with it. A cut, skipped,
   headless, empty or shapeless trace is ignored, and what the report calls the
@@ -559,8 +572,8 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   loop, a strong and a weak clause, a property that fails beside others, one that is not closed, and every kind that stays
   open. A state, a step or a refinement that fails comes first. Whenever a property stays open there is no result without consent.
 * **Forged temporal receipts.** The kernel rejects a lasso with another closing edge, without its start, with a step that the
-  machine does not have, with an unfair loop or for another property, and a proof without a node, an arc or its reason. The audit rejects another property, another
-  fairness, a stale digest and a copy of `holdsT_of`. The binary withholds the receipt of another request, a
+  machine does not have, with an unfair loop or for another property, and a proof without a way, a node or its reason. The audit rejects another property, another
+  fairness, a stale digest and a copy of `holdsT_each`. The binary withholds the receipt of another request, a
   lasso changed on the way, a property that is both decided and omitted, and any verdict that its engine contradicts.
 * **The past and deadlines.** The five models of the corpus that hold and the six that fail have their verdicts from the binary, all
   finite. A sooner deadline, a way back before the goal, and a second way to a state without the review turn a proof into a

@@ -439,7 +439,8 @@ class Assumptions(unittest.TestCase):
         """What `invoke` makes of a binary that prints this result."""
         result = {k: v for k, v in (self.CLAIM | changed).items() if v is not None}
         with tempfile.TemporaryDirectory() as tmp:
-            printed = json.dumps(dict(experimental=True, unsigned=True, model="divided", result=result))
+            printed = json.dumps(dict(experimental=True, unsigned=True, profile=corpus["PROFILE"], model="divided",
+                                      result=result))
             binary = Path(tmp) / "spock"
             binary.write_text(f"#!{sys.executable}\nprint({printed!r})\n")
             binary.chmod(0o755)

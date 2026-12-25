@@ -261,9 +261,4 @@ theorem rejected {src} {code other : Machine.Step} (good : Runs mode cs ctx l bs
   differs (unique (good.2 state (max fuel more) (Nat.le_max_left ..) depth)
     (bad.2 state (max fuel more) (Nat.le_max_right ..) depth))
 
-#print axioms call
-#print axioms any
-#print axioms require
-#print axioms letIn
-#print axioms rejected
 end B1.V1.Actions.Rules

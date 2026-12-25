@@ -14,6 +14,7 @@ import tempfile
 from time import perf_counter
 
 import check
+from smoke import PROFILE
 
 sys.path.insert(0, str(check.HERE.parent / "canonical"))
 import names  # noqa: E402 - share the canonical reader's controls.
@@ -162,6 +163,37 @@ CERTIFY = """  let g ← Report.input
   let (plan, filters) ← Report.plan
   let .ok context := F0.V11.readC g c.model | throwError "context"
   Select.certify { graph := g, model := c.model, plan, filters, context, steps := none } c """
+GUARDED = """
+struct State { n: 0..=2 }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State {
+        match self.n {
+            k if k < 2 => State { n: k + 1 },
+            _ => State { n: 0 },
+        }
+    }
+    fn small(self) -> Bool { self.n <= 2 }
+}
+model counter { init = State::init; next = State::next; invariants = [State::small]; }
+"""
+COVERS = """
+effect Reads { action new() -> Self; spec fn pending(&self) -> Bool; }
+struct Book { #count: Int }
+impl Reads for Book {
+    action new() -> Book { Book { #count: 0 } }
+    spec fn pending(&self) -> Bool { self.#count > 0 }
+}
+struct State { n: 0..=1, #reads: any Reads }
+impl State {
+    action init() -> State {
+        let h = Reads::new();
+        State { n: 0, #reads: h }
+    }
+    action step(self) -> State { State { ..self, n: 1 } }
+}
+model m { type Reads = Book; init = State::init; next = State::step; covers = [Reads::pending]; }
+"""
 EXPECTS = """
 struct State { n: 0..=2 }
 impl State {
@@ -215,7 +247,7 @@ class Exercise:
             assert receipt["statement"] in self.index["statements"] and len(receipt["request"]) == 64, receipt
             self.stated[source, model] = receipt["statement"]
         print(f"{source} {model} {perf_counter() - start:.3f}s", result, flush=True)
-        assert record == dict(model=model, experimental=True, unsigned=True)
+        assert record == dict(model=model, experimental=True, unsigned=True, profile=PROFILE)
         assert result["status"] == status
         assert proc.returncode == {"refuted": 1, "assumptions-refuted": 1, "unverified": 15}.get(status, 0)
         if status == "unverified":
@@ -445,17 +477,71 @@ class Exercise:
 
     def engine_refusals(self) -> None:
         """No verdict on a model that `spock check` rejects, even where Lean has a proof."""
-        for source, model, why in [(ESCROW, "conserved_escrow", "ghost fields"),
-                                   (ESCROW, "leaked_fee", "ghost fields")]:
-            stock = subprocess.run([self.binary, "check", source, "--model", model], cwd=ROOT, timeout=60,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            assert stock.returncode != 0 and why.encode() in stock.stdout, stock.stdout
-            refused = self.run(source, model, "unverified", CONSENT)
-            assert refused["reason"].startswith("engine refused: ") and why in refused["reason"]
-            # Non-vacuity: without the engine's gate the Lean side does reach a verdict.
-            behind = self.finite(dict(graph=self.graph(source), model=model, consent=True, limit=4200))
-            assert behind["status"] in CLAIMS, behind
-            print(model, "behind the gate:", behind["status"], flush=True)
+        # The build leaves action match guards out, and Lean reads them.
+        self.place("guarded.spock", GUARDED)
+        source, model, why = "guarded.spock", "counter", "action match guards"
+        stock = subprocess.run([self.binary, "check", source, "--model", model], cwd=self.home, timeout=60,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        assert stock.returncode != 0 and why.encode() in stock.stdout, stock.stdout
+        refused = self.run(source, model, "unverified", CONSENT, cwd=self.home)
+        assert refused["reason"].startswith("engine refused: ") and why in refused["reason"]
+        # Non-vacuity: without the engine's gate the Lean side does reach a verdict.
+        behind = self.finite(dict(graph=self.graph(source, self.home), model=model, consent=True, limit=4200))
+        assert behind["status"] in CLAIMS, behind
+        print(model, "behind the gate:", behind["status"], flush=True)
+
+    def ghosts(self) -> None:
+        """A ghost field is state to the engine and to the claim: their states and traces are the same, and it decides
+        the verdict. The goals of `covers`, which the same feature admits, are refused."""
+        run, home = self.run, self.home
+        safe = run(ESCROW, "conserved_escrow", "verified-full-constrained")
+        assert safe["scope"]["omitted"] == [] and safe["scope"]["constraints"], safe
+        leak = run(ESCROW, "leaked_fee", "refuted", CONSENT)
+        assert leak["failure"] == SLOT and leak["states"] == 3
+        # Without `expect` there is nothing to omit, and the violation is the same.
+        source = self.mutate("unexpected.spock", ESCROW, ("    expect = invariant(State::conserved);\n", ""))
+        unexpected = run(source, "leaked_fee", "refuted", cwd=home)
+        assert unexpected["failure"] == SLOT and unexpected["states"] == 3
+        assert unexpected["scope"]["omitted"] == [], unexpected
+        # A deposit that no ghost records breaks the invariant, which reads nothing else that changed.
+        source = self.mutate("unrecorded.spock", ESCROW,
+                             ("#total_deposited: self.#total_deposited + amount,",
+                              "#total_deposited: self.#total_deposited,"))
+        assert run(source, "conserved_escrow", "refuted", cwd=home)["states"] == 2
+        # States. The budget is below the closure, so only the engine's set can give the verdict: it is the closure
+        # that Lean reads from the source, ghost values and all.
+        certificate = self.exported(ESCROW, "conserved_escrow")["certificate"]
+        nodes = certificate["nodes"]
+        graph = self.graph(ESCROW)
+        ask = lambda model, engine, limit: self.finite(  # noqa: E731
+            dict(graph=graph, model=model, consent=True, limit=limit, engine=engine))
+        states = lambda nodes: ask("conserved_escrow", dict(certificate=dict(certificate, nodes=nodes)), 4)  # noqa: E731
+        assert len(nodes) > 4 and states([])["reason"] == UNTRIED
+        assert states(nodes)["status"] == "verified-full-constrained"
+        # One ghost value of one state is that of another state.
+        values = lambda node: node["Struct"][1]  # noqa: E731
+        assert all(len(values(n)) == 3 for n in nodes), nodes
+        wrong = json.loads(json.dumps(nodes))
+        values(wrong[-1])[1] = next(values(n)[1] for n in nodes if values(n)[1] != values(wrong[-1])[1])
+        assert states(wrong)["reason"] == UNTRIED
+        # Traces, likewise.
+        report = self.report(ESCROW, "leaked_fee")
+        trace = [step["state"] for step in report["trace"]]
+        assert [set(s) for s in trace] == [{"held", "#total_deposited", "#total_released"}] * 3, trace
+        assert ask("leaked_fee", None, 1)["reason"] == UNTRIED
+        assert bare(ask("leaked_fee", report, 1)) == leak
+        trace[1]["#total_deposited"] += 1
+        assert ask("leaked_fee", report, 1)["reason"] == UNTRIED
+        print("ghost states and traces agree", flush=True)
+        # The loader of this build takes `covers`. Nothing searches its goals, and Lean has no reading of them.
+        self.place("covers.spock", COVERS)
+        why = "covers goals"
+        stock = subprocess.run([self.binary, "check", "covers.spock", "--model", "m"], cwd=home, timeout=60,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        assert stock.returncode != 0 and why.encode() in stock.stdout, stock.stdout
+        assert why in run("covers.spock", "m", "unverified", CONSENT, cwd=home)["reason"]
+        behind = self.finite(dict(graph=self.graph("covers.spock", home), model="m", consent=True, limit=4200))
+        assert behind["status"] == "unverified", behind
 
     def constraints(self) -> None:
         """A claim about a constrained model says so, in its status and in its statement."""
@@ -554,8 +640,12 @@ class Exercise:
                             ("skipped report", report["trace"][:1] + report["trace"][2:])]:
             assert hinted(name, dict(report, trace=trace), "two_procs", "unverified")["reason"].startswith(
                 "hint rejected: ")
-        assert hinted("behind", dict(safe, model="conserved_escrow"), "conserved_escrow", "unverified",
-                      ESCROW)["reason"].startswith("engine refused: ")
+        # No hint stands in for the engine: the build leaves action match guards out.
+        self.place("hint-guarded.spock", GUARDED)
+        path = self.home / "behind.json"
+        path.write_text(json.dumps(dict(safe, model="counter")))
+        refused = self.run("hint-guarded.spock", "counter", "unverified", HINT, str(path), cwd=self.home)
+        assert refused["reason"].startswith("engine refused: "), refused
 
     def engine_traces(self) -> None:
         """The engine's trace is only a proposal. Lean replays it, or searches as if it had none."""
@@ -2142,7 +2232,7 @@ print(json.dumps(result))
             return [x for i, x in enumerate(proof[field]) if i != at]
         for name, edit in [
                 ("without a way for a state", dict(ways=cut("ways", 0))), ("without a node", dict(nodes=cut("nodes", 0))),
-                ("without an arc", dict(arcs=cut("arcs", 0))), ("without arcs", dict(arcs=[])),
+                ("without ways", dict(ways=[])), ("without nodes", dict(nodes=[])),
                 ("without a reason", dict(empty=["done"])), ("by the other clause", dict(empty=["weak", *proof["empty"][1:]]))]:
             write(job, "temporal.json", dict(good, properties={"3.0": dict(proof=dict(proof, **edit))}))
             unproved(f"proof {name}", job, "error")
@@ -2537,26 +2627,28 @@ print(json.dumps(result))
         said = check.inspect_job(self.lean, self.lib, job, inputs)
         assert said["status"] == "verified-full" and said["temporal"]["properties"] == judged(True, position=4), said
         (job / "audited.json").unlink()
-        self.recompiled("a closure without its property", job, "Verify", "import Judge0\n", "", "judged0")
+        self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "placed0")
+        self.recompiled("a property without its ways", job, "Verify", "import Ways\n", "", "w_")
+        self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ j0_0 begins0", "mismatch")
         # The table has to have every reachable state, or a proof about it says nothing of the others.
         self.recompiled("a property without its slices", job, "Verify", "(Fast.reached starts c_)", "(Fast.reached starts c_0)",
                         "mismatch")
         verify = (job / "Verify.lean").read_text()
-        inputs["Verify.lean"] = verify.replace("(holdsT_of judged_bound", "(Job.copied judged_bound").replace(
-            "theorem verified", """theorem copied {g m scope c ks k all p} (bound : BoundT g m scope c) (older : SafeT g m scope ks)
-    (reached : ∀ v, Reached c.base v → all.Mem v) (h : proves c k all p = true) : SafeT g m scope (k :: ks) := by
+        inputs["Verify.lean"] = verify.replace("(holdsT_each judged_bound", "(Job.copied judged_bound").replace(
+            "theorem verified", """theorem copied {g m scope c ks k} (bound : BoundT g m scope c) (older : SafeT g m scope ks)
+    (h : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j) : SafeT g m scope (k :: ks) := by
   obtain ⟨d, b, safe, holds⟩ := older
   cases Except.ok.inj (bound.1.symm.trans b.1)
   refine ⟨c, bound, safe, fun i mem => ?_⟩
   rcases List.mem_cons.mp mem with rfl | mem
-  · exact proves_sound reached h
+  · exact h
   · exact holds i mem
 theorem verified""").encode()
         assert inputs["Verify.lean"] != verify.encode()
         (job / "Verify.lean").write_bytes(inputs["Verify.lean"])
         check.compile_module(self.lean, self.lib, job, "Verify")
-        self.rejected("a copy of holdsT_of", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
-        assert "missing proof dependency F0.V11.holdsT_of" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+        self.rejected("a copy of holdsT_each", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
+        assert "missing proof dependency F0.V11.holdsT_each" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
 
     def induction(self) -> None:
         """From the binary to the release: symbolic proofs in v1.1, from what the source says and nothing else."""
@@ -3620,7 +3712,7 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.temporal_boundary, exercise.temporal_slices, exercise.past, exercise.past_receipts,
                   exercise.past_boundary,
                   exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings,
-                  exercise.omissions]
+                  exercise.omissions, exercise.ghosts]
         # Groups share only the sealed library, the review index and the budgets. The last ones change those.
         last = [exercise.forged_receipts, exercise.writers, exercise.cpu_budget, exercise.cache]
         if names:
