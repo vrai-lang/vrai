@@ -643,3 +643,33 @@ INVARIANT NoDeletedRows
         res.code
     );
 }
+
+#[test]
+fn two_type_invariants_with_different_ranges_do_not_narrow_to_the_first() {
+    // Neither definition is listed in the `.cfg`, so TLC checks neither. Both still type `x`, and
+    // keeping only one of their ranges rejects a state the model reaches.
+    let tla = r#"
+---- MODULE TwoRanges ----
+EXTENDS Integers
+VARIABLE x
+
+TypeInvariant == x \in 0..5
+TypeOK == x \in 0..3
+Init == x = 1
+Next == \E w \in 4..5 : x' = w
+Inv == x # 100
+Spec == Init /\ [][Next]_x
+====
+"#;
+    for optimize in [true, false] {
+        let opts = MigrateOptions { optimize, ..MigrateOptions::default() };
+        let res = migrate_str(tla, Some("SPECIFICATION Spec\nINVARIANT Inv\n"), &opts)
+            .expect("TwoRanges.tla must migrate");
+        let prog =
+            spock_types::load_all("two_ranges.spock", &res.code, None).unwrap_or_else(|diags| {
+                panic!("optimize={optimize}: failed to load: {diags:?}\n{}", res.code)
+            });
+        let report = spock_engine::check(&prog, &spock_engine::Options::default());
+        assert_eq!(report.outcome, spock_engine::Outcome::Ok, "optimize={optimize}\n{}", res.code);
+    }
+}
