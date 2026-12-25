@@ -9,7 +9,7 @@ by the name, the path or the text of the model is then planted, and the same com
 
 On Linux no process may read a file of the checkout besides the checker and its Lean sources (strace).
 """
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 import json
 import os
@@ -134,10 +134,12 @@ def shape(seen: dict, exit_code: int, result: dict, names: dict[str, str]) -> di
         verdict=dict(exit=exit_code, result=result)), names)
 
 
-def forbidden(trace: str, root: Path = ROOT) -> list[str]:
+def forbidden(trace: Iterable[str], root: Path = ROOT) -> list[str]:
     """The files of the checkout that a process opened and that the automatic route has no use for."""
     found = set()
-    for path in OPENED.findall(trace):
+    # Most lines are about the toolchain. Every path of the checkout has its root in it, because no process starts there.
+    paths = {path for line in trace if str(root) in line for path in OPENED.findall(line)}
+    for path in paths:
         full = Path(os.path.normpath(path))
         if full.is_absolute() and full.is_relative_to(root) and full.is_file():
             name = str(full.relative_to(root))
@@ -159,11 +161,16 @@ class Bench:
         shim.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I -B "{HERE / "observe.py"}" "$@"\n')
         shim.chmod(0o755)
 
-    def observe(self, label: str, variant: Variant, seed: dict[str, str] | None = None) -> tuple[dict, dict[str, str]]:
-        """The shape of one check, and what the model was known by."""
-        source = self.place / "specs" / label / variant.path
+    def source(self, variant: Variant) -> Path:
+        """Only a variant that says so is anywhere else than the base, and a planted path has to be the same one."""
+        source = self.place / "specs" / variant.path
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_text(variant.text)
+        return source
+
+    def observe(self, label: str, variant: Variant, seed: dict[str, str] | None = None) -> tuple[dict, dict[str, str]]:
+        """The shape of one check, and what the model was known by."""
+        source = self.source(variant)
         record, trace = self.place / f"{label}.json", self.place / f"{label}.trace"
         env = {k: os.environ[k] for k in ("LANG", "LC_ALL", "USER") if k in os.environ}
         env |= dict(HOME=str(self.place / "home"), TMPDIR=str(self.place / "tmp"),
@@ -183,8 +190,11 @@ class Bench:
         seen, result = json.loads(record.read_text()), json.loads(done.stdout)["result"]
         print(f"{label}: {perf_counter() - start:.1f}s, exit {done.returncode}, {result['status']}, "
               f"{result.get('engine') or result.get('reason')}", flush=True)
-        if trace.exists() and (extra := forbidden(trace.read_text(errors="replace"))):
-            raise Failure(f"{label}: the automatic route read {extra}")
+        if trace.exists():
+            with trace.open(errors="replace") as lines:
+                extra = forbidden(lines)
+            if extra:
+                raise Failure(f"{label}: the automatic route read {extra}")
         return shape(seen, done.returncode, result, variant.renames), seen["identity"]
 
 
@@ -226,6 +236,8 @@ def compare(name: str, fixture: Fixture, observe: Observer) -> dict[str, tuple[d
         key = CHANGES[variant.name]
         if seen[variant.name][1][key] == seen["base"][1][key]:
             raise Failure(f"{label}: the {key} is still the same")
+        if key != "path" and seen[variant.name][1]["path"] != seen["base"][1]["path"]:
+            raise Failure(f"{label}: this one was moved as well")
         same(label, seen["base"][0], seen[variant.name][0])
     return seen
 

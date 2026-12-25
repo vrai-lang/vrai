@@ -4,9 +4,10 @@
 test:
     python3 -B -m unittest -v test_guard
 
-# An unoptimized binary, at spock/target/debug/spock. The fixtures are small, so its build is most of the time.
+# An unoptimized binary, at spock/target/debug/spock. The fixtures are small, so its build is most of the time, and
+# the dependencies, which the workspace optimizes even in this profile, are most of the build.
 build:
-    cd ../../spock && CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p spock-cli --features experimental-source-certificate
+    cd ../../spock && CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p spock-cli --features experimental-source-certificate --config 'profile.dev.package."*".opt-level=0'
 
 # Every variant of the fixtures and the planted overrides. Absolute path to a binary built from this checkout.
 guard binary *fixtures:

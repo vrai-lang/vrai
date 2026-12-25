@@ -2,6 +2,7 @@
 from collections.abc import Callable
 import copy
 from pathlib import Path
+import tempfile
 import unittest
 
 import guard
@@ -106,16 +107,24 @@ class Guard(unittest.TestCase):
                 self.assertEqual("".join(bare[0]), "".join(bare[1]))
                 self.assertNotEqual(laid.text, base.text)
 
+    def test_only_the_moved_variant_is_at_another_path(self) -> None:
+        with tempfile.TemporaryDirectory() as place:
+            bench = guard.Bench(Path("spock"), Path(place))
+            for name, fixture in guard.FIXTURES.items():
+                base, *others = guard.variants(fixture)
+                at = bench.source(base)
+                self.assertEqual([v.name for v in others if bench.source(v) != at], ["moved"], name)
+
     def test_a_read_of_a_table_or_a_hint_is_found_and_lean_is_not(self) -> None:
         front = guard.ROOT / guard.FRONTEND
         lines = [f'12 openat(AT_FDCWD, "{front}/cli/../v11_sym/SymHint.lean", O_RDONLY|O_CLOEXEC) = 3',
                  f'12 openat(AT_FDCWD, "{front}/cli/check.py", O_RDONLY) = 3',
                  f'13 openat(AT_FDCWD, "{front}/cli/absent.tsv", O_RDONLY) = -1 ENOENT (No such file or directory)',
                  '13 openat(AT_FDCWD, "/etc/passwd", O_RDONLY) = 4']
-        self.assertEqual(guard.forbidden("\n".join(lines)), [])
+        self.assertEqual(guard.forbidden(lines), [])
         lines += [f'14 openat(AT_FDCWD, "{front}/cli/../v11_sym/targets.tsv", O_RDONLY <unfinished ...>',
                   f'14 open("{front}/v11_sym/hints/barriers.spock", O_RDONLY) = 5']
-        self.assertEqual(guard.forbidden("\n".join(lines)),
+        self.assertEqual(guard.forbidden(lines),
                          [f"{guard.FRONTEND}/v11_sym/hints/barriers.spock", f"{guard.FRONTEND}/v11_sym/targets.tsv"])
 
     def test_the_planted_budget_is_keyed_and_touches_one_limit(self) -> None:
