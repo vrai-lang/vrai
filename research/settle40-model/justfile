@@ -1,6 +1,10 @@
-# Run with a release spock on a hosted runner. Keep the raw reports in a fresh directory.
+# Run with a release spock. The full scaled search needs about 48 GB of memory.
 regression spock out source="../../spock/specs/multi_paxos.spock":
-    SPOCK_VM=0 SPOCK_PACK=1 python3 regression.py {{quote(spock)}} {{quote(out)}} {{quote(source)}}
+    python3 regression.py {{quote(spock)}} {{quote(out)}} {{quote(source)}}
+
+# The same cases with the scaled search bounded to fit a 16 GB hosted runner.
+regression-hosted spock out max_distinct="30000000" source="../../spock/specs/multi_paxos.spock":
+    python3 regression.py --max-distinct {{quote(max_distinct)}} {{quote(spock)}} {{quote(out)}} {{quote(source)}}
 
 # Parse and lower the exact same inputs without running any search.
 inputs spock out source="../../spock/specs/multi_paxos.spock":
