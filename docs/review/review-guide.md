@@ -20,6 +20,9 @@ Read [Verify and hand off](../../AGENTS.md#verify-and-hand-off), the linked issu
   Why it matters. Reviewers and CI need a repeatable path that has actually run.
 - [ ] Verify that new verification features and checks ship behind an experimental flag, with experimental wording in help and docs. Require linked evidence of failure on a model that breaks the check and a clean full-corpus CI run before public exposure.\
   Why it matters. A public check needs both a non-vacuity demonstration and evidence that it works across the corpus.
+- [ ] Automatic coverage counts only checks driven solely by the requested source and its imports, with no external hints, lookup tables, per-model tuning, or identity-keyed shortcuts, under one policy.\
+  Reject any shortcut keyed by file, digest, name, corpus membership, a disguised model fingerprint, or an expected outcome. That includes generated code, proof selection, settings, acceptance, and fallback. Declarations in the source are inputs, and a digest may only bind an input or validate a cache. A green [guard](../../ci/coverage_guard/guard.py) covers two fixtures, so read the diff as well.\
+  Why it matters. Help that is written for one model reads as general proof coverage in every total.
 - [ ] Check exact commands, tool versions, output, exit codes, and counts. For executed binaries, check recorded SHA-256 digests, label other digest algorithms explicitly, and read Git inputs with replacement refs disabled.\
   Why it matters. Reproducible evidence ties observed results to specific inputs and binaries.
 - [ ] Check that changed inputs invalidate cached evidence and that comparisons account for every model and result by identity and disposition.\

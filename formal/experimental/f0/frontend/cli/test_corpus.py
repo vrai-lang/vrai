@@ -388,6 +388,82 @@ class Assumptions(unittest.TestCase):
                 self.read(**changed)
 
 
+# What each way of failing takes, written out apart from corpus.py: the part of the claim that has to carry it. None
+# needs no part. A claim that fails in no way says nothing under "failure". Anything else is rejected.
+NEEDS = {
+    "deadlock": None, "stepFault": None, "predicateFalse": None, "predicateFault": None,
+    "stepPropertyFalse": "step_properties", "stepPropertyFault": "step_properties",
+    "propertyFalse": "temporal", "refinementStep": "refinements",
+}
+AT = dict(position=3, index=0)
+SAID = {name: name for name in ("deadlock", "stepFault")} | {
+    name: {name: dict(slot=0)} for name in ("predicateFalse", "predicateFault", "stepPropertyFalse",
+                                            "stepPropertyFault")} | {
+    name: {name: AT} for name in ("propertyFalse", "refinementStep")}
+# Ways of saying that something fails that are none of these.
+NOT_SAID = [None, {}, "bogus", [], "predicateFalse", dict(fairnessFalse=AT), dict(predicateFalse={}),
+            dict(predicateFalse=dict(slot=-1)), dict(predicateFalse=dict(slot=True)),
+            dict(stepPropertyFalse=dict(slot=999)), dict(propertyFalse=dict(position=3, index=1)),
+            dict(predicateFalse=dict(slot=0), propertyFalse=AT), dict(stepPropertyFalse=dict(slot=0), bogus=1)]
+PARTS = ("step_properties", "temporal", "refinements")
+
+
+def carried(part: str, failed: str | None) -> object:
+    """A part as it is beside this failure. A request stays open where something else fails."""
+    if part == "step_properties":
+        return dict(position=1, names=["kept"])
+    if part == "temporal":
+        held = dict(AT, open=False, standing="selected")
+        return dict(request="4d" * 32, properties=[held]) | (
+            dict(lasso=dict(back=0, states=[{}])) if failed == "propertyFalse" else {})
+    return [dict(AT, open=failed is not None and not failed.startswith("refinement"), standing="selected")]
+
+
+class Evidence(unittest.TestCase):
+    """Which claims `parity` accepts of a model that the ledger has no outcome for, so nothing else judges it."""
+
+    def test_only_a_failure_with_the_part_that_carries_it_is_accepted(self) -> None:
+        key = next(k for k in corpus["CURRENT"] if not corpus["expected"](k))
+        failures = [(None, None)] + [(name, said) for name, said in SAID.items()] + [("bogus", x) for x in NOT_SAID]
+        wrong = []
+        for status, (name, said), size, engine, states in itertools.product(
+                ("verified-full", "verified-projected", "refuted", "new"), failures, range(4),
+                ("finite", "induction"), (1, 0, None)):
+            for parts in itertools.combinations(PARTS, size):
+                result = dict(engine=engine, status=status) | {p: carried(p, name) for p in parts}
+                if status == "refuted" or name is not None:
+                    result["failure"] = said
+                if states is not None:
+                    result["states"] = states
+                # A refinement failure decides a request, and a request without one needs no replay.
+                need = NEEDS.get(name)
+                listed = (status.startswith("verified") and name is None and "failure" not in result
+                          or status == "refuted" and name in NEEDS and engine == "finite" and states == 1
+                          and (need is None or need in parts))
+                try:
+                    corpus["parity"](key, result)
+                    accepted = True
+                except AssertionError:
+                    accepted = False
+                if accepted != listed:
+                    wrong.append((status, said, parts, engine, states, accepted))
+        self.assertEqual(wrong[:5], [], f"{len(wrong)} combinations judged wrongly")
+
+
+class Shapes(unittest.TestCase):
+    """corpus.SHAPES is a copy of `Statement.shape` in Report.lean, as review_v11/index.json is. That one is held to the
+    binary, so this one is held to it."""
+
+    def test_the_parts_of_each_statement_are_those_of_the_review_index(self) -> None:
+        index = json.loads((HERE.parent / "review_v11/index.json").read_text())["statements"]
+        listed = {name: ([sorted(group) for group in row["parts"]["needs"]], sorted(row["parts"]["may"]))
+                  for name, row in index.items()}
+        # A claim about assumptions has no states and no parts, and `shaped` judges it apart.
+        here = {name: ([sorted(group) for group in needs], sorted(may))
+                for name, (needs, may) in (corpus["SHAPES"] | {"AssumeStatementV11.Claim": ([], [])}).items()}
+        self.assertEqual(here, listed)
+
+
 class Optimized(unittest.TestCase):
     def test_the_module_does_not_load_without_assertions(self) -> None:
         load = "import runpy, sys; sys.path.insert(0, '.'); sys.argv = ['corpus.py', '-', '-', '1']; " \

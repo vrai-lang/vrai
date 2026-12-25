@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import hosted
 
@@ -60,11 +61,11 @@ class Cap(unittest.TestCase):
 
 
 class Summary(unittest.TestCase):
-    """One identity that coverage.tsv has as unverified by the CLI, with a result made up for it."""
+    """One identity without a verdict of a lane or of the CLI, with a result made up for it."""
 
     def setUp(self) -> None:
         want = hosted.ledger()
-        self.key = next(k for k, r in want.items() if r["cli"] == "unverified")
+        self.key = next(k for k, r in want.items() if r["cli"] == "unverified" and r["outcome"] not in hosted.merge["DONE"])
         self.run = f"baseline {hosted.named(self.key)}"
 
     def held(self, result: dict | None, **more: object) -> tuple[int, str]:
@@ -98,6 +99,13 @@ class Summary(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(f"used {hosted.LIMIT_MB} MB", text)
 
+    def test_a_reason_of_several_lines_stays_in_its_row_of_the_table(self) -> None:
+        _, text = self.held(dict(status="unverified", reason="a fact is lost\r\n  at | x\nand\rmore"),
+                            peak_mb=hosted.LIMIT_MB)
+        (row,) = [line for line in text.split("\n") if "a fact is lost" in line]
+        self.assertTrue(row.startswith("| ") and row.endswith(" |"), repr(row))
+        self.assertNotIn("\r", row)
+
     def test_a_disagreement_of_the_ordinary_check_fails(self) -> None:
         code, text = self.held(dict(status="unverified", reason="x"), ordinary="FAILED AssertionError")
         self.assertEqual(code, 1)
@@ -126,6 +134,20 @@ class Summary(unittest.TestCase):
                 code = hosted.summary(self.run, Path(tmp), Path(tmp) / "out")
             self.assertEqual(code, 1)
             self.assertIn("a second one", (Path(tmp) / "out/summary.md").read_text())
+
+
+class Row(unittest.TestCase):
+    def test_a_checker_that_reports_a_lost_log_fails_its_row(self) -> None:
+        """`check.py` says on stderr that a line of its log is lost, and `spock` passes that on."""
+        said = dict(experimental=True, unsigned=True, model=SAFE[1],
+                    result=dict(status="unverified", reason="x", scope=None))
+        exit_code = hosted.corpus(Path("-"), Path("-"))["EXIT"]["unverified"]
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "spock"
+            binary.write_text(f"#!/bin/sh\necho 'attempt log: lost' >&2\necho '{json.dumps(said)}'\nexit {exit_code}\n")
+            binary.chmod(0o755)
+            with mock.patch.dict(os.environ), self.assertRaisesRegex(AssertionError, "attempt log: lost"):
+                hosted.row(binary, Path(tmp), SAFE)
 
 
 class Optimized(unittest.TestCase):
