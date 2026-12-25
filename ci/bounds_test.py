@@ -68,6 +68,13 @@ ERRORS = {
     "end_overflows": "0..(MX + 1)",
     "inclusive_end_overflows": "0..=(MN - 1)",
 }
+# A value holding no member of the range, for the types that have one. Over an empty range it is all
+# there is, and it must be safe.
+VACANT = {
+    "set": "{}", "seq": "[]", "map_key": "{}", "map_value": "{}", "option": "None",
+    "set_of_sets": "{}", "map_of_sets": "{}", "seq_of_options": "[]", "set_of_structs": "{}",
+    "variant": "V::B", "set_of_variants": "{}", "alias": "{}",
+}
 # A type holding the range, and a value of it holding {v}.
 SHAPES = {
     "field": ("", "{R}", "{v}"),
@@ -128,9 +135,12 @@ def cases() -> dict[str, tuple[str, str]]:
             outside = 0 if lo > hi else lo - 1 if lo > MIN else hi + 1
             if lo <= hi:
                 out[f"{shape}__{name}__member"] = (build(R, spell(lo)), "safe")
+            elif shape in VACANT:
+                source = program(decls.format(R=R), "x: " + ty.format(R=R), "x: " + VACANT[shape])
+                out[f"{shape}__{name}__vacant"] = (source, "safe")
             out[f"{shape}__{name}__stranger"] = (build(R, spell(outside)), "unsafe")
         for name, R in ERRORS.items():
-            out[f"{shape}__{name}"] = (build(R, "0"), "unsafe")
+            out[f"{shape}__{name}"] = (build(R, "0"), "overflow")
 
     def holds(condition: bool) -> str:
         return "safe" if condition else "unsafe"
@@ -139,15 +149,26 @@ def cases() -> dict[str, tuple[str, str]]:
     for name, (R, lo, hi) in RANGES.items():
         for kind, decls, safe, expected in [
             ("all_of_type", f"type N = {R};", "all n: N { false }", holds(lo > hi)),
-            ("any_of_type", f"type N = {R};", "any n: N { true }", holds(lo <= hi)),
+            ("some_of_type", f"type N = {R};", "exists n: N { true }", holds(lo <= hi)),
             ("all_in_range", "", f"all n in ({R}) {{ false }}", holds(lo > hi)),
-            ("contains", "", f"!({R}).contains(0)", holds(not lo <= 0 <= hi)),
+            ("member_of_range", "", f"!(0 in ({R}))", holds(not lo <= 0 <= hi)),
         ]:
             out[f"{kind}__{name}"] = (program(decls, "x: Int", "x: 0", safe), expected)
     # One constant is an exclusive end and an inclusive one: the inclusive one still has no value.
     out["shared_end"] = (
-        program("", "x: Set<0..MN>,\n    y: Set<0..=(MN - 1)>", "x: {}, y: {}"), "unsafe")
+        program("", "x: Set<0..MN>,\n    y: Set<0..=(MN - 1)>", "x: {}, y: {}"), "overflow")
     return out
+
+
+def spock_verdict(report: dict) -> str:
+    """safe, unsafe (a violation), overflow, or anything else spock said, which no case wants."""
+    outcome = report.get("outcome")
+    if outcome is None:
+        return str(report)[:200]
+    if outcome["kind"] != "error":
+        return diff.spock_class(report)
+    message = outcome.get("message", "")
+    return "overflow" if "overflow" in message else f"error: {message[:200]}"
 
 
 class Bounds(unittest.TestCase):
@@ -166,14 +187,16 @@ class Bounds(unittest.TestCase):
                      "--model", "m", work / f"{name}.spock"], timeout=120))
                 graph = work / "graphs" / f"{name}.json"
                 lean = diff.last_json(diff.run([PIPELINE, "verdict", graph, "m"], timeout=120))
-                return (diff.spock_class(rust) if "outcome" in rust else str(rust)[:200],
-                        lean.get("verdict") or str(lean)[:200])
+                return spock_verdict(rust), lean.get("verdict") or str(lean)[:200]
 
             with ThreadPoolExecutor(4) as pool:
                 got = dict(zip(wanted, pool.map(verdicts, wanted)))
-        wrong = {name: f"want {expected}, spock {got[name][0]}, translator {got[name][1]}"
-                 for name, (_, expected) in wanted.items() if got[name] != (expected, expected)}
-        self.assertEqual(wrong, {}, f"{len(wrong)} of {len(wanted)} cases")
+        wrong = [f"{name}: want {expected}, spock {got[name][0]}, translator {got[name][1]}"
+                 for name, (_, expected) in wanted.items()
+                 # The translator calls a bound with no value unsafe.
+                 if got[name] != (expected, "unsafe" if expected == "overflow" else expected)]
+        if wrong:
+            self.fail(f"{len(wrong)} of {len(wanted)} cases\n" + "\n".join(wrong))
 
 
 if __name__ == "__main__":
