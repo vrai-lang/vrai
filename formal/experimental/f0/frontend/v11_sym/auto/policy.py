@@ -87,7 +87,8 @@ def layout(shape: dict[str, Any], sample: dict[str, int], p: Policy = POLICY) ->
     `shape` is what `request read` says of the type, and `sample` has the longest sequence and the greatest integer in one. The
     starts are never listed. An integer that an operator without a rule reads is never taken value by value (`Move.pin`): such a
     request stays open."""
-    common = dict(cap=max(p.few, shape["listed"]), span=1, marks=p.marks, tests=p.tests, guards=p.guards, own=p.own, limit=p.limit, piece=p.piece, sets=1)
+    common = dict(cap=max(p.few, shape["listed"]), span=1, marks=p.marks, tests=p.tests, guards=p.guards, own=p.own, limit=p.limit,
+                  piece=p.piece, sets=1)
     if shape["sequences"]:
         common["seq"] = min(p.room, max(1, sample["length"]))
     if shape["integers"]:

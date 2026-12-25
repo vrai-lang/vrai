@@ -1178,9 +1178,11 @@ partial def landing (from_ : Option Sv) (x : Ctx) (s : Sv) : Make Landing := do
     let cells := seats.map (·.getD (.val (.bool false)))
     for (d, s) in j.h.cube.doms.zip seats do
       if let (.mark i _, none) := (d, s) then
-        match frees x.cube [cells[i]?.getD (.val (.bool false))] with
+        let own := cells[i]?.getD (.val (.bool false))
+        match frees x.cube [own] with
         | some i => return ← branch (.split i) "mark"
-        | none => stop "a mark has no term" x
+        -- A term that is not in the domain of its cell is what the next check is about.
+        | none => if x.cube.inDom cells ((nth j.h.cube.doms i).getD .any) own then stop "a mark has no term" x
     for (d, s) in j.h.cube.doms.zip cells do
       unless x.cube.inDom cells d s do
         match frees x.cube [s] with
@@ -1529,8 +1531,9 @@ partial def living (x : Ctx) : Make (Case Live) := do
   for w in ← wants.get do
     let .split i := w | continue
     for (d, k) in x.cube.doms.zipIdx do
-      let .mark s _ := d | continue
-      if s != i || (x.cube.value k).isSome then continue
+      let .mark s vs := d | continue
+      -- Of a mark for one value the paths ask themselves.
+      if s != i || vs.length < 2 || (x.cube.value k).isSome then continue
       let some [yes, no] := (Move.split k).open j.T x | continue
       if (← dead yes).isSome then continue
       match ← settled yes i with
