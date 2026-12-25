@@ -2,11 +2,6 @@ name: Experimental translator verification
 
 on:
   workflow_dispatch:
-    inputs:
-      recipient:
-        description: "Rebuild branch only, public X.509 recipient certificate (base64 DER)"
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -14,7 +9,7 @@ permissions:
 jobs:
   translator:
     if: >-
-      github.repository == 'joshvera/vrai' &&
+      github.repository == 'vrai-lang/vrai' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       github.workflow_sha == github.sha
@@ -25,6 +20,42 @@ jobs:
         shell: bash
         working-directory: ci/experimental/translator
     steps:
+      - name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         timeout-minutes: 5
         with:
@@ -58,43 +89,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  rebuild:
-    if: >-
-      github.repository == 'joshvera/vrai' &&
-      github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/codex/execution-binding' &&
-      github.workflow_sha == github.sha
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ github.sha }}
-          path: driver
-          sparse-checkout: ci/experimental/invocation
-          persist-credentials: false
-      - name: Keep the driver outside the historical checkout
-        run: |
-          test "$(git -C driver rev-parse HEAD)" = "$GITHUB_SHA"
-          cp -R driver/ci/experimental/invocation "$RUNNER_TEMP/build-driver"
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: 905320967aaaeb434a348598536c4e64826cf59f
-          fetch-depth: 2
-          persist-credentials: false
-      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
-        with:
-          just-version: '1.50.0'
-      - name: Rebuild once and seal the unexecuted CLI
-        env:
-          PUBLIC_RECIPIENT: ${{ inputs.recipient }}
-        run: |
-          cd "$RUNNER_TEMP/build-driver"
-          just rebuild
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: rebuild-273-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/invocation-273/spock.cms
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 3
+  scan-logs:
+    if: always()
+    needs: [translator]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

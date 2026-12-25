@@ -1,0 +1,11 @@
+// What assume.spock takes from another file.
+
+const LIMIT: Int;
+
+fn limit_is_small() -> Bool {
+    LIMIT < 10
+}
+
+fn two() -> Int {
+    2
+}

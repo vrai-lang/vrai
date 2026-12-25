@@ -304,13 +304,13 @@ def collectS (os : Outs) : M (List Val) :=
   | some ss => pure ss
   | none => throw symErr
 
-/-- The meaning a step program is built with, from an evaluator under a symmetry: a domain's
-values, and a callee's successors in full. -/
+/-- Forward raw events through binds. Both symmetric observers (`enabled` and
+`runActionS`) still require clean exhaustion of the continued outcomes. -/
 def Sem.ofS (eval : Env → Expr → M Val) (evals : Env → List Expr → M (List Val))
     (domain : Env → Domain → M Dom) (outsOf : ActionId → List Val → Outs) : Sem :=
   { eval := eval, evals := evals,
     domain := fun env d => do return (← domain env d).xs,
-    call := fun a vals => collectS (outsOf a vals) }
+    call := outsOf }
 
 /-! ### The evaluator -/
 

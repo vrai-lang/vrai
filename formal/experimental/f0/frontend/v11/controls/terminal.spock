@@ -1,0 +1,215 @@
+// What `terminal` changes, and what it must not: a state without successors that it names is no
+// deadlock. It excuses nothing else, and it stops no step.
+
+struct State {
+    x: Int,
+}
+
+struct Small {
+    x: 0..=2,
+}
+
+fn other(s: State) -> Bool {
+    true
+}
+
+impl Small {
+    action zero() -> Small {
+        Small { x: 0 }
+    }
+
+    action up(self) -> Small {
+        require self.x < 2;
+        Small { x: self.x + 1 }
+    }
+
+    fn bad(self) -> Bool {
+        1 / (self.x - 2) == 0
+    }
+
+    fn done(self) -> Bool {
+        self.x == 2
+    }
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    action two() -> State {
+        State { x: 2 }
+    }
+
+    action up(self) -> State {
+        require self.x < 2;
+        State { x: self.x + 1 }
+    }
+
+    action split(self) -> State {
+        require self.x == 0;
+        any x in {1, 2} { State { x: x } }
+    }
+
+    // The step faults where `done` holds.
+    action trips(self) -> State {
+        require 1 / (2 - self.x) >= 0;
+        State { x: self.x + 1 }
+    }
+
+    fn done(self) -> Bool {
+        self.x == 2
+    }
+
+    fn started(self) -> Bool {
+        self.x >= 1
+    }
+
+    fn always_done(self) -> Bool {
+        true
+    }
+
+    // Faults at 1 and holds at 2.
+    fn faults_at_one(self) -> Bool {
+        10 / (self.x - 1) == 10
+    }
+
+    // Faults at 2, the state without successors.
+    fn faults_at_end(self) -> Bool {
+        10 / (self.x - 2) == 10
+    }
+
+    fn level(self) -> Int {
+        self.x
+    }
+
+    fn at_least(self, y: Int) -> Bool {
+        self.x >= y
+    }
+
+    fn below_two(self) -> Bool {
+        self.x < 2
+    }
+
+    fn below_one(self) -> Bool {
+        self.x < 1
+    }
+}
+
+// The last state is terminal.
+model ends {
+    init = State::zero;
+    next = State::up;
+    terminal = State::done;
+}
+
+// Without `terminal` the same model is stuck.
+model stuck {
+    init = State::zero;
+    next = State::up;
+}
+
+model starts_done {
+    init = State::two;
+    next = State::up;
+    terminal = State::done;
+}
+
+// One of two stuck states is terminal. The other is a deadlock.
+model half_done {
+    init = State::zero;
+    next = State::split;
+    terminal = State::done;
+}
+
+// The terminal state breaks the invariant.
+model bad_end {
+    ..ends;
+    invariants = [State::below_two];
+}
+
+model bad_start {
+    ..starts_done;
+    invariants = [State::below_two];
+}
+
+// `terminal` holds at 1, which still steps to 2.
+model steps_on {
+    init = State::zero;
+    next = State::up;
+    terminal = State::started;
+}
+
+// So the failure at 2 is found.
+model bad_beyond {
+    ..steps_on;
+    invariants = [State::below_two];
+}
+
+model bad_on_the_way {
+    init = State::zero;
+    next = State::up;
+    terminal = State::always_done;
+    invariants = [State::below_one];
+}
+
+model faults {
+    init = State::zero;
+    next = State::up;
+    terminal = State::faults_at_end;
+}
+
+// The predicate would fault at 1, but nothing asks it there.
+model not_asked {
+    init = State::zero;
+    next = State::up;
+    terminal = State::faults_at_one;
+}
+
+// An invariant comes before `terminal`.
+model invariant_first {
+    ..faults;
+    invariants = [State::below_two];
+}
+
+model step_faults {
+    init = State::zero;
+    next = State::trips;
+    terminal = State::always_done;
+}
+
+// The range check is slot 0, so the fault of `terminal` is slot 1.
+model ranged {
+    init = Small::zero;
+    next = Small::up;
+    terminal = Small::done;
+}
+
+model ranged_faults {
+    init = Small::zero;
+    next = Small::up;
+    terminal = Small::bad;
+}
+
+// The constraint excludes the only successor of 1. That is no deadlock, whatever `terminal` says.
+model cut_off {
+    init = State::zero;
+    next = State::up;
+    constraints = [State::below_two];
+    terminal = State::below_one;
+}
+
+// The constraint admits everything, and 2 is stuck.
+model constrained_stuck {
+    init = State::zero;
+    next = State::up;
+    constraints = [State::always_done];
+    terminal = State::below_two;
+}
+
+model constrained_end {
+    init = State::zero;
+    next = State::up;
+    constraints = [State::always_done];
+    terminal = State::done;
+}

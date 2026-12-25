@@ -87,11 +87,10 @@ theorem Layout.generated (h : Layout st b id) :
     rw [num]; rfl
   have outer : tyOk (Φ := .empty) ctx 0 400 (.def_ id) (fun _ => Tm.var "self") =
       .ok (some (fun env => do
-        let (l,_) ← trBound 1000 .empty env ctx (toString b.lo)
-        let (r,excl) ← trBound 1000 .empty env ctx (toString b.hi)
-        let (l,r) := if excl then exclBounds l r else (l,r)
+        let l ← trBound 1000 .empty env ctx (toString b.lo)
+        let r ← trBound 1000 .empty env ctx (toString b.hi)
         return Tm.mem (← (← fieldS [.int] 0 (fun _ => Tm.var "self") env).at .int "an integer")
-          (Tm.rangeSet l r))) := by
+          (recordedRange l r))) := by
     rw [tyOk]
     simp only [ctx,h.clear,h.slot,h.unit]
     rfl

@@ -60,7 +60,7 @@ Explicit local execution keeps that lookup out of the isolated environment
 and binds the target choice into the recorded arguments.
 
 The local observer records the call to `check_in` and pins the memory limit
-to absent for both requests. The historical invocation rebuild keeps its
+to absent for both requests. The historical invocation capture keeps its
 original observer. The source bytes and the one-byte edit at offset 153
 are unchanged.
 

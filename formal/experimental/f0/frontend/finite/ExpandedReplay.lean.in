@@ -1,0 +1,12 @@
+import Witness
+
+namespace Job
+open Frontend.Expanded
+set_option Elab.async false
+set_option maxRecDepth 16384
+set_option maxHeartbeats 8000000
+
+#time theorem verified : Result subject model witness := Frontend.Expanded.verified (by decide +kernel)
+
+#time theorem rejects : controls subject model witness = true := by decide +kernel
+end Job

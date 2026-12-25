@@ -1,0 +1,65 @@
+// Processes that finish one by one, while `spin` turns a flag that no spec sees.
+
+type Proc;
+
+// The processes that `one` asks to finish.
+const CHOSEN: Set<Proc>;
+
+use target;
+
+use voters {
+    type Proc = Proc;
+}
+
+struct State {
+    done: Set<Proc>,
+    flag: Bool,
+}
+
+impl State {
+    action none() -> State {
+        State { done: {}, flag: false }
+    }
+
+    action finish(self, p: Proc) -> State {
+        require !(p in self.done);
+        State { done: self.done | {p}, flag: self.flag }
+    }
+
+    action spin(self) -> State {
+        State { done: self.done, flag: !self.flag }
+    }
+
+    action next(self) -> State {
+        any { any p: Proc { self.finish(p) }, self.spin() }
+    }
+
+    fn as_voters(self) -> voters::State { voters::State { done: self.done } }
+    fn as_count(self) -> target::State { target::State { y: self.done.len() } }
+}
+
+model every {
+    type Proc = {p1, p2};
+    const CHOSEN = {p1};
+    init = State::none;
+    next = State::next;
+    fairness = [all p: Proc { weakly_fair(fn(s: State) { s.finish(p) }) }];
+    refines = [voters::main via State::as_voters, target::counts via State::as_count];
+}
+
+// The second process need not finish.
+model one {
+    ..every;
+    fairness = [all p in CHOSEN { weakly_fair(fn(s: State) { s.finish(p) }) }];
+}
+
+// Some process finishes, and then some process does. No process is asked for by name.
+model some_process {
+    ..every;
+    fairness = [weakly_fair(fn(s: State) { any p: Proc { s.finish(p) } })];
+}
+
+model reduced {
+    ..every;
+    symmetry = [Proc];
+}

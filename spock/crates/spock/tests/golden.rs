@@ -1,7 +1,7 @@
 //! The JSON `spock check --json` prints, and its exit code, for one model of each kind of
 //! answer: what a consumer such as a testbed harness reads. A change to it shows here as a
-//! diff to review. `SPOCK_BLESS=1 cargo test -p spock-cli --test golden` writes the files
-//! again. The time a check took is left out.
+//! diff to review. `SPOCK_BLESS=1 cargo test -p spock-cli --test it golden::check_json`
+//! writes the files again. The time a check took is left out.
 
 use std::process::Command;
 

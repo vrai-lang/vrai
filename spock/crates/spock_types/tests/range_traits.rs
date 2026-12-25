@@ -423,7 +423,7 @@ fn an_inferred_parameter_cannot_erase_a_mixed_component() {
         }",
     );
     let error = load_single(&src).unwrap_err();
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-generic-functions") {
         assert_eq!(error, "unsupported generic functions");
         return;
     }
@@ -529,7 +529,7 @@ fn guard_hits_do_not_expose_opaque_values() {
         "require match (match true { true if true => self.a, true => Bit { v: true }, false => Bit { v: true } }) { Bit { v } => v }; self",
     ] {
         let error = check_step(step).expect_err(step);
-        if cfg!(feature = "experimental-upstream") {
+        if cfg!(feature = "experimental-action-guards") {
             assert!(error.contains("opaque") && error.contains("cannot be"), "{step}: {error}");
         } else {
             assert_eq!(error, "unsupported action match guards");
@@ -544,7 +544,7 @@ fn guarded_results_can_be_discarded_or_used_with_a_definite_interface() {
         "require (match true { true if true => self.a, _ => self.a }).read(); self",
     ] {
         let result = dispatch(step);
-        if cfg!(feature = "experimental-upstream") {
+        if cfg!(feature = "experimental-action-guards") {
             result.unwrap();
         } else {
             assert_eq!(result.unwrap_err(), "unsupported action match guards");
@@ -790,7 +790,7 @@ fn generic_callback_inference_preserves_declared_interfaces() {
         fn apply<T>(x: any Cell<0..3>, f: fn(any Cell<0..3>) -> T) -> T { f(x) }
         impl S { fn probe(&self) -> Bool { apply(self.a, fn(x) { x.v }) }",
     );
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-generic-functions") {
         assert_eq!(load_single(&src).unwrap_err(), "unsupported generic functions");
         return;
     }
@@ -1146,7 +1146,7 @@ fn a_dispatcher_prefix_does_not_hide_ghost_reads() {
             action next(self) -> S { require __apply_0(self); self }
         }
         model m { init = S::init; next = S::next; }";
-    if !cfg!(feature = "experimental-upstream") {
+    if !cfg!(feature = "experimental-ghost-carriers") {
         assert_eq!(load_single(src).unwrap_err(), "unsupported ghost fields");
         return;
     }
@@ -1339,7 +1339,7 @@ fn collapsed_dispatch_scans_user_match_scrutinees_and_arms_for_ghost_reads() {
             model m {{ init = S::init; next = S::next; }}",
             closure_match(body)
         );
-        if cfg!(feature = "experimental-upstream") {
+        if cfg!(feature = "experimental-ghost-carriers") {
             load_single(&src.replace("x.#h", "x.v")).unwrap();
             let error = load_single(&src).unwrap_err();
             assert!(error.contains("cannot depend on a ghost"), "{error}");
@@ -1500,7 +1500,7 @@ fn ghost_dependencies_follow_constant_closures_and_aliases() {
          fn via(s: S) -> Bool { ALIAS(s) }
          impl S {",
     );
-    if cfg!(feature = "experimental-upstream") {
+    if cfg!(feature = "experimental-ghost-carriers") {
         load_single(&indirect.replace("ALIAS(s)", "CLEAN(s)")).unwrap();
         for src in [direct, indirect] {
             load_single(&src.replace("x.#h", "x.v")).unwrap();
@@ -1773,7 +1773,7 @@ fn typed_domains_follow_ghost_bounds() {
         const N: Int = limit(S { #h: true, v: true });
         type R = 0..N; impl S {",
     );
-    if cfg!(feature = "experimental-upstream") {
+    if cfg!(feature = "experimental-ghost-carriers") {
         load_single(&src.replace("s.#h", "s.v")).unwrap();
         let msg = load_single(&src).unwrap_err();
         assert!(msg.contains("cannot depend on a ghost"), "{msg}");

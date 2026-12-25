@@ -1,0 +1,20 @@
+// The generic functions of pipeline.spock. `scale` and `count` are names that this file and that one both give.
+
+fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> {
+    xs.map(f)
+}
+
+fn clamp_reading(x: Int, limit: Int) -> Int {
+    if x > limit { limit } else if x < 0 { 0 } else { x }
+}
+
+fn scale(x: Int) -> Int { x + 100 }
+
+// The `scale` of this file, whatever the caller has.
+fn shifted(xs: Seq<Int>) -> Seq<Int> {
+    map_seq(xs, scale)
+}
+
+fn count<T>(xs: Seq<T>, ok: fn(T) -> Bool) -> Int {
+    xs.fold(0, fn(n, x) { if ok(x) { n + 1 } else { n } })
+}

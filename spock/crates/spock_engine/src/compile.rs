@@ -481,6 +481,10 @@ pub(crate) struct CompileOptions {
     pub(crate) ops: bool,
     /// Compile the ample-set candidates of partial-order reduction (`crate::por`).
     pub(crate) por: bool,
+    /// Generated fairness filters in the nonvacuity search. A successful first
+    /// alternative must not hide an error in another alternative.
+    pub(crate) exhaustive_from: Option<usize>,
+    pub(crate) observation: Option<ActionId>,
 }
 
 /// Whether the state's struct fields are laid out as their fields (`crate::layout`): not
@@ -517,7 +521,13 @@ pub(crate) fn compile_with_options(
     opts: CompileOptions,
     tiered: bool,
 ) -> R<Compiled> {
-    let CompileOptions { arms, gates, ops, por } = opts;
+    let CompileOptions { arms, gates, ops, por, exhaustive_from, observation } = opts;
+    if !program.terminal_calls.is_empty() {
+        if !cfg!(feature = "experimental-terminal-actions") {
+            return Err(Error::new("experimental terminal actions are disabled"));
+        }
+        program.validate().map_err(|e| Error::new(e.message).at(e.span))?;
+    }
     let model = &program.model;
     for def in &program.types {
         if matches!(def.kind, TypeDefKind::Abstract) {
@@ -540,6 +550,7 @@ pub(crate) fn compile_with_options(
         }
     }
     let mut c = Compiler::new(program, heap, backend);
+    c.exhaustive_from = exhaustive_from;
     c.constants()?;
     c.hoist.ints = c.consts.iter().map(|w| w.as_small()).collect();
     c.code.layout = Layout::new(program, c.heap, &c.consts, flatten(program, ops));
@@ -559,6 +570,7 @@ pub(crate) fn compile_with_options(
     c.gates = gates;
     let next = c.action_entry(model.next, true)?;
     c.gates = None;
+    let observation = observation.map(|id| c.action_entry(id, true)).transpose()?;
     let log = model.log.map(|id| c.log_entry(id)).transpose()?;
     // Arms are the steps' decisions: the checks below (invariants, properties, constraints)
     // compile none. A recursive function, compiled once below, has its arms whoever calls it.
@@ -632,6 +644,7 @@ pub(crate) fn compile_with_options(
         [&assumptions, &invariants, &initial, &step_properties, &constraints, &step_constraints];
     let entries = [init, next]
         .into_iter()
+        .chain(observation)
         .chain(log.iter().map(|p| p.entry))
         .chain(
             por_candidates.iter().flat_map(|pc| std::iter::once(pc.ample).chain(pc.guard_disabled)),
@@ -656,6 +669,7 @@ pub(crate) fn compile_with_options(
         vars,
         init,
         next,
+        observation,
         log,
         assumptions,
         types,
@@ -742,6 +756,7 @@ struct Compiler<'p, 'h, 's> {
     /// Which types can hold an atom the model's symmetry permutes, if it has one
     /// (`atom_ordered`).
     permuted: Option<crate::symmetry::Mentions>,
+    exhaustive_from: Option<usize>,
     /// With `spock check --arms`: each arm's place in `Code::arms`. One arm per place in
     /// the source, however often the compiler inlines the function it is in.
     arms: Option<HashMap<crate::report::Arm, u32>>,
@@ -817,6 +832,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             lenient: false,
             owner: None,
             permuted: crate::symmetry::Mentions::of_model(p),
+            exhaustive_from: None,
             arms: None,
             in_const: false,
             in_function: false,
@@ -1317,12 +1333,37 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         }
         self.actions.push(Frame { action: id, args: Vec::new(), names: true });
         let body = self.body(id);
-        self.step(&body, &mut scope, Yield::Emit)?;
+        self.entry_body(id, &body, &mut scope)?;
         self.actions.pop();
         self.emit(Inst::Ret);
         self.end_cur_memo(memo)?;
         self.check_size()?;
         Ok(Entry { at, result: 0 })
+    }
+
+    fn entry_body(&mut self, _id: ActionId, body: &Step, scope: &mut Scope) -> R<()> {
+        #[cfg(feature = "experimental-terminal-actions")]
+        if _id == self.p.model.next && !self.p.terminal_calls.is_empty() {
+            // Compile the validated expansion itself. Restore only the naming
+            // frame that the original tail bind supplied to Yield::Emit.
+            let Step::Any(arms) = body else {
+                return Err(Error::new("expected a terminal choice"));
+            };
+            let calls = &self.p.terminal_calls;
+            if arms.len() != calls.len() {
+                return Err(Error::new("terminal choice length changed"));
+            }
+            for (arm, call) in arms.iter().zip(calls) {
+                self.region(|c| {
+                    c.actions.push(Frame { action: call.target, args: Vec::new(), names: true });
+                    let emitted = c.step(arm, scope, Yield::Emit);
+                    c.actions.pop();
+                    emitted
+                })?;
+            }
+            return Ok(());
+        }
+        self.step(body, scope, Yield::Emit)
     }
 
     /// The model's `log` action, `(self, line) -> State`: from the current state, with the
@@ -4885,6 +4926,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let outer = std::mem::replace(&mut self.lenient, lenient);
         self.flagging += 1;
         let all = self.permuted.is_some()
+            || self.exhaustive_from.is_some_and(|first| action.index() >= first)
             || p.model.refinements.iter().any(|r| r.exhaustive.contains(&action));
         let stepped = self.step(&body, &mut inner, Yield::Flag { reg, mark, done, all });
         self.flagging -= 1;

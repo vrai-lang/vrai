@@ -1,0 +1,31 @@
+# Absolute paths: `build` and `out` are directories to create, `lean` is stock Lean 4.37.0,
+# `dump` is surface_ast_dump and `spock` is the engine.
+
+# Compile this lane's modules and everything they import, warnings as errors.
+build build lean:
+    python3 -B build.py "{{build}}" "{{lean}}"
+
+# Compile the ranking writer. The program is OUT/rankhint, which the recipes below take as `ranker`.
+native build out lean:
+    python3 -B native.py "{{build}}" "{{out}}" "{{lean}}"
+
+# Compile the writer of the safety half. The program is OUT/symhint, which the recipes below take as `writer`.
+native-safety build out lean:
+    python3 -B ../v11_sym/native.py "{{build}}" "{{out}}" "{{lean}}"
+
+# Rankings that hold are proved. For each broken one the kernel proves that no proof exists.
+controls build out lean dump writer ranker spock:
+    python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{ranker}}" "{{spock}}"
+
+# Prove and audit every row of targets.tsv, one after the other. Writes OUT/results.tsv.
+# JOBS=n checks n pieces of a model at a time.
+prove build out lean dump writer ranker:
+    python3 -B rank.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{ranker}}"
+
+# The same for some rows of targets.tsv or open.tsv, named as file::model.
+prove-some build out lean dump writer ranker +models:
+    python3 -B rank.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{ranker}}" {{models}}
+
+# Check that statement_v11/p1_ranking.json lists the present sources.
+p1 build:
+    python3 -B p1_ranking.py "{{build}}"

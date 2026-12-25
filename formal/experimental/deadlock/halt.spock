@@ -1,0 +1,26 @@
+// Reach two with all invariants true. No action is enabled there.
+struct State {
+    x: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { x: 0 }
+    }
+
+    action next(self) -> State {
+        require self.x < 2;
+        Self { x: self.x + 1 }
+    }
+
+    fn bounded(self) -> Bool {
+        self.x <= 2
+    }
+}
+
+model halt {
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounded];
+    deadlock = true;
+}

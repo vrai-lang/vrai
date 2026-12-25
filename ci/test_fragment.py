@@ -20,7 +20,9 @@ OTHER = "b" * 40
 
 class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
-                 cover: str | None = None, freeze: str | None = None, decision: str | None = "false") -> bool:
+                 cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
+                 queue: str | None = None, event: str = "merge_group",
+                 perf: str | None = None, hit: bool = False, memo: str | None = None) -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
@@ -34,24 +36,60 @@ class FragmentGate(unittest.TestCase):
             needs["changes"]["outputs"] = {"spec-freeze": "true"}
             if freeze:
                 needs["spec-freeze"] = {"result": freeze}
+        if queue is not None:
+            needs["changes"]["outputs"]["lean-queue"] = "true"
+            if queue:
+                needs["lean-queue"] = {"result": queue}
+        if hit:
+            needs["changes"]["outputs"]["lean-queue-hit"] = "true"
+        if perf is not None:
+            needs["changes"]["outputs"]["spock-perf"] = "true"
+            if perf:
+                needs["spock-perf"] = {"result": perf}
+        if memo is not None:
+            needs["changes"]["outputs"]["fragment-hit"] = memo
         if result:
             needs["fragment"] = {"result": result, "outputs": {"checked": checked}}
         completed = subprocess.run(
             ["bash", "-eo", "pipefail", "-c", textwrap.dedent(script)],
-            env={**os.environ, "NEEDS": json.dumps(needs), "EXPECTED": HEAD},
+            env={**os.environ, "NEEDS": json.dumps(needs), "EXPECTED": HEAD, "EVENT": event, "BASE": OTHER},
             capture_output=True, text=True)
         self.assertIn(completed.returncode, (0, 1), completed.stderr)
         return completed.returncode == 0
 
     def test_exact_head_with_path_skips(self):
-        self.assertTrue(self.required("success"))
-        self.assertFalse(self.required("success", other="failure"))
+        self.assertTrue(self.required("success", queue="success"))
+        self.assertFalse(self.required("success", queue="success", other="failure"))
 
     def test_invocation_changes_require_the_cover_job(self):
-        self.assertTrue(self.required("success", cover="success"))
+        self.assertTrue(self.required("success", cover="success", queue="success"))
         for result in ("skipped", "failure", "cancelled"):
             with self.subTest(result=result):
-                self.assertFalse(self.required("success", cover=result))
+                self.assertFalse(self.required("success", cover=result, queue="success"))
+
+    def test_queue_groups_that_touch_formal_require_the_lean_build(self):
+        self.assertTrue(self.required("success", queue="success"))
+        for result in ("", "skipped", "failure", "cancelled"):
+            with self.subTest(result=result):
+                self.assertFalse(self.required("success", queue=result))
+
+    def test_the_lean_build_counts_as_passing_when_the_filter_skips_it(self):
+        self.assertTrue(self.required("success"))
+        self.assertFalse(self.required("success", queue="failure", event="pull_request"))
+        # A pull request never runs it, so a skipped job is not a failure there.
+        self.assertTrue(self.required("success", queue="skipped", event="pull_request"))
+
+    def test_main_pushes_require_the_lean_build_unless_its_inputs_passed(self):
+        self.assertTrue(self.required("success", queue="success", event="push"))
+        # The push's own diff does not matter: an unchanged, never-passed tree must still build.
+        self.assertFalse(self.required("success", event="push"))
+        for result in ("", "skipped", "failure", "cancelled"):
+            with self.subTest(result=result):
+                self.assertFalse(self.required("success", queue=result, event="push"))
+        for event in ("push", "merge_group"):
+            with self.subTest(event=event):
+                self.assertTrue(self.required("success", queue="skipped", event=event, hit=True))
+                self.assertFalse(self.required("success", queue="failure", event=event, hit=True))
 
     def test_formal_changes_require_the_spec_freeze_job(self):
         self.assertTrue(self.required("success", freeze="success"))
@@ -64,10 +102,38 @@ class FragmentGate(unittest.TestCase):
             with self.subTest(decision=decision):
                 self.assertFalse(self.required("success", decision=decision))
 
-    def test_no_missing_or_skipped_fragment(self):
+    def test_no_missing_or_skipped_fragment_on_main_push(self):
         for result in (None, "skipped", "pending", "in_progress", "failure", "cancelled"):
             with self.subTest(result=result):
-                self.assertFalse(self.required(result))
+                self.assertFalse(self.required(result, event="push", queue="success"))
+
+    def test_main_push_may_skip_the_fragment_only_on_a_memo_hit(self):
+        self.assertTrue(self.required("skipped", event="push", queue="success", memo="true"))
+        for memo in (None, "", "false", "unknown"):
+            with self.subTest(memo=memo):
+                self.assertFalse(self.required("skipped", event="push", queue="success", memo=memo))
+        for result in (None, "failure", "cancelled"):
+            with self.subTest(result=result):
+                self.assertFalse(self.required(result, event="push", queue="success", memo="true"))
+        self.assertFalse(self.required("success", OTHER, event="push", queue="success", memo="true"))
+
+    def test_fragment_may_skip_on_pull_request_and_merge_group(self):
+        self.assertTrue(self.required("skipped", event="pull_request"))
+        self.assertTrue(self.required("skipped", event="merge_group"))
+        # A failed fragment still blocks required on any event.
+        self.assertFalse(self.required("failure", event="pull_request"))
+        self.assertFalse(self.required("failure", event="merge_group"))
+        self.assertFalse(self.required("failure", event="push", queue="success"))
+
+    def test_spock_perf_required_on_main_push_and_skippable_on_pr_and_queue(self):
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                self.assertTrue(self.required("skipped", event=event, perf="skipped"))
+                self.assertFalse(self.required("skipped", event=event, perf="failure"))
+        self.assertTrue(self.required("success", event="push", perf="success", queue="success"))
+        for bad in ("", "skipped", "failure", "cancelled"):
+            with self.subTest(bad=bad):
+                self.assertFalse(self.required("success", event="push", perf=bad, queue="success"))
 
     def test_no_empty_or_stale_success(self):
         for sha in ("", OTHER):
@@ -84,11 +150,86 @@ class FragmentBuild(unittest.TestCase):
         self.assertIn("ref: ${{ github.event.merge_group.head_sha }}", gate)
         expected, = re.findall(r"EXPECTED: (.*)", gate)
         self.assertIn("github.event.merge_group.head_sha", expected)
-        for name in ("gate", "fragment", "spec-freeze", "invocation-cover"):
+        for name in ("gate", "spec-freeze", "invocation-cover"):
             workflow = (workflows / f"{name}.yml").read_text()
             self.assertIn(f"SOURCE: {expected}", workflow, name)
             if name in ("gate", "spec-freeze"):
                 self.assertRegex(workflow, r"BASE: .*github.event.merge_group.base_sha")
+        fragment_wf = (workflows / "fragment.yml").read_text()
+        self.assertIn("github.event.merge_group.head_sha", fragment_wf)
+        self.assertIn("schedule", fragment_wf)
+
+    def test_lean_queue_job_runs_on_main_pushes_and_merge_groups_never_on_pull_requests(self):
+        gate = Path(".github/workflows/gate.yml").read_text()
+        job = gate.split("\n  lean-queue:\n")[1].split("\n\n", 1)[0]
+        self.assertIn("needs: changes", job)
+        condition = " ".join(job.split("if: >-\n")[1].split("permissions:")[0].split())
+        self.assertEqual(condition,
+                         "(github.event_name == 'push' || (github.event_name == 'merge_group' && "
+                         "needs.changes.outputs.lean-queue == 'true')) && "
+                         "needs.changes.outputs.lean-queue-hit != 'true'")
+        # Only a passing build records its inputs, so a failed tree builds again.
+        remember = gate.split("\n  remember:\n")[1].split("\n  scan-logs:", 1)[0]
+        self.assertRegex(remember, r"needs: \[.*\blean-queue\b.*\]")
+        self.assertRegex(remember, r"if: needs\.lean-queue\.result == 'success'\n.*\n.*\n"
+                                   r" +name: memo-lean-queue-")
+        self.assertIn("uses: ./.github/workflows/lean-queue.yml", job)
+        self.assertIn("lean-queue: ${{ steps.filter.outputs.lean-queue }}", gate)
+        required = gate.split("\n  required:\n")[1].split("runs-on:", 1)[0]
+        self.assertRegex(required, r"needs: \[.*\blean-queue\b.*\]")
+        paths = gate.split("            lean-queue:\n")[1].split("            parser-roundtrip:", 1)[0]
+        for path in ('"formal/**"', '".github/actions/pipeline-build/**"',
+                     '".github/workflows/lean-queue.yml"', '".github/workflows/gate.yml"'):
+            self.assertIn(path, paths)
+
+    def test_fragment_builds_on_main_pushes_unless_its_inputs_passed(self):
+        gate = Path(".github/workflows/gate.yml").read_text()
+        job = gate.split("\n  fragment:\n")[1].split("\n\n", 1)[0]
+        self.assertIn("if: github.event_name == 'push' && needs.changes.outputs.fragment-hit != 'true'\n", job)
+        # Pull requests and merge groups never look the fragment up.
+        lookup = gate.split("        id: fragment-memo\n")[1].split("      - name:", 1)[0]
+        self.assertIn("if: github.event_name == 'push'\n", lookup)
+        self.assertIn("run: python3 ci/memo.py lookup --suite fragment\n", lookup)
+        for output in ("fragment-hit", "fragment-key"):
+            self.assertIn(f"{output}: ${{{{ steps.fragment-memo.outputs.{output} }}}}", gate)
+        # Only a build that passed on this run's own commit records the key.
+        remember = gate.split("\n  remember:\n")[1].split("\n  scan-logs:", 1)[0]
+        self.assertRegex(remember, r"needs: \[.*\bfragment\b.*\]")
+        self.assertIn(
+            "      - if: needs.fragment.result == 'success' && needs.fragment.outputs.checked == github.sha\n"
+            "        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2\n"
+            "        with:\n"
+            "          name: memo-fragment-${{ needs.changes.outputs.fragment-key }}\n", remember)
+        # The nightly build stays unconditional.
+        self.assertNotIn("memo.py", Path(".github/workflows/fragment.yml").read_text())
+
+    def test_a_newer_main_push_does_not_cancel_an_older_run(self):
+        gate = Path(".github/workflows/gate.yml").read_text()
+        block = gate.split("\nconcurrency:\n")[1].split("\npermissions:", 1)[0]
+        # Only lane branches share a group or cancel; every main run gets its own.
+        lanes = ("(startsWith(github.head_ref || github.ref_name, 'codex/') || "
+                 "startsWith(github.head_ref || github.ref_name, 'claude/'))")
+        flat = " ".join(block.split())
+        self.assertIn(lanes + " && 'first' || format('{0}-{1}', github.run_id, github.run_attempt)", flat)
+        self.assertTrue(flat.endswith(lanes + " }}"), flat)
+
+    def test_lean_queue_build_is_trimmed_bounded_and_saves_only_on_main(self):
+        workflow = Path(".github/workflows/lean-queue.yml").read_text()
+        build = workflow.split("\n  build:\n")[1].split("\n  scan-logs:", 1)[0]
+        self.assertRegex(build, r"timeout-minutes: \d+")
+        self.assertIn("uses: ./.github/actions/pipeline-build", build)
+        # A save from a merge group is invisible to other refs and only takes cache space.
+        self.assertIn("save-cache: ${{ github.event_name == 'push' && "
+                      "github.ref == 'refs/heads/main' }}\n", build)
+        self.assertIn('heavy: "false"', build)
+
+    def test_manual_dispatch_checks_the_dispatched_commit(self):
+        # A dispatch (by hand, for debugging) has no merge
+        # group or pull request, so the source must fall back to github.sha.
+        workflow = Path(".github/workflows/fragment.yml").read_text()
+        self.assertIn("workflow_dispatch:", workflow)
+        source, = re.findall(r"SOURCE: (.*)", workflow)
+        self.assertRegex(source, r"\"workflow_dispatch\"(?:,\"schedule\")?\]'\), github\.event_name\) && github\.sha")
 
     def test_gate_waits_for_its_own_build_even_on_lane_prs(self):
         gate = Path(".github/workflows/gate.yml").read_text()
@@ -100,6 +241,34 @@ class FragmentBuild(unittest.TestCase):
         self.assertIn("value: ${{ jobs.build.outputs.checked }}", workflow)
         self.assertIn("checked: ${{ steps.complete.outputs.checked }}", workflow)
         self.assertNotIn("verify-push", gate)
+
+    def test_fragment_runs_in_pinned_image_without_runner_installers(self):
+        workflow = Path(".github/workflows/fragment.yml").read_text()
+        self.assertRegex(workflow, r"(?m)^      image: ghcr\.io/vrai-lang/fragment-ci@sha256:[0-9a-f]{64}$")
+        self.assertIn("options: --memory=12g --memory-swap=12g", workflow)
+        for command in ("apt-get", "curl ", "elan toolchain install"):
+            self.assertNotIn(command, workflow)
+
+    def test_wrong_image_toolchain_stops_before_fragment(self):
+        workflow = Path(".github/workflows/fragment.yml").read_text()
+        block = workflow.split("        id: complete\n")[1]
+        script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
+        with tempfile.TemporaryDirectory() as tmp:
+            pin = Path(tmp) / "lean-toolchain"
+            script = textwrap.dedent(script).replace("/opt/fragment/lean-toolchain", str(pin))
+            # Use the real revision and pin checks. Only stub the heavy build.
+            script = 'just() { echo "$1"; }\n' + script
+            source = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+            env = {"PATH": os.environ["PATH"], "HOME": tmp, "SOURCE": source,
+                   "GITHUB_WORKSPACE": str(Path.cwd()), "GITHUB_OUTPUT": str(Path(tmp) / "output")}
+            expected = Path("formal/Pipeline/lean-toolchain").read_text()
+            for value in (expected + ".mismatch", expected):
+                pin.write_text(value)
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", script],
+                                        env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode == 0, value == expected, result.stderr)
+                self.assertEqual("fragment-ci" in result.stdout, value == expected)
+                self.assertEqual(Path(env["GITHUB_OUTPUT"]).exists(), value == expected)
 
     def test_hosted_log_pairs_revision_with_exporter_digest(self):
         recipe = Path("justfile").read_text().split("\nfragment-ci:\n")[1]

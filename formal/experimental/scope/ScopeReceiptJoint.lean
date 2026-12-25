@@ -1,0 +1,133 @@
+import ScopeReceipt
+import SemVerdictControls
+
+/-!
+# Receipts end to end against the independent semantics (#581)
+
+The source binding and the semantics' own closure and replay checks, composed on the lost
+update. Every fact here is decided by the kernel on the quoted graph, including `Bound`,
+so the end-to-end statements carry no binding hypothesis. The receipts are engine-linked
+runs, as the strict certified CLI on main is invoked.
+
+`Physical` mirrors the semantics' `Failure` constructor for constructor; `toFailure` is
+that correspondence, and `toFailure_injective` keeps it one to one.
+-/
+
+namespace Scope.ReceiptJoint
+open Surface Scope SourceSem SourceSem.Fixtures SourceSem.VerdictControls
+
+def lim : Limits := ⟨127⟩
+
+def toFailure : Physical → Failure
+  | .stepFault => .stepFault
+  | .predicateFault p => .predicateFault p
+  | .predicateFalse p => .predicateFalse p
+  | .deadlock => .deadlock
+
+theorem toFailure_injective : ∀ a b : Physical, toFailure a = toFailure b → a = b := by
+  intro a b h; cases a <;> cases b <;> simp_all [toFailure]
+
+/-- The semantics' check of a claim's evidence, start-first traces as Rust reports them. -/
+def evidence (g : Graph) (m : String) : Claim Val → Bool
+  | .closure states => checkSafe g m states
+  | .failure f _ trace => checkReplay g m trace (toFailure f)
+
+/-- The engine-linked invocation of one model. -/
+def engine (m : String) : Invocation :=
+  ⟨m, [("experimental-certified-run", ""), ("experimental-require-certification", ""), ("model", m)]⟩
+
+def bindingTwo : Binding where
+  mode := .engineLinked
+  model := "two_procs"
+  options := (engine "two_procs").options
+  invariants := [⟨.invariants, 3, 0, ["State", "no_lost_update"], 1307, 1328⟩]
+  assumptions := []
+  generated := []
+  deadlock := .explicit 4 false 1346 1351
+  slots := [.request 0]
+
+def bindingOne : Binding where
+  mode := .engineLinked
+  model := "one_proc"
+  options := (engine "one_proc").options
+  invariants := [⟨.invariants, 3, 0, ["State", "no_lost_update"], 1511, 1532⟩]
+  assumptions := []
+  generated := []
+  deadlock := .explicit 4 false 1550 1555
+  slots := [.request 0]
+
+theorem two_procs_bound : Bound lim lostUpdate (engine "two_procs") bindingTwo := by
+  decide +kernel
+
+theorem one_proc_bound : Bound lim lostUpdate (engine "one_proc") bindingOne := by
+  decide +kernel
+
+def lostOcc : OccId := ⟨.invariants, 3, 0, ["State", "no_lost_update"], 1307, 1328⟩
+
+def violationReceipt : Receipt Val := ⟨bindingTwo, .failure (.predicateFalse 0) (.invariant lostOcc) twoProcs⟩
+
+def closureReceipt : Receipt Val := ⟨bindingOne, .closure oneProc⟩
+
+theorem violation_accepted :
+    violationReceipt.accepts lim lostUpdate (engine "two_procs") (evidence lostUpdate "two_procs") = true := by
+  decide +kernel
+
+theorem closure_accepted :
+    closureReceipt.accepts lim lostUpdate (engine "one_proc") (evidence lostUpdate "one_proc") = true := by
+  decide +kernel
+
+/-- **Violation, end to end.** The receipt is bound to the classifier's inventory of
+`two_procs`, the false slot is the written `State::no_lost_update` occurrence, and the
+trace is a violation of the independent semantics. -/
+theorem two_procs_source_violation :
+    Bound lim lostUpdate (engine "two_procs") bindingTwo ∧
+    bindingTwo.reads (.predicateFalse 0) = some (.invariant lostOcc) ∧
+    Violation lostUpdate "two_procs" twoProcs.reverse (.predicateFalse 0) := by
+  obtain ⟨hb, he, hr⟩ := accepts_sound violation_accepted
+  exact ⟨hb, hr _ _ _ rfl, replay_violation (checkReplay_sound (by simpa [violationReceipt, evidence, toFailure] using he))⟩
+
+/-- **Closure, end to end.** -/
+theorem one_proc_source_safe :
+    Bound lim lostUpdate (engine "one_proc") bindingOne ∧ Safe lostUpdate "one_proc" := by
+  obtain ⟨hb, he, _⟩ := accepts_sound closure_accepted
+  exact ⟨hb, closure_safe (by simpa [closureReceipt, evidence] using he)⟩
+
+/-! ## Receipt controls -/
+
+def accepts (g : Graph) (m : String) (r : Receipt Val) : Bool :=
+  r.accepts lim g (engine m) (evidence g m)
+
+/-- A dropped trace state. -/
+theorem dropped_trace_state :
+    accepts lostUpdate "two_procs" ⟨bindingTwo, .failure (.predicateFalse 0) (.invariant lostOcc) (twoProcs.eraseIdx 2)⟩ = false := by
+  decide +kernel
+
+/-- A changed guard at equal state count: the receipt is checked against the verifier's
+own graph, whose `write` guard differs, so the trace does not replay. -/
+theorem changed_guard :
+    accepts lostUpdateGuard "two_procs" violationReceipt = false := by
+  decide +kernel
+
+/-- A dropped closure state. -/
+theorem dropped_closure_state :
+    accepts lostUpdate "one_proc" ⟨bindingOne, .closure (oneProc.eraseIdx 1)⟩ = false := by
+  decide +kernel
+
+/-- A substituted model: the closure receipt of `one_proc` presented for `two_procs`. -/
+theorem substituted_model :
+    accepts lostUpdate "two_procs" closureReceipt = false ∧
+    accepts lostUpdate "two_procs" ⟨bindingTwo, .closure oneProc⟩ = false := by
+  decide +kernel
+
+/-- A wrong slot: the same failure claimed at a slot the selection does not have. -/
+theorem wrong_slot :
+    accepts lostUpdate "two_procs" ⟨bindingTwo, .failure (.predicateFalse 1) (.invariant lostOcc) twoProcs⟩ = false ∧
+    accepts lostUpdate "two_procs" ⟨bindingTwo, .failure (.predicateFault 0) (.fault (some (.request 0))) twoProcs⟩ = false := by
+  decide +kernel
+
+/-- A proof-only binding does not stand in for the engine-linked run. -/
+theorem proof_only_refused :
+    accepts lostUpdate "two_procs" ⟨{ bindingTwo with mode := .proofOnly }, violationReceipt.claim⟩ = false := by
+  decide +kernel
+
+end Scope.ReceiptJoint

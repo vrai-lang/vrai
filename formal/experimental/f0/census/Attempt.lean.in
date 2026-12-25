@@ -1,0 +1,20 @@
+import MapDischarge
+import SemQuote
+import Lean.Util.CollectAxioms
+
+set_option Elab.async false
+set_option maxRecDepth 8192
+set_option maxHeartbeats 4000000
+
+elab "input_graph%" : term => do SourceSem.quoteGraph (← IO.FS.readFile "@graph@")
+def subject : Surface.Graph := input_graph%
+
+#time theorem censusSafe : SourceSem.Safe subject "@model@" := by prove_tuple
+
+open Lean in
+run_cmd do
+  let axs ← collectAxioms ``censusSafe
+  for ax in axs do
+    unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+      throwError "unexpected axiom {ax}"
+  logInfo m!"AUDIT {axs}"

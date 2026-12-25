@@ -1,0 +1,15 @@
+// No request waits twice, so at most one for each kind and actor waits.
+impl State {
+    fn times(self, kind: Access, actor: Actor) -> Int {
+        {i for i in 0..self.waiting.len() if self.waiting[i] == (kind, actor)}.len()
+    }
+
+    fn once(self) -> Bool {
+        all kind: Access, actor: Actor { self.times(kind, actor) <= 1 }
+    }
+}
+
+model hint {
+    ..three;
+    invariants = [State::once, State::safety];
+}

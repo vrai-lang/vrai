@@ -1,0 +1,28 @@
+struct Counter { n: Int }
+impl Counter {
+    action start() -> Counter { Counter { n: 0 } }
+    action pick(self) -> Counter { any { self, Counter { n: 1 } } }
+    action next(self) -> Counter {
+        any {
+            self,
+            if self.n == 0 {
+                let c = self.pick();
+                Counter { n: c.n + 1 }
+            } else { self }
+        }
+    }
+    fn bounded(self) -> Bool { self.n <= 2 }
+    fn stationary(self) -> Bool { self.n == 0 }
+}
+model bounded {
+    init = Counter::start;
+    next = Counter::next;
+    invariants = [Counter::bounded];
+    deadlock = false;
+}
+model stationary {
+    init = Counter::start;
+    next = Counter::next;
+    invariants = [Counter::stationary];
+    deadlock = false;
+}

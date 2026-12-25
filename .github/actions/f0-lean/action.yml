@@ -1,0 +1,40 @@
+# What every job of f0-proofs.yml needs: just, stock Lean 4.37.0 and, after the build job, the
+# library, the certificate writer and surface_ast_dump that it made. Sets LEAN, F0 and, with the
+# library, BUILD, DUMP and WRITER.
+name: f0-lean
+description: stock Lean 4.37.0 and the f0 proof library of this run
+inputs:
+  library:
+    description: "'false' for the build job, which makes the library"
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+    # elan alone: no Actions cache is read or written, so no proof starts from an earlier run.
+    - uses: ./.github/actions/lean
+      with:
+        key: f0
+        save: "off"
+    - shell: bash
+      run: |
+        set -euo pipefail
+        "$HOME/.elan/bin/elan" toolchain install leanprover/lean4:v4.37.0
+        lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
+        "$lean" --version | grep -F 'Lean (version 4.37.0,'
+        mkdir -p "$RUNNER_TEMP/f0"
+        echo "LEAN=$lean" >> "$GITHUB_ENV"
+        echo "F0=$RUNNER_TEMP/f0" >> "$GITHUB_ENV"
+    - if: inputs.library == 'true'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: f0-library
+        path: ${{ runner.temp }}/f0-download
+    - if: inputs.library == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        tar -xf "$RUNNER_TEMP/f0-download/library.tar" -C "$F0"
+        echo "BUILD=$F0/build" >> "$GITHUB_ENV"
+        echo "DUMP=$F0/surface_ast_dump" >> "$GITHUB_ENV"
+        echo "WRITER=$F0/symhint" >> "$GITHUB_ENV"

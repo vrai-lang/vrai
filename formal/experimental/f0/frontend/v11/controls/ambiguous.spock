@@ -1,0 +1,34 @@
+// `X` belongs to two types. The engine reads it as `B::X` and reports a violation.
+
+type A = | X | Y;
+
+type B = | W | X;
+
+struct State {
+    b: B,
+}
+
+impl State {
+    action start() -> State {
+        State { b: B::X }
+    }
+
+    action stay(self) -> State {
+        self
+    }
+
+    fn always(self) -> Bool {
+        true
+    }
+
+    fn not_x(self) -> Bool {
+        self.b != X
+    }
+}
+
+model ambiguous {
+    init = State::start;
+    next = State::stay;
+    constraints = [State::always];
+    invariants = [State::not_x];
+}

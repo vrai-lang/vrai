@@ -1,0 +1,10 @@
+// Many units, so that a list of the states would be long.
+model large {
+    const STOCK = 70000;
+    const RETURN_UNIT = true;
+    init = State::init;
+    next = State::next;
+    assumptions = [has_stock];
+    invariants = [State::conservation, State::within_stock];
+    deadlock = false;
+}

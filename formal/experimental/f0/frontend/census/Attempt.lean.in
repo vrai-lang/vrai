@@ -1,0 +1,16 @@
+import MapDischarge
+import Projection
+import SemQuote
+
+set_option Elab.async false
+set_option maxRecDepth 8192
+set_option maxHeartbeats 4000000
+
+namespace @job@
+elab "input_graph%" : term => do SourceSem.quoteGraph (← IO.FS.readFile "@job@.json")
+def subject : Surface.Graph := input_graph%
+
+#time theorem censusSafe : Frontend.ViewSafe subject "@model@" := by
+  apply Frontend.establish _ _ (by decide +kernel)
+  prove_tuple
+end @job@

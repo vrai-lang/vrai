@@ -1,0 +1,257 @@
+"""The plan of the hosted jobs, the choice of pieces, what an assembly refuses and what a summary fails.
+`just hosted-test`."""
+import contextlib
+import csv
+import io
+import json
+import sys
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import hosted
+import slots
+import toy
+
+
+def names(jobs: list) -> list:
+    return [j["name"] for j in jobs]
+
+
+class Plan(unittest.TestCase):
+    def test_all_targets_are_each_proved_once(self) -> None:
+        jobs = hosted.plan("all")
+        targets = [hosted.named(r) for r in hosted.table(hosted.HERE / "targets.tsv")]
+        whole = [j["name"] for j in jobs["proofs"]]
+        self.assertCountEqual(whole + names(jobs["split"]), targets)
+        self.assertEqual(len({j["id"] for j in jobs["proofs"] + jobs["split"]}), len(targets))
+
+    def test_a_heavy_target_has_one_job_for_each_share(self) -> None:
+        jobs = hosted.plan("ewd998::five")
+        self.assertEqual(jobs["proofs"], [])
+        (heavy,) = jobs["split"]
+        self.assertGreater(heavy["shards"], 1)
+        self.assertEqual([j["shard"] for j in jobs["pieces"]], list(range(heavy["shards"])))
+
+    def test_suites_and_the_mutants_of_one_model(self) -> None:
+        jobs = hosted.plan("controls mutants:barriers::six,controls")
+        self.assertEqual([(j["name"], j["models"]) for j in jobs["proofs"]],
+                         [("controls", ""), ("mutants", "barriers::six")])
+        everything = hosted.plan("mutants mutants:barriers::six")
+        self.assertEqual([(j["name"], j["models"]) for j in everything["proofs"]], [("mutants", "")])
+
+    def test_suites_hold_the_proofs_under_fairness_and_their_controls(self) -> None:
+        planned = names(hosted.plan("all suites")["proofs"])
+        for suite in ("progress", "progress_controls"):
+            self.assertEqual(planned.count(suite), 1, suite)
+        for suite in hosted.SUITES:
+            self.assertTrue(hosted.script(suite).is_file(), suite)
+
+    def test_what_is_not_listed_is_refused(self) -> None:
+        for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "$(true)"):
+            with self.subTest(run=run), self.assertRaises(SystemExit):
+                hosted.plan(run)
+
+
+class Shares(unittest.TestCase):
+    def test_every_module_is_in_one_share_and_the_weights_are_even(self) -> None:
+        loads = [0.0] * 3
+        for run in ({"Start0": 5}, {"Startframe0": 1}, {f"Step{i}": 1 + i * i % 40 for i in range(50)}, {"Edge0": 9}):
+            shares = hosted.deal(loads, run)
+            self.assertCountEqual([name for share in shares for name in share], run)
+        self.assertLessEqual(max(loads) - min(loads), 40)  # the heaviest module
+
+
+# In place of Lean: it reaches the memory limit with more than two theorems, and otherwise checks nothing.
+LEAN = f"""#!{sys.executable} -IS
+import sys
+text = open(sys.argv[-1]).read()
+if text.count("theorem ") > 2:
+    sys.exit("(kernel) excessive memory consumption detected")
+open(sys.argv[-1].replace(".lean", ".olean"), "w").write(text)
+"""
+
+
+class Split(unittest.TestCase):
+    """The jobs of a heavy target, from the prepared directory to the row of its result. Only Lean has a double."""
+    NAME, DATA = "ewd998::five", "def data := 0\n"
+    THIRD = hosted.prove["GROUP"] // 3  # three theorems of this weight share a module
+
+    def setUp(self) -> None:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(holder.name).resolve()
+        self.lean = self.root / "lean"
+        self.lean.write_text(LEAN)
+        self.lean.chmod(0o755)
+        made = self.root / "prepared" / hosted.ident(self.NAME)
+        made.mkdir(parents=True)
+        for name, text in (("Data.lean", self.DATA), ("Data.olean", "data"), ("Data.log", ""), ("cert.json", "{}"),
+                           ("stages.tsv", "Data\t1.00\t700\n")):
+            (made / name).write_text(text)
+        (made.parent / "state.json").write_text(json.dumps(dict(sizes={})))
+
+    def prove(self, runs: dict[str, int]) -> list[dict]:
+        """Check these runs, each of so many theorems, in two shares. Returns what each share says of itself."""
+        def proof(model: hosted.Model) -> None:
+            model.hint()
+            model.module("Data", self.DATA)
+            for name, count in runs.items():
+                model.theorems(name, ["claim"] * count, [self.THIRD] * count)
+            model.record.update(outcome="safe", audit_roots=1)
+
+        patch = mock.patch.object(hosted.Model, "prove", proof)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for shard in range(2):
+            with contextlib.redirect_stdout(io.StringIO()):
+                hosted.pieces(self.paths(f"share{shard}"), self.NAME, self.root / "prepared", shard, 2)
+        return [json.loads((self.root / f"share{shard}/share.json").read_text()) for shard in range(2)]
+
+    def paths(self, out: str) -> dict[str, Path]:
+        return dict(build=self.root / "build", out=self.root / out, lean=self.lean)
+
+    def assemble(self, out: str) -> dict[str, str]:
+        shares = [self.root / "share0", self.root / "share1"]
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as exit:
+            hosted.assemble(self.paths(out), self.NAME, self.root / "prepared", shares)
+        row = hosted.one(self.root / out / "results.tsv")
+        self.assertEqual(bool(exit.exception.code), row["outcome"] != "safe")
+        return row
+
+    def test_a_group_that_reached_the_memory_limit_is_assembled_from_its_pieces(self) -> None:
+        shares = self.prove({"step": 8})  # two groups of three and one of two
+        row = self.assemble("whole")
+        self.assertEqual(row["outcome"], "safe", row["detail"])
+        made = {p.stem for p in (self.root / "whole" / hosted.ident(self.NAME)).glob("Step*.olean")}
+        self.assertEqual(made, {*(f"Step{g}Alone{i}" for g in range(2) for i in range(3)), "Step2"})
+        # One of the pieces is not shipped. That its group reached the limit is no excuse.
+        share = next(i for i, s in enumerate(shares) if "Step0Alone1" in s["pieces"])
+        del shares[share]["pieces"]["Step0Alone1"]
+        (self.root / f"share{share}/share.json").write_text(json.dumps(shares[share]))
+        row = self.assemble("lost")
+        self.assertEqual((row["outcome"], row["detail"]), ("open", "Step0Alone1: no job checked this piece"))
+
+    def test_runs_of_one_group_do_not_all_go_to_the_first_share(self) -> None:
+        shares = self.prove({name: 2 for name in ("startframe", "start", "own", "step")})
+        self.assertEqual([len(s["pieces"]) for s in shares], [2, 2])
+        self.assertEqual(self.assemble("whole")["outcome"], "safe")
+
+
+# In place of Lean: it fails if another copy of it runs at the same time.
+ALONE = f"""#!{sys.executable} -IS
+import os, sys, time
+held = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "held")
+try:
+    os.mkdir(held)
+except FileExistsError:
+    sys.exit("a second process ran at the same time")
+time.sleep(0.1)
+os.rmdir(held)
+"""
+
+
+class Slots(unittest.TestCase):
+    def test_the_caps_that_run_together_fit_in_memory(self) -> None:
+        self.assertEqual(slots.fitting(15_989), 1)  # a 16 GB runner
+        self.assertEqual(slots.fitting(7_900), 1)  # smaller than the cap: one, not none
+        self.assertEqual(slots.fitting(65_536), 8)
+        self.assertEqual(hosted.prove["MEMORY"], slots.MEMORY)
+
+    def test_both_ways_to_start_lean_share_the_slots(self) -> None:
+        with tempfile.TemporaryDirectory() as holder, mock.patch.object(slots, "LEAN", threading.BoundedSemaphore(1)):
+            root = Path(holder).resolve()
+            lean = root / "lean"
+            lean.write_text(ALONE)
+            lean.chmod(0o755)
+            model = hosted.Model.__new__(hosted.Model)
+            model.paths, model.dir = dict(build=root, lean=lean), root
+            model.cpu, model.peak, model.lock, model.costs = 0.0, 0.0, threading.Lock(), {}
+            checker = toy.Lean(root, lean, root)
+            with ThreadPoolExecutor(4) as pool:
+                piece = [pool.submit(model.run, f"Piece{i}", [], slots.MEMORY) for i in range(2)]
+                small = [pool.submit(checker.module, root, f"Toy{i}", "") for i in range(2)]
+            self.assertEqual([job.result() for job in piece], ["", ""])
+            self.assertEqual([job.result() for job in small], [(0, ""), (0, "")])
+
+
+class Assembly(unittest.TestCase):
+    TEXT = "theorem step0 : true = true := rfl\n"
+
+    def setUp(self) -> None:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.share, out = Path(holder.name) / "share", Path(holder.name) / "out"
+        self.share.mkdir()
+        out.mkdir()
+        for suffix, text in (("lean", self.TEXT), ("olean", "checked"), ("log", "")):
+            (self.share / f"Step0.{suffix}").write_text(text)
+        model = hosted.Assemble.__new__(hosted.Assemble)
+        model.dir, model.cpu, model.peak, model.lock, model.failures = out, 0.0, 0.0, threading.Lock(), []
+        model.costs, model.over = {}, {}
+        piece = dict(seconds=2.0, peak=700.0, olean=hosted.digest(self.share / "Step0.olean"))
+        model.shipped = {"Step0": (self.share, piece)}
+        self.model = model
+
+    def test_a_recorded_piece_is_taken_with_its_cost(self) -> None:
+        self.model.module("Step0", self.TEXT)
+        self.assertEqual((self.model.dir / "Step0.olean").read_text(), "checked")
+        self.assertEqual((self.model.cpu, self.model.peak), (2.0, 700.0))
+
+    def test_a_piece_that_no_job_checked_is_refused(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "no job checked"):
+            self.model.module("Step1", self.TEXT)
+
+    def test_the_failure_of_a_piece_job_is_what_is_said(self) -> None:
+        self.model.failures = ["Step1: 1 the kernel said no"]
+        with self.assertRaisesRegex(RuntimeError, "the kernel said no"):
+            self.model.module("Step1", self.TEXT)
+
+    def test_a_piece_with_another_text_or_olean_is_refused(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "not the one"):
+            self.model.module("Step0", self.TEXT.replace("true", "false"))
+        (self.share / "Step0.olean").write_text("something else")
+        with self.assertRaisesRegex(RuntimeError, "not the one"):
+            self.model.module("Step0", self.TEXT)
+
+
+class Summary(unittest.TestCase):
+    COVERED = "coffee_can::hundred_beans"  # safe, with its step properties in `detail`
+
+    def verdict(self, name: str, row: dict[str, str]) -> int:
+        with tempfile.TemporaryDirectory() as holder:
+            found = Path(holder) / "found"
+            result = found / f"f0-result-{hosted.ident(name)}"
+            result.mkdir(parents=True)
+            with (result / "results.tsv").open("w") as f:
+                writer = csv.DictWriter(f, hosted.prove["FIELDS"], delimiter="\t", lineterminator="\n")
+                writer.writeheader()
+                writer.writerow(row)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return hosted.summary(name, found, Path(holder) / "out")
+
+    def test_the_row_of_the_ledger_passes(self) -> None:
+        self.assertEqual(self.verdict(self.COVERED, hosted.ledger()[self.COVERED]), 0)
+
+    def test_only_a_process_that_reached_the_cap_fails_for_its_memory(self) -> None:
+        for peak, code in ((2500, 0), (slots.MEMORY - 1, 0), (slots.MEMORY, 1)):
+            with self.subTest(peak=peak):
+                self.assertEqual(self.verdict(self.COVERED, dict(hosted.ledger()[self.COVERED], peak_mb=str(peak))), code)
+
+    def test_a_safe_proof_that_covers_something_else_fails(self) -> None:
+        row = dict(hosted.ledger()[self.COVERED], detail="-")
+        self.assertEqual(self.verdict(self.COVERED, row), 1)
+
+    def test_a_safe_proof_without_an_audit_root_fails_with_no_ledger_row(self) -> None:
+        name = "ewd998::six"  # of open.tsv
+        self.assertNotIn(name, hosted.ledger())
+        row = dict(hosted.ledger()[self.COVERED], model="six")
+        self.assertEqual(self.verdict(name, row), 0)
+        self.assertEqual(self.verdict(name, dict(row, audit_roots="0")), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,11 +13,15 @@ import Pipeline.Verify
 import Pipeline.Live
 import Pipeline.Replay
 import Pipeline.Constrained
+import Pipeline.Obligations
+import Pipeline.ObligationReport
 import Pipeline.Fair
 import Pipeline.Refine
 import Pipeline.Scc
 import Pipeline.RefineVerify
 import Pipeline.ProofCert
+import Pipeline.Ledger
+import Pipeline.LedgerReport
 import Pipeline.Ledger.RequestsTest
 import Pipeline.ShallowCert
 import Pipeline.ShallowExit
@@ -41,6 +45,10 @@ import Pipeline.Surface.Tr.Preservation.ModelLayout
 import Pipeline.Surface.Tr.TideFerry.Census
 import Pipeline.Surface.Tr.RangeState.Census
 import Pipeline.Surface.Tr.LiveClock.Census
+import Pipeline.Surface.Tr.Whole.Records.TemporalAssembly
+import Pipeline.Surface.Tr.Whole.Records.JointLocal
+import Pipeline.Surface.Tr.SumsEven.Census
+import Pipeline.Surface.Tr.CarTalk.Census
 import Pipeline.Surface.Cli
 import Pipeline.Lowering.Check
 import Pipeline.IR.Sym
@@ -54,10 +62,7 @@ import Pipeline.Proofs.ElabRefine
 import Pipeline.Proofs.ElabRefineNative
 import Pipeline.IR.Live
 import Pipeline.IR.Refine
-import Pipeline.Proofs.IRLive
-import Pipeline.Proofs.IRLiveNative
 import Pipeline.Proofs.ElabRefineIR
-import Pipeline.Proofs.ElabRefineIRNative
 import Pipeline.Proofs.ElabRefineSym
 import Pipeline.Proofs.ElabRefineSymNative
 import Pipeline.Lasso

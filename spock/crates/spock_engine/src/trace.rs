@@ -369,8 +369,7 @@ pub enum Why {
     /// The line is mapped to several steps, and the `k`th of them (from 1), to `step`, is no
     /// step of `next` from the one before (RFD0008 slice 2, phase B).
     StepNotNext { k: u32, of: u32, step: State },
-    /// The step the line names, with its arguments, does other interface operations than the
-    /// line's `ops` (F0014 §3): a few of the lists it does.
+    /// No candidate performs the line's `ops` (F0014 §3). Lists a few alternatives.
     Ops(Vec<Vec<Op>>),
 }
 
@@ -966,7 +965,14 @@ impl Session {
             &fns,
             &mut heap,
             backend,
-            CompileOptions { arms: false, gates: gated(), ops: true, por: false },
+            CompileOptions {
+                arms: false,
+                gates: gated(),
+                ops: true,
+                por: false,
+                exhaustive_from: None,
+                observation: None,
+            },
         ) {
             Ok(compiled) => compiled,
             Err(err) => return Err(error(err.message, err.span)),
@@ -2335,6 +2341,9 @@ impl Reader<'_, '_, '_> {
             if first {
                 return Err("a line of the system's log is a step, not the initial state".into());
             }
+            if event.ops.is_some() {
+                return Err("the model's log action cannot check `ops`".into());
+            }
             let program = self.program;
             let ty = params(&program.actions[id.index()])[0].ty;
             let [Seen::Is(value)] = &args[..] else {
@@ -2618,7 +2627,7 @@ fn slot_pat(domain: &Domain, store: &Store, value: &Pat) -> SlotPat {
 }
 
 /// The word of `value`, interned in `heap`'s store as the engine makes it.
-fn encode(heap: &mut Heap, value: &Value) -> Result<Word, String> {
+pub(crate) fn encode(heap: &mut Heap, value: &Value) -> Result<Word, String> {
     fn all(heap: &mut Heap, values: &[Value]) -> Result<Vec<Word>, String> {
         values.iter().map(|v| encode(heap, v)).collect()
     }
@@ -2873,6 +2882,21 @@ impl Matcher<'_, '_> {
                     && (matches!(pat.on, Pat::Any)
                         || rec.key != Word::ABSENT && word_matches(self.store, rec.key, &pat.on))
             })
+    }
+
+    /// A few distinct operation lists the candidates performed instead.
+    fn other_ops<'a>(&self, candidates: impl Iterator<Item = &'a [OpRec]>) -> Why {
+        let mut did = Vec::new();
+        for ops in candidates {
+            let these = self.ops(ops);
+            if !did.contains(&these) {
+                did.push(these);
+            }
+            if did.len() == ARGUMENTS {
+                break;
+            }
+        }
+        Why::Ops(did)
     }
 
     /// The operations a step did, decoded.
@@ -3450,6 +3474,7 @@ impl<'s> Check<'_, 's> {
                     .sees(heap, checks, &cur, None, line)
                     .map_err(|error| Stop::Spec { error, from: Some(from) })?;
                 if line.action.is_none()
+                    && m.ops_match(line, &[])
                     && mapped(h, &cur)
                     && sees
                     && !in_after[h].contains(&cur[..])
@@ -3742,13 +3767,20 @@ impl<'s> Check<'_, 's> {
             // Any step, or the stutter, which comes last among the candidates.
             let mut closest: Option<(Option<&Succ>, Vec<Difference>)> = None;
             for candidate in succs.iter().map(Some).chain([None]) {
+                if !m.ops_match(line, candidate.map_or(&[], |s| &s.ops[..])) {
+                    continue;
+                }
                 let slots = candidate.map_or(&cur[..], |s| &s.slots[..]);
                 let differences = m.differences(heap, vm, slots, line);
                 if closest.as_ref().is_none_or(|(_, best)| differences.len() < best.len()) {
                     closest = Some((candidate, differences));
                 }
             }
-            let (candidate, differences) = closest.expect("the stutter is a candidate");
+            let Some((candidate, differences)) = closest else {
+                // Neither the stutter nor any enabled step has the observed operations.
+                let steps = succs.iter().map(|s| s.ops.as_slice());
+                return Ok(m.other_ops(std::iter::once(&[][..]).chain(steps)));
+            };
             return Ok(Why::Differs { step: candidate.map(step), differences });
         };
         let of_action: Vec<&Succ> =
@@ -3777,17 +3809,7 @@ impl<'s> Check<'_, 's> {
         let with_ops: Vec<&Succ> =
             with_args.iter().copied().filter(|s| m.ops_match(line, &s.ops)).collect();
         if with_ops.is_empty() {
-            let mut did: Vec<Vec<Op>> = Vec::new();
-            for s in &with_args {
-                let these = m.ops(&s.ops);
-                if !did.contains(&these) {
-                    did.push(these);
-                }
-                if did.len() == ARGUMENTS {
-                    break;
-                }
-            }
-            return Ok(Why::Ops(did));
+            return Ok(m.other_ops(with_args.iter().map(|s| s.ops.as_slice())));
         }
         let with_args = with_ops;
         let (succ, differences) = with_args

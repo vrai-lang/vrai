@@ -67,7 +67,8 @@ Future jobs here: the parity matrix (workers, packed/plain, symmetry/plain, budg
 
 ## Updating the known failures
 
-`ci/known-failures.txt` is `binary::test` for every test that fails where CUDA is missing,
+`ci/known-failures.txt` is `binary::test` (for the merged `it` program, `file::test`) for every
+test that fails where CUDA is missing,
 and `ci/known-failures-no-z3.txt` every test that fails where `z3` isn't on PATH; the
 second applies only on such a machine. CI installs z3 5.3.3 and cvc5, so every solver test
 must pass there. When a nightly run reports a "new" failure that is really missing

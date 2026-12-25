@@ -1,0 +1,893 @@
+"""Controls of the local handlers: every rule and binding, broken in turn.
+
+    python3 -B run.py BUILD OUT LEAN DUMP [SPOCK]
+
+BUILD is a build of this lane (`just build`), and OUT must not exist yet. The run
+
+- searches the models of post.spock and the targets of the corpus, and compares the result with MODELS. With
+  SPOCK it compares the Rust engine as well. That is observed evidence and never a verdict;
+- reads every case of spock_types/tests/{typed_cases,effect_cases}. What Rust refuses must be refused here, and
+  what it accepts must have the same result here or be in STRICTER;
+- with SPOCK, checks the traces of spock_engine/tests/effects.rs. V11HandleTargets proves the same steps;
+- compiles V11HandleControls and V11HandleTargets beside freshly exported graphs, and audits every theorem;
+- changes one place in a source, and proves that the changed model has no verdict, or the verdict it has then,
+  and that the old normal form is not that of the changed source;
+- checks that the meaning of a verdict rests on no certificate, and that this check notices one.
+"""
+import csv
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+LANE = HERE.parent.parent
+sys.path.insert(0, str(LANE))
+from prove import HEADER, ROOT  # noqa: E402
+
+EFFECTS = ROOT / "spock/examples/effects"
+CASES = ROOT / "spock/crates/spock_types/tests"
+BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
+SPOCK = Path(sys.argv[5]).resolve() if len(sys.argv) > 5 else None
+Row = tuple[str, str, str]
+
+# What the search says of each model: the number of states and what the claim leaves out, or the failure.
+SEVERAL = "refused effects in several files"
+MODELS: dict[tuple[str, str], str] = {
+    ("post", "slot"): "safe 32 -", ("post", "bag"): "safe 28 -", ("post", "slot_loses"): 'violation 3 ["false",2]',
+    ("post", "stops"): 'violation 4 ["deadlock"]', ("post", "bounded"): "safe 7 -",
+    ("post", "fair"): "safe 32 fairness@2",
+    ("init_order", "m"): "safe 625 -", ("two_counters", "m"): "safe 625 -",
+    ("keyed_log", "mem"): "safe 103 -", ("keyed_log", "tail"): "safe 83 -",
+    ("token_ring", "bag"): SEVERAL, ("token_ring", "fifo"): SEVERAL, ("token_ring", "lossy"): SEVERAL,
+    ("token_ring", "live"): SEVERAL,
+}
+
+# Cases that Rust accepts and this lane refuses, with the reason.
+STRICTER = {
+    "ok_c_any_literal": "step: a choice after an operation",
+    "ok_c_any_type": "step: a choice after an operation",
+    "ok_c_one_of_literal": "step: a choice after an operation",
+    "ok_o_invariant_reads": "inv reads a handler, a state or an action",
+    "ok_r_read_action": "effect operation pending is no action",
+    "ok_r_read_fn": "effect operation pending is no action",
+    "ok_r_spec_invariant": "effect operation pending is no action",
+    "ok_t_action_pair": "step: a value reads a handler, a state or an action",
+    "ok_t_const_set_iface": "C names a handler, an effect or the state",
+    "ok_t_fn_param_iface": "g names a handler, an effect or the state",
+    "ok_t_fn_ret_carrier": "me reads a handler, a state or an action",
+    "ok_t_other_action_returns_carrier": "Other names a handler, an effect or the state",
+    "ok_t_variant_payload_carrier": "Box names a handler, an effect or the state",
+    "ok_alias_bind": "step: a value reads a handler, a state or an action",
+    "ok_bind_then_op": "step: a value reads a handler, a state or an action",
+    "ok_enabled_fair": "live reads a handler, a state or an action",
+    "ok_full_literal_noop": "step: a step changes self, and init does not",
+    "ok_full_literal": "step: a step changes self, and init does not",
+    "ok_handler_helper_action": "impl Net for Bag: other operations",
+    "ok_helper_ctor": "impl Net for Bag: other operations",
+    "ok_helper_fn_ctor": "impl Net for Bag: other operations",
+    "ok_inv_reads": "small reads a handler, a state or an action",
+    "ok_keyed_whole": "write: logs takes an instance",
+    "ok_s_alias": "an effect is not bound",
+    "ok_two_ifaces": "a handler bound twice",
+    "ok_two_ret": "step: a value reads a handler, a state or an action",
+    "q11_any_dup": "step: a choice after an operation",
+    "r_enabled_op_inv": "can reads a handler, a state or an action",
+    "s_ok": "an effect is not bound",
+}
+# The counter of this case has no bound, so neither search ends.
+ENDLESS = "ok_block"
+# This case is no source: the parser stops at it.
+NO_SOURCE = "s_swap"
+
+READS = "reads a handler, a state or an action"
+
+
+def second(setting: str, body: str) -> list[tuple[str, str]]:
+    """Give post.spock a function over the two states of a step, and list it in a setting of `slot`."""
+    return [("    fn few(self)", f"    fn mono(self, next: State) -> Bool {{ {body} }}\n    fn few(self)"),
+            ("model slot {\n", f"model slot {{\n    {setting} = [State::mono];\n")]
+
+
+# Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
+# is not the same.
+SOURCES = [
+    # receivers
+    ("the second operation runs on the old receiver", "init_order", "m", [
+        ("h.add(by)",
+         "self.right.add(by)")],
+     "refused bump_right: the instance of right is used twice", None),
+    ("a receiver is used after it is stale", "post", "slot", [
+        ("let d = c.tick();\n"
+         "        State { ..self",
+         "let e = c.tick();\n"
+         "        let d = c.tick();\n"
+         "        State { ..self")],
+     "refused stamp: c is stale", None),
+    ("an operation runs on another field", "init_order", "m", [
+        ("self.right.add(by)",
+         "self.left.add(by)")],
+     "refused bump_right: k does not belong into right", None),
+    ("an older instance goes back", "init_order", "m", [
+        ("let k = h2;",
+         "let k = h;")],
+     "refused bump_right: h is stale", None),
+    ("an instance goes into another field", "init_order", "m", [
+        ("Self { ..self, left: l }",
+         "Self { ..self, right: l }")],
+     "refused bump_left: l does not belong into right", None),
+    ("an instance does not go back", "init_order", "m", [
+        ("Self { ..self, left: l }",
+         "Self { ..self }")],
+     "refused bump_left: left keeps a stale instance", None),
+    ("the last of two results does not go back", "post", "slot", [
+        ("let d = c.tick();\n"
+         "        State { ..self, sent: self.sent + 1, net: n, clock: d }",
+         "State { ..self, sent: self.sent + 1, net: n }")],
+     "refused stamp: clock keeps a stale instance", None),
+    ("another name hides a receiver", "post", "slot", [
+        ("let d = c.tick();\n"
+         "        State { ..self",
+         "let c = 1;\n"
+         "        let d = c.tick();\n"
+         "        State { ..self")],
+     "refused stamp: c hides an instance", None),
+    # keys
+    ("the instance goes back at another key", "keyed_log", "mem", [
+        ("logs: self.logs.update(k, h) }\n"
+         "    }\n"
+         "\n"
+         "    action read",
+         "logs: self.logs.update(1 - k, h) }\n"
+         "    }\n"
+         "\n"
+         "    action read")],
+     "refused write: logs takes an instance", None),
+    ("the instance goes back at a key of another name", "keyed_log", "mem", [
+        ("        let h = self.logs[k].append(self.round + 1);\n"
+         "        State { ..self, round: self.round + 1, logs: self.logs.update(k, h) }",
+         "        let j = 1 - k;\n"
+         "        let h = self.logs[k].append(self.round + 1);\n"
+         "        State { ..self, round: self.round + 1, logs: self.logs.update(j, h) }")],
+     "refused write: h does not belong into logs", None),
+    ("the operation runs at an expression", "keyed_log", "mem", [
+        ("self.logs[k].append(self.round + 1)",
+         "self.logs[1 - k].append(self.round + 1)")],
+     "refused write: the key of logs is no name", None),
+    ("the key is hidden before the instance goes back", "keyed_log", "mem", [
+        ("let (h, x) = self.logs[k].last();\n"
+         "        State { ..self, seen: self.seen.update(k, x)",
+         "let (h, k) = self.logs[k].last();\n"
+         "        State { ..self, seen: self.seen.update(k, k)")],
+     "refused read: k hides the key of an instance", None),
+    ("a second instance of the map is taken", "keyed_log", "mem", [
+        ("let g = h.append(x + 1);",
+         "let g = self.logs[k].append(x + 1);")],
+     "refused bump: an instance of logs is used twice", None),
+    ("both the operation and the way back use the other key", "keyed_log", "mem", [
+        ("        let h = self.logs[k].append(self.round + 1);\n"
+         "        State { ..self, round: self.round + 1, logs: self.logs.update(k, h) }",
+         "        let j = 1 - k;\n"
+         "        let h = self.logs[j].append(self.round + 1);\n"
+         "        State { ..self, round: self.round + 1, logs: self.logs.update(j, h) }")],
+     "safe 103", None),
+    # pairs
+    ("the names of a pair are swapped", "keyed_log", "mem", [
+        ("let (h, x) = self.logs[k].last();\n"
+         "        State",
+         "let (x, h) = self.logs[k].last();\n"
+         "        State")],
+     "refused read: a field reads a handler, a state or an action", None),
+    ("the handler gives its pair in the other order", "keyed_log", "tail", [
+        ("{ (self, self.last) }",
+         "{ (self.last, self) }")],
+     "unread gap: type mismatch at 1050", None),
+    ("the handler declares its pair in the other order", "keyed_log", "tail", [
+        ("action last(self) -> (Tail, Int)",
+         "action last(self) -> (Int, Tail)")],
+     "refused impl Log for Tail: signature of last", None),
+    ("the effect declares its pair in the other order", "keyed_log", "tail", [
+        ("action last(self) -> (Self, Int)",
+         "action last(self) -> (Int, Self)")],
+     "refused operation last returns no Self", None),
+    ("the result of an operation is ignored", "post", "slot", [
+        ("let (n, r) = self.net.send(t % 2);",
+         "let (n, _) = self.net.send(t % 2);")],
+     "safe 32", None),
+    # bindings
+    ("the handlers of two effects are swapped", "post", "slot", [
+        ("model slot {\n"
+         "    type Net = Slot;\n"
+         "    type Clock = Wrap;",
+         "model slot {\n"
+         "    type Net = Wrap;\n"
+         "    type Clock = Slot;")],
+     "refused a binding to no handler", None),
+    ("a model takes the other handler", "keyed_log", "mem", [
+        ("type Log = Mem;",
+         "type Log = Tail;")],
+     "safe 83", None),
+    ("an effect is not bound", "post", "slot", [
+        ("model slot {\n"
+         "    type Net = Slot;\n"
+         "    type Clock = Wrap;",
+         "model slot {\n"
+         "    type Net = Slot;")],
+     "refused an effect is not bound", None),
+    ("an effect is bound twice", "post", "slot", [
+        ("model slot {\n"
+         "    type Net = Slot;",
+         "model slot {\n"
+         "    type Net = Slot;\n"
+         "    type Net = Bag;")],
+     "refused an effect bound twice", "safe 32"),
+    ("one handler serves two effects", "post", "slot", [
+        ("struct Wrap { t: Int }",
+         "effect Other { action new() -> Self; }\n"
+         "impl Other for Slot { action new() -> Slot { Slot { full: false, to: 0 } } }\n"
+         "struct Wrap { t: Int }"),
+        ("model slot {\n"
+         "    type Net = Slot;",
+         "model slot {\n"
+         "    type Other = Slot;\n"
+         "    type Net = Slot;")],
+     "refused a handler bound twice", None),
+    ("the model has a base", "post", "slot", [
+        ("model slot {\n"
+         "    type Net = Slot;",
+         "model basis { type Net = Slot; }\n"
+         "model slot {\n"
+         "    ..basis;")],
+     "refused a model with a base", "safe 32"),
+    ("the effect is generic", "post", "slot", [
+        ("effect Clock {",
+         "effect Clock<A> {")],
+     "refused generic effect Clock", None),
+    # declarations
+    ("a handler lacks an operation", "post", "slot", [
+        ("    action tick(self) -> Wrap { Wrap { t: (self.t + 1) % 3 } }\n",
+         "")],
+     "refused impl Clock for Wrap: other operations", None),
+    ("a handler has one action more", "post", "slot", [
+        ("    action now(self) -> (Wrap, Int)",
+         "    action skip(self) -> Wrap { self }\n"
+         "    action now(self) -> (Wrap, Int)")],
+     "refused impl Clock for Wrap: other operations", "safe 32"),
+    ("a handler takes another type", "post", "slot", [
+        ("action send(self, to: Id) -> (Slot, Sent)",
+         "action send(self, to: Int) -> (Slot, Sent)")],
+     "refused impl Net for Slot: signature of send", None),
+    ("a handler names its parameter otherwise", "post", "slot", [
+        ("action send(self, to: Id) -> (Slot, Sent) {\n"
+         "        if self.full { (self, Sent::Full) } else { (Slot { full: true, to: to }",
+         "action send(self, at: Id) -> (Slot, Sent) {\n"
+         "        if self.full { (self, Sent::Full) } else { (Slot { full: true, to: at }")],
+     "safe 32", None),
+    ("a handler has a function for an operation", "post", "slot", [
+        ("    action tick(self) -> Wrap {",
+         "    fn tick(self) -> Wrap {")],
+     "refused impl Clock for Wrap: signature of tick", None),
+    ("a handler gives another type", "post", "slot", [
+        ("action now(self) -> (Wrap, Int)",
+         "action now(self) -> (Wrap, Id)")],
+     "refused impl Clock for Wrap: signature of now", None),
+    ("a handler asks the model", "post", "slot", [
+        ("    action tick(self) -> Wrap { Wrap { t: (self.t + 1) % 3 } }",
+         "    action tick(self) -> Wrap { Wrap { t: (self.t + State::none()) % 3 } }"),
+        ("    fn few(self)",
+         "    fn none() -> Int { 1 }\n"
+         "    fn few(self)")],
+     "refused Clock for Wrap names a handler, an effect or the state", "safe 32"),
+    ("a field is a set of instances", "post", "slot", [
+        ("net: any Net, lost: Int",
+         "net: Set<any Net>, lost: Int")],
+     "refused State names a handler, an effect or the state", None),
+    ("a field is a pair with an instance", "post", "slot", [
+        ("net: any Net, lost: Int",
+         "net: (any Net, Int), lost: Int")],
+     "refused State names a handler, an effect or the state", None),
+    ("a field names an effect without any", "post", "slot", [
+        ("net: any Net, lost: Int",
+         "net: Net, lost: Int")],
+     "refused State names a handler, an effect or the state", "safe 32"),
+    ("a type has the name of an effect", "post", "slot", [
+        ("effect Clock {",
+         "struct Clock { x: Int }\n"
+         "effect Clock {")],
+     "refused a type declared twice", "safe 32"),
+    # after an operation
+    ("a guard follows an operation", "post", "slot", [
+        ("let d = c.tick();\n"
+         "        State { ..self",
+         "let d = c.tick();\n"
+         "        require self.sent < 1;\n"
+         "        State { ..self")],
+     "refused stamp: a guard after an operation", None),
+    ("a guard on the result follows an operation", "post", "slot", [
+        ("let (n, to) = self.net.recv();\n"
+         "        State",
+         "let (n, to) = self.net.recv();\n"
+         "        require to == 0;\n"
+         "        State")],
+     "refused take: a guard after an operation", None),
+    ("a choice from the empty set follows an operation", "post", "slot", [
+        ("State { ..self, sent: self.sent + 1, net: n, clock: d }",
+         "any x in {} { State { ..self, sent: x, net: n, clock: d } }")],
+     "refused stamp: a choice after an operation", None),
+    ("a choice from an empty type follows an operation", "post", "slot", [
+        ("type Id = 0..2;",
+         "type Id = 0..2;\n"
+         "type Gap = 0..0;"),
+        ("State { ..self, sent: self.sent + 1, net: n, clock: d }",
+         "any x: Gap { State { ..self, sent: x, net: n, clock: d } }")],
+     "refused stamp: a choice after an operation", "error"),
+    ("a match lacks an arm", "post", "slot", [
+        ("            Sent::Full => State { ..self, sent: self.sent + 1, lost: self.lost + 1, net: n },\n",
+         "")],
+     "unread gap: match is not exhaustive at 1954", None),
+    ("the second operation may block", "post", "slot", [
+        ("let (n, r) = self.net.send(t % 2);",
+         "let (n, r) = self.net.recv();")],
+     "uncommitted", None),
+    ("the second operation chooses from a set", "post", "bag", [
+        ("let (n, r) = self.net.send(t % 2);",
+         "let (n, r) = self.net.recv();")],
+     "uncommitted", None),
+    ("the second operation chooses from a type", "post", "slot", [
+        ("action send(self, to: Id) -> (Slot, Sent) {\n"
+         "        if",
+         "action send(self, to: Id) -> (Slot, Sent) {\n"
+         "        any q: Id {\n"
+         "        if"),
+        ("Sent::Delivered) }\n"
+         "    }\n"
+         "    action recv(self) -> (Slot",
+         "Sent::Delivered) } }\n"
+         "    }\n"
+         "    action recv(self) -> (Slot")],
+     "uncommitted", "safe 41"),
+    ("the second operation chooses between two results", "post", "slot", [
+        ("if self.full { (self, Sent::Full) } else { (Slot { full: true, to: to }, Sent::Delivered) }",
+         "any { (Slot { full: true, to: to }, Sent::Delivered), (self, Sent::Full) }")],
+     "safe 41", None),
+    ("the guard is before the operation", "post", "slot", [
+        ("let (n, to) = self.net.recv();\n"
+         "        State",
+         "require self.sent < 2;\n"
+         "        let (n, to) = self.net.recv();\n"
+         "        State")],
+     "safe 21", None),
+    ("the remainder by zero follows an operation", "post", "slot", [
+        ("sent: self.sent + 1, net: n, clock: d",
+         "sent: self.sent + 1 % self.lost, net: n, clock: d")],
+     "violation [\"step\"]", None),
+    ("the argument of an operation divides by zero", "post", "slot", [
+        ("self.net.send(t % 2)",
+         "self.net.send(t % self.lost)")],
+     "violation [\"step\"]", None),
+    ("the handler divides by zero", "post", "slot", [
+        ("(self.t + 1) % 3",
+         "(self.t + 1) % 0")],
+     "unread stop: init faults", None),
+    ("the argument of an operation is out of range", "post", "slot", [
+        ("self.net.send(t % 2)",
+         "self.net.send(t + 5)")],
+     "violation [\"false\",0]", None),
+    # inspection
+    ("an action reads a handler", "post", "slot", [
+        ("let (n, to) = self.net.recv();",
+         "require self.net.full;\n"
+         "        let (n, to) = self.net.recv();")],
+     "refused take: a guard reads a handler, a state or an action", None),
+    ("a helper reads a handler", "post", "slot", [
+        ("    fn few(self) -> Bool { self.sent <= 2 }",
+         "    fn few(self) -> Bool { self.sent <= 2 }\n"
+         "    fn peek(self) -> Bool { self.net.full }"),
+        ("let (n, to) = self.net.recv();",
+         "require self.peek();\n"
+         "        let (n, to) = self.net.recv();")],
+     "refused peek reads a handler, a state or an action", None),
+    ("a helper that nothing calls reads a handler", "post", "slot", [
+        ("    fn few(self) -> Bool { self.sent <= 2 }",
+         "    fn few(self) -> Bool { self.sent <= 2 }\n"
+         "    fn peek(self) -> Bool { self.net.full }")],
+     "refused peek reads a handler, a state or an action", "safe 32"),
+    ("an invariant reads a handler", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { self.net.to <= 2 }")],
+     "refused few reads a handler, a state or an action", "safe 32"),
+    ("an action reads the instance it got back", "post", "slot", [
+        ("State { ..self, got: self.got.update(to, true), net: n }",
+         "State { ..self, got: self.got.update(to, n.full), net: n }")],
+     "refused take: a field reads a handler, a state or an action", None),
+    ("an action compares instances", "post", "slot", [
+        ("let (n, to) = self.net.recv();",
+         "require self.net == self.net;\n"
+         "        let (n, to) = self.net.recv();")],
+     "refused take: a guard reads a handler, a state or an action", None),
+    ("a function takes the state", "post", "slot", [
+        ("    fn few(self)",
+         "    fn same(self, other: State) -> Bool { self.sent == other.sent }\n"
+         "    fn few(self)")],
+     "refused a parameter of same reads a handler, a state or an action", "safe 32"),
+    ("an invariant asks whether a step is enabled", "post", "slot", [
+        ("    fn few(self) -> Bool { self.sent <= 2 }",
+         "    fn few(self) -> Bool { enabled(self.take()) || self.sent <= 2 }")],
+     "refused few reads a handler, a state or an action", "safe 32"),
+    # constructors
+    ("a constructor runs outside init", "post", "slot", [
+        ("let d = c.tick();\n"
+         "        State { ..self",
+         "let d = Clock::new();\n"
+         "        State { ..self")],
+     "refused stamp: a constructor outside init", None),
+    ("a handler is built outside init", "post", "slot", [
+        ("net: n, clock: d }\n"
+         "    }\n"
+         "\n"
+         "    action next",
+         "net: n, clock: Wrap { t: 0 } }\n"
+         "    }\n"
+         "\n"
+         "    action next")],
+     "refused stamp: clock takes an instance", None),
+    ("init drops an instance", "post", "slot", [
+        ("let d = c.tick();\n"
+         "        State { clock: d",
+         "let d = c.tick();\n"
+         "        let e = Clock::new();\n"
+         "        State { clock: d")],
+     "refused init: an instance is dropped", None),
+    ("init puts one instance in two fields", "init_order", "m", [
+        ("right: a2, left: b",
+         "right: a2, left: a2")],
+     "refused init: a2 holds no instance", None),
+    ("init puts one instance in a field and a map", "init_order", "m", [
+        ("right: a2, left: b",
+         "right: a2, left: c")],
+     "refused init: c holds no instance", None),
+    ("init puts back an older instance", "init_order", "m", [
+        ("right: a2, left: b",
+         "right: a, left: b")],
+     "refused init: a holds no instance", None),
+    ("init swaps the instances of two effects", "post", "slot", [
+        ("State { clock: d,",
+         "State { clock: n,"),
+        ("lost: 0, net: n }",
+         "lost: 0, net: d }")],
+     "refused init: n is no instance of Clock", None),
+    ("init runs and lists in another order", "post", "slot", [
+        ("State { clock: d, got: { i -> false for i: Id }, sent: 0, lost: 0, net: n }",
+         "State { net: n, sent: 0, clock: d, lost: 0, got: { i -> false for i: Id } }"),
+        ("let c = Clock::new();\n"
+         "        let n = Net::new();\n"
+         "        let d = c.tick();",
+         "let n = Net::new();\n"
+         "        let c = Clock::new();\n"
+         "        let d = c.tick();")],
+     "safe 32", None),
+    # handlers
+    ("the result of a handler changes", "post", "bag", [
+        ("Bag { flight: self.flight | {to} }, Sent::Delivered",
+         "Bag { flight: self.flight | {to} }, Sent::Full")],
+     "violation [\"false\",2]", None),
+    ("a handler forgets its argument", "keyed_log", "tail", [
+        ("Tail { Tail { last: x } }",
+         "Tail { Tail { last: self.last } }")],
+     "safe 4", None),
+    # the rest
+    # the second state of a step
+    *(row for setting in ("step_properties", "step_constraints") for row in [
+        (f"{setting}: a function takes the second state", "post", "slot",
+         second(setting, "self.sent <= next.sent"), "safe 32", None),
+        (f"{setting}: it compares handlers", "post", "slot",
+         second(setting, "self.sent <= next.sent && self.net == next.net"), f"refused mono {READS}", None),
+        (f"{setting}: it reads a field of a handler", "post", "slot",
+         second(setting, "self.sent <= next.sent || next.net.full"), f"refused mono {READS}", None),
+        (f"{setting}: it gives the second state another name", "post", "slot",
+         second(setting, "{ let other = next; self.sent <= other.sent }"), f"refused mono {READS}", None),
+        (f"{setting}: it asks whether the second state has a step", "post", "slot",
+         second(setting, "enabled(next.take()) || self.sent <= next.sent"), f"refused mono {READS}", None),
+    ]),
+    ("a step constraint excludes a step", "post", "slot", second("step_constraints", "next.sent <= 1"), "safe 7", None),
+    # This reader lists the step properties and leaves them open. V11Compose judges them (controls/compose).
+    ("a step property is false", "post", "slot", second("step_properties", "self.sent < next.sent"), "safe 32",
+     "step_property"),
+    ("the step into an excluded state breaks a step property", "post", "slot",
+     [*second("step_constraints", "next.sent <= 1"),
+      ("    step_constraints = [State::mono];", "    step_constraints = [State::mono];\n"
+       "    step_properties = [State::mono];")], "safe 7", "step_property"),
+    ("a function takes two states and no setting lists it", "post", "slot",
+     second("step_properties", "self.sent <= next.sent")[:1],
+     f"refused a parameter of mono {READS}", "safe 32"),
+    ("a handler has a function in another block", "post", "slot", [
+        ("impl Net for Slot {",
+         "impl Slot { fn free(self) -> Bool { !self.full } }\n"
+         "impl Net for Slot {"),
+        ("require self.full;\n"
+         "        (Slot",
+         "require !self.free();\n"
+         "        (Slot")],
+     "safe 32", None),
+    ("a choice between two steps follows an operation", "post", "slot", [
+        ("State { ..self, sent: self.sent + 1, net: n, clock: d }",
+         "any {\n"
+         "            State { ..self, sent: self.sent + 1, net: n, clock: d },\n"
+         "            State { ..self, sent: 2, net: n, clock: d },\n"
+         "        }")],
+     "safe 32", None),
+]
+
+BUMPS = [
+    '{"action": "State::init"}',
+    '{"action": "State::bump_left", "args": [1], "ops": [{"op": "left.add", "args": [1], "res": 1}]}',
+    '{"action": "State::bump_right", "args": [1], "ops": [{"op": "right.add", "args": [1], "res": 1}, '
+    '{"op": "right.add", "args": [1], "res": 2}]}',
+    '{"action": "State::bump_cell", "args": [1], "ops": [{"op": "cells.add", "on": 1, "args": [1], "res": 1}]}',
+]
+READS = [
+    '{"action": "State::init"}',
+    '{"action": "State::write", "args": [1], "ops": [{"op": "append", "on": 1, "args": [1]}]}',
+    '{"action": "State::read", "args": [1], "ops": [{"op": "last", "on": 1, "res": 1}], '
+    '"state": {"seen": {"0": 0, "1": 1}}}',
+    '{"action": "State::read", "args": [0], "ops": [{"op": "last", "on": 0, "res": 0}]}',
+]
+CHAIN = [
+    '{"action": "State::init"}',
+    '{"action": "State::bump", "args": [1], "ops": [{"op": "last", "on": 1, "res": 0}, '
+    '{"op": "append", "on": 1, "args": [1]}]}',
+    '{"action": "State::read", "args": [1], "ops": [{"op": "last", "on": 1, "res": 1}]}',
+]
+# Name, source, models, lines, the line to change (from 1), text and replacement, and the line that diverges.
+TRACES = [
+    ("each field has its own counter", ["init_order::m", "two_counters::m"], BUMPS, None),
+    ("the first add is on the left", ["init_order::m", "two_counters::m"], BUMPS, (2, "left.add", "right.add", 2)),
+    ("the second add runs on what the first gave", ["init_order::m", "two_counters::m"], BUMPS,
+     (3, '"res": 2', '"res": 1', 3)),
+    ("the cell is the one of its key", ["init_order::m", "two_counters::m"], BUMPS, (4, '"on": 1', '"on": 0', 4)),
+    ("a log per key", ["keyed_log::mem", "keyed_log::tail"], READS, None),
+    ("a write goes to its key", ["keyed_log::mem", "keyed_log::tail"], READS, (2, '"on": 1', '"on": 0', 2)),
+    ("the other log is still empty", ["keyed_log::mem", "keyed_log::tail"], READS, (4, '"res": 0', '"res": 1', 4)),
+    ("two operations at one key", ["keyed_log::mem", "keyed_log::tail"], CHAIN, None),
+    ("the second operation keeps the key", ["keyed_log::mem", "keyed_log::tail"], CHAIN,
+     (2, '"op": "append", "on": 1', '"op": "append", "on": 0', 2)),
+]
+
+
+def lean(d: Path, name: str, text: str) -> tuple[int, str]:
+    """A timeout stops the run and is never a refusal."""
+    (d / f"{name}.lean").write_text(text)
+    r = subprocess.run([LEAN, "-j1", "-M8000", "-s262144", "-DwarningAsError=true", "-o", f"{name}.olean",
+                        f"{name}.lean"], cwd=d, capture_output=True, text=True, timeout=3600,
+                       env=dict(os.environ, LEAN_PATH=f"{d}:{BUILD / 'lib'}"))
+    (d / f"{name}.log").write_text(r.stdout + r.stderr)
+    return r.returncode, r.stdout + r.stderr
+
+
+def export(d: Path, name: str, out: str, edits: list[tuple[str, str]] = []) -> bool:
+    """The graph of a source, with some places changed. False if the parser has no graph for it."""
+    place = Path("controls/handle" if name == "post" else "spock/examples/effects")
+    (d / "src" / place).mkdir(parents=True, exist_ok=True)
+    for path in (HERE if name == "post" else EFFECTS).glob("*.spock"):
+        shutil.copy(path, d / "src" / place)
+    path = d / "src" / place / f"{name}.spock"
+    text = path.read_text()
+    for old, new in edits:
+        if text.count(old) != 1:
+            raise SystemExit(f"{name}.spock has {text.count(old)} of {old!r}")
+        text = text.replace(old, new)
+    path.write_text(text)
+    return dump(d / "src", str(place / f"{name}.spock"), d / out)
+
+
+def dump(cwd: Path, path: str, out: Path) -> bool:
+    r = subprocess.run([DUMP, path], cwd=cwd, capture_output=True, timeout=60)
+    out.write_bytes(r.stdout)
+    return r.returncode == 0 and "root" in json.loads(r.stdout)
+
+
+def search(d: Path, graph: str, model: str, cert: str) -> str:
+    """The line that the search prints, with spaces for tabs."""
+    r = subprocess.run([LEAN, "-j1", "--run", OUT / "Run.lean", graph, model, "700", cert], cwd=d,
+                       capture_output=True, text=True, timeout=600,
+                       env=dict(os.environ, LEAN_PATH=str(BUILD / "lib")))
+    lines = (r.stdout + r.stderr).strip().splitlines()
+    return lines[-1].replace("\t", " ") if lines else "nothing"
+
+
+def engine(cwd: Path, path: str, model: str) -> str:
+    """The outcome of the Rust engine: `safe N`, `refused` before the search, `error` during it, or the failure."""
+    r = subprocess.run([SPOCK, "check", path, "--model", model, "--json", "--no-cache", "--max-distinct", "3000"],
+                       cwd=cwd, capture_output=True, text=True, timeout=600)
+    found = [x for x in map(json.loads, (x for x in r.stdout.splitlines() if x.startswith("{"))) if "outcome" in x]
+    if len(found) != 1:
+        return "nothing"
+    kind = found[0]["outcome"]["kind"]
+    if kind == "ok":
+        return f"safe {found[0]['distinct']}"
+    return kind if kind != "error" else "error" if found[0]["distinct"] else "refused"
+
+
+def words(result: str) -> str:
+    """A result of the search in the words of `engine`."""
+    kind, *rest = result.split(" ")
+    if kind == "safe":
+        return f"safe {rest[0]}"
+    if kind == "violation":
+        return {"step": "error", "deadlock": "deadlock", "false": "invariant"}[json.loads(rest[1])[0]]
+    return "refused" if kind in ("refused", "unread", "uncommitted") else kind
+
+
+def row(name: str, good: bool, seen: str) -> Row:
+    return name, "ok" if good else "FAILED", seen
+
+
+def models() -> list[Row]:
+    d = OUT / "models"
+    d.mkdir()
+    for name in dict.fromkeys(name for name, _ in MODELS):
+        export(d, name, f"{name}.json")
+        listed = json.loads((d / f"{name}.json").read_text())["models"]
+        if sorted(listed) != sorted(m for n, m in MODELS if n == name):
+            raise SystemExit(f"MODELS and {name}.spock differ: {listed}")
+
+    def run(job: tuple[tuple[str, str], str]) -> list[Row]:
+        (name, model), want = job
+        seen = search(d, f"{name}.json", model, f"{name}_{model}.cert.json")
+        rows = [row(f"{name}::{model}", seen == want, seen)]
+        if SPOCK:
+            place = "controls/handle" if name == "post" else "spock/examples/effects"
+            says = engine(d / "src" / place, f"{name}.spock", model)
+            # The engine reads programs of several files, so it checks the ring.
+            good = says.startswith("safe ") if name == "token_ring" else says == words(want)
+            rows.append(row(f"engine: {name}::{model}", good, says))
+        return rows
+
+    with ThreadPoolExecutor(6) as pool:
+        return [r for rows in pool.map(run, MODELS.items()) for r in rows]
+
+
+def cases() -> list[Row]:
+    """The cases of the Rust front end, one model `m` each."""
+    d = OUT / "cases"
+    d.mkdir()
+    verdicts = {}
+    for line in (CASES / "effect_cases/VERDICTS").read_text().splitlines():
+        name, reader, says = line.split("\t")
+        if reader == "both":
+            verdicts[name] = says
+    paths = {p.stem: p for part in ("typed_cases", "effect_cases") for p in sorted((CASES / part).glob("*.spock"))}
+    if set(paths) != set(verdicts):
+        raise SystemExit(f"cases without a verdict: {set(paths) ^ set(verdicts)}")
+
+    def run(name: str) -> Row:
+        shutil.copy(paths[name], d)
+        title, accepted = f"case: {name}", verdicts[name] == "ok"
+        if not dump(d, f"{name}.spock", d / f"{name}.json"):
+            return row(title, name == NO_SOURCE and not accepted, "no source")
+        seen = search(d, f"{name}.json", "m", f"{name}.cert.json")
+        if not accepted:
+            return row(title, words(seen) == "refused", seen)
+        if name in STRICTER:
+            return row(title, seen == f"refused {STRICTER[name]}", f"stricter: {seen}")
+        if name == ENDLESS:
+            return row(title, seen.startswith("large"), seen)
+        says = engine(d, f"{name}.spock", "m") if SPOCK else words(seen)
+        return row(title, words(seen) == says and words(seen) != "refused", f"{seen}, engine {says}")
+
+    with ThreadPoolExecutor(8) as pool:
+        return list(pool.map(run, verdicts))
+
+
+def traces() -> list[Row]:
+    d = OUT / "traces"
+    d.mkdir()
+    rows = []
+    for i, (name, targets, lines, change) in enumerate(TRACES):
+        lines, want = list(lines), "matches"
+        if change:
+            at, old, new, stops = change
+            if old not in lines[at - 1]:
+                raise SystemExit(f"line {at} of {name!r} has no {old!r}")
+            lines[at - 1] = lines[at - 1].replace(old, new)
+            want = f"diverges at {stops}"
+        (d / f"{i}.jsonl").write_text("\n".join(lines) + "\n")
+        for target in targets:
+            file, model = target.split("::")
+            r = subprocess.run([SPOCK, "trace", EFFECTS / f"{file}.spock", f"{i}.jsonl", "--model", model, "--json"],
+                               cwd=d, capture_output=True, text=True, timeout=60)
+            found = json.loads(r.stdout)["outcome"]
+            seen = found["kind"] + (f" at {found['line']}" if "line" in found else "")
+            rows.append(row(f"trace: {name}: {target}{' (changed)' if change else ''}", seen == want, seen))
+    return rows
+
+
+def theorems(module: str, space: str) -> list[Row]:
+    """Compile a file of theorems beside the exported graphs, and audit every theorem in it."""
+    d = OUT / "models"
+    text = (LANE / f"{module}.lean").read_text()
+    names = re.findall(r"^theorem (\w+)", text, re.M)
+    code, out = lean(d, module, text)
+    if code:
+        return [(f"theorems of {module}", "FAILED", out[:300])]
+    needs = {n: READERS if re.search("(Bound|Safe|Fails)$", n) else "" for n in names}
+    return audit(d, f"{module}Audit", [module], {f"{space}.{n}": needs[n] for n in names})
+
+
+READERS = "``F0.V11.Handle.normalize, ``F0.V11.readC"
+
+
+def audit(d: Path, name: str, modules: list[str], roots: dict[str, str]) -> list[Row]:
+    text = "".join(f"import {m}\n" for m in [*modules, "V11Audit"])
+    code, out = lean(d, name, text + "".join(
+        f'#eval auditRoot ``{n} [{need}] "{n}"\n' for n, need in roots.items()))
+    # Lean breaks a long line of the report.
+    seen = set(re.findall(r"AUDIT ([\w.']+): axioms \[[^\]]*\], legacy 0/0, search 0/0", " ".join(out.split())))
+    return [row(f"audit: {n}", code == 0 and n in seen, "audited" if n in seen else out[:200]) for n in roots]
+
+
+def soundness() -> list[Row]:
+    """Audit every theorem of the modules of this lane, whatever model it is applied to."""
+    d = OUT / "soundness"
+    d.mkdir()
+    rows = []
+    for module in ("V11HandleCommit", "V11HandleRead", "V11HandleCert"):
+        text = (LANE / f"{module}.lean").read_text()
+        names = re.findall(r"^theorem ([\w.']+)", text, re.M)
+        if len(names) != len(re.findall(r"\btheorem [\w.']+", text)) or not names:
+            raise SystemExit(f"{module} has a theorem that the audit does not see")
+        rows += audit(d, f"{module}Audit", [module], {f"F0.V11.Handle.{n}": "" for n in names})
+    return rows
+
+
+def data(model: str) -> str:
+    return f"""import V11HandleQuote
+import CanonicalQuote
+{HEADER}
+namespace F0.V11.HandleControl
+open F0.V11.Handle
+def graph : Surface.Graph := inputGraph% "graph.json"
+def model : String := "{model}"
+"""
+
+
+def coverage(scope: str) -> str:
+    """The scope that the search prints, as a term. It has no request here."""
+    if scope == "-":
+        return ".full"
+    names = ", ".join(f'("{k}", {i})' for k, i in (x.split("@") for x in scope.split(",")))
+    return f".projected [{names}] []"
+
+
+def proof(kind: str, rest: list[str], model: str, limited: bool) -> str:
+    """A proof of what the search says. A model that is `limited` has a constraint."""
+    # The search prints no scope with a violation. Those models leave nothing out.
+    why, scope = " ".join(rest), coverage(rest[-1]) if kind == "safe" else ".full"
+    if kind == "refused":
+        return f"theorem root : SilentH graph model := silentH_of_refused (why := {json.dumps(why)}) kernel_rfl%\n"
+    text = f"""def normal : Normal := normal% "graph.json" "{model}"
+theorem same : normalize graph model = .ok normal := kernel_rfl%
+"""
+    if kind == "unread":
+        return text + "theorem root : SilentH graph model := silentH_of_unread same kernel_rfl%\n"
+    text += f"""def program : Program := handled% "graph.json" "{model}"
+def limits : List Constraint := {f'handledLimits% "graph.json" "{model}"' if limited else "[]"}
+theorem reads : readC normal.graph model = .ok ⟨program, limits⟩ := kernel_rfl%
+"""
+    if kind == "uncommitted":
+        return text + "theorem root : SilentH graph model := silentH_of_uncommitted same reads kernel_rfl%\n"
+    text += f"""theorem bound : BoundH graph model ({scope}) normal ⟨program, limits⟩ :=
+  ⟨same, reads, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+"""
+    if kind == "safe":
+        by = ("safeHC (all := states) bound kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%)" if limited
+              else "safeH (all := states) bound kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)")
+        return text + f"""def states : Tree := tree% "cert.json"
+theorem root : SafeH graph model ({scope}) :=
+  {by}
+"""
+    return text + f"""theorem root : ViolationH graph model ({scope}) (trace% "cert.json") (failure% "cert.json") :=
+  violationH bound kernel_rfl%
+"""
+
+
+def changed(spec: tuple[str, str, str, list[tuple[str, str]], str, str | None]) -> list[Row]:
+    name, file, model, edits, want, other = spec
+    d = OUT / re.sub(r"\W+", "_", name)
+    d.mkdir()
+    if not (export(d, file, "old.json") and export(d, file, "graph.json", edits)):
+        return [(name, "FAILED", "no source")]
+    seen = search(d, "graph.json", model, "cert.json")
+    kind, *rest = seen.split(" ")
+    # Of a trace only the failure is compared.
+    short = " ".join([kind, *rest[1:]]) if kind == "violation" else f"safe {rest[0]}" if kind == "safe" else seen
+    rows = [row(name, short == want, seen)]
+    if SPOCK:
+        place = d / "src" / ("controls/handle" if file == "post" else "spock/examples/effects")
+        says = engine(place, f"{file}.spock", model)
+        rows.append(row(f"engine: {name}", says == (other or words(seen)), says))
+    if short != want:
+        return rows
+    limited = any("constraints =" in new for _, new in edits)
+    code, out = lean(d, "Control", data(model) + proof(kind, rest, model, limited) + "end F0.V11.HandleControl\n")
+    verdict = kind in ("safe", "violation")
+    needs = READERS if verdict or kind in ("unread", "uncommitted") else "``F0.V11.Handle.normalize"
+    rows += ([(f"proof: {name}", "FAILED", out[:300])] if code
+             else audit(d, "ControlAudit", ["Control"], {"F0.V11.HandleControl.root": needs}))
+    rows[-1] = (f"proof: {name}", *rows[-1][1:])
+    if verdict:
+        code, out = lean(d, "Old", data(model) + f"""def old : Normal := normal% "old.json" "{model}"
+theorem root : normalize graph model = .ok old := kernel_rfl%
+end F0.V11.HandleControl
+""")
+        rows.append(row(f"old normal form: {name}", bool(code) and "(kernel)" in out, "kernel type mismatch"
+                        if "(kernel)" in out else out[:200]))
+    return rows
+
+
+# The modules of the lane that give a verdict its meaning.
+MEANING = ["V11Value", "V11Float", "V11FloatRound", "V11FloatWider", "V11FloatCodec", "V11FloatLiteral",
+           "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Handle",
+           "V11HandleCommit", "V11HandleRead"]
+
+
+def meaning() -> list[Row]:
+    d = OUT / "meaning"
+    d.mkdir()
+
+    def check(name: str, extra: str = "") -> tuple[int, str]:
+        allowed = ", ".join(f"`{m}" for m in MEANING)
+        return lean(d, name, f"""import V11HandleRead
+{extra}import Lean.Elab.Command
+open Lean
+run_cmd
+  let more := (← getEnv).header.moduleNames.filter fun m =>
+    "V11".isPrefixOf m.toString && !([{allowed}] : List Name).contains m
+  unless more.isEmpty do throwError "the verdict rests on {{more}}"
+  if (← getEnv).contains `F0.V11.Tree then throwError "the verdict knows certificates"
+""")
+
+    code, out = check("Meaning")
+    rows = [row("the verdict rests on no proof checker", code == 0, out[:200] or "clean")]
+    for module in ("V11HandleCert", "V11HandleQuote", "V11HandleSearch"):
+        code, out = check(f"With{module}", f"import {module}\n")
+        seen = "the verdict rests on" in out and module in out
+        rows.append(row(f"the verdict with {module}", bool(code) and seen, "noticed" if seen else out[:200]))
+    lean(d, "Search", "import V11HandleSearch\ntheorem root : 1 = 1 := rfl\n")
+    code, out = lean(d, "SearchAudit", 'import Search\nimport V11Audit\n#eval auditRoot ``root [] "Search"\n')
+    seen = "search or second reader" in out
+    rows.append(row("audit: search import", bool(code) and seen, "noticed" if seen else out[:200]))
+    lean(d, "Axiom", "axiom extra : 1 = 2\ntheorem root : 1 = 2 := extra\n")
+    code, out = lean(d, "AxiomAudit", 'import Axiom\nimport V11Audit\n#eval auditRoot ``root [] "Axiom"\n')
+    seen = "unexpected axiom extra" in out
+    rows.append(row("audit: another axiom", bool(code) and seen, "noticed" if seen else out[:200]))
+    return rows
+
+
+def main() -> None:
+    OUT.mkdir()
+    (OUT / "Run.lean").write_text("import V11HandleSearch\ndef main := F0.V11.Search.mainH\n")
+    rows = models() + cases() + (traces() if SPOCK else [])
+    with ThreadPoolExecutor(6) as pool:
+        proved = [pool.submit(theorems, "V11HandleTargets", "F0.V11.HandleTargets"),
+                  pool.submit(theorems, "V11HandleControls", "F0.V11.HandleControls"),
+                  pool.submit(soundness), pool.submit(meaning)]
+        sources = [pool.submit(changed, s) for s in SOURCES]
+        rows += [r for f in sources + proved for r in f.result()]
+    with (OUT / "controls.tsv").open("w") as f:
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+        writer.writerow(["control", "result", "observed"])
+        writer.writerows(rows)
+    for r in rows:
+        print(*r, sep="\t")
+    bad = [r for r in rows if r[1] != "ok"]
+    print(f"{len(rows) - len(bad)} of {len(rows)} controls pass")
+    raise SystemExit(bool(bad))
+
+
+if __name__ == "__main__":
+    main()

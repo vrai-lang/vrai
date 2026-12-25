@@ -3,6 +3,9 @@ on:
   # Pull requests and pushes to main run it through gate.yml, which holds its paths; the steps
   # marked `inputs.full` run only from nightly.yml (or by hand with `full`).
   workflow_call:
+    secrets:
+      JOG_TOKEN:
+        required: false
     inputs:
       full:
         description: also the checks of the checks (seeded bugs, mutants), nightly
@@ -24,9 +27,46 @@ env:
   SPOCK_SYM_REV: 6dbf6807e95bbb515c136c15ec57952db9a9864d
 jobs:
   roundtrip:
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
         with:
@@ -48,11 +88,11 @@ jobs:
       - name: dump the corpus IR with the pinned spock
         shell: bash
         run: |
-          rustup toolchain install 1.97 --profile minimal
+          rustup toolchain install 1.100.1 --profile minimal
           mkdir -p spock/crates/spock_types/examples
           cp tools/spock/ir_dump.rs spock/crates/spock_types/examples/ir_dump.rs
           cd spock
-          cargo +1.97 build -q --release -p spock_types --example ir_dump
+          cargo +1.100.1 build -q --release -p spock_types --example ir_dump
           mkdir -p ../ir
           find specs examples -name '*.spock' | sort > ../specs.txt
           ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../census.jsonl
@@ -63,10 +103,11 @@ jobs:
   # every corpus model: the model's states and steps, and what a refinement reads at them
   # (Cert.Spock's World: the mapping, the spec's steps, the fairness instances; F0014, "The
   # walk diff"). formal/Pipeline diffs elabRefine against the same World.
-  walks:
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+  walks-lean:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
       - uses: ./.github/actions/lean
@@ -95,19 +136,6 @@ jobs:
           spock/target/release/examples/ir_dump ir ci/walk_specs/views.spock >> census.jsonl
           spock/target/release/examples/walk_dump walks 20 40 ci/walk_specs/views.spock >> walks.log
           echo "walk files: $(ls walks | wc -l)"
-      # The same walks on the VM (`SPOCK_VM=1`), twice, each in a fresh process: the backend
-      # diff below compares them with the machine code's walks above, and with each other.
-      - name: the same walks on spock's VM, twice
-        shell: bash
-        run: |
-          # As above: the corpus from spock/ and views.spock from the root, so that the file
-          # names match.
-          for d in walks-vm walks-vm-again; do
-            mkdir -p $d
-            (cd spock && SPOCK_VM=1 timeout 1200 ./target/release/examples/walk_dump ../$d 20 40 $(cat ../specs.txt)) > $d.log
-            SPOCK_VM=1 spock/target/release/examples/walk_dump $d 20 40 ci/walk_specs/views.spock >> $d.log
-          done
-          echo "VM walk files: $(ls walks-vm | wc -l)"
       # Exits 1 on a disagreement in any dimension (ci/walkdiff.py lists them), on a probe
       # Lean left unanswered, and below the floors: the numbers of agreeing models, overall
       # and per dimension, a little under today's (199 overall; the table in docs/F0014,
@@ -132,6 +160,47 @@ jobs:
       - name: seeded bugs in what a refinement reads
         if: always() && inputs.full
         run: python3 ci/walkdiff.py formal/Cert/.lake/build/bin/spockwalk ir walks work-seeded --timeout 20 --seeded
+
+  walks-vm:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/spock-bins
+      - uses: ./.github/actions/lean
+        with:
+          key: spockwalk
+      - name: build the Lean side
+        shell: bash
+        run: |
+          (cd formal/Cert && lake build spockwalk)
+      - name: dump the corpus IR and random walks of every model, with the engine's probe
+        shell: bash
+        run: |
+          cd spock
+          mkdir -p ../ir ../walks
+          find specs examples -name '*.spock' | sort > ../specs.txt
+          ./target/release/examples/ir_dump ../ir $(cat ../specs.txt) > ../census.jsonl
+          echo "models: $(ls ../ir | wc -l); load errors: $(grep -c '"error"' ../census.jsonl || true)"
+          timeout 1200 ./target/release/examples/walk_dump ../walks 20 40 $(cat ../specs.txt) > ../walks.log
+          cd ..
+          spock/target/release/examples/ir_dump ir ci/walk_specs/views.spock >> census.jsonl
+          spock/target/release/examples/walk_dump walks 20 40 ci/walk_specs/views.spock >> walks.log
+          echo "walk files: $(ls walks | wc -l)"
+      # The same walks on the VM (`SPOCK_VM=1`), twice, each in a fresh process: the backend
+      # diff below compares them with the machine code's walks above, and with each other.
+      - name: the same walks on spock's VM, twice
+        shell: bash
+        run: |
+          # As above: the corpus from spock/ and views.spock from the root, so that the file
+          # names match.
+          for d in walks-vm walks-vm-again; do
+            mkdir -p $d
+            (cd spock && SPOCK_VM=1 timeout 1200 ./target/release/examples/walk_dump ../$d 20 40 $(cat ../specs.txt)) > $d.log
+            SPOCK_VM=1 spock/target/release/examples/walk_dump $d 20 40 ci/walk_specs/views.spock >> $d.log
+          done
+          echo "VM walk files: $(ls walks-vm | wc -l)"
       # The VM against the machine code (docs/F0014, "The walk diff on the VM"): every model's walk document
       # must be the same, exactly, so that the walk diff against Lean above holds for the VM
       # as written. A differing model is diffed against Lean on both backends' walks to say
@@ -155,9 +224,10 @@ jobs:
   # this copy only. Walks of every corpus model with a symmetry, spock's symmetry corpus and
   # 300 specs of its symmetry fuzz.
   symwalks:
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       - uses: actions/checkout@v5
         with:
@@ -178,14 +248,14 @@ jobs:
       - name: dump the IR and symmetric walks
         shell: bash
         run: |
-          rustup toolchain install 1.97 --profile minimal
+          rustup toolchain install 1.100.1 --profile minimal
           python3 ci/sym_prepare.py spock-sym
           mkdir -p spock-sym/crates/spock_types/examples
           cp tools/spock/ir_dump.rs spock-sym/crates/spock_types/examples/ir_dump.rs
           python3 ci/sym_seeds.py spock-sym sym-seeds 0 300
           cd spock-sym
-          cargo +1.97 build -q --release -p spock_types --example ir_dump
-          cargo +1.97 build -q --release -p spock_engine --example sym_walk_dump
+          cargo +1.100.1 build -q --release -p spock_types --example ir_dump
+          cargo +1.100.1 build -q --release -p spock_engine --example sym_walk_dump
           specs="$(grep -rl 'symmetry *=' specs examples --include='*.spock' | sort) $(ls redteam/engine/symmetry_corpus/*.spock) $(ls ../sym-seeds/*.spock)"
           mkdir -p ../sym-ir ../sym-walks
           ./target/release/examples/ir_dump ../sym-ir $specs > ../sym-census.jsonl
@@ -217,9 +287,10 @@ jobs:
   # checks each model on spock's VM too, which must answer exactly as the machine code. A few
   # minutes, most of it the vouchers' 216 renamings in Lean.
   symeffects:
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
+      - *mask-cache
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
       - uses: ./.github/actions/lean
@@ -243,3 +314,11 @@ jobs:
         run: >
           python3 ci/symreach.py spock/target/release/spock formal/SpockIR/.lake/build/bin/spockir
           sym-effects-ir spock --expect ci/symreach_expect.txt --vm
+
+  scan-logs:
+    if: always() && contains(github.workflow_ref, '/.github/workflows/spockir.yml@')
+    needs: [roundtrip, walks-lean, walks-vm, symwalks, symeffects]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

@@ -16,7 +16,49 @@
 use std::sync::Mutex;
 
 use serde::{Serialize, Serializer, ser::SerializeSeq};
-use spock_ir::{Value, value_bytes::Table};
+use spock_ir::{Expr, ExprKind, Program, Step, Value, value_bytes::Table};
+
+/// #608. An action can observe the first success of a bound action before
+/// a later fault. Inspect every action and the functions called from its
+/// expressions. The generated refinement predicates themselves use enabled
+/// on synthetic bind wrappers, even for a model with no action guards.
+pub(crate) fn enabled_through_bind(program: &Program) -> bool {
+    let mut pending = Vec::new();
+    let mut seen = vec![false; program.fns.len()];
+    let mut blocked = false;
+    let mut inspect = |expr: &Expr, pending: &mut Vec<_>| match &expr.kind {
+        ExprKind::Enabled(id, _) => {
+            blocked |= program.actions.get(id.index()).is_none_or(|action| {
+                action.body.nodes().any(|step| matches!(step, Step::Bind { .. }))
+            });
+        }
+        ExprKind::Call(id, _) => pending.push(*id),
+        _ => {}
+    };
+    for action in &program.actions {
+        action.body.visit(&mut |e| inspect(e, &mut pending), &mut |_| {});
+    }
+    while let Some(id) = pending.pop() {
+        let Some(visited) = seen.get_mut(id.index()) else { return true };
+        if !*visited {
+            *visited = true;
+            program.fns[id.index()].body.visit(&mut |e| inspect(e, &mut pending));
+        }
+    }
+    blocked
+}
+
+/// Reconstruct the VM input for a refusal-only explicit check. The initial
+/// refinement property adds a predicate after source lowering. Never accept
+/// a child-supplied predicate or derive a certificate from this diagnostic.
+#[cfg(feature = "experimental-rust-evidence")]
+pub fn enabled_refusal_program(program: &Program) -> Option<Program> {
+    crate::threads::on_big_stack(|| {
+        let lowered = crate::properties::lower(program).ok()?;
+        enabled_through_bind(&lowered.program).then(|| lowered.program.into_owned())
+    })
+    .ok()?
+}
 
 /// What [`crate::certify`] is asked for, and where it leaves the result.
 pub struct Request {

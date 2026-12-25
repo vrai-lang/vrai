@@ -2,7 +2,7 @@
 //! them. Each model's counts are worked out by hand: its full state graph, and the classes
 //! of states that a renaming of the permuted atoms takes to each other (the orbits).
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Report, Value};
 use spock_ir::Program;

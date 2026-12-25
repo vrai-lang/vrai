@@ -1,0 +1,96 @@
+# Absolute paths: `build` and `out` are directories to create, `lean` is stock Lean 4.37.0,
+# `dump` is surface_ast_dump.
+
+# RECEIPTS=lane or off says whether receipts and cached modules are reused (receipts.py). Reuse is feedback and
+# no evidence for a merge. It is the default outside CI.
+
+# Run targets or control suites of this directory on GitHub's runners, for the head of a pushed
+# branch. `run` holds `all`, `suites`, file::model names, suite names or mutants:file::model.
+# With `sha`, the run fails unless that full commit is the head of the branch.
+hosted ref run="all" sha="":
+    gh workflow run f0-proofs.yml --ref {{quote(ref)}} -f run={{quote(run)}} -f sha={{quote(sha)}}
+
+# Compile this lane's modules and everything they import, warnings as errors, through the shared cache.
+build build lean:
+    python3 -B build.py "{{build}}" "{{lean}}"
+
+# Prove the toy model from its source to a Claim, at two sizes, and audit both roots.
+toy build out lean dump:
+    python3 -B toy.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# Prove the toy model, then break every rule, certificate field, source guard and audit check in turn.
+controls build out lean dump:
+    python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# Compile the certificate writer. The program is OUT/symhint, which the recipes below take as `writer`.
+native build out lean:
+    python3 -B native.py "{{build}}" "{{out}}" "{{lean}}"
+
+# Give two models a true invariant that is not inductive. The writer and the kernel must both refuse.
+weak build out lean dump writer:
+    python3 -B weak.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Weaken or break invariants, and check what the writer says of the first branch that it cannot close.
+diagnose build out lean dump writer:
+    python3 -B diagnose.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Prove the over-cap model with step properties, then break its properties and a step. No certificate may pass.
+edges build out lean dump writer:
+    python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Models with step constraints, against their state sets. Then the certificate of one model given to another.
+constraints build out lean dump writer:
+    python3 -B constraints.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Refinement maps, against their state sets. Then broken maps, starts, tables and hints. No certificate may pass.
+refines build out lean dump writer:
+    python3 -B refines.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Break the source of targets that count. No certificate may pass, and a small model must reach a failure.
+mutants build out lean dump writer *models:
+    python3 -B mutants.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
+
+# Controls of the receipts: a changed certificate, checker or compiler must miss, and a damaged one must fail.
+receipts:
+    python3 -B -m unittest -v test_receipts.py
+
+# Prove and audit every model of targets.tsv, one after the other. Writes OUT/results.tsv.
+# JOBS=n checks n pieces of a model at a time, or as many as fit in memory at the cap (slots.py).
+prove build out lean dump writer:
+    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# The same for some models of targets.tsv or open.tsv, named as file::model.
+prove-some build out lean dump writer +models:
+    python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
+
+# Check only `n` pieces of each run of these models and project the time. This proves nothing.
+project n build out lean dump writer +models:
+    SAMPLE={{n}} python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
+
+# The steps of .github/workflows/f0-proofs.yml.
+hosted-test:
+    python3 -B -m unittest -v test_hosted
+
+# Prints the jobs for the items in the environment variable RUN.
+hosted-plan:
+    python3 -B hosted.py plan
+
+hosted-target build out lean dump writer name:
+    python3 -B hosted.py target "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}"
+
+hosted-suite build out lean dump writer name *models:
+    python3 -B hosted.py suite "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" {{models}}
+
+# A heavy target in stages: `prepare` once, `pieces` once for each share, then `assemble`.
+hosted-prepare build out lean dump writer name:
+    python3 -B hosted.py prepare "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}"
+
+hosted-pieces build out lean dump writer name prepared shard shards:
+    python3 -B hosted.py pieces "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" "{{prepared}}" "{{shard}}" "{{shards}}"
+
+hosted-assemble build out lean dump writer name prepared *shares:
+    python3 -B hosted.py assemble "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" "{{prepared}}" {{shares}}
+
+# Compare the artifacts of a run, one directory each under `found`, with results.tsv.
+hosted-summary found out:
+    python3 -B hosted.py summary "{{found}}" "{{out}}"

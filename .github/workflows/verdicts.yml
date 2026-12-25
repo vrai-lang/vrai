@@ -19,11 +19,27 @@ on:
             ".github/workflows/verdicts.yml", ".github/actions/lean/**"]
   workflow_dispatch:
   workflow_call:
+    secrets:
+      JOG_TOKEN:
+        required: false
     inputs:
       full:
         description: every accepted model, not the subset
         type: boolean
         default: false
+
+concurrency:
+  group: >-
+    verdicts-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
 jobs:
   verdicts:
     # Distinguish full evidence from historical runs without inventory checks.
@@ -31,9 +47,46 @@ jobs:
     env:
       FULL: ${{ github.workflow != 'Gate' || inputs.full }}
     # The gate's runner (16 GB for the Lean build, as pipeline.yml), or GitHub's for the full set.
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'land' || ((github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'ubuntu-latest')) }}
+    runs-on: ${{ (github.workflow != 'Gate' || inputs.full) && 'ubuntu-latest' || (vars.CI_RUNNER_16GB || 'ubuntu-latest') }}
     timeout-minutes: 120
     steps:
+      - &mask-cache
+        name: Mask runner cache credentials
+        shell: bash
+        working-directory: .
+        env:
+          JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+        run: |
+          set +x
+          mask() {
+            local v=${1//%/%25}
+            v=${v//$'\r'/%0D}
+            [[ -z $v ]] || printf '::add-mask::%s\n' "${v//$'\n'/%0A}"
+          }
+          mask "${TURBO_TOKEN-}"
+          mask "${NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN-}"
+          mask "${SCCACHE_WEBDAV_TOKEN-}"
+          mask "${CCACHE_REMOTE_STORAGE-}"
+          if [[ ${CCACHE_REMOTE_STORAGE-} =~ [|]bearer-token=([^[:space:]|]+) ]]; then
+            mask "${BASH_REMATCH[1]}"
+          fi
+          if [[ -n ${JOG_TOKEN-} ]]; then
+            mask "$JOG_TOKEN"
+            mask "Bearer $JOG_TOKEN"
+            mask "Authorization: Bearer $JOG_TOKEN"
+            mask "$(printf %s "$JOG_TOKEN" | base64 | tr -d '\n')"
+            LC_ALL=C
+            encoded=
+            for ((i=0; i<${#JOG_TOKEN}; i++)); do
+              c=${JOG_TOKEN:i:1}
+              [[ $c == [a-zA-Z0-9.~_-] ]] || printf -v c '%%%02X' "'$c"
+              encoded+=$c
+            done
+            mask "$encoded"
+            if [[ -n ${CCACHE_REMOTE_STORAGE-} ]]; then
+              mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
+            fi
+          fi
       - uses: actions/checkout@v5
       - uses: ./.github/actions/spock-bins
       - uses: ./.github/actions/lean
@@ -151,3 +204,26 @@ jobs:
           path: |
             work-verdicts/verdicts.json
             spock-counts.jsonl
+
+  specialization:
+    if: github.workflow == 'Gate'
+    runs-on: ${{ vars.CI_RUNNER_16GB || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps:
+      - *mask-cache
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/spock-bins
+      - uses: ./.github/actions/lean
+        with:
+          key: verdicts
+          save: 'off'
+      - name: Compare the deterministic specialization matrix
+        uses: ./.github/actions/specialization
+
+  scan-logs:
+    if: always() && contains(github.workflow_ref, '/.github/workflows/verdicts.yml@')
+    needs: [verdicts, specialization]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

@@ -7,9 +7,10 @@ use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
 use spock_ir::Program;
 use spock_smt::{
-    CtiReachability, ObligationKind, ObligationOutcome, ObligationPlan, ProofSource, ProveEvent,
-    ProveOptions, ProveOutcome, ProvePhase, ProveReport, TriageEvent, TriageOptions, TriageVerdict,
-    prove, prove_with_progress, triage_failure_ctis, triage_failure_ctis_with_progress,
+    CtiReachability, Failure, ObligationKind, ObligationOutcome, ObligationPlan, ProofSource,
+    ProveEvent, ProveOptions, ProveOutcome, ProvePhase, ProveReport, TriageEvent, TriageOptions,
+    TriageVerdict, prove, prove_with_progress, triage_failure_ctis,
+    triage_failure_ctis_with_progress,
 };
 
 fn load_inline(source: &str, model: &str) -> Program {
@@ -214,6 +215,7 @@ model unbounded {
     invariants = [State::consistent];
     inductive = [State::consistent, State::committed_implies_can_commit];
 }
+model two_rms { ..unbounded; type RM = { r1, r2 }; }
 "#;
 
 #[test]
@@ -323,6 +325,47 @@ fn dump_smt_skips_the_fast_paths_and_still_reports_each_obligation() {
         stream.outcomes().all(|o| *o == ObligationOutcome::Proved(ProofSource::Solver)),
         "{stream:#?}"
     );
+}
+
+fn check_empty_init_progress(model: &str, evaluation_error: bool) {
+    let source = include_str!("../../spock/tests/fixtures/init_nonempty/mixed.spock");
+    let program = load_inline(source, model);
+    for dump_smt in [false, true] {
+        let options =
+            ProveOptions { workers: 2, no_cache: true, dump_smt, ..ProveOptions::default() };
+        let (report, events) = prove_recorded(&program, &options);
+        let stream = check_stream(&events);
+        check_against_report(&stream, &report);
+        let nv0: Vec<_> = stream
+            .obligations
+            .values()
+            .filter(|o| o.kind == Some(ObligationKind::InitNonEmpty))
+            .collect();
+        let [empty] = nv0.as_slice() else { panic!("expected one NV0 event pair: {stream:#?}") };
+        assert_eq!(empty.outcome, Some(ObligationOutcome::Failed));
+        assert!(!empty.decoded_cti);
+        let ProveOutcome::Failed { failures } = &report.outcome else { panic!("{report:#?}") };
+        assert_eq!(failures.len(), report.failed);
+        assert_eq!(failures.iter().filter(|f| f.kind == ObligationKind::InitNonEmpty).count(), 1);
+        assert_eq!(
+            failures.iter().any(|f| f.kind == ObligationKind::WellDefined),
+            evaluation_error,
+            "{report:#?}"
+        );
+        if !evaluation_error {
+            assert_eq!(report.failed, 1);
+        }
+    }
+}
+
+#[test]
+fn empty_init_progress_counts_the_only_failure_after_short_circuiting() {
+    check_empty_init_progress("short_circuit", false);
+}
+
+#[test]
+fn empty_init_progress_counts_nv0_alongside_an_evaluation_error() {
+    check_empty_init_progress("mixed", true);
 }
 
 #[test]
@@ -437,13 +480,42 @@ fn expected_verdict(result: &Option<CtiReachability>) -> TriageVerdict {
     }
 }
 
+// Check the proof independently of triage, which consumes the same report as its observer.
+fn has_both_decide_failures(program: &Program, failures: &[Failure]) -> bool {
+    let targets = ["State::consistent", "State::committed_implies_can_commit"];
+    failures.len() == targets.len()
+        && targets.into_iter().all(|target| {
+            failures.iter().any(|failure| {
+                failure.kind == ObligationKind::StepInductive
+                    && failure.target == target
+                    && failure
+                        .action
+                        .is_some_and(|id| program.actions[id.index()].name == "State::decide")
+            })
+        })
+}
+
 #[test]
 fn triage_reports_each_failure_and_every_depth_it_searches() {
-    // A real bug: aborting after a commit. Its CTI pre-state is reachable.
-    let buggy = load_inline_abstract(&TCOMMIT.replace("ABORT_GUARD", "true"), "unbounded");
+    // Two managers suffice for abort after commit. The finite map domain avoids
+    // Z3 timing out on the abstract induction queries before triage starts (#165).
+    // Prepare both, then commit one: both violated predicates have a depth-3 pre-state.
+    let buggy = load_inline(&TCOMMIT.replace("ABORT_GUARD", "true"), "two_rms");
     let report = prove(&buggy, &ProveOptions { no_cache: true, ..ProveOptions::default() });
+    assert_eq!(report.unknown, 0, "triage needs decided obligations: {report:#?}");
+    let ProveOutcome::Failed { failures } = &report.outcome else {
+        panic!("expected abort after commit: {report:#?}");
+    };
+    assert!(has_both_decide_failures(&buggy, failures), "wrong decide failures: {failures:#?}");
+    for failure in failures {
+        let duplicate = [failure.clone(), failure.clone()];
+        assert!(!has_both_decide_failures(&buggy, &duplicate), "duplicate {}", failure.target);
+    }
     let (results, _) = triage_recorded(&buggy, &report);
-    assert!(matches!(results[0], Some(CtiReachability::Reachable { .. })), "{results:#?}");
+    assert_eq!(
+        results.iter().map(expected_verdict).collect::<Vec<_>>(),
+        [TriageVerdict::Reachable { depth: 3 }; 2],
+    );
 
     // A true but non-inductive invariant: its CTI pre-state is unreachable at every depth.
     let weak = r#"
@@ -458,11 +530,23 @@ model m { init = State::init; next = State::step; deadlock = false; invariants =
     let weak = load_inline(weak, "m");
     let report = prove(&weak, &ProveOptions { no_cache: true, ..ProveOptions::default() });
     let (results, events) = triage_recorded(&weak, &report);
-    assert_eq!(results[0], Some(CtiReachability::Unreachable { depth: 6 }));
+    // Checked additions can report overflow obligations before the invariant.
+    let invariant = events
+        .iter()
+        .find_map(|event| match event {
+            TriageEvent::CtiStarted { failure, kind: ObligationKind::StepInductive, .. } => {
+                Some(*failure)
+            }
+            _ => None,
+        })
+        .expect("nonneg_y must fail induction");
+    assert_eq!(results[invariant], Some(CtiReachability::Unreachable { depth: 6 }));
     let depths = events
         .iter()
         .filter_map(|e| match e {
-            TriageEvent::DepthStarted { failure: 0, depth, .. } => Some(*depth),
+            TriageEvent::DepthStarted { failure, depth, .. } if *failure == invariant => {
+                Some(*depth)
+            }
             _ => None,
         })
         .collect::<Vec<_>>();

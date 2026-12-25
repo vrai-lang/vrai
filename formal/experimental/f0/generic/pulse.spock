@@ -1,0 +1,30 @@
+// At MAX the inactive addition would overflow. Both fields read the old row.
+struct Pulse {
+    level: Int,
+    previous: Int,
+}
+
+impl Pulse {
+    action init() -> Pulse {
+        any bit in 0..=1 {
+            Pulse { level: 0, previous: bit }
+        }
+    }
+
+    action next(self) -> Pulse {
+        Pulse {
+            level: if self.level == 9223372036854775807 { 0 } else { self.level + 9223372036854775807 },
+            previous: self.level,
+        }
+    }
+
+    fn valid(self) -> Bool {
+        self.level in {0, 9223372036854775807} && self.previous >= 0
+    }
+}
+
+model pulse {
+    init = Pulse::init;
+    next = Pulse::next;
+    invariants = [Pulse::valid];
+}

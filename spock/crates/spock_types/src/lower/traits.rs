@@ -201,7 +201,7 @@ fn resolved_name(units: &[Unit<'_>], start: usize, path: &ast::Path) -> (usize, 
     (unit, format!("{}{}", units[unit].prefix, rest.join("::")))
 }
 
-fn qualify_in_units(units: &[Unit<'_>], start: usize, path: &ast::Path) -> String {
+pub(super) fn qualify_in_units(units: &[Unit<'_>], start: usize, path: &ast::Path) -> String {
     resolved_name(units, start, path).1
 }
 
@@ -678,32 +678,24 @@ fn impl_substitution(
     imp: &ast::ImplItem,
     arg_labels: &[LabelId],
 ) -> Option<HashMap<String, LabelId>> {
-    if imp.trait_args.len() != arg_labels.len() {
-        return None;
-    }
-    let params: HashSet<&str> = imp.type_params.iter().map(|p| p.text.as_str()).collect();
-    let mut bound: HashMap<String, LabelId> = HashMap::new();
-    for (pat, actual) in imp.trait_args.iter().zip(arg_labels.iter()) {
-        if let TypeExprKind::Path(p, pargs) = &pat.kind
-            && p.segments.len() == 1
-            && pargs.is_empty()
-            && params.contains(p.last().text.as_str())
-        {
-            let name = p.last().text.as_str();
-            if let Some(&prev) = bound.get(name)
-                && prev != *actual
-            {
-                return None;
-            }
-            bound.insert(name.to_owned(), *actual);
-        } else {
-            let pat_label = names.intern(units, imp_unit, pat, &HashMap::new());
-            if names.resolve(units, pat_label) != *actual {
-                return None;
-            }
-        }
-    }
-    (bound.len() == imp.type_params.len()).then_some(bound)
+    use crate::lower::impl_patterns::{Constructor, match_args};
+    let Ok(result) = match_args(
+        names,
+        &imp.type_params,
+        &imp.trait_args,
+        arg_labels,
+        |_, path| qualify_in_units(units, imp_unit, path),
+        |names, pat, bound| {
+            let written = names.intern(units, imp_unit, pat, bound);
+            Ok::<_, std::convert::Infallible>(names.resolve(units, written))
+        },
+        |names, actual| match &names.nodes[actual.0] {
+            Label::Tuple(parts) => Some((Constructor::Tuple, parts.clone())),
+            Label::Named(base, parts) => Some((Constructor::Named(base.clone()), parts.clone())),
+            _ => None,
+        },
+    );
+    result
 }
 
 fn resolve_model_traits<'a>(
@@ -1792,7 +1784,7 @@ impl<'a> Lowerer<'a> {
 
     /// Only explicit effects contribute field tags, handler types, reads and operations.
     /// Keep the original carrier tables intact for upstream opacity, linearity and commit.
-    pub(super) fn trait_effects(&self) -> R<TraitEffects> {
+    pub(super) fn trait_effects(&self, resolved: &crate::effects::Resolved<'_>) -> R<TraitEffects> {
         let mut out = TraitEffects::default();
         for (st, fields) in &self.carrier_fields {
             for (idx, _, tr) in fields {
@@ -1833,6 +1825,22 @@ impl<'a> Lowerer<'a> {
                         out.reads.insert(self.program.fns[id.index()].name.clone());
                     }
                     _ => {}
+                }
+            }
+        }
+        // Add local lifted effects to the same inventory as generic/imported ones.
+        for (name, site) in &resolved.ops {
+            if let Some(Callable::Action { id, .. }) = self.callables.get(name) {
+                out.ops.push((*id, site.clone()));
+            }
+        }
+        for (st, field, iface) in &resolved.fields {
+            for (id, def) in self.program.types.iter().enumerate() {
+                if let TypeDefKind::Struct(fs) = &def.kind
+                    && def.name == *st
+                    && let Some(i) = fs.iter().position(|f| f.name == *field)
+                {
+                    out.fields.push((TypeId(id as u32), i as u32, iface.clone()));
                 }
             }
         }
@@ -2147,6 +2155,7 @@ impl<'a> Lowerer<'a> {
                 let recv_mode =
                     self.action_self_mode.get(action).copied().unwrap_or(SelfMode::Move);
                 let commits = self.trait_actions.contains(action)
+                    && !self.ghost_ops.contains(action)
                     && recv_mode == SelfMode::Move
                     && args.first().is_some_and(|a| self.expr_opaque(body, a).is_opaque());
                 let commit_span = args.first().map(|a| a.span).unwrap_or_default();

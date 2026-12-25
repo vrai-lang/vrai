@@ -375,3 +375,48 @@ fn the_json_report_lists_receives_no_log_sends() {
     let unmatched = serde_json::json!([{"log": "o", "line": 2, "id": "d7"}]);
     assert_eq!(report["unmatched_receives"], unmatched, "{}", run.stdout);
 }
+
+#[test]
+fn breadth_first_reports_the_full_width_and_enforces_the_layer_budget() {
+    let spec = r#"
+struct State { a: Bool, b: Bool }
+impl State {
+    action init() -> State { State { a: false, b: false } }
+    action mark_a(self) -> State { Self { ..self, a: true } }
+    action mark_b(self) -> State { Self { ..self, b: true } }
+    action next(self) -> State { any { self.mark_a(), self.mark_b() } }
+}
+model marks { init = State::init; next = State::next; deadlock = false; }
+"#;
+    let a = "{\"state\":{}}\n{\"action\":\"State::mark_a\"}\n";
+    let b = "{\"state\":{}}\n{\"action\":\"State::mark_b\"}\n";
+    let bad = "{\"state\":{}}\n{\"action\":\"State::mark_b\",\"state\":{\"b\":false}}\n";
+    let d = dir(&[("marks.spock", spec), ("a", a), ("b", b), ("bad", bad)]);
+    let run = |log: &str, extra: &[&str], code| {
+        let base = ["trace", "marks.spock", "--log", "a=a", "--log", log];
+        let text = spock(d.path(), &[&base[..], extra].concat());
+        let data = spock(d.path(), &[&base[..], extra, &["--json"]].concat());
+        for r in [&text, &data] {
+            assert_eq!(r.code, code, "{}{}", r.stdout, r.stderr);
+        }
+        (text.stdout, json(&data))
+    };
+    let (text, full) = run("b=b", &[], 0);
+    assert!(text.starts_with("search: breadth first\n"));
+    assert!(text.contains("at most 2 candidates"));
+    assert_eq!(full["search"], "breadth_first");
+    assert_eq!(full["most"], 2);
+    assert_eq!(full["matched"], 4);
+
+    for (log, extra, code) in [
+        ("b=b", &["--max-states", "2"][..], 0),
+        ("b=b", &["--max-states", "1"][..], 150),
+        ("b=bad", &[][..], 14),
+    ] {
+        let (text, report) = run(log, extra, code);
+        assert_eq!(report["search"], "breadth_first");
+        assert!(report["most"].is_number());
+        assert!(text.starts_with("search: breadth first\n"), "{text}");
+        assert!(text.contains("candidate"), "{text}");
+    }
+}

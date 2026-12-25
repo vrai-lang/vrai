@@ -1,0 +1,20 @@
+# IEEE 754 floats, beside ../../justfile. Absolute paths: `build` and `out` are directories to create,
+# `lean` is stock Lean 4.37.0. The comparison with Rust builds rust.rs with the `cargo` on the path.
+
+# Compile the modules of this lane, their vectors and the audit, warnings as errors.
+build build lean:
+    python3 -B ../../build.py "{{build}}" "{{lean}}" V11FloatOcp V11FloatWire V11Audit
+
+# Audit every theorem, and break the rules, the vectors and the codec in turn.
+controls build out lean:
+    python3 -B run.py controls "{{build}}" "{{out}}" "{{lean}}"
+
+# Compare with spock_ir and with both backends of spock_engine, bit for bit. Observed evidence, never a
+# verdict.
+parity build out lean:
+    python3 -B run.py parity "{{build}}" "{{out}}" "{{lean}}"
+
+# The protected files have their recorded digests, and since BASE this lane changed only its own files.
+pins base:
+    cd ../.. && python3 -B pins.py
+    python3 -B run.py owned "{{base}}"

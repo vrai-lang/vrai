@@ -1,0 +1,126 @@
+// Each model below states one way a constraint could hide a failure.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    action zero_or_nine() -> State {
+        any x in {0, 9} { State { x: x } }
+    }
+
+    action wrap(self) -> State {
+        State { x: if self.x == 2 { 0 } else { self.x + 1 } }
+    }
+
+    action grow(self) -> State {
+        State { x: self.x + 1 }
+    }
+
+    action jump(self) -> State {
+        State { x: 9 }
+    }
+
+    action stop(self) -> State {
+        require self.x < 2;
+        State { x: self.x + 1 }
+    }
+
+    fn small(self) -> Bool {
+        self.x <= 2
+    }
+
+    fn never(self) -> Bool {
+        self.x < 0
+    }
+
+    fn below_nine(self) -> Bool {
+        self.x < 9
+    }
+
+    // A shorter set comes first, so this meets {3} and divides by zero.
+    fn short_first(self) -> Bool {
+        exists t in {{1, 2}, {3}} { t.len() == 2 || 10 / (t.len() - 1) == 0 }
+    }
+
+    // This meets {3} as well, and stops there.
+    fn stops_first(self) -> Bool {
+        exists t in {{1, 2}, {3}} { t.len() == 1 || 10 / (t.len() - 2) == 0 }
+    }
+
+    // The engine finds a = 1 before it computes a domain for a = 2.
+    fn late_domain(self) -> Bool {
+        exists a in {1, 2}, b in {10 / (2 - a)} { a == 1 }
+    }
+}
+
+// Holds: every state is admitted.
+model good {
+    init = State::zero;
+    next = State::wrap;
+    constraints = [State::small];
+    invariants = [State::below_nine];
+}
+
+// Holds: the only successor of 2 is excluded, which is no deadlock.
+model cut_off {
+    init = State::zero;
+    next = State::grow;
+    constraints = [State::small];
+    invariants = [State::below_nine];
+}
+
+model unsatisfiable {
+    init = State::zero;
+    next = State::wrap;
+    constraints = [State::never];
+    invariants = [State::below_nine];
+}
+
+model hidden_start {
+    init = State::zero_or_nine;
+    next = State::wrap;
+    constraints = [State::small];
+    invariants = [State::below_nine];
+}
+
+model hidden_successor {
+    init = State::zero;
+    next = State::jump;
+    constraints = [State::small];
+    invariants = [State::below_nine];
+}
+
+model masked_deadlock {
+    init = State::zero;
+    next = State::stop;
+    constraints = [State::small];
+    invariants = [State::below_nine];
+}
+
+model order_fault {
+    init = State::zero;
+    next = State::wrap;
+    constraints = [State::small];
+    invariants = [State::short_first];
+}
+
+// Holds.
+model order_stop {
+    init = State::zero;
+    next = State::wrap;
+    constraints = [State::small];
+    invariants = [State::stops_first];
+}
+
+// Holds.
+model late_fault {
+    init = State::zero;
+    next = State::wrap;
+    constraints = [State::small];
+    invariants = [State::late_domain];
+}

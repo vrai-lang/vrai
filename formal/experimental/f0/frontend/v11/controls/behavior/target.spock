@@ -1,0 +1,69 @@
+// The specs that cases.spock and views.spock refine. Each states a fairness.
+
+struct State {
+    y: Int,
+}
+
+impl State {
+    action any_start() -> State {
+        any y in 0..4 { State { y: y } }
+    }
+
+    action anywhere(self) -> State {
+        any y in 0..4 { State { y: y } }
+    }
+
+    action zero() -> State {
+        State { y: 0 }
+    }
+
+    action up(self) -> State {
+        require self.y == 0;
+        State { y: 1 }
+    }
+
+    // 0, 1, 2 and 0 again.
+    action count(self) -> State {
+        State { y: (self.y + 1) % 3 }
+    }
+}
+
+spec rises {
+    init = State::zero;
+    next = State::up;
+    fairness = [weakly_fair(State::up)];
+}
+
+// The second clause has no instance.
+spec nothing {
+    init = State::zero;
+    next = State::up;
+    fairness = [weakly_fair(State::up), all z in 0..0 { weakly_fair(State::up) }];
+}
+
+spec counts {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [weakly_fair(State::count, changes: fn(t: State) { t.y })];
+}
+
+// The view is the same everywhere, so the clause asks for nothing.
+spec constant {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [strongly_fair(State::count, changes: fn(t: State) { 7 })];
+}
+
+// Divides by zero at 2.
+spec faults {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [weakly_fair(State::count, changes: fn(t: State) { 1 / (2 - t.y) })];
+}
+
+// More than 4096 values at 1 and at 2.
+spec gaps {
+    init = State::any_start;
+    next = State::anywhere;
+    fairness = [weakly_fair(State::count, changes: fn(t: State) { (0..t.y * 5000).len() })];
+}

@@ -471,6 +471,8 @@ fn the_answer_is_the_brute_force_one_on_random_logs() {
             diverges += 1;
         }
     }
+    println!("race oracle: {matches} match, {diverges} diverge, {errors} cycles");
+    assert_eq!(matches + diverges + errors, 400);
     assert!(matches > 40 && diverges > 40, "{matches} match, {diverges} diverge, {errors} errors");
 }
 
@@ -524,4 +526,182 @@ fn stats_count_the_cuts_and_bound_a_reduction() {
     assert!(matches!(depth.report.outcome, Outcome::Matches { .. }));
     assert_eq!((stats.commuting, stats.reduced_cuts, stats.reduced_pairs), (0, 0, 0));
     assert!(stats.cuts >= 3 && stats.pairs >= stats.cuts, "{stats:?}");
+}
+
+// Keep the race's reads, including guards and copies. With only named reads
+// the independent Rust oracle cannot take a write either.
+fn readers(extra: &str) -> Program {
+    let source = RACE
+        .replace("self.write_a(),", "")
+        .replace("self.write_b(),", "")
+        .replace("self.write_c(),", "")
+        .replace("deadlock = false;", &format!("deadlock = false; {extra}"))
+        .replace(
+            "action next(self)",
+            "fn safe(self) -> Bool { self.pb == 0 || self.pa == 1 }
+            fn ordered(self, post: State) -> Bool { post.pb == 0 || self.pa == 1 }
+            action next(self)",
+        );
+    spock_types::load("race.spock", &source, Some("race")).expect("readers")
+}
+
+fn measured_breadth(program: &Program, logs: &Logs) -> LogsReport {
+    spock_engine::validate_logs_stats(program, logs, &Options::default(), Search::Breadth)
+}
+
+#[test]
+fn breadth_first_agrees_with_every_three_reader_combination() {
+    let program = readers("");
+    // Every product of absent, unobserved x, correct x, wrong x and a
+    // repeated (disabled) read. The last two require the full frontier.
+    let choices: &[&[(bool, Option<i64>)]] = &[
+        &[],
+        &[(true, None)],
+        &[(true, Some(0))],
+        &[(true, Some(1))],
+        &[(true, None), (true, None)],
+    ];
+    let (mut accepted, mut rejected, mut independent_cuts) = (0, 0, 0);
+    for a in choices {
+        for b in choices {
+            for c in choices {
+                let mut logs = Logs::default();
+                let mut steps = Vec::new();
+                for (p, events) in [a, b, c].into_iter().enumerate() {
+                    logs.logs.push(log(&program, p, events));
+                    steps
+                        .push(events.iter().map(|&(_, x)| Ev { p, read: Some(true), x }).collect());
+                }
+                let total = logs.logs.iter().map(|l| l.trace.events.len()).sum::<usize>();
+                let expected = brute_force(&steps, &[Some(0); 3], &vec![vec![]; total - 3]);
+                let full = measured_breadth(&program, &logs);
+                assert_eq!(full.report.matched, expected, "{steps:?}");
+                if expected == total {
+                    assert_eq!(order(&full).len(), total);
+                    accepted += 1;
+                    if steps.iter().filter(|log| !log.is_empty()).count() >= 2 {
+                        independent_cuts += full.stats.unwrap().cuts;
+                    }
+                } else {
+                    rejected += 1;
+                    assert!(matches!(full.report.outcome, Outcome::Diverges { .. }));
+                    assert!(!full.frontier.is_empty());
+                }
+            }
+        }
+    }
+    assert_eq!((accepted, rejected, independent_cuts), (27, 98, 92));
+}
+
+#[test]
+fn breadth_first_keeps_intermediate_violations_and_refusal_probes() {
+    let pair = |p: &Program| Logs {
+        logs: vec![log(p, 0, &[(true, None)]), log(p, 1, &[(true, None)])],
+        ..Logs::default()
+    };
+    for settings in ["invariants = [State::safe];", "step_properties = [State::ordered];"] {
+        let p = readers(settings);
+        // a then b passes. b first violates the check, even though a is ready.
+        let logs = pair(&p);
+        let full = check(&p, &logs, Search::Breadth);
+        assert!(matches!(
+            full.report.outcome,
+            Outcome::InvariantViolated { .. } | Outcome::PropertyViolated { .. }
+        ));
+    }
+    let p = readers("");
+    let mut logs = pair(&p);
+    logs.edges.push(edge((0, 1), (1, 1)));
+    logs.probes.push(spock_ir::LogProbe {
+        log: 1,
+        after: 1,
+        event: logs.logs[1].trace.events[1].clone(),
+    });
+    let full = check(&p, &logs, Search::Breadth);
+    assert_eq!(full.probes.len(), 1);
+}
+
+#[test]
+fn breadth_first_respects_edges_observations_and_the_full_layer_budget() {
+    let p = readers("");
+    let mut logs = Logs {
+        logs: vec![
+            log(&p, 0, &[(true, None)]),
+            log(&p, 1, &[(true, None)]),
+            log(&p, 2, &[(true, None)]),
+        ],
+        ..Logs::default()
+    };
+    logs.edges.push(edge((1, 1), (0, 1)));
+    let relative_order = |report: &LogsReport| {
+        order(report)
+            .into_iter()
+            .filter(|p| p.event == 1 && p.log < 2)
+            .map(|p| p.log)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(relative_order(&check(&p, &logs, Search::Breadth)), [1, 0]);
+    logs.edges.clear();
+    // B observes A's write, so A must precede B.
+    let Seen::Fields(fields) = &mut logs.logs[1].trace.events[1].state else { unreachable!() };
+    fields[4] = Seen::Is(Value::Int(1));
+    let full = check(&p, &logs, Search::Breadth);
+    assert!(full.report.most > 1);
+    assert_eq!(relative_order(&full), [0, 1]);
+
+    // A and B commute, but a later event on B's log observes A's write.
+    // Looking only at the ready heads would skip the cut with B first.
+    let mut later = logs.logs[1].trace.events[1].clone();
+    later.line = 3;
+    logs.logs[1].trace.events[1] = logs.logs[2].trace.events[1].clone();
+    logs.logs[1].trace.events.push(later);
+    logs.logs.pop();
+    let full = check(&p, &logs, Search::Breadth);
+    assert_eq!(order(&full).len(), 5);
+    assert_eq!(full.report.most, 2);
+
+    // Equal unnamed heads can have many successors. The product of log
+    // lengths alone fits the limit, but the full first layer does not.
+    let mut logs = Logs::default();
+    for i in 0..3 {
+        let mut l = log(&p, i, &[(true, None)]);
+        l.trace.events[1].action = None;
+        logs.logs.push(l);
+    }
+    let full = check(&p, &logs, Search::Breadth);
+    assert_eq!(order(&full).len(), 6);
+    let options = Options { max_states: 8 };
+    let full = validate_logs(&p, &logs, &options, Search::Breadth);
+    assert!(matches!(full.report.outcome, Outcome::Error { .. }));
+}
+
+#[test]
+fn equal_events_keep_every_nondeterministic_successor() {
+    let p = program();
+    // Identical partial observations can stand for different actions or
+    // stutters. Compare every one with the original, unrestricted race.
+    let mut full_cuts = 0;
+    for n in 2..=3 {
+        for x in [None, Some(0), Some(1), Some(2)] {
+            let mut logs = Logs::default();
+            let mut steps = Vec::new();
+            for i in 0..n {
+                let mut l = log(&p, i, &[(true, x)]);
+                l.trace.events[1].action = None;
+                logs.logs.push(l);
+                steps.push(vec![Ev { p: i, read: None, x }]);
+            }
+            let expected = brute_force(&steps, &vec![Some(0); n], &vec![vec![]; n]);
+            let full = measured_breadth(&p, &logs);
+            assert_eq!(full.report.matched, expected);
+            if expected == 2 * n {
+                assert_eq!(order(&full).len(), expected);
+                full_cuts += full.stats.unwrap().cuts;
+            } else {
+                assert!(matches!(full.report.outcome, Outcome::Diverges { .. }));
+                assert!(!full.frontier.is_empty());
+            }
+        }
+    }
+    assert_eq!(full_cuts, 20);
 }

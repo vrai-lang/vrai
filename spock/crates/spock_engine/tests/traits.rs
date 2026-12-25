@@ -4,7 +4,7 @@
 //! Compare plain opaque traits with Vrai effects. Handler flattening must preserve
 //! the commit points of inlined operations, while trait leaves stay opaque.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Options, Outcome};
 

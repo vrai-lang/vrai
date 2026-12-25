@@ -96,6 +96,8 @@ def bvModifier (name : String) : Option Unit :=
 
 /-- `lower.rs` `heads`. -/
 def heads (t : Ty) : M (Option (List Head)) := do
+  if let some (id, fs) ← structFields t then
+    return some [⟨.tuple, (← defOf id).name, fs.map fun f => (f.name, f.ty)⟩]
   match t with
   | .bool => return some [⟨.bool false, "false", []⟩, ⟨.bool true, "true", []⟩]
   | .tuple ts => return some [⟨.tuple, "", (List.range ts.length).zip ts |>.map fun (i, t) => (toString i, t)⟩]
@@ -174,6 +176,7 @@ def needsContextAt (depth : Nat) (e : Expr) : M Bool :=
       | .struct p _ _ _ => usedCtorPath p
       | .set xs | .seq xs => xs.allM needsContext
       | .call (.mk (.path p) _) args =>
+        if ["Ok", "Err", "Result::Ok", "Result::Err"].contains (pathText p) then return true
         if pathText p == "Some" then
           match args with
           | [.mk _ v] => needsContext v
@@ -243,6 +246,64 @@ def pairCheckedV (l r : V) (rhsSp : Span) : M (V × V) := do
     let common := erase l.ty
     return (coerce l common, coerce r common)
   return (l, r)
+
+/-- Resolve a struct pattern nominally. Bind in source order, but retain
+the field indices for coverage and the layout of the value. -/
+def structPattern (id : Nat) (fs : List Field) (path : Path)
+    (fields : List (Ident × Option Pattern)) (rest : Bool) (span : Span) :
+    M (List (Nat × Pattern × Ty)) := do
+  let key ← qualify path
+  let s ← get
+  let name := (← defOf id).name
+  let actual ← if pathText path == "Self" then do
+      let some (.def_ owner) := s.selfTy? | err path.span "`Self` is only available inside an `impl` or `trait`"
+      pure owner
+    else if (s.monoOrigin.get? id).map (·.1) == some key then pure id
+    else do
+      let some (.def_ owner) := s.names.get? key | err path.span s!"there's no struct {pathText path}"
+      pure owner
+  if actual != id then err span s!"{pathText path} isn't a {name}"
+  unless s.plain.isEmpty do bad span "unsupported struct pattern with plain trait selections"
+  let mut out := #[]
+  let mut seen := fs.toArray.map fun _ => false
+  for (f, sub) in fields do
+    let some j := fs.findIdx? (·.name == f.text) | err f.span s!"{name} has no field {f.text}"
+    if seen[j]! then err f.span s!"field {f.text} is matched twice"
+    if f.text.startsWith "#" then err f.span "unsupported ghost fields"
+    seen := seen.set! j true
+    out := out.push (j, sub.getD (.mk (.path ⟨[f], f.span⟩) f.span), fs[j]!.ty)
+  if !rest then
+    if let some j := (List.range seen.size).find? (!seen[·]!) then
+      err span s!"this pattern doesn't say field {fs[j]!.name}; add it or `..`"
+  return out.toList
+
+/-- Like lower.rs result(), intern each pair once. The reserved key
+distinguishes the builtin from user variants with the same constructor names. -/
+def resultTy (ok failure : Ty) : M Ty := do
+  let key := ("$Result", [ok, failure])
+  if let some t := (← get).monoTypes.lookup key then return t
+  let name := s!"Result<{← showTy ok}, {← showTy failure}>"
+  let id := (← get).types.size
+  let cs : List Ctor := [⟨"Ok", [⟨"0", ok⟩]⟩, ⟨"Err", [⟨"0", failure⟩]⟩]
+  modify fun s => { s with
+    types := s.types.push ⟨name, .variant cs⟩
+    typeUnits := s.typeUnits.push s.cur
+    monoTypes := (key, .def_ id) :: s.monoTypes
+    monoOrigin := s.monoOrigin.insert id key }
+  return .def_ id
+
+/-- Flattening skips the inner `exprInnerAt` visits. Keep their type stamps
+in the same namespace as the root, including first-write clash detection. -/
+def St.recordSuffix (s : St) (sp : Span) (t : Ty) : St :=
+  if s.inMono || s.synthetic then
+    match s.within with
+    | none => s
+    | some k =>
+      let key := (k, s.cur, sp.lo, sp.hi)
+      match s.monoTy.get? key with
+      | none => { s with monoTy := s.monoTy.insert key t }
+      | some old => if old != t then { s with monoClash := s.monoClash.insert key } else s
+  else { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) t }
 
 mutual
 
@@ -321,6 +382,9 @@ def tyAt (depth : Nat) (t : TypeExpr) : M Ty :=
           | none => err name.span "`Self` is the type of a `trait` or `impl`, and this isn't in one"
         if let some b := bvType? name.text then
           arity 0; return b
+        if name.text == "Result" && !(← get).names.contains qkey then
+          arity 2
+          return ← resultTy (← ty args[0]!) (← ty args[1]!)
         match name.text with
         | "Bool" => arity 0; return .bool
         | "Int" => arity 0; return .int
@@ -550,14 +614,14 @@ def boundConstAt (depth : Nat) (e : Expr) (minusOne : Bool) : M String :=
     do
       let v ← withBody (freshBody (.const false)) (expr e (some .int))
       let text ← canon e
-      let key := if minusOne then
-          match v.lit with
-          | some n => toString (n - 1)
-          | none => s!"({text} - 1)"
-        else text
-      let name ← match v.lit, minusOne with
-        | some n, true => pure (toString (n - 1))
-        | _, _ => boundText e minusOne
+      -- The first expression recorded for a key wins. A failing endpoint
+      -- must never reuse the key of a valid literal.
+      let pred := if minusOne then v.lit.bind boundPred? else none
+      let (key, name) ← match pred with
+        | some n => pure (toString n, toString n)
+        | none => do
+          let key := if minusOne then s!"({text} - 1)" else text
+          pure (key, ← boundText e minusOne)
       modify fun s => { s with boundNames := if s.boundNames.contains key then s.boundNames
                                               else s.boundNames.insert key name,
                                boundExprs := if s.boundExprs.contains key then s.boundExprs
@@ -767,6 +831,39 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
     let step := stepAt depth
     do
       let span := e.sp
+      -- A guard sees the same pattern locals as the body. It can always
+      -- fail, so only unguarded patterns witness coverage (lower.rs).
+      let checkMatch (s : Expr) (arms : List (Arm × Option Expr)) : M V := do
+        let sv ← expr s none
+        let mut t := want
+        let mut first : Option Ty := none
+        let mut order := List.range arms.length
+        if want.isNone then
+          if let some i ← (List.range arms.length).findM? fun i => do
+              let .mk _ body _ := arms[i]!.1
+              return !(← needsContext body) then
+            order := i :: order.filter (· != i)
+        let mut out : List (Nat × IPat × V) := []
+        for i in order do
+          let (.mk pat body _, guardExpr) := arms[i]!
+          let (pv, bvv) ← scope do
+            let pv ← pattern pat sv.ty none
+            if let some g := guardExpr then
+              discard <| expr g (some .bool)
+            let bvv ← expr body t
+            return (pv, bvv)
+          if t.isNone then
+            first := some bvv.ty
+            t := some (siblingTy bvv.ty)
+          out := out ++ [(i, pv, bvv)]
+        if let some f := first then
+          t := some (joinSiblings f (out.map (·.2.2.ty)))
+        let sorted := (List.range arms.length).filterMap fun i => out.find? (·.1 == i)
+        let unguarded := sorted.filter fun a => arms[a.1]!.2.isNone
+        exhaustive sv.ty (unguarded.map (·.2.1)) span
+        let some rt := t | err span "a `match` needs an arm"
+        -- Rust uses the first source arm even if type inference visited another first.
+        return { ty := rt, plain := (sorted.head?.map (·.2.2.plain)).getD .none }
       match e.k with
       | .bool _ => return { ty := .bool }
       | .int n =>
@@ -898,34 +995,11 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
         let _ ← expr hi (some .int)
         return { ty := .set .int }
       | .if_ .. => ifExpr e want
-      | .match_ s arms =>
-        let sv ← expr s none
-        let mut t := want
-        let mut first : Option Ty := none
-        let mut order := List.range arms.length
-        if want.isNone then
-          if let some i ← (List.range arms.length).findM? fun i => do
-              let .mk _ body _ := arms[i]!
-              return !(← needsContext body) then
-            order := i :: order.filter (· != i)
-        let mut out : List (Nat × IPat × V) := []
-        for i in order do
-          let .mk pat body _ := arms[i]!
-          let (pv, bvv) ← scope do
-            let pv ← pattern pat sv.ty none
-            let bvv ← expr body t
-            return (pv, bvv)
-          if t.isNone then
-            first := some bvv.ty
-            t := some (siblingTy bvv.ty)
-          out := out ++ [(i, pv, bvv)]
-        if let some f := first then
-          t := some (joinSiblings f (out.map (·.2.2.ty)))
-        let sorted := (List.range arms.length).filterMap fun i => out.find? (·.1 == i)
-        exhaustive sv.ty (sorted.map (·.2.1)) span
-        let some rt := t | err span "a `match` needs an arm"
-        -- Rust uses the first source arm even if type inference visited another first.
-        return { ty := rt, plain := (sorted.head?.map (·.2.2.plain)).getD .none }
+      | .match_ s arms => checkMatch s (arms.map (·, none))
+      | .guardedMatch s arms =>
+        if (← get).body.ctx == .action then
+          err span "unsupported action match guards"
+        checkMatch s arms
       | .block b => block b want
       | .quant .sum bs body => scope do
         let _ ← binders bs true
@@ -944,7 +1018,6 @@ def exprBodyAt (depth : Nat) (e : Expr) (want : Option Ty) : M V :=
       | .any .. => err span "`any` chooses steps, in an action; for a Boolean quantifier write `exists x: T { .. }`"
       | .random .. => err span "`random` is a terminal step of the model's next action, not a pure expression"
       | .within .. => err span "within(k) bounds a temporal property, not a value"
-      | .guardedMatch .. => err span "unsupported guarded match"
       | .try_ .. => err span "unsupported try expression"
       | .lambda .. => err span "unsupported closure form"
       | .closure .. => err span "a closure is a predicate of a temporal property or a fairness"
@@ -1145,7 +1218,10 @@ def resolveCtorAt (depth : Nat) (p : Path) (want : Option Ty) : M (Option (Ty ×
         match (← get).ctors.get? (pre ++ name.text) with
         | some [(id, i)] => return some (.def_ id, i)
         | some (_ :: _ :: _) => err p.span s!"{name.text} is a constructor of several types"
-        | _ => return none
+        | _ =>
+          if p.segments.length == 1 && (name.text == "Ok" || name.text == "Err") then
+            err p.span s!"{name.text} needs a `Result<T, E>` type here, such as a return type or `let` annotation"
+          return none
       | [tn, name] =>
         let key := pre ++ tn.text
         if (← get).genericTypes.contains key then
@@ -2076,7 +2152,7 @@ def ifExprAt (depth : Nat) (root : Expr) (want : Option Ty) : M V :=
         if b.ty != outTy && isInt outTy && isInt b.ty then outTy := .int
       if (← get).record then
         for sp in nested do
-          modify fun s => { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) outTy }
+          modify fun s => s.recordSuffix sp outTy
       return { ty := outTy, plain := vs.head!.plain }
 
 /-- `block`: a block as an expression, in its own scope. -/
@@ -2189,6 +2265,12 @@ def letPatternAt (depth : Nat) (p : Pattern) (t : Ty) (plain : Opaque) : M Unit 
         bind "(tuple)" t
         for (i, it) in items.zip ts, idx in [:items.length] do
           letPattern i it (plain.component idx)
+      | .mk (.named path fields rest) sp =>
+        unless (← get).structLets do bad sp "unsupported struct patterns in let bindings"
+        let .none := plain | err sp "cannot destructure an opaque value"
+        let some (id, fs) ← structFields t | err sp "expected a struct in a struct let pattern"
+        for (_, sub, ft) in ← structPattern id fs path fields rest sp do
+          letPattern sub ft .none
       | _ => bad p.sp "a `let` binds a name or a tuple of names; use `match` for the rest"
 
 /-- `domain_want`: a binder's domain, as its elements' type. -/
@@ -2531,7 +2613,7 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         match bound with
         | some m => match m.lookup name with
           | some bt =>
-            if bt == t then return .bind
+            if bt == t then bind name t; return .bind
             else err span s!"every alternative must bind {name}, with one type"
           | none => err span s!"every alternative must bind {name}, with one type"
         | none => bind name t; return .bind
@@ -2568,12 +2650,18 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         let subs ← (items.zip c.fields).mapM fun (it, f) => pattern it f.ty bound
         return .ctor i subs
       | .mk (.named path fields rest) _ =>
+        if let some (id, fs) ← structFields t then
+          let mut parts := fs.toArray.map fun _ => IPat.wild
+          for (j, sub, ft) in ← structPattern id fs path fields rest span do
+            parts := parts.set! j (← pattern sub ft bound)
+          return .tuple parts.toList
         let some (vt, i) ← resolveCtor path (some t) | err span s!"there's no constructor {pathText path}"
         if vt != t then err span s!"{pathText path} isn't a {← showQ t}"
         let c := ((← variantCtors t).getD [])[i]!
         let mut subs : Array (Option IPat) := c.fields.toArray.map fun _ => none
         for (f, sub) in fields do
           let some j := c.fields.findIdx? (·.name == f.text) | err f.span s!"{c.name} has no field {f.text}"
+          if subs[j]!.isSome then err f.span s!"field {f.text} is matched twice"
           let ft := c.fields[j]!.ty
           let sp ← match sub with
             | some s => pattern s ft bound
@@ -2588,13 +2676,26 @@ def patternAt (depth : Nat) (p : Pattern) (t : Ty) (bound : Option (List (String
         if ts.length != items.length then err span s!"the tuple has {ts.length} components"
         return .tuple (← (items.zip ts).mapM fun (it, tt) => pattern it tt bound)
       | .mk (.or alts) _ =>
-        let before := ((← get).body.scopes.head?.map (·.length)).getD 0
+        -- Only the first branch exports its locals. Later branches bind in
+        -- temporary scopes, so neither a sibling nor an outer local can
+        -- fill a hole, even when the alternative is itself an or-pattern.
+        let locals := fun (s : St) => s.body.scopes.head?.getD []
+        let before := (locals (← get)).length
         let first ← pattern alts.head! t bound
-        let sc := ((← get).body.scopes.head?).getD []
+        let sc := locals (← get)
         let new := (sc.take (sc.length - before)).map fun (n, t, _) => (n, t)
+        for (name, _) in new do
+          if new.countP (·.1 == name) > 1 then err span s!"alternative binds {name} twice"
         let mut out := [first]
         for alt in alts.tail do
-          out := out ++ [← pattern alt t (some new)]
+          let next ← scope do
+            let next ← pattern alt t (some new)
+            let actual := locals (← get)
+            for (name, _) in new do
+              if actual.countP (·.1 == name) != 1 then
+                err alt.sp s!"every alternative must bind {name}, with one type"
+            return next
+          out := out ++ [next]
         return .or out
 
 -- ### Steps

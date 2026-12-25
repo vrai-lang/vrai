@@ -1,4 +1,4 @@
-//! Every goal family of `spock check --cover` in one search (RFD0016).
+//! Shared action, guard and write goals of `spock check --cover` in one search (RFD0016).
 //!
 //! Each family (guards, writes) is a transform of the program that
 //! adds goal actions, each a stutter, and binds them in `next` beside the action they're
@@ -13,6 +13,9 @@
 //! search, and every goal is the one the family asks for. Guards search their unique-cause and
 //! short-circuit goals together; each goal's report takes the witness its family prefers.
 
+#[path = "negated_guards.rs"]
+pub mod negated_guards;
+
 use std::collections::HashMap;
 
 use spock_ir::{ActionId, Program};
@@ -22,6 +25,22 @@ use crate::requires::{self, RequireGoal};
 use crate::writes::{self, WriteGoal};
 
 /// A goal family of `--cover`.
+#[cfg_attr(
+    not(feature = "experimental-history-goals"),
+    doc = r#"
+The experimental history APIs are absent from default builds.
+
+```compile_fail
+use spock_engine::cover::Family::History;
+```
+```compile_fail
+use spock_engine::cover::with_history;
+```
+```compile_fail
+use spock_engine::history;
+```
+"#
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Family {
     /// A shortest behavior ending in each action of `next`.
@@ -30,19 +49,60 @@ pub enum Family {
     Guards,
     /// A state where each plausible wrong write would write something else.
     Writes,
+    /// Experimental F0027 ladder, searched independently after shared coverage.
+    #[cfg(feature = "experimental-history-goals")]
+    History,
+}
+
+impl Family {
+    pub fn case_name(self) -> &'static str {
+        match self {
+            Self::Actions => "action",
+            Self::Guards => "guard",
+            Self::Writes => "write",
+            #[cfg(feature = "experimental-history-goals")]
+            Self::History => "history",
+        }
+    }
+
+    pub fn report_key(self) -> &'static str {
+        match self {
+            Self::Actions => "actions",
+            Self::Guards => "guards",
+            Self::Writes => "writes",
+            #[cfg(feature = "experimental-history-goals")]
+            Self::History => "history",
+        }
+    }
+}
+
+/// A positive test of refusal for case replay. The final input must match
+/// `entry` in the augmented program with the recorded arguments. Its stutter
+/// is evidence for the guard, never a step of the case's prefix.
+pub struct RefusalProbe {
+    pub action: ActionId,
+    pub spans: Vec<spock_ir::Span>,
+    pub entry: ActionId,
 }
 
 /// What the search found for each family asked for.
 #[derive(Debug, Default)]
 pub struct Covered {
     pub actions: Coverage,
+    #[cfg(feature = "experimental-history-goals")]
+    pub history: Option<Vec<crate::history::HistoryGoal>>,
     pub guards: Option<Vec<RequireGoal>>,
     pub writes: Option<Vec<WriteGoal>>,
+    /// Present only for explicit experimental whole-action coverage.
+    pub negated_guards: Option<Vec<negated_guards::NegatedGuardGoal>>,
     /// The goals a cap kept out, so none is left out silently.
     pub truncated: Vec<Truncated>,
-    /// How many state-space searches it took: 1 for actions alone, 2 when the goals fit in
+    /// Ordinary coverage searches: 1 for actions alone, 2 when the goals fit in
     /// one search, more when a family needed its own.
     pub searches: u32,
+    /// Separate accounting keeps the ordinary families' report stable.
+    #[cfg(feature = "experimental-history-goals")]
+    pub history_searches: u32,
     /// The goals' search's report when it failed though the model's check passed: the
     /// families other than actions then have no goals.
     pub failure: Option<Report>,
@@ -57,6 +117,10 @@ pub struct Covered {
 pub enum Unsupported {
     /// The model has step constraints; the family's goals are stutters.
     StepConstraints,
+    #[cfg(feature = "experimental-history-goals")]
+    Symmetry,
+    #[cfg(feature = "experimental-history-goals")]
+    Walks,
 }
 
 impl Unsupported {
@@ -64,6 +128,10 @@ impl Unsupported {
     pub fn as_str(self) -> &'static str {
         match self {
             Unsupported::StepConstraints => "step_constraints",
+            #[cfg(feature = "experimental-history-goals")]
+            Unsupported::Symmetry => "symmetry",
+            #[cfg(feature = "experimental-history-goals")]
+            Unsupported::Walks => "walks",
         }
     }
 }
@@ -84,10 +152,11 @@ struct Augmented {
     base: usize,
     guards: Option<Vec<requires::Goal>>,
     writes: Option<Vec<writes::Goal>>,
+    refusals: Option<Vec<negated_guards::Goal>>,
     truncated: Vec<Truncated>,
 }
 
-fn augment(program: &Program, families: &[Family]) -> Augmented {
+fn augment(program: &Program, families: &[Family], refusals: bool) -> Augmented {
     let want = |f: Family| families.contains(&f);
     let mut augmented = program.clone();
     let model = &mut augmented.model;
@@ -97,8 +166,14 @@ fn augment(program: &Program, families: &[Family]) -> Augmented {
     model.properties.clear();
     model.fairness.clear();
     let base = augmented.actions.len();
-    let mut out =
-        Augmented { program: augmented, base, guards: None, writes: None, truncated: Vec::new() };
+    let mut out = Augmented {
+        program: augmented,
+        base,
+        guards: None,
+        writes: None,
+        refusals: None,
+        truncated: Vec::new(),
+    };
     if want(Family::Guards) {
         let (p, goals) = requires::augment(&out.program, base);
         out.program = p;
@@ -115,6 +190,9 @@ fn augment(program: &Program, families: &[Family]) -> Augmented {
         out.program = p;
         out.writes = Some(goals);
     }
+    if refusals {
+        out.refusals = Some(negated_guards::augment(program, &mut out.program));
+    }
     out
 }
 
@@ -125,6 +203,10 @@ fn finish(covered: &mut Covered, augmented: &Augmented, found: &Coverage, walked
     let (guards, writes) = (guards.clone(), writes.clone());
     covered.truncated.extend(truncated.iter().cloned());
     let mut reached: HashMap<ActionId, Vec<State>> = found.witnesses.iter().cloned().collect();
+    covered.negated_guards = augmented
+        .refusals
+        .as_ref()
+        .map(|goals| negated_guards::finish(goals, &mut reached, found, covered.searches == 0));
     covered.guards = guards.map(|g| requires::finish(g, &mut reached, found, walked));
     covered.writes = writes.map(|g| writes::finish(g, &mut reached, found));
 }
@@ -133,6 +215,10 @@ fn finish(covered: &mut Covered, augmented: &Augmented, found: &Coverage, walked
 /// actions of `next` are all missing and no goal has a witness. A plan's missing witnesses
 /// are not search results; its `actions.complete` is false and its depth 0.
 pub fn plan(program: &Program, families: &[Family]) -> Covered {
+    plan_selected(program, families, false)
+}
+
+fn plan_selected(program: &Program, families: &[Family], refusals: bool) -> Covered {
     let names = crate::trace::step_actions(program);
     let constrained =
         !program.model.constraints.is_empty() || !program.model.step_constraints.is_empty();
@@ -145,7 +231,11 @@ pub fn plan(program: &Program, families: &[Family]) -> Covered {
         ..Coverage::default()
     };
     let mut covered = Covered { actions, ..Covered::default() };
-    let augmented = augment(program, families);
+    #[cfg(feature = "experimental-history-goals")]
+    if families.contains(&Family::History) {
+        covered.history = Some(crate::history::plan(program));
+    }
+    let augmented = augment(program, families, refusals);
     let found = Coverage { complete: false, depth: 0, ..covered.actions.clone() };
     finish(&mut covered, &augmented, &found, false);
     covered
@@ -160,11 +250,78 @@ pub fn cover(
     options: &Options,
     families: &[Family],
 ) -> (Report, Option<Covered>) {
+    cover_selected(program, options, families, false)
+}
+
+fn cover_selected(
+    program: &Program,
+    options: &Options,
+    families: &[Family],
+    refusals: bool,
+) -> (Report, Option<Covered>) {
+    #[cfg(not(feature = "experimental-history-goals"))]
+    {
+        shared_cover(program, options, families, refusals)
+    }
+    #[cfg(feature = "experimental-history-goals")]
+    with_history(
+        program,
+        options,
+        families,
+        refusals,
+        std::num::NonZeroUsize::new(8).unwrap_or(std::num::NonZeroUsize::MIN),
+    )
+}
+
+/// Experimental F0027 cover. A nonzero limit keeps the first K distinct hits.
+/// Pass [`crate::history::SeedSelection::ByDepth`] to spread roots across depths.
+#[cfg(feature = "experimental-history-goals")]
+pub fn with_history(
+    program: &Program,
+    options: &Options,
+    families: &[Family],
+    refusals: bool,
+    selection: impl Into<crate::history::SeedSelection>,
+) -> (Report, Option<Covered>) {
+    with_history_budget(program, options, families, refusals, selection, options.max_distinct)
+}
+
+/// Keep the model check and ordinary families on their original budget.
+/// Each history stage has its own level-boundary stop.
+#[cfg(feature = "experimental-history-goals")]
+pub fn with_history_budget(
+    program: &Program,
+    options: &Options,
+    families: &[Family],
+    refusals: bool,
+    selection: impl Into<crate::history::SeedSelection>,
+    stage_max_distinct: Option<u64>,
+) -> (Report, Option<Covered>) {
+    if !families.contains(&Family::History) {
+        return shared_cover(program, options, families, refusals);
+    }
+    let shared: Vec<_> = families.iter().copied().filter(|f| *f != Family::History).collect();
+    let (report, mut covered) = shared_cover(program, options, &shared, refusals);
+    if let Some(c) = &mut covered
+        && c.failure.is_none()
+    {
+        let stage_options = Options { max_distinct: stage_max_distinct, ..*options };
+        crate::history::ladder(program, &stage_options, selection.into(), c);
+    }
+    (report, covered)
+}
+
+fn shared_cover(
+    program: &Program,
+    options: &Options,
+    families: &[Family],
+    refusals: bool,
+) -> (Report, Option<Covered>) {
     let (report, coverage) = crate::cover_actions(program, options);
     let Some(actions) = coverage else { return (report, None) };
     let mut covered = Covered { actions, searches: 1, ..Covered::default() };
     let goals: Vec<Family> = families.iter().copied().filter(|f| *f != Family::Actions).collect();
-    if goals.is_empty() {
+    if goals.is_empty() && !refusals {
         return (report, Some(covered));
     }
     // Under step constraints only guard goals are searched (F0005): a guard goal's input is
@@ -177,12 +334,12 @@ pub fn cover(
             goals.iter().partition(|f| **f == Family::Guards);
         covered.unsupported =
             unsupported.iter().map(|f| (*f, Unsupported::StepConstraints)).collect();
-        if kept.is_empty() {
+        if kept.is_empty() && !refusals {
             return (report, Some(covered));
         }
         families.retain(|f| *f == Family::Actions || *f == Family::Guards);
     }
-    let augmented = augment(program, &families);
+    let augmented = augment(program, &families, refusals);
     // No family has a goal: nothing for a second search to find.
     let found = if augmented.program.actions.len() == augmented.base {
         Coverage { witnesses: Vec::new(), ..covered.actions.clone() }
@@ -231,7 +388,7 @@ pub fn cover_by_walks(
     each: &EachWalk<'_>,
 ) -> Report {
     let goals: Vec<Family> = families.iter().copied().filter(|f| *f != Family::Actions).collect();
-    let mut augmented = augment(program, &goals);
+    let mut augmented = augment(program, &goals, false);
     // A walk takes only the model's own steps (`pick_below`), so the states it passes are
     // the model's and their checks apply: the walk checks them as the search would. Goal
     // steps are only noted, never taken, so no goal state is checked. The properties' safety
@@ -283,6 +440,10 @@ pub fn cover_by_walks(
             found.witnesses.push((*goal, trace));
         }
         let mut covered = Covered { actions, searches: 1, ..Covered::default() };
+        #[cfg(feature = "experimental-history-goals")]
+        if families.contains(&Family::History) {
+            covered.unsupported.push((Family::History, Unsupported::Walks));
+        }
         finish(&mut covered, &augmented, &found, true);
         covered
     };

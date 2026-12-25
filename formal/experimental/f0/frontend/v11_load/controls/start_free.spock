@@ -1,0 +1,75 @@
+// Small models about what a start-free load leaves open, for `controls.py`.
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action spread() -> State {
+        any x in {1, 2, 3, 4} {
+            require x != 2;
+            State { x: x }
+        }
+    }
+
+    // The guard drops every choice.
+    action nothing() -> State {
+        any x in {2} {
+            require x != 2;
+            State { x: x }
+        }
+    }
+
+    action divide() -> State {
+        any x in {0} {
+            State { x: 1 / x }
+        }
+    }
+
+    action stay(self) -> State {
+        self
+    }
+
+    fn small(self) -> Bool {
+        self.x < 9
+    }
+
+    fn never(self) -> Bool {
+        self.x > 9
+    }
+}
+
+// Safe.
+model steady {
+    init = State::spread;
+    next = State::stay;
+    invariants = [State::small];
+}
+
+// No initial state, so the loader refuses it.
+model empty {
+    init = State::nothing;
+    next = State::stay;
+    invariants = [State::small];
+}
+
+// `init` faults, so the loader refuses it.
+model faulty {
+    init = State::divide;
+    next = State::stay;
+    invariants = [State::small];
+}
+
+// Every initial state breaks the invariant.
+model broken {
+    init = State::spread;
+    next = State::stay;
+    invariants = [State::never];
+}
+
+model held {
+    init = State::spread;
+    next = State::stay;
+    invariants = [State::small];
+    constraints = [State::small];
+}

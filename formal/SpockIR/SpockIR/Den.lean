@@ -5,7 +5,7 @@ import SpockIR.Eval
 
 `stepD` (`SpockIR.Eval`) gives every step of an action body a program in Vrai's `Act`:
 `oneOf` and `any` are list choices, `stop` the empty choice, an error `Act.fail`, `yield`
-sets the state, `bind` chooses among the callee's successors. Expressions are deterministic
+sets the state, `bind` continues each yield and forwards each fault in order. Expressions are deterministic
 and total (`evalF`, structural on a budget that is never the binding limit), so they are
 evaluated while the program is built.
 
@@ -76,6 +76,14 @@ theorem img_lift {α : Type} {m : M α} {k : α → Prog} (h : ∀ a, Img (k a))
 theorem img_oneOf {α : Type} {xs : List α} {k : α → Prog} (h : ∀ a, Img (k a)) :
     Img (Prog.oneOf xs k) := ⟨img_pick, h⟩
 
+theorem img_forward {xs : Outs} {k : Val → Prog} (h : ∀ v, Img (k v)) :
+    Img (Prog.forward xs k) := by
+  apply img_oneOf
+  rintro (_ | (⟨_, v⟩ | ⟨e, _⟩))
+  · exact img_fail
+  · exact h v
+  · exact img_fail
+
 theorem img_or {p q : Prog} (hp : Img p) (hq : Img q) : Img (Prog.or p q) :=
   img_oneOf fun b => by cases b <;> assumption
 
@@ -91,7 +99,7 @@ theorem img_stepD (S : Sem) : ∀ (env : Env) (st : Step), Img (stepD S env st)
       · exact img_stepD S env f
       · exact img_stepD S env t
   | env, .match_ _ arms => img_lift fun v => img_armsD S env v arms
-  | _, .bind _ _ _ k => img_lift fun _ => img_lift fun _ => img_oneOf fun _ => img_stepD S _ k
+  | _, .bind _ _ _ k => img_lift fun _ => img_forward fun _ => img_stepD S _ k
   | _, .random _ _ _ => img_lift fun _ => img_lift fun _ => img_oneOf fun _ => img_set
 
 theorem img_anyD (S : Sem) (env : Env) : ∀ bs : List Step, Img (anyD S env bs)
@@ -121,8 +129,48 @@ theorem img_actionD (S : Sem) (c : Ctx) (a : ActionId) (args : List Val) :
 
 /-! ### Reading outcomes off `Act.eval` -/
 
+theorem Prog.eval_oneOf {α : Type} (xs : List α) (k : α → Prog) (s : Val) :
+    Act.eval 0 (Prog.oneOf xs k) s = xs.flatMap fun x => Act.eval 0 (k x) s := by
+  show ((xs.map fun x => Out.ok x s).map some).flatMap
+    (Act.evalK fun a s' => Act.eval 0 (k a) s') = _
+  rw [List.map_map, List.flatMap_map]
+  rfl
+
+/-- Ordered expansion preserves the caller state at each branch. This is an equality
+of lists, including errors, repeated yields and empty continuation results. -/
+theorem Prog.eval_forward (xs : Outs) (k : Val → Prog) (s : Val) :
+    Act.eval 0 (Prog.forward xs k) s = xs.flatMap fun
+      | some (.ok () v) => Act.eval 0 (k v) s
+      | some (.err e _) => [some (.err e s)]
+      | .none => [some (.err unlistedErr s)] := by
+  rw [Prog.forward, Prog.eval_oneOf]
+  congr 1
+  funext o
+  rcases o with _ | (_ | _) <;> rfl
+
+theorem eval_stepD_bind_args_error {S : Sem} {env : Env} {args : List Expr} {e : Err}
+    (hv : S.evals env args = .error e) (s : Val) (l : LocalId) (a : ActionId) (k : Step) :
+    Act.eval 0 (stepD S env (.bind l a args k)) s = [some (.err e s)] := by
+  simp only [stepD, hv, Prog.lift]
+  rfl
+
+theorem eval_stepD_bind {S : Sem} {env : Env} {args : List Expr} {vals : List Val}
+    (hv : S.evals env args = .ok vals) (s : Val) (l : LocalId) (a : ActionId) (k : Step) :
+    Act.eval 0 (stepD S env (.bind l a args k)) s = (S.call a vals).flatMap fun
+      | some (.ok () v) => Act.eval 0 (stepD S (env.put l v) k) s
+      | some (.err e _) => [some (.err e s)]
+      | none => [some (.err unlistedErr s)] := by
+  simp only [stepD, hv, Prog.lift]
+  exact Prog.eval_forward _ _ _
+
 theorem none_not_mem_outs {p : Prog} (hp : Img p) : none ∉ outs p :=
   none_not_mem_eval 0 p default hp
+
+theorem none_not_mem_outsF (n : Nat) (c : Ctx) (fuel : Nat) (a : ActionId) (args : List Val) :
+    none ∉ outsF n c fuel a args := by
+  cases n with
+  | zero => simp [outsF]
+  | succ n => rw [outsF_succ]; exact none_not_mem_outs (img_actionD _ _ _ _)
 
 /-- On the image, `outs` lists exactly the runs from the initial state. -/
 theorem mem_outs_iff {p : Prog} (hp : Img p) (o : Out Val Err Unit) :
@@ -247,10 +295,9 @@ theorem firstOk_outs {p : Prog} (hp : Img p) {b : Bool} (h : firstOk (outs p) = 
     rw [he] at this
     simp at this
 
-/-- A callee's successors, as a `bind` step sees them, are the good runs of the callee's
-program one budget down. -/
+/-- On clean exhaustion the successors are all good runs one budget down. -/
 theorem call_semAt_ok {n : Nat} {c : Ctx} {fuel : Nat} {a : ActionId} {vals succs : List Val}
-    (h : (semAt (n + 1) c fuel).call a vals = .ok succs) :
+    (h : collect ((semAt (n + 1) c fuel).call a vals) = .ok succs) :
     ∀ s, s ∈ succs ↔ (actionD (semAt n c fuel) c a vals).Run default (.ok () s) := by
   have h' : collect (outs (actionD (semAt n c fuel) c a vals)) = .ok succs := by
     rw [← outsF_succ]; exact h
@@ -267,6 +314,60 @@ theorem run_lift_error {α : Type} {e : Err} {k : α → Prog} :
 theorem run_oneOf {α : Type} {xs : List α} {k : α → Prog} :
     (Prog.oneOf xs k).Run s o ↔ ∃ x ∈ xs, (k x).Run s o := by
   simp only [Prog.oneOf, Act.run_pick_bind, Dom.mem_list]
+
+theorem collect_eq_ok : ∀ {xs : Outs} {vs : List Val}, collect xs = .ok vs ↔
+    xs = vs.map (fun v => some (.ok () v))
+  | [], vs => by cases vs <;> simp [collect, pure, Except.pure]
+  | none :: _, vs => by cases vs <;> simp [collect, throw, throwThe, MonadExceptOf.throw]
+  | some (.err _ _) :: _, vs => by
+    cases vs <;> simp [collect, throw, throwThe, MonadExceptOf.throw]
+  | some (.ok () v) :: xs, vs => by
+    cases vs with
+    | nil => cases h : collect xs <;> simp [collect, h, bind, Except.bind, pure, Except.pure]
+    | cons w ws =>
+      simp only [List.map_cons, List.cons.injEq, Option.some.injEq, Out.ok.injEq, true_and,
+        ← collect_eq_ok (xs := xs) (vs := ws)]
+      cases h : collect xs <;> simp [collect, h, bind, Except.bind, pure, Except.pure]
+
+theorem run_forward_ok {xs : Outs} {vs : List Val} {k : Val → Prog} (h : collect xs = .ok vs) :
+    (Prog.forward xs k).Run s o ↔ ∃ v ∈ vs, (k v).Run s o := by
+  rw [collect_eq_ok.mp h, Prog.forward, run_oneOf]
+  simp only [List.mem_map]
+  exact ⟨fun ⟨_, ⟨v, hv, rfl⟩, hr⟩ => ⟨v, hv, hr⟩,
+    fun ⟨v, hv, hr⟩ => ⟨_, ⟨v, hv, rfl⟩, hr⟩⟩
+
+private theorem collect_flatMap_ok (f : Val → Outs) (vs ys : List Val) :
+    collect (vs.flatMap f) = .ok ys ↔
+      ∃ blocks, vs.mapM (fun v => collect (f v)) = .ok blocks ∧ ys = blocks.flatten := by
+  induction vs generalizing ys with
+  | nil => simp [collect, pure, Except.pure, eq_comm]
+  | cons v vs ih =>
+    rw [List.flatMap_cons, collect_eq_ok, List.append_eq_map_iff, List.mapM_cons]
+    simp only [eq_comm (a := List.map _ _), ← collect_eq_ok, ih]
+    cases collect (f v) <;> cases vs.mapM (fun v => collect (f v)) <;>
+      simp [bind, Except.bind, pure, Except.pure]
+
+/-- A clean exhaustive result decomposes into clean callee yields and one clean
+continuation block per occurrence, concatenated in order. No such premise is
+needed by `firstOk`, which may succeed before a later fault. -/
+theorem collect_forward_ok {xs : Outs} {k : Val → Prog} {ys : List Val} :
+    collect (Act.eval 0 (Prog.forward xs k) s) = .ok ys ↔
+      ∃ vs blocks, collect xs = .ok vs ∧
+        vs.mapM (fun v => collect (Act.eval 0 (k v) s)) = .ok blocks ∧ ys = blocks.flatten := by
+  rw [Prog.forward, Prog.eval_oneOf]
+  cases h : collect xs with
+  | ok vs =>
+    rw [collect_eq_ok.mp h, List.flatMap_map]
+    simp only [Prog.resume, Except.ok.injEq, exists_and_left, collect_flatMap_ok]
+    exact ⟨fun h => ⟨_, rfl, h⟩, fun ⟨_, rfl, h⟩ => h⟩
+  | error e =>
+    constructor
+    · intro hys
+      have noerr := (collect_ok hys).1
+      rcases collect_error h with hn | ⟨t, ht⟩
+      · exact (noerr unlistedErr s (List.mem_flatMap.mpr ⟨none, hn, List.mem_singleton_self _⟩)).elim
+      · exact (noerr e s (List.mem_flatMap.mpr ⟨_, ht, List.mem_singleton_self _⟩)).elim
+    · rintro ⟨_, _, hbad, _⟩; cases hbad
 
 theorem run_stepD_yield {e : Expr} {v : Val} (h : S.eval env e = .ok v) :
     (stepD S env (.yield e)).Run s o ↔ o = .ok () v := by
@@ -295,10 +396,11 @@ theorem run_stepD_any {bs : List Step} :
   simp only [stepD]; exact run_anyD
 
 theorem run_stepD_bind {l : LocalId} {a : ActionId} {args : List Expr} {k : Step}
-    {vals succs : List Val} (hv : S.evals env args = .ok vals) (hc : S.call a vals = .ok succs) :
+    {vals succs : List Val} (hv : S.evals env args = .ok vals)
+    (hc : collect (S.call a vals) = .ok succs) :
     (stepD S env (.bind l a args k)).Run s o ↔
       ∃ s' ∈ succs, (stepD S (env.put l s') k).Run s o := by
-  simp only [stepD, hv, hc, Prog.lift]; exact run_oneOf
+  simp only [stepD, hv, Prog.lift]; exact run_forward_ok hc
 
 end clauses
 

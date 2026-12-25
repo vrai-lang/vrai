@@ -14,20 +14,20 @@ connection to an actual checker result. Expand from there.
 
 Three general proof objectives emerged from reviewing C1 and C4.
 
-- [#248](https://github.com/joshvera/vrai/issues/248) Translation completeness. Every valid input within independently specified bounds translates, including its requested properties and fairness conditions.
-- [#249](https://github.com/joshvera/vrai/issues/249) Semantic preservation. Relate independently specified source behavior to the typed model and IR, including errors and both directions of verdict transfer.
-- [#273](https://github.com/joshvera/vrai/issues/273) Released-binary verdicts. Establish what connects an answer from the distributed executable to the source-level guarantee.
+- [#248](https://github.com/vrai-lang/vrai/issues/248) Translation completeness. Every valid input within independently specified bounds translates, including its requested properties and fairness conditions.
+- [#249](https://github.com/vrai-lang/vrai/issues/249) Semantic preservation. Relate independently specified source behavior to the typed model and IR, including errors and both directions of verdict transfer.
+- [#273](https://github.com/vrai-lang/vrai/issues/273) Released-binary verdicts. Establish what connects an answer from the distributed executable to the source-level guarantee.
 
 The review also identified concrete gaps and a separate case-study decision.
 
-- [#255](https://github.com/joshvera/vrai/issues/255) Support weak and strong fairness with a `changes:` view, including its effect on enabledness.
-- [#163](https://github.com/joshvera/vrai/issues/163) Establish machine closure under constraints and distinguish unreachable property antecedents.
-- [#259](https://github.com/joshvera/vrai/issues/259) Reconcile the historical C8 review pins with the corrected redb store and the narrower certified configurations.
+- [#255](https://github.com/vrai-lang/vrai/issues/255) Support weak and strong fairness with a `changes:` view, including its effect on enabledness.
+- [#163](https://github.com/vrai-lang/vrai/issues/163) Establish machine closure under constraints and distinguish unreachable property antecedents.
+- [#259](https://github.com/vrai-lang/vrai/issues/259) Review the corrected C8 packet for the three certified redb configurations.
 
 Two existing workstreams affect the eventual scope.
 
-- [#158](https://github.com/joshvera/vrai/issues/158) Extend the Lean checker and translator to the selected 0.16 language features.
-- [#40](https://github.com/joshvera/vrai/issues/40) Consider making proved lowering the production front end. This remains an architectural option.
+- [#158](https://github.com/vrai-lang/vrai/issues/158) Extend the Lean checker and translator to the selected 0.16 language features.
+- [#40](https://github.com/vrai-lang/vrai/issues/40) Consider making proved lowering the production front end. This remains an architectural option.
 
 The first three objectives are the main proof program. The remaining issues
 should have their own acceptance tests and schedules.
@@ -117,6 +117,14 @@ A failed experiment leaves the proof roadmap unchanged.
 Treat fairness translation, machine closure and antecedent reachability
 as separate obligations. Failure to establish closure is inconclusive.
 
+**[Milestone 7](https://github.com/vrai-lang/vrai/milestone/7) · Fair liveness and temporal preservation.**
+[#599](https://github.com/vrai-lang/vrai/issues/599) targets Lasso as the
+canonical Lean temporal certification backend. Rust `spock check` remains
+the fast checker. Start with a finite-model adapter for state predicates.
+Retire the seven-shape coverage restriction only after the
+[F0029 removal gates](../F0029-evidence-producing-elaboration.md#temporal-certification)
+are met.
+
 **Later.** Resume #158 against a pinned integration branch. Establish exact
 CLI defaults, raw AST coverage and explicit release exclusions first.
 Then add patterns, guards, closures and subsequent feature families in
@@ -174,7 +182,7 @@ deferrals as linked shortcuts in the affected design.
 | C2 and C3 | Revisit the wording when the supported fairness, constraint or non-vacuity conditions change. |
 | C4 | Preserve the typed translator as the current formal meaning. State any independently proved completeness or preservation result with its exact fragment and bounds. |
 | C5 | Preserve conditional safety transfer. Stronger equivalence or counterexample transfer requires its own theorem and review. |
-| C8 | Keep the historical pins and current narrow wording pending #259. Corrected evidence covers three configurations. Eviction-enabled reordering remains excluded. |
+| C8 | The corrected pins cover three configurations pending human review in #259. Eviction-enabled reordering remains excluded. |
 
 Josh decided on 2026-12-13 to adopt the bounded first fragment in
 [proof-fragment.md](proof-fragment.md), widening it one construct at a time

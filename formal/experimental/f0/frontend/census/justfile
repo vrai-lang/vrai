@@ -1,0 +1,20 @@
+# Start with a fresh absolute path under /private/tmp.
+cold out lane lean dump:
+    (cd ../.. && just map-induction "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}")
+    just admission "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+# Reuse a completed map-induction build of the same base.
+admission out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    cp ../admission/*.lean ../../../f0029/B0V1Inventory.lean "$d/"
+    cp "$d/src/stock.json" "$d/"
+    (
+        cd "$d"
+        for m in Frontend Admission Projection Compatibility AdmissionControls B0V1Inventory; do
+            python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+                -DwarningAsError=true -o "lib/$m.olean" "$m.lean"
+        done
+    )
+    python3 -B run.py "$d" "{{lane}}" "{{lean}}" "{{dump}}"

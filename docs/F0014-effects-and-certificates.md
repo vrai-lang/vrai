@@ -65,8 +65,7 @@ operation marks or reads to the extra checks. Lean Discipline consumes exported 
 and does not infer effects from the shape of a plain field.
 
 The same name cannot bind both kinds in one scope, including through imports. Distinct
-qualified names may coexist. Laws belong to pure `trait` declarations. The `trait-effect`
-lint is advisory and disabled unless lint runs with `--experimental-trait-effect`.
+qualified names may coexist. Laws belong to pure `trait` declarations.
 The loader checks local, glob and aliased bindings before pure desugaring and lifting.
 Both sides of `type I = any I;` must resolve to the same interface and arguments.
 Range arguments use closed bounds in expanded model names. For instance, `0..3`
@@ -951,12 +950,31 @@ A log line is `{action, args, ops, state}` (RFD0008 plus `ops`).
   ends the log (rev 9). That is the driver's and is unchanged here.
 
 An operation on a per-key instance may say its key, `{"op": "append", "on": 1, "args":
-[1]}`; a line without `on` says nothing of it, and `on` on an operation of a field with
-one instance is an error. Not yet: a line's `state` may still name an interface field
-(rev 9.1 says it should be compared on the other fields only); logs mapped by a `log` action
-(RFD0008 slice 2) and multi-log checks don't read `ops`.
+[1]}`. A line without `on` says nothing of it, and `on` on an operation of a field with
+one instance is an error. A line's `state` may still name an interface field
+(rev 9.1 says it should be compared on the other fields only).
 
-Tests: `spock_engine/tests/effects.rs`, module `traces` (6).
+In a multi-log check (RFD0008 slice 3), the same `init` transition must
+match any `ops` on the first line of each log. Both breadth-first and
+depth-first search check later events' `ops` against their matching steps.
+Mapped log lines (RFD0008 slice 2) reject `ops`.
+
+The `traces` module in `spock_engine/tests/effects.rs` has seven tests.
+
+### Observing one send in a sequence
+
+An adapter that sees only the third acknowledgement can leave the first two
+messages unobserved while still checking all three sends in order.
+
+```json
+{"action":"State::flush","ops":[{"op":"net.send"},{"op":"net.send"},{"op":"net.send","args":[{"to":7,"index":3}]}]}
+```
+
+The count, carriers, observed message and state must match the same step.
+A stutter performs no operations, so it cannot satisfy a nonempty list
+even when the line omits the action. A model's `log` action cannot check
+`ops` and rejects a list even when the line names that action directly.
+The send-sequence oracle in `spock/tests/trace_ops.rs` checks both backends.
 
 ## 4. Case study: raft-rs `Storage` (rev 2.10)
 

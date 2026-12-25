@@ -16,8 +16,8 @@ CGROUP = "/system.slice/translator-probe.service"
 MEMORY = 12 * 1024**3
 ASSET = "https://api.github.com/repos/leanprover/lean4/releases/assets/881831258"
 LINUX = "7b808df6098591a7f3ce1d473e7a6d55043683fc9fb35242db744ce871f25a43"
-INPUTS = "77760a7def7d8f13f0d6c038c2fccae757cc4dd6f6f6dde3da165001447e2096"
-WITNESS = "d51ea61dcdc46f460bfaad7dafb46462c3cdb02e324e28a08fd980d94c714c23"
+INPUTS = "ed553e39093e4fa2e02268178e7f3c12f475d503e0e33229d112efdb7f058dbd"
+WITNESS = "b200728aca8c5a3b804ce83cbcde8ee050ee899853bfd56ead55ebce3b1fa2b6"
 CONTROL = (
     "CONTROL PASS graph round-trip, inventory, AST, baseline, request, key, predicate, "
     "index, model, acceptance and identity errors, projected model\n"
@@ -111,7 +111,7 @@ def prepare(work: Path) -> list[str]:
         with (work / path.name).open("xb") as target:
             target.write(pinned(path.read_bytes(), digest))
     require(source("Pipeline/lean-toolchain").strip() == b"leanprover/lean4:v4.37.0")
-    witness = pinned(source("Pipeline/Pipeline/Witness.lean"), WITNESS)
+    witness = pinned(source("Pipeline/Pipeline/WitnessCore.lean"), WITNESS)
     require((work / "Subject.lean").read_bytes().splitlines()[3:45] == witness.splitlines()[1:43])
     stems = []
     for row in (work / "modules.tsv").read_text().splitlines():

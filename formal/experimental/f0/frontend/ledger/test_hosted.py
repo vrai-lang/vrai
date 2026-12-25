@@ -1,0 +1,160 @@
+"""The shares of the hosted baseline, the cap on Lean, and what its summary fails. `just hosted-test`."""
+import contextlib
+import fcntl
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import hosted
+
+SAFE = ("spock/examples/escrow_ghost.spock", "conserved_escrow")
+HEAD = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=hosted.HERE, text=True).strip()
+
+
+class Plan(unittest.TestCase):
+    def test_every_identity_is_in_exactly_one_share(self) -> None:
+        keys = hosted.chosen("baseline")
+        self.assertEqual(len(keys), 294)
+        self.assertCountEqual([k for share in hosted.shares(keys, hosted.SHARDS) for k in share], keys)
+
+    def test_a_trial_takes_the_named_models_only(self) -> None:
+        self.assertEqual(hosted.chosen("baseline escrow_ghost::conserved_escrow"), [SAFE])
+
+    def test_what_is_not_listed_is_refused(self) -> None:
+        for run in ("", "all", "baseline no::such"):
+            with self.assertRaises(SystemExit):
+                hosted.chosen(run)
+
+
+class Cap(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        real = Path(tmp.name) / "real"
+        real.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        real.chmod(0o755)
+        self.cap = Path(tmp.name) / "cap"
+        hosted.cap(self.cap, "/bin/echo", real)
+
+    def lean(self, *args: str, timeout: float = 30) -> list[str]:
+        return subprocess.check_output([self.cap / "lean", *args], text=True, timeout=timeout).splitlines()
+
+    def test_every_limit_above_the_cap_is_lowered(self) -> None:
+        self.assertEqual(self.lean("-j1", "-M8192", "-M4096", "-o", "a b"),
+                         ["-j1", f"-M{hosted.LIMIT_MB}", "-M4096", "-o", "a b"])
+        found = subprocess.check_output([self.cap / "elan", "which", "lean"], text=True)
+        self.assertEqual(found.strip(), str(self.cap / "lean"))
+
+    def test_a_process_at_the_cap_waits_for_the_one_that_runs(self) -> None:
+        with (self.cap / "slot.lock").open("w") as running:
+            fcntl.flock(running, fcntl.LOCK_EX)
+            self.assertEqual(self.lean("-M4096"), ["-M4096"])
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.lean("-M8192", timeout=1)
+        self.assertEqual(self.lean("-M8192"), [f"-M{hosted.LIMIT_MB}"])
+
+
+class Summary(unittest.TestCase):
+    """One identity that coverage.tsv has as unverified by the CLI, with a result made up for it."""
+
+    def setUp(self) -> None:
+        want = hosted.ledger()
+        self.key = next(k for k, r in want.items() if r["cli"] == "unverified")
+        self.run = f"baseline {hosted.named(self.key)}"
+
+    def held(self, result: dict | None, **more: object) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            found = Path(tmp) / "found"
+            found.mkdir()
+            if result is not None:
+                one = dict(entry=self.key[0], model=self.key[1], ms=5, cpu_s=1.0, peak_mb=100,
+                           ordinary="not asked", commit=HEAD, result=result)
+                (found / "row-0-0.json").write_text(json.dumps(one | more))
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = hosted.summary(self.run, found, Path(tmp) / "out")
+            return code, (Path(tmp) / "out/summary.md").read_text()
+
+    def test_a_result_as_in_the_ledger_passes(self) -> None:
+        code, text = self.held(dict(status="unverified", reason="resource limit"))
+        self.assertEqual(code, 0, text)
+
+    def test_a_missing_row_fails(self) -> None:
+        code, text = self.held(None)
+        self.assertEqual(code, 1)
+        self.assertIn("no result", text)
+
+    def test_a_differing_status_fails(self) -> None:
+        code, text = self.held(dict(status="assumptions-checked", semantics="v1.1", assumptions=[1], omitted=[]))
+        self.assertEqual(code, 1)
+        self.assertIn("status unverified → assumptions-checked", text)
+
+    def test_a_process_over_the_cap_fails(self) -> None:
+        code, text = self.held(dict(status="unverified", reason="resource limit"), peak_mb=hosted.LIMIT_MB)
+        self.assertEqual(code, 1)
+        self.assertIn(f"used {hosted.LIMIT_MB} MB", text)
+
+    def test_a_disagreement_of_the_ordinary_check_fails(self) -> None:
+        code, text = self.held(dict(status="unverified", reason="x"), ordinary="FAILED AssertionError")
+        self.assertEqual(code, 1)
+
+    def test_a_row_of_another_commit_fails(self) -> None:
+        code, text = self.held(dict(status="unverified", reason="x"), commit="0" * 40)
+        self.assertEqual(code, 1, text)
+        self.assertIn("another commit", text)
+
+    def test_a_row_without_a_commit_fails(self) -> None:
+        code, text = self.held(dict(status="unverified", reason="x"), commit=None)
+        self.assertEqual(code, 1, text)
+        self.assertIn("no commit", text)
+
+    def test_a_conclusion_that_the_ordinary_check_was_not_asked_about_fails(self) -> None:
+        code, text = self.held(dict(status="assumptions-checked", semantics="v1.1", assumptions=[1], omitted=[]))
+        self.assertIn("the ordinary check was not asked", text)
+
+    def test_a_second_result_is_named_in_the_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            one = dict(entry=self.key[0], model=self.key[1], ms=5, cpu_s=1.0, peak_mb=100, ordinary="not asked",
+                       commit=HEAD, result=dict(status="unverified", reason="x"))
+            for name in ("row-0-0.json", "row-1-0.json"):
+                (Path(tmp) / name).write_text(json.dumps(one))
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = hosted.summary(self.run, Path(tmp), Path(tmp) / "out")
+            self.assertEqual(code, 1)
+            self.assertIn("a second one", (Path(tmp) / "out/summary.md").read_text())
+
+
+class Optimized(unittest.TestCase):
+    """corpus.py judges a claim with assertions, which PYTHONOPTIMIZE removes."""
+
+    def judged(self, more_states: int, optimize: str) -> int:
+        """The exit of `summary` for a violation that differs from the ledger's only in the length of its trace."""
+        module = hosted.corpus(Path("-"), Path("-"))
+        key, want = next(
+            (k, module["expected"](k)) for k, r in hosted.ledger().items()
+            if (r["cli"], r["outcome"], r["cli_steps"], r["cli_refines"]) == ("refuted", "violation", "-", "-"))
+        result = dict(status="refuted", engine="finite", semantics="v1.1", failure=want["failure"],
+                      states=want["states"] + more_states,
+                      scope={name: want[name] for name in ("omitted", "constraints", "pending")})
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "row-0-0.json").write_text(json.dumps(dict(
+                entry=key[0], model=key[1], ms=5, cpu_s=1.0, peak_mb=100, ordinary="agrees", commit=HEAD,
+                result=result)))
+            return subprocess.run(
+                [sys.executable, "-B", hosted.HERE / "hosted.py", "summary", tmp, Path(tmp) / "out"],
+                env=dict(os.environ, RUN=f"baseline {hosted.named(key)}", PYTHONOPTIMIZE=optimize),
+                capture_output=True).returncode
+
+    def test_a_claim_that_contradicts_the_ledger_fails_however_python_runs(self) -> None:
+        self.assertEqual(self.judged(0, ""), 0)
+        self.assertEqual(self.judged(1, ""), 1)
+        for optimize in ("1", "2"):
+            self.assertNotEqual(self.judged(1, optimize), 0, f"PYTHONOPTIMIZE={optimize}")
+
+
+if __name__ == "__main__":
+    unittest.main()

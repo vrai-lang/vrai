@@ -1,0 +1,28 @@
+// The spec of procs.spock that asks a fairness of each process.
+
+type Proc;
+
+struct State {
+    done: Set<Proc>,
+}
+
+impl State {
+    action none() -> State {
+        State { done: {} }
+    }
+
+    action finish(self, p: Proc) -> State {
+        require !(p in self.done);
+        State { done: self.done | {p} }
+    }
+
+    action next(self) -> State {
+        any p: Proc { self.finish(p) }
+    }
+}
+
+spec main {
+    init = State::none;
+    next = State::next;
+    fairness = [all p: Proc { weakly_fair(fn(s: State) { s.finish(p) }) }];
+}

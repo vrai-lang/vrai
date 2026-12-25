@@ -1,0 +1,22 @@
+// The can never holds more than MAX_BEAN_COUNT beans and never becomes empty. The first keeps `black + 1` in
+// its range, and the second leaves a step to take.
+impl State {
+    fn filled(self) -> Bool {
+        1 <= self.black + self.white && self.black + self.white <= MAX_BEAN_COUNT
+    }
+}
+
+model hint_hundred {
+    ..hundred_beans;
+    invariants = [State::filled];
+}
+
+model hint_thousand {
+    ..thousand_beans;
+    invariants = [State::filled];
+}
+
+model hint_three_thousand {
+    ..three_thousand_beans;
+    invariants = [State::filled];
+}

@@ -3,7 +3,7 @@
 //! operands are still evaluated in order: each spec errs in both, and the first one's error is
 //! the one reported. Every value is by hand.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Report, Value};
 

@@ -2,7 +2,7 @@
 //! state of a walk, for the diff against the Lean evaluator (`ci/walkdiff.py` in the build
 //! repository).
 
-mod common;
+use crate::common;
 
 use std::sync::Mutex;
 

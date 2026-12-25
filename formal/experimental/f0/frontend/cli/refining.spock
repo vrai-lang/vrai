@@ -1,0 +1,85 @@
+// A step property that holds, beside refinements that hold or fail. The Rust engine reports a step that a
+// spec does not have as a step property too, under the name `refines SPEC via MAP`. Here the two differ.
+
+struct Light {
+    on: Bool,
+}
+
+impl Light {
+    action start() -> Light {
+        Light { on: false }
+    }
+
+    action turn_on(self) -> Light {
+        require !self.on;
+        Light { on: true }
+    }
+}
+
+// It is turned on once and stays on.
+spec once {
+    init = Light::start;
+    next = Light::turn_on;
+}
+
+struct State {
+    n: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { n: 0 }
+    }
+
+    action next(self) -> State {
+        State { n: (self.n + 1) % 3 }
+    }
+
+    fn small(self) -> Bool {
+        self.n < 3
+    }
+
+    // Off, on, on, off: the last step is none of the spec.
+    fn as_light(self) -> Light {
+        Light { on: self.n > 0 }
+    }
+
+    fn as_dark(self) -> Light {
+        Light { on: false }
+    }
+
+    fn turns(self, next: State) -> Bool {
+        next.n == self.n + 1 || next.n == 0
+    }
+
+    fn climbs(self, next: State) -> Bool {
+        self.n < next.n
+    }
+}
+
+model refined {
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+    step_properties = [State::turns];
+    refines = [once via State::as_dark];
+}
+
+model unrefined {
+    ..refined;
+    refines = [once via State::as_light];
+}
+
+// Both fail, on the same step.
+model both {
+    ..refined;
+    step_properties = [State::climbs];
+    refines = [once via State::as_light];
+}
+
+// The refinement fails, and the setting lists nothing.
+model unlisted {
+    ..refined;
+    step_properties = [];
+    refines = [once via State::as_light];
+}

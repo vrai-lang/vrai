@@ -1,0 +1,3682 @@
+//! Checkout-local experiment. No use of the suite cache or expectation grader.
+use crate::{CheckArgs, Cli};
+use clap::{CommandFactory, parser::ValueSource};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest as _, Sha256};
+use spock_engine::{Ending, ErrorKind, Options, Outcome};
+use spock_ir::{TypeDefKind, Value, positional};
+use spock_types::{Constants, Disk, Entry, RefinementRequest, SourceRoot};
+use std::io::Write;
+use std::process::{Command, ExitCode, Stdio};
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Engine {
+    Induction,
+    Finite,
+}
+
+/// The setting `step_properties` as the source has it: its position in the model, and the functions that
+/// it lists.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Steps {
+    position: usize,
+    names: Vec<String>,
+}
+
+/// One entry of `refines`, by its occurrence: the position of the setting in the model, and its place in
+/// the list from 0. Equal entries differ in nothing else.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Refinement {
+    position: usize,
+    index: usize,
+    spec: Vec<String>,
+    map: Vec<String>,
+    standing: Standing,
+    /// The outcome does not decide this one, so the scope lists it as pending.
+    open: bool,
+}
+
+/// What the proof makes of an entry. Only a selected one is judged.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Standing {
+    Selected,
+    /// The spec has a fairness condition. [`Fair`] says whether the claim decides it.
+    Fair,
+    /// Lean has no meaning for something that the map or the spec reaches.
+    Unsupported(String),
+    /// A symbolic proof that was not asked for them judges none.
+    Unasked,
+}
+
+/// What a claim says of `properties`: every entry with what became of it, and the behavior on which one of
+/// them fails. A receipt without this decides none of them, and lists the setting as omitted.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Temporal {
+    /// The digest of the request that the claim answers.
+    request: String,
+    properties: Vec<Property>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lasso: Option<Lasso>,
+}
+
+/// One entry of `properties`, by its occurrence. A selected one stays open too if no proof was found, or if
+/// another one fails.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Property {
+    position: usize,
+    index: usize,
+    standing: Judging,
+    open: bool,
+}
+
+/// What the proof makes of an entry. Only a selected one is judged.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Judging {
+    Selected,
+    /// The model has constraints.
+    Constrained,
+    /// The model has a symmetry.
+    Reduced,
+    /// Lean has no meaning for the fairness of the model, which every property is about.
+    Unfair(String),
+    /// Lean has no meaning for the property.
+    Unsupported(String),
+}
+
+/// A behavior that ends in a loop: its states ([`named_state`]), first state first, and the place of the one
+/// that the last steps back to. Without a place the last one stutters forever.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Lasso {
+    states: Vec<serde_json::Value>,
+    back: Option<usize>,
+}
+
+/// What a claim says of the entries of `refines` whose specs state a fairness, and the behavior on which one
+/// of them fails. A receipt without this decides none of them, and leaves them pending.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Fair {
+    /// The digest of the request that the claim answers.
+    request: String,
+    /// Every entry of `refines`, those without a fairness too.
+    requests: Vec<Asked>,
+    /// The clauses of the fairness of the model.
+    fairness: Vec<Clause>,
+    /// Those of them that stand for nothing, because a binder has no value.
+    vacant: Vec<Place>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lasso: Option<Lasso>,
+}
+
+/// One entry of `refines`, by its occurrence, with what the proof makes of the fairness of its spec.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Asked {
+    position: usize,
+    index: usize,
+    standing: Owed,
+    open: bool,
+}
+
+/// Only a selected one is judged, and then by these clauses.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum Owed {
+    /// The spec states no fairness.
+    Plain,
+    Selected(Vec<Clause>),
+    /// Clauses of the spec that stand for nothing.
+    Vacant(Vec<Place>),
+    Constrained,
+    Reduced,
+    /// Lean has no meaning for the fairness of the model.
+    Unfair(String),
+    Unsupported(String),
+}
+
+/// A clause of a fairness, for one choice of values of its binders.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Clause {
+    position: usize,
+    index: usize,
+    strong: bool,
+    names: Vec<String>,
+    values: Vec<serde_json::Value>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Place {
+    position: usize,
+    index: usize,
+}
+
+/// A binding of an effect in the model, by its position there. The claim is about the model with this
+/// handler in place.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Handler {
+    position: usize,
+    effect: String,
+    handler: String,
+}
+
+/// What stands for the generic functions of the source: a copy for each list of types that a call asks
+/// for. Nothing calls the idle ones, and the claim says nothing about them.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Generics {
+    copies: Vec<Copied>,
+    idle: Vec<String>,
+}
+
+/// A copy, by a name that has the types in it.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Copied {
+    function: String,
+    name: String,
+}
+
+/// One entry of `assumptions`: the position of the setting in the model, the place in the list from 0,
+/// and the function.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Assumption {
+    position: usize,
+    index: usize,
+    name: String,
+}
+
+/// The first assumption that is not true, by its place in the list.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Unmet {
+    False(usize),
+    Undefined(usize),
+}
+
+/// What a claim says of `properties` and of the entries of `refines` whose specs state a fairness, by one reading
+/// of the fairness of the model that has binders and views. It is there instead of [`Temporal`] and [`Fair`].
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Behavior {
+    /// The digest of the request that the claim answers.
+    request: String,
+    properties: Vec<Property>,
+    requests: Vec<Asked>,
+    fairness: Vec<Clause>,
+    vacant: Vec<Place>,
+    /// The clauses of the fairness of the model that watch a part of the state.
+    views: Vec<Place>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lasso: Option<Lasso>,
+}
+
+/// What a conclusion is an answer to: the digest of the request, and the one statement in Lean that is proved.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    request: String,
+    statement: String,
+}
+
+/// A declaration of the source: the file, and its place there.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Declared {
+    file: String,
+    index: usize,
+}
+
+/// Where an entry of the one flat model of a source with imports comes from.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+enum Origin {
+    /// An entry of a model, by its position there.
+    Entry { file: String, model: String, position: usize },
+    /// The value of a constant.
+    Value(Declared),
+    /// What a `use` gives, by its place in the list of that `use`.
+    Given { file: String, index: usize, position: usize },
+}
+
+/// A handler that the flat file has once for each effect that it stands for.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Shared {
+    effect: String,
+    handler: String,
+    name: String,
+}
+
+/// The one file that a claim about a source with imports is about. Every position in the claim is one of its
+/// model, and `origins` has the source of each.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Imports {
+    items: Vec<Declared>,
+    origins: Vec<Origin>,
+    copies: Vec<Shared>,
+}
+
+/// The symmetry that the claim covers. Without a counterexample `states` is a bound on the reachable states,
+/// each renaming counted.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Symmetric {
+    position: usize,
+    #[serde(rename = "type")]
+    of: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    states: Option<usize>,
+}
+
+/// The entry of `rankings` that the claim proves, from 0, and the property that it is about. `fairness` and
+/// `properties` are the positions of those settings.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Ranked {
+    position: usize,
+    index: usize,
+    property: String,
+    helper: String,
+    fairness: usize,
+    properties: usize,
+}
+
+/// What a conclusion has beside its disposition. An answer without a conclusion has none of it.
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Attested {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt: Option<Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    imports: Option<Imports>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    symmetry: Option<Symmetric>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ranking: Option<Ranked>,
+}
+
+impl Attested {
+    const FIELDS: [&str; 4] = ["receipt", "imports", "symmetry", "ranking"];
+
+    fn is_empty(&self) -> bool {
+        self.receipt.is_none()
+            && self.imports.is_none()
+            && self.symmetry.is_none()
+            && self.ranking.is_none()
+    }
+}
+
+/// A part of a conclusion that says what the claim is about beside its states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Steps,
+    Refinements,
+    Temporal,
+    Fair,
+    Behavior,
+    Handlers,
+    Generics,
+    Imports,
+    Symmetry,
+    Ranking,
+}
+
+/// The parts of a conclusion by one statement: at least one of each list in `needs`, and any in `may`. It has no others.
+struct Shape {
+    needs: &'static [&'static [Part]],
+    may: &'static [Part],
+}
+
+impl Shape {
+    fn fits(&self, parts: &[Part]) -> bool {
+        self.needs.iter().all(|any| any.iter().any(|part| parts.contains(part)))
+            && parts.iter().all(|part| {
+                self.may.contains(part) || self.needs.iter().any(|any| any.contains(part))
+            })
+    }
+}
+
+/// The statements that a conclusion can be by, as `Report.Statement` has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Statement {
+    Assumptions,
+    Source,
+    Step,
+    Refine,
+    Temporal,
+    FairRefine,
+    Behavior,
+    Compose,
+    Imports,
+    PlacedBehavior,
+    Orbit,
+    Ranking,
+}
+
+impl Statement {
+    const ALL: [Self; 12] = [
+        Self::Assumptions,
+        Self::Source,
+        Self::Step,
+        Self::Refine,
+        Self::Temporal,
+        Self::FairRefine,
+        Self::Behavior,
+        Self::Compose,
+        Self::Imports,
+        Self::PlacedBehavior,
+        Self::Orbit,
+        Self::Ranking,
+    ];
+
+    /// Its name in Lean.
+    fn claim(self) -> &'static str {
+        match self {
+            Self::Assumptions => "AssumeStatementV11.Claim",
+            Self::Source => "SourceStatementV11.Claim",
+            Self::Step => "StepStatementV11.Claim",
+            Self::Refine => "RefineStatementV11.Claim",
+            Self::Temporal => "TemporalStatementV11.Claim",
+            Self::FairRefine => "FairRefineStatementV11.Claim",
+            Self::Behavior => "BehaviorStatementV11.Claim",
+            Self::Compose => "ComposeStatementV11.Claim",
+            Self::Imports => "ComposeStatementV11.ImportClaim",
+            Self::PlacedBehavior => "PlacedBehaviorStatementV11.Claim",
+            Self::Orbit => "OrbitStatementV11.Claim",
+            Self::Ranking => "RankingStatementV11.Claim",
+        }
+    }
+
+    /// What a conclusion by it has. This is `Report.Statement.shape`, and the review index has a copy that a test
+    /// compares. No two statements about states have a set of parts in common. A part that is not listed is refused:
+    /// the statement does not prove what it says.
+    fn shape(self) -> Shape {
+        use Part::*;
+        let (needs, may): (&[&[Part]], &[Part]) = match self {
+            Self::Assumptions | Self::Source => (&[], &[]),
+            Self::Step => (&[&[Steps]], &[]),
+            Self::Refine => (&[&[Refinements]], &[Steps]),
+            Self::Temporal => (&[&[Temporal]], &[Steps, Refinements]),
+            Self::FairRefine => (&[&[Fair], &[Refinements]], &[Steps, Temporal]),
+            Self::Behavior => (&[&[Behavior]], &[Steps, Refinements]),
+            Self::Compose => (&[&[Handlers, Generics]], &[Steps, Refinements]),
+            Self::Imports => (&[&[Imports]], &[Handlers, Generics, Steps, Refinements]),
+            Self::PlacedBehavior => {
+                (&[&[Behavior], &[Handlers, Generics, Imports]], &[Steps, Refinements])
+            }
+            Self::Orbit => (&[&[Symmetry]], &[]),
+            Self::Ranking => (&[&[Ranking]], &[]),
+        };
+        Shape { needs, may }
+    }
+}
+
+/// Lean's answer to a request.
+struct Reply {
+    result: Disposition,
+    attested: Attested,
+    /// The digest of what was sent.
+    sent: String,
+}
+
+impl Reply {
+    fn read(output: &[u8], sent: String) -> anyhow::Result<Self> {
+        let mut said: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(output)?;
+        let beside = Attested::FIELDS
+            .into_iter()
+            .filter_map(|name| Some((name.to_owned(), said.remove(name)?)))
+            .collect();
+        Ok(Self {
+            attested: serde_json::from_value(serde_json::Value::Object(beside))?,
+            result: serde_json::from_value(serde_json::Value::Object(said))?,
+            sent,
+        })
+    }
+
+    /// The statement that makes a conclusion with just these parts. None for no conclusion. It is worked out here
+    /// again, so a proof of another statement cannot stand for this one. A conclusion with parts that no one statement
+    /// has together is by none, and is refused whatever its receipt names.
+    fn statement(&self) -> anyhow::Result<Option<Statement>> {
+        let stateless = match &self.result {
+            Disposition::Unverified { .. } => return Ok(None),
+            Disposition::AssumptionsChecked { .. } | Disposition::AssumptionsRefuted { .. } => true,
+            Disposition::VerifiedFull { .. }
+            | Disposition::VerifiedFullConstrained { .. }
+            | Disposition::VerifiedProjected { .. }
+            | Disposition::Refuted { .. } => false,
+        };
+        let parts = self.parts();
+        Statement::ALL
+            .into_iter()
+            .filter(|statement| (*statement == Statement::Assumptions) == stateless)
+            .find(|statement| statement.shape().fits(&parts))
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("parts that no statement has together"))
+    }
+
+    /// Every part that this conclusion has. Both patterns are complete, so a new field has to be placed here.
+    fn parts(&self) -> Vec<Part> {
+        let Attested { receipt: _, imports, symmetry, ranking } = &self.attested;
+        let mut there = vec![
+            (Part::Imports, imports.is_some()),
+            (Part::Symmetry, symmetry.is_some()),
+            (Part::Ranking, ranking.is_some()),
+        ];
+        if let Some(claimed) = self.result.claimed() {
+            let Claimed {
+                steps,
+                refinements,
+                temporal,
+                fair,
+                behavior,
+                handlers,
+                generics,
+                scope: _,
+            } = claimed;
+            there.extend([
+                (Part::Steps, steps.is_some()),
+                (Part::Refinements, refinements.is_some()),
+                (Part::Temporal, temporal.is_some()),
+                (Part::Fair, fair.is_some()),
+                (Part::Behavior, behavior.is_some()),
+                (Part::Handlers, handlers),
+                (Part::Generics, generics),
+            ]);
+        }
+        there.into_iter().filter(|(_, is_there)| *is_there).map(|(part, _)| part).collect()
+    }
+
+    /// The receipt is for this very request, and for the statement that the parts of the conclusion belong to.
+    fn attests(&self) -> anyhow::Result<()> {
+        let Some(statement) = self.statement()? else {
+            anyhow::ensure!(self.attested.is_empty(), "a receipt without a conclusion");
+            return Ok(());
+        };
+        let Some(receipt) = &self.attested.receipt else { anyhow::bail!("no receipt") };
+        anyhow::ensure!(receipt.request == self.sent, "stale receipt");
+        anyhow::ensure!(receipt.statement == statement.claim(), "swapped statement");
+        Ok(())
+    }
+}
+
+/// `step_properties` is there if the claim covers them. Then the scope does not list them as omitted.
+/// `refinements` is there if the claim says what became of each entry of `refines`. Without it all of
+/// them are pending. `temporal` is there if the claim decides an entry of `properties`, and `fair` if it
+/// decides one of `refines` whose spec states a fairness. `behavior` is there instead of both if one reading of the
+/// fairness decides them. A model with constraints has none of the three.
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "status", rename_all = "kebab-case", deny_unknown_fields)]
+enum Disposition {
+    VerifiedFull {
+        engine: Engine,
+        semantics: Semantics,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step_properties: Option<Steps>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handlers: Option<Vec<Handler>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generics: Option<Generics>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refinements: Option<Vec<Refinement>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        temporal: Option<Temporal>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fair: Option<Fair>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        behavior: Option<Behavior>,
+    },
+    /// Nothing is omitted, but the claim holds only within the listed state constraints.
+    VerifiedFullConstrained {
+        engine: Engine,
+        semantics: Semantics,
+        scope: Scope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step_properties: Option<Steps>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handlers: Option<Vec<Handler>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generics: Option<Generics>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refinements: Option<Vec<Refinement>>,
+    },
+    VerifiedProjected {
+        engine: Engine,
+        semantics: Semantics,
+        scope: Scope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step_properties: Option<Steps>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handlers: Option<Vec<Handler>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generics: Option<Generics>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refinements: Option<Vec<Refinement>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        temporal: Option<Temporal>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fair: Option<Fair>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        behavior: Option<Behavior>,
+    },
+    Refuted {
+        engine: Engine,
+        semantics: Semantics,
+        scope: Scope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step_properties: Option<Steps>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handlers: Option<Vec<Handler>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        generics: Option<Generics>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refinements: Option<Vec<Refinement>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        temporal: Option<Temporal>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fair: Option<Fair>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        behavior: Option<Behavior>,
+        failure: serde_json::Value,
+        states: usize,
+    },
+    /// A model without states, all of whose assumptions are true. It is about no state, so it is neither
+    /// safe nor full. `omitted` has the settings that the claim does not cover.
+    AssumptionsChecked {
+        semantics: Semantics,
+        assumptions: Vec<Assumption>,
+        omitted: Vec<(String, usize)>,
+    },
+    /// The same, where those before one are true and that one is not.
+    AssumptionsRefuted {
+        semantics: Semantics,
+        assumptions: Vec<Assumption>,
+        omitted: Vec<(String, usize)>,
+        failure: Unmet,
+    },
+    Unverified {
+        reason: String,
+        scope: Option<Scope>,
+    },
+}
+
+/// What a conclusion says beside its outcome.
+struct Claimed<'a> {
+    steps: Option<&'a Steps>,
+    refinements: Option<&'a [Refinement]>,
+    temporal: Option<&'a Temporal>,
+    fair: Option<&'a Fair>,
+    behavior: Option<&'a Behavior>,
+    /// The claim is about a normal form of the source with handlers in place.
+    handlers: bool,
+    /// The same with generic functions copied.
+    generics: bool,
+    scope: Option<&'a Scope>,
+}
+
+impl Disposition {
+    /// None for no conclusion about states.
+    fn claimed(&self) -> Option<Claimed<'_>> {
+        let (steps, refinements, decided, normal, scope) = match self {
+            Self::VerifiedFull {
+                step_properties,
+                refinements,
+                temporal,
+                fair,
+                behavior,
+                handlers,
+                generics,
+                ..
+            } => (
+                step_properties,
+                refinements,
+                (temporal.as_ref(), fair.as_ref(), behavior.as_ref()),
+                (handlers, generics),
+                None,
+            ),
+            Self::VerifiedFullConstrained {
+                step_properties,
+                refinements,
+                scope,
+                handlers,
+                generics,
+                ..
+            } => (
+                step_properties,
+                refinements,
+                (None, None, None),
+                (handlers, generics),
+                Some(scope),
+            ),
+            Self::VerifiedProjected {
+                step_properties,
+                refinements,
+                temporal,
+                fair,
+                behavior,
+                scope,
+                handlers,
+                generics,
+                ..
+            }
+            | Self::Refuted {
+                step_properties,
+                refinements,
+                temporal,
+                fair,
+                behavior,
+                scope,
+                handlers,
+                generics,
+                ..
+            } => (
+                step_properties,
+                refinements,
+                (temporal.as_ref(), fair.as_ref(), behavior.as_ref()),
+                (handlers, generics),
+                Some(scope),
+            ),
+            Self::AssumptionsChecked { .. }
+            | Self::AssumptionsRefuted { .. }
+            | Self::Unverified { .. } => return None,
+        };
+        let (temporal, fair, behavior) = decided;
+        Some(Claimed {
+            steps: steps.as_ref(),
+            refinements: refinements.as_deref(),
+            temporal,
+            fair,
+            behavior,
+            handlers: normal.0.is_some(),
+            generics: normal.1.is_some(),
+            scope,
+        })
+    }
+
+    /// The property that a refutation is about, if it is about one.
+    fn failing_property(&self) -> Option<&serde_json::Value> {
+        match self {
+            Self::Refuted { failure, .. } => failure.get("propertyFalse"),
+            _ => None,
+        }
+    }
+
+    /// Whether a refutation is about something that the engine was asked by itself: a property, or a
+    /// refinement whose spec states a fairness.
+    fn apart(&self) -> bool {
+        self.failing_property().is_some()
+            || matches!(
+                self,
+                Self::Refuted { fair: Some(_), .. } | Self::Refuted { behavior: Some(_), .. }
+            )
+    }
+
+    /// The refinements that the proof judges, by their place in the list. None if the conclusion says
+    /// nothing about them, or if there is none.
+    fn selected(&self) -> Option<Vec<usize>> {
+        let selected = self
+            .claimed()?
+            .refinements?
+            .iter()
+            .filter(|entry| entry.standing == Standing::Selected);
+        Some(selected.map(|entry| entry.index).collect())
+    }
+}
+
+impl Claimed<'_> {
+    fn omits(&self, setting: &str) -> bool {
+        self.scope.is_some_and(|scope| scope.omitted.iter().any(|(name, _)| name == setting))
+    }
+
+    /// What becomes of the fairness of each entry of `refines`, if the claim says so.
+    fn asked(&self) -> Option<&[Asked]> {
+        self.fair.map(|fair| &fair.requests[..]).or(self.behavior.map(|all| &all.requests[..]))
+    }
+}
+
+/// The Lean definitions that the theorem is stated in.
+#[derive(Deserialize, Serialize)]
+enum Semantics {
+    #[serde(rename = "v1.1")]
+    Current,
+}
+
+/// The distinct states that the engine may visit while it looks for a counterexample.
+const HUNT: u64 = 1 << 17;
+/// The most states that Lean may be asked to replay. The user can lower it but not raise it. Larger
+/// models need a proof that does not list their states.
+const LIMIT: u32 = 2_000;
+
+/// The limit in force when the user asks for `asked`.
+fn closure_limit(asked: Option<u32>) -> u32 {
+    asked.map_or(LIMIT, |asked| asked.min(LIMIT))
+}
+
+/// What the engine says about the states, the step properties and the refinements that it was asked
+/// about. It never decides a verdict, but it can withhold one.
+enum Answer {
+    Safe,
+    /// The states of a counterexample ([`named_state`]). If a step is wrong the last one is the target
+    /// of the step. If a check of it faults the last one is the source.
+    Unsafe(serde_json::Value),
+    /// Safe, with every state that the search kept ([`spock_engine::StateSet`], [`tagged`]). Under constraints
+    /// those are the states that they admit.
+    Closed(serde_json::Value),
+    /// More states than a replay may hold. Safe as far as the search went, or in full.
+    Large {
+        safe: bool,
+    },
+    /// The budget ran out, or something else ended the search.
+    Unknown,
+}
+
+/// A float on both wires to Lean: its width and its canonical bits. A JSON number would lose the width,
+/// the sign of a zero and some of the bits, and `spock check --json` writes those.
+fn float_wire(value: spock_ir::float::FloatVal) -> serde_json::Value {
+    json!([value.ty.bits(), value.bits])
+}
+
+/// A state of a trace, with names as `spock check --json` writes them, and [`float_wire`].
+fn named_state(program: &spock_ir::Program, state: &spock_engine::State) -> serde_json::Value {
+    named_fields(program, program.state_fields(), &state.fields)
+}
+
+fn named_fields(
+    program: &spock_ir::Program,
+    fields: &[spock_ir::Field],
+    values: &[Value],
+) -> serde_json::Value {
+    fields.iter().zip(values).map(|(f, v)| (f.name.clone(), named(program, v))).collect()
+}
+
+fn named(program: &spock_ir::Program, value: &Value) -> serde_json::Value {
+    let all = |values: &[Value]| values.iter().map(|v| named(program, v)).collect();
+    match value {
+        Value::Float(f) => float_wire(*f),
+        Value::Tuple(vs) | Value::Set(vs) | Value::Seq(vs) => all(vs),
+        Value::Map(pairs) => {
+            pairs.iter().map(|(k, v)| json!([named(program, k), named(program, v)])).collect()
+        }
+        Value::Struct(ty, vs) => match &program.def(*ty).kind {
+            TypeDefKind::Struct(fields) => named_fields(program, fields, vs),
+            _ => all(vs),
+        },
+        Value::Ctor(ty, index, vs) if !vs.is_empty() => match &program.def(*ty).kind {
+            TypeDefKind::Variant(ctors) => match ctors.get(*index as usize) {
+                Some(ctor) => {
+                    let payload = match vs.as_slice() {
+                        [one] if positional(&ctor.fields) => named(program, one),
+                        _ if positional(&ctor.fields) => all(vs),
+                        _ => named_fields(program, &ctor.fields, vs),
+                    };
+                    json!({ctor.name.as_str():payload})
+                }
+                // Lean has no reading of this and searches instead.
+                None => serde_json::Value::Null,
+            },
+            _ => all(vs),
+        },
+        other => spock_report::json::value_json(program, other),
+    }
+}
+
+/// A state of the engine's set, by the constructors of [`Value`], with [`float_wire`].
+fn tagged(value: &Value) -> serde_json::Value {
+    let all = |values: &[Value]| values.iter().map(tagged).collect::<Vec<_>>();
+    match value {
+        Value::Float(f) => json!({"Float":float_wire(*f)}),
+        Value::Struct(ty, vs) => json!({"Struct":[ty, all(vs)]}),
+        Value::Ctor(ty, index, vs) => json!({"Ctor":[ty, index, all(vs)]}),
+        Value::Tuple(vs) => json!({"Tuple":all(vs)}),
+        Value::Set(vs) => json!({"Set":all(vs)}),
+        Value::Seq(vs) => json!({"Seq":all(vs)}),
+        Value::Map(pairs) => {
+            json!({"Map":pairs.iter().map(|(k, v)| (tagged(k), tagged(v))).collect::<Vec<_>>()})
+        }
+        Value::Bool(_)
+        | Value::Int(_)
+        | Value::Atom(..)
+        | Value::BitVec(_)
+        | Value::Rational(_)
+        | Value::Char(_)
+        | Value::String(_) => json!(value),
+    }
+}
+
+/// A model as the engine reads it, with the entries of its `refines` and the checks made for each.
+struct Model {
+    program: spock_ir::Program,
+    requests: Vec<RefinementRequest>,
+}
+
+impl Model {
+    /// The step properties that the source lists. The front end adds one for every refinement.
+    fn listed(&self) -> Vec<spock_ir::FnId> {
+        let made = |f: &spock_ir::FnId| self.requests.iter().any(|r| r.step == *f);
+        self.program.model.step_properties.iter().copied().filter(|f| !made(f)).collect()
+    }
+
+    fn name(&self, f: spock_ir::FnId) -> &str {
+        &self.program.fns[f.index()].name
+    }
+
+    fn names(&self) -> Vec<&str> {
+        self.listed().into_iter().map(|f| self.name(f)).collect()
+    }
+
+    /// The entries of `refines`, in the order of the list.
+    fn entries(&self) -> Vec<Expected<'_>> {
+        self.requests
+            .iter()
+            .map(|r| Expected { spec: &r.target, map: self.name(r.map), fair: self.fair(r) })
+            .collect()
+    }
+
+    fn fair(&self, request: &RefinementRequest) -> bool {
+        !self.program.model.refinements[request.occurrence].fairness.is_empty()
+    }
+
+    /// The refinements that a proof may cover beside the states, by occurrence. The others are asked one by
+    /// one ([`attend`]).
+    fn coverable(&self) -> Vec<usize> {
+        self.requests.iter().filter(|r| !self.fair(r)).map(|r| r.occurrence).collect()
+    }
+
+    /// The model with the listed step properties and these refinements. Everything else that it asks
+    /// for is dropped, so it can't hide a failure that a claim is about. A refinement is checked on the
+    /// starts by a property, on the steps by a step property, and at each image by its entry.
+    fn asking(&self, covered: &[usize]) -> spock_ir::Program {
+        let mut program = self.program.clone();
+        let kept: Vec<&RefinementRequest> =
+            self.requests.iter().filter(|r| covered.contains(&r.occurrence)).collect();
+        let m = &mut program.model;
+        m.step_properties = self.listed();
+        m.step_properties.extend(kept.iter().map(|r| r.step));
+        m.properties =
+            kept.iter().map(|r| self.program.model.properties[r.init_property].clone()).collect();
+        m.refinements =
+            kept.iter().map(|r| self.program.model.refinements[r.occurrence].clone()).collect();
+        m.fairness.clear();
+        for r in &mut m.refinements {
+            r.fairness.clear();
+        }
+        program
+    }
+
+    /// The entries of `properties` as the source lists them, by their places in the lowered model. For every
+    /// refinement the front end adds one about its starts, and after it one for each fairness of the spec.
+    fn properties(&self) -> Vec<usize> {
+        let refinements = &self.program.model.refinements;
+        let made = |k: &usize| {
+            self.requests.iter().any(|r| {
+                let fair = refinements.get(r.occurrence).map_or(0, |r| r.fairness.len());
+                (r.init_property..=r.init_property + fair).contains(k)
+            })
+        };
+        (0..self.program.model.properties.len()).filter(|k| !made(k)).collect()
+    }
+
+    /// [`Model::asking`] with one property besides, under the fairness of the model.
+    fn asking_property(&self, covered: &[usize], property: usize) -> spock_ir::Program {
+        let mut program = self.asking(covered);
+        program.model.properties.push(self.program.model.properties[property].clone());
+        program.model.fairness.clone_from(&self.program.model.fairness);
+        program
+    }
+
+    /// [`Model::asking`] with one refinement besides whose spec states a fairness: its starts, its steps, and
+    /// every clause of the spec, under the fairness of the model.
+    fn asking_fair(&self, covered: &[usize], request: &RefinementRequest) -> spock_ir::Program {
+        let mut program = self.asking(covered);
+        let (whole, m) = (&self.program.model, &mut program.model);
+        let refinement = whole.refinements[request.occurrence].clone();
+        let made = request.init_property..=request.init_property + refinement.fairness.len();
+        m.step_properties.push(request.step);
+        m.properties.extend(whole.properties.get(made).unwrap_or_default().iter().cloned());
+        m.refinements.push(refinement);
+        m.fairness.clone_from(&whole.fairness);
+        program
+    }
+
+    fn bounded(&self) -> bool {
+        let m = &self.program.model;
+        !(m.constraints.is_empty() && m.step_constraints.is_empty() && m.symmetry.is_empty())
+    }
+}
+
+/// What the engine says of one property of a model whose states, steps and refinements are safe.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Word {
+    Holds,
+    Fails,
+    /// No fair behavior goes on from some state, so that it holds would say nothing. A behavior that breaks
+    /// it is found before that, and then it fails.
+    Unclosed,
+    /// The search ended otherwise: a predicate without a value, a form that the engine refuses, a budget.
+    Unknown,
+}
+
+/// The engine's word on each property in the order of the source. Like [`Answer`] it is no evidence: it
+/// chooses what Lean attempts, and withholds what Lean says against it.
+struct Heard {
+    words: Vec<Word>,
+    /// The behavior on which the first of those that fail does, with its place. A part about a single
+    /// state has no such behavior here, only the way to that state.
+    lasso: Option<(usize, Lasso)>,
+}
+
+impl Heard {
+    /// What Lean gets. A failure can be shown without the states, but nothing else can.
+    fn proposal(&self, closed: bool) -> Option<serde_json::Value> {
+        let worth = |word: &Word| match word {
+            Word::Holds => closed,
+            Word::Fails => closed || self.lasso.is_some(),
+            Word::Unclosed | Word::Unknown => false,
+        };
+        self.words.iter().any(worth).then(|| {
+            let mut said = json!({"answers":self.words});
+            if let Some((index, lasso)) = &self.lasso {
+                said["lasso"] = json!({"index":index,"states":lasso.states,"back":lasso.back});
+            }
+            said
+        })
+    }
+}
+
+/// Asks the engine about each property alone, so one that fails hides no other. None if the model has none,
+/// or if Lean has no meaning for them there. `covered` must be safe already: whatever fails is the property.
+fn listen(model: &Model, covered: &[usize]) -> Option<Heard> {
+    let properties = model.properties();
+    if properties.is_empty() || model.bounded() {
+        return None;
+    }
+    let options =
+        Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
+    let mut heard = Heard { words: Vec::new(), lasso: None };
+    for (index, property) in properties.into_iter().enumerate() {
+        let mut program = model.asking_property(covered, property);
+        let (mut word, lasso) = match program.model.properties.last() {
+            Some(asked) if linear(&asked.formula) => {
+                word(&program, &spock_engine::check(&program, &options).outcome)
+            }
+            _ => (Word::Unknown, None),
+        };
+        if word == Word::Holds {
+            word = goes_on(&mut program, &options);
+        }
+        if heard.lasso.is_none() && !heard.words.contains(&Word::Fails) {
+            heard.lasso = lasso.map(|lasso| (index, lasso));
+        }
+        heard.words.push(word);
+    }
+    Some(heard)
+}
+
+/// What becomes of a word that something holds once each state must have a fair behavior from it. The engine
+/// asks for one only if the last property needs a loop to fail. Whether there is one has nothing to do with the
+/// property, and "true again and again" needs a loop. The property itself within such a formula can make a
+/// product that takes forever.
+fn goes_on(program: &mut spock_ir::Program, options: &Options) -> Word {
+    if program.model.fairness.is_empty() {
+        return Word::Holds;
+    }
+    let Some(asked) = program.model.properties.last_mut() else { return Word::Unknown };
+    {
+        use spock_ir::Temporal::{Always, And, Eventually};
+        asked.formula = Always(Box::new(Eventually(Box::new(And(vec![])))));
+    }
+    match spock_engine::check(program, options).outcome {
+        Outcome::Ok => Word::Holds,
+        Outcome::Error { kind: ErrorKind::Fairness, .. } => Word::Unclosed,
+        _ => Word::Unknown,
+    }
+}
+
+/// The engine's word on one refinement whose spec states a fairness, by its occurrence. `safety` says that a
+/// start or a step is none of the spec. Otherwise one that fails does so on a behavior.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Attended {
+    occurrence: usize,
+    word: Word,
+    safety: bool,
+}
+
+/// Asks the engine about each of those alone, in the order of the source. None if there is none, or if Lean has
+/// no meaning for them there. As for [`listen`], `covered` must be safe already.
+fn attend(model: &Model, covered: &[usize]) -> Option<Vec<Attended>> {
+    let fair: Vec<_> = model.requests.iter().filter(|r| model.fair(r)).collect();
+    if fair.is_empty() || model.bounded() {
+        return None;
+    }
+    let options =
+        Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
+    let ask = |request: &&RefinementRequest| {
+        let mut program = model.asking_fair(covered, request);
+        let outcome = spock_engine::check(&program, &options).outcome;
+        let mut word = word(&program, &outcome).0;
+        if word == Word::Holds {
+            word = goes_on(&mut program, &options);
+        }
+        let safety = matches!(
+            outcome,
+            Outcome::PropertyViolated { .. }
+                | Outcome::TemporalViolated { ending: Ending::Prefix, .. }
+        );
+        Attended { occurrence: request.occurrence, word, safety }
+    };
+    Some(fair.iter().map(ask).collect())
+}
+
+/// Whether a formula is about one behavior at a time and its future. Lean has no meaning for the others.
+fn linear(formula: &spock_ir::Temporal) -> bool {
+    use spock_ir::Temporal::{Branch, Probability};
+    !matches!(formula, Branch(_) | Probability(..)) && !formula.contains_past()
+}
+
+/// What an outcome says of the one property that was added to a safe model. An ending is told by its kind and
+/// never by the length of its trace: a prefix and a branch are no behavior that ends in a loop.
+fn word(program: &spock_ir::Program, outcome: &Outcome) -> (Word, Option<Lasso>) {
+    match outcome {
+        Outcome::Ok => (Word::Holds, None),
+        Outcome::InvariantViolated { .. }
+        | Outcome::PropertyViolated { .. }
+        | Outcome::TemporalViolated { ending: Ending::Prefix, .. } => (Word::Fails, None),
+        Outcome::TemporalViolated { trace, ending, .. } => match lasso(program, trace, ending) {
+            Some(lasso) => (Word::Fails, Some(lasso)),
+            None => (Word::Unknown, None),
+        },
+        Outcome::Error { kind: ErrorKind::Fairness, .. } => (Word::Unclosed, None),
+        _ => (Word::Unknown, None),
+    }
+}
+
+/// The trace of the engine and its ending as they go to Lean. The step that closes the loop must end where
+/// the ending says.
+fn lasso(
+    program: &spock_ir::Program,
+    trace: &[spock_engine::State],
+    ending: &Ending,
+) -> Option<Lasso> {
+    let back = match ending {
+        Ending::Stutters => None,
+        Ending::Back { to, step } => {
+            let closes = trace.get(*to).is_some_and(|state| state.fields == step.fields);
+            if !closes || *to + 1 >= trace.len() {
+                return None;
+            }
+            Some(*to)
+        }
+        Ending::Prefix | Ending::Branch | Ending::Probability => return None,
+    };
+    let states: Vec<_> = trace.iter().map(|state| named_state(program, state)).collect();
+    (!states.is_empty()).then_some(Lasso { states, back })
+}
+
+/// Asks the engine for a counterexample to the invariants, the listed step properties or the
+/// `covered` refinements, and for the states it kept if there is none. One search answers both, unless
+/// a reduction is needed to finish it.
+fn hunt(model: &Model, covered: &[usize], limit: usize) -> Answer {
+    let limit = limit.min(LIMIT as usize);
+    let program = model.asking(covered);
+    let options =
+        Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
+    // Lean replays every state, so the engine may not skip those that a symmetry or a view
+    // makes equal.
+    let mut whole = program.clone();
+    whole.model.symmetry.clear();
+    whole.model.view = None;
+    let (report, states) = spock_engine::check_states(&whole, &options, limit);
+    match verdict(&whole, &report.outcome) {
+        Answer::Safe => match states {
+            Some(set) => Answer::Closed(json!({"constrained":set.constrained,
+                "nodes":set.nodes.iter().map(tagged).collect::<Vec<_>>()})),
+            None if report.distinct > limit as u64 => Answer::Large { safe: true },
+            None => Answer::Safe,
+        },
+        Answer::Unknown => {
+            let large = matches!(report.outcome, Outcome::Error { kind: ErrorKind::Budget, .. });
+            if large && whole.model == program.model {
+                return Answer::Large { safe: false };
+            }
+            // A symmetry or a view may finish the search. So may the ordinary check, which
+            // flattens fields, where this one stopped for another reason.
+            match verdict(&program, &spock_engine::check(&program, &options).outcome) {
+                Answer::Safe if large => Answer::Large { safe: true },
+                Answer::Unknown if large => Answer::Large { safe: false },
+                other => other,
+            }
+        }
+        other => other,
+    }
+}
+
+/// What an outcome says about a program that asks only for what a claim covers ([`Model::asking`]). A
+/// start that maps to no start of the spec is a prefix that no behavior mends. Every other ending is
+/// about whole behaviors, which no claim here is.
+fn verdict(program: &spock_ir::Program, outcome: &Outcome) -> Answer {
+    match outcome {
+        Outcome::Ok => Answer::Safe,
+        Outcome::InvariantViolated { trace, .. }
+        | Outcome::Deadlock { trace }
+        | Outcome::PropertyViolated { trace, .. }
+        | Outcome::TemporalViolated { trace, ending: Ending::Prefix, .. }
+        | Outcome::Error { trace, kind: ErrorKind::Undefined, .. } => Answer::Unsafe(
+            trace.iter().map(|state| json!({"state":named_state(program, state)})).collect(),
+        ),
+        _ => Answer::Unknown,
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Scope {
+    omitted: Vec<(String, usize)>,
+    constraints: Vec<(String, usize)>,
+    pending: Vec<(usize, Vec<String>, Vec<String>)>,
+}
+
+/// The source reader and the registry of symbolic hints, in this checkout.
+const FRONTEND: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../../../formal/experimental/f0/frontend");
+
+/// What the registry has for this very source and model: nothing, or the text and the model of a
+/// hint. Without a text the model's own invariants are the hint. It chooses which proof Lean
+/// attempts, never what the model means.
+struct Registered {
+    source: String,
+    hint: Option<(String, String)>,
+}
+
+/// The model of a hint in `v11_sym/templates`. The file itself has only predicates.
+const TEMPLATE: &str = "template";
+
+/// A template with the model that asks its predicates of `model`, as `v11_sym/prove.py` writes it. The
+/// first line of the file names them.
+fn instance(text: &str, model: &str) -> anyhow::Result<String> {
+    let invariants = text
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("// invariants: "))
+        .ok_or_else(|| anyhow::anyhow!("symbolic hint: the template names no invariants"))?;
+    Ok(format!(
+        "{text}\nmodel {TEMPLATE} {{\n    ..{model};\n    invariants = [{invariants}];\n}}\n"
+    ))
+}
+
+fn registered(source: &str, model: &str) -> anyhow::Result<Option<Registered>> {
+    let digest = format!("{:x}", Sha256::digest(source));
+    let table = std::fs::read_to_string(format!("{FRONTEND}/cli/symbolic.tsv"))?;
+    for row in table.lines().skip(1) {
+        let row: Vec<&str> = row.split('\t').collect();
+        let [of, _, _, name, hint, _, _] = row[..] else { anyhow::bail!("symbolic registry") };
+        if (of, name) == (digest.as_str(), model) {
+            let hint = match hint.split_once("::") {
+                Some((file, name)) => {
+                    let text = std::fs::read_to_string(format!("{FRONTEND}/v11_sym/{file}"))?;
+                    let text = if name == TEMPLATE { instance(&text, model)? } else { text };
+                    Some((text, name.to_owned()))
+                }
+                None => None,
+            };
+            return Ok(Some(Registered { source: digest, hint }));
+        }
+    }
+    Ok(None)
+}
+
+/// Loads the model as `spock check` does and gives what it says when it won't check it. Lean
+/// accepts some programs that the engine refuses, and those must not get a verdict.
+fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
+    let loaded = spock_types::load_entry(entry, Some(model), Constants::Bound).map_err(|all| {
+        let why = all.first().map_or("the model didn't load", |d| d.message.as_str());
+        anyhow::anyhow!("engine refused: {why}")
+    })?;
+    if let Some(why) = crate::suite::run::view_refusal(&loaded.program) {
+        anyhow::bail!("engine refused: {why}");
+    }
+    let (program, requests) = (loaded.program, loaded.refinement_requests);
+    // Each request is found by its indices from here on, so they must fit the lowered model.
+    let fits = |(i, r): (usize, &RefinementRequest)| {
+        let m = &program.model;
+        r.occurrence == i
+            && m.step_properties.contains(&r.step)
+            && m.refinements[i].map == r.map
+            && m.refinements[i].images == Some(r.images)
+            && m.properties.get(r.init_property).is_some_and(|p| p.span == r.span)
+    };
+    anyhow::ensure!(
+        requests.len() == program.model.refinements.len() && requests.iter().enumerate().all(fits),
+        "refinement inventory drift"
+    );
+    Ok(Model { program, requests })
+}
+
+/// Compiles the model and finds what the engine doesn't support. One state is enough for that,
+/// but `init` runs in full. A model that will not be searched is only compiled, so its starts may
+/// be too many to list. Any answer about the model itself is ignored here.
+fn admit(program: &spock_ir::Program, search: bool) -> anyhow::Result<()> {
+    let options =
+        Options { workers: 1, progress: false, max_distinct: Some(1), ..Options::default() };
+    let outcome = match search {
+        true => spock_engine::check(program, &options).outcome,
+        false => spock_engine::compiles(program, &options),
+    };
+    if let Outcome::Error { message, kind, .. } = outcome
+        && matches!(kind, ErrorKind::Internal | ErrorKind::Limit | ErrorKind::EmptyInit)
+    {
+        anyhow::bail!("engine refused: {message}");
+    }
+    Ok(())
+}
+
+/// What the engine says of a model that has only assumptions: the first that is not true, if there is one.
+/// Each is checked alone, because the engine doesn't say which is undefined. A constant without a value
+/// is no answer about an assumption, and neither is anything else that ends a check.
+fn assume(program: &spock_ir::Program) -> anyhow::Result<Option<Unmet>> {
+    let options = Options { workers: 1, progress: false, ..Options::default() };
+    let mut asked = program.clone();
+    let mut outcome = |assumptions| {
+        asked.model.assumptions = assumptions;
+        spock_engine::check(&asked, &options).outcome
+    };
+    match outcome(vec![]) {
+        Outcome::Ok => {}
+        Outcome::Error { message, .. } => anyhow::bail!("engine refused: {message}"),
+        _ => anyhow::bail!("engine refused: the model has states"),
+    }
+    for (index, assumption) in program.model.assumptions.iter().enumerate() {
+        match outcome(vec![*assumption]) {
+            Outcome::Ok => {}
+            Outcome::AssumptionViolated { .. } => return Ok(Some(Unmet::False(index))),
+            Outcome::Error { kind: ErrorKind::Undefined, trace, .. } if trace.is_empty() => {
+                return Ok(Some(Unmet::Undefined(index)));
+            }
+            Outcome::Error { message, .. } => anyhow::bail!("engine refused: {message}"),
+            _ => anyhow::bail!("engine refused: the model has states"),
+        }
+    }
+    Ok(None)
+}
+
+/// Whether Lean's result for a model without states may be given out: it lists every assumption that the
+/// engine reads, in order, it omits nothing without consent, and both say the same of the same entry.
+fn agreed(
+    result: &Disposition,
+    expected: &[&str],
+    found: Option<Unmet>,
+    consent: bool,
+) -> anyhow::Result<()> {
+    let (assumptions, omitted, failure) = match result {
+        Disposition::Unverified { .. } => return Ok(()),
+        Disposition::AssumptionsChecked { assumptions, omitted, .. } => {
+            (assumptions, omitted, None)
+        }
+        Disposition::AssumptionsRefuted { assumptions, omitted, failure, .. } => {
+            (assumptions, omitted, Some(*failure))
+        }
+        _ => anyhow::bail!("a claim about states for a model without any"),
+    };
+    let listed = !assumptions.is_empty()
+        && assumptions.len() == expected.len()
+        && assumptions.iter().zip(expected).enumerate().all(|(i, (entry, name))| {
+            entry.index == i
+                && entry.position == assumptions[0].position
+                && last(&entry.name) == last(name)
+        });
+    anyhow::ensure!(listed, "assumption drift");
+    anyhow::ensure!(omitted.is_empty() || consent, "projection drift");
+    anyhow::ensure!(
+        failure == found,
+        "engine disagrees: {}",
+        match found {
+            None => "it found every assumption true".to_owned(),
+            Some(Unmet::False(i)) => format!("it found assumption {i} false"),
+            Some(Unmet::Undefined(i)) => format!("it found assumption {i} undefined"),
+        }
+    );
+    Ok(())
+}
+
+/// Lean's answer to a request, with the digest of what was sent. A receipt has to name it.
+fn ask(request: &serde_json::Value) -> anyhow::Result<Reply> {
+    let request = serde_json::to_vec(request)?;
+    let mut child = Command::new("python3")
+        .args(["-I", "-B", &format!("{FRONTEND}/cli/check.py")])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().ok_or_else(|| anyhow::anyhow!("checker input"))?;
+    let sent = input.write_all(&request);
+    drop(input);
+    let output = child.wait_with_output()?;
+    sent?;
+    anyhow::ensure!(output.status.success(), "checker failed");
+    Reply::read(&output.stdout, format!("{:x}", Sha256::digest(&request)))
+}
+
+fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
+    // Reject any other explicitly requested behavior, including future CLI options.
+    let mut schema = Cli::command();
+    let parsed = schema.try_get_matches_from_mut(std::env::args_os())?;
+    let command = parsed.subcommand_matches("check").unwrap_or(&parsed);
+    let options =
+        schema.find_subcommand("check").ok_or_else(|| anyhow::anyhow!("missing check command"))?;
+    for arg in options.get_arguments() {
+        let id = arg.get_id();
+        if command.value_source(id.as_str()) == Some(ValueSource::CommandLine)
+            && !matches!(
+                id.as_str(),
+                "paths"
+                    | "model"
+                    | "experimental_source_certificate"
+                    | "experimental_allow_projection"
+                    | "experimental_source_limit"
+                    | "experimental_source_hint"
+            )
+        {
+            anyhow::bail!("incompatible option {id}");
+        }
+    }
+    let [path] = args.suite.paths.as_slice() else {
+        anyhow::bail!("one source file required");
+    };
+    let Some(model) = &args.suite.model else { anyhow::bail!("--model required") };
+    let Some(entry) = path.to_str() else { anyhow::bail!("expected UTF-8 path") };
+    let hint = match &args.experimental_source_hint {
+        Some(file) => serde_json::from_slice(&std::fs::read(file)?)
+            .map_err(|e| anyhow::anyhow!("hint rejected: {e}"))?,
+        None => serde_json::Value::Null,
+    };
+    anyhow::ensure!(
+        args.experimental_source_hint.is_none() || hint.is_object(),
+        "hint rejected: not an object"
+    );
+    let source = std::fs::read_to_string(path)?;
+    let root = SourceRoot::infer_on_disk(entry)?;
+    let read = load(Entry { path: entry, source: &source, root: &root, files: &Disk }, model)?;
+    // A model without states has nothing to search, and no answer about its assumptions is a refusal.
+    let stateless = read.program.model.assumptions_only;
+    anyhow::ensure!(!stateless || hint.is_null(), "hint rejected: a model without states");
+    let unmet = if stateless { assume(&read.program)? } else { None };
+    // A supplied hint comes first. No symbolic rule covers a step constraint.
+    let symbolic =
+        match !stateless && hint.is_null() && read.program.model.step_constraints.is_empty() {
+            true => registered(&source, model)?,
+            false => None,
+        };
+    if !stateless {
+        admit(&read.program, symbolic.is_none())?;
+    }
+    let ast = spock_syntax::parse(&source).map_err(|e| anyhow::anyhow!("{}", e.message))?;
+    let used = spock_types::used_files(&ast, entry, &root, &Disk)
+        .map_err(|e| anyhow::anyhow!("{}", e.message))?;
+    let mut files = vec![json!({"path":entry,"module":root.module_of(entry),"ast":ast})];
+    for (path, imported) in used {
+        files.push(json!({"path":path,"module":root.module_of(&path),"ast":imported}));
+    }
+    let models = spock_types::models(&ast);
+    anyhow::ensure!(models.contains(model), "unknown model");
+    // No translation results are supplied to the source reader.
+    let graph =
+        json!({"entry":entry,"root":root.dir_path(),"files":&files,"models":models,"lowered":{}});
+    if stateless {
+        let said = match unmet {
+            None => json!({"assumptions":"checked"}),
+            Some(Unmet::False(index)) => json!({"assumptions":"false","index":index}),
+            Some(Unmet::Undefined(index)) => json!({"assumptions":"undefined","index":index}),
+        };
+        let consent = args.experimental_allow_projection;
+        let reply = ask(&json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
+            "hint":null,"engine":said,"symbolic":null,"stateless":true}))?;
+        let expected: Vec<&str> =
+            read.program.model.assumptions.iter().map(|f| read.name(*f)).collect();
+        agreed(&reply.result, &expected, unmet, consent)?;
+        reply.attests()?;
+        return Ok(reply);
+    }
+    let symbolic = symbolic
+        .map(|found| -> anyhow::Result<_> {
+            let hinted = match found.hint {
+                None => serde_json::Value::Null,
+                // The hint is a model that is added to the source. The claim is about `graph` alone.
+                Some((text, name)) => {
+                    let ast = spock_syntax::parse(&format!("{source}\n{text}"))
+                        .map_err(|e| anyhow::anyhow!("symbolic hint: {}", e.message))?;
+                    let models = spock_types::models(&ast);
+                    anyhow::ensure!(models.contains(&name), "symbolic hint: unknown model");
+                    let mut hinted = graph.clone();
+                    hinted["files"][0]["ast"] = serde_json::to_value(ast)?;
+                    hinted["models"] = json!(models);
+                    hinted
+                }
+            };
+            Ok(json!({"source":found.source,"graph":hinted}))
+        })
+        .transpose()?;
+    let limit = closure_limit(args.experimental_source_limit);
+    // A symbolic proof is for a model that is too large to search. The engine then has no answer,
+    // which agrees with everything and proves nothing.
+    let answer = match symbolic {
+        Some(_) => Answer::Unknown,
+        None => hunt(&read, &read.coverable(), limit as usize),
+    };
+    // A property is judged only where nothing else fails, and so is a fairness. A hint proposes a claim about
+    // something else.
+    let (heard, attended) = match &answer {
+        Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true } if hint.is_null() => {
+            (listen(&read, &read.coverable()), attend(&read, &read.coverable()))
+        }
+        _ => (None, None),
+    };
+    let mut found = match &answer {
+        Answer::Unsafe(trace) => json!({"trace":trace}),
+        Answer::Closed(set) => json!({"certificate":set}),
+        Answer::Large { .. } => json!({"large":true}),
+        Answer::Safe | Answer::Unknown => serde_json::Value::Null,
+    };
+    let closed = matches!(answer, Answer::Closed(_));
+    if let Some(said) = heard.as_ref().and_then(|heard| heard.proposal(closed)) {
+        found["temporal"] = said;
+    }
+    if let Some(all) = &attended {
+        // Lean needs the states for these, and it looks for a behavior itself.
+        if closed && all.iter().any(|a| matches!(a.word, Word::Holds | Word::Fails)) {
+            found["fair"] = json!(all.iter().map(|a| a.word).collect::<Vec<_>>());
+        }
+    }
+    let request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
+        "limit":limit,"hint":hint,"engine":found,"symbolic":symbolic});
+    let reply = ask(&request)?;
+    let (result, sent) = (&reply.result, &reply.sent);
+    reply.attests()?;
+    // The engine's own reading of the model says whether it is constrained.
+    let m = &read.program.model;
+    let constrained = !m.constraints.is_empty() || !m.step_constraints.is_empty();
+    anyhow::ensure!(accounted(result, &read.names()), "step property drift");
+    anyhow::ensure!(inventoried(result, &read.entries()), "refinement drift");
+    complete(result, &reply.attested, &read)?;
+    if reply.attested.ranking.is_none() {
+        judged(result, &read, heard.as_ref(), sent)?;
+        fairly(result, &read, attended.as_deref(), sent)?;
+        behaves(result, &read, heard.as_ref(), attended.as_deref(), sent)?;
+    }
+    if let Some(imports) = &reply.attested.imports {
+        let paths: Vec<&str> =
+            files.iter().filter_map(|file: &serde_json::Value| file["path"].as_str()).collect();
+        anyhow::ensure!(sourced(result, imports, &paths), "import drift");
+    }
+    match result {
+        Disposition::VerifiedFull { .. } => {
+            anyhow::ensure!(!constrained, "constraint drift");
+        }
+        Disposition::VerifiedFullConstrained { scope, .. } => {
+            anyhow::ensure!(
+                scope.omitted.is_empty() && scope.pending.is_empty(),
+                "projection drift"
+            );
+            anyhow::ensure!(constrained && !scope.constraints.is_empty(), "constraint drift");
+        }
+        Disposition::VerifiedProjected { scope, .. } => {
+            anyhow::ensure!(constrained != scope.constraints.is_empty(), "constraint drift");
+            anyhow::ensure!(
+                args.experimental_allow_projection && !scope.omitted.is_empty(),
+                "projection drift"
+            );
+        }
+        Disposition::Refuted { scope, failure, states, .. } => {
+            anyhow::ensure!(constrained != scope.constraints.is_empty(), "constraint drift");
+            anyhow::ensure!(
+                args.experimental_allow_projection
+                    || (scope.omitted.is_empty() && scope.pending.is_empty()),
+                "projection drift"
+            );
+            anyhow::ensure!(!failure.is_null() && *states > 0, "empty counterexample");
+        }
+        Disposition::AssumptionsChecked { .. } | Disposition::AssumptionsRefuted { .. } => {
+            anyhow::bail!("a claim about no state for a model with states");
+        }
+        Disposition::Unverified { .. } => {}
+    }
+    if let Some(why) = contradiction(result, &same_scope(result, answer, &read, limit as usize)) {
+        anyhow::bail!("engine disagrees: {why}");
+    }
+    Ok(reply)
+}
+
+/// Whether a conclusion accounts for the settings that no older check here looks at. Each that the engine reads is
+/// listed as omitted, or a part of the conclusion is about it. So a claim that calls itself full, and is not, gets no
+/// further than this.
+fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow::Result<()> {
+    let Some(claimed) = result.claimed() else { return Ok(()) };
+    let m = &model.program.model;
+    let left = |setting: &str| claimed.omits(setting);
+    anyhow::ensure!(m.inductive.is_empty() || left("inductive"), "inductive scope drift");
+    let judged = claimed.temporal.is_some() || claimed.fair.is_some() || claimed.behavior.is_some();
+    anyhow::ensure!(
+        m.fairness.is_empty() || left("fairness") || judged || attested.ranking.is_some(),
+        "fairness scope drift"
+    );
+    match &attested.symmetry {
+        None => anyhow::ensure!(m.symmetry.is_empty() || left("symmetry"), "symmetry scope drift"),
+        Some(symmetry) => {
+            let [of] = m.symmetry[..] else { anyhow::bail!("symmetry drift") };
+            let counted = match result {
+                Disposition::Refuted { .. } => symmetry.states.is_none(),
+                Disposition::VerifiedFull { .. } | Disposition::VerifiedProjected { .. } => {
+                    symmetry.states.is_some_and(|states| states > 0)
+                }
+                _ => false,
+            };
+            let named = last(&model.program.types[of.index()].name) == last(&symmetry.of);
+            // The statement is about the states, so what is about the steps is open.
+            let bare = claimed.steps.is_none()
+                && claimed.refinements.is_none()
+                && !judged
+                && !claimed.handlers
+                && !claimed.generics
+                && attested.imports.is_none()
+                && attested.ranking.is_none();
+            anyhow::ensure!(counted && named && bare && !left("symmetry"), "symmetry drift");
+        }
+    }
+    let Some(ranking) = &attested.ranking else {
+        anyhow::ensure!(m.rankings.is_empty() || left("rankings"), "ranking scope drift");
+        return Ok(());
+    };
+    let entry = m.rankings.get(ranking.index);
+    let known = entry.is_some_and(|entry| last(&entry.property) == last(&ranking.property));
+    let listed = model.properties();
+    let alone = matches!(listed[..], [only]
+        if last(&m.properties[only].name) == last(&ranking.property));
+    let bare = claimed.steps.is_none()
+        && claimed.refinements.is_none()
+        && !judged
+        && !claimed.handlers
+        && !claimed.generics
+        && attested.imports.is_none();
+    let symbolic =
+        matches!(result, Disposition::VerifiedProjected { engine: Engine::Induction, .. });
+    anyhow::ensure!(known && bare && symbolic, "ranking drift");
+    // It covers the fairness that it uses, and the one property. Every other ranking stays open.
+    anyhow::ensure!(
+        !left("fairness")
+            && left("properties") != alone
+            && left("rankings") != (m.rankings.len() == 1),
+        "ranking scope drift"
+    );
+    Ok(())
+}
+
+/// Whether every place that a claim about a source with imports names has an origin, in a file that was sent.
+fn sourced(result: &Disposition, imports: &Imports, files: &[&str]) -> bool {
+    let Some(claimed) = result.claimed() else { return false };
+    let within = |position: usize| position < imports.origins.len();
+    let known = |file: &str| files.contains(&file);
+    let scope = claimed.scope.is_none_or(|scope| {
+        scope.omitted.iter().chain(&scope.constraints).all(|(_, at)| within(*at))
+            && scope.pending.iter().all(|(at, _, _)| within(*at))
+    });
+    let entries =
+        claimed.refinements.unwrap_or_default().iter().all(|entry| within(entry.position));
+    let clauses = claimed.behavior.is_none_or(|all| {
+        all.properties.iter().all(|x| within(x.position))
+            && all.requests.iter().all(|x| within(x.position))
+            && all.fairness.iter().all(|x| within(x.position))
+            && all.vacant.iter().chain(&all.views).all(|x| within(x.position))
+    });
+    !imports.origins.is_empty()
+        && scope
+        && entries
+        && clauses
+        && claimed.steps.is_none_or(|steps| within(steps.position))
+        && imports.items.iter().all(|item| known(&item.file))
+        && imports.origins.iter().all(|origin| match origin {
+            Origin::Entry { file, .. } | Origin::Given { file, .. } => known(file),
+            Origin::Value(at) => known(&at.file),
+        })
+}
+
+/// The engine's answer about the refinements that the proof judges. Lean may have no meaning for one that
+/// the engine checked first, and then the engine is asked again without it. A claim that says nothing about
+/// the refinements gets the first answer, so a failure of one still withholds it.
+fn same_scope(result: &Disposition, answer: Answer, model: &Model, limit: usize) -> Answer {
+    match result.selected() {
+        Some(judged) if judged != model.coverable() => hunt(model, &judged, limit),
+        _ => answer,
+    }
+}
+
+/// Whether a conclusion names the step properties that the engine reads, or lists them as omitted. Lean
+/// names a function without its type. An empty setting is one that the engine does not see.
+fn accounted(result: &Disposition, expected: &[&str]) -> bool {
+    let Some(claimed) = result.claimed() else { return true };
+    let (covered, omitted) = (claimed.steps, claimed.omits("step_properties"));
+    // A step can only fail in a listed place of a covered setting.
+    let failing = match result {
+        Disposition::Refuted { failure, .. } => {
+            failure.get("stepPropertyFalse").or_else(|| failure.get("stepPropertyFault"))
+        }
+        _ => None,
+    };
+    let placed = failing.is_none_or(|step| {
+        let slot = step["slot"].as_u64().and_then(|slot| usize::try_from(slot).ok());
+        covered.zip(slot).is_some_and(|(steps, slot)| slot < steps.names.len())
+    });
+    if !placed {
+        return false;
+    }
+    match covered {
+        Some(steps) => {
+            !omitted
+                && steps.names.len() == expected.len()
+                && steps
+                    .names
+                    .iter()
+                    .zip(expected)
+                    .all(|(name, full)| full.rsplit("::").next() == name.rsplit("::").next())
+        }
+        None => omitted || expected.is_empty(),
+    }
+}
+
+/// An entry of `refines` as the engine reads it: its spec, its map, and whether the spec is fair.
+struct Expected<'a> {
+    spec: &'a str,
+    map: &'a str,
+    fair: bool,
+}
+
+/// The last name of a path. Lean writes the module of a spec before a `#`.
+fn last(path: &str) -> &str {
+    path.rsplit(['#', ':']).next().unwrap_or(path)
+}
+
+/// Whether a conclusion says what became of every entry of `refines`, in the order of the list, and
+/// its scope lists as pending the ones that it does not decide and no others.
+fn inventoried(result: &Disposition, expected: &[Expected<'_>]) -> bool {
+    let Some(claimed) = result.claimed() else { return true };
+    let omitted = claimed.omits("refines");
+    let pending = claimed.scope.map_or(&[][..], |scope| scope.pending.as_slice());
+    let failing = match result {
+        Disposition::Refuted { failure, .. } => {
+            failure.get("refinementStart").or_else(|| failure.get("refinementStep"))
+        }
+        _ => None,
+    };
+    let Some(entries) = claimed.refinements else {
+        // An older statement judges none, and says so.
+        return failing.is_none()
+            && pending.len() == expected.len()
+            && omitted != expected.is_empty();
+    };
+    let named =
+        |path: &[String], name: &str| path.last().is_some_and(|found| last(found) == last(name));
+    let known = entries.len() == expected.len()
+        && entries.iter().zip(expected).enumerate().all(|(i, (entry, read))| {
+            entry.index == i
+                && entry.position == entries[0].position
+                && named(&entry.spec, read.spec)
+                && named(&entry.map, read.map)
+                && match entry.standing {
+                    Standing::Selected => !read.fair,
+                    Standing::Fair => read.fair,
+                    Standing::Unsupported(_) => true,
+                    // Only a symbolic proof asks for none, and it has the older statement.
+                    Standing::Unasked => false,
+                }
+        });
+    // A safe model decides all that were selected. A counterexample decides at most the one that fails. What
+    // becomes of a fair one is what [`fairly`] checks.
+    let settled = |entry: &Refinement| {
+        claimed
+            .asked()
+            .and_then(|requests| requests.get(entry.index))
+            .is_some_and(|asked| !asked.open)
+    };
+    let decided = |entry: &Refinement| {
+        (entry.standing == Standing::Selected || entry.standing == Standing::Fair && settled(entry))
+            && match (result, failing) {
+                (Disposition::Refuted { .. }, None) if entry.standing == Standing::Fair => true,
+                (Disposition::Refuted { .. }, None) => false,
+                (_, None) => true,
+                (_, Some(at)) => *at == json!({"position":entry.position,"index":entry.index}),
+            }
+    };
+    let open: Vec<&Refinement> = entries.iter().filter(|entry| entry.open).collect();
+    known
+        && entries.iter().all(|entry| entry.open != decided(entry))
+        && (failing.is_none() || open.len() + 1 == entries.len())
+        && omitted != open.is_empty()
+        && pending.len() == open.len()
+        && open.iter().zip(pending).all(|(e, (position, spec, map))| {
+            (e.position, &e.spec, &e.map) == (*position, spec, map)
+        })
+}
+
+/// Whether what a conclusion says of the properties may be given out. It is about this very request, it lists
+/// every entry of the source in order, and its scope omits `properties` and `fairness` exactly as long as
+/// something about them is open. Then the engine's word on each decided one has to be the same, and so has
+/// the behavior on which one fails, if the engine has shown one.
+fn judged(
+    result: &Disposition,
+    model: &Model,
+    heard: Option<&Heard>,
+    sent: &str,
+) -> anyhow::Result<()> {
+    let Some(claimed) = result.claimed() else { return Ok(()) };
+    let failing = result.failing_property();
+    let omitted = claimed.omits("properties");
+    let Some(temporal) = claimed.temporal else {
+        // An older statement judges none, and says so.
+        let silent = failing.is_none() && (omitted || model.properties().is_empty());
+        // [`behaves`] has the newer one.
+        anyhow::ensure!(silent || claimed.behavior.is_some(), "property drift");
+        return Ok(());
+    };
+    anyhow::ensure!(temporal.request == sent, "stale temporal receipt");
+    let Some(heard) = heard else { anyhow::bail!("property drift") };
+    let entries = &temporal.properties;
+    let listed = entries.len() == heard.words.len()
+        && entries.iter().enumerate().all(|(i, entry)| {
+            entry.index == i
+                && entry.position == entries[0].position
+                && (entry.open || entry.standing == Judging::Selected)
+        });
+    let decided: Vec<&Property> = entries.iter().filter(|entry| !entry.open).collect();
+    anyhow::ensure!(listed && !decided.is_empty(), "property drift");
+    let open = decided.len() < entries.len();
+    let pending = claimed.scope.is_some_and(|scope| !scope.pending.is_empty());
+    let unfair = claimed.omits("fairness");
+    let fair = !model.program.model.fairness.is_empty();
+    anyhow::ensure!(
+        omitted == open && if open || pending { unfair || !fair } else { !unfair },
+        "property scope drift"
+    );
+    let Disposition::Refuted { states, .. } = result else {
+        anyhow::ensure!(temporal.lasso.is_none(), "lasso drift");
+        for entry in decided {
+            anyhow::ensure!(
+                heard.words[entry.index] == Word::Holds,
+                "engine disagrees: it does not find that property {} holds",
+                entry.index
+            );
+        }
+        return Ok(());
+    };
+    let [entry] = decided[..] else { anyhow::bail!("property drift") };
+    let named = json!({"position":entry.position,"index":entry.index});
+    anyhow::ensure!(failing == Some(&named), "property drift");
+    anyhow::ensure!(
+        heard.words[entry.index] == Word::Fails,
+        "engine disagrees: it does not find that property {} fails",
+        entry.index
+    );
+    let Some(lasso) = &temporal.lasso else { anyhow::bail!("lasso drift") };
+    let shaped = lasso.states.len() == *states
+        && lasso.back.is_none_or(|to| to.checked_add(1).is_some_and(|next| next < *states));
+    let same = match &heard.lasso {
+        Some((index, shown)) if *index == entry.index => shown == lasso,
+        _ => true,
+    };
+    anyhow::ensure!(shaped && same, "lasso drift");
+    Ok(())
+}
+
+/// Whether what a conclusion says of the refinements whose specs state a fairness may be given out. It is about
+/// this very request, it lists every entry of `refines` in order, and the engine's word on each decided one has to
+/// be the same: that it holds, that a start or a step is none of the spec, or that a clause fails on a behavior. The
+/// scope omits `fairness` as long as something that is about it is open.
+fn fairly(
+    result: &Disposition,
+    model: &Model,
+    attended: Option<&[Attended]>,
+    sent: &str,
+) -> anyhow::Result<()> {
+    let Some(claimed) = result.claimed() else { return Ok(()) };
+    let failure = match result {
+        Disposition::Refuted { failure, states, .. } => Some((failure, *states)),
+        _ => None,
+    };
+    let clause = failure.and_then(|(failure, _)| failure.get("fairnessFalse"));
+    let Some(fair) = claimed.fair else {
+        // An older statement judges none. [`inventoried`] finds them pending.
+        anyhow::ensure!(clause.is_none() || claimed.behavior.is_some(), "fairness drift");
+        return Ok(());
+    };
+    anyhow::ensure!(fair.request == sent, "stale fairness receipt");
+    let (Some(attended), Some(entries)) = (attended, claimed.refinements) else {
+        anyhow::bail!("fairness drift")
+    };
+    let listed = fair.requests.len() == model.requests.len()
+        && fair.requests.len() == entries.len()
+        && fair.requests.iter().zip(entries).zip(&model.requests).enumerate().all(
+            |(i, ((asked, entry), request))| {
+                let selected =
+                    matches!(&asked.standing, Owed::Selected(goals) if !goals.is_empty());
+                asked.index == i
+                    && (asked.position, asked.open) == (entry.position, entry.open)
+                    && (asked.standing == Owed::Plain) != model.fair(request)
+                    && (asked.open || asked.standing == Owed::Plain || selected)
+            },
+        );
+    let decided: Vec<(&Asked, &Attended)> = attended
+        .iter()
+        .filter_map(|a| Some((fair.requests.get(a.occurrence)?, a)))
+        .filter(|(asked, _)| !asked.open)
+        .collect();
+    anyhow::ensure!(listed && !decided.is_empty(), "fairness drift");
+    let pending = claimed.scope.is_some_and(|scope| !scope.pending.is_empty());
+    let covered = (failure.is_none() || clause.is_some())
+        && !pending
+        && !claimed.omits("properties")
+        && fair.vacant.is_empty();
+    let unfair = claimed.omits("fairness");
+    anyhow::ensure!(
+        if covered { !unfair } else { unfair || model.program.model.fairness.is_empty() },
+        "fairness scope drift"
+    );
+    let Some((failure, states)) = failure else {
+        anyhow::ensure!(fair.lasso.is_none(), "lasso drift");
+        for (asked, said) in decided {
+            anyhow::ensure!(
+                said.word == Word::Holds,
+                "engine disagrees: it does not find that refinement {} holds",
+                asked.index
+            );
+        }
+        return Ok(());
+    };
+    let [(asked, said)] = decided[..] else { anyhow::bail!("fairness drift") };
+    let place = json!({"position":asked.position,"index":asked.index});
+    let named = match clause {
+        Some(clause) => {
+            let Owed::Selected(goals) = &asked.standing else { anyhow::bail!("fairness drift") };
+            let at = clause["clause"].as_u64().and_then(|at| usize::try_from(at).ok());
+            at.is_some_and(|at| at < goals.len())
+                && *clause
+                    == json!({"position":asked.position,"index":asked.index,"clause":clause["clause"]})
+        }
+        None => [failure.get("refinementStart"), failure.get("refinementStep")]
+            .into_iter()
+            .flatten()
+            .any(|at| *at == place),
+    };
+    anyhow::ensure!(named, "fairness drift");
+    anyhow::ensure!(
+        said.word == Word::Fails && said.safety == clause.is_none(),
+        "engine disagrees: it does not find that refinement {} fails so",
+        asked.index
+    );
+    let shaped = match (&fair.lasso, clause) {
+        (Some(lasso), Some(_)) => {
+            lasso.states.len() == states
+                && lasso.back.is_none_or(|to| to.checked_add(1).is_some_and(|next| next < states))
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    anyhow::ensure!(shaped, "lasso drift");
+    Ok(())
+}
+
+/// The same as [`judged`] and [`fairly`] for a conclusion by the one reading of the fairness, which has an entry for
+/// every property and for every request. Nothing holds beside something that fails, and the engine has the same word
+/// on whatever is decided.
+fn behaves(
+    result: &Disposition,
+    model: &Model,
+    heard: Option<&Heard>,
+    attended: Option<&[Attended]>,
+    sent: &str,
+) -> anyhow::Result<()> {
+    let Some(claimed) = result.claimed() else { return Ok(()) };
+    let Some(all) = claimed.behavior else { return Ok(()) };
+    anyhow::ensure!(all.request == sent, "stale fairness receipt");
+    anyhow::ensure!(claimed.temporal.is_none() && claimed.fair.is_none(), "fairness drift");
+    // Without any request there is no list of them. The lengths below notice one that is missing.
+    let entries = claimed.refinements.unwrap_or_default();
+    let properties = all.properties.len() == model.properties().len()
+        && all.properties.iter().enumerate().all(|(i, entry)| {
+            entry.index == i
+                && entry.position == all.properties[0].position
+                && (entry.open || entry.standing == Judging::Selected)
+        });
+    let requests = all.requests.len() == model.requests.len()
+        && all.requests.len() == entries.len()
+        && all.requests.iter().zip(entries).zip(&model.requests).enumerate().all(
+            |(i, ((asked, entry), request))| {
+                let selected =
+                    matches!(&asked.standing, Owed::Selected(goals) if !goals.is_empty());
+                asked.index == i
+                    && (asked.position, asked.open) == (entry.position, entry.open)
+                    && (asked.standing == Owed::Plain) != model.fair(request)
+                    && (asked.open || asked.standing == Owed::Plain || selected)
+            },
+        );
+    anyhow::ensure!(properties, "property drift");
+    anyhow::ensure!(requests, "fairness drift");
+    let words = heard.map(|heard| &heard.words[..]).unwrap_or_default();
+    let held: Vec<(&Property, Word)> = all
+        .properties
+        .iter()
+        .filter(|entry| !entry.open)
+        .map(|entry| (entry, words.get(entry.index).copied().unwrap_or(Word::Unknown)))
+        .collect();
+    let kept: Vec<(&Asked, Option<&Attended>)> = all
+        .requests
+        .iter()
+        .filter(|asked| !asked.open && asked.standing != Owed::Plain)
+        .map(|asked| {
+            (asked, attended.unwrap_or_default().iter().find(|a| a.occurrence == asked.index))
+        })
+        .collect();
+    anyhow::ensure!(!held.is_empty() || !kept.is_empty(), "fairness drift");
+    let failure = match result {
+        Disposition::Refuted { failure, states, .. } => Some((failure, *states)),
+        _ => None,
+    };
+    let clause = failure.and_then(|(failure, _)| failure.get("fairnessFalse"));
+    let failing = result.failing_property();
+    let open = held.len() < all.properties.len();
+    let pending = claimed.scope.is_some_and(|scope| !scope.pending.is_empty());
+    let about = failure.is_none() || clause.is_some() || failing.is_some();
+    let covered = about && !open && !pending && all.vacant.is_empty();
+    let fair = !model.program.model.fairness.is_empty();
+    let unfair = claimed.omits("fairness");
+    anyhow::ensure!(
+        claimed.omits("properties") == open && if covered { !unfair } else { unfair || !fair },
+        "fairness scope drift"
+    );
+    let Some((failure, states)) = failure else {
+        anyhow::ensure!(all.lasso.is_none(), "lasso drift");
+        for (entry, word) in held {
+            anyhow::ensure!(
+                word == Word::Holds,
+                "engine disagrees: it does not find that property {} holds",
+                entry.index
+            );
+        }
+        for (asked, said) in kept {
+            anyhow::ensure!(
+                said.is_some_and(|said| said.word == Word::Holds),
+                "engine disagrees: it does not find that refinement {} holds",
+                asked.index
+            );
+        }
+        return Ok(());
+    };
+    let looped = match (&held[..], &kept[..]) {
+        ([(entry, word)], []) => {
+            let place = json!({"position":entry.position,"index":entry.index});
+            anyhow::ensure!(failing == Some(&place), "property drift");
+            anyhow::ensure!(
+                *word == Word::Fails,
+                "engine disagrees: it does not find that property {} fails",
+                entry.index
+            );
+            true
+        }
+        ([], [(asked, said)]) => {
+            let place = json!({"position":asked.position,"index":asked.index});
+            let named = match clause {
+                Some(clause) => {
+                    let Owed::Selected(goals) = &asked.standing else {
+                        anyhow::bail!("fairness drift")
+                    };
+                    let at = clause["clause"].as_u64().and_then(|at| usize::try_from(at).ok());
+                    at.is_some_and(|at| at < goals.len())
+                        && *clause
+                            == json!({"position":asked.position,"index":asked.index,"clause":clause["clause"]})
+                }
+                None => [failure.get("refinementStart"), failure.get("refinementStep")]
+                    .into_iter()
+                    .flatten()
+                    .any(|at| *at == place),
+            };
+            anyhow::ensure!(named, "fairness drift");
+            anyhow::ensure!(
+                said.is_some_and(|said| said.word == Word::Fails && said.safety == clause.is_none()),
+                "engine disagrees: it does not find that refinement {} fails so",
+                asked.index
+            );
+            clause.is_some()
+        }
+        _ => anyhow::bail!("fairness drift"),
+    };
+    let shaped = match (&all.lasso, looped) {
+        (Some(lasso), true) => {
+            lasso.states.len() == states
+                && lasso.back.is_none_or(|to| to.checked_add(1).is_some_and(|next| next < states))
+        }
+        (None, false) => true,
+        _ => false,
+    };
+    anyhow::ensure!(shaped, "lasso drift");
+    Ok(())
+}
+
+/// Two readings of one model that contradict each other support no verdict. That includes a claim that
+/// leaves the step properties out when the engine finds a step that breaks one.
+fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> {
+    match (result, answer) {
+        // The caller withholds a claim about assumptions here, whatever the engine says.
+        (
+            Disposition::Unverified { .. }
+            | Disposition::AssumptionsChecked { .. }
+            | Disposition::AssumptionsRefuted { .. },
+            _,
+        )
+        | (_, Answer::Unknown | Answer::Large { safe: false }) => None,
+        // [`judged`] and [`fairly`] compare these. That the states are safe says nothing against them.
+        (Disposition::Refuted { .. }, _) if result.apart() => None,
+        (
+            Disposition::Refuted { .. },
+            Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true },
+        ) => Some("it found no violation"),
+        (Disposition::Refuted { .. }, Answer::Unsafe(_)) => None,
+        (_, Answer::Unsafe(_)) => Some("it found a violation"),
+        (_, Answer::Safe | Answer::Closed(_) | Answer::Large { safe: true }) => None,
+    }
+}
+
+pub(super) fn run(args: &CheckArgs) -> ExitCode {
+    let reply = check(args).unwrap_or_else(|err| Reply {
+        result: Disposition::Unverified { reason: err.to_string(), scope: None },
+        attested: Attested::default(),
+        sent: String::new(),
+    });
+    let code = match &reply.result {
+        Disposition::VerifiedFull { .. }
+        | Disposition::VerifiedFullConstrained { .. }
+        | Disposition::VerifiedProjected { .. }
+        | Disposition::AssumptionsChecked { .. } => 0,
+        Disposition::Refuted { .. } | Disposition::AssumptionsRefuted { .. } => 1,
+        Disposition::Unverified { .. } => 15,
+    };
+    let mut result = json!(reply.result);
+    if let (Some(result), serde_json::Value::Object(beside)) =
+        (result.as_object_mut(), json!(reply.attested))
+    {
+        result.extend(beside);
+    }
+    println!(
+        "{}",
+        json!({"experimental":true,"unsigned":true,"model":args.suite.model,"result":result})
+    );
+    ExitCode::from(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scope() -> Scope {
+        Scope { omitted: vec![], constraints: vec![], pending: vec![] }
+    }
+
+    fn program(source: &str, model: &str) -> Model {
+        at(&format!("spock/specs/{source}"), model)
+    }
+
+    /// A model of the Lean controls.
+    fn control(source: &str, model: &str) -> Model {
+        at(&format!("formal/experimental/f0/frontend/{source}"), model)
+    }
+
+    /// A model of a file, named from the repository root.
+    fn at(source: &str, model: &str) -> Model {
+        let path = format!("{}/../../../{source}.spock", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let root = SourceRoot::infer_on_disk(&path).unwrap();
+        ready(Entry { path: &path, source: &text, root: &root, files: &Disk }, model)
+    }
+
+    fn ready(entry: Entry<'_>, model: &str) -> Model {
+        let program = load(entry, model).unwrap();
+        admit(&program.program, true).unwrap();
+        program
+    }
+
+    /// Everything that a proof may cover, as `check` asks for it.
+    fn search(model: &Model, limit: usize) -> Answer {
+        hunt(model, &model.coverable(), limit)
+    }
+
+    /// One field of every state of a counterexample.
+    fn trace(answer: Answer, field: &str) -> Vec<serde_json::Value> {
+        match answer {
+            Answer::Unsafe(states) => {
+                states.as_array().unwrap().iter().map(|s| s["state"][field].clone()).collect()
+            }
+            _ => panic!("expected a counterexample"),
+        }
+    }
+
+    fn states(answer: Answer) -> usize {
+        match answer {
+            Answer::Closed(set) => set["nodes"].as_array().unwrap().len(),
+            _ => panic!("expected every state"),
+        }
+    }
+
+    fn constrained(answer: &Answer) -> bool {
+        match answer {
+            Answer::Closed(set) => set["constrained"].as_bool().unwrap(),
+            _ => panic!("expected every state"),
+        }
+    }
+
+    #[test]
+    fn the_exported_set_is_the_whole_reachable_set() {
+        let plain = program("two_phase", "three_rms");
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        let distinct = spock_engine::check(&plain.program, &options).distinct;
+        assert_eq!(states(search(&plain, LIMIT as usize)) as u64, distinct);
+
+        // Under a symmetry the check keeps one state of each class. The export keeps them all.
+        let reduced = program("voting", "three_acceptors");
+        assert!(!reduced.program.model.symmetry.is_empty());
+        let classes = spock_engine::check(&reduced.program, &options).distinct;
+        assert_eq!(states(search(&reduced, LIMIT as usize)), 599);
+        assert!(classes < 599, "{classes}");
+    }
+
+    #[test]
+    fn a_set_says_whether_it_is_constrained_and_none_is_exported_past_the_limit() {
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        for (source, model, bounded) in
+            [("two_phase", "three_rms", false), ("find_highest", "mc", true)]
+        {
+            let program = program(source, model);
+            assert_eq!(!program.program.model.constraints.is_empty(), bounded, "{source}");
+            let answer = search(&program, LIMIT as usize);
+            assert_eq!(constrained(&answer), bounded, "{source}");
+            let all = states(answer);
+            assert_eq!(
+                all as u64,
+                spock_engine::check(&program.program, &options).distinct,
+                "{source}"
+            );
+            assert_eq!(states(search(&program, all)), all, "{source}");
+            assert!(matches!(search(&program, all - 1), Answer::Large { safe: true }), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_step_that_breaks_a_listed_property_is_a_counterexample() {
+        for (source, model, length) in [
+            ("spock/examples/seat_reservations", "booking_overwritten", 3),
+            ("spock/specs/history_idioms", "ship_held_step", 5),
+        ] {
+            let program = at(source, model);
+            assert!(!program.listed().is_empty(), "{model}");
+            let Answer::Unsafe(found) = search(&program, LIMIT as usize) else {
+                panic!("{model}: expected a counterexample");
+            };
+            assert_eq!(found.as_array().unwrap().len(), length, "{model}");
+        }
+        // The same machine without the bad step hands over its states.
+        assert_eq!(
+            states(search(
+                &at("spock/examples/seat_reservations", "first_booking_wins"),
+                usize::MAX
+            )),
+            9
+        );
+        // An empty setting asks for nothing, and an invariant that fails comes first.
+        assert_eq!(states(search(&control("v11/controls/step_props", "empty"), usize::MAX)), 5);
+        let broken = control("v11/controls/step_props", "bad_source");
+        assert_eq!(trace(search(&broken, usize::MAX), "x"), [0, 1]);
+    }
+
+    #[test]
+    fn a_false_property_gives_the_whole_step_and_a_faulting_one_only_its_source() {
+        for (model, states) in
+            [("false_first", vec![0, 3, 4]), ("faulting", vec![0, 3]), ("fault_first", vec![0, 3])]
+        {
+            let program = control("v11/controls/step_props", model);
+            assert_eq!(trace(search(&program, usize::MAX), "x"), states, "{model}");
+        }
+    }
+
+    /// A control of the refinement maps. The states are 0 to 4.
+    fn refining(model: &str) -> Model {
+        control("v11/controls/refine/low", model)
+    }
+
+    #[test]
+    fn a_request_is_known_by_its_occurrence_and_not_by_its_label() {
+        for (model, count) in [("none", 0), ("capped", 1), ("twice", 2), ("renamed", 2)] {
+            let read = refining(model);
+            assert_eq!(read.requests.len(), count, "{model}");
+            assert!(read.names().is_empty(), "{model}");
+            assert_eq!(read.coverable(), (0..count).collect::<Vec<_>>(), "{model}");
+            // Each has a property, a step property and an image check of its own, equal entries too.
+            let all: Vec<usize> = (0..count).collect();
+            let asked = read.asking(&all);
+            let m = &asked.model;
+            assert_eq!(
+                [m.properties.len(), m.step_properties.len(), m.refinements.len()],
+                [count; 3],
+                "{model}"
+            );
+        }
+        // A listed property stays when no request does.
+        let read = refining("property_holds");
+        assert_eq!(read.names(), ["State::rises"]);
+        let asked = read.asking(&[]);
+        let m = &asked.model;
+        assert_eq!(m.step_properties, read.listed());
+        assert!(m.properties.is_empty() && m.refinements.is_empty());
+    }
+
+    #[test]
+    fn a_step_that_a_spec_does_not_have_is_a_counterexample() {
+        for (model, states) in [
+            ("illegal", vec![0, 1, 2, 3, 4]),
+            ("second", vec![0, 1, 2, 3, 4]),
+            ("twice_illegal", vec![0, 1, 2, 3, 4]),
+            ("shared", vec![0, 2, 4]),
+            ("excluded_step", vec![0, 1, 2, 3, 4]),
+            ("excluded_step_by_step", vec![0, 1, 2, 3, 4]),
+            ("early", vec![0, 1, 2]),
+        ] {
+            assert_eq!(trace(search(&refining(model), usize::MAX), "x"), states, "{model}");
+        }
+        for model in ["capped", "stutters", "twice", "renamed", "no_fairness", "property_holds"] {
+            let read = refining(model);
+            let answer =
+                hunt(&read, if model == "property_holds" { &[] } else { &[0] }, usize::MAX);
+            assert_eq!(states(answer), 5, "{model}");
+        }
+    }
+
+    #[test]
+    fn a_start_that_is_none_of_the_spec_is_a_counterexample() {
+        assert_eq!(trace(search(&refining("bad_start"), usize::MAX), "x"), [1]);
+        // A constraint excludes this one, which the spec says nothing about.
+        assert_eq!(trace(search(&refining("excluded_start"), usize::MAX), "x"), [9]);
+        assert_eq!(states(hunt(&refining("bad_start"), &[], usize::MAX)), 4);
+    }
+
+    #[test]
+    fn only_a_prefix_is_a_counterexample_to_a_temporal_check() {
+        let read = refining("bad_start");
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        let Outcome::TemporalViolated { name, trace, ending } =
+            spock_engine::check(&read.program, &options).outcome
+        else {
+            panic!("expected a temporal violation");
+        };
+        assert!(matches!(ending, Ending::Prefix));
+        let ends =
+            |ending| Outcome::TemporalViolated { name: name.clone(), trace: trace.clone(), ending };
+        assert!(matches!(verdict(&read.program, &ends(Ending::Prefix)), Answer::Unsafe(_)));
+        for other in [Ending::Stutters, Ending::Back { to: 0, step: trace[0].clone() }] {
+            assert!(matches!(verdict(&read.program, &ends(other)), Answer::Unknown));
+        }
+    }
+
+    #[test]
+    fn a_map_or_a_spec_without_a_value_is_no_safe_answer() {
+        for model in ["undefined", "undefined_outside", "faulting_outside", "faulting_start"] {
+            let read = refining(model);
+            assert!(matches!(search(&read, usize::MAX), Answer::Unsafe(_)), "{model}");
+            assert!(matches!(hunt(&read, &[], usize::MAX), Answer::Closed(_)), "{model}");
+        }
+    }
+
+    #[test]
+    fn a_fair_sibling_is_left_out_with_its_fairness() {
+        let safe = refining("one_fair");
+        assert_eq!(safe.coverable(), [0]);
+        assert_eq!(states(search(&safe, usize::MAX)), 5);
+        let broken = refining("one_fair_illegal");
+        assert_eq!(broken.coverable(), [1]);
+        assert_eq!(trace(search(&broken, usize::MAX), "x"), [0, 1, 2, 3, 4]);
+        // The fair one holds on every step. Asked for by mistake, it brings no fairness with it.
+        assert!(broken.asking(&[0]).model.refinements[0].fairness.is_empty());
+        assert_eq!(states(hunt(&broken, &[0], usize::MAX)), 5);
+    }
+
+    #[test]
+    fn only_the_refinements_of_a_claim_are_compared_with_it() {
+        let read = refining("second");
+        assert_eq!(states(hunt(&read, &[0], usize::MAX)), 5);
+        assert_eq!(trace(hunt(&read, &[1], usize::MAX), "x"), [0, 1, 2, 3, 4]);
+        // The refinement and the listed property fail on one step, or only the refinement does.
+        for (model, covered) in
+            [("both", &[][..]), ("both", &[0]), ("unlisted", &[0]), ("unrefined", &[0])]
+        {
+            let read = control("cli/refining", model);
+            assert_eq!(trace(hunt(&read, covered, usize::MAX), "n"), [0, 1, 2, 0], "{model}");
+        }
+        for (model, listed) in [("unrefined", vec!["State::turns"]), ("unlisted", vec![])] {
+            let read = control("cli/refining", model);
+            assert_eq!(read.names(), listed, "{model}");
+            assert_eq!(states(hunt(&read, &[], usize::MAX)), 3, "{model}");
+        }
+    }
+
+    #[test]
+    fn a_failure_withholds_a_claim_unless_the_claim_leaves_that_refinement_open() {
+        // The first of the two holds and the second does not.
+        let read = refining("second");
+        let claim = |standings: Option<[Standing; 2]>| Disposition::VerifiedProjected {
+            temporal: None,
+            fair: None,
+            behavior: None,
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope: scope(),
+            step_properties: None,
+            handlers: None,
+            generics: None,
+            refinements: standings.map(|all| {
+                let entry = |(index, standing): (usize, Standing)| Refinement {
+                    position: 3,
+                    index,
+                    spec: vec![],
+                    map: vec![],
+                    open: standing != Standing::Selected,
+                    standing,
+                };
+                all.into_iter().enumerate().map(entry).collect()
+            }),
+        };
+        let withheld = |claim: &Disposition| {
+            let answer = search(&read, usize::MAX);
+            contradiction(claim, &same_scope(claim, answer, &read, usize::MAX)).is_some()
+        };
+        let unsupported = || Standing::Unsupported("binder budget".into());
+        assert!(withheld(&claim(Some([Standing::Selected, Standing::Selected]))));
+        assert!(withheld(&claim(Some([unsupported(), Standing::Selected]))));
+        assert!(!withheld(&claim(Some([Standing::Selected, unsupported()]))));
+        // This one does not say why it leaves them out.
+        assert!(withheld(&claim(None)));
+    }
+
+    #[test]
+    fn a_conclusion_accounts_for_every_refinement() {
+        let expected = |fair: [bool; 2]| {
+            fair.map(|fair| Expected { spec: "high::count", map: "State::same", fair })
+        };
+        let entry = |index, standing, open| Refinement {
+            position: 3,
+            index,
+            spec: vec!["controls/refine/high.spock#count".into()],
+            map: vec!["State".into(), "same".into()],
+            standing,
+            open,
+        };
+        let scope_of = |entries: &[Refinement]| {
+            let open: Vec<&Refinement> = entries.iter().filter(|e| e.open).collect();
+            Scope {
+                omitted: open
+                    .first()
+                    .map(|e| ("refines".to_string(), e.position))
+                    .into_iter()
+                    .collect(),
+                pending: open.iter().map(|e| (e.position, e.spec.clone(), e.map.clone())).collect(),
+                ..scope()
+            }
+        };
+        let safe = |entries: Vec<Refinement>, scope| Disposition::VerifiedProjected {
+            temporal: None,
+            fair: None,
+            behavior: None,
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope,
+            step_properties: None,
+            handlers: None,
+            generics: None,
+            refinements: Some(entries),
+        };
+        let refuted = |entries: Vec<Refinement>, failure| Disposition::Refuted {
+            temporal: None,
+            fair: None,
+            behavior: None,
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope: scope_of(&entries),
+            step_properties: None,
+            handlers: None,
+            generics: None,
+            refinements: Some(entries),
+            failure,
+            states: 2,
+        };
+        use Standing::{Fair, Selected, Unasked, Unsupported};
+        let good = |entries: Vec<Refinement>, fair| {
+            let scope = scope_of(&entries);
+            inventoried(&safe(entries, scope), &expected(fair))
+        };
+        let both = [false; 2];
+        assert!(good(vec![entry(0, Selected, false), entry(1, Selected, false)], both));
+        assert!(good(vec![entry(0, Selected, false), entry(1, Fair, true)], [false, true]));
+        assert!(good(
+            vec![entry(0, Unsupported("why".into()), true), entry(1, Selected, false)],
+            both
+        ));
+        // Missing, doubled, reordered, of the wrong standing, open and judged, and closed without a proof.
+        assert!(!good(vec![entry(0, Selected, false)], both));
+        assert!(!good(vec![entry(0, Selected, false), entry(0, Selected, false)], both));
+        assert!(!good(vec![entry(1, Selected, false), entry(0, Selected, false)], both));
+        assert!(!good(vec![entry(0, Selected, false), entry(1, Selected, false)], [false, true]));
+        assert!(!good(vec![entry(0, Selected, false), entry(1, Fair, true)], both));
+        assert!(!good(vec![entry(0, Selected, false), entry(1, Unasked, true)], both));
+        assert!(!good(vec![entry(0, Selected, false), entry(1, Selected, true)], both));
+        assert!(!good(vec![entry(0, Selected, false), entry(1, Fair, false)], [false, true]));
+        // A map or a spec of another name, and a scope that hides what is open.
+        let mut renamed = entry(1, Selected, false);
+        renamed.map = vec!["State".into(), "capped".into()];
+        assert!(!good(vec![entry(0, Selected, false), renamed], both));
+        let fair = vec![entry(0, Selected, false), entry(1, Fair, true)];
+        assert!(!inventoried(&safe(fair, scope()), &expected([false, true])));
+        // No word on the refinements is only right if there are none, or if all are pending.
+        let silent = Disposition::VerifiedFull {
+            temporal: None,
+            fair: None,
+            behavior: None,
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            step_properties: None,
+            handlers: None,
+            generics: None,
+            refinements: None,
+        };
+        assert!(inventoried(&silent, &[]) && !inventoried(&silent, &expected(both)));
+
+        // The one that fails is decided. The other stays open, and so do both when something else fails.
+        let at = |index| json!({"refinementStep":{"position":3,"index":index}});
+        let failing = || vec![entry(0, Selected, true), entry(1, Selected, false)];
+        assert!(inventoried(&refuted(failing(), at(1)), &expected(both)));
+        assert!(!inventoried(&refuted(failing(), at(0)), &expected(both)));
+        assert!(!inventoried(&refuted(failing(), at(2)), &expected(both)));
+        assert!(!inventoried(&refuted(failing(), json!("deadlock")), &expected(both)));
+        let open = vec![entry(0, Selected, true), entry(1, Selected, true)];
+        assert!(!inventoried(&refuted(open, at(1)), &expected(both)));
+        let open = vec![entry(0, Selected, true), entry(1, Selected, true)];
+        assert!(inventoried(&refuted(open, json!("deadlock")), &expected(both)));
+    }
+
+    #[test]
+    fn a_conclusion_accounts_for_every_step_property() {
+        let steps = |names: &[&str]| {
+            Some(Steps { position: 5, names: names.iter().map(|n| n.to_string()).collect() })
+        };
+        let full = |step_properties| Disposition::VerifiedFull {
+            temporal: None,
+            fair: None,
+            behavior: None,
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            step_properties,
+            handlers: None,
+            generics: None,
+            refinements: None,
+        };
+        let projected = |step_properties, omitted: &[&str]| Disposition::VerifiedProjected {
+            temporal: None,
+            fair: None,
+            behavior: None,
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope: Scope {
+                omitted: omitted.iter().map(|name| (name.to_string(), 5)).collect(),
+                ..scope()
+            },
+            step_properties,
+            handlers: None,
+            generics: None,
+            refinements: None,
+        };
+        let refuted = |step_properties, omitted: &[&str], failure| Disposition::Refuted {
+            temporal: None,
+            fair: None,
+            behavior: None,
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            scope: Scope {
+                omitted: omitted.iter().map(|name| (name.to_string(), 5)).collect(),
+                ..scope()
+            },
+            step_properties,
+            handlers: None,
+            generics: None,
+            refinements: None,
+            failure,
+            states: 3,
+        };
+        let expected = ["State::kept", "State::turns"];
+        // A failing step has its place in the setting. A failing state needs none.
+        for (kind, slot, placed) in [
+            ("stepPropertyFalse", 1, true),
+            ("stepPropertyFault", 0, true),
+            ("stepPropertyFalse", 2, false),
+            ("stepPropertyFault", 7, false),
+            ("predicateFalse", 7, true),
+        ] {
+            let failure = json!({ kind: { "slot": slot } });
+            let result = refuted(steps(&["kept", "turns"]), &[], failure.clone());
+            assert_eq!(accounted(&result, &expected), placed, "{kind} {slot}");
+            let left_out = refuted(None, &["step_properties"], failure);
+            assert_eq!(accounted(&left_out, &expected), kind == "predicateFalse", "{kind} {slot}");
+        }
+        assert!(accounted(&full(steps(&["kept", "turns"])), &expected));
+        assert!(accounted(&full(None), &[]) && accounted(&full(steps(&[])), &[]));
+        assert!(accounted(&projected(None, &["step_properties"]), &expected));
+        assert!(accounted(&projected(steps(&["kept", "turns"]), &["expect"]), &expected));
+        // Left out silently, listed otherwise, and covered and omitted at once.
+        assert!(!accounted(&full(None), &expected));
+        assert!(!accounted(&projected(None, &["expect"]), &expected));
+        for names in [&["kept"][..], &["turns", "kept"], &["kept", "turns", "kept"], &[]] {
+            assert!(!accounted(&full(steps(names)), &expected), "{names:?}");
+        }
+        assert!(!accounted(&full(steps(&["kept"])), &[]));
+        assert!(!accounted(&projected(steps(&["kept", "turns"]), &["step_properties"]), &expected));
+    }
+
+    /// A model that counts through `states` states and starts again.
+    fn counter(states: u32) -> Model {
+        let source = format!(
+            "struct State {{ n: Int }}
+impl State {{
+    action init() -> State {{ State {{ n: 0 }} }}
+    action next(self) -> State {{ State {{ n: (self.n + 1) % {states} }} }}
+    fn small(self) -> Bool {{ self.n < {states} }}
+}}
+model counter {{
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+}}
+"
+        );
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/counter.spock");
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        ready(Entry { path, source: &source, root: &root, files: &Disk }, "counter")
+    }
+
+    #[test]
+    fn a_template_asks_its_predicates_of_the_model_under_proof() {
+        let path = format!("{}/../../specs/voucher_transaction.spock", env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        for model in ["redeem", "cancel", "transfer", "issue"] {
+            let (text, name) = registered(&source, model).unwrap().unwrap().hint.unwrap();
+            assert_eq!(name, TEMPLATE);
+            assert!(text.contains(&format!("model template {{\n    ..{model};\n")), "{text}");
+            // The binary sends the hint as one more model of the source.
+            let ast = spock_syntax::parse(&format!("{source}\n{text}")).unwrap();
+            assert!(spock_types::models(&ast).contains(&name));
+        }
+        assert!(instance("fn free() -> Bool { true }", "redeem").is_err());
+    }
+
+    #[test]
+    fn the_registry_knows_a_source_by_its_bytes_and_its_model() {
+        let path = format!("{}/../../specs/bakery.spock", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let found = registered(&text, "two_procs").unwrap().expect("a hint");
+        assert_eq!(found.hint.expect("a text").1, "hint");
+        assert!(registered(&text, "another").unwrap().is_none());
+        assert!(registered(&format!("{text}\n"), "two_procs").unwrap().is_none());
+        // The starts of this model are too many for a search in a test. It still compiles.
+        let root = SourceRoot::infer_on_disk(&path).unwrap();
+        let program =
+            load(Entry { path: &path, source: &text, root: &root, files: &Disk }, "two_procs");
+        admit(&program.unwrap().program, false).unwrap();
+    }
+
+    #[test]
+    fn an_absent_answer_withholds_nothing_and_a_known_one_still_does() {
+        let safe = Disposition::VerifiedFull {
+            temporal: None,
+            fair: None,
+            behavior: None,
+            engine: Engine::Induction,
+            semantics: Semantics::Current,
+            step_properties: None,
+            handlers: None,
+            generics: None,
+            refinements: None,
+        };
+        assert!(contradiction(&safe, &Answer::Unknown).is_none());
+        assert!(contradiction(&safe, &Answer::Unsafe(json!([]))).is_some());
+    }
+
+    /// What the engine says of a control without states.
+    fn assumed(model: &str) -> anyhow::Result<Option<Unmet>> {
+        let path = format!("{FRONTEND}/v11/controls/assume/assume.spock");
+        let source = std::fs::read_to_string(&path).unwrap();
+        let root = SourceRoot::infer_on_disk(&path).unwrap();
+        let read = load(Entry { path: &path, source: &source, root: &root, files: &Disk }, model)?;
+        assert!(read.program.model.assumptions_only, "{model}");
+        assume(&read.program)
+    }
+
+    #[test]
+    fn the_first_unmet_assumption_is_found_by_its_place() {
+        use Unmet::{False, Undefined};
+        for (model, unmet) in [
+            ("checked", None),
+            ("repeated", None),
+            ("false_first", Some(False(0))),
+            ("false_third", Some(False(2))),
+            ("false_twice", Some(False(1))),
+            ("fault_first", Some(Undefined(0))),
+            ("fault_second", Some(Undefined(1))),
+            ("fault_choose", Some(Undefined(2))),
+        ] {
+            assert_eq!(assumed(model).unwrap(), unmet, "{model}");
+        }
+    }
+
+    #[test]
+    fn an_undefined_constant_is_no_answer_about_an_assumption() {
+        let source = "const N: Int;
+fn yes() -> Bool { true }
+model undefined { const N = 1 / 0; assumptions = [yes]; }
+";
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/constant.spock");
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let read = load(Entry { path, source, root: &root, files: &Disk }, "undefined");
+        let refused = read.and_then(|read| assume(&read.program)).unwrap_err().to_string();
+        assert!(refused.starts_with("engine refused: "), "{refused}");
+    }
+
+    #[test]
+    fn a_result_without_states_agrees_with_the_engine_or_is_withheld() {
+        use Unmet::{False, Undefined};
+        let entry =
+            |(index, name): (usize, &str)| Assumption { position: 3, index, name: name.into() };
+        let result = |names: &[&str], omitted: &[&str], failure: Option<Unmet>| {
+            let assumptions = names.iter().copied().enumerate().map(entry).collect();
+            let omitted = omitted.iter().map(|name| (name.to_string(), 4)).collect();
+            let semantics = Semantics::Current;
+            match failure {
+                None => Disposition::AssumptionsChecked { semantics, assumptions, omitted },
+                Some(failure) => {
+                    Disposition::AssumptionsRefuted { semantics, assumptions, omitted, failure }
+                }
+            }
+        };
+        let names = ["yes", "facts::low"];
+        let outcomes =
+            [None, Some(False(0)), Some(False(1)), Some(Undefined(0)), Some(Undefined(1))];
+        for said in outcomes {
+            for found in outcomes {
+                let given = agreed(&result(&["yes", "low"], &[], said), &names, found, false);
+                assert_eq!(given.is_ok(), said == found, "{said:?} {found:?}");
+            }
+        }
+        // Missing, renamed, reordered, and nothing at all.
+        for listed in [&["yes"][..], &["yes", "high"], &["low", "yes"], &[]] {
+            assert!(agreed(&result(listed, &[], None), &names, None, false).is_err(), "{listed:?}");
+        }
+        let projected = result(&["yes", "low"], &["expect"], None);
+        assert!(agreed(&projected, &names, None, false).is_err());
+        assert!(agreed(&projected, &names, None, true).is_ok());
+        // A claim about states is none about assumptions, also if both say that all is well.
+        let full = Disposition::VerifiedFull {
+            temporal: None,
+            fair: None,
+            behavior: None,
+            engine: Engine::Finite,
+            semantics: Semantics::Current,
+            step_properties: None,
+            handlers: None,
+            generics: None,
+            refinements: None,
+        };
+        assert!(agreed(&full, &names, None, true).is_err());
+        let unverified = Disposition::Unverified { reason: "limit".into(), scope: None };
+        assert!(agreed(&unverified, &names, Some(False(0)), false).is_ok());
+    }
+
+    #[test]
+    fn floats_cross_both_wires_by_their_bits() {
+        let drift = |model| at("spock/examples/fp_drift_vs_rational", model);
+        let sums = trace(search(&drift("f32_accumulation_drift"), 100), "fp_sum");
+        assert_eq!((sums.len(), &sums[10]), (11, &json!([32, 0x3F80_0001])));
+        let gains = trace(search(&drift("f16_overflow_nan"), 100), "gain_f16");
+        assert_eq!(
+            (gains.len(), &gains[0], &gains[12]),
+            (13, &json!([16, 0x4C00]), &json!([16, 0x7C00]))
+        );
+
+        let floats = |model| search(&control("v11/controls/floats", model), 100);
+        assert_eq!(trace(floats("nan_bad"), "a"), [json!([32, 0]), json!([32, 0x7FC0_0000])]);
+        // The two zeros are two states.
+        let Answer::Closed(set) = floats("zeros") else { panic!("expected every state") };
+        let mut found: Vec<_> =
+            set["nodes"].as_array().unwrap().iter().map(|n| n["Struct"][1][0].clone()).collect();
+        found.sort_by_key(|value| value["Float"][1].as_u64());
+        assert_eq!(found, [json!({"Float":[32, 0]}), json!({"Float":[32, 0x8000_0000_u32]})]);
+
+        use spock_ir::float::{FloatType, FloatVal};
+        let wide = |x: f64| float_wire(FloatVal::from_f64(FloatType::F64, x));
+        assert_eq!(wide(-0.0), json!([64, 1_u64 << 63]));
+        assert_eq!(wide(-f64::NAN), json!([64, 0x7FF8_0000_0000_0000_u64]));
+    }
+
+    #[test]
+    fn a_value_without_floats_is_on_the_wires_as_the_report_and_serde_write_it() {
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        let mut seen = String::new();
+        for (source, model) in [
+            ("spock/specs/lost_update", "two_procs"),
+            ("spock/specs/die_hardest", "five_three_three"),
+            ("spock/examples/seat_reservations", "booking_overwritten"),
+        ] {
+            let program = at(source, model).program;
+            let report = spock_engine::check(&program, &options);
+            let trace = report.outcome.trace();
+            assert!(!trace.is_empty(), "{source} {model}");
+            let written = spock_report::json::trace_json(&program, trace);
+            for (state, step) in trace.iter().zip(written.as_array().unwrap()) {
+                assert_eq!(named_state(&program, state), step["state"], "{source} {model}");
+                let state = Value::Struct(program.state, state.fields.clone());
+                assert_eq!(tagged(&state), json!(state), "{source} {model}");
+                seen += &tagged(&state).to_string();
+            }
+        }
+        assert!(["Struct", "Ctor", "Map"].iter().all(|tag| seen.contains(tag)), "{seen}");
+    }
+
+    #[test]
+    fn a_generic_function_needs_its_own_feature() {
+        let path = format!("{}/../../examples/generic_pipeline.spock", env!("CARGO_MANIFEST_DIR"));
+        let source = std::fs::read_to_string(&path).unwrap();
+        let root = SourceRoot::infer_on_disk(&path).unwrap();
+        for model in ["calibrated_batch", "unclipped_gain"] {
+            let read =
+                load(Entry { path: &path, source: &source, root: &root, files: &Disk }, model);
+            assert_eq!(read.is_ok(), cfg!(feature = "experimental-generic-functions"), "{model}");
+        }
+    }
+
+    #[test]
+    fn no_request_raises_the_limit() {
+        assert_eq!(LIMIT, 2_000);
+        for (asked, limit) in [
+            (None, LIMIT),
+            (Some(1), 1),
+            (Some(LIMIT), LIMIT),
+            (Some(LIMIT + 1), LIMIT),
+            (Some(u32::MAX), LIMIT),
+        ] {
+            assert_eq!(closure_limit(asked), limit, "{asked:?}");
+        }
+    }
+
+    #[test]
+    fn a_set_is_exported_at_the_limit_and_not_one_state_past_it() {
+        for asked in [LIMIT as usize, usize::MAX] {
+            assert_eq!(states(search(&counter(LIMIT), asked)), LIMIT as usize);
+            assert!(matches!(search(&counter(LIMIT + 1), asked), Answer::Large { safe: true }));
+        }
+    }
+
+    #[test]
+    fn a_verdict_never_contradicts_the_engine() {
+        let (engine, semantics) = (|| Engine::Finite, || Semantics::Current);
+        let safe = [
+            Disposition::VerifiedFull {
+                temporal: None,
+                fair: None,
+                behavior: None,
+                engine: engine(),
+                semantics: semantics(),
+                step_properties: None,
+                handlers: None,
+                generics: None,
+                refinements: None,
+            },
+            Disposition::VerifiedFullConstrained {
+                engine: engine(),
+                semantics: semantics(),
+                scope: scope(),
+                step_properties: None,
+                handlers: None,
+                generics: None,
+                refinements: None,
+            },
+            Disposition::VerifiedProjected {
+                temporal: None,
+                fair: None,
+                behavior: None,
+                engine: engine(),
+                semantics: semantics(),
+                scope: scope(),
+                step_properties: None,
+                handlers: None,
+                generics: None,
+                refinements: None,
+            },
+        ];
+        let refuted = Disposition::Refuted {
+            temporal: None,
+            fair: None,
+            behavior: None,
+            engine: engine(),
+            semantics: semantics(),
+            scope: scope(),
+            step_properties: None,
+            handlers: None,
+            generics: None,
+            refinements: None,
+            failure: json!("deadlock"),
+            states: 1,
+        };
+        let unverified = Disposition::Unverified { reason: "limit".into(), scope: None };
+        let unsafe_ = Answer::Unsafe(json!([]));
+        // What says that every state is safe, and what leaves some states out.
+        let decided = [Answer::Safe, Answer::Closed(json!([])), Answer::Large { safe: true }];
+        let open = [Answer::Unknown, Answer::Large { safe: false }];
+        for result in &safe {
+            assert!(contradiction(result, &unsafe_).is_some());
+            assert!(decided.iter().chain(&open).all(|a| contradiction(result, a).is_none()));
+        }
+        assert!(decided.iter().all(|a| contradiction(&refuted, a).is_some()));
+        assert!(contradiction(&refuted, &unsafe_).is_none());
+        assert!(open.iter().all(|a| contradiction(&refuted, a).is_none()));
+        for answer in decided.iter().chain(&open).chain([&unsafe_]) {
+            assert!(contradiction(&unverified, answer).is_none());
+        }
+    }
+
+    /// A model of the controls of the temporal properties.
+    fn judging(model: &str) -> Model {
+        control("v11/controls/temporal/cases", model)
+    }
+
+    fn hear(model: &Model) -> Option<Heard> {
+        listen(model, &model.coverable())
+    }
+
+    #[test]
+    fn each_property_is_asked_alone_under_the_fairness_of_the_model() {
+        use Word::{Fails, Holds, Unclosed, Unknown};
+        let ferry = "spock/examples/tide_ferry";
+        for (read, words, lasso) in [
+            (at(ferry, "recurring_windows"), vec![Holds], None),
+            (at(ferry, "windows_missed"), vec![Fails], Some((0, 2, Some(0)))),
+            (program("consensus", "live"), vec![Holds], None),
+            // The first that fails hides neither the one before it nor the one after it.
+            (judging("twice"), vec![Holds, Fails, Fails], Some((1, 2, Some(0)))),
+            (judging("trapped_fails"), vec![Fails], Some((0, 1, None))),
+            // No fair behavior goes on from a state, so that none breaks the property says nothing.
+            (judging("trapped"), vec![Unclosed], None),
+            // The engine asks for no such behavior here by itself, since no loop is needed to break it.
+            (judging("trapped_invariant"), vec![Unclosed], None),
+            (judging("initial"), vec![Holds], None),
+            (judging("connected"), vec![Holds], None),
+            // Twelve formulas at once.
+            (program("hour_clock", "live"), vec![Holds, Holds], None),
+            (at("spock/specs/fair_recovery", "fair"), vec![Unknown], None),
+            (at("spock/specs/history_idioms", "skip_native"), vec![Unknown], None),
+            (judging("faulty"), vec![Unknown], None),
+            // The engine shows only the way to a state that is enough.
+            (judging("invariant_fails"), vec![Fails], None),
+            // The spec of a refinement has a fairness, which is no property of the source.
+            (judging("refines_fair"), vec![Holds], None),
+            (judging("refines"), vec![Holds], None),
+        ] {
+            let name = read.program.model.name.clone();
+            let heard = hear(&read).unwrap();
+            assert_eq!(heard.words, words, "{name}");
+            let shape = heard.lasso.map(|(index, lasso)| (index, lasso.states.len(), lasso.back));
+            assert_eq!(shape, lasso, "{name}");
+        }
+        for model in ["unasked", "constrained", "step_constrained"] {
+            assert!(hear(&judging(model)).is_none(), "{model}");
+        }
+    }
+
+    #[test]
+    fn a_proposal_needs_a_closed_set_or_a_behavior() {
+        let lasso = || Some((0, Lasso { states: vec![json!({"x":0})], back: None }));
+        let heard = |word, lasso| Heard { words: vec![word], lasso };
+        for word in [Word::Unclosed, Word::Unknown] {
+            assert!(heard(word, None).proposal(true).is_none(), "{word:?}");
+        }
+        assert!(heard(Word::Holds, None).proposal(false).is_none());
+        assert!(heard(Word::Fails, None).proposal(false).is_none());
+        assert_eq!(heard(Word::Holds, None).proposal(true), Some(json!({"answers":["holds"]})));
+        assert_eq!(
+            heard(Word::Fails, lasso()).proposal(false),
+            Some(json!({"answers":["fails"],"lasso":{"index":0,"states":[{"x":0}],"back":null}}))
+        );
+    }
+
+    #[test]
+    fn a_loop_closes_at_the_state_that_its_ending_names() {
+        let read = at("spock/examples/tide_ferry", "windows_missed");
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        let Outcome::TemporalViolated { trace, ending: Ending::Back { to, step }, .. } =
+            spock_engine::check(&read.program, &options).outcome
+        else {
+            panic!("expected a loop");
+        };
+        assert_eq!((trace.len(), to), (2, 0));
+        let shown = |to, step: &spock_engine::State| {
+            lasso(&read.program, &trace, &Ending::Back { to, step: step.clone() })
+        };
+        assert_eq!(shown(0, &step).unwrap().back, Some(0));
+        // Another state, a loop of the last state only, and a place past the end.
+        assert!(shown(0, &trace[1]).is_none());
+        assert!(shown(1, &trace[1]).is_none());
+        assert!(shown(2, &step).is_none());
+        assert!(lasso(&read.program, &[], &Ending::Stutters).is_none());
+        for other in [Ending::Prefix, Ending::Branch] {
+            assert!(lasso(&read.program, &trace, &other).is_none());
+        }
+    }
+
+    /// A receipt as Lean gives it out, as JSON to be tampered with. `decided` are the entries that it decides.
+    fn receipt(
+        status: &str,
+        heard: &Heard,
+        decided: &[usize],
+        omitted: &[&str],
+    ) -> serde_json::Value {
+        let entry = |i: usize| json!({"position":3,"index":i,"standing":"selected","open":!decided.contains(&i)});
+        let entries: Vec<_> = (0..heard.words.len()).map(entry).collect();
+        let mut result = json!({"status":status,"engine":"finite","semantics":"v1.1",
+            "temporal":{"request":"sent","properties":entries}});
+        if status != "verified-full" {
+            let omitted: Vec<_> = omitted.iter().map(|name| json!([name, 2])).collect();
+            result["scope"] = json!({"omitted":omitted,"constraints":[],"pending":[]});
+        }
+        if let ("refuted", Some((index, lasso))) = (status, &heard.lasso) {
+            result["temporal"]["lasso"] = json!(lasso);
+            result["failure"] = json!({"propertyFalse":{"position":3,"index":index}});
+            result["states"] = json!(lasso.states.len());
+        }
+        result
+    }
+
+    /// Why the receipt is withheld, if it is.
+    fn withheld(
+        receipt: &serde_json::Value,
+        read: &Model,
+        heard: Option<&Heard>,
+    ) -> Option<String> {
+        let result: Disposition = serde_json::from_value(receipt.clone()).unwrap();
+        judged(&result, read, heard, "sent").err().map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_tampered_refutation_of_a_property_is_withheld() {
+        let read = at("spock/examples/tide_ferry", "windows_missed");
+        let heard = hear(&read).unwrap();
+        let good = receipt("refuted", &heard, &[0], &["expect"]);
+        assert_eq!(withheld(&good, &read, Some(&heard)), None);
+        let edits: [(&str, &str, serde_json::Value); 12] = [
+            ("/temporal/request", "stale temporal receipt", json!("another")),
+            ("/temporal/lasso/back", "lasso drift", json!(null)),
+            ("/temporal/lasso/back", "lasso drift", json!(1)),
+            ("/temporal/lasso/back", "lasso drift", json!(usize::MAX)),
+            ("/temporal/lasso/states/1", "lasso drift", json!({"phase":"Across"})),
+            ("/temporal/lasso/states", "lasso drift", json!([{"phase":"Closed"}])),
+            ("/temporal/lasso", "lasso drift", json!(null)),
+            ("/states", "lasso drift", json!(3)),
+            ("/failure/propertyFalse/index", "property drift", json!(1)),
+            ("/failure", "property drift", json!("deadlock")),
+            ("/temporal/properties/0/open", "property drift", json!(true)),
+            ("/scope/omitted", "property scope drift", json!([["properties", 3], ["fairness", 2]])),
+        ];
+        for (at, why, value) in edits {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(withheld(&bad, &read, Some(&heard)).as_deref(), Some(why), "{at}");
+        }
+        // The failure names a property, so a receipt without its behavior is none.
+        let mut bare = good.clone();
+        bare.as_object_mut().unwrap().remove("temporal");
+        assert_eq!(withheld(&bare, &read, Some(&heard)).as_deref(), Some("property drift"));
+        // The engine finds that it holds, or gave no word.
+        let holds = Heard { words: vec![Word::Holds], lasso: None };
+        assert!(withheld(&good, &read, Some(&holds)).unwrap().starts_with("engine disagrees"));
+        assert_eq!(withheld(&good, &read, None).as_deref(), Some("property drift"));
+        // A word that the contract does not have.
+        let mut more = good;
+        more["temporal"]["lasso"]["closes"] = json!(true);
+        assert!(serde_json::from_value::<Disposition>(more).is_err());
+    }
+
+    #[test]
+    fn a_property_holds_only_with_the_word_of_the_engine() {
+        let read = at("spock/examples/tide_ferry", "recurring_windows");
+        let heard = |word| Heard { words: vec![word], lasso: None };
+        let good = receipt("verified-full", &heard(Word::Holds), &[0], &[]);
+        assert_eq!(withheld(&good, &read, Some(&heard(Word::Holds))), None);
+        for word in [Word::Fails, Word::Unclosed, Word::Unknown] {
+            let why = withheld(&good, &read, Some(&heard(word))).unwrap();
+            assert!(why.starts_with("engine disagrees"), "{word:?}: {why}");
+        }
+        for (at, why, value) in [
+            ("/temporal/request", "stale temporal receipt", json!("")),
+            ("/temporal/properties", "property drift", json!([])),
+            ("/temporal/properties/0/index", "property drift", json!(1)),
+            ("/temporal/properties/0/standing", "property drift", json!("constrained")),
+            ("/temporal/properties/0/standing", "property drift", json!({"unsupported":"past"})),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(
+                withheld(&bad, &read, Some(&heard(Word::Holds))).as_deref(),
+                Some(why),
+                "{at}"
+            );
+        }
+        // A closure alone leaves the setting open, and has to say so.
+        let mut silent = good;
+        silent.as_object_mut().unwrap().remove("temporal");
+        assert_eq!(withheld(&silent, &read, None).as_deref(), Some("property drift"));
+        silent["status"] = json!("verified-projected");
+        silent["scope"] =
+            json!({"omitted":[["fairness",2],["properties",3]],"constraints":[],"pending":[]});
+        assert_eq!(withheld(&silent, &read, None), None);
+    }
+
+    #[test]
+    fn a_claim_about_some_properties_leaves_the_setting_open() {
+        let read = judging("twice");
+        let heard = hear(&read).unwrap();
+        let open = ["fairness", "properties"];
+        let good = receipt("verified-projected", &heard, &[0], &open);
+        assert_eq!(withheld(&good, &read, Some(&heard)), None);
+        for omitted in [&open[..1], &open[1..], &[]] {
+            let bad = receipt("verified-projected", &heard, &[0], omitted);
+            let why = withheld(&bad, &read, Some(&heard));
+            assert_eq!(why.as_deref(), Some("property scope drift"), "{omitted:?}");
+        }
+        // The second one fails.
+        let bad = receipt("verified-projected", &heard, &[0, 1], &open);
+        assert!(withheld(&bad, &read, Some(&heard)).unwrap().starts_with("engine disagrees"));
+        // A failure decides one of them.
+        assert_eq!(withheld(&receipt("refuted", &heard, &[1], &open), &read, Some(&heard)), None);
+        let bad = receipt("refuted", &heard, &[0, 1], &open);
+        assert_eq!(withheld(&bad, &read, Some(&heard)).as_deref(), Some("property drift"));
+    }
+
+    /// The word of the engine, and whether a start or a step decides it.
+    type Decided = (Word, bool);
+
+    /// A source, a model, and what is decided of each fair refinement by its place.
+    type Case = (&'static str, &'static str, &'static [(usize, Decided)]);
+
+    /// What the engine says of the fair refinements of a model, beside what a proof covers anyway.
+    fn attending(model: &Model) -> Option<Vec<(usize, Decided)>> {
+        let said = attend(model, &model.coverable())?;
+        Some(said.iter().map(|a| (a.occurrence, (a.word, a.safety))).collect())
+    }
+
+    #[test]
+    fn a_fair_refinement_fails_on_a_step_or_on_a_behavior() {
+        const HOLDS: Decided = (Word::Holds, false);
+        const LOOPS: Decided = (Word::Fails, false);
+        const STOPS: Decided = (Word::Fails, true);
+        let cases = "v11/controls/fair_refine/cases";
+        let procs = "v11/controls/fair_refine/procs";
+        let models: [Case; 11] = [
+            (cases, "arrives", &[(0, HOLDS)]),
+            (cases, "cycle", &[(0, LOOPS)]),
+            // No fairness of the model asks for a step.
+            (cases, "idle", &[(0, LOOPS)]),
+            // The second entry has a spec without a fairness.
+            (cases, "several", &[(0, LOOPS), (2, HOLDS)]),
+            (cases, "wrong_step", &[(0, STOPS)]),
+            (cases, "wrong_start", &[(0, STOPS)]),
+            // A state from which no fair behavior goes on.
+            (cases, "trapped", &[(0, (Word::Unclosed, false))]),
+            (cases, "asked", &[(0, HOLDS)]),
+            (procs, "every", &[(0, HOLDS), (1, HOLDS)]),
+            (procs, "some_process", &[(0, HOLDS), (1, HOLDS)]),
+            (procs, "one", &[(0, LOOPS), (1, LOOPS)]),
+        ];
+        for (source, model, expected) in models {
+            assert_eq!(attending(&control(source, model)).unwrap(), expected, "{model}");
+        }
+        // Lean judges no fairness under constraints, so the engine is not asked. The other has no fair spec.
+        assert!(attending(&control(cases, "constrained")).is_none());
+        assert!(attending(&at("spock/examples/tide_ferry", "windows_missed")).is_none());
+    }
+
+    /// The receipt of `cases::several` or of `cases::arrives`, as Lean gives it out.
+    fn fair_receipt(status: &str, decided: &[usize], fair: &[bool]) -> serde_json::Value {
+        let clause = json!({"position":2,"index":0,"strong":false,"names":[],"values":[]});
+        let open = |i: &usize| !decided.contains(i);
+        let entry = |i: usize| {
+            json!({"position":3,"index":i,"spec":["rises"],"map":["low"],
+            "standing":if fair[i] { "fair" } else { "selected" },"open":open(&i)})
+        };
+        let asked = |i: usize| {
+            let standing = if fair[i] { json!({"selected":[clause]}) } else { json!("plain") };
+            json!({"position":3,"index":i,"standing":standing,"open":open(&i)})
+        };
+        let all = 0..fair.len();
+        let mut result = json!({"status":status,"engine":"finite","semantics":"v1.1",
+            "refinements":all.clone().map(entry).collect::<Vec<_>>(),
+            "fair":{"request":"sent","requests":all.clone().map(asked).collect::<Vec<_>>(),
+                "fairness":[clause],"vacant":[]}});
+        if status != "verified-full" {
+            let pending: Vec<_> =
+                all.filter(open).map(|_| json!([3, ["rises"], ["low"]])).collect();
+            let omitted = if pending.is_empty() {
+                json!([])
+            } else {
+                json!([["fairness", 2], ["refines", 3]])
+            };
+            result["scope"] = json!({"omitted":omitted,"constraints":[],"pending":pending});
+        }
+        if status == "refuted" {
+            result["fair"]["lasso"] = json!({"states":[{"x":0},{"x":1}],"back":0});
+            result["failure"] =
+                json!({"fairnessFalse":{"position":3,"index":decided[0],"clause":0}});
+            result["states"] = json!(2);
+        }
+        result
+    }
+
+    /// Why such a receipt is withheld, if it is.
+    fn unfair(
+        receipt: &serde_json::Value,
+        read: &Model,
+        attended: Option<&[Attended]>,
+    ) -> Option<String> {
+        let result: Disposition = serde_json::from_value(receipt.clone()).unwrap();
+        if !inventoried(&result, &read.entries()) {
+            return Some("refinement drift".to_owned());
+        }
+        fairly(&result, read, attended, "sent").err().map(|error| error.to_string())
+    }
+
+    /// The entries of the receipt have the names of the source.
+    fn named_as(mut receipt: serde_json::Value, read: &Model) -> serde_json::Value {
+        let entries = receipt["refinements"].as_array_mut().unwrap();
+        for (entry, expected) in entries.iter_mut().zip(read.entries()) {
+            entry["spec"] = json!([last(expected.spec)]);
+            entry["map"] = json!([last(expected.map)]);
+        }
+        let open = |e: &&serde_json::Value| e["open"] == json!(true);
+        let pending: Vec<_> =
+            entries.iter().filter(open).map(|e| json!([3, e["spec"], e["map"]])).collect();
+        if let Some(scope) = receipt.get_mut("scope") {
+            scope["pending"] = json!(pending);
+        }
+        receipt
+    }
+
+    #[test]
+    fn a_tampered_refutation_of_a_fairness_is_withheld() {
+        let read = control("v11/controls/fair_refine/cases", "several");
+        let said = attend(&read, &read.coverable()).unwrap();
+        let good = named_as(fair_receipt("refuted", &[0], &[true, false, true]), &read);
+        assert_eq!(unfair(&good, &read, Some(&said)), None);
+        let edits: [(&str, &str, serde_json::Value); 15] = [
+            ("/fair/request", "stale fairness receipt", json!("another")),
+            ("/fair/lasso/back", "lasso drift", json!(1)),
+            ("/fair/lasso/back", "lasso drift", json!(usize::MAX)),
+            ("/fair/lasso/states", "lasso drift", json!([{"x":0}])),
+            ("/fair/lasso", "lasso drift", json!(null)),
+            ("/states", "lasso drift", json!(3)),
+            ("/failure/fairnessFalse/index", "fairness drift", json!(2)),
+            ("/failure/fairnessFalse/clause", "fairness drift", json!(1)),
+            ("/failure", "fairness drift", json!("deadlock")),
+            ("/fair/requests/0/standing", "fairness drift", json!("plain")),
+            ("/fair/requests/0/standing", "fairness drift", json!({"selected":[]})),
+            ("/fair/requests/1/standing", "fairness drift", json!("constrained")),
+            ("/fair/requests/0/open", "refinement drift", json!(true)),
+            ("/fair/requests/2/open", "refinement drift", json!(false)),
+            ("/scope/omitted", "fairness scope drift", json!([["refines", 3]])),
+        ];
+        for (at, why, value) in edits {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(unfair(&bad, &read, Some(&said)).as_deref(), Some(why), "{at}");
+        }
+        // A start or a step that fails is another failure than a behavior.
+        let mut step = good.clone();
+        step["failure"] = json!({"refinementStep":{"position":3,"index":0}});
+        step["fair"].as_object_mut().unwrap().remove("lasso");
+        assert!(unfair(&step, &read, Some(&said)).unwrap().starts_with("engine disagrees"));
+        // Without the receipt of the fairness nothing may be decided.
+        let mut bare = good.clone();
+        bare.as_object_mut().unwrap().remove("fair");
+        assert_eq!(unfair(&bare, &read, Some(&said)).as_deref(), Some("refinement drift"));
+        assert_eq!(unfair(&good, &read, None).as_deref(), Some("fairness drift"));
+        // The entry that holds, as one that fails.
+        let other = named_as(fair_receipt("refuted", &[2], &[true, false, true]), &read);
+        assert!(unfair(&other, &read, Some(&said)).unwrap().starts_with("engine disagrees"));
+        // The states of the model are safe, which says nothing against it.
+        let result: Disposition = serde_json::from_value(good).unwrap();
+        assert!(contradiction(&result, &Answer::Safe).is_none());
+    }
+
+    #[test]
+    fn a_fair_refinement_holds_only_with_the_word_of_the_engine() {
+        let read = control("v11/controls/fair_refine/cases", "arrives");
+        let said = |word| [Attended { occurrence: 0, word, safety: false }];
+        let good = named_as(fair_receipt("verified-full", &[0], &[true]), &read);
+        assert_eq!(unfair(&good, &read, Some(&said(Word::Holds))), None);
+        for word in [Word::Fails, Word::Unclosed, Word::Unknown] {
+            let why = unfair(&good, &read, Some(&said(word))).unwrap();
+            assert!(why.starts_with("engine disagrees"), "{word:?}: {why}");
+        }
+        for (at, why, value) in [
+            ("/fair/request", "stale fairness receipt", json!("")),
+            ("/fair/requests", "refinement drift", json!([])),
+            ("/fair/requests/0/index", "fairness drift", json!(1)),
+            ("/fair/requests/0/position", "fairness drift", json!(4)),
+            ("/fair/requests/0/standing", "fairness drift", json!({"unfair":"a view"})),
+            // A clause without an instance leaves the setting open, and a full claim does not.
+            ("/fair/vacant", "fairness scope drift", json!([{"position":2,"index":1}])),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(unfair(&bad, &read, Some(&said(Word::Holds))).as_deref(), Some(why), "{at}");
+        }
+        let mut more = good.clone();
+        more["fair"]["proof"] = json!(true);
+        assert!(serde_json::from_value::<Disposition>(more).is_err());
+        // A closure alone leaves the request pending.
+        let mut silent = good;
+        silent.as_object_mut().unwrap().remove("fair");
+        assert_eq!(unfair(&silent, &read, None).as_deref(), Some("refinement drift"));
+    }
+
+    /// An answer as `check.py` prints it, to the request with the digest `sent`.
+    fn reply(said: &serde_json::Value) -> Reply {
+        Reply::read(said.to_string().as_bytes(), "sent".into()).unwrap()
+    }
+
+    /// A conclusion with these parts, and the statement that its receipt names.
+    fn attested(
+        status: &str,
+        parts: &[(&str, serde_json::Value)],
+        named: &str,
+    ) -> serde_json::Value {
+        let mut said = json!({"status":status,"engine":"finite","semantics":"v1.1",
+            "receipt":{"request":"sent","statement":named}});
+        for (name, part) in parts {
+            said[name] = part.clone();
+        }
+        said
+    }
+
+    #[test]
+    fn a_receipt_is_for_one_request_and_one_statement() {
+        let steps = json!({"position":5,"names":["State::rises"]});
+        let temporal = json!({"request":"sent","properties":[]});
+        let fair = json!({"request":"sent","requests":[],"fairness":[],"vacant":[]});
+        let behavior = json!({"request":"sent","properties":[],"requests":[],"fairness":[],"vacant":[],"views":[]});
+        let imports =
+            json!({"items":[],"origins":[{"value":{"file":"a.spock","index":0}}],"copies":[]});
+        let scope = json!({"omitted":[["rankings",6]],"constraints":[],"pending":[]});
+        let ranking = json!({"position":6,"index":1,"property":"liveness","helper":"system",
+            "fairness":2,"properties":4});
+        let full = "verified-full";
+        let routes = [
+            (full, vec![], "SourceStatementV11.Claim"),
+            (full, vec![("step_properties", steps.clone())], "StepStatementV11.Claim"),
+            (full, vec![("refinements", json!([]))], "RefineStatementV11.Claim"),
+            (
+                full,
+                vec![("refinements", json!([])), ("temporal", temporal.clone())],
+                "TemporalStatementV11.Claim",
+            ),
+            (
+                full,
+                vec![("refinements", json!([])), ("temporal", temporal), ("fair", fair)],
+                "FairRefineStatementV11.Claim",
+            ),
+            (full, vec![("behavior", behavior.clone())], "BehaviorStatementV11.Claim"),
+            (full, vec![("handlers", json!([]))], "ComposeStatementV11.Claim"),
+            (full, vec![("imports", imports.clone())], "ComposeStatementV11.ImportClaim"),
+            (
+                full,
+                vec![("imports", imports), ("behavior", behavior)],
+                "PlacedBehaviorStatementV11.Claim",
+            ),
+            (
+                full,
+                vec![("symmetry", json!({"position":3,"type":"Visitor","states":7}))],
+                "OrbitStatementV11.Claim",
+            ),
+            (
+                "verified-projected",
+                vec![("scope", scope), ("ranking", ranking)],
+                "RankingStatementV11.Claim",
+            ),
+        ];
+        for (status, parts, right) in &routes {
+            for (_, _, named) in &routes {
+                let why =
+                    reply(&attested(status, parts, named)).attests().err().map(|e| e.to_string());
+                let expected = (named != right).then_some("swapped statement");
+                assert_eq!(why.as_deref(), expected, "{named} for {right}");
+            }
+            let mut stale = attested(status, parts, right);
+            stale["receipt"]["request"] = json!("another");
+            assert_eq!(
+                reply(&stale).attests().unwrap_err().to_string(),
+                "stale receipt",
+                "{right}"
+            );
+            stale.as_object_mut().unwrap().remove("receipt");
+            assert_eq!(reply(&stale).attests().unwrap_err().to_string(), "no receipt", "{right}");
+        }
+        // Nothing is concluded here, so there is nothing to attest.
+        let open = json!({"status":"unverified","reason":"why","scope":null});
+        assert!(reply(&open).attests().is_ok());
+        let mut forged = open;
+        forged["receipt"] = json!({"request":"sent","statement":"SourceStatementV11.Claim"});
+        assert!(reply(&forged).attests().is_err());
+        // A field that nobody reads is no part of an answer.
+        let more = attested(full, &[("signed", json!(true))], "SourceStatementV11.Claim");
+        assert!(Reply::read(more.to_string().as_bytes(), String::new()).is_err());
+    }
+
+    const STEPS: &str = "step_properties";
+    const PARTS: [&str; 11] = [
+        STEPS,
+        "refinements",
+        "temporal",
+        "fair",
+        "behavior",
+        "handlers",
+        "generics",
+        "imports",
+        "symmetry",
+        "ranking",
+        // No statement has this one. A result with a part that nobody knows is no result.
+        "signed",
+    ];
+
+    /// A statement, the least that a conclusion by it can have, and what else it may have.
+    type Row = (&'static str, &'static [&'static [&'static str]], &'static [&'static str]);
+
+    /// The parts of a conclusion by each statement about states, written out apart from the table that is tested: any
+    /// one of the lists in the middle, with whatever there is of the last one. Nothing else is a conclusion.
+    const ACCEPTED: [Row; 11] = [
+        ("SourceStatementV11.Claim", &[&[]], &[]),
+        ("StepStatementV11.Claim", &[&[STEPS]], &[]),
+        ("RefineStatementV11.Claim", &[&["refinements"]], &[STEPS]),
+        ("TemporalStatementV11.Claim", &[&["temporal"]], &[STEPS, "refinements"]),
+        ("FairRefineStatementV11.Claim", &[&["fair", "refinements"]], &[STEPS, "temporal"]),
+        ("BehaviorStatementV11.Claim", &[&["behavior"]], &[STEPS, "refinements"]),
+        (
+            "ComposeStatementV11.Claim",
+            &[&["handlers"], &["generics"], &["handlers", "generics"]],
+            &[STEPS, "refinements"],
+        ),
+        (
+            "ComposeStatementV11.ImportClaim",
+            &[&["imports"]],
+            &["handlers", "generics", STEPS, "refinements"],
+        ),
+        (
+            "PlacedBehaviorStatementV11.Claim",
+            &[&["behavior", "handlers"], &["behavior", "generics"], &["behavior", "imports"]],
+            &["handlers", "generics", "imports", STEPS, "refinements"],
+        ),
+        ("OrbitStatementV11.Claim", &[&["symmetry"]], &[]),
+        ("RankingStatementV11.Claim", &[&["ranking"]], &[]),
+    ];
+
+    fn part(name: &str) -> serde_json::Value {
+        match name {
+            STEPS => json!({"position":5,"names":["State::rises"]}),
+            "refinements" | "handlers" => json!([]),
+            "temporal" => json!({"request":"sent","properties":[]}),
+            "fair" => json!({"request":"sent","requests":[],"fairness":[],"vacant":[]}),
+            "behavior" => {
+                json!({"request":"sent","properties":[],"requests":[],"fairness":[],"vacant":[],"views":[]})
+            }
+            "generics" => json!({"copies":[],"idle":[]}),
+            "imports" => {
+                json!({"items":[],"origins":[{"value":{"file":"a.spock","index":0}}],"copies":[]})
+            }
+            "symmetry" => json!({"position":3,"type":"Visitor","states":7}),
+            "ranking" => json!({"position":6,"index":1,"property":"liveness","helper":"system",
+                "fairness":2,"properties":4}),
+            _ => json!(true),
+        }
+    }
+
+    /// Why the binary does not take a conclusion with these parts for one by the statement that it names.
+    fn refusal(mut said: serde_json::Value, parts: &[&str]) -> Option<String> {
+        for name in parts {
+            said[*name] = part(name);
+        }
+        Reply::read(said.to_string().as_bytes(), "sent".into())
+            .and_then(|reply| reply.attests())
+            .err()
+            .map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_conclusion_has_the_parts_of_its_statement_and_no_others() {
+        let stateless = "AssumeStatementV11.Claim";
+        let mut wrong: std::collections::BTreeMap<&str, Vec<Vec<&str>>> = Default::default();
+        let mut seen = std::collections::BTreeSet::new();
+        for set in 0..1_u32 << PARTS.len() {
+            let parts: Vec<&str> =
+                (0..PARTS.len()).filter(|i| set >> i & 1 == 1).map(|i| PARTS[i]).collect();
+            for named in ACCEPTED.iter().map(|row| row.0).chain([stateless]) {
+                let listed = ACCEPTED.iter().any(|(statement, cores, more)| {
+                    *statement == named
+                        && cores.iter().any(|core| {
+                            core.iter().all(|part| parts.contains(part))
+                                && parts
+                                    .iter()
+                                    .all(|part| core.contains(part) || more.contains(part))
+                        })
+                });
+                let scope = json!({"omitted":[["rankings",6]],"constraints":[],"pending":[]});
+                for said in [
+                    attested("verified-full", &[], named),
+                    attested("verified-projected", &[("scope", scope)], named),
+                ] {
+                    if refusal(said, &parts).is_none() != listed {
+                        wrong.entry(named).or_default().push(parts.clone());
+                    }
+                }
+                let assumed = json!({"status":"assumptions-checked","semantics":"v1.1","assumptions":[],"omitted":[],
+                    "receipt":{"request":"sent","statement":named}});
+                if refusal(assumed, &parts).is_none() != (named == stateless && parts.is_empty()) {
+                    wrong.entry("a claim about assumptions").or_default().push(parts.clone());
+                }
+                if listed {
+                    seen.insert(named);
+                }
+            }
+        }
+        assert_eq!(seen.len(), ACCEPTED.len(), "a statement that no case reaches");
+        let first: Vec<_> = wrong.iter().map(|(name, all)| (name, all.len(), &all[0])).collect();
+        assert!(first.is_empty(), "judged wrongly, by statement with the first: {first:#?}");
+    }
+
+    /// A forged part is refused as such, whichever of the statements around it the receipt names.
+    #[test]
+    fn a_part_of_another_statement_is_refused_under_every_name() {
+        for parts in [
+            &["temporal", "handlers"][..],
+            &["temporal", "generics"],
+            &["temporal", "imports"],
+            &["fair", "refinements", "handlers"],
+            &["fair", "refinements", "generics"],
+            &["fair", "refinements", "imports"],
+            &["temporal", "behavior"],
+            &["fair", "refinements", "behavior", "imports"],
+            &["symmetry", "ranking"],
+            &["symmetry", "handlers"],
+            &["ranking", "imports"],
+        ] {
+            for statement in Statement::ALL {
+                let said = attested("verified-full", &[], statement.claim());
+                assert_eq!(
+                    refusal(said, parts).as_deref(),
+                    Some("parts that no statement has together"),
+                    "{parts:?} as {statement:?}"
+                );
+            }
+        }
+        for beside in ["imports", "symmetry", "ranking"] {
+            for status in ["assumptions-checked", "assumptions-refuted"] {
+                let mut said = json!({"status":status,"semantics":"v1.1","assumptions":[],"omitted":[],
+                    "receipt":{"request":"sent","statement":"AssumeStatementV11.Claim"}});
+                if status == "assumptions-refuted" {
+                    said["failure"] = json!({"false":0});
+                }
+                assert_eq!(refusal(said.clone(), &[]), None);
+                assert_eq!(
+                    refusal(said, &[beside]).as_deref(),
+                    Some("parts that no statement has together"),
+                    "{beside}"
+                );
+            }
+        }
+    }
+
+    /// Lean writes its table to the review index, and this is the same one.
+    #[test]
+    fn the_review_index_has_the_same_parts_for_every_statement() {
+        let index: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../formal/experimental/f0/frontend/review_v11/index.json"
+        ))
+        .unwrap();
+        let named = |parts: &[Part]| -> Vec<&str> {
+            parts
+                .iter()
+                .map(|part| match part {
+                    Part::Steps => STEPS,
+                    Part::Refinements => "refinements",
+                    Part::Temporal => "temporal",
+                    Part::Fair => "fair",
+                    Part::Behavior => "behavior",
+                    Part::Handlers => "handlers",
+                    Part::Generics => "generics",
+                    Part::Imports => "imports",
+                    Part::Symmetry => "symmetry",
+                    Part::Ranking => "ranking",
+                })
+                .collect()
+        };
+        let listed = index["statements"].as_object().unwrap();
+        assert_eq!(listed.len(), Statement::ALL.len());
+        for statement in Statement::ALL {
+            let Shape { needs, may } = statement.shape();
+            let needs: Vec<_> = needs.iter().map(|any| named(any)).collect();
+            assert_eq!(
+                listed[statement.claim()]["parts"],
+                json!({"needs":needs,"may":named(may)}),
+                "{statement:?}"
+            );
+        }
+    }
+
+    /// Why such an answer is not complete, if it is not.
+    fn incomplete(said: &serde_json::Value, read: &Model) -> Option<String> {
+        let reply = reply(said);
+        complete(&reply.result, &reply.attested, read).err().map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_forged_full_claim_is_withheld() {
+        let museum = at("spock/examples/museum_capacity", "ticketed_entry");
+        let named = "SourceStatementV11.Claim";
+        let bare = attested("verified-full", &[], named);
+        assert_eq!(incomplete(&bare, &museum).as_deref(), Some("symmetry scope drift"));
+        let of = museum.program.types[museum.program.model.symmetry[0].index()].name.clone();
+        let symmetry = |of: &str, states| json!({"position":3,"type":last(of),"states":states});
+        let claim =
+            |part| attested("verified-full", &[("symmetry", part)], "OrbitStatementV11.Claim");
+        assert_eq!(incomplete(&claim(symmetry(&of, json!(7))), &museum), None);
+        for bad in
+            [symmetry(&of, json!(0)), symmetry(&of, json!(null)), symmetry("Guard", json!(7))]
+        {
+            assert_eq!(incomplete(&claim(bad), &museum).as_deref(), Some("symmetry drift"));
+        }
+        // No proof about a symmetry is one about the steps.
+        let mut more = claim(symmetry(&of, json!(7)));
+        more["step_properties"] = json!({"position":5,"names":[]});
+        assert_eq!(incomplete(&more, &museum).as_deref(), Some("symmetry drift"));
+        // A fairness that no part of the claim is about.
+        let fair = control("v11/controls/fair_refine/cases", "arrives");
+        assert_eq!(incomplete(&bare, &fair).as_deref(), Some("fairness scope drift"));
+        // Neither the inductive invariant nor the rankings are part of any claim about the states.
+        let ring = at("spock/specs/ewd998", "small_live");
+        assert_eq!(incomplete(&bare, &ring).as_deref(), Some("inductive scope drift"));
+    }
+
+    #[test]
+    fn a_ranking_proves_one_property_and_leaves_the_others_open() {
+        let ring = at("spock/specs/ewd998", "small_live");
+        let good = json!({"status":"verified-projected","engine":"induction","semantics":"v1.1",
+            "receipt":{"request":"sent","statement":"RankingStatementV11.Claim"},
+            "scope":{"omitted":[["inductive",8],["refines",12],["rankings",13]],"constraints":[["constraints",9]],
+                "pending":[[12, ["main"], ["State","as_td"]]]},
+            "ranking":{"position":13,"index":1,"property":"liveness","helper":"system","fairness":5,"properties":11}});
+        assert_eq!(incomplete(&good, &ring), None);
+        for (at, why, value) in [
+            ("/ranking/index", "ranking drift", json!(0)),
+            ("/ranking/index", "ranking drift", json!(2)),
+            ("/ranking/property", "ranking drift", json!("safety")),
+            ("/engine", "ranking drift", json!("finite")),
+            ("/scope/omitted/2/0", "ranking scope drift", json!("expect")),
+            ("/scope/omitted/1/0", "ranking scope drift", json!("fairness")),
+            ("/scope/omitted/1/0", "ranking scope drift", json!("properties")),
+            ("/scope/omitted/0/0", "inductive scope drift", json!("expect")),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(incomplete(&bad, &ring).as_deref(), Some(why), "{at}");
+        }
+        // It is never full, whatever it says of itself.
+        let mut full = good;
+        full["status"] = json!("verified-full");
+        full.as_object_mut().unwrap().remove("scope");
+        assert!(incomplete(&full, &ring).is_some());
+    }
+
+    #[test]
+    fn every_place_of_an_import_claim_has_an_origin_in_a_file_that_was_sent() {
+        let good = json!({"status":"verified-projected","engine":"finite","semantics":"v1.1","handlers":[],
+            "scope":{"omitted":[["fairness",1]],"constraints":[],"pending":[]},
+            "imports":{"items":[{"file":"bag.spock","index":0}],"copies":[],
+                "origins":[{"entry":{"file":"ring.spock","model":"bag","position":0}},
+                    {"given":{"file":"ring.spock","index":2,"position":0}}]}});
+        let kept = |said: &serde_json::Value, files: &[&str]| {
+            let reply = reply(said);
+            sourced(&reply.result, reply.attested.imports.as_ref().unwrap(), files)
+        };
+        let files = ["ring.spock", "bag.spock"];
+        assert!(kept(&good, &files));
+        assert!(!kept(&good, &files[..1]) && !kept(&good, &files[1..]));
+        let mut outside = good.clone();
+        outside["scope"]["omitted"][0][1] = json!(2);
+        assert!(!kept(&outside, &files));
+        let mut none = good;
+        none["imports"]["origins"] = json!([]);
+        assert!(!kept(&none, &files));
+    }
+}

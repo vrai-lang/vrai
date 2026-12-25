@@ -52,6 +52,7 @@ pub(crate) struct ProofSettings {
     pub(crate) solver: Solver,
     pub(crate) timeout: Duration,
     pub(crate) check_vacuity: bool,
+    pub(crate) require_nonvacuity: bool,
     pub(crate) dump_smt: bool,
     /// How many steps from `init` to look for each CTI's pre-state; 0 doesn't look.
     pub(crate) triage_depth: usize,
@@ -65,6 +66,7 @@ impl Default for ProofSettings {
             solver: defaults.solver,
             timeout: defaults.timeout,
             check_vacuity: defaults.check_vacuity,
+            require_nonvacuity: false,
             dump_smt: false,
             triage_depth: 0,
         }
@@ -245,6 +247,14 @@ fn run_case(
             Ok(loaded) => loaded,
             Err(problem) => return CaseRun::not_run(problem, NotRunCause::Source),
         };
+    #[cfg(feature = "experimental-certified-run")]
+    if std::env::var_os("VRAI_CAPTURE").is_some() {
+        let input = serde_json::json!({
+            "entry": case.spec, "source": case.source.as_ref(), "root": config.root,
+            "model": model,
+        });
+        eprintln!("#273 input {input}");
+    }
     match &config.engine {
         Engine::Proof(settings) => prove(loaded, workers, settings, &config.cache, context),
         Engine::Symbolic(settings) => symbolic(loaded, settings),
@@ -301,6 +311,20 @@ fn explicit(
     cache: Option<&spock_check::Session<'_>>,
     gpu: bool,
 ) -> CaseRun {
+    // The strict parent selects terminal expansion and compares the full executed IR.
+    #[cfg(feature = "experimental-p2-capture")]
+    let loaded = if std::env::var_os("VRAI_CAPTURE").is_some()
+        && std::env::var_os("VRAI_P2_TERMINAL").is_some()
+        && !gpu
+        && cache.is_none()
+    {
+        match loaded.program.terminal_choice() {
+            Ok(program) => Loaded { program, ..loaded },
+            Err(_) => loaded,
+        }
+    } else {
+        loaded
+    };
     if let Some(message) = view_refusal(&loaded.program) {
         let problem = FileProblem {
             message: message.to_owned(),
@@ -319,7 +343,27 @@ fn explicit(
             (checked.report, matches!(checked.source, Source::Cache { .. }))
         }
     };
-    let Loaded { program, expect, warnings } = loaded;
+    let Loaded { program, expect, warnings, .. } = loaded;
+    #[cfg(feature = "experimental-certified-run")]
+    if let Ok(run) = std::env::var("VRAI_CAPTURE") {
+        // Bind the returned witness to the program actually selected by the child.
+        let observed = serde_json::json!({
+            "run": run, "model": program.model.name, "files": program.files,
+            "settings": {
+                "gpu": gpu, "workers": options.workers, "progress": options.progress,
+                "max_distinct": options.max_distinct, "expected_distinct": options.expected_distinct,
+                "max_memory_bytes": options.max_memory_bytes, "coi": options.coi, "por": options.por,
+                "backend": format!("{:?}", spock_engine::Backend::default()),
+                "cache": cache.is_some()
+            },
+            "cached": cached, "report": report,
+            "continuation": crate::certified_strict::order::has_continuation(&program),
+        });
+        eprintln!("#273 result {observed}");
+        if let Ok(ir) = serde_json::to_string(&program) {
+            eprintln!("#273 ir {ir}");
+        }
+    }
     CaseRun {
         actual: Actual::Answered {
             program: Box::new(program),
@@ -415,6 +459,10 @@ fn prove(
     let triage = triage(&loaded.program, &report, settings, context);
     let unchecked = spock_report::prove_unchecked(&loaded.program, &report);
     let assumed = spock_report::smt_assumed(&loaded.program);
+    // Keep this independent of the SMT cache and any claimed ranking.
+    let nonvacuity = settings.require_nonvacuity.then(|| {
+        Box::new(spock_engine::nonvacuity::check(&loaded.program, workers.get(), 100_000))
+    });
     let Loaded { program, expect, .. } = loaded;
     let answer = Answer::Proved {
         report,
@@ -422,6 +470,7 @@ fn prove(
         unchecked,
         assumed,
         checked_vacuity: settings.check_vacuity,
+        nonvacuity,
     };
     CaseRun {
         actual: Actual::Answered { program: Box::new(program), expect, answer },

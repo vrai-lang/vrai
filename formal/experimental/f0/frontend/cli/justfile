@@ -1,0 +1,34 @@
+# Attack every phase. Absolute paths to a feature-enabled binary and surface_ast_dump.
+exercise binary dump:
+    python3 -B exercise.py "{{binary}}" "{{dump}}"
+
+# Only these groups of it, by their names there.
+exercise-some binary dump +groups:
+    python3 -B exercise.py {{quote(binary)}} {{quote(dump)}} {{groups}}
+
+# Four claims from the binary to the audit (smoke.py), as f0-smoke.yml runs them on main. It restores symbolic.tsv.
+smoke binary:
+    python3 -B smoke.py "{{binary}}"
+
+# Optimized, at spock/target/gate/spock. A debug build spends seconds on a large state set.
+build:
+    cd ../../../../../spock && cargo build --profile gate -p spock-cli --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets
+
+# What corpus.py accepts from a result. Needs no binary and no Lean.
+judge-test:
+    python3 -B -m unittest -v test_corpus
+
+# All 294 identities. Absolute path to a feature-enabled binary, fresh output directory.
+corpus binary out cold_workers="4" other_workers="4":
+    python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(cold_workers)}} cold
+    python3 -B corpus.py {{quote(binary)}} {{quote(out)}} 1 warm
+    python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(other_workers)}} other
+    python3 -B corpus.py {{quote(binary)}} {{quote(out)}} 1 report
+
+# Run only these models, given as file::model, and replace their rows in corpus.tsv. Fresh output directory.
+corpus-some binary out workers +models:
+    python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(workers)}} some {{models}}
+
+# The same without a change to corpus.tsv: run these models and compare each with the ledgers and the ordinary check.
+corpus-compare binary out workers +models:
+    python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(workers)}} compare {{models}}

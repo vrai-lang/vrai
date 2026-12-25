@@ -1,0 +1,14 @@
+import LoadedFinite
+namespace Context
+open LoadedFinite
+set_option Elab.async false
+set_option maxRecDepth 16384
+set_option maxHeartbeats 8000000
+
+def subject := finiteGraph%
+def model := "@model@"
+def witness : Candidate := loadedCandidate% "@model@"
+
+#time theorem verified : Result subject model witness := sound (by decide +kernel)
+#time theorem controls : rejects subject model witness = true := by decide +kernel
+end Context

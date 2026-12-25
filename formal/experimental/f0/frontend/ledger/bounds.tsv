@@ -1,0 +1,7 @@
+entry	model	states
+spock/specs/btree.spock	mc	>20000
+spock/specs/checkpoint_coordination.spock	three	>20000
+spock/specs/coffee_can.spock	thousand_beans	>20000
+spock/specs/crdt.spock	mc	>20000
+spock/specs/ewd998.spock	six	>20000
+spock/specs/least_circular_substring.spock	medium	>20000

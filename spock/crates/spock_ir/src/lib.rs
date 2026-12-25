@@ -34,6 +34,7 @@ mod probability;
 pub mod rational;
 pub mod sroa;
 mod subaction;
+pub mod terminal;
 mod trace;
 mod validate;
 mod value;
@@ -88,6 +89,10 @@ pub struct Program {
     pub consts: Vec<Const>,
     pub fns: Vec<Function>,
     pub actions: Vec<Action>,
+    /// Experimental terminal invocations, in root next-arm order. The
+    /// step tree stores their checked expansion for ordinary IR readers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal_calls: Vec<terminal::Invocation>,
     /// The struct every state is a value of.
     pub state: TypeId,
     pub model: Model,
@@ -754,6 +759,22 @@ pub enum Pattern {
     Str(String),
 }
 
+/// F0027. Index in the state struct, with one handler or one per present key.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CarrierPath {
+    Field(u32),
+    Keyed(u32),
+}
+
+/// One stage in a history ladder. The predicate takes the handler as its receiver.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CoverGoal {
+    pub pred: FnId,
+    pub carrier: CarrierPath,
+    pub name: String,
+    pub span: Span,
+}
+
 /// What a model checks. The functions it names have these shapes, which
 /// [`Program::validate`] checks:
 /// - `init`: an action without parameters.
@@ -802,6 +823,9 @@ pub struct Model {
     pub assumptions_only: bool,
     /// Must hold in every state found, in this order.
     pub invariants: Vec<FnId>,
+    /// Experimental history goals in declared order (F0027).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<CoverGoal>,
     /// Inductive invariant conjuncts proved by `spock prove` (RFD0009): `Init => Ind`,
     /// `Ind /\ Next => Ind'`, and `Ind => invariants`. When empty, `spock prove` uses
     /// `invariants` directly.

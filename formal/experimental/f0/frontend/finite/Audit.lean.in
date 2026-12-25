@@ -1,0 +1,23 @@
+import Replay
+import B0V1Inventory
+import Lean.Util.CollectAxioms
+
+open Lean F0029.B0.V1.Inventory in
+run_cmd do
+  let saved ← IO.FS.readFile "candidate.json"
+  unless saved == (toJson Job.witness).compress do throwError "witness log drift"
+  for root in [``Job.verified, ``Job.rejects] do
+    let axioms ← collectAxioms root
+    for ax in axioms do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "unexpected axiom {ax}"
+    logInfo m!"{root}: {axioms}"
+    requireClean root root.toString
+    let used ← constants (← getEnv) root
+    for n in [``SourceSem.reach, ``SourceSem.findTrace, ``SourceSem.search, ``SourceSem.explore,
+        ``Frontend.Finite.propose] do
+      if used.contains n then throwError "search dependency {n}"
+    if root == ``Job.verified then
+      for n in [``SourceSem.checkSafe_sound, ``SourceSem.checkViolation_sound, ``Frontend.pipeline,
+          ``SemSystemV2.safe_iff, ``SemSystemV2.violation_iff, ``SemEvalMatch.plan] do
+        unless used.contains n do throwError "missing proof dependency {n}"

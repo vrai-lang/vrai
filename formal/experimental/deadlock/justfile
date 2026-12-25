@@ -1,0 +1,63 @@
+# Capture only. A previously sealed child may supply search events, never a new verdict.
+closure-capture guard install out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export VRAI_B3_INSTALL={{quote(install)}} VRAI_B3_SCRATCH={{quote(out)}}
+    export VRAI_B3_SEAL
+    VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
+    unset VRAI_CAPTURE
+    mkdir -m 700 "$VRAI_B3_SCRATCH"
+    python3 -B {{quote(guard)}} "$(cd ../../../spock && pwd -P)" -- test -p spock-cli \
+        --bin spock --features experimental-rust-evidence certified_strict::search:: \
+        -- --include-ignored --test-threads=1 --nocapture
+
+# Stage separately so the guarded host can invoke Lean directly.
+closure-controls captures out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    mkdir -m 700 "$out"
+    cp ClosureControls.lean "$out/"
+    cp ../f0029/RustSearch{Packet,Links,Rows,Quote,Chunks,Receipt,IR,}.lean "$out/"
+    for model in mc one_proc two_procs three_rms halt; do
+        mkdir "$out/$model"
+        cp {{quote(captures)}}/"$model/rust-run.json" "$out/$model/"
+    done
+
+closure-refusals install:
+    python3 -IB refusals.py {{quote(install)}}
+
+# Preflight the installation and verify failures for missing fixture sources.
+closure-specs:
+    python3 -IB installation_specs.py
+
+# Draft 2020-12 validation only. Use the private packets retained by closure-capture.
+closure-schema captures:
+    uv run --no-project --with jsonschema==4.26.0 python -IB packet_schema.py {{quote(captures)}}
+
+# Compile separately on a guarded host. The production and test leaves
+# consume the same input. This diagnostic route cannot render claim.json.
+closure-proof captures out model="mc":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out={{quote(out)}}
+    mkdir -m 700 "$out"
+    case {{quote(model)}} in mc|halt) ;; *) exit 2 ;; esac
+    cp {{quote(captures)}}/{{quote(model)}}/rust-run.json "$out/"
+    cd ../f0029
+    cp RustSearch{Readiness,Kernel,Front,Edges,Sweep,Inventory,Statements,Reading}.lean "$out/"
+    cp RustScalar{Front,Align,Established}.lean "$out/"
+    sed '1s/^import InstanceRustInventory$/import RustScalarEstablished/' RustSearchVerify.lean > "$out/RustSearchVerify.lean"
+    if [[ {{quote(model)}} = halt ]]; then
+        cp ../deadlock/RustDeadlockReceiptControls.lean "$out/RustSearchReceiptControls.lean"
+    else
+        cp RustScalarReceiptControls.lean "$out/RustSearchReceiptControls.lean"
+    fi
+
+# Exercise the typed reporting boundary independently of a verifier installation.
+replay-report guard:
+    python3 -B {{quote(guard)}} "$(cd ../../../spock && pwd -P)" -- test -p spock_report --lib --features experimental-evidence evidence::
+
+# Validate the replies saved by the installed strict acceptance run.
+replay-replies reports:
+    uv run --no-project --with jsonschema==4.26.0 python -IB packet_schema.py --reports {{quote(reports)}}

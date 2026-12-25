@@ -101,6 +101,38 @@ fn ok(extra: &str, model: &str) {
 }
 
 #[test]
+fn or_patterns_must_bind_the_same_locals() {
+    for body in [
+        "match (false, 7) { (true, y) | (false, _) => y }",
+        "let y = 7; match (false, 7) { (true, y) | (false, _) if y == 7 => y, _ => 0 }",
+        "match (false, 7) { (true, y) | (y, _) => 0 }",
+        "match (false, 7) { (true, y) | (false, y | _) => 0 }",
+    ] {
+        assert_eq!(
+            error(&format!("fn f() -> Int {{ {body} }}"), ""),
+            "every alternative must bind y, with one type",
+            "{body}"
+        );
+    }
+    ok("fn f() -> Int { match (false, 7) { (true, y) | (false, y) => y } }", "");
+    ok("fn f() -> Int { match (1, 2) { (x, y) | (y, x | x) => x - y } }", "");
+}
+
+#[test]
+fn a_repeated_field_cannot_erase_an_alternative_binding() {
+    let read = |fields: &str| {
+        format!(
+            "type V = | A {{ n: Int }} | B {{ n: Int }}
+             fn read(v: V) -> Int {{ match v {{ A {{ n: y }} | B {{ {fields} }} => y }} }}"
+        )
+    };
+    ok(&read("n: y"), "");
+    for fields in ["n: y, n: _", "n: y, n: false"] {
+        assert_eq!(error(&read(fields), ""), "field n is matched twice");
+    }
+}
+
+#[test]
 fn well_typed_constructs_lower() {
     // A match on a tuple covers every value when its arms do, together.
     ok(
@@ -480,9 +512,12 @@ fn errors_say_what_is_wrong() {
         ),
         "`|...|` closure syntax was replaced by `fn(...) { ... }`; run `spock fmt` to migrate automatically"
     );
+    let covers = if cfg!(feature = "experimental-ghost-carriers") { "covers, " } else { "" };
     assert_eq!(
         error("", "colour = 3;"),
-        "a model has no setting colour; it has init, next, assumptions, invariants, inductive, step_properties, constraints, step_constraints, properties, fairness, rankings, symmetry, view, deadlock, terminal, hidden, inputs, environment, log, expect, spec and refines"
+        format!(
+            "a model has no setting colour; it has init, next, assumptions, {covers}invariants, inductive, step_properties, constraints, step_constraints, properties, fairness, rankings, symmetry, view, deadlock, terminal, hidden, inputs, environment, log, expect, spec and refines"
+        )
     );
 }
 
@@ -939,6 +974,17 @@ model m {
     assert_eq!(parse_expect("").unwrap(), Expect::Ok);
     assert_eq!(parse_expect("expect = ok;").unwrap(), Expect::Ok);
     assert_eq!(parse_expect("expect = deadlock;").unwrap(), Expect::Deadlock);
+    assert_eq!(parse_expect("expect = empty_init;").unwrap().to_string(), "empty_init");
+    assert_eq!(
+        parse_expect("expect = empty_init(enough);").unwrap_err()[0].message,
+        "`empty_init` takes no name"
+    );
+    let stateless =
+        "fn yes() -> Bool { true } model m { assumptions = [yes]; expect = empty_init; }";
+    assert_eq!(
+        spock_types::load_with_expect("m.spock", stateless, None).unwrap_err()[0].message,
+        "`empty_init` requires a stateful model"
+    );
     assert_eq!(parse_expect("expect = assumption;").unwrap(), Expect::Assumption(None));
     assert_eq!(
         parse_expect("expect = assumption(enough);").unwrap(),

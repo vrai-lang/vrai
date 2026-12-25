@@ -1,0 +1,13 @@
+const START: Int;
+struct State { x: Int, }
+impl State {
+    action init() -> State { State { x: START } }
+    action next(self) -> State { self }
+    fn positive(self) -> Bool { self.x > 0 }
+    fn live() -> Temporal { eventually(State::positive) }
+}
+spec main {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::next)];
+}

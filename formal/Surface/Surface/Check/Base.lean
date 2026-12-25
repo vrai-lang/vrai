@@ -222,7 +222,7 @@ inductive Res where
   | ctor (vt : Ty) (idx : Nat)
   /-- A function or action, by its key. -/
   | fn (key : String)
-  deriving Inhabited, Repr
+  deriving Inhabited, Repr, BEq
 
 /-- A monomorphised method whose body is checked after its signature is declared
 (`generics::MonoBody`): an inherent method of a generic struct's instance, or of a built-in
@@ -353,6 +353,20 @@ structure St where
   /-- `wantAt` inside a function instance, by (instance key, unit, lo, hi). -/
   monoWant : Std.HashMap (String × Nat × Nat × Nat) Ty := {}
   monoClash : Std.HashSet (String × Nat × Nat × Nat) := {}
+  /-- Conflicting resolutions are sticky, including when the original value is
+  restored. Ordinary writes use none, instance writes use their exact key. -/
+  resClash : Std.HashSet (Option String × Nat × Nat × Nat) := {}
+  /-- Only for comparisons with Spock built with experimental-upstream. -/
+  structLets : Bool := false
+
+/-- Keep this reducible so scope and type updates commute with recording
+by projection. Only the two resolution tables and their history matter. -/
+abbrev St.afterRes (s : St) (owner : Option String) (u lo hi : Nat) (r : Res) :=
+  let old := match owner with
+    | none => s.resAt.get? (u, lo, hi)
+    | some k => s.monoRes.get? (k, u, lo, hi)
+  if old.any (· != r) then s.resClash.insert (owner, u, lo, hi) else s.resClash
+
 
 abbrev M := StateT St (Except Diag)
 
@@ -370,8 +384,10 @@ def noteRes (sp : Span) (r : Res) : M Unit := do
   if !s.record then return
   if s.inMono || s.synthetic then
     if let some k := s.within then
-      set { s with monoRes := s.monoRes.insertIfNew (k, s.cur, sp.lo, sp.hi) r }
-  else set { s with resAt := s.resAt.insert (s.cur, sp.lo, sp.hi) r }
+      set { s with monoRes := s.monoRes.insertIfNew (k, s.cur, sp.lo, sp.hi) r,
+                   resClash := s.afterRes (some k) s.cur sp.lo sp.hi r }
+  else set { s with resAt := s.resAt.insert (s.cur, sp.lo, sp.hi) r,
+                    resClash := s.afterRes none s.cur sp.lo sp.hi r }
 
 /-- Records the type of the pattern at `sp`, when `record`. -/
 def notePat (sp : Span) (t : Ty) : M Unit := do
@@ -823,11 +839,17 @@ def V.negative (v : V) : Option Int :=
   | none, some n => if n < 0 then some n else none
   | none, none => none
 
+/-- An exclusive bound can share a key with its inclusive predecessor only
+when both are valid Int literals. Supplied graphs can exceed the parser's range. -/
+def boundPred? (n : Int) : Option Int :=
+  if bvFits (.bv true 64) n && bvFits (.bv true 64) (n - 1) then some (n - 1) else none
+
 /-- `bound_text`: render paths in the declaring unit, while it is still current.
 The display name is separate from the key computed by `canon`. -/
 def boundText (e : Expr) (minusOne : Bool) : M String := do
   if !minusOne then return ← text checkDepth e
-  if let .mk (.int n) _ := e then return toString (n - 1)
+  if let .mk (.int n) _ := e then
+    if let some pred := boundPred? n then return toString pred
   return s!"{side e (← text checkDepth e)} - 1"
 where
   side (e : Expr) (name : String) : String := match e with

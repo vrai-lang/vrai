@@ -1,0 +1,29 @@
+// `X` belongs to two types. The engine reads it as `B::X` and reports a violation.
+
+type A = | X | Y;
+
+type B = | W | X;
+
+struct State {
+    b: B,
+}
+
+impl State {
+    action start() -> State {
+        State { b: B::X }
+    }
+
+    action stay(self) -> State {
+        self
+    }
+
+    fn inv(self) -> Bool {
+        self.b != X
+    }
+}
+
+model shared {
+    init = State::start;
+    next = State::stay;
+    invariants = [State::inv];
+}

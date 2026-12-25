@@ -1,0 +1,13 @@
+const START: Int;
+
+struct State { x: Int, }
+
+impl State {
+    action init() -> State { State { x: START } }
+    action next(self) -> State { Self { ..self, x: self.x + 1 } }
+}
+
+spec main {
+    init = State::init;
+    next = State::next;
+}

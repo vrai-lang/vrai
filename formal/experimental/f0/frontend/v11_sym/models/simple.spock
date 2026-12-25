@@ -1,0 +1,7 @@
+model eight {
+    const N = 8;
+    init = State::init;
+    next = State::next;
+    assumptions = [n_assump];
+    invariants = [State::p_correct, State::inv];
+}

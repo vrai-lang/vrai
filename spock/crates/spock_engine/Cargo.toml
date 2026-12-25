@@ -6,8 +6,19 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# tests/it.rs holds the integration tests; the other programs are listed below.
+autotests = false
+
+[features]
+experimental-terminal-actions = ["spock_ir/experimental-terminal-actions"]
+keep-bridge = []
+experimental-history-goals = ["spock_types/experimental-ghost-carriers"]
+experimental-certified-run = ["dep:serde_json"]
+experimental-rust-evidence = ["experimental-certified-run"]
+experimental-state-set = []
 
 [dependencies]
+serde_json = { workspace = true, optional = true }
 # A fast hash for the symmetry's cache of renamed values, whose keys are words.
 rustc-hash = { workspace = true }
 # Reports serialize, so a cache can keep them (RFD0002).
@@ -65,3 +76,32 @@ path = "bench/multilog_stats.rs"
 [[example]]
 name = "walk_dump"
 path = "../../../tools/spock/walk_dump.rs"
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "admission"
+path = "tests/admission.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "handshake_tail"
+path = "tests/handshake_tail.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "history"
+path = "tests/history.rs"
+
+# Its own program: sets an environment variable.
+[[test]]
+name = "live_edges"
+path = "tests/live_edges.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "reduction_overflow"
+path = "tests/reduction_overflow.rs"

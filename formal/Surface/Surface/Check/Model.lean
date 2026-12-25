@@ -513,6 +513,42 @@ def declareDerived : M Unit := do
           let some (.fn _ ret) := (← get).callables.get? key | err d.name.span s!"{key} is not a function"
           modify fun st => { st with derived := st.derived ++ [(owner, d.name.text, key, ret)] }
 
+def hasTryLet (ss : List Stmt) : Bool :=
+  ss.any fun
+    | .let_ _ _ (.mk (.try_ _) _) _ => true
+    | _ => false
+
+def resultParts (t : Ty) : M (Option (Ty × Ty)) := do
+  let .def_ id := t | return none
+  let some ("$Result", [a, b]) := (← get).monoOrigin.get? id | return none
+  return some (a, b)
+
+/-- A function-body `let x = e?` exits the enclosing Result function on Err.
+Ordinary blocks still reject `?` in other positions. -/
+private def resultBlock (body : Block) (ret : Ty) : M V := do
+  let .mk ss tail sp := body
+  unless hasTryLet ss do return ← block body (some ret)
+  let some (_, failure) ← resultParts ret | err sp "unsupported `?` outside a Result function"
+  scope do
+    for s in ss do
+      match s with
+      | .let_ (.mk (.path ⟨[x], _⟩) _) none (.mk (.try_ inner) atTry) _ =>
+        let v ← expr inner none
+        let some (ok, got) ← resultParts v.ty
+          | err atTry s!"`?` expected a `Result<_, {← showTy failure}>`, found {← showTy v.ty}"
+        if got != failure then err atTry s!"`?` cannot convert error type {← showQ got} to {← showQ failure}"
+        bind x.text ok
+      | .let_ pat ann e _ =>
+        let v ← expr e (← ann.mapM ty)
+        letPatternAt checkDepth pat v.ty v.plain
+      | .require _ loc | .requireLet _ _ loc => err loc "a function has no guards"
+    expr tail (some ret)
+
+def fnBlock (body : Block) (ret : Ty) : M V :=
+  match ret with
+  | .def_ _ => resultBlock body ret
+  | _ => block body (some ret)
+
 /-- `define_callable`: a function's body against its result, an action's steps. -/
 def defineCallable (owner : Option Ident) (iface : Option Path) (f : FnItem) : M Unit := do
   let key ← callableKey owner f iface
@@ -531,7 +567,7 @@ def defineCallable (owner : Option Ident) (iface : Option Path) (f : FnItem) : M
     b := { b with scopes := [(n.text, t, Opaque.ofType pt) :: b.scopes.head!] }
   modify fun s => { s with within := some key, synthetic := lawCopy owner f }
   withSelfTy ownerTy <| withBody b do
-    if isFn then let _ ← block f.body (some ret)
+    if isFn then let _ ← fnBlock f.body ret
     else stepBlock f.body ret
   modify fun s => { s with within := none, synthetic := false }
 
@@ -552,7 +588,7 @@ def defineMono (mb : Pending) : M Unit := do
     b := { b with scopes := [(n.text, t, Opaque.ofType pt) :: b.scopes.head!] }
   modify fun s => { s with within := some mb.key, inMono := true, synthetic := lawCopy none f }
   withSelfTy (some mb.owner) <| withBody b do
-    if isFn then let _ ← block f.body (some ret)
+    if isFn then let _ ← fnBlock f.body ret
     else stepBlock f.body ret
   modify fun s => { s with within := none, inMono := false, synthetic := false }
 
@@ -1018,7 +1054,7 @@ private def resolveContracts (e : Expr) : M (List Contract) := do
       | err item.sp "expected a contract triple (subject, admission, promise)"
     let (subject, args, result) ← contractFn f
     if requests.any (·.subject == subject) then err f.sp "duplicate contract for this function"
-    if args != [.bv false 8] then err f.sp "experimental contracts require one u8 input"
+    if args != [.bv false 8] then err f.sp "contracts require one u8 input"
     let admission ← contractPredicate p "admission" args
     let promise ← contractPredicate q "promise" (args ++ [result])
     requests := { subject, admission, promise } :: requests
@@ -1034,14 +1070,14 @@ structure ModelInfo where
   stepProperties : List String := []
   properties : List String := []
 
-def expectSetting (value : Expr) (m : ModelInfo) : M String := do
-  let help := "expect is `ok`, `deadlock`, `assumption`, `invariant`, `step_property` or `property`"
+def expectSetting (value : Expr) (m : ModelInfo) (assumptionsOnly : Bool) : M String := do
+  let help := "expect is `ok`, `empty_init`, `deadlock`, `assumption`, `invariant`, `step_property` or `property`"
   let (kind, arg) ← match value.k with
     | .path p => if p.segments.length == 1 then pure (pathText p, none) else err value.sp help
     | .call (.mk (.path p) _) args =>
       if p.segments.length != 1 then err value.sp help
       let kind := pathText p
-      if kind == "ok" || kind == "deadlock" then err value.sp s!"`{kind}` takes no name"
+      if kind == "ok" || kind == "empty_init" || kind == "deadlock" then err value.sp s!"`{kind}` takes no name"
       if !["assumption", "invariant", "step_property", "property"].contains kind then err value.sp help
       let [.mk none a] := args | err value.sp s!"`{kind}(name)` names one item of the model"
       let .path target := a.k | err a.sp s!"`{kind}(..)` takes a name, such as `State::safe`"
@@ -1050,6 +1086,9 @@ def expectSetting (value : Expr) (m : ModelInfo) : M String := do
   let has (xs : List String) (t : Path) : M Bool := do return xs.contains (← qualify t)
   match kind, arg with
   | "ok", none => return "ok"
+  | "empty_init", none =>
+    if assumptionsOnly then err value.sp "`empty_init` requires a stateful model"
+    return "empty_init"
   | "deadlock", none =>
     if !m.deadlock then err value.sp "the model has `deadlock = false`, so it can't deadlock"
     return "deadlock"
@@ -1131,7 +1170,7 @@ def lowerModel (experimental : Bool) : M ModelInfo := do
     match e with
     | .set k v _ =>
       if k.text == "contracts" then
-        unless experimental do err k.span "contracts requires --experimental-contract-feasibility"
+        unless experimental do err k.span "`contracts` requires --contract-feasibility"
         info := { info with contracts := ← resolveContracts v }
         continue
       if !settingKeys.contains k.text then
@@ -1256,7 +1295,7 @@ def lowerModel (experimental : Bool) : M ModelInfo := do
     let (props, steps) ← refinement r ret
     info := { info with properties := info.properties ++ props, stepProperties := info.stepProperties ++ [steps] }
   if let some v := settings.lookup "expect" then
-    let x ← expectSetting v info
+    let x ← expectSetting v info noSt
     modify fun s => { s with expect := x }
   return info
 
@@ -1340,15 +1379,18 @@ private def checkContractHandler (file : File) (decl : InterfaceItem) (handler :
 /-- Whether `lower.rs` accepts `model` of the graph's entry, every constant bound: `ok`, or the
 first error `check` finds. -/
 def checkModelInfo (g : Graph) (model : String) (record experimental : Bool)
-    (staticOnly : Bool := false) : Except Diag (ModelInfo × St) := do
+    (staticOnly : Bool := false) (structLets : Bool := false) : Except Diag (ModelInfo × St) := do
   let some entry := g.files.head? | throw { span := default, msg := "no entry file" }
   let diag := fun (d : Effects.Diag) => ({ file := d.file, span := d.span, msg := d.msg } : Diag)
   -- The dump is the parser's tree: pure traits are read away here, and effect traits lifted
   -- inside `resolve`, as `effects::resolve` does.
   let ast ← (Pure.read entry.ast).mapError diag
-  -- Model enumeration supplies a concrete selection as m[I=H,...].
+  -- Contracts materializes m[I=H,...] as a child carrying the effect pins.
+  -- Only split a selector when there is no such model in the tree.
   let (model, named) : String × Effects.Subst := match model.splitOn "[" with
-    | [base, tail] => (base, ((tail.dropEnd 1).toString.splitOn ", ").filterMap fun (pair : String) =>
+    | [base, tail] =>
+      if (Effects.models ast).any (·.name.text == model) then (model, [])
+      else (base, ((tail.dropEnd 1).toString.splitOn ", ").filterMap fun (pair : String) =>
         match pair.splitOn "=" with
         | [i, h] => some (i, h)
         | _ => none)
@@ -1357,7 +1399,7 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool)
   let (resolved, plain) ← (Effects.resolvePlain bound model named).mapError diag
   let rm ← resolveModel resolved model
   let units ← mkUnits resolved g
-  let (info, st) ← (run experimental).run { units, model := rm, record, plain, staticOnly }
+  let (info, st) ← (run experimental).run { units, model := rm, record, plain, staticOnly, structLets }
   if !record && !experimental then return (info, st)
   -- The bound interfaces, for the effect form: `resolve` has replaced them by their handlers.
   -- Their operations: a read (`&self`) or `spec fn` leaves the handler as it is.
@@ -1371,7 +1413,7 @@ def checkModelInfo (g : Graph) (model : String) (record experimental : Bool)
     (d.ops.filter fun o => !o.read && !o.spec).map (·.name.text))
   return (info, { st with effects })
 
-/-- Ordinary consumers cannot silently accept an experimental request. -/
+/-- Ordinary consumers cannot silently accept a contract request. -/
 def checkModel (g : Graph) (model : String) (record : Bool := false) : Except Diag St :=
   (checkModelInfo g model record false).map Prod.snd
 

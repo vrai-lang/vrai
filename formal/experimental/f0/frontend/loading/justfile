@@ -1,0 +1,22 @@
+# The baseline recipe exports the pinned corpus and reruns the integrated scan.
+check out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    (cd ../modules && just kernel "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}")
+    just verify "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+verify out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    [[ "$d" == /private/tmp/* ]]
+    cp Loading*.lean "$d/src/"
+    python3 -B fixtures.py "{{dump}}" "$d/src"
+    (
+        cd "$d/src"
+        for m in Loading{Plan,Frame,Bounds,Start,Scan,Controls,Audit}; do
+            python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M6000 -s65536 \
+                -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$m.log"
+        done
+    )
+    python3 -B report.py "$d/src"

@@ -1,0 +1,59 @@
+// What the engine and v1.1 say about floats, as assumptions. `unequal` has a false one, and `divided` asks
+// for an operation without a rule.
+
+fn id(a: f32) -> f32 {
+    a
+}
+
+fn wide(a: f64) -> f64 {
+    a
+}
+
+fn half(a: f16) -> f16 {
+    a
+}
+
+fn scalars() -> Bool {
+    let zero = id(0.0);
+    let nan = id(f32::nan());
+    zero == -zero && !(zero != -zero) && nan != nan && !(nan == nan)
+        && !(nan < zero) && !(nan >= zero) && nan.is_nan() && !nan.is_finite()
+}
+
+fn inside() -> Bool {
+    let zero = id(0.0);
+    let nan = id(f32::nan());
+    (zero, 1) != (-zero, 1) && (nan, 1) == (nan, 1) && [zero] != [-zero] && Some(nan) == Some(nan)
+}
+
+fn infinite() -> Bool {
+    let inf = half(65504.0) * 2.0;
+    inf.is_infinite() && inf == f16::inf() && (inf - inf).is_nan() && -inf == f16::neg_inf()
+        && -inf < half(-65504.0) && (half(0.0) * inf).is_nan()
+}
+
+fn rounded() -> Bool {
+        wide(0.1) + 0.2 != 0.3 && wide(0.1) + 0.2 == 0.30000000000000004 && id(16777216.0) + 1.0 == 16777216.0
+        && wide(5e-324) * 0.5 == 0.0 && id(0.1) + 0.2 == 0.3
+        && (id(-0.0), 0) == (-id(0.0), 0) && id(-0.5) + 0.5 == 0.0
+}
+
+model meaning {
+    assumptions = [scalars, inside, infinite, rounded];
+}
+
+fn wrong() -> Bool {
+    wide(0.1) + 0.2 == 0.3
+}
+
+model unequal {
+    assumptions = [scalars, wrong];
+}
+
+fn quotient() -> Bool {
+    id(1.0) / 2.0 == 0.5
+}
+
+model divided {
+    assumptions = [quotient];
+}
