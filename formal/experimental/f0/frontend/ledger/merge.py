@@ -39,6 +39,8 @@ METHODS = ("general", "mixed", "unclassified", "finite", "-")
 OUTCOMES = {"verified-full": "full", "verified-full-constrained": "constrained", "verified-projected": "projected",
             "refuted": "refuted", "assumptions-checked": "assumptions", "assumptions-refuted": "assumptions"}
 NO_CONCLUSION = ("unverified", "not-run")
+# What a conclusion that is no refutation says, from the least to the most, as `stronger` of check.py orders them.
+STRENGTH = {"verified-projected": 1, "verified-full-constrained": 2, "verified-full": 3}
 # The table of hints of the CLI, by its place in the repository. A tree without it assists no model.
 TABLE = "symbolic.tsv"
 TABLE_PATH = f"formal/experimental/f0/frontend/cli/{TABLE}"
@@ -236,12 +238,17 @@ def lane_counts(found: list[Row]) -> str:
 
 
 def attempts_of(key: Key, run: dict, assisted: bool, corpus: dict) -> list[dict]:
-    """The rows of attempts.tsv for one result of a run. The runner measures wall time, CPU and memory for the whole
-    identity, so only the last attempt has them. A run that kept no line for each attempt has one row, of its result,
+    """The rows of attempts.tsv for one result of a run. The one that gave the result comes last, and else they are in
+    the order in which they ran. The runner measures wall time, CPU and memory for the whole identity, so only the last
+    attempt has them. A run that kept no line for each attempt has one row, of its result,
     and nothing about what else was tried or why."""
     result = run["result"]
     said = dict(zip(corpus["COLUMNS"], map(str, corpus["cells"](key, run, "-"))))
-    logged = run.get("attempts") or [{}]
+    logged = list(run.get("attempts") or [{}])
+    told = (result["status"], result.get("reason", "-"), result.get("receipt", {}).get("statement", "-"))
+    gave = [i for i, log in enumerate(logged) if log and (log["status"], log["reason"], log["statement"]) == told]
+    if gave:
+        logged.append(logged.pop(gave[-1]))
     rows = []
     for at, log in enumerate(logged, 1):
         row = dict.fromkeys(ATTEMPT_FIELDS, "-") | dict(entry=key[0], model=key[1], attempt=str(at),
@@ -277,16 +284,21 @@ def read_attempts() -> dict[Key, list[dict]]:
 
 
 def attempted(key: Key, cli: Row, claim: dict | None, rows: list[dict], corpus: dict) -> None:
-    """Hold the attempts of one identity to its row of corpus.tsv and its claim. The last one is the result, and only
-    it can have concluded."""
+    """Hold the attempts of one identity to its row of corpus.tsv and its claim. The last one is the result. Another may
+    have concluded too, a proof by induction or the finite one, but not with more than the result says."""
     if [row["attempt"] for row in rows] != [str(at) for at in range(1, len(rows) + 1)] or not rows:
         raise SystemExit(f"the attempts are not numbered from one: {key}")
     *earlier, last = rows
     for row in earlier:
-        only_last = ("statement", "assisted", "ordinary", "wall_ms", "cpu_s", "peak_mb", "host_mb")
-        if (row["status"] not in NO_CONCLUSION or any(row[c] != "-" for c in only_last)
-                or row["commit"] != last["commit"]):
-            raise SystemExit(f"an earlier attempt concluded, has what only the result has, or another commit: {key}")
+        only_last = ("assisted", "ordinary", "wall_ms", "cpu_s", "peak_mb", "host_mb")
+        unsettled = row["status"] in NO_CONCLUSION
+        if (any(row[c] != "-" for c in only_last) or row["commit"] != last["commit"]
+                or (unsettled and row["statement"] != "-")):
+            raise SystemExit(f"an earlier attempt has what only the result has, or another commit: {key}")
+        # A refutation wins over everything. Else the result says at least as much as any attempt.
+        if not unsettled and last["status"] != "refuted" and not (
+                STRENGTH.get(row["status"], 4) <= STRENGTH.get(last["status"], 0)):
+            raise SystemExit(f"an earlier attempt says more than the result: {key}")
     said = dict(status=cli["status"], reason=cli["reason"], omitted=cli["omitted"], constraints=cli["constraints"],
                 pending=cli["pending"], wall_ms=cli["warm_ms"], statement="-", assisted="-")
     if cli["engine"] != "-":

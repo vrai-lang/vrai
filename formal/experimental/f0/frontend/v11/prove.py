@@ -37,12 +37,17 @@ OLD_RATE = 0.8
 PART_SECONDS = 20
 FIELDS = ("entry model outcome scope exclusions constraints starts states source failure v10_outcome agreement "
           "parts search_ms proof_s audit_roots detail").split()
-coverage = runpy.run_path(str(FRONTEND / "canonical/jobs.py"))["coverage"]
 HEADER = """set_option Elab.async false
 set_option maxRecDepth 65536
 set_option maxHeartbeats 0
 open F0.V11
 """
+
+
+def coverage(text: str) -> str:
+    """`canonical/jobs.py` is loaded when a lane first asks. It has a list of models by name, and the automatic
+    proposer loads this module."""
+    return runpy.run_path(str(FRONTEND / "canonical/jobs.py"))["coverage"](text)
 
 
 def table(path: Path) -> list[dict[str, str]]:

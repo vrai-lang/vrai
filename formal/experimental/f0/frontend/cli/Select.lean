@@ -335,11 +335,17 @@ def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (asked : Opt
     there is one that can be read, and else the states, the step properties, and the requests if all can be judged. -/
 def induct (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
     (listing : Option F0.V11.Listing) : IO Unit := do
-  if let some r := Report.ranks plan model then
+  -- The claim says no more than the proposer found. Without its word the source alone decides.
+  let said ← Report.covers
+  let ranked := match said with
+    | none => Report.ranks plan model
+    | some c => c.ranking.bind (Report.rankAt plan model)
+  let listing := if said.any (!·.steps) then none else listing
+  if let some r := ranked then
     let scope := Report.scopeK plan filters r
     settle scope
     return ← symbolic scope none none model (some r)
-  let asked := if plan.pending.isEmpty then none else
+  let asked := if plan.pending.isEmpty || said.any (!·.requests) then none else
     match F0.V11.placed g model .finite with
     | .ok xs => if Report.judgeable (xs.map (·.1)) then some (xs.map (·.1)) else none
     | .error _ => none
@@ -751,10 +757,11 @@ def propose : IO Unit := do
   | _, _ => settle (← least g model plan filters sets words fair)
   -- A job that ends without an outcome still says what it was about. It has decided no request.
   write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
-  -- Past the cap there is one attempt at a proof by induction, by the same rule and with the same settings for every
-  -- model. `readS` and `readC` list every start, which it must not need. Only a behavior on which a property fails
-  -- goes before it, as everywhere.
-  let past := hint.isNull && !rewritten && Report.eligible filters && (found.getObjVal? "large").isOk
+  -- A job for a proposal of a proof by induction says so, and has no word on anything else. `readS` and `readC`
+  -- list every start, which it must not need.
+  let past := hint.isNull && !rewritten && Report.eligible filters && (found.getObjVal? "induction").isOk
+  -- Such a job replays nothing. The finite route is another job.
+  if (found.getObjVal? "induction").isOk && !past then refuse "no rule for a proof by induction"
   if past && broad.isNone && !words then return ← induct g model plan filters listing
   -- The engine says if it has a word on the past or a deadline. A claim about fair requests has no place for those.
   if words && !fair && broad.isNone && (found.getObjVal? "past").isOk then
@@ -765,6 +772,7 @@ def propose : IO Unit := do
   else if words || fair then
     if ← decided g model plan filters found then return
   if past then return ← induct g model plan filters listing
+  if hint.isNull && (found.getObjVal? "large").isOk then refuse "limit: state count"
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>

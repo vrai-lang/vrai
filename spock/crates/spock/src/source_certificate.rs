@@ -1481,7 +1481,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
         return Ok(reply);
     }
     let limit = closure_limit(args.experimental_source_limit);
-    // For a model that is too large to replay Lean attempts one proof by induction, from this source alone.
+    // Without a violation from this search, the checker attempts a proof by induction from this source alone.
     let answer = hunt(&read, &read.coverable(), limit as usize);
     // A property is judged only where nothing else fails, and so is a fairness. A hint proposes a claim about
     // something else.

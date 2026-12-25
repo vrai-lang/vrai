@@ -13,6 +13,7 @@ The rows are run and judged by cli/corpus.py, and their columns of the ledger ar
 """
 import csv
 import json
+from math import ceil
 import os
 import re
 import resource
@@ -41,7 +42,7 @@ LIMIT_MB = runpy.run_path(str(HERE.parent / "v11_sym/slots.py"))["MEMORY"]
 SHARDS = 20  # leaves a third of the account's concurrent jobs to Gate
 NEW_MS = 30_000  # the weight of a model that corpus.tsv has no time for
 COLUMNS = ("entry model status ledger_cli cli_steps ledger_cli_steps cli_refines ledger_cli_refines states "
-           "reason wall_ms cpu_s peak_mb host_mb ordinary differs").split()
+           "reason wall_ms added_s cpu_s peak_mb host_mb ordinary differs").split()
 
 
 def head() -> str:
@@ -169,8 +170,8 @@ def library(home: Path) -> None:
     check = runpy.run_path(str(CLI / "check.py"))
     lean = check["compiler"]()
     lib = check["library"](lean)
-    if "writer" in check:  # a tree whose CLI compiles the certificate writer
-        check["writer"](lean, lib)
+    for named in check["WRITERS"]:
+        check["writer"](lean, lib, named)
     (home / "commit").write_text(head())
 
 
@@ -220,6 +221,9 @@ def compared(module: dict[str, Any], key: Key, want: dict[str, str], run: dict[s
     record.update(entry=key[0], model=key[1], ledger_cli=want["cli"], ledger_cli_steps=want["cli_steps"],
                   ledger_cli_refines=want["cli_refines"])
     record["host_mb"] = run.get("host_mb", "-")
+    # The time of the attempt at a proof by induction, which is what it adds to the finite route.
+    if tried := [line["wall_s"] for line in run.get("attempts", []) if "wall_s" in line]:
+        record["added_s"] = round(sum(tried), 1)
     if "error" in run:
         record["status"] = "error"
         return record, [run["error"]]
@@ -286,6 +290,10 @@ def summary(run: str, found: Path, out: Path) -> int:
                       f"peak of one process {max(r['peak_mb'] for r in measured)} MB (cap {LIMIT_MB} MB)."]
     if used := [r["host_mb"] for r in rows if r["host_mb"] != "-"]:
         lines += [f"Most memory in use on a runner: {max(used)} MB."]
+    if added := sorted(r["added_s"] for r in rows if r["added_s"] != "-"):
+        lines += ["", f"Time added by the attempt at a proof by induction, for {len(added)} models: median "
+                      f"{added[ceil(len(added) / 2) - 1]} s, p95 {added[ceil(len(added) * 95 / 100) - 1]} s, "
+                      f"{sum(added) / 3600:.2f} h in all. `added_s` of results.tsv has each."]
     differing = [r for r in rows if r["differs"] != "-"]
     if differing:
         lines += ["", "| identity | hosted | ledger | reason | peak MB | differs |", "|---|---|---|---|---:|---|"]

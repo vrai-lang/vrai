@@ -56,6 +56,8 @@ GROUPS = (
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
                    "SymEdge SymRefine SymRead SymAudit SymHint"),
     ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
+    ("../v11_sym/synthesis", "Probe"),
+    ("../v11_sym/auto", "Request"),
     (".", "Report SymReport Select Release"),
 )
 # What each statement is for a review: unsigned, and without a say in any proof. `review_v11/index.py` makes it.
@@ -72,6 +74,10 @@ STATELESS_SECONDS = 1800
 # for each program that writes a certificate. A model without a proof usually ends there.
 ATTEMPT_SECONDS, WRITER_SECONDS = 1800, 600
 OVERSPENT = f"the attempt reached its limit of {ATTEMPT_SECONDS} CPU seconds"
+# A proof of a proposal has these CPU seconds for its writer and the kernel.
+PROOF_SECONDS = 600
+# The proposer counts its own CPU seconds. These only stop one that does not, and one that hangs.
+DISCOVERY_SECONDS, DISCOVERY_TIMEOUT = 150, 1800
 # Its settings, which are the same for every model. Nothing here may depend on which model it is. Without a bound the
 # writer has no pattern for a sequence at all, so there is one: up to 8 elements, and integers up to 8 in them. `pin` and `marks` allow cases on up to 8 integers and counts over up to 64 facts. `piece`
 # only divides the kernel's work. The writer has a default for everything else.
@@ -270,7 +276,9 @@ def library(lean: Path) -> Path:
 
 
 # The programs that propose symbolic certificates, by the module that each has its `main` from.
-WRITERS = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain")}
+# The last two only answer the proposer's questions about the source.
+WRITERS = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain"),
+           "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("Request", "F0.V11.Sym.Make.Request.main")}
 
 
 def writer(lean: Path, lib: Path, named: str = "symhint") -> Path:
@@ -368,6 +376,16 @@ class Fixture(NamedTuple):
     graph: dict
     model: str
     settings: tuple[str, ...] = ()
+    # What comes before them. A proposal brings all of its own.
+    base: tuple[str, ...] = SETTINGS
+
+
+class Proposed(NamedTuple):
+    """A proposal of `induction.py`: what the writers get, and what its claim is about."""
+    fixture: Fixture
+    covers: dict
+    cost: dict[str, float]
+    begun: float
 
 
 def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixture: Fixture | None = None) -> None:
@@ -376,7 +394,7 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
     graph, model = json.loads(inputs["graph.json"]), inputs["model"].decode()
     hint = fixture or Fixture(*asserted(graph, model))
     plan = json.loads((job / "plan.json").read_bytes())
-    settings = [*SETTINGS, *hint.settings]
+    settings = [*hint.base, *hint.settings]
     settings += [f"{name}={plan[of]}" for name, of in (("edges", "edges"), ("maps", "requests")) if plan[of] is not None]
     copies = {"graph.json": inputs["graph.json"], "hint_graph.json": json.dumps(hint.graph, ensure_ascii=False).encode()}
     source = ["graph.json", model, "hint_graph.json", hint.model]
@@ -1062,7 +1080,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
 
         def compiled(name: str) -> None:
             # Only a proof by induction has no other bound on its pieces.
-            if spent and sum(spent) > ATTEMPT_SECONDS:
+            if spent and sum(spent) > (PROOF_SECONDS if inducing(inputs) else ATTEMPT_SECONDS):
                 raise Refusal(OVERSPENT)
             seconds = compile_module(lean, lib, job, name)
             if spent:
@@ -1098,10 +1116,10 @@ def scope_at(job: Path) -> dict:
     return scope
 
 
-def past(inputs: dict[str, bytes]) -> bool:
-    """Whether the engine found more states than a replay may hold. Only then is there an attempt by induction."""
+def inducing(inputs: dict[str, bytes]) -> bool:
+    """Whether this job is for a proof by induction. Only then may a claim list no state."""
     said = json.loads(inputs["engine.json"])
-    return isinstance(said, dict) and "large" in said
+    return isinstance(said, dict) and "induction" in said
 
 
 def assumed(packet: dict, inputs: dict[str, bytes], scope: dict) -> dict:
@@ -1152,7 +1170,7 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     if packet["strategy"] == "replay" and packet["states"] > 0:
         engine = "finite"
     elif (packet["strategy"] == "symbolic" and packet["failure"] is None and packet["states"] == 0
-            and past(inputs)):
+            and inducing(inputs)):
         engine = "induction"
     else:
         raise Refusal("strategy mismatch")
@@ -1217,9 +1235,105 @@ def unproved(result: dict, more: tuple[str, ...] = ()) -> bool:
     return bool(UNPROVED.fullmatch(reason)) or reason in more
 
 
+def proposable(request: dict) -> bool:
+    """Whether to try a proof by induction. A violation that the bounded search found goes first."""
+    found = request.get("engine")
+    return (request.get("hint") is None and not request.get("stateless")
+            and not (isinstance(found, dict) and "trace" in found))
+
+
+def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Proposed | None, str, str, dict]:
+    """What the proposer makes of the request: a proposal or none, its outcome, why there is none, and what it cost.
+    Whatever goes wrong here leaves the request to the finite route."""
+    cost = dict(cpu_s=0.0, peak_mb=0.0)
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            job = Path(directory)
+            (job / "native").mkdir()
+            for named in WRITERS:
+                (job / "native" / named).symlink_to(writer(lean, lib, named))
+            (job / "graph.json").write_text(json.dumps(request["graph"], ensure_ascii=False))
+            env = {k: v for k, v in os.environ.items() if k not in ("SAMPLE", "JOBS")}
+            code, used = limited(
+                [sys.executable, "-I", "-B", str(HERE / "induction.py"), str(lib.parent), "native", str(lean),
+                 request["model"]], DISCOVERY_SECONDS, DISCOVERY_TIMEOUT, job / "induction.log", job, env)
+            cost = dict(cpu_s=used["cpu_s"], peak_mb=used["peak_mb"])
+            if code:
+                said = (job / "induction.log").read_text(errors="replace").strip().splitlines()[-1:]
+                return None, "open", f"the proposer stopped with {code}: {''.join(said)[:300]}", cost
+            receipt = json.loads((job / "receipt.json").read_bytes())
+            # The proposer counts the processes that it starts, which the cost of its own process leaves out.
+            cost = dict(cpu_s=max(cost["cpu_s"], float(receipt.get("discovery_cpu_s", 0))),
+                        peak_mb=max(cost["peak_mb"], float(receipt.get("peak_mb", 0))))
+            if receipt["outcome"] != "proposed":
+                return (None, receipt["outcome"],
+                        f"{receipt.get('kind', '-')}: {receipt.get('detail', '-')}"[:600], cost)
+            found = json.loads((job / "proposal/proposal.json").read_bytes())
+            # The plan of the job says where the steps and the requests are.
+            options = tuple(x for x in found["options"] if not x.startswith(("edges=", "maps=")))
+            covers = dict(steps="step_properties" in found["covers"], requests="refines" in found["covers"],
+                          ranking=found["ranking"] if found["claim"] == "ranking" else None)
+            fixture = Fixture(found["hint_graph"], found["hint"], options, base=())
+            return Proposed(fixture, covers, cost, begun), "proposed", "-", cost
+    except (Refusal, subprocess.SubprocessError, MemoryError, OSError, ValueError, KeyError, TypeError) as error:
+        return None, "open", f"the proposer failed: {type(error).__name__}: {error}"[:600], cost
+
+
+def induced(lean: Path, lib: Path, request: dict, digest: str) -> tuple[dict | None, bool]:
+    """The proof by induction, if the proposer has a proposal, and whether it found a violation instead."""
+    begun = monotonic()
+    proposed, outcome, reason, cost = proposal(lean, lib, request, begun)
+    if proposed is None:
+        stages = {name: dict(processes=0, cpu_s=0.0, peak_mb=0.0) for name in ("proposal", "replay", "audit")}
+        stages["proposal"] = dict(processes=1, cpu_s=round(cost["cpu_s"], 2), peak_mb=round(cost["peak_mb"]))
+        logged(lambda: dict(model=request["model"], request=digest, route="symbolic", status="unverified",
+                            reason=f"no symbolic proof: {reason}", statement="-",
+                            wall_s=round(monotonic() - begun, 1), **stages))
+        return None, outcome == "violation"
+    # A job for a proposal hears nothing else of the engine, and leaves a symmetry out.
+    asked = dict(request, engine=dict(induction=proposed.covers))
+    return attempt(lean, lib, asked, digest, plain=True, proposed=proposed), False
+
+
+# What a conclusion that is no refutation says, from the least to the most.
+STRENGTH = {"verified-projected": 1, "verified-full-constrained": 2, "verified-full": 3}
+
+
+def stronger(induction: dict | None, finite: dict, violated: bool) -> dict:
+    """The result to give. A violation wins over everything. Else the proof by induction has to say more than the
+    finite one, which is otherwise the result, exactly as without a proposer."""
+    if violated and finite["status"] in STRENGTH:
+        return dict(status="unverified", reason="conflicting evidence: the proposer found a violation",
+                    scope=finite.get("scope"))
+    if induction is None or induction["status"] not in STRENGTH:
+        return finite
+    if finite["status"] == "unverified":
+        return induction
+    if finite["status"] not in STRENGTH:
+        return finite
+    ours, theirs = STRENGTH[induction["status"]], STRENGTH[finite["status"]]
+    if ours != theirs:
+        return induction if ours > theirs else finite
+    left = lambda result: {tuple(x) for x in result.get("scope", {}).get("omitted", [])}  # noqa: E731
+    return induction if left(induction) < left(finite) else finite
+
+
 def check(request: dict, digest: str | None = None) -> dict:
+    """One routing for every model: a violation that the search found, else a proof by induction, and the finite route
+    unless that proof is full."""
     lean = compiler()
     lib = library(lean)
+    if not proposable(request):
+        return searched(lean, lib, request, digest)
+    digest = digest or digest_of(request)
+    induction, violated = induced(lean, lib, request, digest)
+    if induction is not None and induction["status"] == "verified-full":
+        return induction
+    return stronger(induction, searched(lean, lib, request, digest), violated)
+
+
+def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) -> dict:
+    """The finite route: what the engine proposes, or else a search."""
     routes: list[str] = []
     result = attempt(lean, lib, request, digest, routes=routes)
     # The last route is that one if its proof failed, and also if the proposal did not end.
@@ -1249,15 +1363,45 @@ def ended(job: Path, reason: str) -> str:
     return f"no symbolic proof: {reason}" if (job / "sym.json").exists() and lost else reason
 
 
+def logged(line: Callable[[], dict]) -> None:
+    """Add a line for an attempt to the log of costs, if there is one. An exception here would take the place of a
+    result, so the line is lost instead, and stderr says so."""
+    if place := os.getenv("SPOCK_SOURCE_COSTS"):
+        try:
+            said = json.dumps(line()) + "\n"
+            with Path(place).open("a") as log:
+                log.write(said)
+        except Exception as error:
+            print(f"attempt log: {type(error).__name__}: {error}", file=sys.stderr)
+
+
+def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dict,
+                 proposed: Proposed | None) -> dict:
+    plan = job / "plan.json"
+    stages = costs(job)
+    line = dict(model=request["model"], request=inputs["request"].decode(),
+                route=json.loads(plan.read_bytes())["route"] if plan.exists() else "-",
+                status=result["status"], reason=result.get("reason", "-"),
+                statement=result.get("receipt", {}).get("statement", "-"))
+    if proposed is not None:
+        # The proposer is part of this attempt.
+        of = stages["proposal"]
+        stages["proposal"] = dict(processes=of["processes"] + 1, cpu_s=round(of["cpu_s"] + proposed.cost["cpu_s"], 2),
+                                  peak_mb=round(max(of["peak_mb"], proposed.cost["peak_mb"])))
+        line["wall_s"] = round(monotonic() - proposed.begun, 1)
+    return line | stages
+
+
 def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, plain: bool = False,
-            routes: list[str] | None = None) -> dict:
+            routes: list[str] | None = None, proposed: Proposed | None = None) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
         inputs = stage(job, request, digest, plain)
         result = dict(status="unverified")
         try:
             try:
-                propose(lean, lib, job, inputs, STATELESS_SECONDS if request.get("stateless") else None)
+                propose(lean, lib, job, inputs, STATELESS_SECONDS if request.get("stateless") else None,
+                        *((proposed.fixture,) if proposed else ()))
             finally:
                 if routes is not None and (job / "orbit.begun").exists():
                     routes.append("orbit")
@@ -1278,18 +1422,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
             result = dict(status="unverified", reason=reason, scope=scope)
             return result
         finally:
-            if place := os.getenv("SPOCK_SOURCE_COSTS"):
-                # An exception here would take the place of the result. The line is lost instead, and stderr says so.
-                try:
-                    plan = job / "plan.json"
-                    route = json.loads(plan.read_bytes())["route"] if plan.exists() else "-"
-                    with Path(place).open("a") as log:
-                        log.write(json.dumps(dict(model=request["model"], request=inputs["request"].decode(),
-                                                  route=route, status=result["status"], reason=result.get("reason", "-"),
-                                                  statement=result.get("receipt", {}).get("statement", "-"),
-                                                  **costs(job))) + "\n")
-                except Exception as error:
-                    print(f"attempt log: {type(error).__name__}: {error}", file=sys.stderr)
+            logged(lambda: attempt_line(job, request, inputs, result, proposed))
 
 
 # The processes of a job by what they are for. All others replay the proof.

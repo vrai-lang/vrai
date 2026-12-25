@@ -245,16 +245,15 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
 [Select](Select.lean), which is untrusted and picks one path:
 
 1. A supplied hint is replayed. Nothing is searched.
-2. If the engine found more states than a replay may hold, and no violation, there is
-   one attempt at a [symbolic proof](#symbolic-proofs). Lean searches nothing and lists
-   no start.
+2. A job for a proposal of the [proof by induction](#symbolic-proofs) takes only that proposal. Lean
+   searches nothing and lists no start.
 3. A trace from the engine is replayed.
 4. A state set from the engine is replayed, with or without constraints. Lean
    does not search.
 5. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
 
-A model with more than 2,000 states and no symbolic proof is unverified. The reason is that of
-the attempt, or `limit: state count` for a model that gets none.
+A model with more than 2,000 states and no symbolic proof is unverified, with `limit: state count`.
+Why the proposer had no proof is in the log of attempts.
 
 A replayed closure has at most 2,000 states, with or without constraints, and a
 search in Lean stops there too. `--experimental-source-limit` can lower this but
@@ -346,26 +345,33 @@ kind fails, or a fair refinement is decided, the claim is the older one and leav
 
 ## Symbolic proofs
 
-A model that is too large to replay gets one attempt at a proof by induction over symbolic
-states. What it depends on is the source, and nothing else. No table lists the models, and no file
-has a hint, a helper model, a template or a setting for one of them.
+Every model is routed the same way, by [check.py](check.py):
 
-* **Candidates.** The invariant is made of what the author states of the states of this model: its
-  `constraints`, `invariants` and `inductive`, also from its base models in the same file. If these
-  are not inductive together, there is no proof. The way to one is to state the missing
-  invariant in the source.
-* **Settings.** `SETTINGS` in [check.py](check.py) has the options of the writer, which are the same for every model.
-* **Extent.** The claim covers `step_properties` if the model lists any, and `refines` if every request is
-  `selected`. For a model with `rankings` it is about the first entry that can be read, and the property of that
-  one. [Report](Report.lean) derives this from the source, for the proposal and again for the audit.
-* **Bounds.** A writer has 600 CPU seconds and 8192 MiB, and the whole attempt 1,800 CPU seconds. The kernel
-  gets no new piece after that. The reason in the result says which bound was met. There is no second attempt.
+1. A violation that the engine's bounded search found is replayed. Nothing else is tried.
+2. Else the [automatic proposer](../v11_sym/auto/) looks for an inductive invariant over symbolic states
+   ([induction.py](induction.py), a process of its own). A proposal is proved and audited as any certificate is.
+3. Unless that proof is `verified-full`, the finite route runs as well, exactly as it would without a proposer.
+
+The result is the proof by induction only if it says more than the finite one: `verified-full` before
+`verified-full-constrained` before `verified-projected`, and of two with the same word the one that omits strictly less.
+A refutation wins over every proof. A violation that only the proposer's sample finds concludes nothing by itself, but
+a finite proof beside it is withheld as conflicting evidence. A crash, a timeout or an open end of the proposer leaves
+the finite result as it is. `engine` in the result says which route proved the claim, and the log of attempts has both,
+each with its cost.
+
+* **Source only.** The proposer reads the requested source and its imports. It can use more than the source states as
+  invariants: it looks for the strengthening itself. No table lists the models, and no file has a hint, a helper model,
+  a template or a setting for one of them. A request with a hint of the user's gets no proposal.
+* **Extent.** The claim covers `step_properties`, `refines` or one entry of `rankings` only as far as the proposal
+  says it does, and [Report](Report.lean) derives the rest from the source, for the proposal and again for the audit.
+* **Bounds.** To propose, 120 CPU seconds. For the writers and the kernel together, 600 CPU seconds. 8,000 MB for each
+  process. A request without a proposal pays for the attempt and then for the finite route.
 * **Who gets none.** A model with a step constraint, one with a normal form (handlers, generic functions or imports),
-  and one with a supplied hint. The first two have no rule here.
+  and whatever else the proposer does not read.
 
 The hints, templates and settings under [`v11_sym`](../v11_sym/README.md) are fixtures for the tests of the proof
 engine. The CLI never reads them, and a proof that needs one does not count as coverage. `check.Fixture` is the way in for
-[exercise.py](exercise.py), and no request has a field for it.
+[exercise.py](exercise.py) and for the proposer, and no request has a field for it.
 
 The theorem is about the graph that the binary parsed, without the candidates,
 and the audit works out the claim and the eligibility from the inputs again.
@@ -393,10 +399,8 @@ The certificate says where to cut the two checks into pieces. A wrong cut can
 make a proof fail or run out of time, but it hides nothing: `Verify` states the
 whole check, and the kernel computes whatever the pieces leave out.
 
-If the proof fails, the result is unverified with `no symbolic certificate: ...`
-or `no symbolic proof: ...`, and no search replaces it. A trace of the
-engine comes first: one that checks gives refuted. A hint of your own
-(`--experimental-source-hint`) also comes first, and the model then gets no symbolic proof.
+If the proof fails, the finite route decides, and `no symbolic certificate: ...` or `no symbolic proof: ...` is in
+the log of attempts.
 
 ## Hints
 

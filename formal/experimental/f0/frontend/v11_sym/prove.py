@@ -28,7 +28,9 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +42,27 @@ from receipts import CacheError, Plan, Receipts, asked_trust, cache_build, take 
 FRONTEND = HERE.parent
 ROOT = HERE.parents[4]
 v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
-# The corpus sources and graphs, as every lane pins them.
-PINS = {r["entry"]: r for r in v11["table"](FRONTEND.parent / "census/files.tsv")}
+
+
+class Pins(Mapping):
+    """The corpus sources and graphs, as every lane pins them. The table is read when a lane first asks for a pin: the
+    automatic proposer loads this module and must read no table of models."""
+
+    @cached_property
+    def rows(self) -> dict[str, dict[str, str]]:
+        return {r["entry"]: r for r in v11["table"](FRONTEND.parent / "census/files.tsv")}
+
+    def __getitem__(self, entry: str) -> dict[str, str]:
+        return self.rows[entry]
+
+    def __iter__(self):
+        return iter(self.rows)
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+
+PINS = Pins()
 MEMORY = slots.MEMORY  # MB for each process that checks a proof
 SECONDS = 1800  # wall time for one process
 SAMPLE = int(os.environ.get("SAMPLE", "0"))  # check only this many pieces of each run, and project the time
