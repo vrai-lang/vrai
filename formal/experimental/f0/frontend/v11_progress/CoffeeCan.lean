@@ -1,5 +1,5 @@
 import Fair
-import Progress
+import ProgressBind
 
 /-!
 # The two eventualities of `coffee_can`
@@ -10,6 +10,8 @@ import Progress
 
 Of the action `State::next` this file proves one thing by itself, what it gives from a can (`next_gives`). The rank falls
 because `monotonic_decrease` holds, and the parity stays because `loop_invariant` does.
+
+`settled` is the claim about the source: nothing is omitted. No start is listed for it, see `ProgressBind`.
 -/
 
 set_option Elab.async false
@@ -383,15 +385,41 @@ theorem colour_holds : Holds p fairness colour := by
 
 end
 
-/-- **Both eventualities of the source hold** of the program that `readC` gives for it, under the fairness that
-`answers` gives for it. This is no claim: nothing here says `readT`, which would list the states. -/
-theorem progress : ∃ raw, BoundC graph model scope (startAt context raw) ∧ raw ≠ [] ∧
-    asks graph model = some (fairness, eventualities) ∧ ∀ j ∈ eventualities, Holds (started raw) fairness j := by
-  obtain ⟨raw, _, some_, bound, safe, inside⟩ := covers hint around same_scope starts steps
-  have k := known safe inside
-  refine ⟨raw, bound, some_, asked_ok, fun j m => ?_⟩
+theorem both {p : Program} (k : Known p) : ∀ j ∈ eventualities, Holds p fairness j := by
+  intro j m
   rw [two_properties] at m
   simp only [List.mem_cons, List.not_mem_nil, or_false] at m
   rcases m with rfl | rfl
   · exact ends_holds k
   · exact colour_holds k
+
+/-! ## The claim about the source -/
+
+theorem no_requests : RefineFree graph model := show requests graph model = .ok [] from kernel_rfl%
+
+/-- **Both eventualities of the source hold**, of what `readT` gives for it, and so does all that `Proof` says of its
+states and steps. -/
+theorem progress : SafeT graph model scope (eventualities.map (·.at_)) :=
+  safeT hint around same_scope starts steps anything properties numbers table_starts rfl kept no_requests asked_ok
+    fun _ safe inside => both (known safe inside)
+
+theorem none_open : ProgressStatementV11.pendingOf graph model
+    [(⟨6, 0⟩, .selected [.live]), (⟨6, 1⟩, .selected [.live, .live])] = [] := kernel_rfl%
+
+theorem described : ProgressStatementV11.describes graph model .Full []
+    (some ⟨4, ["monotonic_decrease", "loop_invariant"]⟩) []
+    [(⟨6, 0⟩, .selected [.live]), (⟨6, 1⟩, .selected [.live, .live])] [⟨false, 5⟩] scope = true := kernel_rfl%
+
+/-- **The claim.** The model is safe, each step satisfies both step properties, and both properties hold under weak
+fairness of `next`, the action at place 5. Nothing of the model is omitted. -/
+theorem settled : ProgressStatementV11.Claim graph model .Full []
+    (some ⟨4, ["monotonic_decrease", "loop_invariant"]⟩) [] []
+    [(⟨6, 0⟩, .selected [.live]), (⟨6, 1⟩, .selected [.live, .live])] [⟨false, 5⟩] :=
+  none_open ▸ ProgressStatementV11.claim described progress
+
+/-- **No other claim about this source passes**: none with another scope, a constraint, other step properties, a
+property less or in another order, or another fairness. -/
+theorem only {scope ks ps rs pending asked fs} (h : ProgressStatementV11.Claim graph model scope ks ps rs pending asked fs) :
+    scope = .Full ∧ ks = [] ∧ ps = some ⟨4, ["monotonic_decrease", "loop_invariant"]⟩ ∧ rs = [] ∧ pending = [] ∧
+      asked = [(⟨6, 0⟩, .selected [.live]), (⟨6, 1⟩, .selected [.live, .live])] ∧ fs = [⟨false, 5⟩] :=
+  ProgressStatementV11.claim_fixed h settled
