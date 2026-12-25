@@ -287,6 +287,7 @@ def soundness() -> list[Row]:
     d.mkdir()
     rows = []
     for module, path, space in (("V11Temporal", LANE, "F0.V11"), ("V11TemporalCert", LANE, "F0.V11"),
+                                ("V11TemporalSplit", LANE, "F0.V11"),
                                 ("TemporalStatementV11", LANE.parent / "statement_v11", "TemporalStatementV11")):
         names = re.findall(r"^theorem ([\w.]+)", (path / f"{module}.lean").read_text(), re.M)
         rows += audit(d, f"{module}Audit", [module], {f"{space}.{n}": "" for n in names})

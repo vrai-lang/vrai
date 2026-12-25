@@ -383,7 +383,8 @@ just hosted <branch> "<items>" [full-sha]
 
 An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
 `constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md), and `past`,
-`past_controls` of [`v11_past`](../v11_past/README.md)), `mutants:file::model`,
+`past_controls` of [`v11_past`](../v11_past/README.md), and `branch`, `branch_controls` of
+[`v11_branch`](../v11_branch/README.md)), `mutants:file::model`,
 `general:file::model` (what `auditGeneral` says of it), `auto` and `auto:PATH.spock::model` of the
 [automatic proposer](auto/README.md), `origin`, `cost` (the [assisted benchmark](cost/README.md), which `suites` leaves out),
 `all` (every target) or `suites` (every suite). A run of `record:PATH.spock::model` takes nothing else and
@@ -405,7 +406,8 @@ reaches the memory limit in its job, that job checks its pieces alone and the as
 
 One Lean process may use 8,000 MB. Of the processes that one script starts, only as many run at once as fit in the
 memory of the machine at that cap (`slots.py`), whatever `JOBS` says. A runner has 16 GB, so its job checks one at a
-time.
+time. `JOBS` in the environment is an upper limit for the workers of every script here and in the other directories of
+`frontend` ([`worker_limit.py`](../worker_limit.py)). It covers builds and certificate writers, which `slots.py` does not count.
 
 ## Commands
 
