@@ -97,6 +97,19 @@ the frozen proposer). `proposed.tsv` has every row.
 safety. Their state where nothing can change has to be a spanning tree, which needs a relation between the distance of a node and that of
 its `mom`. And the writer was stuck at the domain of the choice of a distance, which an invariant does not repair.
 
+**All ten with the merged proposer: safety for 3, and 0 of 10 won** ([hosted](https://github.com/vrai-lang/vrai/actions/runs/51788960567), `adc54bfe6`, policy `94df5af1f9a49925`,
+proposer `9582f23a355bab72`):
+
+| Requests | Safety | First reason to stop | What is missing |
+|---|---|---|---|
+| `coffee_can` (3) | proposed: at least 1 bean and at most `MAX_BEAN_COUNT`, both from the init rule | enabledness, after 3 guesses. The first property has a rank, the second has none | a region for each case of the second property |
+| `ddmin` (4) | open | the start: `best` holds 0, and the writer has cells for integers from 1 | a cell for 0. No rule of the proposer |
+| `binary_search::five_values` | open | the start: the proposer splits with `seq=4`, the longest sequence among the 513 states that it sampled. The source has sequences of up to 8 | the length from the source and not from the states seen |
+| `span_tree::five_nodes`, `span_tree_test::four_nodes` | open | a step: the writer is stuck at the choice of a distance from a range whose two ends are parts of the state. Then the proposer adds clauses until its 120 CPU s are used up | a split for such a choice. No upper bound for `dist` is known where it stops. Whether one is enough was not tried |
+
+"Safety" here means that the certificate writer closed it. This search asks the kernel only when there is a rank, and none of these has one. For `coffee_can` the kernel did check the same claim with the frozen proposer, see above. A
+[run](https://github.com/vrai-lang/vrai/actions/runs/51786082650) before the repair of the writer (`64a2fbb66`, policy `487c54b9ecd18253`) gave the same for all but `ddmin`, which used up its time there.
+
 ## Controls
 
 `controls.py` has two models that the policy must win, and breaks each in three places: no fairness, fairness only of an action that
