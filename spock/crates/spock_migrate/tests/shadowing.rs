@@ -170,7 +170,7 @@ fn a_with_expression_is_not_captured_by_a_lambda_parameter() {
 }
 
 #[test]
-fn unfolding_that_would_capture_an_argument_is_refused() {
+fn unfolding_an_action_captures_no_argument() {
     // `Keep` assigns only part of the state, so it is inlined where `Next` calls it, and its
     // `LAMBDA` parameter would then capture the argument. TLC accepts the spec and violates `Inv`.
     let base = r#"EXTENDS Naturals, Sequences
@@ -181,10 +181,7 @@ Init == x = <<>> /\ z = 0
 Next == (\E y \in {1} : z = 0 /\ Keep(y) /\ z' = y) \/ UNCHANGED <<x, z>>
 Inv == Len(x) # 1"#;
     let modules = [("Base", base.to_string()), ("Argument", top.to_string())];
-    for res in migrated_modules("Argument", &modules) {
-        assert_eq!(outcome(&res), None, "{}", res.code);
-        assert!(res.code.contains("under a binder of `y`"), "{}", res.code);
-    }
+    assert_violated(migrated_modules("Argument", &modules));
 }
 
 #[test]
@@ -319,4 +316,86 @@ Inv == {inv}"#
     for res in single(&spec("x = 0 \\/ x # z")) {
         assert_eq!(outcome(&res), Some(Outcome::Ok), "{}", res.code);
     }
+}
+
+#[test]
+fn a_let_beside_one_that_is_moved_keeps_its_binder() {
+    // The second `LET` reads the `w` of `\E` in a definition, and the `LET` of `Op1` moves ahead of it.
+    assert_violated(single(
+        r#"EXTENDS Naturals
+VARIABLES x, z, u
+Op1 == LET w == 1 IN z' = w
+Init == x = 0 /\ z = 0 /\ u = 0
+Next == \/ \E w \in {10} : /\ x = 0
+                         /\ Op1
+                         /\ (LET a == w + 1 IN u' = a)
+                         /\ IF z' = u' THEN x' = 1 ELSE x' = 2
+        \/ UNCHANGED <<x, z, u>>
+Inv == u # 11"#,
+    ));
+}
+
+#[test]
+fn binders_that_differ_only_in_case_are_two_over_a_tagged_set() {
+    // `m` and `M` are one Spock name.
+    assert_violated(single(
+        r#"EXTENDS Naturals
+VARIABLES msgs, x, z
+Init == msgs = {[type |-> "1a", v |-> 1], [type |-> "1a", v |-> 2], [type |-> "1b", w |-> 0]}
+        /\ x = 0 /\ z = 0
+Next == \/ /\ x = 0
+           /\ (\E m \in msgs : m.type = "1a" /\ x' = m.v)
+           /\ (\E M \in msgs : M.type = "1a" /\ z' = M.v)
+           /\ UNCHANGED msgs
+        \/ UNCHANGED <<msgs, x, z>>
+Inv == x = 0 \/ x = z"#,
+    ));
+}
+
+#[test]
+fn binders_that_differ_only_in_case_are_two_over_a_split_set() {
+    // `msgs` starts empty, so optimization splits it by tag.
+    assert_violated(single(
+        r#"EXTENDS Naturals
+VARIABLES msgs, x, z
+Init == msgs = {} /\ x = 0 /\ z = 0
+Send1a(v) == msgs' = msgs \cup {[type |-> "1a", v |-> v]} /\ UNCHANGED <<x, z>>
+Send1b(w) == msgs' = msgs \cup {[type |-> "1b", w |-> w]} /\ UNCHANGED <<x, z>>
+Pick == /\ x = 0
+        /\ (\E m \in msgs : m.type = "1a" /\ x' = m.v)
+        /\ (\E M \in msgs : M.type = "1a" /\ z' = M.v)
+        /\ UNCHANGED msgs
+Next == Send1a(1) \/ Send1a(2) \/ Send1b(0) \/ Pick \/ UNCHANGED <<msgs, x, z>>
+Inv == x = 0 \/ x = z"#,
+    ));
+}
+
+#[test]
+fn binders_that_differ_only_in_case_are_two_over_two_tags() {
+    // Without the case collision, `main` refused this one by accident.
+    assert_violated(single(
+        r#"EXTENDS Naturals
+VARIABLES msgs, x, z
+Init == msgs = {[type |-> "1a", v |-> 1], [type |-> "1b", w |-> 2]} /\ x = 0 /\ z = 0
+Next == \/ /\ x = 0
+           /\ (\E m \in msgs : m.type = "1a" /\ x' = m.v)
+           /\ (\E M \in msgs : M.type = "1b" /\ z' = M.w)
+           /\ UNCHANGED msgs
+        \/ UNCHANGED <<msgs, x, z>>
+Inv == x = 0"#,
+    ));
+}
+
+#[test]
+fn a_binder_is_not_the_name_made_for_a_record_field() {
+    // Matching `m` against its variant names the field `v` `m_v`.
+    assert_violated(single(
+        r#"EXTENDS Naturals
+VARIABLES msgs, x
+Init == msgs = {[type |-> "1a", v |-> 1], [type |-> "1b", w |-> 0]} /\ x = 0
+Next == \/ \E m_v \in {5} : \E m \in msgs :
+              m.type = "1a" /\ x = 0 /\ x' = m.v + m_v /\ UNCHANGED msgs
+        \/ UNCHANGED <<msgs, x>>
+Inv == x # 6"#,
+    ));
 }

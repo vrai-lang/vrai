@@ -116,6 +116,14 @@ fn reaches(module: &ast::TlaModule, from: &str, name: &str) -> bool {
     false
 }
 
+/// Gives binders distinct Spock names, then inlines the calls that pass primed arguments. Binders
+/// are distinct first so that no argument is captured, and again after because inlining copies them.
+fn prepare_names(module: &mut ast::TlaModule, cfg: &TlcConfig) -> rename::SpockNames {
+    rename::distinct_binders(module);
+    parse::inline_primed_arg_calls(module, cfg);
+    rename::distinct_binders(module)
+}
+
 /// Migrate a single in-memory TLA+ source string and optional `.cfg` string into idiomatic Spock.
 pub fn migrate_str(
     tla_src: &str,
@@ -129,10 +137,10 @@ pub fn migrate_str(
         None => TlcConfig::default(),
     };
     apply_cfg_to_definitions(&mut module, &cfg)?;
-    parse::inline_primed_arg_calls(&mut module, &cfg);
+    let names = prepare_names(&mut module, &cfg);
     let env = infer::infer_module(&module, &cfg);
     reject_unapplied_module_assignments(&cfg, &env)?;
-    Ok(emit::emit_spock(&module, &cfg, &env, opts))
+    Ok(emit::emit_spock(&module, &cfg, &env, opts, names))
 }
 
 /// Migrate a `.tla` file on disk (resolving local `EXTENDS` modules in the same directory)
@@ -163,7 +171,7 @@ pub fn migrate_file(
     };
 
     apply_cfg_to_definitions(&mut merged, &cfg)?;
-    parse::inline_primed_arg_calls(&mut merged, &cfg);
+    let names = prepare_names(&mut merged, &cfg);
 
     let mut effective_opts = opts.clone();
     if effective_opts.source_name.is_none() {
@@ -173,5 +181,5 @@ pub fn migrate_file(
 
     let env = infer::infer_module(&merged, &cfg);
     reject_unapplied_module_assignments(&cfg, &env)?;
-    Ok(emit::emit_spock(&merged, &cfg, &env, &effective_opts))
+    Ok(emit::emit_spock(&merged, &cfg, &env, &effective_opts, names))
 }

@@ -14,6 +14,7 @@ use crate::infer::{
     is_type_invariant_name, split_conjuncts, split_disjuncts, to_snake, try_range_extend_cup,
     try_range_type,
 };
+use crate::rename::SpockNames;
 
 #[derive(Clone, Debug)]
 pub struct EmitOptions {
@@ -139,9 +140,8 @@ struct Emitter<'a> {
     /// Unsupported constructs (e.g. unported INSTANCE refinement properties) that must prevent
     /// false-positive verification.
     unsupported_errors: Vec<String>,
-    /// Every name written in the module, then each one [`Emitter::names_apart`] gave out. Filled
-    /// on first use.
-    written: Option<String>,
+    /// The Spock names binders have.
+    names: SpockNames,
     /// Whether the module uses integer exponentiation `a ^ b` (`InfixOp::Pow`).
     uses_pow: bool,
     /// Whether the module uses bitwise XOR (`a ^^ b` from `Bitwise`).
@@ -271,6 +271,7 @@ pub fn emit_spock(
     cfg: &TlcConfig,
     env: &TypeEnv,
     opts: &EmitOptions,
+    names: SpockNames,
 ) -> EmitOutput {
     let defs: HashMap<&str, &OpDef> = module.defs.iter().map(|d| (d.name.as_str(), d)).collect();
     let var_set: HashSet<&str> = module.variables.iter().map(String::as_str).collect();
@@ -354,7 +355,7 @@ pub fn emit_spock(
         opts_applied,
         diagnostics: env.diagnostics.clone(),
         unsupported_errors: Vec::new(),
-        written: None,
+        names,
         uses_pow: false,
         uses_bitxor: false,
         seqs_upto_helpers: BTreeMap::new(),
@@ -391,56 +392,15 @@ pub fn emit_spock(
     }
 }
 
-/// `expr` with each free use of a renamed name given the new one. The new names are written nowhere,
-/// so nothing captures them.
-fn rename_uses(expr: &Expr, renamed: &HashMap<String, String>) -> Expr {
-    let bindings = (renamed.iter())
-        .map(|(old, new)| (old.clone(), Expr::new(ExprKind::Ident(new.clone()), expr.span)))
-        .collect();
-    subst_expr(expr, &bindings)
-}
-
-fn rename_bounds(bounds: &[QuantBound], renamed: &HashMap<String, String>) -> Vec<QuantBound> {
-    let new = |name: &String| renamed.get(name).unwrap_or(name).clone();
-    (bounds.iter())
-        .map(|b| QuantBound {
-            pats: (b.pats.iter())
-                .map(|pat| match pat {
-                    BoundPat::Ident(name) => BoundPat::Ident(new(name)),
-                    BoundPat::Tuple(names) => BoundPat::Tuple(names.iter().map(new).collect()),
-                })
-                .collect(),
-            domain: b.domain.clone(),
-        })
-        .collect()
-}
-
-/// The definitions of a `LET` and its body, under the new names.
-fn rename_let(
-    defs: &[OpDef],
-    body: &Expr,
-    renamed: &HashMap<String, String>,
-) -> (Vec<OpDef>, Expr) {
-    if renamed.is_empty() {
-        return (defs.to_vec(), body.clone());
-    }
-    // A definition's body sees the names the definitions before it bind.
-    let mut earlier = HashMap::new();
-    let defs = (defs.iter())
-        .map(|def| {
-            let mut def = def.clone();
-            def.body = rename_uses(&def.body, &earlier);
-            if let Some(new) = renamed.get(&def.name) {
-                earlier.insert(def.name.clone(), new.clone());
-                def.name = new.clone();
-            }
-            def
-        })
-        .collect();
-    (defs, rename_uses(body, renamed))
-}
-
 impl<'a> Emitter<'a> {
+    /// A copy of `body`, the definition of an operator or of a `LET`, with `bindings` substituted.
+    /// Every copy goes through here: one that keeps the names of its binders can be moved inside
+    /// another copy, and read that one's variables.
+    fn unfold(&mut self, body: &Expr, bindings: &HashMap<String, Expr>) -> Expr {
+        let substituted = subst_expr(body, bindings);
+        self.names.freshen(&substituted)
+    }
+
     fn render_file(&mut self) -> String {
         let mut out = String::new();
         let src_label = self.opts.source_name.as_deref().unwrap_or(&self.module.name);
@@ -783,7 +743,7 @@ impl<'a> Emitter<'a> {
             {
                 let mut smap = HashMap::new();
                 smap.insert(nn.clone(), next_def.body.clone());
-                let rewritten_ne = subst_expr(&ne, &smap);
+                let rewritten_ne = self.unfold(&ne, &smap);
                 let scope = Scope::new(true);
                 let body = self.emit_action_expr(&rewritten_ne, &scope);
                 out.push_str(&format!(
@@ -2022,7 +1982,7 @@ impl<'a> Emitter<'a> {
                 for (p, a) in d.params.iter().zip(args) {
                     smap.insert(p.name.clone(), a.clone());
                 }
-                let inst_body = crate::action::subst_expr(&d.body, &smap);
+                let inst_body = self.unfold(&d.body, &smap);
                 return self.emit_typed_membership_with_recv(
                     lhs_str,
                     lhs_recv,
@@ -2624,7 +2584,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn inline_step_action(&self, expr: &Expr, depth: usize) -> Expr {
+    fn inline_step_action(&mut self, expr: &Expr, depth: usize) -> Expr {
         if depth == 0 {
             return expr.clone();
         }
@@ -2636,7 +2596,8 @@ impl<'a> Emitter<'a> {
                         || matches!(d.body.kind, ExprKind::TupleLit(_))
                         || n.ends_with("_vars"))
                 {
-                    return self.inline_step_action(&d.body, depth - 1);
+                    let body = self.unfold(&d.body, &HashMap::new());
+                    return self.inline_step_action(&body, depth - 1);
                 }
                 expr.clone()
             }
@@ -2656,7 +2617,7 @@ impl<'a> Emitter<'a> {
                         .zip(args.iter())
                         .map(|(p, a)| (p.name.clone(), a.clone()))
                         .collect();
-                    let sub = subst_expr(&d.body, &bindings);
+                    let sub = self.unfold(&d.body, &bindings);
                     return self.inline_step_action(&sub, depth - 1);
                 }
                 expr.clone()
@@ -2725,7 +2686,7 @@ impl<'a> Emitter<'a> {
                 .zip(args.iter())
                 .map(|(p, a)| (p.name.clone(), a.clone()))
                 .collect();
-            let inlined = subst_expr(&def.body, &bindings);
+            let inlined = self.unfold(&def.body, &bindings);
             return self.emit_enabled_body(&inlined, scope, require_change);
         }
         if let ExprKind::Ident(op_n) = &expr.kind
@@ -2733,7 +2694,8 @@ impl<'a> Emitter<'a> {
             && let Some(&def) = self.defs.get(op_n.as_str())
             && def.params.is_empty()
         {
-            return self.emit_enabled_body(&def.body, scope, require_change);
+            let body = self.unfold(&def.body, &HashMap::new());
+            return self.emit_enabled_body(&body, scope, require_change);
         }
         if !expr_has_prime(expr) {
             return self.emit_expr(expr, scope, Some(&Ty::Bool)).replace("self.", "st.");
@@ -3072,14 +3034,7 @@ impl<'a> Emitter<'a> {
         let mut flat_conjs = Vec::new();
         let mut stack: Vec<Expr> = conjs.into_iter().rev().collect();
         while let Some(c) = stack.pop() {
-            if let ExprKind::Quant { kind: QuantKind::Exists, mut bounds, mut body } = c.kind {
-                // Its scope becomes the whole of `Init`.
-                let bound = bounds.iter().flat_map(|b| &b.pats).flat_map(|p| p.names());
-                let renamed = self.names_apart(bound, flat_conjs.iter().chain(&stack));
-                if !renamed.is_empty() {
-                    bounds = rename_bounds(&bounds, &renamed);
-                    *body = rename_uses(&body, &renamed);
-                }
+            if let ExprKind::Quant { kind: QuantKind::Exists, bounds, body } = c.kind {
                 let b_str = self.emit_binders_into(&bounds, &scope.clone(), &mut scope);
                 any_wrappers.push(b_str);
                 let mut sub = Vec::new();
@@ -3358,11 +3313,11 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn expand_init_conjuncts_owned(&self, expr: &Expr, out: &mut Vec<Expr>) {
+    fn expand_init_conjuncts_owned(&mut self, expr: &Expr, out: &mut Vec<Expr>) {
         self.expand_init_conjuncts_depth(expr, out, 0);
     }
 
-    fn expand_init_conjuncts_depth(&self, expr: &Expr, out: &mut Vec<Expr>, depth: usize) {
+    fn expand_init_conjuncts_depth(&mut self, expr: &Expr, out: &mut Vec<Expr>, depth: usize) {
         if depth > 8 {
             out.push(expr.clone());
             return;
@@ -3377,7 +3332,8 @@ impl<'a> Emitter<'a> {
                     || n.starts_with("Init")
                     || self.init_expr_binds_var(&tdef.body))
             {
-                self.expand_init_conjuncts_depth(&tdef.body, out, depth + 1);
+                let body = self.unfold(&tdef.body, &HashMap::new());
+                self.expand_init_conjuncts_depth(&body, out, depth + 1);
             } else if let ExprKind::Apply { callee, args } = &c.kind
                 && let ExprKind::Ident(n) = &callee.kind
                 && let Some(&tdef) = self.defs.get(n.as_str())
@@ -3393,7 +3349,7 @@ impl<'a> Emitter<'a> {
                     .zip(args.iter())
                     .map(|(p, a)| (p.name.clone(), a.clone()))
                     .collect();
-                let expanded = subst_expr(&tdef.body, &bindings);
+                let expanded = self.unfold(&tdef.body, &bindings);
                 if self.init_expr_binds_var(&expanded) {
                     self.expand_init_conjuncts_depth(&expanded, out, depth + 1);
                 } else {
@@ -3559,7 +3515,7 @@ impl<'a> Emitter<'a> {
                             && def.params.is_empty()
                             && self.env.ops.get(cn).is_some_and(|s| s.is_action)
                         {
-                            def.body.clone()
+                            self.unfold(&def.body, &HashMap::new())
                         } else {
                             (*c).clone()
                         };
@@ -3567,8 +3523,8 @@ impl<'a> Emitter<'a> {
                         bt.insert(aname.clone(), Expr::new(ExprKind::Bool(true), c.span));
                         let mut bf = HashMap::new();
                         bf.insert(aname.clone(), Expr::new(ExprKind::Bool(false), c.span));
-                        rest_true.push(subst_expr(&expanded_c, &bt));
-                        rest_false.push(subst_expr(&expanded_c, &bf));
+                        rest_true.push(self.unfold(&expanded_c, &bt));
+                        rest_false.push(self.unfold(&expanded_c, &bf));
                     } else {
                         rest_true.push((*c).clone());
                         rest_false.push((*c).clone());
@@ -3712,7 +3668,7 @@ impl<'a> Emitter<'a> {
                     let subst_rhs = if lazy_map.is_empty() {
                         ld.body.clone()
                     } else {
-                        subst_expr(&ld.body, &lazy_map)
+                        self.unfold(&ld.body, &lazy_map)
                     };
                     lazy_map.insert(ld.name.clone(), subst_rhs);
                 } else {
@@ -3721,12 +3677,12 @@ impl<'a> Emitter<'a> {
             }
             if !lazy_map.is_empty() {
                 for (g, refs) in &mut pending_guards {
-                    *g = subst_expr(g, &lazy_map);
+                    *g = self.unfold(g, &lazy_map);
                     refs.clear();
                     free_idents(g, refs);
                 }
                 for kb in &mut kept_body {
-                    *kb = subst_expr(kb, &lazy_map);
+                    *kb = self.unfold(kb, &lazy_map);
                 }
             }
             for (di, ld) in eager_defs.iter().enumerate() {
@@ -3802,39 +3758,6 @@ impl<'a> Emitter<'a> {
         self.emit_action_conjunction(expr, scope)
     }
 
-    /// The emitted code is about to put `moved` inside binders of `bound`, where a name of theirs
-    /// that `moved` uses would come to mean the bound variable. Gives each such binder a new name,
-    /// one written nowhere in the module and given to no other binder.
-    fn names_apart<'e>(
-        &mut self,
-        bound: impl IntoIterator<Item = &'e str>,
-        moved: impl IntoIterator<Item = &'e Expr>,
-    ) -> HashMap<String, String> {
-        let mut used = HashSet::new();
-        for expr in moved {
-            free_idents(expr, &mut used);
-        }
-        let mut renamed = HashMap::new();
-        for name in bound {
-            if !used.contains(name) || renamed.contains_key(name) {
-                continue;
-            }
-            let module = self.module;
-            let written = self.written.get_or_insert_with(|| format!("{module:?}"));
-            let mut n = 2;
-            let fresh = loop {
-                let fresh = format!("{name}_{n}");
-                if !written.contains(&format!("{fresh:?}")) {
-                    break fresh;
-                }
-                n += 1;
-            };
-            written.push_str(&format!("{fresh:?}"));
-            renamed.insert(name.to_string(), fresh);
-        }
-        renamed
-    }
-
     fn emit_exists_action(
         &mut self,
         bounds: &[QuantBound],
@@ -3842,16 +3765,12 @@ impl<'a> Emitter<'a> {
         extra_conjs: &[Expr],
         scope: &Scope,
     ) -> String {
-        let bound = bounds.iter().flat_map(|b| &b.pats).flat_map(|p| p.names());
-        let renamed = self.names_apart(bound, extra_conjs);
-        let (renamed_bounds, renamed_body);
-        let (bounds, body) = if renamed.is_empty() {
-            (bounds, body)
-        } else {
-            renamed_bounds = rename_bounds(bounds, &renamed);
-            renamed_body = rename_uses(body, &renamed);
-            (renamed_bounds.as_slice(), &renamed_body)
-        };
+        // Each binder has a name of its own, so one that is already in sight is a copy that missed
+        // `unfold`, and reading either would be a guess.
+        let mut bound = bounds.iter().flat_map(|b| &b.pats).flat_map(|p| p.names());
+        if let Some(name) = bound.find(|name| scope.locals.contains_key(*name)) {
+            self.unsupported_errors.push(format!("`{name}` is bound inside its own scope"));
+        }
         let mut inner = scope.clone();
 
         // Check for tagged-set splitting on `\E m \in msgs : m.type = "1a" /\ ...`!
@@ -3899,7 +3818,7 @@ impl<'a> Emitter<'a> {
                 let mut field_map = HashMap::new();
                 let mut fnames = Vec::new();
                 for (f, fty) in &variant.fields {
-                    let lf = format!("{sm}_{}", to_snake(f));
+                    let lf = self.names.claim(&format!("{sm}_{}", to_snake(f)));
                     fnames.push(format!("{}: {lf}", to_snake(f)));
                     field_map.insert(f.clone(), lf.clone());
                     inner.local_tys.insert(lf, fty.clone());
@@ -3945,7 +3864,8 @@ impl<'a> Emitter<'a> {
                     && let Some(&def) = self.defs.get(n.as_str())
                     && def.params.is_empty()
                 {
-                    self.flatten_action_conjuncts(&def.body, &mut expanded);
+                    let body = self.unfold(&def.body, &HashMap::new());
+                    self.flatten_action_conjuncts(&body, &mut expanded);
                     did_inline = true;
                     continue;
                 }
@@ -3961,7 +3881,7 @@ impl<'a> Emitter<'a> {
                         .zip(args.iter())
                         .map(|(p, a)| (p.name.clone(), a.clone()))
                         .collect();
-                    let inlined = subst_expr(&def.body, &bindings);
+                    let inlined = self.unfold(&def.body, &bindings);
                     self.flatten_action_conjuncts(&inlined, &mut expanded);
                     did_inline = true;
                     continue;
@@ -4161,11 +4081,12 @@ impl<'a> Emitter<'a> {
             if !cond_prefs.is_empty() {
                 // Flatten any sibling `LET d == e IN body` in `rest` that assigns a needed primed var.
                 let mut expanded_rest = Vec::new();
-                for (ri, r) in rest.iter().enumerate() {
+                for r in rest {
                     if let ExprKind::Let { defs: ldefs, body: lbody } = &r.kind
                         && ldefs.iter().all(|ld| ld.params.is_empty() && !expr_has_prime(&ld.body))
                     {
-                        let assigns_needed = split_conjuncts(lbody).iter().any(|c| {
+                        let lconjs = split_conjuncts(lbody);
+                        let assigns_needed = lconjs.iter().any(|c| {
                             matches!(
                                 &c.kind,
                                 ExprKind::Infix(InfixOp::Eq, lhs, _)
@@ -4174,19 +4095,7 @@ impl<'a> Emitter<'a> {
                             )
                         });
                         if assigns_needed {
-                            // A sibling `LET` is flattened too, so its body counts as it
-                            // is, with the names it binds showing.
-                            let others = rest.iter().enumerate().filter(|(i, _)| *i != ri);
-                            let others = others.map(|(_, e)| match &e.kind {
-                                ExprKind::Let { body, .. } => body.as_ref(),
-                                _ => e,
-                            });
-                            let renamed = self.names_apart(
-                                ldefs.iter().map(|ld| ld.name.as_str()),
-                                others.chain([&*cond, &*then_br, &*else_br]),
-                            );
-                            let (ldefs, lbody) = rename_let(ldefs, lbody, &renamed);
-                            for ld in &ldefs {
+                            for ld in ldefs {
                                 let sp_n = fresh_local_name(&to_snake(&ld.name), &if_scope);
                                 let lval = self.emit_expr(&ld.body, &if_scope, None);
                                 if let Some(lt) = self.guess_expr_ty(&ld.body, &if_scope) {
@@ -4195,11 +4104,11 @@ impl<'a> Emitter<'a> {
                                 if_scope.locals.insert(ld.name.clone(), sp_n.clone());
                                 stmts.push(format!("let {sp_n} = {lval};"));
                             }
-                            expanded_rest.extend(split_conjuncts(&lbody).into_iter().cloned());
+                            expanded_rest.extend(lconjs.into_iter().cloned());
                             continue;
                         }
                     }
-                    expanded_rest.push(r.clone());
+                    expanded_rest.push(r);
                 }
                 let mut hoisted_assigns = Vec::new();
                 let mut kept_rest = Vec::new();
@@ -4344,8 +4253,6 @@ impl<'a> Emitter<'a> {
                     rest.push(c);
                 }
             }
-            let renamed = self.names_apart(defs.iter().map(|d| d.name.as_str()), &rest);
-            let (defs, body) = rename_let(&defs, &body, &renamed);
             let mut pending_guards: Vec<(Expr, HashSet<String>)> = Vec::new();
             let mut kept_body = Vec::new();
             for bc in split_conjuncts(&body) {
@@ -4727,7 +4634,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn flatten_action_conjuncts(&self, expr: &Expr, out: &mut Vec<Expr>) {
+    fn flatten_action_conjuncts(&mut self, expr: &Expr, out: &mut Vec<Expr>) {
         for c in split_conjuncts(expr) {
             // Inline zero-arg partial sub-actions like `InChan_Rcv` / `OutChan_Rcv`!
             if let ExprKind::Ident(n) = &c.kind
@@ -4735,7 +4642,8 @@ impl<'a> Emitter<'a> {
                 && let Some(&def) = self.defs.get(n.as_str())
                 && def.params.is_empty()
             {
-                self.flatten_action_conjuncts(&def.body, out);
+                let body = self.unfold(&def.body, &HashMap::new());
+                self.flatten_action_conjuncts(&body, out);
                 continue;
             }
             // Inline parameterized sub-actions like `Send(m) == msgs' = msgs \cup {m}`!
@@ -4750,7 +4658,7 @@ impl<'a> Emitter<'a> {
                     .zip(args.iter())
                     .map(|(p, a)| (p.name.clone(), a.clone()))
                     .collect();
-                let inlined = subst_expr(&def.body, &bindings);
+                let inlined = self.unfold(&def.body, &bindings);
                 self.flatten_action_conjuncts(&inlined, out);
                 continue;
             }
@@ -5098,14 +5006,16 @@ impl<'a> Emitter<'a> {
                     && self.env.ops.get(name).is_some_and(|s| s.uses_state && s.params.is_empty())
                     && let Some(&sub) = self.defs.get(name.as_str())
                 {
-                    return format!("({})", self.emit_expr(&sub.body, scope, expected));
+                    let body = self.unfold(&sub.body, &HashMap::new());
+                    return format!("({})", self.emit_expr(&body, scope, expected));
                 }
                 // `Init` is an `action` in Spock; inline its predicate body when referenced in a fn!
                 if scope.in_state_method
                     && self.spec.init_op.as_deref() == Some(name.as_str())
                     && let Some(&sub) = self.defs.get(name.as_str())
                 {
-                    return format!("({})", self.emit_expr(&sub.body, scope, Some(&Ty::Bool)));
+                    let body = self.unfold(&sub.body, &HashMap::new());
+                    return format!("({})", self.emit_expr(&body, scope, Some(&Ty::Bool)));
                 }
                 if let Some(Ty::Set(exp_in)) = expected
                     && let Ty::Sum(sum_n) = exp_in.as_ref()
@@ -5147,7 +5057,8 @@ impl<'a> Emitter<'a> {
                     && let Some(&d) = self.defs.get(v.as_str())
                     && d.params.is_empty()
                 {
-                    let primed_body = prime_state_vars(&d.body, &self.var_set);
+                    let body = self.unfold(&d.body, &HashMap::new());
+                    let primed_body = prime_state_vars(&body, &self.var_set);
                     let rendered = self.emit_expr(&primed_body, scope, expected);
                     return if matches!(
                         primed_body.kind,
@@ -5169,7 +5080,7 @@ impl<'a> Emitter<'a> {
                         .zip(args.iter())
                         .map(|(p, a)| (p.name.clone(), a.clone()))
                         .collect();
-                    let inlined = subst_expr(&d.body, &bindings);
+                    let inlined = self.unfold(&d.body, &bindings);
                     let primed_body = prime_state_vars(&inlined, &self.var_set);
                     let rendered = self.emit_expr(&primed_body, scope, expected);
                     return if matches!(
@@ -5464,7 +5375,7 @@ impl<'a> Emitter<'a> {
                             let subst_rhs = if lazy_map.is_empty() {
                                 ld.body.clone()
                             } else {
-                                subst_expr(&ld.body, &lazy_map)
+                                self.unfold(&ld.body, &lazy_map)
                             };
                             lazy_map.insert(ld.name.clone(), subst_rhs);
                             continue;
@@ -5476,7 +5387,7 @@ impl<'a> Emitter<'a> {
                 let eff_body: &Expr = if lazy_map.is_empty() {
                     body
                 } else {
-                    eff_body_owned = subst_expr(body, &lazy_map);
+                    eff_body_owned = self.unfold(body, &lazy_map);
                     &eff_body_owned
                 };
                 let mut live = HashSet::new();
@@ -7351,7 +7262,7 @@ impl<'a> Emitter<'a> {
                 for (p, a) in def.params.iter().zip(args) {
                     smap.insert(p.name.clone(), a.clone());
                 }
-                let dom_expr = subst_expr(&sa[0], &smap);
+                let dom_expr = self.unfold(&sa[0], &smap);
                 let l = self.emit_expr(lhs, scope, None);
                 let s_dom = self.emit_set_value(&dom_expr, scope);
                 let sp_f = to_snake(fk);
@@ -7813,7 +7724,7 @@ impl<'a> Emitter<'a> {
         {
             let bindings: HashMap<String, Expr> =
                 params.iter().zip(args.iter()).map(|(p, a)| (p.clone(), a.clone())).collect();
-            let inlined = subst_expr(body, &bindings);
+            let inlined = self.unfold(body, &bindings);
             return self.emit_expr(&inlined, scope, expected);
         }
         if let ExprKind::Unsupported(op) = &callee.kind
@@ -7854,7 +7765,7 @@ impl<'a> Emitter<'a> {
                     .zip(args.iter())
                     .map(|(p, a)| (p.name.clone(), a.clone()))
                     .collect();
-                let res = subst_expr(&pargs[1], &bindings);
+                let res = self.unfold(&pargs[1], &bindings);
                 return self.emit_expr(&res, scope, None);
             }
             // Inline structurally-polymorphic pure operators AND state-reading helpers called
@@ -7871,7 +7782,7 @@ impl<'a> Emitter<'a> {
                     .zip(args.iter())
                     .map(|(p, a)| (p.name.clone(), a.clone()))
                     .collect();
-                let inlined = subst_expr(&d.body, &bindings);
+                let inlined = self.unfold(&d.body, &bindings);
                 return format!("({})", self.emit_expr(&inlined, scope, expected));
             }
             match fname.as_str() {
