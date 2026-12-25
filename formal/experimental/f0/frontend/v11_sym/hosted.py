@@ -31,6 +31,7 @@ Model, OverMemory, named, table = prove["Model"], prove["OverMemory"], prove["na
 SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True,
           "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True,
           "progress_check": True, "progress_check_controls": True, "progress_auto": True,
+          "progress_auto_controls": True,
           "past": False, "past_controls": False}
 # The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines, the
 # controls of each, and the measurement of the automatic ranks, which passes if it ran.
@@ -39,6 +40,7 @@ SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_check": HERE.parent / "v11_progress/check.py",
            "progress_check_controls": HERE.parent / "v11_progress/check_controls.py",
            "progress_auto": HERE.parent / "v11_progress/auto/propose.py",
+           "progress_auto_controls": HERE.parent / "v11_progress/auto/controls.py",
            "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py"}
 # The modules of a proof that join the pieces. Every other module is a piece.
 JOINS = ("Data", "Loaded", "Begun", "Proof", "ProofAudit")

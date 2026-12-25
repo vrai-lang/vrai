@@ -22,6 +22,7 @@ about the model: `blame` is the first of these that no guess came past.
 | `enabledness` | a clause whose action changes every state that is not at the goal. The rank zero decides this |
 | `descent` | a rank that no step raises and the clause lowers |
 | `replay` | a proof within the limits, from certificates that were found |
+| `writer` | an answer of the writer. This is a fault of this route and says nothing about the guesses |
 """
 import csv
 import json
@@ -77,8 +78,9 @@ class Auto(Progress):
                               options=" ".join(policy.options()), each=str(policy.each), proposal="-", functions="-"), paths)
         self.request, self.policy = request, policy
         self.tried: Counter[str] = Counter()
-        self.chosen: list[tuple[Guess, str]] = []
         self.guesses = 0
+        self.asks: dict[str, Any] = {}
+        self.later: list[dict[str, Any]] = []
         self.record.update(entry=name, invariant="-", region="-", rank="-", helper="-", blame="-", policy=DIGEST[:16])
 
     # One program at a time, within the limits
@@ -101,15 +103,18 @@ class Auto(Progress):
         (self.dir / "graph.json").write_bytes(self.request.graph)
         asks = self.read()
         self.record["invariant"] = "missing"
+        self.later = [d for d in asks["asked"]["duties"] if d["later"]]
+        self.asks = asks
+        self.source([None] * len(self.later))
         budget = Budget(self.policy.safety, self.policy.memory)
-        done = self.ask(budget, "writer", "graph.json", self.request.model, "graph.json", self.request.model, "cert.json",
+        done = self.ask(budget, "writer", "graph.json", self.request.model, "hint.json", self.request.model, "cert.json",
                         *self.policy.options(), most=self.policy.safety)
         self.record["hint_cpu_s"] = f"{budget.cpu:.1f}"
         if done.code:
             said = self.failure("cert.json.failure") or done.said.strip()[-300:]
-            raise Open("safety", f"stopped by {done.killed}" if done.killed else said)
+            raise Open("reader" if "no skeleton" in said else "safety", f"stopped by {done.killed}" if done.killed else said)
         self.record["invariant"] = "declared"
-        self.search(asks)
+        self.search()
         self.adopt()
 
     def read(self) -> dict[str, Any]:
@@ -132,23 +137,23 @@ class Auto(Progress):
 
     # Guesses
 
-    def proposal(self, measures: list[tuple[dict[str, Any], Guess]]) -> None:
-        """The proposal, and the request's graph with the ranks that it names. Nothing that was in the graph changes."""
+    def source(self, ranks_: list[Node | None]) -> list[str]:
+        """The request's graph with one more function for each measure, and their names. There are always as many, because the
+        places of the predicates in both certificates count every function. Nothing that was in the graph changes."""
         s, graph = Syntax(), json.loads(self.request.graph)
         used = {e["text"] for e in inside(graph) if isinstance(e.get("text"), str)}
-        methods, entries = [], []
-        for d, g in measures:
-            rank: int | str = 0
-            if g.rank is not None:
-                name = next(n for i in range(len(used) + 1) if (n := f"rank_{i}") not in used)
-                used.add(name)
-                methods.append(s.method(name, g.rank))
-                rank = f"{self.asks['owner']}::{name}"
-            entries.append(dict(property=d["property"], part=d["part"], rank=rank, helper=g.helper))
-        if methods:
+        free = (n for i in range(len(used) + len(ranks_)) if (n := f"rank_{i}") not in used)
+        named = [(next(free), r) for r in ranks_]
+        if named:
             entry = next(f for f in graph["files"] if f["path"] == graph["entry"])
-            entry["ast"]["items"].append(s.impl(self.asks["owner"], methods))
+            entry["ast"]["items"].append(s.impl(self.asks["owner"], [s.method(n, r or s.integer(0)) for n, r in named]))
         (self.dir / "hint.json").write_text(json.dumps(graph, separators=(",", ":")))
+        return [f"{self.asks['owner']}::{n}" for n, _ in named]
+
+    def proposal(self, measures: list[tuple[dict[str, Any], Guess]]) -> None:
+        names = self.source([g.rank for _, g in measures] + [None] * (len(self.later) - len(measures)))
+        entries = [dict(property=d["property"], part=d["part"], rank=0 if g.rank is None else name, helper=g.helper)
+                   for (d, g), name in zip(measures, names)]
         (self.dir / "proposal.json").write_text(json.dumps(dict(measures=entries)) + "\n")
 
     def attempt(self, budget: Budget, measures: list[tuple[dict[str, Any], Guess]]) -> str | None:
@@ -162,11 +167,10 @@ class Auto(Progress):
             return f"limit: {done.killed}"
         return self.failure("progress.json.failure") or done.said.strip()[-300:]
 
-    def search(self, asks: dict[str, Any]) -> None:
+    def search(self) -> None:
         """One duty after the other. The writer goes through them in order, so it names a later one if this one is closed."""
-        self.asks = asks
+        asks, later = self.asks, self.later
         budget = Budget(self.policy.search, self.policy.memory)
-        later = [d for d in asks["asked"]["duties"] if d["later"]]
         clauses = range(len(asks["asked"]["clauses"]))
         if later and not clauses:
             raise Open("enabledness", "the model has no fairness")
@@ -177,7 +181,7 @@ class Auto(Progress):
                 raise Open("safety", said)
             for d in later:
                 done.append((d, self.first(budget, d, done, guessed, clauses)))
-            self.record.update(region="guessed (whole invariant)", rank="guessed", helper="guessed")
+            self.record.update(region="guessed", rank="guessed", helper="guessed")
         except Exhausted as e:
             raise Open(self.furthest(), f"the search ended at {e}; {self.summary()}") from e
         finally:
@@ -195,20 +199,22 @@ class Auto(Progress):
                 said = self.attempt(budget, [*before, (d, guess)])
                 at = PLACE.match(said) if said else None
                 if said is None or at and (int(at[2]), int(at[3])) > here:
-                    self.later(said, d)
+                    self.behind(said)
                     return guess
                 if at is None and re.match(r"(serve|answer)\d", said):
                     raise Open("safety", said)
-                step = at[1] if at else "limit" if said.startswith("limit") else "other"
+                step = at[1] if at else said.split(":")[0]
+                if at is None and step != "limit" and "does not compile" not in said:
+                    raise Open("writer", said)
                 self.tried[f"{step}: {said.split(': ', 1)[-1]}"] += 1
                 if rank is None and step == "rest":
                     helpers.remove(k)  # the rank zero is never negative, so this clause may change nothing
         raise Open(self.furthest(), self.summary())
 
     @staticmethod
-    def later(said: str | None, d: dict[str, Any]) -> None:
+    def behind(said: str | None) -> None:
         """What stopped the writer behind this duty is another duty that waits for its measure, or a part without one."""
-        if said is not None and not said.startswith("duty") and "the proposal has no measure" not in said:
+        if said is not None and "the proposal has no measure" not in said:
             raise Open("safety", said)
 
     def furthest(self) -> str:

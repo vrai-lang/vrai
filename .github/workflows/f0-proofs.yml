@@ -12,7 +12,7 @@
 # that commit is the head. The suites `progress` and `progress_controls` are those of frontend/v11_progress:
 # the eventualities of coffee_can under its fairness, and the changed sources that must be refused. `progress_check` and
 # `progress_check_controls` are the general checker there and its controls, and `progress_auto` measures the ranks that are
-# found from the source alone. `past` and `past_controls` are those of frontend/v11_past: properties of the past and deadlines, and their controls.
+# found from the source alone, with controls in `progress_auto_controls`. `past` and `past_controls` are those of frontend/v11_past: properties of the past and deadlines, and their controls.
 #
 # One job builds the library, the certificate writer and surface_ast_dump. Then one job proves each
 # target or runs each suite. A target whose kernel work in results.tsv is heavy is cut into jobs

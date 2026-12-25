@@ -1,0 +1,19 @@
+run	commit	entry	model	outcome	blame	invariant	region	rank	helper	guesses	hint_cpu_s	search_cpu_s	proof_cpu_s	peak_mb	policy	detail
+51761479111	2dc539b4d	spock/specs/bcast_byz.spock	no_bcast	open	safety	missing	-	-	-	-	120.4	-	-	95	c1bfc140a99439ee	stopped by cpu
+51761479111	2dc539b4d	spock/specs/binary_search.spock	five_values	open	safety	missing	-	-	-	-	120.5	-	-	101	c1bfc140a99439ee	stopped by cpu
+51761479111	2dc539b4d	spock/specs/cat.spock	odd_boxes	open	descent	declared	missing	missing	missing	71	0.0	2.6	-	80	c1bfc140a99439ee	71 × fall: falls: a step of clause 0 does not lower the rank
+51761479111	2dc539b4d	spock/specs/cat.spock	even_boxes	open	descent	declared	missing	missing	missing	71	0.0	2.6	-	80	c1bfc140a99439ee	71 × fall: falls: a step of clause 0 does not lower the rank
+51761479111	2dc539b4d	spock/specs/coffee_can.spock	hundred_beans	open	reader	-	-	-	-	-	-	-	-	80	c1bfc140a99439ee	no route for step properties
+51761479111	2dc539b4d	spock/specs/coffee_can.spock	thousand_beans	open	reader	-	-	-	-	-	-	-	-	80	c1bfc140a99439ee	no route for step properties
+51761479111	2dc539b4d	spock/specs/coffee_can.spock	three_thousand_beans	open	reader	-	-	-	-	-	-	-	-	80	c1bfc140a99439ee	no route for step properties
+51761479111	2dc539b4d	spock/specs/consensus.spock	live	won	-	declared	guessed (whole invariant)	guessed	guessed	1	0.0	0.0	7.3	800	c1bfc140a99439ee	-
+51761479111	2dc539b4d	spock/specs/ddmin.spock	ddmin_monotone	open	reader	-	-	-	-	-	-	-	-	86	c1bfc140a99439ee	no route for step properties
+51761479111	2dc539b4d	spock/specs/ddmin.spock	ddmin_stateful	open	reader	-	-	-	-	-	-	-	-	86	c1bfc140a99439ee	no route for step properties
+51761479111	2dc539b4d	spock/specs/ddmin.spock	ddmin_dual_minimal	open	reader	-	-	-	-	-	-	-	-	85	c1bfc140a99439ee	no route for step properties
+51761479111	2dc539b4d	spock/specs/ddmin.spock	ddmin_tight_budget	open	reader	-	-	-	-	-	-	-	-	86	c1bfc140a99439ee	no route for step properties
+51761479111	2dc539b4d	spock/specs/quicksort.spock	three_values	open	safety	missing	-	-	-	-	0.0	-	-	80	c1bfc140a99439ee	uncaught exception: no skeleton for s.u
+51761479111	2dc539b4d	spock/specs/reachable.spock	mc	open	descent	declared	missing	missing	missing	71	0.1	4.6	-	80	c1bfc140a99439ee	70 × other: another hint than that of the safety proof; 1 × fall: falls: a step of clause 0 does not lower the rank
+51761479111	2dc539b4d	spock/specs/span_tree.spock	five_nodes	open	safety	missing	-	-	-	-	0.4	-	-	80	c1bfc140a99439ee	step: stuck: domain
+51761479111	2dc539b4d	spock/specs/span_tree_test.spock	four_nodes	open	safety	missing	-	-	-	-	4.4	-	-	80	c1bfc140a99439ee	step: stuck: domain
+51761479111	2dc539b4d	spock/specs/yo_yo_pruning.spock	five_nodes	open	safety	missing	-	-	-	-	0.0	-	-	82	c1bfc140a99439ee	uncaught exception: no skeleton for s.incoming[0]
+51761479111	2dc539b4d	spock/specs/yo_yo_pruning.spock	all_graphs	open	safety	missing	-	-	-	-	0.0	-	-	81	c1bfc140a99439ee	uncaught exception: no skeleton for s.incoming[0]

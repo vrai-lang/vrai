@@ -120,10 +120,18 @@ What it does not do:
 - `eventually(always(p))`, `p ==> always(q)`, a rank with several levels, or one that needs the past;
 - fairness of an action with arguments or of a named list, which `answers` refuses.
 
-`requests.tsv` has the 84 of the 294 requests of `cli/corpus.tsv` that ask for a linear-time progress property. The checker can
-express 18 of them, in 10 families of models (`ready`). That is no claim that they are proved: each needs an invariant and a
-rank. 3 more need a route for refinements, and for 14 more the reader has to accept the fairness; their forms were read by hand.
-The other 49 are `out`, each with its first reason.
+`requests.tsv` has the 84 of the 294 requests of `cli/corpus.tsv` that ask for a linear-time progress property:
+
+| Standing | Requests | What is missing |
+| --- | --- | --- |
+| `ready` | 8 | an invariant and a rank. One of them, `bcast_byz::no_bcast`, has no fairness and premises that are never true, so at most 7 can be won by a rank |
+| `steps` | 7 | a route of `check.py` for step properties |
+| `skeleton` | 3 | a skeleton for a set or a map of integers, in the writer of the safety proof |
+| `refinement` | 3 | a route of `check.py` for refinements |
+| `reader` | 14 | a reader that accepts the fairness, and for two also formulas that bind variables. Their forms were read by hand |
+| `out` | 49 | each has its first reason |
+
+[`auto/`](auto/README.md) looks for the ranks from the source alone and has the measurements.
 
 ## Running it
 
@@ -138,6 +146,6 @@ proofs runs them, and `just hosted <branch> "progress progress_controls"` in `v1
 
 - The CLI. It needs an entry for the claim in its dispatch, its audit and the review index, and the list of files that
   give the claim its meaning (`p1_progress.json`).
-- A search. Every invariant, rank and helpful clause here is written by hand. A proposer should find them.
+- A search that finds more. [`auto/`](auto/README.md) finds ranks from the source alone for 1 of the 7 requests that it could win.
 - `CoffeeCan.lean` is for up to 3,000 beans, so that no sum overflows, and for the numbers that the loader gives the
   functions of this source today.
