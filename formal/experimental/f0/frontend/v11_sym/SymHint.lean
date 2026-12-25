@@ -1331,6 +1331,46 @@ partial def lifted (x : Ctx) (n : Nat) (env : List Sv) (a : Act) (l : Case δ) :
     let kid ← if ← g.holds y s kid then pure kid else g.land y s
     lifted y n env a kid
 
+/-- Does the action, before it returns or branches, come to a guard that needs a certificate? The checker takes the
+certificate of a guard for the first guard that it meets, so those before that one need one too, though they hold. This follows
+the action as `acting` does and says nothing of a state, so what comes after that guard is not looked at twice. -/
+partial def awaits (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : Make Bool := do
+  let j ← job
+  let T := j.T
+  let k + 1 := n | return false
+  let ev := sev (T .model) x.cube k env
+  let split : Want → Make Bool := fun w => do
+    let some m ← moveFor w | return false
+    (m.cases T x).anyM fun y => do
+      if (← dead y).isSome then return false
+      awaits y s n env a
+  let on := fun {α : Type} (r : Sx α) (go : α → Make Bool) => show Make Bool from match r with
+    | .ok a => go a
+    | .fault => pure false
+    | .need w => split w
+  match a with
+  | .ret e => match s with
+    | [] => return false
+    | (m, env', b) :: s => on (ev e) fun v => awaits x s m (v :: env') b
+  | .require e a =>
+    let truth := fun (c : Cube) => (sev (T .model) c k env e).bind (Sv.truth c)
+    match truth x.cube with
+    | .ok true => awaits x s k env a
+    | .ok false | .fault => return false
+    | .need w => if ← count (← IO.mkRef j.guards) truth x then split w else return true
+  | .let_ e a => on (ev e) fun v => awaits x s k (v :: env) a
+  | .ite e a b => on ((ev e).bind (Sv.truth x.cube)) fun b' => awaits x s k env (if b' then a else b)
+  | .call f args => on (sEvals ev args) fun vs => match nth (T .model).acts f with
+    | some b => awaits x s k (sFrame vs []) b
+    | none => return false
+  | .bind a b => awaits x ((k, env, b) :: s) k env a
+  | .match_ _ e arms =>
+    on (ev e) fun v =>
+      on (sSelect x.cube (sev (T .model) x.cube k) v env arms) fun
+        | some (env', b) => awaits x s k env' b
+        | none => pure false
+  | .any .. | .arms .. | .unused => return false
+
 partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : Make (Cert (Case δ)) := do
   let j ← job
   let T := j.T
@@ -1370,7 +1410,9 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
         let kid ← acting y s k env a
         pure (.guard t (ms.foldr (fun m c => .move m [c]) kid))
     match truth x.cube with
-    | .ok true => acting x s k env a
+    | .ok true =>
+      if ← awaits x s k env a then .guard .leaf <$> acting (x.assume ⟨.model, k, env, e, true⟩) s k env a
+      else acting x s k env a
     | .ok false => pure .off
     | .fault => closed "a guard faults"
     | .need w => if ← count (← IO.mkRef j.guards) truth x then branch w "guard" else apart ()

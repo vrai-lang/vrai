@@ -10,6 +10,8 @@
 - `State::single_active_open` of `tcp::two_peers`, on a model that only opens, sends and closes. Without it an
   invariant fails.
 - The certificate of a model that holds, given to the same model with other constraints: the kernel refuses it.
+- Guards that hold in every state of the invariant, before one that needs a certificate. The checker gives a certificate to
+  the first guard that it meets, so the writer has to have one for each.
 """
 import runpy
 import shutil
@@ -25,6 +27,7 @@ CONTROLS = "formal/experimental/f0/frontend/v11_sym/controls"
 STEPPED = ("formal/experimental/f0/frontend/v11/controls/stepped.spock", "-", "controls/stepped_hint.spock", "-")
 GATES = (f"{CONTROLS}/gates.spock", "-", "controls/gates_hint.spock", "-")
 LONE = (f"{CONTROLS}/gates.spock", "-", "controls/gates_two_hint.spock", "-")
+GUARDS = (f"{CONTROLS}/guards.spock", "-", "controls/guards_hint.spock", "guards=0")
 TCP = ("spock/specs/tcp.spock", "controls/tcp_opens.spock", "controls/tcp_opens_hint.spock", "seq=2")
 # Where the model is, its name, and what the search says of it. `hidden` is a failure at an excluded state.
 MODELS = [
@@ -33,7 +36,7 @@ MODELS = [
     (STEPPED, "faulting", "gap"), (STEPPED, "stutters", "gap"), (STEPPED, "stuck", "violation"),
     (LONE, "lone", "safe"), (GATES, "pair", "violation"), (GATES, "hidden_by_state", "safe"),
     (GATES, "hidden_by_step", "safe"), (GATES, "wide_first", "gap"),
-    (TCP, "opens", "safe"), (TCP, "opens_free", "violation"),
+    (TCP, "opens", "safe"), (TCP, "opens_free", "violation"), (GUARDS, "stops", "safe"), (GUARDS, "passes", "violation"),
 ]
 # The certificate of the first model does not prove the second.
 SWAPS = [(LONE, "lone", "pair"), (GATES, "hidden_by_step", "wide_first"), (STEPPED, "falling", "stutters"),

@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+from hashlib import sha256
 import io
 import json
 import os
@@ -206,34 +207,36 @@ if [ $kind = list ]; then echo 7; else echo 'a clean line'; fi
                 self.assertEqual(code, 1)
                 self.assertTrue(100 <= waited <= 180, waited)
 
-    def test_every_elan_installer_download_retries_for_about_two_minutes(self):
-        # curl doubles the pause from one second, so seven retries wait 127 seconds.
-        downloads = {".github/actions/lean/install-elan.sh":
-                     Path(".github/actions/lean/install-elan.sh").read_text()}
+    def test_every_elan_installer_is_the_reviewed_script(self):
+        # The shared installer runs a copy kept beside it, so an outage of
+        # raw.githubusercontent.com does not stop it. spec-freeze checks out a head that may
+        # predate the copy, so it still downloads the script.
+        action = Path(".github/actions/lean")
+        installer = (action / "install-elan.sh").read_text()
+        check = re.search(r'echo "([0-9a-f]{64})  \$script" \| shasum -a 256 -c -\n' +
+                          r'sh "\$script" ', installer)
+        self.assertIsNotNone(check, "the copy runs without its digest check")
+        self.assertNotIn("curl ", installer)
+        self.assertEqual(sha256((action / "elan-init.sh").read_bytes()).hexdigest(), check[1])
+        downloads = {}
         for path, doc in self.files.items():
             jobs = doc.get("jobs", {}).values() if "jobs" in doc else [doc["runs"]]
             for job in jobs:
                 run = "\n".join(step.get("run", "") for step in job.get("steps", []))
                 if "elan-init.sh" in run:
                     downloads[path] = run
-        # spec-freeze keeps its own: it checks out a head that may predate the shared script.
-        self.assertEqual(sorted(downloads), [".github/actions/lean/install-elan.sh",
-                                             ".github/workflows/spec-freeze.yml"])
-        pins = set()
-        for path, text in downloads.items():
-            line, = [line for line in text.splitlines() if "curl " in line and "elan-init.sh" in line]
-            with self.subTest(path=path):
-                self.assertIn("curl -fsSL --retry 7 --retry-all-errors ", line)
-                self.assertNotIn("--retry-delay", line)
-                # A fixed commit, and its digest checked before the script runs.
-                url = re.search(r"leanprover/elan/([0-9a-f]{40})/elan-init\.sh -o (\S+)", line)
-                self.assertIsNotNone(url, "the download is not pinned to a commit")
-                target = url[2].strip('"')
-                check = re.search(r'echo "([0-9a-f]{64})  ' + re.escape(target) +
-                                  r'" \| shasum -a 256 -c -\n\s*sh "' + re.escape(target) + '"', text)
-                self.assertIsNotNone(check, "the download runs without its digest check")
-                pins.add((url[1], check[1]))
-        self.assertEqual(len(pins), 1, "the two installers pin different scripts")
+        self.assertEqual(list(downloads), [".github/workflows/spec-freeze.yml"])
+        text = downloads[".github/workflows/spec-freeze.yml"]
+        line, = [line for line in text.splitlines() if "curl " in line and "elan-init.sh" in line]
+        # curl doubles the pause from one second, so seven retries wait 127 seconds.
+        self.assertIn("curl -fsSL --retry 7 --retry-all-errors ", line)
+        self.assertNotIn("--retry-delay", line)
+        # A fixed commit, and the same digest as the copy, checked before the script runs.
+        url = re.search(r"leanprover/elan/[0-9a-f]{40}/elan-init\.sh -o (\S+)", line)
+        self.assertIsNotNone(url, "the download is not pinned to a commit")
+        target = url[1].strip('"')
+        self.assertRegex(text, r'echo "' + check[1] + '  ' + re.escape(target) +
+                         r'" \| shasum -a 256 -c -\n\s*sh "' + re.escape(target) + '"')
 
     def test_callers_allow_nested_log_scan(self):
         # GitHub validates permissions even for a scan skipped in workflow_call.
