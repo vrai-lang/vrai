@@ -38,7 +38,7 @@ Automatic coverage counts only checks driven solely by the requested source and 
 
 - Source declarations such as `inductive`, `rankings` and `fairness` are inputs. A general heuristic may respond to the structure of a model, never to which model it is. A digest may bind an input or validate a cache.
 - Report hinted, tuned and hand-written proofs as labelled benchmarks, apart from automatic totals. Never edit a corpus source to gain coverage.
-- [The guard](ci/coverage_guard/guard.py) runs on pull requests that touch the automatic route. A pass does not replace the review rule.
+- [The guard](ci/coverage_guard/guard.py) is part of the required `Gate` for pull requests that can change the automatic route. A pass does not replace the review rule.
 
 ## Graduate proof capabilities through the driver
 
