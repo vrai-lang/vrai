@@ -37,8 +37,16 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: b1-rules-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: >-
+    b1-rules-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
 
 permissions:
   contents: read
@@ -78,3 +86,11 @@ jobs:
       - name: compile and audit the rules, the models and the controls
         working-directory: formal/experimental/b1rules
         run: just check "$RUNNER_TEMP/library" "$LEAN" "$GITHUB_WORKSPACE/spock/target/release/examples/surface_ast_dump"
+
+  scan-logs:
+    if: always()
+    needs: [check]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

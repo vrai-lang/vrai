@@ -121,6 +121,23 @@ the source. Its outcomes are the older ones, `holds ks ps` with the older and th
 [`v11_past`](../v11_past/README.md) has the checker and the models. The CLI uses it, and `p1_past.json` is its list.
 Every proof that ends in it lists the states of the model, so each result is finite.
 
+## With properties of branching time
+
+`BranchStatementV11.lean` covers `possibly`, `always_branch`, `inevitably`, `potentially_always` and `possibly_next` over a formula
+about one state, and Boolean combinations of those. It takes `PastStatementV11` as it is and adds `branched`, the places of the
+properties that are judged here. Its outcomes are the older ones, `holds ks ps bs` with the properties of each kind that are
+proved, and `refuted k e` with a start, a path or a run that shows the failure. Both new ones include that the model is safe.
+
+| Theorem | Says |
+|---|---|
+| `claim_older`, `claim_below` | An older outcome is the older claim with the same scope, and each claim gives an older one with the new properties open |
+| `branched_unread` | Each property that is judged here is unsupported in the older list and not in `timed`, so none has two meanings |
+| `expect_retained` | `expect` is an omission of every claim |
+| `claim_exclusive` | No property holds in one claim and fails in another |
+| `recover_full` | A claim that omits nothing has decided every property and left no refinement open |
+
+[`v11_branch`](../v11_branch/README.md) has the checker and the models. The CLI does not use it yet, and it has no list of digests.
+
 ## One claim for handlers, generic functions and refinements
 
 `ComposeStatementV11.lean` is the claim about a source that has to be rewritten before it is read. `Claim graph model route

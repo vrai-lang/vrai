@@ -116,7 +116,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                          "V11Handle V11HandleCommit V11HandleRead V11HandleCert V11HandleQuote V11HandleSearch "
                          "V11AssumeEval V11Assume V11AssumeCert V11AssumeRules V11AssumeQuote V11AssumeSearch "
                          "V11Specialize V11SpecializeRead V11SpecializeCert V11SpecializeQuote V11SpecializeSearch "
-                         "V11Temporal V11TemporalCert V11TemporalQuote V11TemporalSearch "
+                         "V11Temporal V11TemporalCert V11TemporalSplit V11TemporalQuote V11TemporalSearch V11TemporalLinear "
                          "V11Compose V11ComposeCert V11ComposeQuote V11ComposeSearch "
                          "V11FairRefine V11FairRefineCert V11FairRefineQuote V11FairRefineSearch "
                          "V11LinkImports V11LinkImportsDuty V11LinkImportsCert V11LinkImportsQuote V11LinkImportsSearch "

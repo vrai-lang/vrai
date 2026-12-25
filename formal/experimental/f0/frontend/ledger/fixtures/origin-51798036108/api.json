@@ -1,0 +1,94 @@
+{
+ "run": {
+  "id": 51798036108,
+  "run_attempt": 1,
+  "path": ".github/workflows/f0-proofs.yml",
+  "event": "workflow_dispatch",
+  "status": "completed",
+  "conclusion": "success",
+  "head_sha": "467ad9735ede0dfa4e8157547e9767211b692c99",
+  "repository": {
+   "full_name": "vrai-lang/vrai"
+  },
+  "head_repository": {
+   "full_name": "vrai-lang/vrai"
+  },
+  "head_branch": "claude/origin-record"
+ },
+ "jobs": [
+  {
+   "name": "build",
+   "conclusion": "success",
+   "runner_group_name": "GitHub Actions"
+  },
+  {
+   "name": "baseline",
+   "conclusion": "skipped",
+   "runner_group_name": null
+  },
+  {
+   "name": "record (record-0)",
+   "conclusion": "success",
+   "runner_group_name": "GitHub Actions"
+  },
+  {
+   "name": "prepare",
+   "conclusion": "skipped",
+   "runner_group_name": null
+  },
+  {
+   "name": "prove (${{ matrix.id }})",
+   "conclusion": "skipped",
+   "runner_group_name": null
+  },
+  {
+   "name": "pieces (${{ matrix.id }} ${{ matrix.shard }})",
+   "conclusion": "skipped",
+   "runner_group_name": null
+  },
+  {
+   "name": "assemble (${{ matrix.id }})",
+   "conclusion": "skipped",
+   "runner_group_name": null
+  },
+  {
+   "name": "summary",
+   "conclusion": "success",
+   "runner_group_name": "GitHub Actions"
+  },
+  {
+   "name": "scan-logs / scan",
+   "conclusion": "success",
+   "runner_group_name": "GitHub Actions"
+  }
+ ],
+ "artifacts": [
+  {
+   "id": 17854307965,
+   "name": "f0-result-record-0",
+   "expired": false,
+   "digest": "sha256:0ec9bac65de135de487e5a393fac157f19caf199694a37f53980096a7b9a8371",
+   "workflow_run": {
+    "id": 51798036108,
+    "head_sha": "467ad9735ede0dfa4e8157547e9767211b692c99"
+   },
+   "created_at": "2026-12-25T14:33:18Z",
+   "expires_at": "2027-03-25T14:14:37Z"
+  },
+  {
+   "id": 17853603061,
+   "name": "f0-summary",
+   "expired": false,
+   "digest": "sha256:72a9d9d244ad1c9c7f5e51ed8c95da9f3dc60c97d95fb70fd4aa170a042fe29f",
+   "workflow_run": {
+    "id": 51798036108,
+    "head_sha": "467ad9735ede0dfa4e8157547e9767211b692c99"
+   },
+   "created_at": "2026-12-25T14:33:36Z",
+   "expires_at": "2027-03-25T14:14:37Z"
+  }
+ ],
+ "compare": {
+  "status": "diverged"
+ }
+}

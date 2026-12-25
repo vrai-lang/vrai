@@ -33,6 +33,8 @@ def named {α β} (f : α → β) : Past α → Past β
   | .historically p => .historically (named f p)
   | .since p q => .since (named f p) (named f q)
   | .prevDistinct p => .prevDistinct (named f p)
+  | .previously p => .previously (named f p)
+  | .weakPreviously p => .weakPreviously (named f p)
 
 def namedForm {α β} (f : α → β) : Form α → Form β
   | .atom a => .atom (f a)

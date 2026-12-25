@@ -1,11 +1,11 @@
 {
  "compiler": "leanprover/lean4:v4.37.0",
  "dispatch": {
-  "cli/Release.lean": "cd74959ce8926687171a4d40d306e9c2c720ac0008e06efd07606ddde51933eb",
-  "cli/Report.lean": "60b2772ccbc3c5fe0556e82212221f61136877ee8b4381e8d85453fcdc183ab8",
-  "cli/Select.lean": "21e5cb1db5b391d895123e6f2946983fd9f2bef9da32314530b444ffc05dedac",
+  "cli/Release.lean": "b7d433ca2d08dbd6f414f2ae54c7e71d5be0f79ecd54acc5f583763e51f87edd",
+  "cli/Report.lean": "72847b28d8c2f7f2a5ae6eba1c3ff6d20fef08f301678a90c44e62b4882621cb",
+  "cli/Select.lean": "4feaad1632e61f64a66ae613ebd3c02d971b45ac77dcda1183fe8474275ee3c9",
   "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
-  "cli/check.py": "175c5211be962360eeeddb25bada850fd41e4072ccf3a71d4b6dcd15179dc3eb"
+  "cli/check.py": "bc6c293f46bb26fd5e1927b8ff80413e60363489be26522302293ed46b3a0fba"
  },
  "excluded": {
   "constants and namespaces": [
@@ -64,6 +64,7 @@
    "V11AssumeHint",
    "V11SpecializeSearch",
    "V11TemporalSearch",
+   "V11TemporalLinear",
    "V11ComposeSearch",
    "V11FairRefineSearch",
    "V11LinkImportsSearch",
@@ -89,10 +90,10 @@
    "F0.V11.holdsP_in",
    "F0.V11.provesP",
    "F0.V11.holdsP_of",
-   "F0.V11.holdsT_of",
-   "F0.V11.proves",
-   "F0.V11.closes_sound",
-   "F0.V11.sat_all"
+   "F0.V11.holdsT_each",
+   "F0.V11.judged_each",
+   "F0.V11.goes_on_sound",
+   "F0.V11.sat_each"
   ],
   "behavior: fair requests hold": [
    "F0.V11.baseB",
@@ -138,10 +139,10 @@
    "F0.V11.readT",
    "F0.V11.answers",
    "F0.V11.safeT_nil",
-   "F0.V11.holdsT_of",
-   "F0.V11.proves",
-   "F0.V11.closes_sound",
-   "F0.V11.sat_all"
+   "F0.V11.holdsT_each",
+   "F0.V11.judged_each",
+   "F0.V11.goes_on_sound",
+   "F0.V11.sat_each"
   ],
   "the past or a deadline holds": [
    "F0.V11.safeP_nil",
@@ -1001,7 +1002,7 @@
    "limits": "Every result is finite: a proof lists the states of the model. Only without a fairness, a constraint and a symmetry.",
    "manifest": {
     "file": "statement_v11/p1_past.json",
-    "sha256": "948155457757fdd83154ce11df5cb03a2f3864995ab7f701e3a51be8b9eb7494"
+    "sha256": "48edf5c6b56b83e6cb1c93734d842940da85413fdf3e274536a469763fffca78"
    },
    "obligations": [
     "PastStatementV11.claim",
@@ -1069,7 +1070,7 @@
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
     "V11Link": "d884f3dd6acab127e0012aa84c04164d5856df3b631dc06b3c510b0a1276f6b1",
-    "V11Past": "f42d6a2fe9c90f76159eebab0b29d4b0d861826b85fc380877b9d974fbcb8cfe",
+    "V11Past": "cf8a32c4996f96c81c821ae3fbd41e08f736fc61642e55a34456ec8afc07f026",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
     "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",

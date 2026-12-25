@@ -1,0 +1,68 @@
+// `previously`, `weak_previously` and `prev_distinct` told apart. No model of the corpus has either of the first two.
+// V11PastPrevious.lean says what becomes of each model, and so does the group `past` of ../../cli/exercise.py.
+type Step = | Off | Warm | On
+
+struct State { step: Step }
+
+impl State {
+    action init() -> State { State { step: Off } }
+    action next(self) -> State {
+        match self.step {
+            Off => State { step: Warm },
+            Warm => State { step: On },
+            On => self,
+        }
+    }
+
+    fn off(self) -> Bool { self.step == Off }
+    fn warm(self) -> Bool { self.step == Warm }
+    fn on(self) -> Bool { self.step == On }
+
+    // At the first state there is no state before.
+    fn off_since_before() -> Temporal { always(State::off ==> previously(State::off)) }
+    fn off_since_before_if_any() -> Temporal { always(State::off ==> weak_previously(State::off)) }
+
+    // A stutter in On makes On the state before. For `prev_distinct` it makes none.
+    fn just_warmed() -> Temporal { always(State::on ==> previously(State::warm)) }
+    fn just_warmed_if_any() -> Temporal { always(State::on ==> weak_previously(State::warm)) }
+    fn warmed_first() -> Temporal { always(State::on ==> prev_distinct(State::warm)) }
+
+    fn warm_or_on_before() -> Temporal { always(State::on ==> previously(State::warm) || previously(State::on)) }
+    // Under each other and under the other operators.
+    fn never_left() -> Temporal { always(previously(previously(State::on)) ==> State::on) }
+    fn off_before_once() -> Temporal { always(State::on ==> once(previously(State::off))) }
+    fn never_back() -> Temporal { always(historically(State::on || weak_previously(!State::on))) }
+    fn on_since_warm() -> Temporal { always(State::on ==> since(State::on, previously(State::warm))) }
+}
+
+model first_strong {
+    init = State::init;
+    next = State::next;
+    properties = [State::off_since_before];
+}
+
+model first_weak {
+    ..first_strong;
+    properties = [State::off_since_before_if_any];
+}
+
+model stutter_strong {
+    ..first_strong;
+    properties = [State::just_warmed];
+}
+
+model stutter_weak {
+    ..first_strong;
+    properties = [State::just_warmed_if_any];
+}
+
+model stutter_distinct {
+    ..first_strong;
+    properties = [State::warmed_first];
+}
+
+model steady {
+    ..first_strong;
+    properties = [State::warm_or_on_before, State::never_left, State::off_before_once, State::never_back,
+                  State::on_since_warm];
+}
