@@ -1387,6 +1387,14 @@ partial def awaits (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
         | none => pure false
   | .any .. | .arms .. | .unused => return false
 
+/-- Does a condition that holds stay decided where this certificate goes on? The checker makes the moves at the front of a
+certificate before it looks at the action, and what the facts gave before a case was taken they need not give after it. Below a
+move the checker would also give the certificate of a later guard to this one. -/
+partial def stays (T : Tables) (truth : Cube → Sx Bool) (x : Ctx) : Cert (Case δ) → Bool
+  | .move m kids => ((m.cases T x).zip kids).all fun (y, kid) => stays T truth y kid
+  | .guard .. => false
+  | _ => match truth x.cube with | .ok b => b | _ => false
+
 partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : Make (Cert (Case δ)) := do
   let j ← job
   let T := j.T
@@ -1427,8 +1435,11 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
         pure (.guard t (ms.foldr (fun m c => .move m [c]) kid))
     match truth x.cube with
     | .ok true =>
-      if ← awaits x s k env a then .guard .leaf <$> acting (x.assume ⟨.model, k, env, e, true⟩) s k env a
-      else acting x s k env a
+      let certified : Unit → Make (Cert (Case δ)) := fun _ =>
+        .guard .leaf <$> acting (x.assume ⟨.model, k, env, e, true⟩) s k env a
+      if ← awaits x s k env a then return ← certified ()
+      let kid ← acting x s k env a
+      if stays T truth x kid then pure kid else certified ()
     | .ok false => pure .off
     | .fault => closed "a guard faults"
     | .need w => if ← count (← IO.mkRef j.guards) truth x then branch w "guard" else apart ()
