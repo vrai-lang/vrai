@@ -42,6 +42,9 @@ LIMIT_MB = runpy.run_path(str(HERE.parent / "v11_sym/slots.py"))["MEMORY"]
 # A proof from a proposal stops at 600 CPU seconds (`PROOF_SECONDS` of `cli/check.py`). One that comes near may end
 # otherwise on a busier runner, so the summary names it.
 NEAR_SECONDS = 450
+# The same for the search of the proposer, which stops at 120 CPU seconds (`cli/induction.py`). The figure is of its
+# whole process.
+NEAR_DISCOVERY = 90
 SHARDS = 20  # leaves a third of the account's concurrent jobs to Gate
 NEW_MS = 30_000  # the weight of a model that corpus.tsv has no time for
 COLUMNS = ("entry model status ledger_cli cli_steps ledger_cli_steps cli_refines ledger_cli_refines states "
@@ -301,6 +304,11 @@ def summary(run: str, found: Path, out: Path) -> int:
             if line.get("proof_cpu_s", 0) > NEAR_SECONDS]
     lines += ["", f"Proofs from a proposal that used more than {NEAR_SECONDS} CPU seconds of their 600: {len(near)}."]
     lines += [f"- {named(key)}: {line['proof_cpu_s']:.0f} CPU s, {line['status']}" for key, line in near]
+    searched = [(key, line) for key in keys for line in runs.get(key, {}).get("attempts", [])
+                if line.get("discovery_cpu_s", 0) > NEAR_DISCOVERY]
+    lines += ["", f"Searches of the proposer that used more than {NEAR_DISCOVERY} CPU seconds of their 120: "
+                  f"{len(searched)}."]
+    lines += [f"- {named(key)}: {line['discovery_cpu_s']:.0f} CPU s, {line['status']}" for key, line in searched]
     differing = [r for r in rows if r["differs"] != "-"]
     if differing:
         lines += ["", "| identity | hosted | ledger | reason | peak MB | differs |", "|---|---|---|---|---:|---|"]

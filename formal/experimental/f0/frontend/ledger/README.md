@@ -81,7 +81,8 @@ stops if it says something else than the result, or an earlier one says more.
 
 A proof from a proposal has 600 CPU seconds for its writers and the kernel, so one that needs nearly as much can end
 otherwise on a busier runner. The line of such an attempt has `proof_cpu_s`, and the summary of a hosted run names each
-model over 450.
+model over 450. The search of the proposer has 120 CPU seconds of its own: the line has `discovery_cpu_s`, and the
+summary names each model over 90.
 
 The lanes are no part of these totals, and none of their counts is automatic coverage.
 

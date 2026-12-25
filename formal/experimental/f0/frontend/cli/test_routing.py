@@ -172,6 +172,7 @@ class Proposer(unittest.TestCase):
                 self.assertEqual((line["route"], line["status"], line["statement"]), ("proposed", "unverified", "-"))
                 self.assertTrue(line["reason"].startswith("no symbolic proof: "), line["reason"])
                 self.assertIn("wall_s", line)
+                self.assertIn("discovery_cpu_s", line)
                 self.assertNotIn("proof_cpu_s", line)
 
     def test_the_line_of_a_proposal_has_what_its_proof_limit_counts(self) -> None:
@@ -183,7 +184,7 @@ class Proposer(unittest.TestCase):
         inputs = {"request": b"0" * 64}
         with tempfile.TemporaryDirectory() as tmp:
             line = check["attempt_line"](Path(tmp), REQUEST, inputs, dict(status="unverified"), proposed)
-        self.assertEqual((line["proof_cpu_s"], line["proposal"]["cpu_s"]), (407.0, 107.0))
+        self.assertEqual((line["proof_cpu_s"], line["discovery_cpu_s"], line["proposal"]["cpu_s"]), (407.0, 100.0, 107.0))
 
 
 class Imports(unittest.TestCase):

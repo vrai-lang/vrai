@@ -1328,7 +1328,8 @@ def induced(lean: Path, lib: Path, request: dict, digest: str) -> tuple[dict, bo
         stages["proposal"] = dict(processes=1, cpu_s=round(cost["cpu_s"], 2), peak_mb=round(cost["peak_mb"]))
         said = f"no symbolic proof: {reason}"
         logged(lambda: dict(model=request["model"], request=digest, route="proposed", status="unverified",
-                            reason=said, statement="-", wall_s=round(monotonic() - begun, 1), **stages))
+                            reason=said, statement="-", wall_s=round(monotonic() - begun, 1),
+                            discovery_cpu_s=round(cost["cpu_s"], 2), **stages))
         return dict(status="unverified", reason=said, scope=None), outcome == "violation"
     # A job for a proposal hears nothing else of the engine, and leaves a symmetry out.
     asked = dict(request, engine=dict(induction=proposed.covers))
@@ -1462,6 +1463,7 @@ def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dic
         of = stages["proposal"]
         # What PROOF_SECONDS limits: the writers and the kernel, without the search of the proposer.
         line["proof_cpu_s"] = round(of["cpu_s"] + stages["replay"]["cpu_s"], 2)
+        line["discovery_cpu_s"] = round(proposed.cost["cpu_s"], 2)
         stages["proposal"] = dict(processes=of["processes"] + 1, cpu_s=round(of["cpu_s"] + proposed.cost["cpu_s"], 2),
                                   peak_mb=round(max(of["peak_mb"], proposed.cost["peak_mb"])))
         line["wall_s"] = round(monotonic() - proposed.begun, 1)
