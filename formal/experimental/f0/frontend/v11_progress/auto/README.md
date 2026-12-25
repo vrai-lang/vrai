@@ -71,13 +71,13 @@ No state is listed or sampled. `propose.py` says what each `blame` means.
 ## With invariants from the proposer
 
 Safety stops most requests before a rank is looked for. `proposed.py` is the same search, but where the declared invariants are not enough it
-asks the proposer of `v11_sym/auto` (#721), unchanged, at the commit `cdcbc7d37` where it was frozen. That gives invariants and a split of
-the state, and the ranks are looked for with those. The step properties have to be covered, as before.
+asks the proposer of `v11_sym/auto`. That gives invariants and a split of the state, and the ranks are looked for with those. The step
+properties have to be covered, as before.
 
-A blind evaluation of the proposer is running. Until it is over, this runs only on `coffee_can`, `ddmin` and `binary_search`, whose sources the
-proposer had seen before it was frozen. Each result here is **development evidence** and none is a clean one.
+This runs on `coffee_can`, `ddmin` and `binary_search`, whose sources the proposer or its author had seen before it was measured. Each result
+here is **development evidence** and none is a clean one.
 
-**The proposer alone** ([hosted](https://github.com/vrai-lang/vrai/actions/runs/51778507734), policy `f28a1b87135e5e89`):
+**The proposer alone**, at `cdcbc7d37`, where it was frozen ([hosted](https://github.com/vrai-lang/vrai/actions/runs/51778507734), policy `f28a1b87135e5e89`):
 
 | Requests | Outcome | Scope | Why |
 |---|---|---|---|
@@ -88,6 +88,9 @@ proposer had seen before it was frozen. Each result here is **development eviden
 **Expected of the search with it**, written before its first hosted run: 0 of 8. In `coffee_can` the first property should get a rank, and the
 second should not. It says which color the last bean has if the number of white beans is even, and which if it is odd. The region is the
 whole invariant, so it also has the states of the other case, where the goal never comes. That needs a smaller region and no other rank.
+
+**Found: 0 of 8**, for the expected reasons ([hosted](https://github.com/vrai-lang/vrai/actions/runs/51780083064), `bd34ed061`, policy `d7d22db492f6dd8c`, with
+the frozen proposer). `proposed.tsv` has every row.
 
 ## Controls
 

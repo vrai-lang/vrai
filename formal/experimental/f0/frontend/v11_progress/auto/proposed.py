@@ -5,9 +5,8 @@
 The arguments are those of ../check.py. First the controls run, and one that fails ends it. Then REQUESTS are measured, and
 OUT/results.tsv says how each ended. An open request is no error.
 
-A blind evaluation of the proposer is running. Until it is over, the proposer may see no model of the corpus beside those of REQUESTS,
-whose files it had seen before it was frozen. So whatever is won here is development evidence and no clean result, and this
-takes no other requests.
+REQUESTS are models whose files the proposer or its author had seen before it was measured. So whatever is won here is development
+evidence and no clean result.
 """
 import copy
 import csv
@@ -22,7 +21,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 controls = runpy.run_path(str(HERE / "controls.py"))
 auto, need, disproved = controls["auto"], controls["need"], controls["fixed"]["disproved"]
-from proposer import MODULES, Answer, Proposer  # noqa: E402  propose.py says where it is
+from proposer import Answer, Proposer  # noqa: E402  propose.py says where it is
 from syntax import inside  # noqa: E402
 
 CONTROL = f"{controls['PLACE']}/short.spock"
@@ -79,9 +78,9 @@ def control(paths: dict[str, Path], proposer: Any) -> list[str]:
 def main() -> None:
     check = auto["check"]
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
-    check["library"](paths, [*check["GOALS"], *MODULES, "V11TemporalSearch"])
+    check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
     with tempfile.TemporaryDirectory() as place, (paths["out"] / "results.tsv").open("w") as f:
-        proposer = Proposer.make(paths, Path(place))
+        proposer = Proposer.make(paths, Path(place) / "native")
         print("\n".join(control(paths, proposer)), flush=True)
         table = csv.DictWriter(f, auto["MORE"], delimiter="\t", lineterminator="\n", restval="-")
         table.writeheader()
