@@ -84,6 +84,10 @@ otherwise on a busier runner. The line of such an attempt has `proof_cpu_s`, and
 model over 450. The search of the proposer has 120 CPU seconds of its own: the line has `discovery_cpu_s`, and the
 summary names each model over 90.
 
+Every row of a hosted run has the digest of the proposer's policy, and the summary fails for another one. It lists the
+candidates for coverage: the full proofs by induction from a proposal. `candidates.txt` of its artifact has them as
+`record:` items, and only such a run shows where a proof comes from.
+
 The lanes are no part of these totals, and none of their counts is automatic coverage.
 
 ### Lane proofs that rest on a setting for one model

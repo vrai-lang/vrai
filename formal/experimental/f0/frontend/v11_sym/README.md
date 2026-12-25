@@ -29,7 +29,11 @@ and a proof that needs a hint, a template or a setting of its own does not count
 | `SymRefine` | Refinement maps: `MapCheck`, `AroundR`, `boundR`, `Sym.safeR`, `Sym.safeSR` |
 | `SymHint` | Untrusted. Finds a certificate and writes it as JSON. No proof may import it |
 | `SymRead` | `sym%`, which reads that JSON back as a term |
-| `SymAudit` | `auditSym`: `auditRoot`, no hints, no state sets, and the theorems a root must use |
+| `SymGeneral` | `auditGeneral`: is the proof general, or does it go through the states in some disguise? Runs `auditSym` first |
+| `SymGrammar` | The predicates that `auditGeneral` knows, and nothing else |
+| `SymSpan` | The bounds of the cells of a cube, for the audit |
+| `SymTerm` | Reads certificates from a proof term by the kernel |
+| `SymAudit` | `auditSym`: `auditRoot`, no writer below the root, no state sets, and the theorems a root must use |
 
 ## What a reviewer should look at
 
@@ -57,6 +61,100 @@ and a proof that needs a hint, a template or a setting of its own does not count
   soundness does not depend on it.
 - `begun` is the result about the starts alone: they are those of the source, there is one, and each
   enters the invariant or is excluded.
+
+## Is a proof general?
+
+A certificate can go through the states of a model and still pass every check above, because the claim is true.
+`auditGeneral` reads an audited root and prints one line of JSON after the word GENERALITY. It is experimental: no gate
+and no table reads it. It classifies the form of a proof and nothing else. It changes no verdict about the claim, and it is
+no credit: a coverage count also has to know where the proof came from, which nothing here looks at. In the JSON
+`form_general` is true for the verdict `general` and false for every other.
+
+| Verdict | Meaning |
+|---|---|
+| `general` | Every part of the proof is of a form that the audit knows, and no rule objects. **It does not mean automatic**: the audit does not know who wrote the hint, and a hint or a template written by hand can be general |
+| `enumerated` | At least one rule finds that the proof goes through the states. `reasons` lists them |
+| `mixed`, `finite` | A duty, or the whole claim, is proved by a list of states or orbits |
+| `unclassified` | Something is not known to be good: a predicate outside the grammar, a module with more than a proof in it, a claim that is not covered, bounds that do not settle, or a proof that the audit cannot follow |
+
+Only what is recognised is `general`. A form that nobody has thought of is `unclassified`.
+
+Only the claims of `SourceStatementV11`, `StepStatementV11` and `RefineStatementV11` can be `general`. Progress and rankings
+rest on a region, a rank and a helper as well. Those can list states like an invariant can, and nothing here looks at
+them. So every such proof is `unclassified`, and so is any claim that is added later.
+
+### The root
+
+- The root must be one of the `Sym.safe` theorems. Its certificates are read from the term by the kernel (`SymTerm`), and no
+  code of the proof runs. An attribute that replaces code (`csimp`, `implemented_by`, `extern`) changes nothing here.
+- Outside the library that the audit itself imports, a module may only have theorems and definitions of the types of a
+  certificate. A function, an instance, an attribute, a notation or a macro refuses the proof.
+- `auditGeneralOf` loads the module of a proof without its extensions and never imports it, so no syntax of the proof is in
+  force where the audit runs.
+
+### The grammar
+
+`SymGrammar` evaluates each predicate of the hint over the cells of the state. Helpers, `let`, `match`, conditions and
+quantifiers are gone then, linear terms are in one form, and what is left is a formula in clauses. The facts of the skeleton
+go the same way. A predicate is known if all of this holds:
+
+- It is made of linear comparisons between cells, tests for a constructor, membership in a set that is a cell or that the
+  source declares, quantifiers over a range, a type or such a set, sums and counts over them, and Boolean combinations.
+- A list or a table in its text is a range, a whole type, or one that the source has in its own text.
+- A clause has at most one comparison of numbers and speaks of at most two parts of the state. A complete family (the cells
+  that differ only in their key) counts as one part under `exists` and in a count.
+- No number is only said not to be a constant.
+- The factors of a form have one size, and each cell that is no number adds one of two numbers to it. So a sum of conditions
+  is a count and not a table.
+- At most one part of the state has a single value in all states, and no number has a single value or a block of a few in a
+  case of another part. A sum that counts a flag is looked at for each value of the flag. The equations are solved
+  together, so it does not matter how they are written.
+
+What costs too much to check is unknown as well.
+
+### The branches
+
+- Starts are symbolic, and no `Move.pin` is used. Each split and question is about a cell that the source reads, and
+  something below it needs the answer.
+- A branch must not fix every cell that the claim depends on. For each duty (a conjunct of a promise, or of a predicate)
+  it must also leave more than 16 states of the cells that this duty depends on, and more than one cell if there are
+  three or more. Dependence goes backwards over what the steps change, so a counter that has nothing to do with a duty
+  does not hide that the rest is enumerated.
+- What the source asks for besides its promises is a duty too: the range of each number, the constraints, where a run may
+  end, and the steps themselves, which depend on all that the source reads. So no cell that is split is without a duty.
+- A number may not be taken in blocks. A block is at most a third of the values that the number can have, and any finite part
+  of a number without a bound. However a range is cut into three parts or more, one of them is a block. This goes for the
+  numbers that a step or a start picks as well. A form of several cells may be cut at two places, for less, equal and more.
+- Every frame is held to the same rules, those of the starts too.
+- A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
+
+### What it costs and what it misses
+
+The rules cannot always tell a relation from an enumeration, and then they refuse. This hits relational proofs too: of models with a small state, of models where one step fixes the state by its guards, of promises about two or more
+flags and one other cell where the proof looks at all the flags (`lights`, `filled`, `dimmed_small` and `signs` of
+`controls/window.spock`), and of invariants with wide clauses, such as "if this process is here and that one there, then
+one of these numbers is smaller". No rule may be widened for the sake of one model.
+
+Known limits, which are so by design. Nobody has shown that a certificate cannot reach them:
+
+- **The threshold is 16.** A branch is refused if it leaves at most `small = 16` states of what a duty depends on. Flags that are
+  enumerated while two or more other cells of the same duty stay open are not found.
+- **Lists of the source.** A list or table that the source has in its own text is allowed in a predicate.
+- **Clauses of two parts.** A clause about more than two parts of the state is refused, also where it is a relation. Within two
+  parts, a list of the values of one pair of flags passes, since every relation over two flags is such a list. So does an
+  equation between two numbers for each value of a flag.
+- **Two blocks.** A number that is cut once, into two parts of more than a third each, and a form that is cut at two places.
+- **The author.** Whether a person or a program wrote the hint.
+
+`leaves` and `live` in the report are for a reviewer. No rule reads them.
+
+`just general` proves disguised certificates to a claim. Among them is one list of states in several hundred forms
+(`controls/Disguise.lean`), and none may be called general, while the relation that the list is the same as is general in most
+of those forms. It takes each rule out in turn to show that it is needed.
+
+`auditSym` finds a writer below a root without a list: it is a module that has a program (`main`, or a function from the
+words of a command line to `IO`), or whose name ends like that of a writer (`Hint`, `Search`, `Propose`, `Proposer`,
+`Writer`). Only the modules that the audit itself is made of and the files of the toolchain are left out, and none for its name. A module that proposes something, is no program and has another name is not found.
 
 ## Marks: counting without states
 
@@ -284,8 +382,9 @@ just hosted <branch> "<items>" [full-sha]
 
 An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
 `constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md), and `past`,
-`past_controls` of [`v11_past`](../v11_past/README.md)), `mutants:file::model`, `auto` and
-`auto:PATH.spock::model` of the [automatic proposer](auto/README.md), `all` (every target) or `suites` (every suite). With a
+`past_controls` of [`v11_past`](../v11_past/README.md)), `mutants:file::model`,
+`general:file::model` (what `auditGeneral` says of it), `auto` and `auto:PATH.spock::model` of the
+[automatic proposer](auto/README.md), `all` (every target) or `suites` (every suite). With a
 SHA the run fails unless that commit is the head of the branch. The workflow is `.github/workflows/f0-proofs.yml`.
 It is not part of Gate and blocks no merge. A push to `main` that changes the proofs or what they build from runs
 `all suites`. Start one large run at a time: a dispatched run holds up to 30 of the account's
@@ -308,7 +407,7 @@ time.
 ## Commands
 
 `just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges`,
-`just constraints`, `just refines`, `just mutants` and `just prove`. The justfile says what
+`just constraints`, `just refines`, `just mutants`, `just general` and `just prove`. The justfile says what
 each takes. The toy model is
 `controls/relay.spock`, and its certificate `controls/Relay.lean`. The same certificate, up to one
 number, proves the model with a limit of 10 and of 1,000,000.
