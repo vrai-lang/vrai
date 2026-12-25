@@ -111,6 +111,10 @@ inductive Land where
   /-- The state constraints hold, some step constraints too, and the next one is false. The rest is as in
   `drop`. -/
   | bar (limits : List Why) (before : List Total) (last : Total) (range : Case Unit) (invs : List Why)
+  /-- As `keep`, for a state that shares cells with the source. `still` marks cells whose terms are the source's own. A
+  reason `same i j []` then says only that hypothesis `i` is about the source and that frame `j` reads marked cells. What
+  every such reason needs of the two states is checked once here. -/
+  | rest (limits : List Why) (cells : List Sv) (still : List Bool) (preds : List Why)
 
 def allTrue (T : Tables) (frames : List Frame) (x : Ctx) (s : Sv) (fs : List (Table × Nat))
     (ws : List Why) : Bool := zipAll (fun a w => w.check T frames x a.1 a.2 true s) fs ws
@@ -165,6 +169,39 @@ def Why.full (cells : List Sv) : Why → Why
   | .same i j [] => .same i j (cells.zipIdx.map fun (s, k) => (.cell k, s))
   | w => w
 
+/-- The first `n` cells, as terms. -/
+def own : Nat → Nat → List Sv
+  | _, 0 => []
+  | i, n + 1 => .cell i :: own (i + 1) n
+
+/-- The marked cells have the terms of the source. The first cell is `i`. -/
+def Cube.still (c : Cube) : Nat → List Bool → List Sv → Bool
+  | _, [], [] => true
+  | i, b :: bs, s :: ss => (!b || c.equal (.cell i) s) && c.still (i + 1) bs ss
+  | _, _, _ => false
+
+/-- Every cell that is not `any` is marked. -/
+def reads : List Dom → List Bool → Bool
+  | [], [] => true
+  | .any :: ds, _ :: bs => reads ds bs
+  | _ :: ds, b :: bs => b && reads ds bs
+  | _, _ => false
+
+/-- The frame is about the states of the hint: its pattern is the skeleton, and each of them satisfies its cube. -/
+def Frame.within (h : Hint) (r : Frame) : Bool :=
+  let σ := own 0 h.cube.doms.length
+  h.cube.seats σ r.cube && h.cube.fits σ r.pat h.shape
+
+/-- Why a predicate of the hint holds of a state that shares the marked cells with the source. -/
+def rests (T : Tables) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (still : List Bool) (a : Table × Nat) :
+    Why → Bool
+  | .same i j [] => match nth x.hyps i, nth frames j with
+    | some ⟨tb, n, [old], .call g [.var 0], b⟩, some r =>
+      a.1.same tb && (a.1.same r.table && (Nat.beq a.2 g && (Nat.beq a.2 r.f && (Nat.beq n budget &&
+        (beqBool b true && (reads r.doms still && x.cube.fits (own 0 h.cube.doms.length) h.shape old))))))
+    | _, _ => false
+  | w => w.check T frames x a.1 a.2 true s
+
 def land (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) : Land → Bool
   | .keep ls cells ps =>
     let T := tables c.base.prog h
@@ -174,6 +211,11 @@ def land (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) : Lan
     let T := tables c.base.prog h
     excluded T frames x s last (c.filters.map (·.pred)) before &&
       (inRange T c.base x s range && allTrue T frames x s (native c.base.invariants) invs)
+  | .rest ls cells still ps =>
+    let T := tables c.base.prog h
+    allTrue T frames x s (limits c) ls && (x.cube.seats cells h.cube && (x.cube.fits cells h.shape s &&
+      (x.cube.seats (own 0 h.cube.doms.length) h.cube && (x.cube.still 0 still cells &&
+        zipAll (rests T h frames x s still) h.preds ps))))
   -- A start and a step without step constraints have no such answer.
   | .cross .. | .bar .. => false
 
@@ -183,12 +225,115 @@ abbrev Landing := Case Land
 def lands (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (t : Landing) : Bool :=
   Case.check (tables c.base.prog h) (fun x l => land c h frames x s l) deep x t
 
+/-! ### Cells that a step left alone -/
+
+/-- What the checks below take for granted of the frames. Both parts are checked once for a proof. -/
+def Framed (T : Tables) (h : Hint) (frames : List Frame) : Prop :=
+  ∀ r ∈ frames, Frame.decides T r = true ∧ Frame.within h r = true
+
+theorem own_at {ρ} : ∀ {n k i}, i < n → assign (own k n) ρ i = ρ (k + i)
+  | 0, _, _, h => by omega
+  | _ + 1, _, 0, _ => rfl
+  | n + 1, k, i + 1, h => by
+    have := own_at (ρ := ρ) (n := n) (k := k + 1) (i := i) (by omega)
+    simp only [assign, own, nth] at this ⊢
+    rw [this]
+    congr 1
+    omega
+
+theorem own_past : ∀ {n k i}, n ≤ i → nth (own k n) i = none
+  | 0, _, _, _ => rfl
+  | _ + 1, _, 0, h => by omega
+  | n + 1, k, i + 1, h => own_past (n := n) (k := k + 1) (i := i) (by omega)
+
+theorem own_length : ∀ {n k}, (own k n).length = n
+  | 0, _ => rfl
+  | n + 1, k => by simp only [own, List.length_cons, own_length]
+
+theorem zipAll_length {α β} {f : α → β → Bool} : ∀ {as bs}, zipAll f as bs = true → as.length = bs.length
+  | [], [], _ => rfl
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | _ :: as, _ :: bs, h => by
+    simp only [zipAll, Bool.and_eq_true] at h
+    simp only [List.length_cons, zipAll_length h.2]
+
+/-- A cell that is read has the same value before and after. -/
+theorem still_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ds bs ss k}, c.still k bs ss = true → reads ds bs = true →
+    ∀ {i d}, nth ds i = some d → d ≠ .any → assign ss ρ i = ρ (k + i)
+  | [], _, _, _, _, _, _, _, e, _ => by cases e
+  | _ :: _, [], _, _, _, r, _, _, _, _ => by simp [reads] at r
+  | _ :: _, _ :: _, [], _, h, _, _, _, _, _ => by cases h
+  | e :: ds, b :: bs, s :: ss, k, h, r, i, d, at_, ne => by
+    simp only [Cube.still, Bool.and_eq_true] at h
+    have rest : reads ds bs = true := by
+      cases e <;> simp only [reads, Bool.and_eq_true] at r <;> first | exact r | exact r.2
+    cases i with
+    | zero =>
+      cases at_
+      have : b = true := by
+        cases d <;> simp only [reads, Bool.and_eq_true] at r <;> first | exact r.1 | exact absurd rfl ne
+      subst this
+      simp only [Bool.not_true, Bool.false_or] at h
+      exact (equal_sound sat h.1).symm
+    | succ i =>
+      have := still_sound sat (k := k + 1) h.2 rest (i := i) at_ ne
+      simp only [assign, nth] at this ⊢
+      rw [this]
+      congr 1
+      omega
+
+theorem rests_sound {T : Tables} {h : Hint} {frames x s cells still a w ρ} (all : Framed T h frames) (v : x.Valid T ρ)
+    (seats : x.cube.seats cells h.cube = true) (fits : x.cube.fits cells h.shape s = true)
+    (source : x.cube.seats (own 0 h.cube.doms.length) h.cube = true) (same : x.cube.still 0 still cells = true)
+    (ok : rests T h frames x s still a w = true) : Tests T a.1 a.2 true (s.inst ρ) := by
+  unfold rests at ok
+  split at ok
+  · split at ok
+    · rename_i i j tb n old g b r e k
+      simp only [Bool.and_eq_true] at ok
+      obtain ⟨t1, t2, f1, f2, n1, b1, read, old_⟩ := ok
+      cases table_same t1
+      cases Nat.eq_of_beq_eq_true f1
+      cases Nat.eq_of_beq_eq_true n1
+      cases beqBool_iff.mp b1
+      obtain ⟨decides, within⟩ := all r (nth_mem k)
+      simp only [Frame.within, Bool.and_eq_true] at within
+      obtain ⟨inside, pat⟩ := within
+      have before : Tests T a.1 a.2 true (old.inst ρ) := tests_iff.mpr (v.hyps _ (nth_mem e))
+      -- Both states as assignments of the hint's cells, and then as those of the frame's.
+      have sat₁ := seats_sound v.sat source
+      have sat₂ := seats_sound v.sat seats
+      have size : r.doms.length = h.cube.doms.length := by
+        have := inside
+        simp only [Cube.seats, Bool.and_eq_true] at this
+        exact (zipAll_length this.1).trans own_length
+      have agree : Agree r.cube (assign (own 0 h.cube.doms.length) (assign (own 0 h.cube.doms.length) ρ))
+          (assign (own 0 h.cube.doms.length) (assign cells ρ)) := by
+        intro i ne
+        by_cases le : i < h.cube.doms.length
+        · rw [own_at le, own_at le, Nat.zero_add, own_at le, Nat.zero_add]
+          obtain ⟨d, at_⟩ : ∃ d, nth r.doms i = some d := by
+            rw [nth_get, List.getElem?_eq_getElem (size ▸ le)]
+            exact ⟨_, rfl⟩
+          have := still_sound v.sat same read at_ fun any => ne (at_.trans (congrArg some any))
+          rw [this, Nat.zero_add]
+        · simp only [assign, own_past (Nat.le_of_not_lt le)]
+      have one := frame_sound decides (seats_sound sat₁ inside) (seats_sound sat₂ inside) agree
+      rw [fits_sound sat₁ pat, fits_sound sat₂ pat, fits_sound v.sat old_, fits_sound v.sat fits, ← table_same t2,
+        ← Nat.eq_of_beq_eq_true f2] at one
+      rw [tests_iff, ← one]
+      exact tests_iff.mp before
+    · cases ok
+  · exact why_sound (fun r m => (all r m).1) v ok
+
 /-- `flat`: only the state constraints matter, since there is no source or no step constraint. -/
 theorem lands_sound {c : Context} {h : Hint} {frames from_}
     (flat : ∀ w, c.lets from_ w = c.base.admits c.filters w)
-    (all : ∀ r ∈ frames, Frame.decides (tables c.base.prog h) r = true) :
+    (framed : Framed (tables c.base.prog h) h frames) :
     GoalSound (tables c.base.prog h) (lands c h frames)
       (Enters c (h.Inv (tables c.base.prog h)) from_) := by
+  have all := fun r m => (framed r m).1
   intro x s t ρ v ok
   refine case_sound (P := Enters c (h.Inv (tables c.base.prog h)) from_ (s.inst ρ))
     (fun y l v ok => ?_) v ok
@@ -200,6 +345,15 @@ theorem lands_sound {c : Context} {h : Hint} {frames from_}
       (admits_true (T := tables c.base.prog h) rfl fun k m => ?_), ?_, allTrue_sound all v ps⟩
     · exact of_native (allTrue_sound all v lim) k.pred (List.mem_map_of_mem m)
     · exact ⟨_, seats_sound v.sat seats, fits_sound v.sat fits⟩
+  | rest ls cells still ps =>
+    simp only [land, Bool.and_eq_true] at ok
+    obtain ⟨lim, seats, fits, source, same, ps⟩ := ok
+    refine .inl ⟨(flat _).trans
+      (admits_true (T := tables c.base.prog h) rfl fun k m => ?_), ?_, fun a m => ?_⟩
+    · exact of_native (allTrue_sound all v lim) k.pred (List.mem_map_of_mem m)
+    · exact ⟨_, seats_sound v.sat seats, fits_sound v.sat fits⟩
+    · obtain ⟨w, ok⟩ := zipAll_mem ps a m
+      exact rests_sound framed v seats fits source same ok
   | drop before last range invs =>
     simp only [land, Bool.and_eq_true] at ok
     obtain ⟨out, range, invs⟩ := ok
@@ -233,7 +387,7 @@ def landFrom (c : Context) (h : Hint) (frames : List Frame) (a : Sv) (x : Ctx) (
     allTrue T frames x s (limits c) ls && (barred T x a s last c.steps before &&
       (inRange T c.base x s range && allTrue T frames x s (native c.base.invariants) invs))
   | .drop before last range invs => land c h frames x s (.drop before last range invs)
-  | .keep .. => false
+  | .keep .. | .rest .. => false
 
 /-- The same of a source and a target in a pair, in cases. -/
 def landsFrom (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (p : Sv) (t : Landing) : Bool :=
@@ -286,6 +440,7 @@ theorem landFrom_sound {c : Context} {h : Hint} {frames x a s l ρ}
       of_native (allTrue_sound all v lim) k.pred (List.mem_map_of_mem m)
   cases l with
   | keep => cases ok
+  | rest => cases ok
   | cross ls ts cells ps =>
     simp only [landFrom, land, Bool.and_eq_true] at ok
     obtain ⟨⟨lim, seats, fits, ps⟩, steps⟩ := ok
@@ -727,6 +882,10 @@ theorem decided_all {T : Tables} : ∀ {rs}, decided T rs 0 rs.length = true →
     | head => exact h.1
     | tail _ m => exact decided_all h.2 _ m
 
+theorem framed_all {T : Tables} {h : Hint} {rs} (all : decided T rs 0 rs.length = true)
+    (within : rs.all (Frame.within h) = true) : Framed T h rs :=
+  fun r m => ⟨decided_all all r m, List.all_eq_true.mp within r m⟩
+
 /-- Every branch of action `i` enters the invariant. Of the certificates that fill its holes,
 the parts from `p` to `q` of the groups from `a` to `b` are checked. -/
 def startRun (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
@@ -737,8 +896,8 @@ def startRun (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Ce
 /-- Both. `subs` are the certificates for the holes of `cert`. -/
 def startCheck (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
     (pick : List Pick) (subs : Subs Landing := []) : Bool :=
-  startRest c i pick && (decided (tables c.base.prog h) frames 0 frames.length &&
-    startRun c h i frames cert subs 0 subs.length 0 (longest subs))
+  startRest c i pick && (decided (tables c.base.prog h) frames 0 frames.length && (frames.all (Frame.within h) &&
+    startRun c h i frames cert subs 0 subs.length 0 (longest subs)))
 
 theorem startRun_groups {c h i frames cert subs a b d p q} (l : startRun c h i frames cert subs a b p q = true)
     (r : startRun c h i frames cert subs b d p q = true) : startRun c h i frames cert subs a d p q = true :=
@@ -750,15 +909,16 @@ theorem startRun_parts {c h i frames cert subs a b p q r}
 
 theorem startCheck_of {c h i frames cert pick subs n m k} (rest : startRest c i pick = true)
     (all : decided (tables c.base.prog h) frames 0 k = true) (run : startRun c h i frames cert subs 0 n 0 m = true)
-    (sizes : (Nat.beq frames.length k && (Nat.beq subs.length n && Nat.beq (longest subs) m)) = true) :
+    (sizes : (Nat.beq frames.length k && (Nat.beq subs.length n && (Nat.beq (longest subs) m &&
+      frames.all (Frame.within h)))) = true) :
     startCheck c h i frames cert pick subs = true := by
   simp only [Bool.and_eq_true] at sizes
-  obtain ⟨a, b, d⟩ := sizes
+  obtain ⟨a, b, d, within⟩ := sizes
   cases Nat.eq_of_beq_eq_true a
   cases Nat.eq_of_beq_eq_true b
   cases Nat.eq_of_beq_eq_true d
   simp only [startCheck, Bool.and_eq_true]
-  exact ⟨rest, all, run⟩
+  exact ⟨rest, all, within, run⟩
 
 theorem init_sound {c : Context} {h : Hint} {i frames cert pick subs}
     (ok : startCheck c h i frames cert pick subs = true) :
@@ -766,8 +926,8 @@ theorem init_sound {c : Context} {h : Hint} {i frames cert pick subs}
       (∀ v ∈ raw, Enters c (h.Inv (tables c.base.prog h)) none v) ∧
       ∃ v ∈ raw, c.lets none v = .ok true := by
   simp only [startCheck, startRest, Bool.and_eq_true] at ok
-  obtain ⟨path, all, cover⟩ := ok
-  have good := filled_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound (fun _ => Context.lets_none) (decided_all all))
+  obtain ⟨path, all, within, cover⟩ := ok
+  have good := filled_sound (Q := Enters c (h.Inv (tables c.base.prog h)) none) (lands_sound (fun _ => Context.lets_none) (framed_all all within))
     (nothing_valid (ρ := fun _ => .bool false)) cover
   obtain ⟨raw, ran, each⟩ := good
   change run c.base.prog budget [] (.call i []) = _ at ran
