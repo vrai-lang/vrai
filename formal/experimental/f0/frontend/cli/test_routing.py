@@ -56,10 +56,20 @@ class Routing(unittest.TestCase):
         for finite in (said("verified-full"), said("verified-projected", "finite", "fairness"), said("refuted")):
             self.assertIs(self.route(said("unverified"), finite), finite)
 
+    def test_past_the_cap_the_declared_invariants_are_tried_only_if_the_proposer_proves_nothing(self) -> None:
+        large, declared = {"large": True}, said("verified-full", "induction")
+        self.assertIs(self.route(said("unverified"), declared, engine=large), declared)
+        self.assertEqual(self.asked, ["induction", "finite"])
+        for status in ("verified-full", "verified-full-constrained", "verified-projected"):
+            self.asked.clear()
+            proposed = said(status, "induction")
+            self.assertIs(self.route(proposed, declared, engine=large), proposed)
+            self.assertEqual(self.asked, ["induction"])
+
     def test_a_refusal_names_every_route_that_was_tried(self) -> None:
         finite, induction = said("unverified"), dict(said("unverified"), reason="no symbolic proof: language")
         self.assertEqual(self.route(induction, finite),
-                         dict(finite, reason="resource limit; by induction: no symbolic proof: language"))
+                         dict(finite, reason="resource limit; by the proposer: no symbolic proof: language"))
         self.assertEqual(self.route(induction, finite, engine={"trace": []}), finite)
 
     def test_the_stronger_claim_is_kept(self) -> None:
@@ -115,7 +125,7 @@ class Proposer(unittest.TestCase):
                 self.assertTrue(result["reason"].startswith("no symbolic proof: "), result)
                 self.assertEqual(violated, how == "violation")
                 (line,) = [json.loads(x) for x in log.read_text().splitlines()]
-                self.assertEqual((line["route"], line["status"], line["statement"]), ("symbolic", "unverified", "-"))
+                self.assertEqual((line["route"], line["status"], line["statement"]), ("proposed", "unverified", "-"))
                 self.assertTrue(line["reason"].startswith("no symbolic proof: "), line["reason"])
                 self.assertIn("wall_s", line)
 

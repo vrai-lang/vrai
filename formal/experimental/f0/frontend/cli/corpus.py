@@ -94,7 +94,11 @@ def shaped(result: dict) -> None:
 def statement(result: dict, name: str) -> str:
     """The receipt of a claim, which names its statement and the request that it answers."""
     receipt = result.get("receipt")
-    assert isinstance(receipt, dict) and set(receipt) == {"request", "statement"}, ("no receipt", result)
+    assert isinstance(receipt, dict), ("no receipt", result)
+    # A proof by induction also says whose invariants it stands on. An older claim does not.
+    whose = receipt.get("invariants")
+    assert whose is None or result.get("engine") == "induction" and whose in ("proposed", "declared"), ("no receipt", result)
+    assert set(receipt) - {"invariants"} == {"request", "statement"}, ("no receipt", result)
     assert re.fullmatch(r"[0-9a-f]{64}", str(receipt["request"])), ("no request digest", result)
     assert receipt["statement"] == name, ("another statement", result)
     return receipt["request"]

@@ -757,17 +757,20 @@ def propose : IO Unit := do
   | _, _ => settle (← least g model plan filters sets words fair)
   -- A job that ends without an outcome still says what it was about. It has decided no request.
   write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
-  -- A job for a proposal of a proof by induction says so, and has no word on anything else. `readS` and `readC`
-  -- list every start, which it must not need.
-  let past := hint.isNull && !rewritten && Report.eligible filters && (found.getObjVal? "induction").isOk
+  -- Past the cap there is one attempt at a proof by induction, by the same rule and with the same settings for every
+  -- model. `readS` and `readC` list every start, which it must not need. Only a behavior on which a property fails
+  -- goes before it, as everywhere. By the one reading of the fairness there is none without a state set.
+  -- A job for a proposal of the proposer is one too, whatever the size, and has no word on anything else.
+  let proposed := (found.getObjVal? "induction").isOk
+  let past := hint.isNull && !rewritten && Report.eligible filters && (proposed || (found.getObjVal? "large").isOk)
   -- Such a job replays nothing. The finite route is another job.
-  if (found.getObjVal? "induction").isOk && !past then refuse "no rule for a proof by induction"
-  if past then return ← induct g model plan filters listing
-  -- A model that is past the cap and that the proposer cannot take is told why.
-  let untried := "limit: state count" ++
-    if rewritten then ", without an attempt by induction: there is no rule for handlers, generic functions or imports"
-    else if !Report.eligible filters then ", without an attempt by induction: there is no rule for a step constraint"
-    else ""
+  if proposed && !past then refuse "no rule for a proof by induction"
+  if past && (broad.isSome || !words) then return ← induct g model plan filters listing
+  -- A model that is past the cap and gets none is told why.
+  let untried := "limit: state count, without an attempt by induction: " ++
+    if rewritten then "there is no rule for handlers, generic functions or imports"
+    else if !Report.eligible filters then "there is no rule for a step constraint"
+    else "the engine did not find the model too large"
   -- The engine says if it has a word on the past or a deadline. A claim about fair requests has no place for those.
   if words && !fair && broad.isNone && (found.getObjVal? "past").isOk then
     if ← remembered g model plan filters found then return
@@ -776,9 +779,6 @@ def propose : IO Unit := do
       if ← decidedBroadly (← subject g model plan filters steps) lists found then return
   else if words || fair then
     if ← decided g model plan filters found then return
-  -- Past the cap `readC` would list starts that nothing needs. Only a proof by induction, which is another job, can
-  -- settle such a model.
-  if hint.isNull && !rewritten && Report.eligible filters && (found.getObjVal? "large").isOk then refuse untried
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>
