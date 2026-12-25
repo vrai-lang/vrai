@@ -85,13 +85,13 @@ rearrangement of `List.range n`. -/
 def act (σ : List Nat) (i : Nat) : Nat := (nth σ i).getD i
 
 /-- `x` at every place in a list. -/
-def place (x : Nat) : List Nat → List (List Nat)
+def placeO (x : Nat) : List Nat → List (List Nat)
   | [] => [[x]]
-  | y :: ys => (x :: y :: ys) :: (place x ys).map (y :: ·)
+  | y :: ys => (x :: y :: ys) :: (placeO x ys).map (y :: ·)
 
 def arrangements : List Nat → List (List Nat)
   | [] => [[]]
-  | x :: xs => (arrangements xs).flatMap (place x)
+  | x :: xs => (arrangements xs).flatMap (placeO x)
 
 /-- Every permutation of `n` atoms. -/
 def perms (n : Nat) : List (List Nat) := arrangements (List.range n)

@@ -43,10 +43,6 @@ fn predicate_patterns() -> bool {
     cfg!(feature = "experimental-predicate-patterns")
 }
 
-fn compat() -> bool {
-    cfg!(feature = "experimental-upstream")
-}
-
 fn generic_functions() -> bool {
     cfg!(feature = "experimental-generic-functions")
 }

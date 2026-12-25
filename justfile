@@ -809,6 +809,9 @@ admission-test:
     cd spock && cargo +1.100.1 test --locked -p spock_types --test admission
     cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers --test admission
     cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-struct-lets --test admission
+    cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-generic-functions --test admission
+    cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-action-guards --test admission
+    cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-predicate-patterns --test admission
     cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-upstream --test admission
     cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers,experimental-upstream --test admission
     cd spock && cargo +1.100.1 test --locked -p spock_engine --test admission

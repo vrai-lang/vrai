@@ -820,7 +820,8 @@ def theorems(lab: Lab) -> list[Row]:
     ]
 
 
-MEANING = ["V11Value", "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Step", "V11Orbit"]
+MEANING = ["V11Value", "V11Float", "V11FloatRound", "V11FloatWider", "V11FloatCodec", "V11FloatLiteral",
+           "V11Core", "V11Elab", "V11Link", "V11Admit", "V11System", "V11Constrain", "V11Step", "V11Orbit"]
 
 
 def statement(lab: Lab) -> list[Row]:

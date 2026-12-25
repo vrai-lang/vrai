@@ -673,7 +673,7 @@ theorem TemporalContext.same {c d : TemporalContext} (base : c.refined = d.refin
 theorem behaviors_older {g m plan fs xs f as} (p : prepare g m = .ok (plan, fs)) (placed : placed g m .finite = .ok xs)
     (all : answers g m = .ok (f, as)) (some_ : ∃ a ∈ as, a.judged.isSome) :
     ∃ x dues, behaviors g m = .ok ⟨⟨x, []⟩, as, dues⟩ ∧ x.vacant = [] ∧ SameFair x.fairness f := by
-  have shutOff : ∀ {w : Asked} {qs : List Query}, as = qs.map (Answer.mk · w .none) → False := by
+  have shutOff : ∀ {w : AskedT} {qs : List Query}, as = qs.map (Answer.mk · w .none) → False := by
     rintro w qs rfl
     obtain ⟨a, ha, yes⟩ := some_
     obtain ⟨q, _, rfl⟩ := List.mem_map.mp ha

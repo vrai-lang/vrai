@@ -56,8 +56,8 @@ def Claim (g : Graph) (m : String) (scope : Scope) (constraints : List Setting) 
 
 /-! ## What a claim leaves out -/
 
-theorem leftOut_at {p : Plan} {key e i} (h : leftOut p key = .ok (some (e, i))) : (key, i) ∈ omitted p := by
-  unfold leftOut at h
+theorem leftOut_at {p : Plan} {key e i} (h : leftOutK p key = .ok (some (e, i))) : (key, i) ∈ omitted p := by
+  unfold leftOutK at h
   split at h
   · cases h
   · rename_i k e' a j one

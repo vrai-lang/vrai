@@ -374,16 +374,16 @@ end
 
 /-! ## Permutations as lists -/
 
-theorem mem_place {x : Nat} : ∀ {xs ys : List Nat}, ys ∈ place x xs ↔ ∃ a b, xs = a ++ b ∧ ys = a ++ x :: b
+theorem mem_placeO {x : Nat} : ∀ {xs ys : List Nat}, ys ∈ placeO x xs ↔ ∃ a b, xs = a ++ b ∧ ys = a ++ x :: b
   | [], ys => by
-    simp only [place, List.mem_singleton]
+    simp only [placeO, List.mem_singleton]
     constructor
     · rintro rfl; exact ⟨[], [], rfl, rfl⟩
     · rintro ⟨a, b, e, rfl⟩
       obtain ⟨rfl, rfl⟩ := List.append_eq_nil_iff.mp e.symm
       rfl
   | y :: xs, ys => by
-    simp only [place, List.mem_cons, List.mem_map, mem_place (xs := xs)]
+    simp only [placeO, List.mem_cons, List.mem_map, mem_placeO (xs := xs)]
     constructor
     · rintro (rfl | ⟨_, ⟨a, b, rfl, rfl⟩, rfl⟩)
       · exact ⟨[], _, rfl, rfl⟩
@@ -398,7 +398,7 @@ theorem mem_place {x : Nat} : ∀ {xs ys : List Nat}, ys ∈ place x xs ↔ ∃ 
 theorem mem_arrangements : ∀ {xs ys : List Nat}, ys ∈ arrangements xs ↔ ys.Perm xs
   | [], ys => by simp [arrangements]
   | x :: xs, ys => by
-    simp only [arrangements, List.mem_flatMap, mem_arrangements (xs := xs), mem_place]
+    simp only [arrangements, List.mem_flatMap, mem_arrangements (xs := xs), mem_placeO]
     constructor
     · rintro ⟨_, p, a, b, rfl, rfl⟩
       exact List.perm_middle.trans (p.cons x)
@@ -409,13 +409,13 @@ theorem mem_arrangements : ∀ {xs ys : List Nat}, ys ∈ arrangements xs ↔ ys
 /-- `perms` lists the permutations, all of them and nothing else. -/
 theorem mem_perms {n σ} : σ ∈ perms n ↔ σ.Perm (List.range n) := mem_arrangements
 
-theorem nth_get {α} : ∀ (xs : List α) (i : Nat), nth xs i = xs[i]?
+theorem nth_getO {α} : ∀ (xs : List α) (i : Nat), nth xs i = xs[i]?
   | [], _ => rfl
   | _ :: _, 0 => rfl
-  | _ :: xs, i + 1 => by simp only [nth, List.getElem?_cons_succ, nth_get xs i]
+  | _ :: xs, i + 1 => by simp only [nth, List.getElem?_cons_succ, nth_getO xs i]
 
 theorem act_get {σ : List Nat} {i} (h : i < σ.length) : act σ i = σ[i] := by
-  simp only [act, nth_get, List.getElem?_eq_getElem h, Option.getD_some]
+  simp only [act, nth_getO, List.getElem?_eq_getElem h, Option.getD_some]
 
 /-- First `τ`, then `σ`. -/
 def after (σ τ : List Nat) : List Nat := τ.map (act σ)

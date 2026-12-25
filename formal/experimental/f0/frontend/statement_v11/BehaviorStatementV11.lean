@@ -63,13 +63,13 @@ def Outcome.below : Outcome → FairRefineStatementV11.Outcome
   | .violation tr f => .violation tr f
 
 /-- The properties that the outcome leaves open, in source order. -/
-def unproved (out : Outcome) (asked : List (Occurrence × Asked)) : List Occurrence :=
+def unproved (out : Outcome) (asked : List (Occurrence × AskedT)) : List Occurrence :=
   TemporalStatementV11.leaves out.below.below asked
 
 /-- What one reading of the fairness gives: each property and each request with what becomes of it, and the fairness
 of the model that all of them are judged by. -/
 structure Lists where
-  asked : List (Occurrence × Asked)
+  asked : List (Occurrence × AskedT)
   owed : List (Occurrence × Owed)
   /-- Each clause of the model for each choice of values. -/
   model : List Instance

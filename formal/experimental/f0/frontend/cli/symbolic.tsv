@@ -7,9 +7,9 @@ eb93796cf016624e377fb2b9475278de1cd9b899af359c277a101717045c7393	spock/examples/
 14fbc81be40e83bac812a68459373beccf257b163b7a31048aca5e4fa28ab9d3	spock/specs/simple.spock	models/simple.spock	eight	-	-	8
 5e0a034c764e374a95800fc766e47dadc183b017c3c5afae6d45cee16390e0d1	spock/specs/simple_regular.spock	-	eight	-	-	8
 f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	small	hints/ewd998.spock::hint_small	piece=600	1
-f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	small_live	hints/ewd998.spock::hint_small	piece=600	1
-f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	four	hints/ewd998.spock::hint_four	piece=600	1
-f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	five	hints/ewd998.spock::hint_five	piece=300	1
+f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	small_live	hints/ewd998.spock::hint_small	piece=600 rank=1	1
+f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	four	hints/ewd998.spock::hint_four	piece=600 rank=1	1
+f3157a49e16c16be3bd53a65f4432c8469c6d979d7d2ef9483453026299e77eb	spock/specs/ewd998.spock	-	five	hints/ewd998.spock::hint_five	piece=300 rank=1	1
 2ea0ad1b02e3d2f780818493a15c1d2230f08cf3f12353352ad45fe29fff67e9	spock/specs/bakery.spock	-	two_procs	hints/bakery.spock::hint	-	1
 5864555e567065a32ea527b7faf0edba88d11afb32f26ddbe84a8b6e38273c4f	spock/specs/voucher_transaction.spock	-	redeem	templates/two_phase_commit.spock::template	-	8
 5864555e567065a32ea527b7faf0edba88d11afb32f26ddbe84a8b6e38273c4f	spock/specs/voucher_transaction.spock	-	cancel	templates/two_phase_commit.spock::template	-	8

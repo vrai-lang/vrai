@@ -87,10 +87,15 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                          "V11Specialize V11SpecializeRead V11SpecializeCert V11SpecializeQuote V11SpecializeSearch "
                          "V11Temporal V11TemporalCert V11TemporalQuote V11TemporalSearch "
                          "V11Compose V11ComposeCert V11ComposeQuote V11ComposeSearch "
-                         "V11FairRefine V11FairRefineCert V11FairRefineQuote V11FairRefineSearch"),
+                         "V11FairRefine V11FairRefineCert V11FairRefineQuote V11FairRefineSearch "
+                         "V11LinkImports V11LinkImportsDuty V11LinkImportsCert V11LinkImportsQuote V11LinkImportsSearch "
+                         "V11ElabPredicate V11Behavior V11BehaviorAgree V11BehaviorCert V11BehaviorQuote V11BehaviorSearch "
+                         "V11Orbit V11OrbitLaws V11OrbitEval V11OrbitOps V11OrbitTransport V11OrbitCert V11OrbitRefuse "
+                         "V11OrbitQuote V11OrbitSearch V11OrbitAudit V11Ranking"),
         ("frontend/statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                                    "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 "
-                                   "FairRefineStatementV11"),
+                                   "FairRefineStatementV11 BehaviorStatementV11 PlacedBehaviorStatementV11 "
+                                   "OrbitStatementV11 RankingStatementV11"),
     ),
     "v11-cert": (
         ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
@@ -99,6 +104,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
                              "SymEdge SymRefine SymRead SymAudit SymHint"),
+        ("frontend/v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ),
     "cli": (
         ("frontend/cli", "Report SymReport Select Release"),

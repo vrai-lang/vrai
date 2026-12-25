@@ -40,7 +40,7 @@ open F0.Canonical (Coverage)
 /-! ## The settings of the source -/
 
 /-- The value and the position of a setting that the state semantics leaves out. -/
-def leftOut (p : Plan) (key : String) : Except String (Option (Expr × Nat)) :=
+def leftOutK (p : Plan) (key : String) : Except String (Option (Expr × Nat)) :=
   match p.view.metadata.excluded.filter (sets [key] ·.1) with
   | [] => .ok none
   | [(.set _ e _, i)] => .ok (some (e, i))
@@ -100,9 +100,9 @@ def ownerOf (p : Plan) (m : String) : Except String (List Item × String) := do
 
 def rankingsOf (p : Plan) (m : String) : Except String Rankings := do
   let (_, owner) ← ownerOf p m
-  let some (f, i) ← leftOut p "fairness" | throw "no fairness"
-  let some (.mk (.seq ps) _, j) ← leftOut p "properties" | throw "no properties"
-  let some (.mk (.seq rs) _, k) ← leftOut p "rankings" | throw "no rankings"
+  let some (f, i) ← leftOutK p "fairness" | throw "no fairness"
+  let some (.mk (.seq ps) _, j) ← leftOutK p "properties" | throw "no properties"
+  let some (.mk (.seq rs) _, k) ← leftOutK p "rankings" | throw "no rankings"
   let helper ← fairAction owner f
   let listed ← ps.mapM fun e => match own owner e with
     | some x => pure x

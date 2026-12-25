@@ -283,16 +283,16 @@ abbrev Body (σ : List Nat) (f : SV → Res SV) (g : V → Res V) : Prop :=
 
 /-! ## Conditions over a domain -/
 
-theorem asks_total {f} : ∀ {ps}, asks f ps ≠ .fault
+theorem asks_total {f} : ∀ {ps}, asksO f ps ≠ .fault
   | [], h => by cases h
   | p :: ps, h => by
-    unfold asks at h
+    unfold asksO at h
     split at h
-    · cases e : asks f ps with
+    · cases e : asksO f ps with
       | fault => exact asks_total e
       | _ => rw [e] at h; cases h
     · cases h
-    · cases e : asks f ps with
+    · cases e : asksO f ps with
       | fault => exact asks_total e
       | _ => rw [e] at h; cases h
     · cases h
@@ -302,17 +302,17 @@ def answerOf : Option Bool → Res V
   | some b => .ok (.bool b)
   | none => .fault
 
-theorem asks_ren {σ f g} (h : Body σ f g) : ∀ {ps rs}, asks f ps = .ok rs →
+theorem asks_ren {σ f g} (h : Body σ f g) : ∀ {ps rs}, asksO f ps = .ok rs →
     rs.map (·.1) = ps ∧ ∀ r ∈ rs, g (r.1.ren (act σ)) = answerOf r.2
   | [], rs, e => by cases e; exact ⟨rfl, by simp⟩
   | p :: ps, rs, e => by
     have k := h p
-    unfold asks at e
+    unfold asksO at e
     split at e
     · rename_i s b a
       rw [a] at k
       obtain ⟨v, k, r⟩ := k
-      cases c : asks f ps with
+      cases c : asksO f ps with
       | ok qs =>
         rw [c] at e
         cases e
@@ -327,7 +327,7 @@ theorem asks_ren {σ f g} (h : Body σ f g) : ∀ {ps rs}, asks f ps = .ok rs �
     · cases e
     · rename_i a
       rw [a] at k
-      cases c : asks f ps with
+      cases c : asksO f ps with
       | ok qs =>
         rw [c] at e
         cases e
@@ -403,7 +403,7 @@ theorem quantO_ren {σ a f g d ys} (h : Body σ f g) (c : Covers σ d ys) :
     Sim (Ren σ) (quantO a f d) (quant a g ys) := by
   unfold quantO
   split
-  · cases e : asks f d.items with
+  · cases e : asksO f d.items with
     | fault => exact absurd e asks_total
     | gap g => trivial
     | ok rs =>
@@ -529,7 +529,7 @@ theorem firstO_ren {σ f g d ys} (h : Body σ f g) (c : Covers σ d ys) :
     Sim (Ren σ) (firstO f d) (first g ys) := by
   unfold firstO
   split
-  · cases e : asks f d.items with
+  · cases e : asksO f d.items with
     | fault => exact absurd e asks_total
     | gap g => trivial
     | ok rs =>

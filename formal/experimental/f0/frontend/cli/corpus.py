@@ -37,6 +37,7 @@ ALL = ledger("census/unified/unified.tsv")
 EXPECTED = ledger("review/outcomes.tsv")
 COVERAGE = ledger("census/unified/coverage.tsv")
 CURRENT = ledger("ledger/coverage.tsv")
+STATEMENTS = json.loads(check.REVIEW.read_text())["statements"]
 # The ordinary check lists every state. A symbolic proof may be of a model with more than this.
 SEARCHABLE = 1_000_000
 EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected": 0,
@@ -47,16 +48,23 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     entry, model = key
     cmd = [BINARY, "check", entry, "--model", model,
            "--experimental-source-certificate", "--experimental-allow-projection"]
-    start = perf_counter_ns()
-    proc = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, HOME=str(home)),
-                          capture_output=True, timeout=7200)
-    ms = (perf_counter_ns() - start) // 1_000_000
+    with tempfile.TemporaryDirectory() as tmp:
+        spent = Path(tmp) / "costs.jsonl"
+        start = perf_counter_ns()
+        proc = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, HOME=str(home), SPOCK_SOURCE_COSTS=str(spent)),
+                              capture_output=True, timeout=7200)
+        ms = (perf_counter_ns() - start) // 1_000_000
+        # One entry for each attempt, the last one for the result: proposal, replay and audit apart from each other.
+        costs = [json.loads(line) for line in spent.read_text().splitlines()] if spent.exists() else []
     assert not proc.stderr, (key, proc.stderr[:500])
     record = json.loads(proc.stdout)
     result = record.pop("result")
     assert record == dict(experimental=True, unsigned=True, model=model)
     status = result["status"]
     assert proc.returncode == EXIT[status]
+    # The receipt is about this request, so it is no part of what two versions have in common.
+    receipt = result.pop("receipt", None)
+    assert (receipt is None) == (status == "unverified") and (receipt is None or receipt["statement"] in STATEMENTS), key
     if status == "unverified":
         assert result["reason"] and set(result) == {"status", "scope", "reason"}
     elif stateless(result):
@@ -66,7 +74,8 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     else:
         assert (result["engine"], result["semantics"]) in (
             ("finite", "v1.1"), ("induction", "v1.1"))
-    row = dict(entry=entry, model=model, ms=ms, result=result)
+    row = dict(entry=entry, model=model, ms=ms, result=result, costs=costs,
+               statement=receipt["statement"] if receipt else None)
     print(mode, entry, model, ms, status, result.get("reason", ""), flush=True)
     return row
 

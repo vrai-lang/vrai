@@ -450,7 +450,7 @@ def behaviors (g : Graph) (m : String) : Except Refusal Behaviors :=
     | .ok (plan, fs) => match queries plan, leftOut plan "fairness", leftOut plan "symmetry" with
       | .error e, _, _ | _, .error e, _ | _, _, .error e => .error (.admission e)
       | .ok qs, .ok fair, .ok symmetry =>
-        let open_ := fun (a : Asked) (w : Owed) =>
+        let open_ := fun (a : AskedT) (w : Owed) =>
             Behaviors.mk .none (qs.map (⟨·, a, .none⟩)) (xs.map (dueWith (closedDue w)))
         if qs.isEmpty && xs.all (fun x => x.1.standing ≠ .fair) then .ok (open_ .constrained .constrained) else
         if !fs.isEmpty then .ok (open_ .constrained .constrained) else
@@ -469,8 +469,8 @@ structure BehaviorContext where
   refined : RefineContext
   /-- The fairness of the model, for every property and every request below. -/
   model : Reading
-  asks : List (Occurrence × Asked)
-  judged : List Judged
+  asks : List (Occurrence × AskedT)
+  judged : List JudgedT
   owes : List (Occurrence × Owed)
   /-- What every judged request runs, a fair one too, in source order. -/
   all : List Refined
@@ -635,7 +635,7 @@ theorem behaviors_fits {g m plan fs b} (p : prepare g m = .ok (plan, fs)) (h : b
     intro fair same
     rw [read, List.map_map]
     exact congrArg _ (List.map_congr_left fun y _ => (dueWith_request same y).symm)
-  have closed : ∀ {a : Asked} {w : Owed}, a.judged = false → w.judged = false →
+  have closed : ∀ {a : AskedT} {w : Owed}, a.judged = false → w.judged = false →
       Behaviors.mk .none (qs.map (⟨·, a, .none⟩)) (xs.map (dueWith (closedDue w))) = b →
       queries plan = .ok (b.answers.map (·.query)) ∧ requests g m = .ok (b.dues.map (·.request)) ∧
         (∀ a ∈ b.answers, a.FitsB plan m b.model) ∧ (∀ r ∈ b.dues, r.Fits plan m b.model) ∧
@@ -683,7 +683,7 @@ theorem behaviors_fits {g m plan fs b} (p : prepare g m = .ok (plan, fs)) (h : b
     unfold answerTo
     split
     · rename_i j e
-      exact ⟨rfl, env, owner, state, sets, judgedOf_reads types e⟩
+      exact ⟨rfl, env, owner, state, sets, judgedOfT_reads types e⟩
     · rfl
   · obtain ⟨y, _, rfl⟩ := List.mem_map.mp hr
     refine dueWith_fits (fun q => ?_) y
@@ -720,7 +720,7 @@ theorem answersB_selected {plan m x} : ∀ {as : List Answer}, (∀ a ∈ as, a.
     obtain ⟨yes, _, _, _, _, runs⟩ := h _ List.mem_cons_self
     have more := answersB_selected fun a ha => h a (List.mem_cons_of_mem _ ha)
     dsimp only at yes runs
-    simp [Answer.brief, yes, Asked.judged, more, runs.place]
+    simp [Answer.brief, yes, AskedT.judged, more, runs.place]
 
 theorem dues_selected {plan m x} : ∀ {rs : List Due}, (∀ r ∈ rs, r.Fits plan m x) →
     (rs.filterMap (·.goal)).map (·.refined.at_) = ((rs.map (·.brief)).filter (·.2.judged)).map (·.1)

@@ -314,12 +314,12 @@ def attempt {α} (k : Dom → Res α) : List Dom → Res α
     | r => r
 
 /-- The answer of a condition at each element, `none` for a fault. -/
-def asks (f : SV → Res SV) : List SV → Res (List (SV × Option Bool))
+def asksO (f : SV → Res SV) : List SV → Res (List (SV × Option Bool))
   | [] => .ok []
   | p :: ps => match f p with
-    | .ok (_, .bool b) => (asks f ps).bind fun rs => .ok ((p, some b) :: rs)
+    | .ok (_, .bool b) => (asksO f ps).bind fun rs => .ok ((p, some b) :: rs)
     | .ok _ => bad "condition"
-    | .fault => (asks f ps).bind fun rs => .ok ((p, none) :: rs)
+    | .fault => (asksO f ps).bind fun rs => .ok ((p, none) :: rs)
     | .gap g => .gap g
 
 def says (b : Bool) : SV × Option Bool → Bool
@@ -331,7 +331,7 @@ def fails : SV × Option Bool → Bool
   | _ => false
 
 def quantO (all : Bool) (f : SV → Res SV) (d : Dom) : Res SV :=
-  if d.free then (asks f d.items).bind fun rs =>
+  if d.free then (asksO f d.items).bind fun rs =>
     if rs.all (says all) then .ok (.plain, .bool all)
     else if !rs.any fails then .ok (.plain, .bool !all)
     else if !rs.any (says !all) then .fault
@@ -347,7 +347,7 @@ where
       | .gap g => .gap g
 
 def firstO (f : SV → Res SV) (d : Dom) : Res SV :=
-  if d.free then (asks f d.items).bind fun rs => match rs.filter (says true) with
+  if d.free then (asksO f d.items).bind fun rs => match rs.filter (says true) with
     | [] => .fault
     | [(p, _)] => if rs.any fails then bad "a fault that depends on the order of atoms" else .ok p
     | _ => bad "choose has several matches"
@@ -460,14 +460,14 @@ structure InterpO where
   bag : List SV → Core → Res Bag
   rn : List SV → Act → RunO
 
-def isOk {α} : Res α → Bool | .ok _ => true | _ => false
+def isOkO {α} : Res α → Bool | .ok _ => true | _ => false
 def isFault {α} : Res α → Bool | .fault => true | _ => false
 
 /-- The `Nat` check must have one answer for all renamings. -/
 def storeO (G : Group) (defs : Defs) (t : Ty) (p : SV) : Res SV :=
   if p.1.isPlain then (natural defs typeDepth t p.2).bind fun _ => .ok p else
   let rs := G.elems.map fun σ => natural defs typeDepth t (p.ren (act σ))
-  if rs.all isOk then .ok p else if rs.all isFault then .fault else bad "stored value"
+  if rs.all isOkO then .ok p else if rs.all isFault then .fault else bad "stored value"
 
 /-- Are these pairs with different keys? -/
 def entriesFit (f g : V → Bool) (xs : List V) : Bool :=

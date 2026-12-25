@@ -41,17 +41,24 @@ GROUPS = (
                "V11Specialize V11SpecializeRead V11SpecializeCert V11SpecializeQuote "
                "V11Temporal V11TemporalCert V11TemporalQuote V11TemporalSearch "
                "V11Compose V11ComposeCert V11ComposeQuote V11ComposeSearch "
-               "V11FairRefine V11FairRefineCert V11FairRefineQuote V11FairRefineSearch"),
+               "V11FairRefine V11FairRefineCert V11FairRefineQuote V11FairRefineSearch "
+               "V11LinkImports V11LinkImportsQuote V11Behavior V11BehaviorCert V11BehaviorQuote V11BehaviorSearch "
+               "V11Orbit V11OrbitLaws V11OrbitEval V11OrbitOps V11OrbitTransport V11OrbitCert V11OrbitQuote "
+               "V11OrbitSearch V11Ranking"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
-                         "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11"),
+                         "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
+                         "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
                    "SymEdge SymRefine SymRead SymAudit SymHint"),
+    ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
     (".", "Report SymReport Select Release"),
 )
 # Which sources get a symbolic proof, and from which hint.
 REGISTRY = HERE / "symbolic.tsv"
+# What each statement is for a review: unsigned, and without a say in any proof. `review_v11/index.py` makes it.
+REVIEW = HERE.parent / "review_v11/index.json"
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
            HERE / directory / f"{name}.lean" for directory, names in GROUPS for name in names.split()}
 
@@ -233,16 +240,21 @@ def library(lean: Path) -> Path:
     return lib
 
 
-def writer(lean: Path, lib: Path) -> Path:
-    """The program that proposes symbolic certificates, compiled from the sealed library when a job first needs it.
+# The programs that propose symbolic certificates, by the module that each has its `main` from.
+WRITERS = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain")}
+
+
+def writer(lean: Path, lib: Path, named: str = "symhint") -> Path:
+    """A program that proposes symbolic certificates, compiled from the sealed library when a job first needs it.
     It is in the cache of the library, so both go together. The seal detects a stale program, not a wrong one: the
     kernel checks whatever it writes."""
     cache = lib.parent
-    place = cache / "writer"
-    with (cache / "writer.lock").open("w") as lock:
+    root, main = WRITERS[named]
+    place = cache / ("writer" if named == "symhint" else named)
+    with (cache / (place.name + ".lock")).open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if not place.exists():
-            modules, todo = set(), ["SymHint"]
+            modules, todo = set(), [root]
             while todo:
                 if (name := todo.pop()) not in modules:
                     modules.add(name)
@@ -253,19 +265,19 @@ def writer(lean: Path, lib: Path) -> Path:
                 stage.mkdir()
                 try:
                     program = native["link"](lib, lib, sorted(m.replace("/", ".") for m in modules), Path(tmp) / "objects",
-                                             lean, WORKERS)
+                                             lean, WORKERS, (root, main))
                 except subprocess.CalledProcessError as error:
                     raise Refusal("no certificate writer") from error
-                program.rename(stage / "symhint")
-                (stage / "seal.json").write_text(json.dumps(sealed(cache, stage)))
+                program.rename(stage / named)
+                (stage / "seal.json").write_text(json.dumps(sealed(cache, stage, named)))
                 stage.rename(place)
-    if place.is_symlink() or json.loads((place / "seal.json").read_text()) != sealed(cache, place):
+    if place.is_symlink() or json.loads((place / "seal.json").read_text()) != sealed(cache, place, named):
         raise Refusal("stale cache")
-    return place / "symhint"
+    return place / named
 
 
-def sealed(cache: Path, place: Path) -> dict[str, str]:
-    return {"library": digest(cache / "seal.json"), "program": digest(place / "symhint")}
+def sealed(cache: Path, place: Path, named: str) -> dict[str, str]:
+    return {"library": digest(cache / "seal.json"), "program": digest(place / named)}
 
 
 def registered(source: str, model: str) -> dict[str, str] | None:
@@ -297,7 +309,7 @@ def digest_of(request: dict) -> str:
     return sha256(json.dumps(request).encode()).hexdigest()
 
 
-def stage(job: Path, request: dict, digest: str | None = None) -> dict[str, bytes]:
+def stage(job: Path, request: dict, digest: str | None = None, plain: bool = False) -> dict[str, bytes]:
     attempt, hint_graph = attempted(request)
     inputs = {
         # What a claim about a property says that it answers.
@@ -306,6 +318,8 @@ def stage(job: Path, request: dict, digest: str | None = None) -> dict[str, byte
         "model": request["model"].encode(),
         "limit": str(request["limit"]).encode(),
         "consent": b"yes" if request["consent"] else b"no",
+        # Whether to leave the symmetry out, after a proof with it has failed.
+        "plain": b"yes" if plain else b"no",
         "hint.json": json.dumps(request.get("hint")).encode(),
         "engine.json": json.dumps(request.get("engine")).encode(),
         "symbolic.json": json.dumps(attempt).encode(),
@@ -319,23 +333,37 @@ def stage(job: Path, request: dict, digest: str | None = None) -> dict[str, byte
 
 
 def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
-    """Run the writer on copies of the inputs in a directory of its own, and take one file from there."""
-    asked, program, place = json.loads(inputs["symbolic.json"]), writer(lean, lib), job / "writer"
+    """Run the writer on copies of the inputs in a directory of its own, and take one file from there. For a ranking
+    another writer makes a second certificate from that one."""
+    asked = json.loads(inputs["symbolic.json"])
+    ranks = [x.removeprefix("rank=") for x in asked["options"] if x.startswith("rank=")]
+    options = [x for x in asked["options"] if not x.startswith("rank=")]
+    source = ["graph.json", asked["model"], "hint_graph.json", asked["hint"]]
+    copies = {name: inputs[name] for name in ("graph.json", "hint_graph.json")}
+    written(lean, lib, job, "symhint", [*source, "sym.json", *options], copies, "sym.json")
+    if ranks:
+        copies["sym.json"] = (job / "sym.json").read_bytes()
+        written(lean, lib, job, "rankhint", [*source, "sym.json", ranks[0], "rank.json", *options], copies, "rank.json")
+
+
+def written(lean: Path, lib: Path, job: Path, named: str, args: list[str], copies: dict[str, bytes], out: str) -> None:
+    """Run one writer. What it leaves is evidence for the kernel, and nothing else of it is read."""
+    program, place = writer(lean, lib, named), job / named
     place.mkdir()
-    for name in ("graph.json", "hint_graph.json"):
-        (place / name).write_bytes(inputs[name])
-    cmd = [program, "graph.json", asked["model"], "hint_graph.json", asked["hint"], "sym.json", *asked["options"]]
-    code, cost = limited(cmd, WRITER_SECONDS, 20 * WRITER_SECONDS, job / "writer.log", place, dict(os.environ))
-    spend(job, "writer", cost)
+    for name, data in copies.items():
+        (place / name).write_bytes(data)
+    code, cost = limited([program, *args], WRITER_SECONDS, 20 * WRITER_SECONDS, job / (named + ".log"), place,
+                         dict(os.environ))
+    spend(job, named, cost)
     if cost["peak_mb"] > JOB_MEMORY:
         raise Refusal("resource limit")
     if code:
-        said = (job / "writer.log").read_text(errors="replace").strip()
+        said = (job / (named + ".log")).read_text(errors="replace").strip()
         raise Refusal(f"no symbolic certificate: {said.rpartition('uncaught exception: ')[2][:8192]}")
-    found = place / "sym.json"
+    found = place / out
     if found.is_symlink() or not found.is_file():
         raise Refusal("no symbolic certificate: the writer left none")
-    shutil.copyfile(found, job / "sym.json")
+    shutil.copyfile(found, job / out)
 
 
 def propose(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], budget: int | None = None) -> None:
@@ -410,6 +438,21 @@ KEEPS = dict(Here="fairly.at_ (keptAt% {i}) = some entry{i}", Closed="closes fai
              Dead="kept{i}.dead fairly 0 entry{i}.goals.fairness.clauses kept{i}.graphs = true")
 
 
+# The same by the one reading of the fairness, for a claim that decides a property or such a request by that.
+BEHAVING = """def behaving : BehaviorContext := behavingOf% mapped
+def judging : TemporalContext := behaving.temporal
+def fairly : FairContext := behaving.fair
+"""
+BEHAVIOR_BOUND = """theorem behavior_bound : BoundB subject model scope behaving := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem bound : BoundR subject model .finite scope mapped := boundR_of_boundB behavior_bound
+theorem step_bound : BoundS subject model scope stepped := boundS_of_boundR bound
+"""
+BEHAVIOR_CLAIM = """theorem verified : BehaviorStatementV11.Claim subject model scope% slots% listing% standings% lists%
+    (BehaviorStatementV11.pendingOf subject model ({outcome})) ({outcome}) :=
+  BehaviorStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
+"""
+
+
 # A model that binds effects or needs copies of generic functions is proved on its normal form, with its steps and its
 # requests. Then the claim about that one becomes one about the source, with every place there.
 SUBJECT = 'def subject : Surface.Graph := inputGraph% "graph.json"\n'
@@ -424,22 +467,53 @@ theorem verified : ComposeStatementV11.Claim origin model .finite idle% bindings
   ComposeStatementV11.claim (scope := scope%) (ks := slots%) (ps := listing%) (rs := standings%) in_place inner
     kernel_rfl% kernel_rfl% kernel_rfl% kernel_rfl% kernel_rfl% kernel_rfl%
 """
+# The same for a source that is made one file before that. `origins%` has the source of each place in the claim.
+IMPORTED = """def source : Surface.Graph := inputGraph% "graph.json"
+def flat : Import.Flat := flatOf%
+def origin : Surface.Graph := flat.graph
+def normal : Compose.Normal := normalOf%
+def subject : Surface.Graph := normal.graph
+"""
+FLATTENED = "theorem flattened : Import.flatten source model = .ok flat := kernel_rfl%\n"
+IMPORT_LIFT = FLATTENED + LIFT.replace("theorem verified", "theorem placed") + """theorem verified : ComposeStatementV11.ImportClaim source model .finite items% origins% copies% idle% bindings%
+    sourceScope% sourceSlots% sourceListing% sourceStandings%
+    (ComposeStatementV11.pendingOf normal model .finite ({outcome})) ({placed}) :=
+  ComposeStatementV11.import_flat flattened placed
+"""
+PLACED_LIFT = FLATTENED + """theorem in_place : Compose.BoundQ origin model .finite sourceCoverage% normal mapped :=
+  ⟨kernel_rfl%, bound.1, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+theorem verified : PlacedBehaviorStatementV11.Claim source model items% origins% copies% idle% bindings% sourceScope%
+    sourceSlots% sourceListing% sourceStandings% sourceLists%
+    (PlacedBehaviorStatementV11.pendingOf normal model ({outcome})) ({placed}) :=
+  PlacedBehaviorStatementV11.claim (scope := scope%) (ks := slots%) (ps := listing%) (rs := standings%) (r := lists%)
+    flattened in_place inner kernel_rfl% kernel_rfl% kernel_rfl% kernel_rfl% kernel_rfl% kernel_rfl% kernel_rfl%
+"""
 FAILED_MAP = ".refinementViolation trace "
+# The outcomes that have a place, and how each reads at its place in the source.
+PLACES = ((FAILED_MAP + "failure", FAILED_MAP + "sourceFailure%"),
+          (".holds keptProperties% keptRequests%", ".holds sourceKeptProperties% sourceKeptRequests%"),
+          (".refuted failingAt% ", ".refuted sourceFailingAt% "), (".broken clauseAt% ", ".broken sourceClauseAt% "))
 
 
 def claimed(plan: dict, outcome: str, proof: str) -> str:
-    claim = (FAIR_CLAIM if plan["fair"] else JUDGED_CLAIM if plan["temporal"] else MAP_CLAIM if plan["maps"] else
-             STEP_CLAIM if plan["steps"] else CLAIM)
+    claim = (BEHAVIOR_CLAIM if plan["behavior"] else FAIR_CLAIM if plan["fair"] else JUDGED_CLAIM if plan["temporal"] else
+             MAP_CLAIM if plan["maps"] else STEP_CLAIM if plan["steps"] else CLAIM)
     text = claim.format(outcome=outcome, proof=proof)
     if plan["composed"]:
-        # The failure of a request is the one thing in an outcome that has a place.
-        placed = FAILED_MAP + "sourceFailure%" if outcome.startswith(FAILED_MAP) else outcome
-        text = text.replace("theorem verified", "theorem inner") + LIFT.format(outcome=outcome, placed=placed)
+        placed = outcome
+        for inner, at_ in PLACES:
+            placed = placed.replace(inner, at_)
+        if plan["behavior"] and outcome == ".violation trace failure":
+            placed = ".violation trace sourceFailure%"
+        lift = PLACED_LIFT if plan["behavior"] else IMPORT_LIFT if plan["imported"] else LIFT
+        text = text.replace("theorem verified", "theorem inner") + lift.format(outcome=outcome, placed=placed)
     return text
 
 
 def bounded(plan: dict, plain: str) -> str:
     """The theorem `bound`. `plain` is the one for a model without constraints whose steps are not judged."""
+    if plan["behavior"]:
+        return BEHAVIOR_BOUND
     if plan["fair"]:
         return JUDGED_BOUND + FAIR_ALONE if plan["safe"] else FAIR_BOUND
     return (JUDGED_BOUND if plan["temporal"] else MAP_BOUND if plan["maps"] else STEP_BOUND if plan["steps"] else
@@ -478,6 +552,20 @@ def kept(plan: dict, older: str, proof: str) -> str:
     for i in reversed(range(len(plan["holding"]))):
         whole = f"(holdsT_of judged_bound {whole} (reached_mem starts c) judged{i})"
     return text + claimed(plan, ".holds keptProperties% keptRequests%", f"⟨{whole}, {held}⟩")
+
+
+def behaved(plan: dict, older: str) -> str:
+    """The claim about a closure on which properties or fair requests hold by the one reading of the fairness."""
+    text = f"""theorem safety : SafeB subject model scope [] [] ∧ ∀ f ∈ behaving.goals, f.refined.Holds behaving.refined.steps :=
+  baseB behavior_bound ({older}) (inside starts c) opens m
+"""
+    held = "safety.1"
+    for i in reversed(range(len(plan["keeping"]))):
+        checks = " ".join(f"{name.lower()}{i}" for name in KEEPS)
+        held = f"(requestB behavior_bound {held} safety.2 starts c (provesF_of {checks}))"
+    for i in reversed(range(len(plan["holding"]))):
+        held = f"(propertyB behavior_bound {held} starts c judged{i})"
+    return text + claimed(plan, ".holds keptProperties% keptRequests%", held)
 
 
 def safe(plan: dict, proof: str, reached: str) -> str:
@@ -523,19 +611,23 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
         # And once more, for the requests at their states and on their raw steps.
         proof = "Tree.safeRC bound starts c h opens m" if plan["constrained"] else "Tree.safeR bound rfl starts c h opens m"
         # Those whose specs state a fairness are among them if the claim is about one.
-        of = "entire" if plan["fair"] else "mapped"
+        of = "entire" if plan["fair"] or plan["behavior"] else "mapped"
         data += OPENS.replace("mapped", of)
         for at in turns(depth):
             parts[f"Part{at}"] += (f"theorem m{at} : Refines {of} t t{at} := "
                                    f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
         join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
-    if plan["temporal"]:
+    if plan["temporal"] or plan["behavior"]:
         judges = judgements(plan, "t")
         if depth:
             parts |= judges
         else:
             parts["Part"] += "".join(judges.values())
+    if plan["behavior"]:
+        data += "".join(KEPT.format(i=i, key=json.dumps(key)) for i, key in enumerate(plan["keeping"]))
+        kept_ = keepings(plan) if plan["keeping"] else {}
+        return data, parts | kept_, join + behaved(plan, "Tree.safeS step_bound rfl starts c h")
     if plan["fair"]:
         data += "".join(KEPT.format(i=i, key=json.dumps(key)) for i, key in enumerate(plan["keeping"]))
         return data, parts | keepings(plan), join + kept(
@@ -639,13 +731,28 @@ SYM_MAPPED = "def requested : List (Occurrence × Standing) := standings%\n"
 SYM_REQUEST = """def refined{i} : Refined := refinedOf% {i}
 def map{i} : MapCert := sym% "sym.json" "map{i}"
 """
+# The one entry of `rankings` that the claim is about, linked, with the invariant and the quotients that it needs.
+SYM_RANKED = """def settings : Rankings := rankings%
+def ranked : Ranked := rankedOf%
+def hint : Hint := { (sym% "sym.json" "hint" : Hint) with steps := ranked.table }
+def quots : List (Int × Atom) := sym% "rank.json" "quots"
+def rank : RankCert := sym% "rank.json" "rank"
+def rankHint : Hint := { hint with quots }
+"""
+RANKING_CLAIM = """theorem ranks : RankCheck context rankHint ranked rank where
+{fields}  part := kernel_rfl%
+theorem from_source : rankedOf subject model rankPlace% = .ok (settings, ranked) := kernel_rfl%
+theorem verified : RankingStatementV11.Claim subject model scope% slots% rankings% rankSource% (pendingOf subject model) :=
+  RankingStatementV11.claim (coverage := scope) kernel_rfl%
+    (Sym.live hint quots around same_scope starts steps from_source rfl ranks)
+"""
 SYM_BOUND = """theorem properties : AroundS subject model judged := fun _ => kernel_rfl%
 theorem numbers : numbered 0 judged.setting.names judged.preds = some judged.properties := kernel_rfl%
 theorem first_judged : startRest judged.states judged.place judgedPick = true := kernel_rfl%
 """
 
 
-def symbolic(plan: dict, cert: dict, each: int) -> dict[str, tuple[set[str], str]]:
+def symbolic(plan: dict, cert: dict, each: int, rank: dict | None = None) -> dict[str, tuple[set[str], str]]:
     """A proof that lists no state: the source around its starts, then the pieces of the two checks, of two
     more if the claim covers step properties, and of five for each request if it covers `refines`. `cert`
     says where to cut. The joins hold only if the pieces cover everything."""
@@ -705,12 +812,17 @@ theorem kept : edgeCheck context hint judged.properties edges = true := edgeChec
         proof = (proof.replace("Sym.safeS ", "Sym.safeSR ") if stepping else
                  "Sym.safeR hint (stepFree_sound (g := subject) (m := model) kernel_rfl%) around same_scope starts steps"
                  ) + f" requests {maps}"
+    if rank is not None:
+        # Each state is in order by itself, each step of `next` raises no rank, and each step of the helper lowers it.
+        ranking = RANKING_CLAIM.format(fields="".join(
+            f"  {n} := all_of {pieces(f'{n}x', f'{n}Run', 'context rankHint ranked rank', rank[f'{n}Parts'])} kernel_rfl%\n"
+            for n in ("rest", "near", "help")))
     modules["Verify"] = (modules.keys() - {"Subject"}, f"""
 theorem starts : startCheck context hint place startFrames start pick startSubs = true :=
   startCheck_of first_start (k := {len(cert["startFrames"])}) {" ".join(begun)} kernel_rfl%
 theorem steps : stepCheck context hint step = true :=
   stepCheck_of (k := {len(cert["step"][1])}) {" ".join(done)} kernel_rfl%
-""" + stepped + mapped + claimed(plan, ".safe", proof))
+""" + stepped + mapped + (claimed(plan, ".safe", proof) if rank is None else ranking))
     return modules
 
 
@@ -733,20 +845,51 @@ def failed_map(plan: dict) -> dict[str, tuple[set[str], str]]:
     return {"Verify": (set(), """def trace : List V := mapTrace% "map.json"
 def failure : RefineFailure := mapFailure% "map.json"
 """ + bounded(plan, "") + (claimed(plan, ".violation trace failure", "unsafeF fair_bound kernel_rfl%") if plan["fair"]
-                           else claimed(plan, FAILED_MAP + "failure", "violationR bound kernel_rfl%")))}
+                           else claimed(plan, ".violation trace failure", "unsafeB behavior_bound kernel_rfl%")
+                           if plan["behavior"] else claimed(plan, FAILED_MAP + "failure", "violationR bound kernel_rfl%")))}
 
 
 def failed_property(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A fair behavior that ends in a loop and breaks a property. It needs no closed set of states, and says nothing of
     the states elsewhere. Again no other statement fits."""
     return {"Verify": (set(), "def looping : Loop V := failingOn%\n" + bounded(plan, "") + claimed(
-        plan, ".refuted failingAt% looping", "violationT judged_bound kernel_rfl%"))}
+        plan, ".refuted failingAt% looping", "violationB behavior_bound (seesB_plain kernel_rfl%) kernel_rfl%"
+        if plan["behavior"] else "violationT judged_bound kernel_rfl%"))}
 
 
 def failed_clause(plan: dict) -> dict[str, tuple[set[str], str]]:
     """The same for a clause of the fairness that a request asks for."""
-    return {"Verify": (set(), "def looping : Loop V := clauseOn%\n" + bounded(plan, "") + claimed(
-        plan, ".refuted clauseAt% clausePlace% looping", "violationF fair_bound kernel_rfl%"))}
+    if plan["behavior"]:
+        claim = claimed(plan, ".broken clauseAt% clausePlace% looping", "brokenB behavior_bound (seesB_plain kernel_rfl%) "
+                        "(goalSeesB_plain kernel_rfl%) kernel_rfl%")
+    else:
+        claim = claimed(plan, ".refuted clauseAt% clausePlace% looping", "violationF fair_bound kernel_rfl%")
+    return {"Verify": (set(), "def looping : Loop V := clauseOn%\n" + bounded(plan, "") + claim)}
+
+
+# A claim that covers the symmetry of the model. The kernel closes the representatives under every renaming, or replays
+# the trace as it is, and shows that every renaming of it fails too.
+ORBIT = """def symmetry : Grouping := symmetryOf%
+def size : Nat := atomsOf%
+def shape : Shape := shapeOf%
+def orbited : OrbitContext := ⟨⟨program, []⟩, symmetry, size, shape⟩
+theorem bound : BoundO subject model scope orbited := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem verified : OrbitStatementV11.Claim subject model scope% symmetryOf% (pendingOf subject model) ({outcome}) :=
+  OrbitStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
+"""
+ORBIT_SAFE = """theorem closed : closedO atomsOf% program shapeOf% (reps% "orbit.json") (starts% "orbit.json")
+    (count% "orbit.json") = true := kernel_rfl%
+"""
+
+
+def orbits(plan: dict) -> dict[str, tuple[set[str], str]]:
+    """The claim that covers a symmetry."""
+    if plan["safe"]:
+        return {"Verify": (set(), ORBIT_SAFE + ORBIT.format(outcome='.safe (count% "orbit.json")',
+                                                              proof="safeO bound closed"))}
+    outcome = '.violation (lifted% "orbit.json") (orbitfailure% "orbit.json")'
+    return {"Verify": (set(), 'def hops : List Hop := hops% "orbit.json"\n' + ORBIT.format(
+        outcome=outcome, proof="violationO bound (hs := hops) kernel_rfl% kernel_rfl% kernel_rfl%"))}
 
 
 def assumptions(plan: dict) -> dict[str, tuple[set[str], str]]:
@@ -794,23 +937,26 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     if plan["composed"]:
         if subject.count(SUBJECT) != 1:
             raise Refusal("subject template")
-        subject = subject.replace(SUBJECT, COMPOSED)
+        subject = subject.replace(SUBJECT, IMPORTED if plan["imported"] or plan["behavior"] else COMPOSED)
     whole = "def context : Context := contextOf%\n"
     if subject.count(whole) != 1:
         raise Refusal("subject template")
     if plan["steps"]:
         subject = subject.replace(whole, whole + STEPPED + (MAPPED if plan["maps"] else "") +
+                                  (BEHAVING if plan["behavior"] else "") +
                                   (JUDGING if plan["temporal"] or (plan["fair"] and plan["safe"]) else "") +
-                                  (FAIRLY + (ENTIRE if plan["safe"] else "") if plan["fair"] else ""))
+                                  (FAIRLY if plan["fair"] else "") +
+                                  (ENTIRE if plan["safe"] and (plan["fair"] or plan["behavior"]) else ""))
     if plan["route"] != "whole":
         opened, workers = "", SMALL
         if plan["route"] == "symbolic":
             each, cert = json.loads(inputs["symbolic.json"])["each"], json.loads((job / "sym.json").read_bytes())
-            modules = symbolic(plan, cert, each)
+            rank = json.loads((job / "rank.json").read_bytes()) if plan["ranking"] else None
+            modules = symbolic(plan, cert, each, rank)
             subject = (HERE / "SymSubject.lean").read_text()
             if subject.count(SYM_HINT) != 1:
                 raise Refusal("subject template")
-            hint = SYM_STEPPED if "edges" in cert else SYM_HINT
+            hint = SYM_RANKED if plan["ranking"] else SYM_STEPPED if "edges" in cert else SYM_HINT
             if plan["maps"]:
                 hint += SYM_MAPPED + "".join(SYM_REQUEST.format(i=i) for i in range(len(cert["mapParts"])))
             subject = subject.replace(SYM_HINT, hint)
@@ -820,7 +966,8 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
                        edge(plan) if plan["route"] == "edge" else
                        failed_map(plan) if plan["route"] == "map" else
                        failed_property(plan) if plan["route"] == "lasso" else
-                       failed_clause(plan) if plan["route"] == "clause" else spans(plan))
+                       failed_clause(plan) if plan["route"] == "clause" else
+                       orbits(plan) if plan["route"] == "orbit" else spans(plan))
             # `V11Slice`, `V11StepFast` and `V11RefineFast` write their terms about constants of these names. No constraints
             # and no judged steps, no context.
             named = ("def _root_.context : Context := contextOf%\n" if plan["constrained"] else
@@ -881,10 +1028,22 @@ def assumed(packet: dict, inputs: dict[str, bytes], scope: dict) -> dict:
         raise Refusal("selection drift")
     if packet["omitted"] and inputs["consent"] != b"yes":
         raise Refusal("projection consent required")
-    result = dict(semantics=packet["semantics"], assumptions=packet["assumptions"], omitted=packet["omitted"])
+    result = dict(receipt=packet["receipt"], semantics=packet["semantics"], assumptions=packet["assumptions"],
+                  omitted=packet["omitted"])
     if packet["outcome"] == "checked":
         return dict(result, status="assumptions-checked")
     return dict(result, status="assumptions-refuted", failure=packet["outcome"])
+
+
+def attested(receipt: dict, inputs: dict[str, bytes]) -> None:
+    """The receipt is for this request and no other, and the statement that it names is the one in the review index."""
+    if receipt["request"] != inputs["request"].decode():
+        raise Refusal("stale receipt")
+    row = json.loads(REVIEW.read_bytes())["statements"].get(receipt["statement"])
+    if row is None:
+        raise Refusal("a statement without a review entry")
+    if any(digest(SOURCES[name]) != value for name, value in row["sources"].items()):
+        raise Refusal("stale review index")
 
 
 def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> dict:
@@ -894,6 +1053,7 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
             (job / name).read_bytes() != data for name, data in inputs.items()):
         raise Refusal("evidence drift")
     packet = json.loads(raw)
+    attested(packet["receipt"], inputs)
     if packet["strategy"] == "assumptions":
         return assumed(packet, inputs, scope_at(job))
     if packet["model"] != inputs["model"].decode() or packet["scope"] != json.loads(
@@ -912,7 +1072,7 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         engine = "induction"
     else:
         raise Refusal("strategy mismatch")
-    result = dict(engine=engine, semantics=packet["semantics"], scope=scope)
+    result = dict(receipt=packet["receipt"], engine=engine, semantics=packet["semantics"], scope=scope)
     if packet["handlers"] is not None:
         # The effects that the source binds, each with the handler that stands for it.
         result["handlers"] = packet["handlers"]
@@ -925,6 +1085,21 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     if packet["refinements"] is not None:
         # Every request with what became of it. `scope` lists the open ones as pending.
         result["refinements"] = packet["refinements"]
+    if packet["imports"] is not None:
+        # The source of each place in this claim, which is about the one file that the imports make.
+        result["imports"] = packet["imports"]
+    if packet["symmetry"] is not None:
+        result["symmetry"] = {k: v for k, v in packet["symmetry"].items() if v is not None}
+    if packet["ranking"] is not None:
+        # One entry of `rankings` and the property that it proves. The others stay open, so this is never full.
+        if not projected:
+            raise Refusal("ranking scope")
+        result["ranking"] = packet["ranking"]
+    if packet["behavior"] is not None:
+        # Every property and every request that states a fairness, by one reading of the fairness.
+        if packet["behavior"]["request"] != inputs["request"].decode():
+            raise Refusal("stale temporal receipt")
+        result["behavior"] = {k: v for k, v in packet["behavior"].items() if v is not None}
     if packet["temporal"] is not None:
         # Every property with what became of it, for this request and no other.
         if packet["temporal"]["request"] != inputs["request"].decode():
@@ -954,7 +1129,13 @@ def unproved(result: dict, more: tuple[str, ...] = ()) -> bool:
 def check(request: dict, digest: str | None = None) -> dict:
     lean = compiler()
     lib = library(lean)
-    result = attempt(lean, lib, request, digest)
+    routes: list[str] = []
+    result = attempt(lean, lib, request, digest, routes=routes)
+    # The last route is that one if its proof failed, and also if the proposal did not end.
+    plain = routes[-1:] == ["orbit"] and unproved(result, ("resource timeout", "resource limit"))
+    if plain:
+        # An older claim leaves the symmetry out, and may still have a proof.
+        result = attempt(lean, lib, request, digest, plain)
     found = request.get("engine")
     for words in ("fair", "temporal"):
         if (request.get("hint") is None and isinstance(found, dict) and found.get(words) is not None
@@ -963,20 +1144,27 @@ def check(request: dict, digest: str | None = None) -> dict:
             # credit for any of them.
             found = {k: v for k, v in found.items() if k != words}
             request = dict(request, engine=found)
-            result = attempt(lean, lib, request, digest)
+            result = attempt(lean, lib, request, digest, plain)
     # What the engine proposed is only a shortcut. Without a proof Lean searches as if there were none.
     if request.get("hint") is None and request.get("engine") is not None and unproved(result):
-        return attempt(lean, lib, dict(request, engine=None), digest)
+        return attempt(lean, lib, dict(request, engine=None), digest, plain)
     return result
 
 
-def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None) -> dict:
+def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, plain: bool = False,
+            routes: list[str] | None = None) -> dict:
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
-        inputs = stage(job, request, digest)
+        inputs = stage(job, request, digest, plain)
         result = dict(status="unverified")
         try:
-            propose(lean, lib, job, inputs, WRITER_SECONDS if request.get("stateless") else None)
+            try:
+                propose(lean, lib, job, inputs, WRITER_SECONDS if request.get("stateless") else None)
+            finally:
+                if routes is not None and (job / "orbit.begun").exists():
+                    routes.append("orbit")
+            if routes is not None:
+                routes.append(json.loads((job / "plan.json").read_bytes())["route"])
             prove(lean, lib, job, inputs)
             result = inspect_job(lean, lib, job, inputs)
             return result
@@ -999,7 +1187,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None) -> 
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"Propose": "proposal", "writer": "proposal", "Audit": "audit"}
+STAGES = {"Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path) -> dict[str, dict]:

@@ -778,7 +778,7 @@ theorem tailO_ren {G σ} : Follows G σ tailO (apply .tail) := by
 
 theorem nth_map {α β} (f : α → β) : ∀ (xs : List α) (i : Nat), nth (xs.map f) i = (nth xs i).map f := by
   intro xs i
-  rw [nth_get, nth_get, List.getElem?_map]
+  rw [nth_getO, nth_getO, List.getElem?_map]
 
 theorem atO_ren {G σ} : Follows G σ atO (apply .at) := by
   intro _ ps
