@@ -25,6 +25,10 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+# cli/corpus.py judges a claim with assertions, and refuses to run without them. Loading it as a module skips that.
+if not __debug__:
+    sys.exit("hosted checks require assertions: run without -O and PYTHONOPTIMIZE")
+
 HERE = Path(__file__).resolve().parent
 CLI = HERE.parent / "cli"
 merge = runpy.run_path(str(HERE / "merge.py"))
@@ -36,6 +40,11 @@ SHARDS = 20  # leaves a third of the account's concurrent jobs to Gate
 NEW_MS = 30_000  # the weight of a model that corpus.tsv has no time for
 COLUMNS = ("entry model status ledger_cli cli_steps ledger_cli_steps cli_refines ledger_cli_refines states "
            "reason wall_ms cpu_s peak_mb host_mb ordinary differs").split()
+
+
+def head() -> str:
+    """The commit of this tree."""
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
 
 
 def corpus(binary: Path, out: Path) -> dict[str, Any]:
@@ -160,6 +169,7 @@ def library(home: Path) -> None:
     lib = check["library"](lean)
     if "writer" in check:  # a tree whose CLI compiles the certificate writer
         check["writer"](lean, lib)
+    (home / "commit").write_text(head())
 
 
 def row(binary: Path, out: Path, key: Key) -> dict[str, Any]:
@@ -181,6 +191,9 @@ def row(binary: Path, out: Path, key: Key) -> dict[str, Any]:
 
 def shard(binary: Path, home: Path, out: Path, index: int) -> None:
     at_home(home)
+    commit, built = head(), (home / "commit").read_text()
+    if built != commit:
+        raise SystemExit(f"the build is of {built} and this tree is {commit}")
     out.mkdir(parents=True)
     keys = shares(chosen(os.environ["RUN"]), SHARDS)[index]
     for at, key in enumerate(keys):
@@ -191,7 +204,7 @@ def shard(binary: Path, home: Path, out: Path, index: int) -> None:
             found = dict(entry=key[0], model=key[1], error=f"the run ended with {code}")
         else:
             found = json.loads(place.read_text())
-        place.write_text(json.dumps(found | ({} if used is None else dict(host_mb=used))))
+        place.write_text(json.dumps(found | dict(commit=commit) | ({} if used is None else dict(host_mb=used))))
         print(f"{at + 1}/{len(keys)} {named(key)} {time.monotonic() - started:.0f}s, {used} MB in use", flush=True)
 
 
@@ -221,23 +234,29 @@ def compared(module: dict[str, Any], key: Key, want: dict[str, str], run: dict[s
             wrong.append(f"{column} {record[theirs]} → {record[column]}")
     if run["ordinary"].startswith("FAILED"):
         wrong.append("the ordinary check disagrees")
+    elif run["ordinary"] == "not asked" and (result["status"] != "unverified" or module["refused"](result)):
+        wrong.append("the ordinary check was not asked")
     if run["peak_mb"] >= LIMIT_MB:
         wrong.append(f"a process used {run['peak_mb']} MB")
     return record, wrong
 
 
 def summary(run: str, found: Path, out: Path) -> int:
-    module, rows, bad = corpus(Path("-"), out), [], []
-    want, keys = ledger(), chosen(run)
+    module, rows, bad, extra = corpus(Path("-"), out), [], [], []
+    want, keys, commit = ledger(), chosen(run), head()
     runs: dict[Key, dict] = {}
     for path in sorted(found.rglob("row-*.json")):
         one = json.loads(path.read_text())
         key = (one["entry"], one["model"])
         if key in runs or key not in keys:
-            bad.append(f"{named(key)}: a result that was not asked for, or a second one")
-        runs[key] = one
+            bad.append(f"{named(key)}: a result that was not asked for, or a second one in {path.name}")
+            extra.append(bad[-1])
+        runs.setdefault(key, one)
     for key in keys:
-        record, wrong = compared(module, key, want[key], runs.get(key, dict(error="no result")))
+        one = runs.get(key)
+        record, wrong = compared(module, key, want[key], one or dict(error="no result"))
+        if one is not None and one.get("commit") != commit:
+            wrong.append(f"a row of another commit, {one['commit']}" if one.get("commit") else "a row with no commit")
         record["differs"] = "; ".join(wrong).replace("\t", " ").replace("\n", " ") or "-"
         rows.append(record)
         if wrong:
@@ -249,7 +268,7 @@ def summary(run: str, found: Path, out: Path) -> int:
         writer.writerows(rows)
     hosted, listed = Counter(r["status"] for r in rows), Counter(want[k]["cli"] for k in keys)
     title = "Baseline" if len(keys) == len(want) else "Trial, not the baseline"
-    lines = [f"## {title}: {len(keys)} of {len(want)} identities of coverage.tsv", "",
+    lines = [f"## {title}: {len(keys)} of {len(want)} identities of coverage.tsv", "", f"Commit {commit}.", "",
              f"{sum(r['differs'] == '-' for r in rows)} as the ledger says, "
              f"{sum(r['differs'] != '-' for r in rows)} missing or different.", "",
              "| CLI status | hosted | coverage.tsv |", "|---|---:|---:|"]
@@ -267,6 +286,8 @@ def summary(run: str, found: Path, out: Path) -> int:
         lines += ["| " + " | ".join(str(x).replace("|", "/")[:200] for x in (
             named((r["entry"], r["model"])), r["status"], r["ledger_cli"], r["reason"], r["peak_mb"], r["differs"])) + " |"
             for r in differing]
+    if extra:
+        lines += [""] + [f"- {x}" for x in extra]
     text = "\n".join(lines) + "\n"
     (out / "summary.md").write_text(text)
     print(text)

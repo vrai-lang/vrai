@@ -68,7 +68,7 @@ jobs:
         run: |
           just hosted-cap "$F0/cap"
           PATH="$F0/cap:$PATH" just hosted-library "$F0/home"
-          tar -C "$F0" -cf "$F0/baseline.tar" spock home/.cache
+          tar -C "$F0" -cf "$F0/baseline.tar" spock home/.cache home/commit
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: f0-baseline-build
