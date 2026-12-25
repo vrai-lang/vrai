@@ -47,6 +47,13 @@ theorem finite_claimed : {model.statement("(RefineStatementV11.pendingOf graph m
   RefineStatementV11.claim (coverage := scope) kernel_rfl% finite_safe
 theorem finite_result : {model.statement()} := none_open ▸ finite_claimed
 """
+    elif model.row["constraints"] == "-":  # `startsC` refuses a model without constraints
+        text = f"""def finite : Program := program% {at}
+theorem finite_bound : Bound graph model scope finite := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem finite_result : {model.statement()} :=
+  claim (coverage := scope) kernel_rfl% (safeC_of_safe (F0.V11.safe (all := finite_states) finite_bound
+    kernel_rfl% (show clean _ _ = true from kernel_rfl%)))
+"""
     else:
         text = f"""def finite : Context := ⟨program% {at}, filters% {at}⟩
 theorem finite_bound : BoundC graph model scope finite := ⟨kernel_rfl%, kernel_rfl%⟩
