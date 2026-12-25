@@ -289,7 +289,8 @@ def summary(run: str, found: Path, out: Path) -> int:
     differing = [r for r in rows if r["differs"] != "-"]
     if differing:
         lines += ["", "| identity | hosted | ledger | reason | peak MB | differs |", "|---|---|---|---|---:|---|"]
-        lines += ["| " + " | ".join(str(x).replace("|", "/")[:200] for x in (
+        # A reason can have several lines, and a row of the table has one.
+        lines += ["| " + " | ".join(" ".join(str(x).replace("|", "/").splitlines())[:200] for x in (
             named((r["entry"], r["model"])), r["status"], r["ledger_cli"], r["reason"], r["peak_mb"], r["differs"])) + " |"
             for r in differing]
     if extra:

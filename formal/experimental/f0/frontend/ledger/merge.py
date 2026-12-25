@@ -283,8 +283,10 @@ def attempted(key: Key, cli: Row, claim: dict | None, rows: list[dict], corpus: 
         raise SystemExit(f"the attempts are not numbered from one: {key}")
     *earlier, last = rows
     for row in earlier:
-        if row["status"] not in NO_CONCLUSION or any(row[c] != "-" for c in ("wall_ms", "cpu_s", "peak_mb")):
-            raise SystemExit(f"an earlier attempt concluded, or has the costs of the run: {key}")
+        only_last = ("statement", "assisted", "ordinary", "wall_ms", "cpu_s", "peak_mb", "host_mb")
+        if (row["status"] not in NO_CONCLUSION or any(row[c] != "-" for c in only_last)
+                or row["commit"] != last["commit"]):
+            raise SystemExit(f"an earlier attempt concluded, has what only the result has, or another commit: {key}")
     said = dict(status=cli["status"], reason=cli["reason"], omitted=cli["omitted"], constraints=cli["constraints"],
                 pending=cli["pending"], wall_ms=cli["warm_ms"], statement="-", assisted="-")
     if cli["engine"] != "-":

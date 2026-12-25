@@ -310,14 +310,18 @@ class Attempts(unittest.TestCase):
 
     def test_no_attempt_two_of_one_route_and_two_conclusions_are_rejected(self) -> None:
         (row,) = merge["read_attempts"]()[PLAIN]
-        earlier = row | dict(status="unverified", statement="-", reason="resource timeout", wall_ms="-", cpu_s="-",
-                             peak_mb="-")
+        earlier = row | dict(status="unverified", reason="resource timeout") | dict.fromkeys(
+            ("statement", "assisted", "ordinary", "wall_ms", "cpu_s", "peak_mb", "host_mb"), "-")
         second = row | dict(attempt="2")
         for rows in ([], [row, row], [row, second], [second]):
             with self.subTest(rows=len(rows)), self.assertRaises(SystemExit):
                 self.attempted(PLAIN, rows)
         # An earlier attempt that concluded nothing is kept beside the one that did.
         self.attempted(PLAIN, [earlier, second])
+        for column, said in [("statement", "S"), ("assisted", "symbolic.tsv"), ("ordinary", "agrees"), ("host_mb", "1"),
+                             ("commit", "0" * 40)]:
+            with self.subTest(column=column), self.assertRaises(SystemExit):
+                self.attempted(PLAIN, [earlier | {column: said}, second])
 
     def test_each_logged_attempt_is_a_row_and_only_the_last_has_the_costs_of_the_run(self) -> None:
         stage = dict(cpu_s=2.0, processes=1, peak_mb=9)
@@ -379,6 +383,40 @@ class Logged(unittest.TestCase):
                 row = self.logged(check, propose, prove)
                 self.assertEqual([row[c] for c in ("engine", "route", "status", "reason")],
                                  ["induction", "symbolic", "unverified", reason])
+
+
+class Unlogged(unittest.TestCase):
+    """A line of the log that cannot be read or written is reported, and changes no result."""
+
+    PASS = dict(status="verified-full", engine="finite", semantics="v1.1", receipt=dict(statement="S"))
+    REFUSED = dict(status="unverified", reason="Verify failed", scope=None)
+
+    def test_a_log_that_fails_is_reported_and_changes_no_result(self) -> None:
+        check = runpy.run_path(str(HERE.parent / "cli/check.py"))
+
+        def inspect_job(lean, lib, job: Path, inputs) -> dict:
+            return dict(self.PASS)
+
+        for expected in (self.PASS, self.REFUSED):
+            for fault in ("unwritable path", "corrupt plan.json"):
+                def propose(lean, lib, job: Path, inputs, budget=None) -> None:
+                    (job / "plan.json").write_text('{"rou' if fault == "corrupt plan.json" else '{"route": "whole"}')
+
+                def prove(lean, lib, job: Path, inputs) -> None:
+                    if expected is self.REFUSED:
+                        raise check["Refusal"]("Verify failed")
+
+                check["attempt"].__globals__.update(propose=propose, prove=prove, inspect_job=inspect_job)
+                with self.subTest(status=expected["status"], fault=fault), tempfile.TemporaryDirectory() as tmp:
+                    place = Path(tmp) / ("none/costs.jsonl" if fault == "unwritable path" else "costs.jsonl")
+                    out, err = io.StringIO(), io.StringIO()
+                    with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(place)), \
+                            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        result = check["attempt"](Path("lean"), Path(tmp), dict(graph={}, model="bag", limit=1,
+                                                                                consent=False))
+                    self.assertEqual(result, expected)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertIn("attempt log", err.getvalue())
 
 
 class Record(unittest.TestCase):

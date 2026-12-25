@@ -1240,13 +1240,17 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
             return result
         finally:
             if place := os.getenv("SPOCK_SOURCE_COSTS"):
-                plan = job / "plan.json"
-                with Path(place).open("a") as log:
-                    log.write(json.dumps(dict(model=request["model"], request=inputs["request"].decode(),
-                                              route=json.loads(plan.read_bytes())["route"] if plan.exists() else "-",
-                                              status=result["status"], reason=result.get("reason", "-"),
-                                              statement=result.get("receipt", {}).get("statement", "-"),
-                                              **costs(job))) + "\n")
+                # An exception here would take the place of the result. The line is lost instead, and stderr says so.
+                try:
+                    plan = job / "plan.json"
+                    route = json.loads(plan.read_bytes())["route"] if plan.exists() else "-"
+                    with Path(place).open("a") as log:
+                        log.write(json.dumps(dict(model=request["model"], request=inputs["request"].decode(),
+                                                  route=route, status=result["status"], reason=result.get("reason", "-"),
+                                                  statement=result.get("receipt", {}).get("statement", "-"),
+                                                  **costs(job))) + "\n")
+                except Exception as error:
+                    print(f"attempt log: {type(error).__name__}: {error}", file=sys.stderr)
 
 
 # The processes of a job by what they are for. All others replay the proof.
