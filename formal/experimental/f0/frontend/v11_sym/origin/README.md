@@ -60,9 +60,6 @@ exception is a new name in the same directory, which is how Lean writes a file. 
 log either, so `strace` tells every process that the kernel has none. A request may write only in its own directory, or a later
 one could read what it left. A log that is missing, cut, or does not follow every process to its end is refused.
 
-One file on the list needs a reason: `census/files.tsv`. `prove.py` reads it when it is loaded, to hold its own targets to it. It has
-names and digests of sources and no hint.
-
 ## Several requests in one job
 
 A job builds once, because a build for each of 294 models would take about 17 hours of runners. The origin is no weaker for it:
