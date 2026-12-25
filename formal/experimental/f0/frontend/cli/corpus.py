@@ -51,10 +51,15 @@ EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected"
         "refuted": 1, "unverified": 15, "assumptions-checked": 0, "assumptions-refuted": 1}
 
 
+# A run stops by default at 10 minutes or 8 GB, which is for a user's own machine. On a hosted runner each has the whole
+# machine, and a little less time than `invoke` waits.
+HOSTED = ("--experimental-source-seconds", "7000", "--experimental-source-memory", "16G")
+
+
 def invoke(key: Key, home: Path, mode: str) -> dict:
     entry, model = key
     cmd = [BINARY, "check", entry, "--model", model,
-           "--experimental-source-certificate", "--experimental-allow-projection"]
+           "--experimental-source-certificate", "--experimental-allow-projection", *(HOSTED if mode == "hosted" else ())]
     start = perf_counter_ns()
     proc = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, HOME=str(home)),
                           capture_output=True, timeout=7200)
