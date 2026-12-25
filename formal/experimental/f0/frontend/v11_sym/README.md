@@ -234,12 +234,36 @@ full invariant.
 
 ## Open
 
-`open.tsv` has two models that cost too much. The limit is 30 CPU minutes for a target and 2 GB for a process.
+`open.tsv` has two models that cost too much. The limit is 30 CPU minutes for a target and 8000 MB for a process. Neither
+is open because of memory.
 
 | Model | What is known |
 |---|---|
 | `boulanger::three_procs` | No certificate. The writer finds the one for the starts in 2 s and then reaches its limit of 1,800 s in the steps, so the first open obligation is `stepCheck`. An earlier version of this page said that the search took 290 s and that a sample projected 1,738 CPU s. The writer of that commit (`d5fcf8d68`) did not end within 15 CPU minutes on the same input either, so do not count on those figures |
-| `ewd998::six` | Proved and audited within its constraint, in 2,939 CPU s (189 of them for the search) with a peak of 1,887 MB. It is here because that is over the limit of time |
+| `ewd998::six` | Proved and audited within its constraint, in 3,028 CPU s of stock Lean and the writer (260 of them for the search) with a peak of 1,889 MB. It is here because that is over the limit of time |
+
+## With slean
+
+slean is a faster compiler for the same Lean. With `SLEAN_BIN=/path/to/bin/lean` it checks the pieces of a heavy model
+before stock Lean does. Without it everything is stock, and so are the library, the writer and every other recipe.
+
+- **Only stock Lean decides.** It compiles each piece again from its source, and then the proof and the audit. slean writes to
+  a directory `slean/` that no import looks in. A piece that either of them does not accept leaves the model `open`.
+- slean says that it is the version and the commit of stock Lean. `compiler` finds it by the release file under its prefix, and
+  `prove.py` proves nothing with slean as `lean`.
+- slean gets none of the caller's `SLEAN_` settings, and its downloads are off. One of the settings would reuse proofs of an
+  earlier run.
+- A model is heavy if stock Lean took 30 CPU s for it in `results.tsv`, or if it is not there. slean needs about a CPU second
+  more to start, so it is slower for a piece that takes stock Lean less than 2 s.
+- **This makes a proof that counts slower**, because stock Lean does all of its work as well. What is faster is the first
+  answer. [TASKS_SLEAN.md](TASKS_SLEAN.md) has the figures.
+
+In `results.tsv`, `compiler` is the Lean that accepted the proof, `memory_mb` the limit of a process, `slean` the one that
+screened it, and `slean_s` and `recheck_s` the CPU seconds of both on the same pieces. `kernel_s` and `cpu_s` include both.
+
+`just recheck` has the controls. A compiler without a kernel stands in slean's place, and the source loses a unit of stock. If
+that compiler were trusted, the false claim would pass the audit. It also has a slean that fails, is killed, runs out of memory
+or takes the place of stock Lean.
 
 ## Limits
 
@@ -253,7 +277,7 @@ full invariant.
 ## Commands
 
 `just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges`,
-`just constraints`, `just refines`, `just mutants` and `just prove`. The justfile says what
+`just constraints`, `just refines`, `just mutants`, `just recheck` and `just prove`. The justfile says what
 each takes. The toy model is
 `controls/relay.spock`, and its certificate `controls/Relay.lean`. The same certificate, up to one
 number, proves the model with a limit of 10 and of 1,000,000.
