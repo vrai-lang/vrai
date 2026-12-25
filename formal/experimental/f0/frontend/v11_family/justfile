@@ -4,6 +4,6 @@
 build build lean:
     python3 -B ../v11_sym/build.py "{{build}}" "{{lean}}"
 
-# Compile the family statement and its bridge, read the models of targets.tsv at every size, and run the controls.
-bridge build out lean dump:
-    python3 -B bridge.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+# Compile the modules, prove the models of targets.tsv for every size, and run the controls.
+prove build out lean dump:
+    python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
