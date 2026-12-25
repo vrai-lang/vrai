@@ -7,6 +7,8 @@
 - Each other model there is broken in one place. The same policy must find nothing. The kernel also checks a fair behavior on
   which the property is false, and that the source has no claim of `ProgressStatementV11` at all.
 - `holds` with every name of the file changed, from another path, gets the same guesses and the same rank.
+- `rules.spock` has a small model for each rule of terms.py. The rule has to suggest the quantity that the model names, and the search
+  has to end with it, so a rule that never fires is seen. For these the writer decides, without the kernel.
 - What is no answer about a guess is not counted as one: a source that does not parse is a row of its own, a file that an earlier
   attempt left says nothing about the next, and a duty that had its measure and fails again is a fault of the writer.
 """
@@ -20,10 +22,14 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 auto = runpy.run_path(str(HERE / "propose.py"))
+import terms  # noqa: E402  propose.py says where it is
+from syntax import shape  # noqa: E402
 fixed = runpy.run_path(str(HERE.parent / "check_controls.py"))
 Auto, Request, graph_of, need = auto["Auto"], auto["Request"], auto["graph_of"], fixed["need"]
 FAMILIES = ("gap", "empty")
 BROKEN = {"unfair": "enabledness", "elsewhere": "descent", "raising": "descent"}  # what is to blame
+RULES = ("less", "at_most", "not_empty", "condition", "choice", "minus", "without", "union", "entry", "constant")  # of terms.py
+PAIRS = ("sum", "weighted")  # one for each weight
 PLACE = "formal/experimental/f0/frontend/v11_progress/auto/controls"
 
 
@@ -75,6 +81,33 @@ def renamed(paths: dict[str, Path], file: str) -> str:
     return f"same\t{file}::holds with other names, {runs[0].guesses} guesses"
 
 
+def documented() -> str:
+    """Each row of the table in terms.py has a model that names it."""
+    text = (HERE / "controls/rules.spock").read_text().lower()
+    rows = [line.strip("| ").rsplit(" | ", 1)[0] for line in terms.__doc__.splitlines() if line.startswith("| ")][1:]
+    need(len(rows) > 1, "terms.py has no table of its rules")
+    for row in rows:
+        need(row.lower() in text, f"no model for the rule: {row}")
+    return f"rules\t{len(rows)} rows of the table, each with a model"
+
+
+def fires(paths: dict[str, Path], model: str) -> str:
+    """The rule suggests `rank` and nothing else, or a pair is made of what two rules suggest. The search ends with `rank`."""
+    run = Auto(Request(graph_of(f"{PLACE}/rules.spock", paths["dump"]), model), "rules", paths)
+    owner = "".join(x.capitalize() for x in model.split("_"))
+    found = terms.Terms(json.loads(run.request.graph), owner, "step")
+    said = lambda e: shape(e).replace(found.key, "key")
+    want = said(found.methods["rank"]["body"]["tail"])
+    if model in RULES:
+        need([said(t) for t in found.found.values()] == [want], f"rules::{model}: the rule suggests {len(found.found)} quantities, or another")
+    run.hint()
+    hint = json.loads((run.dir / "hint.json").read_text())
+    entry = next(f for f in hint["files"] if f["path"] == hint["entry"])
+    (used,) = entry["ast"]["items"][-1]["Impl"]["items"]
+    need(proposed(run)["rank"] == f"{owner}::{used['name']['text']}" and said(used["body"]["tail"]) == want, f"rules::{model}: the search ends with another rank")
+    return f"fires\trules::{model} after {run.guesses} guesses"
+
+
 def unread(paths: dict[str, Path]) -> str:
     """A source that does not parse, and one that is not there, are open rows. So the requests after them still run."""
     bad = paths["out"] / "bad.spock"
@@ -110,7 +143,8 @@ def main() -> None:
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
     jobs = [lambda f=f: won(paths, f) for f in FAMILIES] + [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
-        [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + [lambda: unread(paths), lambda: faults(paths)]
+        [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + \
+        [documented] + [lambda m=m: fires(paths, m) for m in RULES + PAIRS] + [lambda: unread(paths), lambda: faults(paths)]
     with ThreadPoolExecutor(1) as pool:  # a budget counts the whole of this process
         print("\n".join(pool.map(lambda job: job(), jobs)))
     print(len(jobs), "controls of the automatic ranks passed")

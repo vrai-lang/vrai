@@ -46,10 +46,11 @@ They ran for the first time in the third run (`65fbc9b38`), with the rules of th
 | `coffee_can` (3) | open | missing | not looked for | safety: the source declares no invariant. From 100 black and 2 white beans, more than `init` allows, a step gives 101 black ones |
 | `ddmin` (4) | open | missing | not looked for | safety: 120 CPU s used up. This does not say whether the declared invariants are enough |
 
-### Known fault: a rule that never fired
+### A rule that never fired in the first four runs
 
-`terms.py` says that `f: self.f | e` suggests how many elements are not in `self.f`. It looks for an operator `BitOr`, and the syntax tree calls it
-`Union`, so the rule gave no guess in any of these runs. It is not repaired yet, so that the runs above have the same rules.
+`terms.py` says that `f: self.f | e` suggests how many elements are not in `self.f`. It looked for an operator `BitOr`, and the syntax tree calls it
+`Union`, so the rule gave no guess in the runs one to four. It was repaired after its failure on `reachable::mc` had been seen. So whatever it
+adds to a later run is development evidence and no clean result.
 
 ## The policy
 
@@ -68,6 +69,10 @@ No state is listed or sampled. `propose.py` says what each `blame` means.
 helps nobody, and a step that raises the rank. The same policy must find nothing, and the kernel proves that the source has no claim.
 It also changes every name and the path of the two models and asks for the same guesses. They were written for this, so they are
 no evidence of coverage.
+
+`rules.spock` has a small model for each rule of `terms.py` and for each weight of a pair. The rule has to suggest the quantity that the
+model names, and the search has to end with it. The writer decides that, without the kernel. Each row of the table in `terms.py` has to
+have a model there.
 
 Three more are about the driver. A source that cannot be read is an open row, and the requests after it still run. A file that an earlier
 attempt left says nothing about the next one. A duty that had its measure and fails again is a fault of the writer and no failed guess.
