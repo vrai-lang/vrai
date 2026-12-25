@@ -51,7 +51,7 @@ alone. A model that only loads takes no conclusion.
 ## How each conclusion was proved
 
 `method` says how, apart from whether a hint assisted. The headline is the automatic general Full proofs, with every
-requested obligation proved and no setting left out: **0**. Constrained and projected general proofs are also 0.
+requested obligation proved and no setting left out: **7**. Constrained and projected general proofs are 0.
 
 | `method` | Meaning |
 |---|---|
@@ -97,7 +97,7 @@ The headline counts proofs of the [automatic proposer](../v11_sym/auto/README.md
 [origin records](../v11_sym/origin/README.md) of hosted runs. [general_runs.tsv](general_runs.tsv) names the runs to
 look at. To count one, add its id and attempt there and run `just write`, which asks GitHub through `gh`.
 [general.tsv](general.tsv) then has a row for each of the 294 identities, counted or why not, and a row for each request
-or run beside them. No run is listed now.
+or run beside them.
 
 A record counts only if all of this holds, and anything that cannot be checked counts as nothing:
 

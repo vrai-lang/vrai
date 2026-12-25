@@ -206,7 +206,7 @@ class Assisted(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rows = merge["merged"]()
-            merge["report"](rows, merge["general_rows"](rows))
+            merge["report"](rows, merge["committed_rows"](rows))
         self.assertIn("C10 automatic 190, with 22 hand-assisted 212", out.getvalue())
         self.assertIn("CLI leaves out nothing, automatic 73, with hand-assisted 83", out.getvalue())
 
@@ -244,7 +244,7 @@ def reported() -> str:
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         rows = merge["merged"]()
-        merge["report"](rows, merge["general_rows"](rows))
+        merge["report"](rows, merge["committed_rows"](rows))
     return out.getvalue()
 
 
@@ -267,8 +267,12 @@ class Method(unittest.TestCase):
         self.assertEqual(found["full", "finite", "-"], 71)
         self.assertEqual(found["full", "unclassified", "symbolic.tsv"], 9)
 
-    def test_the_headline_is_no_automatic_general_full_proof(self) -> None:
-        self.assertIn("HEADLINE automatic general Full proofs: 0\n", reported())
+    def test_the_headline_counts_the_committed_records_alone(self) -> None:
+        with (HERE / "general.tsv").open(newline="") as f:
+            proofs = sum(r["counted"] == "yes" for r in csv.DictReader(f, delimiter="\t"))
+        # At a time before any artifact expires, so that the test does not turn with the calendar.
+        with mock.patch.dict(merge["report"].__globals__, now=lambda: "2000-01-01T00:00:00Z"):
+            self.assertIn(f"HEADLINE automatic general Full proofs: {proofs}\n", reported())
 
     def test_lane_proofs_that_rest_on_a_per_model_setting_are_shown_apart(self) -> None:
         out = reported()
