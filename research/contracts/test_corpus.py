@@ -1,8 +1,9 @@
 """Fail-closed controls for F0026 accounting. Run via just corpus-test."""
+from pathlib import Path
 import unittest
 
 from corpus import (EXTRA, FLAG_REQUIRED, ORDER, WIRE, Observation, check_contracts,
-                    check_declarations, check_surface, classify, require_exact)
+                    check_declarations, check_surface, classify, core_identities, require_exact)
 
 
 class CorpusTests(unittest.TestCase):
@@ -68,6 +69,20 @@ class CorpusTests(unittest.TestCase):
         model["entries"].append({"Set": {"key": {"text": "contracts"}}})
         with self.assertRaisesRegex(ValueError, "contracts"):
             check_declarations(graph, ["m"])
+
+    def test_the_census_holds_every_addition_once(self):
+        census = Path(__file__).parents[2].joinpath("ci/props_expected.txt").read_text()
+        core = core_identities(census)
+        require_exact("core", core, sorted(set(core)))
+        rows = census.splitlines(keepends=True)
+        addition = next(iter(EXTRA)) + " | model | "
+        with self.assertRaisesRegex(ValueError, "additions missing"):
+            core_identities("".join(row for row in rows if not row.startswith(addition)))
+        other = next(row for row in rows if " | model | " in row and row.split(" | ")[0] not in EXTRA)
+        keep = {f"{key} | model | " for key in EXTRA}
+        short = [row for row in rows if " | model | " not in row or any(map(row.startswith, keep))]
+        with self.assertRaisesRegex(ValueError, "at least"):
+            core_identities("".join([*short, other]))
 
     def test_identity_substitution_and_duplication(self):
         for got in (["a", "a"], ["a", "c"], ["a"], ["a", "b", "c"]):

@@ -52,6 +52,17 @@ def additions() -> dict[str, tuple[str | None, str]]:
 EXTRA = additions()
 
 
+def core_identities(census: str) -> list[str]:
+    """The census's model identities. It must hold every addition, on top of the 264 before them."""
+    core = [line.split(" | ")[0] for line in census.splitlines()
+            if not line.startswith("#") and " | model | " in line]
+    if missing := sorted(set(EXTRA) - set(core)):
+        raise ValueError(f"additions missing from the census: {missing}")
+    if len(core) < 264 + len(EXTRA):
+        raise ValueError(f"expected at least {264 + len(EXTRA)} reviewed core identities")
+    return core
+
+
 @dataclass(frozen=True)
 class Observation:
     code: int
@@ -251,11 +262,7 @@ def main(out: Path) -> None:
                    for p in Path(d).rglob("*.spock") if p.is_file())
     graphs = inventory(files, [DUMP, "--inventory"])
     suite = inventory(files, [OBSERVER])
-    expected = [line.split(" | ")[0] for line in LEDGER.read_text().splitlines()
-                if not line.startswith("#") and " | model | " in line]
-    if len(expected) < 264:
-        raise ValueError("expected at least 264 reviewed core identities")
-    expected.extend(EXTRA)
+    expected = core_identities(LEDGER.read_text())
     require_exact("core", expected, [f"{f} {m}" for f, g in graphs.items()
                                     if not f.startswith("bench/") for m in g["models"]])
     effects = sum(len(g["models"]) for f, g in graphs.items() if f.startswith("bench/effects/"))
