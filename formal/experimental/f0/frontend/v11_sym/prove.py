@@ -522,14 +522,16 @@ def named(row: dict[str, str]) -> str:
     return f"{Path(row['entry']).stem}::{row['model']}"
 
 
+def stock_s(result: dict[str, str]) -> float:
+    """The CPU seconds of stock Lean in a row of results.tsv, where `kernel_s` has those of slean too."""
+    return float(result["kernel_s"]) - (0 if result["slean_s"] == "-" else float(result["slean_s"]))
+
+
 def heavy(row: dict[str, str], results: list[dict[str, str]]) -> bool:
     """Whether slean should check this model first. A slean process costs about a CPU second more to start, so
     the small models lose by it. A model without a result counts as heavy."""
     last = next((r for r in results if named(r) == named(row)), None)
-    if last is None:
-        return True
-    screened = last.get("slean_s", "-")
-    return float(last["kernel_s"]) - (0 if screened == "-" else float(screened)) >= HEAVY
+    return last is None or stock_s(last) >= HEAVY
 
 
 def main() -> None:

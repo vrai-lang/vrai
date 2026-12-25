@@ -29,7 +29,7 @@ Model, named, table = prove["Model"], prove["named"], prove["v11"]["table"]
 
 # The control suites: the script of each recipe of the justfile, and whether it takes the writer.
 SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True,
-          "constraints": True, "refines": True, "mutants": True}
+          "constraints": True, "refines": True, "mutants": True, "recheck": True}
 # The modules of a proof that join the pieces. Every other module is a piece.
 JOINS = ("Data", "Loaded", "Begun", "Proof", "ProofAudit")
 SPLIT_AT = 400  # CPU seconds of kernel work in the ledger for each job of a heavy target
@@ -37,7 +37,7 @@ OPEN_SHARDS = 4  # for a target of open.tsv, which has no figure in the ledger
 # What a hosted result must share with the ledger, and what is only shown when it differs.
 CLAIMED = ("outcome", "scope", "exclusions", "constraints", "states", "audit_roots")
 SHAPE = ("cells", "facts", "predicates", "parts", "cert_kb", "detail")
-LIMIT_MB = 2000
+LIMIT_MB = prove["MEMORY"]  # Lean stops a process here, so one that got this far had no room left
 
 
 def ident(name: str) -> str:
@@ -76,7 +76,7 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
     known = ledger()
     for name in dict.fromkeys(targets):
         if name in known:
-            shards = math.ceil(float(known[name]["kernel_s"]) / SPLIT_AT)
+            shards = math.ceil(prove["stock_s"](known[name]) / SPLIT_AT)
         else:
             shards = OPEN_SHARDS if name in unproved else 1
         if shards <= 1:
