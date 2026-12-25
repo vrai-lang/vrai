@@ -1,0 +1,73 @@
+// A control for ../controls.py. A set is emptied one at a time. The rank is its size, which an update suggests.
+
+type Task;
+
+struct State {
+    pending: Set<Task>,
+    noise: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { pending: {t for t: Task}, noise: false }
+    }
+
+    action take(self) -> State {
+        any t in self.pending {
+            Self { ..self, pending: self.pending - {t} }
+        }
+    }
+
+    action hum(self) -> State {
+        Self { ..self, noise: !self.noise }
+    }
+
+    action step(self) -> State {
+        any { self.take(), self.hum() }
+    }
+
+    action raising_step(self) -> State {
+        any {
+            self.step(),
+            any t: Task {
+                require !self.pending.is_empty();
+                Self { ..self, pending: self.pending | {t} }
+            },
+        }
+    }
+
+    fn fine(self) -> Bool {
+        true
+    }
+
+    fn drains() -> Temporal {
+        eventually(fn(s: State) { s.pending.is_empty() })
+    }
+}
+
+model holds {
+    type Task = {a, b, c};
+    init = State::init;
+    next = State::step;
+    invariants = [State::fine];
+    properties = [State::drains];
+    fairness = [weakly_fair(State::take)];
+}
+
+// No fairness at all.
+model unfair {
+    ..holds;
+    fairness = [];
+}
+
+// Only the action that helps nobody is fair.
+model elsewhere {
+    ..holds;
+    fairness = [weakly_fair(State::hum)];
+}
+
+// A step puts a task back.
+model raising {
+    ..holds;
+    next = State::raising_step;
+}

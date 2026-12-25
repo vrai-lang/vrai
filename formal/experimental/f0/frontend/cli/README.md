@@ -751,7 +751,7 @@ The rules for `binary_search::five_values` made the certificate of `ewd998::five
 seconds, 975 of them for the writer, at a load near 100.
 
 With the compiled writer `barriers::six` is verified-full within the limits that were there before. Each stage is measured apart
-if `SPOCK_SOURCE_COSTS` names a file. One run, on a host with a load near 90, took 1,670 seconds from the binary to the release:
+if `SPOCK_SOURCE_COSTS` names a file, one line for each attempt, with its route and how it ended. One run, on a host with a load near 90, took 1,670 seconds from the binary to the release:
 
 | Stage | Processes | CPU seconds | Peak MB |
 | --- | ---: | ---: | ---: |

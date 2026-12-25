@@ -77,13 +77,17 @@ def shaped(result: dict) -> None:
     evidenced(result)
     if stateless(result):
         # A claim about assumptions is about no state, so it has no scope, no trace and no engine.
-        assert result["semantics"] == "v1.1" and result["assumptions"], result
+        assert result["semantics"] == "v1.1", result
+        assert isinstance(result["assumptions"], list) and result["assumptions"], result
         assert set(result) - {"failure"} == {"status", "semantics", "assumptions", "omitted", "receipt"}, result
         statement(result, "AssumeStatementV11.Claim")
     else:
         assert (result["engine"], result["semantics"]) in (("finite", "v1.1"), ("induction", "v1.1")), result
         assert result.keys() <= {"status", "engine", "semantics", "receipt", "scope", "failure", "states"} | PARTS.keys()
         assert ("states" in result) == (status == "refuted") and ("scope" in result) == (status != "verified-full"), result
+        if "scope" in result:
+            scope = result["scope"]
+            assert isinstance(scope, dict) and set(scope) == {"omitted", "constraints", "pending"}, result
         parts(result)
 
 
@@ -215,7 +219,9 @@ def evidenced(result: dict) -> None:
     decided = [e for e in entries if e.get("open") is False]
     assert [dict(position=e.get("position"), index=e.get("index")) for e in decided] == [result["failure"][name]] and (
         readable(decided[0])), ("the failure is of no property", result)
-    assert isinstance(lasso, dict) and len(lasso.get("states", ())) == result["states"], ("no loop", result)
+    assert isinstance(lasso, dict) and set(lasso) == {"back", "states"}, ("no loop", result)
+    assert lasso["back"] is None or count(lasso["back"]) and lasso["back"] < result["states"], ("no loop", result)
+    assert isinstance(lasso["states"], list) and len(lasso["states"]) == result["states"], ("no loop", result)
 
 
 def cold(key: Key) -> dict:

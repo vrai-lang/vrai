@@ -74,6 +74,12 @@ def refuted(paths: dict[str, Path], file: str, name: str) -> str:
     else:
         raise SystemExit(f"{label}: the writer gave a certificate")
     need(BROKEN[name] in said, f"{label}: expected {BROKEN[name]!r}, got {said}")
+    return f"no proof\t{label}: {said}; {disproved(model, label)}"
+
+
+def disproved(model: Any, label: str) -> str:
+    """The kernel checks a fair behavior on which the one property of the model is false, and that the model has no claim."""
+    name = model.row["model"]
     (model.dir / "Search.lean").write_text(
         f'import V11TemporalSearch\n#eval F0.V11.Search.mainT ["graph.json", "{name}", "5000", "loop.json"]\n')
     model.run("Search", ["Search.lean"], 4096)
@@ -102,7 +108,7 @@ theorem no_claim : ∀ scope ks ps rs pending asked fs,
     used = re.search(r"'no_claim' depends on axioms: \[(.*?)\]", axioms, re.S)
     need(used is not None and {x.strip() for x in used[1].split(",")} <= AXIOMS, f"{label}: {axioms}")
     states = next(iter(found.values()))["lasso"]["states"]
-    return f"no proof\t{label}: {said}; a fair behavior of {len(states)} states breaks the property"
+    return f"a fair behavior of {len(states)} states breaks the property"
 
 
 def rejected(model: Any, i: int, label: str, text: str) -> str:

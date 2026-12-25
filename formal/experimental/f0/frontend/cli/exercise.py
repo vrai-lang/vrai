@@ -1582,6 +1582,8 @@ print(json.dumps(result))
         assert self.run(REGULAR, "eight", "verified-full", SPOCK_SOURCE_COSTS=str(costs))["engine"] == "induction"
         [row] = map(json.loads, costs.read_text().splitlines())
         assert row["status"] == "verified-full" and row["proposal"]["processes"] == 2, row
+        assert (row["route"], row["reason"], row["statement"]) == (
+            "symbolic", "-", "SourceStatementV11.Claim"), row
         assert row["audit"]["processes"] == 1 and row["replay"]["processes"] > 2, row
         assert all(row[k]["cpu_s"] > 0 for k in ("proposal", "replay", "audit")), row
         assert max(row[k]["peak_mb"] for k in ("proposal", "replay", "audit")) <= check.JOB_MEMORY, row

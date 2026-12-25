@@ -4,10 +4,14 @@ import copy
 import csv
 import io
 import json
+import os
 import runpy
 import subprocess
 import tempfile
 import unittest
+from collections import Counter
+from collections.abc import Callable
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -170,6 +174,16 @@ class Forged(unittest.TestCase):
                    dict(status="assumptions-refuted", failure=dict(false=999))),
                   ("the receipt of another request", FAIR, (),
                    dict(behavior=CLAIMS[FAIR]["result"]["behavior"] | dict(request="0" * 64)))]
+        lasso = CLAIMS[FAILS]["result"]["temporal"]["lasso"]
+        said = CLAIMS[FAILS]["result"]["temporal"]
+        partial = next(k for k, c in CLAIMS.items()
+                       if c["result"]["status"] == "verified-projected" and c["result"]["engine"] == "finite")
+        cases += [("a projected claim with an empty scope", partial, (), dict(scope={})),
+                  ("assumptions that are no list", ASSUMED, (), dict(assumptions="x")),
+                  ("a loop that does not say where it goes back", FAILS, (),
+                   dict(temporal=said | dict(lasso={k: v for k, v in lasso.items() if k != "back"}))),
+                  ("a loop whose states are no list", FAILS, (),
+                   dict(temporal=said | dict(lasso=lasso | dict(states="x" * len(lasso["states"])))))]
         for name, key, drop, result in cases:
             with self.subTest(name), self.assertRaises(SystemExit):
                 forged(key, drop, **result)
@@ -223,6 +237,186 @@ class Assisted(unittest.TestCase):
             self.assertEqual(found, merge["listed"](here.read_text()))
         with self.assertRaisesRegex(SystemExit, "not in this repository"):
             merge["hinted"]("0" * 40)
+
+
+def reported() -> str:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        merge["report"](merge["merged"]())
+    return out.getvalue()
+
+
+class Method(unittest.TestCase):
+    """How a conclusion was proved is a column of its own, beside whether a hint assisted it."""
+
+    def test_the_method_is_that_of_the_engine_and_no_induction_is_general_yet(self) -> None:
+        for row in merge["merged"]():
+            claim = CLAIMS.get((row["entry"], row["model"]))
+            engine = claim["result"].get("engine") if claim else None
+            self.assertEqual(row["method"], {"finite": "finite", "induction": "unclassified", None: "-"}[engine], row)
+
+    def test_the_totals_are_disjoint_and_sum_to_the_census(self) -> None:
+        found = merge["totals"](merge["merged"]())
+        self.assertEqual(sum(found.values()), 294)
+        by_outcome = Counter()
+        for (outcome, _, _), count in found.items():
+            by_outcome[outcome] += count
+        self.assertEqual(by_outcome, dict(full=80, constrained=3, projected=70, refuted=52, assumptions=7, none=82))
+        self.assertEqual(found["full", "finite", "-"], 71)
+        self.assertEqual(found["full", "unclassified", "symbolic.tsv"], 9)
+
+    def test_the_headline_is_no_automatic_general_full_proof(self) -> None:
+        self.assertIn("HEADLINE automatic general Full proofs: 0\n", reported())
+
+    def test_lane_proofs_that_rest_on_a_per_model_setting_are_shown_apart(self) -> None:
+        out = reported()
+        self.assertIn("L10 229 of 294: with neither kind of help 208, only v11_cert by the default method 9, only "
+                      "v11_cert by a method that models.tsv alone picks 1, only hand-hinted v11_sym 11, only both 0\n",
+                      out)
+        self.assertIn("F10 54: with neither kind of help 50, only v11_cert by the default method 2, only v11_cert by "
+                      "a method that models.tsv alone picks 0, only hand-hinted v11_sym 2, only both 0\n", out)
+
+    def test_each_row_says_which_lanes_had_help(self) -> None:
+        rows = {(r["entry"].rpartition("/")[2], r["model"]): r["lane_help"] for r in merge["merged"]()}
+        self.assertEqual(rows["bcast_byz.spock", "no_bcast"], "v11_cert:table")
+        self.assertEqual(rows["braf.spock", "braf"], "v11_cert:default")
+        self.assertEqual(rows["chameneos.spock", "four"], "v11_sym:hint")
+        self.assertEqual(rows["simple_regular.spock", "eight"], "-")
+
+
+class Attempts(unittest.TestCase):
+    """One row for each attempt that a run recorded, with what it cost."""
+
+    def test_every_identity_has_its_attempt(self) -> None:
+        found = merge["read_attempts"]()
+        self.assertEqual(set(found), set(CLI))
+        for key, rows in found.items():
+            self.assertEqual([r["status"] for r in rows], [CLI[key]["status"]], key)
+            self.assertTrue(all(int(r["peak_mb"]) > 0 and float(r["cpu_s"]) >= 0 for r in rows), key)
+
+    def attempted(self, key: tuple[str, str], rows: list[dict]) -> None:
+        merge["attempted"](key, CLI[key], CLAIMS.get(key), rows, corpus)
+
+    def test_an_attempt_that_says_something_else_is_rejected(self) -> None:
+        found = merge["read_attempts"]()
+        key = PLAIN
+        (row,) = found[key]
+        self.attempted(key, [row])
+        for column, said in [("status", "refuted"), ("statement", "SourceStatementV11.Claim"), ("engine", "induction"),
+                             ("ordinary", "not asked"), ("commit", "0" * 40), ("assisted", "symbolic.tsv"),
+                             ("omitted", '[["fairness", 1]]'), ("wall_ms", "1")]:
+            with self.subTest(column=column), self.assertRaises(SystemExit):
+                self.attempted(key, [row | {column: said}])
+
+    def test_no_attempt_two_of_one_route_and_two_conclusions_are_rejected(self) -> None:
+        (row,) = merge["read_attempts"]()[PLAIN]
+        earlier = row | dict(status="unverified", reason="resource timeout") | dict.fromkeys(
+            ("statement", "assisted", "ordinary", "wall_ms", "cpu_s", "peak_mb", "host_mb"), "-")
+        second = row | dict(attempt="2")
+        for rows in ([], [row, row], [row, second], [second]):
+            with self.subTest(rows=len(rows)), self.assertRaises(SystemExit):
+                self.attempted(PLAIN, rows)
+        # An earlier attempt that concluded nothing is kept beside the one that did.
+        self.attempted(PLAIN, [earlier, second])
+        for column, said in [("statement", "S"), ("assisted", "symbolic.tsv"), ("ordinary", "agrees"), ("host_mb", "1"),
+                             ("commit", "0" * 40)]:
+            with self.subTest(column=column), self.assertRaises(SystemExit):
+                self.attempted(PLAIN, [earlier | {column: said}, second])
+
+    def test_each_logged_attempt_is_a_row_and_only_the_last_has_the_costs_of_the_run(self) -> None:
+        stage = dict(cpu_s=2.0, processes=1, peak_mb=9)
+        log = dict(route="symbolic", status="unverified", reason="resource timeout", statement="-", proposal=stage,
+                   replay=stage, audit=stage)
+        claim = CLAIMS[PLAIN]
+        run = dict(result=claim["result"], ordinary=claim["ordinary"], commit=claim["commit"], ms=5, cpu_s=3,
+                   peak_mb=7, attempts=[log, log | dict(route="whole", status="verified-full", reason="-")])
+        first, last = merge["attempts_of"](PLAIN, run, False, corpus)
+        self.assertEqual([first[c] for c in ("engine", "route", "reason", "wall_ms", "proposal_cpu_s")],
+                         ["induction", "symbolic", "resource timeout", "-", "2.0"])
+        self.assertEqual([last[c] for c in ("engine", "route", "status", "wall_ms", "peak_mb")],
+                         ["finite", "whole", claim["result"]["status"], "5", "7"])
+
+
+class Logged(unittest.TestCase):
+    """The line that `check.py` logs for an attempt by induction, read back from attempts.tsv. Lean is not run: the
+    proposal and the proof are replaced by ones that end as they can."""
+
+    def logged(self, check: dict, propose: Callable, prove: Callable) -> dict:
+        check["attempt"].__globals__.update(propose=propose, prove=prove)
+        with tempfile.TemporaryDirectory() as tmp:
+            costs = Path(tmp) / "costs.jsonl"
+            with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(costs)):
+                result = check["attempt"](Path("lean"), Path(tmp), dict(graph={}, model="bag", limit=1, consent=False))
+            claim = CLAIMS[PLAIN]
+            run = dict(result=result, ordinary=claim["ordinary"], commit=claim["commit"], ms=5,
+                       attempts=[json.loads(line) for line in costs.read_text().splitlines()])
+            rows = merge["attempts_of"](PLAIN, run, False, corpus)
+            with mock.patch.dict(merge["write_attempts"].__globals__, ATTEMPTS=Path(tmp) / "attempts.tsv"):
+                merge["write_attempts"](rows)
+                (found,) = merge["read_attempts"]().values()
+        self.assertEqual(found, rows)
+        (row,) = found
+        return row
+
+    def test_the_reasons_of_an_attempt_by_induction_are_read_back(self) -> None:
+        check = runpy.run_path(str(HERE.parent / "cli/check.py"))
+        # What a writer says is free text, and the end of it is kept as it is.
+        said = 'no symbolic certificate: unsupported: "x"\tin Next\r\nand a second\rline'
+        limit = "no symbolic certificate: the writer reached its limit of 600 CPU seconds"
+        over = check["OVERSPENT"]
+        # What is raised, whether the writer left a certificate before that, and the reason that is kept.
+        for raised, certificate, reason in (
+                (check["Refusal"](said), False, said),
+                (check["Refusal"](limit), False, limit),
+                (check["Refusal"]("Verify failed"), True, "no symbolic proof: Verify failed"),
+                (check["Refusal"](over), True, f"no symbolic proof: {over}"),
+                (subprocess.TimeoutExpired("lean", 1), True, "no symbolic proof: resource timeout")):
+            with self.subTest(reason=reason):
+                def propose(lean, lib, job: Path, inputs, budget=None) -> None:
+                    (job / "plan.json").write_text(json.dumps(dict(route="symbolic")))
+                    if certificate:
+                        (job / "sym.json").write_text("{}")
+
+                def prove(lean, lib, job: Path, inputs) -> None:
+                    raise raised
+
+                row = self.logged(check, propose, prove)
+                self.assertEqual([row[c] for c in ("engine", "route", "status", "reason")],
+                                 ["induction", "symbolic", "unverified", reason])
+
+
+class Unlogged(unittest.TestCase):
+    """A line of the log that cannot be read or written is reported, and changes no result."""
+
+    PASS = dict(status="verified-full", engine="finite", semantics="v1.1", receipt=dict(statement="S"))
+    REFUSED = dict(status="unverified", reason="Verify failed", scope=None)
+
+    def test_a_log_that_fails_is_reported_and_changes_no_result(self) -> None:
+        check = runpy.run_path(str(HERE.parent / "cli/check.py"))
+
+        def inspect_job(lean, lib, job: Path, inputs) -> dict:
+            return dict(self.PASS)
+
+        for expected in (self.PASS, self.REFUSED):
+            for fault in ("unwritable path", "corrupt plan.json"):
+                def propose(lean, lib, job: Path, inputs, budget=None) -> None:
+                    (job / "plan.json").write_text('{"rou' if fault == "corrupt plan.json" else '{"route": "whole"}')
+
+                def prove(lean, lib, job: Path, inputs) -> None:
+                    if expected is self.REFUSED:
+                        raise check["Refusal"]("Verify failed")
+
+                check["attempt"].__globals__.update(propose=propose, prove=prove, inspect_job=inspect_job)
+                with self.subTest(status=expected["status"], fault=fault), tempfile.TemporaryDirectory() as tmp:
+                    place = Path(tmp) / ("none/costs.jsonl" if fault == "unwritable path" else "costs.jsonl")
+                    out, err = io.StringIO(), io.StringIO()
+                    with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(place)), \
+                            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        result = check["attempt"](Path("lean"), Path(tmp), dict(graph={}, model="bag", limit=1,
+                                                                                consent=False))
+                    self.assertEqual(result, expected)
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertIn("attempt log", err.getvalue())
 
 
 class Record(unittest.TestCase):

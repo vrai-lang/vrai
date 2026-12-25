@@ -32,6 +32,14 @@ New verification features and checks ship behind an experimental flag. They beco
 
 A PR that makes a feature public links both pieces of evidence. Until then, the flag's help text and any docs say it is experimental. Reviewers block a PR that exposes a new check without both.
 
+## Count automatic coverage
+
+Automatic coverage counts only checks driven solely by the requested source and its imports, with no external hints, lookup tables, per-model tuning, or identity-keyed shortcuts, under one policy.
+
+- Source declarations such as `inductive`, `rankings` and `fairness` are inputs. A general heuristic may respond to the structure of a model, never to which model it is. A digest may bind an input or validate a cache.
+- Report hinted, tuned and hand-written proofs as labelled benchmarks, apart from automatic totals. Never edit a corpus source to gain coverage.
+- [The guard](ci/coverage_guard/guard.py) runs on pull requests that touch the automatic route. A pass does not replace the review rule.
+
 ## Graduate proof capabilities through the driver
 
 Users supply models, properties and invariants. Vrai picks and runs a strategy to establish them within documented resource limits. A verification capability (a proof strategy, not an individual lemma) stays experimental until its graduating PR links evidence of all five:

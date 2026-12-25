@@ -21,16 +21,16 @@ spock/specs/cat.spock	odd_boxes	ready	eventually	-
 spock/specs/cat.spock	even_boxes	ready	eventually	-
 spock/specs/cf1s_folklore.spock	four_procs	out	premise => eventually	another property of the request has no rule: premise => always
 spock/specs/chang_roberts.spock	three	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
-spock/specs/coffee_can.spock	hundred_beans	ready	eventually, premise => eventually	-
-spock/specs/coffee_can.spock	thousand_beans	ready	eventually, premise => eventually	-
-spock/specs/coffee_can.spock	three_thousand_beans	ready	eventually, premise => eventually	-
+spock/specs/coffee_can.spock	hundred_beans	steps	eventually, premise => eventually	check.py has no route for step properties, the theorem takes them
+spock/specs/coffee_can.spock	thousand_beans	steps	eventually, premise => eventually	check.py has no route for step properties, the theorem takes them
+spock/specs/coffee_can.spock	three_thousand_beans	steps	eventually, premise => eventually	check.py has no route for step properties, the theorem takes them
 spock/specs/consensus.spock	live	ready	eventually	-
 spock/specs/crdt.spock	mc	out	by hand	constraints
-spock/specs/ddmin.spock	ddmin_monotone	ready	eventually	-
-spock/specs/ddmin.spock	ddmin_stateful	ready	eventually	-
-spock/specs/ddmin.spock	ddmin_dual_minimal	ready	eventually	-
-spock/specs/ddmin.spock	ddmin_tight_budget	ready	eventually	-
-spock/specs/dijkstra_mutex.spock	three	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/ddmin.spock	ddmin_monotone	steps	eventually	check.py has no route for step properties, the theorem takes them
+spock/specs/ddmin.spock	ddmin_stateful	steps	eventually	check.py has no route for step properties, the theorem takes them
+spock/specs/ddmin.spock	ddmin_dual_minimal	steps	eventually	check.py has no route for step properties, the theorem takes them
+spock/specs/ddmin.spock	ddmin_tight_budget	steps	eventually	check.py has no route for step properties, the theorem takes them
+spock/specs/dijkstra_mutex.spock	three	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list; its formulas also bind variables
 spock/specs/dining_philosophers.spock	five	out	by hand	strong fairness
 spock/specs/dining_philosophers_pcal.spock	five	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
 spock/specs/disruptor_mpmc.spock	mpmc_liveliness	out	by hand	constraints
@@ -59,7 +59,7 @@ spock/specs/prisoner.spock	solo	reader	weak-fair, by hand	the reader refuses the
 spock/specs/prisoner.spock	solo_light_unknown	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
 spock/specs/prisoners.spock	four	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
 spock/specs/queens_pluscal.spock	four	out	eventually	an invariant of the request is false
-spock/specs/quicksort.spock	three_values	ready	eventually	-
+spock/specs/quicksort.spock	three_values	skeleton	eventually	the safety writer has no skeleton for a set or a map of integers
 spock/specs/reachable.spock	mc	ready	eventually	-
 spock/specs/readers_writers.spock	three	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
 spock/specs/real_time_hour_clock.spock	mc	out	eventually(always)	persistence, which no rank to a goal proves
@@ -73,7 +73,7 @@ spock/specs/replicated_log.spock	effectively_false_a	out	by hand	constraints
 spock/specs/replicated_log.spock	effectively_false_b	out	by hand	constraints
 spock/specs/scheduling_allocator.spock	three_clients	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
 spock/specs/simple_allocator.spock	three_clients	out	by hand	strong fairness
-spock/specs/single_lane_bridge.spock	two_each_way	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/single_lane_bridge.spock	two_each_way	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list; its formulas also bind variables
 spock/specs/span_tree.spock	five_nodes	ready	eventually	-
 spock/specs/span_tree_test.spock	four_nodes	ready	eventually	-
 spock/specs/sync_termination_detection.spock	seven	out	leads_to	another property of the request has no rule: always(premise => always)
@@ -81,5 +81,5 @@ spock/specs/tcp.spock	two_peers	out	by hand	constraints
 spock/specs/tlcmc.spock	graph_7	out	eventually(always)	persistence, which no rank to a goal proves
 spock/specs/token_ring.spock	six	out	eventually(always)	persistence, which no rank to a goal proves
 spock/specs/yo_yo.spock	five_nodes	out	eventually(always)	persistence, which no rank to a goal proves
-spock/specs/yo_yo_pruning.spock	five_nodes	ready	eventually	-
-spock/specs/yo_yo_pruning.spock	all_graphs	ready	eventually	-
+spock/specs/yo_yo_pruning.spock	five_nodes	skeleton	eventually	the safety writer has no skeleton for a set or a map of integers
+spock/specs/yo_yo_pruning.spock	all_graphs	skeleton	eventually	the safety writer has no skeleton for a set or a map of integers
