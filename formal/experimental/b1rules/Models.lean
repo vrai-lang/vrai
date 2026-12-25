@@ -88,9 +88,4 @@ theorem hour_clock : Translates clock "hc" :=
   translates (by decide +kernel) (loads (by decide +kernel))
     (c := (Machine.produce clock "hc").get (by decide +kernel)) (by rfl')
 
-#print axioms hour_clock
-#print axioms die_hard
-#print axioms die_hard_guard
-#print axioms two_phase_handshake
-#print axioms handshake_guard
 end B1.V1.Actions.Rules.Models

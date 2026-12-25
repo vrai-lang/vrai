@@ -503,7 +503,4 @@ theorem translates {ctx starts} (ok : accepted g m = true)
     Translates g m := ⟨ctx,starts,load,c,made,emitted ok load c⟩
 end
 
-#print axioms linked
-#print axioms emitted
-#print axioms translates
 end B1.V1.Actions.Rules

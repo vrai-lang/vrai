@@ -165,8 +165,4 @@ theorem withFunctions {g : Graph} {c : _root_.Scope.Invocation} {h : Header} {q 
   obtain ⟨clean,w⟩ := world ms true
   exact method coreReads (by intro key n hit; cases hit) ⟨w,rfl⟩ clean.tags clean.constants hit
 
-#print axioms withFunctions
-#print axioms translated
-#print axioms classified
-#print axioms refused
 end B1.V1.Actions.Rules

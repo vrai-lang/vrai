@@ -1,23 +1,27 @@
 # The reusable B1 translation rules (formal/experimental/b1rules) and the models and controls that
 # they are applied to, compiled from source with their axiom audit. Not a gate: gate.yml does not
 # call it and the main ruleset does not require it. A pull request runs it for the proofs and the
-# corpus files that they read, a push to main also for the exporter that writes their graphs.
+# corpus files that they read, a push to main also for the crates of the exporter that writes
+# their graphs.
 name: B1 translation rules
 
 on:
   pull_request:
     paths:
       - .github/workflows/b1-rules.yml
+      - .github/actions/lean/**
       - formal/experimental/b1rules/**
       - formal/experimental/b1provider/**
       - formal/experimental/p2/Scalar*.lean
       - spock/specs/die_hard.spock
       - spock/specs/hour_clock.spock
       - spock/specs/two_phase_handshake.spock
+      - spock/crates/spock_types/examples/surface_ast_dump.rs
   push:
     branches: [main]
     paths:
       - .github/workflows/b1-rules.yml
+      - .github/actions/lean/**
       - formal/experimental/b1rules/**
       - formal/experimental/b1provider/**
       - formal/experimental/p2/Scalar*.lean
@@ -59,6 +63,9 @@ jobs:
         run: |
           "$HOME/.elan/bin/elan" toolchain install leanprover/lean4:v4.37.0
           echo "LEAN=$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean" >> "$GITHUB_ENV"
+      - name: the check refuses what it must
+        working-directory: formal/experimental/b1rules
+        run: just test "$LEAN"
       - name: fetch the commits that hold the pinned sources
         working-directory: formal/experimental/b1provider
         run: jq -r '.[].commit' sources.json | sort -u | xargs git fetch -q --no-tags --depth=1 origin

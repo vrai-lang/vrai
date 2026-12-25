@@ -5,3 +5,7 @@ library out lean jobs="2":
 # Compile and audit the rules. The library is the output of the recipe above.
 check library lean exporter:
     python3 -B check.py "{{library}}" "{{lean}}" "{{exporter}}"
+
+# Show that the check refuses each way in which it could pass and prove less. No library needed.
+test lean:
+    LEAN="{{lean}}" python3 -B test_check.py

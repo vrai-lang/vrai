@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import os
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -16,19 +16,41 @@ sys.path.insert(0, str(HERE.parent / "b1provider"))
 import build  # noqa: E402
 from library import compiler  # noqa: E402
 
-P2 = ("ScalarExtension", "ScalarPair", "ScalarCompile")
-MODULES = (
-    "ActionRules",
-    "RecordRule",
-    "ActionReader",
-    "ScalarReaders",
-    "ProgramRule",
-    "ProducerRule",
-    "Models",
-    "Controls",
-)
-AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
-AUDIT = re.compile(r"'(\S+)' depends on axioms: \[([^\]]*)\]")
+# The modules in the order in which they compile, each with every theorem that is written in it.
+THEOREMS = json.loads((HERE / "theorems.json").read_text(encoding="utf-8"))
+P2: dict[str, list[str]] = THEOREMS["p2"]
+RULES: dict[str, list[str]] = THEOREMS["b1rules"]
+# Names that Lean derives from a definition. Their axioms are audited like all others.
+DERIVED = re.compile(r"\.match_\d+\.|\.eq_def$")
+AXIOMS = ("propext", "Classical.choice", "Quot.sound")
+# It imports the objects as data, so nothing that a module defines or prints can change the answer.
+AUDIT = """import Lean
+open Lean
+def main (args : List String) : IO Unit := do
+  let some cut := args.idxOf? "--" | throw (.userError "usage: axioms -- modules")
+  let allowed := args.take cut |>.map String.toName
+  let modules := args.drop (cut + 1) |>.map String.toName
+  initSearchPath (← findSysroot)
+  let env ← importModules (modules.toArray.map fun m => { module := m }) {}
+  let mut seen : NameSet := {}
+  for module in modules do
+    let some index := env.getModuleIdx? module | throw (.userError s!"no module {module}")
+    let names := env.header.moduleData[index]!.constNames
+    let mut todo := names.toList
+    repeat
+      let name :: rest := todo | break
+      todo := rest
+      if seen.contains name then continue
+      seen := seen.insert name
+      let some info := env.find? name | throw (.userError s!"no constant {name}")
+      if info.isAxiom && !allowed.contains name then
+        throw (.userError s!"{module}: unexpected axiom {name}")
+      todo := info.getUsedConstantsAsSet.toList ++ todo
+    for name in names do
+      let user := (privateToUserName? name).getD name
+      if (env.find? name matches some (.thmInfo _)) && !user.isInternalDetail then
+        IO.println s!"{module} {user}"
+"""
 
 SPECS = ROOT / "spock/specs"
 CALLS = "any { self.bump(), self.bump(), self.flip() }"
@@ -81,16 +103,56 @@ def export(exporter: Path, work: Path) -> None:
         (work / f"{name}.json").write_bytes(graph)
 
 
-def audit(name: str, output: str) -> int:
-    """Every audited theorem uses only Lean's three standard axioms."""
-    found = AUDIT.findall(output)
-    if not found:
-        raise ValueError(f"{name}: no axiom audit")
-    for theorem, axioms in found:
-        extra = {a.strip() for a in axioms.split(",")} - AXIOMS
-        if extra:
-            raise ValueError(f"{theorem}: unexpected axioms {sorted(extra)}")
-    return len(found)
+def run(command: list[str | Path], work: Path, env: dict[str, str]) -> str:
+    """The output of a Lean tool that succeeds and reports nothing on stderr."""
+    done = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True)
+    if done.returncode or done.stderr:
+        raise ValueError(f"{command[-1]} failed\n{done.stdout}{done.stderr}")
+    return done.stdout
+
+
+def check_modules(
+    lean: Path, expected: dict[str, list[str]], work: Path, path: str
+) -> None:
+    """Compile the modules in `work`, replay them in the kernel and audit every constant."""
+    # The two tools without a compiler look for the objects of Lean at LEAN_SYSROOT.
+    env = {"LEAN_PATH": path, "LEAN_SYSROOT": str(lean.parents[1])}
+    flags = ["-j1", "-M4096", "-s65536", "-DwarningAsError=true"]
+    for name in expected:
+        source = f"{name}.lean"
+        # Lean keeps no `example`, so nothing could audit one.
+        if re.search(r"\bexample\b", (work / source).read_text(encoding="utf-8")):
+            raise ValueError(f"{name}: an example is not audited, name it")
+        # A module can turn a warning on, off, or into no error, but a sound one prints nothing.
+        if output := run([lean, *flags, "-o", f"{name}.olean", source], work, env):
+            raise ValueError(f"{name}: unexpected output\n{output}")
+        # A module can also skip the kernel.
+        run([lean.with_name("leanchecker"), name], work, env)
+        print(f"checked {name}", flush=True)
+    (work / "audit.lean").write_text(AUDIT, encoding="utf-8")
+    command = [lean, "--run", "audit.lean", *AXIOMS, "--", *expected]
+    found: dict[str, set[str]] = {name: set() for name in expected}
+    for line in run(command, work, env).splitlines():
+        name, theorem = line.split(" ", 1)
+        if not DERIVED.search(theorem):
+            found[name].add(theorem)
+    for name, theorems in expected.items():
+        if missing_or_new := found[name] ^ set(theorems):
+            missing, new = missing_or_new - found[name], missing_or_new & found[name]
+            raise ValueError(
+                f"{name}: missing {sorted(missing)}, not listed {sorted(new)}"
+            )
+    print(f"audited {sum(map(len, found.values()))} theorems", flush=True)
+
+
+def check_list(folder: Path, names: set[str], library: set[str]) -> None:
+    """Every module of the folder is compiled, and none has a name of the library."""
+    present = {p.relative_to(folder).as_posix() for p in folder.rglob("*.lean")}
+    if present != (listed := {f"{name}.lean" for name in names}):
+        raise ValueError(f"modules not listed or not there: {present ^ listed}")
+    # Lean takes the first match on its path, so a clash can make an import cycle.
+    if clash := names & library:
+        raise ValueError(f"names of the pinned library: {sorted(clash)}")
 
 
 def main() -> None:
@@ -101,37 +163,18 @@ def main() -> None:
     args = parser.parse_args()
     library, lean = args.library.absolute(), args.lean.absolute()
     compiler(lean)
-    pins = {m.stem + ".olean": m.object for m in build.inventory()}
+    modules = build.inventory()
+    check_list(HERE, set(RULES), {m.stem for m in modules})
+    pins = {m.stem + ".olean": m.object for m in modules}
     build.check_tree(library, pins)
-    # Lean takes the first match on its path. A clash makes an import cycle and exhausts memory.
-    if clash := {f"{name}.olean" for name in P2 + MODULES} & pins.keys():
-        raise ValueError(f"names of the pinned library: {sorted(clash)}")
     with TemporaryDirectory(prefix="b1rules-") as scratch:
         work = Path(scratch)
         export(args.exporter.absolute(), work)
-        for name in P2 + MODULES:
-            source = (HERE.parent / "p2" if name in P2 else HERE) / f"{name}.lean"
-            (work / source.name).write_bytes(source.read_bytes())
-            run = subprocess.run(
-                [
-                    lean,
-                    "-j1",
-                    "-M4096",
-                    "-s65536",
-                    "-DwarningAsError=true",
-                    "-o",
-                    f"{name}.olean",
-                    source.name,
-                ],
-                cwd=work,
-                env={**os.environ, "LEAN_PATH": f"{work}:{library}"},
-                capture_output=True,
-                text=True,
-            )
-            if run.returncode:
-                sys.exit(f"{name} failed\n{run.stdout}{run.stderr}")
-            audited = audit(name, run.stdout) if name in MODULES else 0
-            print(f"checked {name}, {audited} audited", flush=True)
+        for folder, names in ((HERE.parent / "p2", P2), (HERE, RULES)):
+            for name in names:
+                source = f"{name}.lean"
+                (work / source).write_bytes((folder / source).read_bytes())
+        check_modules(lean, {**P2, **RULES}, work, f"{work}:{library}")
     build.check_tree(library, pins)
 
 
