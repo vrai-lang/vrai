@@ -49,8 +49,9 @@ def type_bound(last: int) -> str:
 
 
 def expression(last: int) -> str:
-    """The bound is a state variable, so it is known only while the model is evaluated."""
-    return program("Int", last, "0 in (0..=self.x)")
+    """The bound is a state variable, so it is known only while the model is evaluated. A
+    quantifier needs the elements, so it lists the range."""
+    return program("Int", last, "all i in 0..=self.x { i >= 0 }")
 
 
 # The smallest range past the limit goes first. Listing it is slow but small, so a translator
@@ -63,11 +64,13 @@ LONG = {
     "both_ends": program(f"{-MAX - 1}..={MAX}", 0, "true"),
 }
 SHORT = {"type_bound_short": type_bound(99_999), "expression_short": expression(99_999)}
+# Membership is two comparisons with the bounds, so no length of range is too long for it.
+UNLISTED = ("membership_max", program("Int", MAX, "0 in (0..=self.x)"))
 
 
 class RangeLimit(unittest.TestCase):
     def test_a_range_too_long_to_list_gets_an_error_and_no_verdict(self):
-        sources = {FIRST[0]: FIRST[1], **LONG, **SHORT}
+        sources = {FIRST[0]: FIRST[1], **LONG, **SHORT, UNLISTED[0]: UNLISTED[1]}
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
             for name, source in sources.items():
@@ -85,14 +88,18 @@ class RangeLimit(unittest.TestCase):
                 self.assertEqual((got.returncode, got.stdout), (1, ""), f"{name}: {got.stderr}")
                 self.assertIn("has more elements than pipeline lists (16777216)", got.stderr, name)
 
-            for name in SHORT:
+            def safe(name):
                 got = run(name)
                 self.assertEqual(got.returncode, 0, f"{name}: {got.stderr}")
                 self.assertEqual(diff.last_json(got).get("verdict"), "safe", name)
+
+            for name in SHORT:
+                safe(name)
             refused(FIRST[0])
             for name in LONG:
                 with self.subTest(name=name):
                     refused(name)
+            safe(UNLISTED[0])
 
 
 if __name__ == "__main__":
