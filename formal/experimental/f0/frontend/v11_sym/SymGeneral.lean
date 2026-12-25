@@ -36,6 +36,10 @@ structure Place where
   cells : List Nat := []
   /-- Several values were tried on the way here. -/
   chosen : Bool := false
+  /-- This follows the starts, those of a refinement as well. -/
+  opening : Bool := false
+  /-- Only for what is proved of a start: does a case leave no more than a few starts? -/
+  reason : Option (Cube → Bool) := none
   /-- The cases on the way here, by number, each with what takes it back. -/
   asked : List (Nat × Move × (Cube → Cube)) := []
   /-- How many values each number of the arbitrary state has before any case. -/
@@ -217,6 +221,31 @@ def settledBy (T : Tables) (hyps : List Hyp) (c : Cube) : Walk Cube := do
 def leaf : Walk Unit := do
   modify fun t => { t with leaves := t.leaves + 1 }
 
+/-- No more than a few states are left of this one. -/
+def few (c : Cube) (s : Sv) : Bool :=
+  let spans := spansOf c
+  decide (((openCells c s).foldl (fun n i => min (n * sizeOf_ c spans small i) (small + 1)) 1) ≤ small)
+
+/-- The proof that something holds of the start `s`. Its cases are not those of the starts, and `goesThrough` judges them. -/
+def proving {α} (s : Sv) (go : Walk α) : Walk α := withReader (fun p => { p with reason := some (few · s) }) go
+
+/-- What is proved of a start may look at a flag both ways if it asks for the flag. It goes through the starts if it takes
+a number, or a cell with more than two values, value by value, or if a case that it does not ask for leaves only a few. -/
+def goesThrough (x : Ctx) (m : Move) (met : Bool) (ys : List Ctx) : Walk Unit := do
+  let p ← here
+  let some few := p.reason | return
+  if let .split i := m then
+    let before := p.asked.foldl (fun c (_, _, undo) => undo c) x.cube
+    let j := about before i
+    let many := match nth before.doms j with
+      | some (.fin vs) => vs.length > 2 || vs.any (· matches .int _)
+      | _ => true
+    if many then note s!"what is proved of a start goes through the values of cell {j}"
+  let own := match m with
+    | .split _ | .ask _ => !met
+    | _ => false
+  if own && ys.any (few ·.cube) then note "what is proved of a start does not ask for a case that leaves only a few starts"
+
 /-- A form without its constant and its scale, and where the question cuts it: into the numbers up to there and the rest. -/
 def cutOf (a : Atom) : Option (String × Int) :=
   let ts := (a.ts.foldl (init := ([] : List (Nat × Int))) fun ts (b, i) =>
@@ -303,6 +332,7 @@ def cases {α} (x : Ctx) (m : Move) (want : Option Want) (source : Bool) (kids :
   if ys.length != kids.length then lost "another number of cases"
   -- No state gets into a branch that contradicts itself.
   if ys.isEmpty then return ← leaf
+  goesThrough x m met ys
   let id := (← get).fresh
   match met, undo with
   | false, some undo => modify fun t => { t with fresh := id + 1, owed := ⟨id, undo⟩ :: t.owed }
@@ -535,7 +565,10 @@ partial def action (goal : Ctx → Sv → δ → Walk Unit) (fills : Fill δ) (x
       | (k, env', b) :: s => go x s k (v :: env') b t
     | .require e b => match t with
       | .guard g kid =>
-        inner (total .model x m env e g)
+        -- The state is not there yet, so this is about all that the start has picked so far.
+        let picked := Sv.list ((List.range x.cube.doms.length).map .cell)
+        let proof := inner (total .model x m env e g)
+        if p.opening then proving picked proof else proof
         go (x.assume ⟨.model, m, env, e, true⟩) s m env b kid
       | t =>
         seek true x.cube (truth e) (guard := true)
@@ -765,14 +798,9 @@ def skeletonOf (c : Context) (h : Hint) (frames : List Frame) : IO Place :=
   ({ T := tables c.base.prog h, frames, root := h.room, cells := openCells h.room h.shape, what := "the skeleton" }
     : Place).arbitrary (source c h).hyps
 
-/-- No more than a few states are left of this one. -/
-def few (c : Cube) (s : Sv) : Bool :=
-  let spans := spansOf c
-  decide (((openCells c s).foldl (fun n i => min (n * sizeOf_ c spans small i) (small + 1)) 1) ≤ small)
-
 def starting (c : Context) (h : Hint) (i : Nat) (cert : Cert Landing) (subs : Subs Landing) : Walk Unit := do
   action (fun x s t => tree x (fun _ => (.ok () : Sx Unit)) true t fun y l => do
-      landing c h none y s l
+      proving s (landing c h none y s l)
       let _ ← boundsOf y.cube
       if (← here).chosen && few y.cube s then modify fun t => { t with starts := t.starts + 1 })
     (.groups subs) nothing [] budget [] (.call i []) cert
@@ -896,11 +924,11 @@ def seeing (c : Context) (h : Hint) (r : Refined) (t : MapCert) : Walk Unit :=
 
 def opening (i : Nat) (r : Refined) (t : MapCert) : Walk Unit :=
   action (fun x s t' => tree x free true t' fun x d => do
-      let (y, a, _) ← imaged r x s s d.two
+      let (y, a, _) ← proving s (imaged r x s s d.two)
       look false y.cube fun c => lands_ c d.cells t.image.cube t.image.shape a
-      inner (tree y free true d.path fun z ps => do
+      proving s (inner (tree y free true d.path fun z ps => do
         look true z.cube fun c => reaches r { z with cube := c } [] (.call r.init []) ps a
-        ended z)
+        ended z))
       let _ ← boundsOf y.cube
       if (← here).chosen && few y.cube s then modify fun t => { t with starts := t.starts + 1 }
       ended y)
@@ -1053,7 +1081,7 @@ def starting' (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : C
   for (f, i) in frames.zipIdx do
     let (t, _, place) ← deciding T h (← skeletonOf c h []) f s!"{what} frame {i}"
     r := alone place t (r.add s!"{what} frame {i}" t)
-  let t ← run { T, frames, what } (starting c h i cert subs)
+  let t ← run { T, frames, what, opening := true } (starting c h i cert subs)
   r := r.add what t
   if t.starts > 0 then r := { r with reasons := r.reasons.push s!"{what}: {t.starts} starts are tried one by one" }
   return r
@@ -1113,7 +1141,7 @@ def Parts.report (p : Parts) : IO Report := do
     r := alone spec next (r.add s!"image {i}" next)
     r := r.add s!"image start {i}" (← run { T := fun _ => q.table, what := s!"image start {i}" }
       (answering nothing [] (.call q.init []) im.init im.initSubs))
-    let opened ← run { T, what := s!"opened {i}" } (opening p.place q t)
+    let opened ← run { T, what := s!"opened {i}", opening := true } (opening p.place q t)
     r := r.add s!"opened {i}" opened
     if opened.starts > 0 then r := r.say [s!"opened {i}: {opened.starts} starts are tried one by one"]
     let seen ← run { base with what := s!"seen {i}" } (seeing c h q t)

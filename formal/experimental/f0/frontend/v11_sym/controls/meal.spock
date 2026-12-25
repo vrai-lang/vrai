@@ -1,5 +1,5 @@
-// A dish is served, hot or not, and then eaten. The spec only sees whether it is eaten. general.py goes through the dishes of
-// the starts of the refinement.
+// A dish is served, hot or not, and then eaten. The spec only sees whether it is eaten, so what is proved of a start of the
+// refinement needs neither the dish nor the heat. general.py puts cases on both into that proof.
 
 use meal_spec;
 

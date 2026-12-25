@@ -806,6 +806,104 @@ model drawn {
     deadlock = false;
 }
 
+// It starts with either light. The promise asks for the light, though the count alone would do.
+impl Dimmed {
+    action lit() -> Dimmed {
+        let light = one_of({Red, Green});
+        Dimmed { light, count: 0 }
+    }
+}
+
+model dimmed_lit {
+    const MAX = 99;
+    const LOW = 50;
+    init = Dimmed::lit;
+    next = Dimmed::next;
+    invariants = [Dimmed::dim];
+    deadlock = false;
+}
+
+// Things that stay as they are. The models pick some of them at the start, and the promise asks for each light and the place.
+struct Posted {
+    a: Light,
+    b: Light,
+    slot: Slot,
+    turn: Int,
+    gate: Int,
+}
+
+impl Posted {
+    action lights() -> Posted {
+        let a = one_of({Red, Green});
+        let b = one_of({Red, Green});
+        Posted { a, b, slot: Hall, turn: 0, gate: 0 }
+    }
+
+    action place() -> Posted {
+        let slot = one_of({Hall, Loft, Shed});
+        let gate = one_of(0..=99);
+        Posted { a: Red, b: Red, slot, turn: 0, gate }
+    }
+
+    action number() -> Posted {
+        let turn = one_of(0..=9);
+        let gate = one_of(0..=99);
+        Posted { a: Red, b: Red, slot: Hall, turn, gate }
+    }
+
+    action guarded() -> Posted {
+        let slot = one_of({Hall, Loft, Shed});
+        let gate = one_of(0..=99);
+        require slot == Hall || gate <= 99;
+        Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
+    }
+
+    action rest(self) -> Posted {
+        Self { ..self, a: self.a }
+    }
+
+    fn held(self) -> Bool {
+        0 <= self.turn && self.turn <= 9 && 0 <= self.gate && self.gate <= 99 && (self.a == Red || self.gate <= 99)
+            && (self.b == Red || self.gate <= 99) && (self.slot == Hall || self.gate <= 99)
+    }
+}
+
+model posted_lights {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::lights;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_place {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::place;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_number {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::number;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_guarded {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::guarded;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
 // There is one state. The step picks a number and does not keep it.
 struct Idle {
     level: Int,
