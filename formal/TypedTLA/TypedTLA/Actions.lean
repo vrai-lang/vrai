@@ -127,13 +127,16 @@ def evalAction (ρ : ValEnv) : Action → List Val × Bool
       | .ok (.set xs) => evalOneOfList (fun v => evalAction (ρ.extend x v) a) (sortVals xs)
       | _ => ([], true)
 where
-  @[implemented_by evalOneOfListBounded]
   evalOneOfList (f : Val → List Val × Bool) : List Val → List Val × Bool
     | [] => ([], false)
     | v :: vs =>
         let r₁ := f v
         let r₂ := evalOneOfList f vs
         (r₁.1 ++ r₂.1, r₁.2 || r₂.2)
+
+-- Set here, not on the `where` clause: `evalAction`'s text is what the signed claim
+-- `tt.evalAction` quotes. Code compiled from here on, `evalActionM` included, gets the limit.
+attribute [implemented_by evalOneOfListBounded] evalAction.evalOneOfList
 
 theorem evalOneOfList_mem {f : Val → List Val × Bool} {xs : List Val} {w : Val} :
     w ∈ (evalAction.evalOneOfList f xs).1 ↔ ∃ v ∈ xs, w ∈ (f v).1 := by
