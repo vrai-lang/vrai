@@ -170,9 +170,9 @@ def Why.full (cells : List Sv) : Why → Why
   | w => w
 
 /-- The first `n` cells, as terms. -/
-def own : Nat → Nat → List Sv
+def ownCells : Nat → Nat → List Sv
   | _, 0 => []
-  | i, n + 1 => .cell i :: own (i + 1) n
+  | i, n + 1 => .cell i :: ownCells (i + 1) n
 
 /-- The marked cells have the terms of the source. The first cell is `i`. -/
 def Cube.still (c : Cube) : Nat → List Bool → List Sv → Bool
@@ -189,16 +189,19 @@ def reads : List Dom → List Bool → Bool
 
 /-- The frame is about the states of the hint: its pattern is the skeleton, and each of them satisfies its cube. -/
 def Frame.within (h : Hint) (r : Frame) : Bool :=
-  let σ := own 0 h.cube.doms.length
+  let σ := ownCells 0 h.cube.doms.length
   h.cube.seats σ r.cube && h.cube.fits σ r.pat h.shape
+
+/-- A frame that says so is about the states of the hint. -/
+def Frame.placed (h : Hint) (r : Frame) : Bool := !r.whole || r.within h
 
 /-- Why a predicate of the hint holds of a state that shares the marked cells with the source. -/
 def rests (T : Tables) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (still : List Bool) (a : Table × Nat) :
     Why → Bool
   | .same i j [] => match nth x.hyps i, nth frames j with
     | some ⟨tb, n, [old], .call g [.var 0], b⟩, some r =>
-      a.1.same tb && (a.1.same r.table && (Nat.beq a.2 g && (Nat.beq a.2 r.f && (Nat.beq n budget &&
-        (beqBool b true && (reads r.doms still && x.cube.fits (own 0 h.cube.doms.length) h.shape old))))))
+      r.whole && (a.1.same tb && (a.1.same r.table && (Nat.beq a.2 g && (Nat.beq a.2 r.f && (Nat.beq n budget &&
+        (beqBool b true && (reads r.doms still && x.cube.fits (ownCells 0 h.cube.doms.length) h.shape old)))))))
     | _, _ => false
   | w => w.check T frames x a.1 a.2 true s
 
@@ -214,7 +217,7 @@ def land (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) : Lan
   | .rest ls cells still ps =>
     let T := tables c.base.prog h
     allTrue T frames x s (limits c) ls && (x.cube.seats cells h.cube && (x.cube.fits cells h.shape s &&
-      (x.cube.seats (own 0 h.cube.doms.length) h.cube && (x.cube.still 0 still cells &&
+      (x.cube.seats (ownCells 0 h.cube.doms.length) h.cube && (x.cube.still 0 still cells &&
         zipAll (rests T h frames x s still) h.preds ps))))
   -- A start and a step without step constraints have no such answer.
   | .cross .. | .bar .. => false
@@ -229,26 +232,26 @@ def lands (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (t :
 
 /-- What the checks below take for granted of the frames. Both parts are checked once for a proof. -/
 def Framed (T : Tables) (h : Hint) (frames : List Frame) : Prop :=
-  ∀ r ∈ frames, Frame.decides T r = true ∧ Frame.within h r = true
+  ∀ r ∈ frames, Frame.decides T r = true ∧ Frame.placed h r = true
 
-theorem own_at {ρ} : ∀ {n k i}, i < n → assign (own k n) ρ i = ρ (k + i)
+theorem ownCells_at {ρ} : ∀ {n k i}, i < n → assign (ownCells k n) ρ i = ρ (k + i)
   | 0, _, _, h => by omega
   | _ + 1, _, 0, _ => rfl
   | n + 1, k, i + 1, h => by
-    have := own_at (ρ := ρ) (n := n) (k := k + 1) (i := i) (by omega)
-    simp only [assign, own, nth] at this ⊢
+    have := ownCells_at (ρ := ρ) (n := n) (k := k + 1) (i := i) (by omega)
+    simp only [assign, ownCells, nth] at this ⊢
     rw [this]
     congr 1
     omega
 
-theorem own_past : ∀ {n k i}, n ≤ i → nth (own k n) i = none
+theorem ownCells_past : ∀ {n k i}, n ≤ i → nth (ownCells k n) i = none
   | 0, _, _, _ => rfl
   | _ + 1, _, 0, h => by omega
-  | n + 1, k, i + 1, h => own_past (n := n) (k := k + 1) (i := i) (by omega)
+  | n + 1, k, i + 1, h => ownCells_past (n := n) (k := k + 1) (i := i) (by omega)
 
-theorem own_length : ∀ {n k}, (own k n).length = n
+theorem ownCells_length : ∀ {n k}, (ownCells k n).length = n
   | 0, _ => rfl
-  | n + 1, k => by simp only [own, List.length_cons, own_length]
+  | n + 1, k => by simp only [ownCells, List.length_cons, ownCells_length]
 
 theorem zipAll_length {α β} {f : α → β → Bool} : ∀ {as bs}, zipAll f as bs = true → as.length = bs.length
   | [], [], _ => rfl
@@ -285,20 +288,20 @@ theorem still_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ds bs ss k}, c.still
 
 theorem rests_sound {T : Tables} {h : Hint} {frames x s cells still a w ρ} (all : Framed T h frames) (v : x.Valid T ρ)
     (seats : x.cube.seats cells h.cube = true) (fits : x.cube.fits cells h.shape s = true)
-    (source : x.cube.seats (own 0 h.cube.doms.length) h.cube = true) (same : x.cube.still 0 still cells = true)
+    (source : x.cube.seats (ownCells 0 h.cube.doms.length) h.cube = true) (same : x.cube.still 0 still cells = true)
     (ok : rests T h frames x s still a w = true) : Tests T a.1 a.2 true (s.inst ρ) := by
   unfold rests at ok
   split at ok
   · split at ok
     · rename_i i j tb n old g b r e k
       simp only [Bool.and_eq_true] at ok
-      obtain ⟨t1, t2, f1, f2, n1, b1, read, old_⟩ := ok
+      obtain ⟨whole, t1, t2, f1, f2, n1, b1, read, old_⟩ := ok
       cases table_same t1
       cases Nat.eq_of_beq_eq_true f1
       cases Nat.eq_of_beq_eq_true n1
       cases beqBool_iff.mp b1
       obtain ⟨decides, within⟩ := all r (nth_mem k)
-      simp only [Frame.within, Bool.and_eq_true] at within
+      simp only [Frame.placed, whole, Bool.not_true, Bool.false_or, Frame.within, Bool.and_eq_true] at within
       obtain ⟨inside, pat⟩ := within
       have before : Tests T a.1 a.2 true (old.inst ρ) := tests_iff.mpr (v.hyps _ (nth_mem e))
       -- Both states as assignments of the hint's cells, and then as those of the frame's.
@@ -307,18 +310,18 @@ theorem rests_sound {T : Tables} {h : Hint} {frames x s cells still a w ρ} (all
       have size : r.doms.length = h.cube.doms.length := by
         have := inside
         simp only [Cube.seats, Bool.and_eq_true] at this
-        exact (zipAll_length this.1).trans own_length
-      have agree : Agree r.cube (assign (own 0 h.cube.doms.length) (assign (own 0 h.cube.doms.length) ρ))
-          (assign (own 0 h.cube.doms.length) (assign cells ρ)) := by
+        exact (zipAll_length this.1).trans ownCells_length
+      have agree : Agree r.cube (assign (ownCells 0 h.cube.doms.length) (assign (ownCells 0 h.cube.doms.length) ρ))
+          (assign (ownCells 0 h.cube.doms.length) (assign cells ρ)) := by
         intro i ne
         by_cases le : i < h.cube.doms.length
-        · rw [own_at le, own_at le, Nat.zero_add, own_at le, Nat.zero_add]
+        · rw [ownCells_at le, ownCells_at le, Nat.zero_add, ownCells_at le, Nat.zero_add]
           obtain ⟨d, at_⟩ : ∃ d, nth r.doms i = some d := by
             rw [nth_get, List.getElem?_eq_getElem (size ▸ le)]
             exact ⟨_, rfl⟩
           have := still_sound v.sat same read at_ fun any => ne (at_.trans (congrArg some any))
           rw [this, Nat.zero_add]
-        · simp only [assign, own_past (Nat.le_of_not_lt le)]
+        · simp only [assign, ownCells_past (Nat.le_of_not_lt le)]
       have one := frame_sound decides (seats_sound sat₁ inside) (seats_sound sat₂ inside) agree
       rw [fits_sound sat₁ pat, fits_sound sat₂ pat, fits_sound v.sat old_, fits_sound v.sat fits, ← table_same t2,
         ← Nat.eq_of_beq_eq_true f2] at one
@@ -883,7 +886,7 @@ theorem decided_all {T : Tables} : ∀ {rs}, decided T rs 0 rs.length = true →
     | tail _ m => exact decided_all h.2 _ m
 
 theorem framed_all {T : Tables} {h : Hint} {rs} (all : decided T rs 0 rs.length = true)
-    (within : rs.all (Frame.within h) = true) : Framed T h rs :=
+    (within : rs.all (Frame.placed h) = true) : Framed T h rs :=
   fun r m => ⟨decided_all all r m, List.all_eq_true.mp within r m⟩
 
 /-- Every branch of action `i` enters the invariant. Of the certificates that fill its holes,
@@ -896,7 +899,7 @@ def startRun (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Ce
 /-- Both. `subs` are the certificates for the holes of `cert`. -/
 def startCheck (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : Cert Landing)
     (pick : List Pick) (subs : Subs Landing := []) : Bool :=
-  startRest c i pick && (decided (tables c.base.prog h) frames 0 frames.length && (frames.all (Frame.within h) &&
+  startRest c i pick && (decided (tables c.base.prog h) frames 0 frames.length && (frames.all (Frame.placed h) &&
     startRun c h i frames cert subs 0 subs.length 0 (longest subs)))
 
 theorem startRun_groups {c h i frames cert subs a b d p q} (l : startRun c h i frames cert subs a b p q = true)
@@ -910,7 +913,7 @@ theorem startRun_parts {c h i frames cert subs a b p q r}
 theorem startCheck_of {c h i frames cert pick subs n m k} (rest : startRest c i pick = true)
     (all : decided (tables c.base.prog h) frames 0 k = true) (run : startRun c h i frames cert subs 0 n 0 m = true)
     (sizes : (Nat.beq frames.length k && (Nat.beq subs.length n && (Nat.beq (longest subs) m &&
-      frames.all (Frame.within h)))) = true) :
+      frames.all (Frame.placed h)))) = true) :
     startCheck c h i frames cert pick subs = true := by
   simp only [Bool.and_eq_true] at sizes
   obtain ⟨a, b, d, within⟩ := sizes
