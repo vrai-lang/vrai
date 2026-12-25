@@ -3481,15 +3481,24 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
         if names:
             known = {g.__name__: g for g in [*groups, *last]}
             groups, last = [known[n] for n in names if known[n] in groups], [known[n] for n in names if known[n] in last]
+        failed = []
+
         def whole(group: Callable[[], None]) -> None:
-            group()
-            print("group passed:", group.__name__, flush=True)
+            try:
+                group()
+            except BaseException:
+                import traceback
+                failed.append(group.__name__)
+                print(f"GROUP FAILED: {group.__name__}\n{traceback.format_exc()}", flush=True)
+            else:
+                print("group passed:", group.__name__, flush=True)
 
         with ThreadPoolExecutor(5) as pool:
             for group in [pool.submit(whole, g) for g in groups]:
                 group.result()
         for group in last:
             whole(group)
+    assert not failed, failed
     print("all controls passed" if not names else f"passed: {' '.join(names)}")
 
 
