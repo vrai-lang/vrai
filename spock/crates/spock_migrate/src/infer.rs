@@ -367,6 +367,8 @@ struct Solver {
     /// Value vs Set<Value> pairs unified during inference (e.g. `temp` in DijkstraMutex holding
     /// both `Proc` and `Set<Proc>` -> synthesized `Ty::Sum`).
     value_set_clashes: Vec<(Ty, Ty)>,
+    /// Membership tests (tested value, set) met while neither side had a type.
+    pending_memberships: Vec<(Ty, Ty)>,
 }
 
 impl Solver {
@@ -377,6 +379,7 @@ impl Solver {
             pass: 0,
             struct_clashes: Vec::new(),
             value_set_clashes: Vec::new(),
+            pending_memberships: Vec::new(),
         }
     }
 
@@ -1006,6 +1009,7 @@ pub fn infer_module(module: &TlaModule, cfg: &TlcConfig) -> TypeEnv {
                 &mut solver,
             );
         }
+        settle_memberships(&env, &mut solver, pass == 4);
         // After pass 0: if two distinct `Ty::Struct`s sharing a tag field (`type`/`kind`/`tag`/
         // `mtype`) were unified (e.g. `[type |-> "tok", q |-> 0, color |-> "black"]` &
         // `[type |-> "pl"]` in EWD998PCal), synthesize a `Ty::TaggedEnum` and re-infer cleanly!
@@ -1091,6 +1095,7 @@ pub fn infer_module(module: &TlaModule, cfg: &TlcConfig) -> TypeEnv {
                 env.vars.iter().map(|(k, v)| (k.clone(), solver.resolve(v))).collect();
             env.vars = saved_vars.clone();
             solver.subst = saved_subst.clone();
+            solver.pending_memberships.clear();
             // If a new struct sentinel was synthesized (e.g. `top == [top |-> "top"]` for
             // `S` in LockHS), refresh any `env.vars` holding `Ty::Struct(base_sn)` (or a
             // removed sentinel struct!) to a fresh var so pass 1 upgrades `s` -> `Option<S>`.
@@ -2938,6 +2943,74 @@ fn is_bounded_int_set(ty: &Ty, env: &TypeEnv) -> bool {
     matches!(element, Ty::Range { .. } | Ty::Nat)
 }
 
+/// Types a membership test without ever bounding the tested value: an integer range or `Nat` says
+/// that it is an integer, never which one. Returns `false` while both sides are still unknown,
+/// because linking them then would hand a range found later to the value.
+fn constrain_membership(value: &Ty, set: &Ty, env: &TypeEnv, solver: &mut Solver) -> bool {
+    let set_now = solver.resolve(set);
+    // A value that may also be a sentinel is tested as what it holds otherwise.
+    let scalar = match solver.resolve(value) {
+        Ty::Option(inner) => *inner,
+        other => other,
+    };
+    if is_bounded_int_set(&set_now, env)
+        && matches!(scalar, Ty::Var(_) | Ty::Int | Ty::Nat | Ty::Range { .. } | Ty::Alias(_))
+    {
+        solver.unify(&scalar, &Ty::Int);
+        return true;
+    }
+    let element_unknown = match &set_now {
+        Ty::Var(_) => true,
+        Ty::Set(element) => matches!(element.as_ref(), Ty::Var(_)),
+        _ => false,
+    };
+    // A tuple, record or set on either side already says what shape the other has.
+    if element_unknown && matches!(scalar, Ty::Var(_)) {
+        return false;
+    }
+    solver.unify(set, &Ty::Set(Box::new(value.clone())));
+    true
+}
+
+/// Settles the membership tests that waited for a type. With `last`, no more definitions will be
+/// read, so a test whose sides are still unknown links them.
+fn settle_memberships(env: &TypeEnv, solver: &mut Solver, last: bool) {
+    loop {
+        let mut waiting = std::mem::take(&mut solver.pending_memberships);
+        let before = waiting.len();
+        waiting.retain(|(value, set)| !constrain_membership(value, set, env, solver));
+        let stuck = waiting.len() == before;
+        if stuck && last && !waiting.is_empty() {
+            let (value, set) = waiting.remove(0);
+            solver.unify(&set, &Ty::Set(Box::new(value)));
+        }
+        let done = waiting.is_empty() || stuck && !last;
+        solver.pending_memberships = waiting;
+        if done {
+            return;
+        }
+    }
+}
+
+/// The shape a membership test shows, without its integer bounds: `owner \in SUBSET Seats` says
+/// that `owner` is a set of integers, not which ones it may hold.
+fn without_bounds(ty: Ty, env: &TypeEnv) -> Ty {
+    let strip = |t: Box<Ty>| Box::new(without_bounds(*t, env));
+    match ty {
+        Ty::Range { .. } | Ty::Nat => Ty::Int,
+        Ty::Alias(ref name)
+            if matches!(env.aliases.get(name), Some(Ty::Range { .. } | Ty::Nat)) =>
+        {
+            Ty::Int
+        }
+        Ty::Set(t) => Ty::Set(strip(t)),
+        Ty::Seq(t) => Ty::Seq(strip(t)),
+        Ty::Option(t) => Ty::Option(strip(t)),
+        Ty::Map(key, value) => Ty::Map(strip(key), strip(value)),
+        other => other,
+    }
+}
+
 type RawOpSigs = HashMap<String, (Vec<(String, Ty)>, Ty)>;
 
 fn infer_expr(
@@ -3176,27 +3249,18 @@ fn infer_expr(
                         if !matches!(rich, Ty::Var(_) | Ty::Range { .. } | Ty::Nat)
                             && !is_int_range_alias
                         {
-                            let u = solver.unify(&lt, &rich);
+                            let u = solver.unify(&lt, &without_bounds(rich, env));
                             env.vars.insert(v.clone(), u);
                             return Ty::Bool;
                         }
                     }
-                    // Testing a value against an integer range or `Nat` must not bound it, whether
-                    // this test or the value's definition is inferred first: unifying the element
-                    // types would hand the range to the state variable, parameter or `LET` name
-                    // being tested. It is only an integer.
-                    // A constant is the exception: `ASSUME N \in Nat` does say what `N` is.
-                    if is_bounded_int_set(&solver.resolve(&rt), env)
-                        && !matches!(&lhs.kind, ExprKind::Ident(c) if !locals.contains_key(c) && env.consts.contains_key(c))
-                        && matches!(
-                            solver.resolve(&lt),
-                            Ty::Var(_) | Ty::Int | Ty::Nat | Ty::Range { .. } | Ty::Alias(_)
-                        )
+                    // A constant takes its type from the test: `ASSUME N \in Nat` says what `N` is.
+                    if matches!(&lhs.kind, ExprKind::Ident(c) if !locals.contains_key(c) && env.consts.contains_key(c))
                     {
-                        solver.unify(&lt, &Ty::Int);
-                        return Ty::Bool;
+                        solver.unify(&rt, &Ty::Set(Box::new(lt)));
+                    } else if !constrain_membership(&lt, &rt, env, solver) {
+                        solver.pending_memberships.push((lt, rt));
                     }
-                    solver.unify(&rt, &Ty::Set(Box::new(lt)));
                     Ty::Bool
                 }
                 InfixOp::SetMinus => {

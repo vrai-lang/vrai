@@ -6,6 +6,7 @@
     python3 -B hosted.py library HOME                  build the proof library (and the writer) under HOME
     python3 -B hosted.py shard BINARY HOME OUT I       run share I, one model after the other
     python3 -B hosted.py summary FOUND OUT             join the shards under FOUND and compare them with coverage.tsv
+    python3 -B hosted.py record FOUND                  write cli/corpus.tsv and claims.jsonl from a whole baseline
 
 The rows are run and judged by cli/corpus.py, and their columns of the ledger are computed by merge.py. RUN is
 `baseline`, or `baseline` and some file::model names, which is a trial and no baseline.
@@ -13,6 +14,7 @@ The rows are run and judged by cli/corpus.py, and their columns of the ledger ar
 import csv
 import json
 import os
+import re
 import resource
 import runpy
 import shlex
@@ -175,7 +177,11 @@ def library(home: Path) -> None:
 def row(binary: Path, out: Path, key: Key) -> dict[str, Any]:
     """One model, in a process of its own so that the peak and the CPU time are its own."""
     module = corpus(binary, out)
+    # check.py writes a line here for each attempt that it makes, with its costs.
+    log = out / f"attempts-{os.getpid()}.jsonl"
+    os.environ["SPOCK_SOURCE_COSTS"] = str(log)
     found = module["invoke"](key, Path(os.environ["HOME"]), "hosted")
+    found["attempts"] = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
     found["peak_mb"] = round(used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10))
     found["cpu_s"] = round(used.ru_utime + used.ru_stime, 1)
@@ -283,7 +289,8 @@ def summary(run: str, found: Path, out: Path) -> int:
     differing = [r for r in rows if r["differs"] != "-"]
     if differing:
         lines += ["", "| identity | hosted | ledger | reason | peak MB | differs |", "|---|---|---|---|---:|---|"]
-        lines += ["| " + " | ".join(str(x).replace("|", "/")[:200] for x in (
+        # A reason can have several lines, and a row of the table has one.
+        lines += ["| " + " | ".join(" ".join(str(x).replace("|", "/").splitlines())[:200] for x in (
             named((r["entry"], r["model"])), r["status"], r["ledger_cli"], r["reason"], r["peak_mb"], r["differs"])) + " |"
             for r in differing]
     if extra:
@@ -294,6 +301,33 @@ def summary(run: str, found: Path, out: Path) -> int:
     for x in bad:
         print(f"differs: {x}")
     return int(bool(bad))
+
+
+def record(found: Path) -> None:
+    """Write corpus.tsv and claims.jsonl from a whole baseline: every identity once, run, and of one commit."""
+    module, keys = corpus(Path("-"), Path("-")), list(ledger())
+    runs = {}
+    for path in sorted(found.rglob("row-*.json")):
+        one = json.loads(path.read_text())
+        key = (one["entry"], one["model"])
+        if key in runs or key not in keys:
+            raise SystemExit(f"a result that was not asked for, or a second one: {named(key)}")
+        runs[key] = one
+    if missing := [named(k) for k in keys if k not in runs or "error" in runs[k]]:
+        raise SystemExit(f"no result for {' '.join(missing)}")
+    commits = {run.get("commit", "") for run in runs.values()}
+    if len(commits) != 1 or not re.fullmatch(r"[0-9a-f]{40}", next(iter(commits))):
+        raise SystemExit(f"the rows are not of one commit: {sorted(commits)}")
+    with (CLI / "corpus.tsv").open("w") as f:
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+        writer.writerow(module["COLUMNS"])
+        writer.writerows(module["cells"](key, runs[key], "-") for key in keys)
+    listed = merge["hinted"](next(iter(commits)))
+    claims = {key: merge["claim"](key, run, run["commit"], listed) for key, run in runs.items()
+              if run["result"]["status"] != "unverified"}
+    merge["write_claims"](claims, keys)
+    merge["write_attempts"]([row for key in keys for row in merge["attempts_of"](
+        key, runs[key], key in listed, module)])
 
 
 def main() -> None:
@@ -312,6 +346,8 @@ def main() -> None:
     elif command == "row":
         binary, out, entry, model, place = args
         Path(place).write_text(json.dumps(row(Path(binary), Path(out), (entry, model))))
+    elif command == "record":
+        record(Path(args[0]).resolve())
     elif command == "summary":
         raise SystemExit(summary(os.environ["RUN"], Path(args[0]), Path(args[1])))
     else:

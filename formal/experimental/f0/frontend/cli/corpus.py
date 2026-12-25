@@ -61,19 +61,167 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     assert record == dict(experimental=True, unsigned=True, model=model)
     status = result["status"]
     assert proc.returncode == EXIT[status]
-    if status == "unverified":
-        assert result["reason"] and set(result) == {"status", "scope", "reason"}
-    elif stateless(result):
-        # A claim about assumptions is about no state, so it has no scope, no trace and no engine.
-        assert result["semantics"] == "v1.1" and result["assumptions"]
-        assert set(result) - {"failure"} == {"status", "semantics", "assumptions", "omitted", "receipt"}
-        assert result["receipt"]["statement"] == "AssumeStatementV11.Claim"
-    else:
-        assert (result["engine"], result["semantics"]) in (
-            ("finite", "v1.1"), ("induction", "v1.1"))
+    shaped(result)
     row = dict(entry=entry, model=model, ms=ms, result=result)
     print(mode, entry, model, ms, status, result.get("reason", ""), flush=True)
     return row
+
+
+def shaped(result: dict) -> None:
+    """What every result has, by its status. Any other status is none."""
+    status = result["status"]
+    assert status in EXIT, result
+    if status == "unverified":
+        assert result["reason"] and set(result) == {"status", "scope", "reason"}, result
+        return
+    evidenced(result)
+    if stateless(result):
+        # A claim about assumptions is about no state, so it has no scope, no trace and no engine.
+        assert result["semantics"] == "v1.1", result
+        assert isinstance(result["assumptions"], list) and result["assumptions"], result
+        assert set(result) - {"failure"} == {"status", "semantics", "assumptions", "omitted", "receipt"}, result
+        statement(result, "AssumeStatementV11.Claim")
+    else:
+        assert (result["engine"], result["semantics"]) in (("finite", "v1.1"), ("induction", "v1.1")), result
+        assert result.keys() <= {"status", "engine", "semantics", "receipt", "scope", "failure", "states"} | PARTS.keys()
+        assert ("states" in result) == (status == "refuted") and ("scope" in result) == (status != "verified-full"), result
+        if "scope" in result:
+            scope = result["scope"]
+            assert isinstance(scope, dict) and set(scope) == {"omitted", "constraints", "pending"}, result
+        parts(result)
+
+
+def statement(result: dict, name: str) -> str:
+    """The receipt of a claim, which names its statement and the request that it answers."""
+    receipt = result.get("receipt")
+    assert isinstance(receipt, dict) and set(receipt) == {"request", "statement"}, ("no receipt", result)
+    assert re.fullmatch(r"[0-9a-f]{64}", str(receipt["request"])), ("no request digest", result)
+    assert receipt["statement"] == name, ("another statement", result)
+    return receipt["request"]
+
+
+def lists(value: object, keys: set[str]) -> bool:
+    return isinstance(value, dict) and set(value) == keys and all(isinstance(v, list) for v in value.values())
+
+
+# Every part that a claim with states can have beside them, and what it looks like. An empty one says nothing.
+PARTS = {
+    "step_properties": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
+    and count(v["position"]) and isinstance(v["names"], list),
+    "refinements": lambda v: isinstance(v, list) and bool(v),
+    "temporal": lambda v: isinstance(v, dict),
+    "past": lambda v: isinstance(v, dict),
+    "fair": lambda v: isinstance(v, dict),
+    "behavior": lambda v: isinstance(v, dict),
+    "handlers": lambda v: isinstance(v, list) and bool(v)
+    and all(isinstance(h, dict) and set(h) == {"effect", "handler", "position"} for h in v),
+    "generics": lambda v: lists(v, {"copies", "idle"}) and bool(v["copies"] or v["idle"]),
+    "imports": lambda v: lists(v, {"copies", "items", "origins"}) and bool(v["items"]),
+    "symmetry": lambda v: isinstance(v, dict) and {"position", "type"} <= set(v) <= {"position", "type", "states"},
+    "ranking": lambda v: isinstance(v, dict)
+    and set(v) == {"fairness", "helper", "index", "position", "properties", "property"},
+}
+
+# `Statement.shape` in Report.lean: of each group a claim has one part at least, and beside those only the others.
+SHAPES = {
+    "SourceStatementV11.Claim": ([], []),
+    "StepStatementV11.Claim": ([["step_properties"]], []),
+    "RefineStatementV11.Claim": ([["refinements"]], ["step_properties"]),
+    "TemporalStatementV11.Claim": ([["temporal"]], ["step_properties", "refinements"]),
+    "PastStatementV11.Claim": ([["past"]], ["step_properties", "refinements"]),
+    "FairRefineStatementV11.Claim": ([["fair"], ["refinements"]], ["step_properties", "temporal"]),
+    "BehaviorStatementV11.Claim": ([["behavior"]], ["step_properties", "refinements"]),
+    "ComposeStatementV11.Claim": ([["handlers", "generics"]], ["step_properties", "refinements"]),
+    "ComposeStatementV11.ImportClaim": ([["imports"]], ["handlers", "generics", "step_properties", "refinements"]),
+    "PlacedBehaviorStatementV11.Claim": (
+        [["behavior"], ["handlers", "generics", "imports"]], ["step_properties", "refinements"]),
+    "OrbitStatementV11.Claim": ([["symmetry"]], []),
+    "RankingStatementV11.Claim": ([["ranking"]], []),
+}
+
+
+def parts(result: dict) -> None:
+    """The statement of a claim with states, and that it has the parts of that statement and no other."""
+    receipt = result.get("receipt")
+    named = receipt.get("statement") if isinstance(receipt, dict) else None
+    assert named in SHAPES, ("no statement", result)
+    request = statement(result, named)
+    groups, others = SHAPES[named]
+    present = result.keys() & PARTS.keys()
+    assert all(present & set(group) for group in groups), ("a part of the statement is missing", result)
+    assert present <= {*others, *(part for group in groups for part in group)}, ("a part that it cannot have", result)
+    assert all(PARTS[name](result[name]) for name in present), ("a part that says nothing", result)
+    for name in present & {"temporal", "past", "fair", "behavior"}:
+        assert result[name].get("request") == request, ("evidence of another request", result)
+
+
+def count(value: object) -> bool:
+    return type(value) is int and value >= 0
+
+
+# How a claim with states can fail: what is named beside the way, if anything, and the part of the claim that has to
+# carry it. A state needs the trace alone. `fairnessFalse` is not here: no claim of a failing clause is accepted.
+FAILURES = {
+    "deadlock": (None, None),
+    "stepFault": (None, None),
+    "predicateFalse": ({"slot"}, None),
+    "predicateFault": ({"slot"}, None),
+    "stepPropertyFalse": ({"slot"}, "step_properties"),
+    "stepPropertyFault": ({"slot"}, "step_properties"),
+    "refinementStart": ({"position", "index"}, "refinements"),
+    "refinementStep": ({"position", "index"}, "refinements"),
+    "propertyFalse": ({"position", "index"}, "temporal"),
+}
+
+
+def way(failure: object) -> str:
+    """The one way in which this says that a claim fails. Two ways at once are none."""
+    if isinstance(failure, str):
+        assert failure in FAILURES and FAILURES[failure][0] is None, ("no such failure", failure)
+        return failure
+    assert isinstance(failure, dict) and len(failure) == 1, ("not one failure", failure)
+    (name, value), = failure.items()
+    keys = FAILURES.get(name, (None, None))[0]
+    assert keys and isinstance(value, dict) and set(value) == keys and all(map(count, value.values())), (
+        "no such failure", failure)
+    return name
+
+
+def evidenced(result: dict) -> None:
+    """Hold the status of a claim and what it says fails to the parts that carry that. Anything else is rejected."""
+    status, blocks = result["status"], [result[n] for n in ("temporal", "past", "behavior") if n in result]
+    if status == "assumptions-refuted":
+        failure = result.get("failure")
+        assert isinstance(failure, dict) and len(failure) == 1 and set(failure) <= {"false", "undefined"}, result
+        assert all(count(at) and at < len(result["assumptions"]) for at in failure.values()), ("not assumed", result)
+        return
+    if status != "refuted":
+        assert status in (*VERIFIED, "assumptions-checked") and "failure" not in result, ("no verdict", result)
+        assert not any("lasso" in block for block in blocks), ("a loop that fails nothing", result)
+        return
+    name = way(result.get("failure"))
+    assert result["engine"] == "finite" and count(result.get("states")) and result["states"] > 0, (
+        "a refutation without a replayed trace", result)
+    part = FAILURES[name][1]
+    if part == "step_properties":
+        steps = result.get(part)
+        assert isinstance(steps, dict) and result["failure"][name]["slot"] < len(steps.get("names", [])), (
+            "no such step property", result)
+    elif part == "refinements":
+        # `requests` holds the one that it names to its evidence.
+        assert result.get(part), ("no requests", result)
+    if name != "propertyFalse":
+        assert not any("lasso" in block for block in blocks), ("a loop that fails nothing", result)
+        return
+    assert len(blocks) == 1 and isinstance(blocks[0], dict), ("no properties", result)
+    entries, lasso = blocks[0].get("properties"), blocks[0].get("lasso")
+    assert isinstance(entries, list), ("no properties", result)
+    decided = [e for e in entries if e.get("open") is False]
+    assert [dict(position=e.get("position"), index=e.get("index")) for e in decided] == [result["failure"][name]] and (
+        readable(decided[0])), ("the failure is of no property", result)
+    assert isinstance(lasso, dict) and set(lasso) == {"back", "states"}, ("no loop", result)
+    assert lasso["back"] is None or count(lasso["back"]) and lasso["back"] < result["states"], ("no loop", result)
+    assert isinstance(lasso["states"], list) and len(lasso["states"]) == result["states"], ("no loop", result)
 
 
 def cold(key: Key) -> dict:
@@ -104,9 +252,10 @@ def settings(text: str) -> tuple[list[list], list[list]]:
     return [[name, pos] for pos, name in sorted(omitted)], pending
 
 
-def expected(key: Key) -> dict | None:
-    """What the proof ledger concludes: status, omitted settings, constraints, failure, states."""
-    row = CURRENT[key]
+def expected(key: Key, row: dict[str, str] | None = None) -> dict | None:
+    """What the proof ledger concludes: status, omitted settings, constraints, failure, states. `row` is the one of
+    a ledger that is being written, in place of the one that is there."""
+    row = row or CURRENT[key]
     if row["outcome"] not in ("safe", "violation"):
         return None
     failure = None
@@ -145,20 +294,34 @@ def property_failure(result: dict) -> dict | None:
 
 
 def about_properties(result: dict) -> dict:
-    """The block of a claim that decides a property: `temporal`, or `behavior` if one reading of the fairness
-    decides the properties and the requests."""
-    return result["behavior"] if "behavior" in result else result["temporal"]
+    """The block of a claim that decides a property: `temporal`, `past` if it decides one of the past or a deadline, or
+    `behavior` if one reading of the fairness decides the properties and the requests."""
+    return next(result[name] for name in ("behavior", "past", "temporal") if name in result)
+
+
+def readable(entry: dict) -> bool:
+    """Whether a decided property is one that its reader judges. The one of the past and of deadlines takes what the older
+    one has no meaning for."""
+    asks, standing = entry.get("asks"), entry["standing"]
+    if asks is None:
+        return standing == "selected"
+    timed = isinstance(asks, dict) and set(asks) == {"within"} and type(asks["within"]) is int
+    return (asks == "past" or timed) and isinstance(standing, dict) and set(standing) == {"unsupported"}
 
 
 def temporal(want: dict, result: dict) -> dict:
     """The same for a claim that decides a property. Both settings are open as long as one property is, and the
     fairness as long as a request is or a clause of it is without an instance, too."""
     said = about_properties(result)
+    # A proof about the past or a deadline lists every state. It is never a general one.
+    if "past" in result:
+        assert result["engine"] == "finite" and not {"temporal", "behavior", "fair"} & result.keys(), result
     entries, failed = said["properties"], property_failure(result)
     position = next(pos for name, pos in want["omitted"] if name == "properties")
     assert [(e["position"], e["index"]) for e in entries] == [(position, i) for i in range(len(entries))], (want, result)
     decided = [e for e in entries if not e["open"]]
-    assert decided and all(e["standing"] == "selected" for e in decided), result
+    assert decided and all(readable(e) for e in decided), result
+    assert "past" not in result or any(e["asks"] is not None for e in decided), result
     assert (failed is None) == (result["status"] != "refuted") == ("lasso" not in said), result
     if failed is not None:
         assert [dict(position=e["position"], index=e["index"]) for e in decided] == [failed], result
@@ -180,7 +343,7 @@ def reduced(want: dict, result: dict) -> dict:
 
 
 # Such a claim is about the states alone.
-NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "fair", "behavior", "ranking"}
+NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "past", "fair", "behavior", "ranking"}
 
 
 def ranked(want: dict, result: dict) -> dict:
@@ -309,7 +472,7 @@ def widened(want: dict, result: dict) -> dict:
     `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None and not {"refinements", "temporal", "behavior", "symmetry", "ranking"} & result.keys():
+    if steps is None and not {"refinements", "temporal", "past", "behavior", "symmetry", "ranking"} & result.keys():
         return want
     if steps is not None:
         setting = ["step_properties", steps["position"]]
@@ -317,7 +480,7 @@ def widened(want: dict, result: dict) -> dict:
         want = dict(want, omitted=[entry for entry in want["omitted"] if entry != setting])
     if "refinements" in result:
         want = judged(want, result)
-    if "temporal" in result or any(not e["open"] for e in result.get("behavior", {}).get("properties", [])):
+    if {"temporal", "past"} & result.keys() or any(not e["open"] for e in result.get("behavior", {}).get("properties", [])):
         want = temporal(want, result)
     if "symmetry" in result:
         want = reduced(want, result)
@@ -346,12 +509,13 @@ def refused(result: dict) -> bool:
     return result["status"] == "unverified" and result["reason"].startswith("engine refused: ")
 
 
-def parity(key: Key, result: dict) -> None:
+def parity(key: Key, result: dict, row: dict[str, str] | None = None) -> None:
     """A conclusion must be the ledger's conclusion. Where it has none, `stock` still judges it."""
     if result["status"] == "unverified":
         return
+    evidenced(result)
     requests(result)
-    want = expected(key)
+    want = expected(key, row)
     if not want:
         return
     want = widened(want, result)
@@ -524,7 +688,10 @@ def compared(keys: list[Key]) -> dict[Key, dict]:
     runs = read_run("some", set(keys))
     asked = [key for key in keys if runs[key]["result"]["status"] != "unverified" or refused(runs[key]["result"])]
     with ThreadPoolExecutor(6) as pool:
-        print("ordinary check", Counter(pool.map(lambda key: stock(key, runs[key]["result"]), asked)))
+        verdicts = list(pool.map(lambda key: stock(key, runs[key]["result"]), asked))
+    for key, verdict in zip(asked, verdicts):
+        runs[key]["ordinary"] = verdict
+    print("ordinary check", Counter(verdicts))
     print("compared", len(runs), "models", Counter(r["result"]["status"] for r in runs.values()))
     return runs
 
@@ -542,6 +709,16 @@ def update(runs: dict[Key, dict]) -> None:
         for row in rows:
             key = (row[0], row[1])
             writer.writerow(cells(key, runs[key], "-") if key in runs else row)
+    # merge.py counts a conclusion only with its result, so the evidence moves with the rows.
+    merge = runpy.run_path(str(check.HERE.parent / "ledger/merge.py"))
+    claims = merge["read_claims"]()
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    listed = merge["hinted"](commit)
+    for key, run in runs.items():
+        claims.pop(key, None)
+        if run["result"]["status"] != "unverified":
+            claims[key] = merge["claim"](key, run, commit, listed)
+    merge["write_claims"](claims, list(ALL))
     print("replaced", len(runs), "of", len(rows), "rows")
 
 
@@ -606,7 +783,8 @@ def report() -> None:
         "pending, " + (e["standing"] if isinstance(e["standing"], str) else "unsupported") if e["open"] else
         "fails" if map_failure(r) else "holds" for r, e in maps))
     asked = [(row["result"], e) for row in runs.values()
-             for e in (row["result"].get("behavior") or row["result"].get("temporal", {})).get("properties", [])]
+             for e in (about_properties(row["result"]) if {"behavior", "past", "temporal"} & row["result"].keys() else {}).get(
+                 "properties", [])]
     print("properties", len(asked), Counter(
         "open" if e["open"] else "fails" if property_failure(r) else "holds" for r, e in asked))
     counts, reasons = Counter(), Counter()

@@ -1,0 +1,120 @@
+// A control for ../check_controls.py, about leads-to. A customer comes and goes forever, and is served each time. Nobody has to come,
+// so no `eventually` holds here. Each model below `holds` is broken in one place.
+
+type Phase = | Away | Waiting | Served
+
+struct State {
+    ahead: 0..4,
+    phase: Phase,
+}
+
+impl State {
+    action init() -> State {
+        State { ahead: 0, phase: Away }
+    }
+
+    action come(self) -> State {
+        require self.phase == Away;
+        any ahead: 0..4 {
+            State { ahead, phase: Waiting }
+        }
+    }
+
+    action serve(self) -> State {
+        require self.phase == Waiting;
+        if self.ahead == 0 {
+            Self { ..self, phase: Served }
+        } else {
+            Self { ..self, ahead: self.ahead - 1 }
+        }
+    }
+
+    action go(self) -> State {
+        require self.phase == Served;
+        Self { ..self, phase: Away }
+    }
+
+    action step(self) -> State {
+        any { self.come(), self.serve(), self.go() }
+    }
+
+    action raising_step(self) -> State {
+        any {
+            self.step(),
+            {
+                require self.phase == Waiting && self.ahead == 1;
+                Self { ..self, ahead: 3 }
+            },
+        }
+    }
+
+    action escaping_step(self) -> State {
+        any {
+            self.step(),
+            {
+                require self.phase == Waiting;
+                Self { ..self, phase: Away }
+            },
+        }
+    }
+
+    action halting(self) -> State {
+        require self.ahead != 2;
+        self.serve()
+    }
+
+    action halting_step(self) -> State {
+        any { self.come(), self.halting(), self.go() }
+    }
+
+    fn fine(self) -> Bool {
+        true
+    }
+
+    fn waits(self) -> Bool {
+        self.phase == Waiting
+    }
+
+    fn served() -> Temporal {
+        leads_to(State::waits, fn(s: State) { s.phase == Served })
+    }
+
+    // The proposal, with `waits` as the region.
+    fn rank(self) -> Int {
+        self.ahead
+    }
+}
+
+model holds {
+    init = State::init;
+    next = State::step;
+    invariants = [State::fine];
+    properties = [State::served];
+    fairness = [weakly_fair(State::serve)];
+    deadlock = false;
+}
+
+// No fairness: the customer may wait forever.
+model unfair {
+    ..holds;
+    fairness = [];
+}
+
+// Somebody pushes in and raises the rank.
+model raising {
+    ..holds;
+    next = State::raising_step;
+}
+
+// The customer gives up, and that is no service.
+model escaping {
+    ..holds;
+    next = State::escaping_step;
+}
+
+// The fair action is not enabled with two ahead.
+model blocked {
+    ..holds;
+    next = State::halting_step;
+    fairness = [weakly_fair(State::halting)];
+}

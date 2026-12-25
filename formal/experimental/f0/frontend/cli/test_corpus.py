@@ -322,6 +322,63 @@ class OneReading(Judging):
                      failure=dict(propertyFalse=dict(position=5, index=1)))
 
 
+LEASED = ("spock/examples/lease_deadline.spock", "two_changes")
+UNSIGNED = ("spock/examples/signed_release.spock", "unsigned_release")
+DUE = dict(position=2, index=0, standing=dict(unsupported="temporal formula at 857"), asks=dict(within=2), open=False)
+# A deadline that holds, and a property of the past that fails. `expect` is no evidence, so it stays open.
+DEADLINE = dict(engine="finite", semantics="v1.1", status="verified-full",
+                past=dict(request="4d" * 32, properties=[DUE]))
+MISSED = dict(engine="finite", semantics="v1.1", status="refuted", states=3, failure=dict(propertyFalse=dict(position=3, index=0)),
+              scope=dict(omitted=[["expect", 4]], constraints=[], pending=[]),
+              past=dict(request="4d" * 32, lasso=dict(states=[0, 1, 2], back=None),
+                        properties=[DUE | dict(position=3, asks="past")]))
+
+
+class Remembered(Judging):
+    """A claim about the past or a deadline. The proof lists every state, so its engine is `finite` and no other."""
+
+    def refused(self, key: tuple[str, str], result: dict, **changed: object) -> None:
+        with self.assertRaises(AssertionError):
+            self.judge(key, result, **changed)
+
+    def test_it_closes_the_properties(self) -> None:
+        self.judge(LEASED, DEADLINE)
+        self.judge(UNSIGNED, MISSED)
+
+    def test_it_is_finite(self) -> None:
+        self.refused(LEASED, DEADLINE, engine="induction")
+        self.refused(UNSIGNED, MISSED, engine="induction")
+
+    def test_a_full_claim_without_it_is_rejected(self) -> None:
+        self.refused(LEASED, DEADLINE, past=None)
+
+    def test_each_property_has_the_standing_of_its_reader(self) -> None:
+        for entry in (dict(open=True), dict(asks=None), dict(asks="future"), dict(asks=dict(within="2")),
+                      dict(standing="selected"), dict(asks=None, standing="selected")):
+            with self.subTest(entry=entry):
+                self.refused(LEASED, DEADLINE, past=DEADLINE["past"] | dict(properties=[DUE | entry]))
+
+    def test_an_open_one_beside_it_is_not_full(self) -> None:
+        both = DEADLINE["past"] | dict(properties=[DUE, DUE | dict(index=1, open=True)])
+        self.refused(LEASED, DEADLINE, past=both)
+        self.judge(LEASED, DEADLINE, past=both, status="verified-projected",
+                   scope=dict(omitted=[["properties", 2]], constraints=[], pending=[]))
+
+    def test_it_has_the_receipt_and_the_parts_of_its_statement(self) -> None:
+        receipt = dict(request="4d" * 32, statement="PastStatementV11.Claim")
+        for claim in (DEADLINE, MISSED):
+            corpus["shaped"](claim | dict(receipt=receipt))
+            for edit in (dict(receipt=dict(receipt, statement="TemporalStatementV11.Claim")),
+                         dict(receipt=dict(receipt, request="0" * 64)), dict(temporal=claim["past"]), dict(engine="symbolic")):
+                with self.subTest(edit=edit), self.assertRaises(AssertionError):
+                    corpus["shaped"](claim | dict(receipt=receipt) | edit)
+
+    def test_a_failure_comes_with_its_behavior(self) -> None:
+        self.refused(UNSIGNED, MISSED, past={k: v for k, v in MISSED["past"].items() if k != "lasso"})
+        self.refused(UNSIGNED, MISSED, states=4)
+        self.refused(UNSIGNED, MISSED, scope=dict(omitted=[], constraints=[], pending=[]))
+
+
 class Symmetry(Judging):
     def refused(self, key: tuple[str, str], result: dict, **changed: object) -> None:
         with self.assertRaises(AssertionError):
@@ -386,6 +443,82 @@ class Assumptions(unittest.TestCase):
                         dict(symmetry=dict(position=0, type="T", states=1)), dict(engine="finite")]:
             with self.subTest(changed), self.assertRaises(AssertionError):
                 self.read(**changed)
+
+
+# What each way of failing takes, written out apart from corpus.py: the part of the claim that has to carry it. None
+# needs no part. A claim that fails in no way says nothing under "failure". Anything else is rejected.
+NEEDS = {
+    "deadlock": None, "stepFault": None, "predicateFalse": None, "predicateFault": None,
+    "stepPropertyFalse": "step_properties", "stepPropertyFault": "step_properties",
+    "propertyFalse": "temporal", "refinementStep": "refinements",
+}
+AT = dict(position=3, index=0)
+SAID = {name: name for name in ("deadlock", "stepFault")} | {
+    name: {name: dict(slot=0)} for name in ("predicateFalse", "predicateFault", "stepPropertyFalse",
+                                            "stepPropertyFault")} | {
+    name: {name: AT} for name in ("propertyFalse", "refinementStep")}
+# Ways of saying that something fails that are none of these.
+NOT_SAID = [None, {}, "bogus", [], "predicateFalse", dict(fairnessFalse=AT), dict(predicateFalse={}),
+            dict(predicateFalse=dict(slot=-1)), dict(predicateFalse=dict(slot=True)),
+            dict(stepPropertyFalse=dict(slot=999)), dict(propertyFalse=dict(position=3, index=1)),
+            dict(predicateFalse=dict(slot=0), propertyFalse=AT), dict(stepPropertyFalse=dict(slot=0), bogus=1)]
+PARTS = ("step_properties", "temporal", "refinements")
+
+
+def carried(part: str, failed: str | None) -> object:
+    """A part as it is beside this failure. A request stays open where something else fails."""
+    if part == "step_properties":
+        return dict(position=1, names=["kept"])
+    if part == "temporal":
+        held = dict(AT, open=False, standing="selected")
+        return dict(request="4d" * 32, properties=[held]) | (
+            dict(lasso=dict(back=0, states=[{}])) if failed == "propertyFalse" else {})
+    return [dict(AT, open=failed is not None and not failed.startswith("refinement"), standing="selected")]
+
+
+class Evidence(unittest.TestCase):
+    """Which claims `parity` accepts of a model that the ledger has no outcome for, so nothing else judges it."""
+
+    def test_only_a_failure_with_the_part_that_carries_it_is_accepted(self) -> None:
+        key = next(k for k in corpus["CURRENT"] if not corpus["expected"](k))
+        failures = [(None, None)] + [(name, said) for name, said in SAID.items()] + [("bogus", x) for x in NOT_SAID]
+        wrong = []
+        for status, (name, said), size, engine, states in itertools.product(
+                ("verified-full", "verified-projected", "refuted", "new"), failures, range(4),
+                ("finite", "induction"), (1, 0, None)):
+            for parts in itertools.combinations(PARTS, size):
+                result = dict(engine=engine, status=status) | {p: carried(p, name) for p in parts}
+                if status == "refuted" or name is not None:
+                    result["failure"] = said
+                if states is not None:
+                    result["states"] = states
+                # A refinement failure decides a request, and a request without one needs no replay.
+                need = NEEDS.get(name)
+                listed = (status.startswith("verified") and name is None and "failure" not in result
+                          or status == "refuted" and name in NEEDS and engine == "finite" and states == 1
+                          and (need is None or need in parts))
+                try:
+                    corpus["parity"](key, result)
+                    accepted = True
+                except AssertionError:
+                    accepted = False
+                if accepted != listed:
+                    wrong.append((status, said, parts, engine, states, accepted))
+        self.assertEqual(wrong[:5], [], f"{len(wrong)} combinations judged wrongly")
+
+
+class Shapes(unittest.TestCase):
+    """corpus.SHAPES is a copy of `Statement.shape` in Report.lean, as review_v11/index.json is. That one is held to the
+    binary, so this one is held to it."""
+
+    def test_the_parts_of_each_statement_are_those_of_the_review_index(self) -> None:
+        index = json.loads((HERE.parent / "review_v11/index.json").read_text())["statements"]
+        listed = {name: ([sorted(group) for group in row["parts"]["needs"]], sorted(row["parts"]["may"]))
+                  for name, row in index.items()}
+        # A claim about assumptions has no states and no parts, and `shaped` judges it apart.
+        here = {name: ([sorted(group) for group in needs], sorted(may))
+                for name, (needs, may) in (corpus["SHAPES"] | {"AssumeStatementV11.Claim": ([], [])}).items()}
+        self.assertEqual(here, listed)
 
 
 class Optimized(unittest.TestCase):

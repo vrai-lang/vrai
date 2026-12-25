@@ -6,7 +6,7 @@ exercise binary dump:
 exercise-some binary dump +groups:
     python3 -B exercise.py {{quote(binary)}} {{quote(dump)}} {{groups}}
 
-# Four claims from the binary to the audit (smoke.py), as f0-smoke.yml runs them on main. It restores symbolic.tsv.
+# Four claims from the binary to the audit (smoke.py), as f0-smoke.yml runs them on main.
 smoke binary:
     python3 -B smoke.py "{{binary}}"
 

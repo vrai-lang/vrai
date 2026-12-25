@@ -3,6 +3,7 @@ import V11RefineSearch
 import V11TemporalSearch
 import V11FairRefineSearch
 import V11BehaviorSearch
+import V11PastSearch
 import V11OrbitSearch
 import V11Hint
 import V11AssumeHint
@@ -45,16 +46,22 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
   -- way of a normal form.
   let fair := p.fair.isSome
   let behavior := p.behavior.isSome
-  let judged := p.temporal.isSome || fair || behavior
+  let judged := p.temporal.isSome || p.past.isSome || fair || behavior
   let composed := (← Report.composed).isSome
   let holding := if p.failure.isSome then [] else
     (((p.temporal.map (·.properties)).or (p.behavior.map (·.properties))).getD []).filterMap fun e => if e.left then none else some (F0.V11.occurrenceKey e.at_)
+  -- A claim about the past has both kinds of property in one list.
+  let said := if p.failure.isSome then [] else ((p.past.map (·.properties)).getD []).filter (!·.entry.left)
+  let places := fun (es : List Report.Recalled) => es.map (F0.V11.occurrenceKey ·.entry.at_)
+  let holding := holding ++ places (said.filter (·.asks.isNone))
+  let recalled := places (said.filter (·.asks.isSome))
   let keeping := if p.failure.isSome then [] else
     (((p.fair.map (·.owed)).or (p.behavior.map (·.owed))).getD []).filterMap fun (k, o, left) =>
       if left || !o.judged then none else some (F0.V11.occurrenceKey k)
   let plan : List (String × Json) := [("semantics",p.semantics), ("safe",p.failure.isNone),
     ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome || judged || composed),
     ("maps",p.refinements.isSome || judged || composed), ("temporal",p.temporal.isSome), ("holding",toJson holding),
+    ("past",p.past.isSome), ("recalled",toJson recalled),
     ("fair",fair), ("behavior",behavior), ("keeping",toJson keeping),
     ("composed",composed), ("imported",p.imports.isSome), ("ranking",p.ranking.isSome), ("states",p.states), ("ms",ms)]
   write "plan.json" (.mkObj (plan ++ more))
@@ -88,6 +95,8 @@ structure Subject where
   generics : Option Report.Generics := none
   /-- What the claim says of the properties, if it decides one. Then `steps` and `maps` are there too. -/
   judged : Option Report.Judged := none
+  /-- The same if it decides one about the past or a deadline. Then `judged` is none. -/
+  recalling : Option Report.Recalling := none
   /-- The same of the requests whose specs state a fairness. Then `steps` and `maps` are there too. -/
   fair : Option Report.Fairly := none
   /-- The same by the one reading of the fairness, for a source whose claim goes by that. Then the two before are none. -/
@@ -99,6 +108,7 @@ def Subject.listing (s : Subject) : Option F0.V11.Listing := s.steps.bind (·.se
 
 /-- What a claim with this outcome covers. -/
 def Subject.scope (s : Subject) (failure : Option Report.Fault) : Report.Scope :=
+  if let (some (_, asked), some r) := (s.maps, s.recalling) then Report.scopeP s.plan s.filters asked r else
   match s.maps, s.behaving, s.fair, s.judged with
   | none, _, _, _ => Report.scope s.plan s.filters s.steps.isSome
   | some (_, asked), some b, _, _ => Report.scopeB s.plan s.filters asked b
@@ -108,13 +118,14 @@ def Subject.scope (s : Subject) (failure : Option Report.Fault) : Report.Scope :
 
 def Subject.packet (s : Subject) (failure : Option Report.Fault) (states : Nat) : IO Report.Packet := do
   let temporal ← s.judged.mapM (Report.temporal · s.lasso)
+  let past ← s.recalling.mapM (Report.past · s.lasso)
   let asked := s.maps.map (·.2)
   let fair ← s.fair.mapM (Report.fair · (asked.getD []) s.lasso)
   let behavior ← s.behaving.mapM (Report.behavior · (asked.getD []) s.lasso)
   let decided := (s.fair.map (·.out)).or (s.behaving.map (·.out.below))
   return { receipt := ⟨"",""⟩, model := s.model, semantics := "v1.1", strategy := "replay", scope := s.scope failure,
            handlers := s.handlers, generics := s.generics, steps := s.listing,
-           refinements := Report.refinements asked failure decided, temporal, fair, imports := ← Report.imports, behavior,
+           refinements := Report.refinements asked failure decided, temporal, past, fair, imports := ← Report.imports, behavior,
            failure, states }
 
 /-- Milliseconds to look at `all` states, going by some of them. None if one of those is not
@@ -144,7 +155,7 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
   let route := Report.route .replay packet.scope s.steps.isSome cert.failure.isSome n (s.fair.isSome || s.behaving.isSome)
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
-  | .whole | .spans | .spansC | .edge | .map | .lasso | .clause | .orbit | .symbolic => finish []
+  | .whole | .spans | .spansC | .edge | .map | .lasso | .miss | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
     let depth := depthFor n ms
     -- One slice needs no process of its own for its hints.
@@ -173,6 +184,13 @@ def certifyLasso (s : Subject) (k : Occurrence) (l : Loop V) : IO Bool := do
   let .ok named := F0.V11.lassoReport s.graph s.model l | return false
   write "lasso.json" (forPlaces s "properties" [(k,[("lasso",l.toJson)])])
   finish (← { s with lasso := some named }.packet (some (.property k)) l.states.length) 0 [("route",toJson Report.Route.lasso.name)]
+  return true
+
+/-- The same for a property of the past or a deadline, with the place where it fails. -/
+def certifyMiss (s : Subject) (k : Occurrence) (l : Loop V) (x : F0.V11.Miss) : IO Bool := do
+  let .ok named := F0.V11.lassoReport s.graph s.model l | return false
+  write "miss.json" (forPlaces s "properties" [(k,[("broken",F0.V11.missJson l x)])])
+  finish (← { s with lasso := some named }.packet (some (.property k)) l.states.length) 0 [("route",toJson Report.Route.miss.name)]
   return true
 
 /-- The same for a clause of the fairness that a request asks for. -/
@@ -305,10 +323,31 @@ def explore (s : Subject) (limit : Nat) : Found :=
     about, and `scope` lists them as omitted if there are none. `asked` has every request of `refines` if it is
     about those, and else `scope` leaves all of them open. -/
 def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (asked : Option (List Obligation))
-    (a : Report.Attempt) (ranking : Option Report.Ranks := none) : IO Unit := do
-  finish { receipt := ⟨"",""⟩, model := a.model, semantics := "v1.1", strategy := "symbolic", scope, handlers := none,
+    (model : String) (ranking : Option Report.Ranks := none) : IO Unit := do
+  finish { receipt := ⟨"",""⟩, model, semantics := "v1.1", strategy := "symbolic", scope, handlers := none,
            generics := none, steps, refinements := Report.refinements asked none, ranking, failure := none, states := 0 } 0
-    [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name)]
+    [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name),
+     -- Where the writers find what the claim is about, by its place in the model.
+     ("edges",toJson (steps.map (·.position))), ("requests",toJson ((asked.bind (·.head?)).map (·.request.at_.position))),
+     ("rank",toJson (ranking.map (·.source.index)))]
+
+/-- The claim of a proof by induction, which the source alone decides and the audit reads from it again: one ranking if
+    there is one that can be read, and else the states, the step properties, and the requests if all can be judged. -/
+def induct (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
+    (listing : Option F0.V11.Listing) : IO Unit := do
+  if let some r := Report.ranks plan model then
+    let scope := Report.scopeK plan filters r
+    settle scope
+    return ← symbolic scope none none model (some r)
+  let asked := if plan.pending.isEmpty then none else
+    match F0.V11.placed g model .finite with
+    | .ok xs => if Report.judgeable (xs.map (·.1)) then some (xs.map (·.1)) else none
+    | .error _ => none
+  let scope := match asked with
+    | some os => Report.scopeOf plan filters os none
+    | none => Report.scope plan filters listing.isSome
+  settle scope
+  symbolic scope listing asked model
 
 /-- What a search in Lean with the requests ends with. If one of them has no verdict on a state or a step,
     the states and the step properties may still fail later. No claim calls the model safe then, not even
@@ -505,6 +544,62 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
   certify s ⟨model,none,states⟩ ms
   return true
 
+/-- The most histories that a proof about the past is searched for. Each is compared with those before it. -/
+def histories : Nat := 4096
+
+/-- A claim that decides a property of the past or a deadline, if there is one to be had: a behavior on which the first
+    of them fails, or a proof for each that holds, with the older properties that hold as well. As in `decided` only one
+    that the engine has the same word for is attempted. The reader takes no fairness of the model, so none has to go on.
+    False leaves the job to the older claims, which leave these open. -/
+def remembered (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
+    (found : Json) : IO Bool := do
+  let .ok c := F0.V11.readP g model | return false
+  if c.judged.isEmpty then return false
+  let .ok asked := F0.V11.placed g model .finite | return false
+  let answers := ((said found).map (·.answers)).getD []
+  unless answers.length == c.older.standings.length do return false
+  let places := (c.older.standings.map (·.1)).zip answers
+  let word := fun (k : Occurrence) => ((places.find? fun x => decide (x.1 = k)).map (·.2)).getD ""
+  let steps := c.older.refined.steps
+  let s : Subject := { graph := g, model, plan, filters, context := steps.context, steps := some steps,
+                       maps := some (c.older.refined,asked.map (·.1)) }
+  let claim := fun (out : PastStatementV11.Outcome) =>
+    { s with recalling := some ⟨c.older.standings,c.judged.map (·.brief),out⟩ : Subject }
+  let states := match F0.V11.Hint.engineStates g model found with
+    | .ok vs => if vs.length > replayable then [] else vs
+    | .error _ => []
+  if states.isEmpty || states.length > searchable then return false
+  for j in c.judged do
+    unless word j.at_ == "fails" do continue
+    if let .broken l x := F0.V11.Search.judgeP c states histories j then
+      if ← certifyMiss (claim (.refuted j.at_ l)) j.at_ l x then return true
+  -- An older one that fails has a claim of its own.
+  if c.older.judged.any (word ·.at_ == "fails") then return false
+  let mut kept : List (Occurrence × Json) := []
+  for j in c.judged do
+    unless word j.at_ == "holds" do continue
+    match F0.V11.Search.judgeP c states histories j with
+    | .kept x => kept := kept ++ [(j.at_,x.toJson)]
+    | .broken l x => return ← certifyMiss (claim (.refuted j.at_ l)) j.at_ l x
+    | _ => pure ()
+  if kept.isEmpty then return false
+  let some ms ← sample s states.toArray | return false
+  let mut proofs : List (Occurrence × Json) := []
+  let ways := F0.V11.Search.waysOf c.older states
+  for j in c.older.judged do
+    unless word j.at_ == "holds" do continue
+    if let .holds p := F0.V11.Search.judge c.older states ways j then
+      if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
+  if !proofs.isEmpty then
+    write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
+  write "past.json" (forPlaces s "properties" (kept.map fun (k, x) => (k,[("kept",x)])))
+  let s := claim (.holds (proofs.map (·.1)) (kept.map (·.1)))
+  -- A search tree must be in order. Slots work in any order.
+  let states := if Report.route .replay (s.scope none) true false states.length == .whole
+    then (states.toArray.qsort fun v w => v.cmp w == .lt).toList else states
+  certify s ⟨model,none,states⟩ ms
+  return true
+
 /-- A model with what the claim is about beside its states. -/
 def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
     (steps : StepContext) : IO Subject := do
@@ -629,7 +724,6 @@ def propose : IO Unit := do
   let some limit := (← IO.FS.readFile "limit").toNat? | throw (IO.userError "missing budget")
   let hint ← IO.ofExcept (Json.parse (← IO.FS.readFile "hint.json"))
   let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
-  let attempt ← Report.attempt
   let listing := (F0.V11.listing plan model).toOption.join
   let sets := listing.isSome
   -- A claim has to be about the steps if the model sets step properties or `refines`.
@@ -657,40 +751,20 @@ def propose : IO Unit := do
   | _, _ => settle (← least g model plan filters sets words fair)
   -- A job that ends without an outcome still says what it was about. It has decided no request.
   write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
-  -- `readC` lists every start. A symbolic proof must not need that, so it is chosen before. A
-  -- trace is worth it: a violation comes before any proof of safety.
-  if let some a := attempt then
-    if hint.isNull && !rewritten && Report.eligible model filters attempt then
-      if (found.getObjVal? "trace").isOk then
-        let s ← match F0.V11.readS g model with
-          | .ok steps => some <$> subject g model plan filters steps
-          | .error _ => pure ((F0.V11.readC g model).toOption.map fun c =>
-              ({ graph := g, model, plan, filters, context := c, steps := none } : Subject))
-        if let some s := s then
-          if let .ok proposal ← engine s "engine.json" then return ← proposal.certify s
-      if let some k := a.ranks then
-        let settings ← IO.ofExcept (F0.V11.rankingsOf plan model)
-        let source ← IO.ofExcept (F0.V11.rankSource plan model settings k)
-        let scope := Report.scopeK plan filters ⟨settings,source⟩
-        settle scope
-        return ← symbolic scope none none a (some ⟨settings,source⟩)
-      let steps := if a.judges then listing else none
-      -- Requests are about the steps, so a claim that has them cannot leave the step properties out.
-      let asked ← if a.maps && !plan.pending.isEmpty && steps.isSome == sets then
-          match F0.V11.placed g model .finite with
-          | .ok xs => pure (some (xs.map (·.1)))
-          | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
-        else pure none
-      let scope := match asked with
-        | some os => Report.scopeOf plan filters os none
-        | none => Report.scope plan filters steps.isSome
-      settle scope
-      return ← symbolic scope steps asked a
+  -- Past the cap there is one attempt at a proof by induction, by the same rule and with the same settings for every
+  -- model. `readS` and `readC` list every start, which it must not need. Only a behavior on which a property fails
+  -- goes before it, as everywhere.
+  let past := hint.isNull && !rewritten && Report.eligible filters && (found.getObjVal? "large").isOk
+  if past && broad.isNone && !words then return ← induct g model plan filters listing
+  -- The engine says if it has a word on the past or a deadline. A claim about fair requests has no place for those.
+  if words && !fair && broad.isNone && (found.getObjVal? "past").isOk then
+    if ← remembered g model plan filters found then return
   if let some lists := broad then
     if let .ok steps := F0.V11.readS g model then
       if ← decidedBroadly (← subject g model plan filters steps) lists found then return
   else if words || fair then
     if ← decided g model plan filters found then return
+  if past then return ← induct g model plan filters listing
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>

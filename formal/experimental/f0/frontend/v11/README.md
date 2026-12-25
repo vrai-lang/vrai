@@ -19,6 +19,9 @@ v1.0 outcomes are unchanged, and each has a proof that the two versions agree.
 20 of them are for models with constraints, one with a step constraint, and 5 rest on a trace that
 the Rust engine proposed and the kernel replayed.
 
+The three models of `fp_drift_vs_rational` were run again once the reader had floats, and their rows are replaced. The
+table and the text around it are of the run before that, which refused them.
+
 Of the other 93, 59 only load, 6 exhaust Lean's memory or stack while loading,
 and 28 are refused, two of those because reading them passed the time limit.
 None of these has a verdict. `barriers::six` and the two `dijkstra_mutex`

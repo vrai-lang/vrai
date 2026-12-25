@@ -1,0 +1,77 @@
+// A control for ../controls.py. Two marks close in on each other, and `hum` is somebody else, who changes the state forever.
+// The rank is the difference that the guard of `close` compares.
+
+struct State {
+    low: 0..=5,
+    high: 0..=5,
+    noise: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any low: 0..=5, high: 0..=5 {
+            require low <= high;
+            State { low, high, noise: false }
+        }
+    }
+
+    action close(self) -> State {
+        require self.low < self.high;
+        any {
+            Self { ..self, low: self.low + 1 },
+            Self { ..self, high: self.high - 1 },
+        }
+    }
+
+    action hum(self) -> State {
+        Self { ..self, noise: !self.noise }
+    }
+
+    action step(self) -> State {
+        any { self.close(), self.hum() }
+    }
+
+    action raising_step(self) -> State {
+        any {
+            self.step(),
+            {
+                require 0 < self.low && self.low < self.high;
+                Self { ..self, low: self.low - 1 }
+            },
+        }
+    }
+
+    fn ordered(self) -> Bool {
+        self.low <= self.high
+    }
+
+    fn meet() -> Temporal {
+        eventually(fn(s: State) { s.low == s.high })
+    }
+}
+
+model holds {
+    init = State::init;
+    next = State::step;
+    invariants = [State::ordered];
+    properties = [State::meet];
+    fairness = [weakly_fair(State::close)];
+}
+
+// No fairness at all.
+model unfair {
+    ..holds;
+    fairness = [];
+}
+
+// Only the action that helps nobody is fair.
+model elsewhere {
+    ..holds;
+    fairness = [weakly_fair(State::hum)];
+}
+
+// A step moves a mark back.
+model raising {
+    ..holds;
+    next = State::raising_step;
+}

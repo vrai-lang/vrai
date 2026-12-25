@@ -298,6 +298,10 @@ Rechecking the shared signature with #440's `BodyLimits.roots` at
 `4b075aec` passed all nine constraint and 148 invariant occurrences in
 these 75 models. It also passed one constraint and three invariants in
 the separate atom group below. The refusal rows were identical.
+[#710](https://github.com/vrai-lang/vrai/pull/710) later added one invariant to
+each of `multi_paxos small` and `mc`, both in the 75, so the recount in
+[WholeAssumptionsTest](../../formal/Pipeline/scripts/WholeAssumptionsTest.lean)
+now expects 163 occurrences over both groups instead of 161.
 
 Separately, three atom models without constants pass the assumption sites.
 `consensus live` and `tcp two_peers` stop at properties. `consensus inductive`

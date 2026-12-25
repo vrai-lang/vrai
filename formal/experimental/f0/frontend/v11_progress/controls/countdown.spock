@@ -1,0 +1,115 @@
+// A control for ../check_controls.py. A job counts down and then shuts, and may be shut from the start. `work` is fair, and `hum`
+// is somebody else, who changes the state forever and helps nobody. Each model below `holds` is broken in one place.
+
+type Phase = | Open | Shut | Lost
+
+struct State {
+    left: 0..4,
+    phase: Phase,
+    noise: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any left: 0..4, phase in {Open, Shut} {
+            State { left, phase, noise: false }
+        }
+    }
+
+    action work(self) -> State {
+        require self.phase == Open;
+        if self.left == 0 {
+            Self { ..self, phase: Shut }
+        } else {
+            Self { ..self, left: self.left - 1 }
+        }
+    }
+
+    action hum(self) -> State {
+        Self { ..self, noise: !self.noise }
+    }
+
+    action step(self) -> State {
+        any { self.work(), self.hum() }
+    }
+
+    action raising_step(self) -> State {
+        any {
+            self.step(),
+            {
+                require self.phase == Open && self.left == 1;
+                Self { ..self, left: 3 }
+            },
+        }
+    }
+
+    action escaping_step(self) -> State {
+        any {
+            self.step(),
+            {
+                require self.phase == Open && self.left == 2;
+                Self { ..self, phase: Lost }
+            },
+        }
+    }
+
+    action halting(self) -> State {
+        require self.left != 1;
+        self.work()
+    }
+
+    action halting_step(self) -> State {
+        any { self.halting(), self.hum() }
+    }
+
+    fn fine(self) -> Bool {
+        true
+    }
+
+    fn shuts() -> Temporal {
+        eventually(fn(s: State) { s.phase == Shut })
+    }
+
+    // The proposal.
+    fn open(self) -> Bool {
+        self.phase == Open
+    }
+
+    fn rank(self) -> Int {
+        self.left
+    }
+}
+
+model holds {
+    init = State::init;
+    next = State::step;
+    invariants = [State::fine];
+    properties = [State::shuts];
+    fairness = [weakly_fair(State::work)];
+    deadlock = false;
+}
+
+// No fairness: the job may stutter forever.
+model unfair {
+    ..holds;
+    fairness = [];
+}
+
+// A step raises the rank.
+model raising {
+    ..holds;
+    next = State::raising_step;
+}
+
+// A step leaves the region, and nothing shuts a lost job.
+model escaping {
+    ..holds;
+    next = State::escaping_step;
+}
+
+// The fair action is not enabled at 1.
+model blocked {
+    ..holds;
+    next = State::halting_step;
+    fairness = [weakly_fair(State::halting)];
+}

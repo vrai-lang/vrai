@@ -8,7 +8,7 @@ review index (#577). The compiled writer of certificates landed before it (#695)
 | 16P | `780d373c6` | Effects, handlers and generic functions of other files: `ComposeStatementV11.ImportClaim` |
 | 16T | `88c9c7a94` | One reading of the fairness for properties and requests: `BehaviorStatementV11`, and `PlacedBehaviorStatementV11` on 16P's normal form |
 | 16Q | `19b23df76` | A proof by orbits: `OrbitStatementV11` |
-| 16R | `787cf25dc` | One ranking by induction, always projected: `RankingStatementV11`, by `rank=N` in [symbolic.tsv](symbolic.tsv) |
+| 16R | `787cf25dc` | One ranking by induction, always projected: `RankingStatementV11`, by `rank=N` in `symbolic.tsv`, which is gone since |
 | 16I | `0ffe1421f` | Nothing. [synthesis](../v11_sym/synthesis/README.md) is a tool of its own, and no file of the CLI names it |
 
 ## One dispatch
