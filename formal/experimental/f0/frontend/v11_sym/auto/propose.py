@@ -40,6 +40,7 @@ sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
 import synth  # noqa: E402
 from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
+from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
 from laws import laws  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
@@ -209,6 +210,9 @@ class Auto(Synth):
         if not found["states"]:
             raise Open("unsupported", "no admitted start is known")
         self.language = Written(json.loads((self.dir / "types.json").read_text()), found["states"][0], self.graph)
+        self.clausal = Clausal(self.graph, self.asks["owner"], self.policy.parts)
+        self.named = self.language.invariants
+        self.language.invariants = [x for path in self.named for x in self.clausal.of(path) or [path]]
         self.sample = Sample(self.language)
         for v, parent in zip(found["states"], found["parents"], strict=True):
             self.sample.add(v, parent)
@@ -286,8 +290,9 @@ class Auto(Synth):
         # What the author calls inductive comes first, then the others in the order of the source.
         named = [x for x in self.asks["inductive"] if x in paths]
         for x in dict.fromkeys(named + paths):
-            if x not in self.language.invariants:
-                offered.append((f"source {x}", x, ["source", paths.index(x)]))
+            if x not in self.named:
+                parts = [(f"source {x} {i}", e, ["source", paths.index(x), i]) for i, e in enumerate(self.clausal.of(x))]
+                offered += parts or [(f"source {x}", x, ["source", paths.index(x)])]
         for init in self.asks["init"] if "#" not in owner else []:
             of, _, name = init.rpartition("::")
             offered += [(f"guard {i}", tree, ["guard", i]) for i, tree in enumerate(projected(self.graph, (of, name)))]
@@ -407,12 +412,26 @@ class Auto(Synth):
 
     # The writer
 
-    def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None) -> Failure | None:
+    def ask(self, clauses: list[Clause], more: list[str], name: str = "discovery.json") -> Failure | None:
+        """The writer goes through all branches in order, and a failure may be behind many that close. So it first gets a little
+        time. If that is not enough, single changes of known states are tried, and only if none of them shows a failure the writer
+        gets its whole time."""
+        try:
+            return self.ask_writer(clauses, name, more, self.policy.leash)
+        except Open as e:
+            if e.kind != "timeout":
+                raise
+        self.stopped = False
+        for x in self.nearby(clauses, [])["own"]:
+            return Failure("nearby", x["why"], None, [], {}, x["state"], x["successor"], x["why"], x["breaks"])
+        return self.ask_writer(clauses, name, more)
+
+    def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None, most: float | None = None) -> Failure | None:
         graph = self.hint([c.text for c in clauses])
         for old in (self.dir / name, self.dir / f"{name}.failure"):
             old.unlink(missing_ok=True)
         done = self.budget.run([self.paths["writer"], "graph.json", self.name, graph, self.hint_name, name, *self.options,
-                                *(more or [])], self.dir, min(self.policy.writer, self.left))
+                                *(more or [])], self.dir, min(most or self.policy.writer, self.left))
         self.drop(graph)
         if done.code == 0 and not done.killed:
             if name != "ranked.json":
@@ -475,7 +494,7 @@ class Auto(Synth):
         while True:
             self.turn()
             clauses = self.awake()
-            found = self.ask_writer(clauses, name, more)
+            found = self.ask(clauses, more, name)
             if found is None:
                 return clauses
             self.settle(found, clauses)
@@ -503,7 +522,7 @@ class Auto(Synth):
             self.begin(way)
             try:
                 self.turn()
-                found = self.ask_writer([], "discovery.json")
+                found = self.ask([], [])
                 if found is not None and found.kind in ("start", "unsupported"):
                     raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
             except Open as e:
@@ -843,7 +862,7 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",
                        claim=proposal.claim, covers=" ".join(proposal.covers) or "-", split=" ".join(proposal.options),
                        **treatment(proposal.strategy),
-                       invariants=len(proposal.strategy["invariants"]), origins=origins(proposal, len(auto.language.invariants)))
+                       invariants=len(proposal.strategy["invariants"]), origins=origins(proposal, len(auto.named)))
     except Open as e:
         receipt.update(outcome="open", kind=e.kind, detail=e.detail)
     except Unsupported as e:
