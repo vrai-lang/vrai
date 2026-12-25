@@ -1875,6 +1875,108 @@ INVARIANT Inv
 "#,
         tlc: Verdict::Refused,
     },
+    Membership {
+        name: "TagSplitInitKeepsARecord",
+        module: r#"
+VARIABLE msgs
+Msg == [type: {"a"}, v: {1, 2}] \cup [type: {"b"}, w: {1}]
+Init == msgs = {[type |-> "a", v |-> 1]}
+Next == UNCHANGED msgs
+Inv == msgs \subseteq [type: {"a"}, v: {2}] \cup [type: {"b"}, w: {1}]
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "TagSplitInitRecordInTheSet",
+        module: r#"
+VARIABLE msgs
+Msg == [type: {"a"}, v: {1, 2}] \cup [type: {"b"}, w: {1}]
+Init == msgs = {[type |-> "a", v |-> 2]}
+Next == UNCHANGED msgs
+Inv == msgs \subseteq [type: {"a"}, v: {2}] \cup [type: {"b"}, w: {1}]
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "RecordSetWithNoTag",
+        module: r#"
+VARIABLE msg
+Msg == [type: {"a"}, v: {1, 2}] \cup [type: {"b"}, w: {1}]
+Init == msg = [type |-> "a", v |-> 2]
+Next == UNCHANGED msg
+Inv == msg \notin [type: {}, v: {2}] \cup [type: {"a"}, v: {2}]
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "RecordSetWithNoTagMissed",
+        module: r#"
+VARIABLE msg
+Msg == [type: {"a"}, v: {1, 2}] \cup [type: {"b"}, w: {1}]
+Init == msg = [type |-> "a", v |-> 1]
+Next == UNCHANGED msg
+Inv == msg \notin [type: {}, v: {2}] \cup [type: {"a"}, v: {2}]
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "SumDisjointAtoms",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A \cup {0}
+Next == UNCHANGED x
+Inv == x \notin B \cup {1}
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m2}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "SumDisjointAtomsSharedInt",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A \cup {0}
+Next == UNCHANGED x
+Inv == x \notin B \cup {0}
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m2}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
 ];
 
 fn verdict(case: &Membership, optimize: bool) -> (Verdict, String) {

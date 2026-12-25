@@ -204,6 +204,10 @@ fn record_arms_for<'a>(
         let Some((_, tags)) = arm.iter().find(|(k, _)| k == tag_field) else {
             continue;
         };
+        // Nor does one whose tag set is `{}`.
+        if matches!(&tags.kind, ExprKind::SetLit(xs) if xs.is_empty()) {
+            continue;
+        }
         if !extract_string_set(tags, defs)?.iter().any(|t| t == tag) {
             continue;
         }
@@ -269,7 +273,7 @@ pub fn emit_spock(
     let var_set: HashSet<&str> = module.variables.iter().map(String::as_str).collect();
     let spec = unpack_spec(module, cfg);
     let inline_subactions = detect_inline_subactions(module, env, &spec);
-    let split_vars = analyze_tag_set_splitting(module, env, opts.optimize);
+    let split_vars = analyze_tag_set_splitting(module, env, spec.init_op.as_deref(), opts.optimize);
 
     let mut op_names = HashMap::new();
     let mut used_names: HashSet<String> = HashSet::new();
@@ -1252,17 +1256,13 @@ impl<'a> Emitter<'a> {
                 let Some(Ty::Set(element)) = self.guess_expr_ty(arm, scope) else {
                     return None;
                 };
-                let mut placed = false;
+                // A set that shares no value with any variant is left out.
                 for ((_, vty), parts) in variants.iter().zip(&mut out) {
                     if self.same_value_family(&element, vty) {
                         parts.arms.push(arm);
-                        placed = true;
                     } else if self.may_share_values(&element, vty) {
                         return None;
                     }
-                }
-                if !placed {
-                    return None;
                 }
             }
         }

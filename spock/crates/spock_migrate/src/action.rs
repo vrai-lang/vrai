@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::ast::*;
 use crate::cfg::TlcConfig;
 use crate::infer::{TypeEnv, split_conjuncts, split_disjuncts, to_pascal, to_snake};
+use crate::parse::map_expr_children_mut;
 
 /// Unpacked specification structure from `SPECIFICATION Spec` or `INIT`/`NEXT`.
 #[derive(Clone, Debug, Default)]
@@ -653,18 +654,62 @@ fn subst_expr_inner(
     Expr::new(kind, sp)
 }
 
+/// Whether `init`, with every definition it uses, mentions `var` only to say `var = {}`.
+fn starts_empty(module: &TlaModule, init: &str, var: &str) -> bool {
+    fn walk(e: &Expr, var: &str, set_empty: &mut bool, used: &mut HashSet<String>) -> bool {
+        let is_var = |e: &Expr| matches!(&e.kind, ExprKind::Ident(n) if n == var);
+        let is_empty = |e: &Expr| matches!(&e.kind, ExprKind::SetLit(xs) if xs.is_empty());
+        match &e.kind {
+            ExprKind::Infix(InfixOp::Eq, a, b)
+                if is_var(a) && is_empty(b) || is_var(b) && is_empty(a) =>
+            {
+                *set_empty = true;
+                true
+            }
+            ExprKind::Ident(n) => {
+                used.insert(n.clone());
+                n != var
+            }
+            _ => {
+                let mut only_empty = true;
+                map_expr_children_mut(e, &mut |child| {
+                    only_empty &= walk(child, var, set_empty, used);
+                    child.clone()
+                });
+                only_empty
+            }
+        }
+    }
+    let defs: HashMap<&str, &OpDef> = module.defs.iter().map(|d| (d.name.as_str(), d)).collect();
+    let mut set_empty = false;
+    let mut seen = HashSet::new();
+    let mut pending = vec![init.to_string()];
+    while let Some(name) = pending.pop() {
+        let Some(def) = defs.get(name.as_str()) else {
+            continue;
+        };
+        let mut used = HashSet::new();
+        if !walk(&def.body, var, &mut set_empty, &mut used) {
+            return false;
+        }
+        pending.extend(used.into_iter().filter(|n| seen.insert(n.clone())));
+    }
+    set_empty
+}
+
 /// Analyze whether any `Set<TaggedEnum>` state variable benefits from **Tag-Set Splitting**
 /// (e.g., splitting Paxos's `msgs: Set<Message>` into per-tag typed sets `msgs_1a`, `msgs_1b`,
 /// `msgs_2a`, `msgs_2b`, matching hand-crafted `specs/paxos.spock`).
 pub fn analyze_tag_set_splitting(
     module: &TlaModule,
     env: &TypeEnv,
+    init_op: Option<&str>,
     optimize: bool,
 ) -> HashMap<String, SplitTagVar> {
     let mut splits = HashMap::new();
-    if !optimize {
+    let Some(init_op) = init_op.filter(|_| optimize) else {
         return splits;
-    }
+    };
 
     for (var_name, ty) in &env.vars {
         let crate::infer::Ty::Set(inner) = ty else {
@@ -735,7 +780,8 @@ pub fn analyze_tag_set_splitting(
                 if matches!(&bound.domain.kind, ExprKind::Ident(n) if n == var_name))
                 || has_unsplit_use(&d.body, var_name)
         });
-        if returned_by_helper {
+        // `init` writes every bucket empty.
+        if returned_by_helper || !starts_empty(module, init_op, var_name) {
             continue;
         }
 
@@ -768,7 +814,6 @@ pub fn analyze_tag_set_splitting(
         );
     }
 
-    let _ = module;
     splits
 }
 
