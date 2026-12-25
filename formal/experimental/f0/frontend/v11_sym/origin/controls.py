@@ -177,7 +177,11 @@ def proofs(b: Bench) -> None:
         b.refuses(what, "the files of the proof are not those", BEANS)
         shutil.rmtree(proof)
         kept.rename(proof)
-    for name in ("cert.json", "Proof.olean"):
+    # One file of the assisted proof. Some modules only name the others, and have the same bytes in both proofs.
+    others = [x.name for x in sorted(proof.glob("*.olean"))
+              if (model.dir / x.name).is_file() and (model.dir / x.name).read_bytes() != x.read_bytes()]
+    need(bool(others), f"the two proofs differ in {len(others)} modules of the same name")
+    for name in ("cert.json", others[0]):
         with written(proof / name, (model.dir / name).read_bytes()):
             b.refuses(f"the {name} of an assisted proof", "the files of the proof are not those", BEANS)
     # The record of one request with the files of another, as if two jobs that passed were put together.
