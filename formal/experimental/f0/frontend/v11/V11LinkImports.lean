@@ -240,7 +240,7 @@ def Env.match_ (s : Env) (binding : Bool) (p : Pattern) : Check (Pattern × Env)
   let (p, xs) ← s.pattern binding deep p
   ensure (F0.V11.distinct xs) "repeated binder"
   return (p, s.bind xs)
-where deep : Nat := 256
+where deep : Nat := Link.depth
 
 /-! ## The walk
 
@@ -362,7 +362,7 @@ def kind (s : Env) (k : ExprKind) : Check ExprKind := do
   | .lambda style ps t e => do
     let rs ← ps.mapM fun | .mk p t a => do
       let t ← t.mapM (w.type s)
-      let (p, xs) ← s.pattern true 256 p
+      let (p, xs) ← s.pattern true Link.depth p
       pure (ClosureParam.mk p t a, xs)
     let xs := rs.flatMap (·.2)
     ensure (F0.V11.distinct xs) "repeated binder"
@@ -382,10 +382,11 @@ end Walker
 def walker : Nat → Walker
   | 0 => ⟨fun _ _ => throw "depth", fun _ _ => throw "depth"⟩
   | n + 1 =>
-    let w := walker n
-    ⟨fun s => fun | .mk k a => (.mk · a) <$> w.kind s k, fun s => fun | .mk k a => (.mk · a) <$> w.typeKind s k⟩
+    -- The level below is built only where it is used.
+    ⟨fun s => fun | .mk k a => (.mk · a) <$> (walker n).kind s k,
+     fun s => fun | .mk k a => (.mk · a) <$> (walker n).typeKind s k⟩
 
-def walk : Walker := walker 256
+def walk : Walker := walker Link.depth
 
 /-! ## Declarations -/
 

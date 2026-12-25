@@ -105,7 +105,7 @@ def closedFrom : Nat → List Watched → List Family
 def viewsOf (ws : List Watched) : List Core := ws.filterMap (·.view)
 
 /-- What a clause, its domains and its view reach in the declarations. -/
-def Watched.roots (w : Watched) : List Entry := w.family.roots ++ w.view.toList.flatMap (coreCalls 256)
+def Watched.roots (w : Watched) : List Entry := w.family.roots ++ w.view.toList.flatMap (coreCalls budget)
 
 /-- A fairness without binders, and which of the clauses of the source watch a view. -/
 structure Reading where
@@ -182,22 +182,22 @@ theorem run_look {p : Prog} {g v w} {us : List V} :
     run p (budget - 3) (w :: v :: us) (.require (.op .ne [.call g [.var 0], .call g [.var 1]]) (.ret (.var 0))) =
       lookAt p g v w := by
   have call : ∀ {env : List V} {i u}, nth env i = some u →
-      (interp p (1017 + 2)).ev env (.call g [.var i]) = seenBy p g u := by
+      (interp p (budget - 7 + 2)).ev env (.call g [.var i]) = seenBy p g u := by
     intro env i u at_
-    have here : (interp p (1017 + 1)).ev env (.var i) = .ok u := by
+    have here : (interp p (budget - 7 + 1)).ev env (.var i) = .ok u := by
       show evLocal env i = _
       simp only [evLocal, at_]
-    have one : evals ((interp p (1017 + 1)).ev env) [.var i] = .ok [u] := by simp only [evals, here]
-    have two : (interp p (1017 + 2)).ev env (.call g [.var i]) = evCall p (interp p (1017 + 1)).ev env g [.var i] := rfl
+    have one : evals ((interp p (budget - 7 + 1)).ev env) [.var i] = .ok [u] := by simp only [evals, here]
+    have two : (interp p (budget - 7 + 2)).ev env (.call g [.var i]) = evCall p (interp p (budget - 7 + 1)).ev env g [.var i] := rfl
     rw [two]
     unfold evCall seenBy
     rw [one]
     rfl
-  have cond : (interp p (1017 + 3)).ev (w :: v :: us) (.op .ne [.call g [.var 0], .call g [.var 1]]) =
-      (evals ((interp p (1017 + 2)).ev (w :: v :: us)) [.call g [.var 0], .call g [.var 1]]).bind (apply .ne) := rfl
+  have cond : (interp p (budget - 7 + 3)).ev (w :: v :: us) (.op .ne [.call g [.var 0], .call g [.var 1]]) =
+      (evals ((interp p (budget - 7 + 2)).ev (w :: v :: us)) [.call g [.var 0], .call g [.var 1]]).bind (apply .ne) := rfl
   have whole : run p (budget - 3) (w :: v :: us)
       (.require (.op .ne [.call g [.var 0], .call g [.var 1]]) (.ret (.var 0))) =
-      onBool ((interp p (1017 + 3)).ev (w :: v :: us) (.op .ne [.call g [.var 0], .call g [.var 1]]))
+      onBool ((interp p (budget - 7 + 3)).ev (w :: v :: us) (.op .ne [.call g [.var 0], .call g [.var 1]]))
         (fun _ => .done [w] false) (fun _ => .done [] false) (.done [] true) .gap := rfl
   rw [whole, cond]
   simp only [evals]

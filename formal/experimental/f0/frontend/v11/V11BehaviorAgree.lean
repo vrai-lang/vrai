@@ -583,8 +583,8 @@ theorem changes_settled {f : Fairness} {k v position fs is} (s : ∀ g, f.early 
         (show budget - 3 ≤ budget - 1 by decide)).rn [v] b
     unfold Family.changes Fairness.changes
     rw [show run X (budget - 2) [v] k.family.body = run X (budget - 3) [v] b from
-        call_var (n := 1020) (longer.acts at_),
-      show run f.table budget [] (.call k.act [.lit v]) = run f.table (budget - 1) [v] b from call_lit (n := 1022) at_]
+        call_var (n := budget - 4) (longer.acts at_),
+      show run f.table budget [] (.call k.act [.lit v]) = run f.table (budget - 1) [v] b from call_lit (n := budget - 2) at_]
     have there : ∀ g, run f.table (budget - 3) [v] b ≠ .gap g := fun g e => s g (by rw [e]; rfl)
     have one : run f.table (budget - 3) [v] b = run X (budget - 3) [v] b := one.resolve_left fun ⟨g, e⟩ => there g e
     have two : run f.table (budget - 3) [v] b = run f.table (budget - 1) [v] b :=

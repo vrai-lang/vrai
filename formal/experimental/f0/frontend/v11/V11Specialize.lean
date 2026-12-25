@@ -121,7 +121,7 @@ def allNames : Nat → Node → List String
   | 0, _ => []
   | n + 1, x => names x ++ (parts x).flatMap (allNames n)
 
-def deep : Nat := 256
+def deep : Nat := depth
 
 /-- What a source can write. -/
 def written (x : String) : Bool := x.toList.all fun c => c != '?' && c != '<'

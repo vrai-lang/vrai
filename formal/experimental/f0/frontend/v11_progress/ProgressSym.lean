@@ -284,51 +284,51 @@ theorem lower_of {n} (le : n + 1 ≤ budget)
 
 theorem ready_means (h : eval q budget [v] (readyCore r k) = .ok (.bool true)) (i : r.In q v) :
     (∃ z, value q r.rank v = .ok (.int z) ∧ 0 ≤ z) ∧ value q r.helper v = .ok (.int k) := by
-  rcases ite_ok (n := 1023) h with ⟨_, h⟩ | ⟨out, _⟩
-  · rcases ite_ok (n := 1022) h with ⟨low, h⟩ | ⟨_, h⟩
-    · obtain ⟨x, z, ex, ez, le⟩ := ints_of (n := 1021) low
+  rcases ite_ok (n := budget - 1) h with ⟨_, h⟩ | ⟨out, _⟩
+  · rcases ite_ok (n := budget - 2) h with ⟨low, h⟩ | ⟨_, h⟩
+    · obtain ⟨x, z, ex, ez, le⟩ := ints_of (n := budget - 3) low
       cases lit_ok ex
-      obtain ⟨u, eu, ek⟩ := eq_ok (n := 1021) h
+      obtain ⟨u, eu, ek⟩ := eq_ok (n := budget - 3) h
       cases lit_ok ek
-      exact ⟨⟨z, on_value (small (by omega)) rfl ez, ile_iff.mp (V.bool.inj (Res.ok.inj le))⟩,
-        on_value (small (by omega)) rfl eu⟩
+      exact ⟨⟨z, on_value (by decide) rfl ez, ile_iff.mp (V.bool.inj (Res.ok.inj le))⟩,
+        on_value (by decide) rfl eu⟩
     · cases lit_ok h
-  · cases i.symm.trans (on_value (small (by omega)) rfl out)
+  · cases i.symm.trans (on_value (by decide) rfl out)
 
 theorem near_means (h : eval q budget [v, w] (nearCore r) = .ok (.bool true)) (i : r.In q v) :
     r.In q w ∧ (Lower q r v w ∨ (value q r.rank w = value q r.rank v ∧ value q r.helper w = value q r.helper v)) := by
-  rcases ite_ok (n := 1023) h with ⟨_, h⟩ | ⟨out, _⟩
-  · rcases ite_ok (n := 1022) h with ⟨stays, h⟩ | ⟨_, h⟩
-    · refine ⟨on_value (small (by omega)) rfl stays, ?_⟩
-      rcases ite_ok (n := 1021) h with ⟨lt, _⟩ | ⟨_, h⟩
-      · exact .inl (lower_of (n := 1020) (small (by omega)) lt)
-      · rcases ite_ok (n := 1020) h with ⟨eq, h⟩ | ⟨_, h⟩
-        · obtain ⟨x, ex, ey⟩ := eq_ok (n := 1019) eq
-          obtain ⟨y, hx, hy⟩ := eq_ok (n := 1019) h
-          exact .inr ⟨(on_value (small (by omega)) rfl ex).trans (on_value (small (by omega)) rfl ey).symm,
-            (on_value (small (by omega)) rfl hx).trans (on_value (small (by omega)) rfl hy).symm⟩
+  rcases ite_ok (n := budget - 1) h with ⟨_, h⟩ | ⟨out, _⟩
+  · rcases ite_ok (n := budget - 2) h with ⟨stays, h⟩ | ⟨_, h⟩
+    · refine ⟨on_value (by decide) rfl stays, ?_⟩
+      rcases ite_ok (n := budget - 3) h with ⟨lt, _⟩ | ⟨_, h⟩
+      · exact .inl (lower_of (n := budget - 4) (by decide) lt)
+      · rcases ite_ok (n := budget - 4) h with ⟨eq, h⟩ | ⟨_, h⟩
+        · obtain ⟨x, ex, ey⟩ := eq_ok (n := budget - 5) eq
+          obtain ⟨y, hx, hy⟩ := eq_ok (n := budget - 5) h
+          exact .inr ⟨(on_value (by decide) rfl ex).trans (on_value (by decide) rfl ey).symm,
+            (on_value (by decide) rfl hx).trans (on_value (by decide) rfl hy).symm⟩
         · cases lit_ok h
     · cases lit_ok h
-  · cases i.symm.trans (on_value (small (by omega)) rfl out)
+  · cases i.symm.trans (on_value (by decide) rfl out)
 
 theorem fall_means (h : eval q budget [v, w] (fallCore r k) = .ok (.bool true)) (i : r.In q v)
     (helps : value q r.helper v = .ok (.int k)) : Lower q r v w := by
-  rcases ite_ok (n := 1023) h with ⟨_, h⟩ | ⟨out, _⟩
-  · change eval q (1022 + 1) _ _ = _ at h
-    rcases ite_ok (n := 1022) h with ⟨_, h⟩ | ⟨other, _⟩
-    · exact lower_of (n := 1021) (small (by omega)) h
+  rcases ite_ok (n := budget - 1) h with ⟨_, h⟩ | ⟨out, _⟩
+  · change eval q (budget - 2 + 1) _ _ = _ at h
+    rcases ite_ok (n := budget - 2) h with ⟨_, h⟩ | ⟨other, _⟩
+    · exact lower_of (n := budget - 3) (by decide) h
     · exfalso
-      change (evals (eval q 1021 [v, w]) [on r.helper 0, .lit (.int k)]).bind (apply .eq) = _ at other
+      change (evals (eval q (budget - 3) [v, w]) [on r.helper 0, .lit (.int k)]).bind (apply .eq) = _ at other
       simp only [evals] at other
-      cases e : eval q 1021 [v, w] (on r.helper 0) with
+      cases e : eval q (budget - 3) [v, w] (on r.helper 0) with
       | ok x =>
-        cases (on_value (small (by omega)) rfl e).symm.trans helps
+        cases (on_value (by decide) rfl e).symm.trans helps
         rw [e] at other
         have : ((V.int k).same (.int k)) = false := V.bool.inj (Res.ok.inj other)
         rw [same_iff.mpr rfl] at this
         cases this
       | _ => simp [e, Res.bind] at other
-  · cases i.symm.trans (on_value (small (by omega)) rfl out)
+  · cases i.symm.trans (on_value (by decide) rfl out)
 end
 
 /-! ## Certificates -/
@@ -656,7 +656,7 @@ theorem one_sound {α} {m s : Prog} {ok : Sv → Ctx → α → Bool} {P : V →
   obtain ⟨ρ, rfl, valid⟩ := inside_valid (m := m) (s := s) hint inv
   obtain ⟨us, ran, all⟩ := done_sound h' (oneGoal_sound (P := P) each) valid
   have one : run m budget [h.shape.inst ρ] (.ret (.var 0)) = .done [h.shape.inst ρ] false := by
-    rw [show budget = 1022 + 2 from rfl]
+    rw [show budget = budget - 2 + 2 from rfl]
     rfl
   cases one.symm.trans ran
   exact all _ List.mem_cons_self

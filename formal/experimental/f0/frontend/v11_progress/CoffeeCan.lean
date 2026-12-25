@@ -92,7 +92,7 @@ def gives (b w : Int) : List V :=
 
 /-- Unfold `next` of a table on a can, and settle its guards. -/
 macro "settle" b:ident w:ident "[" ds:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tactic| (
-  rw [show budget = 1000 + 24 from rfl]
+  rw [show budget = budget - 24 + 24 from rfl]
   evaluate [$ds,*]
   by_cases one : 1 < $b + $w <;> by_cases two : 2 ≤ $w <;> by_cases black : 2 ≤ $b <;> by_cases some_ : 1 ≤ $b <;>
     by_cases more : 1 ≤ $w <;> by_cases last : $b + $w = 1 <;>
@@ -158,7 +158,7 @@ theorem monotonic {b w b' w'} (h : Filled b w) (h' : Filled b' w') :
   obtain ⟨_, _, _, _⟩ := h
   obtain ⟨_, _, _, _⟩ := h'
   unfold Program.holds
-  rw [show budget = 1000 + 24 from rfl]
+  rw [show budget = budget - 24 + 24 from rfl]
   evaluate [step_funcs, stepFuncs]
 
 theorem parity {b w b' w'} (h : Filled b w) (h' : Filled b' w') :
@@ -169,7 +169,7 @@ theorem parity {b w b' w'} (h : Filled b w) (h' : Filled b' w') :
   have r' : w'.tmod 2 = w' % 2 := Int.tmod_eq_emod_of_nonneg (by omega)
   have two : isZero 2 = false := by decide
   unfold Program.holds
-  rw [show budget = 1000 + 24 from rfl]
+  rw [show budget = budget - 24 + 24 from rfl]
   evaluate [step_funcs, stepFuncs, two, r, r', Bool.false_eq_true, ite_false]
 
 theorem can_of_inv {v} (h : hint.Inv (tables context.base.prog hint) v) : ∃ b w, v = can b w ∧ Filled b w := by
@@ -198,7 +198,7 @@ theorem colour_form : colour.form = .and (.implies (.atom 4) (.eventually (.atom
 theorem ends_at {b w} (h : Filled b w) : ends.truth 7 (can b w) = .ok (decide (b + w = 1)) := by
   obtain ⟨_, _, _, _⟩ := h
   unfold JudgedT.truth
-  rw [show budget = 1000 + 24 from rfl]
+  rw [show budget = budget - 24 + 24 from rfl]
   evaluate [ends, eventualities, List.getElem_cons_zero]
   by_cases one : b + w = 1 <;> simp [one]
 
@@ -207,18 +207,18 @@ theorem even_at {b w} (h : Filled b w) : colour.truth 4 (can b w) = .ok (decide 
   have r : w.tmod 2 = w % 2 := Int.tmod_eq_emod_of_nonneg (by omega)
   have two : isZero 2 = false := by decide
   unfold JudgedT.truth
-  rw [show budget = 1000 + 24 from rfl]
+  rw [show budget = budget - 24 + 24 from rfl]
   evaluate [colour, eventualities, List.getElem_cons_zero, List.getElem_cons_succ, two, r, Bool.false_eq_true, ite_false]
 
 theorem black_at {b w} : colour.truth 7 (can b w) = .ok (decide (b = 1 ∧ w = 0)) := by
   unfold JudgedT.truth
-  rw [show budget = 1000 + 24 from rfl]
+  rw [show budget = budget - 24 + 24 from rfl]
   evaluate [colour, eventualities, List.getElem_cons_zero, List.getElem_cons_succ]
   by_cases one : b = 1 <;> simp [one]
 
 theorem white_at {b w} : colour.truth 8 (can b w) = .ok (decide (b = 0 ∧ w = 1)) := by
   unfold JudgedT.truth
-  rw [show budget = 1000 + 24 from rfl]
+  rw [show budget = budget - 24 + 24 from rfl]
   evaluate [colour, eventualities, List.getElem_cons_zero, List.getElem_cons_succ]
   by_cases one : b = 0 <;> simp [one]
 

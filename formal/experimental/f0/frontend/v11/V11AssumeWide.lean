@@ -14,8 +14,8 @@ import AssumeStatementV11
   next one does.
 - `transitive_closure.spock::up_to_three`: both assumptions hold of all 512 relations over three numbers.
 - `reachability_test.spock::all_graphs`: the lemmas hold of all 512 graphs of three nodes.
-- `car_talk_puzzle.spock::model_2`: `breaks` keeps 27 of 50625 tables, and 11 of the 27 are solutions. The set of
-  tables is past `budgetSet`, so the evaluator has no result, and this is one by the rule for tables.
+- `car_talk_puzzle.spock::model_2`: `breaks` keeps 27 of 50625 tables, and 11 of the 27 are solutions. The
+  result is by the rule for tables, which does not build the set of them.
 
 `controls/assume/wide.py` writes and compiles the `Runs` modules. Each proves what one assumption comes to, from
 pieces that together are all the values of its quantifier.
@@ -67,14 +67,14 @@ theorem car_no_states :
   claim_no_states car_claim
 
 /-- The filter keeps no other list than the 27 partitions. -/
-theorem breaks_exact {xs} (h : xs ≠ partitions) : evalU carContext.prog 1017 [] (.call 2 []) ≠ .ok (.list xs) :=
+theorem breaks_exact {xs} (h : xs ≠ partitions) : evalU carContext.prog (budget - 7) [] (.call 2 []) ≠ .ok (.list xs) :=
   fun k => by
     cases runs_breaks.symm.trans k
     exact h rfl
 
 /-- The comparison of `model_2_prints` is false with any other list than the 11 sequences. -/
 theorem printed_exact {xs} (h : xs ≠ sequences) :
-    evalU carContext.prog 1023 [] (.op .eq [operand% "car_talk_puzzle.json" "model_2" 9 0, .lit (.list xs)]) =
+    evalU carContext.prog (budget - 1) [] (.op .eq [operand% "car_talk_puzzle.json" "model_2" 9 0, .lit (.list xs)]) =
       .ok (.bool false) := by
   rw [evalU_op2 printed rfl]
   change SourceSem.Res.ok (V.bool ((V.list sequences).same (.list xs))) = _
@@ -84,7 +84,7 @@ theorem printed_exact {xs} (h : xs ≠ sequences) :
 
 /-- So the list without its eighth sequence, 1, 2, 6 and 6, makes the assumption false. -/
 theorem dropped_solution :
-    evalU carContext.prog 1023 [] (.op .eq [operand% "car_talk_puzzle.json" "model_2" 9 0,
+    evalU carContext.prog (budget - 1) [] (.op .eq [operand% "car_talk_puzzle.json" "model_2" 9 0,
       .lit (.list (sequences.eraseIdx 7))]) = .ok (.bool false) :=
   printed_exact fun h => absurd (congrArg List.length h) (by decide)
 

@@ -403,7 +403,7 @@ theorem holds_pair {p : Program} {f v w b}
     (h : eval p.prog budget [v, w] (.call f [.var 0, .var 1]) = .ok (.bool b)) : p.holds f [v, w] = .ok b := by
   have same : eval p.prog budget [] (.call f ([v, w].map .lit)) =
       eval p.prog budget [v, w] (.call f [.var 0, .var 1]) := by
-    rw [show budget = 1022 + 2 from rfl]
+    rw [show budget = budget - 2 + 2 from rfl]
     rfl
   simp only [Program.holds, same, h]
 
