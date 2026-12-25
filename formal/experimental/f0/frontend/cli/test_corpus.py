@@ -322,6 +322,54 @@ class OneReading(Judging):
                      failure=dict(propertyFalse=dict(position=5, index=1)))
 
 
+LEASED = ("spock/examples/lease_deadline.spock", "two_changes")
+UNSIGNED = ("spock/examples/signed_release.spock", "unsigned_release")
+DUE = dict(position=2, index=0, standing=dict(unsupported="temporal formula at 857"), asks=dict(within=2), open=False)
+# A deadline that holds, and a property of the past that fails. `expect` is no evidence, so it stays open.
+DEADLINE = dict(engine="finite", semantics="v1.1", status="verified-full",
+                past=dict(request="4d" * 32, properties=[DUE]))
+MISSED = dict(engine="finite", semantics="v1.1", status="refuted", states=3, failure=dict(propertyFalse=dict(position=3, index=0)),
+              scope=dict(omitted=[["expect", 4]], constraints=[], pending=[]),
+              past=dict(request="4d" * 32, lasso=dict(states=[0, 1, 2], back=None),
+                        properties=[DUE | dict(position=3, asks="past")]))
+
+
+class Remembered(Judging):
+    """A claim about the past or a deadline. The proof lists every state, so its engine is `finite` and no other."""
+
+    def refused(self, key: tuple[str, str], result: dict, **changed: object) -> None:
+        with self.assertRaises(AssertionError):
+            self.judge(key, result, **changed)
+
+    def test_it_closes_the_properties(self) -> None:
+        self.judge(LEASED, DEADLINE)
+        self.judge(UNSIGNED, MISSED)
+
+    def test_it_is_finite(self) -> None:
+        self.refused(LEASED, DEADLINE, engine="induction")
+        self.refused(UNSIGNED, MISSED, engine="induction")
+
+    def test_a_full_claim_without_it_is_rejected(self) -> None:
+        self.refused(LEASED, DEADLINE, past=None)
+
+    def test_each_property_has_the_standing_of_its_reader(self) -> None:
+        for entry in (dict(open=True), dict(asks=None), dict(asks="future"), dict(asks=dict(within="2")),
+                      dict(standing="selected"), dict(asks=None, standing="selected")):
+            with self.subTest(entry=entry):
+                self.refused(LEASED, DEADLINE, past=DEADLINE["past"] | dict(properties=[DUE | entry]))
+
+    def test_an_open_one_beside_it_is_not_full(self) -> None:
+        both = DEADLINE["past"] | dict(properties=[DUE, DUE | dict(index=1, open=True)])
+        self.refused(LEASED, DEADLINE, past=both)
+        self.judge(LEASED, DEADLINE, past=both, status="verified-projected",
+                   scope=dict(omitted=[["properties", 2]], constraints=[], pending=[]))
+
+    def test_a_failure_comes_with_its_behavior(self) -> None:
+        self.refused(UNSIGNED, MISSED, past={k: v for k, v in MISSED["past"].items() if k != "lasso"})
+        self.refused(UNSIGNED, MISSED, states=4)
+        self.refused(UNSIGNED, MISSED, scope=dict(omitted=[], constraints=[], pending=[]))
+
+
 class Symmetry(Judging):
     def refused(self, key: tuple[str, str], result: dict, **changed: object) -> None:
         with self.assertRaises(AssertionError):

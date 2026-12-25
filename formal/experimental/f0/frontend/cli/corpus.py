@@ -145,20 +145,34 @@ def property_failure(result: dict) -> dict | None:
 
 
 def about_properties(result: dict) -> dict:
-    """The block of a claim that decides a property: `temporal`, or `behavior` if one reading of the fairness
-    decides the properties and the requests."""
-    return result["behavior"] if "behavior" in result else result["temporal"]
+    """The block of a claim that decides a property: `temporal`, `past` if it decides one of the past or a deadline, or
+    `behavior` if one reading of the fairness decides the properties and the requests."""
+    return next(result[name] for name in ("behavior", "past", "temporal") if name in result)
+
+
+def readable(entry: dict) -> bool:
+    """Whether a decided property is one that its reader judges. The one of the past and of deadlines takes what the older
+    one has no meaning for."""
+    asks, standing = entry.get("asks"), entry["standing"]
+    if asks is None:
+        return standing == "selected"
+    timed = isinstance(asks, dict) and set(asks) == {"within"} and type(asks["within"]) is int
+    return (asks == "past" or timed) and isinstance(standing, dict) and set(standing) == {"unsupported"}
 
 
 def temporal(want: dict, result: dict) -> dict:
     """The same for a claim that decides a property. Both settings are open as long as one property is, and the
     fairness as long as a request is or a clause of it is without an instance, too."""
     said = about_properties(result)
+    # A proof about the past or a deadline lists every state. It is never a general one.
+    if "past" in result:
+        assert result["engine"] == "finite" and not {"temporal", "behavior", "fair"} & result.keys(), result
     entries, failed = said["properties"], property_failure(result)
     position = next(pos for name, pos in want["omitted"] if name == "properties")
     assert [(e["position"], e["index"]) for e in entries] == [(position, i) for i in range(len(entries))], (want, result)
     decided = [e for e in entries if not e["open"]]
-    assert decided and all(e["standing"] == "selected" for e in decided), result
+    assert decided and all(readable(e) for e in decided), result
+    assert "past" not in result or any(e["asks"] is not None for e in decided), result
     assert (failed is None) == (result["status"] != "refuted") == ("lasso" not in said), result
     if failed is not None:
         assert [dict(position=e["position"], index=e["index"]) for e in decided] == [failed], result
@@ -180,7 +194,7 @@ def reduced(want: dict, result: dict) -> dict:
 
 
 # Such a claim is about the states alone.
-NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "fair", "behavior", "ranking"}
+NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "past", "fair", "behavior", "ranking"}
 
 
 def ranked(want: dict, result: dict) -> dict:
@@ -309,7 +323,7 @@ def widened(want: dict, result: dict) -> dict:
     `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None and not {"refinements", "temporal", "behavior", "symmetry", "ranking"} & result.keys():
+    if steps is None and not {"refinements", "temporal", "past", "behavior", "symmetry", "ranking"} & result.keys():
         return want
     if steps is not None:
         setting = ["step_properties", steps["position"]]
@@ -317,7 +331,7 @@ def widened(want: dict, result: dict) -> dict:
         want = dict(want, omitted=[entry for entry in want["omitted"] if entry != setting])
     if "refinements" in result:
         want = judged(want, result)
-    if "temporal" in result or any(not e["open"] for e in result.get("behavior", {}).get("properties", [])):
+    if {"temporal", "past"} & result.keys() or any(not e["open"] for e in result.get("behavior", {}).get("properties", [])):
         want = temporal(want, result)
     if "symmetry" in result:
         want = reduced(want, result)
@@ -606,7 +620,8 @@ def report() -> None:
         "pending, " + (e["standing"] if isinstance(e["standing"], str) else "unsupported") if e["open"] else
         "fails" if map_failure(r) else "holds" for r, e in maps))
     asked = [(row["result"], e) for row in runs.values()
-             for e in (row["result"].get("behavior") or row["result"].get("temporal", {})).get("properties", [])]
+             for e in (about_properties(row["result"]) if {"behavior", "past", "temporal"} & row["result"].keys() else {}).get(
+                 "properties", [])]
     print("properties", len(asked), Counter(
         "open" if e["open"] else "fails" if property_failure(r) else "holds" for r, e in asked))
     counts, reasons = Counter(), Counter()

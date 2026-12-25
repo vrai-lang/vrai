@@ -329,7 +329,7 @@ theorem Program.Progresses.leaves {p : Program} {σ n} (h : p.Progresses σ) (go
     exact go h
 
 /-- What a search gives for a deadline that is kept. -/
-structure Due where
+structure Deadline where
   /-- The bound that this is for. The kernel compares it with the one of the source. -/
   changes : Nat
   /-- How many changes are left at a state, at most, before the goal. -/
@@ -340,7 +340,7 @@ def meets (p : Program) (Q : V → Bool) (left : Map Nat) (v : V) (n : Nat) : Bo
   Q v || (!((legal.steps p v).all (·.same v)) && (legal.steps p v).all fun w => w.same v ||
     match left.find w with | some r => Nat.blt r n | none => false)
 
-def dues (p : Program) (P Q : V → Bool) (k : Nat) (all : Tree) (d : Due) : Bool :=
+def dues (p : Program) (P Q : V → Bool) (k : Nat) (all : Tree) (d : Deadline) : Bool :=
   Nat.beq d.changes k &&
   (all.every fun v => !P v || match d.left.find v with | some r => Nat.ble r d.changes | none => false) &&
   d.left.toList.all fun x => meets p Q d.left x.1 x.2
@@ -431,7 +431,7 @@ theorem JudgedP.answered_iff {j : JudgedP} {v} : j.answered v = true ↔ j.Answe
 /-- What a search gives for a property that holds. -/
 inductive Kept where
   | past (hs : Histories)
-  | due (d : Due)
+  | due (d : Deadline)
 
 /-- Does the certificate prove the formula? One of the other kind never does. -/
 def Timed.kept (p : Program) (A : Nat → V → Bool) (all : Tree) : Timed Nat → Kept → Bool
@@ -469,10 +469,10 @@ def provesP (c : PastContext) (k : Occurrence) (all : Tree) (x : Kept) : Bool :=
   | none => false
   | some j => all.every j.answered && j.form.kept c.base j.reads all x
 
-/-- **One more property holds.** Start with `safeP_nil` and what `SafeT` says of the model. -/
-theorem holdsP {g m scope c ks ps k all x} (bound : BoundP g m scope c) (older : SafeP g m scope ks ps)
-    (starts : c.base.starts.all all.has = true) (body : Clean c.base all all) (h : provesP c k all x = true) :
-    SafeP g m scope ks (k :: ps) := by
+/-- **One more property holds**, for any proof that `all` has every reachable state. Start with `safeP_nil` and what
+`SafeT` says of the model. -/
+theorem holdsP_in {g m scope c ks ps k all x} (bound : BoundP g m scope c) (older : SafeP g m scope ks ps)
+    (reached : ∀ v, Reached c.base v → all.Mem v) (h : provesP c k all x = true) : SafeP g m scope ks (k :: ps) := by
   obtain ⟨d, b, safe, holds⟩ := older
   cases Except.ok.inj (bound.1.symm.trans b.1)
   refine ⟨c, bound, safe, fun i mem => ?_⟩
@@ -483,8 +483,14 @@ theorem holdsP {g m scope c ks ps k all x} (bound : BoundP g m scope c) (older :
     · rename_i j e
       obtain ⟨mem, place⟩ := PastContext.at_some e
       simp only [Bool.and_eq_true] at h
-      exact ⟨j, mem, place, holdsP_of (reached_mem starts body) h.1 h.2⟩
+      exact ⟨j, mem, place, holdsP_of reached h.1 h.2⟩
   · exact holds i mem
+
+/-- The same for a search tree with every start and every step. -/
+theorem holdsP {g m scope c ks ps k all x} (bound : BoundP g m scope c) (older : SafeP g m scope ks ps)
+    (starts : c.base.starts.all all.has = true) (body : Clean c.base all all) (h : provesP c k all x = true) :
+    SafeP g m scope ks (k :: ps) :=
+  holdsP_in bound older (reached_mem starts body) h
 
 /-- The start of such a proof: the states, the starts and the steps, for a model without step properties. -/
 theorem closedP {g m scope c all} (bound : BoundP g m scope c)

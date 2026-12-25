@@ -14,10 +14,11 @@ open Lean Elab Term
 
 deriving instance ToExpr for Past
 deriving instance ToExpr for Timed
+deriving instance ToExpr for Kind
 deriving instance ToExpr for JudgedP
 deriving instance ToExpr for PastContext
 deriving instance ToExpr for Memo
-deriving instance ToExpr for Due
+deriving instance ToExpr for Deadline
 deriving instance ToExpr for Kept
 deriving instance ToExpr for Miss
 

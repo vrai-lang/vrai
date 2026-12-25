@@ -60,6 +60,20 @@ states in order, and the place that the last one goes back to, or null if the la
 `{"propertyFalse": {"position": 3, "index": 0}}`, and nothing is said of the other properties. A result without `temporal`
 decides none. [TASKS_W14C.md](TASKS_W14C.md) has the details, the limits and why 95 models still omit theirs.
 
+If it decides one about the past, `always(p)` with `once`, `historically`, `since` or `prev_distinct` in `p`, or a deadline,
+`within(k) { leads_to(p, q) }`, the result has all of `properties` under `past` instead, those of the older kind too:
+
+```json
+{"request": "b26e...", "properties": [{"position": 2, "index": 0, "standing": {"unsupported": "temporal formula at 857"}, "asks": {"within": 2}, "open": false}]}
+```
+
+`asks` is `"past"`, `{"within": k}` with the bound of the source, or null for a property that this reader does not judge, and
+`standing` is the older reader's word on it. `lasso` is as above. **Every such result is finite.** The proof lists all states of
+the model, with every history that reaches each, so `engine` is always `finite`: it is no general proof, and it says nothing of the
+same source with other constants. [check.py](check.py) and the binary refuse a result with `past` and any other engine.
+[`v11_past`](../v11_past/README.md) has the meaning and the checker. The engine refuses them under a fairness or a constraint.
+A model with a symmetry, handlers, generic functions or imports leaves them open.
+
 If the claim decides a request of `refines` whose spec states a fairness, the result has them all under `fair`:
 
 ```json
@@ -122,6 +136,7 @@ least one part from each list under "needs", any under "may", and no others:
 | `StepStatementV11.Claim` | `step_properties` | |
 | `RefineStatementV11.Claim` | `refinements` | `step_properties` |
 | `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
+| `PastStatementV11.Claim` | `past` | `step_properties`, `refinements` |
 | `FairRefineStatementV11.Claim` | `fair`; `refinements` | `step_properties`, `temporal` |
 | `BehaviorStatementV11.Claim` | `behavior` | `step_properties`, `refinements` |
 | `ComposeStatementV11.Claim` | `handlers` or `generics` | `step_properties`, `refinements` |
@@ -132,7 +147,7 @@ least one part from each list under "needs", any under "may", and no others:
 
 The table is `Statement.shape` in [Report.lean](Report.lean), which the proposal and the audit ask, and `Statement::shape` in the binary. The
 index has a copy of the first, and a test compares it with the second. Any other set of parts is refused, whatever the receipt names. The [review index](../review_v11/index.json) (#577) lists
-all twelve with their imports, pins, obligations, exclusions and controls. It is unsigned and inactive, and `just index` in
+all thirteen with their imports, pins, obligations, exclusions and controls. It is unsigned and inactive, and `just index` in
 [review_v11](../review_v11/justfile) checks it. A result by a statement whose sources differ from the index is withheld. The refusals are
 `parts that no statement has together`, `stale receipt`, `no receipt`, `swapped statement`, `a statement without a review entry` and `stale review index`.
 
@@ -162,6 +177,7 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | [`StepStatementV11.Claim`](../statement_v11/README.md) | The same for a claim that covers step properties. It names them |
 | `v1.1` | [`RefineStatementV11.Claim`](../v11/TASKS_REFINE.md) | Every replay of a model with `refines`. It names each request with its standing |
 | `v1.1` | [`TemporalStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property. It names each entry with its standing |
+| `v1.1` | [`PastStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property of the past or a deadline. Always finite. It names each with what it asks |
 | `v1.1` | [`FairRefineStatementV11.Claim`](../v11/TASKS_FAIR_REFINE.md) | A claim that decides a request whose spec states a fairness. It names every clause |
 | `v1.1` | [`ComposeStatementV11.Claim`](../v11/TASKS_COMPOSE.md) | A model that binds effects, or a source with generic functions. It names each binding and what is idle |
 | `v1.1` | `ComposeStatementV11.ImportClaim` | The same for effects, handlers or generic functions of other files. It names the origin of each |
@@ -264,6 +280,8 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Trace that ends where a refinement fails | `F0.V11.violationR` | [`V11RefineCert`](../v11/TASKS_REFINE.md): the trace in one piece, in `map.json` |
 | Any closure, with temporal properties that hold | Also `holdsT_of`, once for each | [`V11TemporalFast`](../v11_cert/README.md): the same table has every reachable state, and a product of it with the property has no fair run |
 | Lasso on which a property fails | `F0.V11.violationT` | [`V11TemporalCert`](../v11/TASKS_TEMPORAL.md): the whole behavior in one piece, in `lasso.json` |
+| Any closure, with properties of the past or deadlines that hold | Also `holdsP_in`, once for each | [`V11PastCert`](../v11_past/README.md): on the same table, every history of each state, or how many changes are left before the goal, in `past.json` |
+| Lasso on which one of those fails | `F0.V11.violationP` | The same file: the behavior and the place, in `miss.json` |
 | Closure on which fair requests hold | `F0.V11.holdsF`, once for each | [`V11FairRefineCert`](../v11/TASKS_FAIR_REFINE.md): always a search tree. Every request is safe on it first, and then no fair run avoids a clause, in `fair.json` |
 | Lasso on which a clause of the spec fails | `F0.V11.violationF` | The same file: the whole behavior and the clause, in `clause.json` |
 | Trace that ends where a fair request fails | `F0.V11.unsafeF` | The same file: the trace in one piece, in `map.json` |
@@ -275,7 +293,8 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 
 All of them end in `SourceStatementV11.Claim`, in `StepStatementV11.Claim` if step properties are covered, or in
 `RefineStatementV11.Claim` if a replayed model has `refines`. If a temporal property is decided it is
-`TemporalStatementV11.Claim`, and if a fair request is, `FairRefineStatementV11.Claim`. A model that is read by way of a
+`TemporalStatementV11.Claim`, if one of them is about the past or a deadline `PastStatementV11.Claim`, and if a fair request is,
+`FairRefineStatementV11.Claim`. A model that is read by way of a
 normal form ends in `ComposeStatementV11.Claim`, whatever it asks. The threshold of 32 is
 measured. Below it both ways cost the same. At 129 states slots took 22 CPU
 seconds and 0.8 GB against 26 seconds and 5.3 GB.
@@ -321,6 +340,10 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
 * No proof is searched for with more than 512 states, and none with more than 1,250 arcs goes to the kernel. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
+
+The past and deadlines go the same way, first. The engine's word is about each such property alone, and it sends no lasso: `Select`
+searches the states that the engine lists, at most 512 with at most 4,096 histories, for every model alike. If a property of the older
+kind fails, or a fair refinement is decided, the claim is the older one and leaves these open. A failure of one leaves the others open.
 
 ## Symbolic proofs
 
@@ -500,6 +523,13 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   machine does not have, with an unfair loop or for another property, and a proof without a node, an arc or its reason. The audit rejects another property, another
   fairness, a stale digest and a copy of `holdsT_of`. The binary withholds the receipt of another request, a
   lasso changed on the way, a property that is both decided and omitted, and any verdict that its engine contradicts.
+* **The past and deadlines.** The five models of the corpus that hold and the six that fail have their verdicts from the binary, all
+  finite. A sooner deadline, a way back before the goal, and a second way to a state without the review turn a proof into a
+  refutation, and the later deadline and the closed way do the opposite. Properties of both kinds are decided in one claim.
+* **Forged receipts of those.** The kernel rejects a certificate that merges two histories of one state, one with either of them alone,
+  another bound, a state that is nearer to the goal than it is, and a behavior without one of its states. The audit rejects another
+  bound, an older property that is left out, and the proof for another deadline. The binary withholds a result that is not
+  finite, another bound, and credit for a property that a refutation leaves open.
 * **Cap.** A model with 2,000 states verifies, with and without a constraint, a step property or a refinement. With
   2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
   or the largest that the option takes. The same holds for a request sent
@@ -585,7 +615,7 @@ It checks the path, not the breadth. `just exercise` is the full attack.
 * **Fair refinements.** 26 small models hold, fail on a lasso or on a step, or stay open, and `par_reach::mc` is verified in full. The
   kernel rejects another clause, a loop that stutters or stops early, and a proof without a way, a station, an image or a
   graph. The binary withholds a stale digest, another clause, a behavior given as a step, and a failure given as a proof.
-* **One dispatch.** A model for each of the twelve statements has the receipt that names it. An edited receipt, one of another request,
+* **One dispatch.** A model for each of the statements with a receipt here has the receipt that names it. An edited receipt, one of another request,
   one that names another statement, no receipt, and a changed or missing entry of the review index withhold the result. So do properties or
   fair requests beside imports, handlers or generics, and a symmetry beside assumptions.
 * **Forged packets.** `verified-full` for a projected claim, and a claim put under the statement of another route, are refused by the
@@ -619,6 +649,8 @@ temporal properties, imports, symmetries, rankings and the review index. 16 mode
 7 assumptions-checked. [TASKS_W13C.md](TASKS_W13C.md) has them. 14 more were run again for temporal properties: 10 are
 now verified-full, 3 are refuted by a property and one omits less. [TASKS_W14C.md](TASKS_W14C.md) has those. Fair and
 symbolic refinements change five more: [TASKS_W14_15.md](TASKS_W14_15.md). [TASKS_W16C.md](TASKS_W16C.md) has what Wave 16 changes.
+The 11 models with properties of the past or deadlines
+are projected in it, and now 5 are verified-full and 6 refuted by a property, each by a finite proof.
 The new sweep of all 294 is a later lane.
 
 The CLI reaches 187 conclusions on the 294 identities, with the default limits. The rows
