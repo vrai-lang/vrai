@@ -265,6 +265,7 @@ fn lower_prepared<'a>(
         result_types: HashMap::new(),
         sibling_tys: HashMap::new(),
         bound_consts: Vec::new(),
+        range_bounds: Vec::new(),
         closures: 0,
         steps_to: HashMap::new(),
         depth: 0,
@@ -384,6 +385,7 @@ fn lower_prepared<'a>(
         }
         return Err(one(diagnostic));
     }
+    crate::bounds::empty_before_min(program, &lowerer.range_bounds);
     crate::order::order_consts(program).map_err(one)?;
     if checking_model && let Err(invalid) = program.validate() {
         let file = program.files.get(invalid.span.file as usize).cloned().unwrap_or_default();
@@ -1138,6 +1140,8 @@ struct Lowerer<'a> {
     /// inline ranges (`0..=2`, `0..N`, ...) share a single `Ty` and `Option<0..=2>` gets one
     /// canonical variant `TypeId` everywhere.
     bound_consts: Vec<(Vec<ir::Local>, ir::Expr, ConstId)>,
+    /// Each range type as written: its bound constants, and whether the upper one is exclusive.
+    range_bounds: Vec<(ConstId, ConstId, bool)>,
     closures: u32,
     /// The action made for each action that `steps_to` or a refinement asks about, which
     /// steps to a given state (`make.rs`).
@@ -2127,6 +2131,7 @@ impl<'a> Lowerer<'a> {
             TypeExprKind::Range { lo, hi, inclusive } => {
                 let lo = self.bound_const(lo, None)?;
                 let hi = self.bound_const(hi, if *inclusive { None } else { Some(1) })?;
+                self.range_bounds.push((lo, hi, !*inclusive));
                 Ok(self.intern(Type::Range { lo, hi }))
             }
             TypeExprKind::Fn { params, ret } => {

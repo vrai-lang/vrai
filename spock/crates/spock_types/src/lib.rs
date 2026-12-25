@@ -9,6 +9,7 @@
 //! to check (RFD0008).
 
 mod author;
+mod bounds;
 mod effects;
 mod files;
 mod logs;

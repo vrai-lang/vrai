@@ -17,7 +17,7 @@ from typing import Any
 # The places of the constructors, in the order of the inductive types that `sym%` reads.
 MOVE, ARMS, ANY, FRESH, MAPS, GUARD, DONE, COVER = 0, 1, 2, 3, 4, 5, 7, 9  # `Cert`
 LEAF = 0  # `Case`
-KEEP, DROP, CROSS, BAR = 0, 1, 2, 3  # `Land`
+KEEP, DROP, CROSS, BAR, REST = 0, 1, 2, 3, 4  # `Land`
 
 
 def nodes(term: Any) -> int:
@@ -69,9 +69,9 @@ def certificate(path: Path) -> None:
             count["excluded"] += 1
             for i, why in enumerate(land[4]):
                 made[f"excluded state, invariant {i} of the model"] += nodes(why)
-        elif land[0] == KEEP:
+        elif land[0] in (KEEP, REST):
             count["kept"] += 1
-            made["kept state, predicates of the hint"] += nodes(land[3])
+            made["kept state, predicates of the hint"] += nodes(land[-1])
             made["kept state, cells"] += nodes(land[2])
     print(f"certificate of the steps: {whole} nodes, {path.stat().st_size // 1000} kB, "
           f"{count['kept']} kept and {count['excluded']} excluded leaves")

@@ -498,6 +498,11 @@ def short(frame: int) -> str:
             f"(waitsShort 1 (.val waiting) (.cell 1) {frame}), {SECOND}]")
 
 
+def rest(still: str = "[false, true, true, true]", hyp: int = 2, frame: int = 1) -> str:
+    return (f"frames := [turnOnly, turnWhole, turnEvery, turnWide], run := .any [firstSteps {LIMIT} "
+            f"(waitsRest 1 (.val waiting) (.cell 1) {still} {hyp} {frame}), {SECOND}]")
+
+
 def piece(change: str, ranges: str) -> str:
     return f"F0.V11.Sym.stepRun context {HINT} {{ {STEP} with {change} }} {ranges}"
 
@@ -546,6 +551,16 @@ RELAY = [
     ("no frame", step("frames := []"), False),
     ("a reason with the cells of its landing", step(short(1)), True),
     ("the same with a frame that reads a changed cell", step(short(2)), False),
+    ("a landing with one look at the cells", step(rest()), True),
+    ("the same with a mark on the changed cell", step(rest("[true, true, true, true]")), False),
+    ("the same without a mark on the cell that is read", step(rest("[false, true, false, true]")), False),
+    ("the same with a mark too few", step(rest("[false, true, true]")), False),
+    ("the same with a mark too many", step(rest("[false, true, true, true, true]")), False),
+    ("the same with a frame that reads the changed cell", step(rest(frame=2)), False),
+    ("the same with a frame that does not say it is whole", step(rest(frame=3)), False),
+    ("the same with a frame of part of the state", step(rest(frame=0)), False),
+    ("the same from another hypothesis", step(rest(hyp=1)), False),
+    ("a frame of part of the state that says it is whole", step("frames := [{ turnOnly with whole := true }]"), False),
     ("a frame that is not decided", step("frames := [turnOnly, turnOpen]"), False),
     ("the frames before it", FRAMES + "0 1", True),
     ("the frame itself", FRAMES + "1 2", False),

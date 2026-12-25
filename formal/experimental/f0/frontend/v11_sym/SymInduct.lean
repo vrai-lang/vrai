@@ -231,23 +231,24 @@ theorem stepRun_parts {c h t a b p q r} (l : stepRun c h t a b p q = true) (m : 
     stepRun c h t a b p r = true := check_meet parts_join l m
 
 def stepCheck (c : Context) (h : Hint) (t : StepCert) : Bool :=
-  decided (tables c.base.prog h) t.frames 0 t.frames.length &&
-    (stepOwn c h t 0 t.ownSubs.length 0 (longest t.ownSubs) && stepRun c h t 0 t.subs.length 0 (longest t.subs))
+  decided (tables c.base.prog h) t.frames 0 t.frames.length && (t.frames.all (Frame.placed h) &&
+    (stepOwn c h t 0 t.ownSubs.length 0 (longest t.ownSubs) && stepRun c h t 0 t.subs.length 0 (longest t.subs)))
 
 theorem stepCheck_of {c h t k n m n' m'} (all : decided (tables c.base.prog h) t.frames 0 k = true)
     (own : stepOwn c h t 0 n' 0 m' = true) (run : stepRun c h t 0 n 0 m = true)
     (sizes : (Nat.beq t.frames.length k && (Nat.beq t.ownSubs.length n' &&
-      (Nat.beq (longest t.ownSubs) m' && (Nat.beq t.subs.length n && Nat.beq (longest t.subs) m)))) = true) :
+      (Nat.beq (longest t.ownSubs) m' && (Nat.beq t.subs.length n && (Nat.beq (longest t.subs) m &&
+        t.frames.all (Frame.placed h)))))) = true) :
     stepCheck c h t = true := by
   simp only [Bool.and_eq_true] at sizes
-  obtain ⟨f, a, b, d, e⟩ := sizes
+  obtain ⟨f, a, b, d, e, within⟩ := sizes
   cases Nat.eq_of_beq_eq_true f
   cases Nat.eq_of_beq_eq_true a
   cases Nat.eq_of_beq_eq_true b
   cases Nat.eq_of_beq_eq_true d
   cases Nat.eq_of_beq_eq_true e
   simp only [stepCheck, Bool.and_eq_true]
-  exact ⟨all, own, run⟩
+  exact ⟨all, within, own, run⟩
 
 /-- The step does not mention the starts. -/
 theorem stepCheck_starts {c h t raw} : stepCheck (Loads.startAt c raw) h t = stepCheck c h t := rfl
@@ -405,7 +406,7 @@ theorem paired_run {p : Program} {v ws f} (h : p.transition v = .done ws f) :
 
 /-- An accepted step runs through, and each successor enters the invariant or is excluded. -/
 theorem stepRun_sound {c : Context} {h : Hint} {t : StepCert} {ρ}
-    (all : ∀ r ∈ t.frames, Frame.decides (tables c.base.prog h) r = true)
+    (all : Framed (tables c.base.prog h) h t.frames)
     (valid : (source c h).Valid (tables c.base.prog h) ρ)
     (ok : stepRun c h t 0 t.subs.length 0 (longest t.subs) = true) :
     ∃ ws, c.base.transition (h.shape.inst ρ) = .done ws false ∧
@@ -416,7 +417,7 @@ theorem stepRun_sound {c : Context} {h : Hint} {t : StepCert} {ρ}
       (Context.lets_stepless (List.isEmpty_iff.mp stepless) _) all) valid ok
     exact ⟨ws, transition_var.trans ran, each⟩
   · simp only [stepRun, stepGoal, stepFuel, stepAct, stepless, Bool.false_eq_true, ite_false] at ok
-    obtain ⟨us, ran, each⟩ := filled_sound (landsFrom_sound all) valid ok
+    obtain ⟨us, ran, each⟩ := filled_sound (landsFrom_sound fun r m => (all r m).1) valid ok
     cases r : c.base.transition (h.shape.inst ρ) with
     | gap g =>
       have : run c.base.prog (budget + 1) [h.shape.inst ρ] (paired c.base.next) = .gap g := by
@@ -442,11 +443,11 @@ theorem step_sound {c : Context} {h : Hint} {t} (ok : stepCheck c h t = true) {v
   obtain ⟨ρ, sat, same⟩ := room_sat sat
   rw [← same] at inside preds ⊢
   simp only [stepCheck, Bool.and_eq_true] at ok
-  obtain ⟨all, own, body⟩ := ok
-  have all := decided_all all
+  obtain ⟨all, within, own, body⟩ := ok
+  have all := framed_all all within
   have valid := source_valid sat inside preds
   obtain ⟨ws, step, each⟩ := stepRun_sound all valid body
-  obtain ⟨vs, ret, owed⟩ := filled_sound (owns_sound all) valid own
+  obtain ⟨vs, ret, owed⟩ := filled_sound (owns_sound fun r m => (all r m).1) valid own
   cases duties_run.symm.trans ret
   exact ⟨ws, owed_stands (fun i le => owed _ (List.mem_map_of_mem (List.mem_range.mpr le)) i _ rfl) step, each⟩
 
