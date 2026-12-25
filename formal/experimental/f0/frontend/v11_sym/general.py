@@ -27,6 +27,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -518,19 +519,16 @@ class Refining(prove["Model"]):  # type: ignore[misc]
         path.write_text(json.dumps(cert))
 
 
-def refining(paths: dict[str, Path], audits: Audits) -> list[str]:
+def refining(paths: dict[str, Path], audits: Audits, name: str, change: Callable[[list[Any]], list[Any]], reason: str) -> list[str]:
     """The starts of a refinement are held to the same rules."""
-    found = []
-    for name, change, reason in OPENED:
-        out = paths["out"] / f"opened_{name}"
-        out.mkdir()
-        model = Refining(change, {**paths, "out": out})
-        record = model.attempt()
-        need(record["outcome"] == "safe" and record["audit_roots"] == 1, f"meal {name}: {record['detail']}")
-        said, verdict = audits.report(model, "General", "Proof", "result"), "enumerated" if reason else "general"
-        need(said["verdict"] == verdict and any(reason in x for x in said["reasons"] or [""]), f"meal {name}: {said}")
-        found.append(f"{verdict}\tthe starts of a refinement, {name}" + (f": {reason}" if reason else ""))
-    return found
+    out = paths["out"] / f"opened_{name}"
+    out.mkdir()
+    model = Refining(change, {**paths, "out": out})
+    record = model.attempt()
+    need(record["outcome"] == "safe" and record["audit_roots"] == 1, f"meal {name}: {record['detail']}")
+    said, verdict = audits.report(model, "General", "Proof", "result"), "enumerated" if reason else "general"
+    need(said["verdict"] == verdict and any(reason in x for x in said["reasons"] or [""]), f"meal {name}: {said}")
+    return [f"{verdict}\tthe starts of a refinement, {name}" + (f": {reason}" if reason else "")]
 
 
 def others(paths: dict[str, Path]) -> list[str]:
@@ -626,7 +624,7 @@ def controls(paths: dict[str, Path]) -> None:
 
     small = models["marks_small"]
     for control in (by_forms, lambda: roots(audits, small), lambda: [renamed(paths, audits, small)],
-                    lambda: refining(paths, audits), lambda: others(paths)):
+                    *(partial(refining, paths, audits, *opened) for opened in OPENED), lambda: others(paths)):
         print(*tried(control), sep="\n", flush=True)
     need(not failed, f"{len(failed)} controls failed:\n" + "\n".join(failed))
     print(len(FOUND + MADE), "certificates,", len(RULES), "rules taken out")
