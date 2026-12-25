@@ -11,6 +11,10 @@ lists the models that are not proved.
 
 JOBS is the number of processes for the pieces of one model. With SAMPLE=n only n pieces of each run are
 checked, the time of the rest is projected, and nothing is proved.
+
+A piece with a receipt is not proved again (`receipts.py`, which also says what RECEIPTS=lane, merge, fresh and off
+mean). The audit always runs. `cpu_s` and `peak_mb` are what the proof cost when each piece was checked, by this run
+or an earlier one. `receipts.tsv` beside the proof says which, and the last line how much this run spent.
 """
 import csv
 import hashlib
@@ -28,6 +32,9 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE))
+from receipts import CacheError, Plan, Receipts, asked_trust, cache_build, take  # noqa: E402
+
 FRONTEND = HERE.parent
 ROOT = HERE.parents[4]
 v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
@@ -37,6 +44,14 @@ MEMORY = 2000  # MB for each process that checks a proof
 SECONDS = 1800  # wall time for one process
 SAMPLE = int(os.environ.get("SAMPLE", "0"))  # check only this many pieces of each run, and project the time
 JOBS = int(os.environ.get("JOBS", "4"))  # processes for the pieces of one model
+# Neighbours share a process up to this weight, in nodes of the certificate. 1,000 nodes cost at most about 2.6 CPU s
+# on the targets and a process 0.6. It is a constant, because another cut makes other modules and so other receipts.
+GROUP = 9000
+# What a theorem weighs when shares are dealt, if nobody weighed it: a piece of the refinement of barriers::six takes
+# 1.8 CPU s on average, the time of about this many nodes there.
+UNWEIGHED = 1200
+UNSAVED = ("Data", "ProofAudit")  # Data proves nothing and is large, and the audit runs every time
+FLAGS = ["-DwarningAsError=true"]
 FIELDS = ("entry model outcome scope exclusions constraints states cells facts predicates parts hint_s kernel_s cpu_s "
           "peak_mb cert_kb audit_roots detail").split()
 HEADER = """set_option Elab.async false
@@ -76,6 +91,44 @@ def said(found: dict[str, Any]) -> str:
     return " ".join(f"{found['phase']}: {what} at {where}; {says}".split())
 
 
+class OverMemory(RuntimeError):
+    """The kernel stopped at the memory limit of its process."""
+
+
+def lean_flags(memory: int) -> list[str]:
+    return ["-j1", f"-M{memory}", "-s262144"]
+
+
+def nodes(term: Any) -> int:
+    """The size of a part of a certificate, which goes with the time that the kernel takes for it."""
+    count, todo = 0, [term]
+    while todo:
+        x = todo.pop()
+        count += 1
+        if isinstance(x, list):
+            todo += x
+    return count
+
+
+def piece_weights(top: Any, groups: list[Any], ranges: list[Any]) -> list[int]:
+    """The weight of each piece of a run, in the order of its theorems. Without groups the top is all there is."""
+    return [sum(nodes(groups[g][0]) + nodes(groups[g][1][p:q]) for g in range(a, min(b, len(groups)))) or nodes(top)
+            for a, (b, parts) in ranges for p, q in parts]
+
+
+def grouped(weights: list[int], each: int) -> list[range]:
+    """Neighbours that share a process: EACH of them, and more while they stay under GROUP together."""
+    groups: list[range] = []
+    total = 0
+    for i, weight in enumerate(weights):
+        if groups and (len(groups[-1]) < each or total + weight <= GROUP):
+            groups[-1], total = range(groups[-1].start, i + 1), total + weight
+        else:
+            groups.append(range(i, i + 1))
+            total = weight
+    return groups
+
+
 def joined(lemma: str, names: list[str]) -> str:
     """One proof from neighbours, joined from the left."""
     whole = names[0]
@@ -95,6 +148,10 @@ class Model:
         self.dir.mkdir()
         self.cpu, self.peak = 0.0, 0.0
         self.modules: list[str] = []
+        self.receipts: Receipts | None = paths.get("receipts")
+        self.made: dict[str, Plan] = {}
+        self.costs: dict[str, tuple[float, float]] = {}  # CPU seconds and peak MB of each module
+        self.spared, self.reused = 0.0, 0  # CPU seconds and modules that receipts spared this run
         self.projected = 0.0
         self.setting: dict[str, Any] | None = None
         self.requests: list[tuple[int, int]] = []
@@ -133,12 +190,13 @@ class Model:
             raise RuntimeError(f"{self.row['entry']}: {done.stderr.decode()[:300]}")
         return done.stdout
 
-    def run(self, name: str, command: list[object], memory: int | None) -> str:
+    def run(self, name: str, command: list[object], memory: int | None, cwd: Path | None = None) -> str:
         """Run Lean, or without a memory limit the certificate writer, and record CPU time and peak memory."""
-        program = [self.paths["writer"]] if memory is None else [self.paths["lean"], "-j1", f"-M{memory}", "-s262144"]
+        program = [self.paths["writer"]] if memory is None else [self.paths["lean"], *lean_flags(memory)]
+        cwd = cwd or self.dir
         with (self.dir / f"{name}.log").open("wb") as log:
-            lean = subprocess.Popen([*program, *command], cwd=self.dir, stdout=log, stderr=subprocess.STDOUT,
-                                    env=dict(os.environ, LEAN_PATH=f"{self.dir}:{self.paths['build'] / 'lib'}"))
+            lean = subprocess.Popen([*program, *command], cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
+                                    env=cache_build.lean_environment(f"{cwd}:{self.paths['build'] / 'lib'}"))
             limit = threading.Timer(SECONDS, lean.kill)
             limit.start()
             _, status, usage = os.wait4(lean.pid, 0)
@@ -146,44 +204,117 @@ class Model:
             lean.returncode = os.waitstatus_to_exitcode(status)
         seconds = usage.ru_utime + usage.ru_stime
         peak = usage.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
-        with self.lock:
-            self.cpu, self.peak = self.cpu + seconds, max(self.peak, peak)
-            with (self.dir / "stages.tsv").open("a") as f:
-                f.write(f"{name}\t{seconds:.2f}\t{peak:.0f}\n")
         said = (self.dir / f"{name}.log").read_text(errors="replace")
+        over = bool(lean.returncode) and memory is not None and "excessive memory consumption" in said
+        self.tally(name, seconds, peak, kept=not over)
         if lean.returncode:
-            raise RuntimeError(f"{name}: {lean.returncode} {said.strip()[-600:]}")
+            raise (OverMemory if over else RuntimeError)(f"{name}: {lean.returncode} {said.strip()[-600:]}")
         return said
 
-    def module(self, name: str, text: str) -> str:
-        (self.dir / f"{name}.lean").write_text(text)
-        return self.run(name, ["-DwarningAsError=true", "-o", f"{name}.olean", f"{name}.lean"], MEMORY)
+    def tally(self, name: str, seconds: float, peak: float, kept: bool = True) -> None:
+        """Count a process. One that reached the memory limit made no part of the proof, so only its time counts."""
+        with self.lock:
+            self.cpu, self.peak = self.cpu + seconds, max(self.peak, peak) if kept else self.peak
+            self.costs[name] = seconds, peak
+            with (self.dir / "stages.tsv").open("a") as f:
+                f.write(f"{name}\t{seconds:.2f}\t{peak:.0f}\n")
 
-    def theorems(self, name: str, claims: list[str]) -> list[str]:
+    def module(self, name: str, text: str) -> str:
+        """Check a module, or take its receipt."""
+        (self.dir / f"{name}.lean").write_text(text)
+        command = [*FLAGS, "-o", f"{name}.olean", f"{name}.lean"]
+        if self.receipts is None or name == "ProofAudit":
+            return self.run(name, command, MEMORY)
+        plan = self.made[name] = self.receipts.plan(self.dir, name, self.key_flags(), self.made)
+        found = None if name in UNSAVED else self.receipts.find(plan)
+        if found:
+            take(found, self.dir / f"{name}.olean")
+            (self.dir / f"{name}.log").write_text("")
+            self.tally(name, found.cpu_s, found.peak_mb)
+            self.note(plan, "reused", found.cpu_s)
+            return ""
+        stage = self.receipts.stage(plan, self.dir)
+        said = self.run(name, command, MEMORY, stage)
+        olean = self.dir / f"{name}.olean"
+        os.replace(stage / olean.name, olean)
+        shutil.rmtree(stage)
+        seconds, peak = self.costs[name]
+        if name not in UNSAVED:
+            self.receipts.save(plan, olean, seconds, peak)
+        self.note(plan, "proved", seconds)
+        return said
+
+    @staticmethod
+    def key_flags() -> list[str]:
+        return [*lean_flags(MEMORY), *FLAGS]
+
+    def note(self, plan: Plan, how: str, seconds: float) -> None:
+        """Say in receipts.tsv whether this run checked a module."""
+        with self.lock:
+            if how == "reused":
+                self.spared, self.reused = self.spared + seconds, self.reused + 1
+            with (self.dir / "receipts.tsv").open("a") as f:
+                f.write(f"{plan.name}\t{how}\t{seconds:.2f}\t{plan.key}\n")
+
+    def known(self, texts: dict[str, str]) -> bool:
+        """Whether each of these modules has a receipt. Then their group reached the limit before."""
+        if self.receipts is None:
+            return False
+        for name, text in texts.items():
+            (self.dir / f"{name}.lean").write_text(text)
+            plan = self.receipts.plan(self.dir, name, self.key_flags(), self.made)
+            (self.dir / f"{name}.lean").unlink()
+            if self.receipts.find(plan) is None:
+                return False
+        return True
+
+    def theorems(self, name: str, claims: list[str], weights: list[int] | None = None) -> list[str]:
         """Prove that each of these is true, a few in each module. Returns the names."""
         texts = [f"theorem {name}{i} : {claim} = true := kernel_rfl%\n" for i, claim in enumerate(claims)]
-        # Lean counts the memory that earlier theorems used, so a heavy piece needs a process of its own.
-        each = int(self.row["each"])
-        modules = [(f"{name.capitalize()}{i // each}", "".join(texts[i:i + each])) for i in range(0, len(texts), each)]
+        groups = grouped(weights or [GROUP] * len(texts), int(self.row["each"]))
+        modules = [(f"{name.capitalize()}{i}", [texts[t] for t in group]) for i, group in enumerate(groups)]
+        costs = weights or [UNWEIGHED] * len(texts)
+        self.planned({module: sum(costs[t] for t in group) for (module, _), group in zip(modules, groups)})
         chosen, before = modules, self.cpu
         if SAMPLE and len(modules) > SAMPLE:
             chosen = [modules[(2 * i + 1) * len(modules) // (2 * SAMPLE)] for i in range(SAMPLE)]
         with ThreadPoolExecutor(JOBS) as pool:
-            list(pool.map(lambda x: self.module(x[0], f"import Data\n{HEADER}\n{x[1]}"), chosen))
+            for made in pool.map(lambda x: self.group(*x), chosen):
+                self.modules += made
         if chosen:
             self.projected += (self.cpu - before) * (len(modules) / len(chosen) - 1)
-        self.modules += (m for m, _ in modules)
         self.record["parts"] = int(self.record.get("parts", 0)) + len(claims)
         return [f"{name}{i}" for i in range(len(claims))]
 
-    def pieces(self, name: str, run: str, args: str, ranges: list[Any]) -> str:
+    def planned(self, weights: dict[str, int]) -> None:
+        """Called with the groups of a run before any is checked. A job that has a share of them chooses here."""
+
+    def group(self, name: str, texts: list[str]) -> list[str]:
+        """Check pieces in one process, and each alone if together they reach the memory limit. Returns the modules."""
+        whole = f"import Data\n{HEADER}\n"
+        alone = {f"{name}Alone{i}": whole + text for i, text in enumerate(texts)}
+        if len(texts) == 1 or not self.known(alone):
+            try:
+                self.module(name, whole + "".join(texts))
+                return [name]
+            except OverMemory:
+                if len(texts) == 1:
+                    raise
+                print(f"{self.row['model']}: {name} reached {MEMORY} MB, so its {len(texts)} pieces go alone", flush=True)
+        for module, text in alone.items():
+            self.module(module, text)
+        return list(alone)
+
+    def pieces(self, name: str, run: str, args: str, ranges: list[Any], weights: list[int] | None = None) -> str:
         """Prove a run piece by piece: ranges of groups, each with ranges of parts. Returns the term for all."""
-        names = iter(self.theorems(name, [f"{run} {args} {a} {b} {p} {q}" for a, (b, parts) in ranges for p, q in parts]))
+        names = iter(self.theorems(name, [f"{run} {args} {a} {b} {p} {q}" for a, (b, parts) in ranges for p, q in parts],
+                                   weights))
         return joined(f"{run}_groups", [joined(f"{run}_parts", [next(names) for _ in parts]) for _, (_, parts) in ranges])
 
-    def frames(self, name: str, frames: str, ranges: list[Any]) -> str:
+    def frames(self, name: str, frames: str, ranges: list[Any], terms: list[Any] | None = None) -> str:
         """Prove that frames are what they say."""
-        names = self.theorems(name, [f"decided (tables context.base.prog hint) {frames} {a} {b}" for a, b in ranges])
+        names = self.theorems(name, [f"decided (tables context.base.prog hint) {frames} {a} {b}" for a, b in ranges],
+                              None if terms is None else [nodes(terms[a:b]) for a, b in ranges])
         return joined("decided_join", names) if names else "kernel_rfl%"
 
     def imports(self) -> str:
@@ -310,8 +441,9 @@ def tablePick : List Pick := sym% "cert.json" "tablePick"
 theorem around : AroundC graph model context place := aroundC asked kernel_rfl% fun _ => kernel_rfl%
 theorem same_scope : context.base.scope = scope := kernel_rfl%
 """)
-        frames = self.frames("startframe", "startFrames", cert["startFrameParts"])
-        run = self.pieces("start", "startRun", "context hint place startFrames start startSubs", cert["startParts"])
+        frames = self.frames("startframe", "startFrames", cert["startFrameParts"], cert["startFrames"])
+        run = self.pieces("start", "startRun", "context hint place startFrames start startSubs", cert["startParts"],
+                          piece_weights(cert["start"], cert["startSubs"], cert["startParts"]))
         self.module("Begun", f"""import Loaded
 {self.imports()}{HEADER}
 theorem first_start : startRest context place pick = true := kernel_rfl%
@@ -324,9 +456,12 @@ theorem begun : ∃ raw, BoundC graph model scope (startAt context raw) ∧ raw 
   Sym.begun hint around same_scope starts
 """ if not SAMPLE else "")
         self.modules = ["Begun"]
-        frames = self.frames("frame", "step.frames", cert["frameParts"])
-        own = self.pieces("own", "stepOwn", "context hint step", cert["ownParts"])
-        run = self.pieces("step", "stepRun", "context hint step", cert["stepParts"])
+        _, terms, top, subs, own_top, own_subs = cert["step"]  # the fields of `StepCert`
+        frames = self.frames("frame", "step.frames", cert["frameParts"], terms)
+        own = self.pieces("own", "stepOwn", "context hint step", cert["ownParts"],
+                          piece_weights(own_top, own_subs, cert["ownParts"]))
+        run = self.pieces("step", "stepRun", "context hint step", cert["stepParts"],
+                          piece_weights(top, subs, cert["stepParts"]))
         judged = self.judged(cert) if self.edges else ""
         mapped = self.mapped(cert) if self.maps else ""
         if SAMPLE:
@@ -448,6 +583,8 @@ theorem result : {self.statement()} := none_open ▸ claimed
         to induction says that the hint is not inductive, and nothing here looks for a reachable violation."""
         try:
             self.prove()
+        except CacheError:
+            raise  # a broken receipt or key says nothing about the model
         except (RuntimeError, ValueError, subprocess.SubprocessError) as e:
             found = self.diagnosis()
             self.record.update(outcome="open", detail=said(found) if found else " ".join(str(e).split())[-400:])
@@ -468,18 +605,27 @@ def main() -> None:
         rows = [r for r in rows + v11["table"](HERE / "open.tsv") if named(r) in wanted]
         if len(rows) != len(wanted):
             raise SystemExit("not in targets.tsv or open.tsv")
+    try:
+        trust = asked_trust()
+        # A sample measures what a proof costs, so it takes no receipts.
+        paths["receipts"] = None if SAMPLE or trust.mode == "off" else Receipts(paths["build"], paths["lean"], trust)
+    except CacheError as e:
+        raise SystemExit(f"error: {e}")
     paths["out"].mkdir(parents=True)
-    start, failed = time.monotonic(), False
+    start, failed, spent, spared, reused = time.monotonic(), False, 0.0, 0.0, 0
     with (paths["out"] / "results.tsv").open("w") as f:
         writer = csv.DictWriter(f, FIELDS, delimiter="\t", lineterminator="\n")
         writer.writeheader()
         for row in rows:
-            record = Model(row, paths).attempt()
+            model = Model(row, paths)
+            record = model.attempt()
+            spent, spared, reused = spent + model.cpu - model.spared, spared + model.spared, reused + model.reused
             writer.writerow(record)
             f.flush()
             failed |= record["outcome"] != "safe"
             print(*(f"{k}={record[k]}" for k in FIELDS[2:]), named(row), flush=True)
     print(f"wall {time.monotonic() - start:.0f}s")
+    print(f"receipts {trust.mode}: this run spent {spent:.1f} CPU s, and {reused} modules with a receipt spared {spared:.1f}")
     raise SystemExit(failed)
 
 

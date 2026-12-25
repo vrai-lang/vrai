@@ -44,7 +44,7 @@ The toy model in `controls/` has a certificate written by hand.
 - A certificate may have holes, in two levels: groups, and the parts of a group. `filled` checks a range of
   both and only looks the others up. `filled_sound` needs all of them, and `startCheck_of` and
   `stepCheck_of` ask for ranges that cover everything. Every piece is a theorem of its own, because the
-  kernel's memory grows with what one process has checked.
+  kernel's memory grows with the certificate that one theorem checks.
 - `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
   elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
   `diff_agrees`, `mem_agrees` and `sameSet_tells` are the rules, against the canonical operators.
@@ -184,7 +184,8 @@ claim leaves out, the constraints, the number of states where an engine counted 
 A hint costs least when it is a conjunction of small clauses, because a case then cites one of them. In
 `ewd998` Safra's invariant is one clause for each place of the token. That took `small` from 506 CPU
 seconds to 64. `pin=N` lets the writer take a cell value by value, up to N of them, where an operator has no rule. Other options (`edges` and `maps` are above): `span` is the longest range whose values are listed, and `piece` the weight of one
-theorem. `each` is the number of theorems in a process. `cap` is the most values that a cell lists: a set with
+theorem. `each` is the least number of theorems in a process: neighbours share one while their parts of the
+certificate have at most `GROUP` nodes together, and a group that reaches the memory limit is checked again piece by piece. `cap` is the most values that a cell lists: a set with
 more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
 may add, and 0 without it. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
 clause of an invariant of the model is tried in up to N cases, and the writer first asks what the hypotheses
@@ -207,6 +208,33 @@ the hint allows and a step from it that leaves the hint, computed by the canonic
 inductive. Only a trace from a start that is replayed refutes a model, and nothing here looks for one.
 `just diagnose` has the controls: for two safe models the kernel proves that the state of the CTI is outside the
 full invariant.
+
+## Receipts
+
+`prove.py` does not check a piece again while nothing that it depends on has changed. A receipt is the `.olean` of a
+module in the shared cache. Its key has the text of the module, the flags, the whole toolchain, the files that it reads
+and the keys of its imports, down to the sources of the checker. Lean runs in a directory with only those files, so an
+input that the key leaves out is an error. The certificate is searched for, `Data` is compiled and the audit runs every time.
+
+A receipt is worth what its writer is worth, because Lean does not check an imported `.olean` again.
+`RECEIPTS` says which count, for `just build` and the `prove` recipes:
+
+| `RECEIPTS` | Reads | Writes | For |
+|---|---|---|---|
+| `lane` | any that is intact | yes | Feedback. The default outside CI. **No evidence for a merge** |
+| `merge` | those that a run on main signed for | no | Merges |
+| `fresh` | none | yes | The nightly run on main |
+| `off` | none | no | The default in CI |
+
+`.github/workflows/f0-proof-receipts.yml` proves every target with `fresh` each night and signs the list of what it
+wrote. To use it, download the artifact `f0-receipts` of such a run to `DIR` and set `RECEIPTS=merge`,
+`RECEIPTS_MANIFEST=DIR/manifest.json` and `VRAI_F0_OLEAN_CACHE=DIR/cache`. `gh attestation verify` must then find that this
+workflow made the list on `refs/heads/main`. A receipt that is not on it is refused, by name, and its piece is proved.
+Receipts are for one platform, because the toolchains differ.
+
+`cpu_s` and `peak_mb` in `results.tsv` are what the proof cost when its pieces were checked. A group that reached the
+memory limit adds its time and not its peak. `receipts.tsv` beside a proof
+says which pieces this run checked, and the last line of the output what it spent. `just receipts` has the controls.
 
 ## What the claims say
 
@@ -271,8 +299,9 @@ one `f0-result-<file>_<model>` or `f0-result-<suite>` with the logs, `stages.tsv
 (`ProofAudit.log`), the commit and the runner. CPU seconds are those of hosted threads and are not comparable with
 a run on another machine.
 
-A heavy target is cut into jobs (`hosted.py`). Its assembly imports the `.olean` files of the other jobs of the
-same run, which Lean does not check again.
+A heavy target is cut into jobs (`hosted.py`), with about the same weight of the certificate in each share. Its
+assembly imports the `.olean` files of the other jobs of the same run, which Lean does not check again. If a group
+reaches the memory limit in its job, that job checks its pieces alone and the assembly takes those. Hosted runs use no receipts.
 
 ## Commands
 

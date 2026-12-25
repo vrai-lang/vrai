@@ -3,10 +3,13 @@
 import contextlib
 import csv
 import io
+import json
+import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import hosted
 
@@ -44,16 +47,88 @@ class Plan(unittest.TestCase):
 
 
 class Shares(unittest.TestCase):
-    def test_every_piece_is_in_exactly_one_share(self) -> None:
-        shares = []
-        for shard in range(3):
-            share = hosted.Pieces.__new__(hosted.Pieces)
-            share.shard, share.shards = shard, 3
-            shares.append(share)
-        for name in ("Start0", "Startframe0", "Own4", "Step435", "Next0x2", "Edge7"):
-            self.assertEqual(sum(s.mine(name) for s in shares), 1, name)
-        for name in hosted.JOINS:
-            self.assertFalse(any(s.mine(name) for s in shares), name)
+    def test_every_module_is_in_one_share_and_the_weights_are_even(self) -> None:
+        loads = [0.0] * 3
+        for run in ({"Start0": 5}, {"Startframe0": 1}, {f"Step{i}": 1 + i * i % 40 for i in range(50)}, {"Edge0": 9}):
+            shares = hosted.deal(loads, run)
+            self.assertCountEqual([name for share in shares for name in share], run)
+        self.assertLessEqual(max(loads) - min(loads), 40)  # the heaviest module
+
+
+# In place of Lean: it reaches the memory limit with more than two theorems, and otherwise checks nothing.
+LEAN = f"""#!{sys.executable} -IS
+import sys
+text = open(sys.argv[-1]).read()
+if text.count("theorem ") > 2:
+    sys.exit("(kernel) excessive memory consumption detected")
+open(sys.argv[-1].replace(".lean", ".olean"), "w").write(text)
+"""
+
+
+class Split(unittest.TestCase):
+    """The jobs of a heavy target, from the prepared directory to the row of its result. Only Lean has a double."""
+    NAME, DATA = "ewd998::five", "def data := 0\n"
+    THIRD = hosted.prove["GROUP"] // 3  # three theorems of this weight share a module
+
+    def setUp(self) -> None:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.root = Path(holder.name).resolve()
+        self.lean = self.root / "lean"
+        self.lean.write_text(LEAN)
+        self.lean.chmod(0o755)
+        made = self.root / "prepared" / hosted.ident(self.NAME)
+        made.mkdir(parents=True)
+        for name, text in (("Data.lean", self.DATA), ("Data.olean", "data"), ("Data.log", ""), ("cert.json", "{}"),
+                           ("stages.tsv", "Data\t1.00\t700\n")):
+            (made / name).write_text(text)
+        (made.parent / "state.json").write_text(json.dumps(dict(sizes={})))
+
+    def prove(self, runs: dict[str, int]) -> list[dict]:
+        """Check these runs, each of so many theorems, in two shares. Returns what each share says of itself."""
+        def proof(model: hosted.Model) -> None:
+            model.hint()
+            model.module("Data", self.DATA)
+            for name, count in runs.items():
+                model.theorems(name, ["claim"] * count, [self.THIRD] * count)
+            model.record.update(outcome="safe", audit_roots=1)
+
+        patch = mock.patch.object(hosted.Model, "prove", proof)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for shard in range(2):
+            with contextlib.redirect_stdout(io.StringIO()):
+                hosted.pieces(self.paths(f"share{shard}"), self.NAME, self.root / "prepared", shard, 2)
+        return [json.loads((self.root / f"share{shard}/share.json").read_text()) for shard in range(2)]
+
+    def paths(self, out: str) -> dict[str, Path]:
+        return dict(build=self.root / "build", out=self.root / out, lean=self.lean)
+
+    def assemble(self, out: str) -> dict[str, str]:
+        shares = [self.root / "share0", self.root / "share1"]
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as exit:
+            hosted.assemble(self.paths(out), self.NAME, self.root / "prepared", shares)
+        row = hosted.one(self.root / out / "results.tsv")
+        self.assertEqual(bool(exit.exception.code), row["outcome"] != "safe")
+        return row
+
+    def test_a_group_that_reached_the_memory_limit_is_assembled_from_its_pieces(self) -> None:
+        shares = self.prove({"step": 8})  # two groups of three and one of two
+        row = self.assemble("whole")
+        self.assertEqual(row["outcome"], "safe", row["detail"])
+        made = {p.stem for p in (self.root / "whole" / hosted.ident(self.NAME)).glob("Step*.olean")}
+        self.assertEqual(made, {*(f"Step{g}Alone{i}" for g in range(2) for i in range(3)), "Step2"})
+        # One of the pieces is not shipped. That its group reached the limit is no excuse.
+        share = next(i for i, s in enumerate(shares) if "Step0Alone1" in s["pieces"])
+        del shares[share]["pieces"]["Step0Alone1"]
+        (self.root / f"share{share}/share.json").write_text(json.dumps(shares[share]))
+        row = self.assemble("lost")
+        self.assertEqual((row["outcome"], row["detail"]), ("open", "Step0Alone1: no job checked this piece"))
+
+    def test_runs_of_one_group_do_not_all_go_to_the_first_share(self) -> None:
+        shares = self.prove({name: 2 for name in ("startframe", "start", "own", "step")})
+        self.assertEqual([len(s["pieces"]) for s in shares], [2, 2])
+        self.assertEqual(self.assemble("whole")["outcome"], "safe")
 
 
 class Assembly(unittest.TestCase):
@@ -69,6 +144,7 @@ class Assembly(unittest.TestCase):
             (self.share / f"Step0.{suffix}").write_text(text)
         model = hosted.Assemble.__new__(hosted.Assemble)
         model.dir, model.cpu, model.peak, model.lock, model.failures = out, 0.0, 0.0, threading.Lock(), []
+        model.costs, model.over = {}, {}
         piece = dict(seconds=2.0, peak=700.0, olean=hosted.digest(self.share / "Step0.olean"))
         model.shipped = {"Step0": (self.share, piece)}
         self.model = model

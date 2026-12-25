@@ -4,7 +4,8 @@ A target is proved whole by prove.py. A heavy one is cut into stages that run on
 `prepare` writes the certificate and compiles Data, each `pieces` job checks its share of the piece
 theorems, and `assemble` compiles what joins them and audits the root. The stages run prove.py itself
 and only choose which modules to compile. Nothing here is trusted beyond that: a piece that no job
-checked fails the assembly, and so does one whose text or .olean is not what its job recorded. Lean
+checked fails the assembly, and so does one whose text or .olean is not what its job recorded. A group
+that reached the memory limit is assembled from its pieces, each checked alone by the same job. Lean
 does not check an imported .olean again, so a split proof trusts the files that pass between the jobs
 of one run.
 """
@@ -13,7 +14,6 @@ import hashlib
 import json
 import math
 import os
-import re
 import resource
 import runpy
 import shutil
@@ -25,7 +25,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 prove = runpy.run_path(str(HERE / "prove.py"))
-Model, named, table = prove["Model"], prove["named"], prove["v11"]["table"]
+Model, OverMemory, named, table = prove["Model"], prove["OverMemory"], prove["named"], prove["v11"]["table"]
 
 # The control suites: the script of each recipe of the justfile, and whether it takes the writer.
 SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True,
@@ -158,22 +158,44 @@ class Resumed(Model):
         return (self.dir / f"{name}.log").read_text()
 
 
+def deal(loads: list[float], weights: dict[str, int]) -> list[set[str]]:
+    """Give each module to the share with the least weight so far, the heaviest first. Adds to LOADS.
+    Every job deals the same certificate, so they agree without a word."""
+    shares: list[set[str]] = [set() for _ in loads]
+    for name, weight in sorted(weights.items(), key=lambda x: -x[1]):
+        least = loads.index(min(loads))
+        shares[least].add(name)
+        loads[least] += weight
+    return shares
+
+
 class Pieces(Resumed):
     """One share of the pieces. It joins nothing, so its record says nothing about the model."""
 
     def __init__(self, row: dict[str, str], paths: dict[str, Path], prepared: Path, shard: int, shards: int) -> None:
         super().__init__(row, paths, prepared)
-        self.shard, self.shards, self.done = shard, shards, []
+        self.shard, self.loads = shard, [0.0] * shards
+        self.mine: set[str] = set()
+        self.done: list[str] = []
+        self.over: list[str] = []  # the modules that reached the memory limit
 
-    def mine(self, name: str) -> bool:
-        return name not in JOINS and int(re.search(r"\d+$", name)[0]) % self.shards == self.shard
+    def planned(self, weights: dict[str, int]) -> None:
+        self.mine |= deal(self.loads, weights)[self.shard]
+
+    def group(self, name: str, texts: list[str]) -> list[str]:
+        return super().group(name, texts) if name in self.mine else [name]
 
     def module(self, name: str, text: str) -> str:
         if name == "Data":
             return self.reuse(name, text)
-        if not self.mine(name):
+        if name in JOINS:
             return ""
-        said = super().module(name, text)
+        try:
+            said = super().module(name, text)
+        except OverMemory:
+            with self.lock:
+                self.over.append(name)
+            raise
         with self.lock:
             self.done.append(name)
         return said
@@ -185,6 +207,7 @@ class Assemble(Resumed):
     def __init__(self, row: dict[str, str], paths: dict[str, Path], prepared: Path, shares: list[Path]) -> None:
         super().__init__(row, paths, prepared)
         self.shipped: dict[str, tuple[Path, dict[str, Any]]] = {}
+        self.over: dict[str, dict[str, float]] = {}
         self.failures: list[str] = []
         for share in shares:
             found = json.loads((share / "share.json").read_text())
@@ -192,12 +215,17 @@ class Assemble(Resumed):
                 raise SystemExit(f"{share.name}: made from another certificate or Data")
             self.failures += [found["failed"]] if found["failed"] else []
             self.shipped.update({name: (share, piece) for name, piece in found["pieces"].items()})
+            self.over.update(found["over"])
 
     def module(self, name: str, text: str) -> str:
         if name == "Data":
             return self.reuse(name, text)
         if name in JOINS:
             return super().module(name, text)
+        if name in self.over:
+            # `group` then asks for each piece of it, and those must be shipped like any other.
+            self.tally(name, **self.over[name], kept=False)
+            raise OverMemory(f"{name}: reached the memory limit in its job")
         if name not in self.shipped:
             raise RuntimeError(self.failures[0] if self.failures else f"{name}: no job checked this piece")
         share, piece = self.shipped[name]
@@ -205,9 +233,7 @@ class Assemble(Resumed):
             raise RuntimeError(f"{name}: the piece is not the one that its job recorded")
         for suffix in ("lean", "olean", "log"):
             shutil.copy(share / f"{name}.{suffix}", self.dir)
-        self.count(piece["seconds"], piece["peak"])
-        with self.lock, (self.dir / "stages.tsv").open("a") as f:
-            f.write(f"{name}\t{piece['seconds']:.2f}\t{piece['peak']:.0f}\n")
+        self.tally(name, piece["seconds"], piece["peak"])
         return ""
 
 
@@ -248,6 +274,7 @@ def pieces(paths: dict[str, Path], name: str, prepared: Path, shard: int, shards
         data=digest(model.dir / "Data.olean") if (model.dir / "Data.olean").exists() else None,
         cert=digest(model.dir / "cert.json") if (model.dir / "cert.json").exists() else None,
         failed=failed,
+        over={p: dict(seconds=ran[p][0], peak=ran[p][1]) for p in model.over},
         pieces={p: dict(seconds=ran[p][0], peak=ran[p][1], olean=digest(out / f"{p}.olean")) for p in model.done})
     (out / "share.json").write_text(json.dumps(share))
     shutil.rmtree(out / "work")
