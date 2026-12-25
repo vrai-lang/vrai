@@ -19,7 +19,9 @@ jobs:
       RECEIPTS: fresh
     steps:
       - run: echo "VRAI_F0_OLEAN_CACHE=$RUNNER_TEMP/f0-receipts/cache" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/lean
         with:
           key: f0-receipts
@@ -70,3 +72,11 @@ jobs:
         with:
           subject-path: receipts/manifest.json
           create-storage-record: false
+
+  scan-logs:
+    if: always()
+    needs: [prove, attest]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
