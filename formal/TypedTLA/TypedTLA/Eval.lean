@@ -69,9 +69,59 @@ def evalExistsList (f : Val → EvalRes) : List Val → EvalRes
       | .ok (.bool true) => .ok (.bool true)
       | _ => .err
 
+/-! ## The limit on what compiled code lists
+
+Listing a large enough set takes all the machine's memory. Past `maxListed` elements the
+compiled form of each function that can list that many ends the process, and no verdict is
+printed. Whenever it returns, it returns what the function says: the definitions, which the
+kernel and the proofs see, have no limit. -/
+
+/-- The most elements compiled code lists in one set, or in the values of one comprehension:
+spock's `MAX_ELEMENTS` (`spock_engine/src/rt.rs`), which is also `SpockIR.maxElements`. -/
+def maxListed : Nat := 2 ^ 24
+
+private def refuse {α : Type} (what : String) : IO α := do
+  try
+    (← IO.getStderr).putStrLn
+      s!"refused: {what} has more elements than pipeline lists ({maxListed})"
+  catch _ => pure ()
+  IO.Process.exit 1
+
+/-- Refuses to list `what`: ends the process, so it yields no value. -/
+private unsafe def refused {α : Type} (what : String) : α :=
+  match unsafeIO (refuse (α := α) what) with
+  | .ok a => a
+  | .error _ => refused what -- `exit` does not return
+
+/-- What `v` adds to the elements a comprehension holds: its own, if it is a collection. -/
+def listedBy : Val → Nat
+  | .set xs => max 1 xs.length
+  | .seq xs => max 1 xs.length
+  | .map es => max 1 es.length
+  | _ => 1
+
+/-- What `evalCompList` runs as: the values of one comprehension are counted together, since
+all of them are held at once (`{e for a in A, b in B}` holds `|A| * |B|`). -/
+private unsafe def evalCompListBounded (fPred fBody : Val → EvalRes) (xs : List Val) :
+    Option (List Val) :=
+  go 0 [] xs
+where go (listed : Nat) (done : List Val) : List Val → Option (List Val)
+  | [] => some done.reverse
+  | x :: rest =>
+    match fPred x with
+    | .ok (.bool true) =>
+      match fBody x with
+      | .ok v =>
+        if maxListed < listed + listedBy v then refused "a comprehension"
+        else go (listed + listedBy v) (v :: done) rest
+      | _ => none
+    | .ok (.bool false) => go listed done rest
+    | _ => none
+
 /-- Eager comprehension evaluation over all elements of a domain list:
 evaluates the filter on every `x ∈ xs`, propagating `err` on any element even if
-not selected, and evaluates the body whenever the filter is `true`. -/
+not selected, and evaluates the body whenever the filter is `true`. Compiled code runs `evalCompListBounded`. -/
+@[implemented_by evalCompListBounded]
 def evalCompList (fPred fBody : Val → EvalRes) : List Val → Option (List Val)
   | [] => some []
   | x :: xs =>
@@ -236,26 +286,13 @@ def evalBvCmpVal (strict : Bool) (s : Signedness) {w : IntWidth}
   if strict then decide (bvToIntVal s a < bvToIntVal s b)
   else decide (bvToIntVal s a ≤ bvToIntVal s b)
 
-/-- The longest range compiled code lists: spock's `MAX_ELEMENTS` (`spock_engine/src/rt.rs`), which
-is also `SpockIR.maxElements`. -/
-def maxListedRange : Nat := 2 ^ 24
-
-private def refuseRange (lo hi : Int) : IO (List Val) := do
-  try
-    (← IO.getStderr).putStrLn
-      s!"refused: the set {lo}..={hi} has more elements than pipeline lists ({maxListedRange})"
-  catch _ => pure ()
-  IO.Process.exit 1
-
 /-- What `makeRangeSet` runs as. Listing a long enough range takes all the machine's memory, so
-past `maxListedRange` this ends the process and no verdict is printed. Whenever it returns, it
+past `maxListed` this ends the process and no verdict is printed. Whenever it returns, it
 returns what `makeRangeSet` says. -/
 private unsafe def makeRangeSetBounded (lo hi : Int) : List Val :=
   if hi < lo then []
-  else if hi - lo + 1 > maxListedRange then
-    match unsafeIO (refuseRange lo hi) with
-    | .ok xs => xs
-    | .error _ => makeRangeSetBounded lo hi -- `exit` does not return; never yield a list
+  else if hi - lo + 1 > maxListed then
+    refused s!"the set {lo}..={hi}"
   else canonSet ((List.range (hi - lo + 1).toNat).map fun (i : Nat) => Val.int (lo + (i : Int)))
 
 /-- Build a canonical finite integer interval set `[lo..hi]` (`[]` when `hi < lo`). Compiled
@@ -265,7 +302,19 @@ def makeRangeSet (lo hi : Int) : List Val :=
   if hi < lo then []
   else canonSet ((List.range (hi - lo + 1).toNat).map fun (i : Nat) => Val.int (lo + (i : Int)))
 
-/-- The elements of the sets in `xs`, in order; `none` when an element is not a set. -/
+/-- What `flattenSets` runs as. -/
+private unsafe def flattenSetsBounded (xs : List Val) : Option (List Val) :=
+  go 0 [] xs
+where go (listed : Nat) (done : List (List Val)) : List Val → Option (List Val)
+  | [] => some done.reverse.flatten
+  | .set ys :: rest =>
+    if maxListed < listed + ys.length then refused "a union of sets"
+    else go (listed + ys.length) (ys :: done) rest
+  | _ :: _ => none
+
+/-- The elements of the sets in `xs`, in order; `none` when an element is not a set. Compiled
+code runs `flattenSetsBounded`. -/
+@[implemented_by flattenSetsBounded]
 def flattenSets : List Val → Option (List Val)
   | [] => some []
   | .set ys :: rest =>
@@ -343,7 +392,14 @@ theorem mem_sublistsBySize {ys xs : List Val} : ys ∈ sublistsBySize xs ↔ ys.
   simp only [sublistsBySize, List.mem_flatMap, List.mem_range, mem_sublistsLen]
   exact ⟨fun ⟨_, _, h, _⟩ => h, fun h => ⟨ys.length, Nat.lt_succ_of_le h.length_le, h, rfl⟩⟩
 
-/-- The subsets of the set `xs`, as a canonical set. -/
+/-- What `powersetVals` runs as. spock stops sooner, at 20 elements. -/
+private unsafe def powersetValsBounded (xs : List Val) : List Val :=
+  if maxListed < 2 ^ min xs.length 25 then
+    refused s!"the set of subsets of a set of {xs.length} elements"
+  else canonSet ((sublistsBySize xs).map Val.set)
+
+/-- The subsets of the set `xs`, as a canonical set. Compiled code runs `powersetValsBounded`. -/
+@[implemented_by powersetValsBounded]
 def powersetVals (xs : List Val) : List Val := canonSet ((sublistsBySize xs).map Val.set)
 
 /-- **`powerset` denotes the powerset**: its elements are the sets of the sublists. -/
@@ -380,7 +436,16 @@ theorem mem_mapRows {vs : List Val} : ∀ {ks : List Val} {es : List (Val × Val
         exact ⟨v, hr _ List.mem_cons_self, rest,
           ⟨hk, fun q hq => hr q (List.mem_cons_of_mem _ hq)⟩, rfl⟩
 
-/-- The maps with the keys `ks` and values in `vs`, as a canonical set. -/
+/-- What `mapsVals` runs as. -/
+private unsafe def mapsValsBounded (ks vs : List Val) : List Val :=
+  -- `|vs| ^ |ks|`, not counted past the limit.
+  if maxListed < ks.foldl (fun n _ => min (n * vs.length) (maxListed + 1)) 1 then
+    refused "the set of maps between two sets"
+  else canonSet ((mapRows ks vs).map Val.map)
+
+/-- The maps with the keys `ks` and values in `vs`, as a canonical set. Compiled code runs
+`mapsValsBounded`. -/
+@[implemented_by mapsValsBounded]
 def mapsVals (ks vs : List Val) : List Val := canonSet ((mapRows ks vs).map Val.map)
 
 /-- **`setMaps` denotes the set of maps**: its elements are the maps whose keys are `ks`, in
@@ -420,8 +485,22 @@ theorem mem_sortEntries {q : Val × Val} {ps : List (Val × Val)} :
   | nil => simp [sortEntries]
   | cons p ps ih => simp [sortEntries, mem_insertSortedEntry, ih]
 
+/-- What `evalMapOfList` runs as: its values are counted together, as `evalCompList`'s. -/
+private unsafe def evalMapOfListBounded (fBody : Val → EvalRes) (xs : List Val) :
+    Option (List (Val × Val)) :=
+  go 0 [] xs
+where go (listed : Nat) (done : List (Val × Val)) : List Val → Option (List (Val × Val))
+  | [] => some done.reverse
+  | x :: rest =>
+    match fBody x with
+    | .ok v =>
+      if maxListed < listed + listedBy v then refused "a map comprehension"
+      else go (listed + listedBy v) ((x, v) :: done) rest
+    | _ => none
+
 /-- Eager map-comprehension evaluation over all keys of a domain list: evaluates the body
 on every `x ∈ xs`, propagating `err` on any element, and pairs each key with its value. -/
+@[implemented_by evalMapOfListBounded]
 def evalMapOfList (fBody : Val → EvalRes) : List Val → Option (List (Val × Val))
   | [] => some []
   | x :: xs =>

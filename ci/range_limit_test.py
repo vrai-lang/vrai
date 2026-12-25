@@ -1,7 +1,8 @@
 """Run from the repository root with the verdicts workflow's binaries.
 
-The translator refuses a range too long to list, where listing it would take all the machine's
-memory: no verdict, an error that says so. The limit is spock's MAX_ELEMENTS, 2^24.
+The translator refuses to list a range, or a set built from sets, past the limit, where listing
+it would take all the machine's memory: no verdict, an error that says so. The limit is spock's
+MAX_ELEMENTS, 2^24.
 """
 import os
 from pathlib import Path
@@ -64,10 +65,21 @@ LONG = {
 }
 SHORT = {"type_bound_short": type_bound(99_999), "expression_short": expression(99_999)}
 
+# A set built from sets, by the size of the state variable that makes it: (safe, short, past).
+# Each part of the short and the long ones is a range within the limit.
+BUILT = {
+    "subsets": ("{} in (0..self.x).subsets()", 10, 25),
+    "maps": ("maps(0..self.x, {true, false}).len() > 0", 10, 25),
+    "union": ("{0..self.x, 1..self.x + 1}.flatten().len() > 0", 1000, 2**23 + 1),
+    "two_binders": ("{a * 5000 + b for a in 0..self.x, b in 0..4097}.len() > 0", 10, 4096),
+    "map_of_sets": ("{i -> 0..self.x for i in 0..self.x}.len() > 0", 100, 4097),
+}
+
 
 class RangeLimit(unittest.TestCase):
-    def test_a_range_too_long_to_list_gets_an_error_and_no_verdict(self):
-        sources = {FIRST[0]: FIRST[1], **LONG, **SHORT}
+    def check(self, short: dict[str, str], first: dict[str, str], long: dict[str, str]):
+        """The short ones are safe; then each of the others is refused, the first ones first."""
+        sources = {**short, **first, **long}
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
             for name, source in sources.items():
@@ -85,14 +97,24 @@ class RangeLimit(unittest.TestCase):
                 self.assertEqual((got.returncode, got.stdout), (1, ""), f"{name}: {got.stderr}")
                 self.assertIn("has more elements than pipeline lists (16777216)", got.stderr, name)
 
-            for name in SHORT:
+            for name in short:
                 got = run(name)
                 self.assertEqual(got.returncode, 0, f"{name}: {got.stderr}")
                 self.assertEqual(diff.last_json(got).get("verdict"), "safe", name)
-            refused(FIRST[0])
-            for name in LONG:
+            for name in first:
+                refused(name)
+            for name in long:
                 with self.subTest(name=name):
                     refused(name)
+
+    def test_a_range_too_long_to_list_gets_an_error_and_no_verdict(self):
+        self.check(SHORT, dict([FIRST]), LONG)
+
+    def test_a_set_built_from_sets_past_the_limit_gets_an_error_and_no_verdict(self):
+        short = {f"short_{name}": program("Int", small, safe)
+                 for name, (safe, small, _) in BUILT.items()}
+        past = {name: program("Int", large, safe) for name, (safe, _, large) in BUILT.items()}
+        self.check(short, {}, past)
 
 
 if __name__ == "__main__":
