@@ -1,0 +1,35 @@
+// Two lights that are never green at once. Two flags are the whole state, so whatever proves this looks at all of its states.
+// It is for the controls of the origin record: a proof that the proposer finds by itself, and that is a list of states.
+
+type Light = | Red | Green
+
+struct Lights {
+    a: Light,
+    b: Light,
+}
+
+impl Lights {
+    action init() -> Lights {
+        Lights { a: Red, b: Red }
+    }
+
+    action next(self) -> Lights {
+        any {
+            { require self.b == Red; Self { ..self, a: Green } },
+            { require self.a == Red; Self { ..self, b: Green } },
+            Self { ..self, a: Red },
+            Self { ..self, b: Red },
+        }
+    }
+
+    fn apart(self) -> Bool {
+        self.a == Red || self.b == Red
+    }
+}
+
+model two {
+    init = Lights::init;
+    next = Lights::next;
+    invariants = [Lights::apart];
+    deadlock = false;
+}

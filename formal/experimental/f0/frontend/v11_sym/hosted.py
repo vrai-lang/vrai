@@ -33,11 +33,12 @@ SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edge
           "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True,
           "progress_check": True, "progress_check_controls": True, "progress_auto": True,
           "progress_auto_controls": True, "progress_proposed": True,
-          "past": False, "past_controls": False, "auto": True}
+          "past": False, "past_controls": False, "auto": True, "origin": False}
 # The suites that also run for some models, as suite:file::model.
 MODELS = ("mutants", "general")
 # The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines, the
-# controls of each, the two measurements of the automatic ranks, which pass if they ran, and the proposer.
+# controls of each, the two measurements of the automatic ranks, which pass if they ran, the proposer, and the controls of the
+# record of where its proofs come from.
 SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_controls": HERE.parent / "v11_progress/controls.py",
            "progress_check": HERE.parent / "v11_progress/check.py",
@@ -46,7 +47,7 @@ SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_auto_controls": HERE.parent / "v11_progress/auto/controls.py",
            "progress_proposed": HERE.parent / "v11_progress/auto/proposed.py",
            "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py",
-           "auto": HERE / "auto/suite.py"}
+           "auto": HERE / "auto/suite.py", "origin": HERE / "origin/controls.py"}
 # Measurements that run only if a person asks for them by name, so `suites` leaves them out.
 MEASURES = {"cost": HERE / "cost/bench.py"}
 SUITES.update(dict.fromkeys(MEASURES, True))
@@ -56,6 +57,9 @@ REQUEST = re.compile(r"[\w./-]+\.spock::\w+")  # what `auto:` takes: a source fr
 # The modules of a proof that join the pieces. Every other module is a piece.
 JOINS = ("Data", "Loaded", "Begun", "Proof", "ProofAudit")
 SPLIT_AT = 400  # CPU seconds of kernel work in the ledger for each job of a heavy target
+# Requests of one job of `record:`, which makes its tools once and takes them one after the other. At 45 minutes for each, which
+# is the most that origin/record.py gives, they end before the job does.
+RECORDS = 4
 OPEN_SHARDS = 4  # for a target of open.tsv, which has no figure in the ledger
 # What a hosted result must share with the ledger, and what is only shown when it differs.
 CLAIMED = ("outcome", "scope", "exclusions", "constraints", "states", "audit_roots")
@@ -74,13 +78,15 @@ def ledger() -> dict[str, dict[str, str]]:
 
 def plan(run: str) -> dict[str, list[dict[str, Any]]]:
     """The jobs for the items of RUN: `all`, `suites`, file::model, a suite, mutants:file::model and the like, or
-    auto:PATH.spock::model, which has the automatic proposer take a request of any source."""
+    auto:PATH.spock::model, which has the automatic proposer take a request of any source. Or only items
+    record:PATH.spock::model, which do the same from a clean build and record where the proof comes from."""
     listed = [named(r) for r in table(HERE / "targets.tsv")]
     unproved = [named(r) for r in table(HERE / "open.tsv")]
     targets: list[str] = []
     suites: list[str] = []
     chosen: dict[str, list[str]] = {suite: [] for suite in MODELS}
     requests: list[str] = []
+    recorded: list[str] = []
     for item in run.replace(",", " ").split():
         if item == "all":
             targets += listed
@@ -94,11 +100,16 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
             chosen[item.partition(":")[0]].append(item.partition(":")[2])
         elif item.startswith("auto:") and asked(item.removeprefix("auto:")):
             requests.append(item.removeprefix("auto:"))
+        elif item.startswith("record:") and asked(item.removeprefix("record:")):
+            recorded.append(item)
         else:
             raise SystemExit(f"unknown item {item!r}: use all, suites, a suite ({', '.join(SUITES)}), "
-                             "mutants:file::model, general:file::model, auto:PATH.spock::model, or a file::model of "
-                             "targets.tsv or open.tsv")
-    if not (targets or suites or requests or any(chosen.values())):
+                             "mutants:file::model, general:file::model, auto:PATH.spock::model, record:PATH.spock::model, or a "
+                             "file::model of targets.tsv or open.tsv")
+    others = bool(targets or suites or requests or any(chosen.values()))
+    if recorded and others:
+        raise SystemExit("a run of record: takes nothing else")
+    if not (recorded or others):
         raise SystemExit("nothing to run")
     proofs, split, pieces = [], [], []
     known = ledger()
@@ -122,7 +133,10 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
         proofs.append(dict(kind="suite", name="general", id=f"general_{ident(name)}", models=name))
     for request in dict.fromkeys(requests):
         proofs.append(dict(kind="suite", name="auto", id=f"auto-{ident(request).replace('/', '_')}", models=request))
-    return dict(proofs=proofs, split=split, pieces=pieces)
+    recorded = list(dict.fromkeys(recorded))
+    records = [dict(id=f"record-{i // RECORDS}", requests=" ".join(recorded[i:i + RECORDS]))
+               for i in range(0, len(recorded), RECORDS)]
+    return dict(proofs=proofs, split=split, pieces=pieces, records=records)
 
 
 def asked(request: str) -> bool:
@@ -423,12 +437,22 @@ def summary(run: str, found: Path, out: Path) -> int:
         if record:
             lines.append(f"\nSuite `{' '.join([job['name'], *job['models'].split()])}`: exit {record['exit']}, wall {record['wall_s']} s, "
                          f"CPU {record['cpu_s']} s, peak {record['peak_mb']} MB.")
+    for job in jobs["records"]:
+        # A request that is withheld is a result. One without a line is none.
+        path = found / f"f0-result-{job['id']}/out/records.tsv"
+        said = {r["request"]: r for r in table(path)} if path.exists() else {}
+        for item in job["requests"].split():
+            if item not in said:
+                bad.append(f"{item}: no result")
+            else:
+                lines.append(f"- {said[item]['verdict']} `{item}` {said[item]['why']}")
     out.mkdir(parents=True)
     with (out / "results.tsv").open("w") as f:
         writer = csv.DictWriter(f, prove["FIELDS"], delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
-    verdict = "".join(f"\n- {x}" for x in bad) if bad else "\nEverything asked for is as the ledger says."
+    verdict = "".join(f"\n- {x}" for x in bad) if bad else "\nEverything asked for has its result." if jobs["records"] else \
+        "\nEverything asked for is as the ledger says."
     (out / "summary.md").write_text("\n".join(lines) + "\n" + verdict + "\n")
     print((out / "summary.md").read_text())
     return int(bool(bad))
