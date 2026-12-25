@@ -17,6 +17,8 @@ import prove
 from prove import HEADER, Load, targets
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 SOURCE = HERE / "controls/start_free.spock"
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
 MODELS = ("steady", "empty", "faulty", "broken", "held")
@@ -101,7 +103,7 @@ def refused(cwd: Path, prefix: str, head: str, controls: list[tuple[str, str, st
             return "FAILED", f"{label}: expected {message!r}, got {code}, see {cwd / name}.log"
         return "rejected", label
 
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(limited(3)) as pool:
         return list(pool.map(one, enumerate(controls)))
 
 

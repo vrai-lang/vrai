@@ -4,7 +4,8 @@
 
 A fair refinement is proved, a wrong map is refuted, and one symbolic proof covers step properties and
 `refines` together. The last one is bakery::two_procs, with 655,200 states. The CLI reads nothing but the
-source, so a copy of either source that lost an invariant must conclude nothing.
+source, and the proposer finds what carries an induction when the source does not state it, so a copy of either
+source that lost an invariant is proved as well.
 """
 import json
 import shutil

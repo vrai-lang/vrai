@@ -17,6 +17,8 @@ import check
 
 sys.path.insert(0, str(check.HERE.parent / "canonical"))
 import names  # noqa: E402 - share the canonical reader's controls.
+sys.path.append(str(check.HERE.parent))
+from worker_limit import limited  # noqa: E402
 
 ROOT = check.HERE.parents[4]
 LOST = "spock/specs/lost_update.spock"
@@ -3520,7 +3522,7 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
             else:
                 print("group passed:", group.__name__, flush=True)
 
-        with ThreadPoolExecutor(5) as pool:
+        with ThreadPoolExecutor(limited(5)) as pool:
             for group in [pool.submit(whole, g) for g in groups]:
                 group.result()
         for group in last:

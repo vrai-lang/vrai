@@ -48,6 +48,24 @@ class Routing(unittest.TestCase):
             self.assertEqual(self.route(full, said("verified-full"), engine=engine), full)
             self.assertEqual(self.asked, ["induction"])
 
+    def test_a_behavior_on_which_a_property_fails_is_not_hidden_by_a_proof_that_leaves_it_out(self) -> None:
+        """Also past the cap, where a proof by induction would else end the check."""
+        narrow, refuted = said("verified-projected", "induction", "properties"), said("refuted")
+        lasso = dict(answers=["fails"], lasso=dict(index=0, states=[dict(x=0)], back=None))
+        for engine in (dict(large=True, temporal=lasso), dict(temporal=lasso)):
+            with self.subTest(engine=engine):
+                self.asked.clear()
+                self.assertEqual(self.route(narrow, refuted, engine=engine), refuted)
+                self.assertEqual(self.asked, ["finite"])
+        # A word without a behavior shows no failure.
+        self.asked.clear()
+        self.assertEqual(self.route(narrow, refuted, engine=dict(large=True, temporal=dict(answers=["holds"]))), narrow)
+
+    def test_a_proposal_past_its_own_limit_says_that_limit(self) -> None:
+        self.assertEqual((self.check["PROOF_SECONDS"], self.check["PROPOSAL_OVERSPENT"]),
+                         (600, "the attempt reached its limit of 600 CPU seconds"))
+        self.assertIn("1800 CPU", self.check["OVERSPENT"])
+
     def test_a_violation_that_the_search_found_goes_first(self) -> None:
         refuted = said("refuted")
         self.assertEqual(self.route(said("verified-full", "induction"), refuted, engine={"trace": []}), refuted)

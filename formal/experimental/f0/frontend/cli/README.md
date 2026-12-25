@@ -359,6 +359,9 @@ Every model is routed the same way, by [check.py](check.py):
 
 The result is the proof by induction only if it says more than the finite one: `verified-full` before
 `verified-full-constrained` before `verified-projected`, and of two with the same word the one that omits strictly less.
+Where the engine shows a behavior on which a property fails, as where it shows a trace to a violation, the proposer is
+not tried: a proof by induction leaves the properties out, and must not end a check that has a counterexample to one.
+
 A refutation wins over every proof. A violation that only the proposer's sample finds concludes nothing by itself, but
 a finite proof beside it is withheld as conflicting evidence. A crash, a timeout or an open end of the proposer leaves
 the finite result as it is. `engine` in the result says if the claim is proved by induction or on a finite closure, and for induction

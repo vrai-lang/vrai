@@ -28,6 +28,8 @@ HERE = Path(__file__).resolve().parent
 LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT  # noqa: E402
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 EFFECTS = ROOT / "spock/examples/effects"
 CASES = ROOT / "spock/crates/spock_types/tests"
@@ -647,7 +649,7 @@ def models() -> list[Row]:
             rows.append(row(f"engine: {name}::{model}", good, says))
         return rows
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         return [r for rows in pool.map(run, MODELS.items()) for r in rows]
 
 
@@ -679,7 +681,7 @@ def cases() -> list[Row]:
         says = engine(d, f"{name}.spock", "m") if SPOCK else words(seen)
         return row(title, words(seen) == says and words(seen) != "refused", f"{seen}, engine {says}")
 
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(limited(8)) as pool:
         return list(pool.map(run, verdicts))
 
 
@@ -872,7 +874,7 @@ def main() -> None:
     OUT.mkdir()
     (OUT / "Run.lean").write_text("import V11HandleSearch\ndef main := F0.V11.Search.mainH\n")
     rows = models() + cases() + (traces() if SPOCK else [])
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         proved = [pool.submit(theorems, "V11HandleTargets", "F0.V11.HandleTargets"),
                   pool.submit(theorems, "V11HandleControls", "F0.V11.HandleControls"),
                   pool.submit(soundness), pool.submit(meaning)]
