@@ -17,8 +17,8 @@ BIN = Path(os.getenv("SPOCK_BIN_DIR", "spock/target/release")).resolve()
 LIMIT, MAX = 2**24, 2**63 - 1
 
 
-def program(ty: str, value: int, safe: str) -> str:
-    return f"""struct State {{
+def program(ty: str, value: int, safe: str, decls: str = "", step: str = "self") -> str:
+    return f"""{decls}struct State {{
     x: {ty},
 }}
 
@@ -28,7 +28,7 @@ impl State {{
     }}
 
     action next(self) -> State {{
-        self
+        {step}
     }}
 
     fn safe(self) -> Bool {{
@@ -64,20 +64,36 @@ LONG = {
     "expression_max": expression(MAX),
     "both_ends": program(f"{-MAX - 1}..={MAX}", 0, "true"),
 }
-SHORT = {"type_bound_short": type_bound(99_999), "expression_short": expression(99_999)}
+LEAST = f"(-{MAX} - 1)"
+SHORT = {
+    "type_bound_short": type_bound(99_999),
+    "expression_short": expression(99_999),
+    # The ends of the `Int` range: nothing from the greatest to the least, one from the least.
+    "reversed_ends": program("Int", MAX, f"all i in self.x..={LEAST} {{ false }}"),
+    "least_alone": program("Int", MAX, f"exists i in {LEAST}..={LEAST} {{ i < 0 }}"),
+}
 # Membership is two comparisons with the bounds, so no length of range is too long for it.
 UNLISTED = ("membership_max", program("Int", MAX, "0 in (0..=self.x)"))
 
 # A set built from sets, by the size of the state variable that makes it: (safe, short, past).
 # Each range in them is within the limit, and each `past` is at or just past the smallest size
-# that is refused, but for `union`, whose two parts must pass it together.
+# that is refused, but for the two unions, whose two parts must pass it together.
 BUILT = {
     "subsets": ("{} in (0..self.x).subsets()", 10, 21),
     "maps": ("maps(0..self.x, {true, false}).len() > 0", 10, 20),
     "union": ("{0..self.x, 1..self.x + 1}.flatten().len() > 0", 1000, 2**23 + 1),
     "two_binders": ("{a * 5000 + b for a in 0..self.x, b in 0..4097}.len() > 0", 10, 4096),
     "map_of_sets": ("{i -> 0..self.x for i in 0..self.x}.len() > 0", 100, 4097),
+    "binary_union": ("((0..self.x) | (self.x..self.x * 2)).len() > 0", 1000, 2**23 + 1),
+    "concatenation": ("double([0], self.x).len() > 0", 10, 25),
+    "choices": ("true", 10, 4097),
 }
+DECLS = {"concatenation": """fn double(s: Seq<Int>, n: Int) -> Seq<Int> {
+    if n == 0 { s } else { double(s ++ s, n - 1) }
+}
+"""}
+# Choices inside choices: every pair is a successor, though all are the same state.
+STEPS = {"choices": "any a in 0..self.x { any b in 0..self.x { self } }"}
 
 
 class RangeLimit(unittest.TestCase):
@@ -122,9 +138,11 @@ class RangeLimit(unittest.TestCase):
         self.check(SHORT, dict([FIRST]), LONG, dict([UNLISTED]))
 
     def test_a_set_built_from_sets_past_the_limit_gets_an_error_and_no_verdict(self):
-        short = {f"short_{name}": program("Int", small, safe)
-                 for name, (safe, small, _) in BUILT.items()}
-        past = {name: program("Int", large, safe) for name, (safe, _, large) in BUILT.items()}
+        def model(name, size):
+            return program("Int", size, BUILT[name][0], DECLS.get(name, ""), STEPS.get(name, "self"))
+
+        short = {f"short_{name}": model(name, small) for name, (_, small, _) in BUILT.items()}
+        past = {name: model(name, large) for name, (_, _, large) in BUILT.items()}
         self.check(short, {}, past, {})
 
 

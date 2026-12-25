@@ -90,6 +90,18 @@ inductive HasActionType : TyEnv → Action → Ty → Prop where
       HasType Γ dom (.set t₁) → HasActionType (Γ.extend x t₁) a τ →
       HasActionType Γ (.oneOf x dom a) τ
 
+/-- What `evalAction.evalOneOfList` runs as: the successors of one choice are counted together,
+so that choices inside choices stop at the limit (`maxListed`). -/
+private unsafe def evalOneOfListBounded (f : Val → List Val × Bool) (vs : List Val) :
+    List Val × Bool :=
+  go 0 [] false vs
+where go (listed : Nat) (done : List (List Val)) (err : Bool) : List Val → List Val × Bool
+  | [] => (done.reverse.flatten, err)
+  | v :: rest =>
+    let r := f v
+    if maxListed < listed + r.1.length then refused "a choice of successors"
+    else go (listed + r.1.length) (r.1 :: done) (err || r.2) rest
+
 /-- Operational action evaluation `evalAction ρ a = (candidates, hasErr)`. -/
 def evalAction (ρ : ValEnv) : Action → List Val × Bool
   | .ret e =>
@@ -115,6 +127,7 @@ def evalAction (ρ : ValEnv) : Action → List Val × Bool
       | .ok (.set xs) => evalOneOfList (fun v => evalAction (ρ.extend x v) a) (sortVals xs)
       | _ => ([], true)
 where
+  @[implemented_by evalOneOfListBounded]
   evalOneOfList (f : Val → List Val × Bool) : List Val → List Val × Bool
     | [] => ([], false)
     | v :: vs =>

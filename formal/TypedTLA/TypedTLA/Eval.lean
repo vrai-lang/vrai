@@ -89,7 +89,7 @@ private def refuse {α : Type} (what : String) : IO α := do
   IO.Process.exit 1
 
 /-- Refuses to list `what`: ends the process, so it yields no value. -/
-private unsafe def refused {α : Type} (what : String) : α :=
+unsafe def refused {α : Type} (what : String) : α :=
   match unsafeIO (refuse (α := α) what) with
   | .ok a => a
   | .error _ => refused what -- `exit` does not return
@@ -143,6 +143,28 @@ def dedupSorted : List Val → List Val
 
 /-- Canonical set representation: sorted under `Val.le` and deduplicated. -/
 def canonSet (xs : List Val) : List Val := dedupSorted (sortVals xs)
+
+/-- What `unionVals` runs as. -/
+private unsafe def unionValsBounded (xs ys : List Val) : List Val :=
+  if maxListed < xs.length + ys.length then refused "a union of two sets"
+  else canonSet (xs ++ ys)
+
+/-- The union of two sets. Compiled code runs `unionValsBounded`. -/
+@[reducible, implemented_by unionValsBounded]
+def unionVals (xs ys : List Val) : List Val := canonSet (xs ++ ys)
+
+@[simp] theorem unionVals_eq (xs ys : List Val) : unionVals xs ys = canonSet (xs ++ ys) := rfl
+
+/-- What `appendVals` runs as. -/
+private unsafe def appendValsBounded (xs ys : List Val) : List Val :=
+  if maxListed < xs.length + ys.length then refused "a sequence"
+  else xs ++ ys
+
+/-- One sequence after another. Compiled code runs `appendValsBounded`. -/
+@[reducible, implemented_by appendValsBounded]
+def appendVals (xs ys : List Val) : List Val := xs ++ ys
+
+@[simp] theorem appendVals_eq (xs ys : List Val) : appendVals xs ys = xs ++ ys := rfl
 
 theorem mem_dedupSorted {x : Val} {xs : List Val} :
     x ∈ dedupSorted xs ↔ x ∈ xs := by
@@ -722,7 +744,7 @@ def eval (ρ : ValEnv) : Expr → EvalRes
       | _, _ => .err
   | .setUnion e₁ e₂ =>
       match eval ρ e₁, eval ρ e₂ with
-      | .ok (.set xs), .ok (.set ys) => .ok (.set (canonSet (xs ++ ys)))
+      | .ok (.set xs), .ok (.set ys) => .ok (.set (unionVals xs ys))
       | _, _ => .err
   | .setInter e₁ e₂ =>
       match eval ρ e₁, eval ρ e₂ with
@@ -784,7 +806,7 @@ def eval (ρ : ValEnv) : Expr → EvalRes
       | _ => .err
   | .seqAppend e₁ e₂ =>
       match eval ρ e₁, eval ρ e₂ with
-      | .ok (.seq xs), .ok (.seq ys) => .ok (.seq (xs ++ ys))
+      | .ok (.seq xs), .ok (.seq ys) => .ok (.seq (appendVals xs ys))
       | _, _ => .err
   | .seqLen e =>
       match eval ρ e with

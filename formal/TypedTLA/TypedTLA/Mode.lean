@@ -251,7 +251,7 @@ def evalM (m : Cfg) (δ : FnEnv) (ρ : ValEnv) : Expr → EvalRes
       | _, _ => .err
   | .setUnion e₁ e₂ =>
       match evalM m δ ρ e₁, evalM m δ ρ e₂ with
-      | .ok (.set xs), .ok (.set ys) => .ok (.set (canonSet (xs ++ ys)))
+      | .ok (.set xs), .ok (.set ys) => .ok (.set (unionVals xs ys))
       | _, _ => .err
   | .setInter e₁ e₂ =>
       match evalM m δ ρ e₁, evalM m δ ρ e₂ with
@@ -313,7 +313,7 @@ def evalM (m : Cfg) (δ : FnEnv) (ρ : ValEnv) : Expr → EvalRes
       | _ => .err
   | .seqAppend e₁ e₂ =>
       match evalM m δ ρ e₁, evalM m δ ρ e₂ with
-      | .ok (.seq xs), .ok (.seq ys) => .ok (.seq (xs ++ ys))
+      | .ok (.seq xs), .ok (.seq ys) => .ok (.seq (appendVals xs ys))
       | _, _ => .err
   | .seqLen e =>
       match evalM m δ ρ e with
