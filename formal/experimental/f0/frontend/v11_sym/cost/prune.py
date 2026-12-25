@@ -241,11 +241,11 @@ def prune(w: Writer) -> dict[str, Any]:
 
 
 def row_for(name: str, hint: str | None) -> dict[str, str]:
-    """The row of ../targets.tsv or ../open.tsv, with another hint if one is given."""
-    rows = prove["v11"]["table"](HERE.parent / "targets.tsv") + prove["v11"]["table"](HERE.parent / "open.tsv")
+    """The row of ../targets.tsv, ../open.tsv or probes.tsv, with another hint if one is given."""
+    rows = [r for path in (HERE.parent / "targets.tsv", HERE.parent / "open.tsv", HERE / "probes.tsv") for r in prove["v11"]["table"](path)]
     row = next((r for r in rows if prove["named"](r) == name), None)
     if row is None:
-        raise SystemExit(f"{name} is not in targets.tsv or open.tsv")
+        raise SystemExit(f"{name} is not in targets.tsv, open.tsv or probes.tsv")
     return dict(row, hint=hint) if hint else row
 
 
