@@ -213,12 +213,14 @@ class FragmentBuild(unittest.TestCase):
         self.assertIn(lanes + " && 'first' || format('{0}-{1}', github.run_id, github.run_attempt)", flat)
         self.assertTrue(flat.endswith(lanes + " }}"), flat)
 
-    def test_lean_queue_build_is_trimmed_read_only_and_bounded(self):
+    def test_lean_queue_build_is_trimmed_bounded_and_saves_only_on_main(self):
         workflow = Path(".github/workflows/lean-queue.yml").read_text()
         build = workflow.split("\n  build:\n")[1].split("\n  scan-logs:", 1)[0]
         self.assertRegex(build, r"timeout-minutes: \d+")
         self.assertIn("uses: ./.github/actions/pipeline-build", build)
-        self.assertIn('save-cache: "false"', build)
+        # A save from a merge group is invisible to other refs and only takes cache space.
+        self.assertIn("save-cache: ${{ github.event_name == 'push' && "
+                      "github.ref == 'refs/heads/main' }}\n", build)
         self.assertIn('heavy: "false"', build)
 
     def test_manual_dispatch_checks_the_dispatched_commit(self):
