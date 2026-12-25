@@ -55,3 +55,18 @@ run	commit	entry	model	outcome	blame	invariant	region	rank	helper	guesses	hint_c
 51769657795	5a254d617	spock/specs/reachable.spock	mc	open	descent	declared	missing	missing	missing	71	0.2	8.1	-	80	b869775863a0d858	71 × fall: falls: a step of clause 0 does not lower the rank
 51769657795	5a254d617	spock/specs/span_tree.spock	five_nodes	open	safety	missing	-	-	-	-	0.6	-	-	79	b869775863a0d858	step: stuck: domain
 51769657795	5a254d617	spock/specs/span_tree_test.spock	four_nodes	open	safety	missing	-	-	-	-	6.2	-	-	79	b869775863a0d858	step: stuck: domain
+51774736011	dc1b0e305	spock/specs/bcast_byz.spock	no_bcast	open	safety	missing	-	-	-	-	120.4	-	-	94	5eb8059458949e82	stopped by cpu
+51774736011	dc1b0e305	spock/specs/binary_search.spock	five_values	open	safety	missing	-	-	-	-	120.5	-	-	100	5eb8059458949e82	stopped by cpu
+51774736011	dc1b0e305	spock/specs/cat.spock	odd_boxes	open	descent	declared	missing	missing	missing	71	0.0	2.6	-	79	5eb8059458949e82	71 × fall: falls: a step of clause 0 does not lower the rank
+51774736011	dc1b0e305	spock/specs/cat.spock	even_boxes	open	descent	declared	missing	missing	missing	71	0.0	2.7	-	79	5eb8059458949e82	71 × fall: falls: a step of clause 0 does not lower the rank
+51774736011	dc1b0e305	spock/specs/coffee_can.spock	hundred_beans	open	safety	missing	-	-	-	-	0.0	-	-	78	5eb8059458949e82	step: a fact is lost
+51774736011	dc1b0e305	spock/specs/coffee_can.spock	thousand_beans	open	safety	missing	-	-	-	-	0.0	-	-	79	5eb8059458949e82	step: a fact is lost
+51774736011	dc1b0e305	spock/specs/coffee_can.spock	three_thousand_beans	open	safety	missing	-	-	-	-	0.0	-	-	79	5eb8059458949e82	step: a fact is lost
+51774736011	dc1b0e305	spock/specs/consensus.spock	live	won	-	declared	guessed	guessed	guessed	1	0.0	0.0	7.6	800	5eb8059458949e82	-
+51774736011	dc1b0e305	spock/specs/ddmin.spock	ddmin_monotone	open	safety	missing	-	-	-	-	120.4	-	-	357	5eb8059458949e82	stopped by cpu
+51774736011	dc1b0e305	spock/specs/ddmin.spock	ddmin_stateful	open	safety	missing	-	-	-	-	120.4	-	-	373	5eb8059458949e82	stopped by cpu
+51774736011	dc1b0e305	spock/specs/ddmin.spock	ddmin_dual_minimal	open	safety	missing	-	-	-	-	120.5	-	-	372	5eb8059458949e82	stopped by cpu
+51774736011	dc1b0e305	spock/specs/ddmin.spock	ddmin_tight_budget	open	safety	missing	-	-	-	-	120.4	-	-	375	5eb8059458949e82	stopped by cpu
+51774736011	dc1b0e305	spock/specs/reachable.spock	mc	won	-	declared	guessed	guessed	guessed	72	0.1	6.5	40.0	1946	5eb8059458949e82	-
+51774736011	dc1b0e305	spock/specs/span_tree.spock	five_nodes	open	safety	missing	-	-	-	-	0.4	-	-	79	5eb8059458949e82	step: stuck: domain
+51774736011	dc1b0e305	spock/specs/span_tree_test.spock	four_nodes	open	safety	missing	-	-	-	-	4.2	-	-	79	5eb8059458949e82	step: stuck: domain
