@@ -127,12 +127,35 @@ class Summary(unittest.TestCase):
 
     def test_only_a_full_proof_by_induction_from_the_proposer_is_a_candidate(self) -> None:
         full = dict(status="verified-full", engine="induction", receipt=dict(invariants="proposed"))
-        self.assertTrue(hosted.candidate(dict(result=full)))
+        row = dict(commit=HEAD, policy=hosted.POLICY, ordinary="agrees", result=full)
+        self.assertTrue(hosted.candidate(row, HEAD))
         for other in [dict(status="verified-full-constrained"), dict(status="verified-projected"),
                       dict(engine="finite"), dict(receipt=dict(invariants="declared")), dict(receipt={})]:
             with self.subTest(other=other):
-                self.assertFalse(hosted.candidate(dict(result=full | other)))
-        self.assertFalse(hosted.candidate(dict(error="no result")))
+                self.assertFalse(hosted.candidate(row | dict(result=full | other), HEAD))
+        self.assertFalse(hosted.candidate(dict(error="no result"), HEAD))
+
+    def test_a_stale_or_failed_row_is_in_no_list_of_candidates(self) -> None:
+        """The artifacts of a failed summary are kept, so the list itself has to leave it out."""
+        full = dict(status="verified-full", engine="induction", semantics="v1.1",
+                    receipt=dict(invariants="proposed", request="0" * 64, statement="SourceStatementV11.Claim"))
+        item = f"record:{self.key[0]}::{self.key[1]}"
+        row = dict(entry=self.key[0], model=self.key[1], ms=5, cpu_s=1.0, peak_mb=100, ordinary="agrees", commit=HEAD,
+                   policy=hosted.POLICY, result=full)
+        for name, other, listed in [("as it should be", {}, True), ("another commit", dict(commit="0" * 40), False),
+                                    ("no commit", dict(commit=None), False),
+                                    ("another policy", dict(policy="0" * 64), False),
+                                    ("no policy", dict(policy=None), False), ("an error", dict(error="ended"), False),
+                                    ("the ordinary check disagrees", dict(ordinary="FAILED: no"), False),
+                                    ("the ordinary check was not asked", dict(ordinary="not asked"), False)]:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                found, out = Path(tmp) / "found", Path(tmp) / "out"
+                found.mkdir()
+                (found / "row-0-0.json").write_text(json.dumps(row | other))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    hosted.summary(self.run, found, out)
+                self.assertEqual((out / "candidates.txt").read_text(), f"{item}\n" if listed else "")
+                self.assertIn(f"from the source alone: {int(listed)}.", (out / "summary.md").read_text())
 
     def test_a_reason_of_several_lines_stays_in_its_row_of_the_table(self) -> None:
         _, text = self.held(dict(status="unverified", reason="a fact is lost\r\n  at | x\nand\rmore"),
@@ -162,7 +185,7 @@ class Summary(unittest.TestCase):
     def test_a_second_result_is_named_in_the_summary(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             one = dict(entry=self.key[0], model=self.key[1], ms=5, cpu_s=1.0, peak_mb=100, ordinary="not asked",
-                       commit=HEAD, result=dict(status="unverified", reason="x"))
+                       commit=HEAD, policy=hosted.POLICY, result=dict(status="unverified", reason="x"))
             for name in ("row-0-0.json", "row-1-0.json"):
                 (Path(tmp) / name).write_text(json.dumps(one))
             with contextlib.redirect_stdout(io.StringIO()):

@@ -259,9 +259,14 @@ def compared(module: dict[str, Any], key: Key, want: dict[str, str], run: dict[s
     return record, wrong
 
 
-def candidate(run: dict[str, Any]) -> bool:
+def candidate(run: dict[str, Any], commit: str) -> bool:
     """A full proof by induction from what the proposer found in the source: no constraint, nothing left out, and no
-    invariant of the author. Only a `record:` job of f0-proofs.yml can show where it comes from."""
+    invariant of the author. Only a `record:` job of f0-proofs.yml can show where it comes from. A row of another
+    commit or policy, or one that failed or that the ordinary check did not agree to, is none."""
+    ordinary = str(run.get("ordinary", "not asked"))
+    if (run.get("commit") != commit or run.get("policy") != POLICY or "error" in run
+            or ordinary == "not asked" or ordinary.startswith("FAILED")):
+        return False
     result = run.get("result", {})
     return (result.get("status") == "verified-full" and result.get("engine") == "induction"
             and result.get("receipt", {}).get("invariants") == "proposed")
@@ -285,7 +290,7 @@ def summary(run: str, found: Path, out: Path) -> int:
             wrong.append(f"a row of another commit, {one['commit']}" if one.get("commit") else "a row with no commit")
         if one is not None and one.get("policy") != POLICY:
             wrong.append(f"a row of another policy, {one['policy']}" if one.get("policy") else "a row with no policy")
-        record["policy"] = (one or {}).get("policy", "-")
+        record["policy"] = (one or {}).get("policy") or "-"
         record["differs"] = "; ".join(wrong).replace("\t", " ").replace("\n", " ") or "-"
         rows.append(record)
         if wrong:
@@ -323,7 +328,7 @@ def summary(run: str, found: Path, out: Path) -> int:
     lines += ["", f"Searches of the proposer that used more than {NEAR_DISCOVERY} CPU seconds of their 120: "
                   f"{len(searched)}."]
     lines += [f"- {named(key)}: {line['discovery_cpu_s']:.0f} CPU s, {line['status']}" for key, line in searched]
-    candidates = [f"record:{entry}::{model}" for entry, model in keys if candidate(runs.get((entry, model), {}))]
+    candidates = [f"record:{entry}::{model}" for entry, model in keys if candidate(runs.get((entry, model), {}), commit)]
     (out / "candidates.txt").write_text("".join(f"{x}\n" for x in candidates))
     lines += ["", f"Candidates, complete proofs by induction from the source alone: {len(candidates)}. They are not counted: "
                   "the form of no proof is checked here. `candidates.txt` has them as items of a `record:` run."]
