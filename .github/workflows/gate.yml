@@ -147,6 +147,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/memo.py passed --suite invocation-cover --suite spec-freeze --suite spock-perf
       # The PR files API is bounded. Only a complete local comparison may skip the freeze.
+      # The freeze runs its recipes and scripts from BASE, so only the formal tree and, after
+      # a merge, the workflow itself are read from the head.
       - name: Compare the formal tree
         id: freeze
         env:
@@ -168,8 +170,11 @@ jobs:
             start=$(git merge-base --all "$BASE" "$SOURCE")
             [[ "$start" =~ ^[0-9a-f]{40}$ ]]
           fi
+          inputs=(formal)
+          [[ "$GITHUB_EVENT_NAME" != push ]] || inputs+=(.github/workflows/spec-freeze.yml)
           unchanged() {
-            git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- formal
+            git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- \
+              "${inputs[@]}"
           }
           if unchanged; then
             changed=false

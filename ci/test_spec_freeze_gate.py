@@ -150,6 +150,16 @@ class FreezeGate(unittest.TestCase):
         self.assertEqual(self.decision(base, head), "changed=true")
         self.assertEqual(self.decision(head, docs, "push"), "changed=true")
 
+    def test_the_freeze_workflow_is_an_input_on_pushes_only(self) -> None:
+        base = self.commit()
+        workflow = self.repo / ".github/workflows/spec-freeze.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("changed\n")
+        head = self.commit()
+        with patch.dict(os.environ, PASSED=base):
+            self.assertEqual(self.decision(base, head, "push"), "changed=true")
+            self.assertEqual(self.decision(base, head, "pull_request"), "changed=false")
+
     def test_renames_and_merge_base(self) -> None:
         base = self.commit()
         (self.repo / "formal/SpecFreeze.lean").rename(self.repo / "moved")
