@@ -1,0 +1,12 @@
+// The rank of ../proposals/binary_search.json: what is left between `low` and `high`, and one step more to stop.
+impl State {
+    fn left(self) -> Int {
+        if self.pc == Done {
+            0
+        } else if self.result != 0 {
+            1
+        } else {
+            self.high - self.low + 2
+        }
+    }
+}

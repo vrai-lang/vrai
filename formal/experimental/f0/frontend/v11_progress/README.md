@@ -68,19 +68,76 @@ graph, and the kernel checks each.
 In all four the kernel also proves that the source has no claim of `ProgressStatementV11` under any description, and no
 `Full` claim of `TemporalStatementV11` with any outcome (`withheld`).
 
+## The checker for any model
+
+`CoffeeCan.lean` is a proof by hand. `check.py` proves the same kind of claim for a model from a proposal, and lists no state.
+The proposal is small, and an automatic proposer has to give nothing else:
+
+    {"measures": [{"property": 0, "part": 0, "region": "State::f", "rank": "State::g", "helper": "State::h"}]}
+
+There is one measure for each part of a property that comes true later. `region` is a Boolean function of a state, `rank` an
+integer one, and `helper` says which clause of the fairness helps there. A number in the place of a name is the same
+everywhere. `progresshint` (`ProgressHint.lean`, untrusted) finds the case analysis for it. The kernel then evaluates the
+source on states with unknown parts, and checks for any state of the invariant:
+
+| Obligation | What it says |
+| --- | --- |
+| `answer` | every predicate of the property gives a Boolean |
+| `serve` | the action of each clause runs through, and each change that it makes is a step of `next` |
+| `entry` | a start, or for leads-to any state where the premise is true, is at the goal or in the region |
+| `rest` | in the region and before the goal, the rank is not negative and the helpful action gives another state |
+| `near` | each step from there is at the goal, or stays in the region and does not raise the rank |
+| `fall` | a step of the helpful clause is at the goal or lowers the rank |
+
+- `ProgressRule.lean`: `Helped.eventually` is the rule of `Ranked` with a clause that may depend on the state. `serves` gives a
+  fair behavior from every state of the invariant by taking the clauses in turn. It needs no rank. It is for weak clauses only.
+- `ProgressSym.lean`: what the kernel evaluates, and `holds_of`, by which passing certificates give `Holds`.
+- `ProgressProve.lean`: `proved` gives `SafeT` for the source. The claim is that of `ProgressStatementV11`, unchanged.
+
+A stutter changes nothing, so it keeps the region and the rank, and fairness is what ends it. The forms with a rule are
+`eventually(q)`, `p ==> eventually(q)`, `always(eventually(q))`, `always(p ==> eventually(q))`, `leads_to(p, q)`, and `p` and
+`always(p)` without progress, where `p` and `q` have no temporal operator, and conjunctions of these.
+
+| Proved | States | Claim |
+| --- | --- | --- |
+| `consensus::live` | 4 | `Full` |
+| `binary_search::five_values` | 27,953 | `Full` |
+| `holds` of `controls/countdown`, `handoff`, `drain` and `queue` | up to 16 | `Full` |
+
+**The proposals are written by hand. They are test inputs and earn no coverage.** Only a proof whose invariant, region, rank
+and clause were found from the requested source alone may count.
+
+`just check-controls` breaks each of the four control models in one place: no fairness (in `handoff` one clause is missing), a
+step that raises the rank, a step that leaves the region, and a fair action that is not always enabled. The writer must stop
+at that obligation. This alone would only say that it found nothing, so the kernel also checks a fair behavior on which the
+property is false, and proves that the source has no claim of `ProgressStatementV11` at all. Then certificates that pass
+must not pass for another rank, helper, clause, entry, property or fairness. `queue` is about leads-to.
+
+What it does not do:
+
+- strong fairness, constraints, step properties and refinements. `proved` takes the last two if `SafeR` is proved, but `check.py`
+  has no route for them;
+- `eventually(always(p))`, `p ==> always(q)`, a rank with several levels, or one that needs the past;
+- fairness of an action with arguments or of a named list, which `answers` refuses.
+
+`requests.tsv` has the 84 of the 294 requests of `cli/corpus.tsv` that ask for a linear-time progress property. The checker can
+express 18 of them, in 10 families of models (`ready`). That is no claim that they are proved: each needs an invariant and a
+rank. 3 more need a route for refinements, and for 14 more the reader has to accept the fairness; their forms were read by hand.
+The other 49 are `out`, each with its first reason.
+
 ## Running it
 
-`just build`, then `just prove` and `just controls`. They need `surface_ast_dump` and the `symhint` that `just native` of
+`just build`, then `just prove` and `just controls` for `coffee_can`, and `just check` and `just check-controls` for the checker. They need `surface_ast_dump` and the `symhint` that `just native` of
 [`v11_sym`](../v11_sym/README.md) makes. Evidence for a merge needs `RECEIPTS=off`, which reuses no cached proof.
 
-On GitHub they are the suites `progress` and `progress_controls` of `f0-proofs.yml`. Each push to main that changes the
+On GitHub they are the suites `progress`, `progress_controls`, `progress_check` and `progress_check_controls` of
+`f0-proofs.yml`. Each push to main that changes the
 proofs runs them, and `just hosted <branch> "progress progress_controls"` in `v11_sym` does so by hand.
 
 ## What is missing
 
 - The CLI. It needs an entry for the claim in its dispatch, its audit and the review index, and the list of files that
   give the claim its meaning (`p1_progress.json`).
-- A search. The rank and the invariant are written by hand for `coffee_can`. The ranking driver should propose them.
-- A second model. Only `coffee_can` has used the rule.
+- A search. Every invariant, rank and helpful clause here is written by hand. A proposer should find them.
 - `CoffeeCan.lean` is for up to 3,000 beans, so that no sum overflows, and for the numbers that the loader gives the
   functions of this source today.
