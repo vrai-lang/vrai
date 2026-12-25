@@ -55,7 +55,10 @@ strong. `Ranked.of_changes` is the case where each step that changes the state l
 ## Running it
 
 `just build`, then `just prove` and `just controls`. They need `surface_ast_dump` and the `symhint` that `just native` of
-[`v11_sym`](../v11_sym/README.md) makes. No workflow runs them yet. Evidence for a merge needs `RECEIPTS=off`, which reuses no cached proof.
+[`v11_sym`](../v11_sym/README.md) makes. Evidence for a merge needs `RECEIPTS=off`, which reuses no cached proof.
+
+On GitHub they are the suites `progress` and `progress_controls` of `f0-proofs.yml`. Each push to main that changes the
+proofs runs them, and `just hosted <branch> "progress progress_controls"` in `v11_sym` does so by hand.
 
 ## What is missing
 

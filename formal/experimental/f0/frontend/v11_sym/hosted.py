@@ -29,7 +29,10 @@ Model, OverMemory, named, table = prove["Model"], prove["OverMemory"], prove["na
 
 # The control suites: the script of each recipe of the justfile, and whether it takes the writer.
 SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True,
-          "constraints": True, "refines": True, "mutants": True}
+          "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True}
+# The scripts that do not have the name of their suite: the proofs under fairness, and their controls.
+SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
+           "progress_controls": HERE.parent / "v11_progress/controls.py"}
 # The modules of a proof that join the pieces. Every other module is a piece.
 JOINS = ("Data", "Loaded", "Begun", "Proof", "ProofAudit")
 SPLIT_AT = 400  # CPU seconds of kernel work in the ledger for each job of a heavy target
@@ -297,6 +300,10 @@ def assemble(paths: dict[str, Path], name: str, prepared: Path, shares: list[Pat
     raise SystemExit(record["outcome"] != "safe")
 
 
+def script(name: str) -> Path:
+    return SCRIPTS.get(name, HERE / f"{name}.py")
+
+
 def suite(paths: dict[str, Path], name: str, models: list[str]) -> None:
     """One control suite, with what it cost."""
     started, out = time.monotonic(), paths["out"]
@@ -304,7 +311,7 @@ def suite(paths: dict[str, Path], name: str, models: list[str]) -> None:
     takes = [paths[k] for k in ("build", "out", "lean", "dump", "writer") if k != "writer" or SUITES[name]]
     takes[1] = out / "work"
     with (out / f"{name}.log").open("wb") as log:
-        run = subprocess.Popen([sys.executable, "-B", HERE / f"{name}.py", *takes, *models], cwd=HERE,
+        run = subprocess.Popen([sys.executable, "-B", script(name), *takes, *models], cwd=HERE,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         for line in run.stdout:
             log.write(line)

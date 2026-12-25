@@ -43,6 +43,13 @@ class Plan(unittest.TestCase):
         everything = hosted.plan("mutants mutants:barriers::six")
         self.assertEqual([(j["name"], j["models"]) for j in everything["proofs"]], [("mutants", "")])
 
+    def test_suites_hold_the_proofs_under_fairness_and_their_controls(self) -> None:
+        planned = names(hosted.plan("all suites")["proofs"])
+        for suite in ("progress", "progress_controls"):
+            self.assertEqual(planned.count(suite), 1, suite)
+        for suite in hosted.SUITES:
+            self.assertTrue(hosted.script(suite).is_file(), suite)
+
     def test_what_is_not_listed_is_refused(self) -> None:
         for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "$(true)"):
             with self.subTest(run=run), self.assertRaises(SystemExit):
