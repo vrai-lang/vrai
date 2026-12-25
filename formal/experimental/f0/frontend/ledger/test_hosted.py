@@ -1,5 +1,6 @@
 """The shares of the hosted baseline, the cap on Lean, and what its summary fails. `just hosted-test`."""
 import contextlib
+import fcntl
 import io
 import json
 import subprocess
@@ -28,17 +29,31 @@ class Plan(unittest.TestCase):
 
 
 class Cap(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        real = Path(tmp.name) / "real"
+        real.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        real.chmod(0o755)
+        self.cap = Path(tmp.name) / "cap"
+        hosted.cap(self.cap, "/bin/echo", real)
+
+    def lean(self, *args: str, timeout: float = 30) -> list[str]:
+        return subprocess.check_output([self.cap / "lean", *args], text=True, timeout=timeout).splitlines()
+
     def test_every_limit_above_the_cap_is_lowered(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            real = Path(tmp) / "real"
-            real.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
-            real.chmod(0o755)
-            hosted.cap(Path(tmp) / "cap", "/bin/echo", real)
-            said = subprocess.check_output(
-                [Path(tmp) / "cap/lean", "-j1", "-M8192", "-M512", "-o", "a b"], text=True)
-            self.assertEqual(said.splitlines(), ["-j1", f"-M{hosted.LIMIT_MB}", "-M512", "-o", "a b"])
-            found = subprocess.check_output([Path(tmp) / "cap/elan", "which", "lean"], text=True)
-            self.assertEqual(found.strip(), str(Path(tmp) / "cap/lean"))
+        self.assertEqual(self.lean("-j1", "-M8192", "-M4096", "-o", "a b"),
+                         ["-j1", f"-M{hosted.LIMIT_MB}", "-M4096", "-o", "a b"])
+        found = subprocess.check_output([self.cap / "elan", "which", "lean"], text=True)
+        self.assertEqual(found.strip(), str(self.cap / "lean"))
+
+    def test_a_process_at_the_cap_waits_for_the_one_that_runs(self) -> None:
+        with (self.cap / "slot.lock").open("w") as running:
+            fcntl.flock(running, fcntl.LOCK_EX)
+            self.assertEqual(self.lean("-M4096"), ["-M4096"])
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.lean("-M8192", timeout=1)
+        self.assertEqual(self.lean("-M8192"), [f"-M{hosted.LIMIT_MB}"])
 
 
 class Summary(unittest.TestCase):

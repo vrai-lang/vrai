@@ -1,7 +1,8 @@
 """The CLI's run of all 294 identities as jobs of a hosted workflow (.github/workflows/f0-baseline.yml), held to coverage.tsv.
 
     python3 -B hosted.py plan                          the shards for the items in the environment variable RUN
-    python3 -B hosted.py cap DIR                       an `elan` and a `lean` that hold every Lean process to the cap
+    python3 -B hosted.py cap DIR                       an `elan` and a `lean` that hold every Lean process to the cap,
+                                                       and run those at the cap one at a time
     python3 -B hosted.py library HOME                  build the proof library (and the writer) under HOME
     python3 -B hosted.py shard BINARY HOME OUT I       run share I, one model after the other
     python3 -B hosted.py summary FOUND OUT             join the shards under FOUND and compare them with coverage.tsv
@@ -18,6 +19,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter
 from pathlib import Path
@@ -28,11 +30,12 @@ CLI = HERE.parent / "cli"
 merge = runpy.run_path(str(HERE / "merge.py"))
 Key = tuple[str, str]
 
-LIMIT_MB = 2000  # for each Lean process, and for the peak of every process of a row
+# The cap of the symbolic proofs: for each Lean process, and for the peak of every process of a row.
+LIMIT_MB = runpy.run_path(str(HERE.parent / "v11_sym/slots.py"))["MEMORY"]
 SHARDS = 20  # leaves a third of the account's concurrent jobs to Gate
 NEW_MS = 30_000  # the weight of a model that corpus.tsv has no time for
 COLUMNS = ("entry model status ledger_cli cli_steps ledger_cli_steps cli_refines ledger_cli_refines states "
-           "reason wall_ms cpu_s peak_mb ordinary differs").split()
+           "reason wall_ms cpu_s peak_mb host_mb ordinary differs").split()
 
 
 def corpus(binary: Path, out: Path) -> dict[str, Any]:
@@ -81,22 +84,66 @@ def shares(keys: list[Key], n: int) -> list[list[Key]]:
     return found
 
 
+# The `lean` of `cap`. The lock stays with the process that it becomes, and is free when that one ends.
+WRAPPER = """import fcntl, os, re, signal, sys
+args, capped = [], False
+for a in sys.argv[1:]:
+    found = re.fullmatch(r"-M([0-9]+)", a)
+    if found and int(found[1]) >= LIMIT:
+        a, capped = f"-M{LIMIT}", True
+    args.append(a)
+if capped:
+    held = os.open(LOCK, os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    os.set_inheritable(held, True)
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # Python ignores it, and the program would inherit that
+os.execv(REAL, [REAL, *args])
+"""
+
+
 def cap(directory: Path, elan: str, lean: Path) -> None:
-    """check.py fixes its own limits for Lean and finds the compiler with `elan which lean`. An `elan` earlier on the
-    PATH answers with a `lean` that lowers every `-M` above the cap."""
+    """check.py fixes its own limits for Lean, starts several processes at once and finds the compiler with
+    `elan which lean`. An `elan` earlier on the PATH answers with a `lean` that lowers every `-M` above the cap. A
+    process at the cap waits until no other one runs: a standard runner has 16 GB, which is room for one."""
     directory.mkdir(parents=True)
+    given = f"LIMIT, LOCK, REAL = {LIMIT_MB}, {str(directory / 'slot.lock')!r}, {str(lean)!r}\n"
     scripts = dict(
-        elan=f'if [[ "$*" == "which lean" ]]; then echo {shlex.quote(str(directory / "lean"))}; exit; fi\n'
+        elan=f'#!/bin/bash\nif [[ "$*" == "which lean" ]]; then echo {shlex.quote(str(directory / "lean"))}; exit; fi\n'
              f'exec {shlex.quote(elan)} "$@"\n',
-        lean='args=()\nfor a in "$@"; do\n'
-             f'  if [[ $a =~ ^-M([0-9]+)$ ]] && (( BASH_REMATCH[1] > {LIMIT_MB} )); then a=-M{LIMIT_MB}; fi\n'
-             '  args+=("$a")\ndone\n'
-             f'exec {shlex.quote(str(lean))} ${{args[@]+"${{args[@]}}"}}\n')
-    for name, body in scripts.items():
-        (directory / name).write_text("#!/bin/bash\n" + body)
+        lean=f"#!{sys.executable} -I\n{given}{WRAPPER}")
+    for name, text in scripts.items():
+        (directory / name).write_text(text)
         (directory / name).chmod(0o755)
     # native.py looks for the C compiler beside the Lean that it is given.
     (directory / "leanc").symlink_to(lean.parent / "leanc")
+
+
+def memory() -> dict[str, int]:
+    """MB of this machine by the names of /proc/meminfo, or nothing where there is none."""
+    path = Path("/proc/meminfo")
+    lines = path.read_text().splitlines() if path.exists() else []
+    return {x.split(":")[0]: int(x.split()[1]) >> 10 for x in lines}
+
+
+def watched(command: list) -> tuple[int, int | None]:
+    """Run a process, and sample how much of the machine's memory is in use until it ends. A measurement."""
+    done, seen = threading.Event(), []
+
+    def watch() -> None:
+        while True:
+            if found := memory():
+                seen.append(found["MemTotal"] - found["MemAvailable"])
+            if done.wait(1):
+                return
+
+    sampler = threading.Thread(target=watch)
+    sampler.start()
+    try:
+        code = subprocess.run(command).returncode
+    finally:
+        done.set()
+        sampler.join()
+    return code, max(seen, default=None)
 
 
 def at_home(home: Path) -> None:
@@ -139,10 +186,13 @@ def shard(binary: Path, home: Path, out: Path, index: int) -> None:
     for at, key in enumerate(keys):
         place = out / f"row-{index}-{at}.json"
         started = time.monotonic()
-        done = subprocess.run([sys.executable, "-B", __file__, "row", binary, out, *key, place])
-        if done.returncode:
-            place.write_text(json.dumps(dict(entry=key[0], model=key[1], error=f"the run ended with {done.returncode}")))
-        print(f"{at + 1}/{len(keys)} {named(key)} {time.monotonic() - started:.0f}s", flush=True)
+        code, used = watched([sys.executable, "-B", __file__, "row", binary, out, *key, place])
+        if code:
+            found = dict(entry=key[0], model=key[1], error=f"the run ended with {code}")
+        else:
+            found = json.loads(place.read_text())
+        place.write_text(json.dumps(found | ({} if used is None else dict(host_mb=used))))
+        print(f"{at + 1}/{len(keys)} {named(key)} {time.monotonic() - started:.0f}s, {used} MB in use", flush=True)
 
 
 def compared(module: dict[str, Any], key: Key, want: dict[str, str], run: dict[str, Any]) -> tuple[dict, list[str]]:
@@ -150,6 +200,7 @@ def compared(module: dict[str, Any], key: Key, want: dict[str, str], run: dict[s
     record = dict.fromkeys(COLUMNS, "-")
     record.update(entry=key[0], model=key[1], ledger_cli=want["cli"], ledger_cli_steps=want["cli_steps"],
                   ledger_cli_refines=want["cli_refines"])
+    record["host_mb"] = run.get("host_mb", "-")
     if "error" in run:
         record["status"] = "error"
         return record, [run["error"]]
@@ -208,6 +259,8 @@ def summary(run: str, found: Path, out: Path) -> int:
         lines += ["", f"CPU {sum(r['cpu_s'] for r in measured) / 3600:.2f} h, time in rows "
                       f"{sum(r['wall_ms'] for r in measured) / 3_600_000:.2f} h, "
                       f"peak of one process {max(r['peak_mb'] for r in measured)} MB (cap {LIMIT_MB} MB)."]
+    if used := [r["host_mb"] for r in rows if r["host_mb"] != "-"]:
+        lines += [f"Most memory in use on a runner: {max(used)} MB."]
     differing = [r for r in rows if r["differs"] != "-"]
     if differing:
         lines += ["", "| identity | hosted | ledger | reason | peak MB | differs |", "|---|---|---|---|---:|---|"]
