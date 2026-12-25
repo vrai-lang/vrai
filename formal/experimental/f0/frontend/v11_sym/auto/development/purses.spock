@@ -1,0 +1,45 @@
+// Coins move between four purses by way of a tray. Every coin is somewhere, which nothing in the source says.
+
+type Purse = 1..=4;
+
+struct State {
+    coins: Map<Purse, Int>,
+    tray: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { coins: { p -> 20 for p: Purse }, tray: 0 }
+    }
+
+    action pay(self, p: Purse) -> State {
+        require self.coins[p] > 0;
+        State { coins: self.coins.update(p, self.coins[p] - 1), tray: self.tray + 1 }
+    }
+
+    action collect(self, p: Purse) -> State {
+        require self.tray > 0;
+        State { coins: self.coins.update(p, self.coins[p] + 1), tray: self.tray - 1 }
+    }
+
+    action next(self) -> State {
+        any p: Purse {
+            any { self.pay(p), self.collect(p) }
+        }
+    }
+
+    fn enough(self) -> Bool {
+        self.tray <= 80
+    }
+
+    fn no_debt(self) -> Bool {
+        self.tray >= 0 && all p: Purse { self.coins[p] >= 0 }
+    }
+}
+
+model four {
+    init = State::init;
+    next = State::next;
+    invariants = [State::enough, State::no_debt];
+    deadlock = false;
+}

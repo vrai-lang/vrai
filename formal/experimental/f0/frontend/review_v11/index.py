@@ -37,6 +37,9 @@ ROWS = {
                                  ["v11/controls/refine"], "A request whose spec states a fairness stays pending."),
     "TemporalStatementV11.Claim": ("temporal", "p1_temporal.json", ["whole", "lasso"], ["v11/controls/temporal"],
                                    "A property without a proof stays open, and so does the fairness."),
+    "PastStatementV11.Claim": ("past", "p1_past.json", ["whole", "slots", "miss"], ["v11_past/controls.py"],
+                               "Every result is finite: a proof lists the states of the model. Only without a fairness, a constraint "
+                               "and a symmetry."),
     "FairRefineStatementV11.Claim": ("fairRefine", "p1_fair_refine.json", ["whole", "map", "clause"],
                                      ["v11/controls/fair_refine"], "Binders and views in the fairness of properties are not read."),
     "BehaviorStatementV11.Claim": ("behavior", "p1_behavior.json", ["whole", "map", "lasso", "clause"],

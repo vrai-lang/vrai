@@ -1,0 +1,71 @@
+// Six members vote, and a clerk announces. An announced yes needs every vote, and a member acts only on what is announced.
+
+type Member;
+
+type Vote = | Silent | Yes | No
+
+type Verdict = | Open | Passed | Failed
+
+struct State {
+    vote: Map<Member, Vote>,
+    counted: Set<Member>,
+    verdict: Verdict,
+    acted: Set<Member>,
+}
+
+impl State {
+    action init() -> State {
+        State { vote: { m -> Silent for m: Member }, counted: {}, verdict: Open, acted: {} }
+    }
+
+    action cast(self, m: Member) -> State {
+        require self.vote[m] == Silent;
+        any v in {Yes, No} { Self { ..self, vote: self.vote.update(m, v) } }
+    }
+
+    action count(self, m: Member) -> State {
+        require self.verdict == Open && self.vote[m] == Yes;
+        Self { ..self, counted: self.counted | {m} }
+    }
+
+    action pass(self) -> State {
+        require self.verdict == Open && all m: Member { m in self.counted };
+        Self { ..self, verdict: Passed }
+    }
+
+    action fail(self, m: Member) -> State {
+        require self.verdict == Open && self.vote[m] == No;
+        Self { ..self, verdict: Failed }
+    }
+
+    action act(self, m: Member) -> State {
+        require self.verdict == Passed;
+        Self { ..self, acted: self.acted | {m} }
+    }
+
+    action next(self) -> State {
+        any {
+            self.pass(),
+            any m: Member {
+                any { self.cast(m), self.count(m), self.fail(m), self.act(m) }
+            },
+        }
+    }
+
+    fn unanimous(self) -> Bool {
+        all m: Member, n: Member { m in self.acted ==> self.vote[n] == Yes }
+    }
+
+    fn settled(self, next: State) -> Bool {
+        self.verdict == Open || next.verdict == self.verdict
+    }
+}
+
+model six {
+    type Member = {a, b, c, d, e, f};
+    init = State::init;
+    next = State::next;
+    invariants = [State::unanimous];
+    step_properties = [State::settled];
+    deadlock = false;
+}

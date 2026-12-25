@@ -1,0 +1,49 @@
+// Workers share three permits. The counter says how many are left, and nothing says that it counts the workers inside.
+
+type Worker;
+
+type Place = | Outside | Queued | Inside
+
+struct State {
+    place: Map<Worker, Place>,
+    permits: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { place: { w -> Outside for w: Worker }, permits: 3 }
+    }
+
+    action queue(self, w: Worker) -> State {
+        require self.place[w] == Outside;
+        Self { ..self, place: self.place.update(w, Queued) }
+    }
+
+    action enter(self, w: Worker) -> State {
+        require self.place[w] == Queued && self.permits > 0;
+        Self { place: self.place.update(w, Inside), permits: self.permits - 1 }
+    }
+
+    action leave(self, w: Worker) -> State {
+        require self.place[w] == Inside;
+        Self { place: self.place.update(w, Outside), permits: self.permits + 1 }
+    }
+
+    action next(self) -> State {
+        any w: Worker {
+            any { self.queue(w), self.enter(w), self.leave(w) }
+        }
+    }
+
+    fn few_inside(self) -> Bool {
+        {w for w: Worker if self.place[w] == Inside}.len() <= 3
+    }
+}
+
+model eight {
+    type Worker = {a, b, c, d, e, f, g, h};
+    init = State::init;
+    next = State::next;
+    invariants = [State::few_inside];
+    deadlock = false;
+}

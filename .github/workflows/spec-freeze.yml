@@ -86,7 +86,9 @@ jobs:
       - uses: extractions/setup-just@v3
       - name: Install elan for a clean build
         run: |
-          curl -fsSL --retry 3 --retry-all-errors https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          # Not the shared .github/actions/lean/install-elan.sh: this job checks out the PR head, which
+          # an older branch has without that file, while the workflow comes from the merge commit.
+          curl -fsSL --retry 7 --retry-all-errors https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
           sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Authenticate the host for the pinned freeze image

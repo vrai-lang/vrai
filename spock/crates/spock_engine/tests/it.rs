@@ -12,6 +12,7 @@ mod bitvec;
 mod branching;
 mod build_limit;
 mod calls;
+mod coi_por_soundness;
 mod constraints;
 mod cover;
 mod defined;

@@ -1,0 +1,82 @@
+// A control for ../check_controls.py, about step properties. A job counts down while a tag has to stay as it is, and `hum` is
+// somebody else, who changes the state forever.
+
+struct State {
+    left: 0..=3,
+    tag: 0..=3,
+    noise: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any left: 0..=3, tag: 0..=3 {
+            State { left, tag, noise: false }
+        }
+    }
+
+    action work(self) -> State {
+        require self.left > 0;
+        Self { ..self, left: self.left - 1 }
+    }
+
+    action hum(self) -> State {
+        Self { ..self, noise: !self.noise }
+    }
+
+    action step(self) -> State {
+        any { self.work(), self.hum() }
+    }
+
+    // It counts down as before, and changes the tag.
+    action retagging_step(self) -> State {
+        any {
+            self.step(),
+            {
+                require self.left > 0 && self.tag > 0;
+                Self { ..self, left: self.left - 1, tag: self.tag - 1 }
+            },
+        }
+    }
+
+    fn fine(self) -> Bool {
+        true
+    }
+
+    fn counts_down(self, next: State) -> Bool {
+        next.left <= self.left
+    }
+
+    fn keeps_tag(self, next: State) -> Bool {
+        next.tag == self.tag
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: State) { s.left == 0 })
+    }
+
+    // The proposal.
+    fn rank(self) -> Int {
+        self.left
+    }
+}
+
+model holds {
+    init = State::init;
+    next = State::step;
+    invariants = [State::fine];
+    step_properties = [State::counts_down, State::keeps_tag];
+    properties = [State::ends];
+    fairness = [weakly_fair(State::work)];
+}
+
+// A step breaks the second step property. The rank still falls.
+model broken {
+    ..holds;
+    next = State::retagging_step;
+}
+
+// The same steps, and only the step property that they keep.
+model kept {
+    ..broken;
+    step_properties = [State::counts_down];
+}

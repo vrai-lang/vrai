@@ -1,5 +1,6 @@
 import V11PastQuote
 import V11RefineSearch
+import V11TemporalSearch
 
 /-!
 # Untrusted search for properties of the past and deadlines
@@ -151,7 +152,8 @@ def askedWord : AskedT → String
   | .unsupported _ => "unsupported"
 
 /-- `search <graph> <model> <limit> <certificate>` prints every property with what the older reader says of it, then those
-that are judged here, and one tab-separated line for each of these. It exits with 0 only if each has a certificate. -/
+that are judged here, and one tab-separated line for each that either reader judges. It exits with 0 only if each has a
+certificate. -/
 def mainP (args : List String) : IO UInt32 := do
   let [graph, model, limit, out] := args | throw (.userError "usage: graph model limit certificate")
   let c ← match readP (← graphFile graph) model with
@@ -168,6 +170,17 @@ def mainP (args : List String) : IO UInt32 := do
   IO.println s!"states\t{states.length}"
   let mut entries : List (String × Json) := []
   let mut code := 0
+  let ways := waysOf c.older states
+  for j in c.older.judged do
+    let key := occurrenceKey j.at_
+    match judge c.older states ways j with
+    | .holds p =>
+      entries := entries ++ [(key, .mkObj [("proof", p.toJson)])]
+      IO.println s!"holds\t{key}\tarcs {p.arcs.length}"
+    | .refuted l =>
+      entries := entries ++ [(key, .mkObj [("lasso", l.toJson)])]
+      IO.println s!"refuted\t{key}\t{l.states.length}\tolder"
+    | _ => IO.println s!"failed\t{key}\tolder"; code := 1
   for j in c.judged do
     let key := occurrenceKey j.at_
     match judgeP c states (100 * limit.toNat!) j with

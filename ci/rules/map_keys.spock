@@ -1,0 +1,27 @@
+// A map literal whose keys are only known when it runs: distinct keys each get their own
+// entry, and a repeated key is an error.
+struct State {
+    n: 0..=1,
+}
+
+impl State {
+    action init() -> State {
+        State { n: 0 }
+    }
+
+    action next(self) -> State {
+        State { n: 1 }
+    }
+
+    fn distinct(self) -> Bool {
+        let m = {self.n -> 10, self.n + 1 -> 20};
+        m[self.n] == 10 && m[self.n + 1] == 20
+    }
+}
+
+model computed_keys {
+    init = State::init;
+    next = State::next;
+    invariants = [State::distinct];
+    deadlock = false;
+}

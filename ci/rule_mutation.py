@@ -122,7 +122,23 @@ CARGO = ["cargo", "+1.100.1", "build", "--profile", "gate", "--locked"]
 DUMP = Path("target/gate/examples")
 FAST = ["specs_hour_clock__hc2", "specs_history_idioms__clean",
         "specs_increment_seq__seq_threads", "specs_lost_update__two_procs",
-        ".._ci_rules_arithmetic_boundaries__boundaries", ".._ci_rules_declared_bounds__upper_bound"]
+        ".._ci_rules_arithmetic_boundaries__boundaries", ".._ci_rules_declared_bounds__upper_bound",
+        ".._ci_rules_recorded_bounds__literal_predecessor", ".._ci_rules_negation__negated_minimum",
+        ".._ci_rules_match_arms__arms", ".._ci_rules_map_keys__computed_keys"]
+
+# Cases for the differential: spock's IR and the translator evaluate each of them.
+RULE_CASES = ["arithmetic_boundaries", "declared_bounds", "recorded_bounds", "negation",
+              "match_arms", "map_keys"]
+
+# What the differential can't see, answered by Lean alone. spock refuses the empty ranges'
+# bounds, and the differential reads no fairness clause and builds no term by hand.
+TERMS = "ci/rules/translator_terms.lean"
+EMPTY_RANGES = "../ci/rules/empty_ranges.spock"
+EMPTY_MODELS = ["literal_zero", "literal_one", "named_zero", "named_one"]
+FAIRNESS = "../ci/rules/fairness_views.spock"
+FAIR_ROW = {"model": "changes", "ok": True, "states": 4,
+            "properties": [{"property": "progress", "verdict": "holds"}]}
+FAIR_DISAGREES = "fairness evaluation failed or projection disagreed"
 
 
 class BuildError(RuntimeError):
@@ -188,13 +204,55 @@ def negative_nat(root: Path) -> str | None:
     return nat_witness(output)
 
 
+def terms_witness(code: int, output: str) -> str | None:
+    if code == 0 and not output.strip():
+        return None
+    failed = re.findall(r"translator_terms\.lean:(\d+):\d+: error: Expression\n", output)
+    if (code == 1 and failed and output.count(": error") == len(failed)
+            and output.count("did not evaluate to `true`") == len(failed)):
+        return f"translator_terms.lean:{failed[0]}: guard is false"
+    raise ValueError(f"incomplete or unexpected term checks ({code}): {output[-800:]}")
+
+
+def empty_witness(model: str, code: int, report: dict) -> str | None:
+    if code == 0 and report.get("model") == model and report.get("verdict") in ("safe", "unsafe"):
+        if report["verdict"] == "unsafe":
+            return None
+        return f"{model}: an element of an empty range passed the declared type"
+    raise ValueError(f"{model}: incomplete verdict ({code}): {report}")
+
+
+def fairness_witness(code: int, report: dict) -> str | None:
+    if code == 0 and report == FAIR_ROW:
+        return None
+    if (code == 1 and report.keys() == {"model", "rejected"}
+            and str(report["rejected"]).startswith(FAIR_DISAGREES)):
+        return f"changes: {report['rejected']}"
+    raise ValueError(f"incomplete fairness answer ({code}): {report}")
+
+
+def lean_only(root: Path, empty: Path, fair: Path) -> str | None:
+    pipeline = root / PIPELINE / ".lake/build/bin/pipeline"
+
+    def answer(args: list) -> tuple[int, dict]:
+        code, raw = command(root, [pipeline, *args], 900, check=False)
+        return code, json.loads(raw.strip().split("\n")[-1])
+
+    witness = terms_witness(*command(root / PIPELINE, ["lake", "env", "lean", "-j1", root / TERMS],
+                                     900, check=False))
+    for model in EMPTY_MODELS:
+        witness = witness or empty_witness(model, *answer(["verdict", empty, model]))
+    return witness or fairness_witness(
+        *answer(["props", "--experimental-fairness-views", fair, "changes"]))
+
+
 def translation(root: Path, work: Path, suite: str):
     """Freeze the graph and model inventory before mutating either translator."""
     spock = root / "spock"
     pipeline = root / PIPELINE / ".lake/build/bin/pipeline"
     specs = sorted(str(f.relative_to(spock)) for d in ["specs", "examples"]
                    for f in (spock / d).rglob("*.spock"))
-    specs += ["../ci/rules/arithmetic_boundaries.spock", "../ci/rules/declared_bounds.spock"]
+    specs += [f"../ci/rules/{name}.spock" for name in RULE_CASES]
     graphs, ir, baseline = work / "graphs", work / "ir", work / "baseline"
     executable_only(root / PIPELINE)
     build(root / PIPELINE, ["lake", "build", "pipeline"], 1800)
@@ -216,6 +274,12 @@ def translation(root: Path, work: Path, suite: str):
     for row in controls:
         pointwise(row, 0)
     print(f"clean corpus: {len(models)} models, {sum(r['agree'] for r in controls)} comparisons", flush=True)
+    empty, fair = work / "empty_ranges.json", work / "fairness_views.json"
+    for spec, graph in ((EMPTY_RANGES, empty), (FAIRNESS, fair)):
+        graph.write_text(command(spock, [DUMP / "ast_dump", spec])[1])
+    witness = lean_only(root, empty, fair)
+    if witness:
+        raise ValueError(f"clean translator: {witness}")
     slow = elabdiff.load_slow(root / "ci/elab_slow.txt")
     order = FAST + sorted(models.keys() - set(FAST), key=lambda k: (k in slow, k))
 
@@ -243,7 +307,9 @@ def translation(root: Path, work: Path, suite: str):
                 return f"{name}: {witness}"
             if any(report.get(k) != control[k] for k in ("states", "sampled", "truncated", "skipped", "agree")):
                 raise ValueError(f"{name}: changed comparison coverage")
-        return None
+        # Only after the corpus, so a mutant it kills keeps that witness. Rust mutants can't
+        # change what Lean alone answers.
+        return None if suite == "ir" else lean_only(root, empty, fair)
     return compare
 
 

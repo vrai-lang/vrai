@@ -1,0 +1,83 @@
+// A desk lends books. Requests and loans travel as messages whose arguments have names, so a clause about a message has to name
+// them too.
+
+type Reader;
+
+type Book;
+
+type Msg = | Ask { who: Reader, book: Book } | Lend { who: Reader, book: Book } | Closed
+
+struct State {
+    sent: Set<Msg>,
+    desk: Map<Book, Bool>,
+    holds: Map<Reader, Set<Book>>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            sent: {},
+            desk: { b -> true for b: Book },
+            holds: { r -> {} for r: Reader },
+        }
+    }
+
+    action ask(self, r: Reader, b: Book) -> State {
+        require !(Closed in self.sent);
+        Self { ..self, sent: self.sent | {Ask { who: r, book: b }} }
+    }
+
+    action lend(self, r: Reader, b: Book) -> State {
+        require Ask { who: r, book: b } in self.sent && self.desk[b];
+        Self { ..self, desk: self.desk.update(b, false), sent: self.sent | {Lend { who: r, book: b }} }
+    }
+
+    action take(self, r: Reader, b: Book) -> State {
+        require Lend { who: r, book: b } in self.sent;
+        Self { ..self, holds: self.holds.update(r, self.holds[r] | {b}) }
+    }
+
+    action close(self) -> State {
+        Self { ..self, sent: self.sent | {Closed} }
+    }
+
+    action next(self) -> State {
+        any {
+            any r: Reader, b: Book {
+                any { self.ask(r, b), self.lend(r, b), self.take(r, b) }
+            },
+            self.close(),
+        }
+    }
+
+    fn one_holder(self) -> Bool {
+        all r: Reader, q: Reader, b: Book { b in self.holds[r] && b in self.holds[q] ==> r == q }
+    }
+}
+
+model two {
+    type Reader = {ann, bob};
+    type Book = {x, y};
+    init = State::init;
+    next = State::next;
+    invariants = [State::one_holder];
+    deadlock = false;
+}
+
+// The mistake: a book on loan can be lent again.
+model twice {
+    ..two;
+    next = State::careless;
+}
+
+impl State {
+    action careless(self) -> State {
+        any {
+            self.next(),
+            any r: Reader, b: Book {
+                require Ask { who: r, book: b } in self.sent;
+                Self { ..self, sent: self.sent | {Lend { who: r, book: b }} }
+            },
+        }
+    }
+}
