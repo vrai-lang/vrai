@@ -116,8 +116,11 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
 
 def asked(request: str) -> bool:
     """A source of this repository and the name of a model. Whether it has that model is for the proposer to say."""
-    path = ROOT / request.partition("::")[0]
-    return bool(REQUEST.fullmatch(request)) and ".." not in path.parts and path.is_file()
+    file = Path(request.partition("::")[0])
+    if not REQUEST.fullmatch(request) or file.is_absolute() or ".." in file.parts:
+        return False
+    path = (ROOT / file).resolve()
+    return path.is_relative_to(ROOT) and path.is_file()
 
 
 def digest(path: Path) -> str:

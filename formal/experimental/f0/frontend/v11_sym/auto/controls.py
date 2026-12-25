@@ -4,9 +4,12 @@
 
 The models are those of `development/`, which were written for this lane. Only `partial` reads one of the corpus, for its size.
 """
+import csv
 import json
+import os
 import re
 import shutil
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -206,7 +209,60 @@ def kernel(b: Bench) -> None:
              f"{file}::{bad}: the kernel refuses it: {str(wrong['detail'])[-160:]}")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, broken, forged, kernel, partial, settles)}
+def environment(b: Bench) -> None:
+    """SAMPLE and JOBS are for whoever measures `prove.py`. They change nothing here, for a proof and for a ranking."""
+    out = b.paths["out"] / "asked"
+    told = dict(os.environ, SAMPLE="1", JOBS="3")
+    models = [f"{MODELS / 'purses.spock'}::four", f"{MODELS / 'kiln.spock'}::tall"]
+    subprocess.run([sys.executable, "-B", HERE / "propose.py", b.paths["build"], out, b.paths["lean"], b.paths["dump"], b.paths["native"],
+                    *models], env=told, capture_output=True)
+    with (out / "results.tsv").open() as f:
+        for r in csv.DictReader(f, delimiter="\t"):
+            need((r["outcome"], r["policy"]) == ("safe", propose.DIGEST[:16]), f"{r['model']} with SAMPLE=1 and JOBS=3: {r['outcome']}")
+    for module in (propose.prove["Model"], propose.rank["Ranking"].__mro__[1]):
+        module.run.__globals__.update(SAMPLE=1, JOBS=3)
+    attempt(b.request("pinned", {"purses": source("purses")}, "four"), b.paths, "pinned")
+    for module in (propose.prove["Model"], propose.rank["Ranking"].__mro__[1]):
+        found = {k: module.run.__globals__[k] for k in ("SAMPLE", "JOBS")}
+        need(found == dict(SAMPLE=0, JOBS=1), f"a proof runs with {found}")
+
+
+def spent(b: Bench) -> None:
+    """A run that fails, found when no CPU time is left to replay it. That is no refutation, and no crash."""
+    honest = Auto.load
+
+    def load(auto: Auto) -> None:
+        try:
+            honest(auto)
+        finally:
+            auto.budget.limit = 0.0
+
+    with mock.patch.object(Auto, "load", load):
+        r = attempt(b.request("late", {"odometer": source("odometer")}, "nearly"), b.paths, "late")
+    need((r["outcome"], r["kind"]) == ("open", "budget"), f"a replay without time left: {r['outcome']}, {r['detail']}")
+
+
+def unaudited(b: Bench) -> None:
+    """A ranking has an audit of its own. Without what it says there is no `safe`."""
+    plain = propose.prover
+
+    def prover(proposal: Proposal, request: Request) -> type:
+        class Silent(plain(proposal, request)):  # type: ignore[misc]
+            def module(self, name: str, text: str) -> str:
+                if name != "RankProofAudit":
+                    return super().module(name, text)
+                (self.dir / f"{name}.log").write_text((self.dir / "ProofAudit.log").read_text())
+                return ""
+        return Silent
+
+    with mock.patch.object(propose, "prover", prover):
+        r = attempt(b.request("silent", {"kiln": source("kiln")}, "tall"), b.paths, "silent")
+    need(r["claim"] == "ranking" and r["outcome"] == "open" and "RANKED result" in r["detail"],
+         f"a ranking without its audit: {r['outcome']}, {r['detail']}")
+
+
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, broken, forged, kernel, partial,
+                                                                  environment, spent, unaudited, settles)}
 
 
 def main() -> None:

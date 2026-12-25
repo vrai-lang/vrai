@@ -56,7 +56,7 @@ ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it 
 MAPS = ("image", "seen", "opened", "moved")
 FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "pinned", "sample", "sample_all", "sample_cut", "rounds",
           "invariants", "origins",
-          "discovery_cpu_s", "replay_cpu_s", "audit_cpu_s", "peak_mb", "graph", "policy", "first_failed", "last_failed", "detail")
+          "discovery_cpu_s", "replay_cpu_s", "audit_cpu_s", "peak_mb", "graph", "policy", "library", "first_failed", "last_failed", "detail")
 _proposing = threading.local()
 
 
@@ -604,9 +604,10 @@ def final(request: Request, proposal: Proposal, paths: dict[str, Path], out: Pat
     """Prove and audit a proposal. Gives the record, and the CPU seconds and peak MB of each process."""
     out.mkdir(parents=True)
     base = prover(proposal, request)
-    # `Watch` holds the CPU time. A limit in wall time says nothing on a busy machine.
+    # `prove.py` reads SAMPLE and JOBS from the environment. A proposal has every piece checked, one after the other, whatever
+    # they say. `Watch` holds the CPU time, and a limit in wall time says nothing on a busy machine.
     for module in (prove["Model"], rank["Ranking"].__mro__[1]):
-        module.run.__globals__["SECONDS"] = 36000
+        module.run.__globals__.update(SAMPLE=0, JOBS=1, SECONDS=36000)
     row = dict(entry="request.spock", adds="-", model=request.model, exclusions=proposal.exclusions, open=proposal.open,
                constraints=proposal.constraints, states="-", hint=f"proposal::{proposal.hint}", options=" ".join(proposal.options),
                each=str(policy.each), ranking=str(proposal.ranking))
@@ -620,6 +621,9 @@ def final(request: Request, proposal: Proposal, paths: dict[str, Path], out: Pat
     if record["outcome"] == done:
         lines = (model.dir / "ProofAudit.log").read_text().splitlines()
         missing = [x for x in AUDIT if x not in lines]
+        if done == "ranked":  # the audit of the ranking repeats those lines and has one of its own
+            ranking = (model.dir / "RankProofAudit.log").read_text().splitlines()
+            missing += [x for x in (*AUDIT, "RANKED result") if x not in ranking]
         record["outcome"] = "open" if missing else "safe"
         record["detail"] = f"the audit does not say {missing[0]!r}" if missing else " | ".join(x for x in lines if x.strip())
     return record, model.costs
@@ -630,7 +634,7 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
     out = paths["out"] / name
     out.mkdir(parents=True)
     receipt: dict[str, Any] = dict(model=name, graph=request.digest[:16], kind="-", detail="-",
-                                   policy=DIGEST[:16] if policy == POLICY else "changed")
+                                   policy=DIGEST[:16] if policy == POLICY else "changed", library=library(paths["build"])[:16])
     auto, proposal = None, None
     _proposing.out = str(out) + os.sep
     try:
@@ -652,6 +656,9 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         except RuntimeError as crash:  # a run that the kernel did not replay refutes nothing
             receipt.update(outcome="open", kind="replay", detail=f"a run of {len(e.trace)} states fails, and its replay stopped: "
                            + " ".join(str(crash).split())[:200])
+        except Exhausted as spent:
+            receipt.update(outcome="open", kind="budget", detail=f"a run of {len(e.trace)} states fails, and its replay stopped at the "
+                           f"limit of {spent}")
     finally:
         _proposing.out = None
     if auto is not None:
@@ -669,6 +676,14 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
                        peak_mb=record["peak_mb"], detail=record["detail"],
                        kind="-" if record["outcome"] == "safe" else "proof")
     return receipt
+
+
+def library(build: Path) -> str:
+    """The digest of the Lean sources that this library was compiled from. The programs and the proofs are built on it."""
+    h, source = hashlib.sha256(), build / "src"
+    for name in sorted(p.relative_to(source).as_posix() for p in source.rglob("*.lean")):
+        h.update(f"{name}\0".encode() + (source / name).read_bytes() + b"\0")
+    return h.hexdigest()
 
 
 def graph_of(dump: Path, file: Path) -> bytes:

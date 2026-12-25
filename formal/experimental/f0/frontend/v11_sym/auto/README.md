@@ -4,7 +4,27 @@
 name is an input. Everything here is untrusted: a result counts only when `../prove.py` or `../../v11_rank/rank.py` has the
 kernel check it and the audits pass.
 
-This says nothing yet about how many models it covers. That is for a holdout that this lane has not seen.
+How many models it covers is not known. One blind pair and eight unseen models have been tried, and that gives no rate.
+
+## Blind gate and unseen panel
+
+An independent evaluator ran `cdcbc7d37`, policy `f28a1b87135e5e89`, on models that this lane had not run or read. The evaluator
+ran them on macOS, and the limits were chosen on hosted Linux.
+
+| Set | Result |
+|---|---|
+| Blind model, 3,167 states | Full: 7.3 CPU s to propose, 28.7 to replay, 1.7 to audit |
+| The same model with one edit that breaks it | Refuted by a run of 4 states that the kernel replayed |
+| Eight corpus models drawn by a seed | 2 Full, 1 projected, 5 open, no violation |
+
+- One pair is one piece of evidence and no rate.
+- Both Full models of the eight are in files that planning documents had named to this lane. None of the three others was Full.
+- A separate audit for general proofs (#731) credits one of the three Full proofs. It refuses the blind one, because its branches
+  take small integers one value at a time.
+
+The eight are development models from now on: `peterson::two_procs`, `par_reach::mc`, `hour_clock::hc2`, `snapshot_order::two_views`,
+`sequence_window::wrap_safe`, `prisoners::four`, `write_options::two_keys` and `order_pipeline::validated_orders`. A policy with
+another rule or limit needs another blind pair.
 
 ## First look: 1 of 12
 
@@ -71,8 +91,11 @@ certificate of the guarded model for the one without its guard.
 
 ## Rules it keeps
 
-- **One policy.** Every number is in `policy.py`, the same for each request. `DIGEST` binds all files that decide a proposal, and
-  each receipt has it. A result counts for one digest.
+- **One policy.** Every number is in `policy.py`, the same for each request. `DIGEST` binds the files that decide a proposal, those
+  that make the programs, and those that run the kernel and the audits. A result counts for one digest. The other Lean modules
+  are not in it, because they are the library that other lanes share. A receipt has the digest of their sources in `library`. Neither
+  digest reads the compiled programs, so make them again after a change, as each hosted job does.
+- **The environment has no say.** `SAMPLE` and `JOBS` are for measuring `prove.py`. Here every piece is checked, one after the other.
 - **The sample only suggests.** It guesses candidates and discards those that are false. No proof mentions it, and no candidate
   lists states or excludes a point. It does not come from the finite search of the CLI.
 - **The sample is counted, not timed.** Steps through `init` and states have limits, so each machine gets the same sample. If the
@@ -118,5 +141,6 @@ requests, one job for each. PATH is from the root of the repository. An open req
 `controls.py` checks that a proposal cannot read the repository; that names, places, layout and comments change nothing; that a
 shortcut for one name would show; that a broken step property or refinement is left out of the claim; and that weak, foreign and
 overclaimed proposals prove nothing. `kernel` hands the certificate of one model to the kernel for a broken one, without the writer.
-`partial` proves models from a sample of 40 states that is known not to have all of them. `settles` proves the models of `development/` and finds the violations of its broken ones.
+`partial` proves models from a sample of 40 states that is known not to have all of them. `environment` sets `SAMPLE` and `JOBS`,
+`spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away. `settles` proves the models of `development/` and finds the violations of its broken ones.
 These were written for this lane, so that they settle is no evidence of coverage.
