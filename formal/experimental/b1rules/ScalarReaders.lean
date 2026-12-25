@@ -160,8 +160,4 @@ def scalars : Reads := orElse simple extended
 theorem scalarsReads : Scalars cs ctx scalars (fun l env => Own cs ctx l env ∧ Own cs ctx l env) :=
   simpleReads.orElse extendedReads
 
-#print axioms coreReads
-#print axioms simpleReads
-#print axioms extendedReads
-#print axioms Scalars.orElse
 end B1.V1.Actions.Rules

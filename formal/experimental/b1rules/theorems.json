@@ -1,0 +1,142 @@
+{
+  "p2": {
+    "ScalarExtension": [
+      "B1.V1.Receiver.Extension.andResult",
+      "B1.V1.Receiver.Extension.coreDerives",
+      "B1.V1.Receiver.Extension.remResult",
+      "B1.V1.Receiver.Extension.remainder",
+      "B1.V1.Receiver.Extension.room"
+    ],
+    "ScalarPair": [
+      "B1.V1.Receiver.Extension.canon",
+      "B1.V1.Receiver.Extension.literal",
+      "B1.V1.Receiver.Extension.machineLiteral",
+      "B1.V1.Receiver.Extension.machinePair",
+      "B1.V1.Receiver.Extension.memberResult",
+      "B1.V1.Receiver.Extension.pairEvidence",
+      "B1.V1.Receiver.Extension.restored",
+      "B1.V1.Receiver.Extension.sourcePair"
+    ],
+    "ScalarCompile": [
+      "B1.V1.Receiver.Extension.children",
+      "B1.V1.Receiver.Extension.compile",
+      "B1.V1.Receiver.Extension.derive",
+      "B1.V1.Receiver.Extension.safeHint",
+      "B1.V1.Receiver.Extension.visitMember"
+    ]
+  },
+  "b1rules": {
+    "ActionRules": [
+      "B1.V1.Actions.Rules.Callee.body",
+      "B1.V1.Actions.Rules.Callee.constants",
+      "B1.V1.Actions.Rules.Callee.formals",
+      "B1.V1.Actions.Rules.Callee.params",
+      "B1.V1.Actions.Rules.Callee.schema",
+      "B1.V1.Actions.Rules.Callee.source",
+      "B1.V1.Actions.Rules.Callee.tags",
+      "B1.V1.Actions.Rules.Callee.target",
+      "B1.V1.Actions.Rules.Scalars.compile",
+      "B1.V1.Actions.Rules.Scalars.direct",
+      "B1.V1.Actions.Rules.Scalars.fields",
+      "B1.V1.Actions.Rules.Scalars.schema",
+      "B1.V1.Actions.Rules.Scalars.under",
+      "B1.V1.Actions.Rules.any",
+      "B1.V1.Actions.Rules.block",
+      "B1.V1.Actions.Rules.bound",
+      "B1.V1.Actions.Rules.call",
+      "B1.V1.Actions.Rules.empty",
+      "B1.V1.Actions.Rules.enter",
+      "B1.V1.Actions.Rules.faults",
+      "B1.V1.Actions.Rules.letIn",
+      "B1.V1.Actions.Rules.listed",
+      "B1.V1.Actions.Rules.mono",
+      "B1.V1.Actions.Rules.rejected",
+      "B1.V1.Actions.Rules.require",
+      "B1.V1.Actions.Rules.sole",
+      "B1.V1.Actions.Rules.unique"
+    ],
+    "RecordRule": [
+      "B1.V1.Actions.Rules.Written.children",
+      "B1.V1.Actions.Rules.Written.covers",
+      "B1.V1.Actions.Rules.Written.distinct",
+      "B1.V1.Actions.Rules.Written.once",
+      "B1.V1.Actions.Rules.Written.owner",
+      "B1.V1.Actions.Rules.Written.positive",
+      "B1.V1.Actions.Rules.assigned",
+      "B1.V1.Actions.Rules.column",
+      "B1.V1.Actions.Rules.declared",
+      "B1.V1.Actions.Rules.emitted",
+      "B1.V1.Actions.Rules.execute",
+      "B1.V1.Actions.Rules.gather",
+      "B1.V1.Actions.Rules.mapped",
+      "B1.V1.Actions.Rules.packedFault",
+      "B1.V1.Actions.Rules.packedTerm",
+      "B1.V1.Actions.Rules.packedType",
+      "B1.V1.Actions.Rules.packedValue",
+      "B1.V1.Actions.Rules.parts",
+      "B1.V1.Actions.Rules.picks",
+      "B1.V1.Actions.Rules.restored",
+      "B1.V1.Actions.Rules.source",
+      "B1.V1.Actions.Rules.spreads",
+      "B1.V1.Actions.Rules.supported",
+      "B1.V1.Actions.Rules.underMost",
+      "B1.V1.Actions.Rules.update",
+      "B1.V1.Actions.Rules.written"
+    ],
+    "ActionReader": [
+      "B1.V1.Actions.Rules.Method.agrees",
+      "B1.V1.Actions.Rules.Method.read",
+      "B1.V1.Actions.Rules.Method.runs",
+      "B1.V1.Actions.Rules.grow",
+      "B1.V1.Actions.Rules.method",
+      "B1.V1.Actions.Rules.sequence",
+      "B1.V1.Actions.Rules.table",
+      "B1.V1.Actions.Rules.walks"
+    ],
+    "ScalarReaders": [
+      "B1.V1.Actions.Rules.Own.under",
+      "B1.V1.Actions.Rules.Scalars.orElse",
+      "B1.V1.Actions.Rules.closedAt",
+      "B1.V1.Actions.Rules.coreReads",
+      "B1.V1.Actions.Rules.extendedReads",
+      "B1.V1.Actions.Rules.plain",
+      "B1.V1.Actions.Rules.scalarsReads",
+      "B1.V1.Actions.Rules.simpleReads"
+    ],
+    "ProgramRule": [
+      "B1.V1.Actions.Rules.classified",
+      "B1.V1.Actions.Rules.direct",
+      "B1.V1.Actions.Rules.named",
+      "B1.V1.Actions.Rules.produced",
+      "B1.V1.Actions.Rules.refused",
+      "B1.V1.Actions.Rules.resolves",
+      "B1.V1.Actions.Rules.schema",
+      "B1.V1.Actions.Rules.translated",
+      "B1.V1.Actions.Rules.withFunctions"
+    ],
+    "Models": [
+      "B1.V1.Actions.Rules.Models.admitted",
+      "B1.V1.Actions.Rules.Models.die_hard",
+      "B1.V1.Actions.Rules.Models.die_hard_guard",
+      "B1.V1.Actions.Rules.Models.handshake_guard",
+      "B1.V1.Actions.Rules.Models.hour_clock",
+      "B1.V1.Actions.Rules.Models.ints",
+      "B1.V1.Actions.Rules.Models.loads",
+      "B1.V1.Actions.Rules.Models.two_phase_handshake"
+    ],
+    "Controls": [
+      "B1.V1.Actions.Rules.Controls.admitted",
+      "B1.V1.Actions.Rules.Controls.beside",
+      "B1.V1.Actions.Rules.Controls.calm_refused",
+      "B1.V1.Actions.Rules.Controls.forward_refused",
+      "B1.V1.Actions.Rules.Controls.linked",
+      "B1.V1.Actions.Rules.Controls.no",
+      "B1.V1.Actions.Rules.Controls.once_refused",
+      "B1.V1.Actions.Rules.Controls.order_refused",
+      "B1.V1.Actions.Rules.Controls.recursive_refused",
+      "B1.V1.Actions.Rules.Controls.related",
+      "B1.V1.Actions.Rules.Controls.translated_fault",
+      "B1.V1.Actions.Rules.Controls.translates"
+    ]
+  }
+}

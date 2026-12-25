@@ -28,6 +28,7 @@ GENERAL = runpy.run_path(str(propose.SYM / "general.py"))
 WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
         "bulletin::three": ("safe", "full"), "kiln::tall": ("safe", "full"), "semaphore::eight": ("safe", "full"),
         "courier::four": ("safe", "full"), "committee::six": ("safe", "full"), "replica::five": ("safe", "full"),
+        "replica::told": ("safe", "full"),
         "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-"),
         "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),

@@ -43,26 +43,24 @@ theorem translated_fault : ∃ rows, (out core.model) = (rows,true) ∧ rows.len
   injection this with a b
   exact ⟨_,Prod.ext rfl b.symm,len.symm.trans (congrArg List.length a.symm)⟩
 
-private theorem no (k : Pipeline.Model) (h : out core.model ≠ out k) :
-    ¬ Agrees (columns ctx.frame.state) ctx (SourceSem.step ctx (row 0 0 true)) (out k) :=
+def Refused (k : Pipeline.Model) : Prop :=
+  ¬ Agrees (columns ctx.frame.state) ctx (SourceSem.step ctx (row 0 0 true)) (out k)
+theorem no (k : Pipeline.Model) (h : out core.model ≠ out k) : Refused k :=
   refused (produced core admitted linked _ (related 0 0 true)) h
 
 -- Another order, a missing repetition and a removed fault are all refused.
 def order := (Machine.produce (graph% "calls_order") "calls").get (by decide +kernel)
 def once := (Machine.produce (graph% "calls_once") "calls").get (by decide +kernel)
 def calm := (Machine.produce (graph% "calls_fault") "calls").get (by decide +kernel)
-example := no order.model (by decide +kernel)
-example := no once.model (by decide +kernel)
-example := no calm.model (by decide +kernel)
+theorem order_refused : Refused order.model := no _ (by decide +kernel)
+theorem once_refused : Refused once.model := no _ (by decide +kernel)
+theorem calm_refused : Refused calm.model := no _ (by decide +kernel)
 
 -- A call may enter only an earlier method, like in the producer.
 def frame (g : Graph) : Option SourceSem.Ctx := (ready g "calls").map Prod.fst
-example : (frame (graph% "calls_forward")).any (fun c => (admit c).isNone && (compiled c).isNone) =
-    true := by decide +kernel
-example : (frame (graph% "calls_recursive")).any (fun c => (admit c).isNone && (compiled c).isNone) =
-    true := by decide +kernel
+theorem forward_refused : (frame (graph% "calls_forward")).any
+    (fun c => (admit c).isNone && (compiled c).isNone) = true := by decide +kernel
+theorem recursive_refused : (frame (graph% "calls_recursive")).any
+    (fun c => (admit c).isNone && (compiled c).isNone) = true := by decide +kernel
 
-#print axioms translates
-#print axioms translated_fault
-#print axioms no
 end B1.V1.Actions.Rules.Controls

@@ -33,7 +33,8 @@ SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edge
           "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True,
           "progress_check": True, "progress_check_controls": True, "progress_auto": True,
           "progress_auto_controls": True, "progress_proposed": True,
-          "past": False, "past_controls": False, "branch": False, "branch_controls": False, "auto": True, "origin": False}
+          "past": False, "past_controls": False, "branch": False, "branch_controls": False, "number": False, "auto": True,
+          "origin": False}
 # The suites that also run for some models, as suite:file::model.
 MODELS = ("mutants", "general")
 # The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines, those of
@@ -48,6 +49,7 @@ SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_proposed": HERE.parent / "v11_progress/auto/proposed.py",
            "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py",
            "branch": HERE.parent / "v11_branch/run.py", "branch_controls": HERE.parent / "v11_branch/controls.py",
+           "number": HERE.parent / "v11_number/number.py",
            "auto": HERE / "auto/suite.py", "origin": HERE / "origin/controls.py"}
 # Measurements that run only if a person asks for them by name, so `suites` leaves them out.
 MEASURES = {"cost": HERE / "cost/bench.py"}

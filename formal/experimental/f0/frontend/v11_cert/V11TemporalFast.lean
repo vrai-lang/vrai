@@ -1,12 +1,13 @@
 import V11RefineFast
 import V11TemporalQuote
+import V11TemporalSplit
 
 /-!
 # Temporal properties beside the closures of this lane
 
 `V11TemporalCert` shows that a property holds from a search tree that has every reachable state. Here the same
 follows from a table that is checked by slot, so one closure serves the states, the steps, the refinements and
-each property.
+each property. The checks of `V11TemporalSplit` go along the slices of that table, by the commands below.
 -/
 
 namespace F0.V11
@@ -34,5 +35,45 @@ theorem holdsT_of {g : Graph} {m : String} {scope : Coverage} {c ks k all p} (bo
   rcases List.mem_cons.mp mem with rfl | mem
   · exact proves_sound reached h
   · exact holds i mem
+
+/-! ## Slices
+
+The commands only write terms, and the kernel checks each of them. -/
+
+open Lean Elab Command
+
+/-- What the checks of `V11TemporalSplit` read of a certificate: a `Proof` without its list of arcs. -/
+structure EachProof where
+  ways : Map Way
+  nodes : Nodes
+  empty : Empty
+
+def EachProof.ofJson (j : Json) : Except String EachProof := do
+  pure { ways := ← Map.ofJson Way.ofJson (← j.getObjVal? "ways")
+         nodes := ← Map.ofJson fromJson? (← j.getObjVal? "nodes")
+         empty := ← Empty.ofJson (← j.getObjVal? "empty") }
+
+/-- A definition without compiled code, which a long literal has no use for. -/
+private def literal (name : String) (type value : Expr) : CommandElabM Unit :=
+  liftCoreM <| addDecl <| .defnDecl { name := .mkSimple name, levelParams := [], type, value, hints := .abbrev,
+                                      safety := .safe }
+
+/-- `waytable "temporal.json" "4.0"` defines `ways_`, from what the file has for that property. -/
+elab "waytable " path:str key:str : command => do
+  let p ← entry path.getString key.getString "proof" EachProof.ofJson
+  literal "ways_" (mkApp (mkConst ``Map) (mkConst ``Way)) (toExpr p.ways)
+
+/-- `nodetable 0 "temporal.json" "4.0"` defines `nodes0_` and `empty0_`. -/
+elab "nodetable " i:num path:str key:str : command => do
+  let p ← entry path.getString key.getString "proof" EachProof.ofJson
+  literal s!"nodes{i.getNat}_" (mkConst ``Nodes) (toExpr p.nodes)
+  literal s!"empty{i.getNat}_" (mkConst ``Empty) (toExpr p.empty)
+
+/-- `eachslice w x good "01"` proves `w_01 : EachState good t_01`, and `x_` for the state that separates this slice
+from the next. -/
+elab "eachslice " h:ident r:ident good:ident path:str : command => do
+  let good := mkConst (← liftCoreM <| realizeGlobalConstNoOverloadWithInfo good)
+  Fast.everySlice h.getId.toString r.getId.toString path.getString (mkApp2 (mkConst ``EachState) good) good
+    fun parts => mkAppN (mkConst ``EachState.node) (#[good] ++ parts)
 
 end F0.V11
