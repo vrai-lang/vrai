@@ -3,9 +3,11 @@ import csv
 from hashlib import sha256
 import json
 from pathlib import Path
+import runpy
 import sys
 
 HERE = Path(__file__).resolve().parent
+coverage = runpy.run_path(str(HERE / "claim_scope.py"))["coverage"]
 HEADER = """import CanonicalCompatibility
 import CanonicalQuote
 open F0.Canonical
@@ -21,20 +23,6 @@ REFUSED = {("spock/specs/barriers.spock", "six"): "match admission",
 def rows(path: Path) -> list[dict[str, str]]:
     with path.open() as f:
         return list(csv.DictReader(f, delimiter="\t"))
-
-
-def coverage(text: str) -> str:
-    if text == "-":
-        return ".full"
-    omitted, pending = [], []
-    for item in text.split(","):
-        key, value = item.split("@")
-        if key == "refines":
-            i, target, method = value.split(":", 2)
-            pending.append(f"({int(i)}, {json.dumps(target.split('::'))}, {json.dumps(method.split('::'))})")
-        else:
-            omitted.append(f"({json.dumps(key)}, {int(value)})")
-    return f"(.projected [{', '.join(omitted)}] [{', '.join(pending)}])"
 
 
 def main(out: Path) -> None:

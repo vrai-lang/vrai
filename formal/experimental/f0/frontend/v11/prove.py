@@ -25,6 +25,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FRONTEND = HERE.parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 ROOT = HERE.parents[4]
 JOBS = 8
 LIMIT = 2000  # states a search may visit, so the most that a closure replays
@@ -37,7 +39,7 @@ OLD_RATE = 0.8
 PART_SECONDS = 20
 FIELDS = ("entry model outcome scope exclusions constraints starts states source failure v10_outcome agreement "
           "parts search_ms proof_s audit_roots detail").split()
-coverage = runpy.run_path(str(FRONTEND / "canonical/jobs.py"))["coverage"]
+coverage = runpy.run_path(str(FRONTEND / "canonical/claim_scope.py"))["coverage"]
 HEADER = """set_option Elab.async false
 set_option maxRecDepth 65536
 set_option maxHeartbeats 0
@@ -67,7 +69,7 @@ class Tasks:
     """Run named tasks once their dependencies are done. A failure cancels its dependents."""
 
     def __init__(self, jobs: int) -> None:
-        self.jobs, self.lock = jobs, threading.Lock()
+        self.jobs, self.lock = limited(jobs), threading.Lock()
         self.todo: dict[str, tuple[list[str], Callable[[], bool], float]] = {}
         self.done: dict[str, bool] = {}
 
@@ -90,7 +92,7 @@ class Tasks:
 
     def run(self) -> None:
         active: dict[str, Future[bool]] = {}
-        with ThreadPoolExecutor(self.jobs) as pool:
+        with ThreadPoolExecutor(limited(self.jobs)) as pool:
             while True:
                 with self.lock:
                     for name in self.ready()[:self.jobs - len(active)]:

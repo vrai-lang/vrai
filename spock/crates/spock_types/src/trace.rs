@@ -254,7 +254,7 @@ const WHOLE: &str =
 /// Where a leaf of what a trace saw comes from: a spock expression or a JSON value.
 enum Given<'g> {
     Expr(&'g Expr, At),
-    Json(&'g serde_json::Value, Span, String),
+    Json(&'g RawJson, Span, String),
 }
 
 struct Reader<'p> {
@@ -885,29 +885,35 @@ impl<'p> Reader<'p> {
     fn probe_line(&self, line: &Line, first: bool) -> R<Option<Event>> {
         let span = line.span();
         let fail = |m: String| Diagnostic::new(span, m);
-        let Ok(mut object) =
-            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(line.text)
-        else {
+        let Ok(mut object) = parse_raw_json_object(line.text) else {
+            // A repeated key is reported here only for a refused input: `json_line` reports the
+            // others.
+            return match parse_raw_line(line.text) {
+                Err(e) if e.starts_with("duplicate") && line.text.contains("\"refused\"") => {
+                    Err(fail(e))
+                }
+                _ => Ok(None),
+            };
+        };
+        let Some(at) = object.iter().position(|(k, _)| k == "refused") else {
             return Ok(None);
         };
-        let Some(refused) = object.remove("refused") else {
-            return Ok(None);
-        };
-        // Re-encoding the map below would erase duplicates, including nested ones.
-        check_no_duplicate_json_keys(line.text).map_err(fail)?;
-        if refused != serde_json::Value::Bool(true) {
+        let (_, refused) = object.remove(at);
+        if !matches!(refused, RawJson::Bool(true)) {
             return Err(fail("`refused` is `true` on a refused input".to_owned()));
         }
         if first {
             return Err(fail("a refused input comes after the initial state".to_owned()));
         }
-        if let Some(key) = object.keys().find(|k| !["action", "args"].contains(&k.as_str())) {
+        if let Some((key, _)) =
+            object.iter().find(|(k, _)| !["action", "args"].contains(&k.as_str()))
+        {
             return Err(fail(format!("a refused input has `action` and `args`, not `{key}`")));
         }
-        if !object.contains_key("action") {
+        if !object.iter().any(|(k, _)| k == "action") {
             return Err(fail("a refused input names its `action`".to_owned()));
         }
-        let text = serde_json::Value::Object(object).to_string();
+        let text = RawJson::Object(object).to_string();
         let rest = Line { text: &text, at: line.at, number: line.number };
         let event = self.json_line(&rest, false).map_err(|d| Diagnostic::new(span, d.message))?;
         Ok(Some(event))
@@ -916,11 +922,10 @@ impl<'p> Reader<'p> {
     fn json_line(&self, line: &Line, first: bool) -> R<Event> {
         let span = line.span();
         let fail = |m: String| Diagnostic::new(span, m);
-        let object: serde_json::Map<String, serde_json::Value> = serde_json::from_str(line.text)
-            .map_err(|e| fail(format!("expected a JSON object on each line: {e}")))?;
-        check_no_duplicate_json_keys(line.text).map_err(fail)?;
-        let mapped = object.contains_key("line");
-        for key in object.keys() {
+        let object = parse_raw_line(line.text).map_err(fail)?;
+        let get = |k: &str| object.iter().find(|(key, _)| key == k).map(|(_, v)| v);
+        let mapped = get("line").is_some();
+        for (key, _) in &object {
             let order = self.ordered && ORDER_KEYS.contains(&key.as_str());
             let allowed: &[&str] = if mapped {
                 &["line", "state"]
@@ -936,17 +941,18 @@ impl<'p> Reader<'p> {
                 return Err(fail(message));
             }
         }
+        let get = |k: &str| object.iter().find(|(key, _)| key == k).map(|(_, v)| v);
         let mut event = self.event(None, line.number);
-        match object.get("stutter") {
+        match get("stutter") {
             None => {}
-            Some(serde_json::Value::Bool(true)) => {
+            Some(RawJson::Bool(true)) => {
                 if first {
                     return Err(fail(
                         "a stutter line can't be the first: the first line is the initial state"
                             .to_owned(),
                     ));
                 }
-                if object.contains_key("action") || object.contains_key("args") {
+                if get("action").is_some() || get("args").is_some() {
                     return Err(fail(
                         "a stutter line matches no step, so it has no `action` or `args`"
                             .to_owned(),
@@ -956,7 +962,7 @@ impl<'p> Reader<'p> {
             }
             Some(_) => return Err(fail("`stutter` is `true` on a stutter line".to_owned())),
         }
-        if mapped {
+        if let Some(value) = get("line") {
             // A line of the system's own log: a step of the model's `log` action, the line its
             // argument (RFD0008 Slice 2).
             let Some(log) = self.program.model.log else {
@@ -967,24 +973,23 @@ impl<'p> Reader<'p> {
                 )));
             };
             let ty = self.params(log)[0];
-            let value = object.get("line").expect("a mapped line");
             let value = self.json_value(value, ty, "line").map_err(fail)?;
             event.action = Some((log, vec![Seen::Is(value)]));
             self.mapped.set(true);
             self.first_mapped.set(self.first_mapped.get() || first);
         }
-        let args = match object.get("args") {
-            None | Some(serde_json::Value::Null) => None,
-            Some(serde_json::Value::Array(args)) => Some(args),
+        let args = match get("args") {
+            None | Some(RawJson::Null) => None,
+            Some(RawJson::Array(args)) => Some(args),
             Some(_) => return Err(fail("`args` is an array".to_owned())),
         };
-        match object.get("action") {
-            None | Some(serde_json::Value::Null) => {
+        match get("action") {
+            None | Some(RawJson::Null) => {
                 if args.is_some_and(|a| !a.is_empty()) {
                     return Err(fail("`args` needs an `action`".to_owned()));
                 }
             }
-            Some(serde_json::Value::String(name)) => {
+            Some(RawJson::String(name)) => {
                 let id = self.find_action(name).map_err(fail)?;
                 self.check_place(id, first).map_err(fail)?;
                 let params = self.params(id);
@@ -1013,9 +1018,9 @@ impl<'p> Reader<'p> {
             }
             Some(_) => return Err(fail("`action` is an action's name".to_owned())),
         }
-        match object.get("ops") {
-            None | Some(serde_json::Value::Null) => {}
-            Some(serde_json::Value::Array(ops)) => {
+        match get("ops") {
+            None | Some(RawJson::Null) => {}
+            Some(RawJson::Array(ops)) => {
                 if event.stutter {
                     return Err(fail("a stutter line does no operation".to_owned()));
                 }
@@ -1024,9 +1029,9 @@ impl<'p> Reader<'p> {
             }
             Some(_) => return Err(fail("`ops` is an array of operations".to_owned())),
         }
-        match object.get("state") {
-            None | Some(serde_json::Value::Null) => {}
-            Some(serde_json::Value::Object(fields)) => {
+        match get("state") {
+            None | Some(RawJson::Null) => {}
+            Some(RawJson::Object(fields)) => {
                 for (key, value) in fields {
                     let steps = self.json_path(key, span)?;
                     let given = Given::Json(value, span, format!("state.{key}"));
@@ -1048,19 +1053,20 @@ impl<'p> Reader<'p> {
     /// ..}`. The op is `Interface.op`, `field.op` for the carrier field it ran on (which
     /// tells two fields of one interface apart, F0014 rev 2.15), or `op` alone if one
     /// interface has it. Arguments and result left out are unknown.
-    fn json_op(&self, j: &serde_json::Value, i: usize) -> Result<OpSeen, String> {
+    fn json_op(&self, j: &RawJson, i: usize) -> Result<OpSeen, String> {
         let at = format!("ops[{i}]");
-        let serde_json::Value::Object(object) = j else {
+        let RawJson::Object(object) = j else {
             return Err(format!("{at}: an operation is an object with `op`, `args` and `res`"));
         };
-        if let Some(key) =
-            object.keys().find(|k| !["op", "args", "res", "on"].contains(&k.as_str()))
+        let get = |k: &str| object.iter().find(|(key, _)| key == k).map(|(_, v)| v);
+        if let Some((key, _)) =
+            object.iter().find(|(k, _)| !["op", "args", "res", "on"].contains(&k.as_str()))
         {
             return Err(format!(
                 "{at}: an operation has `op`, `args`, `res` and `on`, not `{key}`"
             ));
         }
-        let Some(serde_json::Value::String(name)) = object.get("op") else {
+        let Some(RawJson::String(name)) = get("op") else {
             return Err(format!("{at}: `op` names the operation, as \"Net.send\""));
         };
         let program = self.program;
@@ -1098,9 +1104,9 @@ impl<'p> Reader<'p> {
             }
         };
         let params = self.params(id);
-        let args = match object.get("args") {
-            None | Some(serde_json::Value::Null) => vec![Seen::Unknown; params.len()],
-            Some(serde_json::Value::Array(args)) if args.len() == params.len() => {
+        let args = match get("args") {
+            None | Some(RawJson::Null) => vec![Seen::Unknown; params.len()],
+            Some(RawJson::Array(args)) if args.len() == params.len() => {
                 let each = args.iter().zip(&params).enumerate();
                 each.map(|(k, (arg, ty))| {
                     self.seen_json(arg, *ty, &format!("{at}.args[{k}]"), true)
@@ -1116,7 +1122,7 @@ impl<'p> Reader<'p> {
                 ));
             }
         };
-        let res = match (object.get("res"), site.res) {
+        let res = match (get("res"), site.res) {
             (None, _) => Seen::Unknown,
             (Some(r), Some(ty)) => self.seen_json(r, ty, &format!("{at}.res"), true)?,
             (Some(_), None) => {
@@ -1124,7 +1130,7 @@ impl<'p> Reader<'p> {
             }
         };
         // `on`: the key of a per-key instance (`self.net[k]`).
-        let on = match (object.get("on"), self.program.op_key_ty(id, field)) {
+        let on = match (get("on"), self.program.op_key_ty(id, field)) {
             (None, _) => Seen::Unknown,
             (Some(k), Some(ty)) => self.seen_json(k, ty, &format!("{at}.on"), true)?,
             (Some(_), None)
@@ -1165,12 +1171,22 @@ impl<'p> Reader<'p> {
     /// upstream `NaN`/`Infinity` -> `null` serialization can never silently pass as a wildcard.
     fn seen_json(
         &self,
-        j: &serde_json::Value,
+        j: &RawJson,
         ty: Ty,
         path: &str,
         allow_null_unknown: bool,
     ) -> Result<Seen, String> {
-        use serde_json::Value as J;
+        crate::grow_stack(|| self.seen_json_inner(j, ty, path, allow_null_unknown))
+    }
+
+    fn seen_json_inner(
+        &self,
+        j: &RawJson,
+        ty: Ty,
+        path: &str,
+        allow_null_unknown: bool,
+    ) -> Result<Seen, String> {
+        use RawJson as J;
         let program = self.program;
         let expected = || format!("{path}: expected {}, found {j}", self.describe(ty));
         let whole = |v: Value| Ok(Seen::Is(v));
@@ -1184,7 +1200,8 @@ impl<'p> Reader<'p> {
                 self.describe(ty)
             )),
             (_, Type::BitVec(width)) => {
-                let bits = serde_json::from_value::<BitVec>(j.clone())
+                let raw = j.to_string();
+                let bits = serde_json::from_str::<BitVec>(&raw)
                     .map_err(|err| format!("{path}: expected a tagged {width} value: {err}"))?;
                 if bits.ty() != *width {
                     return Err(format!("{path}: expected {width}, found {}", bits.ty()));
@@ -1192,12 +1209,10 @@ impl<'p> Reader<'p> {
                 whole(Value::BitVec(bits))
             }
             (J::Bool(b), Type::Bool) => whole(Value::Bool(*b)),
-            (J::Number(n), Type::Float(ft)) => {
-                match spock_ir::float::parse_literal(&n.to_string(), *ft) {
-                    Ok(v) => whole(Value::Float(v)),
-                    Err(_) => Err(format!("{path}: expected {ft}, found {n}")),
-                }
-            }
+            (J::Number(raw), Type::Float(ft)) => match spock_ir::float::parse_literal(raw, *ft) {
+                Ok(v) => whole(Value::Float(v)),
+                Err(_) => Err(format!("{path}: expected {ft}, found {raw}")),
+            },
             (J::String(s), Type::Float(ft)) => match s.as_str() {
                 "NaN" => whole(Value::Float(spock_ir::float::FloatVal::nan(*ft))),
                 "Infinity" | "Inf" => {
@@ -1225,12 +1240,12 @@ impl<'p> Reader<'p> {
                 })?;
                 whole(Value::Rational(r))
             }
-            (J::Number(n), Type::Rational) => {
-                let r = if let Some(i) = n.as_i64() {
+            (J::Number(raw), Type::Rational) => {
+                let r = if let Ok(i) = raw.parse::<i64>() {
                     spock_ir::Rational::from_i64(i)
                 } else {
-                    spock_ir::Rational::parse_decimal(&n.to_string())
-                        .ok_or_else(|| format!("{path}: expected Rational, found {n}"))?
+                    spock_ir::Rational::parse_decimal(raw)
+                        .ok_or_else(|| format!("{path}: expected Rational, found {raw}"))?
                 };
                 whole(Value::Rational(r))
             }
@@ -1241,14 +1256,14 @@ impl<'p> Reader<'p> {
                     _ => Err(format!("{path}: expected a single Unicode scalar Char, found {s:?}")),
                 }
             }
-            (J::Number(n), Type::Int | Type::Range { .. }) => match n.as_i64() {
-                Some(n) => whole(Value::Int(n)),
-                None => Err(expected()),
+            (J::Number(raw), Type::Int | Type::Range { .. }) => match raw.parse::<i64>() {
+                Ok(n) => whole(Value::Int(n)),
+                Err(_) => Err(expected()),
             },
-            (J::Number(n), Type::Nat) => match n.as_i64() {
-                Some(n) if n >= 0 => whole(Value::Int(n)),
-                Some(n) => Err(format!("{path}: expected Nat, found {n}: a Nat is never negative")),
-                None => Err(expected()),
+            (J::Number(raw), Type::Nat) => match raw.parse::<i64>() {
+                Ok(n) if n >= 0 => whole(Value::Int(n)),
+                Ok(n) => Err(format!("{path}: expected Nat, found {n}: a Nat is never negative")),
+                Err(_) => Err(expected()),
             },
             (J::String(name), Type::Def(id)) => match &program.def(*id).kind {
                 TypeDefKind::Atoms(atoms) => match atoms.iter().position(|a| a == name) {
@@ -1288,7 +1303,7 @@ impl<'p> Reader<'p> {
                     Ok(settle_struct(*id, parts))
                 }
                 TypeDefKind::Variant(ctors) if object.len() == 1 => {
-                    let (name, payload) = object.iter().next().expect("one entry");
+                    let (name, payload) = &object[0];
                     let Some(c) = self.ctor(*id, name) else { return Err(expected()) };
                     let decl = &ctors[c as usize].fields;
                     let inner = format!("{path}.{name}");
@@ -1296,7 +1311,7 @@ impl<'p> Reader<'p> {
                         J::Object(fields) if !spock_ir::positional(decl) => {
                             let mut values = Vec::new();
                             for f in decl {
-                                let Some(v) = fields.get(&f.name) else {
+                                let Some((_, v)) = fields.iter().find(|(k, _)| k == &f.name) else {
                                     return Err(format!("{inner}: `{}` is missing", f.name));
                                 };
                                 values.push(self.json_value(
@@ -1383,12 +1398,7 @@ impl<'p> Reader<'p> {
 
     /// For an `Option`: `null` is None, and a value that isn't `"None"` or `{"Some": v}` is
     /// the payload of a Some, as serde writes a Rust `Option`.
-    fn json_option(
-        &self,
-        j: &serde_json::Value,
-        ty: Ty,
-        path: &str,
-    ) -> Result<Option<Seen>, String> {
+    fn json_option(&self, j: &RawJson, ty: Ty, path: &str) -> Result<Option<Seen>, String> {
         let Type::Def(id) = self.program.ty(ty) else { return Ok(None) };
         let def = self.program.def(*id);
         let TypeDefKind::Variant(ctors) = &def.kind else { return Ok(None) };
@@ -1399,9 +1409,9 @@ impl<'p> Reader<'p> {
             return Ok(None);
         }
         match j {
-            serde_json::Value::Null => Ok(Some(Seen::Is(Value::Ctor(*id, none, Vec::new())))),
-            serde_json::Value::String(s) if s == "None" => Ok(None),
-            serde_json::Value::Object(o) if o.len() == 1 && o.contains_key("Some") => Ok(None),
+            RawJson::Null => Ok(Some(Seen::Is(Value::Ctor(*id, none, Vec::new())))),
+            RawJson::String(s) if s == "None" => Ok(None),
+            RawJson::Object(o) if o.len() == 1 && o[0].0 == "Some" => Ok(None),
             _ => {
                 let payload = ctors[some as usize].fields[0].ty;
                 let v = self.json_value(j, payload, path)?;
@@ -1410,7 +1420,7 @@ impl<'p> Reader<'p> {
         }
     }
 
-    fn json_value(&self, j: &serde_json::Value, ty: Ty, path: &str) -> Result<Value, String> {
+    fn json_value(&self, j: &RawJson, ty: Ty, path: &str) -> Result<Value, String> {
         match self.seen_json(j, ty, path, false)? {
             Seen::Is(v) => Ok(v),
             _ => Err(format!("{path}: {WHOLE}")),
@@ -1605,6 +1615,373 @@ pub fn check_no_duplicate_json_keys(text: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A trace line's JSON object, with the message for one that is not an object or repeats a key.
+fn parse_raw_line(text: &str) -> Result<Vec<(String, RawJson)>, String> {
+    parse_raw_json_object(text).map_err(|e| match e {
+        RawJsonError::DuplicateKey(k) => format!("duplicate JSON key `{k}`"),
+        RawJsonError::Syntax(msg) => {
+            // `serde_json`'s message for invalid JSON, which names the column.
+            let detail =
+                match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text) {
+                    Err(err) => err.to_string(),
+                    Ok(_) => msg,
+                };
+            format!("expected a JSON object on each line: {detail}")
+        }
+    })
+}
+
+/// Strict RFC 8259 JSON value preserving exact decimal number tokens (so `f16`/`f8`/`f32`
+/// and `Rational` literals never double-round through `f64`) and parsed iteratively without
+/// a fixed recursion limit (so values nested 127+ deep round-trip from `spock check --json`).
+enum RawJson {
+    Null,
+    Bool(bool),
+    Number(String),
+    String(String),
+    Array(Vec<RawJson>),
+    Object(Vec<(String, RawJson)>),
+}
+
+impl Drop for RawJson {
+    fn drop(&mut self) {
+        let mut stack = Vec::new();
+        match self {
+            RawJson::Array(xs) => stack.append(xs),
+            RawJson::Object(xs) => stack.extend(xs.drain(..).map(|(_, v)| v)),
+            _ => return,
+        }
+        while let Some(mut v) = stack.pop() {
+            match &mut v {
+                RawJson::Array(xs) => stack.append(xs),
+                RawJson::Object(xs) => stack.extend(xs.drain(..).map(|(_, val)| val)),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for RawJson {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        enum Item<'a> {
+            Val(&'a RawJson),
+            Str(&'static str),
+            Key(&'a str),
+        }
+        let mut stack = vec![Item::Val(self)];
+        while let Some(item) = stack.pop() {
+            match item {
+                Item::Str(s) => f.write_str(s)?,
+                Item::Key(k) => {
+                    let encoded = serde_json::to_string(k).unwrap_or_else(|_| format!("{k:?}"));
+                    f.write_str(&encoded)?;
+                    f.write_str(":")?;
+                }
+                Item::Val(RawJson::Null) => f.write_str("null")?,
+                Item::Val(RawJson::Bool(b)) => f.write_str(if *b { "true" } else { "false" })?,
+                Item::Val(RawJson::Number(raw)) => f.write_str(raw)?,
+                Item::Val(RawJson::String(s)) => {
+                    let encoded = serde_json::to_string(s).unwrap_or_else(|_| format!("{s:?}"));
+                    f.write_str(&encoded)?;
+                }
+                Item::Val(RawJson::Array(xs)) => {
+                    f.write_str("[")?;
+                    stack.push(Item::Str("]"));
+                    for (i, x) in xs.iter().enumerate().rev() {
+                        stack.push(Item::Val(x));
+                        if i > 0 {
+                            stack.push(Item::Str(","));
+                        }
+                    }
+                }
+                Item::Val(RawJson::Object(entries)) => {
+                    f.write_str("{")?;
+                    stack.push(Item::Str("}"));
+                    for (i, (k, v)) in entries.iter().enumerate().rev() {
+                        stack.push(Item::Val(v));
+                        stack.push(Item::Key(k));
+                        if i > 0 {
+                            stack.push(Item::Str(","));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+enum RawJsonError {
+    DuplicateKey(String),
+    Syntax(String),
+}
+
+/// Parses a single JSON object line iteratively (no recursion limit), rejecting duplicate
+/// keys at every nesting level and preserving raw decimal number tokens verbatim.
+fn parse_raw_json_object(text: &str) -> Result<Vec<(String, RawJson)>, RawJsonError> {
+    use std::collections::HashSet;
+
+    let no_key = || RawJsonError::Syntax("a value without a key".to_owned());
+
+    enum Container {
+        Object {
+            entries: Vec<(String, RawJson)>,
+            keys: HashSet<String>,
+            pending_key: Option<String>,
+        },
+        Array(Vec<RawJson>),
+    }
+
+    let bytes = text.as_bytes();
+    let skip_ws = |mut i: usize| -> usize {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r' | b'\n') {
+            i += 1;
+        }
+        i
+    };
+
+    let parse_string = |start: usize| -> Result<(String, usize), RawJsonError> {
+        let mut i = start + 1;
+        let mut has_escape = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'\\' {
+                has_escape = true;
+                i += 2;
+            } else if b == b'"' {
+                let end = i + 1;
+                if !has_escape {
+                    return Ok((text[start + 1..i].to_owned(), end));
+                }
+                let decoded: String = serde_json::from_str(&text[start..end])
+                    .map_err(|e| RawJsonError::Syntax(e.to_string()))?;
+                return Ok((decoded, end));
+            } else if b < 0x20 {
+                return Err(RawJsonError::Syntax("control character in string".to_owned()));
+            } else {
+                i += 1;
+            }
+        }
+        Err(RawJsonError::Syntax("unterminated string".to_owned()))
+    };
+
+    let parse_number = |start: usize| -> Result<(String, usize), RawJsonError> {
+        let mut i = start;
+        if i < bytes.len() && bytes[i] == b'-' {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return Err(RawJsonError::Syntax("invalid number".to_owned()));
+        }
+        if bytes[i] == b'0' {
+            i += 1;
+        } else if bytes[i].is_ascii_digit() {
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+        } else {
+            return Err(RawJsonError::Syntax("invalid number".to_owned()));
+        }
+        if i < bytes.len() && bytes[i] == b'.' {
+            i += 1;
+            let frac_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i == frac_start {
+                return Err(RawJsonError::Syntax("invalid number fraction".to_owned()));
+            }
+        }
+        if i < bytes.len() && matches!(bytes[i], b'e' | b'E') {
+            i += 1;
+            if i < bytes.len() && matches!(bytes[i], b'+' | b'-') {
+                i += 1;
+            }
+            let exp_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i == exp_start {
+                return Err(RawJsonError::Syntax("invalid number exponent".to_owned()));
+            }
+        }
+        Ok((text[start..i].to_owned(), i))
+    };
+
+    let mut i = skip_ws(0);
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return Err(RawJsonError::Syntax("expected `{`".to_owned()));
+    }
+
+    let mut stack: Vec<Container> = Vec::new();
+    let mut expect_value = true;
+    let mut root: Option<RawJson> = None;
+
+    loop {
+        i = skip_ws(i);
+        if expect_value {
+            if i >= bytes.len() {
+                return Err(RawJsonError::Syntax("unexpected EOF".to_owned()));
+            }
+            let val = match bytes[i] {
+                b'{' => {
+                    i = skip_ws(i + 1);
+                    if i < bytes.len() && bytes[i] == b'}' {
+                        i += 1;
+                        RawJson::Object(Vec::new())
+                    } else {
+                        if i >= bytes.len() || bytes[i] != b'"' {
+                            return Err(RawJsonError::Syntax("expected object key".to_owned()));
+                        }
+                        let (key, next_i) = parse_string(i)?;
+                        i = skip_ws(next_i);
+                        if i >= bytes.len() || bytes[i] != b':' {
+                            return Err(RawJsonError::Syntax("expected `:`".to_owned()));
+                        }
+                        i += 1;
+                        let mut keys = HashSet::new();
+                        keys.insert(key.clone());
+                        stack.push(Container::Object {
+                            entries: Vec::new(),
+                            keys,
+                            pending_key: Some(key),
+                        });
+                        continue;
+                    }
+                }
+                b'[' => {
+                    i = skip_ws(i + 1);
+                    if i < bytes.len() && bytes[i] == b']' {
+                        i += 1;
+                        RawJson::Array(Vec::new())
+                    } else {
+                        stack.push(Container::Array(Vec::new()));
+                        continue;
+                    }
+                }
+                b'"' => {
+                    let (s, next_i) = parse_string(i)?;
+                    i = next_i;
+                    RawJson::String(s)
+                }
+                b'-' | b'0'..=b'9' => {
+                    let (raw, next_i) = parse_number(i)?;
+                    i = next_i;
+                    RawJson::Number(raw)
+                }
+                b't' if text[i..].starts_with("true") => {
+                    i += 4;
+                    RawJson::Bool(true)
+                }
+                b'f' if text[i..].starts_with("false") => {
+                    i += 5;
+                    RawJson::Bool(false)
+                }
+                b'n' if text[i..].starts_with("null") => {
+                    i += 4;
+                    RawJson::Null
+                }
+                _ => return Err(RawJsonError::Syntax("expected value".to_owned())),
+            };
+            if let Some(top) = stack.last_mut() {
+                match top {
+                    Container::Object { entries, pending_key, .. } => {
+                        let key = pending_key.take().ok_or_else(no_key)?;
+                        entries.push((key, val));
+                    }
+                    Container::Array(items) => items.push(val),
+                }
+                expect_value = false;
+            } else {
+                root = Some(val);
+                break;
+            }
+        } else {
+            // After a completed value inside a container: expect `,` or closing delimiter.
+            if i >= bytes.len() {
+                return Err(RawJsonError::Syntax("unexpected EOF".to_owned()));
+            }
+            match stack.last_mut() {
+                Some(Container::Object { keys, pending_key, .. }) => match bytes[i] {
+                    b',' => {
+                        i = skip_ws(i + 1);
+                        if i >= bytes.len() || bytes[i] != b'"' {
+                            return Err(RawJsonError::Syntax("expected object key".to_owned()));
+                        }
+                        let (key, next_i) = parse_string(i)?;
+                        if !keys.insert(key.clone()) {
+                            return Err(RawJsonError::DuplicateKey(key));
+                        }
+                        i = skip_ws(next_i);
+                        if i >= bytes.len() || bytes[i] != b':' {
+                            return Err(RawJsonError::Syntax("expected `:`".to_owned()));
+                        }
+                        i += 1;
+                        *pending_key = Some(key);
+                        expect_value = true;
+                    }
+                    b'}' => {
+                        i += 1;
+                        let Some(Container::Object { entries, .. }) = stack.pop() else {
+                            return Err(RawJsonError::Syntax("unbalanced JSON".to_owned()));
+                        };
+                        let finished = RawJson::Object(entries);
+                        if let Some(parent) = stack.last_mut() {
+                            match parent {
+                                Container::Object { entries, pending_key, .. } => {
+                                    let key = pending_key.take().ok_or_else(no_key)?;
+                                    entries.push((key, finished));
+                                }
+                                Container::Array(items) => items.push(finished),
+                            }
+                        } else {
+                            root = Some(finished);
+                            break;
+                        }
+                    }
+                    _ => return Err(RawJsonError::Syntax("expected `,` or `}`".to_owned())),
+                },
+                Some(Container::Array(_)) => match bytes[i] {
+                    b',' => {
+                        i += 1;
+                        expect_value = true;
+                    }
+                    b']' => {
+                        i += 1;
+                        let Some(Container::Array(items)) = stack.pop() else {
+                            return Err(RawJsonError::Syntax("unbalanced JSON".to_owned()));
+                        };
+                        let finished = RawJson::Array(items);
+                        if let Some(parent) = stack.last_mut() {
+                            match parent {
+                                Container::Object { entries, pending_key, .. } => {
+                                    let key = pending_key.take().ok_or_else(no_key)?;
+                                    entries.push((key, finished));
+                                }
+                                Container::Array(items) => items.push(finished),
+                            }
+                        } else {
+                            root = Some(finished);
+                            break;
+                        }
+                    }
+                    _ => return Err(RawJsonError::Syntax("expected `,` or `]`".to_owned())),
+                },
+                None => break,
+            }
+        }
+    }
+
+    i = skip_ws(i);
+    if i != bytes.len() {
+        return Err(RawJsonError::Syntax("trailing characters".to_owned()));
+    }
+    match root {
+        Some(RawJson::Object(ref mut entries)) => Ok(std::mem::take(entries)),
+        _ => Err(RawJsonError::Syntax("expected JSON object".to_owned())),
+    }
 }
 
 /// Parses a Spock text-trace expression as a `Rational` (`1/3`, `-1/3`, `-0.5`, `-2`, `0.25`, `42`).

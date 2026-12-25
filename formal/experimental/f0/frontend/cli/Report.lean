@@ -542,6 +542,12 @@ def ranks (p : F0.Loading.Plan) (model : String) : Option Ranks :=
   | .ok settings => (List.range settings.entries.length).findSome? fun k =>
     (F0.V11.rankSource p model settings k).toOption.map (⟨settings, ·⟩)
 
+/-- The same for the entry at place `k`, which the proposer may have found to say more than the first. -/
+def rankAt (p : F0.Loading.Plan) (model : String) (k : Nat) : Option Ranks :=
+  match F0.V11.rankingsOf p model with
+  | .error _ => none
+  | .ok settings => (F0.V11.rankSource p model settings k).toOption.map (⟨settings, ·⟩)
+
 /-- Whether a symbolic proof judges the requests of `refines`. It has no rule for a fairness, so it is about all of
     them or about none. -/
 def judgeable (os : List Obligation) : Bool := os.all (·.standing matches .selected)
@@ -549,6 +555,21 @@ def judgeable (os : List Obligation) : Bool := os.all (·.standing matches .sele
 /-- The graph of the source. -/
 def source : IO Surface.Graph := F0.V11.graphFile "graph.json"
 def model : IO String := IO.FS.readFile "model"
+
+/-- What a proof by induction that the proposer found is about, if this job is for one. Nothing trusts it: it chooses
+    among claims that each list what they leave out, and the audit reads the rest from the source. -/
+structure Covers where
+  steps : Bool
+  requests : Bool
+  ranking : Option Nat
+
+def covers : IO (Option Covers) := do
+  let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
+  let .ok said := found.getObjVal? "induction" | return none
+  -- A fixture of the proof engine's controls says nothing, and then the source alone decides.
+  if said == Json.mkObj [] then return none
+  return some ⟨← IO.ofExcept (said.getObjValAs? Bool "steps"), ← IO.ofExcept (said.getObjValAs? Bool "requests"),
+    (said.getObjValAs? Nat "ranking").toOption⟩
 
 /-- The form of a claim. The source decides it, and nothing else in a job does. -/
 inductive Form where
@@ -955,7 +976,10 @@ def symmetry : IO (Option Symmetry) := do
 def ranking : IO (Option Ranks) := do
   unless (← evidence) matches .symbolic do return none
   if (← composed).isSome then throw (IO.userError "a symbolic proof of a normal form")
-  return ranks (← plan).1 (← model)
+  let some said ← covers | return ranks (← plan).1 (← model)
+  let some k := said.ranking | return none
+  let some found := rankAt (← plan).1 (← model) k | throw (IO.userError "no such ranking")
+  return some found
 
 /-- The step properties that the claim of this job covers. The packet only says whether it does. Both
     answers are honest claims, and the one that does not cover them lists them as omitted. What they are
@@ -981,6 +1005,7 @@ def asked : IO (Option (List Obligation)) := do
     if all then throw (IO.userError "a claim about everything without the step properties")
     return none
   let symbolic := (← evidence) matches .symbolic
+  if symbolic && (← covers).any (!·.requests) then return none
   match F0.V11.placed (← input) (← model) .finite with
   | .ok xs =>
     let xs := xs.map (·.1)

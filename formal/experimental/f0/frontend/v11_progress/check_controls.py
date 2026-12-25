@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 check = runpy.run_path(str(HERE / "check.py"))
 Progress, Refused, HEADER = check["Progress"], check["Refused"], check["prove"]["HEADER"]
 AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
@@ -228,7 +230,7 @@ def forged(model: Any) -> list[str]:
 def main() -> None:
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch", "V11StepQuote"])  # the search finds the behaviors that break a property
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(limited(3)) as pool:
         proved = dict(zip(FAMILIES, pool.map(lambda f: holds(paths, f), FAMILIES)))
         broken = list(pool.map(lambda x: refuted(paths, *x), [(f, b) for f in FAMILIES for b in BROKEN]))
         stepped = list(pool.map(lambda name: holds(paths, "stepped", name), ("holds", "kept")))

@@ -486,7 +486,34 @@ impl Solver {
                 }
                 return a;
             }
-            // More specific types beat generic Int/Str!
+            // More specific types beat generic Int/Str, while two distinct integer ranges widen
+            // to their convex hull (or Int if non-literal) so subset tests never narrow a domain!
+            (
+                Ty::Range { lo: lo1, hi: hi1, inclusive: inc1 },
+                Ty::Range { lo: lo2, hi: hi2, inclusive: inc2 },
+            ) => {
+                let eff_hi = |hi: &str, inc: bool| -> Option<i64> {
+                    let n = hi.parse::<i64>().ok()?;
+                    if inc { Some(n) } else { n.checked_sub(1) }
+                };
+                match (
+                    lo1.parse::<i64>().ok(),
+                    eff_hi(hi1, *inc1),
+                    lo2.parse::<i64>().ok(),
+                    eff_hi(hi2, *inc2),
+                ) {
+                    (Some(l1), Some(h1), Some(l2), Some(h2)) => Ty::Range {
+                        lo: l1.min(l2).to_string(),
+                        hi: h1.max(h2).to_string(),
+                        inclusive: true,
+                    },
+                    _ => Ty::Int,
+                }
+            }
+            // `Nat` holds every range that starts at or above zero, in whichever order they meet.
+            (Ty::Nat, Ty::Range { lo, .. }) | (Ty::Range { lo, .. }, Ty::Nat) => {
+                if lo.parse::<i64>().is_ok_and(|n| n >= 0) { Ty::Nat } else { Ty::Int }
+            }
             (Ty::Int, Ty::Range { .. } | Ty::Alias(_) | Ty::Nat) => b.clone(),
             (Ty::Range { .. } | Ty::Alias(_) | Ty::Nat, Ty::Int) => a.clone(),
             (Ty::Str, Ty::Enum(_)) => b.clone(),

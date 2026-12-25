@@ -49,7 +49,7 @@ class Var:
 @dataclass(frozen=True)
 class Seen:
     """An observation: the fields and keys on the way to it, and the element if it is about a set."""
-    path: tuple[tuple[str, Any, Type | None], ...]  # ("field", name, None) or ("at", key, type)
+    path: tuple[tuple[str, Any, Type | None], ...]  # ("field", name, None), ("part", i, None) of a tuple or ("at", key, type)
     member: Any
     of: Type | None  # the type of the element
     type: Type
@@ -143,7 +143,7 @@ class Language:
                 self.walk(u, w, (*path, ("field", name, None)))
         elif t[0] == TUPLE and t[1]:
             for i, (u, w) in enumerate(zip(t[1], v["a"], strict=True)):
-                self.walk(self.typed(u), w, (*path, ("field", str(i), None)))
+                self.walk(self.typed(u), w, (*path, ("part", i, None)))
         elif t[0] == MAP:
             for entry in v:
                 key, w = entry["a"]
@@ -177,7 +177,7 @@ class Language:
                 v = next(e["a"][1] for e in v if frozen(e["a"][0]) == x)
                 t = self.typed(t[2])
             elif t[0] == TUPLE:
-                v, t = v["a"][int(x)], self.typed(t[1][int(x)])
+                v, t = v["a"][x], self.typed(t[1][x])
             else:
                 i = [n for n, _ in self.fields(t[1])].index(x)
                 v, t = v["a"][i], self.fields(t[1])[i][1]
@@ -228,7 +228,7 @@ class Language:
     def text(self, o: Seen, names: dict[tuple[Type, Any], str]) -> str:
         said = "self"
         for kind, x, t in o.path:
-            said += f".{x}" if kind == "field" else f"[{self.constant(x, t, names)}]"
+            said += f"[{self.constant(x, t, names)}]" if kind == "at" else f".{x}"
         return said if o.member is None else f"{self.constant(o.member, o.of, names)} in {said}"
 
     # Elements of index types

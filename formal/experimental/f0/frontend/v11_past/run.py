@@ -29,6 +29,8 @@ HERE = Path(__file__).resolve().parent
 FRONTEND = HERE.parent
 sys.path.insert(0, str(FRONTEND / "v11_sym"))
 import slots  # noqa: E402
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 
 prove = runpy.run_path(str(FRONTEND / "v11_sym/prove.py"))
 ROOT, PINS = prove["ROOT"], prove["PINS"]
@@ -170,7 +172,7 @@ def models(lane: Lane, d: Path) -> list[Row]:
         said = lane.search(d, f"{file}.json", model, f"{file}_{model}.cert.json")
         return f"{file}::{model}", "ok" if said == want else "FAILED", said
 
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(limited(4)) as pool:
         return list(pool.map(one, MODELS.items()))
 
 

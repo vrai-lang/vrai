@@ -4,6 +4,8 @@ import contextlib
 import csv
 import io
 import json
+import os
+import runpy
 import sys
 import tempfile
 import threading
@@ -43,10 +45,16 @@ class Plan(unittest.TestCase):
         everything = hosted.plan("mutants mutants:barriers::six")
         self.assertEqual([(j["name"], j["models"]) for j in everything["proofs"]], [("mutants", "")])
 
+    def test_the_audit_of_a_model_does_not_stand_in_for_its_controls(self) -> None:
+        jobs = hosted.plan("general general:barriers::six general:fifo::three_messages general:barriers::six")
+        self.assertEqual([(j["name"], j["models"]) for j in jobs["proofs"]],
+                         [("general", ""), ("general", "barriers::six"), ("general", "fifo::three_messages")])
+        self.assertEqual(len({j["id"] for j in jobs["proofs"]}), 3)
+
     def test_suites_hold_the_proofs_of_other_directories_and_their_controls(self) -> None:
         planned = names(hosted.plan("all suites")["proofs"])
         for suite in ("progress", "progress_controls", "progress_check", "progress_check_controls", "progress_auto",
-                      "progress_auto_controls", "past", "past_controls"):
+                      "progress_auto_controls", "progress_proposed", "past", "past_controls"):
             self.assertEqual(planned.count(suite), 1, suite)
         for suite in hosted.SUITES:
             self.assertTrue(hosted.script(suite).is_file(), suite)
@@ -64,8 +72,9 @@ class Plan(unittest.TestCase):
         self.assertFalse(any(c in j["id"] for j in jobs for c in ":/"))
 
     def test_what_is_not_listed_is_refused(self) -> None:
-        for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "$(true)", "auto:nothing.spock::here",
-                    "auto:/etc/hosts::x", "auto:spock/../README.md::x", "auto:formal"):
+        for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "general:nothing::here",
+                    "controls:barriers::six", "$(true)", "auto:nothing.spock::here", "auto:/etc/hosts::x",
+                    "auto:spock/../README.md::x", "auto:formal"):
             with self.subTest(run=run), self.assertRaises(SystemExit):
                 hosted.plan(run)
 
@@ -183,6 +192,24 @@ class Slots(unittest.TestCase):
         self.assertEqual(slots.fitting(7_900), 1)  # smaller than the cap: one, not none
         self.assertEqual(slots.fitting(65_536), 8)
         self.assertEqual(hosted.prove["MEMORY"], slots.MEMORY)
+
+    def test_a_shared_machine_runs_at_most_four_and_a_runner_what_fits(self) -> None:
+        def processes(physical_mb: int, environ: dict[str, str]) -> int:
+            """What `slots.LEAN` lets run at once on a machine of that size."""
+            sizes = {"SC_PAGE_SIZE": 1 << 20, "SC_PHYS_PAGES": physical_mb}
+            with mock.patch.dict(os.environ, environ, clear=True), mock.patch("os.sysconf", sizes.__getitem__):
+                lean = runpy.run_path(slots.__file__)["LEAN"]
+            count = 0
+            while lean.acquire(blocking=False):
+                count += 1
+            return count
+
+        github = {"GITHUB_ACTIONS": "true"}
+        self.assertEqual(processes(131_072, {}), 4)  # 16 would fit, and be the whole machine
+        self.assertEqual(processes(24_000, {}), 3)
+        self.assertEqual(processes(131_072, github), 16)
+        for environ in ({}, github):
+            self.assertEqual(processes(15_989, environ), 1)
 
     def test_both_ways_to_start_lean_share_the_slots(self) -> None:
         with tempfile.TemporaryDirectory() as holder, mock.patch.object(slots, "LEAN", threading.BoundedSemaphore(1)):

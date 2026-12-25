@@ -55,7 +55,7 @@ def library(paths: dict[str, Path], goals: list[str]) -> None:
                            prove["MEMORY"])
     link = runpy.run_path(str(SYM / "native.py"))["link"]
     paths["progress_writer"] = link(build / "src", build / "lib", sorted(roots["closure"]([MAIN[0]])),
-                                    paths["out"] / "native", paths["lean"], main=MAIN)
+                                    paths["out"] / "native", paths["lean"], roots["limited"](8), MAIN)
 
 
 class Refused(RuntimeError):

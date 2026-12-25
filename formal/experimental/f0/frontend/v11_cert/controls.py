@@ -23,6 +23,8 @@ BUILD, OUT, LEAN, DUMP, SPOCK = (Path(x).resolve() for x in sys.argv[1:6])
 SAFE = ("spock/specs/tcommit.spock", "three_rms")
 TRACE = ("spock/specs/stale_shrink.spock", "patient_too_short")
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 CONSTRAINED = HERE.parent / "v11/controls/constrained.spock"
 STEPPED = HERE.parent / "v11/controls/stepped.spock"
 STEPS = HERE.parent / "v11/controls/step_props.spock"
@@ -215,7 +217,7 @@ def rejected(cwd: Path, header: str, rows: list[tuple[str, str, str, str]]) -> l
         if code == 0 or message not in said:
             raise SystemExit(f"{cwd.name}: {label}: wanted `{message}`, got:\n{said[:1500]}")
         return "rejected", label
-    with ThreadPoolExecutor(JOBS) as pool:
+    with ThreadPoolExecutor(limited(JOBS)) as pool:
         return list(pool.map(one, range(len(rows))))
 
 
@@ -841,7 +843,7 @@ def audits(_: dict[str, bytes]) -> list[tuple[str, str]]:
 def main() -> None:
     OUT.mkdir(parents=True)
     graphs = v11["export"](DUMP)
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         groups = list(pool.map(lambda f: (f.__name__, f(graphs)), (
             safe, constrained, stepped, steady, replays, starts, around, cap, trace, audits)))
     lines = [f"{group}\t{kind}\t{label}" for group, found in groups for kind, label in found]

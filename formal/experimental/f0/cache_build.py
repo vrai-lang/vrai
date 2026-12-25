@@ -27,6 +27,9 @@ import tempfile
 import time
 
 F0_DIR = Path(__file__).resolve().parent
+sys.path.append(str(F0_DIR / "frontend"))
+from worker_limit import limited  # noqa: E402
+
 FORMAL_DIR = F0_DIR.parents[1]
 SURFACE_DIR = FORMAL_DIR / "Surface"
 DEFAULT_CACHE_DIR = Path(
@@ -132,7 +135,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
-                             "SymEdge SymRefine SymRead SymAudit SymHint"),
+                             "SymEdge SymRefine SymRead SymSpan SymGrammar SymTerm SymAudit SymGeneral SymHint"),
         ("frontend/v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ),
     "cli": (
@@ -316,7 +319,7 @@ def toolchain_sha256(lean: Path, memo_dir: Path | None = None) -> str:
                 h.update(chunk)
         return h.hexdigest()
 
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(limited(8)) as pool:
         found = sha256(json.dumps(list(zip(names, pool.map(digest, files)))).encode()).hexdigest()
     if memo is not None:
         memo.parent.mkdir(parents=True, exist_ok=True)
@@ -645,7 +648,7 @@ def build_layer(
     sorter = TopologicalSorter(deps)
     sorter.prepare()
     max_workers = max(1, min(workers, os.cpu_count() or 1))
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+    with ThreadPoolExecutor(max_workers=limited(max_workers)) as pool:
         running = {}
         try:
             while sorter.is_active():
