@@ -409,7 +409,9 @@ source graph (the parser's trees of it and of the files it uses) as JSON. A `Fro
 `Tr/*` translates each part as a term with its typing derivation). The commands and the
 certificates read it through `Tr.Frontend.checked`, which also evaluates every constant and range
 bound `check` records and, as spock does, rejects the model where one has no value or is outside
-its type, read or not. A verdict is
+its type, read or not. So do the `props` commands.
+`trcensus` and `trirdiff`, which compare the translator with spock and give no verdict, do not. A
+verdict is
 `OfElab fe model P := ∃ r, fe.meaning model = .ok r ∧ P r.model`; a theorem names the graph as a
 JSON string (`Surface/GenG`) read by `Tr.Frontend.ofJson`, and is proved by `native_decide`.
 

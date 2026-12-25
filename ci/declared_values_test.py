@@ -68,6 +68,14 @@ def constant(decls: str) -> str:
     return program(decls, "x: Int", "x: 0")
 
 
+# A second file, for a constant of a struct type that the model's file does not declare.
+TYPES = "struct Msg { v: 0..=1 }\n"
+
+
+def imported(v: int) -> str:
+    return constant(f"use types;\nconst C: types::Msg = types::Msg {{ v: {v} }};")
+
+
 # spock refuses each of these.
 REFUSED = {
     **shapes("0..=(MN - 1)"),
@@ -77,6 +85,8 @@ REFUSED = {
     "negative_nat": constant("const C: Nat = 0 - 1;"),
     "negative_nat_in_a_set": constant("const C: Set<Nat> = {0 - 1};"),
     "outside_its_range": constant("const C: 0..3 = 5;"),
+    "outside_a_range_beside_nat": constant("const C: (Nat, 0..3) = (0, 5);"),
+    "outside_an_imported_range": imported(5),
 }
 # The same declarations with values: spock checks each, and the translator still answers.
 ACCEPTED = {
@@ -84,6 +94,16 @@ ACCEPTED = {
     "good_constants": constant(
         "fn down(a: Int) -> Int { a - 1 }\nconst C: Int = down(3);\nconst D: Nat = C;\n"
         "const E: Set<Nat> = {0, D};\nconst F: 0..3 = 2;\nconst G: Set<Int> = 0..=(C + 1);"),
+    "good_range_beside_nat": constant("const C: (Nat, 0..3) = (0, 2);"),
+    "good_imported_range": imported(1),
+}
+# The property reports read a model for themselves, so each must refuse it too.
+PROPS = ("--experimental-obligations", "--experimental-fairness-views")
+# Each refused model, with an accepted one of the same kind.
+CONTROL = {
+    "division_by_zero": "good_constants",
+    "empty_set": "empty_set",
+    "outside_its_range": "good_constants",
 }
 
 
@@ -93,6 +113,7 @@ class DeclaredValues(unittest.TestCase):
         sources |= {f"accepted_{name}": source for name, source in ACCEPTED.items()}
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
+            (work / "types.spock").write_text(TYPES)
             for name, source in sources.items():
                 (work / f"{name}.spock").write_text(source)
             diff.dump_graphs(BIN / "examples/ast_dump", work / "graphs",
@@ -118,6 +139,22 @@ class DeclaredValues(unittest.TestCase):
                 with self.subTest(name=name):
                     want = ("error", "rejected") if name.startswith("refused_") else ("ok", "safe")
                     self.assertEqual((spock(name), translator(name)), want)
+
+            def props(flag, name):
+                got = subprocess.run(
+                    [PIPELINE, "props", flag, work / "graphs" / f"{name}.json", "m"],
+                    capture_output=True, text=True, timeout=600)
+                self.assertTrue(got.stdout.strip(), f"{name}: {got.stderr}")
+                return got.returncode, got.stdout
+
+            for flag in PROPS:
+                for case in CONTROL:
+                    with self.subTest(flag=flag, case=case):
+                        code, out = props(flag, f"refused_{case}")
+                        self.assertEqual(code, 1, out)
+                        self.assertRegex(out, "has no value|outside its declared type")
+                        code, out = props(flag, f"accepted_{CONTROL[case]}")
+                        self.assertEqual(code, 0, out)
 
 
 if __name__ == "__main__":

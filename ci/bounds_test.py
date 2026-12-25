@@ -2,7 +2,7 @@
 
 Every kind of range type bound, in every place a type can hold it, read by spock check and by the
 translator. CI runs it on GitHub's runners. Both must give the verdict that RFD0001 gives: `lo..hi` with `hi <= lo` is empty, and a
-bound that overflows is an error, which is a failing state.
+bound that overflows is an error: spock reports it, and the translator rejects the model.
 """
 from concurrent.futures import ThreadPoolExecutor
 import os
