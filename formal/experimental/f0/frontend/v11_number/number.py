@@ -1,0 +1,336 @@
+"""Prove one result about a model for every value of a number that it fixes.
+
+    python3 -B number.py BUILD OUT LEAN DUMP [--engine SPOCK] [FILE::MODEL CONSTANT=LO..HI]
+
+BUILD holds the library that `just build` makes, OUT must not exist yet, LEAN is stock Lean 4.37.0, and DUMP is surface_ast_dump. The
+last two arguments name a source, a model of it, the constant that varies and its allowed values. Nothing else about a
+model is given to Lean. The source is not changed: the constant and its values are parts of the claim, which is a
+`NumberStatementV11.NumberClaim`.
+
+The invariant is the list that the source calls `inductive`. `NumberHint` looks for a certificate under one policy, and the kernel decides.
+A request ends as `safe`, as `violation` with one trace that is a function of the number, or as `open`. Then nothing is proved.
+With an engine, that trace is compared to the one that the engine reports at several of the numbers.
+
+Without a request, every row of targets.tsv runs and has to end as it says, and then the controls: changed sources, invariants and
+domains have to be refused, by the search and by the kernel.
+"""
+import csv
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FRONTEND, ROOT = HERE.parent, HERE.parents[4]
+MODULES = "NumberLift NumberPair NumberSafe NumberLoss NumberStatementV11 NumberLoad NumberRead NumberHint".split()
+AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
+SECONDS, MEMORY = 600, 8000  # CPU seconds and MB for one request, as in v11_sym/auto/policy.py
+TOP = 2**63 - 1
+# Lean's own limit on heartbeats holds for every module here.
+HEADER = """import NumberRead
+import SymRead
+set_option maxRecDepth 65536
+open F0.V11 F0.V11.Sym F0.V11.Number SourceStatementV11 NumberStatementV11
+"""
+CERTIFICATES = {
+    "safe": {"hint": "Hint", "startFrames": "List Frame", "start": "Cert Landing", "startSubs": "Subs Landing",
+             "pick": "List Pick", "step": "StepCert"},
+    "violation": {"trace": "List Sv", "failure": "SourceSem.Failure", "cases": "Case Unit"},
+}
+KINDS = {0: "step_fault", 2: "invariant", 3: "deadlock"}  # what the engine calls a failure, by its place in the type
+
+
+def need(ok: bool, what: str) -> None:
+    if not ok:
+        raise SystemExit(what)
+
+
+@dataclass(frozen=True)
+class Request:
+    source: Path  # from the root of the repository, or absolute
+    model: str
+    constant: str
+    lo: int
+    hi: int
+
+    @classmethod
+    def read(cls, target: str, domain: str) -> "Request":
+        source, _, model = target.partition("::")
+        found = re.fullmatch(r"(\w+)=(-?\d+)\.\.(-?\d+)", domain)
+        need(bool(re.fullmatch(r"\w+", model)) and found is not None, "a request is FILE::MODEL CONSTANT=LO..HI")
+        return cls(Path(source), model, found[1], int(found[2]), int(found[3]))
+
+    def __str__(self) -> str:
+        return f"{self.source}::{self.model} {self.constant}={self.lo}..{self.hi}"
+
+
+@dataclass
+class Run:
+    code: int
+    log: str
+    cpu: float
+    peak: float
+
+
+@dataclass
+class Result:
+    outcome: str
+    said: str
+    cert: dict = field(default_factory=dict)
+    omitted: str = "-"
+    cpu: float = 0.0
+    peak: float = 0.0
+
+
+class Lab:
+    def __init__(self, build: Path, out: Path, lean: Path, dump: Path) -> None:
+        self.build, self.out, self.lean, self.dump = build, out, lean, dump
+        self.lib = out / "lib"
+        self.lib.mkdir(parents=True)
+
+    def process(self, arguments: list, cwd: Path, log: Path, more: str = "") -> Run:
+        """One Lean process, with its CPU seconds and its peak in MB."""
+        path = os.pathsep.join(filter(None, [str(self.build / "lib"), str(self.lib), more]))
+        with log.open("wb") as f:
+            child = subprocess.Popen([self.lean, *arguments], cwd=cwd, env=dict(os.environ, LEAN_PATH=path), stdout=f,
+                                     stderr=subprocess.STDOUT)
+            _, status, used = os.wait4(child.pid, 0)
+            child.returncode = os.waitstatus_to_exitcode(status)
+        peak = used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
+        return Run(child.returncode, log.read_text(), used.ru_utime + used.ru_stime, peak)
+
+    def compile(self, name: str, text: str, where: Path, olean: Path | None = None) -> Run:
+        (where / f"{name}.lean").write_text(text)
+        extra = ["-o", olean] if olean else []
+        return self.process(["-j1", "-s65536", f"-M{MEMORY}", "-DwarningAsError=true", *extra, f"{name}.lean"], where,
+                            where / f"{name}.log", str(where))
+
+    def library(self) -> None:
+        for module in MODULES:
+            text = (HERE / f"{module}.lean").read_text()
+            run = self.compile(module, text, self.out, self.lib / f"{module}.olean")
+            need(run.code == 0 and not run.log.strip(), f"{module}\n{run.log[:4000]}")
+            print(f"compiled {module} {run.cpu:.1f} CPU s {run.peak:.0f} MB", flush=True)
+        (self.out / "write.lean").write_text("import NumberHint\ndef main := F0.V11.Number.Make.main\n")
+
+    def attempt(self, name: str, request: Request) -> Result:
+        """Look for a certificate, have the kernel check it, and audit what it proves."""
+        work = self.out / name
+        work.mkdir()
+        (work / "graph.json").write_bytes(subprocess.check_output([self.dump, request.source], cwd=ROOT, timeout=60))
+        wrote = self.process(["-s65536", "--run", self.out / "write.lean", "graph.json", request.model, request.constant,
+                              str(request.lo), str(request.hi), "cert.json"], work, work / "write.log")
+        if wrote.code:
+            return Result("open", wrote.log.strip(), cpu=wrote.cpu, peak=wrote.peak)
+        cert = json.loads((work / "cert.json").read_text())
+        proof = self.compile("Proof", proof_of(request, cert["outcome"]), work, work / "Proof.olean")
+        need(proof.code == 0, f"{request}: the kernel refuses the certificate\n{proof.log[:4000]}")
+        audit = self.compile("Audit", audit_of(request, cert), work)
+        found = re.search(r"'result' depends on axioms: \[(.*?)\]", audit.log, re.S)
+        need(audit.code == 0 and found is not None and set(re.split(r",\s*", found[1])) <= AXIOMS, f"{request}: audit\n{audit.log[:4000]}")
+        runs = (wrote, proof, audit)
+        result = Result(cert["outcome"], wrote.log.strip(), cert, " ".join(re.findall(r'\("?(\w+)"?, \d+\)', audit.log)) or "-",
+                        sum(r.cpu for r in runs), max(r.peak for r in runs))
+        need(result.cpu <= SECONDS and result.peak <= MEMORY, f"{request}: {result.cpu:.0f} CPU s, {result.peak:.0f} MB")
+        return result
+
+    def replay(self, name: str, request: Request, cert: dict, engine: Path) -> list[int]:
+        """The engine's own trace at some of the numbers is the trace of the claim there."""
+        work = self.out / name
+        source = (ROOT / request.source).read_bytes()
+        lo, hi = cert["place"]
+        need(source[lo:hi].strip().isdigit(), f"{request}: the value is not in the entry file")
+        own = int(source[lo:hi])
+        numbers = sorted({n for n in (request.lo, request.lo + 1, own, (request.lo + request.hi) // 2, request.hi)
+                          if request.lo <= n <= request.hi})
+        for n in numbers:
+            (work / f"at_{n}.spock").write_bytes(source[:lo] + str(n).encode() + source[hi:])
+            run = subprocess.run([engine, "check", f"at_{n}.spock", "--model", request.model, "--json", "--no-cache"], cwd=work,
+                                 capture_output=True, text=True, timeout=120)
+            need(run.returncode in (0, 1) and run.stdout.startswith("{"), f"{request}: engine\n{run.stdout}{run.stderr}")
+            kind = json.loads(run.stdout)["outcome"]["kind"]
+            need(kind == KINDS[cert["failure"][0]], f"{request}: the engine reports {kind} at {n}")
+            (work / f"at_{n}.json").write_text(run.stdout)
+        run = self.compile("Replay", f"""import Proof
+import NumberHint
+#eval F0.V11.Number.Make.replayed "graph.json" "{request.model}" trace [{', '.join(map(str, numbers))}]
+""", work)
+        need(run.code == 0, f"{request}: replay\n{run.log[:2000]}")
+        return numbers
+
+
+def statement(request: Request, outcome: str, graph: str = "r.graph", owner: str = "r.owner") -> str:
+    says = "fun _ => .safe" if outcome == "safe" else "fun n => .violation (statesAt trace n) failure"
+    return (f'NumberClaim {graph} "{request.model}" {owner} "{request.constant}" {request.lo} {request.hi} r.scope [] '
+            f'(pendingOf r.graph "{request.model}") {says}')
+
+
+def proof_of(request: Request, outcome: str, cert: str = "cert.json") -> str:
+    """The whole proof. It is the same text for every model but for the request."""
+    data = "".join(f'def {key} : {kind} := sym% "{cert}" "{key}"\n' for key, kind in CERTIFICATES[outcome].items())
+    shared = "domain r.owned r.once r.reads r.lifts r.described covers shaped assumed"
+    if outcome == "safe":
+        body = f"""theorem starts : Number.startCheck r.lifted hint {request.lo} {request.hi} startFrames start startSubs pick = true := kernel_rfl%
+theorem steps : stepCheck r.lifted.wrapped hint step = true := kernel_rfl%
+theorem result : {statement(request, outcome)} :=
+  safe_claim {shared} starts steps
+"""
+    else:
+        body = f"""theorem lost : lossCheck r.lifted {request.lo} {request.hi} trace failure cases = true := kernel_rfl%
+theorem result : {statement(request, outcome)} :=
+  loss_claim {shared} lost
+"""
+    return HEADER + f"""number_read r "graph.json" "{request.model}" "{request.constant}"
+theorem domain : domainOk {request.lo} {request.hi} = true := kernel_rfl%
+theorem shaped : r.lifted.shaped = true := kernel_rfl%
+theorem covers : r.lifted.base.scope = r.coverage := kernel_rfl%
+theorem assumed : r.lifted.assumed {request.lo} {request.hi} = true := kernel_rfl%
+{data}{body}"""
+
+
+def audit_of(request: Request, cert: dict) -> str:
+    graph = '(inputGraph% "graph.json")'
+    return f"""import Proof
+import CanonicalQuote
+set_option maxRecDepth 65536
+open F0.V11 F0.V11.Sym F0.V11.Number SourceStatementV11 NumberStatementV11
+example : r.graph = {graph} := rfl
+example : {statement(request, cert["outcome"], graph, json.dumps(cert["owner"]))} := result
+#print r.scope
+#print axioms result
+"""
+
+
+STOCK, MUSEUM = Path("spock/examples/stock_ledger.spock"), Path("spock/examples/museum_capacity.spock")
+WHOLE = Request(STOCK, "conserved", "STOCK", 0, TOP)
+LOST = Request(STOCK, "lost_unit", "STOCK", 1, TOP)
+TICKETS = Request(MUSEUM, "ticketed_entry", "CAPACITY", 1, TOP)
+
+
+TWIN = """const STOCK: Int;
+
+struct Twin { left: Int }
+
+impl Twin {
+    action init() -> Twin { Twin { left: STOCK } }
+    action next(self) -> Twin { self }
+}
+
+model lost_unit {
+    const STOCK = 2;
+    init = Twin::init;
+    next = Twin::next;
+    deadlock = false;
+}
+"""
+
+
+def changed(lab: Lab, name: str, request: Request, old: str, new: str) -> Request:
+    text = (ROOT / request.source).read_text()
+    need(text.count(old) == 1, f"{name}: the source has moved")
+    path = lab.out / f"{name}.spock"
+    path.write_text(text.replace(old, new))
+    return Request(path, request.model, request.constant, request.lo, request.hi)
+
+
+def controls(lab: Lab) -> None:
+    """What must not be proved. First by the search, and then by the kernel, which is given a good certificate for something else."""
+    wide = {"a loss from 0": Request(STOCK, "lost_unit", "STOCK", 0, TOP),
+            "no place at all": Request(MUSEUM, "ticketed_entry", "CAPACITY", 0, TOP),
+            "an open door for two": Request(MUSEUM, "open_door", "CAPACITY", 2, TOP),
+            "a number that no literal is": Request(STOCK, "conserved", "STOCK", 0, TOP + 1),
+            "a negative stock": Request(STOCK, "conserved", "STOCK", -1, TOP)}
+    weak = {"a false invariant": ("Weak", WHOLE, "{ self.free >= 0 && self.held >= 0 }", "{ self.free >= 1 && self.held >= 0 }"),
+            "an invariant that is not inductive": ("Loose", WHOLE, "inductive = [State::conservation, State::nonnegative];",
+                                                   "inductive = [State::within_stock];"),
+            "a removed guard on free": ("Free", WHOLE, "require self.free > 0;\n", "\n"),
+            "a removed guard on held": ("Held", WHOLE, "require self.held > 0;\n", "\n"),
+            "a removed capacity guard": ("Door", TICKETS, "require !CHECK_CAPACITY || self.inside.len() < CAPACITY;\n", "\n")}
+    # A model of an imported file with the same name also gives STOCK a value. The number in the claim could then be that one, and
+    # `lost_unit` here would have its 2 for every number.
+    (lab.out / "twin_ledger.spock").write_text(TWIN)
+    twin = changed(lab, "Twin", LOST, "    expect = invariant(State::conservation);\n", "")
+    text = (lab.out / "Twin.spock").read_text()
+    (lab.out / "Twin.spock").write_text(text.replace("struct State {", "use twin_ledger { const STOCK = STOCK; }\n\nstruct State {"))
+    requests = [(what, f"wide{i}", r) for i, (what, r) in enumerate(wide.items())]
+    requests += [(what, name, changed(lab, name, r, old, new)) for what, (name, r, old, new) in weak.items()]
+    requests.append(("a name that an imported file also has", "twin", twin))
+    for what, name, request in requests:
+        result = lab.attempt(name, request)
+        need(result.outcome == "open", f"{what}: {result.outcome}")
+        print(f"refused  {what}: {' '.join(result.said.split())[:150]}", flush=True)
+
+    # The kernel, with the certificates of requests that hold.
+    good = {"safe": lab.out / "whole", "tickets": lab.out / "tickets", "loss": lab.out / "loss"}
+    for name, request in zip(good.values(), (WHOLE, TICKETS, LOST)):
+        need(lab.attempt(name.name, request).outcome != "open", f"{request}: open")
+    held = changed(lab, "HeldAgain", WHOLE, "require self.held > 0;\n", "\n")
+    cases = [("a certificate of another source", "steps", "safe", held, "safe"),
+             ("a certificate of another model", "steps", "safe", Request(STOCK, "lost_unit", "STOCK", 0, TOP), "safe"),
+             ("a capacity of 0 as well", "starts", "safe", Request(MUSEUM, "ticketed_entry", "CAPACITY", 0, TOP), "tickets"),
+             ("a loss at 0 as well", "lost", "violation", Request(STOCK, "lost_unit", "STOCK", 0, TOP), "loss"),
+             ("a loss with the credit", "lost", "violation", Request(STOCK, "conserved", "STOCK", 1, TOP), "loss"),
+             ("a number that no literal is", "domain", "safe", Request(STOCK, "conserved", "STOCK", 0, TOP + 1), "safe")]
+    for i, (what, theorem, outcome, request, cert) in enumerate(cases):
+        work = lab.out / f"kernel{i}"
+        work.mkdir()
+        (work / "graph.json").write_bytes(subprocess.check_output([lab.dump, request.source], cwd=ROOT, timeout=60))
+        (work / "cert.json").write_bytes((good[cert] / "cert.json").read_bytes())
+        text = proof_of(request, outcome)
+        run = lab.compile("Proof", text, work)
+        line = next(k for k, s in enumerate(text.splitlines(), 1) if s.startswith(f"theorem {theorem} "))
+        first = re.search(r"Proof\.lean:(\d+):\d+: error: (.*)", run.log)
+        need(run.code == 1 and first is not None and int(first[1]) == line and "(kernel)" in first[2],
+             f"{what}: expected the kernel to refuse {theorem}\n{run.log[:3000]}")
+        print(f"refused  {what}: the kernel, at {theorem}", flush=True)
+
+
+def main() -> None:
+    arguments = sys.argv[1:]
+    engine = None
+    if "--engine" in arguments:
+        at = arguments.index("--engine")
+        engine = Path(arguments[at + 1]).resolve()
+        del arguments[at:at + 2]
+    need(len(arguments) in (4, 6), __doc__)
+    lab = Lab(*(Path(p).resolve() for p in arguments[:4]))
+    lab.library()
+    alone = len(arguments) == 6
+    if alone:
+        rows = [(Request.read(*arguments[4:]), None)]
+    else:
+        table = csv.DictReader((HERE / "targets.tsv").open(), delimiter="\t")
+        rows = [(Request(Path(r["entry"]), r["model"], r["constant"], int(r["lo"]), int(r["hi"])), r["outcome"]) for r in table]
+    fields = "entry model constant lo hi outcome omits cpu_s peak_mb cert_kb trace replayed source_sha256".split()
+    with (lab.out / "results.tsv").open("w") as f:
+        writer = csv.DictWriter(f, fields, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        for i, (request, expected) in enumerate(rows):
+            started = time.monotonic()
+            result = lab.attempt(f"request{i}", request)
+            need(expected in (None, result.outcome), f"{request}: {result.outcome} and not {expected}\n{result.said}")
+            numbers = (lab.replay(f"request{i}", request, result.cert, engine)
+                       if engine and result.outcome == "violation" else [])
+            cert = lab.out / f"request{i}/cert.json"
+            writer.writerow(dict(entry=request.source, model=request.model, constant=request.constant, lo=request.lo, hi=request.hi,
+                                 outcome=result.outcome, omits=result.omitted, cpu_s=f"{result.cpu:.1f}", peak_mb=f"{result.peak:.0f}",
+                                 cert_kb=cert.stat().st_size // 1024 if cert.exists() else "-", trace=result.cert.get("length", "-"),
+                                 replayed=" ".join(map(str, numbers)) or "-",
+                                 source_sha256=hashlib.sha256((ROOT / request.source).read_bytes()).hexdigest()))
+            f.flush()
+            print(f"{result.outcome:10}{request}: {result.cpu:.1f} CPU s, {result.peak:.0f} MB, {time.monotonic() - started:.1f} s"
+                  + (f", the engine agrees at {' '.join(map(str, numbers))}" if numbers else ""), flush=True)
+            if result.outcome == "open":
+                print(result.said)
+    if alone:
+        raise SystemExit(result.outcome == "open")
+    controls(lab)
+
+
+if __name__ == "__main__":
+    main()
