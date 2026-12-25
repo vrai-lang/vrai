@@ -3,7 +3,7 @@
 # it, the main ruleset does not require it, so it never blocks a merge.
 #
 # A push to main that changes the proofs or what they build from runs every target and every control
-# suite (`all suites`). Each such run has its own concurrency group, so a later push does not cancel it.
+# suite (`all suites`). A later push does not cancel a running one (see `concurrency` below).
 # Run it by hand for the head of a pushed branch:
 #   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages controls"
 # `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml).
@@ -57,9 +57,12 @@ on:
         type: string
         default: ""
 
+# Pushes to main share one group: one run at a time, and only the newest one waits. A commit
+# replaced there gets no run of its own.
 concurrency:
   group: >-
     f0-proofs-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' ||
     github.run_attempt == '1' &&
     (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
     (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))

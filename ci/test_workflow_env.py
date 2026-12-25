@@ -47,6 +47,10 @@ CACHE_VAR = re.compile(r"\b(?:JOG_TOKEN|NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN
                        r"SCCACHE_WEBDAV_TOKEN|CCACHE_REMOTE_STORAGE|TURBO_TOKEN)\b", re.I)
 
 
+# Run after a change reaches main, on its head, and gate no merge. One run of each at a time.
+POST_MERGE = ("f0-proofs", "f0-smoke", "strict-acceptance", "verdicts")
+
+
 class WorkflowEnvironment(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -71,8 +75,16 @@ class WorkflowEnvironment(unittest.TestCase):
                 # Reusable workflows inherit the caller's github.workflow. Include
                 # the file stem so Gate and its callees cannot cancel each other.
                 # Even with cancellation off, GitHub replaces pending runs in a
-                # shared group. Give each protected run its own group.
-                group = (Path(path).stem + "-${{ github.workflow }}-${{ github.ref }}-${{ "
+                # shared group. Give each protected run its own group, except
+                # main pushes of the post-merge workflows: they filled the runners.
+                stem = Path(path).stem
+                shared = ""
+                if stem in POST_MERGE:
+                    # A reusable call has the caller's github.workflow, so Gate's stays apart.
+                    called = "github.workflow == 'verdicts' && " if "workflow_call" in events else ""
+                    shared = ("github.run_attempt == '1' && " + called + "github.event_name == 'push' && "
+                              "github.ref == 'refs/heads/main' && 'main' || ")
+                group = (stem + "-${{ github.workflow }}-${{ github.ref }}-${{ " + shared
                          + lane + " && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}")
                 self.assertEqual(doc["concurrency"], {
                     "group": group,
