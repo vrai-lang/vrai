@@ -90,8 +90,9 @@ the ledger stay as they are. What such a row may say is open.
 
 All three have more states than the 2,000 that a proof by states may replay, so they need an induction. `ewd998::six` has one.
 For the other two the writer was tried with the invariants of the model and no hint. It stops at once, with `no skeleton for
-s.incoming[0]` (`all_graphs`) and `no skeleton for s.b` (`medium`). They need a hint, not memory. In `cli/corpus.tsv`, `bcast_byz::no_bcast` and `inner_serial::mc` have
-`resource limit` under a cap of 8,192 MB, so this change does not reach them. They were not run again.
+s.incoming[0]` (`all_graphs`) and `no skeleton for s.b` (`medium`). They need a hint, not memory.
+
+In `cli/corpus.tsv`, `bcast_byz::no_bcast` and `inner_serial::mc` have `resource limit` under a cap of 8,192 MB, so this change does not reach them. They were not run again.
 
 ## Memory
 
@@ -102,7 +103,8 @@ s.incoming[0]` (`all_graphs`) and `no skeleton for s.b` (`medium`). They need a 
   `effects-eval` (2026-12-13). One process at the cap fits, and two do not. Four at the peaks above do, at 7 GB with stock Lean.
 - `-M` counts the library files that Lean maps, about 375 MB here: a small file with 87 MB of its own is refused at `-M400` and
   passes at `-M500`. So a cap leaves that much less for the proof.
-- No workflow runs this lane, so nothing in CI has used the new cap.
+- On a hosted runner `ewd998::six` peaked at 2,079 MB, over the old cap, and `ewd998::four` at 1,979 MB. On the Mac they took
+  1,889 and 1,760 MB with stock Lean.
 
 ## Controls
 
@@ -110,10 +112,27 @@ s.incoming[0]` (`all_graphs`) and `no skeleton for s.b` (`medium`). They need a 
 compiling again, ignoring a failure of slean, and taking slean for stock Lean. With the first, the false claim came out
 as `safe` with an audited root.
 
+## Hosted run
+
+[Run 51695196389](https://github.com/vrai-lang/vrai/actions/runs/51695196389) of `f0-proofs.yml`, on `512b3d5ac`, with stock Lean
+only. It passed, in 14 minutes:
+
+| Item | CPU s | Peak MB | Result |
+|---|---|---|---|
+| `ewd998::four` | 261 | 1,979 | safe, as the ledger says |
+| `ewd998::six`, in 4 shares | 3,458 | 2,079 | safe within its constraint, audited root. Its longest steps in a row took 487 s |
+| `toy` | 5 | 788 | both roots audited |
+| `controls` | 52 | 946 | 326 passed |
+| `mutants` | 643 | 1,384 | 5 mutants refused and replayed, 16 checks |
+| `recheck` | 13 | 758 | 7 passed, with stand-ins for slean |
+
+The assembly of `ewd998::six` imports `.olean` files from other jobs of the run, which Lean does not check again.
+
 ## Checks
 
 - Run on this branch, all passing: `prove` on the 24 targets, `weak` (2), `diagnose` (9), `edges` (25), `refines` (42),
   `constraints` (21), `recheck` (9), `../v11` `controls` (532), `pins`, `pins-test` and `p1`, and `../ledger` `check`.
-- Not run: `mutants`, `toy` and `controls` of this lane, `../v11/controls/*`, whose caps changed, `cli/exercise.py`, the corpus,
-  and anything on a hosted runner. slean was tried on macOS only.
+- Run on a hosted runner: the table above.
+- Not run: `../v11/controls/*`, whose caps changed and which `f0-proofs.yml` does not have, `cli/exercise.py` and the corpus. The
+  other 23 targets were not run on a hosted runner from this branch. slean was tried on macOS only.
 - slean is 1.12.0 (`6bf1f8ea245d`), the binary of `.codex-fleet/SLEAN_BENCHMARK.md`.
