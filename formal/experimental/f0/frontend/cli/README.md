@@ -588,8 +588,8 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   or the largest that the option takes. A replay of more is also refused for a request sent
   to `check.py` directly, for a hint, and for a certificate handed to
   `Select.certify`.
-* **Limits of a run.** A run stopped at any of several times, or at 64 or 400 MB, is unverified and names the limit. So is one whose
-  answer comes at the same moment. No process and no file is left, also after Ctrl-C, and no process if the binary is killed. With
+* **Limits of a run.** A run stopped at any of several times, at 64 MB, or at 1 GB with a model whose Lean process needs more, is
+  unverified and names the limit. So is one whose answer comes at the same moment. No process and no file is left, also after Ctrl-C, and no process if the binary is killed. With
   higher limits the same model is proved.
 * **Slots and slices.** The kernel rejects a slot that names another state, one
   past the table, a missing or extra slot and an empty list. `Verify` does not
