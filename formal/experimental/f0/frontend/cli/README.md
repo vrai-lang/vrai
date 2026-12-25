@@ -506,8 +506,8 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   fairness, a stale digest and a copy of `holdsT_of`. The binary withholds the receipt of another request, a
   lasso changed on the way, a property that is both decided and omitted, and any verdict that its engine contradicts.
 * **Cap.** A model with 2,000 states verifies, with and without a constraint, a step property or a refinement. With
-  2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
-  or the largest that the option takes. The same holds for a request sent
+  2,001 it is not replayed and has no conclusion, whether the limit is left out or is 2,001, 60,000
+  or the largest that the option takes. A replay of more is also refused for a request sent
   to `check.py` directly, for a hint, and for a certificate handed to
   `Select.certify`.
 * **Slots and slices.** The kernel rejects a slot that names another state, one

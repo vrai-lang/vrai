@@ -1,4 +1,5 @@
 """Exercise an opt-in binary and attack the boundary between the Lean phases."""
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
@@ -224,9 +225,14 @@ class Exercise:
         file, name = row["hint"].split("::")
         prover = runpy.run_path(str(HINTS / "prove.py"))
         more = prover["instance"](file, model) if name == prover["TEMPLATE"] else ""
-        source = source or entry
-        place = f"fixture_{model}_{Path(source).name}"
-        self.place(place, "\n".join([(cwd / source).read_text(), (HINTS / file).read_text(), more]))
+        source = cwd / (source or entry)
+        text = source.read_text()
+        for used in re.findall(r"^use (\w+)", text, re.M):
+            beside = source.with_name(f"{used}.spock")
+            if beside.exists() and beside.parent != self.home:
+                self.place(beside.name, beside.read_text())
+        place = f"fixture_{model}_{source.name}"
+        self.place(place, "\n".join([text, (HINTS / file).read_text(), more]))
         options = [] if row["options"] == "-" else row["options"].split()
         return check.Fixture(self.graph(place, self.home), name,
                              tuple(x for x in options if not x.startswith(("edges=", "maps=", "rank="))))
@@ -275,8 +281,9 @@ class Exercise:
         assert "scope" not in demo and said_of(demo) == ["fair"], demo
         assert run(MEANING, "divided", "assumptions-checked")["omitted"] == []
         assert run("spock/specs/ewd998_chan.spock", "trace", "unverified", CONSENT)["reason"] == "unsupported source: unknown: log"
+        # Under a lower limit the model gets an attempt instead, and what it states of its states is not inductive.
         assert run("spock/specs/lock.spock", "two_procs", "unverified", "--experimental-source-limit",
-                   "1")["reason"] == "limit: state count"
+                   "1")["reason"].startswith("no symbolic certificate: ")
         assert run(LOST, "one_proc", "unverified",
                    SPOCK_SOURCE_TIMEOUT_MS="1")["reason"] == "resource timeout"
 
@@ -722,7 +729,8 @@ run_cmd do
                 assert self.run(CAPPED, model, status, *args)["engine"] == "finite"
         for model in ("past_cap", "held_past_cap", "steady_past_cap", "mapped_past_cap"):
             for args in ((), (limit, "2001"), (limit, "60000"), (limit, str(2 ** 32 - 1))):
-                assert self.run(CAPPED, model, "unverified", *args)["reason"] == "limit: state count", (model, args)
+                # One attempt by induction is what is left, and it says why it has no proof.
+                assert self.run(CAPPED, model, "unverified", *args)["reason"].startswith("no symbolic certificate: "), (model, args)
         nodes = self.exported(CAPPED, "at_cap", limit, "60000")["certificate"]["nodes"]
         assert len(nodes) == 2000
         assert self.exported(CAPPED, "past_cap", limit, "60000") == {"large": True}
@@ -3117,11 +3125,15 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
         if names:
             known = {g.__name__: g for g in [*groups, *last]}
             groups, last = [known[n] for n in names if known[n] in groups], [known[n] for n in names if known[n] in last]
+        def whole(group: Callable[[], None]) -> None:
+            group()
+            print("group passed:", group.__name__, flush=True)
+
         with ThreadPoolExecutor(5) as pool:
-            for group in [pool.submit(g) for g in groups]:
+            for group in [pool.submit(whole, g) for g in groups]:
                 group.result()
         for group in last:
-            group()
+            whole(group)
     print("all controls passed" if not names else f"passed: {' '.join(names)}")
 
 
