@@ -614,21 +614,26 @@ class Committed(Bench):
                 g["committed"](said, history, census, runs)
 
     def test_the_check_of_a_pull_request_asks_github_nothing(self) -> None:
+        """On the committed files, whatever runs they list."""
         merge = runpy.run_path(str(HERE / "merge.py"))
         globals_ = merge["main"].__globals__
 
         def asked() -> None:
             raise AssertionError("GitHub was asked")
 
-        with tempfile.TemporaryDirectory() as directory:
-            listed = Path(directory) / "general_runs.tsv"
-            listed.write_text(f"run_id\tattempt\n{RUN}\t1\n")
-            swapped = dict(GENERAL_RUNS=listed, general=globals_["general"] | dict(GhCli=asked))
-            with mock.patch.dict(globals_, swapped), mock.patch("builtins.print"):
-                merge["main"]("check")
-                merge["main"]("due")
-                with self.assertRaisesRegex(AssertionError, "GitHub was asked"):
-                    merge["main"]("verify")
+        with mock.patch.dict(globals_, general=globals_["general"] | dict(GhCli=asked)), mock.patch("builtins.print"):
+            merge["main"]("check")
+            merge["main"]("due")
+            with self.assertRaisesRegex(AssertionError, "GitHub was asked"):
+                merge["main"]("verify")
+
+    def test_the_committed_rows_counted_from_a_run_have_its_one_commit(self) -> None:
+        rows = g["read"]((HERE / "general.tsv").read_text(), g["COLUMNS"], "general.tsv")
+        commits: dict[tuple[str, str], set[str]] = {}
+        for row in rows:
+            if row["counted"] == "yes":
+                commits.setdefault((row["run_id"], row["attempt"]), set()).add(row["commit"])
+        self.assertEqual({run: found for run, found in commits.items() if len(found) > 1}, {})
 
 
 class Real(Bench):
