@@ -1,7 +1,7 @@
 //! Inject the probability IR into a deterministic source fixture so these tests
 //! exercise the engine even without the source syntax/lowering for `random`.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Backend, Ending, Options, Outcome, Report, Seed, Value, check_on, seed};
 use spock_ir::{FnId, ProbabilityOp, Program, Property, Step, Temporal};

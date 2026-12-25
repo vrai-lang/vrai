@@ -2,7 +2,7 @@
 //! come from a brute-force search of the same model: 13 distinct states, 15 generated, depth
 //! 5, the invariant broken at depth 4, and three deadlocks there.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Value};
 use spock_ir::ActionId;

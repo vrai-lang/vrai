@@ -3,7 +3,7 @@
 //! workers, verifying exact counts, deterministic representative selection, real shortest traces,
 //! view + symmetry, view runtime errors, and view + liveness.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Report, Value};
 use spock_ir::Program;

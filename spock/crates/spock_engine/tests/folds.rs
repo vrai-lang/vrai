@@ -3,7 +3,7 @@
 //! reads nothing but its own binders and constants is worked out once, when compiling. Each
 //! gives the value, and the error, the set it no longer builds gave, on both backends.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Backend, Options, Outcome, Report, check_on};
 

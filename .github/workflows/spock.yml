@@ -123,7 +123,7 @@ jobs:
         if: matrix.shard == 0 && steps.select.outputs.engine_extra == 'true'
         working-directory: spock
         run: |
-          forge test --locked -p spock_engine --test trace_logs -- --nocapture
+          forge test --locked -p spock_engine --test it trace_logs:: -- --nocapture
           forge test --locked -p spock_engine --example multilog_stats -- --nocapture
       - name: Check guarded map reads and checked integer arithmetic
         if: matrix.shard == 0 && steps.select.outputs.smt == 'true'

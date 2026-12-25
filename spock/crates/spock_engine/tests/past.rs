@@ -1,6 +1,6 @@
 //! Source-to-engine checks for `always` of a pure-past formula.
 
-mod common;
+use crate::common;
 
 use common::load;
 use spock_engine::{Backend, Ending, Options, Outcome, Report, Value, check_on, trace};

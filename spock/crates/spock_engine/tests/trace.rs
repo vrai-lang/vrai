@@ -3,7 +3,7 @@
 //! worked out by hand, from the specs' text, or by a brute-force search over a model written
 //! in Rust, which shares no code with the engine.
 
-mod common;
+use crate::common;
 
 use common::*;
 use spock_engine::{

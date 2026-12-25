@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use spock_engine::{Backend, Options, Outcome, Report, Value, check_on, trace};
 use spock_ir::{Event, Program, Seen};

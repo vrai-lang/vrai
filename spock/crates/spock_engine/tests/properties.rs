@@ -5,7 +5,7 @@
 //! give the report the invariant or step property it stands for gives, under the property's
 //! name. The counts are by hand: `x` counts up from its initial values to 4.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Ending, Outcome, Report, Value};
 

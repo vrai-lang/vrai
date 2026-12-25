@@ -10,9 +10,9 @@
 //! Machine code pushes a word itself while its builder has room, and calls the function the
 //! VM's loop runs otherwise, so both are checked. A debug build takes seconds to loop 2^24
 //! times on the VM, or to sort as many words, so those tests are ignored in one:
-//! `cargo gc test --release -p spock_engine --test build_limit` runs them all.
+//! `cargo gc test --release -p spock_engine --test it build_limit::` runs them all.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Backend, Options, Outcome, Report, check_on};
 

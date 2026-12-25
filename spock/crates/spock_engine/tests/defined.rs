@@ -6,7 +6,7 @@
 //!
 //! No spec writes it, so each test wraps the body of each function named `defined_*` in it.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Backend, ErrorKind, Options, Outcome, Report, check_on};
 use spock_ir::{Builtin, Expr, ExprKind, Program};

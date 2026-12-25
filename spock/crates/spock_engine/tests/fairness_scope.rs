@@ -1,7 +1,7 @@
 //! #319, RFD0006. Renaming a fairness action's state parameter must preserve
 //! which steps count as changing the current state.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Backend, Options, Outcome, Value, check_on};
 

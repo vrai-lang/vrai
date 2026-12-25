@@ -1,7 +1,7 @@
 //! `terminal = State::is_done;` (RFD0001): a state without successors where the predicate
 //! holds is not a deadlock, and stutters forever under liveness.
 
-mod common;
+use crate::common;
 
 use common::{check_both, load};
 use spock_engine::{Ending, Outcome, Value};

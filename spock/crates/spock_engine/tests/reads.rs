@@ -3,7 +3,7 @@
 //! code can, while other fields change on other steps, so a field missed from what a
 //! predicate reads would let the violation through. Every count is by hand.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Report};
 

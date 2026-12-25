@@ -3,7 +3,7 @@
 //! through: not the first one `next` called, and not an action called on a state another
 //! made, whose step is the other's.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, State, Value};
 use spock_ir::{ActionId, Program};
