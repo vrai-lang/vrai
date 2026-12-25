@@ -1,7 +1,6 @@
-"""Controls of the receipts: what must miss, what must be refused, and what a group does at the memory limit.
+"""Controls of the receipts: what must miss, what must fail, and what a group does at the memory limit.
 
 Real Lean and the real `Model` of prove.py, over a library with one small checker instead of this lane's.
-Only GitHub's signature has a double, because a run on main has to make a real one.
 """
 import functools
 import json
@@ -68,12 +67,12 @@ class ReceiptControls(unittest.TestCase):
         shutil.rmtree(cls.root)
 
     @classmethod
-    def library(cls, name: str, text: str, lean: Path = LEAN, trust: str = "off") -> Path:
+    def library(cls, name: str, text: str, lean: Path = LEAN) -> Path:
         source = cls.root / f"{name}-src"
         source.mkdir()
         (source / "Checker.lean").write_text(text)
         cache_build.build_layer(out=cls.root / name, layer="base", lean=lean, goals=["Checker"], verbose=False,
-                                extra_dirs=[str(source)], cache_dir=cls.root / f"{name}-cache", trust=Trust(trust))
+                                extra_dirs=[str(source)], cache_dir=cls.root / f"{name}-cache", trust=Trust("off"))
         return cls.root / name
 
     def setUp(self) -> None:
@@ -161,79 +160,30 @@ class ReceiptControls(unittest.TestCase):
         with self.assertRaisesRegex(CacheError, "which has no key"):
             model.module("Stray", "import Nowhere\n")
 
-    def test_merge_refuses_a_receipt_that_main_did_not_write(self) -> None:
-        fresh = self.library("fresh", CHECKER, trust="fresh")
-        with self.assertRaisesRegex(CacheError, "does not do for merge"):
-            self.prove(Trust("merge"), build=self.library("lane", CHECKER, trust="lane"))
-        self.prove(build=fresh)
-        foreign = Trust("merge", {"0" * 64: "0" * 64})
-        model, how = self.prove(foreign, build=fresh)
-        self.assertEqual(how, self.ALL_PROVED)
-        self.assertEqual(model.receipts.refused, ["Step0", "Proof"])
-
-    def test_merge_refuses_a_forged_receipt_and_takes_a_vouched_one(self) -> None:
-        fresh = self.library("fresh2", CHECKER, trust="fresh")
-        self.prove(Trust("fresh"), build=fresh)
-        manifest = self.work / "manifest.json"
-        cache_build.write_manifest(self.cache, manifest)
-        vouched = cache_build.merge_trust(manifest, attested=lambda path: None)
-        self.assertEqual(self.prove(vouched, build=fresh)[1], self.ALL_REUSED)
-        # Another .olean under the right key, with metadata that agrees. A lane takes it, a merge must not.
+    def test_a_damaged_receipt_is_an_error(self) -> None:
+        self.prove()
         key = next(k for k, meta in self.entries().items() if meta["module"] == "Step0")
-        entry = self.cache / key
-        olean = (entry / "module.olean").read_bytes() + b"x"
-        (entry / "module.olean").write_bytes(olean)
+        with (self.cache / key / "module.olean").open("ab") as f:
+            f.write(b"x")
         with self.assertRaisesRegex(CacheError, "digest mismatch"):
-            self.prove(build=fresh)
-        meta = json.loads((entry / "meta.json").read_text())
-        meta["olean_sha256"] = cache_build.sha256_file(entry / "module.olean")
-        (entry / "meta.json").write_text(json.dumps(meta))
-        self.assertEqual(self.prove(build=fresh)[1]["Step0"], "reused")
-        model, how = self.prove(vouched, build=fresh)
-        self.assertEqual((how["Step0"], model.receipts.refused), ("proved", ["Step0"]))
-        with self.assertRaisesRegex(CacheError, "is not what this run built"):
-            self.prove(Trust("fresh"), build=fresh)
+            self.prove()
 
-    def test_a_merge_build_takes_only_vouched_library_modules(self) -> None:
-        def built(name: str, trust: Trust) -> cache_build.BuildSummary:
-            return cache_build.build_layer(out=self.work / name, layer="base", lean=LEAN, goals=["Checker"], trust=trust,
-                                           extra_dirs=[str(self.root / "build-src")], cache_dir=self.cache, verbose=False)
-
-        self.assertEqual(built("one", Trust("lane")).misses, 1)
-        foreign = built("two", Trust("merge"))
-        self.assertEqual((foreign.hits, foreign.misses, foreign.refused), (0, 1, 1))
-        manifest = self.work / "manifest.json"
-        self.assertEqual(cache_build.write_manifest(self.cache, manifest), 1)
-        vouched = cache_build.merge_trust(manifest, attested=lambda path: None)
-        self.assertEqual(built("three", vouched).hits, 1)
-
-    @unittest.skipUnless(shutil.which("gh"), "needs gh")
-    def test_a_manifest_without_provenance_is_refused(self) -> None:
-        manifest = self.work / "manifest.json"
-        manifest.write_text(json.dumps(dict(schema=cache_build.CACHE_SCHEMA, entries={})))
-        with self.assertRaisesRegex(CacheError, "no provenance"):
-            cache_build.merge_trust(manifest)
-
-    def test_fresh_and_off_read_nothing(self) -> None:
+    def test_off_reads_nothing(self) -> None:
         self.prove()
         self.assertEqual(self.prove(Trust("off"))[1], self.ALL_PROVED)
-        fresh = self.library("fresh3", CHECKER, trust="fresh")
-        self.assertEqual(self.prove(Trust("fresh"), build=fresh)[1], self.ALL_PROVED)
 
-    def test_ci_must_ask_for_trust(self) -> None:
-        old = {k: os.environ.pop(k, None) for k in ("CI", "RECEIPTS", "RECEIPTS_MANIFEST")}
-        try:
+    def test_ci_reuses_nothing_unless_it_asks(self) -> None:
+        with mock.patch.dict(os.environ):
+            os.environ.pop("CI", None)
+            os.environ.pop("RECEIPTS", None)
             self.assertEqual(prove.asked_trust().mode, "lane")
             os.environ["CI"] = "true"
             self.assertEqual(prove.asked_trust().mode, "off")
+            os.environ["RECEIPTS"] = "lane"
+            self.assertEqual(prove.asked_trust().mode, "lane")
             os.environ["RECEIPTS"] = "merge"
-            with self.assertRaisesRegex(CacheError, "needs the manifest"):
+            with self.assertRaisesRegex(CacheError, "use lane or off"):
                 prove.asked_trust()
-        finally:
-            for k, v in old.items():
-                os.environ.pop(k, None)
-                if v is not None:
-                    os.environ[k] = v
 
     def test_a_group_at_the_memory_limit_goes_piece_by_piece(self) -> None:
         claims = [f"known (big% 16 {n})" for n in range(6)]

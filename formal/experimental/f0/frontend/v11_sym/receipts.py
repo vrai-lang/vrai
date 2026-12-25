@@ -5,19 +5,16 @@ the whole toolchain, the files that the module reads, and the keys of everything
 sources of the checker. Lean runs in a directory that holds only what is in the key, so an input that the key
 leaves out is an error and not a stale proof.
 
-Lean does not check an imported .olean again, so a receipt is worth what its writer is worth. RECEIPTS says which
-ones count:
+Lean does not check an imported .olean again, so a receipt is worth what its writer is worth: it is feedback and
+no evidence for a merge. RECEIPTS says whether they are used:
 
-    lane   any that is intact, and write new ones. The default, for feedback only
-    merge  only those in RECEIPTS_MANIFEST, which must have GitHub's provenance of the receipts run on main
-    fresh  none, and write them all. The nightly run on main
+    lane   take any that is intact, and write new ones. The default outside CI
     off    none, and write none. The default in CI
 """
 import os
 import re
 import shutil
 import sys
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,9 +26,8 @@ READS = re.compile(r'"([^"\n]*\.json)"')
 
 
 def asked_trust() -> Trust:
-    """What the environment asks for. A run in CI must ask, so that lane trust never decides a merge by default."""
-    mode = os.environ.get("RECEIPTS") or ("off" if os.environ.get("CI") else "lane")
-    return cache_build.named_trust(mode, os.environ.get("RECEIPTS_MANIFEST"))
+    """What the environment asks for. A run in CI reuses nothing unless it asks."""
+    return Trust(os.environ.get("RECEIPTS") or ("off" if os.environ.get("CI") else "lane"))
 
 
 @dataclass(frozen=True)
@@ -64,11 +60,9 @@ class Receipts:
 
     def __init__(self, build: Path, lean: Path, trust: Trust, cache: Path = cache_build.DEFAULT_CACHE_DIR) -> None:
         self.trust, self.cache = trust, cache
-        self.compiler = cache_build.toolchain_sha256(lean, cache if trust.mode == "lane" else None)
-        self.library = cache_build.sealed_keys(build, self.compiler, trust)
+        self.compiler = cache_build.toolchain_sha256(lean, cache if trust.reuses else None)
+        self.library = cache_build.sealed_keys(build, self.compiler)
         self.toolchain = lean.parent.parent / "lib/lean"
-        self.refused: list[str] = []
-        self.lock = threading.Lock()
 
     def plan(self, directory: Path, name: str, flags: list[str], made: dict[str, Plan]) -> Plan:
         """Find everything that DIRECTORY/NAME.lean depends on. MADE are the generated modules so far."""
@@ -92,16 +86,11 @@ class Receipts:
         return Plan(name, key, source, digest, flags, deps, inputs, frozenset(needs))
 
     def find(self, plan: Plan) -> Found | None:
-        """The receipt of this plan, if there is one that this run may trust."""
+        """The receipt of this plan, if there is one and this run reuses."""
         entry = self.cache / plan.key
-        if not self.trust.reads or not (entry.exists() or entry.is_symlink()):
+        if not self.trust.reuses or not (entry.exists() or entry.is_symlink()):
             return None
         olean = cache_build.verify_cache_entry(entry, expected_key=plan.key, **plan.facts(self.compiler))
-        if not self.trust.admits(plan.key, olean):
-            with self.lock:
-                self.refused.append(plan.name)
-            print(f"refused the receipt of {plan.name}: no run on main vouches for it", flush=True)
-            return None
         cost = cache_build.json.loads((entry / "meta.json").read_text())["cost"]
         return Found(entry / "module.olean", olean, cost["cpu_s"], cost["peak_mb"])
 
@@ -114,11 +103,11 @@ class Receipts:
         return stage
 
     def save(self, plan: Plan, olean: Path, cpu_s: float, peak_mb: float) -> None:
-        if self.trust.writes:
+        if self.trust.reuses:
             cache_build.store_cache_entry(
                 self.cache, key=plan.key, source_path=plan.source, olean_path=olean,
                 olean_sha256=cache_build.sha256_file(olean), cost=dict(cpu_s=round(cpu_s, 2), peak_mb=round(peak_mb)),
-                same=self.trust.mode == "fresh", **plan.facts(self.compiler))
+                **plan.facts(self.compiler))
 
 
 def take(found: Found, target: Path) -> None:

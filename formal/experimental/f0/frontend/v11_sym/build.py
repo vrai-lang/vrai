@@ -2,7 +2,7 @@
 
     python3 -B build.py BUILD LEAN
 
-BUILD must not exist yet. RECEIPTS and RECEIPTS_MANIFEST choose what the cache is trusted for, as in `receipts.py`.
+BUILD must not exist yet. RECEIPTS says whether the cache is used, as in `receipts.py`.
 """
 import sys
 from pathlib import Path
