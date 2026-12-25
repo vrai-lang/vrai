@@ -348,21 +348,53 @@ pub fn subst_expr(expr: &Expr, bindings: &HashMap<String, Expr>) -> Expr {
     for v in bindings.values() {
         free_idents(v, &mut rhs_frees);
     }
-    subst_expr_inner(expr, bindings, &rhs_frees)
+    let mut written = Written { expr, bindings, text: None };
+    subst_expr_inner(expr, bindings, &rhs_frees, &mut written)
+}
+
+/// What [`subst_expr`] puts in the name of a binder it renames. No definition, constant or variable
+/// has it (a module with one is refused), so the new name cannot be read as one of those, even one
+/// the expression never mentions.
+pub(crate) const RENAMED_MARK: &str = "__sub";
+
+/// Every name written in the expression or in a replacement. A renamed binder takes none of them,
+/// so it cannot capture one.
+struct Written<'a> {
+    expr: &'a Expr,
+    bindings: &'a HashMap<String, Expr>,
+    /// Both, printed when a first name is needed, then each name handed out.
+    text: Option<String>,
+}
+
+impl Written<'_> {
+    /// `name` and [`RENAMED_MARK`], lengthened until the result is written nowhere.
+    fn fresh(&mut self, name: &str) -> String {
+        let text = self.text.get_or_insert_with(|| format!("{:?}{:?}", self.expr, self.bindings));
+        let mut fresh = format!("{name}{RENAMED_MARK}");
+        while text.contains(&format!("{fresh:?}")) {
+            fresh.push('_');
+        }
+        text.push_str(&format!("{fresh:?}"));
+        fresh
+    }
 }
 
 fn alpha_rename_pat(
     pat: &BoundPat,
     inner: &mut HashMap<String, Expr>,
     rhs_frees: &HashSet<String>,
+    written: &mut Written,
     sp: Span,
 ) -> BoundPat {
     match pat {
         BoundPat::Ident(n) => {
-            let mut names = alpha_rename_names(std::slice::from_ref(n), inner, rhs_frees, sp);
+            let mut names =
+                alpha_rename_names(std::slice::from_ref(n), inner, rhs_frees, written, sp);
             BoundPat::Ident(names.pop().unwrap_or_else(|| n.clone()))
         }
-        BoundPat::Tuple(ps) => BoundPat::Tuple(alpha_rename_names(ps, inner, rhs_frees, sp)),
+        BoundPat::Tuple(ps) => {
+            BoundPat::Tuple(alpha_rename_names(ps, inner, rhs_frees, written, sp))
+        }
     }
 }
 
@@ -371,16 +403,14 @@ fn alpha_rename_names(
     names: &[String],
     inner: &mut HashMap<String, Expr>,
     rhs_frees: &HashSet<String>,
+    written: &mut Written,
     sp: Span,
 ) -> Vec<String> {
     names
         .iter()
         .map(|name| {
             if rhs_frees.contains(name) {
-                let mut fresh = format!("{name}_a");
-                while rhs_frees.contains(&fresh) || inner.contains_key(&fresh) {
-                    fresh.push('_');
-                }
+                let fresh = written.fresh(name);
                 inner.insert(name.clone(), Expr::new(ExprKind::Ident(fresh.clone()), sp));
                 fresh
             } else {
@@ -404,6 +434,7 @@ fn subst_expr_inner(
     expr: &Expr,
     bindings: &HashMap<String, Expr>,
     rhs_frees: &HashSet<String>,
+    written: &mut Written,
 ) -> Expr {
     let sp = expr.span;
     let kind = match &expr.kind {
@@ -414,44 +445,47 @@ fn subst_expr_inner(
             ExprKind::Ident(n.clone())
         }
         ExprKind::Prefix(op, e) => {
-            ExprKind::Prefix(*op, Box::new(subst_expr_inner(e, bindings, rhs_frees)))
+            ExprKind::Prefix(*op, Box::new(subst_expr_inner(e, bindings, rhs_frees, written)))
         }
         ExprKind::Postfix(op, e) => {
-            ExprKind::Postfix(*op, Box::new(subst_expr_inner(e, bindings, rhs_frees)))
+            ExprKind::Postfix(*op, Box::new(subst_expr_inner(e, bindings, rhs_frees, written)))
         }
         ExprKind::Infix(op, a, b) => ExprKind::Infix(
             op.clone(),
-            Box::new(subst_expr_inner(a, bindings, rhs_frees)),
-            Box::new(subst_expr_inner(b, bindings, rhs_frees)),
+            Box::new(subst_expr_inner(a, bindings, rhs_frees, written)),
+            Box::new(subst_expr_inner(b, bindings, rhs_frees, written)),
         ),
         ExprKind::ConjList(xs) => ExprKind::ConjList(
-            xs.iter().map(|x| subst_expr_inner(x, bindings, rhs_frees)).collect(),
+            xs.iter().map(|x| subst_expr_inner(x, bindings, rhs_frees, written)).collect(),
         ),
         ExprKind::DisjList(xs) => ExprKind::DisjList(
-            xs.iter().map(|x| subst_expr_inner(x, bindings, rhs_frees)).collect(),
+            xs.iter().map(|x| subst_expr_inner(x, bindings, rhs_frees, written)).collect(),
         ),
         ExprKind::Apply { callee, args } => ExprKind::Apply {
-            callee: Box::new(subst_expr_inner(callee, bindings, rhs_frees)),
-            args: args.iter().map(|a| subst_expr_inner(a, bindings, rhs_frees)).collect(),
+            callee: Box::new(subst_expr_inner(callee, bindings, rhs_frees, written)),
+            args: args.iter().map(|a| subst_expr_inner(a, bindings, rhs_frees, written)).collect(),
         },
-        ExprKind::SetLit(xs) => {
-            ExprKind::SetLit(xs.iter().map(|x| subst_expr_inner(x, bindings, rhs_frees)).collect())
-        }
+        ExprKind::SetLit(xs) => ExprKind::SetLit(
+            xs.iter().map(|x| subst_expr_inner(x, bindings, rhs_frees, written)).collect(),
+        ),
         ExprKind::TupleLit(xs) => ExprKind::TupleLit(
-            xs.iter().map(|x| subst_expr_inner(x, bindings, rhs_frees)).collect(),
+            xs.iter().map(|x| subst_expr_inner(x, bindings, rhs_frees, written)).collect(),
         ),
         ExprKind::RecordLit(fs) => ExprKind::RecordLit(
-            fs.iter().map(|(k, v)| (k.clone(), subst_expr_inner(v, bindings, rhs_frees))).collect(),
+            fs.iter()
+                .map(|(k, v)| (k.clone(), subst_expr_inner(v, bindings, rhs_frees, written)))
+                .collect(),
         ),
-        ExprKind::FieldAccess(b, f) => {
-            ExprKind::FieldAccess(Box::new(subst_expr_inner(b, bindings, rhs_frees)), f.clone())
-        }
+        ExprKind::FieldAccess(b, f) => ExprKind::FieldAccess(
+            Box::new(subst_expr_inner(b, bindings, rhs_frees, written)),
+            f.clone(),
+        ),
         ExprKind::FuncApply { base, args } => ExprKind::FuncApply {
-            base: Box::new(subst_expr_inner(base, bindings, rhs_frees)),
-            args: args.iter().map(|a| subst_expr_inner(a, bindings, rhs_frees)).collect(),
+            base: Box::new(subst_expr_inner(base, bindings, rhs_frees, written)),
+            args: args.iter().map(|a| subst_expr_inner(a, bindings, rhs_frees, written)).collect(),
         },
         ExprKind::Except { base, updates } => ExprKind::Except {
-            base: Box::new(subst_expr_inner(base, bindings, rhs_frees)),
+            base: Box::new(subst_expr_inner(base, bindings, rhs_frees, written)),
             updates: updates
                 .iter()
                 .map(|u| ExceptUpdate {
@@ -461,20 +495,20 @@ fn subst_expr_inner(
                         .map(|s| match s {
                             ExceptStep::Index(args) => ExceptStep::Index(
                                 args.iter()
-                                    .map(|a| subst_expr_inner(a, bindings, rhs_frees))
+                                    .map(|a| subst_expr_inner(a, bindings, rhs_frees, written))
                                     .collect(),
                             ),
                             ExceptStep::Field(f) => ExceptStep::Field(f.clone()),
                         })
                         .collect(),
-                    value: subst_expr_inner(&u.value, bindings, rhs_frees),
+                    value: subst_expr_inner(&u.value, bindings, rhs_frees, written),
                 })
                 .collect(),
         },
         ExprKind::If { cond, then_br, else_br } => ExprKind::If {
-            cond: Box::new(subst_expr_inner(cond, bindings, rhs_frees)),
-            then_br: Box::new(subst_expr_inner(then_br, bindings, rhs_frees)),
-            else_br: Box::new(subst_expr_inner(else_br, bindings, rhs_frees)),
+            cond: Box::new(subst_expr_inner(cond, bindings, rhs_frees, written)),
+            then_br: Box::new(subst_expr_inner(then_br, bindings, rhs_frees, written)),
+            else_br: Box::new(subst_expr_inner(else_br, bindings, rhs_frees, written)),
         },
         ExprKind::Quant { kind, bounds, body } => {
             let mut inner = bindings.clone();
@@ -482,11 +516,11 @@ fn subst_expr_inner(
             let new_bounds = bounds
                 .iter()
                 .map(|b| {
-                    let dom = subst_expr_inner(&b.domain, &inner, &inner_frees);
+                    let dom = subst_expr_inner(&b.domain, &inner, &inner_frees, written);
                     let pats = b
                         .pats
                         .iter()
-                        .map(|p| alpha_rename_pat(p, &mut inner, &inner_frees, sp))
+                        .map(|p| alpha_rename_pat(p, &mut inner, &inner_frees, written, sp))
                         .collect();
                     for v in inner.values() {
                         free_idents(v, &mut inner_frees);
@@ -497,7 +531,7 @@ fn subst_expr_inner(
             ExprKind::Quant {
                 kind: *kind,
                 bounds: new_bounds,
-                body: Box::new(subst_expr_inner(body, &inner, &inner_frees)),
+                body: Box::new(subst_expr_inner(body, &inner, &inner_frees, written)),
             }
         }
         ExprKind::Let { defs, body } => {
@@ -509,16 +543,19 @@ fn subst_expr_inner(
                     let mut nd = d.clone();
                     let mut inside = inner.clone();
                     let names: Vec<String> = d.params.iter().map(|p| p.name.clone()).collect();
-                    let names = alpha_rename_names(&names, &mut inside, &inner_frees, d.span);
+                    let names =
+                        alpha_rename_names(&names, &mut inside, &inner_frees, written, d.span);
                     for (param, name) in nd.params.iter_mut().zip(names) {
                         param.name = name;
                     }
-                    nd.body = subst_expr_inner(&d.body, &inside, &free_with(&inside, &inner_frees));
+                    nd.body = subst_expr_inner(
+                        &d.body,
+                        &inside,
+                        &free_with(&inside, &inner_frees),
+                        written,
+                    );
                     if inner_frees.contains(&d.name) {
-                        let mut fresh = format!("{}_", d.name);
-                        while inner_frees.contains(&fresh) || inner.contains_key(&fresh) {
-                            fresh.push('_');
-                        }
+                        let fresh = written.fresh(&d.name);
                         inner.insert(
                             d.name.clone(),
                             Expr::new(ExprKind::Ident(fresh.clone()), d.span),
@@ -533,24 +570,24 @@ fn subst_expr_inner(
                 .collect();
             ExprKind::Let {
                 defs: new_defs,
-                body: Box::new(subst_expr_inner(body, &inner, &inner_frees)),
+                body: Box::new(subst_expr_inner(body, &inner, &inner_frees, written)),
             }
         }
         ExprKind::SetFilter { bound, filter } => {
             let mut inner = bindings.clone();
             let mut inner_frees = rhs_frees.clone();
-            let dom = subst_expr_inner(&bound.domain, &inner, &inner_frees);
+            let dom = subst_expr_inner(&bound.domain, &inner, &inner_frees, written);
             let pats = bound
                 .pats
                 .iter()
-                .map(|p| alpha_rename_pat(p, &mut inner, &inner_frees, sp))
+                .map(|p| alpha_rename_pat(p, &mut inner, &inner_frees, written, sp))
                 .collect();
             for v in inner.values() {
                 free_idents(v, &mut inner_frees);
             }
             ExprKind::SetFilter {
                 bound: Box::new(QuantBound { pats, domain: dom }),
-                filter: Box::new(subst_expr_inner(filter, &inner, &inner_frees)),
+                filter: Box::new(subst_expr_inner(filter, &inner, &inner_frees, written)),
             }
         }
         ExprKind::SetMap { expr: e, bounds } => {
@@ -559,11 +596,11 @@ fn subst_expr_inner(
             let new_bounds = bounds
                 .iter()
                 .map(|b| {
-                    let dom = subst_expr_inner(&b.domain, &inner, &inner_frees);
+                    let dom = subst_expr_inner(&b.domain, &inner, &inner_frees, written);
                     let pats = b
                         .pats
                         .iter()
-                        .map(|p| alpha_rename_pat(p, &mut inner, &inner_frees, sp))
+                        .map(|p| alpha_rename_pat(p, &mut inner, &inner_frees, written, sp))
                         .collect();
                     for v in inner.values() {
                         free_idents(v, &mut inner_frees);
@@ -572,7 +609,7 @@ fn subst_expr_inner(
                 })
                 .collect();
             ExprKind::SetMap {
-                expr: Box::new(subst_expr_inner(e, &inner, &inner_frees)),
+                expr: Box::new(subst_expr_inner(e, &inner, &inner_frees, written)),
                 bounds: new_bounds,
             }
         }
@@ -582,11 +619,11 @@ fn subst_expr_inner(
             let new_bounds = bounds
                 .iter()
                 .map(|b| {
-                    let dom = subst_expr_inner(&b.domain, &inner, &inner_frees);
+                    let dom = subst_expr_inner(&b.domain, &inner, &inner_frees, written);
                     let pats = b
                         .pats
                         .iter()
-                        .map(|p| alpha_rename_pat(p, &mut inner, &inner_frees, sp))
+                        .map(|p| alpha_rename_pat(p, &mut inner, &inner_frees, written, sp))
                         .collect();
                     for v in inner.values() {
                         free_idents(v, &mut inner_frees);
@@ -596,63 +633,70 @@ fn subst_expr_inner(
                 .collect();
             ExprKind::FuncLit {
                 bounds: new_bounds,
-                body: Box::new(subst_expr_inner(body, &inner, &inner_frees)),
+                body: Box::new(subst_expr_inner(body, &inner, &inner_frees, written)),
             }
         }
         ExprKind::FuncSet { domain, codomain } => ExprKind::FuncSet {
-            domain: Box::new(subst_expr_inner(domain, bindings, rhs_frees)),
-            codomain: Box::new(subst_expr_inner(codomain, bindings, rhs_frees)),
+            domain: Box::new(subst_expr_inner(domain, bindings, rhs_frees, written)),
+            codomain: Box::new(subst_expr_inner(codomain, bindings, rhs_frees, written)),
         },
         ExprKind::RecordSet(fs) => ExprKind::RecordSet(
-            fs.iter().map(|(k, v)| (k.clone(), subst_expr_inner(v, bindings, rhs_frees))).collect(),
+            fs.iter()
+                .map(|(k, v)| (k.clone(), subst_expr_inner(v, bindings, rhs_frees, written)))
+                .collect(),
         ),
         ExprKind::Case { arms, other } => ExprKind::Case {
             arms: arms
                 .iter()
                 .map(|(g, v)| {
                     (
-                        subst_expr_inner(g, bindings, rhs_frees),
-                        subst_expr_inner(v, bindings, rhs_frees),
+                        subst_expr_inner(g, bindings, rhs_frees, written),
+                        subst_expr_inner(v, bindings, rhs_frees, written),
                     )
                 })
                 .collect(),
-            other: other.as_ref().map(|o| Box::new(subst_expr_inner(o, bindings, rhs_frees))),
+            other: other
+                .as_ref()
+                .map(|o| Box::new(subst_expr_inner(o, bindings, rhs_frees, written))),
         },
         ExprKind::Choose { pat, domain, body } => {
             let mut inner = bindings.clone();
             let mut inner_frees = rhs_frees.clone();
-            let new_dom =
-                domain.as_ref().map(|d| Box::new(subst_expr_inner(d, &inner, &inner_frees)));
-            let new_pat = alpha_rename_pat(pat, &mut inner, &inner_frees, sp);
+            let new_dom = domain
+                .as_ref()
+                .map(|d| Box::new(subst_expr_inner(d, &inner, &inner_frees, written)));
+            let new_pat = alpha_rename_pat(pat, &mut inner, &inner_frees, written, sp);
             for v in inner.values() {
                 free_idents(v, &mut inner_frees);
             }
             ExprKind::Choose {
                 pat: new_pat,
                 domain: new_dom,
-                body: Box::new(subst_expr_inner(body, &inner, &inner_frees)),
+                body: Box::new(subst_expr_inner(body, &inner, &inner_frees, written)),
             }
         }
         ExprKind::UnboundedQuant { kind, vars, body } => {
             let mut inner = bindings.clone();
-            let vars = alpha_rename_names(vars, &mut inner, rhs_frees, sp);
-            let body = Box::new(subst_expr_inner(body, &inner, &free_with(&inner, rhs_frees)));
+            let vars = alpha_rename_names(vars, &mut inner, rhs_frees, written, sp);
+            let body =
+                Box::new(subst_expr_inner(body, &inner, &free_with(&inner, rhs_frees), written));
             ExprKind::UnboundedQuant { kind: *kind, vars, body }
         }
         ExprKind::Stutter { no_stutter, action, vars } => ExprKind::Stutter {
             no_stutter: *no_stutter,
-            action: Box::new(subst_expr_inner(action, bindings, rhs_frees)),
-            vars: Box::new(subst_expr_inner(vars, bindings, rhs_frees)),
+            action: Box::new(subst_expr_inner(action, bindings, rhs_frees, written)),
+            vars: Box::new(subst_expr_inner(vars, bindings, rhs_frees, written)),
         },
         ExprKind::Fairness { strong, vars, action } => ExprKind::Fairness {
             strong: *strong,
-            vars: Box::new(subst_expr_inner(vars, bindings, rhs_frees)),
-            action: Box::new(subst_expr_inner(action, bindings, rhs_frees)),
+            vars: Box::new(subst_expr_inner(vars, bindings, rhs_frees, written)),
+            action: Box::new(subst_expr_inner(action, bindings, rhs_frees, written)),
         },
         ExprKind::Lambda { params, body } => {
             let mut inner = bindings.clone();
-            let params = alpha_rename_names(params, &mut inner, rhs_frees, sp);
-            let body = Box::new(subst_expr_inner(body, &inner, &free_with(&inner, rhs_frees)));
+            let params = alpha_rename_names(params, &mut inner, rhs_frees, written, sp);
+            let body =
+                Box::new(subst_expr_inner(body, &inner, &free_with(&inner, rhs_frees), written));
             ExprKind::Lambda { params, body }
         }
         other => other.clone(),

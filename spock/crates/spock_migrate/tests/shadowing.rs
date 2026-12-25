@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use spock_engine::{Options, Outcome, check};
-use spock_migrate::{MigrateOptions, MigrateResult, migrate_file};
+use spock_migrate::{MigrateOptions, MigrateResult, migrate_file, migrate_str};
 
 const CFG: &str = "INIT Init\nNEXT Next\nINVARIANT Inv\n";
 
@@ -172,4 +172,54 @@ Next == (\E y \in {1} : z = 0 /\ Keep(y) /\ z' = y) \/ UNCHANGED <<x, z>>
 Inv == Len(x) # 1"#;
     let modules = [("Base", base.to_string()), ("Argument", top.to_string())];
     assert_violated(migrated_modules("Argument", &modules));
+}
+
+#[test]
+fn a_binder_renamed_while_unfolding_an_action_captures_no_variable() {
+    let base = r#"EXTENDS Naturals, Sequences
+VARIABLES x, y_a, z
+Keep(v) == x' = IF v = 1 THEN SelectSeq(Append(Append(x, 1), 2), LAMBDA y : y = y_a) ELSE <<>>"#;
+    let top = r#"EXTENDS Base
+Init == x = <<>> /\ y_a = 2 /\ z = 0
+Next == (\E y \in {1} : z = 0 /\ Keep(y) /\ z' = y /\ UNCHANGED y_a) \/ UNCHANGED <<x, y_a, z>>
+Inv == Len(x) # 1"#;
+    let modules = [("Base", base.to_string()), ("LambdaYa", top.to_string())];
+    assert_violated(migrated_modules("LambdaYa", &modules));
+}
+
+#[test]
+fn a_binder_renamed_while_unfolding_an_action_captures_no_other_binder() {
+    let base = r#"EXTENDS Naturals
+VARIABLES x, z
+Keep(v) == x' = IF \E y, y_a \in {v, 2} : y < y_a THEN 1 ELSE 0"#;
+    let top = r#"EXTENDS Base
+Init == x = 0 /\ z = 0
+Next == (\E y \in {1} : z = 0 /\ Keep(y) /\ z' = y) \/ UNCHANGED <<x, z>>
+Inv == x # 1"#;
+    let modules = [("Base", base.to_string()), ("Siblings", top.to_string())];
+    assert_violated(migrated_modules("Siblings", &modules));
+}
+
+#[test]
+fn a_binder_renamed_while_unfolding_an_action_is_not_read_as_a_definition() {
+    // `Keep` never mentions `y_a`, a record set that another module could define.
+    let base = r#"EXTENDS Naturals
+VARIABLES x, z, msg
+y_a == [type : {"b"}, w : {5}]
+Keep(v) == x' = IF \A y \in {{[type |-> "a", w |-> v]}} : msg \notin y THEN 1 ELSE 0"#;
+    let top = r#"EXTENDS Base
+Init == x = 0 /\ z = 0 /\ msg = [type |-> "a", w |-> 1]
+Next == (\E y \in {1} : z = 0 /\ Keep(y) /\ z' = y /\ UNCHANGED msg) \/ UNCHANGED <<x, z, msg>>
+Inv == z = 0 \/ x # 0"#;
+    let modules = [("Base", base.to_string()), ("Unmentioned", top.to_string())];
+    assert_violated(migrated_modules("Unmentioned", &modules));
+}
+
+#[test]
+fn a_definition_may_not_have_a_name_that_unfolding_makes_up() {
+    let spec = "---- MODULE Reserved ----\nVARIABLE x\ny__sub == 1\nInit == x = y__sub\n\
+                Next == UNCHANGED x\n====\n";
+    let refused = migrate_str(spec, None, &MigrateOptions::default()).map(|res| res.code);
+    let why = refused.expect_err("the name is reserved");
+    assert!(why.contains("`y__sub`"), "{why}");
 }
