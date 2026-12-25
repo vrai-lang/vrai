@@ -48,6 +48,30 @@ class Refused(unittest.TestCase):
                 row = merged(key, CLAIMS[key])
                 self.assertEqual((row["outcome"], row["cli"]), ("refused", CLAIMS[key]["result"]["status"]))
 
+    def test_a_statement_of_the_same_reader_does_not_override_the_refusal(self) -> None:
+        for name in ("Source", "Step", "Refine", "Temporal", "FairRefine", "Behavior", "Orbit", "Ranking", "Language"):
+            for key in (FAIR, PLAIN, ASSUMED):
+                receipt = CLAIMS[key]["result"]["receipt"] | dict(statement=f"{name}StatementV11.Claim")
+                with self.subTest(name=name, key=key), self.assertRaisesRegex(SystemExit, "v11 refuses"):
+                    merged(key, changed(key, receipt=receipt))
+
+    def test_a_statement_that_reads_more_needs_the_part_that_it_is_about(self) -> None:
+        for key, part in [(PLAIN, "imports"), (FAIR, "behavior"), (FAIR, "imports")]:
+            claim = changed(key, **{part: None})
+            if key == FAIR and part == "imports":
+                claim["result"].pop("handlers", None)
+            with self.subTest(part=part), self.assertRaises(SystemExit):
+                merged(key, claim)
+
+    def test_a_source_that_the_reader_of_v11_reads_is_a_refusal_to_settle_in_that_lane(self) -> None:
+        # A conclusion by `SourceStatementV11` over a row that says `v11` refuses: here the row is made to say so.
+        key = next(k for k, c in CLAIMS.items() if ADMIT[k]["outcome"] == "safe" and not CERT.get(k)
+                   and c["result"]["receipt"]["statement"] == "SourceStatementV11.Claim" and k not in SYM)
+        refused = ADMIT[key] | dict(outcome="refused", scope="-", exclusions="-", constraints="-", states="-",
+                                    failure="-", detail="gap: type at 1", agreement="-")
+        with self.assertRaisesRegex(SystemExit, "v11 refuses"):
+            merge["merge"](key, refused, {}, {}, CLI[key], {}, {}, PINS[key[0]], CLAIMS[key], corpus)
+
     def test_a_conclusion_without_a_claim_is_rejected(self) -> None:
         for key in (FAIR, PLAIN, ASSUMED, FAILS):
             with self.subTest(key=key):

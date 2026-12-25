@@ -628,7 +628,7 @@ refuted by its property with a lasso of two states, under any limit. Mutants los
 | unverified | 82 |
 
 The results of the conclusions are in [claims.jsonl](../ledger/claims.jsonl), and the [merged ledger](../ledger/README.md)
-holds each to the checks of `corpus.py`. 20 of them are about sources that no lane reads, so no proof ledger has them.
+holds each to the checks of `corpus.py`. 17 of them are about sources that `v11` refuses, by statements that read more than it does.
 22 are symbolic proofs. The ordinary check by the same binary agrees with 207. 19 of those agree where a setting fails
 that the result lists as omitted, and 3 count fewer states because the engine reduces by symmetry. It was not asked
 about the other five, which have more states than it lists.

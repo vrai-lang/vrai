@@ -11,9 +11,9 @@ spock/examples/escrow_ghost.spock	conserved_escrow	safe	full	-	constraints@2	15	
 spock/examples/escrow_ghost.spock	leaked_fee	violation	projected	expect@4	constraints@2	3	false:0	v11	-	-	unverified	-	-	-
 spock/examples/fee_split_rational.spock	exact_split	safe	projected	inductive@3	-	35	-	v11	-	-	verified-projected	-	-	-
 spock/examples/fee_split_rational.spock	rounding_dust	violation	projected	expect@4	-	2	false:0	v11	-	-	refuted	-	-	-
-spock/examples/fp_drift_vs_rational.spock	exact_rational_sum	refused	-	-	-	-	-	-	-	-	verified-full	-	-	gap: type at 285
-spock/examples/fp_drift_vs_rational.spock	f32_accumulation_drift	refused	-	-	-	-	-	-	-	-	refuted	-	-	gap: type at 285
-spock/examples/fp_drift_vs_rational.spock	f16_overflow_nan	refused	-	-	-	-	-	-	-	-	refuted	-	-	gap: type at 285
+spock/examples/fp_drift_vs_rational.spock	exact_rational_sum	safe	full	-	-	11	-	v11	-	-	verified-full	-	-	-
+spock/examples/fp_drift_vs_rational.spock	f32_accumulation_drift	violation	projected	expect@4	-	11	false:0	v11	-	-	refuted	-	-	-
+spock/examples/fp_drift_vs_rational.spock	f16_overflow_nan	violation	projected	expect@4	-	13	false:0	v11	-	-	refuted	-	-	-
 spock/examples/generic_pipeline.spock	calibrated_batch	refused	-	-	-	-	-	-	-	-	verified-full	-	-	gap: generic function at 750
 spock/examples/generic_pipeline.spock	unclipped_gain	refused	-	-	-	-	-	-	-	-	refuted	-	-	gap: generic function at 983
 spock/examples/lease_deadline.spock	two_changes	safe	projected	properties@2	-	4	-	v11	-	proved	verified-projected	-	-	-

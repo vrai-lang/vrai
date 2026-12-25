@@ -8,6 +8,7 @@ is stale. No proof was run to make it. Each row repeats what a lane established 
 |---|---|---|---|
 | `v11`, search in Lean | [v11](../v11/v11_coverage.tsv) | `98f8848b4` | `dd7e976a94a4eecb2086beed9e46348f32328405f8e2628e716ef9f615ebd1cf` |
 | the same, 13 models that it could not read before | | `c4e124911` | `1d00320ffe3e7c5b8b22cf5de7a8493ea727976d3741d6fd32106107d9a3ade6` |
+| the same, the 3 models of `fp_drift_vs_rational`, which it reads since floats | | `b3f8f12b0` | none: run on one machine with `just prove-some` |
 | `v11_cert`, states and traces of the engine | [v11_cert](../v11_cert/v11_cert_coverage.tsv) | `1ef08dce4` | `04cf3e96025f01b92f1efbad0b539c0d957b1ef8501a8e18ea311b50274d67e4` |
 | the same, the 7 models that `just prove` still runs | | `2a30d4940` | `06720dac13764a102df3b17e2a1d9c25fc8900de14153a7ad71618c15da93315` |
 | `v11_sym`, symbolic induction | [results](../v11_sym/results.tsv) | `ffeb5b7d1` | see [its README](../v11_sym/README.md) |
@@ -16,10 +17,10 @@ is stale. No proof was run to make it. Each row repeats what a lane established 
 
 | Count | Value | Wave 9 | Meaning |
 |---|---:|---:|---|
-| `L10` | **226** | 209 | Outcomes that Lean's kernel accepted: 187 safe and 39 violations. 184 from `v11` alone, 10 from `v11_cert` alone, 15 from `v11_sym` alone, 17 from two or three lanes |
-| `F10` | **53** | 50 | Those that leave out no setting |
+| `L10` | **229** | 209 | Outcomes that Lean's kernel accepted: 188 safe and 41 violations. 187 from `v11` alone, 10 from `v11_cert` alone, 15 from `v11_sym` alone, 17 from two or three lanes |
+| `F10` | **54** | 50 | Those that leave out no setting |
 | `C10` | **212** | 148 | Conclusions of the CLI, all 294 run |
-| `R10` | **26** | 39 | Models that no lane reads |
+| `R10` | **23** | 39 | Models that no lane reads |
 
 The other 42 have no verdict: 39 only load, and 3 are `starts-not-evaluated`. Those three exhausted memory in `v11`.
 Their source, scope and constraints are checked, and [nothing about their starts](../v11_load/README.md)
@@ -34,9 +35,13 @@ what the ordinary check said. `merge.py` stops for a conclusion without one, or 
 It cannot replay or audit a result. It trusts the file to be what the run produced, which `just record <dir>`
 rewrites from the artifacts of a baseline.
 
-A lane that refuses a source says nothing about it, and the CLI may still conclude: 10 verified-full, 3 refuted and 7
-assumptions-checked. Those rows stay `refused`, with no scope or settings of a lane, so their claims are held to their
-own evidence and the ordinary check alone. A model that only loads takes no conclusion.
+Where `v11` refuses a source, the CLI's conclusion counts only if its statement reads more than that lane does:
+`ComposeStatementV11` (both claims), `PlacedBehaviorStatementV11` or `AssumeStatementV11`, with the parts that the
+statement is about. Every other statement of the CLI reads a source by the same `prepare` as the lane, `Behavior`,
+`Orbit` and `Ranking` too, so a conclusion by one is a disagreement and stops the merge. Run the lane again, or find
+out which of the two is wrong. Now 17 rows are such: 9 verified-full, 1 refuted and 7 assumptions-checked. They stay
+`refused`, with no scope or settings of a lane, so their claims are held to their own evidence and the ordinary check
+alone. A model that only loads takes no conclusion.
 
 A row is about states and lists `step_properties` as left out. Of the lanes only `v11_sym` proves them, for the three models of
 `coffee_can`. The CLI covers them for more. Where it does, its claim says more than the row, and `cli_steps` says what:
@@ -57,7 +62,7 @@ and `barriers::six` since Wave 15, and `merge.py` puts them back so that the row
 | `start:p.i`, `step:p.i` | 0, 1 | Request `i` of the setting at `p` fails at a start or on a step. The row stays `safe` and `cli` says `refuted` |
 | `open` | 5 | All are pending |
 
-The CLI has 83 conclusions that leave out no setting: 80 without and 3 with constraints. 10 of them are of refused sources.
+The CLI has 83 conclusions that leave out no setting: 80 without and 3 with constraints. 9 of them are of refused sources.
 `F10` counts proofs of the lanes, so it did not change. `merge.py` stops if the CLI covers step properties that a row does
 not omit, refutes a safe row for any reason but a step, a refinement or a property, judges only some requests of a safe model, or does not confirm step properties that `v11_sym` proves.
 
