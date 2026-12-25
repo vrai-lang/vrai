@@ -83,7 +83,7 @@ The proposer or its author had seen the first eight before it was measured, and 
 | Requests | Outcome | Scope | Why |
 |---|---|---|---|
 | `coffee_can` (3) | safe | projected: without fairness and properties. The step properties are covered | two invariants from the init rule: at least 1 bean and at most `MAX_BEAN_COUNT` |
-| `ddmin` (4) | open | | one call of the writer reached its 60 CPU s. It has the endless loop described under Next, also with the split of the proposer |
+| `ddmin` (4) | open | | one call of the writer reached its 60 CPU s. It had the endless loop described under Next, also with the split of the proposer |
 | `binary_search::five_values` | open | | the start does not fit the cells of the state |
 
 **Expected of the search with it**, written before its first hosted run: 0 of 8. In `coffee_can` the first property should get a rank, and the
@@ -131,6 +131,6 @@ These run in `..`. Hosted they are the suites `progress_auto`, which measures an
   region has to hold each of those: in `cat` every state is a start. No quantity there exceeds 6, so the weight 16 already tried every ordered
   pair of them.
 - `ddmin` does not need more time. Its `best` starts as `[0, 1, 2, 3]`, and the certificate writer has cells only for the integers 1 to 8 in a
-  sequence. The start does not fit, and `landing` in `v11_sym/SymHint.lean` does not stop there: it asks whether 0 is at least 1, and in the
-  case that it is not, it asks again. A local run spent all its time in the start state, and a trace showed only this one question.
+  sequence, so the start does not fit. The writer asked for ever whether 0 is at least 1, until `landing` in `v11_sym/SymHint.lean` was
+  repaired. Now it stops there. A cell for 0 would change existing certificates, so there is none for now.
 - `coffee_can` needs what `init` requires, said of the state. The proposer of `v11_sym/auto` suggests that.
