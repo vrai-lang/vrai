@@ -54,6 +54,17 @@ class RustTestSelect(unittest.TestCase):
         self.assertEqual(sel["smt"], "true")
         self.assertEqual(sel["cli"], "true")
 
+    def test_spock_migrate_tests_run_when_it_or_a_dependency_changes(self):
+        for crate in ("spock_migrate", "spock_syntax", "spock_types", "spock_engine", "spock_ir"):
+            with self.subTest(changed=crate):
+                sel = self.select(f"spock/crates/{crate}/src/lib.rs")
+                self.assertIn("-p spock_migrate", sel["core_args"])
+        for crate in ("spock_migrate", "spock_smt", "spock_trace"):
+            with self.subTest(changed=crate):
+                sel = self.select(f"spock/crates/{crate}/src/lib.rs")
+                self.assertEqual("-p spock_migrate" in sel["core_args"], crate == "spock_migrate")
+        self.assertIn("-p spock_migrate", rts.all_selected("push")["core_args"])
+
     def test_plugins_change_selects_plugins_and_spock_bin_not_smt(self):
         sel = self.select("spock/plugins/pypi/spock-trace/src/spock_trace/__init__.py")
         self.assertEqual(sel["all"], "false")
