@@ -806,13 +806,15 @@ enum Verdict {
     Violated,
     /// The importer emitted a test that does not type-check, so nothing is reported.
     Refused,
+    /// The check stops with an evaluation error, so it neither passes nor finds a violation.
+    Stopped,
 }
 
 struct Membership {
     name: &'static str,
     module: &'static str,
     cfg: &'static str,
-    /// TLC's verdict, or `Refused` where the test cannot be written in Spock.
+    /// TLC's verdict; `Refused` or `Stopped` where the test cannot be written in Spock.
     tlc: Verdict,
 }
 
@@ -1700,6 +1702,179 @@ INVARIANT Inv
 "#,
         tlc: Verdict::Violated,
     },
+    Membership {
+        name: "SumOverlapAtom",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A \cup {0}
+Next == UNCHANGED x
+Inv == x \notin B
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "SumOverlapUnion",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A \cup {0}
+Next == UNCHANGED x
+Inv == x \notin B \cup {1}
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "SumOverlapLiteral",
+        module: r#"
+CONSTANTS A, B, b0
+VARIABLE x
+Init == x \in A \cup {0}
+Next == UNCHANGED x
+Inv == x \notin {b0}
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+ b0 = m1
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "ShadowUnion",
+        module: r#"
+CONSTANTS Users
+VARIABLE deleted, opt
+Nil == CHOOSE v : v \notin Users
+TypeOK == deleted \subseteq Users /\ opt \in Users \cup {Nil}
+Init == deleted = {} /\ opt = Nil
+Next == \E u \in Users : opt' = u /\ UNCHANGED deleted
+Inv == \A Nil \in Users : (deleted \cup {Nil}) = {opt}
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+ Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Stopped,
+    },
+    Membership {
+        name: "ShadowUnionStuttering",
+        module: r#"
+CONSTANTS Users
+VARIABLE deleted, opt
+Nil == CHOOSE v : v \notin Users
+TypeOK == deleted \subseteq Users /\ opt \in Users \cup {Nil}
+Init == deleted = {} /\ opt = Nil
+Next == UNCHANGED <<deleted, opt>>
+Inv == \A Nil \in Users : (deleted \cup {Nil}) = {opt}
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+ Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Stopped,
+    },
+    Membership {
+        name: "ModuleScopedCfg",
+        module: r#"
+CONSTANTS A, B, p
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Inv == p \notin A
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m2}
+ A <-[ModuleScopedCfg] B
+ p = m2
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "RecordArmsWithOneTag",
+        module: r#"
+VARIABLE msg
+Msg == [type: {"a"}, v: {1, 2}] \cup [type: {"b"}, w: {1}]
+Init == msg = [type |-> "a", v |-> 2]
+Next == msg' = [type |-> "b", w |-> 1]
+Inv == msg \notin [type: {"a"}, v: {1}] \cup [type: {"a"}, v: {2}]
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "SentRecordArmsWithOneTag",
+        module: r#"
+VARIABLE msgs
+Msg == [type: {"a"}, v: {1}] \cup [type: {"a"}, v: {2}] \cup [type: {"b"}, w: {1}]
+Init == msgs = {}
+Next == \/ msgs' = msgs \cup {[type |-> "a", v |-> 2]}
+        \/ msgs' = msgs \cup {[type |-> "b", w |-> 1]}
+Inv == msgs \subseteq Msg
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "RecordTagFromConstant",
+        module: r#"
+CONSTANT Kinds
+VARIABLE msg
+Msg == [type: {"a"}, v: {1, 2}] \cup [type: {"b"}, w: {1}]
+Init == msg = [type |-> "a", v |-> 2]
+Next == msg' = [type |-> "b", w |-> 1]
+Inv == msg \notin [type: Kinds, v: {2}] \cup [type: {"b"}, w: {5}]
+"#,
+        cfg: r#"
+CONSTANTS
+ Kinds = {"a"}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
 ];
 
 fn verdict(case: &Membership, optimize: bool) -> (Verdict, String) {
@@ -1717,6 +1892,9 @@ fn verdict(case: &Membership, optimize: bool) -> (Verdict, String) {
     let verdict = match check_migrated("membership.spock", &res.code).outcome {
         Outcome::Ok => Verdict::Holds,
         Outcome::InvariantViolated { .. } => Verdict::Violated,
+        Outcome::Error { ref message, .. } if message.contains("choose found no element") => {
+            Verdict::Stopped
+        }
         other => panic!("{name}: unexpected outcome {other:?}\n{}", res.code),
     };
     (verdict, res.code)

@@ -161,6 +161,70 @@ struct Emitter<'a> {
     extra_helpers: Vec<(String, String)>,
 }
 
+/// What the values of a type are, as far as deciding that two types share none.
+enum ValueKind {
+    Int,
+    Bool,
+    Text,
+    /// Records, sequences, tuples, maps and sets.
+    Compound,
+    /// Model values, by name; `strings` if some of them stand for TLA+ strings.
+    Atoms {
+        values: HashSet<String>,
+        strings: bool,
+    },
+    Unknown,
+}
+
+/// The parts of a set that one sum variant is tested against.
+#[derive(Default)]
+struct VariantParts<'e> {
+    arms: Vec<&'e Expr>,
+    items: Vec<&'e Expr>,
+}
+
+impl VariantParts<'_> {
+    fn is_empty(&self) -> bool {
+        self.arms.is_empty() && self.items.is_empty()
+    }
+}
+
+/// The record-set arms that can hold a value with this tag and these fields. `None` if the tag set
+/// of some arm cannot be read, since that arm could be one of them.
+fn record_arms_for<'a>(
+    arms: &'a [Vec<(String, Expr)>],
+    tag_field: &str,
+    tag: &str,
+    fields: &[(String, Ty)],
+    defs: &HashMap<String, &OpDef>,
+) -> Option<Vec<&'a Vec<(String, Expr)>>> {
+    let mut out = Vec::new();
+    for arm in arms {
+        // A record set without the tag field holds no tagged record.
+        let Some((_, tags)) = arm.iter().find(|(k, _)| k == tag_field) else {
+            continue;
+        };
+        if !extract_string_set(tags, defs)?.iter().any(|t| t == tag) {
+            continue;
+        }
+        let keys: BTreeSet<&str> =
+            arm.iter().filter(|(k, _)| k != tag_field).map(|(k, _)| k.as_str()).collect();
+        if fields.len() == keys.len() && fields.iter().all(|(f, _)| keys.contains(f.as_str())) {
+            out.push(arm);
+        }
+    }
+    Some(out)
+}
+
+/// The disjunction of non-empty conjunctions.
+fn any_of(mut alternatives: Vec<String>) -> String {
+    if alternatives.len() == 1 {
+        return alternatives.remove(0);
+    }
+    let parts: Vec<String> = alternatives.iter().map(|a| format!("({a})")).collect();
+    format!("({})", parts.join(" || "))
+}
+
 /// Scope context while emitting expressions inside a function/action.
 #[derive(Clone)]
 struct Scope {
@@ -1067,23 +1131,142 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn is_sentinel_expr(&self, expr: &Expr) -> bool {
-        let ExprKind::Ident(sname) = &expr.kind else {
+    /// Whether `expr` names a sentinel where it is written: the sentinel itself or an operator
+    /// defined as one, and not a local binding of the same name. The only way to ask.
+    fn is_sentinel_in(&self, expr: &Expr, scope: &Scope) -> bool {
+        let ExprKind::Ident(name) = &expr.kind else {
             return false;
         };
-        if self.env.sentinels.contains_key(sname) {
-            return true;
+        if scope.locals.contains_key(name) {
+            return false;
         }
-        self.defs.get(sname.as_str()).is_some_and(|d| {
-            d.params.is_empty()
-                && matches!(&d.body.kind, ExprKind::Ident(inner) if self.env.sentinels.contains_key(inner))
-        })
+        self.env.sentinels.contains_key(name)
+            || self.defs.get(name.as_str()).is_some_and(|d| {
+                d.params.is_empty()
+                    && matches!(&d.body.kind, ExprKind::Ident(inner) if self.env.sentinels.contains_key(inner))
+            })
     }
 
-    /// [`Self::is_sentinel_expr`], unless a local binding shadows the name.
-    fn is_sentinel_in(&self, expr: &Expr, scope: &Scope) -> bool {
-        !matches!(&expr.kind, ExprKind::Ident(name) if scope.locals.contains_key(name))
-            && self.is_sentinel_expr(expr)
+    /// Whether `expr` is `{s}` for a sentinel `s`.
+    fn is_sentinel_singleton(&self, expr: &Expr, scope: &Scope) -> bool {
+        matches!(&expr.kind, ExprKind::SetLit(items) if items.len() == 1 && self.is_sentinel_in(&items[0], scope))
+    }
+
+    /// Whether the `.cfg` replaces `name` inside some module (`name <-[M] T`). The importer does
+    /// not apply those, so what it holds for the name may not be what TLC reads there.
+    fn replaced_in_a_module(&self, name: &str) -> bool {
+        self.cfg.constants.iter().any(|a| a.module.is_some() && a.name == name)
+    }
+
+    fn value_kind(&self, ty: &Ty) -> ValueKind {
+        let ty = match ty {
+            Ty::Alias(a) => self.env.aliases.get(a).unwrap_or(ty),
+            other => other,
+        };
+        match ty {
+            Ty::Int | Ty::Nat | Ty::Range { .. } => ValueKind::Int,
+            Ty::Bool => ValueKind::Bool,
+            Ty::Str | Ty::Enum(_) => ValueKind::Text,
+            Ty::Struct(_)
+            | Ty::TaggedEnum(_)
+            | Ty::Seq(_)
+            | Ty::Tuple(_)
+            | Ty::Map(..)
+            | Ty::Set(_) => ValueKind::Compound,
+            Ty::Atom(name) => {
+                let mut values = HashSet::new();
+                for info in self.env.atom_types.values().filter(|i| &i.spock_name == name) {
+                    if self.replaced_in_a_module(&info.tla_name) {
+                        return ValueKind::Unknown;
+                    }
+                    // A model value that clashes with a constant's name is renamed `x_atom`.
+                    values.extend(info.model_atoms.iter().map(|m| {
+                        let m = m.to_ascii_lowercase();
+                        m.strip_suffix("_atom").map(str::to_string).unwrap_or(m)
+                    }));
+                }
+                if values.is_empty() {
+                    return ValueKind::Unknown;
+                }
+                let strings = self.env.str_atom_members.values().any(|(at, _)| at == name);
+                ValueKind::Atoms { values, strings }
+            }
+            _ => ValueKind::Unknown,
+        }
+    }
+
+    /// Whether some value of type `a` may equal some value of type `b`. `false` only where that is
+    /// certain, because the importer then writes `false` without testing the value. Two types with
+    /// different names can still share values: two constants may be given the same model value.
+    fn may_share_values(&self, a: &Ty, b: &Ty) -> bool {
+        match (self.value_kind(a), self.value_kind(b)) {
+            (ValueKind::Unknown, _) | (_, ValueKind::Unknown) => true,
+            (
+                ValueKind::Atoms { values: a, strings: s },
+                ValueKind::Atoms { values: b, strings: t },
+            ) => !a.is_disjoint(&b) || (s && t),
+            (ValueKind::Atoms { strings, .. }, ValueKind::Text)
+            | (ValueKind::Text, ValueKind::Atoms { strings, .. }) => strings,
+            (a, b) => std::mem::discriminant(&a) == std::mem::discriminant(&b),
+        }
+    }
+
+    /// Divides the right side of a membership test on a sum value among the variants: each set arm
+    /// and each literal item goes to every variant of its type. `None` when a part has no variant of
+    /// its type, or may equal a value of a variant it is not given to, since leaving it out there
+    /// would answer the test without reading it.
+    fn divide_over_variants<'e>(
+        &self,
+        set: &'e Expr,
+        variants: &[(String, Ty)],
+        scope: &Scope,
+    ) -> Option<Vec<VariantParts<'e>>> {
+        let mut out: Vec<VariantParts<'e>> =
+            variants.iter().map(|_| VariantParts::default()).collect();
+        for arm in flatten_cup(set) {
+            if let ExprKind::SetLit(items) = &arm.kind {
+                for item in items {
+                    let item_ty = match &item.kind {
+                        ExprKind::Str(s) => match self.env.str_atom_members.get(s) {
+                            Some((at, _)) => Ty::Atom(at.clone()),
+                            None => Ty::Str,
+                        },
+                        _ => self.guess_expr_ty(item, scope)?,
+                    };
+                    let mut placed = false;
+                    for ((_, vty), parts) in variants.iter().zip(&mut out) {
+                        if self.set_item_matches_ty(item, vty, scope) {
+                            parts.items.push(item);
+                            placed = true;
+                        } else if !matches!((&item.kind, vty), (ExprKind::Str(_), Ty::Enum(_)))
+                            && self.may_share_values(&item_ty, vty)
+                        {
+                            return None;
+                        }
+                    }
+                    if !placed {
+                        return None;
+                    }
+                }
+            } else {
+                let Some(Ty::Set(element)) = self.guess_expr_ty(arm, scope) else {
+                    return None;
+                };
+                let mut placed = false;
+                for ((_, vty), parts) in variants.iter().zip(&mut out) {
+                    if self.same_value_family(&element, vty) {
+                        parts.arms.push(arm);
+                        placed = true;
+                    } else if self.may_share_values(&element, vty) {
+                        return None;
+                    }
+                }
+                if !placed {
+                    return None;
+                }
+            }
+        }
+        Some(out)
     }
 
     /// Returns `true` ONLY when `State`'s declared Spock type `ty` provably and strictly enforces
@@ -1134,7 +1317,8 @@ impl<'a> Emitter<'a> {
                     let mut has_sentinel = false;
                     let mut rest = Vec::new();
                     for it in items {
-                        if self.is_sentinel_expr(it) {
+                        // `TypeOK` conjuncts are read at the top level, where nothing is bound.
+                        if self.is_sentinel_in(it, &Scope::new(true)) {
                             has_sentinel = true;
                         } else {
                             rest.push(it.clone());
@@ -1209,7 +1393,7 @@ impl<'a> Emitter<'a> {
                         if let ExprKind::SetLit(items) = &arm.kind {
                             let mut non_s = Vec::new();
                             for it in items {
-                                if self.is_sentinel_expr(it) {
+                                if self.is_sentinel_in(it, &Scope::new(true)) {
                                     has_sentinel = true;
                                 } else {
                                     non_s.push(it.clone());
@@ -1421,7 +1605,13 @@ impl<'a> Emitter<'a> {
         (!out.is_empty()).then_some(out)
     }
 
-    fn is_structural_set_rhs(&self, expr: &Expr, lhs_ty: Option<&Ty>, depth: usize) -> bool {
+    fn is_structural_set_rhs(
+        &self,
+        expr: &Expr,
+        lhs_ty: Option<&Ty>,
+        scope: &Scope,
+        depth: usize,
+    ) -> bool {
         if depth > 12 {
             return false;
         }
@@ -1474,7 +1664,8 @@ impl<'a> Emitter<'a> {
                 // Only unfold a 0-arg named set def when its body is structural (e.g.
                 // `Message`, `SignedBlock`, `Ledger`), NOT a concrete constant or `Clock == Nat \ {0}`.
                 self.defs.get(n.as_str()).is_some_and(|d| {
-                    d.params.is_empty() && self.is_structural_set_rhs(&d.body, lhs_ty, depth + 1)
+                    d.params.is_empty()
+                        && self.is_structural_set_rhs(&d.body, lhs_ty, scope, depth + 1)
                 })
             }
             ExprKind::Infix(InfixOp::Cup, _, _) => {
@@ -1490,7 +1681,7 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::SetLit(items) => {
                 if matches!(eff_ty, Some(Ty::Option(_)))
-                    && items.iter().any(|it| self.is_sentinel_expr(it))
+                    && items.iter().any(|it| self.is_sentinel_in(it, scope))
                 {
                     return true;
                 }
@@ -1518,57 +1709,46 @@ impl<'a> Emitter<'a> {
             let arms = self.resolve_record_set_arms(elem_set)?;
             let mut clauses: Vec<String> = Vec::new();
             for (tag, bucket) in &sv.tags {
-                let matching_arm = arms.iter().find(|fs| {
-                    let tag_ok =
-                        fs.iter().find(|(k, _)| k == &sv.tag_field).is_some_and(|(_, td)| {
-                            extract_string_set(td, &defs_owned)
-                                .is_some_and(|ts| ts.iter().any(|t| t == tag))
-                        });
-                    if !tag_ok {
-                        return false;
-                    }
-                    let pkeys: BTreeSet<&str> = fs
-                        .iter()
-                        .filter(|(k, _)| k != &sv.tag_field)
-                        .map(|(k, _)| k.as_str())
-                        .collect();
-                    bucket.fields.len() == pkeys.len()
-                        && bucket.fields.iter().all(|(bf, _)| pkeys.contains(bf.as_str()))
-                });
-                if bucket.struct_name.is_none() {
-                    if matching_arm.is_none() {
+                let holding =
+                    record_arms_for(&arms, &sv.tag_field, tag, &bucket.fields, &defs_owned)?;
+                if holding.is_empty() {
+                    if bucket.struct_name.is_none() {
                         clauses.push(format!("!self.{}", bucket.field_name));
+                    } else {
+                        clauses.push(format!("self.{}.is_empty()", bucket.field_name));
                     }
-                } else if let Some(fs) = matching_arm {
+                } else if bucket.struct_name.is_some() {
                     let mv = fresh_local_name("_m", scope);
                     let mut inner_scope = scope.clone();
                     inner_scope.locals.insert(mv.clone(), mv.clone());
-                    let mut fchecks = Vec::new();
-                    for (bf, bty) in &bucket.fields {
-                        if let Some((_, fset)) = fs.iter().find(|(k, _)| k == bf) {
-                            let fstr = format!("{mv}.{}", to_snake(bf));
-                            let chk = self.emit_typed_membership_with_recv(
-                                &fstr,
-                                &fstr,
-                                Some(bty),
-                                fset,
-                                &inner_scope,
-                                depth + 1,
-                            );
-                            if chk != "true" {
-                                fchecks.push(chk);
+                    let mut alternatives = Vec::new();
+                    for fs in holding {
+                        let mut fchecks = Vec::new();
+                        for (bf, bty) in &bucket.fields {
+                            if let Some((_, fset)) = fs.iter().find(|(k, _)| k == bf) {
+                                let fstr = format!("{mv}.{}", to_snake(bf));
+                                let chk = self.emit_typed_membership_with_recv(
+                                    &fstr,
+                                    &fstr,
+                                    Some(bty),
+                                    fset,
+                                    &inner_scope,
+                                    depth + 1,
+                                );
+                                if chk != "true" {
+                                    fchecks.push(chk);
+                                }
                             }
                         }
+                        alternatives.push(fchecks.join(" && "));
                     }
-                    if !fchecks.is_empty() {
+                    if !alternatives.iter().any(String::is_empty) {
                         clauses.push(format!(
                             "(all {mv} in self.{} {{ {} }})",
                             bucket.field_name,
-                            fchecks.join(" && ")
+                            any_of(alternatives)
                         ));
                     }
-                } else {
-                    clauses.push(format!("self.{}.is_empty()", bucket.field_name));
                 }
             }
             return if clauses.is_empty() {
@@ -1585,7 +1765,7 @@ impl<'a> Emitter<'a> {
             Some(Ty::Set(et)) => Some(et.as_ref()),
             _ => None,
         };
-        if !self.is_structural_set_rhs(elem_set, elem_ty, depth) {
+        if !self.is_structural_set_rhs(elem_set, elem_ty, scope, depth) {
             return None;
         }
         let l_str = self.emit_expr(lhs, scope, None);
@@ -1628,7 +1808,7 @@ impl<'a> Emitter<'a> {
             return self.try_emit_structural_subset(lhs, inner, scope, depth);
         }
         let lty = self.guess_expr_ty(lhs, scope);
-        if !self.is_structural_set_rhs(rhs, lty.as_ref(), depth) {
+        if !self.is_structural_set_rhs(rhs, lty.as_ref(), scope, depth) {
             return None;
         }
         let l_str = self.emit_expr(lhs, scope, None);
@@ -1654,18 +1834,6 @@ impl<'a> Emitter<'a> {
             },
             ExprKind::Int(_) => eff_ty.is_int_like(),
             ExprKind::Bool(_) => matches!(eff_ty, Ty::Bool),
-            ExprKind::Ident(n) => {
-                if let Some(at) = self.env.atom_members.get(n) {
-                    return matches!(eff_ty, Ty::Atom(an) if an == at);
-                }
-                if let Some(ci) = self.env.consts.get(n) {
-                    return self.same_value_family(&ci.ty, eff_ty);
-                }
-                if let Some(it_ty) = self.guess_expr_ty(item, scope) {
-                    return self.same_value_family(&it_ty, eff_ty);
-                }
-                false
-            }
             _ => self
                 .guess_expr_ty(item, scope)
                 .is_some_and(|it_ty| self.same_value_family(&it_ty, eff_ty)),
@@ -1726,7 +1894,7 @@ impl<'a> Emitter<'a> {
         if let ExprKind::Ident(name) = &rhs.kind
             && let Some(&d) = self.defs.get(name.as_str())
             && d.params.is_empty()
-            && self.is_structural_set_rhs(&d.body, lhs_ty, depth + 1)
+            && self.is_structural_set_rhs(&d.body, lhs_ty, scope, depth + 1)
         {
             return self.emit_typed_membership_with_recv(
                 lhs_str,
@@ -1819,7 +1987,7 @@ impl<'a> Emitter<'a> {
                 Some(Ty::Set(et)) => Some(et.as_ref()),
                 _ => None,
             };
-            if self.is_structural_set_rhs(inner, el_ty, depth + 1) {
+            if self.is_structural_set_rhs(inner, el_ty, scope, depth + 1) {
                 let ev = fresh_local_name("_e", scope);
                 let mut inner_scope = scope.clone();
                 inner_scope.locals.insert(ev.clone(), ev.clone());
@@ -1913,7 +2081,7 @@ impl<'a> Emitter<'a> {
                     Ty::Alias(a) => self.env.aliases.get(a).unwrap_or(kt),
                     other => other,
                 };
-                if !key_ty.is_int_like() {
+                if !self.may_share_values(key_ty, &Ty::Int) {
                     return format!("({lhs_recv}.len() == 0)");
                 }
                 let kv = fresh_local_name("_k", scope);
@@ -2030,48 +2198,29 @@ impl<'a> Emitter<'a> {
                 Some(Ty::Set(et)) if matches!(et.as_ref(), Ty::Sum(s) if s == sn)
             )
             && let Some(sd) = self.env.sums.get(sn).cloned()
+            && let Some(divided) = self.divide_over_variants(rhs, &sd.variants, scope)
         {
-            let mut set_arms: Vec<&Expr> = Vec::new();
-            let mut lit_items: Vec<&Expr> = Vec::new();
-            for arm in flatten_cup(rhs) {
-                if let ExprKind::SetLit(items) = &arm.kind {
-                    lit_items.extend(items.iter());
-                } else {
-                    set_arms.push(arm);
-                }
-            }
             let mut match_arms = Vec::new();
-            for (ctor, vty) in &sd.variants {
+            for ((ctor, vty), parts) in sd.variants.iter().zip(&divided) {
                 let fq = self.env.format_ctor(sn, ctor);
                 let sv = fresh_local_name("_sv", scope);
                 let mut inner_scope = scope.clone();
                 inner_scope.locals.insert(sv.clone(), sv.clone());
                 inner_scope.local_tys.insert(sv.clone(), vty.clone());
                 let mut disj = Vec::new();
-                for &sa in &set_arms {
-                    let arm_matches = match self.guess_expr_ty(sa, scope) {
-                        Some(Ty::Set(et)) => self.same_value_family(&et, vty),
-                        _ => false,
-                    };
-                    if arm_matches {
-                        let chk = self.emit_typed_membership_with_recv(
-                            &sv,
-                            &sv,
-                            Some(vty),
-                            sa,
-                            &inner_scope,
-                            depth + 1,
-                        );
-                        disj.push(chk);
-                    }
+                for &sa in &parts.arms {
+                    disj.push(self.emit_typed_membership_with_recv(
+                        &sv,
+                        &sv,
+                        Some(vty),
+                        sa,
+                        &inner_scope,
+                        depth + 1,
+                    ));
                 }
-                let matched_lits: Vec<&Expr> = lit_items
-                    .iter()
-                    .copied()
-                    .filter(|it| self.set_item_matches_ty(it, vty, scope))
-                    .collect();
-                if !matched_lits.is_empty() {
-                    let rendered: Vec<String> = matched_lits
+                if !parts.items.is_empty() {
+                    let rendered: Vec<String> = parts
+                        .items
                         .iter()
                         .map(|it| self.emit_expr(it, &inner_scope, Some(vty)))
                         .collect();
@@ -2138,43 +2287,34 @@ impl<'a> Emitter<'a> {
         if let Some(Ty::TaggedEnum(tn)) = eff_ty
             && let Some(te) = self.env.tagged_enums.get(tn).cloned()
             && let Some(arms) = self.resolve_record_set_arms(rhs)
+            && let Some(per_variant) = {
+                let defs_owned = self.defs_owned();
+                te.variants
+                    .iter()
+                    .map(|v| {
+                        record_arms_for(&arms, &te.tag_field, &v.tla_tag, &v.fields, &defs_owned)
+                    })
+                    .collect::<Option<Vec<_>>>()
+            }
         {
-            let defs_owned = self.defs_owned();
             let mut match_arms = Vec::new();
-            for variant in &te.variants {
+            for (variant, holding) in te.variants.iter().zip(per_variant) {
                 let fq = self.env.format_ctor(tn, &variant.ctor_name);
-                let matching_arm = arms.iter().find(|fs| {
-                    let tag_ok =
-                        fs.iter().find(|(k, _)| k == &te.tag_field).is_some_and(|(_, td)| {
-                            extract_string_set(td, &defs_owned)
-                                .is_some_and(|ts| ts.iter().any(|t| t == &variant.tla_tag))
-                        });
-                    if !tag_ok {
-                        return false;
-                    }
-                    let pkeys: BTreeSet<&str> = fs
-                        .iter()
-                        .filter(|(k, _)| k != &te.tag_field)
-                        .map(|(k, _)| k.as_str())
-                        .collect();
-                    variant.fields.len() == pkeys.len()
-                        && variant.fields.iter().all(|(fk, _)| pkeys.contains(fk.as_str()))
-                });
-                let Some(fs) = matching_arm else {
+                if holding.is_empty() {
                     if variant.fields.is_empty() {
                         match_arms.push(format!("{fq} => false"));
                     } else {
                         match_arms.push(format!("{fq} {{ .. }} => false"));
                     }
                     continue;
-                };
+                }
                 if variant.fields.is_empty() {
                     match_arms.push(format!("{fq} => true"));
                     continue;
                 }
                 let mut inner_scope = scope.clone();
                 let mut pat_fields = Vec::new();
-                let mut fchecks = Vec::new();
+                let mut bound = Vec::new();
                 for (fk, fty) in &variant.fields {
                     let sp_f = to_snake(fk);
                     let bound_f = fresh_local_name(&sp_f, &inner_scope);
@@ -2185,27 +2325,35 @@ impl<'a> Emitter<'a> {
                     } else {
                         pat_fields.push(format!("{sp_f}: {bound_f}"));
                     }
-                    if let Some((_, fset)) = fs.iter().find(|(k, _)| k == fk) {
-                        let chk = self.emit_typed_membership_with_recv(
-                            &bound_f,
-                            &bound_f,
-                            Some(fty),
-                            fset,
-                            &inner_scope,
-                            depth + 1,
-                        );
-                        if chk != "true" {
-                            fchecks.push(chk);
+                    bound.push(bound_f);
+                }
+                let mut alternatives = Vec::new();
+                for fs in holding {
+                    let mut fchecks = Vec::new();
+                    for ((fk, fty), bound_f) in variant.fields.iter().zip(&bound) {
+                        if let Some((_, fset)) = fs.iter().find(|(k, _)| k == fk) {
+                            let chk = self.emit_typed_membership_with_recv(
+                                bound_f,
+                                bound_f,
+                                Some(fty),
+                                fset,
+                                &inner_scope,
+                                depth + 1,
+                            );
+                            if chk != "true" {
+                                fchecks.push(chk);
+                            }
                         }
                     }
+                    alternatives.push(fchecks.join(" && "));
                 }
-                if fchecks.is_empty() {
+                if alternatives.iter().any(String::is_empty) {
                     match_arms.push(format!("{fq} {{ .. }} => true"));
                 } else {
                     match_arms.push(format!(
                         "{fq} {{ {} }} => {}",
                         pat_fields.join(", "),
-                        fchecks.join(" && ")
+                        any_of(alternatives)
                     ));
                 }
             }
@@ -4599,7 +4747,7 @@ impl<'a> Emitter<'a> {
         // Auto-wrap plain value into `Some(v)` when expected type is `Option<T>` and expr isn't
         // already `None` or an `Option<T>` variable!
         if let Some(Ty::Option(opt_inner)) = expected {
-            let already_option = matches!(&expr.kind, ExprKind::Ident(n) if self.env.sentinels.contains_key(n))
+            let already_option = self.is_sentinel_in(expr, scope)
                 || matches!(&expr.kind, ExprKind::Ident(n) if matches!(scope.local_tys.get(n), Some(Ty::Option(_))))
                 || matches!(&expr.kind, ExprKind::Ident(n) if matches!(self.env.vars.get(n), Some(Ty::Option(_))))
                 || matches!(&expr.kind, ExprKind::FuncApply { base, .. } if self.is_option_valued_map(base, scope))
@@ -6382,12 +6530,10 @@ impl<'a> Emitter<'a> {
                 if scope.locals.contains_key(name) || self.var_set.contains(name.as_str()) {
                     return None;
                 }
-                let assigned = self
-                    .cfg
-                    .constants
-                    .iter()
-                    .rev()
-                    .find(|a| a.module.is_none() && a.name == *name)?;
+                if self.replaced_in_a_module(name) {
+                    return None;
+                }
+                let assigned = self.cfg.constants.iter().rev().find(|a| a.name == *name)?;
                 match &assigned.kind {
                     AssignKind::Value(value) => Some(Known::from(value)),
                     AssignKind::Override(_) => None,
@@ -6457,7 +6603,9 @@ impl<'a> Emitter<'a> {
         } else {
             // A model value belongs to no built-in set.
             let builtin = match rhs.kind {
-                ExprKind::NatSet => self.env.nat_override.is_none(),
+                ExprKind::NatSet => {
+                    self.env.nat_override.is_none() && !self.replaced_in_a_module("Nat")
+                }
                 ExprKind::IntSet | ExprKind::StrSet | ExprKind::BoolSet => true,
                 _ => false,
             };
@@ -6617,9 +6765,17 @@ impl<'a> Emitter<'a> {
                 _ => None,
             };
             if let Some((sn, is_opt)) = sum_name_opt {
+                // `_ => false` for the other variants, so no part of the set may reach one.
                 if let Some(Ty::Set(et)) = &rty
                     && !matches!(et.as_ref(), Ty::Sum(_) | Ty::Option(_))
                     && let Some((ctor, _)) = self.env.find_sum_variant(&sn, et)
+                    && let Some(sd) = self.env.sums.get(&sn)
+                    && let Some(divided) = self.divide_over_variants(rhs, &sd.variants, scope)
+                    && sd
+                        .variants
+                        .iter()
+                        .zip(&divided)
+                        .all(|((c, _), parts)| c == &ctor || parts.is_empty())
                 {
                     let l = self.emit_expr(lhs, scope, None);
                     let r = self.emit_set_value(rhs, scope);
@@ -6875,9 +7031,6 @@ impl<'a> Emitter<'a> {
 
         // `S \cup {None}` / `{None} \cup S` -> `({Some(_v) for _v in S} | {None})`!
         if matches!(op, InfixOp::Cup) {
-            let is_sentinel_set = |e: &Expr| -> bool {
-                matches!(&e.kind, ExprKind::SetLit(xs) if xs.len() == 1 && matches!(&xs[0].kind, ExprKind::Ident(n) if self.env.sentinels.contains_key(n)))
-            };
             let inner_set_exp: Option<Ty> = match expected {
                 Some(Ty::Set(inner)) => match inner.as_ref() {
                     Ty::Option(sum_inner) if matches!(sum_inner.as_ref(), Ty::Sum(_)) => {
@@ -6887,7 +7040,7 @@ impl<'a> Emitter<'a> {
                 },
                 _ => None,
             };
-            if is_sentinel_set(rhs)
+            if self.is_sentinel_singleton(rhs, scope)
                 && !matches!(self.guess_expr_ty(lhs, scope), Some(Ty::Set(inner)) if matches!(inner.as_ref(), Ty::Option(_)))
             {
                 let l = if let Some(exp) = &inner_set_exp {
@@ -6897,7 +7050,7 @@ impl<'a> Emitter<'a> {
                 };
                 return format!("({{ Some(_v) for _v in {l} }} | {{None}})");
             }
-            if is_sentinel_set(lhs)
+            if self.is_sentinel_singleton(lhs, scope)
                 && !matches!(self.guess_expr_ty(rhs, scope), Some(Ty::Set(inner)) if matches!(inner.as_ref(), Ty::Option(_)))
             {
                 let r = if let Some(exp) = &inner_set_exp {
@@ -9268,6 +9421,10 @@ impl<'a> Emitter<'a> {
                 if let Some(t) = self.env.vars.get(n) {
                     return Some(t.clone());
                 }
+                // A local binding of unknown type is not the outer name it hides.
+                if scope.locals.contains_key(n) {
+                    return None;
+                }
                 if let Some(si) = self.env.sentinels.get(n) {
                     return Some(Ty::Option(Box::new(si.base_ty.clone())));
                 }
@@ -9444,16 +9601,13 @@ impl<'a> Emitter<'a> {
                 self.guess_expr_ty(e, &inner).map(|t| Ty::Set(Box::new(t)))
             }
             ExprKind::Infix(InfixOp::Cup, a, b) => {
-                let is_sent = |e: &Expr| -> bool {
-                    matches!(&e.kind, ExprKind::SetLit(xs) if xs.len() == 1 && matches!(&xs[0].kind, ExprKind::Ident(n) if self.env.sentinels.contains_key(n)))
-                };
-                if is_sent(b)
+                if self.is_sentinel_singleton(b, scope)
                     && let Some(Ty::Set(et)) = self.guess_expr_ty(a, scope)
                     && !matches!(et.as_ref(), Ty::Option(_))
                 {
                     return Some(Ty::Set(Box::new(Ty::Option(et))));
                 }
-                if is_sent(a)
+                if self.is_sentinel_singleton(a, scope)
                     && let Some(Ty::Set(et)) = self.guess_expr_ty(b, scope)
                     && !matches!(et.as_ref(), Ty::Option(_))
                 {
