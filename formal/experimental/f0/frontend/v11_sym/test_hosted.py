@@ -51,6 +51,10 @@ class Plan(unittest.TestCase):
         for suite in hosted.SUITES:
             self.assertTrue(hosted.script(suite).is_file(), suite)
 
+    def test_a_measurement_runs_only_by_its_name(self) -> None:
+        self.assertFalse(hosted.MEASURES.keys() & set(names(hosted.plan("all suites")["proofs"])))
+        self.assertEqual(names(hosted.plan("cost")["proofs"]), ["cost"])
+
     def test_each_request_of_the_proposer_is_a_job(self) -> None:
         source = "formal/experimental/f0/frontend/v11_sym/auto/development/lease.spock"
         jobs = hosted.plan(f"auto auto:{source}::six auto:{source}::careless auto:{source}::six")["proofs"]
