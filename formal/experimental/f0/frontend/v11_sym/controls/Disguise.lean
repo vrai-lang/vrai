@@ -133,7 +133,7 @@ def ways (name : String) : List (List String) :=
 
 /-- All of it, by name. -/
 def all : List (String × Hint) := (("relation", relation) :: forms).flatMap fun (name, f) =>
-  (ways name).filterMap fun ws => (wrapped f ws).map fun h => ("_".intercalate (name :: ws), h)
+  (ways name).filterMap fun ws => (wrapped f ws).map fun h => (".".intercalate (name :: ws), h)
 
 /-! ### One rule each
 
@@ -146,11 +146,12 @@ def single : List (String × Hint) := [
 
 /-- The same for two lights that are not green at once. `f` is the promise. -/
 def singleOf (f : Nat) : List (String × Hint) := [
-  ("declared", .op .mem [pair 0, constant [.con 0 [Window.red, Window.red], .con 0 [Window.red, Window.green],
-    .con 0 [Window.green, Window.red]]]),
+  ("declared", .exists_ (constant [.con 0 [Window.red, Window.red], .con 0 [Window.red, Window.green],
+    .con 0 [Window.green, Window.red]]) (both (eq (lo 1) (part 0 0)) (eq (hi 1) (part 1 0)))),
   -- The state is known by the setting where the light is green.
-  ("paired", either (eq (lo 0) (.lit Window.red)) (eq (part 2 0) (int 0))),
+  ("paired", both (either (eq (lo 0) (.lit Window.red)) (eq (part 2 0) (int 0)))
+    (either (le (part 2 0) (int 50)) (eq (hi 0) (.lit Window.red)))),
   ("parts", either (eq (lo 0) (.lit Window.red)) (either (eq (hi 0) (.lit Window.red)) (le (part 2 0) (int 50))))].map
-    fun (name, e) => (name, Window.pausedHint e f)
+    fun (name, e) => (name, Window.pausedHint (both e (le (part 2 0) (int 99))) f)
 
 end Disguise

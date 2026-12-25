@@ -30,6 +30,9 @@ and a proof that needs a hint, a template or a setting of its own does not count
 | `SymHint` | Untrusted. Finds a certificate and writes it as JSON. No proof may import it |
 | `SymRead` | `sym%`, which reads that JSON back as a term |
 | `SymGeneral` | `auditGeneral`: is the proof general, or does it go through the states in some disguise? Runs `auditSym` first |
+| `SymGrammar` | The predicates that `auditGeneral` knows, and nothing else |
+| `SymSpan` | The bounds of the cells of a cube, for the audit |
+| `SymTerm` | Reads certificates from a proof term by the kernel |
 | `SymAudit` | `auditSym`: `auditRoot`, no writer below the root, no state sets, and the theorems a root must use |
 
 ## What a reviewer should look at
@@ -67,35 +70,69 @@ and no table reads it. It changes no verdict about the claim, it only says wheth
 
 | Verdict | Meaning |
 |---|---|
-| `general` | No rule below objects. The only verdict with credit |
-| `enumerated` | At least one rule objects. `reasons` lists them |
+| `general` | Every part of the proof is of a form that the audit knows, and no rule objects. The only verdict with credit. **It does not mean automatic**: the audit does not know who wrote the hint, and a hint or a template written by hand can be general |
+| `enumerated` | At least one rule finds that the proof goes through the states. `reasons` lists them |
 | `mixed`, `finite` | A duty, or the whole claim, is proved by a list of states or orbits |
-| `unclassified` | The audit cannot follow the proof, does not know what the claim depends on, or does not cover this kind of claim |
+| `unclassified` | Something is not known to be good: a predicate outside the grammar, a module with more than a proof in it, a claim that is not covered, bounds that do not settle, or a proof that the audit cannot follow |
+
+Credit is for what is recognised. A new disguise does not have to be found first, because a form that nobody has thought of
+is `unclassified`.
 
 Only the claims of `SourceStatementV11`, `StepStatementV11` and `RefineStatementV11` can be `general`. Progress and rankings
 rest on a region, a rank and a helper as well. Those can list states like an invariant can, and nothing here looks at
 them. So every such proof is `unclassified`, and so is any claim that is added later.
 
-- The root must be one of the `Sym.safe` theorems, applied to certificates whose compiled code is their definition.
-- A predicate of the hint must be made of reviewed relational forms. A list of combined values, a lookup in a constant
-  table, a condition that compares several numbers with constants, a number that codes several parts, a quantifier over
-  a chosen list, and any form that is not listed are refused.
+### The root
+
+- The root must be one of the `Sym.safe` theorems. Its certificates are read from the term by the kernel (`SymTerm`), and no
+  code of the proof runs. An attribute that replaces code (`csimp`, `implemented_by`, `extern`) changes nothing here.
+- Outside the library that the audit itself imports, a module may only have theorems and definitions of the types of a
+  certificate. A function, an instance, an attribute, a notation or a macro refuses the proof.
+- `auditGeneralOf` loads the module of a proof without its extensions and never imports it, so no syntax of the proof is in
+  force where the audit runs.
+
+### The grammar
+
+`SymGrammar` evaluates each predicate of the hint over the cells of the state. Helpers, `let`, `match`, conditions and
+quantifiers are gone then, linear terms are in one form, and what is left is a formula in clauses. The facts of the skeleton
+go the same way. A predicate is known if all of this holds:
+
+- It is made of linear comparisons between cells, tests for a constructor, membership in a set that is a cell or that the
+  source declares, quantifiers over a range, a type or such a set, sums and counts over them, and Boolean combinations.
+- A list or a table in its text is a range, a whole type, or one that the source has in its own text.
+- A clause has at most one comparison of numbers and speaks of at most two parts of the state. A complete family (the cells
+  that differ only in their key) counts as one part under `exists` and in a count.
+- No number is only said not to be a constant.
+- At most one part of the state has a single value in all states, and no number has a single value in a case of another part.
+  The equations are solved together, so it does not matter how they are written.
+
+What costs too much to check is unknown as well.
+
+### The branches
+
 - Starts are symbolic, and no `Move.pin` is used. Each split and question is about a cell that the source reads, and
   something below it needs the answer.
 - A branch must not fix every cell that the claim depends on. For each duty (a conjunct of a promise, or of a predicate)
   it must also leave more than 16 states of the cells that this duty depends on, and more than one cell if there are
   three or more. Dependence goes backwards over what the steps change, so a counter that has nothing to do with a duty
-  does not hide that the rest is enumerated. A number may not be taken one value at a time.
+  does not hide that the rest is enumerated. A number may not be taken one value or a small block of values at a time.
 - A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
 
-The rules cannot always tell a relation from an enumeration, and then they refuse. This costs relational proofs their
-credit: of models with a small state, of models where one step fixes the state by its guards, and of promises about two
-or more flags and one other cell where the proof looks at all the flags (`lights`, `filled`, `dimmed_small` and `signs`
-of `controls/window.spock`). What they do not find: flags that are enumerated while two or more other cells of the same
-duty stay open, and a hint that somebody wrote by hand. `leaves` and `live` in the report are for a reviewer. No rule
-reads them.
+### What it costs and what it misses
 
-`just general` proves disguised certificates to a claim, and takes each rule out in turn to show that it is needed.
+The rules cannot always tell a relation from an enumeration, and then they refuse. This costs relational proofs their
+credit: of models with a small state, of models where one step fixes the state by its guards, of promises about two or more
+flags and one other cell where the proof looks at all the flags (`lights`, `filled`, `dimmed_small` and `signs` of
+`controls/window.spock`), and of invariants with wide clauses, such as "if this process is here and that one there, then
+one of these numbers is smaller". No rule may be widened for the sake of one model.
+
+What the rules do not find: flags that are enumerated while two or more other cells of the same duty stay open, a list of
+the values of one pair of flags (over two flags every relation is such a list), a list that the source itself declares, and
+who wrote the hint. `leaves` and `live` in the report are for a reviewer. No rule reads them.
+
+`just general` proves disguised certificates to a claim. Among them is one list of states in several hundred forms
+(`controls/Disguise.lean`), and none may get credit, while the relation that the list is the same as keeps its credit in most
+of those forms. It takes each rule out in turn to show that it is needed.
 
 `auditSym` finds a writer below a root without a list: it is a module that has a program (`main`, or a function from the
 words of a command line to `IO`), or whose name ends like that of a writer (`Hint`, `Search`, `Propose`, `Proposer`,

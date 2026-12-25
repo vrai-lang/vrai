@@ -544,11 +544,7 @@ impl Paused {
     }
 
     fn apart(self) -> Bool {
-        self.a == Red || self.b == Red
-    }
-
-    fn counted(self) -> Bool {
-        0 <= self.gate && self.gate <= 99
+        (self.a == Red || self.b == Red) && 0 <= self.gate && self.gate <= 99
     }
 }
 
@@ -557,7 +553,7 @@ model paused {
     const LOW = 0;
     init = Paused::init;
     next = Paused::rest;
-    invariants = [Paused::apart, Paused::counted];
+    invariants = [Paused::apart];
     deadlock = false;
 }
 

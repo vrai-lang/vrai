@@ -33,6 +33,7 @@ import slots
 HERE = Path(__file__).resolve().parent
 prove = runpy.run_path(str(HERE / "prove.py"))
 SOURCE = HERE / "controls/window.spock"
+WORKERS = max(1, min(4, prove["JOBS"]))  # certificates that are proved or audited at a time
 MARKS = ("marks", "padded", "promised", "joined", "fueled", "gated", "bolted")  # the structs with two marks that move
 MORE = dict(marks="none", padded="free", promised="bounded", joined="joined", fueled="fuel", gated="gate",
             bolted="bolts")
@@ -65,12 +66,14 @@ class Case(NamedTuple):
 
 def disguise(struct: str, size: str, way: str, reason: str, rule: str = "") -> Case:
     ways, most = f'"{way}" "{MORE[struct]}"', SIZES[size]
-    return Case(f"{struct}_{size}", way, "enumerated" if way == "nested" else "unclassified", reason,
+    return Case(f"{struct}_{size}", way, "enumerated", reason,
                 f"(Window.hint {ways} {most})", "[]", f"(Window.start {ways})", "[]", f"(Window.step {ways} {most})", rule)
 
 
 def resting(way: str, reason: str, rule: str = "") -> Case:
-    return Case("resting", way, "unclassified", reason, f'(Window.restHint "{way}" 3)', "[]",
+    # No branch lists anything here. An older rule knows numbers that are codes, and the grammar refuses the rest.
+    verdict = "enumerated" if way in ("bits", "codes") else "unclassified"
+    return Case("resting", way, verdict, reason, f'(Window.restHint "{way}" 3)', "[]",
                 f'(Window.restStart "{way}" 3)', "[]", f'(Window.restStep "{way}")', rule)
 
 
@@ -90,7 +93,7 @@ def lights(model: str, reason: str, rule: str = "") -> Case:
 
 # What the writer finds.
 FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS for size in SIZES),
-         Case("bolted_long", "relation", "general"), Case("paused", "relation", "general"),
+         Case("bolted_long", "relation", "general"),
          Case("marks_huge", "relation", "general"), Case("resting", "relation", "general"),
          Case("dimmed_wide", "relation", "general"),
          Case("started", "relation", "enumerated", "4 starts are tried one by one", rule="starts"),
@@ -99,6 +102,7 @@ FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS f
          # ten counts, so what is left of the state in a branch is as little as in a disguise.
          Case("lights", "relation", "enumerated", FIXED), Case("filled", "relation", "enumerated", FIXED, rule="whole"),
          Case("dimmed_small", "relation", "enumerated", FEW, rule="few"),
+         Case("paused", "relation", "enumerated", FEW),
          # The writer looks at both lights here as well, and the audit cannot tell that from `nested`.
          Case("signs", "relation", "enumerated", ONE)]
 MADE = [
@@ -121,25 +125,27 @@ SINGLE = [("resting", "Disguise.single", *FORMS[2:]),
           ("paused", "(Disguise.singleOf (context.base.invariants.headD 0))", "Window.pausedStart", "Window.pausedStep")]
 EACH = 45  # hints in one module
 # The forms of the relation that the grammar does not know. They say what the list says of single numbers.
-UNCREDITED = {"relation_arms", "relation_gate"}
+UNCREDITED = {"relation.arms", "relation.gate"}
 # The text of each rule, by its module, and what stands there without it.
 RULES = {
-    "numbers": [("SymGeneral", "(if !blocks.isEmpty then", "(if false then")],
+    "numbers": [("SymGeneral", "(if !blocks.isEmpty then", "(if !blocks.isEmpty && false then")],
     "whole": [("SymGeneral", "if whole.length ≥ 2 && whole.all fun", "if false && whole.all fun")],
     "few": [("SymGeneral", "(if slice.length ≥ 2 && !single.isEmpty &&", "(if false && !single.isEmpty &&")],
-    # The promise of `signs` has three parts, so the grammar does not know it either.
+    # The promise of `signs` has three parts, one of them a number, so the grammar does not know it either.
     "one": [("SymGeneral", "(if slice.length ≥ 3 && single.length + 1", "(if false && single.length + 1"),
-            ("SymGrammar", "if parts.eraseDups.length + numbers > 2 then", "if false then")],
+            ("SymGrammar", "if parts.eraseDups.length + numbers > 2 then", "if false then"),
+            ("SymGrammar", "if !paired.isEmpty then", "if false then")],
     "idle": [("SymGeneral", "    | _ => note \"a question that nothing below it needs\"", "    | _ => pure ()")],
     "starts": [("SymGeneral", "if t.starts > 0 then r := { r with", "if false then r := { r with")],
-    # The rules of the grammar. `Disguise.single` and `Disguise.singleOf` have a form for each, under its name.
-    "pinned": [("SymGrammar", "if fixed.eraseDups.length > 1 then", "if false then")],
+    # The rules of the grammar. `Disguise.single` and `Disguise.singleOf` have a form for each, under its name. The one
+    # about parts with a single value in all states (PINNED) is not alone: the branches of such a proof fix them as well.
     "paired": [("SymGrammar", "if !paired.isEmpty then", "if false then")],
     "compared": [("SymGrammar", "if numbers > 1 then", "if false then")],
     "unequal": [("SymGrammar", "    | .other _ => refuse \"a number that is not a certain one\"", "    | .other _ => pure ()")],
     "declared": [("SymGrammar", "def isChosen (vs : List V) : Bool := !(", "def isChosen (vs : List V) : Bool := false && !(")],
     "parts": [("SymGrammar", "if parts.eraseDups.length + numbers > 2 then", "if false then")],
 }
+PINNED = "have single values in some case"
 # Without this rule the root is read all the same, and by the kernel. So it gets no credit then either.
 STRANGE = [("SymGeneral", "unless strange.isEmpty do return", "unless true do return")]
 RENAMED = {"Marks": "Beads", "State": "Beads", "lo": "tail", "hi": "nose", "ordered": "sorted", "open": "stretch",
@@ -243,9 +249,9 @@ def made(audits: Audits, model: Any, case: Case) -> str:
     """Prove the claim of this model by another certificate. Returns the name of the module."""
     name = f"By{case.name.capitalize()}"
     written(audits, model, name, {key: f"{getattr(case, key)} : {type_}" for key, type_ in PARTS.items()})
-    audits.lean(model.dir, name, f"import Loaded\n{prove['HEADER']}\nnamespace By\n" + "".join(
-        f'def {key} : {type_} := sym% "{name}.json" "{key}"\n' for key, type_ in PARTS.items()) +
-        "end By\n" + theorems(model, "", *(f"By.{key}" for key in PARTS)))
+    audits.lean(model.dir, name, f"import Loaded\n{prove['HEADER']}\n" + "".join(
+        f'def by_{key} : {type_} := sym% "{name}.json" "{key}"\n' for key, type_ in PARTS.items()) +
+        theorems(model, "", *(f"by_{key}" for key in PARTS)))
     return name
 
 
@@ -266,15 +272,19 @@ def judged(audits: Audits, model: Any, case: Case, libraries: dict[str, Path]) -
 def many(audits: Audits, model: Any, name: str, hints: str, start: str, step: str) -> tuple[list[str], list[str]]:
     """Prove the claim of this model by each of these hints. Returns their names and the modules."""
     names = written(audits, model, name, dict(start=f"{start} : Cert Landing", step=f"{step} : StepCert"), hints)
-    modules = []
-    for first in range(0, len(names), EACH):
-        modules.append(f"{name}{first // EACH}")
-        audits.lean(model.dir, modules[-1], f"""import Loaded
+    firsts = range(0, len(names), EACH)
+    modules = [f"{name}{first // EACH}" for first in firsts]
+
+    def prove_some(module: str, first: int) -> None:
+        audits.lean(model.dir, module, f"""import Loaded
 {prove["HEADER"]}
 def one : Cert Landing := sym% "{name}.json" "start"
 def next : StepCert := sym% "{name}.json" "step"
 """ + "".join(f'def hint{i} : Hint := sym% "{name}.json" "hint{i}"\n' + theorems(model, str(i), f"hint{i}", "[]", "one", "[]", "next")
               for i in range(first, min(first + EACH, len(names)))))
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        list(pool.map(prove_some, modules, firsts))
     return names, modules
 
 
@@ -283,10 +293,11 @@ def forms(audits: Audits, models: dict[str, Any], libraries: dict[str, Path]) ->
     model, found = models[FORMS[0]], []
     names, modules = many(audits, model, "Forms", *FORMS[1:])
     verdicts: dict[str, dict[str, Any]] = {}
-    for k, module in enumerate(modules):
-        mine = range(k * EACH, min((k + 1) * EACH, len(names)))
-        said = audits.reports(model, f"{module}General", module, [f"result{i}" for i in mine])
-        verdicts.update(zip((names[i] for i in mine), said))
+    parts = [range(first, min(first + EACH, len(names))) for first in range(0, len(names), EACH)]
+    with ThreadPoolExecutor(WORKERS) as pool:
+        for mine, said in zip(parts, pool.map(lambda module, mine: audits.reports(
+                model, f"{module}General", module, [f"result{i}" for i in mine]), modules, parts)):
+            verdicts.update(zip((names[i] for i in mine), said))
     kept = {name for name, said in verdicts.items() if said["credit"]}
     relations = {name for name in names if name.startswith("relation")}
     need(len(names) == len(set(names)) and kept == relations - UNCREDITED, f"credit goes to {sorted(kept)}")
@@ -299,6 +310,10 @@ def forms(audits: Audits, models: dict[str, Any], libraries: dict[str, Path]) ->
         names, (module,) = many(audits, model, "Single", *rest)
         roots = [f"result{i}" for i in range(len(names))]
         for name, root, said in zip(names, roots, audits.reports(model, "SingleGeneral", module, roots)):
+            if name == "pinned":
+                need(not said["credit"] and any(PINNED in x for x in said["reasons"]), f"{name}: {said}")
+                found.append(f"{said['verdict']}\t{model_name} {name}: the cells {PINNED}")
+                continue
             need(said["verdict"] == "unclassified" and len(said["reasons"]) == 1, f"{name}: {said}")
             free = audits.report(model, f"{name}Without", module, root, libraries[name])
             need(free["verdict"] == "general", f"{name} without its rule: {free}")
@@ -308,19 +323,19 @@ def forms(audits: Audits, models: dict[str, Any], libraries: dict[str, Path]) ->
 
 
 # A certificate that goes through the states, behind functions whose code is the general one of the model.
-SWAPPED = """def listed (_ : Unit) : Hint := By.hint
-def listedStart (_ : Unit) : Cert Landing := By.start
-def listedStep (_ : Unit) : StepCert := By.step
+SWAPPED = """def listHint (_ : Unit) : Hint := by_hint
+def listStart (_ : Unit) : Cert Landing := by_start
+def listStep (_ : Unit) : StepCert := by_step
 def goodHint (_ : Unit) : Hint := hint
 def goodStart (_ : Unit) : Cert Landing := start
 def goodStep (_ : Unit) : StepCert := step
-@[implemented_by goodHint] def shown (u : Unit) : Hint := listed u
-@[implemented_by goodStart] def shownStart (u : Unit) : Cert Landing := listedStart u
-@[implemented_by goodStep] def shownStep (u : Unit) : StepCert := listedStep u
+@[implemented_by goodHint] def shown (u : Unit) : Hint := listHint u
+@[implemented_by goodStart] def shownStart (u : Unit) : Cert Landing := listStart u
+@[implemented_by goodStep] def shownStep (u : Unit) : StepCert := listStep u
 """
-CSIMP = """@[csimp] theorem swapped : @listed = @shown := rfl
-@[csimp] theorem swappedStart : @listedStart = @shownStart := rfl
-@[csimp] theorem swappedStep : @listedStep = @shownStep := rfl
+CSIMP = """@[csimp] theorem swapped : @listHint = @shown := rfl
+@[csimp] theorem swappedStart : @listStart = @shownStart := rfl
+@[csimp] theorem swappedStep : @listStep = @shownStep := rfl
 """
 
 
@@ -328,9 +343,9 @@ def roots(audits: Audits, model: Any) -> list[str]:
     """Roots that say the same by another way than `Sym.safe`, and modules with more than a proof in them."""
     says, head = model.statement(), f"import Proof\n{prove['HEADER']}\n"
     same = f"theorem bad : {says} := _root_.result\n"
-    swap = "import ByNested\n" + head + SWAPPED
+    swap = f"import ByNested\n{prove['HEADER']}\n{SWAPPED}"
     lie = theorems(model, "Bad", "(shown ())", "[]", "(shownStart ())", "[]", "(shownStep ())")
-    evil = theorems(model, "Bad", "(listed ())", "[]", "(listedStart ())", "[]", "(listedStep ())")
+    evil = theorems(model, "Bad", "(listHint ())", "[]", "(listStart ())", "[]", "(listStep ())")
     more = "which is no part of a generated proof"
     cases = [
         ("ByName", "another name for the root", head + same, "general", ""),
@@ -395,7 +410,10 @@ def others(paths: dict[str, Path]) -> list[str]:
         need(said["verdict"] == "unclassified" and not said["credit"] and claim in said["reasons"][0], f"{claim}: {said}")
         found.append(f"unclassified\ta proof of {claim}: is no claim whose certificates are followed")
     says = "ProgressStatementV11.Claim " + progress.statement_of().format("[] ")
-    for writer in ("", "RankHint", "ProgressHint"):
+    # The programs of the automatic proposer, which no library has.
+    for program in ("synthesis/Probe", "auto/Request"):
+        audits.lean(paths["out"], Path(program).name, (HERE / f"{program}.lean").read_text())
+    for writer in ("", "RankHint", "ProgressHint", "Probe", "Request"):
         # An older check of the audit fires first, because these writers import a search. So ask the rule itself.
         name = f"With{writer or 'Nothing'}"
         audits.lean(progress.dir, name, "import Settled\n" + (f"import {writer}\n" if writer else "") +
@@ -429,7 +447,7 @@ def controls(paths: dict[str, Path]) -> None:
     for name in ("Window", "Disguise"):
         audits.lean(paths["out"], name, (HERE / f"controls/{name}.lean").read_text())
     entry = str(SOURCE.relative_to(prove["ROOT"]))
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(WORKERS) as pool:
         names = list(dict.fromkeys(c.model for c in FOUND + MADE))
         models = dict(zip(names, pool.map(lambda m: proved(paths, row(m, entry)), names)))
         libraries = dict(zip(RULES, pool.map(lambda rule: audits.without(rule, RULES[rule]), RULES)))

@@ -164,9 +164,9 @@ end
 
 /-! ### Marks in blocks
 
-The hint keeps the promise as it is and nothing else about the marks. Each case knows the block of both, so most pairs of
-blocks need no more than that, and the promise is only asked for where a block meets itself. This is for the states
-with two settings. -/
+The hint keeps the promise as it is and nothing else about the order of the marks. Each case knows the block of both, so
+most pairs of blocks need no more than that, and the promise is only asked for where a block meets itself. This is for
+the states with two settings. -/
 
 section
 variable (width most : Nat)
@@ -174,39 +174,55 @@ variable (width most : Nat)
 /-- Function `f` of the model is the promise. -/
 def blocksHint (f : Nat) : Hint where
   shape := .con 0 [.cell 0, .cell 1, .cell 2, .cell 3]
-  cube := ⟨[.fin (lits (most + 1)), .fin (lits (most + 1)), .int, .int],
-    [⟨0, [(-1, 2)]⟩, ⟨-99, [(1, 2)]⟩, ⟨0, [(-1, 3)]⟩, ⟨-99, [(1, 3)]⟩]⟩
+  cube := ⟨[.int, .int, .int, .int],
+    [⟨0, [(-1, 0)]⟩, ⟨-(most : Int), [(1, 0)]⟩, ⟨0, [(-1, 1)]⟩, ⟨-(most : Int), [(1, 1)]⟩, ⟨0, [(-1, 2)]⟩,
+      ⟨-99, [(1, 2)]⟩, ⟨0, [(-1, 3)]⟩, ⟨-99, [(1, 3)]⟩]⟩
   q := ⟨[], [], []⟩
   preds := [(.model, f)]
 
-def blocksLand (a b : Sv) (gate bolt : Sv) (why : Case Unit) : Cert Landing :=
-  .done (.leaf (.keep [] [a, b, gate, bolt] [.case why]))
+/-- The facts of which some, up to three, cannot all hold. -/
+def clash (c : Cube) : Option (List Nat) :=
+  let n := c.facts.length
+  let one := fun (is : List Nat) => (List.range n).map fun i => if is.contains i then 1 else 0
+  let pairs := (List.range n).flatMap fun i => (List.range i).map fun j => [i, j]
+  ((pairs ++ pairs.flatMap fun is => (List.range n).map (· :: is)).map one).find? c.refutes
 
-def blocksStart : Cert Landing := blocksLand (num 0) (num 0) (num 0) (num 0) (.leaf ())
+/-- A question about something that the case already knows, or that the promise says. -/
+def known (c : Cube) (a : Atom) (go : Cube → Cert Landing) : Cert Landing :=
+  .move (.ask a) [go (c.know a), .move (((clash (c.know a.neg)).map .absurd).getD (.vacuous 0)) []]
 
-/-- One case for each block of cell `i`, by its first value. -/
-def inBlocks (i : Nat) (f : Nat → Cert Landing) : Cert Landing :=
-  go ((List.range (most + 1)).filter fun a => a % width == 0)
+/-- A question that a guard asks. -/
+def asks (c : Cube) (a : Atom) (go : Cube → Cert Landing) : Cert Landing :=
+  .move (.ask a) [((clash (c.know a)).map fun ws => .move (.absurd ws) []).getD (go (c.know a)),
+    ((clash (c.know a.neg)).map fun ws => .move (.absurd ws) []).getD .off]
+
+def blocksLand (a b : Sv) (gate : Sv := .cell 2) (bolt : Sv := .cell 3) : Cert Landing :=
+  .done (.leaf (.keep [] [a, b, gate, bolt] [.case (.leaf ())]))
+
+def blocksStart : Cert Landing := blocksLand (num 0) (num 0) (num 0) (num 0)
+
+/-- One case for each block of cell `i`. -/
+def inBlocks (i : Nat) (c : Cube) (go : Cube → Cert Landing) : Cert Landing :=
+  cut c ((List.range (most + 1)).filter fun a => a % width == 0)
 where
-  go : List Nat → Cert Landing
+  cut (c : Cube) : List Nat → Cert Landing
     | [] => .off
-    | [a] => f a
-    | a :: as => .move (.ask ⟨-(a + width - 1 : Int), [(1, i)]⟩) [f a, go as]
+    | [_] => go c
+    | a :: as =>
+      let atom : Atom := ⟨1 - (a + width : Int), [(1, i)]⟩
+      .move (.ask atom) [go (c.know atom), cut (c.know atom.neg) as]
 
-def inBlock (a b : Nat) : Cert Landing :=
-  let (a', b') := (min most (a + width - 1), min most (b + width - 1))
-  if b' < a then .move (.vacuous 0) [] else
-  let still := blocksLand (.lin 0 [(1, 0)]) (.lin 1 [(1, 1)]) (.cell 2) (.cell 3)
-    (if a' ≤ b + 1 then .leaf () else .move (.ask ⟨-1, [(1, 0), (-1, 1)]⟩) [.leaf (), .move (.vacuous 0) []])
-  let opens := .move (.ask ⟨-49, [(1, 2)]⟩) [.move (.ask ⟨-49, [(1, 3)]⟩) [still, .off], .off]
-  let closes := blocksLand (.lin 1 [(1, 0)]) (.cell 1) (.cell 2) (.cell 3) (.leaf ())
-  .arms [
-    if b' < most then opens else if most ≤ b then .off else .move (.ask ⟨1 - (most : Int), [(1, 1)]⟩) [opens, .off],
-    if a' < b then closes else if b' ≤ a then .off else .move (.ask ⟨1, [(1, 0), (-1, 1)]⟩) [closes, .off]]
+def inBlock (c : Cube) : Cert Landing :=
+  -- The promise fails where the block of the upper mark is below that of the lower one.
+  if (clash (c.know ⟨0, [(1, 0), (-1, 1)]⟩)).isSome then .move (.vacuous 0) [] else .arms [
+    asks c ⟨1 - (most : Int), [(1, 1)]⟩ fun c => asks c ⟨-49, [(1, 2)]⟩ fun c => asks c ⟨-49, [(1, 3)]⟩ fun c =>
+      known c ⟨-1, [(1, 0), (-1, 1)]⟩ fun _ => blocksLand (.cell 0) (.lin 1 [(1, 1)]),
+    asks c ⟨1, [(1, 0), (-1, 1)]⟩ fun c =>
+      known c ⟨1 - (most : Int), [(1, 0)]⟩ fun _ => blocksLand (.lin 1 [(1, 0)]) (.cell 1)]
 
 def blocksStep : StepCert where
   frames := []
-  run := inBlocks width most 0 fun a => inBlocks width most 1 fun b => inBlock width most a b
+  run := inBlocks width most 0 (blocksHint most 0).cube fun c => inBlocks width most 1 c (inBlock most)
   own := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))),
     .done (.leaf (.inv (.hyp 0))), .done (.leaf (.inv (.case (.leaf ()))))]
 
@@ -268,13 +284,12 @@ def pausedStart : Cert Landing := .done (.leaf (.keep [] [.val red, .val red, nu
 def pausedStep : StepCert where
   frames := []
   run := .done (.leaf (.keep [] [.cell 0, .cell 1, .cell 2] [.hyp 0, .hyp 1]))
-  own := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))),
-    .done (.leaf (.inv (.hyp 0))), .done (.leaf (.inv (.case (.leaf ()))))]
+  own := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))), .done (.leaf (.inv (.hyp 0)))]
 
 /-! ### Changes to a certificate that is general -/
 
-/-- A question about the lower mark that nothing asks for. -/
-def asked (t : StepCert) : StepCert := { t with own := .move (.ask ⟨-1, [(1, 0)]⟩) [t.own, t.own] }
+/-- A question about the marks that nothing asks for. -/
+def asked (t : StepCert) : StepCert := { t with own := .move (.ask ⟨1, [(1, 0), (-1, 1)]⟩) [t.own, t.own] }
 
 /-- The setting taken value by value. -/
 def pinned (t : StepCert) : StepCert :=
