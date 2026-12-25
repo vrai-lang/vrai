@@ -1,4 +1,4 @@
-# Three claims of the experimental source certificate, from the binary to the Lean audit, after a
+# Four claims of the experimental source certificate, from the binary to the Lean audit, after a
 # change reaches main (formal/experimental/f0/frontend/cli/smoke.py). Not a gate: it never runs for a
 # pull request, gate.yml does not call it and the main ruleset does not require it.
 name: Experimental f0 smoke
@@ -63,7 +63,7 @@ jobs:
       - name: build the binary
         working-directory: formal/experimental/f0/frontend/cli
         run: just build
-      - name: the three claims
+      - name: the four claims
         working-directory: formal/experimental/f0/frontend/cli
         run: |
           set -euo pipefail

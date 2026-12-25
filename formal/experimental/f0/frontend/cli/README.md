@@ -246,9 +246,7 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
 
 Library modules have 45 seconds of CPU time and 4096 MiB each. The proposal,
 the proof modules and the audit have 120 seconds and 8192 MiB. A proposal with a
-symbolic hint has 1800 seconds, because it computes the certificate in Lean's
-interpreter. That is not enough for `barriers::six` and `binary_search::five_values`, which
-end in `resource timeout`. CPU time keeps a
+symbolic hint has 1800 seconds for the program that writes the certificate. CPU time keeps a
 busy host from changing a result. Twenty times as much elapsed time ends a
 process that hangs. The limits are per
 process, so a divided job can take much longer in total. `SPOCK_SOURCE_TIMEOUT_MS` can
@@ -289,7 +287,10 @@ and the audit works out the claim and the eligibility from the inputs again.
 * The binary loads and compiles the model, and sends the graph of the hint and the
   consent beside the graph of the source. It runs neither `init` nor a search.
   `Select` and `check.py` check the consent.
-* `Propose` writes `sym.json` and there is no `cert.json`. The packet has the
+* The writer `SymHint` is compiled, from the C code that Lean makes of the sealed library. The first job that needs it
+  links it beside the library in the cache, which takes minutes. It runs in a directory of its own with copies of its
+  inputs. Only a regular file comes back, and nothing trusts it: the kernel checks whatever it says.
+* The proposal leaves `sym.json` and there is no `cert.json`. The packet has the
   strategy `symbolic` and no states. If a job has both files, or a replay has
   none, the audit refuses it.
 * [SymSubject](SymSubject.lean) has the program without its starts. The kernel
@@ -388,6 +389,8 @@ toolchain. It never runs for a pull request and no rule requires it. It builds t
 - `wrong_step` of the same file, whose map is wrong, is refuted at a step.
 - `controls/ring.spock three_steps` has an induction over its step properties and its `refines`, and is Full.
   Without `maps=` or without `edges=` it is not.
+- `spock/specs/barriers.spock six`, with its row of `symbolic.tsv` and the compiled writer, is Full. With a hint
+  that lost a conjunct it is unverified.
 
 It checks the path, not the breadth. `just exercise` is the full attack.
 
@@ -594,10 +597,10 @@ The ledger has 225 outcomes. The other 38 have no conclusion here:
 * Four are those of `order_pipeline` and `escrow_ghost`, which the engine refuses.
 * `bcast_byz::no_bcast` reaches a resource limit. `v11_cert` proves it by
   loading it in pieces, which the CLI does not do.
-* `barriers::six` and `binary_search::five_values` have a symbolic proof, but the
-  search for the certificate runs out of its 1,800 CPU seconds. Lean interprets it here. Compiled, as
-  `v11_sym/prove.py` runs it, it takes 102 and 386. For `barriers::six` 2,900 were not
-  enough in the interpreter.
+* `barriers::six` and `binary_search::five_values` have a symbolic proof, but Lean interpreted the
+  certificate writer when this ledger was measured, and their search ran out of its 1,800 CPU seconds.
+  The writer is compiled now. [smoke.py](smoke.py) proves `barriers::six`. The other has not been run
+  since.
 
 The unverified identities comprise 72 state limits, 23 unsupported sources, 7
 engine refusals, 2 resource limits and 3 timeouts. Two of these are those above. Another run on a
@@ -659,7 +662,7 @@ four. That is where the time goes, not into less work.
 #### Symbolic proofs
 
 One run each from the binary to the release, with a warm library, at a load of 16
-to 101. Lean interprets the certificate writer, which takes 25 of the 226 CPU
+to 101. Lean still interpreted the certificate writer, which took 25 of the 226 CPU
 seconds of `bakery::two_procs` and 106 of the 319 of `ewd998::four`. Compiled, it
 needs 2 and 8:
 
