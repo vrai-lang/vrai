@@ -54,8 +54,10 @@ EXTRA = additions()
 
 def core_identities(census: str) -> list[str]:
     """The census's model identities. It must hold every addition, on top of the 264 before them."""
-    core = [line.split(" | ")[0] for line in census.splitlines()
-            if not line.startswith("#") and " | model | " in line]
+    core = [fields[0] for line in census.splitlines()
+            if not line.startswith("#") and (fields := line.split(" | "))[1:2] == ["model"]]
+    if repeated := sorted({key for key, count in Counter(core).items() if count > 1}):
+        raise ValueError(f"census repeats identities: {repeated}")
     if missing := sorted(set(EXTRA) - set(core)):
         raise ValueError(f"additions missing from the census: {missing}")
     if len(core) < 264 + len(EXTRA):

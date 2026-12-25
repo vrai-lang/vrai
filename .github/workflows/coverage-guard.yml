@@ -1,0 +1,68 @@
+# Automatic coverage counts only what the requested source drives. One finite and one small symbolic model are
+# checked in an empty home, then again moved, renamed and laid out anew, and nothing but the names may differ
+# (ci/coverage_guard/guard.py). It runs only for pull requests that touch the route, beside Gate and not in it.
+name: Automatic coverage guard
+
+on:
+  pull_request:
+    paths:
+      - formal/experimental/f0/frontend/cli/**
+      - formal/experimental/f0/frontend/v11_sym/**
+      # Where the binary chooses what to ask for. A table that it read by itself was here.
+      - spock/crates/spock/src/source_certificate.rs
+      - ci/coverage_guard/**
+      - .github/workflows/coverage-guard.yml
+  workflow_dispatch:
+
+concurrency:
+  group: >-
+    coverage-guard-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      - name: the comparison on made-up observations
+        run: just -f ci/coverage_guard/justfile test
+      # elan alone: no Actions cache is read or written, so no proof can come from one.
+      - uses: ./.github/actions/lean
+        with:
+          key: f0
+          save: "off"
+      - name: stock Lean 4.37.0, the Rust toolchain of the repository and strace
+        run: |
+          set -euo pipefail
+          grep -Fx 'leanprover/lean4:v4.37.0' formal/Surface/lean-toolchain
+          "$HOME/.elan/bin/elan" toolchain install leanprover/lean4:v4.37.0
+          (cd spock && rustup toolchain install)
+          command -v strace || { sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y -q strace; }
+      - name: build the binary
+        run: just -f ci/coverage_guard/justfile build
+      - name: the same models moved, renamed and laid out anew
+        run: just -f ci/coverage_guard/justfile guard "$GITHUB_WORKSPACE/spock/target/debug/spock"
+
+  scan-logs:
+    if: always()
+    needs: [guard]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
