@@ -9,8 +9,10 @@ used as they stand.
 | `V11Temporal.lean` | The reader `readT`, formulas, fairness, behaviors, lassos, and what they mean. Part of the statement. |
 | `../statement_v11/TemporalStatementV11.lean` | The claim. Its files are listed in `p1_temporal.json`, unsigned. |
 | `V11TemporalCert.lean` | Boolean checks for the kernel, with their soundness. |
+| `V11TemporalSplit.lean` | The same proof of a property checked state by state (`judged_each`), so that a table can be checked in slices. The CLI uses it. |
 | `V11TemporalQuote.lean` | `temporal%`, `lasso%`, `proof%`, `paths%`, `stuckProof%`: literals from a graph and a certificate. |
 | `V11TemporalSearch.lean` | Untrusted search. No proof may import it. |
+| `V11TemporalLinear.lean` | The same proofs in time linear in the product, for properties that hold. Untrusted too. |
 | `V11TemporalTargets.lean`, `V11TemporalControls.lean` | The three corpus models, and the controls. |
 | `controls/temporal/` | The sources of the controls, the runner and its `justfile`. |
 | `../v11_temporal/` | The audit of the Lasso library, by itself. Nothing here imports it. |
