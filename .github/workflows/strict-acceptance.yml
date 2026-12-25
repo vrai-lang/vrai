@@ -34,6 +34,9 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     outputs:
       run: ${{ github.event_name != 'push' || steps.filter.outputs.strict == 'true' }}
     steps:
@@ -42,11 +45,19 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Compare with the last commit on main that passed, not with the previous push: a push that
+      # does not touch a failed input must not turn main green. No record means run.
+      - name: Find the commit that last passed strict acceptance
+        id: passed
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/memo.py passed --suite strict-acceptance
       - name: Check strict acceptance inputs via git pathspecs
         id: filter
         if: github.event_name == 'push'
         env:
-          BASE: ${{ github.event.before }}
+          BASE: ${{ steps.passed.outputs.passed }}
           SOURCE: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -190,9 +201,24 @@ jobs:
       - name: Require a functioning strict installation
         run: just -f ci/baseline/justfile hosted-accept
 
+  # Records that this commit passed, so later pushes with the same inputs skip (ci/memo.py).
+  # A failed, cancelled or skipped run records nothing.
+  remember:
+    if: always() && github.ref == 'refs/heads/main' && needs.build.result == 'success' && needs.verify.result == 'success' && needs.aggregate.result == 'success'
+    needs: [build, verify, aggregate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: passed-strict-acceptance
+          path: memo.txt
+          retention-days: 90
+
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/strict-acceptance.yml@')
-    needs: [changes, build, verify, aggregate]
+    needs: [changes, build, verify, aggregate, remember]
     permissions:
       actions: read
       contents: read

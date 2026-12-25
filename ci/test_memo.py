@@ -126,10 +126,17 @@ class MemoTest(unittest.TestCase):
     def test_gate_never_memoizes_base_dependent_or_source_checkout_suites(self):
         # spec-freeze depends on BASE, and both spec-freeze and invocation-cover
         # check out $SOURCE rather than HEAD; memoizing them on HEAD would poison merges.
+        # A push may record the commit that passed (SOURCE is HEAD there), nothing else may.
+        from test_workflow_env import workflows
         gate = Path(".github/workflows/gate.yml").read_text()
+        lookups = "".join(re.findall(r"memo\.py lookup [^\n]*", gate))
+        remember = workflows()[".github/workflows/gate.yml"]["jobs"]["remember"]["steps"]
         for suite in ("spec-freeze", "invocation-cover"):
-            self.assertNotIn(f"--suite {suite}", gate)
+            self.assertNotIn(f"--suite {suite}", lookups)
             self.assertNotIn(f"memo-{suite}-", gate)
+            upload, = [s for s in remember
+                       if s.get("with", {}).get("name") == f"passed-{suite}"]
+            self.assertIn("github.event_name == 'push'", upload["if"])
 
     def test_spock_memo_never_recorded_from_pull_request(self):
         # spock-rust-tests runs crate-selected subsets on pull_request, so memo-spock-*
