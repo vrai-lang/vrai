@@ -24,6 +24,7 @@ import re
 import runpy
 import subprocess
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -107,9 +108,8 @@ FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS f
          Case("bolted_long", "relation", "general"),
          Case("marks_huge", "relation", "general"), Case("resting", "relation", "general"),
          Case("dimmed_wide", "relation", "general"),
-         # The rule about picked numbers refuses the first of these too, so the second shows what the one about starts does.
-         Case("started", "relation", "enumerated", "4 starts are tried one by one"),
-         Case("started_ends", "relation", "enumerated", "2 starts are tried one by one", rule="starts"),
+         # The number that a start picks is one unknown here. MADE has the same proofs with the starts one by one.
+         Case("started", "relation", "general"), Case("started_ends", "relation", "general"),
          # These proofs are by a relation too, and the rules refuse them all the same. In `lights` two flags are the whole
          # state. In `filled` the guards of one step fix it. `dimmed_small` has the proof of `dimmed_wide`, but with
          # ten counts, so what is left of the state in a branch is as little as in a disguise.
@@ -141,6 +141,11 @@ MADE = [
             frames=f"[Window.pairsFrame {PROMISE}]", step='(Window.restStep "nested")'),
     changed("resting", "shifted", COUNTED, hint="Window.lowHint", start='(Window.restStart "nested" 3)',
             step="(Window.shiftedStep (context.base.invariants.getD 1 0))"),
+    # The starts one by one, in a proof whose steps are by the relation. The rule about picked numbers refuses the first of
+    # these too, so the second shows what the one about starts does. The third splits the unknown that the writer keeps.
+    changed("started", "listed", "4 starts are tried one by one", start="(Window.startsListed [0, 1, 2, 3])"),
+    changed("started_ends", "listed", "2 starts are tried one by one", "starts", start="(Window.startsListed [0, 3])"),
+    changed("started_ends", "split", "2 starts are tried one by one", start="(Window.startsSplit 2)"),
     # Cells that no promise reads, numbers that a step picks, and a split that only the hint asks for.
     changed("wheels", "nested", COUNTED, "duties", hint="Window.wheelsHint", start="Window.wheelsStart", step="Window.wheelsStep"),
     changed("drawn", "one", ONES, "picked", hint="Window.drawnHint", start="Window.drawnStart", step="Window.drawnOne"),
@@ -496,7 +501,16 @@ def renamed(paths: dict[str, Path], audits: Audits, model: Any) -> str:
 
 
 def controls(paths: dict[str, Path]) -> None:
-    audits = Audits(paths)
+    """Every control, also after one that fails. Then all failures at once."""
+    audits, failed = Audits(paths), []
+
+    def tried(control: Callable[[], list[str]]) -> list[str]:
+        try:
+            return control()
+        except SystemExit as e:
+            failed.append(str(e))
+            return [f"FAILED\t{e}"]
+
     for name in ("Window", "Disguise"):
         audits.lean(paths["out"], name, (HERE / f"controls/{name}.lean").read_text())
     entry = str(SOURCE.relative_to(prove["ROOT"]))
@@ -504,14 +518,20 @@ def controls(paths: dict[str, Path]) -> None:
         names = list(dict.fromkeys(c.model for c in FOUND + MADE))
         models = dict(zip(names, pool.map(lambda m: proved(paths, row(m, entry)), names)))
         libraries = dict(zip(RULES, pool.map(lambda rule: audits.without(rule, RULES[rule]), RULES)))
-        for line in pool.map(lambda c: judged(audits, models[c.model], c, libraries), FOUND + MADE):
-            print(line, flush=True)
-    many_forms = forms(audits, models, libraries)
-    taken = {c.rule for c in FOUND + MADE} - {""} | {x.split("'")[1] for y in many_forms for x in y.splitlines() if "without" in x}
-    need(taken == set(RULES), f"rules that no control takes out: {set(RULES) - taken}")
-    for line in [*many_forms, *roots(audits, models["marks_small"]), renamed(paths, audits, models["marks_small"]),
-                 *others(paths)]:
-        print(line, flush=True)
+        for lines in pool.map(lambda c: tried(lambda: [judged(audits, models[c.model], c, libraries)]), FOUND + MADE):
+            print(*lines, sep="\n", flush=True)
+    taken = {c.rule for c in FOUND + MADE} - {""}
+
+    def by_forms() -> list[str]:
+        lines = forms(audits, models, libraries)
+        left = set(RULES) - taken - {x.split("'")[1] for y in lines for x in y.splitlines() if "without" in x}
+        need(not left, f"rules that no control takes out: {left}")
+        return lines
+
+    small = models["marks_small"]
+    for control in (by_forms, lambda: roots(audits, small), lambda: [renamed(paths, audits, small)], lambda: others(paths)):
+        print(*tried(control), sep="\n", flush=True)
+    need(not failed, f"{len(failed)} controls failed:\n" + "\n".join(failed))
     print(len(FOUND + MADE), "certificates,", len(RULES), "rules taken out")
 
 
