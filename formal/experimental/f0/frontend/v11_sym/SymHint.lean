@@ -970,7 +970,7 @@ def Land.weight : Land → Nat
   | .bar ls b l r is => 10 + ((ls ++ is).map Why.weight).sum + ((l :: b).map Total.weight).sum +
       Case.weight (fun _ => 3) r
   | .keep ls _ ps => 10 + (ls.map Why.weight).sum + (ps.map Why.weight).sum
-  | .rest ls _ _ ps => 30 + (ls.map Why.weight).sum + (ps.map fun | .same .. => 2 | w => w.weight).sum
+  | .rest ls _ _ ps => 30 + (ls.map Why.weight).sum + (ps.map fun | .same .. => 2 | w => Why.weight w).sum
   | .drop b l r is => 10 + ((l :: b ++ is).map Why.weight).sum + Case.weight (fun _ => 3) r
 
 /-- The questions that a certificate asks, those on the way to more cases more often. -/
