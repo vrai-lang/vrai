@@ -14,6 +14,9 @@ FIELD = re.compile(rb"(?<!\x24\{)\b(JOG_TOKEN|TURBO_TOKEN|NX_SELF_HOSTED_REMOTE_
                    rb"SCCACHE_WEBDAV_TOKEN|CCACHE_REMOTE_STORAGE)[:=]\s*(\S+)")
 BEARER = re.compile(rb"(?i)\b(?:bearer(?:\s+|%20)|bearer-token=)[a-z0-9_~+/.-]{16,}")
 
+# GitHub answers 503 for a minute or so at a time. These waits add up to two minutes.
+DELAYS = (0, 2, 4, 8, 16, 30, 30, 30)
+
 
 def findings(lines: Iterable[bytes]):
     for number, line in enumerate(lines, 1):
@@ -27,7 +30,7 @@ def findings(lines: Iterable[bytes]):
 def scan(job: int) -> bool:
     # Download individual job logs. A run archive may not exist while this
     # job is running. Never pass a redirect URL or raw log to diagnostics.
-    for delay in (0, 2, 5, 10):
+    for delay in DELAYS:
         time.sleep(delay)
         with subprocess.Popen(
             ["gh", "api", "--allow-escape-sequences", f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/jobs/{job}/logs"],
@@ -43,14 +46,26 @@ def scan(job: int) -> bool:
     return False
 
 
-def main() -> int:
+def completed_jobs() -> list[int] | None:
     run = os.environ["GITHUB_RUN_ID"]
     endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}/jobs?per_page=100"
-    output = subprocess.check_output([
-        "gh", "api", "--paginate", endpoint, "--jq",
-        '.jobs[] | select(.status == "completed" and .conclusion != "skipped") | .id',
-    ], text=True)
-    jobs = [int(job) for job in output.splitlines()]
+    for delay in DELAYS:
+        time.sleep(delay)
+        # A failed request can have printed some pages: take only a whole answer.
+        result = subprocess.run([
+            "gh", "api", "--paginate", endpoint, "--jq",
+            '.jobs[] | select(.status == "completed" and .conclusion != "skipped") | .id',
+        ], stdout=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            return [int(job) for job in result.stdout.splitlines()]
+    print("job list unavailable", file=sys.stderr)
+    return None
+
+
+def main() -> int:
+    jobs = completed_jobs()
+    if jobs is None:
+        return 1
     if not jobs:
         print("No completed jobs to scan", file=sys.stderr)
         return 1
