@@ -1,6 +1,7 @@
 """Experimental source safety checks. Only model-independent Lean modules are cached."""
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 import fcntl
 from graphlib import TopologicalSorter
 from hashlib import sha256
@@ -15,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from time import monotonic
+from time import monotonic, sleep
 from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
@@ -281,12 +282,25 @@ def build(lean: Path, lib: Path) -> None:
     schedule({name: imported(lib, name) for name in SOURCES}, one, WORKERS)
 
 
+@contextmanager
+def setup() -> Iterator[None]:
+    """What a checkout needs once. The binary leaves its time out of the limit of a run while this file is there."""
+    marker = os.getenv("SPOCK_SOURCE_SETUP")
+    if marker:
+        Path(marker).touch()
+    try:
+        yield
+    finally:
+        if marker:
+            Path(marker).unlink(missing_ok=True)
+
+
 def library(lean: Path) -> Path:
     parent = Path.home() / ".cache/spock-source"
     parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     cache = parent / sha256(str(HERE).encode()).hexdigest()
     if not cache.exists():
-        with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        with setup(), tempfile.TemporaryDirectory(dir=parent) as tmp:
             stage = Path(tmp) / "build"
             lib = stage / "lib"
             (lib / "Surface").mkdir(parents=True)
@@ -323,7 +337,7 @@ def writer(lean: Path, lib: Path, named: str = "symhint") -> Path:
                     modules.add(name)
                     todo.extend(imported(lib, name))
             native = runpy.run_path(str(HERE.parent / "v11_sym/native.py"))
-            with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            with setup(), tempfile.TemporaryDirectory(dir=cache) as tmp:
                 stage = Path(tmp) / "writer"
                 stage.mkdir()
                 try:
@@ -1579,7 +1593,31 @@ def costs(job: Path) -> dict[str, dict]:
     return total
 
 
+def orphaned(parent: int) -> None:
+    """The binary stops this process group itself. If it is killed, nobody does, so ask who the parent is."""
+    while os.getppid() == parent:
+        sleep(0.5)
+    os.killpg(os.getpgrp(), signal.SIGTERM)
+    sleep(3)
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+
+
+def supervised() -> None:
+    """The limits of a run are the binary's (spock/crates/spock/src/source_certificate/run_limits.rs). Here only: the
+    files are removed when it stops the run, no process outlives it, and no more Lean processes start at once than have 2 GB
+    each. How many there are changes no result."""
+    global WORKERS, SMALL, HEAVY
+    parent = int(os.environ.pop("SPOCK_SOURCE_PARENT", "0"))
+    # Another program between the two has to look after this one itself.
+    if parent and parent == os.getppid() and os.getpgrp() == os.getpid():
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+        threading.Thread(target=orphaned, args=(parent,), daemon=True).start()
+    if memory := int(os.environ.pop("SPOCK_SOURCE_MEMORY_MB", "0")):
+        WORKERS, SMALL, HEAVY = (max(1, min(n, memory // 2048)) for n in (WORKERS, SMALL, HEAVY))
+
+
 def main() -> None:
+    supervised()
     try:
         raw = sys.stdin.buffer.read()
         result = check(json.loads(raw), sha256(raw).hexdigest())
