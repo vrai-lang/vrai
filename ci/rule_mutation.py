@@ -130,8 +130,8 @@ FAST = ["specs_hour_clock__hc2", "specs_history_idioms__clean",
 RULE_CASES = ["arithmetic_boundaries", "declared_bounds", "recorded_bounds", "negation",
               "match_arms", "map_keys"]
 
-# What the differential can't see, answered by Lean alone. spock refuses the empty ranges'
-# bounds, and the differential reads no fairness clause and builds no term by hand.
+# What Lean alone answers: the empty ranges' verdicts, and the fairness clause and hand-built
+# terms that the differential can't see.
 TERMS = "ci/rules/translator_terms.lean"
 EMPTY_RANGES = "../ci/rules/empty_ranges.spock"
 EMPTY_MODELS = ["literal_zero", "literal_one", "named_zero", "named_one"]
