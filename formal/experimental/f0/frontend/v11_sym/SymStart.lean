@@ -272,7 +272,7 @@ theorem still_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ds bs ss k}, c.still
     | zero =>
       cases at_
       have : b = true := by
-        cases d <;> simp only [reads, Bool.and_eq_true] at r <;> first | exact r.1 | exact absurd rfl ne
+        cases e <;> simp only [reads, Bool.and_eq_true] at r <;> first | exact r.1 | exact absurd rfl ne
       subst this
       simp only [Bool.not_true, Bool.false_or] at h
       exact (equal_sound sat h.1).symm
