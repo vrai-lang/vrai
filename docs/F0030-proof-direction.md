@@ -1,0 +1,183 @@
+# F0030. What a Spock proof covers
+
+Status: Draft
+
+The order of work on language coverage and proofs across sizes was
+accepted on 25 December 2026 and may be revised.
+Only the [hosted replay budgets](#proposed-hosted-replay-budgets) remain proposed.
+
+Give Vrai a model, a claim and, when needed, an invariant. Get a checked
+proof, a checked counterexample or a reason the check stopped. A proof
+for three managers can avoid listing states and still tell us nothing about four.
+
+**What varies | What is proved | Who supplies the invariant**
+
+Every positive manager count | consistency and fault freedom | the author supplies [`State::consistent`](../spock/specs/tcommit.spock).
+
+For that first target, f0 needs a new rule for participant counts and the
+maps that grow with them. Numeric constants, other collection bounds, topology
+(rings, graphs, quorums), data domains and record and message shapes stay fixed.
+The [parked theorem](https://github.com/vrai-lang/vrai/blob/7f27bcb347fde5f4e6840429b416e82eab80bf77/formal/experimental/f0029/FamilyCommitSafe.lean#L27-L39)
+already proves safety for every positive count on Pipeline.
+
+## Approved on 25 December 2026
+
+* Only **f0** counts for [language support](F0019-surface-semantics.md).
+  Require semantics and a checked route for the combination requested.
+  An unread test-only setting may be omitted by name and occurrence for
+  a partial result only. Never use `expect` as evidence.
+* In the temporal lane, land branching properties first. Probability stays
+  in scope and follows immediately after branching.
+* Match Rust. [Safety](../spock/crates/spock_engine/src/properties.rs) checks
+  excluded starts, boundary successors and changing steps as applicable.
+  [Liveness](research/temporal-obligations.md) uses admitted paths plus stuttering,
+  raw enabledness and actual admitted pairs. Require an admitted start and
+  fair extensions from every reachable state for a positive. Retain constrained scope.
+* Enable `experimental-ghost-carriers` only in the experimental build.
+  After full measurement and review, raise replay from 2,000 states to
+  10,000, with 100,000 opt-in. [Trials](research/2026-12-25-finite-cap.md)
+  are incomplete. Temporal limits remain separate.
+* Name what varies and its allowed values on the command line. Record both
+  in the claim so the model file runs unchanged. An every-size proof must
+  cover the stated domain with **no upper bound on the count**.
+* Prove safety on two or three families before widening the rules.
+  [#517](https://github.com/vrai-lang/vrai/issues/517) still requires safety
+  and fair liveness on the same family.
+* On a user's machine, stop by default at **10 minutes of elapsed time or
+  8 GB of memory**, whichever comes first. Let users raise either limit.
+  Report **not proven** when a limit is reached. These defaults are a
+  starting point and can be revised. Larger CPU budgets are for hosted runs only.
+* **Current capacity** is two language lanes, one large-model lane and
+  one lane for `tcommit` across manager counts, running in parallel.
+
+### Probability on finite reachable state spaces
+
+Each requested [reachability property](../spock/docs/rfds/RFD0012-branching-and-bounded-properties.md#when-retries-are-random)
+must hold at every initial state for **all fixed positive weights**. The
+scheduler picks an enabled arm using the history so far. Its outcome
+probabilities are positive, sum to one and stay fixed for that state and arm.
+At a dead end the state repeats.
+
+For `almost_surely(eventually(P))`, every such distribution and every scheduler
+must satisfy this test. For each integer `m ≥ 1`, some finite `n` makes the
+chance of missing `P` from step 0 through step `n` less than `1/m`.
+The time needed can depend on the weights, scheduler and target precision.
+
+Keep f0 Mathlib-free. In a separate package, prove once for all models in
+scope that this test is equivalent to eventually reaching `P` with probability
+one in Mathlib. Use [`ProbabilityTheory.Kernel.traj`](https://github.com/leanprover-community/mathlib4/blob/v4.37.0/Mathlib/Probability/Kernel/IonescuTulcea/Traj.lean#L512-L539)
+(Ionescu–Tulcea) for history-dependent schedulers. Match finite prefixes,
+then apply [continuity from above](https://github.com/leanprover-community/mathlib4/blob/v4.37.0/Mathlib/MeasureTheory/Measure/Continuity.lean#L220-L228)
+to the shrinking events of missing `P`. Verdicts do not wait for this theorem.
+
+[Mathlib v4.37.0](https://github.com/leanprover-community/mathlib4/blob/v4.37.0/lean-toolchain)
+matches [f0’s Lean pin](../formal/experimental/f0/frontend/v11_temporal/lean-toolchain).
+The trajectory import pulls in about 2,850 Mathlib modules. Use the
+[selective cache](https://github.com/leanprover-community/mathlib4/blob/v4.37.0/Cache/README.md#L11-L19).
+The [full release CI job](https://github.com/leanprover-community/mathlib4/actions/runs/49629609824/job/152846781376)
+spent 80 seconds retrieving the cache and 4 seconds building from it.
+The compiled Mathlib library used about 6.4 GiB on disk.
+Cold build time and the bridge’s own cost remain unmeasured.
+
+## Four separate reports
+
+| Measure | Evidence on 25 December | Limit |
+|---|---|---|
+| Language | [Reader study](research/2026-12-25-language-gaps.md) read 287/294 models and interpreted 80/155 temporal requests. | Track checked verdicts on Rust-accepted features and combinations. Reading alone earns none. |
+| Fixed requests | [Hosted run](https://github.com/vrai-lang/vrai/actions/runs/51806873653) reported 81 Full, 3 Full constrained, 58 projected, 58 refuted, 7 assumptions checked and 87 unverified. | One Full result failed a ledger check. Projection leaves duties open. Assumptions prove no state safety. |
+| Automatic discovery | 29 Full induction outputs, 28 exported candidates. [Separate record count](../formal/experimental/f0/frontend/ledger/general_history.tsv) **provisional 7/294** Full with origin and form checks. | [The control suite failed on main](https://github.com/vrai-lang/vrai/actions/runs/51829658254/job/160244674795) after [#764](https://github.com/vrai-lang/vrai/pull/764) changed start handling. Investigation open. Recheck symbolic and listed starts. Report inferred clauses separately. |
+| Families | Count once per checked source family, parameter domain and claim. Zero such routes in the measured f0 CLI. | Hand proofs and parked drivers show feasibility separately. |
+
+[Automatic coverage](../AGENTS.md#count-automatic-coverage) uses source and imports under one policy.
+Declared invariants are inputs. External hints, identity-based tuning and custom Lean earn no automatic credit.
+Checked refutations count regardless of route. The [unsigned statements](../formal/experimental/f0/frontend/review_v11/README.md)
+concern decoded graphs. Observed Rust agreement proves no translation theorem.
+
+## f0 language order (accepted 25 December 2026)
+
+Each lane works down its list. Require a checked example, a failing control
+and accurate omissions. Exhausting a budget stays inconclusive.
+
+1. **State and step semantics.** Finite replay and fixed-instance induction
+   cover safety, faults, deadlock, changing steps and plain refinement.
+   First check [escrow](../spock/examples/escrow_ghost.spock) conservation and refute the leak without `expect`.
+   Then check constrained properties. With only 0→1 and a constraint admitting
+   only 0, catch a boundary invariant failure and deny progress to 1.
+   Next cover library methods absent from the corpus with paired true and false
+   `Option` and `Result` examples. Reject a bad refinement map.
+2. **Temporal semantics.** Fair liveness and fair refinement use finite graphs.
+   A declared ranking can give a projection. Past and deadline checks use finite histories.
+   In the [approved order](#approved-on-25-december-2026), test branching
+   (13 requests on 11 projected models) by proving recovery is possible and
+   refuting inevitability in [recovery routes](../spock/examples/recovery_routes.spock).
+   For probability (8 requests on 5 projected models), distinguish the fair
+   coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
+   Then cover quantified and two-state formulas together in `hour_clock::live`.
+   Reject a skipped time and a history proof missing a stutter.
+
+## Order for proofs across sizes (accepted 25 December 2026)
+
+The [census](research/2026-12-25-family-census.md) identifies 194 candidates in 127 files.
+Of these, 94 need at least three extra rule groups. These estimates cannot predict wins.
+
+1. **Numbers and participants.** The [hand-written stock proofs](../formal/experimental/f0/parametric/README.md)
+   already establish conservation for every nonnegative signed 64-bit starting stock.
+   Without credit, reserving then canceling loses one unit for every positive stock
+   in that range. Reproduce both results through the shared driver without
+   stock-specific Lean. For `tcommit`, prove loading,
+   nonempty starts, preservation and definedness with symbolic maps and quantified guards.
+   At N = 3 derive f0’s [`SourceStatementV11.Claim`](../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean)
+   on the unchanged graph. Removing `can_commit()` must fail preservation at two.
+2. **Transfer before widening.** Prove [`two_phase_btm`](../spock/specs/two_phase_btm.spock)
+   consistency across positive manager counts with failure flags fixed and
+   author strengthening as needed. Remove `self.tm_state == Commit` from `rs`
+   and catch mixed decisions at two. Keep deadlock and fairness duties visible.
+3. **Enabledness and progress.** Prove [barrier](../spock/specs/barrier.spock) steps and
+   freedom from deadlock across admitted counts, then [coffee can](../spock/specs/coffee_can.spock)
+   over a stated overflow-safe domain. Check fair continuation, persistence,
+   nonincrease and strict fair descent. Reject a blocked last worker and a constant rank.
+4. **Collections, data and shape.** Add counting, choice, sequences, then
+   refinement and message sets. Add a delivery test to `fifo` that catches duplicates.
+   Reject a wrong map in `voucher_transaction`. Combine quantifiers and quorum intersection
+   in `voting`, then graph, sum and ring rules in `echo`, `ewd998` and `token_ring`.
+   Reject weakened topology or threshold assumptions.
+
+Authors supply `inductive` and `rankings` in source. Require each hosted pilot proof
+within **600 CPU seconds and 8,000 MB** without increasing heartbeat limits,
+enumerating sizes or adding model-specific Lean. Apply the [installed driver gates](../AGENTS.md#graduate-proof-capabilities-through-the-driver)
+before graduation, including automatic selection and independent reuse.
+
+## Prior work and restart conditions
+
+Searches for `tcommit`, `every size`, `parameterized` and `liveness` covered
+unmerged commit messages and diffs, open PRs, issue comments, parked and
+shortcut labels and research notes. The material findings follow.
+
+* [Parked 20 December](https://github.com/vrai-lang/vrai/issues/576#issuecomment-7892546069).
+  `7f27bcb34` relies on Pipeline and disables deadlock for `tcommit`.
+  Recover only the proof structure at the f0 binding. [`origin/codex/every-n-2pc`](https://github.com/vrai-lang/vrai/issues/574)
+  certified original and strengthened cases at `9753c3c1a`. Retain the [generator’s deadlock failure](F0029-evidence-producing-elaboration.md#scope-of-every-n-certification).
+* [Translation B1](../formal/experimental/b1rules/README.md) merged in [#766](https://github.com/vrai-lang/vrai/pull/766)
+  and [#767](https://github.com/vrai-lang/vrai/pull/767). Three programs have transition agreement.
+  Resume [#248](F0028-translation-completeness-plan.md) when plain records have an
+  independent validity test, #249 when constants, bounds and assumptions cover faults before init.
+* Once the family statement and three-manager bridge exist, submit claims, axioms and
+  dependencies for [#577](https://github.com/vrai-lang/vrai/issues/577) human review.
+  [Receipts](https://github.com/vrai-lang/vrai/pull/629), [issuance](https://github.com/vrai-lang/vrai/pull/630)
+  and [installation](https://github.com/vrai-lang/vrai/pull/638) need a reviewed statement and driver consumer.
+* Retry [`v11_progress/auto`](../formal/experimental/f0/frontend/v11_progress/auto/README.md)
+  when safety rules supply a missing invariant. Audit progress once source-only Full
+  closes a temporal omission and safety passes the form audit. Expand [discovery](https://github.com/vrai-lang/vrai/issues/667)
+  when a blind test isolates invariant search. Closed [#160](https://github.com/vrai-lang/vrai/issues/160)
+  and [#161](https://github.com/vrai-lang/vrai/issues/161) keep their [return tests](research/removed.md#items).
+* Revisit [Lasso](https://github.com/vrai-lang/vrai/issues/599) for a measured temporal gap
+  and [Veil](https://github.com/vrai-lang/vrai/issues/600) for executable correspondence.
+  Recover [past](https://github.com/vrai-lang/vrai/pull/407) and [symmetry](https://github.com/vrai-lang/vrai/pull/397)
+  controls when extending those features.
+
+## PROPOSED hosted replay budgets
+
+Allow 1,800 CPU seconds at 10,000 states and 10,800 at 100,000 opt-in,
+with 8,000 MB per process and 15,000 MB across the job. Trials peaked at
+9,116 CPU seconds and 14,344 MB on different models. A state count cannot
+guarantee completion.
