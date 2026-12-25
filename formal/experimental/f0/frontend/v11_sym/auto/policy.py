@@ -11,9 +11,13 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 SYM = HERE.parent
-# What decides a proposal: this lane, the parts of the synthesis loop that it runs, and the writers.
+# What decides a proposal: this lane, the parts of the synthesis loop that it runs, and the writers. Then what decides whether it
+# is proved: how the programs are made, and what runs the kernel and the audits. The other Lean modules are not here. They are the
+# library, which other lanes change too, and a receipt has the digest of its sources beside this one (`propose.library`).
 DECIDES = ("auto/policy.py", "auto/propose.py", "auto/syntax.py", "auto/laws.py", "auto/pairs.py", "auto/guards.py", "auto/bounds.py",
-           "auto/Request.lean", "synthesis/synth.py", "synthesis/language.py", "synthesis/limits.py", "synthesis/Probe.lean", "SymHint.lean", "../v11_rank/RankHint.lean")
+           "auto/Request.lean", "synthesis/synth.py", "synthesis/language.py", "synthesis/limits.py", "synthesis/Probe.lean",
+           "SymHint.lean", "../v11_rank/RankHint.lean",
+           "auto/native.py", "synthesis/native.py", "native.py", "../v11_rank/native.py", "prove.py", "slots.py", "../v11_rank/rank.py")
 
 
 @dataclass(frozen=True)
