@@ -507,6 +507,7 @@ jobs:
               - "formal/Surface/**"
               - "ci/elabdiff.py"
               - "ci/init_test.py"
+              - "ci/range_limit_test.py"
               - "ci/init/**"
               - "ci/counts_spock.py"
               - "ci/verdicts_allow.txt"
