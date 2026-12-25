@@ -10,6 +10,10 @@ smoke binary:
 build:
     cd ../../../../../spock && cargo build --profile gate -p spock-cli --features experimental-source-certificate,experimental-generic-functions
 
+# What corpus.py accepts from a result. Needs no binary and no Lean.
+judge-test:
+    python3 -B -m unittest -v test_corpus
+
 # All 294 identities. Absolute path to a feature-enabled binary, fresh output directory.
 corpus binary out cold_workers="4" other_workers="4":
     python3 -B corpus.py {{quote(binary)}} {{quote(out)}} {{quote(cold_workers)}} cold
