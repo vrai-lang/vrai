@@ -1,0 +1,17 @@
+# Absolute paths: `tools` and `out` are directories to create, and `lean` is stock Lean 4.37.0. Linux only, for strace.
+
+# Take requests from their sources alone, named as record:PATH.spock::model, and record where each proof comes from.
+record tools out lean +requests:
+    RECEIPTS=off python3 -B record.py "{{tools}}" "{{out}}" "{{lean}}" {{requests}}
+
+# What must not pass, on real proofs. `build` and `dump` are not used.
+controls build out lean dump:
+    python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# How the log of strace is read, and that the rules name the code that a request loads. Runs anywhere.
+test:
+    python3 -B -m unittest -v test_opened test_verify
+
+# strace, which GitHub's runners may not have.
+strace:
+    command -v strace || { sudo apt-get -o Acquire::Retries=3 update && sudo apt-get -o Acquire::Retries=3 install -y -q strace; }

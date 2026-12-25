@@ -1,0 +1,43 @@
+// Guards for constraints.py. The first two of `rise` hold in every state of the invariant and the third does not. With the
+// option `guards=0` the writer takes no guard case by case, so the third needs a certificate of its own.
+
+const LIMIT: Int;
+
+const TOP: Int;
+
+struct State {
+    level: Int,
+}
+
+impl State {
+    action empty() -> State {
+        State { level: 0 }
+    }
+
+    action rise(self) -> State {
+        require LIMIT > 0;
+        require self.level >= 0;
+        require self.level < TOP;
+        State { level: self.level + 1 }
+    }
+
+    fn within(self) -> Bool {
+        self.level <= LIMIT
+    }
+}
+
+// Holds: the third guard stops at the limit.
+model stops {
+    const LIMIT = 3;
+    const TOP = 3;
+    init = State::empty;
+    next = State::rise;
+    invariants = [State::within];
+    deadlock = false;
+}
+
+// The same guards let the level pass the limit.
+model passes {
+    ..stops;
+    const TOP = 4;
+}

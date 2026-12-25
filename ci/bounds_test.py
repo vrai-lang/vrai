@@ -2,7 +2,7 @@
 
 Every kind of range type bound, in every place a type can hold it, read by spock check and by the
 translator. CI runs it on GitHub's runners. Both must give the verdict that RFD0001 gives: `lo..hi` with `hi <= lo` is empty, and a
-bound that overflows is an error, which is a failing state.
+bound that overflows is an error: spock reports it, and the translator rejects the model.
 """
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -154,10 +154,11 @@ def cases() -> dict[str, tuple[str, str]]:
             ("member_of_range", "", f"!(0 in ({R}))", holds(not lo <= 0 <= hi)),
         ]:
             out[f"{kind}__{name}"] = (program(decls, "x: Int", "x: 0", safe), expected)
-    # One constant is an exclusive end and an inclusive one: the inclusive one still has no value.
-    # y holds a number because the translator evaluates a bound only to check a value against it.
-    out["shared_end"] = (
-        program("", "x: Set<0..MN>,\n    y: Set<0..=(MN - 1)>", "x: {}, y: {0}"), "overflow")
+    # One constant is an exclusive end and an inclusive one: the inclusive one still has no value,
+    # with a value to check against it or with none.
+    for name, y in [("shared_end", "{0}"), ("shared_end_vacant", "{}")]:
+        out[name] = (program("", "x: Set<0..MN>,\n    y: Set<0..=(MN - 1)>", f"x: {{}}, y: {y}"),
+                     "overflow")
     return out
 
 
@@ -188,14 +189,16 @@ class Bounds(unittest.TestCase):
                      "--model", "m", work / f"{name}.spock"], timeout=120))
                 graph = work / "graphs" / f"{name}.json"
                 lean = diff.last_json(diff.run([PIPELINE, "verdict", graph, "m"], timeout=120))
-                return spock_verdict(rust), lean.get("verdict") or str(lean)[:200]
+                # A rejection names the model; last_json's answer to a crash does not.
+                said = "rejected" if "model" in lean and "rejected" in lean else lean.get("verdict")
+                return spock_verdict(rust), said or str(lean)[:200]
 
             with ThreadPoolExecutor(4) as pool:
                 got = dict(zip(wanted, pool.map(verdicts, wanted)))
         wrong = [f"{name}: want {expected}, spock {got[name][0]}, translator {got[name][1]}"
                  for name, (_, expected) in wanted.items()
-                 # The translator calls a bound with no value unsafe.
-                 if got[name] != (expected, "unsafe" if expected == "overflow" else expected)]
+                 # The translator rejects a model with a bound that has no value.
+                 if got[name] != (expected, "rejected" if expected == "overflow" else expected)]
         if wrong:
             self.fail(f"{len(wrong)} of {len(wanted)} cases\n" + "\n".join(wrong))
 

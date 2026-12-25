@@ -1,0 +1,33 @@
+// Each juror brings an opinion along, so the starts are all the ways to hand out opinions. They speak in any order until one
+// objects. A proof may look at the opinion of the juror who speaks, and must not go through the starts one by one.
+type Juror = | Ada | Ben | Cleo | Dora | Emil | Fay
+type Opinion = | Guilty | Innocent
+type Word = | Silent | Agreed | Objected
+
+struct State {
+    opinion: Map<Juror, Opinion>,
+    word: Map<Juror, Word>,
+}
+
+impl State {
+    action seated() -> State {
+        any opinion in maps({Ada, Ben, Cleo, Dora, Emil, Fay}, {Guilty, Innocent}) {
+            State { opinion, word: { j -> Silent for j: Juror } }
+        }
+    }
+    action drawn() -> State {
+        let opinion = one_of(maps({Ada, Ben, Cleo, Dora, Emil, Fay}, {Guilty, Innocent}));
+        State { opinion, word: { j -> Silent for j: Juror } }
+    }
+    action speak(self, j: Juror) -> State {
+        require self.word[j] == Silent;
+        require all k: Juror { self.word[k] != Objected };
+        Self { ..self, word: self.word.update(j, if self.opinion[j] == Guilty { Agreed } else { Objected }) }
+    }
+    action next(self) -> State { any j: Juror { self.speak(j) } }
+
+    fn honest(self) -> Bool { self.word[Ada] == Agreed ==> self.opinion[Ada] == Guilty }
+}
+
+model six { init = State::seated; next = State::next; deadlock = false; invariants = [State::honest]; }
+model lots { init = State::drawn; next = State::next; deadlock = false; invariants = [State::honest]; }

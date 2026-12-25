@@ -477,6 +477,11 @@ Run `just exercise BINARY DUMP` with absolute paths to that binary and
 `surface_ast_dump` for the controls. Only the controls use the dump helper.
 The CLI parses files directly.
 
+`just hosted <branch>` runs the groups that replay a proof by induction, and the proofs and controls of
+[`v11_rank`](../v11_rank/rank.py), on GitHub's runners, each in a job of its own. `just hosted <branch> "<groups>"` runs others. A change to
+the checker or the writer of [`v11_sym`](../v11_sym/README.md) needs it: that directory's own suites do not compile the CLI's library.
+It is started by hand only and is no gate.
+
 ## Smoke on main
 
 `.github/workflows/f0-smoke.yml` runs after a push to main that changes the front end, the Rust workspace or a

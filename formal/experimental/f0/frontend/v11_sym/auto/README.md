@@ -72,7 +72,7 @@ The other six are open for the reasons above.
    - linear laws of the sample (`laws.py`), and pairs of literals that exclude each other (`pairs.py`)
    - clauses from the counterexamples to induction, by the loop of [`../synthesis`](../synthesis/README.md)
 
-   A candidate that a step does not keep is dropped.
+   A candidate that a step does not keep is dropped. When a certificate closes, clauses that it does not need are left out, below.
 4. **Cover.** Step properties, refinements and rankings. The claim is the one that leaves out least. The checker's rule for a
    refinement needs the step properties too, so a claim that leaves those out leaves out the refinement as well.
 5. **Prove.** The kernel checks the certificate, and the audits decide.
@@ -122,6 +122,18 @@ contradicts. If a step loses a bound, the next number is offered, and after a fe
 No bound is assumed. It is an invariant like any other, and overflow stays a possible outcome in the claim. Three controls hold it to
 that: an integer that grows without end stays open, one that overflows after three steps is refuted, and the kernel refuses the
 certificate of the guarded model for the one without its guard.
+
+## What a certificate keeps
+
+Once the writer closes a certificate, clauses are left out while it still closes: halves first, then one by one, and then each
+with those that a step loses without it. The order matters, because more than one selection can do:
+
+- **What is said of every state goes last.** `tries >= 0` and the pair `!sealed ==> tries >= 0`, `sealed ==> tries >= 0` prove the
+  same. If the plain bound went first, the pair would stay, and each proof would split on a part that no guard of the source reads.
+- **A chain goes as a whole.** Two clauses may hold only because of each other, or one because of the other, while nothing that is
+  claimed needs either. One at a time, the first looks needed because the second is lost without it.
+
+This stops after half of the time that is left, so a slow model can keep more than it needs.
 
 ## Rules it keeps
 
@@ -173,9 +185,12 @@ requests, one job for each. PATH is from the root of the repository. An open req
 ## Controls
 
 `controls.py` checks that a proposal cannot read the repository; that names, places, layout and comments change nothing; that a
-shortcut for one name would show; that a number has its values listed only where the proof needs it (`numbers`); that a broken step property or refinement is left out of the claim; and that weak, foreign and
+shortcut for one name would show; that a number has its values listed only where the proof needs it (`numbers`); that no clause
+stays that the proof does not need, and that the audit for general proofs refuses the same model if they all stay (`needless`);
+that a broken step property or refinement is left out of the claim; and that weak, foreign and
 overclaimed proposals prove nothing. `kernel` hands the certificate of one model to the kernel for a broken one, without the writer.
 `partial` proves models from a sample of 40 states that is known not to have all of them. `environment` sets `SAMPLE` and `JOBS`,
-`spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away. `tested` proves
-`committee::six` with and without the marks of the rule for tests, and only the first may be general. `settles` proves the models of `development/` and finds the violations of its broken ones.
+`spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away. `dealt` starts from every way to give each key a value, and the audit must find
+one start and no other list. `tested` proves `committee::six` with and without the marks of the rule for tests, and only the first
+may be general. `settles` proves the models of `development/` and finds the violations of its broken ones.
 These were written for this lane, so that they settle is no evidence of coverage.

@@ -23,6 +23,7 @@ import propose  # noqa: E402
 from propose import Auto, Proposal, Request, attempt, final, graph_of  # noqa: E402
 
 MODELS = HERE / "development"
+GENERAL = runpy.run_path(str(propose.SYM / "general.py"))
 # What each model of `development/` has to come to: the outcome, and what the claim leaves out.
 WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
         "bulletin::three": ("safe", "full"), "kiln::tall": ("safe", "full"), "semaphore::eight": ("safe", "full"),
@@ -30,8 +31,9 @@ WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt:
         "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-"),
         "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
-        "gauge::five": ("safe", "full"), "porters::three": ("safe", "full"),
-        "library::two": ("safe", "full"), "library::twice": ("violation", "-")}
+        "gauge::five": ("safe", "full"), "porters::three": ("safe", "full"), "parcel::three": ("safe", "full"),
+        "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
+        "jury::six": ("safe", "full"), "jury::lots": ("safe", "full")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
@@ -136,6 +138,33 @@ def numbers(b: Bench) -> None:
     need((r["outcome"], r["kind"]) == ("open", "no-witness"), f"with no number listed the model stays open: {r['outcome']} {r['kind']}")
     ways = json.loads((b.paths["out"] / "in_order/strategy.json").read_text())["trail"]
     need(["declared", 1, "closed"] in ways, "the edition alone is listed before all numbers are")
+
+
+def needless(b: Bench) -> None:
+    """A proof keeps no clause that it does not need, and says of every state what is true of every state. The audit for general
+    proofs, which is not this lane's, refuses the same model if all clauses stay."""
+    audits, plain, made = GENERAL["Audits"](b.paths), propose.prover, []
+
+    def prover(proposal: Proposal, request: Request) -> type:
+        class Kept(plain(proposal, request)):  # type: ignore[misc]
+            def __init__(self, *args: Any) -> None:
+                super().__init__(*args)
+                made.append(self)
+        return Kept
+
+    def judged(at: str) -> tuple[list[Any], str]:
+        receipt = attempt(b.request(at, {"parcel": source("parcel")}, "three"), b.paths, at)
+        need((receipt["outcome"], receipt.get("scope")) == ("safe", "full"), f"{at}: a proof ({receipt['detail'][:120]})")
+        clauses = json.loads((b.paths["out"] / at / "strategy.json").read_text())["invariants"]
+        return clauses, audits.report(made[-1], "General", "Proof", "result")["verdict"]
+
+    with mock.patch.object(propose, "prover", prover):
+        clauses, verdict = judged("needed")
+        need([(kind, "while" in what) for kind, what in clauses] == [("bound", False)], f"one plain bound is left: {clauses}")
+        need(verdict == "general", f"the proof is general: {verdict}")
+        with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses):
+            clauses, verdict = judged("all_kept")
+        need(len(clauses) > 1 and verdict == "enumerated", f"with all {len(clauses)} clauses it is not: {verdict}")
 
 
 def withheld(b: Bench) -> None:
@@ -289,6 +318,26 @@ def unaudited(b: Bench) -> None:
          f"a ranking without its audit: {r['outcome']}, {r['detail']}")
 
 
+def dealt(b: Bench) -> None:
+    """A start that gives each key a value is one case, with `any` and with `one_of`, and the audit finds no other list in the proof.
+    With the 64 ways written out, the starts are the only thing that it refuses."""
+    audits, plain, made = runpy.run_path(str(HERE.parent / "general.py"))["Audits"], propose.prover, []
+
+    def prover(proposal: Proposal, request: Request) -> type:
+        class Kept(plain(proposal, request)):  # type: ignore[misc]
+            def __init__(self, *args: Any, **more: Any) -> None:
+                super().__init__(*args, **more)
+                made.append(self)
+        return Kept
+
+    for model in ("six", "lots"):
+        with mock.patch.object(propose, "prover", prover):
+            r = attempt(b.request(f"jury_{model}", {"jury": source("jury")}, model), b.paths, model)
+        need(r["outcome"] == "safe", f"jury::{model}: {r['outcome']} {r['detail']}")
+        said = audits(b.paths).report(made[-1], "General", "Proof", "result")
+        need((said["form_general"], said["starts"]) == (True, 0), f"jury::{model}: general, from {said['runs'].get('start')} start: {said['reasons']}")
+
+
 def tested(b: Bench) -> None:
     """A test for one value of a part gives two cases and not one for each value. The audit for general proofs sees that."""
     plain, made = propose.prover, []
@@ -307,13 +356,14 @@ def tested(b: Bench) -> None:
         each = Proposal(**{**honest.__dict__, "options": [x for x in honest.options if not x.startswith("tests=")]})
         need(final(request, each, b.paths, b.paths["out"] / "each_value")[0]["outcome"] == "safe",
              "with a case for each value it has a proof too")
-    audits = runpy.run_path(str(propose.SYM / "general.py"))["Audits"](b.paths)
+    audits = GENERAL["Audits"](b.paths)
     found = [audits.report(model, "General", "Proof", "result")["verdict"] for model in made]
     need(found == ["general", "enumerated"], f"two cases, and then a case for each value: {found}")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, broken, forged, kernel, partial,
-                                                                  environment, spent, unaudited, tested, settles)}
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
+                                                                  kernel, partial, environment, spent, unaudited, dealt, tested,
+                                                                  settles)}
 
 
 def main() -> None:
