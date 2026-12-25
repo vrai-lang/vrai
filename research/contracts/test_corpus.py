@@ -1,8 +1,9 @@
 """Fail-closed controls for F0026 accounting. Run via just corpus-test."""
+from pathlib import Path
 import unittest
 
 from corpus import (EXTRA, FLAG_REQUIRED, ORDER, WIRE, Observation, check_contracts,
-                    check_declarations, check_surface, classify, require_exact)
+                    check_declarations, check_surface, classify, core_identities, require_exact)
 
 
 class CorpusTests(unittest.TestCase):
@@ -69,6 +70,33 @@ class CorpusTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "contracts"):
             check_declarations(graph, ["m"])
 
+    def test_the_census_holds_every_addition_once(self):
+        census = Path(__file__).parents[2].joinpath("ci/props_expected.txt").read_text()
+        core = core_identities(census)
+        require_exact("core", core, sorted(set(core)))
+        rows = census.splitlines(keepends=True)
+        addition = next(iter(EXTRA)) + " | model | "
+        with self.assertRaisesRegex(ValueError, "additions missing"):
+            core_identities("".join(row for row in rows if not row.startswith(addition)))
+        other = next(row for row in rows if " | model | " in row and row.split(" | ")[0] not in EXTRA)
+        keep = {f"{key} | model | " for key in EXTRA}
+        short = [row for row in rows if " | model | " not in row or any(map(row.startswith, keep))]
+        with self.assertRaisesRegex(ValueError, "at least"):
+            core_identities("".join([*short, other]))
+
+    def test_the_census_refuses_a_repeated_row(self):
+        census = Path(__file__).parents[2].joinpath("ci/props_expected.txt").read_text()
+        models = [row for row in census.splitlines(keepends=True) if row.split(" | ")[1:2] == ["model"]]
+        for added in (True, False):
+            row = next(row for row in models if (row.split(" | ")[0] in EXTRA) is added)
+            with self.subTest(added=added), self.assertRaisesRegex(ValueError, "repeats"):
+                core_identities(census + row)
+
+    def test_only_the_second_field_makes_a_row_a_model(self):
+        census = Path(__file__).parents[2].joinpath("ci/props_expected.txt").read_text()
+        other = "fake.spock fake | invariant x | refused | model | tail\n"
+        self.assertEqual(core_identities(census + other), core_identities(census))
+
     def test_identity_substitution_and_duplication(self):
         for got in (["a", "a"], ["a", "c"], ["a"], ["a", "b", "c"]):
             with self.subTest(got=got), self.assertRaises(ValueError):
@@ -79,12 +107,12 @@ class CorpusTests(unittest.TestCase):
                            for k, (r, l) in EXTRA.items() if r and r != l)
         d0 = messages + (f"wider {WIRE} shared_wire_order_sym: lower.rs rejects: {ORDER}\n"
               f"wider {WIRE} shared_wire_sym: lower.rs rejects: {ORDER}\n"
-              "models: 347 agree (7 rejected by both, 1 with the same first message), "
+              "models: 347 agree (7 rejected by both, 3 with the same first message), "
               "2 accepted only by check, 0 rejected only by check (D0 failures); "
               "0 entries the parser rejected\n")
         check_surface(Observation(0, d0, ""), 349)
         combined = (d0.replace("347 agree", "355 agree").replace("7 rejected", "15 rejected")
-                    .replace("1 with the same", "9 with the same"))
+                    .replace("3 with the same", "11 with the same"))
         check_surface(Observation(0, combined, ""), 357, 8)
         with self.assertRaises(ValueError):
             check_surface(Observation(0, combined, ""), 357, 7)

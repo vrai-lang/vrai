@@ -31,11 +31,17 @@ Model, OverMemory, named, table = prove["Model"], prove["OverMemory"], prove["na
 # The control suites: the script of each recipe of the justfile, and whether it takes the writer.
 SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True,
           "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True,
+          "progress_check": True, "progress_check_controls": True, "progress_auto": True,
+          "progress_auto_controls": True,
           "past": False, "past_controls": False, "auto": True}
 # The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines, the
-# controls of each, and the proposer.
+# controls of each, the measurement of the automatic ranks, which passes if it ran, and the proposer.
 SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_controls": HERE.parent / "v11_progress/controls.py",
+           "progress_check": HERE.parent / "v11_progress/check.py",
+           "progress_check_controls": HERE.parent / "v11_progress/check_controls.py",
+           "progress_auto": HERE.parent / "v11_progress/auto/propose.py",
+           "progress_auto_controls": HERE.parent / "v11_progress/auto/controls.py",
            "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py",
            "auto": HERE / "auto/suite.py"}
 ROOT = HERE.parents[4]

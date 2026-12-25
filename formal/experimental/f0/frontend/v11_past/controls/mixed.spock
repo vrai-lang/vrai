@@ -1,0 +1,82 @@
+// Properties of the older kind beside ones about the past and by when, in one model. No model of the corpus has both.
+// V11PastMixed.lean and the group `past` of ../../cli/exercise.py say what becomes of each.
+type Stage = | Draft | Reviewed | Queued | Published
+const FAST_TRACK: Bool;
+const RECALL: Bool;
+const NOTES: Int;
+
+struct State { stage: Stage, note: Int }
+
+impl State {
+    action init() -> State {
+        let note = one_of(0..NOTES);
+        State { stage: Draft, note }
+    }
+    action next(self) -> State {
+        match self.stage {
+            Draft => any {
+                State { ..self, stage: Reviewed },
+                { require FAST_TRACK; State { ..self, stage: Queued } },
+            },
+            Reviewed => State { ..self, stage: Queued },
+            Queued => State { ..self, stage: Published },
+            Published => any { self, { require RECALL; State { ..self, stage: Draft } } },
+        }
+    }
+
+    fn reviewed(self) -> Bool { self.stage == Reviewed }
+    fn published(self) -> Bool { self.stage == Published }
+    fn same_note(self, next: State) -> Bool { next.note == self.note }
+
+    // The older reader has a meaning for this one.
+    fn stays_published() -> Temporal { always(State::published ==> always(State::published)) }
+    fn review_precedes_release() -> Temporal { always(State::published ==> once(State::reviewed)) }
+    fn soon() -> Temporal { within(2) { leads_to(State::reviewed, State::published) } }
+    fn sooner() -> Temporal { within(1) { leads_to(State::reviewed, State::published) } }
+    // No reader has one for this.
+    fn from_the_start() -> Temporal { within(3) { inevitably(State::published) } }
+}
+
+model kept {
+    const FAST_TRACK = false;
+    const RECALL = false;
+    const NOTES = 1;
+    init = State::init;
+    next = State::next;
+    properties = [State::stays_published, State::review_precedes_release, State::soon];
+}
+
+// The past fails, and says nothing of the other two.
+model fast {
+    ..kept;
+    const FAST_TRACK = true;
+}
+
+// The deadline fails.
+model late {
+    ..kept;
+    properties = [State::stays_published, State::sooner, State::review_precedes_release];
+}
+
+// The older one fails, and the other two hold.
+model recalled {
+    ..kept;
+    const RECALL = true;
+}
+
+// One of each kind holds, and the last stays open.
+model partly {
+    ..kept;
+    properties = [State::soon, State::stays_published, State::from_the_start];
+}
+
+model stepped {
+    ..kept;
+    step_properties = [State::same_note];
+}
+
+// 48 states, which are proved by slot.
+model wide {
+    ..kept;
+    const NOTES = 12;
+}

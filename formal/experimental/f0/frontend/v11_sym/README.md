@@ -9,6 +9,10 @@ statement do not change, and the audit refuses a root that falls back on a state
 `results.tsv` is what the last run of each target said.
 The toy model in `controls/` has a certificate written by hand.
 
+`targets.tsv`, `hints/`, `templates/` and `models/` are fixtures for the tests of this proof engine. The CLI never reads them,
+and a proof that needs a hint, a template or a setting of its own does not count as coverage. The CLI makes
+[one attempt](../cli/README.md#symbolic-proofs) from the source alone, with the same settings for every model.
+
 | Module | What it has |
 |---|---|
 | `SymValue` | Terms over cells, cubes (a domain for each cell, and linear facts), new cells |

@@ -1,0 +1,335 @@
+import ProgressSym
+import ProgressRead
+import RankHint
+
+/-!
+# A writer for the certificates of `ProgressSym`
+
+    <graph> <model> <hint graph> <hint model> <cert.json> <proposal.json> <out> [option=number ...]
+
+`cert.json` is what `SymHint` wrote for the safety of the model, from the same hint and options. The proposal is what an
+automatic proposer has to give, and nothing else is asked of it:
+
+    {"measures": [{"property": 0, "part": 0, "region": "State::f", "rank": "State::g", "helper": "State::h"}]}
+
+There is one entry for each duty that something comes true later. `property` counts the properties of the model from 0, and
+`part` the parts of that property (`Form.conjuncts`). The names are functions of one state in the hint's source: `region`
+gives a Boolean, `rank` an integer and `helper` the place of a clause in the fairness of the model, counted from 0. A number
+in the place of a name is a function that gives it everywhere, and without `region` every state is in it.
+
+From this the writer finds the case analysis with the search of `SymHint`. Nothing here is trusted and no proof may import it.
+-/
+
+namespace F0.V11.Sym.Make
+open Lean Surface
+open F0.V11.Progress (Reason Opening Serve Measure Duty coreAt on readyCore fallCore dutyOf tells reasons enters
+  served answered oneGoal differ)
+abbrev PRest := F0.V11.Progress.Rest
+
+instance : Enc Reason := ⟨fun
+  | .same => at_ 0 [] | .past t => at_ 1 [enc t] | .goal t => at_ 2 [enc t] | .measured t => at_ 3 [enc t]⟩
+instance : Enc PRest := ⟨fun
+  | .past t => at_ 0 [enc t] | .away t => at_ 1 [enc t] | .ready k t ps => at_ 2 [enc k, enc t, enc ps]⟩
+instance : Enc Opening := ⟨fun | .vacuous t => at_ 0 [enc t] | .now t => at_ 1 [enc t] | .inside t => at_ 2 [enc t]⟩
+instance : Enc Serve := ⟨fun | .same => at_ 0 [] | .path ps => at_ 1 [enc ps]⟩
+instance : Enc Measure := ⟨fun r => at_ 0 [enc r.region, enc r.rank, enc r.helper]⟩
+
+def reasonWeight : Reason → Nat
+  | .same => 3
+  | .past t | .goal t | .measured t => 3 + Total.weight t
+def restWeight : PRest → Nat
+  | .past t | .away t => 3 + Total.weight t
+  | .ready _ t ps => 10 + ps.length + Total.weight t
+def entryWeight : Opening → Nat
+  | .vacuous t | .now t | .inside t => 3 + Total.weight t
+def serveWeight : Serve → Nat
+  | .same => 3
+  | .path ps => 10 + ps.length
+
+/-- One way to close a branch: an expression with the value that it has to have. -/
+structure Way (α : Type) where
+  table : Table
+  env : List Sv
+  body : Core
+  want : Bool
+  close : Total → α
+
+def Way.now (w : Way α) (x : Ctx) : Make (Sx Bool) := do
+  return ((sev ((← job).T w.table) x.cube budget w.env w.body).bind (Sv.truth x.cube)).bind fun b => .ok (b == w.want)
+
+def Way.go (w : Way α) (x : Ctx) : Make (Option α) := do
+  return (← total w.table (some w.want) x budget w.env w.body).map w.close
+
+/-- Close the branch by one of these ways, or go on in the cases of a question that keeps them open. The first way that
+is not refuted is also tried part by part. `more` is what else is open. -/
+def oneOf {α} (what : String) (x : Ctx) (ways : List (Way α)) (more : List Want) (again : Ctx → Make (Case α)) :
+    Make (Case α) := do
+  let mut asked := more
+  let mut left := []
+  for w in ways do
+    match ← w.now x with
+    | .ok true => if let some a ← w.go x then return .leaf a
+    | .need q => asked := asked ++ [q]; left := left ++ [w]
+    | _ => pure ()
+  if let w :: _ := left then if let some a ← w.go x then return .leaf a
+  match ← narrowed x asked with
+  | some (m, kids) => .move m <$> kids.mapM fun (y, d) => match d with
+    | some d => pure (.move d [])
+    | none => again y
+  | none =>
+    for w in left.drop 1 do if let some a ← w.go x then return .leaf a
+    match ← close x with
+    | some t => pure t.into
+    | none => stop what x
+
+/-- Why a step is in order: `e` is what the measure owes for it. -/
+partial def reasoning (what : Ctx → Sv → Make String) (goal : Form Nat) (e : Core) (x : Ctx) (p : Sv) : Make (Case Reason) := do
+  let some (_, [a, s]) := p.fields x.cube | stop "a step is no pair" x
+  let same := x.cube.same sameDepth a s
+  if let .ok true := same then return .leaf .same
+  oneOf (← what x s) x [⟨.hint, [a, s], e, true, .measured⟩, ⟨.steps, [a], coreAt 0 goal, true, .past⟩,
+    ⟨.steps, [s], coreAt 0 goal, true, .goal⟩] (needs same) (reasoning what goal e · p)
+
+/-- What is lost if a step is in no order: the region, or else the rank. -/
+def leaves (r : Measure) (x : Ctx) (s : Sv) : Make String := do
+  return match (sev ((← job).T .hint) x.cube budget [s] (on r.region 0)).bind (Sv.truth x.cube) with
+    | .ok false => "kept: a step leaves the region"
+    | _ => "kept: a step raises the rank"
+
+/-- Why a state is in order by itself. The clause that helps needs a path to another state. -/
+partial def resting₁ (f : Fairness) (goal : Form Nat) (r : Measure) (x : Ctx) (s : Sv) : Make (Case PRest) := do
+  let j ← job
+  let helper := sev (j.T .hint) x.cube budget [s] (on r.helper 0)
+  let wants ← IO.mkRef (needs helper)
+  let mut ways : List (Way PRest) := [⟨.steps, [s], coreAt 0 goal, true, .past⟩, ⟨.hint, [s], on r.region 0, false, .away⟩]
+  let mut what := "enabled: the helper names no clause"
+  if let .ok v := helper then if let some (.int k) := v.known x.cube then if let some l := nth f.clauses k.toNat then
+    what := s!"enabled: the action of clause {k} may change nothing, or the rank is below 0"
+    let other := fun (w : Sv) => (x.cube.same sameDepth s w).bind fun b => .ok !b
+    if let some ps ← path f.table x.cube wants (← IO.mkRef 100000) other [] budget [s] (.call l.act [.var 0]) then
+      ways := ⟨.hint, [s], readyCore r k.toNat, true, fun t => .ready k.toNat t ps⟩ :: ways
+  oneOf what x ways (← wants.get) fun y => resting₁ f goal r y s
+
+partial def entering₁ (d : Duty) (region : Option Nat) (x : Ctx) (s : Sv) : Make (Case Opening) := do
+  let given := d.given.toList.map fun p => (⟨.steps, [s], coreAt 0 p, false, .vacuous⟩ : Way Opening)
+  let inside := region.toList.map fun n => (⟨.hint, [s], on n 0, true, .inside⟩ : Way Opening)
+  oneOf "entry: neither the goal nor the region" x (inside ++ given ++ [⟨.steps, [s], coreAt 0 d.goal, true, .now⟩]) []
+    (entering₁ d region · s)
+
+def serving₁ (c : Context) (x : Ctx) (p : Sv) : Make (Case Serve) := do
+  let some (_, [a, s]) := p.fields x.cube | stop "a step is no pair" x
+  let lost ← IO.mkRef none
+  match ← leading (← IO.mkRef (← job).limit) lost [] c.base.prog [a] (.call c.base.next [.var 0]) (some a) s x with
+  | some t => return t.map fun | .same => .same | .path ps => .path ps
+  | none => stop "part: a change of a fair action that is no step of next" ((← lost.get).map (·.1) |>.getD x)
+
+partial def answering₁ (atoms : List Nat) (x : Ctx) (s : Sv) : Make (Case (List Total)) := do
+  let mut ts := []
+  for a in atoms do
+    match ← total .steps none x budget [s] (on a 0) with
+    | some t => ts := ts ++ [t]
+    | none => return ← onward s!"answers: atom {a} may fault" x [] (answering₁ atoms · s)
+  return .leaf ts
+
+def pairs₁ {α} (weight : α → Nat) (land : Ctx → Sv → Make (Case α)) (ok : Tables → Sv → Sv → Ctx → α → Bool) : Goal α where
+  land
+  weight
+  holds := fun x s t => do let T := (← job).T; return pairGoal T (ok T) x s t
+
+def ones₁ {α} (weight : α → Nat) (land : Ctx → Sv → Make (Case α)) (ok : Tables → Sv → Ctx → α → Bool) : Goal α where
+  land
+  weight
+  holds := fun x s t => do let T := (← job).T; return oneGoal T (ok T) x s t
+
+/-! ## The proposal -/
+
+/-- A function by name, or the same number or Boolean everywhere. -/
+inductive Given where
+  | named (path : String)
+  | always (e : Core)
+
+structure Proposed where
+  property : Nat
+  part : Nat
+  region : Given
+  rank : Given
+  helper : Given
+
+def givenOf (j : Json) (key : String) (default : Option Core := none) : Except String Given :=
+  match j.getObjVal? key, default with
+  | .ok (.str s), _ => .ok (.named s)
+  | .ok (.num ⟨z, 0⟩), _ => .ok (.always (.lit (.int z)))
+  | .error _, some e => .ok (.always e)
+  | _, _ => .error s!"the proposal has no {key}"
+
+def proposalOf (text : String) : Except String (List Proposed) := do
+  let ms ← (← (← Json.parse text).getObjVal? "measures").getArr?
+  ms.toList.mapM fun m => do
+    pure ⟨← (← m.getObjVal? "property").getNat?, ← (← m.getObjVal? "part").getNat?,
+      ← givenOf m "region" (some (.lit (.bool true))), ← givenOf m "rank", ← givenOf m "helper"⟩
+
+/-- The program of the hint's model with the named functions linked as well. Every function keeps its place. -/
+def relinked (g : Graph) (m : String) (q : Prog) (names : List String) : IO (Prog × List (String × Nat)) := do
+  let .ok (plan, _) := F0.V11.prepare g m | throw (.userError "the hint does not load")
+  let .ok (env, defs, _) := scene plan m | throw (.userError "the hint has no scene")
+  let places ← names.mapM fun s => do
+    let (o, f) := match s.splitOn "::" with | [o, f] => (o, f) | _ => ("", s)
+    match callable env.funcs o f with
+    | some (i, _) => pure (s, i)
+    | none => throw (.userError s!"the hint has no function {s}")
+  let used := fun {α : Type} (xs : List α) (unused : α → Bool) => (xs.zipIdx.filter (!unused ·.1)).map (·.2)
+  let roots := (used q.acts (fun | .unused => true | _ => false)).map (true, ·) ++
+    (used q.funcs (fun | .unused => true | _ => false)).map (false, ·) ++ places.map fun p => (false, p.2)
+  match link env roots with
+  | .ok p => pure ({ p with defs }, places)
+  | .error _ => throw (.userError "a function of the proposal does not compile")
+
+/-- A certificate with the pieces that prove it, under its name. -/
+def written {α} [Enc α] (weight : α → Nat) (piece : Nat) (name : String) (t : Cert (Case α)) : List (String × Json) :=
+  let (run, subs, parts) := inPieces weight piece t
+  [(name, enc (⟨run, subs⟩ : Track α)), (name ++ "Parts", enc parts)]
+
+def ofE {α} (what : String) : Except String α → IO α
+  | .ok a => pure a
+  | .error e => throw (.userError s!"{what}: {e}")
+
+/-- What an automatic proposer may ask of a source: where its steps are, the clauses of its fairness, the parts of its
+properties, and which settings a proof has to name. No name decides anything here. -/
+def request (graph model out : String) : IO Unit := do
+  let g ← graphFile graph
+  let (plan, filters) ← ofE "load" (F0.V11.prepare g model)
+  let .ok (_, items) := SourceSem.entryItems plan.view.graph | throw (.userError "load: unit")
+  let .ok m := SourceSem.selectModel model items | throw (.userError "load: selection")
+  let some (e, _) := SourceSem.setting (entriesOf m) "next" | throw (.userError "load: no next")
+  let some (owner, next) := SourceSem.pair e | throw (.userError "load: next is no action of a type")
+  let places := fun (xs : List (String × Nat)) => Json.arr (xs.map fun (k, i) => Json.arr #[.str k, .num i]).toArray
+  let left := plan.view.metadata.excluded.map fun
+    | (.set k .., i) => (k.text, i)
+    | (_, i) => ("?", i)
+  let asked := match F0.V11.Progress.asks g model with
+    | none => Json.null
+    | some (f, js) => .mkObj [("clauses", .arr (f.clauses.map fun l => Json.bool l.strong).toArray),
+        ("duties", .arr (js.zipIdx.flatMap fun (j, n) => j.form.conjuncts.zipIdx.map fun (p, k) =>
+          Json.mkObj [("property", .num n), ("part", .num k), ("later", match dutyOf p with
+            | some d => .bool d.later
+            | none => .null)]).toArray)]
+  IO.FS.writeFile out ((Json.mkObj [("owner", owner.text), ("next", next.text), ("omitted", places left),
+    ("constraints", places (filters.map (·.setting))), ("steps", .bool !(stepFree g model)),
+    ("refines", .bool (match requests g model with | .ok [] => false | _ => true)), ("asked", asked)]).compress ++ "\n")
+
+def progressMain (args : List String) : IO UInt32 := do
+  if let ["request", graph, model, out] := args then
+    request graph model out
+    return 0
+  let graph :: model :: hintGraph :: hintModel :: cert :: proposal :: out :: rest := args
+    | throw (.userError "usage: graph model hintGraph hintModel cert proposal out [option=number ...]")
+  let opts ← ofE "option" (rest.foldlM Options.read {})
+  let g ← graphFile graph
+  let c ← stubOf g model
+  let hg ← graphFile hintGraph
+  let q ← stubOf hg hintModel
+  let some init := Loads.initOf g model | throw (.userError "no init")
+  let some (f, js) := F0.V11.Progress.asks g model | throw (.userError "asks: a property of the model is not judged")
+  let proposed ← ofE "proposal" (proposalOf (← IO.FS.readFile proposal))
+  let begin_ ← IO.monoMsNow
+  let (_, v) ← firstStart c init (opts.sets > 0)
+  let (shape, sk) ← ofE "skeleton" do
+    let (env, t) ← stateType g model
+    (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {}
+  let names := proposed.flatMap fun p => [p.region, p.rank, p.helper].filterMap fun | .named s => some s | _ => none
+  let (prog, places) ← relinked hg hintModel q.base.prog names
+  let (h, labels, _) := hintOf c.base { q.base with prog } shape sk opts.marks
+  let wrote ← ofE "hint" (Json.parse (← IO.FS.readFile cert) >>= (·.getObjVal? "hint"))
+  let plain := fun (j : Json) => match j with
+    | .arr xs => (xs[1]?, xs[2]?, xs[4]?)
+    | _ => (none, none, none)
+  if plain wrote != plain (enc h) then throw (.userError "another hint than that of the safety proof")
+  -- What is the same everywhere becomes a function at the end of the hint's program.
+  let mut funcs := h.q.funcs
+  let mut measures : List (Proposed × Measure) := []
+  for p in proposed do
+    let mut ns := []
+    for x in [p.region, p.rank, p.helper] do
+      match x with
+      | .named s => ns := ns ++ [((places.find? (·.1 == s)).map (·.2)).getD 0]
+      | .always e => ns := ns ++ [funcs.length]; funcs := funcs ++ [e]
+    let [region, rank, helper] := ns | throw (.userError "a measure has three parts")
+    measures := measures ++ [(p, ⟨region, rank, helper⟩)]
+  let h := { h with q := { h.q with funcs }, quots := [] }
+  let failed ← IO.mkRef none
+  let search := fun (h : Hint) (divided : IO.Ref (Option (Int × Atom))) => do
+    -- The phase is one in which a quotient gets a cell.
+    let base : Job := {
+      c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
+      known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
+      guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece
+      judged := none, pin := opts.pin, phase := "edges", failed, sets := opts.sets > 0, own := opts.own, divided }
+    let views := fun (m s : Prog) => { base with c := { c with base := { c.base with prog := m } }, h := { h with steps := s } }
+    let guarded := fun {α : Type} (name : String) (j : Job) (m : Make α) => (try m.run j catch e => do
+      if let some (branch, _) ← failed.get then
+        IO.FS.writeFile (out ++ ".failure") ((branch.mergeObj (.mkObj [("phase", name)])).pretty ++ "\n")
+      throw (.userError s!"{name}: {e}") : IO α)
+    let x := source c h
+    if let some m ← (dead x).run base then
+      throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
+    let one := fun {α : Type} (g : Goal α) => acting g x [] budget [h.shape] (.ret (.var 0))
+    let pair := fun {α : Type} (g : Goal α) (n : Nat) => acting g x [] (budget + 1) [h.shape] (paired n)
+    let mut parts : List (String × Json) := []
+    for (l, k) in f.clauses.zipIdx do
+      if l.strong then throw (.userError s!"serve{k}: a strong clause has no certificate that a fair behavior goes on")
+      let t ← guarded s!"serve{k}" (views f.table f.table)
+        (pair (pairs₁ serveWeight (serving₁ c) fun _ => served c) l.act)
+      parts := parts ++ written serveWeight opts.piece s!"serve{k}" t
+    let mut shapes := []
+    for (j, n) in js.zipIdx do
+      let here := views c.base.prog j.table
+      let t ← guarded s!"answer{n}" here (one (ones₁ (fun ts => 3 + weights ts) (answering₁ j.form.atoms)
+        fun T => answered T j.form.atoms))
+      parts := parts ++ written (fun ts => 3 + weights ts) opts.piece s!"answer{n}" t
+      let mut duties := []
+      for (p, m) in j.form.conjuncts.zipIdx do
+        let at_ := s!"{n}x{m}"
+        let some d := dutyOf p | throw (.userError s!"duty{at_}: this part of the property has no rule")
+        let measure := (measures.find? fun (p, _) => p.property == n && p.part == m).map (·.2)
+        if d.later && measure.isNone then throw (.userError s!"duty{at_}: the proposal has no measure for it")
+        let region := if d.later then measure.map (·.region) else none
+        let goal := ones₁ entryWeight (entering₁ d region) fun T => enters T d region
+        let t ← guarded s!"entry{at_}" here
+          (if d.every then one goal else acting goal nothing [] budget [] (.call init []))
+        parts := parts ++ written entryWeight opts.piece s!"entry{at_}" t
+        if let (true, some r) := (d.later, measure) then
+          let t ← guarded s!"rest{at_}" here (one (ones₁ restWeight (resting₁ f d.goal r)
+            fun T => F0.V11.Progress.rests T f d.goal r))
+          parts := parts ++ written restWeight opts.piece s!"rest{at_}" t
+          for (l, k) in f.clauses.zipIdx do
+            let t ← guarded s!"fall{at_}x{k}" (views f.table j.table) (pair (pairs₁ reasonWeight
+              (reasoning (fun _ _ => pure s!"falls: a step of clause {k} does not lower the rank") d.goal (fallCore r k))
+              fun T => reasons T d.goal (fallCore r k)) l.act)
+            parts := parts ++ written reasonWeight opts.piece s!"fall{at_}x{k}" t
+          let t ← guarded s!"near{at_}" here (pair (pairs₁ reasonWeight
+            (reasoning (leaves r) d.goal (F0.V11.Progress.nearCore r))
+            fun T => reasons T d.goal (F0.V11.Progress.nearCore r)) c.base.next)
+          parts := parts ++ written reasonWeight opts.piece s!"near{at_}" t
+        duties := duties ++ [Json.mkObj [("later", .bool d.later), ("measure", match measure with
+          | some r => if d.later then enc r else .null
+          | none => .null)]]
+      shapes := shapes ++ [Json.mkObj [("position", j.at_.position), ("index", j.at_.index),
+        ("parts", .arr (j.form.parts.map fun p => Json.str (match p with
+          | .initial => "initial" | .invariant => "invariant" | .live => "live")).toArray), ("duties", .arr duties.toArray)]]
+    pure (parts ++ [("properties", Json.arr shapes.toArray)])
+  let mut h := h
+  let mut result := none
+  while result.isNone do
+    let divided ← IO.mkRef none
+    try result := some (← search h divided)
+    catch e =>
+      let some q ← divided.get | throw e
+      h := { h with quots := h.quots ++ [q] }
+  let some parts := result | throw (.userError "no certificate")
+  let clauses := f.clauses.map fun l => Json.arr #[.bool l.strong, l.act]
+  IO.FS.writeFile out ((Json.mkObj ([("model", Json.str model), ("program", enc h.q), ("quots", enc h.quots),
+    ("clauses", Json.arr clauses.toArray)] ++ parts)).compress ++ "\n")
+  IO.println s!"progress\t{(← IO.monoMsNow) - begin_}"
+  return 0
+
+end F0.V11.Sym.Make

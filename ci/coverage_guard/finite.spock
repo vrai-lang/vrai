@@ -1,0 +1,57 @@
+// Two workers share one lock. A small model, so the automatic route lists its states.
+type Phase = | Idle | Waiting | Holding
+
+struct State { left: Phase, right: Phase }
+
+impl State {
+    action init() -> State { State { left: Idle, right: Idle } }
+
+    action ask_left(self) -> State {
+        require self.left == Idle;
+        State { ..self, left: Waiting }
+    }
+
+    action ask_right(self) -> State {
+        require self.right == Idle;
+        State { ..self, right: Waiting }
+    }
+
+    action take_left(self) -> State {
+        require self.left == Waiting && self.right != Holding;
+        State { ..self, left: Holding }
+    }
+
+    action take_right(self) -> State {
+        require self.right == Waiting && self.left != Holding;
+        State { ..self, right: Holding }
+    }
+
+    action drop_left(self) -> State {
+        require self.left == Holding;
+        State { ..self, left: Idle }
+    }
+
+    action drop_right(self) -> State {
+        require self.right == Holding;
+        State { ..self, right: Idle }
+    }
+
+    action next(self) -> State {
+        any {
+            self.ask_left(),
+            self.ask_right(),
+            self.take_left(),
+            self.take_right(),
+            self.drop_left(),
+            self.drop_right(),
+        }
+    }
+
+    fn exclusive(self) -> Bool { !(self.left == Holding && self.right == Holding) }
+}
+
+model shared_lock {
+    init = State::init;
+    next = State::next;
+    invariants = [State::exclusive];
+}

@@ -6,8 +6,12 @@ through its reader, its evaluator and its audit:
 - `always(p)`, with `once`, `historically`, `since` and `prev_distinct` in `p`;
 - `within(k) { leads_to(p, q) }`, where `p` and `q` are about one state.
 
-**This earns no CLI credit.** `cli/` does not use it and no ledger counts it. The Driver lane (issue #599) is to take
-`readP`, `PastStatementV11.claim` and the search from here. See [what is missing](#what-is-missing).
+**The results for the corpus are finite proofs over enumerated states.** Each proof lists every state that the model reaches, and for
+the past every history that reaches it. The kernel checks that list. So a result is about the model with its constants, such as
+`within(2)` and `FAST_TRACK = false`, and none is a general proof for other constants or for models of any size.
+
+[The CLI](../cli/README.md) proves the same models by itself, from the source alone, and says `finite` for each. This directory has the
+meaning, the checker and its controls.
 
 ## Meaning
 
@@ -37,7 +41,8 @@ An older outcome is exactly the older claim (`claim_older`).
 
 ## Results
 
-[`V11PastTargets.lean`](V11PastTargets.lean) has 11 models with 14 requests: 5 Full and 6 refuted.
+[`V11PastTargets.lean`](V11PastTargets.lean) has 11 models with 14 requests: 5 Full and 6 refuted. All are finite: the largest has
+24 states.
 
 | Model | Requests | Claim |
 | --- | --- | --- |
@@ -52,6 +57,10 @@ An older outcome is exactly the older claim (`claim_older`).
 | `history_idioms::skip_native` | `since` | refuted, `expect` open |
 | `history_idioms::revise_ready_native` | `historically` | refuted, `expect` open |
 | `history_idioms::ship_held_native` | `prev_distinct` | refuted, `expect` open |
+
+No model of the corpus sets such a property beside one that `TemporalStatementV11` judges.
+[`V11PastMixed.lean`](V11PastMixed.lean) proves both kinds in one claim, `.holds ks ps` with neither list empty, for
+`kept` of [`mixed.spock`](controls/mixed.spock), and shows that the claim is not Full without the older one.
 
 ## Controls
 
@@ -72,8 +81,8 @@ An older outcome is exactly the older claim (`claim_older`).
 
 ## What is missing
 
-- The CLI. The driver, the review packet, `p1.py` with a pinned list for `PastStatementV11`, and `searchModules` of
-  `V11Audit` are shared files that the Driver lane changes. Until then `run.py` looks for an import of `V11PastSearch` itself.
+- A general proof. No result here holds for every size of a model.
+- In the CLI, these properties in a model with handlers, generic functions or imports, or beside a fair refinement that is decided.
 - Bounded formulas of branching time, `previously`, `weak_previously`, and these properties under a fairness, a constraint
   or a symmetry. They stay open.
-- A comparison with the Rust engine. The meaning was read from its source, and the suites do not run it.
+- A comparison with the Rust engine in these suites. The CLI has one: its binary withholds a result that the engine contradicts.

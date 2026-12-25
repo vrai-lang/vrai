@@ -1,0 +1,32 @@
+// Visitors pass a gate and leave again. With 70 of them there are 2,556 states, which is past the cap of 2,000 for a
+// replay, so only a proof by induction from its `invariants` can settle it.
+const VISITORS: Int;
+
+struct State { entered: Int, gone: Int }
+
+impl State {
+    action init() -> State { State { entered: 0, gone: 0 } }
+
+    action enter(self) -> State {
+        require self.entered < VISITORS;
+        State { entered: self.entered + 1, gone: self.gone }
+    }
+
+    action leave(self) -> State {
+        require self.gone < self.entered;
+        State { entered: self.entered, gone: self.gone + 1 }
+    }
+
+    action next(self) -> State { any { self.enter(), self.leave() } }
+
+    fn ordered(self) -> Bool { self.gone <= self.entered }
+    fn bounded(self) -> Bool { 0 <= self.gone && self.entered <= VISITORS }
+}
+
+model busy_gate {
+    const VISITORS = 70;
+    init = State::init;
+    next = State::next;
+    invariants = [State::ordered, State::bounded];
+    deadlock = false;
+}

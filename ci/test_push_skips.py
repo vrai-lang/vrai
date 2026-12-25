@@ -7,6 +7,7 @@ the filter scripts.
 
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from test_workflow_env import workflows
@@ -246,7 +248,8 @@ class SpecFreezeManifest(Repository):
 
     def test_the_manifest_of_the_last_passing_push_cannot_be_replaced_or_removed(self):
         without = self.git("rev-parse", "HEAD")
-        passed = self.commit("formal/spec-freeze.json", "approved")
+        self.commit("formal/Cert/lake-manifest.json", '{"packages": []}')
+        passed = self.commit("formal/spec-freeze.json", '{"package": "Cert"}')
         unrelated = self.commit("README.md", "unrelated")
         replaced = self.commit("formal/spec-freeze.json", "replacement")
         self.git("rm", "-q", "formal/spec-freeze.json")
@@ -258,9 +261,47 @@ class SpecFreezeManifest(Repository):
             with self.subTest(source=source):
                 self.assertNotEqual(self.check(passed, source).returncode, 0)
 
+    def test_the_frozen_packages_keep_the_pins_of_the_last_passing_push(self):
+        # stage() compares them with the previous push, which may be the one that failed.
+        self.commit("formal/Cert/lake-manifest.json", '{"packages": [{"name": "Dep"}]}')
+        for package in ("Cert", "Dep", "Other"):
+            for file in ("lean-toolchain", "lakefile.toml"):
+                self.commit(f"formal/{package}/{file}", "approved")
+        self.commit("formal/Dep/lake-manifest.json", '{"packages": []}')
+        passed = self.commit("formal/spec-freeze.json", '{"package": "Cert"}')
+        other = self.commit("formal/Other/lean-toolchain", "changed")
+        self.assertEqual(self.check(passed, other).returncode, 0)
+        for path in ("formal/Cert/lean-toolchain", "formal/Cert/lakefile.toml",
+                     "formal/Dep/lake-manifest.json", "formal/Dep/lean-toolchain"):
+            with self.subTest(path=path):
+                self.git("checkout", "-q", "--detach", passed)
+                changed = self.commit(path, '{"packages": []} ')
+                self.assertNotEqual(self.check(passed, changed).returncode, 0)
+
+
+class TrustedMarkers(Repository):
+    def test_a_marker_that_does_not_name_its_repository_is_not_trusted(self):
+        import memo
+
+        named = {"repository_id": 1, "head_repository_id": 1}
+        runs = [None, {}, {"head_branch": "main"}, {"head_repository_id": 1},
+                {"repository_id": 1}, {"repository_id": 1, "head_repository_id": 2}, named]
+        artifacts = [{"name": "memo-x", "workflow_run": run} for run in runs]
+        body = json.dumps({"artifacts": artifacts}).encode()
+        env = {"GITHUB_REPOSITORY": "o/r", "GH_TOKEN": "t"}
+        with patch.dict(os.environ, env), patch("urllib.request.urlopen", return_value=BytesIO(body)):
+            self.assertEqual([run for _, run in memo.trusted_markers("memo-x")], [named])
+
 
 class Records(unittest.TestCase):
     """A failed, cancelled or skipped run records nothing."""
+
+    def test_a_rerun_can_record_again(self):
+        for path in (GATE, STRICT):
+            for step in workflows()[path]["jobs"]["remember"]["steps"]:
+                if "upload-artifact" in step.get("uses", ""):
+                    with self.subTest(workflow=path, record=step["with"]["name"]):
+                        self.assertIs(step["with"].get("overwrite"), True)
 
     def test_gate_records_need_a_successful_suite_job(self):
         remember = workflows()[GATE]["jobs"]["remember"]
