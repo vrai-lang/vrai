@@ -1,8 +1,10 @@
 """Which automatic general Full proofs the ledger counts, from the origin records of hosted runs (v11_sym/origin).
 
-`general_runs.tsv` names the runs to look at, and naming a run counts nothing. For each, GitHub is asked about the run,
-the files are taken from that run alone, and each record is held to the run and to the source. Whatever is missing,
+`general_runs.tsv` names the runs to look at, and naming a run counts nothing. A refresh of the ledger asks GitHub about
+each, takes the files from that run alone and holds each record to the run and to the source. Whatever is missing,
 differs or cannot be checked counts as nothing, and `general.tsv` says why. No proof is counted by another way.
+`general_history.tsv` keeps each counted set with its date. A check of a pull request asks GitHub nothing: it reads
+these two files.
 
 Lean is not run here. What it said, and everything else that only the job saw, is taken on trust: see README.md.
 """
@@ -15,8 +17,10 @@ import posixpath
 import re
 import subprocess
 import zipfile
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -29,20 +33,32 @@ CENSUS = f"{F0}/census/files.tsv"
 # What makes a record and judges a proof: the job of `record:` and the audits of the root. A record counts only if these
 # are at its commit what they are in this tree, so a verdict of an audit that has since been repaired does not stay
 # counted.
-JUDGES = tuple(f"{SYM}/{x}" for x in (
-    "origin/make.py", "origin/record.py", "origin/verify.py", "origin/audit.py", "origin/opened.py",
-    "origin/Claimed.lean", "SymAudit.lean", "SymGeneral.lean", "SymGrammar.lean", "SymSpan.lean", "SymTerm.lean",
-    "SymRead.lean")) + (
-    f"{F0}/frontend/v11_cert/V11FastAudit.lean",)
+JUDGES = (WORKFLOW, ".github/actions/f0-lean/action.yml") + tuple(f"{SYM}/{x}" for x in (
+    "hosted.py", "origin/justfile", "origin/make.py", "origin/record.py", "origin/verify.py", "origin/audit.py",
+    "origin/opened.py", "origin/Claimed.lean", "SymAudit.lean", "SymGeneral.lean", "SymGrammar.lean", "SymSpan.lean",
+    "SymTerm.lean", "SymRead.lean")) + (
+    f"{F0}/frontend/v11_cert/V11FastAudit.lean", f"{F0}/frontend/v11/V11Audit.lean",
+    "formal/experimental/f0029/B0V1Inventory.lean")
 JOB = re.compile(r"record \(record-(\d+)\)")
 OTHER_JOBS = ("build", "summary", "scan-logs / scan")  # what else a run of `record:` runs
-COLUMNS = ("entry", "model", "counted", "why", "run_id", "attempt", "commit", "policy_sha256", "proof_sha256")
+# `made` and `expires` are the times of the artifact, which GitHub gives.
+COLUMNS = ("entry", "model", "counted", "why", "run_id", "attempt", "commit", "policy_sha256", "proof_sha256",
+           "artifact_sha256", "made", "expires")
+HISTORY = ("at", "total", "entry", "model", "run_id", "attempt", "commit", "policy_sha256", "proof_sha256",
+           "artifact_sha256")
 NONE = "no record in a listed run"
+EXPIRED = "evidence expired"  # the record was counted, or may have held, and its files are gone. No proof failed
+RENEW = timedelta(days=75)  # when a counted request is run again. GitHub keeps an artifact for 90 days
+STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
 Key = tuple[str, str]
 
 
 class Refused(Exception):
     """Why something counts as nothing."""
+
+
+class Expired(Refused):
+    """GitHub no longer has the files."""
 
 
 def need(ok: bool, why: str) -> None:
@@ -74,6 +90,15 @@ class Record:
     audit_passed: bool
     proof_sha256: str
     form_general: bool
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """A record that holds, and the artifact that has it."""
+    record: Record
+    artifact_sha256: str
+    made: str
+    expires: str
 
 
 # The type that each field has. `int` is no `bool` here, so they are compared and not tested by `isinstance`.
@@ -121,6 +146,13 @@ class Tree:
                               capture_output=True)
         need(done.returncode == 0, f"this clone has no {path} at {commit[:12]}")
         return done.stdout
+
+    def on_mainline(self, commit: str) -> bool:
+        """Whether main itself was at this commit. A commit of a branch that was merged later is only an ancestor."""
+        done = subprocess.run(["git", "--no-replace-objects", "rev-list", "--first-parent", "refs/remotes/origin/main"],
+                              cwd=self.root, capture_output=True, text=True)
+        need(done.returncode == 0, "this clone has no origin/main")
+        return commit in done.stdout.split()
 
 
 def listed(text: str) -> list[Run]:
@@ -185,6 +217,7 @@ def checked(run: Run, tree: Tree, github: GitHub) -> Checked:
         need((said.get(which) or {}).get("full_name") == REPO, f"the {which} of the run is not {REPO}")
     need(said.get("path") == WORKFLOW, f"a run of {said.get('path')}, not of {WORKFLOW}")
     need(said.get("event") == "workflow_dispatch", f"the run was started by {said.get('event')}")
+    need(said.get("head_branch") == "main", f"the run is of {said.get('head_branch')}, not of main")
     need((said.get("status"), said.get("conclusion")) == ("completed", "success"),
          f"the run did not succeed: {said.get('status')}, {said.get('conclusion')}")
     commit = said.get("head_sha", "")
@@ -192,6 +225,7 @@ def checked(run: Run, tree: Tree, github: GitHub) -> Checked:
     # `ahead`: main is ahead of the commit, which it therefore contains.
     on_main = github.json(f"compare/{commit}...main").get("status")
     need(on_main in ("ahead", "identical"), f"the commit {commit[:12]} is not on main: {on_main}")
+    need(tree.on_mainline(commit), f"the commit {commit[:12]} is not on the first-parent history of origin/main")
     jobs = []
     for job in every(github, f"{at}/jobs", "jobs"):
         if job["conclusion"] == "skipped":
@@ -206,24 +240,30 @@ def checked(run: Run, tree: Tree, github: GitHub) -> Checked:
     need(bool(jobs), "the run has no job of record:")
     for path in JUDGES:
         need(tree.here(path) == tree.at(commit, path), f"{path} has changed since the commit of the run")
-    audit = literal(tree.at(commit, f"{SYM}/synthesis/synth.py"), "AUDIT")
+    audit = literal(tree.here(f"{SYM}/synthesis/synth.py"), "AUDIT")  # what is asked today, not at the commit
     return Checked(run, commit, policy_of(tree, commit), audit, sorted(jobs))
 
 
-def artifact_of(found: Checked, job: int, artifacts: list[dict[str, Any]], github: GitHub) -> zipfile.ZipFile:
-    """The files of a record job: from this run, and with the digest that GitHub has for them."""
+def artifact_of(found: Checked, job: int, artifacts: list[dict[str, Any]],
+                github: GitHub) -> tuple[zipfile.ZipFile, str, str, str]:
+    """The files of a record job: from this run, and with the digest that GitHub has for them. Beside them that digest
+    and the times of the artifact."""
     name = f"f0-result-record-{job}"
     mine = [a for a in artifacts if a["name"] == name]
     need(len(mine) == 1, f"the run has {len(mine)} artifacts {name}")
     one = mine[0]
-    need(not one["expired"], f"the artifact {name} has expired")
+    if one["expired"]:
+        raise Expired(f"{EXPIRED}: the artifact {name}")
+    made, expires = one["created_at"], one["expires_at"]
+    need(all(re.fullmatch(STAMP, str(x)) for x in (made, expires)), f"the artifact {name} has no times")
     of = one["workflow_run"]
     need((of["id"], of["head_sha"]) == (found.run.run_id, found.commit), f"the artifact {name} is of another run")
     data = github.zipped(one["id"])
-    need(one.get("digest") == f"sha256:{hashlib.sha256(data).hexdigest()}",
+    digest = hashlib.sha256(data).hexdigest()
+    need(one.get("digest") == f"sha256:{digest}",
          f"the artifact {name} does not have the digest that GitHub has for it")
     try:
-        return zipfile.ZipFile(io.BytesIO(data))
+        return zipfile.ZipFile(io.BytesIO(data)), digest, made, expires
     except zipfile.BadZipFile as e:
         raise Refused(f"the artifact {name} is no zip file") from e
 
@@ -305,6 +345,10 @@ def held(item: str, verdict: str, why: str, files: zipfile.ZipFile, found: Check
     graph = member(files, f"{place}/again/graph.json")
     need(hashlib.sha256(graph).hexdigest() == record.graph_sha256,
          "the graph of the artifact is not that of the record")
+    for source in json.loads(graph)["files"]:  # the entry and all that it imports
+        path = source["path"]
+        need(tree.here(path) == tree.at(found.commit, path),
+             f"{path}, a source of the graph, has changed since the commit of the run")
     # What Lean said when the job verified the record.
     said = member(files, f"{place}/again/Said.log").decode()
     claim = answer(said, "CLAIM")
@@ -317,74 +361,183 @@ def held(item: str, verdict: str, why: str, files: zipfile.ZipFile, found: Check
     return record
 
 
-def one_run(run: Run, tree: Tree, github: GitHub) -> list[tuple[str, Record | str]]:
-    """Each request of a run with its record, or why it counts as nothing."""
+def one_run(run: Run, tree: Tree, github: GitHub) -> tuple[list[tuple[str, Evidence | str]], str]:
+    """Each request of a run with its evidence, or why it counts as nothing. Beside them why files of the run are
+    gone, if any are."""
     found = checked(run, tree, github)
     artifacts = every(github, f"actions/runs/{run.run_id}/artifacts", "artifacts")
-    taken: list[tuple[str, Record | str]] = []
+    taken: list[tuple[str, Evidence | str]] = []
+    gone = ""
     for job in found.jobs:
-        files = artifact_of(found, job, artifacts, github)
+        try:
+            files, digest, made, expires = artifact_of(found, job, artifacts, github)
+        except Expired as e:
+            gone = str(e)
+            continue
         for item, verdict, why in requests_of(files):
             try:
-                taken.append((item, held(item, verdict, why, files, found, tree)))
+                taken.append((item, Evidence(held(item, verdict, why, files, found, tree), digest, made, expires)))
             except (Refused, UnicodeDecodeError, ValueError) as e:
                 taken.append((item, str(e)))
-    return taken
+    return taken, gone
 
 
-def row(key: Key, why: str, run: Run | None = None, record: Record | None = None) -> dict[str, str]:
+def row(key: Key, why: str, run: Run | None = None, evidence: Evidence | None = None) -> dict[str, str]:
     said = dict.fromkeys(COLUMNS, "-") | dict(entry=key[0], model=key[1], counted="no", why=" ".join(why.split()))
     if run:
         said |= dict(run_id=str(run.run_id), attempt=str(run.attempt))
-    if record:
+    if evidence:
+        record = evidence.record
         said |= dict(counted="yes", why="-", commit=record.commit, policy_sha256=record.policy_sha256,
-                     proof_sha256=record.proof_sha256)
+                     proof_sha256=record.proof_sha256, artifact_sha256=evidence.artifact_sha256, made=evidence.made,
+                     expires=evidence.expires)
     return said
 
 
-def counted(runs: list[Run], census: Mapping[Key, Mapping[str, str]], tree: Tree,
-            github: GitHub) -> list[dict[str, str]]:
-    """A row for each identity of `census`, the rows of coverage.tsv, then one for each request or run beside them."""
-    good: dict[Key, tuple[Run, Record]] = {}
+def counted(runs: list[Run], census: Mapping[Key, Mapping[str, str]], tree: Tree, github: GitHub,
+            before: Sequence[Mapping[str, str]], now: str) -> list[dict[str, str]]:
+    """A row for each identity of `census`, the rows of coverage.tsv, then one for each request or run beside them.
+    `before` are the rows of the last general.tsv. It can only say which rows had evidence that is gone now, and it
+    counts nothing."""
+    good: dict[Key, tuple[Run, Evidence]] = {}
     refused: dict[Key, tuple[Run, str]] = {}
+    expired: dict[Key, dict[str, str]] = {}
+    lost: dict[Key, tuple[Run, str]] = {}
     beside = []
     for run in runs:
+        had = [r for r in before if (r["run_id"], r["attempt"]) == (str(run.run_id), str(run.attempt))
+               and (r["counted"] == "yes" or r["why"] == EXPIRED) and (r["entry"], r["model"]) in census]
+        # Once the time of every file is past, there is nothing left to ask GitHub about.
+        if had and all(r["expires"] <= now for r in had):
+            expired |= {(r["entry"], r["model"]): dict(r) | dict(counted="no", why=EXPIRED) for r in had}
+            continue
         try:
-            taken = one_run(run, tree, github)
+            taken, gone = one_run(run, tree, github)
         except (Refused, KeyError, TypeError, ValueError, SyntaxError, zipfile.BadZipFile) as e:
             why = str(e) if isinstance(e, Refused) else f"cannot be read: {type(e).__name__} {e}"
             beside.append(row(("-", "-"), f"the whole run: {why}", run))
+            for r in had:
+                key = (r["entry"], r["model"])
+                if r["expires"] <= now:
+                    expired[key] = dict(r) | dict(counted="no", why=EXPIRED)
+                else:
+                    lost[key] = (run, f"the whole run: {why}")
             continue
+        seen = set()
         for item, said in taken:
             entry, _, model = item.removeprefix("record:").rpartition("::")
             key = (entry, model)
+            seen.add(key)
             if key not in census:
-                beside.append(row(key, "not a model of the census" if isinstance(said, Record) else
+                beside.append(row(key, "not a model of the census" if isinstance(said, Evidence) else
                                   f"not a model of the census, and {said}", run))
             elif isinstance(said, str):
                 refused.setdefault(key, (run, said))
             elif census[key]["outcome"] == "violation" or census[key]["cli"] == "refuted":
                 refused.setdefault(key, (run, "the ledger has a violation or a refutation of this model"))
-            else:
-                good.setdefault(key, (run, said))
-    policies = sorted({record.policy_sha256[:12] for _, record in good.values()})
+            elif key not in good or said.expires > good[key][1].expires:  # the newest of two runs
+                good[key] = (run, said)
+        if gone:
+            left = [r for r in had if (r["entry"], r["model"]) not in seen]
+            expired |= {(r["entry"], r["model"]): dict(r) | dict(counted="no", why=EXPIRED) for r in left}
+            if not left:
+                beside.append(row(("-", "-"), gone, run))
+    policies = sorted({evidence.record.policy_sha256 for _, evidence in good.values()})
     if len(policies) > 1:
-        why = f"the records are of {len(policies)} policies, {' and '.join(policies)}, and a count is of one"
+        named = " and ".join(x[:12] for x in policies)
+        why = f"the records are of {len(policies)} policies, {named}, and a count is of one"
         refused |= {key: (run, why) for key, (run, _) in good.items()}
         good = {}
     rows = []
     for key in census:
         if key in good:
             rows.append(row(key, "-", *good[key]))
+        elif key in refused:
+            rows.append(row(key, refused[key][1], refused[key][0]))
+        elif key in expired:
+            rows.append(expired[key])
         else:
-            run, why = refused.get(key, (None, NONE))
+            run, why = lost.get(key, (None, NONE))
             rows.append(row(key, why, run))
     return rows + beside
 
 
-def written(rows: list[dict[str, str]]) -> str:
+def written(rows: Sequence[Mapping[str, str]], columns: tuple[str, ...] = COLUMNS) -> str:
     text = io.StringIO()
-    writer = csv.DictWriter(text, COLUMNS, delimiter="\t", lineterminator="\n")
+    writer = csv.DictWriter(text, columns, delimiter="\t", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
     return text.getvalue()
+
+
+def read(text: str, columns: tuple[str, ...], name: str) -> list[dict[str, str]]:
+    """The rows of a table that `written` wrote. Any other text stops the ledger."""
+    rows = list(csv.DictReader(io.StringIO(text), delimiter="\t"))
+    if written(rows, columns) != text or any(None in r.values() for r in rows):
+        raise SystemExit(f"{name} is not a table of {', '.join(columns)}")
+    return rows
+
+
+def snapshot(rows: Sequence[Mapping[str, str]]) -> list[dict[str, str]]:
+    """The counted set as general_history.tsv keeps it, without its date."""
+    kept = HISTORY[2:]
+    found = [{k: r[k] for k in kept} for r in rows if r["counted"] == "yes"]
+    return [dict(total=str(len(found))) | one for one in found or [dict.fromkeys(kept, "-")]]
+
+
+def history(text: str, rows: Sequence[Mapping[str, str]], now: str) -> str:
+    """general_history.tsv with the counted set of `rows`, which is added only if it differs from the last one."""
+    had = read(text, HISTORY, "general_history.tsv")
+    last = [{k: v for k, v in r.items() if k != "at"} for r in had if r["at"] == had[-1]["at"]]
+    now_counted = snapshot(rows)
+    return text if now_counted == last else written(had + [dict(at=now) | r for r in now_counted], HISTORY)
+
+
+def committed(text: str, past: str, census: Mapping[Key, Mapping[str, str]],
+              runs: list[Run]) -> list[dict[str, str]]:
+    """The rows of general.tsv, as far as they can be held to what the repository has, without asking GitHub. A row
+    that was written by hand can pass this: `merge.py verify` finds it."""
+    rows = read(text, COLUMNS, "general.tsv")
+
+    def must(ok: bool, why: str) -> None:
+        if not ok:
+            raise SystemExit(f"general.tsv: {why}")
+
+    must([(r["entry"], r["model"]) for r in rows[:len(census)]] == list(census),
+         "its first rows are not the identities of the census")
+    must(all(r["counted"] in ("yes", "no") for r in rows), "a row is neither counted nor not")
+    must(all(r["counted"] == "no" for r in rows[len(census):]), "a row beside the census is counted")
+    names = {(str(r.run_id), str(r.attempt)) for r in runs}
+    for r in rows[:len(census)]:
+        if r["counted"] == "no":
+            continue
+        key = (r["entry"], r["model"])
+        must((r["run_id"], r["attempt"]) in names, f"{key} is counted from a run that is not listed")
+        must(census[key]["outcome"] != "violation" and census[key]["cli"] != "refuted",
+             f"{key} is counted, and the ledger has a violation or a refutation of it")
+        must(bool(re.fullmatch(r"[0-9a-f]{40}", r["commit"])) and all(
+            re.fullmatch(r"[0-9a-f]{64}", r[k]) for k in ("policy_sha256", "proof_sha256", "artifact_sha256"))
+             and all(re.fullmatch(STAMP, r[k]) for k in ("made", "expires")), f"{key} is counted without its evidence")
+    must(len({r["policy_sha256"] for r in rows if r["counted"] == "yes"}) <= 1, "it counts two policies")
+    had = read(past, HISTORY, "general_history.tsv")
+    last = [{k: v for k, v in r.items() if k != "at"} for r in had if r["at"] == had[-1]["at"]]
+    must(snapshot(rows) == last, "the counted set is not the last one of general_history.tsv")
+    return rows
+
+
+def due(rows: Sequence[Mapping[str, str]], now: str) -> list[str]:
+    """The counted requests that are to be run again, as a run takes them."""
+    def of(stamp: str) -> datetime:
+        return datetime.fromisoformat(stamp)
+
+    return [f"record:{r['entry']}::{r['model']}" for r in rows
+            if r["counted"] == "yes" and of(now) - of(r["made"]) >= RENEW]
+
+
+def summary(rows: Sequence[Mapping[str, str]], now: str) -> list[str]:
+    """What is printed. A row whose evidence has expired since the last refresh is no proof any more."""
+    proofs = sum(r["counted"] == "yes" and r["expires"] > now for r in rows)
+    past = [r for r in rows if r["why"] == EXPIRED or r["counted"] == "yes" and r["expires"] <= now]
+    failed = Counter(r["why"] for r in rows if r["counted"] == "no" and r["why"] != EXPIRED)
+    return [f"HEADLINE automatic general Full proofs: {proofs}", f"{EXPIRED}: {len(past)}",
+            f"not counted {dict(failed)}", f"counted and due a re-run: {len(due(rows, now))}"]

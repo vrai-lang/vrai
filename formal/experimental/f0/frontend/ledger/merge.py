@@ -1,10 +1,13 @@
 """Join the ledgers of the three proof lanes, the start-free loads and the CLI into one row for each of the 294 identities.
 
-    python3 -B merge.py write    write coverage.tsv and general.tsv and print the counts
-    python3 -B merge.py check    fail unless both are what `write` would produce
+    python3 -B merge.py write    refresh the ledger: write coverage.tsv, general.tsv and general_history.tsv
+    python3 -B merge.py check    what a pull request runs: coverage.tsv is up to date and general.tsv holds together
+    python3 -B merge.py verify   fail unless a refresh would write the same, without writing
+    python3 -B merge.py due      the counted requests that are to be run again
 
 The headline, the automatic general Full proofs, is counted by general.py from the origin records of the runs of
-general_runs.tsv, and by nothing else. With a run listed there, both commands ask GitHub through `gh`.
+general_runs.tsv, and by nothing else. With a run listed there, `write` and `verify` ask GitHub through `gh`. `check`
+and `due` read general.tsv and ask nothing.
 
 Nothing is proved here. The rows repeat what each lane's kernel runs established, and name the
 lane. Any contradiction between the lanes stops the merge.
@@ -26,6 +29,7 @@ import runpy
 import subprocess
 import sys
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -34,6 +38,7 @@ LEDGER = HERE / "coverage.tsv"
 CLAIMS = HERE / "claims.jsonl"
 ATTEMPTS = HERE / "attempts.tsv"
 GENERAL, GENERAL_RUNS = HERE / "general.tsv", HERE / "general_runs.tsv"
+GENERAL_HISTORY = HERE / "general_history.tsv"
 ATTEMPT_FIELDS = ("entry model attempt engine route status statement reason omitted constraints pending ordinary "
                   "wall_ms cpu_s peak_mb host_mb proposal_cpu_s replay_cpu_s audit_cpu_s commit assisted").split()
 # `general` is kernel-checked induction over arbitrary states whose derivation an audit has shown to list no states, and
@@ -439,11 +444,26 @@ def merged() -> list[Row]:
     return rows
 
 
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def general_inputs(rows: list[Row]) -> tuple[list, dict[Key, Row]]:
+    return general["listed"](GENERAL_RUNS.read_text()), {(r["entry"], r["model"]): r for r in rows}
+
+
 def general_rows(rows: list[Row]) -> list[Row]:
-    """The rows of general.tsv: what the records of the listed runs prove, held to these rows of the ledger."""
-    runs = general["listed"](GENERAL_RUNS.read_text())
-    census = {(r["entry"], r["model"]): r for r in rows}
-    return general["counted"](runs, census, general["Tree"](FRONTEND.parents[3]), general["GhCli"]())
+    """The rows of general.tsv: what the records of the listed runs prove, held to these rows of the ledger. This asks
+    GitHub."""
+    runs, census = general_inputs(rows)
+    before = general["read"](GENERAL.read_text(), general["COLUMNS"], GENERAL.name)
+    return general["counted"](runs, census, general["Tree"](FRONTEND.parents[3]), general["GhCli"](), before, now())
+
+
+def committed_rows(rows: list[Row]) -> list[Row]:
+    """The rows of general.tsv as they are committed."""
+    runs, census = general_inputs(rows)
+    return general["committed"](GENERAL.read_text(), GENERAL_HISTORY.read_text(), census, runs)
 
 
 def report(rows: list[Row], records: list[Row]) -> None:
@@ -457,8 +477,7 @@ def report(rows: list[Row], records: list[Row]) -> None:
     full = [r for r in done if r["scope"] == "full"]
     print(f"F10 {len(full)}: {lane_counts(full)}")
     found = totals(rows)
-    print(f"HEADLINE automatic general Full proofs: {sum(r['counted'] == 'yes' for r in records)}")
-    print("not counted", dict(Counter(r["why"] for r in records if r["counted"] == "no")))
+    print(*general["summary"](records, now()), sep="\n")
     print("outcome, method, assisted: identities")
     for (outcome, method, assisted), count in sorted(found.items()):
         print(f"  {outcome}, {method}, {assisted}: {count}")
@@ -492,8 +511,16 @@ def main(mode: str) -> None:
     writer = csv.DictWriter(text, FIELDS, delimiter="\t", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
-    records = general_rows(rows)
-    files = {LEDGER: text.getvalue(), GENERAL: general["written"](records)}
+    files = {LEDGER: text.getvalue()}
+    if mode in ("check", "due"):
+        records = committed_rows(rows)
+        if mode == "due":
+            print(*general["due"](records, now()), sep="\n")
+            return
+    else:
+        records = general_rows(rows)
+        files |= {GENERAL: general["written"](records),
+                  GENERAL_HISTORY: general["history"](GENERAL_HISTORY.read_text(), records, now())}
     if mode == "write":
         for path, said in files.items():
             path.write_text(said)
@@ -504,6 +531,6 @@ def main(mode: str) -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["write"], ["check"]):
+    if sys.argv[1:] not in (["write"], ["check"], ["verify"], ["due"]):
         raise SystemExit(__doc__)
     main(sys.argv[1])

@@ -1,10 +1,19 @@
-# Join the ledgers of v11/, v11_cert/, v11_sym/, v11_load/ and cli/ into coverage.tsv.
+# Join the ledgers of v11/, v11_cert/, v11_sym/, v11_load/ and cli/ into coverage.tsv, and count the general proofs from
+# the runs of general_runs.tsv. With a run listed there this asks GitHub.
 write:
     python3 -B merge.py write
 
-# coverage.tsv is up to date and the lanes do not contradict each other.
+# coverage.tsv is up to date, the lanes do not contradict each other and general.tsv holds together. Asks GitHub nothing.
 check:
     python3 -B merge.py check
+
+# A refresh would write the same: general.tsv is what GitHub and the records give now.
+verify:
+    python3 -B merge.py verify
+
+# The counted requests whose evidence is 75 days old, to be run again.
+due:
+    python3 -B merge.py due
 
 # cli/corpus.tsv and claims.jsonl from the artifacts of a finished baseline, then coverage.tsv from those. Get them
 # with `gh run download <run> -D <dir>`.

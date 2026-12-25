@@ -37,6 +37,10 @@ PLACE = g["place_of"](ITEM)
 RUN = API["run"]["id"]
 FORM_LOG = 'Form.lean:4:0: info: GENERALITY {"verdict":"general","form_general":true,"reasons":[]}\n'
 ROW = dict(outcome="safe", cli="verified-full")
+MADE, EXPIRES = next((a["created_at"], a["expires_at"]) for a in API["artifacts"] if a["name"] == "f0-result-record-0")
+NOW = "2026-12-26T00:00:00Z"  # after the artifact was made and long before it expires
+LATER = "2027-04-01T00:00:00Z"  # after it expires
+HELPER = "spock/specs/helper_import.spock"
 # What the policy of a commit reads, from the policy of this tree.
 DECIDES = g["literal"]((ROOT / g["SYM"] / "auto/policy.py").read_bytes(), "DECIDES")
 
@@ -51,6 +55,20 @@ def put(at: Path, path: str, data: bytes) -> None:
     (at / path).write_bytes(data)
 
 
+def publish(at: Path, message: str) -> str:
+    """Commit everything and let origin/main be there."""
+    git(at, "add", "-A")
+    git(at, "commit", "-qm", message)
+    git(at, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return git(at, "rev-parse", "HEAD")
+
+
+def census_of(at: Path, graph_sha256: str) -> None:
+    source = (at / ENTRY).read_bytes()
+    put(at, g["CENSUS"], ("entry\tmodels\tsource_sha256\tgraph_sha256\n"
+                          f"{ENTRY}\t1\t{hashlib.sha256(source).hexdigest()}\t{graph_sha256}\n").encode())
+
+
 def repository(at: Path) -> str:
     """A repository with what the ledger reads at a commit and in its tree. Gives the commit."""
     git(at, "init", "-q")
@@ -59,13 +77,10 @@ def repository(at: Path) -> str:
     for path in (*policy, *g["JUDGES"]):
         # The audit of the form is not in every tree yet. A file that stands for it is enough here.
         put(at, path, (ROOT / path).read_bytes() if (ROOT / path).is_file() else f"-- {path}\n".encode())
-    source = (ROOT / ENTRY).read_bytes()
-    put(at, ENTRY, source)
-    put(at, g["CENSUS"], ("entry\tmodels\tsource_sha256\tgraph_sha256\n"
-                          f"{ENTRY}\t1\t{hashlib.sha256(source).hexdigest()}\t{ORIGIN['graph_sha256']}\n").encode())
-    git(at, "add", "-A")
-    git(at, "commit", "-qm", "a commit of main")
-    return git(at, "rev-parse", "HEAD")
+    for source in (ENTRY, *(x["path"] for x in json.loads(GRAPH)["files"])):
+        put(at, source, (ROOT / source).read_bytes())
+    census_of(at, ORIGIN["graph_sha256"])
+    return publish(at, "a commit of main")
 
 
 class Played:
@@ -117,8 +132,9 @@ class Bench(unittest.TestCase):
         self.files = {f"{PLACE}/again/graph.json": GRAPH, f"{PLACE}/again/Said.log": said,
                       f"{PLACE}/again/Form.log": FORM_LOG.encode(),
                       "out/records.tsv": f"request\tverdict\twhy\n{ITEM}\tverified\t-\n".encode()}
+        self.graph = GRAPH
         self.api = copy.deepcopy(API)
-        self.api["run"]["head_sha"] = self.commit
+        self.api["run"] |= dict(head_sha=self.commit, head_branch="main")
         self.api["compare"]["status"] = "ahead"
         for a in self.api["artifacts"]:
             a["workflow_run"]["head_sha"] = self.commit
@@ -145,8 +161,10 @@ class Bench(unittest.TestCase):
         sealed(played)
         return played
 
-    def rows(self, played: Played | None = None, census: dict | None = None) -> list[dict[str, str]]:
-        return g["counted"]([g["Run"](RUN, 1)], census or {KEY: ROW}, self.tree, played or self.github())
+    def rows(self, played: Played | None = None, census: dict | None = None, before: list | None = None,
+             now: str = NOW) -> list[dict[str, str]]:
+        return g["counted"]([g["Run"](RUN, 1)], census or {KEY: ROW}, self.tree, played or self.github(), before or [],
+                            now)
 
     def refuses(self, why: str, played: Played | None = None, census: dict | None = None) -> None:
         rows = self.rows(played, census)
@@ -158,10 +176,16 @@ class Holds(Bench):
     def test_a_record_that_holds_is_counted_once(self) -> None:
         self.assertEqual(self.rows(), [dict(
             entry=ENTRY, model=MODEL, counted="yes", why="-", run_id=str(RUN), attempt="1", commit=self.commit,
-            policy_sha256=self.policy, proof_sha256=ORIGIN["proof_sha256"])])
+            policy_sha256=self.policy, proof_sha256=ORIGIN["proof_sha256"], artifact_sha256=self.digest(), made=MADE,
+            expires=EXPIRES)])
+
+    def digest(self) -> str:
+        played = self.github()
+        return next(a["digest"] for a in played.said[f"actions/runs/{RUN}/artifacts"]["artifacts"]
+                    if a["name"] == "f0-result-record-0").removeprefix("sha256:")
 
     def test_no_listed_run_counts_nothing(self) -> None:
-        rows = g["counted"]([], {KEY: ROW}, self.tree, Played())
+        rows = g["counted"]([], {KEY: ROW}, self.tree, Played(), [], NOW)
         self.assertEqual([(r["counted"], r["why"]) for r in rows], [("no", g["NONE"])])
 
 
@@ -175,6 +199,8 @@ class OfTheRun(Bench):
                 ("not of .github/workflows/f0-proofs.yml", dict(path=".github/workflows/other.yml")),
                 ("started by push", dict(event="push")), ("did not succeed", dict(conclusion="failure")),
                 ("did not succeed", dict(status="in_progress", conclusion=None)),
+                ("the run is of claude/hack, not of main", dict(head_branch="claude/hack")),
+                ("the run is of None, not of main", dict(head_branch=None)),
                 ("has no commit", dict(head_sha="main"))):
             with self.subTest(change=change):
                 self.setUp()
@@ -187,6 +213,35 @@ class OfTheRun(Bench):
                 self.setUp()
                 self.api["compare"]["status"] = status
                 self.refuses("is not on main")
+
+    def test_a_commit_of_a_merged_branch_is_not_one_of_main(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            at = Path(directory).resolve()
+            first = repository(at)
+            main = git(at, "symbolic-ref", "--short", "HEAD")
+            git(at, "checkout", "-qb", "claude/hack")
+            put(at, "hack", b"a shortcut\n")
+            git(at, "add", "-A")
+            git(at, "commit", "-qm", "a shortcut")
+            hack = git(at, "rev-parse", "HEAD")
+            (at / "hack").unlink()
+            git(at, "commit", "-qam", "taken out again")
+            git(at, "checkout", "-q", main)
+            git(at, "merge", "-q", "--no-ff", "-m", "merge", "claude/hack")
+            tree = g["Tree"](at)
+            git(at, "update-ref", "refs/remotes/origin/main", "HEAD")
+            self.assertTrue(tree.on_mainline(first))
+            self.assertFalse(tree.on_mainline(hack))  # although main contains it
+            # GitHub calls such a commit ahead, and a tag named main would give the run that branch name.
+            self.commit, self.tree = hack, tree
+            self.setUp()
+            self.commit = self.record["commit"] = self.api["run"]["head_sha"] = hack
+            for a in self.api["artifacts"]:
+                a["workflow_run"]["head_sha"] = hack
+            self.refuses("is not on the first-parent history of origin/main")
+            git(at, "update-ref", "-d", "refs/remotes/origin/main")
+            self.refuses("this clone has no origin/main")
+        del self.commit, self.tree
 
     def test_the_jobs_are_those_of_record_alone_on_runners_of_github(self) -> None:
         def jobs(job: str, change: dict[str, object]) -> None:
@@ -207,7 +262,8 @@ class OfTheRun(Bench):
     def test_the_artifact_is_that_of_the_run_and_has_its_digest(self) -> None:
         mine = lambda: next(a for a in self.api["artifacts"] if a["name"] == "f0-result-record-0")
         for why, change in (
-                ("has expired", lambda: mine().update(expired=True)),
+                ("evidence expired", lambda: mine().update(expired=True)),
+                ("has no times", lambda: mine().update(expires_at=None)),
                 ("is of another run", lambda: mine()["workflow_run"].update(id=RUN + 1)),
                 ("is of another run", lambda: mine()["workflow_run"].update(head_sha="0" * 40)),
                 ("artifacts f0-result-record-0", lambda: self.api["artifacts"].append(dict(mine())))):
@@ -232,7 +288,7 @@ class OfTheRun(Bench):
         self.refuses("GitHub does not give", self.github(lambda p: p.said.clear()))
 
     def test_the_files_that_judge_are_those_of_this_tree(self) -> None:
-        for path in (f"{g['SYM']}/origin/verify.py", f"{g['SYM']}/SymGeneral.lean"):
+        for path in g["JUDGES"]:
             for why, change in (("has changed since the commit", lambda p: p.write_bytes(p.read_bytes() + b"\n")),
                                 ("this tree has no", lambda p: p.unlink())):
                 with self.subTest(path=path, why=why):
@@ -243,6 +299,17 @@ class OfTheRun(Bench):
                         self.refuses(why)
                     finally:
                         file.write_bytes(kept)
+
+    def test_the_audit_that_is_asked_for_is_that_of_this_tree(self) -> None:
+        synth = self.at / g["SYM"] / "synthesis/synth.py"
+        kept = synth.read_bytes()
+        try:
+            # This tree asks for a line that the job's commit did not ask for.
+            self.assertEqual(kept.count(b"AUDIT = ("), 1)
+            synth.write_bytes(kept.replace(b"AUDIT = (", b'AUDIT = ("AUDIT of one more thing", '))
+            self.refuses("does not show that the audit of the root passed")
+        finally:
+            synth.write_bytes(kept)
 
     def test_records_tsv_is_the_list_of_the_job(self) -> None:
         for why, said in (("the artifact has no out/records.tsv", None),
@@ -342,6 +409,27 @@ class OfTheRecord(Bench):
                     file.write_bytes(kept)
 
 
+    def test_each_source_of_the_graph_is_that_of_the_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            at = Path(directory).resolve()
+            repository(at)
+            graph = json.loads(GRAPH)
+            graph["files"].append(dict(graph["files"][0], path=HELPER))
+            imported = json.dumps(graph).encode()
+            put(at, HELPER, b"the import\n")
+            census_of(at, hashlib.sha256(imported).hexdigest())
+            self.commit, self.tree = publish(at, "with an import"), g["Tree"](at)
+            self.setUp()
+            self.record["graph_sha256"] = hashlib.sha256(imported).hexdigest()
+            self.files[f"{PLACE}/again/graph.json"] = imported
+            self.assertEqual([r["why"] for r in self.rows()], ["-"])
+            # Neither the entry nor the census changes.
+            put(at, HELPER, b"another import\n")
+            self.refuses(f"{HELPER}, a source of the graph, has changed")
+            (at / HELPER).unlink()
+            self.refuses(f"this tree has no {HELPER}")
+        del self.commit, self.tree
+
     def test_the_graph_is_that_of_the_commit_and_of_this_tree(self) -> None:
         census = self.at / g["CENSUS"]
         kept = census.read_bytes()
@@ -371,8 +459,12 @@ class OfTheCount(Bench):
         self.listed = RUN + 1
         policy = g["policy_of"](self.tree, commit)
         self.record |= dict(commit=commit, run_id=str(RUN + 1), policy_sha256=policy, **record)
+        return self.add_run(first, commit)
+
+    def add_run(self, first: Played, commit: str) -> Played:
+        """`first` with the answers about the run that is listed now."""
         self.files["out/records.tsv"] = (
-            f"request\tverdict\twhy\nrecord:{ENTRY}::{self.record['model']}\tverified\t-\n".encode())
+            f"request\tverdict\twhy\nrecord:{ENTRY}::{self.record.get('model', MODEL)}\tverified\t-\n".encode())
         self.api["run"] |= dict(id=RUN + 1, head_sha=commit)
         for a in self.api["artifacts"]:
             a |= dict(id=a["id"] + 1, workflow_run=dict(id=RUN + 1, head_sha=commit))
@@ -383,13 +475,12 @@ class OfTheCount(Bench):
 
     def of_two(self, played: Played) -> list[dict[str, str]]:
         runs = [g["Run"](RUN, 1), g["Run"](RUN + 1, 1)]
-        return g["counted"](runs, {KEY: ROW, (ENTRY, "other"): ROW}, self.tree, played)
+        return g["counted"](runs, {KEY: ROW, (ENTRY, "other"): ROW}, self.tree, played, [], NOW)
 
     def test_records_of_two_policies_count_as_nothing(self) -> None:
         proposer = self.at / g["SYM"] / "auto/laws.py"
         proposer.write_bytes(proposer.read_bytes() + b"# another policy\n")
-        git(self.at, "commit", "-qam", "another proposer")
-        rows = self.of_two(self.second_run(git(self.at, "rev-parse", "HEAD"), model="other"))
+        rows = self.of_two(self.second_run(publish(self.at, "another proposer"), model="other"))
         self.assertEqual([r["counted"] for r in rows], ["no", "no"])
         self.assertTrue(all("2 policies" in r["why"] for r in rows), rows)
 
@@ -397,9 +488,147 @@ class OfTheCount(Bench):
         rows = self.of_two(self.second_run(self.commit, model="other"))
         self.assertEqual([(r["counted"], r["run_id"]) for r in rows], [("yes", str(RUN)), ("yes", str(RUN + 1))])
 
-    def test_two_records_of_one_model_are_one_proof(self) -> None:
-        rows = self.of_two(self.second_run(self.commit))
-        self.assertEqual([(r["counted"], r["why"]) for r in rows], [("yes", "-"), ("no", g["NONE"])])
+    def test_policies_are_compared_in_full(self) -> None:
+        # Two policies that begin alike. No two real ones are known to, so the digest of each commit is given here.
+        other = publish_again(self.at)
+        digests = {self.commit: "a" * 63 + "1", other: "a" * 63 + "2"}
+        with mock.patch.dict(g["counted"].__globals__, policy_of=lambda tree, commit: digests[commit]):
+            self.record["policy_sha256"] = digests[self.commit]
+            first = self.github()
+            self.listed = RUN + 1
+            self.record |= dict(commit=other, run_id=str(RUN + 1), policy_sha256=digests[other], model="other")
+            rows = self.of_two(self.add_run(first, other))
+        self.assertEqual([r["counted"] for r in rows], ["no", "no"])
+        self.assertTrue(all("2 policies" in r["why"] for r in rows), rows)
+
+    def test_two_records_of_one_model_are_one_proof_the_newest(self) -> None:
+        for days, taken in ((0, RUN), (1, RUN + 1)):
+            with self.subTest(days=days):
+                self.setUp()
+                first = self.github()
+                self.listed = RUN + 1
+                self.record["run_id"] = str(RUN + 1)
+                for a in self.api["artifacts"]:
+                    a["expires_at"] = a["expires_at"].replace("-25T", f"-{25 + days}T")
+                rows = self.of_two(self.add_run(first, self.commit))
+                self.assertEqual([(r["counted"], r["run_id"]) for r in rows], [("yes", str(taken)), ("no", "-")])
+
+
+class Expiry(Bench):
+    """A counted row whose files GitHub no longer has: no proof, and no failure of a proof."""
+
+    def counted_before(self) -> list[dict[str, str]]:
+        rows = self.rows()
+        self.assertEqual(rows[0]["counted"], "yes")
+        return rows
+
+    def lost(self, before: list, played: Played, now: str = NOW) -> None:
+        rows = self.rows(played, before=before, now=now)
+        self.assertEqual(rows[0], before[0] | dict(counted="no", why=g["EXPIRED"]))
+        self.assertEqual(g["summary"](rows, now)[:3], [
+            "HEADLINE automatic general Full proofs: 0", "evidence expired: 1", "not counted " + (
+                "{}" if len(rows) == 1 else repr({r["why"]: 1 for r in rows[1:]}))])
+        # It stays so at the next refresh.
+        self.assertEqual(self.rows(played, before=rows[:1], now=now)[0], rows[0])
+
+    def gone(self) -> None:
+        next(a for a in self.api["artifacts"] if a["name"] == "f0-result-record-0")["expired"] = True
+
+    def test_github_says_that_the_artifact_has_expired(self) -> None:
+        before = self.counted_before()
+        self.gone()
+        self.lost(before, self.github())
+
+    def test_after_its_time_nothing_is_asked(self) -> None:
+        self.lost(self.counted_before(), Played(), LATER)
+
+    def test_a_run_that_is_refused_before_its_time_says_why(self) -> None:
+        before = self.counted_before()
+        rows = self.rows(Played(), before=before)
+        self.assertEqual(rows[0]["counted"], "no")
+        self.assertIn("the whole run: GitHub does not give", rows[0]["why"])
+
+    def test_an_expired_run_with_no_earlier_row_is_named(self) -> None:
+        self.gone()
+        rows = self.rows()
+        self.assertEqual([(r["entry"], r["why"]) for r in rows],
+                         [(ENTRY, g["NONE"]), ("-", "evidence expired: the artifact f0-result-record-0")])
+
+    def test_an_earlier_row_counts_nothing(self) -> None:
+        forged = self.counted_before()
+        self.setUp()
+        self.files["out/records.tsv"] = f"request\tverdict\twhy\n{ITEM}\twithheld\tno\n".encode()
+        rows = self.rows(before=forged)
+        self.assertEqual((rows[0]["counted"], rows[0]["why"]), ("no", "the job withheld it: no"))
+
+    def test_a_row_that_expired_since_the_refresh_is_no_proof_in_print(self) -> None:
+        rows = self.counted_before()
+        self.assertEqual(g["summary"](rows, LATER)[:2],
+                         ["HEADLINE automatic general Full proofs: 0", "evidence expired: 1"])
+
+    def test_a_counted_request_is_run_again_at_75_days(self) -> None:
+        rows = self.counted_before() + [g["row"](("x", "m"), "no")]
+        self.assertEqual(g["due"](rows, "2027-03-10T14:33:17Z"), [])
+        self.assertEqual(g["due"](rows, "2027-03-10T14:33:18Z"), [ITEM])
+
+
+class Committed(Bench):
+    """What a pull request checks, from the two files alone."""
+
+    def files_of(self, rows: list) -> tuple[str, str]:
+        return g["written"](rows), g["history"](g["written"]([], g["HISTORY"]), rows, NOW)
+
+    def test_what_a_refresh_wrote_holds(self) -> None:
+        rows = self.rows()
+        self.assertEqual(g["committed"](*self.files_of(rows), {KEY: ROW}, [g["Run"](RUN, 1)]), rows)
+
+    def test_the_history_keeps_each_counted_set_once(self) -> None:
+        rows = self.rows()
+        empty = g["written"]([], g["HISTORY"])
+        one = g["history"](empty, rows, NOW)
+        self.assertEqual(g["history"](one, rows, LATER), one)
+        two = g["history"](one, [g["row"](KEY, "no")], LATER)
+        self.assertTrue(two.startswith(one))
+        found = g["read"](two, g["HISTORY"], "history")
+        self.assertEqual([(r["at"], r["total"], r["run_id"]) for r in found],
+                         [(NOW, "1", str(RUN)), (LATER, "0", "-")])
+        self.assertEqual(found[0]["artifact_sha256"], rows[0]["artifact_sha256"])
+
+    def test_what_does_not_hold_together_stops(self) -> None:
+        rows = self.rows()
+        text, past = self.files_of(rows)
+        run = [g["Run"](RUN, 1)]
+        other = (ENTRY, "other")
+        second = rows[0] | dict(model="other", policy_sha256="0" * 64)
+        for why, said, history, census, runs in (
+                ("is not a table", "entry\n", past, {KEY: ROW}, run),
+                ("not the identities of the census", text, past, {other: ROW}, run),
+                ("from a run that is not listed", text, past, {KEY: ROW}, []),
+                ("a violation or a refutation", text, past, {KEY: dict(ROW, cli="refuted")}, run),
+                ("without its evidence", text.replace(MADE, "-"), past, {KEY: ROW}, run),
+                ("counts two policies", *self.files_of(rows + [second]), {KEY: ROW, other: ROW}, run),
+                ("beside the census is counted", *self.files_of(rows + rows), {KEY: ROW}, run),
+                ("not the last one of general_history", text, g["written"]([], g["HISTORY"]), {KEY: ROW}, run),
+                ("not the last one of general_history", g["written"]([g["row"](KEY, "no")]), past, {KEY: ROW}, run)):
+            with self.subTest(why=why), self.assertRaisesRegex(SystemExit, why):
+                g["committed"](said, history, census, runs)
+
+    def test_the_check_of_a_pull_request_asks_github_nothing(self) -> None:
+        merge = runpy.run_path(str(HERE / "merge.py"))
+        globals_ = merge["main"].__globals__
+
+        def asked() -> None:
+            raise AssertionError("GitHub was asked")
+
+        with tempfile.TemporaryDirectory() as directory:
+            listed = Path(directory) / "general_runs.tsv"
+            listed.write_text(f"run_id\tattempt\n{RUN}\t1\n")
+            swapped = dict(GENERAL_RUNS=listed, general=globals_["general"] | dict(GhCli=asked))
+            with mock.patch.dict(globals_, swapped), mock.patch("builtins.print"):
+                merge["main"]("check")
+                merge["main"]("due")
+                with self.assertRaisesRegex(AssertionError, "GitHub was asked"):
+                    merge["main"]("verify")
 
 
 class Real(Bench):
@@ -409,6 +638,8 @@ class Real(Bench):
         played = Played()
         at = f"actions/runs/{RUN}/attempts/1"
         played.said = {at: API["run"], f"compare/{API['run']['head_sha']}...main": API["compare"]}
+        self.refuses("the run is of claude/origin-record, not of main", played)
+        played.said[at]["head_branch"] = "main"
         self.refuses("the commit 467ad9735ede is not on main", played)
 
     def test_none_of_its_records_holds(self) -> None:
@@ -457,6 +688,13 @@ class Boundary(Bench):
             g["GhCli"]().json("actions/runs/7")
 
 
+def publish_again(at: Path) -> str:
+    """One more commit of main with the same files."""
+    git(at, "commit", "--allow-empty", "-qm", "again")
+    git(at, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return git(at, "rev-parse", "HEAD")
+
+
 class Drift(Bench):
     """What the ledger repeats of the record is what the job writes."""
 
@@ -479,7 +717,11 @@ class Drift(Bench):
         origin = ROOT / g["SYM"] / "origin"
         mine = {x.name for x in (*origin.glob("*.py"), *origin.glob("*.lean"))}
         judges = {Path(x).name for x in g["JUDGES"] if "/origin/" in x}
-        self.assertEqual(judges, mine - {"controls.py", "test_opened.py"})
+        self.assertEqual(judges, mine - {"controls.py", "test_opened.py"} | {"justfile"})
+
+    def test_every_file_that_judges_is_in_the_repository(self) -> None:
+        self.assertEqual([x for x in g["JUDGES"] if not (ROOT / x).is_file()], [])
+        self.assertEqual(len(set(g["JUDGES"])), len(g["JUDGES"]))
 
     def test_the_list_of_runs_is_read_strictly(self) -> None:
         self.assertEqual(g["listed"]("run_id\tattempt\n7\t2\n"), [g["Run"](7, 2)])
