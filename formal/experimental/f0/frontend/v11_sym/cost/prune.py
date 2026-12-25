@@ -36,7 +36,7 @@ LEAF, SPLIT = 0, 1  # `Case`: a leaf, or a move with a case for each context
 VACUOUS, PART = 2, 4  # `Move`
 T_LEAF, T_MOVE, T_FLIP, T_COND, T_KNOW, T_EACH, T_LET, T_CALL, T_MATCH = range(9)  # `Total`
 W_CASE, W_PARTS, W_HYP, W_SAME = range(4)  # `Why`
-KEEP, DROP = 0, 1  # `Land`
+KEEP, REST = 0, 4  # `Land`
 RANGE, LIVE, INV = 0, 1, 2  # `Own`
 TERMINAL = 1  # `Live`
 
@@ -142,12 +142,12 @@ def uses(cert: dict[str, Any]) -> Uses:
     found = Uses(set(), {i: set() for i in range(preds)})
     hyps: Hyps = tuple(frozenset([i]) for i in range(preds))
     for land, inner in ends(run, subs, hyps, found.goals):
-        if land[0] != KEEP:
+        if land[0] not in (KEEP, REST):
             raise ValueError("a model with constraints: its hypotheses start with them, which this does not read")
         limits = len(land[1])
         if limits:
             raise ValueError("a model with constraints: its hypotheses start with them, which this does not read")
-        for i, w in enumerate(land[3]):
+        for i, w in enumerate(land[-1]):
             why(w, inner, found.keeps[i])
     for owed, inner in ends(own, own_subs, hyps, found.goals):
         # The leaf of the source state is itself an `Own`.
@@ -165,7 +165,7 @@ def kinds(cert: dict[str, Any]) -> Counter[str]:
     names = ("cases", "parts", "hypothesis", "frame")
     _, _, run, subs, _, _ = cert["step"]
     hyps: Hyps = tuple(frozenset([i]) for i in range(len(cert["hint"][4])))
-    return Counter(names[w[0]] for land, _ in ends(run, subs, hyps, set()) if land[0] == KEEP for w in land[3])
+    return Counter(names[w[0]] for land, _ in ends(run, subs, hyps, set()) if land[0] in (KEEP, REST) for w in land[-1])
 
 
 class Writer:

@@ -607,6 +607,8 @@ structure Job where
   sets : Bool
   /-- A form of the source whose quotient has no cell yet, with the divisor. -/
   divided : IO.Ref (Option (Int × Atom))
+  /-- Look at the cells that a step left alone once for all predicates. -/
+  share : Bool := true
   /-- The request that is judged, with the pattern of its images. -/
   request : Option (Refined × Image) := none
 
@@ -1143,7 +1145,7 @@ partial def landing (from_ : Option Sv) (x : Ctx) (s : Sv) : Make Landing := do
     -- Several predicates that only read what the step left alone share one look at the two states.
     let still := cells.zipIdx.map fun (t, i) => x.cube.equal (.cell i) t
     let shared := Land.rest whys cells still preds
-    if (preds.filter fun | .same .. => true | _ => false).length > 1 && land j.c j.h (← j.frames.get).toList x s shared then
+    if j.share && (preds.filter fun | .same .. => true | _ => false).length > 1 && land j.c j.h (← j.frames.get).toList x s shared then
       light preds shared
     else light preds (.keep whys cells preds)
 
@@ -1868,6 +1870,8 @@ structure Options where
   /-- Predicates of the hint that are left out, bit `i` for predicate `i`. What is left has to be inductive and to imply
   every invariant of the model by itself, as with any hint. -/
   skip : Nat := 0
+  /-- 0 to look at the two states again for every predicate, for a comparison of the cost. -/
+  share : Nat := 1
 
 /-- The first state that `init` gives within the constraints, and its path. -/
 def firstStart (c : Context) (init : Nat) (sets : Bool) : IO (List Pick × V) := do
@@ -1954,6 +1958,7 @@ def Options.read (o : Options) (text : String) : Except String Options := do
   | "span" => pure { o with span := n }
   | "seq" => pure { o with seq := n }
   | "limit" => pure { o with limit := n }
+  | "share" => pure { o with share := n }
   | "guards" => pure { o with guards := n }
   | "fresh" => pure { o with fresh := n }
   | "log" => pure { o with log := n }
@@ -2108,7 +2113,7 @@ def main (args : List String) : IO UInt32 := do
   let start_ := fun (phase : String) => do
     pure { c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
-           guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece
+           guards := opts.guards, fresh := opts.fresh, log := opts.log > 0, piece := opts.piece, share := opts.share > 0
            judged, pin := opts.pin, phase, failed, sets := opts.sets > 0, own := opts.own, divided := ← IO.mkRef none : Job }
   IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
