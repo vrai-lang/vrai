@@ -50,8 +50,22 @@ for every admitted program is the next step, and then the check is `admit` alone
 `just library <out> <lean>`, then `just check <out> <lean> <exporter>`. The first compiles the 419
 pinned modules from their Git objects, without the lane guard of `../b1provider/build.py`, and
 requires every object to equal its pin. The commits in `../b1provider/sources.json` must be in
-the clone. The exporter is the `surface_ast_dump` example. The check compares all 419 objects and the Lean
-binary with their pins, exports each graph from the file as it is or with one exact change,
-compiles the modules with warnings as errors, and refuses any axiom beyond `propext`,
-`Classical.choice` and `Quot.sound`. The workflow `b1-rules.yml` runs both
-from source for a pull request or a push to main that changes their inputs. It is not a gate.
+the clone. The exporter is the `surface_ast_dump` example. Both compare all
+of `bin` and `lib` of the Lean toolchain with the stock release, because `bin/lean` is only a
+launcher.
+
+The check compares the 419 objects with their pins, exports each graph from the file as it is or
+with one exact change, and compiles the modules. It then requires:
+
+* Each `.lean` file here is in `theorems.json`, and its theorems are exactly the ones listed. A
+  new or renamed theorem needs a new line there. The three `../p2` modules have a list too.
+* No constant of any module, private or not, reaches an axiom beyond `propext`,
+  `Classical.choice` and `Quot.sound`. A separate process reads this from the compiled objects.
+* The kernel accepts each module a second time (`leanchecker`).
+* A module prints nothing, also no warning, and has no `example`: Lean does not keep one, so
+  nothing could audit it.
+
+`theorems.json` lists names, not statements. That a statement became weaker is for the reviewer.
+`just test <lean>` shows the check refusing a small module for each of these reasons. The workflow
+`b1-rules.yml` runs all three from source for a pull request or a push to main that changes their
+inputs. It is not a gate.

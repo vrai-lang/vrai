@@ -234,7 +234,4 @@ theorem table (S : Scalars cs ctx read good) (g : good (l.scope [] []) env)
     obtain ⟨hs',done,all⟩ := ih (fun f m => source f (List.mem_cons_of_mem _ m)) a b rest
     exact ⟨hs',by rw [resolve,m.read]; exact done,all⟩
 
-#print axioms walks
-#print axioms method
-#print axioms table
 end B1.V1.Actions.Rules
