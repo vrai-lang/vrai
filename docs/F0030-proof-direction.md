@@ -2,7 +2,9 @@
 
 Status: Draft
 
-25 December 2026
+The order of work on language coverage and proofs across sizes was
+accepted on 25 December 2026 and may be revised.
+Only the [hosted replay budgets](#proposed-hosted-replay-budgets) remain proposed.
 
 Give Vrai a model, a claim and, when needed, an invariant. Get a checked
 proof, a checked counterexample or a reason the check stopped. A proof
@@ -62,7 +64,7 @@ Declared invariants are inputs. External hints, identity-based tuning and custom
 Checked refutations count regardless of route. The [unsigned statements](../formal/experimental/f0/frontend/review_v11/README.md)
 concern decoded graphs. Observed Rust agreement proves no translation theorem.
 
-## PROPOSED f0 language order
+## f0 language order (accepted 25 December 2026)
 
 Each lane works down its list. Require a checked example, a failing control
 and accurate omissions. Exhausting a budget stays inconclusive.
@@ -84,14 +86,16 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.
 
-## PROPOSED order for proofs across sizes
+## Order for proofs across sizes (accepted 25 December 2026)
 
 The [census](research/2026-12-25-family-census.md) identifies 194 candidates in 127 files.
 Of these, 94 need at least three extra rule groups. These estimates cannot predict wins.
 
-1. **Numbers and participants.** Recover [stock](../formal/experimental/f0/parametric/README.md)
-   for every nonnegative signed 64-bit stock. Removing credit must lose a unit
-   after reserve and cancel for every positive stock. For `tcommit`, prove loading,
+1. **Numbers and participants.** The [hand-written stock proofs](../formal/experimental/f0/parametric/README.md)
+   already establish conservation for every nonnegative signed 64-bit starting stock.
+   Without credit, reserving then canceling loses one unit for every positive stock
+   in that range. Reproduce both results through the shared driver without
+   stock-specific Lean. For `tcommit`, prove loading,
    nonempty starts, preservation and definedness with symbolic maps and quantified guards.
    At N = 3 derive f0’s [`SourceStatementV11.Claim`](../formal/experimental/f0/frontend/statement_v11/SourceStatementV11.lean)
    on the unchanged graph. Removing `can_commit()` must fail preservation at two.
