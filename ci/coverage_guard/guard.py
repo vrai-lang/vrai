@@ -40,6 +40,8 @@ READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit
                                                              "bounds")),
          *(f"{FRONTEND}/v11_sym/synthesis/{name}.py" for name in ("synth", "language", "limits")),
          *(f"{FRONTEND}/v11_sym/{name}.py" for name in ("prove", "receipts", "slots")),
+         # The proposer's digest of what decides a proposal opens these. It runs none of them.
+         f"{FRONTEND}/v11_sym/auto/native.py", f"{FRONTEND}/v11_sym/synthesis/native.py", f"{FRONTEND}/v11_rank/native.py",
          f"{FRONTEND}/cli/induction.py", f"{FRONTEND}/v11/prove.py", f"{FRONTEND}/v11_rank/rank.py",
          "formal/experimental/f0/cache_build.py"}
 # Where the binary chooses what to ask for. Its tests are at the end.
