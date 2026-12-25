@@ -5,5 +5,9 @@ build build lean:
     python3 -B ../v11_sym/build.py "{{build}}" "{{lean}}"
 
 # Compile the modules, prove the models of targets.tsv for every size, and run the controls.
-prove build out lean dump:
+check build out lean dump:
     python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# One request, such as spock/specs/tcommit.spock::three_rms RM=1..
+prove build out lean dump model domain:
+    python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{model}}" "{{domain}}"

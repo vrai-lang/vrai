@@ -5,6 +5,11 @@ A proof that a model is safe for **every positive number** of elements of one of
 which an author wrote three more invariants (`models/two_phase_inductive.spock`), so it is no automatic proof. These claims are
 counted apart from the results for single models.
 
+    just prove BUILD OUT LEAN DUMP spock/specs/tcommit.spock::three_rms RM=1..
+
+names what varies and its domain, and the model file is not changed. The domain is always every number from 1 up. One with an upper
+bound, or that starts elsewhere, is refused. The claim records both, as `T` and `0 < N`. A request ends as `safe`, or as `open` with the reason.
+
 ## The claim
 
 `FamilyStatementV11.FamilyClaim g m T scope constraints pending deadlock` stands beside `SourceStatementV11.Claim` and changes
@@ -21,6 +26,10 @@ nothing in it. It says that, for every `N > 0` and every list `ls` of `N` names 
 `readUpTo` is not a second reader that somebody has to compare with the first. `abstract_constant` takes `readC` and every
 definition under it that mentions the budget of binders, and makes that budget a parameter. For each copy the kernel checks
 that it is the original again when the parameter is.
+
+Whether a claim may be about `readUpTo` is not decided. Only the statement and the bridge (`V11Wide`, `FamilyStatementV11`,
+`FamilyReader`, `FamilyBridge`, `FamilyRead`) mention it. `SafeAt`, `p.safe` and all that the proof below uses are about `p.program N`,
+so another reader changes nothing there.
 
 ## The bridge
 
@@ -92,7 +101,7 @@ The budgets of the evaluator (4,096 for the subsets of a set, the maps between t
 
 ## Run it
 
-`just build BUILD LEAN`, then `just prove BUILD OUT LEAN DUMP`. On GitHub's runners it is the suite `family` of
+`just build BUILD LEAN`, then `just check BUILD OUT LEAN DUMP`. On GitHub's runners it is the suite `family` of
 `../v11_sym` (`just hosted <branch> family`). It takes the models of `targets.tsv`, whose sources are the pinned ones of the
 census or such a source with more invariants, holds each to 600 CPU seconds and 8,000 MB, and allows Lean's three standard axioms and
 no other. The controls:
