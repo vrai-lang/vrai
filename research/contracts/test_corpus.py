@@ -79,12 +79,12 @@ class CorpusTests(unittest.TestCase):
                            for k, (r, l) in EXTRA.items() if r and r != l)
         d0 = messages + (f"wider {WIRE} shared_wire_order_sym: lower.rs rejects: {ORDER}\n"
               f"wider {WIRE} shared_wire_sym: lower.rs rejects: {ORDER}\n"
-              "models: 347 agree (7 rejected by both, 1 with the same first message), "
+              "models: 347 agree (7 rejected by both, 3 with the same first message), "
               "2 accepted only by check, 0 rejected only by check (D0 failures); "
               "0 entries the parser rejected\n")
         check_surface(Observation(0, d0, ""), 349)
         combined = (d0.replace("347 agree", "355 agree").replace("7 rejected", "15 rejected")
-                    .replace("1 with the same", "9 with the same"))
+                    .replace("3 with the same", "11 with the same"))
         check_surface(Observation(0, combined, ""), 357, 8)
         with self.assertRaises(ValueError):
             check_surface(Observation(0, combined, ""), 357, 7)
