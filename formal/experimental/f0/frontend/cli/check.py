@@ -1,4 +1,5 @@
 """Experimental source safety checks. Only model-independent Lean modules are cached."""
+import atexit
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
@@ -100,6 +101,8 @@ WORKERS = min(4, os.cpu_count() or 1)
 SMALL = max(1, min(12, (os.cpu_count() or 1) * 3 // 4))
 # A piece of a symbolic proof can need 2 GB.
 HEAVY = max(1, SMALL // 2)
+# This file is there while a checkout is set up (`setup`), if the binary asks for it.
+MARKER: Path | None = None
 # Rough kernel seconds per millisecond of search, and the seconds one part
 # should take. They only divide the kernel's work, into at most 2 ** DEPTH parts.
 KERNEL_RATE = 0.03
@@ -285,14 +288,13 @@ def build(lean: Path, lib: Path) -> None:
 @contextmanager
 def setup() -> Iterator[None]:
     """What a checkout needs once. The binary leaves its time out of the limit of a run while this file is there."""
-    marker = os.getenv("SPOCK_SOURCE_SETUP")
-    if marker:
-        Path(marker).touch()
+    if MARKER:
+        MARKER.touch()
     try:
         yield
     finally:
-        if marker:
-            Path(marker).unlink(missing_ok=True)
+        if MARKER:
+            MARKER.unlink(missing_ok=True)
 
 
 def library(lean: Path) -> Path:
@@ -1598,6 +1600,7 @@ def orphaned(parent: int) -> None:
     while os.getppid() == parent:
         sleep(0.5)
     os.killpg(os.getpgrp(), signal.SIGTERM)
+    # This process may end sooner, and this thread with it. Then `supervised` has the last word.
     sleep(3)
     os.killpg(os.getpgrp(), signal.SIGKILL)
 
@@ -1606,12 +1609,32 @@ def supervised() -> None:
     """The limits of a run are the binary's (spock/crates/spock/src/source_certificate/run_limits.rs). Here only: the
     files are removed when it stops the run, no process outlives it, and no more Lean processes start at once than have 2 GB
     each. How many there are changes no result."""
-    global WORKERS, SMALL, HEAVY
+    global WORKERS, SMALL, HEAVY, MARKER
     parent = int(os.environ.pop("SPOCK_SOURCE_PARENT", "0"))
-    # Another program between the two has to look after this one itself.
-    if parent and parent == os.getppid() and os.getpgrp() == os.getpid():
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    # The binary makes this process the head of a group. Another program between the two has to look after this one itself.
+    if parent and os.getpgrp() == os.getpid():
+        stopped_by_signal = False
+
+        def stop(*_: object) -> None:
+            # Once, so that a second signal does not interrupt the removal of the files.
+            nonlocal stopped_by_signal
+            if not stopped_by_signal:
+                stopped_by_signal = True
+                sys.exit(1)
+
+        def last() -> None:
+            """After every other cleanup. What this process started may have ignored the signal, and nobody else may be left
+            to end it. The result is not wanted any more, so neither is the exit code."""
+            if stopped_by_signal or os.getppid() != parent:
+                os.killpg(os.getpgrp(), signal.SIGKILL)
+
+        signal.signal(signal.SIGTERM, stop)
+        atexit.register(last)
+        if os.getppid() != parent:
+            sys.exit("the binary ended before the check began")
         threading.Thread(target=orphaned, args=(parent,), daemon=True).start()
+    if marker := os.environ.pop("SPOCK_SOURCE_SETUP", None):
+        MARKER = Path(marker)
     if memory := int(os.environ.pop("SPOCK_SOURCE_MEMORY_MB", "0")):
         WORKERS, SMALL, HEAVY = (max(1, min(n, memory // 2048)) for n in (WORKERS, SMALL, HEAVY))
 

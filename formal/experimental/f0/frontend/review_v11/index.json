@@ -5,7 +5,7 @@
   "cli/Report.lean": "72847b28d8c2f7f2a5ae6eba1c3ff6d20fef08f301678a90c44e62b4882621cb",
   "cli/Select.lean": "1e4e9b588109d31cbb76f5c7c38b4d7c3ee7d8d324f93b020c643800e6e4af9c",
   "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
-  "cli/check.py": "db7f0f0f4dd75cb236ca0ded9b5d3a974c4014ec1c805e332a5759d15132b1e7"
+  "cli/check.py": "519361b0a1f88dc157eb25ee61753265a74bfd55d74ded5afc79ed369aa1545f"
  },
  "excluded": {
   "constants and namespaces": [

@@ -23,6 +23,11 @@ pub(super) struct Limits {
 }
 
 impl Limits {
+    /// Rounded up, so that no limit reads as 0.
+    fn megabytes(&self) -> u64 {
+        self.memory.div_ceil(1 << 20)
+    }
+
     fn late(&self) -> String {
         format!(
             "not proven: the run reached its limit of {} seconds (--experimental-source-seconds raises it)",
@@ -33,7 +38,7 @@ impl Limits {
     fn large(&self) -> String {
         format!(
             "not proven: the run reached its limit of {} MB of memory (--experimental-source-memory raises it)",
-            self.memory >> 20
+            self.megabytes()
         )
     }
 }
@@ -150,7 +155,7 @@ impl Run {
             .env("TMPDIR", self.place.path())
             .env("SPOCK_SOURCE_PARENT", std::process::id().to_string())
             .env("SPOCK_SOURCE_SETUP", self.marker())
-            .env("SPOCK_SOURCE_MEMORY_MB", (self.limits.memory >> 20).to_string());
+            .env("SPOCK_SOURCE_MEMORY_MB", self.limits.megabytes().to_string());
         let mut child = {
             let mut state = lock(&self.state);
             let child = platform::spawn(command)?;
@@ -161,11 +166,15 @@ impl Run {
         // The number stays taken until the head of the group is reaped, so the signal can hit no other group.
         platform::ended(&child);
         let mut state = lock(&self.state);
-        if let Some(group) = state.group.take() {
+        let group = state.group.take();
+        if let Some(group) = group {
             platform::kill(group);
         }
         let status = child.wait()?;
         drop(state);
+        if let Some(group) = group {
+            platform::emptied(group);
+        }
         Ok(Output { status, stdout: read?, stderr: Vec::new() })
     }
 
@@ -242,14 +251,26 @@ mod platform {
         }
     }
 
-    /// Sends a signal to a group that [`spawn`] made. False if nobody is in it any more.
+    /// Sends a signal to a group that [`spawn`] made. False if nobody is in it any more. If all that are left are
+    /// about to end, macOS refuses the signal, and that is another error.
     fn signal(group: i32, signal: libc::c_int) -> bool {
         // SAFETY: the group is headed by a child of ours, so it is neither ours nor anybody else's.
-        group > 1 && unsafe { libc::killpg(group, signal) } == 0
+        group > 1
+            && (unsafe { libc::killpg(group, signal) } == 0
+                || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH))
     }
 
     pub(super) fn kill(group: i32) {
         signal(group, libc::SIGKILL);
+    }
+
+    /// Waits until the killed group has no process, which can take a moment if one had much memory. This only asks,
+    /// so it does no harm if the number belongs to another group by now.
+    pub(super) fn emptied(group: i32) {
+        let begun = Instant::now();
+        while signal(group, 0) && begun.elapsed() < GRACE {
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Ends every process of the group: first with a word, so that they remove their files, then without.
@@ -344,6 +365,8 @@ mod platform {
 
     pub(super) fn kill(_: i32) {}
 
+    pub(super) fn emptied(_: i32) {}
+
     pub(super) fn stop(_: i32) {}
 
     /// Without process groups there is no run ([`super::Run::begin`]).
@@ -405,17 +428,20 @@ mod tests {
     #[test]
     fn a_process_that_the_checker_leaves_behind_is_ended() {
         let run = run(600);
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", "cat; sleep 600 >/dev/null 2>&1 & echo $!"]);
+        // It has much memory, so it is not gone at once when it is killed.
+        let left = "import sys, time; x = bytearray(b'x' * (400 << 20)); print('there', file=sys.stderr, flush=True); time.sleep(600)";
+        let head = format!(
+            "import subprocess, sys; sys.stdin.read()\n\
+             child = subprocess.Popen([sys.executable, '-c', {left:?}], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)\n\
+             child.stderr.readline(); print(child.pid)"
+        );
+        let mut command = Command::new("python3");
+        command.args(["-c", &head]);
         command.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
         let output = run.output(&mut command, b"").unwrap();
         let pid: i32 = String::from_utf8(output.stdout).unwrap().trim().parse().unwrap();
-        let begun = Instant::now();
         // SAFETY: signal 0 only asks whether the process is there.
-        while unsafe { libc::kill(pid, 0) } == 0 {
-            assert!(begun.elapsed() < Duration::from_secs(10), "{pid} is still there");
-            thread::sleep(Duration::from_millis(20));
-        }
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "{pid} is still there");
         assert!(run.place().exists());
         assert_eq!(run.finish(), Ok(()));
     }
