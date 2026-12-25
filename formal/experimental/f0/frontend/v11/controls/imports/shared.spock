@@ -1,0 +1,58 @@
+// One struct handles two effects. Which operation runs is decided by the effect of the place and by its name there,
+// and the two instances never meet.
+
+effect Up {
+    action low() -> Self;
+    action rise(self) -> (Self, Int);
+    action stay(self) -> (Self, Int);
+}
+
+effect Down {
+    action high() -> Self;
+    action fall(self) -> (Self, Int);
+}
+
+struct Cell { v: Int }
+
+impl Up for Cell {
+    action low() -> Cell { Cell { v: 0 } }
+    action rise(self) -> (Cell, Int) { (Cell { v: (self.v + 1) % 4 }, (self.v + 1) % 4) }
+    action stay(self) -> (Cell, Int) { (self, self.v) }
+}
+
+impl Down for Cell {
+    action high() -> Cell { Cell { v: 3 } }
+    action fall(self) -> (Cell, Int) { (Cell { v: (self.v + 3) % 4 }, (self.v + 3) % 4) }
+}
+
+struct State { up: any Up, down: any Down, a: Int, b: Int, ups: Int }
+
+impl State {
+    action init() -> State {
+        let up = Up::low();
+        let down = Down::high();
+        State { up, down, a: 0, b: 3, ups: 0 }
+    }
+
+    action both(self) -> State {
+        let (up, a) = self.up.rise();
+        let (down, b) = self.down.fall();
+        State { ..self, up, down, a, b }
+    }
+
+    // One of them alone.
+    action one(self) -> State {
+        require self.ups < 2;
+        let (up, a) = self.up.rise();
+        State { ..self, up, a, ups: self.ups + 1 }
+    }
+
+    action next(self) -> State { any { self.both(), self.one() } }
+
+    fn apart(self) -> Bool { (self.a + self.b) % 4 == (3 + self.ups) % 4 }
+    fn level(self) -> Bool { self.a + self.b == 3 }
+}
+
+model both { type Up = Cell; type Down = Cell; init = State::init; next = State::both; invariants = [State::level]; }
+model skewed { ..both; next = State::next; invariants = [State::apart]; }
+model fails { ..skewed; invariants = [State::apart, State::level]; }

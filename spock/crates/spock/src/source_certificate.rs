@@ -206,10 +206,318 @@ enum Unmet {
     Undefined(usize),
 }
 
+/// What a claim says of `properties` and of the entries of `refines` whose specs state a fairness, by one reading
+/// of the fairness of the model that has binders and views. It is there instead of [`Temporal`] and [`Fair`].
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Behavior {
+    /// The digest of the request that the claim answers.
+    request: String,
+    properties: Vec<Property>,
+    requests: Vec<Asked>,
+    fairness: Vec<Clause>,
+    vacant: Vec<Place>,
+    /// The clauses of the fairness of the model that watch a part of the state.
+    views: Vec<Place>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lasso: Option<Lasso>,
+}
+
+/// What a conclusion is an answer to: the digest of the request, and the one statement in Lean that is proved.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    request: String,
+    statement: String,
+}
+
+/// A declaration of the source: the file, and its place there.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Declared {
+    file: String,
+    index: usize,
+}
+
+/// Where an entry of the one flat model of a source with imports comes from.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+enum Origin {
+    /// An entry of a model, by its position there.
+    Entry { file: String, model: String, position: usize },
+    /// The value of a constant.
+    Value(Declared),
+    /// What a `use` gives, by its place in the list of that `use`.
+    Given { file: String, index: usize, position: usize },
+}
+
+/// A handler that the flat file has once for each effect that it stands for.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Shared {
+    effect: String,
+    handler: String,
+    name: String,
+}
+
+/// The one file that a claim about a source with imports is about. Every position in the claim is one of its
+/// model, and `origins` has the source of each.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Imports {
+    items: Vec<Declared>,
+    origins: Vec<Origin>,
+    copies: Vec<Shared>,
+}
+
+/// The symmetry that the claim covers. Without a counterexample `states` is a bound on the reachable states,
+/// each renaming counted.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Symmetric {
+    position: usize,
+    #[serde(rename = "type")]
+    of: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    states: Option<usize>,
+}
+
+/// The entry of `rankings` that the claim proves, from 0, and the property that it is about. `fairness` and
+/// `properties` are the positions of those settings.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Ranked {
+    position: usize,
+    index: usize,
+    property: String,
+    helper: String,
+    fairness: usize,
+    properties: usize,
+}
+
+/// What a conclusion has beside its disposition. An answer without a conclusion has none of it.
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Attested {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt: Option<Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    imports: Option<Imports>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    symmetry: Option<Symmetric>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ranking: Option<Ranked>,
+}
+
+impl Attested {
+    const FIELDS: [&str; 4] = ["receipt", "imports", "symmetry", "ranking"];
+
+    fn is_empty(&self) -> bool {
+        self.receipt.is_none()
+            && self.imports.is_none()
+            && self.symmetry.is_none()
+            && self.ranking.is_none()
+    }
+}
+
+/// A part of a conclusion that says what the claim is about beside its states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Steps,
+    Refinements,
+    Temporal,
+    Fair,
+    Behavior,
+    Handlers,
+    Generics,
+    Imports,
+    Symmetry,
+    Ranking,
+}
+
+/// The parts of a conclusion by one statement: at least one of each list in `needs`, and any in `may`. It has no others.
+struct Shape {
+    needs: &'static [&'static [Part]],
+    may: &'static [Part],
+}
+
+impl Shape {
+    fn fits(&self, parts: &[Part]) -> bool {
+        self.needs.iter().all(|any| any.iter().any(|part| parts.contains(part)))
+            && parts.iter().all(|part| {
+                self.may.contains(part) || self.needs.iter().any(|any| any.contains(part))
+            })
+    }
+}
+
+/// The statements that a conclusion can be by, as `Report.Statement` has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Statement {
+    Assumptions,
+    Source,
+    Step,
+    Refine,
+    Temporal,
+    FairRefine,
+    Behavior,
+    Compose,
+    Imports,
+    PlacedBehavior,
+    Orbit,
+    Ranking,
+}
+
+impl Statement {
+    const ALL: [Self; 12] = [
+        Self::Assumptions,
+        Self::Source,
+        Self::Step,
+        Self::Refine,
+        Self::Temporal,
+        Self::FairRefine,
+        Self::Behavior,
+        Self::Compose,
+        Self::Imports,
+        Self::PlacedBehavior,
+        Self::Orbit,
+        Self::Ranking,
+    ];
+
+    /// Its name in Lean.
+    fn claim(self) -> &'static str {
+        match self {
+            Self::Assumptions => "AssumeStatementV11.Claim",
+            Self::Source => "SourceStatementV11.Claim",
+            Self::Step => "StepStatementV11.Claim",
+            Self::Refine => "RefineStatementV11.Claim",
+            Self::Temporal => "TemporalStatementV11.Claim",
+            Self::FairRefine => "FairRefineStatementV11.Claim",
+            Self::Behavior => "BehaviorStatementV11.Claim",
+            Self::Compose => "ComposeStatementV11.Claim",
+            Self::Imports => "ComposeStatementV11.ImportClaim",
+            Self::PlacedBehavior => "PlacedBehaviorStatementV11.Claim",
+            Self::Orbit => "OrbitStatementV11.Claim",
+            Self::Ranking => "RankingStatementV11.Claim",
+        }
+    }
+
+    /// What a conclusion by it has. This is `Report.Statement.shape`, and the review index has a copy that a test
+    /// compares. No two statements about states have a set of parts in common. A part that is not listed is refused:
+    /// the statement does not prove what it says.
+    fn shape(self) -> Shape {
+        use Part::*;
+        let (needs, may): (&[&[Part]], &[Part]) = match self {
+            Self::Assumptions | Self::Source => (&[], &[]),
+            Self::Step => (&[&[Steps]], &[]),
+            Self::Refine => (&[&[Refinements]], &[Steps]),
+            Self::Temporal => (&[&[Temporal]], &[Steps, Refinements]),
+            Self::FairRefine => (&[&[Fair], &[Refinements]], &[Steps, Temporal]),
+            Self::Behavior => (&[&[Behavior]], &[Steps, Refinements]),
+            Self::Compose => (&[&[Handlers, Generics]], &[Steps, Refinements]),
+            Self::Imports => (&[&[Imports]], &[Handlers, Generics, Steps, Refinements]),
+            Self::PlacedBehavior => {
+                (&[&[Behavior], &[Handlers, Generics, Imports]], &[Steps, Refinements])
+            }
+            Self::Orbit => (&[&[Symmetry]], &[]),
+            Self::Ranking => (&[&[Ranking]], &[]),
+        };
+        Shape { needs, may }
+    }
+}
+
+/// Lean's answer to a request.
+struct Reply {
+    result: Disposition,
+    attested: Attested,
+    /// The digest of what was sent.
+    sent: String,
+}
+
+impl Reply {
+    fn read(output: &[u8], sent: String) -> anyhow::Result<Self> {
+        let mut said: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(output)?;
+        let beside = Attested::FIELDS
+            .into_iter()
+            .filter_map(|name| Some((name.to_owned(), said.remove(name)?)))
+            .collect();
+        Ok(Self {
+            attested: serde_json::from_value(serde_json::Value::Object(beside))?,
+            result: serde_json::from_value(serde_json::Value::Object(said))?,
+            sent,
+        })
+    }
+
+    /// The statement that makes a conclusion with just these parts. None for no conclusion. It is worked out here
+    /// again, so a proof of another statement cannot stand for this one. A conclusion with parts that no one statement
+    /// has together is by none, and is refused whatever its receipt names.
+    fn statement(&self) -> anyhow::Result<Option<Statement>> {
+        let stateless = match &self.result {
+            Disposition::Unverified { .. } => return Ok(None),
+            Disposition::AssumptionsChecked { .. } | Disposition::AssumptionsRefuted { .. } => true,
+            Disposition::VerifiedFull { .. }
+            | Disposition::VerifiedFullConstrained { .. }
+            | Disposition::VerifiedProjected { .. }
+            | Disposition::Refuted { .. } => false,
+        };
+        let parts = self.parts();
+        Statement::ALL
+            .into_iter()
+            .filter(|statement| (*statement == Statement::Assumptions) == stateless)
+            .find(|statement| statement.shape().fits(&parts))
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("parts that no statement has together"))
+    }
+
+    /// Every part that this conclusion has. Both patterns are complete, so a new field has to be placed here.
+    fn parts(&self) -> Vec<Part> {
+        let Attested { receipt: _, imports, symmetry, ranking } = &self.attested;
+        let mut there = vec![
+            (Part::Imports, imports.is_some()),
+            (Part::Symmetry, symmetry.is_some()),
+            (Part::Ranking, ranking.is_some()),
+        ];
+        if let Some(claimed) = self.result.claimed() {
+            let Claimed {
+                steps,
+                refinements,
+                temporal,
+                fair,
+                behavior,
+                handlers,
+                generics,
+                scope: _,
+            } = claimed;
+            there.extend([
+                (Part::Steps, steps.is_some()),
+                (Part::Refinements, refinements.is_some()),
+                (Part::Temporal, temporal.is_some()),
+                (Part::Fair, fair.is_some()),
+                (Part::Behavior, behavior.is_some()),
+                (Part::Handlers, handlers),
+                (Part::Generics, generics),
+            ]);
+        }
+        there.into_iter().filter(|(_, is_there)| *is_there).map(|(part, _)| part).collect()
+    }
+
+    /// The receipt is for this very request, and for the statement that the parts of the conclusion belong to.
+    fn attests(&self) -> anyhow::Result<()> {
+        let Some(statement) = self.statement()? else {
+            anyhow::ensure!(self.attested.is_empty(), "a receipt without a conclusion");
+            return Ok(());
+        };
+        let Some(receipt) = &self.attested.receipt else { anyhow::bail!("no receipt") };
+        anyhow::ensure!(receipt.request == self.sent, "stale receipt");
+        anyhow::ensure!(receipt.statement == statement.claim(), "swapped statement");
+        Ok(())
+    }
+}
+
 /// `step_properties` is there if the claim covers them. Then the scope does not list them as omitted.
 /// `refinements` is there if the claim says what became of each entry of `refines`. Without it all of
 /// them are pending. `temporal` is there if the claim decides an entry of `properties`, and `fair` if it
-/// decides one of `refines` whose spec states a fairness. A model with constraints has neither.
+/// decides one of `refines` whose spec states a fairness. `behavior` is there instead of both if one reading of the
+/// fairness decides them. A model with constraints has none of the three.
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case", deny_unknown_fields)]
 enum Disposition {
@@ -228,6 +536,8 @@ enum Disposition {
         temporal: Option<Temporal>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fair: Option<Fair>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        behavior: Option<Behavior>,
     },
     /// Nothing is omitted, but the claim holds only within the listed state constraints.
     VerifiedFullConstrained {
@@ -259,6 +569,8 @@ enum Disposition {
         temporal: Option<Temporal>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fair: Option<Fair>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        behavior: Option<Behavior>,
     },
     Refuted {
         engine: Engine,
@@ -276,6 +588,8 @@ enum Disposition {
         temporal: Option<Temporal>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fair: Option<Fair>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        behavior: Option<Behavior>,
         failure: serde_json::Value,
         states: usize,
     },
@@ -305,31 +619,91 @@ struct Claimed<'a> {
     refinements: Option<&'a [Refinement]>,
     temporal: Option<&'a Temporal>,
     fair: Option<&'a Fair>,
+    behavior: Option<&'a Behavior>,
+    /// The claim is about a normal form of the source with handlers in place.
+    handlers: bool,
+    /// The same with generic functions copied.
+    generics: bool,
     scope: Option<&'a Scope>,
 }
 
 impl Disposition {
     /// None for no conclusion about states.
     fn claimed(&self) -> Option<Claimed<'_>> {
-        let (steps, refinements, temporal, fair, scope) = match self {
-            Self::VerifiedFull { step_properties, refinements, temporal, fair, .. } => {
-                (step_properties, refinements, temporal.as_ref(), fair.as_ref(), None)
-            }
-            Self::VerifiedFullConstrained { step_properties, refinements, scope, .. } => {
-                (step_properties, refinements, None, None, Some(scope))
-            }
+        let (steps, refinements, decided, normal, scope) = match self {
+            Self::VerifiedFull {
+                step_properties,
+                refinements,
+                temporal,
+                fair,
+                behavior,
+                handlers,
+                generics,
+                ..
+            } => (
+                step_properties,
+                refinements,
+                (temporal.as_ref(), fair.as_ref(), behavior.as_ref()),
+                (handlers, generics),
+                None,
+            ),
+            Self::VerifiedFullConstrained {
+                step_properties,
+                refinements,
+                scope,
+                handlers,
+                generics,
+                ..
+            } => (
+                step_properties,
+                refinements,
+                (None, None, None),
+                (handlers, generics),
+                Some(scope),
+            ),
             Self::VerifiedProjected {
-                step_properties, refinements, temporal, fair, scope, ..
+                step_properties,
+                refinements,
+                temporal,
+                fair,
+                behavior,
+                scope,
+                handlers,
+                generics,
+                ..
             }
-            | Self::Refuted { step_properties, refinements, temporal, fair, scope, .. } => {
-                (step_properties, refinements, temporal.as_ref(), fair.as_ref(), Some(scope))
-            }
+            | Self::Refuted {
+                step_properties,
+                refinements,
+                temporal,
+                fair,
+                behavior,
+                scope,
+                handlers,
+                generics,
+                ..
+            } => (
+                step_properties,
+                refinements,
+                (temporal.as_ref(), fair.as_ref(), behavior.as_ref()),
+                (handlers, generics),
+                Some(scope),
+            ),
             Self::AssumptionsChecked { .. }
             | Self::AssumptionsRefuted { .. }
             | Self::Unverified { .. } => return None,
         };
-        let (steps, refinements) = (steps.as_ref(), refinements.as_deref());
-        Some(Claimed { steps, refinements, temporal, fair, scope })
+        let (temporal, fair, behavior) = decided;
+        Some(Claimed {
+            steps: steps.as_ref(),
+            refinements: refinements.as_deref(),
+            temporal,
+            fair,
+            behavior,
+            handlers: normal.0.is_some(),
+            generics: normal.1.is_some(),
+            scope,
+        })
     }
 
     /// The property that a refutation is about, if it is about one.
@@ -343,7 +717,11 @@ impl Disposition {
     /// Whether a refutation is about something that the engine was asked by itself: a property, or a
     /// refinement whose spec states a fairness.
     fn apart(&self) -> bool {
-        self.failing_property().is_some() || matches!(self, Self::Refuted { fair: Some(_), .. })
+        self.failing_property().is_some()
+            || matches!(
+                self,
+                Self::Refuted { fair: Some(_), .. } | Self::Refuted { behavior: Some(_), .. }
+            )
     }
 
     /// The refinements that the proof judges, by their place in the list. None if the conclusion says
@@ -361,6 +739,11 @@ impl Disposition {
 impl Claimed<'_> {
     fn omits(&self, setting: &str) -> bool {
         self.scope.is_some_and(|scope| scope.omitted.iter().any(|(name, _)| name == setting))
+    }
+
+    /// What becomes of the fairness of each entry of `refines`, if the claim says so.
+    fn asked(&self) -> Option<&[Asked]> {
+        self.fair.map(|fair| &fair.requests[..]).or(self.behavior.map(|all| &all.requests[..]))
     }
 }
 
@@ -968,8 +1351,8 @@ fn agreed(
     Ok(())
 }
 
-/// Lean's answer to a request, and the digest of what was sent. A claim about a property has to name it.
-fn ask(request: &serde_json::Value) -> anyhow::Result<(Disposition, String)> {
+/// Lean's answer to a request, with the digest of what was sent. A receipt has to name it.
+fn ask(request: &serde_json::Value) -> anyhow::Result<Reply> {
     let request = serde_json::to_vec(request)?;
     let mut child = Command::new("python3")
         .args(["-I", "-B", &format!("{FRONTEND}/cli/check.py")])
@@ -982,10 +1365,10 @@ fn ask(request: &serde_json::Value) -> anyhow::Result<(Disposition, String)> {
     let output = child.wait_with_output()?;
     sent?;
     anyhow::ensure!(output.status.success(), "checker failed");
-    Ok((serde_json::from_slice(&output.stdout)?, format!("{:x}", Sha256::digest(&request))))
+    Reply::read(&output.stdout, format!("{:x}", Sha256::digest(&request)))
 }
 
-fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
+fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
     // Reject any other explicitly requested behavior, including future CLI options.
     let mut schema = Cli::command();
     let parsed = schema.try_get_matches_from_mut(std::env::args_os())?;
@@ -1049,7 +1432,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     anyhow::ensure!(models.contains(model), "unknown model");
     // No translation results are supplied to the source reader.
     let graph =
-        json!({"entry":entry,"root":root.dir_path(),"files":files,"models":models,"lowered":{}});
+        json!({"entry":entry,"root":root.dir_path(),"files":&files,"models":models,"lowered":{}});
     if stateless {
         let said = match unmet {
             None => json!({"assumptions":"checked"}),
@@ -1057,13 +1440,13 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
             Some(Unmet::Undefined(index)) => json!({"assumptions":"undefined","index":index}),
         };
         let consent = args.experimental_allow_projection;
-        let (result, _) =
-            ask(&json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
+        let reply = ask(&json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
             "hint":null,"engine":said,"symbolic":null,"stateless":true}))?;
         let expected: Vec<&str> =
             read.program.model.assumptions.iter().map(|f| read.name(*f)).collect();
-        agreed(&result, &expected, unmet, consent)?;
-        return Ok(result);
+        agreed(&reply.result, &expected, unmet, consent)?;
+        reply.attests()?;
+        return Ok(reply);
     }
     let symbolic = symbolic
         .map(|found| -> anyhow::Result<_> {
@@ -1117,15 +1500,26 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
     }
     let request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
         "limit":limit,"hint":hint,"engine":found,"symbolic":symbolic});
-    let (result, sent) = ask(&request)?;
+    let reply = ask(&request)?;
+    let (result, sent) = (&reply.result, &reply.sent);
+    reply.attests()?;
     // The engine's own reading of the model says whether it is constrained.
     let m = &read.program.model;
     let constrained = !m.constraints.is_empty() || !m.step_constraints.is_empty();
-    anyhow::ensure!(accounted(&result, &read.names()), "step property drift");
-    anyhow::ensure!(inventoried(&result, &read.entries()), "refinement drift");
-    judged(&result, &read, heard.as_ref(), &sent)?;
-    fairly(&result, &read, attended.as_deref(), &sent)?;
-    match &result {
+    anyhow::ensure!(accounted(result, &read.names()), "step property drift");
+    anyhow::ensure!(inventoried(result, &read.entries()), "refinement drift");
+    complete(result, &reply.attested, &read)?;
+    if reply.attested.ranking.is_none() {
+        judged(result, &read, heard.as_ref(), sent)?;
+        fairly(result, &read, attended.as_deref(), sent)?;
+        behaves(result, &read, heard.as_ref(), attended.as_deref(), sent)?;
+    }
+    if let Some(imports) = &reply.attested.imports {
+        let paths: Vec<&str> =
+            files.iter().filter_map(|file: &serde_json::Value| file["path"].as_str()).collect();
+        anyhow::ensure!(sourced(result, imports, &paths), "import drift");
+    }
+    match result {
         Disposition::VerifiedFull { .. } => {
             anyhow::ensure!(!constrained, "constraint drift");
         }
@@ -1157,10 +1551,103 @@ fn check(args: &CheckArgs) -> anyhow::Result<Disposition> {
         }
         Disposition::Unverified { .. } => {}
     }
-    if let Some(why) = contradiction(&result, &same_scope(&result, answer, &read, limit as usize)) {
+    if let Some(why) = contradiction(result, &same_scope(result, answer, &read, limit as usize)) {
         anyhow::bail!("engine disagrees: {why}");
     }
-    Ok(result)
+    Ok(reply)
+}
+
+/// Whether a conclusion accounts for the settings that no older check here looks at. Each that the engine reads is
+/// listed as omitted, or a part of the conclusion is about it. So a claim that calls itself full, and is not, gets no
+/// further than this.
+fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow::Result<()> {
+    let Some(claimed) = result.claimed() else { return Ok(()) };
+    let m = &model.program.model;
+    let left = |setting: &str| claimed.omits(setting);
+    anyhow::ensure!(m.inductive.is_empty() || left("inductive"), "inductive scope drift");
+    let judged = claimed.temporal.is_some() || claimed.fair.is_some() || claimed.behavior.is_some();
+    anyhow::ensure!(
+        m.fairness.is_empty() || left("fairness") || judged || attested.ranking.is_some(),
+        "fairness scope drift"
+    );
+    match &attested.symmetry {
+        None => anyhow::ensure!(m.symmetry.is_empty() || left("symmetry"), "symmetry scope drift"),
+        Some(symmetry) => {
+            let [of] = m.symmetry[..] else { anyhow::bail!("symmetry drift") };
+            let counted = match result {
+                Disposition::Refuted { .. } => symmetry.states.is_none(),
+                Disposition::VerifiedFull { .. } | Disposition::VerifiedProjected { .. } => {
+                    symmetry.states.is_some_and(|states| states > 0)
+                }
+                _ => false,
+            };
+            let named = last(&model.program.types[of.index()].name) == last(&symmetry.of);
+            // The statement is about the states, so what is about the steps is open.
+            let bare = claimed.steps.is_none()
+                && claimed.refinements.is_none()
+                && !judged
+                && !claimed.handlers
+                && !claimed.generics
+                && attested.imports.is_none()
+                && attested.ranking.is_none();
+            anyhow::ensure!(counted && named && bare && !left("symmetry"), "symmetry drift");
+        }
+    }
+    let Some(ranking) = &attested.ranking else {
+        anyhow::ensure!(m.rankings.is_empty() || left("rankings"), "ranking scope drift");
+        return Ok(());
+    };
+    let entry = m.rankings.get(ranking.index);
+    let known = entry.is_some_and(|entry| last(&entry.property) == last(&ranking.property));
+    let listed = model.properties();
+    let alone = matches!(listed[..], [only]
+        if last(&m.properties[only].name) == last(&ranking.property));
+    let bare = claimed.steps.is_none()
+        && claimed.refinements.is_none()
+        && !judged
+        && !claimed.handlers
+        && !claimed.generics
+        && attested.imports.is_none();
+    let symbolic =
+        matches!(result, Disposition::VerifiedProjected { engine: Engine::Induction, .. });
+    anyhow::ensure!(known && bare && symbolic, "ranking drift");
+    // It covers the fairness that it uses, and the one property. Every other ranking stays open.
+    anyhow::ensure!(
+        !left("fairness")
+            && left("properties") != alone
+            && left("rankings") != (m.rankings.len() == 1),
+        "ranking scope drift"
+    );
+    Ok(())
+}
+
+/// Whether every place that a claim about a source with imports names has an origin, in a file that was sent.
+fn sourced(result: &Disposition, imports: &Imports, files: &[&str]) -> bool {
+    let Some(claimed) = result.claimed() else { return false };
+    let within = |position: usize| position < imports.origins.len();
+    let known = |file: &str| files.contains(&file);
+    let scope = claimed.scope.is_none_or(|scope| {
+        scope.omitted.iter().chain(&scope.constraints).all(|(_, at)| within(*at))
+            && scope.pending.iter().all(|(at, _, _)| within(*at))
+    });
+    let entries =
+        claimed.refinements.unwrap_or_default().iter().all(|entry| within(entry.position));
+    let clauses = claimed.behavior.is_none_or(|all| {
+        all.properties.iter().all(|x| within(x.position))
+            && all.requests.iter().all(|x| within(x.position))
+            && all.fairness.iter().all(|x| within(x.position))
+            && all.vacant.iter().chain(&all.views).all(|x| within(x.position))
+    });
+    !imports.origins.is_empty()
+        && scope
+        && entries
+        && clauses
+        && claimed.steps.is_none_or(|steps| within(steps.position))
+        && imports.items.iter().all(|item| known(&item.file))
+        && imports.origins.iter().all(|origin| match origin {
+            Origin::Entry { file, .. } | Origin::Given { file, .. } => known(file),
+            Origin::Value(at) => known(&at.file),
+        })
 }
 
 /// The engine's answer about the refinements that the proof judges. Lean may have no meaning for one that
@@ -1256,8 +1743,8 @@ fn inventoried(result: &Disposition, expected: &[Expected<'_>]) -> bool {
     // becomes of a fair one is what [`fairly`] checks.
     let settled = |entry: &Refinement| {
         claimed
-            .fair
-            .and_then(|fair| fair.requests.get(entry.index))
+            .asked()
+            .and_then(|requests| requests.get(entry.index))
             .is_some_and(|asked| !asked.open)
     };
     let decided = |entry: &Refinement| {
@@ -1296,7 +1783,8 @@ fn judged(
     let Some(temporal) = claimed.temporal else {
         // An older statement judges none, and says so.
         let silent = failing.is_none() && (omitted || model.properties().is_empty());
-        anyhow::ensure!(silent, "property drift");
+        // [`behaves`] has the newer one.
+        anyhow::ensure!(silent || claimed.behavior.is_some(), "property drift");
         return Ok(());
     };
     anyhow::ensure!(temporal.request == sent, "stale temporal receipt");
@@ -1366,7 +1854,7 @@ fn fairly(
     let clause = failure.and_then(|(failure, _)| failure.get("fairnessFalse"));
     let Some(fair) = claimed.fair else {
         // An older statement judges none. [`inventoried`] finds them pending.
-        anyhow::ensure!(clause.is_none(), "fairness drift");
+        anyhow::ensure!(clause.is_none() || claimed.behavior.is_some(), "fairness drift");
         return Ok(());
     };
     anyhow::ensure!(fair.request == sent, "stale fairness receipt");
@@ -1445,6 +1933,142 @@ fn fairly(
     Ok(())
 }
 
+/// The same as [`judged`] and [`fairly`] for a conclusion by the one reading of the fairness, which has an entry for
+/// every property and for every request. Nothing holds beside something that fails, and the engine has the same word
+/// on whatever is decided.
+fn behaves(
+    result: &Disposition,
+    model: &Model,
+    heard: Option<&Heard>,
+    attended: Option<&[Attended]>,
+    sent: &str,
+) -> anyhow::Result<()> {
+    let Some(claimed) = result.claimed() else { return Ok(()) };
+    let Some(all) = claimed.behavior else { return Ok(()) };
+    anyhow::ensure!(all.request == sent, "stale fairness receipt");
+    anyhow::ensure!(claimed.temporal.is_none() && claimed.fair.is_none(), "fairness drift");
+    // Without any request there is no list of them. The lengths below notice one that is missing.
+    let entries = claimed.refinements.unwrap_or_default();
+    let properties = all.properties.len() == model.properties().len()
+        && all.properties.iter().enumerate().all(|(i, entry)| {
+            entry.index == i
+                && entry.position == all.properties[0].position
+                && (entry.open || entry.standing == Judging::Selected)
+        });
+    let requests = all.requests.len() == model.requests.len()
+        && all.requests.len() == entries.len()
+        && all.requests.iter().zip(entries).zip(&model.requests).enumerate().all(
+            |(i, ((asked, entry), request))| {
+                let selected =
+                    matches!(&asked.standing, Owed::Selected(goals) if !goals.is_empty());
+                asked.index == i
+                    && (asked.position, asked.open) == (entry.position, entry.open)
+                    && (asked.standing == Owed::Plain) != model.fair(request)
+                    && (asked.open || asked.standing == Owed::Plain || selected)
+            },
+        );
+    anyhow::ensure!(properties, "property drift");
+    anyhow::ensure!(requests, "fairness drift");
+    let words = heard.map(|heard| &heard.words[..]).unwrap_or_default();
+    let held: Vec<(&Property, Word)> = all
+        .properties
+        .iter()
+        .filter(|entry| !entry.open)
+        .map(|entry| (entry, words.get(entry.index).copied().unwrap_or(Word::Unknown)))
+        .collect();
+    let kept: Vec<(&Asked, Option<&Attended>)> = all
+        .requests
+        .iter()
+        .filter(|asked| !asked.open && asked.standing != Owed::Plain)
+        .map(|asked| {
+            (asked, attended.unwrap_or_default().iter().find(|a| a.occurrence == asked.index))
+        })
+        .collect();
+    anyhow::ensure!(!held.is_empty() || !kept.is_empty(), "fairness drift");
+    let failure = match result {
+        Disposition::Refuted { failure, states, .. } => Some((failure, *states)),
+        _ => None,
+    };
+    let clause = failure.and_then(|(failure, _)| failure.get("fairnessFalse"));
+    let failing = result.failing_property();
+    let open = held.len() < all.properties.len();
+    let pending = claimed.scope.is_some_and(|scope| !scope.pending.is_empty());
+    let about = failure.is_none() || clause.is_some() || failing.is_some();
+    let covered = about && !open && !pending && all.vacant.is_empty();
+    let fair = !model.program.model.fairness.is_empty();
+    let unfair = claimed.omits("fairness");
+    anyhow::ensure!(
+        claimed.omits("properties") == open && if covered { !unfair } else { unfair || !fair },
+        "fairness scope drift"
+    );
+    let Some((failure, states)) = failure else {
+        anyhow::ensure!(all.lasso.is_none(), "lasso drift");
+        for (entry, word) in held {
+            anyhow::ensure!(
+                word == Word::Holds,
+                "engine disagrees: it does not find that property {} holds",
+                entry.index
+            );
+        }
+        for (asked, said) in kept {
+            anyhow::ensure!(
+                said.is_some_and(|said| said.word == Word::Holds),
+                "engine disagrees: it does not find that refinement {} holds",
+                asked.index
+            );
+        }
+        return Ok(());
+    };
+    let looped = match (&held[..], &kept[..]) {
+        ([(entry, word)], []) => {
+            let place = json!({"position":entry.position,"index":entry.index});
+            anyhow::ensure!(failing == Some(&place), "property drift");
+            anyhow::ensure!(
+                *word == Word::Fails,
+                "engine disagrees: it does not find that property {} fails",
+                entry.index
+            );
+            true
+        }
+        ([], [(asked, said)]) => {
+            let place = json!({"position":asked.position,"index":asked.index});
+            let named = match clause {
+                Some(clause) => {
+                    let Owed::Selected(goals) = &asked.standing else {
+                        anyhow::bail!("fairness drift")
+                    };
+                    let at = clause["clause"].as_u64().and_then(|at| usize::try_from(at).ok());
+                    at.is_some_and(|at| at < goals.len())
+                        && *clause
+                            == json!({"position":asked.position,"index":asked.index,"clause":clause["clause"]})
+                }
+                None => [failure.get("refinementStart"), failure.get("refinementStep")]
+                    .into_iter()
+                    .flatten()
+                    .any(|at| *at == place),
+            };
+            anyhow::ensure!(named, "fairness drift");
+            anyhow::ensure!(
+                said.is_some_and(|said| said.word == Word::Fails && said.safety == clause.is_none()),
+                "engine disagrees: it does not find that refinement {} fails so",
+                asked.index
+            );
+            clause.is_some()
+        }
+        _ => anyhow::bail!("fairness drift"),
+    };
+    let shaped = match (&all.lasso, looped) {
+        (Some(lasso), true) => {
+            lasso.states.len() == states
+                && lasso.back.is_none_or(|to| to.checked_add(1).is_some_and(|next| next < states))
+        }
+        (None, false) => true,
+        _ => false,
+    };
+    anyhow::ensure!(shaped, "lasso drift");
+    Ok(())
+}
+
 /// Two readings of one model that contradict each other support no verdict. That includes a claim that
 /// leaves the step properties out when the engine finds a step that breaks one.
 fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> {
@@ -1470,9 +2094,12 @@ fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> 
 }
 
 pub(super) fn run(args: &CheckArgs) -> ExitCode {
-    let result = check(args)
-        .unwrap_or_else(|err| Disposition::Unverified { reason: err.to_string(), scope: None });
-    let code = match result {
+    let reply = check(args).unwrap_or_else(|err| Reply {
+        result: Disposition::Unverified { reason: err.to_string(), scope: None },
+        attested: Attested::default(),
+        sent: String::new(),
+    });
+    let code = match &reply.result {
         Disposition::VerifiedFull { .. }
         | Disposition::VerifiedFullConstrained { .. }
         | Disposition::VerifiedProjected { .. }
@@ -1480,6 +2107,12 @@ pub(super) fn run(args: &CheckArgs) -> ExitCode {
         Disposition::Refuted { .. } | Disposition::AssumptionsRefuted { .. } => 1,
         Disposition::Unverified { .. } => 15,
     };
+    let mut result = json!(reply.result);
+    if let (Some(result), serde_json::Value::Object(beside)) =
+        (result.as_object_mut(), json!(reply.attested))
+    {
+        result.extend(beside);
+    }
     println!(
         "{}",
         json!({"experimental":true,"unsigned":true,"model":args.suite.model,"result":result})
@@ -1746,6 +2379,7 @@ mod tests {
         let claim = |standings: Option<[Standing; 2]>| Disposition::VerifiedProjected {
             temporal: None,
             fair: None,
+            behavior: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             scope: scope(),
@@ -1804,6 +2438,7 @@ mod tests {
         let safe = |entries: Vec<Refinement>, scope| Disposition::VerifiedProjected {
             temporal: None,
             fair: None,
+            behavior: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             scope,
@@ -1815,6 +2450,7 @@ mod tests {
         let refuted = |entries: Vec<Refinement>, failure| Disposition::Refuted {
             temporal: None,
             fair: None,
+            behavior: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             scope: scope_of(&entries),
@@ -1856,6 +2492,7 @@ mod tests {
         let silent = Disposition::VerifiedFull {
             temporal: None,
             fair: None,
+            behavior: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             step_properties: None,
@@ -1886,6 +2523,7 @@ mod tests {
         let full = |step_properties| Disposition::VerifiedFull {
             temporal: None,
             fair: None,
+            behavior: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             step_properties,
@@ -1896,6 +2534,7 @@ mod tests {
         let projected = |step_properties, omitted: &[&str]| Disposition::VerifiedProjected {
             temporal: None,
             fair: None,
+            behavior: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             scope: Scope {
@@ -1910,6 +2549,7 @@ mod tests {
         let refuted = |step_properties, omitted: &[&str], failure| Disposition::Refuted {
             temporal: None,
             fair: None,
+            behavior: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             scope: Scope {
@@ -2008,6 +2648,7 @@ model counter {{
         let safe = Disposition::VerifiedFull {
             temporal: None,
             fair: None,
+            behavior: None,
             engine: Engine::Induction,
             semantics: Semantics::Current,
             step_properties: None,
@@ -2095,6 +2736,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let full = Disposition::VerifiedFull {
             temporal: None,
             fair: None,
+            behavior: None,
             engine: Engine::Finite,
             semantics: Semantics::Current,
             step_properties: None,
@@ -2198,6 +2840,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             Disposition::VerifiedFull {
                 temporal: None,
                 fair: None,
+                behavior: None,
                 engine: engine(),
                 semantics: semantics(),
                 step_properties: None,
@@ -2217,6 +2860,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             Disposition::VerifiedProjected {
                 temporal: None,
                 fair: None,
+                behavior: None,
                 engine: engine(),
                 semantics: semantics(),
                 scope: scope(),
@@ -2229,6 +2873,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let refuted = Disposition::Refuted {
             temporal: None,
             fair: None,
+            behavior: None,
             engine: engine(),
             semantics: semantics(),
             scope: scope(),
@@ -2656,5 +3301,382 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let mut silent = good;
         silent.as_object_mut().unwrap().remove("fair");
         assert_eq!(unfair(&silent, &read, None).as_deref(), Some("refinement drift"));
+    }
+
+    /// An answer as `check.py` prints it, to the request with the digest `sent`.
+    fn reply(said: &serde_json::Value) -> Reply {
+        Reply::read(said.to_string().as_bytes(), "sent".into()).unwrap()
+    }
+
+    /// A conclusion with these parts, and the statement that its receipt names.
+    fn attested(
+        status: &str,
+        parts: &[(&str, serde_json::Value)],
+        named: &str,
+    ) -> serde_json::Value {
+        let mut said = json!({"status":status,"engine":"finite","semantics":"v1.1",
+            "receipt":{"request":"sent","statement":named}});
+        for (name, part) in parts {
+            said[name] = part.clone();
+        }
+        said
+    }
+
+    #[test]
+    fn a_receipt_is_for_one_request_and_one_statement() {
+        let steps = json!({"position":5,"names":["State::rises"]});
+        let temporal = json!({"request":"sent","properties":[]});
+        let fair = json!({"request":"sent","requests":[],"fairness":[],"vacant":[]});
+        let behavior = json!({"request":"sent","properties":[],"requests":[],"fairness":[],"vacant":[],"views":[]});
+        let imports =
+            json!({"items":[],"origins":[{"value":{"file":"a.spock","index":0}}],"copies":[]});
+        let scope = json!({"omitted":[["rankings",6]],"constraints":[],"pending":[]});
+        let ranking = json!({"position":6,"index":1,"property":"liveness","helper":"system",
+            "fairness":2,"properties":4});
+        let full = "verified-full";
+        let routes = [
+            (full, vec![], "SourceStatementV11.Claim"),
+            (full, vec![("step_properties", steps.clone())], "StepStatementV11.Claim"),
+            (full, vec![("refinements", json!([]))], "RefineStatementV11.Claim"),
+            (
+                full,
+                vec![("refinements", json!([])), ("temporal", temporal.clone())],
+                "TemporalStatementV11.Claim",
+            ),
+            (
+                full,
+                vec![("refinements", json!([])), ("temporal", temporal), ("fair", fair)],
+                "FairRefineStatementV11.Claim",
+            ),
+            (full, vec![("behavior", behavior.clone())], "BehaviorStatementV11.Claim"),
+            (full, vec![("handlers", json!([]))], "ComposeStatementV11.Claim"),
+            (full, vec![("imports", imports.clone())], "ComposeStatementV11.ImportClaim"),
+            (
+                full,
+                vec![("imports", imports), ("behavior", behavior)],
+                "PlacedBehaviorStatementV11.Claim",
+            ),
+            (
+                full,
+                vec![("symmetry", json!({"position":3,"type":"Visitor","states":7}))],
+                "OrbitStatementV11.Claim",
+            ),
+            (
+                "verified-projected",
+                vec![("scope", scope), ("ranking", ranking)],
+                "RankingStatementV11.Claim",
+            ),
+        ];
+        for (status, parts, right) in &routes {
+            for (_, _, named) in &routes {
+                let why =
+                    reply(&attested(status, parts, named)).attests().err().map(|e| e.to_string());
+                let expected = (named != right).then_some("swapped statement");
+                assert_eq!(why.as_deref(), expected, "{named} for {right}");
+            }
+            let mut stale = attested(status, parts, right);
+            stale["receipt"]["request"] = json!("another");
+            assert_eq!(
+                reply(&stale).attests().unwrap_err().to_string(),
+                "stale receipt",
+                "{right}"
+            );
+            stale.as_object_mut().unwrap().remove("receipt");
+            assert_eq!(reply(&stale).attests().unwrap_err().to_string(), "no receipt", "{right}");
+        }
+        // Nothing is concluded here, so there is nothing to attest.
+        let open = json!({"status":"unverified","reason":"why","scope":null});
+        assert!(reply(&open).attests().is_ok());
+        let mut forged = open;
+        forged["receipt"] = json!({"request":"sent","statement":"SourceStatementV11.Claim"});
+        assert!(reply(&forged).attests().is_err());
+        // A field that nobody reads is no part of an answer.
+        let more = attested(full, &[("signed", json!(true))], "SourceStatementV11.Claim");
+        assert!(Reply::read(more.to_string().as_bytes(), String::new()).is_err());
+    }
+
+    const STEPS: &str = "step_properties";
+    const PARTS: [&str; 11] = [
+        STEPS,
+        "refinements",
+        "temporal",
+        "fair",
+        "behavior",
+        "handlers",
+        "generics",
+        "imports",
+        "symmetry",
+        "ranking",
+        // No statement has this one. A result with a part that nobody knows is no result.
+        "signed",
+    ];
+
+    /// A statement, the least that a conclusion by it can have, and what else it may have.
+    type Row = (&'static str, &'static [&'static [&'static str]], &'static [&'static str]);
+
+    /// The parts of a conclusion by each statement about states, written out apart from the table that is tested: any
+    /// one of the lists in the middle, with whatever there is of the last one. Nothing else is a conclusion.
+    const ACCEPTED: [Row; 11] = [
+        ("SourceStatementV11.Claim", &[&[]], &[]),
+        ("StepStatementV11.Claim", &[&[STEPS]], &[]),
+        ("RefineStatementV11.Claim", &[&["refinements"]], &[STEPS]),
+        ("TemporalStatementV11.Claim", &[&["temporal"]], &[STEPS, "refinements"]),
+        ("FairRefineStatementV11.Claim", &[&["fair", "refinements"]], &[STEPS, "temporal"]),
+        ("BehaviorStatementV11.Claim", &[&["behavior"]], &[STEPS, "refinements"]),
+        (
+            "ComposeStatementV11.Claim",
+            &[&["handlers"], &["generics"], &["handlers", "generics"]],
+            &[STEPS, "refinements"],
+        ),
+        (
+            "ComposeStatementV11.ImportClaim",
+            &[&["imports"]],
+            &["handlers", "generics", STEPS, "refinements"],
+        ),
+        (
+            "PlacedBehaviorStatementV11.Claim",
+            &[&["behavior", "handlers"], &["behavior", "generics"], &["behavior", "imports"]],
+            &["handlers", "generics", "imports", STEPS, "refinements"],
+        ),
+        ("OrbitStatementV11.Claim", &[&["symmetry"]], &[]),
+        ("RankingStatementV11.Claim", &[&["ranking"]], &[]),
+    ];
+
+    fn part(name: &str) -> serde_json::Value {
+        match name {
+            STEPS => json!({"position":5,"names":["State::rises"]}),
+            "refinements" | "handlers" => json!([]),
+            "temporal" => json!({"request":"sent","properties":[]}),
+            "fair" => json!({"request":"sent","requests":[],"fairness":[],"vacant":[]}),
+            "behavior" => {
+                json!({"request":"sent","properties":[],"requests":[],"fairness":[],"vacant":[],"views":[]})
+            }
+            "generics" => json!({"copies":[],"idle":[]}),
+            "imports" => {
+                json!({"items":[],"origins":[{"value":{"file":"a.spock","index":0}}],"copies":[]})
+            }
+            "symmetry" => json!({"position":3,"type":"Visitor","states":7}),
+            "ranking" => json!({"position":6,"index":1,"property":"liveness","helper":"system",
+                "fairness":2,"properties":4}),
+            _ => json!(true),
+        }
+    }
+
+    /// Why the binary does not take a conclusion with these parts for one by the statement that it names.
+    fn refusal(mut said: serde_json::Value, parts: &[&str]) -> Option<String> {
+        for name in parts {
+            said[*name] = part(name);
+        }
+        Reply::read(said.to_string().as_bytes(), "sent".into())
+            .and_then(|reply| reply.attests())
+            .err()
+            .map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_conclusion_has_the_parts_of_its_statement_and_no_others() {
+        let stateless = "AssumeStatementV11.Claim";
+        let mut wrong: std::collections::BTreeMap<&str, Vec<Vec<&str>>> = Default::default();
+        let mut seen = std::collections::BTreeSet::new();
+        for set in 0..1_u32 << PARTS.len() {
+            let parts: Vec<&str> =
+                (0..PARTS.len()).filter(|i| set >> i & 1 == 1).map(|i| PARTS[i]).collect();
+            for named in ACCEPTED.iter().map(|row| row.0).chain([stateless]) {
+                let listed = ACCEPTED.iter().any(|(statement, cores, more)| {
+                    *statement == named
+                        && cores.iter().any(|core| {
+                            core.iter().all(|part| parts.contains(part))
+                                && parts
+                                    .iter()
+                                    .all(|part| core.contains(part) || more.contains(part))
+                        })
+                });
+                let scope = json!({"omitted":[["rankings",6]],"constraints":[],"pending":[]});
+                for said in [
+                    attested("verified-full", &[], named),
+                    attested("verified-projected", &[("scope", scope)], named),
+                ] {
+                    if refusal(said, &parts).is_none() != listed {
+                        wrong.entry(named).or_default().push(parts.clone());
+                    }
+                }
+                let assumed = json!({"status":"assumptions-checked","semantics":"v1.1","assumptions":[],"omitted":[],
+                    "receipt":{"request":"sent","statement":named}});
+                if refusal(assumed, &parts).is_none() != (named == stateless && parts.is_empty()) {
+                    wrong.entry("a claim about assumptions").or_default().push(parts.clone());
+                }
+                if listed {
+                    seen.insert(named);
+                }
+            }
+        }
+        assert_eq!(seen.len(), ACCEPTED.len(), "a statement that no case reaches");
+        let first: Vec<_> = wrong.iter().map(|(name, all)| (name, all.len(), &all[0])).collect();
+        assert!(first.is_empty(), "judged wrongly, by statement with the first: {first:#?}");
+    }
+
+    /// A forged part is refused as such, whichever of the statements around it the receipt names.
+    #[test]
+    fn a_part_of_another_statement_is_refused_under_every_name() {
+        for parts in [
+            &["temporal", "handlers"][..],
+            &["temporal", "generics"],
+            &["temporal", "imports"],
+            &["fair", "refinements", "handlers"],
+            &["fair", "refinements", "generics"],
+            &["fair", "refinements", "imports"],
+            &["temporal", "behavior"],
+            &["fair", "refinements", "behavior", "imports"],
+            &["symmetry", "ranking"],
+            &["symmetry", "handlers"],
+            &["ranking", "imports"],
+        ] {
+            for statement in Statement::ALL {
+                let said = attested("verified-full", &[], statement.claim());
+                assert_eq!(
+                    refusal(said, parts).as_deref(),
+                    Some("parts that no statement has together"),
+                    "{parts:?} as {statement:?}"
+                );
+            }
+        }
+        for beside in ["imports", "symmetry", "ranking"] {
+            for status in ["assumptions-checked", "assumptions-refuted"] {
+                let mut said = json!({"status":status,"semantics":"v1.1","assumptions":[],"omitted":[],
+                    "receipt":{"request":"sent","statement":"AssumeStatementV11.Claim"}});
+                if status == "assumptions-refuted" {
+                    said["failure"] = json!({"false":0});
+                }
+                assert_eq!(refusal(said.clone(), &[]), None);
+                assert_eq!(
+                    refusal(said, &[beside]).as_deref(),
+                    Some("parts that no statement has together"),
+                    "{beside}"
+                );
+            }
+        }
+    }
+
+    /// Lean writes its table to the review index, and this is the same one.
+    #[test]
+    fn the_review_index_has_the_same_parts_for_every_statement() {
+        let index: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../formal/experimental/f0/frontend/review_v11/index.json"
+        ))
+        .unwrap();
+        let named = |parts: &[Part]| -> Vec<&str> {
+            parts
+                .iter()
+                .map(|part| match part {
+                    Part::Steps => STEPS,
+                    Part::Refinements => "refinements",
+                    Part::Temporal => "temporal",
+                    Part::Fair => "fair",
+                    Part::Behavior => "behavior",
+                    Part::Handlers => "handlers",
+                    Part::Generics => "generics",
+                    Part::Imports => "imports",
+                    Part::Symmetry => "symmetry",
+                    Part::Ranking => "ranking",
+                })
+                .collect()
+        };
+        let listed = index["statements"].as_object().unwrap();
+        assert_eq!(listed.len(), Statement::ALL.len());
+        for statement in Statement::ALL {
+            let Shape { needs, may } = statement.shape();
+            let needs: Vec<_> = needs.iter().map(|any| named(any)).collect();
+            assert_eq!(
+                listed[statement.claim()]["parts"],
+                json!({"needs":needs,"may":named(may)}),
+                "{statement:?}"
+            );
+        }
+    }
+
+    /// Why such an answer is not complete, if it is not.
+    fn incomplete(said: &serde_json::Value, read: &Model) -> Option<String> {
+        let reply = reply(said);
+        complete(&reply.result, &reply.attested, read).err().map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_forged_full_claim_is_withheld() {
+        let museum = at("spock/examples/museum_capacity", "ticketed_entry");
+        let named = "SourceStatementV11.Claim";
+        let bare = attested("verified-full", &[], named);
+        assert_eq!(incomplete(&bare, &museum).as_deref(), Some("symmetry scope drift"));
+        let of = museum.program.types[museum.program.model.symmetry[0].index()].name.clone();
+        let symmetry = |of: &str, states| json!({"position":3,"type":last(of),"states":states});
+        let claim =
+            |part| attested("verified-full", &[("symmetry", part)], "OrbitStatementV11.Claim");
+        assert_eq!(incomplete(&claim(symmetry(&of, json!(7))), &museum), None);
+        for bad in
+            [symmetry(&of, json!(0)), symmetry(&of, json!(null)), symmetry("Guard", json!(7))]
+        {
+            assert_eq!(incomplete(&claim(bad), &museum).as_deref(), Some("symmetry drift"));
+        }
+        // No proof about a symmetry is one about the steps.
+        let mut more = claim(symmetry(&of, json!(7)));
+        more["step_properties"] = json!({"position":5,"names":[]});
+        assert_eq!(incomplete(&more, &museum).as_deref(), Some("symmetry drift"));
+        // A fairness that no part of the claim is about.
+        let fair = control("v11/controls/fair_refine/cases", "arrives");
+        assert_eq!(incomplete(&bare, &fair).as_deref(), Some("fairness scope drift"));
+        // Neither the inductive invariant nor the rankings are part of any claim about the states.
+        let ring = at("spock/specs/ewd998", "small_live");
+        assert_eq!(incomplete(&bare, &ring).as_deref(), Some("inductive scope drift"));
+    }
+
+    #[test]
+    fn a_ranking_proves_one_property_and_leaves_the_others_open() {
+        let ring = at("spock/specs/ewd998", "small_live");
+        let good = json!({"status":"verified-projected","engine":"induction","semantics":"v1.1",
+            "receipt":{"request":"sent","statement":"RankingStatementV11.Claim"},
+            "scope":{"omitted":[["inductive",8],["refines",12],["rankings",13]],"constraints":[["constraints",9]],
+                "pending":[[12, ["main"], ["State","as_td"]]]},
+            "ranking":{"position":13,"index":1,"property":"liveness","helper":"system","fairness":5,"properties":11}});
+        assert_eq!(incomplete(&good, &ring), None);
+        for (at, why, value) in [
+            ("/ranking/index", "ranking drift", json!(0)),
+            ("/ranking/index", "ranking drift", json!(2)),
+            ("/ranking/property", "ranking drift", json!("safety")),
+            ("/engine", "ranking drift", json!("finite")),
+            ("/scope/omitted/2/0", "ranking scope drift", json!("expect")),
+            ("/scope/omitted/1/0", "ranking scope drift", json!("fairness")),
+            ("/scope/omitted/1/0", "ranking scope drift", json!("properties")),
+            ("/scope/omitted/0/0", "inductive scope drift", json!("expect")),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(incomplete(&bad, &ring).as_deref(), Some(why), "{at}");
+        }
+        // It is never full, whatever it says of itself.
+        let mut full = good;
+        full["status"] = json!("verified-full");
+        full.as_object_mut().unwrap().remove("scope");
+        assert!(incomplete(&full, &ring).is_some());
+    }
+
+    #[test]
+    fn every_place_of_an_import_claim_has_an_origin_in_a_file_that_was_sent() {
+        let good = json!({"status":"verified-projected","engine":"finite","semantics":"v1.1","handlers":[],
+            "scope":{"omitted":[["fairness",1]],"constraints":[],"pending":[]},
+            "imports":{"items":[{"file":"bag.spock","index":0}],"copies":[],
+                "origins":[{"entry":{"file":"ring.spock","model":"bag","position":0}},
+                    {"given":{"file":"ring.spock","index":2,"position":0}}]}});
+        let kept = |said: &serde_json::Value, files: &[&str]| {
+            let reply = reply(said);
+            sourced(&reply.result, reply.attested.imports.as_ref().unwrap(), files)
+        };
+        let files = ["ring.spock", "bag.spock"];
+        assert!(kept(&good, &files));
+        assert!(!kept(&good, &files[..1]) && !kept(&good, &files[1..]));
+        let mut outside = good.clone();
+        outside["scope"]["omitted"][0][1] = json!(2);
+        assert!(!kept(&outside, &files));
+        let mut none = good;
+        none["imports"]["origins"] = json!([]);
+        assert!(!kept(&none, &files));
     }
 }

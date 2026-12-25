@@ -1,0 +1,35 @@
+// Proposed by v11_sym/synthesis, and no evidence by itself. Clauses: 8. Seed: 1.
+// model voucher_transaction::cancel
+// graph 844a6b5f3f81def0d01bc0eda84ca7d8a58fe04cc70a1cd068bf1e358398ee2a
+// generator 61d113a128380b1b3c05fa468baa57c2252bc5f42f696c4d7121f687558851d6
+impl State {
+    fn clause_0(self) -> Bool {
+        all i0: Counterparty { self.c_state[i0] != Phase::Finished }
+    }
+    fn clause_1(self) -> Bool {
+        all i0: Counterparty { (i0 in self.vtp_prepared_c) ==> Msg::CounterpartyPrepared(i0) in self.msgs }
+    }
+    fn clause_2(self) -> Bool {
+        all i0: Counterparty { (Msg::CounterpartyPrepared(i0) in self.msgs) ==> self.c_state[i0] == Phase::Prepared }
+    }
+    fn clause_3(self) -> Bool {
+        all i0: Holder { (i0 in self.vtp_prepared_h) ==> Msg::HolderPrepared(i0) in self.msgs }
+    }
+    fn clause_4(self) -> Bool {
+        all i0: Holder { (Msg::HolderPrepared(i0) in self.msgs) ==> self.h_state[i0] == Phase::Prepared }
+    }
+    fn clause_5(self) -> Bool {
+        all i0: Counterparty { (Msg::Commit in self.msgs) ==> self.c_state[i0] == Phase::Prepared }
+    }
+    fn clause_6(self) -> Bool {
+        all i0: Holder { (Msg::Commit in self.msgs) ==> self.h_state[i0] == Phase::Prepared }
+    }
+    fn clause_7(self) -> Bool {
+        all i0: Holder { self.h_state[i0] != Phase::Finished }
+    }
+}
+
+model synth {
+    ..cancel;
+    invariants = [State::type_ok, State::consistent, State::clause_0, State::clause_1, State::clause_2, State::clause_3, State::clause_4, State::clause_5, State::clause_6, State::clause_7];
+}

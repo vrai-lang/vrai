@@ -529,7 +529,7 @@ fn guard_hits_do_not_expose_opaque_values() {
         "require match (match true { true if true => self.a, true => Bit { v: true }, false => Bit { v: true } }) { Bit { v } => v }; self",
     ] {
         let error = check_step(step).expect_err(step);
-        if cfg!(feature = "experimental-upstream") {
+        if cfg!(feature = "experimental-action-guards") {
             assert!(error.contains("opaque") && error.contains("cannot be"), "{step}: {error}");
         } else {
             assert_eq!(error, "unsupported action match guards");
@@ -544,7 +544,7 @@ fn guarded_results_can_be_discarded_or_used_with_a_definite_interface() {
         "require (match true { true if true => self.a, _ => self.a }).read(); self",
     ] {
         let result = dispatch(step);
-        if cfg!(feature = "experimental-upstream") {
+        if cfg!(feature = "experimental-action-guards") {
             result.unwrap();
         } else {
             assert_eq!(result.unwrap_err(), "unsupported action match guards");

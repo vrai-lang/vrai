@@ -830,21 +830,31 @@ run_cmd
                      line(out, "rests on")))
     assumed = [*maps[1], "V11AssumeEval", "V11Assume"]
     normal = ["V11Handle", "V11HandleCommit", "V11HandleRead", "V11Specialize", "V11SpecializeRead"]
+    composed = [*maps[1], *normal, "V11LinkImports", "V11Compose"]
+    fairness = ["V11Temporal", "V11FairRefine", "V11Behavior"]
     for what, root, meaning, checkers in (
             ("assumption", "AssumeStatementV11", assumed, ("V11AssumeCert", "V11AssumeSearch")),
             ("language", "LanguageStatementV11", [*assumed, *normal],
              ("V11HandleCert", "V11HandleSearch", "V11SpecializeCert", "V11AssumeRules")),
             ("temporal", "TemporalStatementV11", [*maps[1], "V11Temporal"],
              ("V11TemporalCert", "V11TemporalQuote", "V11TemporalSearch")),
-            ("composed", "ComposeStatementV11", [*maps[1], *normal, "V11Compose"],
-             ("V11ComposeCert", "V11ComposeQuote", "V11ComposeSearch")),
+            ("composed", "ComposeStatementV11", composed,
+             ("V11ComposeCert", "V11ComposeQuote", "V11ComposeSearch", "V11LinkImportsSearch")),
             ("fair", "FairRefineStatementV11", [*maps[1], "V11Temporal", "V11FairRefine"],
-             ("V11FairRefineCert", "V11FairRefineQuote", "V11FairRefineSearch"))):
-        code, out = check(f"{what}Alone", "", root, meaning)
+             ("V11FairRefineCert", "V11FairRefineQuote", "V11FairRefineSearch")),
+            ("behavior", "BehaviorStatementV11", [*maps[1], *fairness],
+             ("V11BehaviorCert", "V11BehaviorQuote", "V11BehaviorSearch")),
+            ("placed behavior", "PlacedBehaviorStatementV11", [*composed, *fairness],
+             ("V11BehaviorCert", "V11BehaviorSearch", "V11ComposeCert")),
+            ("orbit", "OrbitStatementV11", [*MEANING, "V11Step", "V11Orbit"],
+             ("V11OrbitCert", "V11OrbitQuote", "V11OrbitSearch")),
+            ("ranking", "RankingStatementV11", [*maps[1], "V11Ranking"], ("V11StepCert", "V11Search"))):
+        module_name = what.replace(" ", "")
+        code, out = check(f"{module_name}Alone", "", root, meaning)
         rows.append((f"the {what} statement rests on no proof checker", "ok" if code == 0 else "FAILED",
                      line(out, "rests on")))
         for module in checkers:
-            code, out = check(f"{what}With{module}", f"import {module}\n", root, meaning)
+            code, out = check(f"{module_name}With{module}", f"import {module}\n", root, meaning)
             seen = "the statement rests on" in out and module in out
             rows.append((f"the {what} statement with {module}", "ok" if code and seen else "FAILED",
                          line(out, "rests on")))

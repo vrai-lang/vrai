@@ -17,8 +17,17 @@ experimental-ghost-carriers = []
 experimental-struct-lets = []
 # Functions with type parameters, and nothing else that the comparison below admits.
 experimental-generic-functions = []
+# `match` arms with an `if` guard in actions. Functions have them without a flag.
+experimental-action-guards = []
+# Patterns as the state parameters of a temporal predicate, `always(fn(State { x, .. }) { .. })`.
+experimental-predicate-patterns = []
 # Development comparison only. Source agreement for these forms is pending.
-experimental-upstream = ["experimental-struct-lets", "experimental-generic-functions"]
+experimental-upstream = [
+    "experimental-action-guards",
+    "experimental-generic-functions",
+    "experimental-predicate-patterns",
+    "experimental-struct-lets",
+]
 
 [dependencies]
 spock_ir = { workspace = true }

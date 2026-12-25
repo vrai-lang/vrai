@@ -24,6 +24,7 @@ path = "src/main.rs"
 experimental-source-certificate = ["spock_engine/experimental-state-set", "spock_types/experimental-source-certificate"]
 # Functions with type parameters. The source certificate has a meaning for them, and no other experiment needs them.
 experimental-generic-functions = ["spock_types/experimental-generic-functions"]
+experimental-struct-lets = ["spock_types/experimental-struct-lets"]
 experimental-p2-installed = ["experimental-p2-capture"]
 experimental-p2-capture = ["experimental-rust-evidence", "spock_engine/experimental-terminal-actions"]
 experimental-history-goals = ["spock_types/experimental-ghost-carriers", "spock_engine/experimental-history-goals", "spock_report/experimental-history-goals"]

@@ -9,7 +9,10 @@ refinement maps to that, with p1_refine.json. AssumeStatementV11 is about models
 p1_assume.json, and LanguageStatementV11 adds local handlers and generic functions, with p1_language.json.
 TemporalStatementV11 adds temporal properties and fairness to the refinements, with p1_temporal.json.
 ComposeStatementV11 has handlers, generic functions and refinements in one claim, with p1_compose.json, and
-FairRefineStatementV11 adds fair refinements to the temporal one, with p1_fair_refine.json. A file is
+FairRefineStatementV11 adds fair refinements to the temporal one, with p1_fair_refine.json. BehaviorStatementV11 has
+one fairness for properties and requests, with p1_behavior.json, and PlacedBehaviorStatementV11 the same for a source
+that the passes of ComposeStatementV11 change, with p1_placed_behavior.json. OrbitStatementV11 covers a symmetry, with
+p1_orbit.json, and RankingStatementV11 one entry of `rankings`, with p1_ranking.json. A file is
 `reused-P0` if v1.0.1 pins it and `new` if not. The v1.0.1 inputs outside the closure are listed as `P0`. A packet pins all of them.
 """
 import hashlib
@@ -23,7 +26,9 @@ from pins import PINS, ROOT
 LISTS = {"SourceStatementV11": "p1.json", "StepStatementV11": "p1_step.json",
          "RefineStatementV11": "p1_refine.json", "AssumeStatementV11": "p1_assume.json",
          "LanguageStatementV11": "p1_language.json", "TemporalStatementV11": "p1_temporal.json",
-         "ComposeStatementV11": "p1_compose.json", "FairRefineStatementV11": "p1_fair_refine.json"}
+         "ComposeStatementV11": "p1_compose.json", "FairRefineStatementV11": "p1_fair_refine.json",
+         "BehaviorStatementV11": "p1_behavior.json", "PlacedBehaviorStatementV11": "p1_placed_behavior.json",
+         "OrbitStatementV11": "p1_orbit.json", "RankingStatementV11": "p1_ranking.json"}
 STATEMENTS = Path(__file__).resolve().parent.parent / "statement_v11"
 
 

@@ -2,6 +2,7 @@ import Report
 import V11Load
 import SymEdge
 import SymRefine
+import RankSym
 
 /-! Literals for a symbolic proof. None of them runs `init`, which may have too many results to
 list. The kernel checks each against its own reading of the graph (`AroundC`). -/
@@ -20,5 +21,14 @@ elab "askedOf%" : term => do elabTerm (← `(asked% "graph.json" $(← name):str
 elab "judgedOf%" : term => do elabTerm (← `(judged% "graph.json" $(← name):str)) none
 /-- One request that the claim covers, by its place among them, with the table that it runs on. -/
 elab "refinedOf% " i:num : term => do elabTerm (← `(refined% "graph.json" $(← name):str $i:num)) none
+
+/-- What the source says of its rankings, and the one that the registry asks for. -/
+private def ranked : Elab.Term.TermElabM (F0.V11.Rankings × F0.V11.Ranked) := do
+  let some k := (← attempt).bind (·.ranks) | throwError "no ranking"
+  readable "ranking" (F0.V11.rankedOf (← source) (← model) k)
+elab "rankings%" : term => return toExpr (← ranked).1
+elab "rankSource%" : term => return toExpr (← ranked).2.source
+elab "rankedOf%" : term => return toExpr (← ranked).2
+elab "rankPlace%" : term => return toExpr (← ranked).2.source.index
 
 end Report

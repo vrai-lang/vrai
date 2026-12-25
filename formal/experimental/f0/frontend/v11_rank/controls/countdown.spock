@@ -1,0 +1,261 @@
+// Rankings for controls.py. A job counts down and then shuts. `work` is the helper and `hum` is somebody else, who
+// changes the state for ever and helps nobody. Each model below the first ones is broken in one place.
+
+type Phase =
+    | Open
+    | Shut
+    | Lost
+
+struct State {
+    left: 0..4,
+    phase: Phase,
+    noise: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any left: 0..4 {
+            State { left, phase: Open, noise: false }
+        }
+    }
+
+    // The helper: one down, and shut at 0.
+    action work(self) -> State {
+        require self.phase == Open;
+        if self.left == 0 {
+            State {
+                ..self,
+                phase: Shut,
+            }
+        } else {
+            State {
+                ..self,
+                left: self.left - 1,
+            }
+        }
+    }
+
+    action hum(self) -> State {
+        State {
+            ..self,
+            noise: !self.noise,
+        }
+    }
+
+    action step(self) -> State {
+        any { self.work(), self.hum() }
+    }
+
+    // Stops at 1.
+    action halting(self) -> State {
+        require self.left != 1;
+        self.work()
+    }
+
+    action halting_step(self) -> State {
+        any { self.halting(), self.hum() }
+    }
+
+    // Leaves the region and reaches no goal.
+    action lose(self) -> State {
+        require self.phase == Open && self.left == 2;
+        State {
+            ..self,
+            phase: Lost,
+        }
+    }
+
+    action losing_step(self) -> State {
+        any { self.step(), self.lose() }
+    }
+
+    action refill(self) -> State {
+        require self.phase == Open && self.left == 1;
+        State {
+            ..self,
+            left: 3,
+        }
+    }
+
+    action refilling_step(self) -> State {
+        any { self.step(), self.refill() }
+    }
+
+    // One of the two parts of the helper is missing.
+    action short_step(self) -> State {
+        any {
+            {
+                require self.left != 0;
+                self.work()
+            },
+            self.hum(),
+        }
+    }
+
+    fn fine(self) -> Bool {
+        true
+    }
+
+    fn open(self) -> Bool {
+        self.phase == Open
+    }
+
+    fn shut(self) -> Bool {
+        self.phase == Shut
+    }
+
+    fn kept(self) -> Bool {
+        self.phase != Lost
+    }
+
+    fn keeps(self, next: State) -> Bool {
+        self.phase == Lost || next.phase != Lost
+    }
+
+    fn not_shut(self) -> Bool {
+        self.phase != Shut
+    }
+
+    fn above_one(self) -> Bool {
+        self.left != 1
+    }
+
+    fn rank(self) -> Int {
+        self.left
+    }
+
+    fn level(self) -> Int {
+        1
+    }
+
+    fn below(self) -> Int {
+        self.left - 2
+    }
+
+    fn huge(self) -> Int {
+        self.left + 9223372036854775805
+    }
+
+    fn completes() -> Temporal {
+        leads_to(State::open, State::shut)
+    }
+
+    fn settles() -> Temporal {
+        leads_to(State::open, State::kept)
+    }
+}
+
+// Holds, and the claim is Full.
+model finishes {
+    init = State::init;
+    next = State::step;
+    fairness = [weakly_fair(State::work)];
+    invariants = [State::fine];
+    properties = [State::completes];
+    rankings = [ranking(State::completes, [(State::rank, State::work)])];
+    deadlock = false;
+}
+
+// Holds: the constraint excludes the step that leaves the region.
+model fenced {
+    ..finishes;
+    next = State::losing_step;
+    constraints = [State::kept];
+}
+
+// Holds: so does a step constraint.
+model gated {
+    ..finishes;
+    next = State::losing_step;
+    step_constraints = [State::keeps];
+}
+
+// Holds, with a second property and a second ranking, which stay open.
+model two {
+    ..finishes;
+    properties = [
+        State::completes,
+        State::settles,
+    ];
+    rankings = [
+        ranking(State::completes, [(State::rank, State::work)]),
+        ranking(State::settles, [(State::rank, State::work)]),
+    ];
+}
+
+// Node: the helper is not enabled at 1, where the job is still open.
+model stalled {
+    ..finishes;
+    next = State::halting_step;
+    fairness = [weakly_fair(State::halting)];
+    rankings = [ranking(State::completes, [(State::rank, State::halting)])];
+}
+
+// Stay: a step leaves the region without the goal. Nothing else is wrong.
+model losing {
+    ..finishes;
+    next = State::losing_step;
+}
+
+// Edge: another step raises the rank.
+model refilling {
+    ..finishes;
+    next = State::refilling_step;
+}
+
+// Edge: the helper does not lower the rank.
+model level {
+    ..finishes;
+    rankings = [ranking(State::completes, [(State::level, State::work)])];
+}
+
+// Natural: the rank is negative at 0 and 1.
+model below {
+    ..finishes;
+    rankings = [ranking(State::completes, [(State::below, State::work)])];
+}
+
+// Natural: the rank overflows at 3.
+model huge {
+    ..finishes;
+    rankings = [ranking(State::completes, [(State::huge, State::work)])];
+}
+
+// Edge: the fair action is one that does not count down.
+model idle {
+    ..finishes;
+    fairness = [weakly_fair(State::hum)];
+    rankings = [ranking(State::completes, [(State::rank, State::hum)])];
+}
+
+// Node and Closure::agree: the constraint excludes the only step of the helper from 0.
+model excluded {
+    ..finishes;
+    constraints = [State::not_shut];
+}
+
+// Closure::sub_action: at 0 the helper has a step that `next` does not have.
+model stranger {
+    ..finishes;
+    next = State::short_step;
+}
+
+// Refused: the ranking names another helper than the fairness does.
+model wrong_helper {
+    ..finishes;
+    rankings = [ranking(State::completes, [(State::rank, State::hum)])];
+}
+
+// Refused: this reads weak fairness only.
+model strong {
+    ..finishes;
+    fairness = [strongly_fair(State::work)];
+}
+
+// Refused: two levels.
+model levels {
+    ..finishes;
+    rankings = [
+        ranking(State::completes, [(State::rank, State::work), (State::level, State::work)]),
+    ];
+}

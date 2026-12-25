@@ -1,0 +1,35 @@
+// A network that another file imports: an effect with two handlers. The names are those of mailbox.spock too.
+
+const CAP: Int;
+
+type Id = 0..CAP;
+type Sent = | Delivered | Full;
+
+effect Net {
+    action new() -> Self;
+    action send(self, to: Id) -> (Self, Sent);
+    action recv(self) -> (Self, Id);
+}
+
+// At most one message.
+struct Slot { full: Bool, to: Id }
+impl Net for Slot {
+    action new() -> Slot { Slot { full: false, to: 0 } }
+    action send(self, to: Id) -> (Slot, Sent) {
+        if self.full { (self, Sent::Full) } else { (Slot { full: true, to: to }, Sent::Delivered) }
+    }
+    action recv(self) -> (Slot, Id) {
+        require self.full;
+        (Slot { full: false, to: 0 }, self.to)
+    }
+}
+
+// Any number of messages, in no order.
+struct Bag { flight: Set<Id> }
+impl Net for Bag {
+    action new() -> Bag { Bag { flight: {} } }
+    action send(self, to: Id) -> (Bag, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
+    action recv(self) -> (Bag, Id) {
+        any p in self.flight { (Bag { flight: self.flight - {p} }, p) }
+    }
+}

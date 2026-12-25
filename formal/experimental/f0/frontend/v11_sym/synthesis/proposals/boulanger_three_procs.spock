@@ -1,0 +1,20 @@
+// Proposed by v11_sym/synthesis, and no evidence by itself. Clauses: 3. Seed: 1.
+// model boulanger::three_procs
+// graph 759efbfaf9648e52d6fbc394434f21628a453e87aae1315221d6731d33a96525
+// generator 61d113a128380b1b3c05fa468baa57c2252bc5f42f696c4d7121f687558851d6
+impl State {
+    fn clause_0(self) -> Bool {
+        all i0 in 1..=3 { !(i0 in self.unchecked[i0]) }
+    }
+    fn clause_1(self) -> Bool {
+        all i0 in 1..=3 { self.max[i0] != 3 }
+    }
+    fn clause_2(self) -> Bool {
+        all i0 in 1..=3 { (self.flag[i0]) ==> self.pc[i0] in {Pc::E1, Pc::E2, Pc::E3, Pc::E4} }
+    }
+}
+
+model synth {
+    ..three_procs;
+    invariants = [State::mutual_exclusion, State::iinv, State::clause_0, State::clause_1, State::clause_2];
+}

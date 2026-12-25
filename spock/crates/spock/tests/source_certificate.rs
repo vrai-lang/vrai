@@ -61,7 +61,9 @@ fn unverified(source: &str, model: &str, extra: &[&str]) -> String {
 #[test]
 fn a_model_the_ordinary_check_rejects_gets_no_verdict() {
     for (source, model, why) in [
+        #[cfg(not(feature = "experimental-struct-lets"))]
         ("spock/examples/order_pipeline.spock", "validated_orders", "struct patterns"),
+        #[cfg(not(feature = "experimental-struct-lets"))]
         ("spock/examples/order_pipeline.spock", "unchecked_discount", "struct patterns"),
         ("spock/examples/escrow_ghost.spock", "conserved_escrow", "ghost fields"),
         ("spock/examples/escrow_ghost.spock", "leaked_fee", "ghost fields"),

@@ -14,23 +14,26 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 F0 = HERE.parents[1]
-MAIN = "import SymHint\ndef main := F0.V11.Sym.Make.main\n"
+MAIN = ("SymHint", "F0.V11.Sym.Make.main")
 
 
-def link(src: Path, lib: Path, modules: list[str], out: Path, lean: Path, jobs: int = 8) -> Path:
-    """The program from these modules, whose sources are in `src` and whose .olean files are in `lib`."""
+def link(src: Path, lib: Path, modules: list[str], out: Path, lean: Path, jobs: int = 8,
+         main: tuple[str, str] = MAIN) -> Path:
+    """The program from these modules, whose sources are in `src` and whose .olean files are in `lib`. `main` is a module
+    and its entry point, and the program has its name in small letters."""
+    top = main[0] + "Main"
     out.mkdir(parents=True, exist_ok=True)
-    (out / "SymHintMain.lean").write_text(MAIN)
+    (out / f"{top}.lean").write_text("import {}\ndef main := {}\n".format(*main))
     env = dict(os.environ, LEAN_PATH=str(lib))
 
     def compile_one(module: str) -> Path:
         rel = module.replace(".", "/")
-        source = out / "SymHintMain.lean" if module == "SymHintMain" else src / f"{rel}.lean"
+        source = out / f"{top}.lean" if module == top else src / f"{rel}.lean"
         c = out / f"{module}.c"
         stale = not c.exists() or c.stat().st_mtime_ns < source.stat().st_mtime_ns
         if stale:
             # Lean names the module by the path from the working directory.
-            root = out if module == "SymHintMain" else src
+            root = out if module == top else src
             subprocess.run([lean, "-j1", "-s65536", "-c", c, source.relative_to(root)], cwd=root, env=env,
                            check=True, stdout=subprocess.DEVNULL)
         o = out / f"{module}.o"
@@ -39,8 +42,8 @@ def link(src: Path, lib: Path, modules: list[str], out: Path, lean: Path, jobs: 
         return o
 
     with ThreadPoolExecutor(jobs) as pool:
-        objects = list(pool.map(compile_one, [*modules, "SymHintMain"]))
-    program = out / "symhint"
+        objects = list(pool.map(compile_one, [*modules, top]))
+    program = out / main[0].lower()
     subprocess.run([lean.parent / "leanc", "-o", program, *objects], check=True)
     return program
 

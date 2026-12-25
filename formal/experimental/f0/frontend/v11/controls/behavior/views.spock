@@ -1,0 +1,186 @@
+// Clauses that watch a view: `changes:`. V11BehaviorControls.lean says what each model means here, and run.py
+// compares that with the Rust engine.
+//
+// `tick` counts 0, 1, 2 and 0 again, and `flip` turns a bit that the views do not show.
+
+use target;
+
+struct State {
+    n: Int,
+    b: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { n: 0, b: false }
+    }
+
+    action tick(self) -> State {
+        State { ..self, n: (self.n + 1) % 3 }
+    }
+
+    action flip(self) -> State {
+        State { ..self, b: !self.b }
+    }
+
+    // Changes the number and the bit at once.
+    action twist(self) -> State {
+        State { n: (self.n + 1) % 3, b: !self.b }
+    }
+
+    // A step of `next` everywhere, and one to 9 at 2, which no `next` here takes.
+    action stray(self) -> State {
+        any { self.tick(), self.astray() }
+    }
+
+    action astray(self) -> State {
+        require self.n == 2;
+        State { ..self, n: 9 }
+    }
+
+    action next(self) -> State {
+        any { self.tick(), self.flip() }
+    }
+
+    action next_twisted(self) -> State {
+        any { self.twist(), self.flip() }
+    }
+
+    fn number(self) -> Int { self.n }
+    fn two(self) -> Bool { self.n == 2 }
+    fn eventually_two() -> Temporal { eventually(State::two) }
+    fn eventually_set() -> Temporal { eventually(fn(s: State) { s.b }) }
+    fn image(self) -> target::State { target::State { y: self.n } }
+}
+
+// Turning the bit forever changes no number. So `tick` is taken again and again.
+model viewed {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::next, changes: fn(s: State) { s.n })];
+    properties = [State::eventually_two];
+    deadlock = false;
+}
+
+// The arguments in the other order.
+model viewed_first {
+    ..viewed;
+    fairness = [weakly_fair(changes: fn(s: State) { s.n }, State::next)];
+}
+
+// Without the view, turning the bit is a step of `next` like any other.
+model unviewed {
+    ..viewed;
+    fairness = [weakly_fair(State::next)];
+}
+
+// Every step of `flip` changes only what the view hides. So it is enabled nowhere, and need not be taken.
+model hidden {
+    ..viewed;
+    fairness = [weakly_fair(State::flip, changes: fn(s: State) { s.n })];
+    properties = [State::eventually_set];
+}
+
+model shown {
+    ..hidden;
+    fairness = [weakly_fair(State::flip, changes: fn(s: State) { s.b })];
+}
+
+// The view is the same everywhere.
+model constant {
+    ..viewed;
+    fairness = [weakly_fair(State::next, changes: fn(s: State) { 7 })];
+}
+
+// `twist` changes the number as `tick` does, and gives another state. No step here is one of `tick`, which stays
+// enabled forever. So no behavior is fair.
+model forged {
+    ..viewed;
+    next = State::next_twisted;
+    fairness = [weakly_fair(State::tick, changes: fn(s: State) { s.n })];
+}
+
+// A binder and a view, which reads the state alone.
+model each {
+    ..viewed;
+    fairness = [all k in {1, 2} { weakly_fair(fn(s: State) { any { s.tick(), s.flip() } }, changes: fn(s: State) { s.n }) }];
+}
+
+// Divides by zero at 1.
+model view_faults {
+    ..viewed;
+    fairness = [weakly_fair(State::next, changes: fn(s: State) { 1 / (1 - s.n) })];
+}
+
+// Divides by zero at 9, which is a result of the action and no state of the model.
+model view_faults_after {
+    ..viewed;
+    fairness = [weakly_fair(State::stray, changes: fn(s: State) { 100 / (9 - s.n) })];
+}
+
+// The same action with a view that has a value at 9.
+model strays {
+    ..viewed;
+    fairness = [weakly_fair(State::stray, changes: fn(s: State) { s.n })];
+}
+
+// More than 4096 values at 1 and at 2: past the budget of the evaluator, and no fault.
+model view_gaps {
+    ..viewed;
+    fairness = [weakly_fair(State::next, changes: fn(s: State) { (0..s.n * 5000).len() })];
+}
+
+// The lasso of 0 alone breaks the property, and never comes to the state where the view faults.
+model view_faults_aside {
+    ..view_faults;
+    fairness = [weakly_fair(State::flip, changes: fn(s: State) { 1 / (1 - s.n) })];
+}
+
+// The views of a spec, at the image of the state.
+model mapped {
+    ..viewed;
+    fairness = [weakly_fair(State::tick)];
+    refines = [target::counts via State::image, target::constant via State::image];
+}
+
+model mapped_late {
+    ..mapped;
+    fairness = [weakly_fair(State::flip)];
+}
+
+model goal_faults {
+    ..mapped;
+    refines = [target::faults via State::image];
+}
+
+model goal_gaps {
+    ..mapped;
+    refines = [target::gaps via State::image];
+}
+
+// These views are not read: a name, a binder of the clause, no value of the state, two states, two views, and another
+// label.
+model view_named {
+    ..viewed;
+    fairness = [weakly_fair(State::next, changes: State::number)];
+}
+
+model view_captures {
+    ..viewed;
+    fairness = [all k in {1, 2} { weakly_fair(State::next, changes: fn(s: State) { s.n + k }) }];
+}
+
+model view_pair {
+    ..viewed;
+    fairness = [weakly_fair(State::next, changes: fn(s: State, t: State) { s.n })];
+}
+
+model view_twice {
+    ..viewed;
+    fairness = [weakly_fair(State::next, changes: fn(s: State) { s.n }, changes: fn(s: State) { s.b })];
+}
+
+model view_label {
+    ..viewed;
+    fairness = [weakly_fair(State::next, watches: fn(s: State) { s.n })];
+}

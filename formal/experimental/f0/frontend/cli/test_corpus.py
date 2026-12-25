@@ -1,12 +1,16 @@
-"""What corpus.py accepts as a decided fair refinement. It runs nothing: `just judge-test`."""
+"""What corpus.py accepts as a decided fair refinement, and as a claim that reads one fairness for everything, covers a
+symmetry or proves a ranking. It runs nothing: `just judge-test`."""
 import copy
 import itertools
+import json
 import os
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -251,6 +255,137 @@ class Table(unittest.TestCase):
             claim = {k: v for k, v in open_.items() if block or k != "fair"} | dict(engine=engine)
             with self.subTest(engine=engine, block=block), self.assertRaises(AssertionError):
                 corpus["parity"](REACH, claim)
+
+
+SOLO = ("spock/specs/prisoner.spock", "solo")
+MUSEUM = ("spock/examples/museum_capacity.spock", "ticketed_entry")
+DOOR = ("spock/examples/museum_capacity.spock", "open_door")
+EWD998 = ("spock/specs/ewd998.spock", "small_live")
+
+# prisoner::solo: its fairness has binders, so one block has the property and would have the requests.
+BEHAVIOR = dict(engine="finite", semantics="v1.1", status="verified-full", behavior=dict(
+    request="4d" * 32, properties=[dict(position=5, index=0, standing="selected", open=False)], requests=[],
+    fairness=[CLAUSE], vacant=[], views=[]))
+# par_reach::mc if one reading of the fairness had decided its request.
+READ = {k: v for k, v in FULL.items() if k != "fair"} | dict(
+    behavior=FULL["fair"] | dict(properties=[], views=[]))
+ORBITS = dict(engine="finite", semantics="v1.1", status="verified-full",
+              symmetry=dict(position=6, type="Visitor", states=7))
+RANKING = dict(engine="induction", semantics="v1.1", status="verified-projected",
+               ranking=dict(position=13, index=1, property="liveness", helper="system", fairness=5, properties=11),
+               scope=dict(omitted=[["inductive", 8], ["refines", 12], ["rankings", 13]],
+                          constraints=corpus["expected"](EWD998)["constraints"],
+                          pending=corpus["expected"](EWD998)["pending"]))
+
+
+class OneReading(Judging):
+    def refused(self, key: tuple[str, str], result: dict, **changed: object) -> None:
+        with self.assertRaises(AssertionError):
+            self.judge(key, result, **changed)
+
+    def reads(self, **changed: object) -> dict:
+        return BEHAVIOR["behavior"] | changed
+
+    def test_it_closes_the_properties_and_the_fairness(self) -> None:
+        self.judge(SOLO, BEHAVIOR)
+        self.judge(REACH, READ)
+
+    def test_a_full_claim_without_it_is_rejected(self) -> None:
+        self.refused(SOLO, BEHAVIOR, behavior=None)
+        self.refused(REACH, READ, behavior=None)
+
+    def test_what_it_leaves_open_is_not_full(self) -> None:
+        [entry] = BEHAVIOR["behavior"]["properties"]
+        self.refused(SOLO, BEHAVIOR, behavior=self.reads(properties=[entry | dict(open=True)]))
+        self.refused(SOLO, BEHAVIOR, behavior=self.reads(properties=[entry, entry | dict(index=1, open=True)]))
+        self.refused(SOLO, BEHAVIOR, behavior=self.reads(vacant=[dict(position=6, index=0)]))
+        self.refused(REACH, READ, behavior=READ["behavior"] | dict(vacant=[dict(position=10, index=0)]))
+
+    def test_it_has_to_describe_the_claim(self) -> None:
+        [entry] = BEHAVIOR["behavior"]["properties"]
+        self.refused(SOLO, BEHAVIOR, engine="induction")
+        self.refused(SOLO, BEHAVIOR, behavior=self.reads(properties=[entry | dict(position=4)]))
+        self.refused(SOLO, BEHAVIOR, behavior=self.reads(properties=[entry | dict(standing="reduced")]))
+        self.refused(SOLO, BEHAVIOR, behavior=self.reads(request=""))
+        self.refused(SOLO, BEHAVIOR, behavior=self.reads(requests=[dict(position=9, index=0, open=False)]))
+        self.refused(SOLO, BEHAVIOR, behavior=self.reads(lasso=dict(states=[0], back=None)))
+        self.refused(REACH, READ, fair=FULL["fair"])
+
+    def test_a_property_fails_only_with_its_lasso(self) -> None:
+        lasso = dict(states=[0, 1], back=0)
+        failed = BEHAVIOR | dict(status="refuted", states=2, failure=dict(propertyFalse=dict(position=5, index=0)),
+                                 scope=dict(omitted=[], constraints=[], pending=[]))
+        self.judge(SOLO, failed, behavior=self.reads(lasso=lasso))
+        self.refused(SOLO, failed)
+        self.refused(SOLO, failed, behavior=self.reads(lasso=lasso | dict(states=[0])))
+        self.refused(SOLO, failed, behavior=self.reads(lasso=lasso),
+                     failure=dict(propertyFalse=dict(position=5, index=1)))
+
+
+class Symmetry(Judging):
+    def refused(self, key: tuple[str, str], result: dict, **changed: object) -> None:
+        with self.assertRaises(AssertionError):
+            self.judge(key, result, **changed)
+
+    def test_a_proof_counts_every_state_of_the_ledger(self) -> None:
+        self.judge(MUSEUM, ORBITS)
+        self.refused(MUSEUM, ORBITS, symmetry=None)
+        self.refused(MUSEUM, ORBITS, symmetry=dict(position=6, type="Visitor", states=3))
+        self.refused(MUSEUM, ORBITS, symmetry=dict(position=6, type="Visitor"))
+        self.refused(MUSEUM, ORBITS, symmetry=dict(position=5, type="Visitor", states=7))
+        self.refused(MUSEUM, ORBITS, step_properties=dict(position=3, names=[]))
+
+    def test_a_counterexample_counts_its_trace_alone(self) -> None:
+        scope = dict(omitted=[["expect", 7]], constraints=[], pending=[])
+        failed = ORBITS | dict(status="refuted", failure=dict(predicateFalse=dict(slot=0)), states=4, scope=scope,
+                               symmetry=dict(position=6, type="Visitor"))
+        self.judge(DOOR, failed)
+        self.refused(DOOR, failed, states=3)
+        self.refused(DOOR, failed, symmetry=dict(position=6, type="Visitor", states=4))
+        self.refused(DOOR, failed, scope=scope | dict(omitted=[]))
+
+
+class Ranking(Judging):
+    def refused(self, **changed: object) -> None:
+        with self.assertRaises(AssertionError):
+            self.judge(EWD998, RANKING, **changed)
+
+    def test_it_is_projected_and_leaves_the_rest_open(self) -> None:
+        self.judge(EWD998, RANKING)
+        self.refused(ranking=None)
+        self.refused(status="verified-full", scope=None)
+        self.refused(status="verified-full-constrained")
+        self.refused(engine="finite")
+        omitted = RANKING["scope"]["omitted"]
+        for kept_ in (omitted[1:], [omitted[0], omitted[2]], [["fairness", 5], *omitted]):
+            with self.subTest(omitted=kept_):
+                self.refused(scope=RANKING["scope"] | dict(omitted=kept_))
+
+
+class Assumptions(unittest.TestCase):
+    """A claim about no state, from the output of the binary for controls/float/meaning.spock."""
+    CLAIM = dict(status="assumptions-checked", semantics="v1.1", assumptions=[dict(index=0, name="quotient", position=0)],
+                 omitted=[], receipt=dict(request="4d" * 32, statement="AssumeStatementV11.Claim"))
+
+    def read(self, **changed: object) -> dict:
+        """What `invoke` makes of a binary that prints this result."""
+        result = {k: v for k, v in (self.CLAIM | changed).items() if v is not None}
+        with tempfile.TemporaryDirectory() as tmp:
+            printed = json.dumps(dict(experimental=True, unsigned=True, model="divided", result=result))
+            binary = Path(tmp) / "spock"
+            binary.write_text(f"#!{sys.executable}\nprint({printed!r})\n")
+            binary.chmod(0o755)
+            with mock.patch.dict(corpus["invoke"].__globals__, BINARY=str(binary)):
+                return corpus["invoke"](("meaning.spock", "divided"), Path(tmp), "cold")["result"]
+
+    def test_one_is_read_with_its_receipt(self) -> None:
+        self.assertEqual(self.read(), self.CLAIM)
+
+    def test_one_with_another_part_or_receipt_is_rejected(self) -> None:
+        for changed in [dict(receipt=None), dict(receipt=dict(self.CLAIM["receipt"], statement="SourceStatementV11.Claim")),
+                        dict(symmetry=dict(position=0, type="T", states=1)), dict(engine="finite")]:
+            with self.subTest(changed), self.assertRaises(AssertionError):
+                self.read(**changed)
 
 
 class Optimized(unittest.TestCase):

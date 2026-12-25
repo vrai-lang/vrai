@@ -1,5 +1,6 @@
 import RefineStatementV11
 import V11Compose
+import V11LinkImports
 
 /-!
 # The v1.1 source statement for composed models
@@ -11,6 +12,9 @@ up: the bindings of the handlers, with their places, and the generic functions t
 nothing is claimed.
 
 Where no pass has anything to do, the two claims say the same (`claim_plain`).
+
+`ImportClaim` is the claim for a source with imports, an inherited model or a shared handler. It is a `Claim` about
+the one file of `V11LinkImports`, with the place in the source of everything in that file.
 -/
 
 namespace ComposeStatementV11
@@ -364,5 +368,103 @@ theorem claim {g m route coverage n c scope scope' ks ks' ps ps' rs rs' out out'
   obtain ⟨qs, e⟩ := Option.isSome_iff_exists.mp pending
   exact ⟨n, c, coverage, bound, rfl, rfl, scope, ks, ps, rs, _, out, inner, scopes, constraints, properties,
     requests, by simp only [pendingOf, e, Option.getD_some], outcome⟩
+
+/-! ## Sources with imports -/
+
+/-- The claim about a source that `Import.flatten` may have made one file of. `items` and `origins` are the places
+in the source of the declarations and of the entries of the model there, in order, and `copies` the handlers that
+serve two effects. Every place in the rest of the claim is one of the flat model, so `origins` has its source. -/
+def ImportClaim (g : Graph) (m : String) (route : Route) (items : List Import.Place) (origins : List Import.Origin)
+    (copies : List Import.Copy) (idle : List String) (bindings : List Binding) (scope : Scope)
+    (constraints : List Setting) (properties : Option Listing) (requests : List (Occurrence × Standing))
+    (pending : List Request) (out : Outcome) : Prop :=
+  ∃ n, Import.flatten g m = .ok n ∧ items = n.items ∧ origins = n.origins ∧ copies = n.copies ∧
+    Claim n.graph m route idle bindings scope constraints properties requests pending out
+
+theorem import_flat {g m n route idle bindings scope ks ps rs pending out} (h : Import.flatten g m = .ok n)
+    (claim : Claim n.graph m route idle bindings scope ks ps rs pending out) :
+    ImportClaim g m route n.items n.origins n.copies idle bindings scope ks ps rs pending out :=
+  ⟨n, h, rfl, rfl, rfl, claim⟩
+
+/-- **Preservation.** Where there is nothing to flatten, the claim is `Claim`, word for word. -/
+theorem import_plain {g m route items origins copies idle bindings scope ks ps rs pending out}
+    (free : Import.needed g = false) :
+    ImportClaim g m route items origins copies idle bindings scope ks ps rs pending out ↔
+      items = [] ∧ origins = [] ∧ copies = [] ∧ Claim g m route idle bindings scope ks ps rs pending out := by
+  constructor
+  · rintro ⟨n, e, rfl, rfl, rfl, claim⟩
+    cases Except.ok.inj ((Import.flatten_plain free).symm.trans e)
+    exact ⟨rfl, rfl, rfl, claim⟩
+  · rintro ⟨rfl, rfl, rfl, claim⟩
+    exact ⟨_, Import.flatten_plain free, rfl, rfl, rfl, claim⟩
+
+/-- Everything that a claim lists is a function of the source, the route and the outcome. -/
+theorem import_fixed {g m route items items' origins origins' copies copies' idle idle' bindings bindings' scope scope'
+    ks ks' ps ps' rs rs' pending pending' out}
+    (a : ImportClaim g m route items origins copies idle bindings scope ks ps rs pending out)
+    (b : ImportClaim g m route items' origins' copies' idle' bindings' scope' ks' ps' rs' pending' out) :
+    (items = items' ∧ origins = origins' ∧ copies = copies') ∧ idle = idle' ∧ bindings = bindings' ∧
+      scope = scope' ∧ ks = ks' ∧ ps = ps' ∧ rs = rs' ∧ pending = pending' := by
+  obtain ⟨n, e, rfl, rfl, rfl, claim⟩ := a
+  obtain ⟨n', e', rfl, rfl, rfl, claim'⟩ := b
+  cases Except.ok.inj (e.symm.trans e')
+  exact ⟨⟨rfl, rfl, rfl⟩, claim_fixed claim claim'⟩
+
+/-- A model that is safe by a route has no failure by that route. -/
+theorem import_exclusive {g m route items items' origins origins' copies copies' idle idle' bindings bindings' scope
+    scope' ks ks' ps ps' rs rs' pending pending' out}
+    (a : ImportClaim g m route items origins copies idle bindings scope ks ps rs pending .safe)
+    (b : ImportClaim g m route items' origins' copies' idle' bindings' scope' ks' ps' rs' pending' out) :
+    out = .safe := by
+  obtain ⟨n, e, _, _, _, claim⟩ := a
+  obtain ⟨n', e', _, _, _, claim'⟩ := b
+  cases Except.ok.inj (e.symm.trans e')
+  exact claim_exclusive claim claim'
+
+theorem import_safe {g m route items origins copies idle bindings scope ks ps rs pending}
+    (h : ImportClaim g m route items origins copies idle bindings scope ks ps rs pending .safe) :
+    ∃ coverage, Import.SafeI g m route coverage := by
+  obtain ⟨n, e, _, _, _, claim⟩ := h
+  obtain ⟨coverage, safe⟩ := claim_safe claim
+  exact ⟨coverage, n, e, safe⟩
+
+/-- **Every declaration is accounted for.** Each one of every file is in the flat file, but for imports and the
+models of imported files, and each one there is a declaration of the source with its span. -/
+theorem import_items {g m route items origins copies idle bindings scope ks ps rs pending out}
+    (h : ImportClaim g m route items origins copies idle bindings scope ks ps rs pending out)
+    (busy : Import.needed g = true) :
+    (∀ s ∈ g.files, ∀ {k : Nat} {i}, s.ast.items[k]? = some i → Import.leaves g s i = false → ⟨s.path, k⟩ ∈ items) ∧
+      ∃ n f x, Import.flatten g m = .ok n ∧ items = n.items ∧ origins = n.origins ∧ Import.Placed g m n f x := by
+  obtain ⟨n, e, rfl, rfl, rfl, _⟩ := h
+  obtain ⟨f, x, p⟩ := Import.flat_placed (Import.flatten_needed busy e)
+  exact ⟨p.whole, n, f, x, e, rfl, rfl, p⟩
+
+/-- **Every setting that a claim names is one of the source**: a constraint, the step properties or a request stands
+at an origin, and it has the span that is written there. -/
+theorem import_places {g m route items origins copies idle bindings scope ks ps rs pending out}
+    (h : ImportClaim g m route items origins copies idle bindings scope ks ps rs pending out)
+    (busy : Import.needed g = true) (bound : bindings ≠ []) :
+    (∀ s ∈ ks, ∃ o key v span, origins[s.2]? = some o ∧ o.span g = some span ∧
+        Import.entrySpan (.set key v span) = span ∧ key.text = s.1) ∧
+      (∀ l, ps = some l → ∃ o span, origins[l.position]? = some o ∧ o.span g = some span) ∧
+      (∀ r ∈ rs, ∃ o span, origins[r.1.position]? = some o ∧ o.span g = some span) ∧
+      ∀ q ∈ pending, ∃ o span, origins[q.at_.position]? = some o ∧ o.span g = some span := by
+  obtain ⟨n, e, rfl, rfl, rfl, claim⟩ := h
+  obtain ⟨f, x, p⟩ := Import.flat_placed (Import.flatten_needed busy e)
+  have one : Selected n.graph m f x := ⟨p.file, p.model⟩
+  refine ⟨fun s ms => ?_, fun l is => ?_, fun r mr => ?_, fun q mq => ?_⟩
+  · obtain ⟨key, v, span, at_, name⟩ := claim_constraints claim one bound s ms
+    obtain ⟨o, there, same⟩ := p.entry at_
+    exact ⟨o, key, v, span, there, same, rfl, name⟩
+  · subst is
+    obtain ⟨key, v, span, at_, _⟩ := claim_properties claim one bound
+    obtain ⟨o, there, same⟩ := p.entry at_
+    exact ⟨o, _, there, same⟩
+  · obtain ⟨list, span, w, at_, _⟩ := (claim_requests claim one bound).1 r mr
+    obtain ⟨o, there, same⟩ := p.entry at_
+    exact ⟨o, _, there, same⟩
+  · obtain ⟨list, span, at_, _⟩ := (claim_requests claim one bound).2 q mq
+    obtain ⟨o, there, same⟩ := p.entry at_
+    exact ⟨o, _, there, same⟩
 
 end ComposeStatementV11
