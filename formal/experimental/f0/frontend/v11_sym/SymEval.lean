@@ -448,6 +448,31 @@ def someIs (c : Cube) (u : V) : List Item → Sx Bit
   | [] => .ok (.lit false)
   | x :: xs => (itemIs c u x).bind fun a => (someIs c u xs).bind fun b => .ok (a.join b)
 
+/-! ### Sets of unknown numbers
+
+Numbers that are linear forms are put in order by what the facts say of each two of them. If the facts do not say
+which is less, that comparison is what the evaluator needs. -/
+
+def forms (c : Cube) : List Sv → Option (List Atom)
+  | [] => some []
+  | s :: ss => match s.form c, forms c ss with
+    | some a, some as => some (a :: as)
+    | _, _ => none
+
+/-- `insert` for linear forms. One that is there already is not put in again. -/
+def putForm (c : Cube) (a : Atom) : List Atom → Sx (List Atom)
+  | [] => .ok [a]
+  | b :: bs => (c.le a b).bind fun
+    | false => (putForm c a bs).bind fun as => .ok (b :: as)
+    | true => (c.le b a).bind fun
+      | true => .ok (b :: bs)
+      | false => .ok (a :: b :: bs)
+
+/-- `toSet` for linear forms. -/
+def inOrder (c : Cube) : List Atom → Sx (List Atom)
+  | [] => .ok []
+  | a :: as => (inOrder c as).bind (putForm c a)
+
 def sToSet (c : Cube) : List Sv → Sr
   | [a] => match a.known c, a.setOf c, a.items c with
     | none, some (gs, us), _ => .ok (.pick gs (us.map .val))
@@ -455,7 +480,9 @@ def sToSet (c : Cube) : List Sv → Sr
       | some vs =>
         let us := toSet vs
         (bitsBy (fun u => someIs c u xs) us).bind fun bs => .ok (.pick bs (us.map .val))
-      | none => gen c .toSet [a]
+      | none => match (a.elems c).bind (forms c) with
+        | some as => (inOrder c as).bind fun bs => .ok (.list (bs.map Atom.term))
+        | none => gen c .toSet [a]
     | _, _, _ => gen c .toSet [a]
   | ss => gen c .toSet ss
 

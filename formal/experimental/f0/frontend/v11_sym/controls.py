@@ -112,6 +112,24 @@ def ranging(low: tuple[int, int], high: tuple[int, int], e: str, want: str = "tr
     return f"yields [{', '.join(bounds)}] {e} (.val (.bool {want}))"
 
 
+def bounded(*bounds: tuple[int, int]) -> str:
+    """The facts that cell 0, cell 1 and so on are within these bounds."""
+    return ", ".join(f"⟨{a}, [(-1, {i})]⟩, ⟨{-b}, [(1, {i})]⟩" for i, (a, b) in enumerate(bounds))
+
+
+# Cell 0 and the number after it, the greater one first.
+NEXT, AFTER_NEXT = "(add (.var 0) (int 1))", "(.lin 1 [(1, 0)])"
+
+
+def collected(elements: str, want: str, facts: str = bounded((1, 9), (0, 8))) -> str:
+    """The set of these numbers is this list."""
+    return f"yields [{facts}] (.op .toSet [.list [{elements}]]) (.list [{want}])"
+
+
+def inside(x: str, elements: str, want: str, facts: str) -> str:
+    return f"yields [{facts}] (.op .mem [{x}, .op .toSet [.list [{elements}]]]) (.val (.bool {want}))"
+
+
 # Label, check, value.
 CHECKS = [
     # Fuel.
@@ -446,6 +464,27 @@ CHECKS = [
     ("a range with a body that can fault", ranging((0, 9), (0, 8), "(.all span tenOver)"), False),
     ("the same range from one on", ranging((1, 9), (0, 8), "(.all span tenOver)"), True),
     ("a range that can be long", ranging((1, 9), (0, 100), "(.all span (upTo 100))"), False),
+    # A set of unknown numbers.
+    ("the set of a number and the next one", collected(f"{NEXT}, .var 0", f".cell 0, {AFTER_NEXT}"), True),
+    ("the same with the greater one first", collected(f"{NEXT}, .var 0", f"{AFTER_NEXT}, .cell 0"), False),
+    ("the same without the greater one", collected(f"{NEXT}, .var 0", ".cell 0"), False),
+    ("the set of the same number twice", collected(f"{NEXT}, {NEXT}", AFTER_NEXT), True),
+    ("the same with both of them", collected(f"{NEXT}, {NEXT}", f"{AFTER_NEXT}, {AFTER_NEXT}"), False),
+    ("the set of three numbers", collected(f"{NEXT}, int 0, .var 0", f".val (.int 0), .cell 0, {AFTER_NEXT}"), True),
+    ("the set of a number and one that the facts put above it",
+     collected(".var 1, .var 0", ".cell 0, .cell 1", bounded((1, 4), (5, 8))), True),
+    ("the same where they can be equal", collected(".var 1, .var 0", ".cell 0, .cell 1", bounded((1, 5), (5, 8))), False),
+    ("a set that needs the order of two numbers asks for it",
+     "match sapply (ends []) .toSet [.list [.cell 1, .cell 0]] with | .need (.ask _) => true | _ => false", True),
+    ("the set of two numbers that the facts make equal",
+     collected(".var 1, .var 0", ".cell 0", "⟨0, [(1, 0), (-1, 1)]⟩, ⟨0, [(-1, 0), (1, 1)]⟩"), True),
+    ("the set of a number and a list", collected(".list [], .var 0", ".cell 0, .list []"), False),
+    ("a number in a set of unknown ones",
+     inside(NEXT, f"{NEXT}, .var 0", "true", bounded((1, 9))), True),
+    ("a number that is above all of them",
+     inside(".var 1", f"{NEXT}, .var 0", "false", bounded((1, 9), (11, 12))), True),
+    ("a number that can be one of them",
+     inside(".var 1", f"{NEXT}, .var 0", "false", bounded((1, 9), (10, 12))), False),
     # A set by kinds of element.
     ("the kinds of sorted sequences", "Nat.beq (kinds 3) 3", True),
     ("the same with too little fuel", "Nat.beq (kinds 3 10) 0", True),

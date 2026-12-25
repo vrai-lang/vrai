@@ -32,7 +32,8 @@ WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt:
         "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
         "gauge::five": ("safe", "full"), "porters::three": ("safe", "full"), "parcel::three": ("safe", "full"),
-        "library::two": ("safe", "full"), "library::twice": ("violation", "-")}
+        "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
+        "postbox::twelve": ("safe", "full")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0

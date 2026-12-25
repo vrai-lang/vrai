@@ -1072,6 +1072,74 @@ theorem someIs_total {u} : ∀ {xs}, someIs c u xs ≠ .fault
 theorem toSet_same {xs} (h : Ascending xs) : toSet xs = xs :=
   ascending_ext (toSet_ascending _) h fun _ => mem_toSet
 
+/-- The numbers that these forms stand for. -/
+def nums (ρ : Nat → V) (as : List Atom) : List V := as.map fun a => .int (a.eval ρ)
+
+theorem forms_sound (sat : c.Sat ρ) : ∀ {ss as}, forms c ss = some as → insts ρ ss = nums ρ as
+  | [], _, h => by cases h; rfl
+  | s :: ss, _, h => by
+    unfold forms at h
+    split at h
+    · rename_i a as ha hs
+      cases h
+      rw [insts, form_sound sat ha, forms_sound sat hs]
+      rfl
+    · cases h
+
+theorem putForm_agrees {a : Atom} (sat : c.Sat ρ) : ∀ {bs},
+    Agrees (nums ρ) (.ok (insert (.int (a.eval ρ)) (nums ρ bs))) (putForm c a bs)
+  | [] => rfl
+  | b :: bs => by
+    have lo := le_tells (a := a) (b := b) sat
+    have hi := le_tells (a := b) (b := a) sat
+    have ih := putForm_agrees (a := a) sat (bs := bs)
+    unfold putForm
+    simp only [nums, List.map_cons, insert, V.cmp] at ih ⊢
+    cases p : c.le a b with
+    | fault => rw [p] at lo; exact lo.elim
+    | need => trivial
+    | ok x =>
+      rw [p] at lo
+      cases x with
+      | false =>
+        have less : b.eval ρ < a.eval ρ := by
+          have : ¬ a.eval ρ ≤ b.eval ρ := fun h => by cases lo.mpr h
+          omega
+        have gt : icmp (a.eval ρ) (b.eval ρ) = .gt := by
+          rw [← icmp_swap (b.eval ρ) (a.eval ρ), icmp_lt.mpr less]; rfl
+        rw [gt]
+        cases q : putForm c a bs with
+        | fault => rw [q] at ih; cases ih
+        | need => trivial
+        | ok as =>
+          rw [q] at ih
+          simp only [Sx.bind, Agrees, Res.ok.injEq] at ih ⊢
+          rw [ih]; rfl
+      | true =>
+        have le := lo.mp rfl
+        cases q : c.le b a with
+        | fault => rw [q] at hi; exact hi.elim
+        | need => trivial
+        | ok y =>
+          rw [q] at hi
+          cases y with
+          | true => rw [icmp_eq.mpr (Int.le_antisymm le (hi.mp rfl))]; rfl
+          | false =>
+            have less : a.eval ρ < b.eval ρ := by
+              have : ¬ b.eval ρ ≤ a.eval ρ := fun h => by cases hi.mpr h
+              omega
+            rw [icmp_lt.mpr less]; rfl
+
+theorem inOrder_agrees (sat : c.Sat ρ) : ∀ {as},
+    Agrees (nums ρ) (.ok (toSet (nums ρ as))) (inOrder c as)
+  | [] => rfl
+  | a :: as => (inOrder_agrees sat (as := as)).bind (k := fun vs => .ok (insert (.int (a.eval ρ)) vs))
+      fun _ => putForm_agrees sat
+
+theorem terms_inst {as : List Atom} : insts ρ (as.map Atom.term) = nums ρ as := by
+  rw [insts_map, List.map_map]
+  exact List.map_congr_left fun _ _ => term_inst
+
 theorem toSet_agrees {ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply .toSet (insts ρ ss)) (sToSet c ss) := by
   unfold sToSet
@@ -1094,7 +1162,16 @@ theorem toSet_agrees {ss} (sat : c.Sat ρ) :
           exact ⟨fun m => ⟨ranges_sound sat r v m, m⟩, fun m => m.2⟩
         | fault => exact absurd k (bitsBy_fault fun _ => someIs_total)
         | need => trivial
-      · exact gen_agrees sat
+      · split
+        · rename_i as f
+          obtain ⟨es, ee, ef⟩ := Option.bind_eq_some_iff.mp f
+          have h := inOrder_agrees sat (as := as)
+          simp only [insts, elems_sound sat ee, forms_sound sat ef, apply, opList]
+          cases k : inOrder c as with
+          | ok bs => rw [k] at h; simp only [Sx.bind, Agrees, Sv.inst, terms_inst, Res.ok.inj h]
+          | fault => rw [k] at h; cases h
+          | need => trivial
+        · exact gen_agrees sat
     · exact gen_agrees sat
   · exact gen_agrees sat
 

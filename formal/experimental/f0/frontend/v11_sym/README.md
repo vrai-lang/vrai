@@ -17,7 +17,7 @@ and a proof that needs a hint, a template or a setting of its own does not count
 |---|---|
 | `SymValue` | Terms over cells, cubes (a domain for each cell, and linear facts), new cells |
 | `SymLinear` | Linear forms, bounds with overflow, `entails_sound`, `farkas` |
-| `SymEval` | `sev`, which follows `interp` on terms and says which cell or bound it needs. Operators on sets of known elements |
+| `SymEval` | `sev`, which follows `interp` on terms and says which cell or bound it needs. Operators on sets of known elements, and `toSet` of unknown numbers |
 | `SymSound` | `sev_ok`, `sev_fault`, and `eval_mono`, `run_mono` for more fuel |
 | `SymTotal` | The three tables, hypotheses, case splits (`open_sound`), `Total` (`total_sound`) |
 | `SymFrame` | `frame_sound`, and why a predicate holds of a term (`why_sound`) |
@@ -168,6 +168,9 @@ words of a command line to `IO`), or whose name ends like that of a writer (`Hin
 - `Move.split` on a mark leaves the cell with the values that the mark allows (`Cube.casesOf`).
 - `Bit.any is` is the disjunction of the marks `is`. `toSet` of a list with unknown elements (`toSet_agrees`) gives each
   possible element such a bit, so an element that is there twice is in the set once.
+- `toSet` of a list of numbers that are linear forms and do not all have listed values, such as `{a, a + 1}`, is those
+  forms in the order that the facts give (`inOrder_agrees`). Two that the facts make equal are one. If the facts do not
+  order two of them, the evaluator asks for that comparison, as it does for any other.
 - A comprehension evaluates its condition once for each element (`sTest`, `test_splits`), and then takes the cases
   of the bit. `gather_agrees` says that this agrees with `interp`.
 - A `Frame` may have linear facts about its cells. `Frame.facts` is checked where the frame is used, like its domains.

@@ -1,0 +1,42 @@
+// A sender and a receiver count letters, one of which can be on its way. The claim says so with a set of two unknown numbers,
+// and no list of values says it for them.
+
+const LIMIT: Int;
+
+struct State {
+    sent: Int,
+    received: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { sent: 0, received: 0 }
+    }
+
+    action send(self) -> State {
+        require self.sent == self.received;
+        require self.sent < LIMIT;
+        Self { ..self, sent: self.sent + 1 }
+    }
+
+    action receive(self) -> State {
+        require self.received < self.sent;
+        Self { ..self, received: self.received + 1 }
+    }
+
+    action next(self) -> State {
+        any { self.send(), self.receive() }
+    }
+
+    fn one_on_its_way(self) -> Bool {
+        self.sent in {self.received, self.received + 1}
+    }
+}
+
+model twelve {
+    const LIMIT = 12;
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    invariants = [State::one_on_its_way];
+}
