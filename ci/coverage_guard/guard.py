@@ -7,10 +7,13 @@ after everything in it was renamed, and after it was laid out anew. Nothing but 
 strategy, the obligations, the budgets and the verdict have to be the same. For the first fixture a budget that is keyed
 by the name, the path or the text of the model is then planted, and the same comparison has to find each.
 
-On Linux no process may read a file of the checkout besides the checker and its Lean sources (strace).
+On Linux no process may read a file of the checkout besides the checker and the Lean library that it compiles (strace), and
+a run that is made to read the tables of the lane tests has to be found. The code of the route may not name a model of this
+repository, by its file or by the digest of that file, which is how a table inside the code would know one.
 """
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -21,18 +24,36 @@ import sys
 import tempfile
 from time import perf_counter
 
+import observe
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FRONTEND = "formal/experimental/f0/frontend"
-# What the checker may read of this checkout, besides Lean. A table, a hint or a saved proof is none of it.
-READS = {f"{FRONTEND}/cli/check.py", f"{FRONTEND}/v11_sym/native.py", f"{FRONTEND}/review_v11/index.json",
-         "formal/Surface/lean-toolchain", "ci/coverage_guard/observe.py"}
-OPENED = re.compile(r'\bopen(?:at)?\((?:AT_FDCWD, |\d+(?:<[^>]*>)?, )?"((?:[^"\\]|\\.)*)"')
+CHECKER = f"{FRONTEND}/cli/check.py"
+# What the checker may read of this checkout, besides its library. A table, a hint or a saved proof is none of it.
+READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit", "Subject", "AssumeSubject", "SymSubject")),
+         f"{FRONTEND}/v11_sym/native.py", f"{FRONTEND}/review_v11/index.json", "formal/Surface/lean-toolchain",
+         "ci/coverage_guard/observe.py"}
+# Where the binary chooses what to ask for. Its tests are at the end.
+REQUESTS = "spock/crates/spock/src/source_certificate.rs"
+# Tables with a row for each model, for the tests of single lanes. No answer of the CLI may come from one.
+LANE_TABLES = [f"{FRONTEND}/{name}" for name in ("v11_cert/models.tsv", "v11_progress/targets.tsv", "v11_sym/targets.tsv")]
+# The path that a process asked for, and the one that the system opened. Only the second is whole if the first is relative.
+ASKED = re.compile(r'\bopen(?:at)?\((?:(?:AT_FDCWD|\d+)(?:<[^>]*>)?, )?"((?:[^"\\]|\\.)*)"')
+GIVEN = re.compile(r"= \d+<([^>]*)>")
 SECONDS = 1200
 
 
 class Failure(Exception):
     pass
+
+
+class Extra(Failure):
+    """The automatic route read files that it has no use for."""
+
+    def __init__(self, label: str, files: list[str]) -> None:
+        super().__init__(f"{label}: the automatic route read {files}")
+        self.files = files
 
 
 @dataclass(frozen=True)
@@ -134,16 +155,45 @@ def shape(seen: dict, exit_code: int, result: dict, names: dict[str, str]) -> di
         verdict=dict(exit=exit_code, result=result)), names)
 
 
-def forbidden(trace: Iterable[str], root: Path = ROOT) -> list[str]:
+def library(root: Path = ROOT) -> set[str]:
+    """The Lean sources that the checker compiles for every model. Any other Lean file may be about one of them."""
+    return {str(path.resolve().relative_to(root)) for path in observe.load(root / CHECKER).SOURCES.values()}
+
+
+def known(code: dict[str, str], specs: dict[str, bytes]) -> list[str]:
+    """Where the code of the route names a model of this repository, by its file or by the digest of that file."""
+    names = {Path(path).name for path in specs}
+    digests = {sha256(text).hexdigest(): path for path, text in specs.items()}
+    found = []
+    for path, text in sorted(code.items()):
+        found += [f"{path}: {name}" for name in sorted(names & set(re.findall(r"[\w.-]+\.spock\b", text)))]
+        found += [f"{path}: the digest of {digests[x]}" for x in sorted(digests.keys() & set(re.findall(r"[0-9a-f]{64}", text)))]
+        if path == REQUESTS and (more := re.findall(r"include(?:_str|_bytes)?!", text)):
+            found.append(f"{path}: {more[0]} brings in a file that is not looked at")
+    return found
+
+
+def route(allowed: set[str]) -> dict[str, str]:
+    """The code that every request passes through."""
+    code = {path: (ROOT / path).read_text() for path in allowed}
+    return code | {REQUESTS: (ROOT / REQUESTS).read_text().split("#[cfg(test)]\nmod ")[0]}
+
+
+def specs() -> dict[str, bytes]:
+    listed = subprocess.run(["git", "ls-files", "-z", "*.spock"], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+    return {path: (ROOT / path).read_bytes() for path in listed.stdout.split("\0") if path and (ROOT / path).is_file()}
+
+
+def forbidden(trace: Iterable[str], allowed: set[str], root: Path = ROOT) -> list[str]:
     """The files of the checkout that a process opened and that the automatic route has no use for."""
     found = set()
-    # Most lines are about the toolchain. Every path of the checkout has its root in it, because no process starts there.
-    paths = {path for line in trace if str(root) in line for path in OPENED.findall(line)}
+    # Most lines are about the toolchain. One about the checkout has its root in it: strace writes whole paths (`-y`).
+    paths = {path for line in trace if str(root) in line for path in ASKED.findall(line) + GIVEN.findall(line)}
     for path in paths:
         full = Path(os.path.normpath(path))
         if full.is_absolute() and full.is_relative_to(root) and full.is_file():
             name = str(full.relative_to(root))
-            if name not in READS and not name.endswith(".lean") and not name.startswith("spock/target/"):
+            if name not in allowed and not name.startswith("spock/target/"):
                 found.add(name)
     return sorted(found)
 
@@ -153,6 +203,8 @@ class Bench:
     """A place outside the checkout with an empty home. Only the toolchains come from outside."""
     binary: Path
     place: Path
+    # The files of the checkout that the route may read.
+    allowed: set[str]
 
     def prepare(self) -> None:
         for name in ("home", "tmp", "bin", "specs"):
@@ -168,8 +220,9 @@ class Bench:
         source.write_text(variant.text)
         return source
 
-    def observe(self, label: str, variant: Variant, seed: dict[str, str] | None = None) -> tuple[dict, dict[str, str]]:
-        """The shape of one check, and what the model was known by."""
+    def observe(self, label: str, variant: Variant, seed: dict[str, str] | None = None,
+                tables: list[str] | None = None) -> tuple[dict, dict[str, str]]:
+        """The shape of one check, and what the model was known by. `tables` are read as a lookup would."""
         source = self.source(variant)
         record, trace = self.place / f"{label}.json", self.place / f"{label}.trace"
         env = {k: os.environ[k] for k in ("LANG", "LC_ALL", "USER") if k in os.environ}
@@ -179,9 +232,11 @@ class Bench:
                     COVERAGE_GUARD_RECORD=str(record))
         if seed is not None:
             env["COVERAGE_GUARD_SEED"] = json.dumps(seed)
+        if tables is not None:
+            env["COVERAGE_GUARD_TABLES"] = json.dumps([str(ROOT / path) for path in tables])
         command = [str(self.binary), "check", str(source), "--model", variant.model, "--experimental-source-certificate"]
         if sys.platform == "linux":
-            command = ["strace", "-f", "--seccomp-bpf", "-qq", "-s", "4096", "-e", "trace=open,openat", "-o", str(trace),
+            command = ["strace", "-f", "-y", "--seccomp-bpf", "-qq", "-s", "4096", "-e", "trace=open,openat", "-o", str(trace),
                        *command]
         start = perf_counter()
         done = subprocess.run(command, cwd=self.place, env=env, stdout=subprocess.PIPE, timeout=SECONDS)
@@ -192,9 +247,9 @@ class Bench:
               f"{result.get('engine') or result.get('reason')}", flush=True)
         if trace.exists():
             with trace.open(errors="replace") as lines:
-                extra = forbidden(lines)
+                extra = forbidden(lines, self.allowed)
             if extra:
-                raise Failure(f"{label}: the automatic route read {extra}")
+                raise Extra(label, extra)
         return shape(seen, done.returncode, result, variant.renames), seen["identity"]
 
 
@@ -259,6 +314,18 @@ def planted(name: str, fixture: Fixture, observe: Observer, seen: dict[str, tupl
             raise Failure(f"the guard missed a budget that is keyed by the {key} of the model")
 
 
+def consulted(name: str, fixture: Fixture, bench: Bench) -> None:
+    """A lookup in a table must be found whatever the table is called, and if it changes nothing."""
+    try:
+        bench.observe(f"{name}-tables", variants(fixture)[0], tables=LANE_TABLES)
+    except Extra as error:
+        if error.files != LANE_TABLES:
+            raise
+        print(f"found the planted lookups in {', '.join(LANE_TABLES)}", flush=True)
+    else:
+        raise Failure("the guard missed a lookup in a table of models")
+
+
 def main() -> None:
     binary = Path(sys.argv[1]).resolve(strict=True)
     names = sys.argv[2:] or list(FIXTURES)
@@ -268,12 +335,17 @@ def main() -> None:
         print("not Linux: which files the checker reads is not looked at", flush=True)
     elif shutil.which("strace") is None:
         raise SystemExit("coverage guard: strace is not installed")
+    allowed = READS | library()
+    if named := known(route(allowed), specs()):
+        raise SystemExit("coverage guard failed: the automatic route knows models by name:\n  " + "\n  ".join(named))
     with tempfile.TemporaryDirectory() as place:
-        bench = Bench(binary, Path(place).resolve())
+        bench = Bench(binary, Path(place).resolve(), allowed)
         bench.prepare()
         try:
             for i, name in enumerate(names):
                 seen = compare(name, FIXTURES[name], bench.observe)
+                if i == 0 and sys.platform == "linux":
+                    consulted(name, FIXTURES[name], bench)
                 if i == 0:
                     planted(name, FIXTURES[name], bench.observe, seen)
         except Failure as error:

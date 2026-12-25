@@ -5,7 +5,7 @@ same arguments. It loads that very checker, passes on its input and output, and 
 the Lean that each job had to prove. A name that is not there any more is an error, so the guard cannot go blind.
 
 COVERAGE_GUARD_SEED plants the fault that the guard has to find: one budget that depends on what the model is called, where
-it is, or how it is written.
+it is, or how it is written. COVERAGE_GUARD_TABLES plants lookups in tables that have a row for each model.
 """
 from hashlib import sha256
 import importlib.util
@@ -14,6 +14,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 from types import ModuleType
 
@@ -72,6 +73,14 @@ def plant(checker: ModuleType, request: dict, seed: dict[str, str]) -> None:
         checker.JOB_SECONDS += 1
 
 
+def consult(tables: list[Path]) -> None:
+    """Read each as a lookup would: the first in a process of its own that knows it by a relative path."""
+    first, *others = tables
+    subprocess.run(["cat", first.name], cwd=first.parent, stdout=subprocess.DEVNULL, check=True)
+    for table in others:
+        table.read_bytes()
+
+
 def main() -> None:
     script = Path(sys.argv[-1])
     if script.name != "check.py":
@@ -84,6 +93,8 @@ def main() -> None:
     watch(checker, (Path.home() / ".cache/spock-source").resolve(), processes, jobs)
     if seed := os.environ.get("COVERAGE_GUARD_SEED"):
         plant(checker, request, json.loads(seed))
+    if tables := os.environ.get("COVERAGE_GUARD_TABLES"):
+        consult([Path(table) for table in json.loads(tables)])
     sys.stdin = io.TextIOWrapper(io.BytesIO(raw))
     checker.main()
     # The jobs run some processes side by side, so their order says nothing.

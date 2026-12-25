@@ -109,23 +109,67 @@ class Guard(unittest.TestCase):
 
     def test_only_the_moved_variant_is_at_another_path(self) -> None:
         with tempfile.TemporaryDirectory() as place:
-            bench = guard.Bench(Path("spock"), Path(place))
+            bench = guard.Bench(Path("spock"), Path(place), guard.READS)
             for name, fixture in guard.FIXTURES.items():
                 base, *others = guard.variants(fixture)
                 at = bench.source(base)
                 self.assertEqual([v.name for v in others if bench.source(v) != at], ["moved"], name)
 
-    def test_a_read_of_a_table_or_a_hint_is_found_and_lean_is_not(self) -> None:
-        front = guard.ROOT / guard.FRONTEND
-        lines = [f'12 openat(AT_FDCWD, "{front}/cli/../v11_sym/SymHint.lean", O_RDONLY|O_CLOEXEC) = 3',
-                 f'12 openat(AT_FDCWD, "{front}/cli/check.py", O_RDONLY) = 3',
-                 f'13 openat(AT_FDCWD, "{front}/cli/absent.tsv", O_RDONLY) = -1 ENOENT (No such file or directory)',
-                 '13 openat(AT_FDCWD, "/etc/passwd", O_RDONLY) = 4']
-        self.assertEqual(guard.forbidden(lines), [])
-        lines += [f'14 openat(AT_FDCWD, "{front}/cli/../v11_sym/targets.tsv", O_RDONLY <unfinished ...>',
-                  f'14 open("{front}/v11_sym/hints/barriers.spock", O_RDONLY) = 5']
-        self.assertEqual(guard.forbidden(lines),
-                         [f"{guard.FRONTEND}/v11_sym/hints/barriers.spock", f"{guard.FRONTEND}/v11_sym/targets.tsv"])
+    def test_only_the_library_and_the_checker_may_be_read(self) -> None:
+        front, allowed = guard.ROOT / guard.FRONTEND, guard.READS | guard.library()
+        lines = [f'12 openat(AT_FDCWD</tmp>, "{front}/cli/../v11_sym/SymHint.lean", O_RDONLY|O_CLOEXEC) = 3<{front}/v11_sym/SymHint.lean>',
+                 f'12 openat(AT_FDCWD</tmp>, "{front}/cli/check.py", O_RDONLY) = 3<{front}/cli/check.py>',
+                 f'13 openat(AT_FDCWD</tmp>, "{front}/cli/absent.tsv", O_RDONLY) = -1 ENOENT (No such file or directory)',
+                 '13 openat(AT_FDCWD</tmp>, "/etc/passwd", O_RDONLY) = 4</etc/passwd>']
+        self.assertEqual(guard.forbidden(lines, allowed), [])
+        for line, name in (
+                (f'14 openat(AT_FDCWD</tmp>, "{front}/cli/../v11_sym/targets.tsv", O_RDONLY <unfinished ...>', "v11_sym/targets.tsv"),
+                (f'14 open("{front}/v11_sym/hints/barriers.spock", O_RDONLY) = 5', "v11_sym/hints/barriers.spock"),
+                # Relative to where the process is, to a directory that it has open, and in two parts.
+                (f'14 openat(AT_FDCWD<{front}/v11_cert>, "models.tsv", O_RDONLY) = 5<{front}/v11_cert/models.tsv>', "v11_cert/models.tsv"),
+                (f'14 openat(7<{front}>, "v11_cert/models.tsv", O_RDONLY) = 5<{front}/v11_cert/models.tsv>', "v11_cert/models.tsv"),
+                (f'14 <... openat resumed>) = 5<{front}/v11_cert/models.tsv>', "v11_cert/models.tsv"),
+                # Lean that is about some models and in no library.
+                (f'14 openat(AT_FDCWD</tmp>, "{front}/v11_progress/CoffeeCan.lean", O_RDONLY) = 5', "v11_progress/CoffeeCan.lean")):
+            with self.subTest(line=line):
+                self.assertEqual(guard.forbidden([*lines, line], allowed), [f"{guard.FRONTEND}/{name}"])
+
+    def test_a_table_is_found_under_any_name(self) -> None:
+        with tempfile.TemporaryDirectory() as place:
+            root = Path(place).resolve()
+            for name in ("cli/policy.json", "cli/Table.lean", "v11_sym/budgets", "cli/__pycache__/check.pyc"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("")
+                with self.subTest(name):
+                    self.assertEqual(guard.forbidden([f'1 openat(AT_FDCWD</>, "{root / name}", O_RDONLY) = 3'], guard.READS, root),
+                                     [name])
+
+    def test_a_table_inside_the_code_is_found_by_the_file_or_its_digest(self) -> None:
+        specs = {"spock/specs/barriers.spock": b"model six {}"}
+        plain = "# The `.spock` syntax, probe.spock, my_barriers.spock\nLIMITS = {}\n"
+        self.assertEqual(guard.known({guard.CHECKER: plain, guard.REQUESTS: plain}, specs), [])
+        rows = dict(path='LIMITS = {("spock/specs/barriers.spock", "six"): 200}', name='LIMITS = {"barriers.spock::six": 200}',
+                    digest=f'LIMITS = {{"{guard.sha256(specs["spock/specs/barriers.spock"]).hexdigest()}": 200}}')
+        for key, row in rows.items():
+            with self.subTest(key):
+                self.assertEqual(len(guard.known({guard.CHECKER: plain + row}, specs)), 1)
+        self.assertEqual(len(guard.known({guard.REQUESTS: 'const T: &str = include_str!("limits.txt");'}, specs)), 1)
+
+    def test_lookups_that_the_trace_does_not_show_are_reported_as_missed(self) -> None:
+        class Bench:
+            def __init__(self, files: list[str]) -> None:
+                self.files = files
+
+            def observe(self, label: str, variant: guard.Variant, tables: list[str]) -> Seen:
+                if self.files:
+                    raise guard.Extra(label, self.files)
+                return {}, {}
+
+        guard.consulted("finite", FINITE, Bench(guard.LANE_TABLES))
+        with self.assertRaisesRegex(guard.Failure, "missed a lookup"):
+            guard.consulted("finite", FINITE, Bench([]))
+        with self.assertRaises(guard.Extra):
+            guard.consulted("finite", FINITE, Bench(guard.LANE_TABLES[:1]))
 
     def test_the_planted_budget_is_keyed_and_touches_one_limit(self) -> None:
         class Checker:
