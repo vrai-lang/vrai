@@ -47,8 +47,11 @@ for every admitted program is the next step, and then the check is `admit` alone
 
 ## Check
 
-`just check <library> <lean> <exporter>`. The library is the output of `../b1provider/build.py`.
-The exporter is the `surface_ast_dump` example. The check compares all 419 objects and the Lean
+`just library <out> <lean>`, then `just check <out> <lean> <exporter>`. The first compiles the 419
+pinned modules from their Git objects, without the lane guard of `../b1provider/build.py`, and
+requires every object to equal its pin. The commits in `../b1provider/sources.json` must be in
+the clone. The exporter is the `surface_ast_dump` example. The check compares all 419 objects and the Lean
 binary with their pins, exports each graph from the file as it is or with one exact change,
 compiles the modules with warnings as errors, and refuses any axiom beyond `propext`,
-`Classical.choice` and `Quot.sound`. No CI workflow runs this directory.
+`Classical.choice` and `Quot.sound`. The workflow `b1-rules.yml` runs both
+from source for a pull request or a push to main that changes their inputs. It is not a gate.

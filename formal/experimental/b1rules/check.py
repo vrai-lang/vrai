@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE.parent / "b1provider"))
 import build  # noqa: E402
+from library import compiler  # noqa: E402
 
 P2 = ("ScalarExtension", "ScalarPair", "ScalarCompile")
 MODULES = (
@@ -98,7 +99,7 @@ def main() -> None:
     parser.add_argument("exporter", type=Path, help="surface_ast_dump")
     args = parser.parse_args()
     library, lean = args.library.absolute(), args.lean.absolute()
-    build.pinned(lean, build.COMPILER)
+    compiler(lean)
     pins = {m.stem + ".olean": m.object for m in build.inventory()}
     build.check_tree(library, pins)
     with TemporaryDirectory(prefix="b1rules-") as scratch:

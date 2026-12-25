@@ -1,0 +1,73 @@
+# The reusable B1 translation rules (formal/experimental/b1rules) and the models and controls that
+# they are applied to, compiled from source with their axiom audit. Not a gate: gate.yml does not
+# call it and the main ruleset does not require it. A pull request runs it for the proofs and the
+# corpus files that they read, a push to main also for the exporter that writes their graphs.
+name: B1 translation rules
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/b1-rules.yml
+      - formal/experimental/b1rules/**
+      - formal/experimental/b1provider/**
+      - formal/experimental/p2/Scalar*.lean
+      - spock/specs/die_hard.spock
+      - spock/specs/hour_clock.spock
+      - spock/specs/two_phase_handshake.spock
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/b1-rules.yml
+      - formal/experimental/b1rules/**
+      - formal/experimental/b1provider/**
+      - formal/experimental/p2/Scalar*.lean
+      - spock/specs/die_hard.spock
+      - spock/specs/hour_clock.spock
+      - spock/specs/two_phase_handshake.spock
+      - spock/Cargo.toml
+      - spock/Cargo.lock
+      - spock/rust-toolchain.toml
+      - spock/crates/spock_ir/**
+      - spock/crates/spock_syntax/**
+      - spock/crates/spock_types/**
+  workflow_dispatch:
+
+concurrency:
+  group: b1-rules-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+      # elan alone: no Actions cache is read or written, so every proof is compiled in this run.
+      - uses: ./.github/actions/lean
+        with:
+          key: b1-rules
+          save: "off"
+      - name: stock Lean 4.37.0
+        run: |
+          "$HOME/.elan/bin/elan" toolchain install leanprover/lean4:v4.37.0
+          echo "LEAN=$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean" >> "$GITHUB_ENV"
+      - name: fetch the commits that hold the pinned sources
+        working-directory: formal/experimental/b1provider
+        run: jq -r '.[].commit' sources.json | sort -u | xargs git fetch -q --no-tags --depth=1 origin
+      - name: build the exporter
+        working-directory: spock
+        run: cargo build -q --locked --release -p spock_types --example surface_ast_dump
+      - name: compile the pinned library
+        working-directory: formal/experimental/b1rules
+        run: just library "$RUNNER_TEMP/library" "$LEAN" 3
+      - name: compile and audit the rules, the models and the controls
+        working-directory: formal/experimental/b1rules
+        run: just check "$RUNNER_TEMP/library" "$LEAN" "$GITHUB_WORKSPACE/spock/target/release/examples/surface_ast_dump"

@@ -1,3 +1,7 @@
-# Compile and audit the rules. The library is the output of ../b1provider/build.py.
+# Compile the 419 pinned modules into a new directory. Every object must equal its pin.
+library out lean jobs="2":
+    python3 -B library.py "{{out}}" "{{lean}}" --jobs {{jobs}}
+
+# Compile and audit the rules. The library is the output of the recipe above.
 check library lean exporter:
     python3 -B check.py "{{library}}" "{{lean}}" "{{exporter}}"
