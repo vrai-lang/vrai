@@ -159,6 +159,7 @@ class Auto(Synth):
         self.looser: dict[str, tuple[Bound, ...]] = {}  # by text of a bound: what takes its place
         self.idle: set[str] = set()  # conjectures that no failure has asked for yet
         self.frame, self.stopped, self.met, self.looked = 1, False, [], 0
+        self.patient = False  # nothing is known to fail, and there is nothing plain to add: only time is missing
 
     # What the request says
 
@@ -331,8 +332,9 @@ class Auto(Synth):
         clause that needs one of those has a counterexample without it, which asks for it."""
         return [c for c in self.at(self.frame) if c.text not in self.idle]
 
-    def wake(self, state: Any) -> bool:
-        """Use a conjecture that is false of this state, if there is one. Without a state, use all of the next kind."""
+    def wake(self, state: Any, plain: bool = False) -> bool:
+        """Use a conjecture that is false of this state, if there is one. Without a state, use all of the next kind, or with
+        `plain` all that a proof mostly needs and that are said of every state. A law ties numbers together, which costs more."""
         texts = [c.text for c in self.clauses if c.dead is None and c.text in self.idle]
         # A bound for every state comes before one that holds only while a part has some value.
         order = {t: (EAGER.index(self.conjectures[t][0]), " while " in str(self.conjectures[t][1])) for t in texts}
@@ -341,7 +343,8 @@ class Auto(Synth):
             true = self.true_of(texts, [state])
             texts = [t for t in texts if t not in true][:1]
         else:
-            texts = [t for t in texts if order[t] == order[texts[0]]]
+            texts = [t for t in texts if order[t] == order[texts[0]]] if not plain else \
+                [c.text for c in self.clauses if c.text in order and self.plain(c) and self.conjectures[c.text][0] != "law"]
         self.idle -= set(texts)
         if texts:
             self.log.say("used", clauses=texts, idle=len(self.idle))
@@ -358,7 +361,7 @@ class Auto(Synth):
             self.log.say("no-numbers", said=done.said.strip()[-300:])
             return []
         numbers = json.loads((self.dir / "numbers.json").read_text())
-        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds)
+        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds, p.far)
 
     def loosen(self, lost: set[str], successor: Any) -> list[str]:
         """The next number for each of these bounds. One that the same step loses too is passed over."""
@@ -373,6 +376,7 @@ class Auto(Synth):
                 text = f"bound {b.label}"
                 if text in kept and text not in self.conjectures:
                     self.suggest(text, ["bound", b.label])
+                    self.idle.discard(text)  # the one whose place it takes was in use
                     self.looser[text] = row[i + 1:]
                     new.append(text)
                     break
@@ -503,13 +507,15 @@ class Auto(Synth):
             self.turn()
             clauses = self.awake()
             try:
-                found = self.quick(clauses, more, name)
+                found = self.ask_writer(clauses, name, more) if self.patient else self.quick(clauses, more, name)
             except Slow:
                 # What is missing is not known, and with too little to go on the writer takes the longest.
-                if self.wake(None):
+                if self.wake(None, plain=True):
                     self.rounds += 1
                     continue
+                self.patient = True
                 found = self.ask_writer(clauses, name, more)
+            self.patient = False
             if found is None:
                 return clauses
             self.settle(found, clauses)
@@ -559,8 +565,13 @@ class Auto(Synth):
         return False, never
 
     def strengthen(self) -> list[Clause]:
-        """More than the declared invariants: conjectures, and then the search alone."""
-        self.conjecture()
+        """More than the declared invariants: conjectures, and then the search alone. If only time was missing in the way before, this
+        one goes on with the same candidates. What a step refuted there it refutes here too."""
+        if self.stuck:
+            self.clauses, self.conjectures, self.looser, self.idle, self.looked = self.stuck
+            self.patient = True
+        else:
+            self.conjecture()
         for conjectures in (True, False):
             if not conjectures:
                 self.reset()
@@ -571,6 +582,8 @@ class Auto(Synth):
             except Open as e:
                 self.trail.append(["strengthen", conjectures, e.kind])
                 self.log.say("gave-up", conjectures=conjectures, kind=e.kind, detail=e.detail)
+                if conjectures:
+                    self.stuck = (self.clauses, self.conjectures, self.looser, self.idle, self.looked) if self.patient else None
                 if not conjectures or e.kind == "budget":
                     raise
             else:
@@ -639,7 +652,7 @@ class Auto(Synth):
     def plain(self, clause: Clause) -> bool:
         """A candidate that is said of every state, and not for one case of another part. What the search finds excludes cases."""
         kind, *what = self.conjectures.get(clause.text, ["cti"])
-        return kind in ("source", "guard", "law") or kind == "bound" and " while " not in what[0]
+        return kind in ("source", "guard", "once", "law") or kind == "bound" and " while " not in what[0]
 
     def without(self, gone: set[str], clauses: list[Clause], more: list[str], chained: bool, until: float) -> list[Clause] | None:
         """What is left without these clauses, if the writer closes it. `chained` also leaves out what a step loses then."""
@@ -701,6 +714,7 @@ class Auto(Synth):
         self.divide()
         self.trail.append(["ways", [words(x) for x in self.ways]])
         done, never = self.declared()
+        self.stuck: tuple[Any, ...] | None = None
         for way in [] if done else range(len(self.ways)):
             if way in never:
                 continue

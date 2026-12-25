@@ -47,6 +47,7 @@ class Policy:
     parts: int = 32  # of one predicate of the source
     bounds: int = 160
     chain: int = 4  # numbers that are tried for one bound, one after the other
+    far: int = 1 << 32  # the last bound that is tried: far from every number of a source, and from the end of an Int
     pairs: int = 6000  # pairs of literals that are looked at
     exclusions: int = 64
     clauses: int = 128

@@ -55,7 +55,7 @@ def names(f: Family, i: int) -> dict[Any, str]:
 
 
 def bounds(w: Written, looks: list[tuple[Any, ...]], starts: int, numbers: list[int], few: int, terms: int, chain: int,
-           most: int) -> list[Bound]:
+           most: int, far: int) -> list[Bound]:
     """The first `starts` of `looks` are those of the starts."""
     s, every = w.syntax, families(w)
     whole = [f for f in every if f.seen[0].type[0] in (INT, NAT)][:terms]
@@ -63,7 +63,7 @@ def bounds(w: Written, looks: list[tuple[Any, ...]], starts: int, numbers: list[
     known = set(numbers) | {len(w.values(t) or []) for t in w.indices}
     known |= {look[i] for look in looks[:starts] for f in whole for i in f.at}
 
-    def offer(label: str, term: Any, xs: list[int], more: set[int], wrap: Any, tight: tuple[int | None, int | None],
+    def offer(label: str, term: Any, xs: list[int], more: set[int], wrap: Any, tight: tuple[int | None, int | None], ends_: tuple[int, ...] = (),
               ) -> tuple[list[Bound], tuple[int | None, int | None], tuple[int | None, int | None]]:
         """Bounds of these values, if they say more than `tight`, and the closest and the loosest of both sides."""
         line = sorted({n + d for n in known | more for d in (-1, 0, 1)})
@@ -71,7 +71,7 @@ def bounds(w: Written, looks: list[tuple[Any, ...]], starts: int, numbers: list[
         out, ends, last = [], [], []
         for op, side, ns, old in (("Ge", "lower", down, tight[0]), ("Le", "upper", up, tight[1])):
             sign = 1 if op == "Ge" else -1
-            ns = [n for n in ns if old is None or sign * n > sign * old]
+            ns = [n for n in [*ns, *(-sign * n for n in ends_)] if old is None or sign * n > sign * old]
             ends.append(ns[0] if ns else old)
             last.append(ns[-1] if ns else old)
             row = [Bound(f"{side} {label} {n}", wrap(s.two(op, term(), s.integer(n)))) for n in ns]
@@ -87,7 +87,7 @@ def bounds(w: Written, looks: list[tuple[Any, ...]], starts: int, numbers: list[
         close = (lambda body, f=f: s.all([s.binder("k", w.domain(f.key))], body)) if f.key else (lambda body: body)
         term = lambda f=f: w.seen(f.seen[0], names(f, 0))
         least = 0 if f.seen[0].type[0] == NAT else None
-        made, ends[a], last[a] = offer(str(a), term, [look[i] for look in looks for i in f.at], set(), close, (least, None))
+        made, ends[a], last[a] = offer(str(a), term, [look[i] for look in looks for i in f.at], set(), close, (least, None), (far,))
         single += made
         for b, c in enumerate(control):
             if c.key not in (None, f.key):
