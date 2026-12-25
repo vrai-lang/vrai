@@ -49,7 +49,7 @@ LANES = ("v11", "v11_cert", "v11_sym")
 # What a row of each lane can say. A start-free load is no proof, so `v11_load` is none of these lanes.
 ANSWERS = dict(zip(LANES, (DONE | {"loaded", "refused", "resource"}, DONE | {"deferred"}, {"safe"})))
 start_free = runpy.run_path(str(FRONTEND / "v11_load/rows.py"))
-FIELDS = ("entry model outcome scope exclusions constraints states failure proved_by lane_hinted over_cap v10_agreement "
+FIELDS = ("entry model outcome scope exclusions constraints states failure proved_by lane_help over_cap v10_agreement "
           "cli method cli_steps cli_refines assisted detail").split()
 Key = tuple[str, str]
 Row = dict[str, str]
@@ -210,6 +210,31 @@ def hand_hinted(target: Row) -> bool:
     return (target["hint"], target["options"], target["each"]) != ("-", "-", "8")
 
 
+def helped(cert: Row, key: Key, proofs: dict[str, Row], corpus: dict) -> str:
+    """The proofs of a row that rest on a setting chosen for that model by name, as `lane:kind`. `v11_cert` takes
+    every method from its models.tsv. `default` is one that a single rule would pick too, a trace for a violation and
+    states otherwise, and `table` is one that only the table picks. A `kept` row was proved by `states` at
+    1ef08dce4, over a cap that the table exempts it from by name."""
+    found = []
+    if "v11_cert" in proofs:
+        method = "states" if cert["method"] == "kept" else cert["method"]
+        default = "trace" if cert["outcome"] == "violation" else "states"
+        found.append(f"v11_cert:{'default' if method == default else 'table'}")
+    if "v11_sym" in proofs and key in corpus["HAND"]:
+        found.append("v11_sym:hint")
+    return ",".join(found) or "-"
+
+
+def lane_counts(found: list[Row]) -> str:
+    """These rows by what their proofs rest on. A row counts as helped only if every lane that proved it was."""
+    by = Counter("neither" if len(r["proved_by"].split("+")) > (0 if r["lane_help"] == "-" else
+                                                              len(r["lane_help"].split(",")))
+                 else "both" if "," in r["lane_help"] else r["lane_help"] for r in found)
+    return (f"with neither kind of help {by['neither']}, only v11_cert by the default method {by['v11_cert:default']}, "
+            f"only v11_cert by a method that models.tsv alone picks {by['v11_cert:table']}, "
+            f"only hand-hinted v11_sym {by['v11_sym:hint']}, only both {by['both']}")
+
+
 def attempts_of(key: Key, run: dict, assisted: bool, corpus: dict) -> list[dict]:
     """The rows of attempts.tsv for one result of a run. The runner measures wall time, CPU and memory for the whole
     identity, so only the last attempt has them. A run that kept no line for each attempt has one row, of its result,
@@ -362,7 +387,7 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row, free:
     row = dict(entry=key[0], model=key[1], outcome=outcome, scope=first["scope"], exclusions=first["exclusions"],
                 constraints=first["constraints"], states=states, failure=first.get("failure", "-"),
                 proved_by="+".join(proofs) or "-",
-                lane_hinted="v11_sym" if "v11_sym" in proofs and key in corpus["HAND"] else "-", over_cap=over, v10_agreement=admit["agreement"],
+                lane_help=helped(cert, key, proofs, corpus), over_cap=over, v10_agreement=admit["agreement"],
                 cli=cli["status"], method=method_of(claim["result"]) if claim else "-", cli_steps=steps, cli_refines=refines, assisted="-", detail="-" if proofs else said)
     backed(key, row, cli, claim, corpus)
     return row | dict(assisted=TABLE) if claim and claim["assisted"] else row
@@ -401,13 +426,9 @@ def report(rows: list[Row]) -> None:
     concluded = [r for r in rows if r["cli"] not in NO_CONCLUSION]
     automatic = [r for r in concluded if r["assisted"] == "-"]
     by_hand = len(concluded) - len(automatic)
-    for name, found, of in (("L10", done, f" of {len(rows)}"),
-                            ("F10", [r for r in done if r["scope"] == "full"], "")):
-        hinted_only = [r for r in found if r["proved_by"] == "v11_sym" and r["lane_hinted"] != "-"]
-        unhinted = Counter("v11" if r["proved_by"].startswith("v11+") else r["proved_by"] for r in found
-                           if r not in hinted_only)
-        print(f"{name} {len(found)}{of}: v11 {unhinted['v11']}, v11_cert only {unhinted['v11_cert']}, "
-              f"v11_sym only without a hint {unhinted['v11_sym']}, hand-hinted v11_sym only {len(hinted_only)}")
+    print(f"L10 {len(done)} of {len(rows)}: {lane_counts(done)}")
+    full = [r for r in done if r["scope"] == "full"]
+    print(f"F10 {len(full)}: {lane_counts(full)}")
     found = totals(rows)
     for scope in ("full", "constrained", "projected"):
         kind = "Full" if scope == "full" else f"{scope} Full" if scope == "constrained" else scope

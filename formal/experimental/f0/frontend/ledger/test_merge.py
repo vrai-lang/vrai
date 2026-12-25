@@ -265,11 +265,20 @@ class Method(unittest.TestCase):
     def test_the_headline_is_no_automatic_general_full_proof(self) -> None:
         self.assertIn("HEADLINE automatic general Full proofs: 0\n", reported())
 
-    def test_hand_hinted_lane_proofs_are_shown_apart(self) -> None:
+    def test_lane_proofs_that_rest_on_a_per_model_setting_are_shown_apart(self) -> None:
         out = reported()
-        self.assertIn("L10 229 of 294: v11 204, v11_cert only 10, v11_sym only without a hint 4, "
-                      "hand-hinted v11_sym only 11\n", out)
-        self.assertIn("F10 54: v11 ", out)
+        self.assertIn("L10 229 of 294: with neither kind of help 208, only v11_cert by the default method 9, only "
+                      "v11_cert by a method that models.tsv alone picks 1, only hand-hinted v11_sym 11, only both 0\n",
+                      out)
+        self.assertIn("F10 54: with neither kind of help 50, only v11_cert by the default method 2, only v11_cert by "
+                      "a method that models.tsv alone picks 0, only hand-hinted v11_sym 2, only both 0\n", out)
+
+    def test_each_row_says_which_lanes_had_help(self) -> None:
+        rows = {(r["entry"].rpartition("/")[2], r["model"]): r["lane_help"] for r in merge["merged"]()}
+        self.assertEqual(rows["bcast_byz.spock", "no_bcast"], "v11_cert:table")
+        self.assertEqual(rows["braf.spock", "braf"], "v11_cert:default")
+        self.assertEqual(rows["chameneos.spock", "four"], "v11_sym:hint")
+        self.assertEqual(rows["simple_regular.spock", "eight"], "-")
 
 
 class Attempts(unittest.TestCase):

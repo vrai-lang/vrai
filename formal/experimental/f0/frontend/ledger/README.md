@@ -17,7 +17,7 @@ is stale. No proof was run to make it. Each row repeats what a lane established 
 
 | Count | Value | Wave 9 | Meaning |
 |---|---:|---:|---|
-| `L10` | **229** | 209 | Not automatic coverage, with hand-hinted proofs. Outcomes that Lean's kernel accepted: 188 safe and 41 violations. 187 from `v11` alone, 10 from `v11_cert` alone, 15 from `v11_sym` alone, 17 from two or three lanes |
+| `L10` | **229** | 209 | Not automatic coverage: see [lane proofs with help](#lane-proofs-that-rest-on-a-setting-for-one-model). Outcomes that Lean's kernel accepted: 188 safe and 41 violations. 187 from `v11` alone, 10 from `v11_cert` alone by a method set per model, 15 from `v11_sym` alone, 17 from two or three lanes |
 | `F10` | **54** | 50 | Those that leave out no setting. Not automatic coverage either |
 | `C10` | **190** | 148 | Automatic conclusions of the CLI, all 294 run. 212 with the [hand-assisted](#hand-assisted-conclusions) ones |
 | `R10` | **23** | 39 | Models that no lane reads |
@@ -74,15 +74,45 @@ separate stages, and nothing about other attempts. From this change on `hosted.p
 for each attempt. The CLI does not say why it skipped a method, so no column has that. `merge.py` stops if the last
 attempt of an identity says something else than its result, or an earlier one concluded.
 
-The lanes are no part of these totals. `v11` and `v11_cert` prove over listed states or traces, and `v11_cert` takes a
-method that [models.tsv](../v11_cert/models.tsv) sets for each model by name. `v11_sym` proves by induction, with
-[targets.tsv](../v11_sym/targets.tsv) giving some models a hint, a template or settings written by hand. A row whose
-`v11_sym` proof has one says `v11_sym` in `lane_hinted`:
+The lanes are no part of these totals, and none of their counts is automatic coverage.
 
-| Outcomes of the lanes | All | By `v11` | By `v11_cert` only | By `v11_sym` only, no hint | Only by a hand-hinted `v11_sym` proof |
-|---|---:|---:|---:|---:|---:|
-| `L10` | 229 | 204 | 10 | 4 | 11 |
-| `F10` | 54 | 49 | 2 | 1 | 2 |
+### Lane proofs that rest on a setting for one model
+
+A setting chosen for a model by its name is per-model tuning. `lane_help` says which proofs of a row have one:
+
+- `v11_cert` takes the method of every model from [models.tsv](../v11_cert/models.tsv). `default` is a method that one
+  rule would pick too, a trace for a violation and the engine's states otherwise. The code of the lane has no such rule.
+  It reads the table. `table` is a method that only the table picks: `bcast_byz::no_bcast` is loaded in pieces.
+- `v11_sym` takes a hint, a template or settings from [targets.tsv](../v11_sym/targets.tsv) for some models.
+
+| Outcomes of the lanes | `L10` | `F10` |
+|---|---:|---:|
+| With neither kind of help | 208 | 50 |
+| Only `v11_cert`, by the default method | 9 | 2 |
+| Only `v11_cert`, by a method that the table alone picks | 1 | 0 |
+| Only a hand-hinted `v11_sym` proof | 11 | 2 |
+| All | 229 | 54 |
+
+The 208 are 204 that `v11` proves and 4 that only `v11_sym` proves, without a hint. All 9 by the default method are over
+the cap of 2,000 states. The table marks them `kept`, which by name leaves their earlier proofs standing although no
+such model would be run now.
+
+### The other tables with settings by name
+
+Looked for were corpus paths, `file::model` names and source digests in the code and tables of the front end and of
+`spock`, apart from tests.
+
+| Table | Feeds | What it sets by name |
+|---|---|---|
+| `cli/symbolic.tsv` | the CLI | a hint and options for one source digest. Being removed. The only one that the CLI reads |
+| `v11_cert/models.tsv` | `L10`, `F10` | the method, which models run, and which earlier proofs over the cap are kept |
+| `v11_sym/targets.tsv` | `L10`, `F10` | the hint or template, options, pieces, and which models are tried |
+| [bounds.tsv](bounds.tsv) | the column `over_cap` | a recorded state count, which decides only between `deferred` and nothing |
+| `v11_rank/targets.tsv` | neither, `merge.py` does not read it | hints for rankings |
+
+No headline CLI result depends on `models.tsv`. `spock` reads `symbolic.tsv`, and the `v11_sym` hint that a row of it
+names, and runs `check.py`, which reads `symbolic.tsv` and `review_v11/index.json`. Both use modules of `v11_cert` and no
+table of it. The search did not look for a model recognized by the names of its variables or the shape of its source.
 
 ## Hand-assisted conclusions
 
@@ -101,8 +131,7 @@ table at the commit that ran, so removing the table does not unmark an old run.
 | All | **190** | **22** | **212** |
 
 All 22 are symbolic proofs of models over the cap of 2,000 states, so no automatic conclusion is. This is about the
-CLI's table only. The lane counts `L10` and `F10` include proofs of `v11_sym` with hand-written hints, so they are not
-automatic coverage.
+CLI's table only. The lanes have [their own](#lane-proofs-that-rest-on-a-setting-for-one-model).
 
 A row is about states and lists `step_properties` as left out. Of the lanes only `v11_sym` proves them, for the three models of
 `coffee_can`. The CLI covers them for more. Where it does, its claim says more than the row, and `cli_steps` says what. The counts
