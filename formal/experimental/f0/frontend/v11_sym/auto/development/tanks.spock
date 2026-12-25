@@ -1,0 +1,59 @@
+// Two tanks share what one of them can hold. Water moves over and is spilled, so the total changes. Nothing in the source says
+// that a tank never overflows but the condition on the starts.
+
+const CAP: Int;
+
+struct State {
+    left: 0..=CAP,
+    right: 0..=CAP,
+}
+
+impl State {
+    action init() -> State {
+        any a in 0..=CAP, b in 0..=CAP {
+            require a + b <= CAP;
+            State { left: a, right: b }
+        }
+    }
+
+    action pour(self) -> State {
+        require self.left >= 1;
+        Self { left: self.left - 1, right: self.right + 1 }
+    }
+
+    action back(self) -> State {
+        require self.right >= 2;
+        Self { left: self.left + 2, right: self.right - 2 }
+    }
+
+    action spill(self) -> State {
+        require self.right >= 1;
+        Self { ..self, right: self.right - 1 }
+    }
+
+    // The mistake of `leaky`: it looks at one tank only.
+    action fill(self) -> State {
+        require self.left < CAP;
+        Self { ..self, left: self.left + 1 }
+    }
+
+    action next(self) -> State {
+        any { self.pour(), self.back(), self.spill() }
+    }
+
+    action filling(self) -> State {
+        any { self.next(), self.fill() }
+    }
+}
+
+model ninety {
+    const CAP = 90;
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}
+
+model leaky {
+    ..ninety;
+    next = State::filling;
+}

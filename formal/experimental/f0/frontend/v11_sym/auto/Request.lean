@@ -104,13 +104,16 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
   let ranks := (List.range entries).filterMap fun k => match rankedOf g m k with
     | .ok (rs, r) => some (Json.mkObj [("index", .num k), ("open", places (RankingStatementV11.uncovered plan rs r.source))])
     | .error _ => none
+  let init := match setting (entriesOf model) "init" with
+    | some (e, _) => Probe.names e
+    | none => []
   let inductive_ := match setting (entriesOf model) "inductive" with
     | some (e, _) => Probe.names e
     | none => []
   pure (.mkObj [("omitted", places (SourceDraft.omitted plan)), ("constraints", places (filters.map (·.setting))),
     ("steps", steps), ("steps_refused", .str why), ("maps", maps), ("ranks", .arr ranks.toArray), ("owner", owner),
     ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_),
-    ("listed", .num s.listed), ("wide", .bool s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
+    ("init", toJson init), ("listed", .num s.listed), ("wide", .bool s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
     ("sequences", .bool s.sequences), ("integers", .bool s.integers)])
 
 /-- Breadth first up to `broad` states, then `walks` random walks from starts, up to `limit` states. -/

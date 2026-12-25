@@ -19,7 +19,9 @@ from propose import Auto, Proposal, Request, attempt, final, graph_of  # noqa: E
 MODELS = HERE / "development"
 # What each model of `development/` has to come to: the outcome, and what the claim leaves out.
 WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
-        "bulletin::three": ("safe", "full"), "kiln::tall": ("safe", "full"), "lease::careless": ("violation", "-")}
+        "bulletin::three": ("safe", "full"), "kiln::tall": ("safe", "full"), "semaphore::eight": ("safe", "full"),
+        "courier::four": ("safe", "full"), "committee::six": ("safe", "full"), "replica::five": ("safe", "full"),
+        "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-")}
 COUNT = 0
 
 

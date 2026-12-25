@@ -37,6 +37,7 @@ SYM = HERE.parent
 sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
 import synth  # noqa: E402
 from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
+from guards import projected  # noqa: E402
 from laws import laws  # noqa: E402
 from pairs import exclusions  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
@@ -257,6 +258,9 @@ class Auto(Synth):
         for x in dict.fromkeys(named + paths):
             if x not in self.language.invariants:
                 offered.append((f"source {x}", x, ["source", paths.index(x)]))
+        for init in self.asks["init"] if "#" not in owner else []:
+            of, _, name = init.rpartition("::")
+            offered += [(f"guard {i}", tree, ["guard", i]) for i, tree in enumerate(projected(self.graph, (of, name)))]
         looks = [(*self.language.look(v), *self.language.sizes(v)) for v in self.sample.states]
         if "#" not in owner:
             offered += [(f"law {what}", tree, ["law", what]) for what, tree in
@@ -592,7 +596,11 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
     except Exhausted as e:
         receipt.update(outcome="open", kind="budget", detail=f"discovery stopped at its limit of {e}")
     except Violation as e:
-        receipt.update(synth.refute(auto, e.trace))
+        try:
+            receipt.update(synth.refute(auto, e.trace))
+        except RuntimeError as crash:  # a run that the kernel did not replay refutes nothing
+            receipt.update(outcome="open", kind="replay", detail=f"a run of {len(e.trace)} states fails, and its replay stopped: "
+                           + " ".join(str(crash).split())[:200])
     finally:
         _proposing.out = None
     if auto is not None:
