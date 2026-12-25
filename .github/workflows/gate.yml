@@ -3,7 +3,9 @@
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
 # copy). The cold `fragment` build runs on every push to main whose inputs
 # (ci/fragment_inputs.py) have not already passed it, and nightly regardless.
-# Other suites may skip for paths or memo hits. A failed suite always blocks
+# Pull requests and merge groups may skip a suite for paths or memo hits. A push never skips
+# on its own diff, which would let the next push turn a failed main green: a suite skips
+# only when its inputs have a passing record (ci/memo.py). A failed suite always blocks
 # the merge. A change to this file runs every suite except the formal-only freeze.
 #
 # A suite is also skipped when the same inputs already passed it in this repository,
@@ -50,25 +52,30 @@ jobs:
       pull-requests: read
       actions: read
     outputs:
-      diffo: ${{ steps.filter.outputs.diffo }}
+      # A push only sees its own diff, so it must not skip a suite on that: a suite that failed
+      # would skip on the next push and turn main green. On pushes the suites below with a memo
+      # are all "changed" and skip only on a passing record; the others compare with the last
+      # commit that passed them.
+      diffo: ${{ github.event_name == 'push' || steps.filter.outputs.diffo }}
       fragment-hit: ${{ steps.fragment-memo.outputs.fragment-hit }}
       fragment-key: ${{ steps.fragment-memo.outputs.fragment-key }}
-      discipline: ${{ steps.filter.outputs.discipline }}
+      discipline: ${{ github.event_name == 'push' || steps.filter.outputs.discipline }}
       invocation-cover: ${{ steps.pathspecs.outputs.invocation-cover }}
-      lean: ${{ steps.filter.outputs.lean }}
+      lean: ${{ github.event_name == 'push' || steps.filter.outputs.lean }}
       lean-queue: ${{ steps.filter.outputs.lean-queue }}
       lean-queue-hit: ${{ steps.memo.outputs.lean-queue-hit }}
       lean-queue-key: ${{ steps.memo.outputs.lean-queue-key }}
-      parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
-      review: ${{ steps.filter.outputs.review }}
+      parser-roundtrip: ${{ github.event_name == 'push' || steps.filter.outputs.parser-roundtrip }}
+      review: ${{ github.event_name == 'push' || steps.filter.outputs.review }}
       spec-freeze: ${{ steps.freeze.outputs.changed }}
-      spock: ${{ steps.filter.outputs.spock }}
+      spec-freeze-passed: ${{ steps.passed.outputs.spec-freeze-passed }}
+      spock: ${{ github.event_name == 'push' || steps.filter.outputs.spock }}
       spock-perf: ${{ steps.pathspecs.outputs.spock-perf }}
-      spockir: ${{ steps.filter.outputs.spockir }}
-      surface: ${{ steps.filter.outputs.surface }}
-      tlc-certificates: ${{ steps.filter.outputs.tlc-certificates }}
-      verdicts: ${{ steps.filter.outputs.verdicts }}
-      tree-sitter: ${{ steps.filter.outputs.tree-sitter }}
+      spockir: ${{ github.event_name == 'push' || steps.filter.outputs.spockir }}
+      surface: ${{ github.event_name == 'push' || steps.filter.outputs.surface }}
+      tlc-certificates: ${{ github.event_name == 'push' || steps.filter.outputs.tlc-certificates }}
+      verdicts: ${{ github.event_name == 'push' || steps.filter.outputs.verdicts }}
+      tree-sitter: ${{ github.event_name == 'push' || steps.filter.outputs.tree-sitter }}
       diffo-hit: ${{ steps.memo.outputs.diffo-hit }}
       diffo-key: ${{ steps.memo.outputs.diffo-key }}
       discipline-hit: ${{ steps.memo.outputs.discipline-hit }}
@@ -133,11 +140,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Find the commits that last passed the suites without a memo (ci/memo.py)
+        id: passed
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/memo.py passed --suite invocation-cover --suite spec-freeze --suite spock-perf
       # The PR files API is bounded. Only a complete local comparison may skip the freeze.
+      # The freeze runs its recipes and scripts from BASE, so only the formal tree and, after
+      # a merge, the workflow itself are read from the head.
       - name: Compare the formal tree
         id: freeze
         env:
-          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || steps.passed.outputs.spec-freeze-passed || github.event.before }}
+          PASSED: ${{ steps.passed.outputs.spec-freeze-passed }}
           SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
@@ -154,18 +170,29 @@ jobs:
             start=$(git merge-base --all "$BASE" "$SOURCE")
             [[ "$start" =~ ^[0-9a-f]{40}$ ]]
           fi
-          if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- formal; then
-            echo 'changed=false' >> "$GITHUB_OUTPUT"
+          inputs=(formal)
+          [[ "$GITHUB_EVENT_NAME" != push ]] || inputs+=(.github/workflows/spec-freeze.yml)
+          unchanged() {
+            git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- \
+              "${inputs[@]}"
+          }
+          if unchanged; then
+            changed=false
           else
             test "$?" -eq 1
-            echo 'changed=true' >> "$GITHUB_OUTPUT"
+            changed=true
           fi
+          # On a push, BASE is the last commit that passed the freeze. None means run it.
+          [[ "$GITHUB_EVENT_NAME" != push || -n "${PASSED:-}" ]] || changed=true
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
       # dorny/paths-filter ORs patterns (predicate-quantifier: some), so `!` exclusions
       # cannot be expressed there. Compute suites with exclusions via git pathspecs.
       - name: Compare suites with git pathspec exclusions
         id: pathspecs
         env:
           BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          PASSED_invocation_cover: ${{ steps.passed.outputs.invocation-cover-passed }}
+          PASSED_spock_perf: ${{ steps.passed.outputs.spock-perf-passed }}
           SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
@@ -175,13 +202,18 @@ jobs:
             [[ "$start" =~ ^[0-9a-f]{40}$ ]]
           fi
           check_suite() {
-            local name="$1"
+            local name="$1" from="$start"
             shift
-            if [[ ! "$start" =~ ^[0-9a-f]{40}$ ]] || [[ "$start" == "0000000000000000000000000000000000000000" ]]; then
+            # A push compares with the last commit that passed the suite; none means run it.
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              local passed="PASSED_${name//-/_}"
+              from="${!passed:-}"
+            fi
+            if [[ ! "$from" =~ ^[0-9a-f]{40}$ ]] || [[ "$from" == "0000000000000000000000000000000000000000" ]]; then
               echo "${name}=true" >> "$GITHUB_OUTPUT"
               return
             fi
-            if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- "$@"; then
+            if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$from" "$SOURCE" -- "$@"; then
               echo "${name}=false" >> "$GITHUB_OUTPUT"
             else
               test "$?" -eq 1
@@ -525,6 +557,8 @@ jobs:
       contents: read
       packages: read
     uses: ./.github/workflows/spec-freeze.yml
+    with:
+      passed: ${{ needs.changes.outputs.spec-freeze-passed }}
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
@@ -549,7 +583,8 @@ jobs:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
   # Heavy 14-model benchmark (sharded 2x7): runs on pushes to main when spock-perf
-  # inputs changed (plus nightly.yml and workflow_dispatch), keeping merge_group fast.
+  # inputs changed since it last passed (plus nightly.yml and workflow_dispatch), keeping
+  # merge_group fast.
   # Decoupled from spock-bins so upstream and head build immediately in parallel.
   spock-perf:
     needs: changes
@@ -660,7 +695,7 @@ jobs:
   # (ci/memo.py). Not a need of `required`: a failed upload costs a rerun, never a merge.
   remember:
     if: always() && needs.changes.result == 'success'
-    needs: [changes, diffo, discipline, fragment, lean, lean-queue, parser-roundtrip, review, spock-rust-tests, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
+    needs: [changes, diffo, discipline, fragment, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
@@ -741,6 +776,24 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-verdicts-${{ needs.changes.outputs.verdicts-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: github.event_name == 'push' && needs.invocation-cover.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: passed-invocation-cover
+          path: memo.txt
+          retention-days: 90
+      - if: github.event_name == 'push' && needs.spec-freeze.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: passed-spec-freeze
+          path: memo.txt
+          retention-days: 90
+      - if: github.event_name == 'push' && needs.spock-perf.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: passed-spock-perf
           path: memo.txt
           retention-days: 90
 

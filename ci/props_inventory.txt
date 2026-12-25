@@ -5,11 +5,11 @@
 # Gaps (#163): antecedent non-vacuity where applicable and constrained machine closure
 # are unchecked even when a property is checked. Legacy effects are outside this run.
 # claim | requested | Lean checked refused unknown omitted | Rust checked refused unknown omitted | scope
-# C1 | 426 | 0 0 0 426 | 0 0 0 426 | safety (invariants, steps and laws)
+# C1 | 428 | 0 0 0 428 | 0 0 0 428 | safety (invariants, steps and laws)
 # C2 | 155 | 55 69 6 25 | 81 0 21 53 | all temporal requests, including shapes beyond weak fairness of next
 # C3 | 37 | 0 0 0 37 | 0 0 0 37 | all refinements
-# C4 | 618 | 55 69 6 488 | 81 0 21 516 | all corpus requests
-# C5 | 426 | 0 0 0 426 | 0 0 0 426 | lowering of safety requests (invariants, steps and laws)
+# C4 | 620 | 55 69 6 490 | 81 0 21 518 | all corpus requests
+# C5 | 428 | 0 0 0 428 | 0 0 0 428 | lowering of safety requests (invariants, steps and laws)
 # C6 | 5 | 0 0 0 5 | 0 0 0 5 | examples/effects
 # C7 | 1 | 0 1 0 0 | 0 0 1 0 | trace examples (sensor_trace and ewd998_chan trace)
 # C8 | 3 | 0 0 0 3 | 0 0 0 3 | pinned redb model
@@ -423,8 +423,10 @@ C1,C4,C5 | specs/majority.spock three_values bindings=d62e4d05d9f1c260bd4bf8a039
 C2,C4 | specs/mc_reachability.spock graph_7 bindings=f0d42818b895fa27d0d9cb529cf78aa30b0d8f8be5ed39c02dc333b28a5f725b | temporal State::live | omitted | omitted | antecedent
 C2,C4 | specs/mc_reachability.spock graph_7 bindings=f0d42818b895fa27d0d9cb529cf78aa30b0d8f8be5ed39c02dc333b28a5f725b | temporal State::termination | omitted | omitted | antecedent
 C1,C4,C5 | specs/missionaries_and_cannibals.spock three_each bindings=b455cf46fafeb06a3a6c41ad300786c7a4eeacf25c1d4bfb70d5b286b9c186fe | invariant State::solution | omitted | omitted | -
+C1,C4,C5 | specs/multi_paxos.spock mc bindings=f70a1812a23718c5711c11d1e29ae7a0c11d1b64e75b772072336bc3ebf76136 | invariant State::agreement | omitted | omitted | -
 C1,C4,C5 | specs/multi_paxos.spock mc bindings=f70a1812a23718c5711c11d1e29ae7a0c11d1b64e75b772072336bc3ebf76136 | invariant State::linearizable | omitted | omitted | -
 C1,C4,C5 | specs/multi_paxos.spock mc bindings=f70a1812a23718c5711c11d1e29ae7a0c11d1b64e75b772072336bc3ebf76136 | invariant State::type_ok | omitted | omitted | -
+C1,C4,C5 | specs/multi_paxos.spock small bindings=c2a9af0daef1815809552fdd39cfaecc1004a39c01210e6ef59982921ddadad5 | invariant State::agreement | omitted | omitted | -
 C1,C4,C5 | specs/multi_paxos.spock small bindings=c2a9af0daef1815809552fdd39cfaecc1004a39c01210e6ef59982921ddadad5 | invariant State::linearizable | omitted | omitted | -
 C1,C4,C5 | specs/multi_paxos.spock small bindings=c2a9af0daef1815809552fdd39cfaecc1004a39c01210e6ef59982921ddadad5 | invariant State::type_ok | omitted | omitted | -
 C1,C4,C5 | specs/nbacg_guer01.spock three bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | invariant State::agreement | omitted | omitted | -
