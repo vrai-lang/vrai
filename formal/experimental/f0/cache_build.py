@@ -7,14 +7,13 @@ keyed by (toolchain digest, flags, module, source_sha256, input files, transitiv
 dep keys) and fails closed on any digest, manifest, or symlink mismatch.
 
 Lean does not check the proofs in an .olean that it imports, so whoever writes an
-entry can fake a result. `Trust` says which entries a run may read.
+entry can fake a result. Reuse is feedback only, and `Trust` turns it off.
 """
 from __future__ import annotations
 
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from graphlib import TopologicalSorter
 from hashlib import sha256
 import json
@@ -41,10 +40,6 @@ KEY_RE = re.compile(r"[0-9a-f]{64}")
 WORD_RE = re.compile(r"[^\s\-/]+")
 # Linked or searched, but never loaded by `lean` when it checks a file.
 TOOLCHAIN_SKIP = {".a", ".ilean"}
-# The run whose entries count for a merge. `gh` checks these against the signed provenance.
-MERGE_REPO = "vrai-lang/vrai"
-MERGE_WORKFLOW = f"{MERGE_REPO}/.github/workflows/f0-proof-receipts.yml"
-MERGE_REF = "refs/heads/main"
 
 
 class CacheError(RuntimeError):
@@ -53,31 +48,21 @@ class CacheError(RuntimeError):
 
 @dataclass(frozen=True)
 class Trust:
-    """Which cache entries a run may read, and whether it writes any.
+    """Whether a run reuses cache entries.
 
-    lane:  read and write anything that is intact. Feedback only, never evidence for a merge.
-    merge: read only entries that a run on main vouches for. Write nothing.
-    fresh: read nothing, write everything. The nightly run on main.
-    off:   neither.
+    lane: read and write any entry that is intact. Feedback only, never evidence for a merge.
+    off:  neither.
     """
 
     mode: str
-    vouched: Mapping[str, str] = field(default_factory=dict)  # key to .olean SHA-256, for `merge`
 
     def __post_init__(self) -> None:
-        if self.mode not in ("lane", "merge", "fresh", "off"):
-            raise CacheError(f"unknown trust {self.mode!r}: use lane, merge, fresh or off")
+        if self.mode not in ("lane", "off"):
+            raise CacheError(f"unknown trust {self.mode!r}: use lane or off")
 
     @property
-    def reads(self) -> bool:
-        return self.mode in ("lane", "merge")
-
-    @property
-    def writes(self) -> bool:
-        return self.mode in ("lane", "fresh")
-
-    def admits(self, key: str, olean_sha256: str) -> bool:
-        return self.mode == "lane" or (self.mode == "merge" and self.vouched.get(key) == olean_sha256)
+    def reuses(self) -> bool:
+        return self.mode == "lane"
 
 
 LANE = Trust("lane")
@@ -383,7 +368,7 @@ def verify_cache_entry(
 ) -> str:
     """Verify a cached .olean entry fail-closed and return its verified olean SHA-256.
 
-    This shows that the entry is intact and has the right key. Who wrote it is for `Trust` to say.
+    This shows that the entry is intact and has the right key, not who wrote it.
     """
     ensure_no_symlinks(entry_dir)
     actual_files = {p.name for p in entry_dir.iterdir()}
@@ -430,20 +415,15 @@ def store_cache_entry(
     dep_keys: dict[str, str],
     inputs: dict[str, str] | None = None,
     cost: dict[str, float] | None = None,
-    same: bool = False,
 ) -> None:
-    """Atomically store a verified .olean entry in cache_dir/<key>.
-
-    With `same`, an entry that is already there must hold this very .olean: a fresh run vouches for
-    what it built, not for what it found.
-    """
+    """Atomically store a verified .olean entry in cache_dir/<key>."""
     cache_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     if cache_dir.is_symlink():
         raise CacheError(f"refusing symlink path: {cache_dir}")
     target = cache_dir / key
 
     def check_existing() -> None:
-        found = verify_cache_entry(
+        verify_cache_entry(
             target,
             expected_key=key,
             mod=mod,
@@ -453,8 +433,6 @@ def store_cache_entry(
             dep_keys=dep_keys,
             inputs=inputs,
         )
-        if same and found != olean_sha256:
-            raise CacheError(f"{mod}: the entry at {target} is not what this run built")
 
     if target.exists():
         check_existing()
@@ -522,7 +500,6 @@ class BuildSummary:
     elapsed_s: float
     seal_path: Path
     sums_path: Path
-    refused: int = 0
 
 
 def import_closure(modules: dict[str, Path], goals: list[str]) -> dict[str, Path]:
@@ -580,7 +557,7 @@ def build_layer(
     if not use_cache or cache_dir is None:
         trust = Trust("off")
     lean_bin = resolve_lean(str(lean) if lean else None)
-    lean_sha = toolchain_sha256(lean_bin, cache_dir if trust.mode == "lane" else None)
+    lean_sha = toolchain_sha256(lean_bin, cache_dir if trust.reuses else None)
     flags = module_flags(memory_mb, stack_kb, warning_as_error)
     modules = resolve_layer(layer, extra=extra, extra_dirs=extra_dirs, f0_root=f0_root)
     if goals is not None:
@@ -604,20 +581,19 @@ def build_layer(
     source_digests, keys, dep_key_maps = module_keys(staged, lean_sha, flags)
     deps = {mod: list(needs) for mod, needs in dep_key_maps.items()}
 
-    if trust.reads or trust.writes:
+    if trust.reuses:
         cache_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
         ensure_no_symlinks(cache_dir)
 
     results: dict[str, dict[str, object]] = {}
     hits = 0
     misses = 0
-    refused: list[str] = []
 
     def process_module(mod: str) -> tuple[str, bool, str]:
         key = keys[mod]
         olean_dest = lib_dir / f"{mod}.olean"
         olean_dest.parent.mkdir(parents=True, exist_ok=True)
-        if trust.reads:
+        if trust.reuses:
             entry = cache_dir / key
             if entry.exists() or entry.is_symlink():
                 olean_sha = verify_cache_entry(
@@ -629,12 +605,10 @@ def build_layer(
                     source_sha256=source_digests[mod],
                     dep_keys=dep_key_maps[mod],
                 )
-                if trust.admits(key, olean_sha):
-                    shutil.copyfile(entry / "module.olean", olean_dest)
-                    if sha256_file(olean_dest) != olean_sha:
-                        raise CacheError(f"copied olean verification failed for {mod}")
-                    return mod, True, olean_sha
-                refused.append(mod)
+                shutil.copyfile(entry / "module.olean", olean_dest)
+                if sha256_file(olean_dest) != olean_sha:
+                    raise CacheError(f"copied olean verification failed for {mod}")
+                return mod, True, olean_sha
         log_file = logs_dir / f"{mod.replace('/', '_')}.log"
         run_lean(
             lean=lean_bin,
@@ -646,7 +620,7 @@ def build_layer(
             log_file=log_file,
         )
         olean_sha = sha256_file(olean_dest)
-        if trust.writes:
+        if trust.reuses:
             store_cache_entry(
                 cache_dir,
                 key=key,
@@ -658,7 +632,6 @@ def build_layer(
                 olean_path=olean_dest,
                 olean_sha256=olean_sha,
                 dep_keys=dep_key_maps[mod],
-                same=trust.mode == "fresh",
             )
         return mod, False, olean_sha
 
@@ -721,7 +694,7 @@ def build_layer(
     if verbose:
         print(
             f"Built layer={layer} total={len(modules)} hits={hits} misses={misses} "
-            f"refused={len(refused)} trust={trust.mode} elapsed={elapsed:.2f}s out={out}",
+            f"trust={trust.mode} elapsed={elapsed:.2f}s out={out}",
             flush=True,
         )
     return BuildSummary(
@@ -733,7 +706,6 @@ def build_layer(
         elapsed_s=elapsed,
         seal_path=seal_path,
         sums_path=sums_path,
-        refused=len(refused),
     )
 
 
@@ -791,76 +763,19 @@ def verify_out(out: Path) -> dict:
     return seal
 
 
-def sealed_keys(out: Path, lean_sha256: str, trust: Trust) -> dict[str, str]:
+def sealed_keys(out: Path, lean_sha256: str) -> dict[str, str]:
     """The key of every module of a built library, computed again from its sources.
 
-    A library of another compiler is refused, and for `merge` and `fresh` so is one that was built with
-    entries that such a run may not read.
+    A library of another compiler is refused.
     """
     seal = verify_out(out)
     if seal.get("lean_sha256") != lean_sha256:
         raise CacheError(f"{out} was built by another compiler")
-    allowed = {"merge": ("merge", "fresh"), "fresh": ("fresh",)}.get(trust.mode)
-    if allowed is not None and seal.get("trust") not in allowed:
-        raise CacheError(f"{out} was built with trust {seal.get('trust')!r}, which does not do for {trust.mode}")
     texts = {mod: out / "src" / f"{mod}.lean" for mod in seal["modules"]}
     _, keys, _ = module_keys(texts, lean_sha256, seal["flags"])
     if keys != {mod: info["key"] for mod, info in seal["modules"].items()}:
         raise CacheError(f"the keys in the seal of {out} are not those of its sources")
     return keys
-
-
-def write_manifest(cache_dir: Path, path: Path) -> int:
-    """List every entry of a cache with the digest of its .olean, for a run on main to sign."""
-    ensure_no_symlinks(cache_dir)
-    entries = {}
-    for entry in sorted(p for p in cache_dir.iterdir() if KEY_RE.fullmatch(p.name)):
-        meta = json.loads((entry / "meta.json").read_text())
-        facts = dict(mod=meta["module"], lean_sha256=meta["lean_sha256"], flags=meta["flags"],
-                     source_sha256=meta["source_sha256"], dep_keys=meta["deps"], inputs=meta["inputs"])
-        if compute_module_key(**facts) != entry.name:
-            raise CacheError(f"{entry} is not the key of what it holds")
-        entries[entry.name] = verify_cache_entry(entry, expected_key=entry.name, **facts)
-    path.write_text(json.dumps({"schema": CACHE_SCHEMA, "entries": entries}, sort_keys=True, indent=1) + "\n")
-    return len(entries)
-
-
-def attested_by_main(path: Path) -> None:
-    """Raise unless GitHub's signed provenance says that the receipts workflow made this file on main."""
-    command = ["gh", "attestation", "verify", str(path), "--repo", MERGE_REPO, "--signer-workflow", MERGE_WORKFLOW,
-               "--source-ref", MERGE_REF, "--deny-self-hosted-runners"]
-    try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise CacheError(f"cannot check who wrote {path.name}: {exc}") from exc
-    if done.returncode != 0:
-        raise CacheError(f"{path.name} has no provenance from {MERGE_WORKFLOW} on {MERGE_REF}: "
-                         f"{done.stderr.strip()[-600:]}")
-
-
-def merge_trust(manifest: Path, attested: Callable[[Path], None] = attested_by_main) -> Trust:
-    """Trust the entries of a manifest that a run on main signed, and no others."""
-    text = manifest.read_bytes()
-    with tempfile.TemporaryDirectory(prefix="vrai-f0-manifest-") as tmp:
-        checked = Path(tmp) / "manifest.json"  # what is checked is what is read
-        checked.write_bytes(text)
-        attested(checked)
-    found = json.loads(text)
-    if found.get("schema") != CACHE_SCHEMA:
-        raise CacheError(f"unsupported manifest schema: {found.get('schema')}")
-    entries = found["entries"]
-    if not all(KEY_RE.fullmatch(k) and KEY_RE.fullmatch(v) for k, v in entries.items()):
-        raise CacheError("malformed manifest")
-    return Trust("merge", entries)
-
-
-def named_trust(mode: str, manifest: str | Path | None) -> Trust:
-    """The trust that a command line or the environment asks for."""
-    if mode != "merge":
-        return Trust(mode)
-    if not manifest:
-        raise CacheError("trust merge needs the manifest of a run on main")
-    return merge_trust(Path(manifest))
 
 
 def _check_ident(value: str, label: str) -> str:
@@ -996,12 +911,8 @@ def audit_theorem(
     use_cache: bool = True,
     memory_mb: int = 4096,
     stack_kb: int = 65536,
-    trust: Trust = LANE,
 ) -> str:
-    """Run a fail-closed B0V1Inventory + axiom + dependency audit against a compiled lib.
-
-    Nobody vouches for a cached audit, so only `lane` reads or writes one.
-    """
+    """Run a fail-closed B0V1Inventory + axiom + dependency audit against a compiled lib."""
     ensure_no_symlinks(lib)
     if not (lib / "B0V1Inventory.olean").is_file():
         raise CacheError(f"B0V1Inventory.olean missing in {lib}")
@@ -1046,7 +957,7 @@ run_cmd runAudit
 
     audit_key: str | None = None
     audit_cache_file: Path | None = None
-    if use_cache and cache_dir is not None and trust.mode == "lane":
+    if use_cache and cache_dir is not None:
         ensure_no_symlinks(cache_dir)
         audit_key = compute_audit_key(
             lean_sha256=toolchain_sha256(lean_bin, cache_dir),
@@ -1123,9 +1034,6 @@ def main(argv: list[str] | None = None) -> int:
     p_build.add_argument("--no-lane", action="store_true", help="Ignore VRAI_LANE_LEAN and invoke stock Lean directly.")
     p_build.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR, help="Shared .olean cache directory.")
     p_build.add_argument("--no-cache", action="store_true", help="Disable reading/writing the shared cache.")
-    p_build.add_argument("--trust", default="lane", choices=("lane", "merge", "fresh", "off"),
-                         help="Which cache entries may be read. merge needs --manifest.")
-    p_build.add_argument("--manifest", type=Path, default=None, help="Signed manifest of the receipts run on main.")
     p_build.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1))
     p_build.add_argument("--memory", type=int, default=4096, help="Lean -M limit in MiB.")
     p_build.add_argument("--stack", type=int, default=65536, help="Lean -s stack size in KiB.")
@@ -1135,10 +1043,6 @@ def main(argv: list[str] | None = None) -> int:
 
     p_verify = sub.add_parser("verify", help="Verify SHA256SUMS and seal.json in a built output directory.")
     p_verify.add_argument("out", type=Path)
-
-    p_manifest = sub.add_parser("manifest", help="Verify every cache entry and list its .olean digest, to be signed on main.")
-    p_manifest.add_argument("--cache-dir", type=Path, required=True)
-    p_manifest.add_argument("--out", type=Path, required=True)
 
     p_audit = sub.add_parser("audit", help="Run a fail-closed B0V1Inventory + axiom audit on a theorem.")
     p_audit.add_argument("--lib", required=True, type=Path, help="Directory containing compiled .olean files.")
@@ -1152,9 +1056,6 @@ def main(argv: list[str] | None = None) -> int:
     p_audit.add_argument("--no-lane", action="store_true")
     p_audit.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
     p_audit.add_argument("--no-cache", action="store_true")
-    p_audit.add_argument("--trust", default="lane", choices=("lane", "merge", "fresh", "off"),
-                         help="Which cache entries may be read. merge needs --manifest.")
-    p_audit.add_argument("--manifest", type=Path, default=None, help="Signed manifest of the receipts run on main.")
     p_audit.add_argument("--memory", type=int, default=4096)
     p_audit.add_argument("--stack", type=int, default=65536)
 
@@ -1244,7 +1145,6 @@ def main(argv: list[str] | None = None) -> int:
                 lane=lane,
                 cache_dir=args.cache_dir.resolve(),
                 use_cache=not args.no_cache,
-                trust=named_trust(args.trust, args.manifest),
                 workers=args.workers,
                 memory_mb=args.memory,
                 stack_kb=args.stack,
@@ -1252,10 +1152,6 @@ def main(argv: list[str] | None = None) -> int:
                 extra_dirs=args.extra_dir,
                 verbose=not args.quiet,
             )
-            return 0
-        if args.cmd == "manifest":
-            count = write_manifest(args.cache_dir.resolve(), args.out)
-            print(f"{count} entries in {args.out}")
             return 0
         if args.cmd == "verify":
             seal = verify_out(args.out.resolve())
@@ -1316,7 +1212,6 @@ def main(argv: list[str] | None = None) -> int:
                 lane=lane,
                 cache_dir=args.cache_dir.resolve(),
                 use_cache=not args.no_cache,
-                trust=named_trust(args.trust, args.manifest),
                 memory_mb=args.memory,
                 stack_kb=args.stack,
             )

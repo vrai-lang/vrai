@@ -13,8 +13,7 @@ JOBS is the number of processes for the pieces of one model, of which only as ma
 the memory of the machine at the cap (slots.py). With SAMPLE=n only n pieces of each run are
 checked, the time of the rest is projected, and nothing is proved.
 
-A piece with a receipt is not proved again (`receipts.py`, which also says what RECEIPTS=lane, merge, fresh and off
-mean). The audit always runs. `cpu_s` and `peak_mb` are what the proof cost when each piece was checked, by this run
+A piece with a receipt is not proved again (`receipts.py`, which also says what RECEIPTS=lane and off mean). The audit always runs. `cpu_s` and `peak_mb` are what the proof cost when each piece was checked, by this run
 or an earlier one. `receipts.tsv` beside the proof says which, and the last line how much this run spent.
 """
 import contextlib

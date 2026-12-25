@@ -187,10 +187,6 @@ cache-build-guarded out lane layer="canonical" workers="4" *args="":
 cache-verify out:
     python3 -B cache_build.py verify {{quote(out)}}
 
-# List every entry of a cache with its digest, for the run on main to sign. `RECEIPTS=merge` reads that list.
-cache-manifest cache out:
-    python3 -B cache_build.py manifest --cache-dir {{quote(cache)}} --out {{quote(out)}}
-
 cache-audit lib mod root *args="":
     python3 -B cache_build.py audit --lib {{quote(lib)}} --import {{quote(mod)}} --root {{quote(root)}} {{args}}
 

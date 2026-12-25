@@ -216,21 +216,10 @@ module in the shared cache. Its key has the text of the module, the flags, the w
 and the keys of its imports, down to the sources of the checker. Lean runs in a directory with only those files, so an
 input that the key leaves out is an error. The certificate is searched for, `Data` is compiled and the audit runs every time.
 
-A receipt is worth what its writer is worth, because Lean does not check an imported `.olean` again.
-`RECEIPTS` says which count, for `just build` and the `prove` recipes:
-
-| `RECEIPTS` | Reads | Writes | For |
-|---|---|---|---|
-| `lane` | any that is intact | yes | Feedback. The default outside CI. **No evidence for a merge** |
-| `merge` | those that a run on main signed for | no | Merges |
-| `fresh` | none | yes | The nightly run on main |
-| `off` | none | no | The default in CI |
-
-`.github/workflows/f0-proof-receipts.yml` proves every target with `fresh` each night and signs the list of what it
-wrote. To use it, download the artifact `f0-receipts` of such a run to `DIR` and set `RECEIPTS=merge`,
-`RECEIPTS_MANIFEST=DIR/manifest.json` and `VRAI_F0_OLEAN_CACHE=DIR/cache`. `gh attestation verify` must then find that this
-workflow made the list on `refs/heads/main`. A receipt that is not on it is refused, by name, and its piece is proved.
-Receipts are for one platform, because the toolchains differ.
+A receipt is worth what its writer is worth, because Lean does not check an imported `.olean` again. So reuse is
+feedback and **no evidence for a merge**. `RECEIPTS` says whether `just build` and the `prove` recipes reuse:
+`lane`, the default outside CI, takes any receipt that is intact and writes new ones. `off`, the default in CI,
+reads and writes none.
 
 `cpu_s` and `peak_mb` in `results.tsv` are what the proof cost when its pieces were checked. A group that reached the
 memory limit adds its time and not its peak. `receipts.tsv` beside a proof

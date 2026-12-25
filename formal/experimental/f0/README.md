@@ -75,9 +75,9 @@ cold builds of shared F0 Lean layers across worktrees without weakening integrit
   in parallel topological order, and writes `SHA256SUMS` + `seal.json`.
   The toolchain digest covers the launcher, its shared libraries and every module of the toolchain,
   because `bin/lean` alone does not change when the kernel does.
-* `--trust lane|merge|fresh|off` says which entries may be read. Lean does not check an imported
-  `.olean` again, so an entry is worth what its writer is worth. The default, `lane`, takes any that is
-  intact and is no evidence for a merge. [The receipts](frontend/v11_sym/README.md#receipts) explain the others.
+* Lean does not check an imported `.olean` again, so an entry is worth what its writer is worth. A reused
+  entry is intact and is no evidence for a merge; `--no-cache` reuses none. See
+  [the receipts](frontend/v11_sym/README.md#receipts).
 * `just cache-build-guarded <out> <lane_lean.py> [layer] [workers]` runs every
   cache-miss Lean compilation through `lane_lean.py` while still reusing and
   populating verified `.olean` entries.
