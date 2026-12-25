@@ -74,7 +74,7 @@ class Summary(unittest.TestCase):
             found.mkdir()
             if result is not None:
                 one = dict(entry=self.key[0], model=self.key[1], ms=5, cpu_s=1.0, peak_mb=100,
-                           ordinary="not asked", commit=HEAD, result=result)
+                           ordinary="not asked", commit=HEAD, policy=hosted.POLICY, result=result)
                 (found / "row-0-0.json").write_text(json.dumps(one | more))
             with contextlib.redirect_stdout(io.StringIO()):
                 code = hosted.summary(self.run, found, Path(tmp) / "out")
@@ -117,6 +117,22 @@ class Summary(unittest.TestCase):
         self.assertIn("their 120: 1.", text)
         self.assertIn(f"- {hosted.named(self.key)}: {near + 1} CPU s, unverified", text)
         self.assertIn("their 120: 0.", self.held(refused, attempts=[line | dict(discovery_cpu_s=near)])[1])
+
+    def test_a_row_of_another_policy_fails(self) -> None:
+        refused = dict(status="unverified", reason="resource limit")
+        code, text = self.held(refused, policy="0" * 64)
+        self.assertEqual(code, 1)
+        self.assertIn("a row of another policy", text)
+        self.assertIn(f"Policy of the proposer {hosted.POLICY}.", text)
+
+    def test_only_a_full_proof_by_induction_from_the_proposer_is_a_candidate(self) -> None:
+        full = dict(status="verified-full", engine="induction", receipt=dict(invariants="proposed"))
+        self.assertTrue(hosted.candidate(dict(result=full)))
+        for other in [dict(status="verified-full-constrained"), dict(status="verified-projected"),
+                      dict(engine="finite"), dict(receipt=dict(invariants="declared")), dict(receipt={})]:
+            with self.subTest(other=other):
+                self.assertFalse(hosted.candidate(dict(result=full | other)))
+        self.assertFalse(hosted.candidate(dict(error="no result")))
 
     def test_a_reason_of_several_lines_stays_in_its_row_of_the_table(self) -> None:
         _, text = self.held(dict(status="unverified", reason="a fact is lost\r\n  at | x\nand\rmore"),
@@ -184,7 +200,7 @@ class Optimized(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "row-0-0.json").write_text(json.dumps(dict(
                 entry=key[0], model=key[1], ms=5, cpu_s=1.0, peak_mb=100, ordinary="agrees", commit=HEAD,
-                result=result)))
+                policy=hosted.POLICY, result=result)))
             return subprocess.run(
                 [sys.executable, "-B", hosted.HERE / "hosted.py", "summary", tmp, Path(tmp) / "out"],
                 env=dict(os.environ, RUN=f"baseline {hosted.named(key)}", PYTHONOPTIMIZE=optimize),
