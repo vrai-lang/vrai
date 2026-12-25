@@ -22,7 +22,8 @@ DECIDES = ("auto/policy.py", "auto/propose.py", "auto/syntax.py", "auto/laws.py"
 
 @dataclass(frozen=True)
 class Policy:
-    # Splitting. A part of the state with at most `few` values is listed, and one that has no other term with up to `most`.
+    # Splitting. A part of the state that is no number has its values listed. A number with at most `few` values, or as many as
+    # another part has to list, may have them listed too, but only where no proof is found without that.
     few: int = 8
     most: int = 128
     room: int = 8  # the longest sequence of a kept state
@@ -69,25 +70,50 @@ def digest() -> str:
 DIGEST = digest()
 
 
-def splits(shape: dict[str, Any], sample: dict[str, int], p: Policy = POLICY) -> list[dict[str, int]]:
-    """The options of the writer that a state of this shape gets, in the order in which they are tried.
+@dataclass(frozen=True)
+class Parts:
+    """What `request parts` says of the numbers in a state: for each that has a range how many values it has, and whether its range is
+    also that of a part whose values are fixed one by one, such as the keys of a map. And whether a step draws an integer."""
 
-    `shape` is what `request read` says of the type, and `sample` has the longest sequence and the greatest integer in one. A
-    range is a linear term or, if it is short, a list of values. Lists come first where a range is a key, because an entry is
-    found by its key, and last where all ranges are quantities. The starts are never listed. An integer that an operator without
-    a rule reads is never taken value by value (`Move.pin`): such a request stays open."""
-    listed = max(p.few, shape["listed"])
-    common = dict(cap=listed, marks=p.marks, guards=p.guards, own=p.own, limit=p.limit, piece=p.piece, sets=1)
+    numbers: tuple[tuple[int, bool], ...]
+    drawn: bool
+
+
+def layout(shape: dict[str, Any], sample: dict[str, int], p: Policy = POLICY) -> dict[str, int]:
+    """The options of the writer that a state of this shape gets, whatever is done with its numbers.
+
+    `shape` is what `request read` says of the type, and `sample` has the longest sequence and the greatest integer in one. The
+    starts are never listed. An integer that an operator without a rule reads is never taken value by value (`Move.pin`): such a
+    request stays open."""
+    common = dict(cap=max(p.few, shape["listed"]), span=1, marks=p.marks, guards=p.guards, own=p.own, limit=p.limit, piece=p.piece, sets=1)
     if shape["sequences"]:
         common["seq"] = min(p.room, max(1, sample["length"]))
     if shape["integers"]:
         common["ints"] = max(1, sample["greatest"])
-    lists, lines = {**common, "span": listed}, {**common, "span": 2}
-    if shape["range"] <= 2:
-        return [lists]
-    if shape["range"] > listed:
-        return [lines]
-    return [lists, lines] if shape["keyed"] else [lines, lists]
+    return common
+
+
+def splits(common: dict[str, int], parts: Parts) -> list[dict[str, int]]:
+    """The ways to treat numbers, in the order in which they are tried.
+
+    1. No number is split into its values. Each is a term with two bounds, and an integer that a step draws is one too. What a proof
+       asks of them is what the source compares.
+    2. The values are listed of those numbers whose range is that of a key, or of another part that is listed. Such a part is
+       found or stored by its value, and a comparison says nothing about that.
+    3. The values of all numbers are listed, if there are few, and drawn integers are taken one by one.
+
+    A way that comes to the same as the one before it is left out."""
+    small = [i for i, (size, _) in enumerate(parts.numbers) if 1 < size <= common["cap"]]
+    whole = {**common, "single": 0, "drawn": 1}
+    ways = [whole, {**whole, "single": sum(1 << i for i in small if parts.numbers[i][1])},
+            {**whole, "single": sum(1 << i for i in small), "drawn": int(not parts.drawn)}]
+    return [way for i, way in enumerate(ways) if way not in ways[:i]]
+
+
+def fewer(way: dict[str, int], parts: Parts) -> list[tuple[str, dict[str, int]]]:
+    """What a way lists, one after the other, and the way without that."""
+    kept = [(str(i), {**way, "single": way["single"] & ~(1 << i)}) for i in range(len(parts.numbers)) if way["single"] >> i & 1]
+    return kept + ([] if way["drawn"] or not parts.drawn else [("drawn", {**way, "drawn": 1})])
 
 
 def words(options: dict[str, int]) -> list[str]:

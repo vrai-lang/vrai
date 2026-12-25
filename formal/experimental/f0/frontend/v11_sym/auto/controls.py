@@ -103,7 +103,7 @@ def keyed(b: Bench) -> None:
     honest = propose.splits
 
     def cheat(auto: list[str]) -> Any:
-        return lambda shape, sample, policy: [{**x, "guards": 7} if "six" in auto else x for x in honest(shape, sample, policy)]
+        return lambda common, parts: [{**x, "guards": 7} if "six" in auto else x for x in honest(common, parts)]
 
     def strategy(at: str, model: str, text: str) -> dict[str, Any]:
         with mock.patch.object(propose, "splits", cheat([model])):

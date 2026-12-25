@@ -12,6 +12,7 @@ no name decides anything: names are only written down so that the claim and the 
 | Command | What it says |
 |---|---|
 | `read` | the settings that a claim leaves out, the parts that a symbolic proof can cover, and the shape of the state |
+| `parts` | the numbers of the state that have a range, and whether a step draws an integer from a domain |
 | `numbers` | the integers that `init`, `next` and the invariants reach |
 | `sample` | a bounded number of states that runs of the source reach |
 | `judge` | for each invariant of a hint the first of these states on which it does not hold |
@@ -81,6 +82,17 @@ structure Numbers where
   funcs : List Nat := []
   acts : List Nat := []
   ints : List Int := []
+  /-- An action takes an integer from a domain. -/
+  drawn : Bool := false
+
+/-- An expression makes a list of integers: a range, or one that is written down. -/
+partial def manyInts : Core → Bool
+  | .op (.range _) _ => true
+  | .lit (.list vs) => vs.length > 1 && vs.all isInt
+  | .op _ es => es.any manyInts
+  | .ite _ a b => manyInts a || manyInts b
+  | .let_ a b => manyInts a || manyInts b
+  | _ => false
 
 mutual
 partial def inCore (p : Prog) : Core → StateM Numbers Unit
@@ -99,7 +111,11 @@ partial def inCore (p : Prog) : Core → StateM Numbers Unit
   | .var _ | .unused => pure ()
 partial def inAct (p : Prog) : Act → StateM Numbers Unit
   | .ret e => inCore p e
-  | .require e a | .let_ e a | .any e a => do inCore p e; inAct p a
+  | .require e a | .let_ e a => do inCore p e; inAct p a
+  | .any e a => do
+    if manyInts e then modify fun s => { s with drawn := true }
+    inCore p e
+    inAct p a
   | .ite e a b => do inCore p e; inAct p a; inAct p b
   | .arms as => as.forM (inAct p)
   | .call f es => do
@@ -288,6 +304,21 @@ def saidNumbers (graph model out : String) : IO Unit := do
   let g ← graphFile graph
   Probe.save out (.arr ((numbers (← stubOf g model) (Loads.initOf g model)).map fun z => Json.num (.fromInt z)).toArray)
 
+/-- What the skeleton of the state has to decide for each number with a range, in the order of the bits of `single`: how many
+values it has, and whether its range is also that of a part whose values are fixed one by one, such as the keys of a map. -/
+def parts (graph model out : String) (options : List String) : IO Unit := do
+  let opts ← Probe.orThrow (options.foldlM Options.read {})
+  let g ← graphFile graph
+  let c ← stubOf g model
+  let some init := Loads.initOf g model | throw (.userError "no init")
+  let (_, v) ← firstStart c init (opts.sets > 0)
+  let (_, sk) ← Probe.orThrow do
+    let (env, t) ← stateType g model
+    (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {}
+  let ((), s) := (inAct c.base.prog (.call c.base.next [])).run {}
+  let numbers := sk.numbers.map fun (_, a, b) => Json.arr #[.num (.fromInt (b - a + 1)), .bool (sk.fixed.contains (a, b))]
+  Probe.save out (.mkObj [("numbers", .arr numbers), ("drawn", .bool s.drawn)])
+
 /-- States that runs of the source reach. -/
 def sample (graph model out : String) (limit broad walks seed steps : Nat) : IO Unit := do
   let g ← graphFile graph
@@ -314,9 +345,10 @@ def main (args : List String) : IO UInt32 := do
     Probe.save out (← Probe.orThrow (read (← graphFile graph) model most.toNat!))
   | ["sample", graph, model, out, limit, broad, walks, seed, steps] =>
     sample graph model out limit.toNat! broad.toNat! walks.toNat! seed.toNat! steps.toNat!
+  | "parts" :: graph :: model :: out :: options => parts graph model out options
   | ["numbers", graph, model, out] => saidNumbers graph model out
   | ["judge", hintGraph, hintModel, states] => judge hintGraph hintModel states
-  | _ => throw (.userError "usage: read | numbers | sample | judge")
+  | _ => throw (.userError "usage: read | parts | numbers | sample | judge")
   return 0
 
 end F0.V11.Sym.Make.Request
