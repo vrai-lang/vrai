@@ -16,6 +16,77 @@ pub use emit::{EmitOptions as MigrateOptions, EmitOutput as MigrateResult};
 pub use infer::{Diagnostic, TypeEnv};
 pub use quint::{migrate_quint_file, migrate_quint_str};
 
+/// What a name means once the `.cfg` is read, decided here and nowhere else. TLC reads an assigned
+/// operator as its value or its replacement wherever the module says it, so the old definition is
+/// gone before any later pass can unfold it.
+fn apply_cfg_to_definitions(module: &mut ast::TlaModule, cfg: &TlcConfig) -> Result<(), String> {
+    // A module-scoped assignment (`S <-[M] T`) is left to the passes that read it.
+    for assign in cfg.constants.iter().filter(|a| a.module.is_none()) {
+        match &assign.kind {
+            // The operator is now the constant of that value. A model value given to
+            // `CHOOSE v : v \notin S` keeps the definition, which is what says it lies outside `S`.
+            cfg::AssignKind::Value(value) => module.defs.retain(|d| {
+                d.name != assign.name
+                    || !d.params.is_empty()
+                    || matches!(value, cfg::CfgVal::ModelValue(_))
+                        && matches!(d.body.kind, ast::ExprKind::Choose { .. })
+            }),
+            cfg::AssignKind::Override(target) => {
+                let Some(at) = module.defs.iter().position(|d| d.name == assign.name) else {
+                    continue;
+                };
+                if reaches(module, target, &assign.name) {
+                    return Err(format!(
+                        "`.cfg` replaces `{}` by `{target}`, which is written in terms of `{}`",
+                        assign.name, assign.name
+                    ));
+                }
+                let arity = module.defs[at].params.len();
+                let replacement =
+                    module.defs.iter().find(|d| d.name == *target && d.params.len() == arity);
+                if let Some(replacement) = replacement.cloned() {
+                    let def = &mut module.defs[at];
+                    def.params = replacement.params;
+                    def.body = replacement.body;
+                    def.is_recursive = replacement.is_recursive;
+                } else if arity == 0 {
+                    // A constant, or a set TLA+ builds in.
+                    module.defs[at].body.kind = match target.as_str() {
+                        "Nat" => ast::ExprKind::NatSet,
+                        "Int" => ast::ExprKind::IntSet,
+                        "BOOLEAN" => ast::ExprKind::BoolSet,
+                        "STRING" => ast::ExprKind::StrSet,
+                        _ => ast::ExprKind::Ident(target.clone()),
+                    };
+                } else {
+                    return Err(format!(
+                        "`.cfg` replaces `{}` by `{target}`, which is not an operator of {arity} arguments",
+                        assign.name
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether the definition of `from`, or of an operator it uses, mentions `name`.
+fn reaches(module: &ast::TlaModule, from: &str, name: &str) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut pending = vec![from.to_string()];
+    while let Some(current) = pending.pop() {
+        for def in module.defs.iter().filter(|d| d.name == current) {
+            let mut refs = std::collections::HashSet::new();
+            action::free_idents(&def.body, &mut refs);
+            if refs.contains(name) {
+                return true;
+            }
+            pending.extend(refs.into_iter().filter(|r| seen.insert(r.clone())));
+        }
+    }
+    false
+}
+
 /// Migrate a single in-memory TLA+ source string and optional `.cfg` string into idiomatic Spock.
 pub fn migrate_str(
     tla_src: &str,
@@ -27,6 +98,7 @@ pub fn migrate_str(
         Some(s) => cfg::parse_cfg(s)?,
         None => TlcConfig::default(),
     };
+    apply_cfg_to_definitions(&mut module, &cfg)?;
     parse::inline_primed_arg_calls(&mut module, &cfg);
     let env = infer::infer_module(&module, &cfg);
     Ok(emit::emit_spock(&module, &cfg, &env, opts))
@@ -59,6 +131,7 @@ pub fn migrate_file(
         TlcConfig::default()
     };
 
+    apply_cfg_to_definitions(&mut merged, &cfg)?;
     parse::inline_primed_arg_calls(&mut merged, &cfg);
 
     let mut effective_opts = opts.clone();

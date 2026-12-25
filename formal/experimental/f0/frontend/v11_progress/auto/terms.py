@@ -139,7 +139,7 @@ class Terms:
         same = lambda x: shape(x) == shape(was)
         if k == "Binary" and v["op"] == "Sub" and same(v["lhs"]):
             self.add(s.size(was) if head == "Set" else was)
-        elif k == "Binary" and v["op"] == "BitOr" and same(v["lhs"]) and head == "Set":
+        elif k == "Binary" and v["op"] == "Union" and same(v["lhs"]) and head == "Set":
             self.add(s.two("Sub", s.size(s.chosen(self.key, {"Type": args[0]}, None)), s.size(was)))
         elif k == "Method" and v["method"]["text"] == "update" and same(v["receiver"]) and head == "Map" and len(v["args"]) == 2:
             value = v["args"][1]["value"]

@@ -1,0 +1,52 @@
+// A guard picks between an arm and the ones after it. An or-pattern tries its guard once, on
+// the first alternative that matches, and takes the body with that alternative's bindings.
+type Input = Value(Int) | Other(Int) | Empty;
+
+struct State {
+    n: Int,
+}
+
+impl State {
+    action init() -> State {
+        any n in 0..=4 {
+            State { n }
+        }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn guarded(self) -> Bool {
+        let got = match Value(self.n) {
+            Value(x) if x > 2 => 1,
+            _ => 0,
+        };
+        got == if self.n > 2 { 1 } else { 0 }
+    }
+
+    // `x` is 2 under either alternative at 1 and 2, and neither holds elsewhere.
+    fn alternatives(self) -> Bool {
+        let got = match (self.n, 2) {
+            (1, x) | (x, 2) if x == 2 => x + 10,
+            _ => 0,
+        };
+        got == if self.n == 1 || self.n == 2 { 12 } else { 0 }
+    }
+
+    fn bodies(self) -> Bool {
+        let input = if self.n > 2 { Value(self.n) } else { Other(self.n) };
+        let got = match input {
+            Value(x) | Other(x) if x > 0 => x,
+            _ => 0,
+        };
+        got == self.n
+    }
+}
+
+model arms {
+    init = State::init;
+    next = State::next;
+    invariants = [State::guarded, State::alternatives, State::bodies];
+    deadlock = false;
+}

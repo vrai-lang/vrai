@@ -21,15 +21,15 @@ spock/specs/cat.spock	odd_boxes	ready	eventually	-
 spock/specs/cat.spock	even_boxes	ready	eventually	-
 spock/specs/cf1s_folklore.spock	four_procs	out	premise => eventually	another property of the request has no rule: premise => always
 spock/specs/chang_roberts.spock	three	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
-spock/specs/coffee_can.spock	hundred_beans	steps	eventually, premise => eventually	check.py has no route for step properties, the theorem takes them
-spock/specs/coffee_can.spock	thousand_beans	steps	eventually, premise => eventually	check.py has no route for step properties, the theorem takes them
-spock/specs/coffee_can.spock	three_thousand_beans	steps	eventually, premise => eventually	check.py has no route for step properties, the theorem takes them
+spock/specs/coffee_can.spock	hundred_beans	ready	eventually, premise => eventually	-
+spock/specs/coffee_can.spock	thousand_beans	ready	eventually, premise => eventually	-
+spock/specs/coffee_can.spock	three_thousand_beans	ready	eventually, premise => eventually	-
 spock/specs/consensus.spock	live	ready	eventually	-
 spock/specs/crdt.spock	mc	out	by hand	constraints
-spock/specs/ddmin.spock	ddmin_monotone	steps	eventually	check.py has no route for step properties, the theorem takes them
-spock/specs/ddmin.spock	ddmin_stateful	steps	eventually	check.py has no route for step properties, the theorem takes them
-spock/specs/ddmin.spock	ddmin_dual_minimal	steps	eventually	check.py has no route for step properties, the theorem takes them
-spock/specs/ddmin.spock	ddmin_tight_budget	steps	eventually	check.py has no route for step properties, the theorem takes them
+spock/specs/ddmin.spock	ddmin_monotone	ready	eventually	-
+spock/specs/ddmin.spock	ddmin_stateful	ready	eventually	-
+spock/specs/ddmin.spock	ddmin_dual_minimal	ready	eventually	-
+spock/specs/ddmin.spock	ddmin_tight_budget	ready	eventually	-
 spock/specs/dijkstra_mutex.spock	three	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list; its formulas also bind variables
 spock/specs/dining_philosophers.spock	five	out	by hand	strong fairness
 spock/specs/dining_philosophers_pcal.spock	five	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list

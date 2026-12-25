@@ -1,4 +1,5 @@
 """Exercise an opt-in binary and attack the boundary between the Lean phases."""
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
@@ -44,6 +45,7 @@ RELEASE = "spock/examples/signed_release.spock"
 SHIPPING = "spock/specs/shipping_history.spock"
 MIXED = "formal/experimental/f0/frontend/v11_past/controls/mixed.spock"
 STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
+STEPPED = "formal/experimental/f0/frontend/v11/controls/stepped.spock"
 REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
 MAPS = "formal/experimental/f0/frontend/v11/controls/refine/low.spock"
 PETERSON = "spock/specs/peterson.spock"
@@ -55,6 +57,9 @@ VOUCHER = "spock/specs/voucher_transaction.spock"
 HINTS = check.HERE.parent / "v11_sym"
 # What the engine says of a model with more states than a replay may hold.
 PAST = {"large": True}
+# What a model past the cap is told if there is no attempt by induction, here because the engine did not say that.
+SKIPPED = "limit: state count, without an attempt by induction: "
+UNTRIED = SKIPPED + "the engine did not find the model too large"
 CAPPED = "formal/experimental/f0/frontend/v11_cert/controls/cap.spock"
 COUNTERS = "spock/examples/effects/init_order.spock"
 LOGS = "spock/examples/effects/keyed_log.spock"
@@ -240,11 +245,19 @@ class Exercise:
         file, name = row["hint"].split("::")
         prover = runpy.run_path(str(HINTS / "prove.py"))
         more = prover["instance"](file, model) if name == prover["TEMPLATE"] else ""
-        source = source or entry
-        place = f"fixture_{model}_{Path(source).name}"
-        self.place(place, "\n".join([(cwd / source).read_text(), (HINTS / file).read_text(), more]))
+        path = cwd / (source or entry)
+        text = path.read_text()
+        for used in re.findall(r"^use (\w+)", text, re.M):
+            beside = path.with_name(f"{used}.spock")
+            if beside.exists() and beside.parent != self.home:
+                self.place(beside.name, beside.read_text())
+        place = f"fixture_{model}_{path.name}"
+        self.place(place, "\n".join([text, (HINTS / file).read_text(), more]))
         options = [] if row["options"] == "-" else row["options"].split()
-        return check.Fixture(self.graph(place, self.home), name,
+        # The source's own graph, so that its imports keep their places, with the text that has the hint.
+        graph, hinted = self.graph(source or entry, cwd), self.graph(place, self.home)
+        graph["files"][0]["ast"], graph["models"] = hinted["files"][0]["ast"], hinted["models"]
+        return check.Fixture(graph, name,
                              tuple(x for x in options if not x.startswith(("edges=", "maps=", "rank="))))
 
     def job(self, name: str, source: str, model: str, cwd: Path = ROOT, propose: bool = True,
@@ -291,8 +304,9 @@ class Exercise:
         assert "scope" not in demo and said_of(demo) == ["fair"], demo
         assert run(MEANING, "divided", "assumptions-checked")["omitted"] == []
         assert run("spock/specs/ewd998_chan.spock", "trace", "unverified", CONSENT)["reason"] == "unsupported source: unknown: log"
+        # Under a lower limit the model gets an attempt instead, and what it states of its states is not inductive.
         assert run("spock/specs/lock.spock", "two_procs", "unverified", "--experimental-source-limit",
-                   "1")["reason"] == "limit: state count"
+                   "1")["reason"].startswith("no symbolic certificate: ")
         assert run(LOST, "one_proc", "unverified",
                    SPOCK_SOURCE_TIMEOUT_MS="1")["reason"] == "resource timeout"
 
@@ -433,7 +447,7 @@ class Exercise:
         graph, model = self.graph(HARDEST), "five_three_three"
         ask = lambda engine, limit=300: check.check(  # noqa: E731
             dict(graph=graph, model=model, consent=True, limit=limit, engine=engine))
-        assert ask(None)["reason"] == "limit: state count"
+        assert ask(None)["reason"] == UNTRIED
         found = self.run(HARDEST, model, "refuted", "--experimental-source-limit", "300")
         assert found["failure"] == SLOT and found["states"] == 12
         report = self.report(HARDEST, model)
@@ -443,7 +457,7 @@ class Exercise:
         steps = report["trace"]
         for name, trace in [("cut", steps[:-1]), ("skipped", steps[:3] + steps[4:]), ("headless", steps[1:]),
                             ("empty", []), ("shapeless", [dict(state=7)])]:
-            assert ask(dict(report, trace=trace))["reason"] == "limit: state count", name
+            assert ask(dict(report, trace=trace))["reason"] == UNTRIED, name
             print("engine trace", name, "ignored", flush=True)
         # Skip the proposal's own check. The kernel must reject the same cut trace.
         job, inputs = self.job("engine-forged", HARDEST, model, engine=report)
@@ -655,7 +669,7 @@ class Exercise:
             graph=graph, model="three_rms", consent=True, limit=100, engine=dict(certificate=dict(nodes=nodes))))
         # The budget is below the closure, so only the engine's set can give a verdict.
         assert len(nodes) > 256
-        assert ask([])["reason"] == "limit: state count"
+        assert ask([])["reason"] == UNTRIED
         assert ask(nodes)["status"] in ("verified-full", "verified-projected")
         assert ask(nodes[::-1])["status"] in ("verified-full", "verified-projected")
         # The same state with one other constructor, still well formed.
@@ -665,7 +679,7 @@ class Exercise:
         for name, changed in [("first state missing", nodes[1:]), ("last state missing", nodes[:-1]),
                               ("one state twice", [*nodes[:-1], nodes[0]]), ("shapeless", [*nodes, 7]),
                               ("altered", [*nodes[:-1], json.loads(other)])]:
-            assert ask(changed)["reason"] == "limit: state count", name
+            assert ask(changed)["reason"] == UNTRIED, name
             print("engine states,", name, "ignored", flush=True)
         # A set in one slice gets its hints inside the proposal. A time estimate of zero forces that.
         # It must end like a set whose hints are made elsewhere, or no search would follow.
@@ -722,12 +736,12 @@ run_cmd do
                            ("the unconstrained model's set and flag", free),
                            ("called unconstrained", dict(constrained=False)),
                            ("no flag", dict(constrained=None))]:
-            assert ask(**edit)["reason"] == "limit: state count", name
+            assert ask(**edit)["reason"] == UNTRIED, name
             print("constrained states,", name, "ignored", flush=True)
         # An unconstrained model takes no set that says it is constrained.
         asked = check.check(dict(graph=self.graph("unbounded.spock", self.home), model="counter", consent=True,
                                  limit=1, engine=dict(certificate=dict(free, constrained=True))))
-        assert asked["reason"] == "limit: state count", asked
+        assert asked["reason"] == UNTRIED, asked
 
     def cap(self) -> None:
         """2,000 states are replayed and 2,001 are not, at each way in and whatever the user asks for."""
@@ -738,7 +752,8 @@ run_cmd do
                 assert self.run(CAPPED, model, status, *args)["engine"] == "finite"
         for model in ("past_cap", "held_past_cap", "steady_past_cap", "mapped_past_cap"):
             for args in ((), (limit, "2001"), (limit, "60000"), (limit, str(2 ** 32 - 1))):
-                assert self.run(CAPPED, model, "unverified", *args)["reason"] == "limit: state count", (model, args)
+                # One attempt by induction is what is left, and it says why it has no proof.
+                assert self.run(CAPPED, model, "unverified", *args)["reason"].startswith("no symbolic certificate: "), (model, args)
         nodes = self.exported(CAPPED, "at_cap", limit, "60000")["certificate"]["nodes"]
         assert len(nodes) == 2000
         assert self.exported(CAPPED, "past_cap", limit, "60000") == {"large": True}
@@ -749,7 +764,7 @@ run_cmd do
         for model in ("past_cap", "held_past_cap", "steady_past_cap", "mapped_past_cap"):
             for engine in (None, dict(certificate=dict(nodes=[*nodes, extra]))):
                 asked = check.check(dict(graph=graph, model=model, consent=True, limit=60000, engine=engine))
-                assert asked["reason"] == "limit: state count", (model, asked)
+                assert asked["reason"] == UNTRIED, (model, asked)
         job, _ = self.job("at-cap", CAPPED, "at_cap")
         cert = json.loads((job / "cert.json").read_text())
         zero = json.dumps(next(s for s in cert["states"] if s["a"] == [0, 0]))
@@ -872,7 +887,7 @@ run_cmd do
                 assert bare(ask(dict(report, trace=trace[:-1]))) == bare(found)
             for name, steps in [("cut", trace[:1]), ("skipped", trace[:1] + trace[2:]), ("headless", trace[1:]),
                                 ("past the failure", [*trace, trace[0]]), ("empty", [])]:
-                assert ask(dict(report, trace=steps))["reason"] == "limit: state count", (model, name)
+                assert ask(dict(report, trace=steps))["reason"] == UNTRIED, (model, name)
                 print("engine trace of a step,", name, "ignored", flush=True)
 
         def hinted(name: str, data: dict, model: str, status: str, *args: str) -> dict:
@@ -1168,7 +1183,7 @@ model huge_illegal { ..capped; refines = [high::huge via State::same, high::coun
             if len(trace) > 1:
                 for name, steps in [("cut", trace[:-1]), ("skipped", trace[:1] + trace[2:]), ("headless", trace[1:]),
                                     ("past the failure", [*trace, trace[0]]), ("empty", [])]:
-                    assert ask(dict(report, trace=steps))["reason"] == "limit: state count", (model, name)
+                    assert ask(dict(report, trace=steps))["reason"] == UNTRIED, (model, name)
                     print("engine trace of a request,", name, "ignored", flush=True)
 
         def hinted(name: str, data: dict, model: str, status: str, *args: str) -> dict:
@@ -1636,11 +1651,23 @@ print(json.dumps(result))
         # An attempt ends, and says why. No other one follows it.
         hoard = f"exec '{sys.executable}' -c 'import time; kept = b\"x\" * (300 << 20); time.sleep(600)'"
         program, attempt = self.home / "rogue", check.attempt
+        mute, brief = self.home / "mute-ps", self.home / "brief-ps"
+        mute.write_text("#!/bin/sh\necho 'unknown option' >&2\nexit 1\n")
+        brief.write_text(f'#!/bin/sh\n[ -e "{brief}.asked" ] && {{ echo "unknown option" >&2; exit 1; }}\n'
+                         f'touch "{brief}.asked"\necho 1024\n')
+        for script in (mute, brief):
+            script.chmod(0o755)
         for name, limit, script, why in [
                 ("a writer that does not end", dict(WRITER_SECONDS=1), "while :; do :; done",
                  "no symbolic certificate: the writer reached its limit of 1 CPU seconds"),
                 ("a writer that takes all memory", dict(WRITER_MEMORY=200), hoard,
                  "no symbolic certificate: the writer reached its limit of 200 MB"),
+                ("a writer that nobody can watch", dict(PS=str(self.home / "no-ps")), "echo started; exit 1",
+                 f"no limit of memory: {self.home / 'no-ps'} does not run"),
+                ("a writer that is watched by another ps", dict(PS=str(mute)), "echo started; exit 1",
+                 f"no limit of memory: {mute} does not say what a process holds"),
+                ("a writer that is watched for a moment", dict(PS=str(brief)), "exec sleep 600",
+                 f"no limit of memory: {brief} does not say what a process holds"),
                 ("a proof that takes too long", dict(ATTEMPT_SECONDS=0), '"$REAL" "$@"',
                  f"no symbolic proof: {check.OVERSPENT}")]:
             program.write_text(f"#!/bin/sh\nREAL='{true(self.lean, self.lib)}'\n{script}\n")
@@ -3214,7 +3241,7 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
             assert answer(source, model, engine)["status"] == "refuted"
             for name, value in changes.items():
                 state[field] = value
-                assert answer(source, model, engine)["reason"] == "limit: state count", (model, name)
+                assert answer(source, model, engine)["reason"] == UNTRIED, (model, name)
                 print("a float with another", name, "ignored", flush=True)
         engine = self.exported(FLOATS, "zeros")
         nodes = engine["certificate"]["nodes"]
@@ -3224,7 +3251,7 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         minus = next(node["Struct"][1] for node in nodes if node["Struct"][1][0]["Float"][1])
         for name, value in dict(sign=[32, 0], width=[64, 1 << 63], number=-0.0).items():
             minus[0] = {"Float": value}
-            assert answer(FLOATS, "zeros", engine)["reason"] == "limit: state count", name
+            assert answer(FLOATS, "zeros", engine)["reason"] == UNTRIED, name
             print("a zero with another", name, "ignored", flush=True)
         # The report of an ordinary check has numbers for floats, so it is no hint here.
         (self.home / "drift.json").write_text(json.dumps(self.report(DRIFT, "f32_accumulation_drift")))
@@ -3256,10 +3283,14 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         """What an attempt depends on: the source, and settings that are the same for every model."""
         # Neither the binary nor anything that it starts names a hint, a template or a table of models.
         binary = ROOT / "spock/crates/spock/src/source_certificate.rs"
-        for path in [binary, check.HERE / "check.py", *check.HERE.glob("*.lean")]:
+        writers = [HINTS / "SymHint.lean", HINTS / "native.py", HINTS.parent / "v11_rank/RankHint.lean"]
+        for path in [binary, check.HERE / "check.py", *check.HERE.glob("*.lean"), *writers]:
             text = path.read_text()
             for word in ("symbolic.tsv", "targets.tsv", "hints/", "templates/", "v11_sym/models", "corpus.tsv"):
                 assert word not in text, (path.name, word)
+            # Nor a source by its name, or by a digest of its text. The tests in the binary do name some.
+            code = text.partition("#[cfg(test)]\nmod tests")[0]
+            assert not re.search(r"\.spock\b|\b[0-9a-f]{40,}\b", code), path.name
         assert not (check.HERE / "symbolic.tsv").exists()
         # The candidates are what the author states of the states, with the base models, and nothing is added to them.
         graph = self.graph(RINGS)
@@ -3292,6 +3323,11 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         for limit in ("1", "722"):
             assert run(SIMPLE, "five", "verified-full", "--experimental-source-limit", limit) == dict(
                 status="verified-full", engine="induction", semantics="v1.1")
+
+        # A model that gets no attempt is told why.
+        for source, model, why in [(STEPPED, "rising", "there is no rule for a step constraint"),
+                                   (LOGS, "tail", "there is no rule for handlers, generic functions or imports")]:
+            assert run(source, model, "unverified", CONSENT, "--experimental-source-limit", "1")["reason"] == SKIPPED + why
 
         # Past the cap a proof by induction says so.
         eight = self.mutate("eight.spock", SIMPLE, EIGHT)
@@ -3442,11 +3478,15 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
         if names:
             known = {g.__name__: g for g in [*groups, *last]}
             groups, last = [known[n] for n in names if known[n] in groups], [known[n] for n in names if known[n] in last]
+        def whole(group: Callable[[], None]) -> None:
+            group()
+            print("group passed:", group.__name__, flush=True)
+
         with ThreadPoolExecutor(5) as pool:
-            for group in [pool.submit(g) for g in groups]:
+            for group in [pool.submit(whole, g) for g in groups]:
                 group.result()
         for group in last:
-            group()
+            whole(group)
     print("all controls passed" if not names else f"passed: {' '.join(names)}")
 
 

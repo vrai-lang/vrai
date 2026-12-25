@@ -1,0 +1,72 @@
+// Every range ending before the least Int is empty. The engine refuses these bounds, so these
+// models are judged by `pipeline verdict` alone: each starts from a set holding an element
+// that the empty range lacks. A function-valued constant keeps the lower bound from folding.
+const LOW: Int = low();
+
+fn low() -> Int {
+    0
+}
+
+struct Literal {
+    seen: Set<0..(-9223372036854775807 - 1)>,
+}
+
+impl Literal {
+    action zero() -> Literal {
+        Literal { seen: {0} }
+    }
+
+    action one() -> Literal {
+        Literal { seen: {1} }
+    }
+
+    action next(self) -> Literal {
+        self
+    }
+}
+
+struct Named {
+    seen: Set<LOW..(-9223372036854775807 - 1)>,
+}
+
+impl Named {
+    action zero() -> Named {
+        Named { seen: {0} }
+    }
+
+    action one() -> Named {
+        Named { seen: {1} }
+    }
+
+    action next(self) -> Named {
+        self
+    }
+}
+
+model literal_zero {
+    init = Literal::zero;
+    next = Literal::next;
+    expect = invariant;
+    deadlock = false;
+}
+
+model literal_one {
+    init = Literal::one;
+    next = Literal::next;
+    expect = invariant;
+    deadlock = false;
+}
+
+model named_zero {
+    init = Named::zero;
+    next = Named::next;
+    expect = invariant;
+    deadlock = false;
+}
+
+model named_one {
+    init = Named::one;
+    next = Named::next;
+    expect = invariant;
+    deadlock = false;
+}

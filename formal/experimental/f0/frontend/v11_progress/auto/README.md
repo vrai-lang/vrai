@@ -31,6 +31,30 @@ the predicates, and the two certificates did not agree. The second run has that 
 |---|---|---|---|
 | [first](https://github.com/vrai-lang/vrai/actions/runs/51761479111) | `c1bfc140a99439ee` | **1** of 7 that could be won | |
 | [second](https://github.com/vrai-lang/vrai/actions/runs/51763672138) | `a8b5f10bbc3c12df` | 1 of 7 | the fault of the driver. No rule and no number |
+| [third](https://github.com/vrai-lang/vrai/actions/runs/51766092966) | `9a1225230f17c64e` | 1 of 14 | step properties have a route, which adds 7 requests. No rule and no number |
+| [fourth](https://github.com/vrai-lang/vrai/actions/runs/51769657795) | `b869775863a0d858` | 1 of 14 | how the driver tells faults from failed guesses, after the review of #723. No rule and no number |
+| [fifth](https://github.com/vrai-lang/vrai/actions/runs/51774736011) | `5eb8059458949e82` | 1 of 14, and `reachable::mc` as **development evidence** | the rule for a growing set fires, see below. No number |
+
+The digest binds the whole driver, so it changes with every repair of it. `policy.py`, `terms.py` and `syntax.py` are the same files in the
+second, third and fourth run. In the third and fourth, each request has the same outcome, blame, number of guesses and detail.
+
+### First look at the 7 with step properties: 0 of 7
+
+They ran for the first time in the third run (`65fbc9b38`), with the rules of the first. All stop at safety, so no rank was looked for.
+
+| Requests | Result | Invariant | Region, rank, helper | Why it stayed open |
+|---|---|---|---|---|
+| `coffee_can` (3) | open | missing | not looked for | safety: the source declares no invariant. From 100 black and 2 white beans, more than `init` allows, a step gives 101 black ones |
+| `ddmin` (4) | open | missing | not looked for | safety: 120 CPU s used up. This does not say whether the declared invariants are enough |
+
+### A rule that never fired in the first four runs
+
+`terms.py` says that `f: self.f | e` suggests how many elements are not in `self.f`. It looked for an operator `BitOr`, and the syntax tree calls it
+`Union`, so the rule gave no guess in the runs one to four. It was repaired after its failure on `reachable::mc` had been seen. So whatever it
+adds to a later run is development evidence and no clean result.
+
+That is `reachable::mc`, won in the fifth run at the 72nd guess with `16 * (nodes not marked) + nodes to visit`. Its invariant is declared. The
+region, the rank and the helper are guessed. No other request changed.
 
 ## The policy
 
@@ -38,7 +62,8 @@ Every number is in `policy.py`, the same for each request, and `DIGEST` binds th
 
 1. The declared invariants, as they are.
 2. The region is the whole invariant.
-3. The rank is zero, then each quantity that the guards and updates suggest, then sums of two of them (`terms.py` has the rules).
+3. The rank is zero, then each quantity that the guards and updates suggest, then sums of two of them (`terms.py` has the rules). With the
+   weight 16 the sum is an ordered pair: the second quantity may rise by up to 15 when the first one falls.
 4. For each rank, the helper is each clause of the fairness.
 
 No state is listed or sampled. `propose.py` says what each `blame` means.
@@ -50,6 +75,13 @@ helps nobody, and a step that raises the rank. The same policy must find nothing
 It also changes every name and the path of the two models and asks for the same guesses. They were written for this, so they are
 no evidence of coverage.
 
+`rules.spock` has a small model for each rule of `terms.py` and for each weight of a pair. The rule has to suggest the quantity that the
+model names, and the search has to end with it. The writer decides that, without the kernel. Each row of the table in `terms.py` has to
+have a model there.
+
+Three more are about the driver. A source that cannot be read is an open row, and the requests after it still run. A file that an earlier
+attempt left says nothing about the next one. A duty that had its measure and fails again is a fault of the writer and no failed guess.
+
 ```
 just auto BUILD OUT LEAN DUMP WRITER [PATH.spock::model ...]
 just auto-controls BUILD OUT LEAN DUMP WRITER
@@ -59,7 +91,12 @@ These run in `..`. Hosted they are the suites `progress_auto`, which measures an
 
 ## Next
 
-- Safety stops 5 of the 8 before a rank is looked for. The invariants of `v11_sym/auto` can come in here, but a domain that the writer cannot
+- Safety stops 12 of the 15 before a rank is looked for. The invariants of `v11_sym/auto` can come in here, but a domain that the writer cannot
   follow and a time limit are not repaired by an invariant.
-- `cat` and `reachable` have a certificate for their invariant, and no guess falls on all of it. They need more quantities in one rank,
-  or a region that is smaller than the invariant. This run does not tell which.
+- `cat` lacks a rank and not a smaller region. Every guess fails on a step from a state that is itself a start and not at the goal, and the
+  region has to hold each of those: in `cat` every state is a start. No quantity there exceeds 6, so the weight 16 already tried every ordered
+  pair of them.
+- `ddmin` does not need more time. Its `best` starts as `[0, 1, 2, 3]`, and the certificate writer has cells only for the integers 1 to 8 in a
+  sequence. The start does not fit, and `landing` in `v11_sym/SymHint.lean` does not stop there: it asks whether 0 is at least 1, and in the
+  case that it is not, it asks again. A local run spent all its time in the start state, and a trace showed only this one question.
+- `coffee_can` needs what `init` requires, said of the state. The proposer of `v11_sym/auto` suggests that.
