@@ -784,7 +784,8 @@ run_cmd do
             refused = subprocess.run([self.binary, "check", "cap.spock", "--model", "at_cap",
                                       "--experimental-source-certificate", limit, asked], cwd=home, capture_output=True)
             assert refused.returncode == 2 and not refused.stdout and b"1..=100000" in refused.stderr, refused
-        nodes = self.exported("cap.spock", "at_cap", cwd=home)["certificate"]["nodes"]
+        found = self.exported("cap.spock", "at_cap", cwd=home)
+        nodes = found["certificate"]["nodes"]
         assert len(nodes) == default
         assert self.exported("cap.spock", "past_cap", cwd=home) == {"large": True}
         # Past the binary, a request can hand over more states than it asks for. The set is dropped, and so it is if the
@@ -796,7 +797,8 @@ run_cmd do
             asked = self.finite(dict(graph=graph, model=f"{kind}past_cap", consent=True, limit=1,
                                      engine=dict(certificate=dict(nodes=[*nodes, extra], constrained=kind == "held_"))))
             assert asked["reason"] == UNTRIED, (kind, asked)
-        job, _ = self.job("at-cap", "cap.spock", "at_cap", home)
+        # Without the set, Lean would search, and the 4,200 states that a job here asks for are too few.
+        job, _ = self.job("at-cap", "cap.spock", "at_cap", home, engine=found)
         cert = json.loads((job / "cert.json").read_text())
         zero = json.dumps(next(s for s in cert["states"] if s["a"] == [0, 0]))
         states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(most + 1)]
