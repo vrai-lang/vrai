@@ -282,10 +282,13 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     StateT Skeleton (Except String) Sv := do
   let fix := fun (t : Ty) =>
     show StateT Skeleton (Except String) Unit from modify fun s => { s with fixed := s.fixed ++ (rangesIn env 8 t).toArray }
-  let flat := fun (_ : Unit) => match valuesOf env cap t with
+  let all := fun (_ : Unit) => match valuesOf env cap t with
     | some [v] => pure (.val v)
     | some vs => newCell (.fin vs) name
     | none => throw s!"no skeleton for {name}"
+  let flat := fun (_ : Unit) => do
+    fix t
+    all ()
   let row := fun (ts : List (String × Ty)) (vs : List V) => do
     pure (.con 0 (← (ts.zip vs).mapM fun ((x, t), v) => skeleton env cap span seq ints t v s!"{name}.{x}"))
   let bit := fun (what : String) => do
@@ -306,7 +309,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
   | .range a b, _ => do
     let size := (b - a + 1).toNat
     let place ← numberAt name a b
-    if size ≤ cap && (size ≤ span || (← get).single.testBit place) then flat () else
+    if size ≤ cap && (size ≤ span || (← get).single.testBit place) then all () else
       newCell .int name fun i => [⟨a, [(-1, i)]⟩, ⟨-b, [(1, i)]⟩]
   | .set e, _ => do
     fix e
@@ -329,9 +332,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
           modify fun s => { s with facts := s.facts.push ⟨0, [(-1, i), (1, j)]⟩ }
       pure (.pick gs (← (List.range (n + 1)).mapM fun i => newCell (.fin us) s!"{name}[{i}]"))
     | _, _ => flat ())
-  | _, _ => do
-    fix t
-    flat ()
+  | _, _ => flat ()
 
 /-! ## Conjuncts -/
 
@@ -625,8 +626,10 @@ structure Job where
   guards : Nat
   /-- A domain with more elements than this gets a new cell. -/
   fresh : Nat
-  /-- So does every domain of integers. -/
+  /-- So does every domain of integers, but for the ranges in `named`. -/
   drawn : Bool := false
+  /-- The ranges of keys and of other parts whose values are fixed one by one. An integer from such a range is a name. -/
+  named : List (Int × Int) := []
   log : Bool
   /-- A landing with more weight than this is split into cases first. -/
   piece : Nat
@@ -1236,6 +1239,13 @@ partial def count (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) : Make B
       return true
   | _ => return true
 
+/-- Integers that count or measure something: they are not all of the range of a key. -/
+def amounts (named : List (Int × Int)) (vs : List V) : Bool :=
+  let zs := vs.filterMap fun | .int z => some z | _ => none
+  match zs.min?, zs.max? with
+  | some a, some b => zs.length == vs.length && !(named.contains (a, b) && (b - a + 1) == zs.length)
+  | _, _ => false
+
 /-- What an action is followed for: what to say of each state that it gives, how much work that is for the
 kernel, and whether it still holds of another term. -/
 structure Goal (δ : Type) where
@@ -1372,7 +1382,7 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
       let y := x.add (ks.map fun _ => .fin vs)
       .maps <$> acting y s k (.list (entries x.cube.doms.length ks) :: env) a
     | none => on (sElements x.cube (ev d)) "domain" fun ss => match knowns x.cube ss with
-      | some vs => if vs.length > (if j.drawn && vs.all isInt then 1 else j.fresh) then
+      | some vs => if vs.length > (if j.drawn && amounts j.named vs then 1 else j.fresh) then
           .fresh <$> acting (x.add [.fin vs]) s k (.cell x.cube.doms.length :: env) a
         else .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
       | none => .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
@@ -1919,7 +1929,7 @@ structure Options where
   limit : Nat := 4000
   guards : Nat := 24
   fresh : Nat := 8
-  /-- With 1 an integer from a domain is one new cell, however few there are. -/
+  /-- With 1 an integer from a domain is one new cell, however few there are, unless the domain has the range of a key. -/
   drawn : Nat := 0
   /-- 1 to say on stderr what is being proved. -/
   log : Nat := 0
@@ -2176,7 +2186,7 @@ def main (args : List String) : IO UInt32 := do
   let start_ := fun (phase : String) => do
     pure { c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
-           guards := opts.guards, fresh := opts.fresh, drawn := opts.drawn > 0, log := opts.log > 0, piece := opts.piece
+           guards := opts.guards, fresh := opts.fresh, drawn := opts.drawn > 0, named := sk.fixed.toList, log := opts.log > 0, piece := opts.piece
            judged, pin := opts.pin, phase, failed, sets := opts.sets > 0, own := opts.own, divided := ← IO.mkRef none : Job }
   IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
@@ -2245,8 +2255,8 @@ def main (args : List String) : IO UInt32 := do
       let opened ← guarded (on "opened") (acting opening nothing [] budget [] (.call init []))
       let moved ← guarded (on "moved") (acting moving x [] (budget + 1) [h.shape] (paired c.base.next))
       IO.println s!"map\t{(← IO.monoMsNow) - begin_}"
-      let asks := Cert.asks (fun (t : Seen) => t.two.asks) seen ++
-        Cert.asks (fun (t : Moved) => t.two.asks ++ Case.asks (fun _ => []) t.how) moved
+      let asks := Cert.asks (fun (t : Seen) => Two.asks t.two) seen ++
+        Cert.asks (fun (t : Moved) => Two.asks t.two ++ Case.asks (fun _ => []) t.how) moved
       IO.println s!"asked\tmap\t{tally h.cube asks}"
       let (seen, seenSubs, seenParts) := inPieces seeing.weight opts.piece seen
       let (opened, openedSubs, openedParts) := inPieces opening.weight opts.piece opened

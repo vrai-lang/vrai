@@ -73,7 +73,8 @@ DIGEST = digest()
 @dataclass(frozen=True)
 class Parts:
     """What `request parts` says of the numbers in a state: for each that has a range how many values it has, and whether its range is
-    also that of a part whose values are fixed one by one, such as the keys of a map. And whether a step draws an integer."""
+    also that of a part whose values are fixed one by one, such as the keys of a map. And whether a step draws
+    an integer from a range that is not one of those."""
 
     numbers: tuple[tuple[int, bool], ...]
     drawn: bool
@@ -97,7 +98,7 @@ def splits(common: dict[str, int], parts: Parts) -> list[dict[str, int]]:
     """The ways to treat numbers, in the order in which they are tried.
 
     1. No number is split into its values. Each is a term with two bounds, and an integer that a step draws is one too. What a proof
-       asks of them is what the source compares.
+       asks of them is what the source compares. (An integer from the range of a key is a name, like an element of a sort.)
     2. The values are listed of those numbers whose range is that of a key, or of another part that is listed. Such a part is
        found or stored by its value, and a comparison says nothing about that.
     3. The values of all numbers are listed, if there are few, and drawn integers are taken one by one.

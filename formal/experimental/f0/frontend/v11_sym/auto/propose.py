@@ -435,15 +435,39 @@ class Auto(Synth):
 
     # Stages
 
+    def begin(self, way: int) -> None:
+        """A way to treat numbers, from nothing, with its share of the time that is left."""
+        self.reset()
+        self.until = self.budget.cpu + self.budget.left / (len(self.ways) - way)
+        self.use(way)
+        self.random = random.Random(self.policy.seed)
+        self.log.say("split", options=self.options)
+
+    def declared(self) -> tuple[bool, dict[int, Open]]:
+        """The declared invariants alone in every way, because most of what else holds only makes a proof longer. A counterexample to
+        induction says that the invariant is too weak, and then no other way helps. Gives whether one closes, and those that cannot."""
+        never: dict[int, Open] = {}
+        for way in range(len(self.ways)):
+            self.begin(way)
+            try:
+                self.turn()
+                found = self.ask_writer([], "discovery.json")
+                if found is not None and found.kind in ("start", "unsupported"):
+                    raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
+            except Open as e:
+                self.trail.append(["declared", way, e.kind])
+                self.log.say("open", kind=e.kind, detail=e.detail)
+                never[way] = e
+                continue
+            self.trail.append(["declared", way, "closed" if found is None else found.kind])
+            if found is None:
+                return True, never
+            if found.kind == "cti":
+                break
+        return False, never
+
     def strengthen(self) -> list[Clause]:
-        """First the declared invariants alone, because most of what else holds only makes a proof longer."""
-        self.turn()
-        found = self.ask_writer([], "discovery.json")
-        self.trail.append(["declared", found is None])
-        if found is None:
-            return []
-        if found.kind in ("start", "unsupported"):
-            raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
+        """More than the declared invariants: conjectures, and then the search alone."""
         self.conjecture()
         for conjectures in (True, False):
             if not conjectures:
@@ -499,23 +523,26 @@ class Auto(Synth):
         stays in the receipt. A ranking has a certificate of its own, so then all stays as it is."""
         if ranks:
             return
-        now = self.ways[self.way]
-        for what, _ in fewer(now, self.parts):
-            less = dict(fewer(now, self.parts))[what]
-            kept, self.options = self.options, words(less)
-            try:
-                found = self.ask_writer(clauses, "smaller.json", more)
-                why = None if found is None else [found.phase, found.kind]
-            except Open as e:
-                why = ["-", e.kind]
-            except Exhausted:
-                self.options = kept
-                raise
-            if why is None:
-                now = less
-            else:
-                self.options, self.needs[what] = kept, why
-            self.trail.append(["unlisted", what, why])
+        now, changed = self.ways[self.way], True
+        while changed:  # a number that is copied into another can be made whole only after that one
+            changed = False
+            for what in dict(fewer(now, self.parts)):
+                less = dict(fewer(now, self.parts))[what]
+                kept, self.options = self.options, words(less)
+                try:
+                    found = self.ask_writer(clauses, "smaller.json", more)
+                    why = None if found is None else [found.phase, found.kind]
+                except Open as e:
+                    why = ["-", e.kind]
+                except Exhausted:
+                    self.options = kept
+                    raise
+                if why is None:
+                    now, changed = less, True
+                    self.needs.pop(what, None)
+                else:
+                    self.options, self.needs[what] = kept, why
+                self.trail.append(["unlisted", what, why])
 
     def fewer_(self, clauses: list[Clause], more: list[str], ranks: list[dict[str, Any]]) -> list[Clause]:
         """Leave out what the certificate does not need: halves first, then one by one, up to half of what is left. A ranking
@@ -556,24 +583,22 @@ class Auto(Synth):
         self.read()
         self.load()
         self.divide()
-        why = None
-        for i in range(len(self.ways)):
-            self.reset()
-            self.until = self.budget.cpu + self.budget.left / (len(self.ways) - i)
-            self.use(i)
-            self.random = random.Random(self.policy.seed)
-            self.trail.append(["split", self.options])
-            self.log.say("split", options=self.options)
+        self.trail.append(["ways", [words(x) for x in self.ways]])
+        done, never = self.declared()
+        for way in [] if done else range(len(self.ways)):
+            if way in never:
+                continue
+            self.begin(way)
             try:
                 self.strengthen()
+                done = True
                 break
             except Open as e:
-                self.trail.append(["open", e.kind])
+                self.trail.append(["open", way, e.kind])
                 self.log.say("open", kind=e.kind, detail=e.detail)
-                why = why or e
-        else:
-            assert why is not None
-            raise why
+                never[way] = e
+        if not done:
+            raise never[min(never)]
         self.until = self.policy.discovery
         # From here on there is a certificate. What follows can only make it say more or cost less.
         clauses, more, ranks = self.at(self.frame), [], []

@@ -12,7 +12,7 @@ no name decides anything: names are only written down so that the claim and the 
 | Command | What it says |
 |---|---|
 | `read` | the settings that a claim leaves out, the parts that a symbolic proof can cover, and the shape of the state |
-| `parts` | the numbers of the state that have a range, and whether a step draws an integer from a domain |
+| `parts` | the numbers of the state that have a range, and whether a step draws an integer that is no key |
 | `numbers` | the integers that `init`, `next` and the invariants reach |
 | `sample` | a bounded number of states that runs of the source reach |
 | `judge` | for each invariant of a hint the first of these states on which it does not hold |
@@ -82,8 +82,8 @@ structure Numbers where
   funcs : List Nat := []
   acts : List Nat := []
   ints : List Int := []
-  /-- An action takes an integer from a domain. -/
-  drawn : Bool := false
+  /-- The domains of integers from which an action takes one. -/
+  draws : List Core := []
 
 /-- An expression makes a list of integers: a range, or one that is written down. -/
 partial def manyInts : Core → Bool
@@ -113,7 +113,7 @@ partial def inAct (p : Prog) : Act → StateM Numbers Unit
   | .ret e => inCore p e
   | .require e a | .let_ e a => do inCore p e; inAct p a
   | .any e a => do
-    if manyInts e then modify fun s => { s with drawn := true }
+    if manyInts e then modify fun s => { s with draws := e :: s.draws }
     inCore p e
     inAct p a
   | .ite e a b => do inCore p e; inAct p a; inAct p b
@@ -316,8 +316,12 @@ def parts (graph model out : String) (options : List String) : IO Unit := do
     let (env, t) ← stateType g model
     (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {}
   let ((), s) := (inAct c.base.prog (.call c.base.next [])).run {}
+  -- A domain that depends on the state may be any, so it counts.
+  let drawn := s.draws.any fun d => match elements (eval c.base.prog budget [] d) with
+    | .ok vs => vs.length > 1 && amounts sk.fixed.toList vs
+    | _ => true
   let numbers := sk.numbers.map fun (_, a, b) => Json.arr #[.num (.fromInt (b - a + 1)), .bool (sk.fixed.contains (a, b))]
-  Probe.save out (.mkObj [("numbers", .arr numbers), ("drawn", .bool s.drawn)])
+  Probe.save out (.mkObj [("numbers", .arr numbers), ("drawn", .bool drawn)])
 
 /-- States that runs of the source reach. -/
 def sample (graph model out : String) (limit broad walks seed steps : Nat) : IO Unit := do

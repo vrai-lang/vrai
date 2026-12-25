@@ -64,7 +64,7 @@ The other six are open for the reasons above.
 ## What it does
 
 1. **Read** (`Request.lean`). What the claim can cover, the shape of the state, and a bounded sample of states that runs reach.
-2. **Split** (`policy.splits`). One or two ways to split the state, chosen by its shape.
+2. **Split** (`policy.splits`). How numbers are treated, below.
 3. **Strengthen.** The declared invariants alone. If they are not inductive, more candidates:
    - what `init` requires of its choices, said of the state (`guards.py`)
    - the predicates that the source has
@@ -76,6 +76,25 @@ The other six are open for the reasons above.
 4. **Cover.** Step properties, refinements and rankings. The claim is the one that leaves out least. The checker's rule for a
    refinement needs the step properties too, so a claim that leaves those out leaves out the refinement as well.
 5. **Prove.** The kernel checks the certificate, and the audits decide.
+
+## The rule for numbers
+
+A number of the state with a range, such as `level: 0..=5`, can be a term with two bounds or a list of six values. A proof over the
+list has a case for each value, so it says nothing about a longer range. These ways are tried in order:
+
+1. **Whole.** Every number is a term. The writer asks nothing of an obligation that closes by itself, and otherwise what the
+   evaluator needs, which is what the source compares.
+2. **Names are listed.** The values are listed of each number whose range is also that of a key, of an element of a set, or of a part
+   that is listed, such as `Kept(Edition)`. Those are found or stored by value, and a comparison does not help.
+3. **All values are listed**, of the numbers with at most `few` of them. An amount that a step draws is taken value by value only here.
+
+First the declared invariants alone go through all ways, and then more candidates do. A counterexample to induction ends the first
+round, because it speaks against the invariant and not against the way. Once there is a certificate, each number is made whole
+again, one after the other, and stays listed only if the writer fails without that.
+
+In the receipt, `numbers` says how many are whole and how many are listed, with the phase and the kind of the failure without it.
+`cases` says for each phase whether numbers stayed `whole`, were `compared`, or were split into `values`. `strategy.json` has both for
+each number. A range of two values has nothing between them, so there a comparison leaves single values too.
 
 ## The rule for bounds
 
@@ -140,7 +159,7 @@ requests, one job for each. PATH is from the root of the repository. An open req
 ## Controls
 
 `controls.py` checks that a proposal cannot read the repository; that names, places, layout and comments change nothing; that a
-shortcut for one name would show; that a broken step property or refinement is left out of the claim; and that weak, foreign and
+shortcut for one name would show; that a number has its values listed only where the proof needs it (`numbers`); that a broken step property or refinement is left out of the claim; and that weak, foreign and
 overclaimed proposals prove nothing. `kernel` hands the certificate of one model to the kernel for a broken one, without the writer.
 `partial` proves models from a sample of 40 states that is known not to have all of them. `environment` sets `SAMPLE` and `JOBS`,
 `spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away. `settles` proves the models of `development/` and finds the violations of its broken ones.
