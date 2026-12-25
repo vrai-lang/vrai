@@ -59,7 +59,8 @@ states in order, and the place that the last one goes back to, or null if the la
 `{"propertyFalse": {"position": 3, "index": 0}}`, and nothing is said of the other properties. A result without `temporal`
 decides none. [TASKS_W14C.md](TASKS_W14C.md) has the details, the limits and why 95 models still omit theirs.
 
-If it decides one about the past, `always(p)` with `once`, `historically`, `since` or `prev_distinct` in `p`, or a deadline,
+If it decides one about the past, `always(p)` with `once`, `historically`, `since`, `prev_distinct`, `previously` or `weak_previously`
+in `p`, or a deadline,
 `within(k) { leads_to(p, q) }`, the result has all of `properties` under `past` instead, those of the older kind too:
 
 ```json
@@ -279,7 +280,7 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Any closure, with step properties | Also `safeS` or `safeSC` | [`V11StepFast`](../v11_cert/README.md): the same table, and every step out of its states |
 | Any closure of a model with `refines` | Also `safeR` | [`V11RefineFast`](../v11_cert/README.md): the same table, every raw start, every state and every raw step out of one |
 | Trace that ends where a refinement fails | `F0.V11.violationR` | [`V11RefineCert`](../v11/TASKS_REFINE.md): the trace in one piece, in `map.json` |
-| Any closure, with temporal properties that hold | Also `holdsT_of`, once for each | [`V11TemporalFast`](../v11_cert/README.md): the same table has every reachable state, and a product of it with the property has no fair run |
+| Any closure, with temporal properties that hold | Also `holdsT_each`, once for each | [`V11TemporalSplit`](../v11/TASKS_TEMPORAL.md): at each state of the same table, a fair behavior goes on, and no arc of the product with the property breaks the proof that it has no fair run. A claim by the one reading of the fairness has `propertyB` instead, which checks the whole product in one piece |
 | Lasso on which a property fails | `F0.V11.violationT` | [`V11TemporalCert`](../v11/TASKS_TEMPORAL.md): the whole behavior in one piece, in `lasso.json` |
 | Any closure, with properties of the past or deadlines that hold | Also `holdsP_in`, once for each | [`V11PastCert`](../v11_past/README.md): on the same table, every history of each state, or how many changes are left before the goal, in `past.json` |
 | Lasso on which one of those fails | `F0.V11.violationP` | The same file: the behavior and the place, in `miss.json` |
@@ -333,7 +334,8 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
 
 * `Select` attempts only what the engine has a word for. For `fails` it takes the lasso, or finds a fair behavior where the
   engine shows only the way to a bad state. For `holds` it searches for a proof that no fair run of the product stays.
-* The kernel recomputes the lasso, with its closing edge and its fairness, or the arcs and marks of the product.
+* The kernel recomputes the lasso, with its closing edge and its fairness, or the arcs and marks of the product,
+  state by state.
   [Release](Release.lean) reads the properties, the fairness and the standings from the source again and restates the claim.
 * The binary checks the result against its own model: the digest of the request, the position and number of properties,
   the scope, every step and the closing edge of the lasso, and its own words. Anything else is unverified, with
@@ -546,8 +548,8 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   loop, a strong and a weak clause, a property that fails beside others, one that is not closed, and every kind that stays
   open. A state, a step or a refinement that fails comes first. Whenever a property stays open there is no result without consent.
 * **Forged temporal receipts.** The kernel rejects a lasso with another closing edge, without its start, with a step that the
-  machine does not have, with an unfair loop or for another property, and a proof without a node, an arc or its reason. The audit rejects another property, another
-  fairness, a stale digest and a copy of `holdsT_of`. The binary withholds the receipt of another request, a
+  machine does not have, with an unfair loop or for another property, and a proof without a way, a node or its reason. The audit rejects another property, another
+  fairness, a stale digest and a copy of `holdsT_each`. The binary withholds the receipt of another request, a
   lasso changed on the way, a property that is both decided and omitted, and any verdict that its engine contradicts.
 * **The past and deadlines.** The five models of the corpus that hold and the six that fail have their verdicts from the binary, all
   finite. A sooner deadline, a way back before the goal, and a second way to a state without the review turn a proof into a

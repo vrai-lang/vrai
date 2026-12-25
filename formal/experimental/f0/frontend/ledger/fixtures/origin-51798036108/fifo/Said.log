@@ -1,0 +1,5 @@
+CLAIM {"constraints":["{ fst := \"constraints\", snd := 4 }"],"kind":"SourceStatementV11.Claim","scope":"full"}
+result: 10190 constants (0 banned), 1171 imports (0 banned)
+AUDIT result: axioms [propext, Classical.choice, Quot.sound], legacy 0/0, search 0/0
+HINTS result: 0/0
+SYMBOLIC result: closures 0

@@ -248,7 +248,7 @@ fn expand_aliased_instances_rec(
         if inst.alias.is_none() && inst.substitutions.is_empty() && inst.params.is_empty() {
             continue;
         }
-        let sub = if let Some(sub_path) = find_module_file(&inst.module, dir) {
+        let mut sub = if let Some(sub_path) = find_module_file(&inst.module, dir) {
             let Ok(sub_canon) = sub_path.canonicalize() else {
                 continue;
             };
@@ -285,6 +285,17 @@ fn expand_aliased_instances_rec(
         for (lhs, rhs) in &inst.substitutions {
             sub_map.insert(lhs.clone(), rhs.clone());
         }
+        // A `WITH` expression keeps its meaning inside the instanced module only if no name
+        // bound there is one it uses, or an instance parameter, or a name a definition is given.
+        let mut taken: HashSet<String> = inst.params.iter().map(|p| p.name.clone()).collect();
+        for rhs in sub_map.values() {
+            crate::action::free_idents(rhs, &mut taken);
+        }
+        if let Some(alias) = &inst.alias {
+            taken.extend(sub.defs.iter().map(|d| format!("{alias}_{}", d.name)));
+        }
+        crate::rename::rename_binders(&mut sub, &taken);
+
         // Also resolve aliased references to constants/variables of the instanced module
         // (e.g. `N!NoBlock` in MCNano where `NoBlock` is a CONSTANT of `Nano.tla`)!
         if let Some(alias) = &inst.alias {
@@ -379,9 +390,13 @@ fn expand_aliased_instances_rec(
     // Lower higher-order operator calls (e.g. `ChooseOne(S, LAMBDA x : ...)`) and hoist recursive
     // `LET f[x \in S] == ... f[y] ...` definitions into top-level recursive functions, and inline
     // non-recursive parameterized `LET F(x, y) == body IN tail` definitions.
+    // Before inlining, so that a substitution cannot be captured by a definition's name, and after,
+    // since hoisting a recursive `LET` makes one.
+    crate::rename::rename_shadowing_binders(merged);
     inline_higher_order_ops(merged);
     inline_let_op_defs(merged);
     hoist_recursive_let_funcs(merged);
+    crate::rename::rename_shadowing_binders(merged);
 }
 
 /// Inline non-recursive operator calls whose arguments contain primed expressions (e.g.
@@ -1181,7 +1196,7 @@ fn map_expr_children<F: Fn(&Expr) -> Expr>(expr: &Expr, f: &F) -> Expr {
     map_expr_children_mut(expr, &mut |c| f(c))
 }
 
-fn map_expr_children_mut<F: FnMut(&Expr) -> Expr>(expr: &Expr, f: &mut F) -> Expr {
+pub(crate) fn map_expr_children_mut<F: FnMut(&Expr) -> Expr>(expr: &Expr, f: &mut F) -> Expr {
     let sp = expr.span;
     let kind = match &expr.kind {
         ExprKind::Ident(_)

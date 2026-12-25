@@ -1,0 +1,140 @@
+// Each plain operator of branching time, once where it holds and once where it fails.
+// `just engine` asks the Rust engine for the same verdicts, and V11BranchPlain.lean says what becomes of each model.
+//
+//   Home -> Road, Home -> Ring, Ring -> Home   (the ring only with RING)
+//   Road -> Road, Road -> Town                 (the way to Town only with BRIDGE)
+//   Town -> Town
+type Place = | Home | Ring | Road | Town | Lost
+const RING: Bool;
+const BRIDGE: Bool;
+const TWO: Bool;
+
+struct State { place: Place }
+
+impl State {
+    action init() -> State {
+        any { State { place: Home }, { require TWO; State { place: Town } } }
+    }
+    action next(self) -> State {
+        match self.place {
+            Home => any { State { place: Road }, { require RING; State { place: Ring } } },
+            Ring => State { place: Home },
+            Road => any { self, { require BRIDGE; State { place: Town } } },
+            Town => self,
+            Lost => self,
+        }
+    }
+
+    fn home(self) -> Bool { self.place == Home }
+    fn ring(self) -> Bool { self.place == Ring }
+    fn road(self) -> Bool { self.place == Road }
+    fn town(self) -> Bool { self.place == Town }
+    fn lost(self) -> Bool { self.place == Lost }
+
+    fn can_arrive() -> Temporal { possibly(State::town) }
+    fn can_get_lost() -> Temporal { possibly(State::lost) }
+    fn never_lost() -> Temporal { always_branch(!State::lost) }
+    fn never_there() -> Temporal { always_branch(!State::town) }
+    fn must_arrive() -> Temporal { inevitably(State::town) }
+    fn can_stay_away() -> Temporal { potentially_always(!State::town) }
+    fn road_is_next() -> Temporal { possibly_next(State::road) }
+    // A step to the same state is no next one, and neither is the state itself.
+    fn town_is_next() -> Temporal { possibly_next(State::town) }
+    fn home_is_next() -> Temporal { possibly_next(State::home) }
+    // The state itself is on its own runs.
+    fn home_is_possible() -> Temporal { possibly(State::home) }
+
+    // Boolean combinations. `always` beside a branching operator is `always_branch`.
+    fn not_lost() -> Temporal { !possibly(State::lost) }
+    fn from_home() -> Temporal { State::home ==> possibly(State::town) && possibly(State::ring) }
+    fn either() -> Temporal { inevitably(State::town) || potentially_always(!State::town) }
+    fn safe_and_possible() -> Temporal { always(!State::lost) && possibly(State::road) }
+    fn both_ends() -> Temporal { possibly(State::ring) && inevitably(State::town) }
+}
+
+model open_road {
+    const RING = true;
+    const BRIDGE = true;
+    const TWO = false;
+    init = State::init;
+    next = State::next;
+    properties = [State::can_arrive, State::never_lost, State::can_stay_away, State::road_is_next, State::home_is_possible,
+                  State::not_lost, State::from_home, State::either, State::safe_and_possible];
+}
+
+model not_possible {
+    ..open_road;
+    properties = [State::can_get_lost];
+    expect = property(State::can_get_lost);
+}
+
+model not_always {
+    ..open_road;
+    properties = [State::never_there];
+    expect = property(State::never_there);
+}
+
+// Home and Ring forever.
+model not_inevitable {
+    ..open_road;
+    properties = [State::must_arrive];
+    expect = property(State::must_arrive);
+}
+
+model not_next {
+    ..open_road;
+    properties = [State::home_is_next];
+    expect = property(State::home_is_next);
+}
+
+model not_both {
+    ..open_road;
+    properties = [State::both_ends];
+    expect = property(State::both_ends);
+}
+
+// Without the ring each run reaches Town: waiting at Road is not a run, although a step of `next` stays there.
+model no_ring {
+    ..open_road;
+    const RING = false;
+    properties = [State::must_arrive];
+}
+
+model no_way_to_stay {
+    ..no_ring;
+    properties = [State::can_stay_away];
+    expect = property(State::can_stay_away);
+}
+
+// Road is a dead end, and a run stays there.
+model dead_end {
+    ..no_ring;
+    const BRIDGE = false;
+    properties = [State::must_arrive];
+    expect = property(State::must_arrive);
+}
+
+model dead_end_stays {
+    ..no_ring;
+    const BRIDGE = false;
+    properties = [State::can_stay_away];
+}
+
+// The second start is Town. A property must be true at both.
+model two_starts {
+    ..no_ring;
+    const TWO = true;
+    properties = [State::must_arrive, State::can_arrive];
+}
+
+model one_start_fails {
+    ..two_starts;
+    properties = [State::home_is_possible];
+    expect = property(State::home_is_possible);
+}
+
+model no_other_town {
+    ..two_starts;
+    properties = [State::town_is_next];
+    expect = property(State::town_is_next);
+}

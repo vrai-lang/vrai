@@ -46,6 +46,7 @@ LEASE = "spock/examples/lease_deadline.spock"
 RELEASE = "spock/examples/signed_release.spock"
 SHIPPING = "spock/specs/shipping_history.spock"
 MIXED = "formal/experimental/f0/frontend/v11_past/controls/mixed.spock"
+PREVIOUS = "formal/experimental/f0/frontend/v11_past/controls/previous.spock"
 STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
 STEPPED = "formal/experimental/f0/frontend/v11/controls/stepped.spock"
 REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
@@ -2040,7 +2041,7 @@ print(json.dumps(result))
             return [x for i, x in enumerate(proof[field]) if i != at]
         for name, edit in [
                 ("without a way for a state", dict(ways=cut("ways", 0))), ("without a node", dict(nodes=cut("nodes", 0))),
-                ("without an arc", dict(arcs=cut("arcs", 0))), ("without arcs", dict(arcs=[])),
+                ("without ways", dict(ways=[])), ("without nodes", dict(nodes=[])),
                 ("without a reason", dict(empty=["done"])), ("by the other clause", dict(empty=["weak", *proof["empty"][1:]]))]:
             write(job, "temporal.json", dict(good, properties={"3.0": dict(proof=dict(proof, **edit))}))
             unproved(f"proof {name}", job, "error")
@@ -2134,15 +2135,29 @@ print(json.dumps(result))
         # too many on the way, and the way that merges with the reviewed one.
         bound = "within({}) {{ leads_to(State::requested, State::released) }}".format
         track = "const FAST_TRACK = {};".format
+        once = "always(State::published ==> once(State::reviewed))"
         for name, source, model, edits, status, asks in [
                 ("sooner", LEASE, "two_changes", [(bound(2), bound(1))], "refuted", 1),
                 ("later", LEASE, "one_change", [(bound(1), bound(2))], "verified-projected", 2),
                 ("back", LEASE, "two_changes", [("Draining => State { phase: Released }", "Draining => any { "
                  "State { phase: Requested }, State { phase: Released } }")], "refuted", 2),
                 ("merged", RELEASE, "reviewed_release", [(track("false"), track("true"))], "refuted", "past"),
-                ("apart", RELEASE, "unsigned_release", [(track("true"), track("false"))], "verified-projected", "past")]:
+                ("apart", RELEASE, "unsigned_release", [(track("true"), track("false"))], "verified-projected", "past"),
+                ("previously", RELEASE, "reviewed_release", [(once, once.replace("once", "previously"))], "refuted", "past"),
+                ("weak", RELEASE, "reviewed_release", [(once, once.replace("once", "weak_previously"))], "refuted", "past")]:
             found = run(self.mutate(f"{name}.spock", source, *edits), model, status, CONSENT, cwd=home)
             assert recalled(found) == [asks] and found["engine"] == "finite", found
+
+        # The place before. No model of the corpus asks for it. The first state has none, and a stutter makes one, which the
+        # engine finds too: the binary withholds a result that it contradicts.
+        for model, count in [("first_weak", 1), ("stutter_distinct", 1), ("steady", 5)]:
+            full = run(PREVIOUS, model, "verified-full")
+            assert recalled(full) == ["past"] * count and full["engine"] == "finite", full
+        for model, steps in [("first_strong", ["Off"]), ("stutter_strong", ["Off", "Warm", "On", "On"]),
+                             ("stutter_weak", ["Off", "Warm", "On", "On"])]:
+            bad = run(PREVIOUS, model, "refuted")
+            assert bad["failure"] == broken(2) and recalled(bad) == ["past"] and bad["engine"] == "finite", bad
+            assert [s["step"] for s in bad["past"]["lasso"]["states"]] == steps and bad["past"]["lasso"]["back"] is None, bad
 
         # Properties of the older kind in the same model.
         for model, asks in [("kept", ["older", "past", 2]), ("stepped", ["older", "past", 2]), ("wide", ["older", "past", 2])]:
@@ -2163,10 +2178,9 @@ print(json.dumps(result))
 
         # No credit for a form that has no meaning here, or for a fault that a false guard hides.
         fair = "    fairness = [weakly_fair(State::next)];\n"
-        listed, once = "    properties = [State::respond_in_time];\n", "always(State::published ==> once(State::reviewed))"
+        listed = "    properties = [State::respond_in_time];\n"
         for name, source, model, edits, omitted in [
                 ("bounded", LEASE, "two_changes", [(bound(2), "within(2) { inevitably(State::released) }")], ["properties"]),
-                ("previously", RELEASE, "reviewed_release", [(once, once.replace("once", "previously"))], ["properties"]),
                 ("hidden_fault", RELEASE, "reviewed_release", [("{ self.stage == Reviewed }",
                  "{ 1 / (if self.stage == Draft { 0 } else { 1 }) == 1 && self.stage == Reviewed }")], ["properties"])]:
             left = run(self.mutate(f"{name}.spock", source, *edits), model, "verified-projected", CONSENT, cwd=home)
@@ -2422,26 +2436,28 @@ print(json.dumps(result))
         said = check.inspect_job(self.lean, self.lib, job, inputs)
         assert said["status"] == "verified-full" and said["temporal"]["properties"] == judged(True, position=4), said
         (job / "audited.json").unlink()
-        self.recompiled("a closure without its property", job, "Verify", "import Judge0\n", "", "judged0")
+        self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "placed0")
+        self.recompiled("a property without its ways", job, "Verify", "import Ways\n", "", "w_")
+        self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ j0_0 begins0", "mismatch")
         # The table has to have every reachable state, or a proof about it says nothing of the others.
         self.recompiled("a property without its slices", job, "Verify", "(Fast.reached starts c_)", "(Fast.reached starts c_0)",
                         "mismatch")
         verify = (job / "Verify.lean").read_text()
-        inputs["Verify.lean"] = verify.replace("(holdsT_of judged_bound", "(Job.copied judged_bound").replace(
-            "theorem verified", """theorem copied {g m scope c ks k all p} (bound : BoundT g m scope c) (older : SafeT g m scope ks)
-    (reached : ∀ v, Reached c.base v → all.Mem v) (h : proves c k all p = true) : SafeT g m scope (k :: ks) := by
+        inputs["Verify.lean"] = verify.replace("(holdsT_each judged_bound", "(Job.copied judged_bound").replace(
+            "theorem verified", """theorem copied {g m scope c ks k} (bound : BoundT g m scope c) (older : SafeT g m scope ks)
+    (h : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j) : SafeT g m scope (k :: ks) := by
   obtain ⟨d, b, safe, holds⟩ := older
   cases Except.ok.inj (bound.1.symm.trans b.1)
   refine ⟨c, bound, safe, fun i mem => ?_⟩
   rcases List.mem_cons.mp mem with rfl | mem
-  · exact proves_sound reached h
+  · exact h
   · exact holds i mem
 theorem verified""").encode()
         assert inputs["Verify.lean"] != verify.encode()
         (job / "Verify.lean").write_bytes(inputs["Verify.lean"])
         check.compile_module(self.lean, self.lib, job, "Verify")
-        self.rejected("a copy of holdsT_of", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
-        assert "missing proof dependency F0.V11.holdsT_of" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+        self.rejected("a copy of holdsT_each", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
+        assert "missing proof dependency F0.V11.holdsT_each" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
 
     def induction(self) -> None:
         """From the binary to the release: symbolic proofs in v1.1, from what the source says and nothing else."""

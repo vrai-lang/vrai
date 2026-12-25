@@ -1,6 +1,7 @@
 import Report
 import V11RefineSearch
 import V11TemporalSearch
+import V11TemporalLinear
 import V11FairRefineSearch
 import V11BehaviorSearch
 import V11PastSearch
@@ -453,13 +454,14 @@ def least (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters
   if plan.pending.isEmpty then return Report.scope plan filters sets
   return Report.scopeOf plan filters asked none
 
-/-- The most arcs of a product that the kernel is asked to compute, which it does in one piece. A proof of 1,002 arcs
-    takes 38 CPU seconds and 5.2 of the 8 GB here, and one of 3,800 runs out of memory. The claim without the property
-    is there either way. -/
+/-- The most arcs of a product with a property. It is measured for the check of a whole product in one piece, which only
+    a claim by the one reading of the fairness still has: a proof of 1,002 arcs takes 38 CPU seconds and 5.2 of the 8 GB
+    here, and one of 3,800 runs out of memory. The claim without the property is there either way. -/
 def arcs : Nat := 1250
 
-/-- The most states that a proof is searched for, which looks at each of them many times. A model with 305 passes here,
-    and one with 1,236 takes all of the budget. It is no time, so that a busy host gives the same claim. -/
+/-- The most states that a proof is searched for. It is measured for the search that looks at each of them many times,
+    which fair requests and properties without a proof still have: a model with 305 passes here, and one with 1,236 takes
+    all of the budget. It is no time, so that a busy host gives the same claim. -/
 def searchable : Nat := 512
 
 /-- The failure of a start or a step of a fair request, from a search with every judged one. -/
@@ -520,9 +522,9 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
   if holding.isEmpty && !keeping.any (!·.2.isEmpty) then return false
   let some ms ← sample s states.toArray | return false
   let mut proofs : List (Occurrence × Json) := []
-  let ways := F0.V11.Search.waysOf c states
+  let verdict := F0.V11.Search.Linear.verdicts c states
   for j in holding do
-    match F0.V11.Search.judge c states ways j with
+    match verdict j with
     | .holds p => if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
     | .refuted l => return ← certifyLasso (refuted j.at_ l) j.at_ l
     | _ => pure ()
@@ -591,10 +593,10 @@ def remembered (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
   if kept.isEmpty then return false
   let some ms ← sample s states.toArray | return false
   let mut proofs : List (Occurrence × Json) := []
-  let ways := F0.V11.Search.waysOf c.older states
+  let verdict := F0.V11.Search.Linear.verdicts c.older states
   for j in c.older.judged do
     unless word j.at_ == "holds" do continue
-    if let .holds p := F0.V11.Search.judge c.older states ways j then
+    if let .holds p := verdict j then
       if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
   if !proofs.isEmpty then
     write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
@@ -646,10 +648,11 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
       return true
   let some ms ← sample s states.toArray | return false
   let ways := F0.V11.Search.waysOf c.temporal states
+  let verdict := F0.V11.Search.Linear.verdicts c.temporal states
   let mut proofs : List (Occurrence × Json) := []
   for j in c.judged do
     unless ["holds","fails"].contains (word j.at_) do continue
-    match F0.V11.Search.judge c.temporal states ways j with
+    match verdict j with
     | .holds p => if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
     | .refuted l =>
       if c.model.views.isEmpty then

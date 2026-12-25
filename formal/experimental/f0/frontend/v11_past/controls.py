@@ -6,12 +6,14 @@
 - SOURCES changes one place of a source. The kernel then proves what the changed model has: another verdict, the same
   one, or none. The old model is not what the changed source reads as, or the same is judged where the change is about
   something else.
+- READINGS changes how the source is read. The theorems about the models then say something else than the source.
 - RULES changes one place of the meaning or of the checker. The file must then no longer compile, and the first
   declaration that fails must be the theorem that the rule is there for. This shows that the proofs notice the change,
   not that no other proof exists. V11PastControls shows for merged histories and for stutters what would go wrong.
 """
 import re
 import runpy
+import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -45,6 +47,10 @@ ONCE = "always(State::published ==> once(State::reviewed))"
 REVIEWED = "{ self.stage == Reviewed }"
 SINCE = "since(State::not_open, State::signed))"
 PREVIOUS = "always(State::held ==> prev_distinct(State::not_held))"
+STRONG = "always(State::off ==> previously(State::off))"
+WEAK = STRONG.replace("previously", "weak_previously")
+WARMED = "always(State::on ==> previously(State::warm))"
+DISTINCT = "always(State::on ==> prev_distinct(State::warm))"
 LATE = "2.0 within 1 refuted 4 at 1"
 SOURCES = [
     # Deadlines
@@ -75,7 +81,7 @@ SOURCES = [
     Change("once becomes historically", "signed_release", "reviewed_release",
            [(ONCE, ONCE.replace("once", "historically"))], "3.0 past refuted 4 at 3"),
     Change("once becomes previously", "signed_release", "reviewed_release",
-           [(ONCE, ONCE.replace("once", "previously"))], "3.0 open"),
+           [(ONCE, ONCE.replace("once", "previously"))], "3.0 past refuted 4 at 3"),
     Change("a fault that a false guard hides", "signed_release", "reviewed_release",
            [(REVIEWED, "{ 1 / (if self.stage == Draft { 0 } else { 1 }) == 1 && self.stage == Reviewed }")],
            "3.0 past undefined"),
@@ -85,6 +91,20 @@ SOURCES = [
            [(PREVIOUS, PREVIOUS.replace("not_held", "held"))], "11.0 past refuted 2 at 1"),
     Change("no step rebuilds the state", "history_idioms", "unhold_ship_native",
            [("self.cancel(), self.toggle(), self.touch(),", "self.cancel(), self.toggle(),")], "11.0 past holds"),
+    # The place before. At the first place there is none, and a stutter makes one.
+    Change("previously becomes weak_previously", "previous", "first_strong", [(STRONG, WEAK)], "2.0 past holds"),
+    Change("weak_previously becomes previously", "previous", "first_weak", [(WEAK, STRONG)], "2.0 past refuted 1 at 0"),
+    Change("previously becomes prev_distinct", "previous", "stutter_strong",
+           [(WARMED, WARMED.replace("previously", "prev_distinct"))], "2.0 past holds"),
+    Change("prev_distinct becomes previously", "previous", "stutter_distinct",
+           [(DISTINCT, DISTINCT.replace("prev_distinct", "previously"))], "2.0 past refuted 4 at 3"),
+    Change("previously of two predicates", "previous", "first_strong",
+           [(STRONG, STRONG.replace("previously(State::off", "previously(State::off, State::on"))], "2.0 open"),
+    Change("previously outside always", "previous", "first_strong", [(STRONG, STRONG.replace("always", "eventually"))],
+           "2.0 open"),
+    Change("previously under a fairness", "previous", "first_weak",
+           [("    properties = [State::off_since_before_if_any];\n",
+             "    properties = [State::off_since_before_if_any];\n    fairness = [weakly_fair(State::next)];\n")], "2.0 open"),
     # `expect` is no evidence, whether it is missing or wrong.
     Change("expect is taken away", "lease_deadline", "one_change",
            [("    expect = property(State::respond_in_one);\n", "")], LATE, True),
@@ -120,6 +140,24 @@ RULES = [
     Rule("prev_distinct means the place before", "V11Past",
          "∃ m, m < n ∧ σ m ≠ σ n ∧ (∀ i, m < i → i ≤ n → σ i = σ n) ∧ p.Sat P σ m", "∃ m, m + 1 = n ∧ p.Sat P σ m",
          "Past.prevDistinct_stutter"),
+    Rule("previously is true at the first place", "V11PastCert", "| .previously p => .node false", "| .previously p => .node true",
+         "memo_sat"),
+    Rule("weak_previously is false at the first place", "V11PastCert", "| .weakPreviously p => .node true",
+         "| .weakPreviously p => .node false", "memo_sat"),
+    Rule("a stutter makes no place before", "V11PastCert", ".weakPreviously p, m => .node m.left.now",
+         ".weakPreviously p, m => .node (if same then m.now else m.left.now)", "memo_sat"),
+    Rule("previously means weak_previously", "V11Past", ".previously p, n => ∃ m, m + 1 = n ∧ p.Sat P σ m",
+         ".previously p, n => ∀ m, m + 1 = n → p.Sat P σ m", "Past.previously_first"),
+    Rule("weak_previously means previously", "V11Past", ".weakPreviously p, n => ∀ m, m + 1 = n → p.Sat P σ m",
+         ".weakPreviously p, n => ∃ m, m + 1 = n ∧ p.Sat P σ m", "Past.previously_first"),
+    Rule("previously means some earlier place", "V11Past", ".previously p, n => ∃ m, m + 1 = n ∧ p.Sat P σ m",
+         ".previously p, n => ∃ m, m < n ∧ p.Sat P σ m", "Past.previously_later"),
+]
+READINGS = [
+    # The name of the operator, what the reader takes it for, and the first theorem of V11PastPrevious that fails.
+    ("previously", ".previously", ".weakPreviously", "strong_said"),
+    ("weak_previously", ".weakPreviously", ".previously", "weak_said"),
+    ("previously", ".previously", ".prevDistinct", "strong_said"),
 ]
 
 
@@ -191,6 +229,37 @@ end F0.V11
     return [*rows, (f"old model: {name}", "ok" if ok else "FAILED", seen)]
 
 
+def failing(name: str, text: str, out: str) -> list[str]:
+    """The declarations of the module that have an error, in order."""
+    lines = text.splitlines()
+    return [next((x.split()[1] for x in reversed(lines[:int(n)]) if x.startswith(("theorem ", "def "))), "nothing")
+            for n in re.findall(rf"^{name}\.lean:(\d+):\d+: error", out, re.M)]
+
+
+def reading(lane: Lane, operator: str, old: str, new: str, first: str) -> list[Row]:
+    """The modules with a reader that takes the operator for another one. The search and the quoting use that reader too, so
+    only what the theorems say of the source can notice."""
+    name = f"reading: {operator} as {new[1:]}"
+    d = lane.out / slug(name)
+    shutil.copytree(lane.out / "models", d, ignore=shutil.ignore_patterns("*.olean", "*.log", "*.lean"))
+    text = (HERE / "V11Past.lean").read_text()
+    line = f'if f.text == "{operator}" then one {old} e'
+    if text.count(line) != 1:
+        raise SystemExit(f"V11Past has {text.count(line)} of {line!r}")
+    texts = {n: (MODULES[n][0] / f"{n}.lean").read_text() for n in ("V11PastCert", "PastStatementV11", "V11PastQuote")}
+    texts = {"V11Past": text.replace(line, line.replace(old, new)), **texts,
+             "V11PastTargets": (HERE / "V11PastTargets.lean").read_text()}
+    for module, source in texts.items():
+        code, out = lane.compile(d, module, source)
+        if code:
+            return [(name, "FAILED", f"{module}: {out[:300]}")]
+    source = (HERE / "V11PastPrevious.lean").read_text()
+    code, out = lane.compile(d, "V11PastPrevious", source)
+    at = failing("V11PastPrevious", source, out)
+    ok = code != 0 and at[:1] == [first]
+    return [(name, "ok" if ok else "FAILED", f"fails at {', '.join(dict.fromkeys(at))}" if at else out[:300] or "compiles")]
+
+
 def rule(lane: Lane, change: Rule) -> list[Row]:
     d = lane.out / slug(change.name)
     d.mkdir()
@@ -199,9 +268,7 @@ def rule(lane: Lane, change: Rule) -> list[Row]:
         raise SystemExit(f"{change.module} has {text.count(change.old)} of {change.old!r}")
     text = text.replace(change.old, change.new)
     code, out = lane.compile(d, change.module, text)
-    lines = text.splitlines()
-    at = [next((x.split()[1] for x in reversed(lines[:int(n)]) if x.startswith(("theorem ", "def "))), "nothing")
-          for n in re.findall(rf"^{change.module}\.lean:(\d+):\d+: error", out, re.M)]
+    at = failing(change.module, text, out)
     ok = code != 0 and bool(at) and at[0] == change.at
     return [(f"rule: {change.name}", "ok" if ok else "FAILED", f"fails at {', '.join(dict.fromkeys(at))}" if at else out[:300]
              or "compiles")]
@@ -217,7 +284,8 @@ def main() -> None:
         raise SystemExit(out)
     rows += run["proofs"](lane, d, "V11PastControls", "F0.V11.PastControls")
     with ThreadPoolExecutor(limited(4)) as pool:
-        jobs = [*(pool.submit(changed, lane, x) for x in SOURCES), *(pool.submit(rule, lane, x) for x in RULES)]
+        jobs = [*(pool.submit(changed, lane, x) for x in SOURCES), *(pool.submit(rule, lane, x) for x in RULES),
+                *(pool.submit(reading, lane, *x) for x in READINGS)]
         rows += [row for job in jobs for row in job.result()]
     run["report"](lane, rows, "past_controls")
 
