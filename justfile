@@ -803,7 +803,7 @@ history-carriers:
     cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers --test ghost_carriers
     cd spock && cargo +1.100.1 test --locked -p spock_check --features experimental-ghost-carriers,experimental-upstream --test ghost --test ghost_carriers
     cd spock && SPOCK_VM=1 cargo +1.100.1 test --locked -p spock_check --features experimental-ghost-carriers --test ghost_carriers
-    cd spock && cargo +1.100.1 test --locked -p spock_engine --test it effects:: traits::
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --test it -- effects:: traits::
 
 # P0. Each experimental flag admits only its own syntax, alone and combined.
 admission-test:

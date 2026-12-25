@@ -5,7 +5,7 @@ regressions:
 [working-directory: '../../../spock']
 related-tests:
     cargo +1.100.1 test --locked -p spock_types
-    cargo +1.100.1 test --locked -p spock_engine --test it generics:: traits:: types::
+    cargo +1.100.1 test --locked -p spock_engine --test it -- generics:: traits:: types::
 
 [working-directory: '../../..']
 compare:
