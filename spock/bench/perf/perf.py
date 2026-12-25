@@ -27,6 +27,9 @@ and memory) and exits 1 when any model:
   `--min-seconds` (default 0.25 s, so tiny models' noise doesn't count);
 - peaks higher than the reference by more than `--max-rss` (default 10%) and more than
   `--min-mb` (default 16 MB);
+With `--confirm`, a model that passes the time or RSS limit is measured again, at once, and
+fails only if the second measurement passes that limit too;
+
 and when a gated engine's time over all models, the geometric mean of its ratios to the
 reference on the runs where the reference takes at least `--min-seconds`, is higher by more
 than `--max-geomean-time` (default 5%): slowdowns under the per-model bar still add up.
@@ -244,41 +247,59 @@ def median(xs):
     return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
 
 
+def sample(args, engines, model, workers):
+    """One measurement of a model: the engines take turns, and each gets its medians."""
+    runs = {e["name"]: [] for e in engines}
+    if args.warmup:
+        for engine in engines:
+            warm = one(engine, model, workers, args.timeout, args.answer_keys)
+            if engine.get("exact") and (warm.get("code") != 0 or warm.get("invalid_report")):
+                raise SystemExit(f"{model['name']} {workers}w {engine['name']}: "
+                                 "exact warm-up failed or gave an incomplete report")
+    for pair in range(args.repeats):
+        # Alternate first position without changing the reference or sample indices.
+        for engine in (engines if pair % 2 == 0 else reversed(engines)):
+            run_ = one(engine, model, workers, args.timeout, args.answer_keys)
+            runs[engine["name"]].append(run_)
+    point = {"model": model["name"], "workers": workers, "engines": {}}
+    kinds = {e["name"]: e["kind"] for e in engines}
+    for name, rs in runs.items():
+        ok = [r for r in rs if not r.get("timeout") and not r.get("invalid_report")
+              and r.get("code") == 0]
+        answers = {json.dumps(r.get("answer"), sort_keys=True) for r in rs}
+        point["engines"][name] = {
+            "runs": [{k: v for k, v in r.items() if k not in ("answer", "common")}
+                     for r in rs],
+            "failed": len(ok) != len(rs),
+            "answer": rs[0].get("answer") if len(answers) == 1 else None,
+            "common": rs[0].get("common") if len(answers) == 1 else None,
+            "kind": kinds[name],
+            "consistent": len(answers) == 1,
+            "wall": median([r["wall"] for r in ok]) if ok else None,
+            "rss_mb": median([r["rss_mb"] for r in ok]) if ok else None,
+        }
+    return point
+
+
 def measure(args, engines, models):
     points = []
+    ref = engines[0]["name"]
     for model in models:
         for workers in args.workers:
-            runs = {e["name"]: [] for e in engines}
-            if args.warmup:
-                for engine in engines:
-                    warm = one(engine, model, workers, args.timeout, args.answer_keys)
-                    if engine.get("exact") and (warm.get("code") != 0 or warm.get("invalid_report")):
-                        raise SystemExit(f"{model['name']} {workers}w {engine['name']}: "
-                                         "exact warm-up failed or gave an incomplete report")
-            for pair in range(args.repeats):
-                # Alternate first position without changing the reference or sample indices.
-                for engine in (engines if pair % 2 == 0 else reversed(engines)):
-                    run_ = one(engine, model, workers, args.timeout, args.answer_keys)
-                    runs[engine["name"]].append(run_)
-            point = {"model": model["name"], "workers": workers, "engines": {}}
-            kinds = {e["name"]: e["kind"] for e in engines}
-            for name, rs in runs.items():
-                ok = [r for r in rs if not r.get("timeout") and not r.get("invalid_report")
-                      and r.get("code") == 0]
-                answers = {json.dumps(r.get("answer"), sort_keys=True) for r in rs}
-                point["engines"][name] = {
-                    "runs": [{k: v for k, v in r.items() if k not in ("answer", "common")}
-                             for r in rs],
-                    "failed": len(ok) != len(rs),
-                    "answer": rs[0].get("answer") if len(answers) == 1 else None,
-                    "common": rs[0].get("common") if len(answers) == 1 else None,
-                    "kind": kinds[name],
-                    "consistent": len(answers) == 1,
-                    "wall": median([r["wall"] for r in ok]) if ok else None,
-                    "rss_mb": median([r["rss_mb"] for r in ok]) if ok else None,
-                }
+            point = sample(args, engines, model, workers)
+            print(summary_line(point, ref), file=sys.stderr, flush=True)
+            # A timing can pass a limit by noise. Measure it again, here and now, against the
+            # reference; `compare` then needs both measurements past the limit.
+            r = point["engines"][ref]
+            suspects = [e for e in engines[1:]
+                        if args.confirm and gated(e["name"], ref, args)
+                        and not r["failed"] and not point["engines"][e["name"]]["failed"]
+                        and over_limits(r, point["engines"][e["name"]], args)]
+            if suspects:
+                point["confirm"] = sample(args, [engines[0], *suspects], model, workers)
+                print("again: " + summary_line(point["confirm"], ref), file=sys.stderr,
+                      flush=True)
             points.append(point)
-            print(summary_line(point, engines[0]["name"]), file=sys.stderr, flush=True)
     return points
 
 
@@ -304,9 +325,24 @@ def gated(name, ref, args):
     return name != ref and (args.gate is None or name in args.gate)
 
 
+def over_limits(r, e, args):
+    """What of `e` passes a limit against the reference `r`, each as a message."""
+    over = {}
+    dt = e["wall"] - r["wall"]
+    if dt > args.min_seconds and ratio(e["wall"], r["wall"]) > 1 + args.max_time:
+        over["time"] = (f"{e['wall']:.2f}s vs {r['wall']:.2f}s "
+                        f"(+{100 * (ratio(e['wall'], r['wall']) - 1):.0f}%)")
+    dm = e["rss_mb"] - r["rss_mb"]
+    if dm > args.min_mb and ratio(e["rss_mb"], r["rss_mb"]) > 1 + args.max_rss:
+        over["rss"] = (f"{e['rss_mb']:.0f} MB vs {r['rss_mb']:.0f} MB "
+                       f"(+{100 * (ratio(e['rss_mb'], r['rss_mb']) - 1):.0f}%)")
+    return over
+
+
 def compare(points, ref, args):
     """Every engine's wrong answers, and the gated engines' regressions, against the
-    reference."""
+    reference. A point that was measured a second time regresses only where both
+    measurements pass the limit."""
     problems = []
     times = {}
     for p in points:
@@ -326,14 +362,19 @@ def compare(points, ref, args):
                 continue
             if r["wall"] >= args.min_seconds:
                 times.setdefault(name, []).append(ratio(e["wall"], r["wall"]))
-            dt = e["wall"] - r["wall"]
-            if dt > args.min_seconds and ratio(e["wall"], r["wall"]) > 1 + args.max_time:
-                problems.append(f"{where}: {e['wall']:.2f}s vs {r['wall']:.2f}s "
-                                f"(+{100 * (ratio(e['wall'], r['wall']) - 1):.0f}%)")
-            dm = e["rss_mb"] - r["rss_mb"]
-            if dm > args.min_mb and ratio(e["rss_mb"], r["rss_mb"]) > 1 + args.max_rss:
-                problems.append(f"{where}: {e['rss_mb']:.0f} MB vs {r['rss_mb']:.0f} MB "
-                                f"(+{100 * (ratio(e['rss_mb'], r['rss_mb']) - 1):.0f}%)")
+            over = over_limits(r, e, args)
+            if over and "confirm" in p:
+                again_r, again = (p["confirm"]["engines"].get(n) for n in (ref, name))
+                if again is not None:
+                    if (again_r["failed"] or again["failed"] or not again["consistent"]
+                            or again["answer"] != e["answer"]):
+                        problems.append(f"{where}: the second measurement failed or answered "
+                                        "differently")
+                        continue
+                    second = over_limits(again_r, again, args)
+                    over = {what: f"{first}, then {second[what]}"
+                            for what, first in over.items() if what in second}
+            problems.extend(f"{where}: {message}" for message in over.values())
     for name, rs in times.items():
         if geomean(rs) > 1 + args.max_geomean_time:
             problems.append(f"{name}: time geomean {pct(geomean(rs))} over {len(rs)} runs "
@@ -370,6 +411,17 @@ def table(points, engines):
             row += [f"{e['wall']:.3f}", pct(t), f"{e['rss_mb']:.0f}", pct(m)]
         lines.append("| " + " | ".join(row) + " |")
     lines.append("")
+    for p in points:
+        for name, e in p.get("confirm", {}).get("engines", {}).items():
+            r = p["confirm"]["engines"][ref]
+            if name != ref and e["wall"] is not None and r["wall"] is not None:
+                first, base = p["engines"][name], p["engines"][ref]
+                lines.append(
+                    f"- {p['model']} {p['workers']}w {name}, measured twice: time "
+                    f"{pct(ratio(first['wall'], base['wall']))} then "
+                    f"{pct(ratio(e['wall'], r['wall']))}, rss "
+                    f"{pct(ratio(first['rss_mb'], base['rss_mb']))} then "
+                    f"{pct(ratio(e['rss_mb'], r['rss_mb']))}")
     for name in others:
         for what in ("time", "rss"):
             rs = ratios[name][what]
@@ -431,6 +483,8 @@ def main():
                     type=lambda s: [name for name in s.split(",") if name],
                     help="comma-separated engines whose time and RSS --check gates "
                          "(default: all; empty: none); every engine's answers are checked")
+    ap.add_argument("--confirm", action="store_true",
+                    help="measure a point that passes a per-model limit a second time")
     ap.add_argument("--max-time", type=float, default=0.15)
     ap.add_argument("--min-seconds", type=float, default=0.25)
     ap.add_argument("--max-rss", type=float, default=0.10)
