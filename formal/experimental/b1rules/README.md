@@ -28,17 +28,17 @@ may call only methods declared before it, which is also what the producer accept
 | File | Contents |
 |---|---|
 | `ScalarReaders` | Three proved scalar readers and a union: the whole B1 scalar language with free helper calls (`core`), the same without calls and blocks but independent of B1 admission (`simple`), and the `%`, `&&` and two-integer membership rules of `../p2` (`extended`). |
-| `ProgramRule` | `Translates g m`: the producer issues a core model for the source model, and its transition is the source transition in every state of the declared types, reachable or not. `classified` gives it to every program that the B1 classifier admits. `produced` gives it to every program that `admit` admits and whose emitted transition is the one the rules read. `refused`: a core model that differs in one state is not a translation. |
+| `ProgramRule` | `Translates g m`: the producer issues a core model for the source model, and its transition is the source transition in every state of the declared types, reachable or not. `classified` gives it to every program that the B1 classifier admits. `translated`: every program that `admit` admits, in every layout of functions and methods that the producer can reach. `refused`: a core model that differs in one state is not a translation. |
+| `ProducerRule` | `accepted g m` reads the requested source only: `admit` on its frame, and a file with one state, one `impl` and no type or constant. `emitted`: for every accepted source, every core model that the producer issues has the source transition. The proof follows the producer through its passes over functions, methods and helpers (`linked`), so no emitted term is computed or compared. |
 | `Models` | `die_hard`, `two_phase_handshake` and `hour_clock` from the exporter's output for the unchanged corpus files, and one changed guard for each of the first two, which is refused. |
 | `Controls` | `calls.spock`: nested calls, a repeated call, a fault beside four candidates, and a caller's local with the callee's name. Another order, a missing repetition and a removed fault are refused. A forward call and a recursive call are not admitted, also not by the producer. |
 
-`admit` reads only the loaded source frame. The equality between the emitted transition and
-the one the rules read is computed by the kernel for each program. A theorem that it holds
-for every admitted program is the next step, and then the check is `admit` alone.
+`emitted` does not say that the producer issues a core model. For each program in `Models` the
+kernel still runs the producer once to see that it does.
 
 ## Limits
 
-* `produced` is about the transition. The initial states and the predicates of a program
+* `emitted` is about the transition. The initial states and the predicates of a program
   outside the B1 classifier are not covered. For `die_hard`, `Production.Produced` covers them.
 * No model constants, draws, `if` between actions, call with arguments, or call whose
   result is bound. Remainder, `&&` and membership do not yet nest under a comparison or a sum.
@@ -47,8 +47,25 @@ for every admitted program is the next step, and then the check is `admit` alone
 
 ## Check
 
-`just check <library> <lean> <exporter>`. The library is the output of `../b1provider/build.py`.
-The exporter is the `surface_ast_dump` example. The check compares all 419 objects and the Lean
-binary with their pins, exports each graph from the file as it is or with one exact change,
-compiles the modules with warnings as errors, and refuses any axiom beyond `propext`,
-`Classical.choice` and `Quot.sound`. No CI workflow runs this directory.
+`just library <out> <lean>`, then `just check <out> <lean> <exporter>`. The first compiles the 419
+pinned modules from their Git objects, without the lane guard of `../b1provider/build.py`, and
+requires every object to equal its pin. The commits in `../b1provider/sources.json` must be in
+the clone. The exporter is the `surface_ast_dump` example. Both compare all
+of `bin` and `lib` of the Lean toolchain with the stock release, because `bin/lean` is only a
+launcher.
+
+The check compares the 419 objects with their pins, exports each graph from the file as it is or
+with one exact change, and compiles the modules. It then requires:
+
+* Each `.lean` file here is in `theorems.json`, and its theorems are exactly the ones listed. A
+  new or renamed theorem needs a new line there. The three `../p2` modules have a list too.
+* No constant of any module, private or not, reaches an axiom beyond `propext`,
+  `Classical.choice` and `Quot.sound`. A separate process reads this from the compiled objects.
+* The kernel accepts each module a second time (`leanchecker`).
+* A module prints nothing, also no warning, and has no `example`: Lean does not keep one, so
+  nothing could audit it.
+
+`theorems.json` lists names, not statements. That a statement became weaker is for the reviewer.
+`just test <lean>` shows the check refusing a small module for each of these reasons. The workflow
+`b1-rules.yml` runs all three from source for a pull request or a push to main that changes their
+inputs. It is not a gate.

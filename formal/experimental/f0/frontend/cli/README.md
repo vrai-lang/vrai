@@ -8,6 +8,13 @@ the engine code behind them. From the repository root, select one source and one
 with `spock check spock/specs/lost_update.spock --model one_proc --experimental-source-certificate`.
 This path bypasses suite grading and rejects other explicit check options.
 It emits a single unsigned experimental JSON result and persists no receipt.
+`profile` in it names the language features that the build reads beyond the
+default ones, the same for every request. With `experimental-source-certificate`
+it always has `experimental-ghost-carriers`, so `#field` ghost fields are
+state fields, to the engine and to Lean. That feature also makes the loader take
+`covers`, whose goals neither searches: `spock check` in this build refuses a
+model that sets one (the history family, `experimental-history-goals`, is
+separate and not turned on).
 No installation, signed statement or production issuer is involved.
 
 | Result | Exit | Meaning |
@@ -195,7 +202,7 @@ v1.0.1 claims of earlier versions are gone, with the rules that proved them.
 ## No verdict against the engine
 
 Lean accepts a few programs that the Rust engine refuses, such as a struct
-pattern in a `let` (without its feature) or ghost fields (`escrow_ghost`). A
+pattern in a `let` or a match guard in an action, each without its feature. A
 verdict there would certify a model that `spock check` rejects. So the CLI
 first loads the model as the ordinary check does and lets the engine compile
 it, with a budget of one state. If the
@@ -525,9 +532,14 @@ It checks the path, not the breadth. `just exercise` is the full attack.
 
 ## Controls
 
-* **Engine.** Both models of `escrow_ghost` return
-  `engine refused`. The same graphs passed to Lean directly do get verdicts,
-  so it is the engine's refusal that withholds them.
+* **Engine.** A model with an action match guard, which this build leaves out,
+  returns `engine refused`. The same graph passed to Lean directly does get a
+  verdict, so it is the engine's refusal that withholds it.
+* **Ghost fields.** `escrow_ghost::conserved_escrow` is
+  `verified-full-constrained` and `leaked_fee` is refuted, with and without its
+  `expect`. A deposit that records no ghost is refuted. With a budget below the
+  closure the engine's states give the verdict, and so does its trace; either
+  with one ghost value changed gives none. A model with `covers` is refused.
 * **Engine traces.** `die_hardest::five_three_three` is past a budget of 300
   states without the engine's trace and refuted with it. A cut, skipped,
   headless, empty or shapeless trace is ignored, and what the report calls the

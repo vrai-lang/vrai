@@ -844,7 +844,7 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
         }
     }
     // Unlike IR export and sampled walks, each remaining mode prints a model verdict.
-    if let Some(message) = suite::run::view_refusal(&program) {
+    if let Some(message) = suite::run::setting_refusal(&program) {
         if suite.json {
             println!("{}", json::spec_error(spec, Some(&program.model.name), message, None));
         }

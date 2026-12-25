@@ -421,5 +421,4 @@ theorem update (S : Scalars cs ctx read good) (g : good l env)
   rw [(fallback (hs := hs) (d := d) schema.outer read).2 j,← eq]
   exact run j (by omega) depth
 
-#print axioms update
 end B1.V1.Actions.Rules

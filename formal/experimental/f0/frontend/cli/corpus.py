@@ -15,6 +15,7 @@ import tempfile
 from time import perf_counter_ns
 
 import check
+from smoke import PROFILE
 
 # Every check of a claim here is an assertion, also for a caller that loads this as a module.
 if not __debug__:
@@ -66,7 +67,7 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     assert not proc.stderr, (key, proc.stderr[:500])
     record = json.loads(proc.stdout)
     result = record.pop("result")
-    assert record == dict(experimental=True, unsigned=True, model=model)
+    assert record == dict(experimental=True, unsigned=True, model=model, profile=PROFILE)
     status = result["status"]
     assert proc.returncode == EXIT[status]
     shaped(result)

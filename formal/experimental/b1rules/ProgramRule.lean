@@ -32,18 +32,25 @@ def scalarFields (st : StructItem) : Bool :=
   !st.fields.isEmpty && decide (st.fields.map (·.name.text)).Nodup &&
     st.fields.all fun f => (width f.ty).isSome
 
+theorem directs (ok : scalarFields st = true) :
+    ∀ c ∈ columns st, SetupProof.Direct c.decl.ty c.kind := by
+  simp only [scalarFields,Bool.and_eq_true,List.all_eq_true] at ok
+  intro c m
+  obtain ⟨f,mem,rfl⟩ := List.mem_map.mp m
+  obtain ⟨w,hit⟩ := Option.isSome_iff_exists.mp (ok.2 f mem)
+  obtain ⟨k,d⟩ := direct hit
+  simpa [make,d.lex] using d
+
 theorem schema (state : ctx.frame.state = st) (ok : scalarFields st = true) :
     Schema (columns st) ctx (base st) := by
-  simp only [scalarFields,Bool.and_eq_true,List.all_eq_true] at ok
-  obtain ⟨⟨ne,nd⟩,all⟩ := ok
+  have shape := ok
+  simp only [scalarFields,Bool.and_eq_true] at shape
+  obtain ⟨⟨ne,nd⟩,_⟩ := shape
   refine ⟨?_,?_,by rw [state]; rfl,by rw [state,decls],?_,rfl,rfl,fun c m => ?_⟩
   · simpa [columns] using ne
   · rw [columns,List.map_map]; exact of_decide_eq_true nd
   · rw [columns,List.map_map]; rfl
-  · obtain ⟨f,mem,rfl⟩ := List.mem_map.mp m
-    obtain ⟨w,hit⟩ := Option.isSome_iff_exists.mp (all f mem)
-    obtain ⟨k,d⟩ := direct hit
-    have d : SetupProof.Direct (make f).decl.ty (make f).kind := by simpa [make,d.lex] using d
+  · have d := directs ok c m
     exact ⟨d.lex,d.typed ctx⟩
 
 def scope (st : StructItem) : Lex.Env :=
@@ -62,9 +69,11 @@ def admit (ctx : SourceSem.Ctx) : Option Nat := do
   guard (decide (n < SourceSem.budget))
   return n
 
+/-- A later layout of the producer: other functions and methods, the same state. -/
+def Grows (a b : Machine.Layout) : Prop := ∃ fs ms, b = {a with functions := fs, methods := ms}
+
 /-- What the producer's own block reader returns for the transition. -/
-def compiled (ctx : SourceSem.Ctx) : Option Machine.Step := do
-  let l := base ctx.frame.state
+def compiled (l : Machine.Layout) (ctx : SourceSem.Ctx) : Option Machine.Step := do
   let hs ← resolve l (actions ctx) []
   return (← Machine.runBlock l hs true l.owner ctx.frame.next).body
 
@@ -83,43 +92,36 @@ private theorem resolves {fs : List FnItem} (nd : (fs.map (·.name.text)).Nodup)
       simp only [List.find?_cons,ne,false_and,decide_false]
       exact ih tail later
 
-/-- Every admitted program translates, and its transition keeps candidates,
-order, repetitions and fault in every state of the declared types. -/
-theorem translated (hit : (admit ctx).isSome = true) :
-    ∃ step, compiled ctx = some step ∧
+/-- Every admitted program translates in every layout that the producer can
+reach, and its transition keeps candidates, order, repetitions and fault in
+every state of the declared types. -/
+theorem translated (grown : Grows (base ctx.frame.state) l) (hit : (admit ctx).isSome = true) :
+    ∃ step, compiled l ctx = some step ∧
       ∀ σ : State (columns ctx.frame.state), Receiver.Matches σ → ∀ depth,
         Agrees (columns ctx.frame.state) ctx
           (SourceSem.step ctx (record ctx.frame.state.name.text σ)) (step.run depth (ambient σ)) := by
+  obtain ⟨fs,ms,eq⟩ := grown
   obtain ⟨_,hit⟩ := Option.isSome_iff_exists.mp hit
   simp only [admit,bind,Option.bind_eq_some_iff,guard_ok] at hit
   obtain ⟨_,both,known,first,n,last,_,room,_⟩ := hit
   obtain ⟨fields,nd⟩ := Bool.and_eq_true_iff.mp both
   have sch := schema (ctx := ctx) rfl fields
-  have start : Schema (columns ctx.frame.state) ctx ((base ctx.frame.state).scope [] []) :=
-    ⟨sch.nonempty,sch.unique,sch.owner,sch.source,sch.fields,sch.columns,sch.outer,sch.typed⟩
-  have own : Own (columns ctx.frame.state) ctx ((base ctx.frame.state).scope [] [])
-      (scope ctx.frame.state) := ⟨start,rfl,rfl,rfl⟩
-  obtain ⟨hs,done,all⟩ := table (hs := []) scalarsReads ⟨own,own⟩ rfl rfl (by
+  have start : Schema (columns ctx.frame.state) ctx (l.scope [] []) := by
+    rw [eq]
+    exact ⟨sch.nonempty,sch.unique,sch.owner,sch.source,sch.fields,sch.columns,sch.outer,sch.typed⟩
+  have own : Own (columns ctx.frame.state) ctx (l.scope [] []) (scope ctx.frame.state) :=
+    ⟨start,rfl,by rw [eq]; rfl,rfl⟩
+  have tags : l.tags = [] := by rw [eq]; rfl
+  have constants : l.constants = [] := by rw [eq]; rfl
+  obtain ⟨hs,done,all⟩ := table (hs := []) scalarsReads ⟨own,own⟩ tags constants (by
     intro f mem
     obtain ⟨m,shape⟩ := List.mem_filter.mp mem
     simp only [Bool.and_eq_true] at shape
     exact resolves (of_decide_eq_true nd) m shape.1.1 shape.1.2)
     (by intro key n hit; cases hit) (fun _ _ => rfl) first
-  obtain ⟨step,m⟩ := method scalarsReads all ⟨own,own⟩ rfl rfl last
+  obtain ⟨step,m⟩ := method scalarsReads all ⟨own,own⟩ tags constants last
   exact ⟨step,by simp only [compiled,done,m.read,bind,Option.bind_some]; rfl,
-    m.agrees (of_decide_eq_true room) start rfl rfl⟩
-
-/-- The same for the checked core model that the producer issues. -/
-theorem produced {g name} (c : Machine.Checked g name) (hit : (admit ctx).isSome = true)
-    (link : compiled ctx = some c.source.plan.next)
-    (σ : State (columns ctx.frame.state)) (ok : Receiver.Matches σ) :
-    Agrees (columns ctx.frame.state) ctx
-      (SourceSem.step ctx (record ctx.frame.state.name.text σ))
-      (c.model.evA (Pipeline.Model.env (value σ)) c.model.next) := by
-  obtain ⟨step,eq,all⟩ := translated hit
-  cases Option.some.inj (eq.symm.trans link)
-  rw [c.successors]
-  exact all σ ok _
+    m.agrees (of_decide_eq_true room) start tags constants⟩
 
 /-- The producer issues a core model for this source model, and its
 transition is the source transition in every state of the declared types. -/
@@ -163,9 +165,4 @@ theorem withFunctions {g : Graph} {c : _root_.Scope.Invocation} {h : Header} {q 
   obtain ⟨clean,w⟩ := world ms true
   exact method coreReads (by intro key n hit; cases hit) ⟨w,rfl⟩ clean.tags clean.constants hit
 
-#print axioms withFunctions
-#print axioms translated
-#print axioms produced
-#print axioms classified
-#print axioms refused
 end B1.V1.Actions.Rules
