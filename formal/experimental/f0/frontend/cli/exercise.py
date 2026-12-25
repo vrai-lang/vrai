@@ -860,7 +860,8 @@ run_cmd do
                     and not row[0].startswith("Z") and row[1].strip() == began]:
                 assert perf_counter() < deadline, (args, left)
                 sleep(0.1)
-            assert len(seen) > 1, (args, seen)
+            # 64 MB can be too little for the binary itself, before it starts anything.
+            assert len(seen) > 1 or args == (MEMORY, "64M"), (args, seen)
             if process.returncode != -signal.SIGKILL:
                 assert not list(tmp.iterdir()), (args, list(tmp.iterdir()))
             return process.returncode, out, took, names
