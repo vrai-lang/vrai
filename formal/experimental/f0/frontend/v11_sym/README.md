@@ -251,12 +251,14 @@ says which pieces this run checked, and the last line of the output what it spen
 
 ## Open
 
-`open.tsv` has two models that cost too much. The limit is 30 CPU minutes for a target and 2 GB for a process.
+`open.tsv` has two models that are not in `targets.tsv`. The limit for a target is 30 CPU minutes, which no code checks.
+For one process the code enforces 8,000 MB, as Lean's `-M` and in the summary of a hosted run, and 1,800 s of wall
+time.
 
 | Model | What is known |
 |---|---|
 | `boulanger::three_procs` | No certificate. The writer finds the one for the starts in 2 s and then reaches its limit of 1,800 s in the steps, so the first open obligation is `stepCheck`. An earlier version of this page said that the search took 290 s and that a sample projected 1,738 CPU s. The writer of that commit (`d5fcf8d68`) did not end within 15 CPU minutes on the same input either, so do not count on those figures |
-| `ewd998::six` | Proved and audited within its constraint, in 2,939 CPU s (189 of them for the search) with a peak of 1,887 MB. It is here because that is over the limit of time |
+| `ewd998::six` | Proved and audited within its constraint. At `piece=1500` two hosted runs took 1,761.7 and 1,675.7 CPU s, only 38 and 124 under the limit, with a peak of 4,886 MB for one process (runs 51728775187 and 51730904615; [`cost/`](cost/README.md)). The runners had different CPUs. It has no row in `results.tsv` |
 
 ## Limits
 
