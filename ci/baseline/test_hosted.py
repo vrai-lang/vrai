@@ -301,8 +301,11 @@ class HostedWorkflow(unittest.TestCase):
             if not action.startswith("./"):
                 with self.subTest(action=action):
                     self.assertRegex(action, r"@[0-9a-f]{40}$")
-        self.assertRegex(lean, r"leanprover/elan/[a-f0-9]{40}/elan-init.sh")
-        self.assertRegex(lean, r"[0-9a-f]{64}")
+        self.assertIn('bash "$GITHUB_ACTION_PATH/install-elan.sh"', lean)
+        installer = (ROOT / ".github/actions/lean/install-elan.sh").read_text()
+        self.assertRegex(installer, r"leanprover/elan/[a-f0-9]{40}/elan-init.sh")
+        self.assertRegex(installer, r"(?m)^set -euo pipefail$")
+        self.assertRegex(installer, r'echo "[0-9a-f]{64}  \$bootstrap" \| shasum -a 256 -c -\nsh "\$bootstrap"')
         aggregate = workflow.split("  aggregate:\n", 1)[1]
         self.assertLess(aggregate.index("hosted-require-build"), aggregate.index("actions/download-artifact"))
 

@@ -187,19 +187,23 @@ if [ $kind = list ]; then echo 7; else echo 'a clean line'; fi
                 self.assertEqual(code, 1)
                 self.assertTrue(100 <= waited <= 180, waited)
 
-    def test_the_elan_installer_download_retries_for_about_two_minutes(self):
+    def test_every_elan_installer_download_retries_for_about_two_minutes(self):
         # curl doubles the pause from one second, so seven retries wait 127 seconds.
-        downloads = []
+        downloads = {".github/actions/lean/install-elan.sh":
+                     Path(".github/actions/lean/install-elan.sh").read_text()}
         for path, doc in self.files.items():
             jobs = doc.get("jobs", {}).values() if "jobs" in doc else [doc["runs"]]
             for job in jobs:
-                downloads += [(path, line.strip()) for step in job.get("steps", [])
-                              for line in step.get("run", "").splitlines()
-                              if "curl " in line and "elan-init.sh" in line]
-        self.assertGreaterEqual(len(downloads), 3)
-        for path, line in downloads:
+                run = "\n".join(step.get("run", "") for step in job.get("steps", []))
+                if "elan-init.sh" in run:
+                    downloads[path] = run
+        # spec-freeze keeps its own: it checks out a head that may predate the shared script.
+        self.assertEqual(sorted(downloads), [".github/actions/lean/install-elan.sh",
+                                             ".github/workflows/spec-freeze.yml"])
+        for path, text in downloads.items():
+            line, = [line for line in text.splitlines() if "curl " in line and "elan-init.sh" in line]
             with self.subTest(path=path):
-                self.assertIn("--retry 7 --retry-all-errors ", line)
+                self.assertIn("curl -fsSL --retry 7 --retry-all-errors ", line)
                 self.assertNotIn("--retry-delay", line)
 
     def test_callers_allow_nested_log_scan(self):
