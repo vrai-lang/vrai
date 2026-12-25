@@ -78,6 +78,8 @@ OVERSPENT = f"the attempt reached its limit of {ATTEMPT_SECONDS} CPU seconds"
 SETTINGS = ("seq=8", "ints=8", "pin=8", "marks=64", "piece=600")
 # Megabytes that a process of a job may use. Lean enforces it, and a writer is watched and stopped.
 JOB_MEMORY = WRITER_MEMORY = 8192
+# What tells how much a writer holds.
+PS = "ps"
 # At most this many Lean processes at once, for the library and for parts of a search tree.
 WORKERS = min(4, os.cpu_count() or 1)
 # Slices and spans stay below 1 GB each, so more of them fit. This leaves some cores alone.
@@ -133,19 +135,30 @@ def schedule(deps: dict[str, set[str]], run: Callable[[str], None], workers: int
 
 
 def resident(pid: int) -> float:
-    """The megabytes that a process holds now, or 0 if it has ended."""
-    said = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-    return int(said) / 1024 if said.isdigit() else 0
+    """The megabytes that a process holds now, or 0 if it has ended. Without an answer there is no limit, so that is no 0."""
+    try:
+        done = subprocess.run([PS, "-o", "rss=", "-p", str(pid)], capture_output=True, text=True)
+    except OSError as error:
+        raise Refusal(f"no limit of memory: {PS} does not run") from error
+    said = done.stdout.strip()
+    # For a process that has ended `ps` prints nothing at all.
+    if not said.isdigit() and (said or done.stderr.strip() or done.returncode not in (0, 1)):
+        raise Refusal(f"no limit of memory: {PS} does not say what a process holds")
+    return int(said) / 1024 if said else 0
 
 
 def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
             env: dict[str, str], memory: int | None = None) -> tuple[int, dict[str, float]]:
     """Run a process within CPU seconds, and elapsed ones that only stop it if it hangs. Its exit code and its cost.
     Lean keeps to its own limit of memory. Any other program is stopped once it holds more than `memory`."""
+    if memory is not None and not resident(os.getpid()):
+        raise Refusal(f"no limit of memory: {PS} does not say what a process holds")
     begin, late, done, large = monotonic(), threading.Event(), threading.Event(), threading.Event()
+    blind: list[Refusal] = []
     with log.open("wb") as out:
-        process = subprocess.Popen(["/bin/sh", "-c", 'ulimit -t "$0" && exec "$@"', str(seconds), *cmd], cwd=cwd, env=env,
-                                   stdout=out, stderr=subprocess.STDOUT)
+        # At the hard limit Linux kills a process without the signal that says why, so that one is a little higher.
+        process = subprocess.Popen(["/bin/sh", "-c", 'ulimit -S -t "$0" && ulimit -H -t "$(($0 + 5))" && exec "$@"',
+                                    str(seconds), *cmd], cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT)
 
         def stop() -> None:
             late.set()
@@ -153,10 +166,14 @@ def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
 
         def watch() -> None:
             while not done.wait(0.5):
-                if resident(process.pid) > memory:
+                try:
+                    if resident(process.pid) <= memory:
+                        continue
                     large.set()
-                    process.kill()
-                    return
+                except Refusal as error:
+                    blind.append(error)
+                process.kill()
+                return
 
         timer = threading.Timer(timeout, stop)
         timer.start()
@@ -173,6 +190,8 @@ def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
         code = process.returncode = os.waitstatus_to_exitcode(status)
     cost = dict(cpu_s=used.ru_utime + used.ru_stime, wall_s=monotonic() - begin,
                 peak_mb=used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10))
+    if blind:
+        raise blind[0]
     if large.is_set() and code == -signal.SIGKILL:
         raise MemoryError
     if late.is_set() and code == -signal.SIGKILL:
