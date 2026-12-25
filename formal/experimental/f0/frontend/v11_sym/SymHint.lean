@@ -1857,6 +1857,9 @@ structure Options where
   maps : Option Nat := none
   /-- The greatest integer in a sequence of integers, which are positive. With 0 there is no such sequence. -/
   ints : Nat := 0
+  /-- Predicates of the hint that are left out, bit `i` for predicate `i`. What is left has to be inductive and to imply
+  every invariant of the model by itself, as with any hint. -/
+  skip : Nat := 0
 
 /-- The first state that `init` gives within the constraints, and its path. -/
 def firstStart (c : Context) (init : Nat) (sets : Bool) : IO (List Pick × V) := do
@@ -1894,9 +1897,14 @@ partial def marking (most : Nat) (evs : List (Cube → Sx Bool)) (c : Cube) : Cu
     | some (i, vs) => marking n evs { c with doms := c.doms ++ [.mark i vs] }
     | none => c
 
+/-- The elements whose place has no bit in `skip`. -/
+def unskipped {α : Type} (skip : Nat) (xs : List α) : List α :=
+  (xs.zipIdx.filter fun (_, i) => !skip.testBit i).map (·.1)
+
 /-- The model's functions, one more for each conjunct of the hint's invariants, and the facts among
-them. A conjunct that holds in every state of the skeleton is left out. -/
-def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × List String × List (Nat × Nat) := Id.run do
+them. A conjunct that holds in every state of the skeleton is left out, and so are the predicates that `skip` has
+a bit for. -/
+def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) (skip : Nat := 0) : Hint × List String × List (Nat × Nat) := Id.run do
   let truth := fun (e : Core) (c : Cube) => (sev q.prog c budget [shape] e).bind (Sv.truth c)
   let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0])) ⟨sk.doms.toList, sk.facts.toList⟩
   let mut funcs := q.prog.funcs
@@ -1922,7 +1930,7 @@ def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × 
   -- What the model itself asserts has to follow, so its own counts need their marks too.
   let owed := p.invariants.map fun f => fun (c : Cube) => (sev p.prog c budget [shape] (.call f [.var 0])).bind (Sv.truth c)
   cube := marking (marks - (cube.doms.length - sk.doms.size)) owed cube
-  ({ shape, cube, q := { q.prog with funcs }, preds }, labels, from_)
+  ({ shape, cube, q := { q.prog with funcs }, preds := unskipped skip preds }, unskipped skip labels, unskipped skip from_)
 
 def stubOf (g : Graph) (m : String) : IO Context :=
   match Loads.readCR (fun _ _ => .done [.bool false] false) g m with
@@ -1949,6 +1957,7 @@ def Options.read (o : Options) (text : String) : Except String Options := do
   | "ints" => pure { o with ints := n }
   | "sets" => pure { o with sets := n }
   | "own" => pure { o with own := n }
+  | "skip" => pure { o with skip := n }
   | _ => throw text
 
 /-! ## Diagnostics
@@ -2078,7 +2087,7 @@ def main (args : List String) : IO UInt32 := do
   let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {} with
     | .ok r => pure r
     | .error e => throw (.userError e)
-  let (h, labels, places) := hintOf c.base q.base shape sk opts.marks
+  let (h, labels, places) := hintOf c.base q.base shape sk opts.marks opts.skip
   let judged ← match opts.edges, judgedOf g model with
     | none, _ => pure none
     | some n, .ok e => if e.setting.position == n then pure (some e) else

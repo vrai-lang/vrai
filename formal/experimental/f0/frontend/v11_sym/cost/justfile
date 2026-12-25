@@ -8,6 +8,14 @@ replay build out lean dump writer name *options:
 project n build out lean dump writer name *options:
     SAMPLE={{n}} python3 -B replay.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" {{options}}
 
+# Replay the known invariants of bench.tsv, or the cases named, one after the other. An assisted benchmark, no coverage.
+bench build out lean dump writer *cases:
+    python3 -B bench.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{cases}}
+
+# Which predicates of a known invariant no obligation needs. The writer decides, and nothing is proved.
+prune build out lean dump writer name *hint:
+    python3 -B prune.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" {{hint}}
+
 # CPU time by kind of module, and what the step certificate is made of, for model directories.
 profile +dirs:
     python3 -B profile.py {{dirs}}

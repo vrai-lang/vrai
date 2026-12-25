@@ -1,0 +1,11 @@
+case	target	hint	options	prune
+learned	voucher_transaction::cancel	synthesis/proposals/voucher_transaction_cancel.spock::synth	-	-
+learned_traced	voucher_transaction::cancel	synthesis/proposals/voucher_transaction_cancel.spock::synth	-	trace
+learned_pruned	voucher_transaction::cancel	synthesis/proposals/voucher_transaction_cancel.spock::synth	-	delete
+hand	voucher_transaction::cancel	-	-	-
+bakery	bakery::two_procs	-	-	-
+bakery_pruned	bakery::two_procs	-	-	delete
+chameneos	chameneos::four	-	-	-
+simple_regular	simple_regular::eight	-	-	-
+learned_again	voucher_transaction::cancel	synthesis/proposals/voucher_transaction_cancel.spock::synth	-	-
+learned_pruned_again	voucher_transaction::cancel	synthesis/proposals/voucher_transaction_cancel.spock::synth	-	delete

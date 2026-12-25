@@ -30,11 +30,14 @@ Model, OverMemory, named, table = prove["Model"], prove["OverMemory"], prove["na
 # The control suites: the script of each recipe of the justfile, and whether it takes the writer.
 SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True,
           "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True,
-          "past": False, "past_controls": False}
+          "past": False, "past_controls": False, "cost": True}
+# Suites that `suites` leaves out, since they measure and check nothing that a claim rests on.
+ASKED = ("cost",)
 # The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines,
 # and the controls of each.
 SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_controls": HERE.parent / "v11_progress/controls.py",
+           "cost": HERE / "cost/bench.py",
            "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py"}
 # The modules of a proof that join the pieces. Every other module is a piece.
 JOINS = ("Data", "Loaded", "Begun", "Proof", "ProofAudit")
@@ -66,7 +69,7 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
         if item == "all":
             targets += listed
         elif item == "suites":
-            suites += SUITES
+            suites += (s for s in SUITES if s not in ASKED)
         elif item in listed or item in unproved:
             targets.append(item)
         elif item in SUITES:
