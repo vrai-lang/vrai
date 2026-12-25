@@ -126,6 +126,12 @@ What costs too much to check is unknown as well.
   of a number without a bound. However a range is cut into three parts or more, one of them is a block. This goes for the
   numbers that a step or a start picks as well. A form of several cells may be cut at two places, for less, equal and more.
 - Every frame is held to the same rules, those of the starts too.
+- Starts may not be tried one by one: no choice of a start, by cases or by the elements of a domain, may leave 16 states or
+  fewer. Kinds of element (`.cover`) that have one value each are such elements, in a step too, where more than two numbers
+  may not be picked one by one.
+- What is proved of a start, or of a start of a refinement, may look at a flag both ways if the rule that it proves asks for
+  the flag. It may not split a number or a cell with more than two values, nor add a case that the rule does not ask for and
+  that leaves 16 starts or fewer.
 - A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
 
 ### What it costs and what it misses

@@ -14,6 +14,7 @@ relation. Every case below is proved from its source to a claim, and the audit r
   taken out of a copy of the library.
 - Roots of another form, and modules that hold more than certificates and theorems.
 - The same model under other names, whose report must be the same.
+- A refinement whose starts are gone through in the same ways.
 
 With names, it proves these models of targets.tsv instead and prints what the audit says of each. That is a report,
 and no verdict is expected. A name may also be a directory with the certificate of a proposer.
@@ -52,6 +53,8 @@ PLACES = "a form is cut at"
 PICKED = "a number that the source picks is taken a few values at a time"
 ONES = "the numbers that the source picks from are tried one by one"
 UNREAD = "no branch or guard of the source reads the cells"
+THROUGH = "what is proved of a start goes through the values of cell 0"
+UNASKED = "what is proved of a start does not ask for a case that leaves only a few starts"
 WAYS = dict(nested=COUNTED, points=LISTED, excluded=OTHER, table=LISTED, bits=LONG, codes=LISTED)
 
 
@@ -95,6 +98,11 @@ def changed(model: str, name: str, reason: str, rule: str = "", **parts: str) ->
     return Case(model, name, "enumerated", reason, **{"frames": "[]", "subs": "[]", **parts}, rule=rule)
 
 
+def posted(picks: str, start: str, reason: str = "", rule: str = "") -> Case:
+    return changed(f"posted_{picks}", "cases", reason, rule, hint=f"(Window.postedHint {PROMISE})", start=start,
+                   step="Window.postedStep")
+
+
 def lights(model: str, reason: str, rule: str = "") -> Case:
     counted = "false" if model == "lights" else "true"
     # The promise is the only invariant, or the first one.
@@ -110,6 +118,8 @@ FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS f
          Case("dimmed_wide", "relation", "general"),
          # The number that a start picks is one unknown here. MADE has the same proofs with the starts one by one.
          Case("started", "relation", "general"), Case("started_ends", "relation", "general"),
+         # The promise asks for the light that the start picks, and a proof may look at a flag both ways.
+         Case("dimmed_lit", "relation", "general"),
          # These proofs are by a relation too, and the rules refuse them all the same. In `lights` two flags are the whole
          # state. In `filled` the guards of one step fix it. `dimmed_small` has the proof of `dimmed_wide`, but with
          # ten counts, so what is left of the state in a branch is as little as in a disguise.
@@ -146,6 +156,17 @@ MADE = [
     changed("started", "listed", "4 starts are tried one by one", start="(Window.startsListed [0, 1, 2, 3])"),
     changed("started_ends", "listed", "2 starts are tried one by one", "starts", start="(Window.startsListed [0, 3])"),
     changed("started_ends", "split", "2 starts are tried one by one", start="(Window.startsSplit 2)"),
+    changed("dimmed_lit", "listed", "2 starts are tried one by one", start="Window.dimmedListed"),
+    # Kinds of element that have one value each, at a start and in a step.
+    changed("started", "covered", "4 starts are tried one by one", start="(Window.startsCovered [0, 1, 2, 3])"),
+    changed("started_ends", "covered", "2 starts are tried one by one", "kinds", start="(Window.startsCovered [0, 3])"),
+    changed("idle", "covered", ONES, "kinds_picked", hint="Window.idleHint", start="Window.idleLand", step="Window.idleStep"),
+    # Cases in what is proved of a start. The promise asks for the first light and then for the second, which is no list.
+    posted("lights", "(Window.postedLights 0 1)")._replace(name="asked", verdict="general"),
+    posted("lights", "(Window.postedLights 1 0)", UNASKED, "unasked"),
+    posted("place", "Window.postedSlot", THROUGH, "through"), posted("number", "Window.postedNumber", THROUGH),
+    # The same in the reason that a guard of the start has a value.
+    posted("guarded", "Window.postedGuard", THROUGH, "guards"),
     # Cells that no promise reads, numbers that a step picks, and a split that only the hint asks for.
     changed("wheels", "nested", COUNTED, "duties", hint="Window.wheelsHint", start="Window.wheelsStart", step="Window.wheelsStep"),
     changed("drawn", "one", ONES, "picked", hint="Window.drawnHint", start="Window.drawnStart", step="Window.drawnOne"),
@@ -176,6 +197,12 @@ RULES = {
             ("SymGrammar", "if !paired.isEmpty then", "if false then")],
     "idle": [("SymGeneral", "    | _ => note \"a question that nothing below it needs\"", "    | _ => pure ()")],
     "starts": [("SymGeneral", "if t.starts > 0 then r := { r with", "if false then r := { r with")],
+    # Kinds with one value each, and the cases in what is proved of a start.
+    "kinds": [("SymGeneral", "(wide (ones.length > 1 && f.single)", "(wide (false && f.single)")],
+    "kinds_picked": [("SymGeneral", "if ones.length > 2 && ones.any", "if false && ones.any")],
+    "through": [("SymGeneral", "if many then note", "if many && false then note")],
+    "unasked": [("SymGeneral", "if own && ys.any", "if own && false && ys.any")],
+    "guards": [("SymGeneral", "if p.opening then proving picked proof", "if false then proving picked proof")],
     # The rules of the grammar. `Disguise.single` and `Disguise.singleOf` have a form for each, under its name. The one
     # about parts with a single value in all states (PINNED) is not alone: the branches of such a proof fix them as well.
     "paired": [("SymGrammar", "if !paired.isEmpty then", "if false then")],
@@ -437,6 +464,74 @@ def roots(audits: Audits, model: Any) -> list[str]:
     return [*found, "finite\ta proof by a list of states"]
 
 
+def one_end(opened: list[Any]) -> list[Any]:
+    """The only end of a certificate that takes each value that a start picks as one unknown."""
+    while opened[0] == 3:
+        opened = opened[1]
+    need(opened[0] == 7 and opened[1][0] == 0, f"the writer has another certificate: {opened}")
+    return opened[1][1]
+
+
+def path_cases(cell: int, values: int) -> Callable[[list[Any]], list[Any]]:
+    """Put a case for each value of this cell above the path of the spec."""
+    def change(opened: list[Any]) -> list[Any]:
+        end = one_end(opened)
+        end[3] = [1, [0, cell], [end[3]] * values]
+        return opened
+    return change
+
+
+def image_cases(cell: int, values: int) -> Callable[[list[Any]], list[Any]]:
+    """Put a case for each value of this cell into the reason for the only field of the image, which is one value."""
+    def change(opened: list[Any]) -> list[Any]:
+        end, picked = one_end(opened), 2
+        need(end[2][0][0] == 0, f"the image is no known value: {end[2]}")
+        end[1] = [4, [3, [[1, [0, [end[2][0][1]]], [1, [0, cell], [[0, 0]] * values]]]]]
+        end[2] = [[1, picked]]
+        return opened
+    return change
+
+
+# The certificate of the starts of a refinement, as the writer has it and with changes: a reason for each.
+OPENED: list[tuple[str, Callable[[list[Any]], list[Any]], str]] = [
+    ("relation", lambda opened: opened, ""),
+    ("covered", lambda opened: [9, [opened[1]] * 3], "opened 0: 3 starts are tried one by one"),
+    ("through", path_cases(0, 3), f"opened 0: {THROUGH}"),
+    ("unasked", path_cases(1, 2), f"opened 0: {UNASKED}"),
+    ("image", image_cases(0, 3), f"opened 0: {THROUGH}")]
+
+
+class Refining(prove["Model"]):  # type: ignore[misc]
+    """A model with a map, whose certificate has another part for the starts."""
+
+    def __init__(self, change: Callable[[list[Any]], list[Any]], paths: dict[str, Path]) -> None:
+        entry = str((HERE / "controls/meal.spock").relative_to(prove["ROOT"]))
+        super().__init__(dict(row("meal", entry), options="maps=3"), paths)
+        self.change = change
+
+    def hint(self) -> None:
+        super().hint()
+        path = self.dir / "cert.json"
+        cert = json.loads(path.read_text())
+        cert["map0"][4] = self.change(cert["map0"][4])
+        path.write_text(json.dumps(cert))
+
+
+def refining(paths: dict[str, Path], audits: Audits) -> list[str]:
+    """The starts of a refinement are held to the same rules."""
+    found = []
+    for name, change, reason in OPENED:
+        out = paths["out"] / f"opened_{name}"
+        out.mkdir()
+        model = Refining(change, {**paths, "out": out})
+        record = model.attempt()
+        need(record["outcome"] == "safe" and record["audit_roots"] == 1, f"meal {name}: {record['detail']}")
+        said, verdict = audits.report(model, "General", "Proof", "result"), "enumerated" if reason else "general"
+        need(said["verdict"] == verdict and any(reason in x for x in said["reasons"] or [""]), f"meal {name}: {said}")
+        found.append(f"{verdict}\tthe starts of a refinement, {name}" + (f": {reason}" if reason else ""))
+    return found
+
+
 def others(paths: dict[str, Path]) -> list[str]:
     """Proofs of progress and of a ranking. They pass their own audits, and are not general here. The writers of their
     certificates are found below a proof, although no list has them."""
@@ -529,7 +624,8 @@ def controls(paths: dict[str, Path]) -> None:
         return lines
 
     small = models["marks_small"]
-    for control in (by_forms, lambda: roots(audits, small), lambda: [renamed(paths, audits, small)], lambda: others(paths)):
+    for control in (by_forms, lambda: roots(audits, small), lambda: [renamed(paths, audits, small)],
+                    lambda: refining(paths, audits), lambda: others(paths)):
         print(*tried(control), sep="\n", flush=True)
     need(not failed, f"{len(failed)} controls failed:\n" + "\n".join(failed))
     print(len(FOUND + MADE), "certificates,", len(RULES), "rules taken out")
