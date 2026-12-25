@@ -1,0 +1,54 @@
+// Control for the call and action rules. Helpers call earlier helpers, one call is
+// written twice, a guard can fault, and the caller binds the callee's local name.
+struct State {
+    a: Int,
+    b: 0..=5,
+    on: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { a: 0, b: 0, on: true }
+    }
+
+    action bump(self) -> State {
+        let a = self.a + 1;
+        require a < 10;
+        Self { ..self, a }
+    }
+
+    action flip(self) -> State {
+        Self { ..self, on: !self.on }
+    }
+
+    action divide(self) -> State {
+        require 7 % self.a in {0, 1};
+        Self { ..self, b: 1 }
+    }
+
+    action some(self) -> State {
+        any { self.bump(), self.bump(), self.flip() }
+    }
+
+    action next(self) -> State {
+        any {
+            self.some(),
+            self.divide(),
+            {
+                let a = self.b;
+                require self.on;
+                self.bump()
+            },
+        }
+    }
+
+    fn small(self) -> Bool {
+        self.a < 10
+    }
+}
+
+model calls {
+    init = State::init;
+    next = State::next;
+    invariants = [State::small];
+}
