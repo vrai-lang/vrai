@@ -73,9 +73,14 @@ STATELESS_SECONDS = 1800
 # A model past the cap gets one attempt at a proof by induction. It has these CPU seconds in all, and at most so many
 # for each program that writes a certificate. A model without a proof usually ends there.
 ATTEMPT_SECONDS, WRITER_SECONDS = 1800, 600
-OVERSPENT = f"the attempt reached its limit of {ATTEMPT_SECONDS} CPU seconds"
+def overspent(seconds: int) -> str:
+    return f"the attempt reached its limit of {seconds} CPU seconds"
+
+
+OVERSPENT = overspent(ATTEMPT_SECONDS)
 # A proof of a proposal has these CPU seconds for its writer and the kernel.
 PROOF_SECONDS = 600
+PROPOSAL_OVERSPENT = overspent(PROOF_SECONDS)
 # The proposer counts its own CPU seconds. These only stop one that does not, and one that hangs.
 DISCOVERY_SECONDS, DISCOVERY_TIMEOUT = 150, 1800
 # Its settings, which are the same for every model. Nothing here may depend on which model it is. Without a bound the
@@ -1100,7 +1105,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         def compiled(name: str) -> None:
             # Only a proof by induction has no other bound on its pieces.
             if spent and sum(spent) > (PROOF_SECONDS if proposing(inputs) else ATTEMPT_SECONDS):
-                raise Refusal(OVERSPENT)
+                raise Refusal(PROPOSAL_OVERSPENT if proposing(inputs) else OVERSPENT)
             seconds = compile_module(lean, lib, job, name)
             if spent:
                 spent.append(seconds)
@@ -1265,10 +1270,16 @@ def unproved(result: dict, more: tuple[str, ...] = ()) -> bool:
 
 
 def proposable(request: dict) -> bool:
-    """Whether to try a proof by induction. A violation that the bounded search found goes first."""
+    """Whether to try a proof by induction. A violation that the bounded search found goes first: a trace to it, or
+    a behavior on which a property fails. A proof by induction leaves the properties out, so it must not end a check
+    that has one."""
     found = request.get("engine")
-    return (request.get("hint") is None and not request.get("stateless")
-            and not (isinstance(found, dict) and "trace" in found))
+    if request.get("hint") is not None or request.get("stateless"):
+        return False
+    if not isinstance(found, dict):
+        return True
+    words = found.get("temporal")
+    return "trace" not in found and not (isinstance(words, dict) and "lasso" in words)
 
 
 def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Proposed | None, str, str, dict]:
@@ -1421,7 +1432,7 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
 def ended(job: Path, reason: str) -> str:
     """The reason of a job that has a symbolic certificate and no proof from it says so. That also keeps `check` from
     asking again: there is one attempt by induction and no more."""
-    lost = UNPROVED.fullmatch(reason) or reason in ("resource timeout", "resource limit", OVERSPENT)
+    lost = UNPROVED.fullmatch(reason) or reason in ("resource timeout", "resource limit", OVERSPENT, PROPOSAL_OVERSPENT)
     return f"no symbolic proof: {reason}" if (job / "sym.json").exists() and lost else reason
 
 
