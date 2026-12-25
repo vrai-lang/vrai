@@ -15,20 +15,26 @@ const MACHINE: &str = r#"VARIABLE msg
 Init == msg = [type |-> "a", v |-> 2]
 Next == msg' = [type |-> "b", w |-> 1]"#;
 
-/// Migrates the module that `EXTENDS` `base`, with and without optimization.
-fn migrated(name: &str, base: &str, top: &str) -> [MigrateResult; 2] {
+/// Migrates the module `name`, whose file is among `modules`, with and without optimization.
+fn migrated_modules(name: &str, modules: &[(&str, String)]) -> [MigrateResult; 2] {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("shadowing_{name}"));
     std::fs::create_dir_all(&dir).expect("a directory for the spec");
-    let module = |m: &str, body: &str| format!("---- MODULE {m} ----\n{body}\n====\n");
     let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).expect("the spec");
-    write("Base.tla", &module("Base", &format!("EXTENDS Naturals\n{base}")));
-    write(&format!("{name}.tla"), &module(name, &format!("EXTENDS Base\n{top}")));
+    for (module, body) in modules {
+        write(&format!("{module}.tla"), &format!("---- MODULE {module} ----\n{body}\n====\n"));
+    }
     write(&format!("{name}.cfg"), CFG);
     [true, false].map(|optimize| {
         let opts = MigrateOptions { optimize, ..MigrateOptions::default() };
         migrate_file(&dir.join(format!("{name}.tla")), None, &opts)
             .unwrap_or_else(|err| panic!("{name} must migrate: {err}"))
     })
+}
+
+/// Migrates the module that `EXTENDS` `base`.
+fn migrated(name: &str, base: &str, top: &str) -> [MigrateResult; 2] {
+    let base = format!("EXTENDS Naturals\n{base}");
+    migrated_modules(name, &[("Base", base), (name, format!("EXTENDS Base\n{top}"))])
 }
 
 /// What a check of the migrated code says, or `None` if the import is refused because it does not
@@ -48,7 +54,8 @@ fn assert_violated(results: [MigrateResult; 2]) {
         let found = outcome(&res);
         assert!(
             matches!(found, Some(Outcome::InvariantViolated { .. })),
-            "{found:?}\n{}",
+            "{found:?} {:?}\n{}",
+            res.typecheck_errors,
             res.code
         );
     }
@@ -126,4 +133,43 @@ Inv == /\ Quant
     for res in migrated("Binders", base, top) {
         assert_eq!(outcome(&res), Some(Outcome::Ok), "{}", res.code);
     }
+}
+
+/// Migrates a module that instances `sub` with its constant `X` given the variable `y`, which is 1.
+fn instanced(name: &str, sub: &str, instance: &str, inv: &str) -> [MigrateResult; 2] {
+    let sub_name = format!("{name}Sub");
+    let sub = format!("EXTENDS Naturals, Sequences\nCONSTANT X\n{sub}");
+    let top = format!(
+        "EXTENDS Naturals, Sequences\nVARIABLE y\n{instance} {sub_name} WITH X <- y\n\
+         Init == y = 1\nNext == UNCHANGED y\nInv == {inv}"
+    );
+    migrated_modules(name, &[(&sub_name, sub), (name, top)])
+}
+
+#[test]
+fn a_with_expression_is_not_captured_by_an_operator_parameter() {
+    let op = "Op(y) == X = y";
+    assert_violated(instanced("Aliased", op, "Inst == INSTANCE", "Inst!Op(2)"));
+    assert_violated(instanced("Unaliased", op, "INSTANCE", "Op(2)"));
+}
+
+#[test]
+fn a_with_expression_is_not_captured_by_a_lambda_parameter() {
+    // `X = 1` is there because a variable named only inside a `LAMBDA` is not yet translated.
+    let op = "Op == X = 1 /\\ SelectSeq(<<2>>, LAMBDA y : X = y) # <<>>";
+    assert_violated(instanced("Lambda", op, "Inst == INSTANCE", "Inst!Op"));
+}
+
+#[test]
+fn an_argument_is_not_captured_by_a_lambda_parameter_of_the_action_it_goes_into() {
+    // `Keep` assigns only part of the state, so it is inlined where `Next` calls it.
+    let base = r#"EXTENDS Naturals, Sequences
+VARIABLES x, z
+Keep(v) == x' = SelectSeq(Append(Append(x, 1), 2), LAMBDA y : y = v)"#;
+    let top = r#"EXTENDS Base
+Init == x = <<>> /\ z = 0
+Next == (\E y \in {1} : z = 0 /\ Keep(y) /\ z' = y) \/ UNCHANGED <<x, z>>
+Inv == Len(x) # 1"#;
+    let modules = [("Base", base.to_string()), ("Argument", top.to_string())];
+    assert_violated(migrated_modules("Argument", &modules));
 }

@@ -359,36 +359,45 @@ fn alpha_rename_pat(
 ) -> BoundPat {
     match pat {
         BoundPat::Ident(n) => {
-            if rhs_frees.contains(n) {
-                let mut fresh = format!("{n}_a");
+            let mut names = alpha_rename_names(std::slice::from_ref(n), inner, rhs_frees, sp);
+            BoundPat::Ident(names.pop().unwrap_or_else(|| n.clone()))
+        }
+        BoundPat::Tuple(ps) => BoundPat::Tuple(alpha_rename_names(ps, inner, rhs_frees, sp)),
+    }
+}
+
+/// [`alpha_rename_pat`] for each of a list of bound names.
+fn alpha_rename_names(
+    names: &[String],
+    inner: &mut HashMap<String, Expr>,
+    rhs_frees: &HashSet<String>,
+    sp: Span,
+) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| {
+            if rhs_frees.contains(name) {
+                let mut fresh = format!("{name}_a");
                 while rhs_frees.contains(&fresh) || inner.contains_key(&fresh) {
                     fresh.push('_');
                 }
-                inner.insert(n.clone(), Expr::new(ExprKind::Ident(fresh.clone()), sp));
-                BoundPat::Ident(fresh)
+                inner.insert(name.clone(), Expr::new(ExprKind::Ident(fresh.clone()), sp));
+                fresh
             } else {
-                inner.remove(n);
-                BoundPat::Ident(n.clone())
+                inner.remove(name);
+                name.clone()
             }
-        }
-        BoundPat::Tuple(ps) => BoundPat::Tuple(
-            ps.iter()
-                .map(|n| {
-                    if rhs_frees.contains(n) {
-                        let mut fresh = format!("{n}_a");
-                        while rhs_frees.contains(&fresh) || inner.contains_key(&fresh) {
-                            fresh.push('_');
-                        }
-                        inner.insert(n.clone(), Expr::new(ExprKind::Ident(fresh.clone()), sp));
-                        fresh
-                    } else {
-                        inner.remove(n);
-                        n.clone()
-                    }
-                })
-                .collect(),
-        ),
+        })
+        .collect()
+}
+
+/// `rhs_frees` with the names `bindings` can now bring in, among them a binder's new one.
+fn free_with(bindings: &HashMap<String, Expr>, rhs_frees: &HashSet<String>) -> HashSet<String> {
+    let mut free = rhs_frees.clone();
+    for replacement in bindings.values() {
+        free_idents(replacement, &mut free);
     }
+    free
 }
 
 fn subst_expr_inner(
@@ -498,7 +507,13 @@ fn subst_expr_inner(
                 .iter()
                 .map(|d| {
                     let mut nd = d.clone();
-                    nd.body = subst_expr_inner(&d.body, &inner, &inner_frees);
+                    let mut inside = inner.clone();
+                    let names: Vec<String> = d.params.iter().map(|p| p.name.clone()).collect();
+                    let names = alpha_rename_names(&names, &mut inside, &inner_frees, d.span);
+                    for (param, name) in nd.params.iter_mut().zip(names) {
+                        param.name = name;
+                    }
+                    nd.body = subst_expr_inner(&d.body, &inside, &free_with(&inside, &inner_frees));
                     if inner_frees.contains(&d.name) {
                         let mut fresh = format!("{}_", d.name);
                         while inner_frees.contains(&fresh) || inner.contains_key(&fresh) {
@@ -620,14 +635,9 @@ fn subst_expr_inner(
         }
         ExprKind::UnboundedQuant { kind, vars, body } => {
             let mut inner = bindings.clone();
-            for v in vars {
-                inner.remove(v);
-            }
-            ExprKind::UnboundedQuant {
-                kind: *kind,
-                vars: vars.clone(),
-                body: Box::new(subst_expr_inner(body, &inner, rhs_frees)),
-            }
+            let vars = alpha_rename_names(vars, &mut inner, rhs_frees, sp);
+            let body = Box::new(subst_expr_inner(body, &inner, &free_with(&inner, rhs_frees)));
+            ExprKind::UnboundedQuant { kind: *kind, vars, body }
         }
         ExprKind::Stutter { no_stutter, action, vars } => ExprKind::Stutter {
             no_stutter: *no_stutter,
@@ -641,13 +651,9 @@ fn subst_expr_inner(
         },
         ExprKind::Lambda { params, body } => {
             let mut inner = bindings.clone();
-            for p in params {
-                inner.remove(p);
-            }
-            ExprKind::Lambda {
-                params: params.clone(),
-                body: Box::new(subst_expr_inner(body, &inner, rhs_frees)),
-            }
+            let params = alpha_rename_names(params, &mut inner, rhs_frees, sp);
+            let body = Box::new(subst_expr_inner(body, &inner, &free_with(&inner, rhs_frees)));
+            ExprKind::Lambda { params, body }
         }
         other => other.clone(),
     };

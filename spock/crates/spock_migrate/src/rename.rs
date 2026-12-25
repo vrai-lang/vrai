@@ -10,13 +10,20 @@ use crate::parse::map_expr_children_mut;
 
 /// Renames every bound name that is also a definition, constant or variable of `module`.
 pub fn rename_shadowing_binders(module: &mut TlaModule) {
-    let globals: HashSet<String> = module
+    rename_binders(module, &HashSet::new());
+}
+
+/// Renames every bound name that is a definition, constant or variable of `module`, or is in
+/// `taken`: the names an expression uses that is about to be substituted into `module`.
+pub fn rename_binders(module: &mut TlaModule, taken: &HashSet<String>) {
+    let mut globals: HashSet<String> = module
         .defs
         .iter()
         .map(|d| d.name.clone())
         .chain(module.constants.iter().map(|c| c.name.clone()))
         .chain(module.variables.iter().cloned())
         .collect();
+    globals.extend(taken.iter().cloned());
     let renamer = Renamer { globals, written: format!("{module:?}") };
     for def in &mut module.defs {
         *def = renamer.definition(def, &HashSet::new());
@@ -27,6 +34,7 @@ pub fn rename_shadowing_binders(module: &mut TlaModule) {
 }
 
 struct Renamer {
+    /// The names a binder may not have.
     globals: HashSet<String>,
     /// The module as it was, to tell which names are free to use.
     written: String,
@@ -36,10 +44,11 @@ struct Renamer {
 type Renamed = HashSet<String>;
 
 impl Renamer {
-    /// What a colliding name is renamed to: `name_bound`, lengthened until the module has it nowhere.
+    /// What a colliding name is renamed to: `name_bound`, lengthened until the module has it nowhere
+    /// and it is not taken.
     fn fresh(&self, name: &str) -> String {
         let mut fresh = format!("{name}_bound");
-        while self.written.contains(&fresh) {
+        while self.written.contains(&fresh) || self.globals.contains(&fresh) {
             fresh.push('_');
         }
         fresh
