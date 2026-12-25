@@ -1,0 +1,18 @@
+# Absolute paths: `build` and `out` are directories to create, `lean` is stock Lean 4.37.0, `dump` is surface_ast_dump and
+# `spock` is the engine.
+
+# Compile what the modules here import, through the shared cache.
+build build lean:
+    python3 -B ../v11_sym/build.py "{{build}}" "{{lean}}"
+
+# Prove every row of targets.tsv for all of its numbers, and check that the controls are refused.
+check build out lean dump:
+    python3 -B number.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# The same, and compare each trace to the engine's at several of the numbers.
+replay build out lean dump spock:
+    python3 -B number.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" --engine "{{spock}}"
+
+# One request, such as spock/examples/stock_ledger.spock::conserved STOCK=0..9223372036854775807.
+prove build out lean dump model domain:
+    python3 -B number.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{model}}" "{{domain}}"

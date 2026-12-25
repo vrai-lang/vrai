@@ -1311,7 +1311,7 @@ fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
         let why = all.first().map_or("the model didn't load", |d| d.message.as_str());
         anyhow::anyhow!("engine refused: {why}")
     })?;
-    if let Some(why) = crate::suite::run::view_refusal(&loaded.program) {
+    if let Some(why) = crate::suite::run::setting_refusal(&loaded.program) {
         anyhow::bail!("engine refused: {why}");
     }
     let (program, requests) = (loaded.program, loaded.refinement_requests);
@@ -2257,8 +2257,23 @@ fn report(model: Option<&str>, reply: &Reply) -> u8 {
     {
         result.extend(beside);
     }
-    println!("{}", json!({"experimental":true,"unsigned":true,"model":model,"result":result}));
+    println!(
+        "{}",
+        json!({"experimental":true,"unsigned":true,"profile":profile(),"model":model,"result":result})
+    );
     code
+}
+
+/// The language features that this build reads beyond the default ones. They are the same for every request.
+fn profile() -> Vec<&'static str> {
+    [
+        ("experimental-ghost-carriers", true),
+        ("experimental-generic-functions", cfg!(feature = "experimental-generic-functions")),
+        ("experimental-struct-lets", cfg!(feature = "experimental-struct-lets")),
+    ]
+    .into_iter()
+    .filter_map(|(name, on)| on.then_some(name))
+    .collect()
 }
 
 #[cfg(test)]
@@ -2319,6 +2334,62 @@ mod tests {
             Answer::Closed(set) => set["constrained"].as_bool().unwrap(),
             _ => panic!("expected every state"),
         }
+    }
+
+    /// The example destructures its state, which the CLI build admits by `experimental-struct-lets`.
+    #[cfg(feature = "experimental-struct-lets")]
+    #[test]
+    fn ghost_fields_are_in_the_states_and_traces_that_lean_is_given() {
+        let safe = at("spock/examples/escrow_ghost", "conserved_escrow");
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        let distinct = spock_engine::check(&safe.program, &options).distinct;
+        let Answer::Closed(set) = search(&safe, LIMIT as usize) else {
+            panic!("expected every state")
+        };
+        let nodes = set["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len() as u64, distinct);
+        // `held` and the two ghost totals.
+        assert!(nodes.iter().all(|node| node["Struct"][1].as_array().unwrap().len() == 3));
+
+        let leak = at("spock/examples/escrow_ghost", "leaked_fee");
+        for (field, values) in
+            [("held", [0, 1, -1]), ("#total_deposited", [0, 1, 1]), ("#total_released", [0, 0, 1])]
+        {
+            assert_eq!(trace(search(&leak, LIMIT as usize), field), values.map(|v| json!(v)));
+        }
+    }
+
+    /// The ghost carriers of this build also make the loader take `covers`, whose goals nothing here searches.
+    #[cfg(not(feature = "experimental-history-goals"))]
+    #[test]
+    fn covers_goals_are_refused() {
+        let source = "effect Reads { action new() -> Self; spec fn pending(&self) -> Bool; }
+            struct Book { #count: Int }
+            impl Reads for Book {
+                action new() -> Book { Book { #count: 0 } }
+                spec fn pending(&self) -> Bool { self.#count > 0 }
+            }
+            struct State { n: 0..=1, #reads: any Reads }
+            impl State {
+                action init() -> State {
+                    let h = Reads::new();
+                    State { n: 0, #reads: h }
+                }
+                action step(self) -> State { State { ..self, n: 1 } }
+            }
+            model m {
+                type Reads = Book;
+                init = State::init;
+                next = State::step;
+                covers = [Reads::pending];
+            }";
+        let file = tempfile::Builder::new().suffix(".spock").tempfile().unwrap();
+        std::fs::write(file.path(), source).unwrap();
+        let path = file.path().to_str().unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let entry = Entry { path, source, root: &root, files: &Disk };
+        let why = load(entry, "m").err().unwrap().to_string();
+        assert_eq!(why, "engine refused: spock check doesn't check covers goals in this build");
     }
 
     #[test]

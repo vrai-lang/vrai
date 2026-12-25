@@ -36,6 +36,8 @@ fn explicit_options_never_fall_back_to_suite_grading() {
         let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(record["result"]["status"], "unverified");
         assert_eq!(record["result"]["reason"], reason);
+        let profile = record["profile"].as_array().unwrap();
+        assert!(profile.iter().any(|feature| feature == "experimental-ghost-carriers"));
     }
 }
 
@@ -57,16 +59,14 @@ fn unverified(source: &str, model: &str, extra: &[&str]) -> String {
     record["result"]["reason"].as_str().unwrap().to_owned()
 }
 
-#[cfg(feature = "experimental-source-certificate")]
+#[cfg(all(feature = "experimental-source-certificate", not(feature = "experimental-struct-lets")))]
 #[test]
 fn a_model_the_ordinary_check_rejects_gets_no_verdict() {
     for (source, model, why) in [
-        #[cfg(not(feature = "experimental-struct-lets"))]
         ("spock/examples/order_pipeline.spock", "validated_orders", "struct patterns"),
-        #[cfg(not(feature = "experimental-struct-lets"))]
         ("spock/examples/order_pipeline.spock", "unchecked_discount", "struct patterns"),
-        ("spock/examples/escrow_ghost.spock", "conserved_escrow", "ghost fields"),
-        ("spock/examples/escrow_ghost.spock", "leaked_fee", "ghost fields"),
+        ("spock/examples/escrow_ghost.spock", "conserved_escrow", "struct patterns"),
+        ("spock/examples/escrow_ghost.spock", "leaked_fee", "struct patterns"),
     ] {
         let reason = unverified(source, model, &[]);
         assert!(reason.starts_with("engine refused: ") && reason.contains(why), "{reason}");
