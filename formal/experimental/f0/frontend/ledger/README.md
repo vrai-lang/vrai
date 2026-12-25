@@ -57,9 +57,9 @@ the 294, so they do not count here.
 
 `just hosted <branch>` runs the CLI on all 294 identities of that pushed branch's head
 ([f0-baseline.yml](../../../../../.github/workflows/f0-baseline.yml), in 20 shards), with every Lean process held to
-2,000 MB, and compares `cli`, `cli_steps` and `cli_refines` with `coverage.tsv`. The run fails for a model without a
+8,000 MB as in `v11_sym` (one at a time at that cap, which is what 16 GB holds), and compares `cli`, `cli_steps` and `cli_refines` with `coverage.tsv`. The run fails for a model without a
 result, one that differs, one whose claim contradicts the ledger or the ordinary check, and a process that
-reaches 2,000 MB. `just hosted <branch> file::model` is a trial on some models. The other lanes' searches are not
+reaches 8,000 MB. `just hosted <branch> file::model` is a trial on some models. The other lanes' searches are not
 run there, and neither are the cold runs of `cli/corpus.py`.
 
 ## The cap of 2,000 states

@@ -4,7 +4,8 @@
 # `baseline file::model ...` runs those models only, which is a trial.
 #
 # One job builds the binary, the proof library and, where the CLI has one, the certificate writer. Then each
-# shard runs its models one after the other, with every Lean process held to 2000 MB (ledger/hosted.py).
+# shard runs its models one after the other, with every Lean process held to 8000 MB and only one at that cap
+# at a time, so that it fits in the 16 GB of a standard runner (ledger/hosted.py).
 # The summary fails for a model without a result or one that differs from coverage.tsv. Nothing here reads
 # or writes an Actions cache.
 name: Experimental f0 ledger baseline
@@ -67,7 +68,7 @@ jobs:
         run: |
           just hosted-cap "$F0/cap"
           PATH="$F0/cap:$PATH" just hosted-library "$F0/home"
-          tar -C "$F0" -cf "$F0/baseline.tar" spock home/.cache
+          tar -C "$F0" -cf "$F0/baseline.tar" spock home/.cache home/commit
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: f0-baseline-build
