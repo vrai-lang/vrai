@@ -1,0 +1,3 @@
+entry	model	type
+spock/specs/tcommit.spock	three_rms	RM
+spock/specs/two_phase.spock	three_rms	RM
