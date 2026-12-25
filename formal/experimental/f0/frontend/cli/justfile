@@ -25,7 +25,7 @@ smoke binary:
 
 # Optimized, at spock/target/gate/spock. A debug build spends seconds on a large state set.
 build:
-    cd ../../../../../spock && cargo build --profile gate -p spock-cli --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets
+    cd ../../../../../spock && cargo build ${JOBS:+--jobs "$JOBS"} --profile gate -p spock-cli --features experimental-source-certificate,experimental-generic-functions,experimental-struct-lets
 
 # What corpus.py accepts from a result. Needs no binary and no Lean.
 judge-test:

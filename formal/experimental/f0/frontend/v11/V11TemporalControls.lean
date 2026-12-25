@@ -1,4 +1,5 @@
 import V11TemporalQuote
+import V11TemporalSplit
 import CanonicalQuote
 import TemporalStatementV11
 
@@ -179,6 +180,39 @@ theorem forged_proofs :
     proves arrives ⟨3, 0⟩ three { arrivesProof with nodes := .leaf } = false ∧
     proves arrives ⟨3, 0⟩ three { arrivesProof with arcs := arrivesProof.arcs.drop 1 } = false ∧
     proves arrives ⟨3, 0⟩ three { arrivesProof with ways := .leaf } = false := by decide +kernel
+
+/-! ### The same state by state -/
+
+/-- What `judged_each` asks of a proof, whole. -/
+def passed (c : TemporalContext) (k : Occurrence) (all : Tree) (p : Proof) : Bool :=
+  match c.at_ k with
+  | none => false
+  | some j => all.every (c.goesOn p.ways) && all.every (c.passes j p.nodes p.empty) &&
+      (c.product j).begins p.nodes j.form.plain
+
+theorem passed_sound {c : TemporalContext} {k all p} (reached : ∀ v, Reached c.base v → all.Mem v)
+    (h : passed c k all p = true) : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j := by
+  unfold passed at h
+  split at h
+  · cases h
+  · rename_i j at_
+    simp only [Bool.and_eq_true] at h
+    exact judged_each at_ reached h.1.1 h.1.2 h.2
+
+/-- `late_proofs` again: with a weak condition for `finish`, or of another property, it is no proof. -/
+theorem late_passed : passed arrives ⟨3, 0⟩ three arrivesProof = true ∧
+    passed late ⟨3, 0⟩ three arrivesProof = false ∧ passed arrives ⟨3, 1⟩ three arrivesProof = false := by
+  decide +kernel
+
+/-- `forged_proofs` again. Only the list of arcs is not read, because each arc is computed from its state. -/
+theorem forged_passed :
+    passed arrives ⟨3, 0⟩ three { arrivesProof with empty := .done } = false ∧
+    passed arrives ⟨3, 0⟩ three { arrivesProof with empty := .strong 2 3 .done } = false ∧
+    passed arrives ⟨3, 0⟩ three { arrivesProof with empty := .often 2 } = false ∧
+    passed arrives ⟨3, 0⟩ three { arrivesProof with nodes := .node .leaf (at' 0) [([true], 1)] .leaf } = false ∧
+    passed arrives ⟨3, 0⟩ three { arrivesProof with nodes := .leaf } = false ∧
+    passed arrives ⟨3, 0⟩ three { arrivesProof with arcs := [] } = true ∧
+    passed arrives ⟨3, 0⟩ three { arrivesProof with ways := .leaf } = false := by decide +kernel
 
 /-! ## Properties that fail -/
 

@@ -22,8 +22,6 @@ OTHERS = {
     "frontend/cli/check.py": "the CLI. ci/coverage_guard lists the files that it may read, and the helper is not among them",
     "frontend/v11_sym/native.py": "`link` gets the number from its callers, because the CLI is one of them",
     "frontend/v11_sym/general.py": "not on main yet. The branch that adds it changes its pool",
-    "frontend/v11_sym/constraints.py": "#743 changes it, and comes first",
-    "frontend/cli/justfile": "#743 changes it, and comes first",
 }
 
 
