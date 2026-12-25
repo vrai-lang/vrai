@@ -195,10 +195,10 @@ struct CheckArgs {
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, requires = "experimental_source_certificate")]
     experimental_allow_projection: bool,
-    /// Maximum states of a replayed closure and of a search in Lean. More than 2000, the default,
-    /// has no effect.
+    /// Maximum states of a replayed closure and of a search in Lean, 10000 by default and 100000 at
+    /// most. The kernel checks every state, so a proof of tens of thousands can take an hour or more.
     #[cfg(feature = "experimental-source-certificate")]
-    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..=i64::from(source_certificate::CEILING)))]
     experimental_source_limit: Option<u32>,
     /// Untrusted v1.1 certificate, or a report of `spock check --json` with a trace, for the
     /// kernel to replay instead of searching.

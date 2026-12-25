@@ -820,13 +820,16 @@ enum Semantics {
 
 /// The distinct states that the engine may visit while it looks for a counterexample.
 const HUNT: u64 = 1 << 17;
-/// The most states that Lean may be asked to replay. The user can lower it but not raise it. Larger
-/// models need a proof that does not list their states.
-const LIMIT: u32 = 2_000;
+/// The most states that Lean is asked to replay unless the user asks for another number.
+const LIMIT: u32 = 10_000;
+/// The most that the user can ask for. Larger models need a proof that does not list their states.
+/// It stays below [`HUNT`], or the engine could stop before it knows that a model fits.
+pub(crate) const CEILING: u32 = 100_000;
+const _: () = assert!(LIMIT <= CEILING && (CEILING as u64) < HUNT);
 
 /// The limit in force when the user asks for `asked`.
 fn closure_limit(asked: Option<u32>) -> u32 {
-    asked.map_or(LIMIT, |asked| asked.min(LIMIT))
+    asked.map_or(LIMIT, |asked| asked.min(CEILING))
 }
 
 /// What the engine says about the states, the step properties and the refinements that it was asked
@@ -1236,7 +1239,7 @@ fn lasso(
 /// `covered` refinements, and for the states it kept if there is none. One search answers both, unless
 /// a reduction is needed to finish it.
 fn hunt(model: &Model, covered: &[usize], limit: usize) -> Answer {
-    let limit = limit.min(LIMIT as usize);
+    let limit = limit.min(CEILING as usize);
     let program = model.asking(covered);
     let options =
         Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
@@ -2901,24 +2904,48 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     }
 
     #[test]
-    fn no_request_raises_the_limit() {
-        assert_eq!(LIMIT, 2_000);
+    fn only_a_request_raises_the_limit_and_none_past_the_ceiling() {
+        assert_eq!((LIMIT, CEILING), (10_000, 100_000));
         for (asked, limit) in [
             (None, LIMIT),
             (Some(1), 1),
             (Some(LIMIT), LIMIT),
-            (Some(LIMIT + 1), LIMIT),
-            (Some(u32::MAX), LIMIT),
+            (Some(LIMIT + 1), LIMIT + 1),
+            (Some(CEILING), CEILING),
+            (Some(u32::MAX), CEILING),
         ] {
             assert_eq!(closure_limit(asked), limit, "{asked:?}");
         }
     }
 
     #[test]
+    fn the_option_takes_no_number_past_the_ceiling() {
+        let asked = |limit: u32| {
+            Cli::command().try_get_matches_from([
+                "spock",
+                "check",
+                "m.spock",
+                "--experimental-source-certificate",
+                "--experimental-source-limit",
+                &limit.to_string(),
+            ])
+        };
+        for limit in [1, LIMIT, CEILING] {
+            assert!(asked(limit).is_ok(), "{limit}");
+        }
+        for limit in [0, CEILING + 1, u32::MAX] {
+            let refused = asked(limit).err().map(|e| e.kind());
+            assert_eq!(refused, Some(clap::error::ErrorKind::ValueValidation), "{limit}");
+        }
+    }
+
+    #[test]
     fn a_set_is_exported_at_the_limit_and_not_one_state_past_it() {
-        for asked in [LIMIT as usize, usize::MAX] {
-            assert_eq!(states(search(&counter(LIMIT), asked)), LIMIT as usize);
-            assert!(matches!(search(&counter(LIMIT + 1), asked), Answer::Large { safe: true }));
+        for (asked, limit) in
+            [(LIMIT as usize, LIMIT), (CEILING as usize, CEILING), (usize::MAX, CEILING)]
+        {
+            assert_eq!(states(search(&counter(limit), asked)), limit as usize);
+            assert!(matches!(search(&counter(limit + 1), asked), Answer::Large { safe: true }));
         }
     }
 
