@@ -22,6 +22,8 @@ HERE = Path(__file__).resolve().parent
 LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from pins import ROOT, owned  # noqa: E402
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 LEANFLAGS = ["-j1", "-M8000", "-s262144"]
 PROOFS = ["V11Float", "V11FloatRound", "V11FloatWider", "V11FloatLiteral", "V11FloatCodec", "V11FloatOps", "V11FloatOrder",
@@ -499,7 +501,7 @@ def compare(binary: Path) -> tuple[list[Row], list[tuple[str, str]]]:
                 raise SystemExit(f"{name}: an answer is missing")
             return list(zip(parts[i], ours, theirs))
 
-        with ThreadPoolExecutor(8) as pool:
+        with ThreadPoolExecutor(limited(8)) as pool:
             return [x for part in pool.map(one, range(len(parts))) for x in part]
 
     # The tables of the kernel, with their written results.
@@ -694,7 +696,7 @@ def main() -> None:
             OUT.mkdir(parents=True)
             if what == "controls":
                 rows = audits()
-                with ThreadPoolExecutor(6) as pool:
+                with ThreadPoolExecutor(limited(6)) as pool:
                     rows += pool.map(mutant, MUTANTS)
             else:
                 binary = rust()

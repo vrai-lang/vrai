@@ -28,6 +28,8 @@ HERE = Path(__file__).resolve().parent
 LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT  # noqa: E402
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 # It takes the same arguments. `lean` compiles one module, and `audit` audits theorems of others.
 TEMPORAL = runpy.run_path(str(HERE.parent / "temporal/run.py"))
@@ -222,7 +224,7 @@ def models() -> list[Row]:
                 replays.append((model, *broken.groups(), [x["state"]["x"] for x in report["trace"]], report["back_to"]))
         return rows
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         rows = [row for rows in pool.map(run, MODELS.items()) for row in rows]
     # The property of this one has a proof of its own.
     said = [x[2] for x in run_lean(d, "RunTemporal.lean", "cases.json", "asked", "cases_asked.temporal.json")
@@ -395,7 +397,7 @@ def main() -> None:
                           ("RunTemporal", "V11TemporalSearch\ndef main := F0.V11.Search.mainT")):
         (OUT / f"{script}.lean").write_text(f"import {entry}\n")
     rows = models()
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         target = pool.submit(theorems, "V11FairRefineTargets", "F0.V11.FairRefineTargets")
         controls = pool.submit(theorems, "V11FairRefineControls", "F0.V11.FairRefineControls")
         others = [pool.submit(soundness), pool.submit(statement)]
