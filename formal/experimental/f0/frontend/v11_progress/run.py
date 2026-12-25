@@ -2,9 +2,9 @@
 
     python3 -B run.py BUILD OUT LEAN DUMP WRITER [MODEL ...]
 
-BUILD holds the library that build.py makes, and OUT must not exist yet. For each model `v11_sym/prove.py` proves the
-states and the step properties first. Then Fair.lean is made from the same graph and CoffeeCan.lean is checked as it
-stands here. An audit says what `progress` rests on. Nothing here is a claim of the CLI.
+BUILD holds the library that ../v11_sym/build.py makes, and OUT must not exist yet. For each model
+`v11_sym/prove.py` proves the states and the step properties first. Then Fair.lean is made from the same graph and
+CoffeeCan.lean is checked as it stands here. An audit says what `progress` rests on. Nothing here is a claim of the CLI.
 """
 import runpy
 import shutil

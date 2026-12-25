@@ -10,7 +10,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 F0 = HERE.parents[1]
 GOALS = ["SymInduct", "SymEdge", "SymRefine", "StepStatementV11", "RefineStatementV11", "V11RefineQuote", "SymAudit",
-         "SymRead", "SymHint", "V11Search", "V11RefineSearch", "CanonicalQuote", "SourceStatementV11"]
+         "SymRead", "SymHint", "V11Search", "V11RefineSearch", "CanonicalQuote", "SourceStatementV11",
+         "V11TemporalQuote"]  # the last one is for ../v11_progress
 
 if __name__ == "__main__":
     sys.path.append(str(F0))

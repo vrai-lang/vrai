@@ -3,7 +3,7 @@
 
 # Compile what the modules here import, through the shared cache.
 build build lean:
-    python3 -B build.py "{{build}}" "{{lean}}"
+    python3 -B ../v11_sym/build.py "{{build}}" "{{lean}}"
 
 # Prove both eventualities of coffee_can for these models (all three without a name), and audit each proof.
 prove build out lean dump writer *models:

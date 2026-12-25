@@ -9,7 +9,8 @@
 # `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml).
 # `run` holds `all` (every target of targets.tsv), `suites` (every control suite), file::model names
 # of targets.tsv or open.tsv, suite names, or mutants:file::model. `sha` makes the run fail unless
-# that commit is the head.
+# that commit is the head. The suites `progress` and `progress_controls` are those of frontend/v11_progress:
+# the eventualities of coffee_can under its fairness, and the changed sources that must be refused.
 #
 # One job builds the library, the certificate writer and surface_ast_dump. Then one job proves each
 # target or runs each suite. A target whose kernel work in results.tsv is heavy is cut into jobs
