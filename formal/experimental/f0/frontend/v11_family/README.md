@@ -27,7 +27,7 @@ nothing in it. It says that, for every `N > 0` and every list `ls` of `N` names 
 definition under it that mentions the budget of binders, and makes that budget a parameter. For each copy the kernel checks
 that it is the original again when the parameter is.
 
-Whether a claim may be about `readUpTo` is not decided. Only the statement and the bridge (`V11Wide`, `FamilyStatementV11`,
+`readUpTo` is here for now. The fixed limits come out of `readC` itself, and then the claim is about `readC` and this copy goes. Only the statement and the bridge (`V11Wide`, `FamilyStatementV11`,
 `FamilyReader`, `FamilyBridge`, `FamilyRead`) mention it. `SafeAt`, `p.safe` and all that the proof below uses are about `p.program N`,
 so another reader changes nothing there.
 
