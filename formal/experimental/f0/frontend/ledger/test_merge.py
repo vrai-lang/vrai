@@ -217,8 +217,10 @@ class Assisted(unittest.TestCase):
                     merge["merge"](*given)
 
     def test_the_table_is_read_at_the_commit_that_ran(self) -> None:
-        here = HERE.parent / "cli" / merge["TABLE"]
-        self.assertEqual(merge["hinted"](HEAD), merge["listed"](here.read_text()) if here.exists() else set())
+        here, found = HERE.parent / "cli" / merge["TABLE"], merge["hinted"](HEAD)
+        # Once the table is deleted, the commit of HEAD may still have it, so there is nothing to compare with.
+        if here.exists():
+            self.assertEqual(found, merge["listed"](here.read_text()))
         with self.assertRaisesRegex(SystemExit, "not in this repository"):
             merge["hinted"]("0" * 40)
 

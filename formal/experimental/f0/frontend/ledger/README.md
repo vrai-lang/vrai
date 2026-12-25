@@ -17,8 +17,8 @@ is stale. No proof was run to make it. Each row repeats what a lane established 
 
 | Count | Value | Wave 9 | Meaning |
 |---|---:|---:|---|
-| `L10` | **229** | 209 | Outcomes that Lean's kernel accepted: 188 safe and 41 violations. 187 from `v11` alone, 10 from `v11_cert` alone, 15 from `v11_sym` alone, 17 from two or three lanes |
-| `F10` | **54** | 50 | Those that leave out no setting |
+| `L10` | **229** | 209 | Not automatic coverage, with hand-hinted proofs. Outcomes that Lean's kernel accepted: 188 safe and 41 violations. 187 from `v11` alone, 10 from `v11_cert` alone, 15 from `v11_sym` alone, 17 from two or three lanes |
+| `F10` | **54** | 50 | Those that leave out no setting. Not automatic coverage either |
 | `C10` | **190** | 148 | Automatic conclusions of the CLI, all 294 run. 212 with the [hand-assisted](#hand-assisted-conclusions) ones |
 | `R10` | **23** | 39 | Models that no lane reads |
 
@@ -60,7 +60,8 @@ table at the commit that ran, so removing the table does not unmark an old run.
 | All | **190** | **22** | **212** |
 
 All 22 are symbolic proofs of models over the cap of 2,000 states, so no automatic conclusion is. This is about the
-CLI's table only. The proofs of the lane `v11_sym`, which `L10` and `F10` count, use hand-written hints too.
+CLI's table only. The lane counts `L10` and `F10` include proofs of `v11_sym` with hand-written hints, so they are not
+automatic coverage.
 
 A row is about states and lists `step_properties` as left out. Of the lanes only `v11_sym` proves them, for the three models of
 `coffee_can`. The CLI covers them for more. Where it does, its claim says more than the row, and `cli_steps` says what. The counts
