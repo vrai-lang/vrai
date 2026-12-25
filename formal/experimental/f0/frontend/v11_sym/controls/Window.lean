@@ -371,50 +371,6 @@ def lightsNested (promises : Nat) : StepCert where
 
 end
 
-/-- One case for each light that `dimmed_lit` can start with. The light and the count are the whole state. -/
-def dimmedListed : Cert Landing := .any ([red, green].map fun v => .done (.leaf (.keep [] [.val v, num 0] [.case (.leaf ())])))
-
-/-! ### Cases in what is proved of a start
-
-The start stays one unknown for each value that it picks, and the cases are in the reason that the promise holds of it,
-which is function `f` of the model. The step changes nothing. -/
-
-def shelves : List V := (List.range 5).map fun i => .con i []
-
-def postedHint (f : Nat) : Hint where
-  shape := .con 0 [.cell 0, .cell 1, .cell 2, .cell 3, .cell 4]
-  cube := ⟨[.fin [red, green], .fin [red, green], .fin shelves, .int, .int],
-    [⟨0, [(-1, 3)]⟩, ⟨-9, [(1, 3)]⟩, ⟨0, [(-1, 4)]⟩, ⟨-99, [(1, 4)]⟩]⟩
-  q := ⟨[], [], []⟩
-  preds := [(.model, f)]
-
-def postedLand (cells : List Sv) (why : Case Unit) : Cert Landing := .done (.leaf (.keep [] cells [.case why]))
-
-/-- Both lights, first the one of cell `i` and then that of cell `j`. The promise asks for the one of cell 0 first. -/
-def postedLights (i j : Nat) : Cert Landing :=
-  .fresh (.fresh (postedLand [.cell 0, .cell 1, .val red, num 0, num 0]
-    (.move (.split i) ((List.range 2).map fun _ => .move (.split j) [.leaf (), .leaf ()]))))
-
-/-- The place, which is one of three. The setting stays open. -/
-def postedSlot : Cert Landing :=
-  .fresh (.fresh (postedLand [.val red, .val red, .cell 0, num 0, .cell 1]
-    (.move (.split 0) ((List.range 3).map fun _ => .leaf ()))))
-
-/-- The number, which is one of ten. The setting stays open. -/
-def postedNumber : Cert Landing :=
-  .fresh (.fresh (postedLand [.val red, .val red, .val red, .cell 0, .cell 1]
-    (.move (.split 0) ((List.range 10).map fun _ => .leaf ()))))
-
-/-- The place is only read by a guard. The cases are in the reason that the guard has a value. -/
-def postedGuard : Cert Landing :=
-  .fresh (.fresh (.guard (.move (.split 0) ((List.range 3).map fun _ => .leaf))
-    (postedLand [.val red, .val red, .val (.con 0 []), num 0, .cell 1] (.leaf ()))))
-
-def postedStep : StepCert where
-  frames := []
-  run := .done (.leaf (.keep [] [.cell 0, .cell 1, .cell 2, .cell 3, .cell 4] [.hyp 0]))
-  own := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))), .done (.leaf (.inv (.hyp 0)))]
-
 /-! ### A step that picks by kinds
 
 The kinds of a set are found before there is any cell, so only a step from a state without one can use them. -/
