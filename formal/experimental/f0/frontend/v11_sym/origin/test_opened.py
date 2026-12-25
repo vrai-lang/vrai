@@ -30,6 +30,8 @@ class Log(unittest.TestCase):
                    '11 rename("a.tmp", "a") = 0', '11 linkat(AT_FDCWD</work/own>, "a", AT_FDCWD</work/own>, "b", 0) = 0',
                    '11 chdir("/repo") = 0',
                    '11 connect(3<socket:[5]>, {sa_family=AF_UNIX, sun_path="/x"}, 110) = -1 ENOENT (No such file)',
+                   '11 io_uring_setup(256, {flags=0}) = -1 ENOSYS (Function not implemented) (INJECTED)',
+                   '11 openat(AT_FDCWD</repo>, "/dev/fd/3", O_RDONLY|O_CLOEXEC) = 4<pipe:[14724]>',
                    "11 --- SIGCHLD {si_signo=SIGCHLD, si_code=CLD_EXITED} ---", "11 +++ killed by SIGKILL +++", END)
 
     def test_a_file_that_is_not_listed_is_refused_by_the_path_that_the_system_opened(self) -> None:

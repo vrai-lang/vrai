@@ -26,10 +26,11 @@ FIELDS: dict[str, tuple[type, ...]] = dict(
     commit=(str,), run_id=(str,), run_attempt=(str,), receipts=(str,), entry=(str,), model=(str,), graph_sha256=(str,),
     policy_sha256=(str,), outcome=(str,), scope=(str,), constraints=(list,), pinned=(str,), audit_passed=(bool,),
     proof_sha256=(str,)) | {FORM: (bool, type(None))}
-# What the automatic route reads of the checkout: what `policy.DIGEST` binds, what those files load, and this directory. The
-# census has digests and no hint. `prove.py` reads it when it is loaded and holds its own targets to it, and no request.
-ROUTE = ("receipts.py", "../v11/prove.py", "../canonical/jobs.py", "../../cache_build.py", "../../census/files.tsv",
-         "origin/make.py", "origin/audit.py", "origin/Claimed.lean")
+# What the automatic route reads of the checkout: what `policy.DIGEST` binds, what those files load, and this directory.
+ROUTE = ("receipts.py", "../v11/prove.py", "../canonical/jobs.py", "../../cache_build.py", "origin/make.py", "origin/audit.py",
+         "origin/Claimed.lean")
+# The census has digests and no hint. `prove.py` reads it when it is loaded and holds its own targets to it, and no request.
+CENSUS = str((propose.SYM / "../../census/files.tsv").resolve())
 KINDS = (".lean", ".py", ".rs", ".toml", ".lock")  # what the tools are made of
 
 
@@ -87,7 +88,7 @@ def tool_rules(at: Path, lean: Path) -> opened.Rules:
     def ours(path: str) -> bool:
         return any(opened.within(path, x) for x in homes)
 
-    return opened.Rules(at, lambda path: ours(path) or opened.within(path, ROOT) and path.endswith(KINDS),
+    return opened.Rules(at, lambda path: ours(path) or path == CENSUS or opened.within(path, ROOT) and path.endswith(KINDS),
                         lambda path: ours(path) or opened.within(path, ROOT))  # compilers work where their sources are
 
 
@@ -97,7 +98,8 @@ def request_rules(at: Path, lean: Path, own: Path, graph: bytes) -> opened.Rules
     code = {str((propose.SYM / x).resolve()) for x in (*decides, *ROUTE)}
     source = {str(ROOT / x["path"]) for x in json.loads(graph)["files"]}
     whole = (at / "build", at / "native", at / "surface_ast_dump", lean.parent.parent, Path(sys.base_prefix))
-    return opened.Rules(own, lambda path: path in code | source or any(opened.within(path, x) for x in whole),
+    known = {CENSUS, *code, *source}
+    return opened.Rules(own, lambda path: path in known or any(opened.within(path, x) for x in whole),
                         lambda path: path == str(ROOT))
 
 

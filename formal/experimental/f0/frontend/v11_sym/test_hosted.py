@@ -300,11 +300,11 @@ class Summary(unittest.TestCase):
         items = ["record:spock/specs/fifo.spock::three_messages", "record:spock/specs/lock.spock::two_procs"]
         for lines, code in (([f"{items[0]}\twithheld\twhy", f"{items[1]}\tverified\t-"], 0), ([f"{items[0]}\twithheld\twhy"], 1)):
             with self.subTest(lines=lines), tempfile.TemporaryDirectory() as holder:
-                place = Path(holder) / "found/f0-result-record-0"
+                place = Path(holder) / "found/f0-result-record-0/out"
                 place.mkdir(parents=True)
                 (place / "records.tsv").write_text("\n".join(["request\tverdict\twhy", *lines]) + "\n")
                 with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(hosted.summary(" ".join(items), place.parent, Path(holder) / "out"), code)
+                    self.assertEqual(hosted.summary(" ".join(items), place.parents[1], Path(holder) / "out"), code)
 
     def test_a_safe_proof_without_an_audit_root_fails_with_no_ledger_row(self) -> None:
         name = "ewd998::six"  # of open.tsv

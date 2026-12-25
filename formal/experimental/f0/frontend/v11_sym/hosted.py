@@ -426,7 +426,7 @@ def summary(run: str, found: Path, out: Path) -> int:
                          f"CPU {record['cpu_s']} s, peak {record['peak_mb']} MB.")
     for job in jobs["records"]:
         # A request that is withheld is a result. One without a line is none.
-        path = found / f"f0-result-{job['id']}/records.tsv"
+        path = found / f"f0-result-{job['id']}/out/records.tsv"
         said = {r["request"]: r for r in table(path)} if path.exists() else {}
         for item in job["requests"].split():
             if item not in said:

@@ -53,9 +53,9 @@ A field that is missing, unknown, there twice or of another type withholds the r
 
 `opened.py` has a list of what may be opened, for every process and for native programs too. For a request that is its own
 directory, the tools of the job, Lean, Python, the system, the code of the route, and the source with its imports. A hint, a
-table of models, or a file of another request is not on the list. Other names for a file from elsewhere, connections and
-`io_uring` are refused as well, since a log of opened files does not show what is read through them. A log that is missing, cut,
-or does not follow every process to its end is refused.
+table of models, or a file of another request is not on the list. Other names for a file from elsewhere and connections are
+refused as well, since a log of opened files does not show what is read through them. For the same reason `strace` tells every
+process that the kernel has no `io_uring`. A log that is missing, cut, or does not follow every process to its end is refused.
 
 One file on the list needs a reason: `census/files.tsv`. `prove.py` reads it when it is loaded, to hold its own targets to it. It has
 names and digests of sources and no hint.

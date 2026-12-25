@@ -45,9 +45,9 @@ def within(path: str, place: Path) -> bool:
 
 def traced(log: Path, command: list[object], cwd: Path, env: dict[str, str], said: Path, seconds: float) -> int:
     """Run a command under strace. Gives its exit code. A strace that cannot work is an error and no exit code."""
-    whole = ["strace", "-f", "-q", "-y", "--seccomp-bpf", "-s", "4096", "-e", f"trace={','.join(CALLS)}", "-o", log, *command]
-    # Lean brings libuv, which would ask for io_uring.
-    env = {**env, "UV_USE_IO_URING": "0"}
+    # Lean brings libuv, which asks every time for an io_uring and can do without. So the kernel seems not to have it.
+    whole = ["strace", "-f", "-q", "-y", "--seccomp-bpf", "-s", "4096", "-e", f"trace={','.join(CALLS)}",
+             "-e", "inject=io_uring_setup:error=ENOSYS", "-o", log, *command]
     try:
         with said.open("wb") as out:
             code = subprocess.run([str(x) for x in whole], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out,
@@ -74,6 +74,8 @@ def judge(call: str, rules: Rules, seen: set[str]) -> None:
     if name in BLIND:
         raise Refused(f"{name}, after which the log does not show what is read: {call[:200]}")
     if name in ("open", "openat", "openat2", "creat"):
+        if path is not None and path.startswith("pipe:["):
+            return  # /dev/fd/N of a pipe without a name, which only these processes have
         if path is None or not path.startswith("/"):
             raise Refused(f"a file without a path: {call[:200]}")
         seen.add(path)
