@@ -53,6 +53,15 @@ not omit, refutes a safe row for any reason but a step or a refinement, judges o
 `v11_sym` has two more proofs, `stock_ledger::large` and `simple::eight`. Their models are not among
 the 294, so they do not count here.
 
+## On GitHub's runners
+
+`just hosted <branch>` runs the CLI on all 294 identities of that pushed branch's head
+([f0-baseline.yml](../../../../../.github/workflows/f0-baseline.yml), in 20 shards), with every Lean process held to
+2,000 MB, and compares `cli`, `cli_steps` and `cli_refines` with `coverage.tsv`. The run fails for a model without a
+result, one that differs, one whose claim contradicts the ledger or the ordinary check, and a process that
+reaches 2,000 MB. `just hosted <branch> file::model` is a trial on some models. The other lanes' searches are not
+run there, and neither are the cold runs of `cli/corpus.py`.
+
 ## The cap of 2,000 states
 
 No closure of more than 2,000 states is replayed any more. The column `over_cap` says what that means
