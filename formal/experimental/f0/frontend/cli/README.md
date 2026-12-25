@@ -26,6 +26,18 @@ inheritance. Pending refinements also give the target and mapping paths. A
 projected or refuted result can list constraints too. No omitted request is
 discharged, and `expect` never supplies evidence.
 
+A bare `expect = ok`, `deadlock` or `empty_init` says what a test run should
+find, and sets nothing that a check reads. It is dropped unjudged: `omitted`
+lists it, so the result is at most `verified-projected` and needs consent, and
+`omissions` names it with the reason, `{"test-expectation": "ok"}`. The claim is
+[`OmissionStatementV11`](../statement_v11/OmissionStatementV11.lean) around the
+statement that the receipt names, and the binary refuses a reason that is not
+what the engine read. It says nothing about whether the expectation holds: a
+model with `expect = empty_init` and a start gets its verdict. A second
+`expect`, `expect = deadlock` beside `deadlock = false` and every other value
+stay refused, as do `view`, `log` and unknown settings. A model without states
+already omits `expect` of any form, and has no `omissions`.
+
 If the claim covers the model's `step_properties`, the result has their position and names under that
 key, and `omitted` does not list them. The names can be empty. If the result is `refuted` by a state,
 nothing is said about whether the properties hold. If Lean cannot judge one of them, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the

@@ -27,6 +27,14 @@ an implementation, and a claim says nothing about such a run, whatever the test
 expects. `graph` still holds every `test` as it is written. Only the loader
 passes over them.
 
+`OmissionStatementV11.lean` goes around this statement and those below when a
+model sets `expect = ok`, `deadlock` or `empty_init`. Its claim names the graph,
+the model, the setting's name and position, the reason
+(`testExpectation`) and the statement about the rest, whose `scope` lists the
+setting. So it is never `Full`, and it says nothing about what a test run finds.
+`p1_omission.json` lists its sources. The v1.0.1 validator is unchanged: v1.1
+keeps the one entry from it.
+
 Parsing and type checking of the source text are not part of a claim.
 
 | Theorem | Says |

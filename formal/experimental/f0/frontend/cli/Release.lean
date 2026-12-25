@@ -250,12 +250,40 @@ elab "claim%" : term => do
         (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
     | .source => `(SourceStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots%
         (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
+  -- A setting that was dropped unjudged is part of the claim, with the reason for it.
+  let stx ← if (← Report.omissions).isEmpty then pure stx else do
+    let scope ← if (← Report.composed).isSome then `(sourceScope%) else `(scope%)
+    `(OmissionStatementV11.Claim (inputGraph% "graph.json") modelName% omissions% $scope $stx)
   Term.elabTerm stx (some (.sort .zero))
+
+/-- The theorem of a job, inside the claim that names each unjudged setting. -/
+elab "released% " job:ident : term <= expected => do
+  let stx ← match ← Report.form with
+    | .composed none _ =>
+      `(OmissionStatementV11.claim (.composed (n := normalOf%) kernel_rfl%) kernel_rfl% $job)
+    | .composed (some _) _ =>
+      `(OmissionStatementV11.claim (.imported (f := flatOf%) (n := normalOf%) kernel_rfl% kernel_rfl%) kernel_rfl% $job)
+    | _ => `(OmissionStatementV11.claim .source kernel_rfl% $job)
+  Term.elabTerm stx (some expected)
 
 /-- The theorem is about the statement that the dispatch picks, and says so by name. -/
 def stated (root : Name) (s : Report.Statement) : Inspect Unit := do
   let some (.thmInfo proof) := (← getEnv).find? root | throwError "expected theorem {root}"
   unless proof.type.getAppFn.constName? == some s.claim do throwError "swapped statement"
+
+/-- With a setting that is dropped unjudged, `around` is the claim that names it, about that statement and around the
+    audited theorem. Without one there is no such claim. It is of this file, so the walk of its closure starts at the
+    compiled theorem that makes it, which reaches everything that reads the setting. -/
+def wrapped (root : Name) (s : Report.Statement) (around : Option Name) : Inspect Unit := do
+  unless around.isSome == !(← Report.omissions).isEmpty do throwError "unnamed omission"
+  let some name := around | return
+  let some (.thmInfo claim) := (← getEnv).find? name | throwError "expected theorem {name}"
+  unless claim.type.getAppFn.constName? == some ``OmissionStatementV11.Claim &&
+      claim.type.getAppArgs.back?.bind (·.getAppFn.constName?) == some s.claim &&
+      claim.value.getUsedConstants.contains root do throwError "swapped statement"
+  for ax in ← collectAxioms name do
+    unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
+  audit ``OmissionStatementV11.claim [``OmissionStatementV11.unjudged, ``F0.V11.testExpectation] []
 
 /-- What a claim about the assumptions goes through: the reading without states, and what each entry means. -/
 def assumeNeeds : F0.V11.AssumeOutcome → List Name
@@ -284,8 +312,10 @@ def releaseAssumptions (root : Name) : Inspect Unit := do
 
 /-- Rebuild the packet from the inputs and the evidence. A file that says
     anything else is refused. -/
-def release (root : Name) : Inspect Unit := do
-  if (← Report.form) matches .assumptions _ then return ← releaseAssumptions root
+def release (root : Name) (around : Option Name := none) : Inspect Unit := do
+  if (← Report.form) matches .assumptions _ then
+    if around.isSome then throwError "unnamed omission"
+    return ← releaseAssumptions root
   if ← System.FilePath.pathExists "assume.json" then throwError "assumptions of a model with states"
   let handlers ← Report.handlers
   let generics ← Report.generics
@@ -351,8 +381,20 @@ def release (root : Name) : Inspect Unit := do
   let actual := (toJson packet).compress
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
   stated root statement
+  wrapped root statement around
   audit root (roots statement ++ [``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
     (match evidence with | .symbolic => closures | _ => [])
   IO.FS.writeFile "audited.json" actual
+
+/-- Rebind the theorem of a job to a second read of the inputs and the evidence, and audit it. With an unjudged
+    setting what is bound is the claim that names it, around the theorem of the job. -/
+elab "rebind% " job:ident : command => do
+  if (← Report.omissions).isEmpty then
+    Command.elabCommand (← `(command| example : claim% := $job))
+    release job.getId
+  else
+    let name := mkIdent `Job.released
+    Command.elabCommand (← `(command| theorem $name:ident : claim% := released% $job))
+    release job.getId (some name.getId)
 
 end Release

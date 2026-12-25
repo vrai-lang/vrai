@@ -50,7 +50,7 @@ GROUPS = (
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
-                         "PastStatementV11"),
+                         "PastStatementV11 OmissionStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
@@ -1168,15 +1168,18 @@ def assumed(packet: dict, inputs: dict[str, bytes], scope: dict) -> dict:
     return dict(result, status="assumptions-refuted", failure=packet["outcome"])
 
 
-def attested(receipt: dict, inputs: dict[str, bytes]) -> None:
-    """The receipt is for this request and no other, and the statement that it names is the one in the review index."""
+def attested(receipt: dict, inputs: dict[str, bytes], omissions: list | None = None) -> None:
+    """The receipt is for this request and no other, and the statement that it names is the one in the review index. So
+    is the claim around it that names the settings dropped unjudged, if there are any."""
     if receipt["request"] != inputs["request"].decode():
         raise Refusal("stale receipt")
-    row = json.loads(REVIEW.read_bytes())["statements"].get(receipt["statement"])
+    index = json.loads(REVIEW.read_bytes())
+    row = index["statements"].get(receipt["statement"])
     if row is None:
         raise Refusal("a statement without a review entry")
-    if any(digest(SOURCES[name]) != value for name, value in row["sources"].items()):
-        raise Refusal("stale review index")
+    for entry in [row, index["omission"]] if omissions else [row]:
+        if any(digest(SOURCES[name]) != value for name, value in entry["sources"].items()):
+            raise Refusal("stale review index")
 
 
 def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> dict:
@@ -1186,7 +1189,7 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
             (job / name).read_bytes() != data for name, data in inputs.items()):
         raise Refusal("evidence drift")
     packet = json.loads(raw)
-    attested(packet["receipt"], inputs)
+    attested(packet["receipt"], inputs, packet.get("omissions"))
     if packet["strategy"] == "assumptions":
         return assumed(packet, inputs, scope_at(job))
     if packet["model"] != inputs["model"].decode() or packet["scope"] != json.loads(
@@ -1209,6 +1212,11 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
     if engine == "induction":
         receipt = dict(receipt, invariants="proposed" if proposing(inputs) else "declared")
     result = dict(receipt=receipt, engine=engine, semantics=packet["semantics"], scope=scope)
+    if packet["omissions"] is not None:
+        # Each setting that was dropped unjudged, and why it is no part of the check. `scope` lists it as omitted.
+        if not projected:
+            raise Refusal("omission scope")
+        result["omissions"] = packet["omissions"]
     if packet["handlers"] is not None:
         # The effects that the source binds, each with the handler that stands for it.
         result["handlers"] = packet["handlers"]

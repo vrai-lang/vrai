@@ -162,6 +162,17 @@ CERTIFY = """  let g ← Report.input
   let (plan, filters) ← Report.plan
   let .ok context := F0.V11.readC g c.model | throwError "context"
   Select.certify { graph := g, model := c.model, plan, filters, context, steps := none } c """
+EXPECTS = """
+struct State { n: 0..=2 }
+impl State {
+    action init() -> State { State { n: 0 } }
+    action count(self) -> State { require self.n < 2; State { n: self.n + 1 } }
+    action wrap(self) -> State { State { n: (self.n + 1) %% 3 } }
+    fn within(self) -> Bool { self.n <= 2 }
+    fn low(self) -> Bool { self.n <= 1 }
+}
+model m { init = State::init; next = State::%s; invariants = [State::%s]; %s }
+"""
 COUNTER = """
 struct State {{ credit: Int }}
 impl State {{
@@ -299,6 +310,76 @@ class Exercise:
         for olean in donor.glob("*.olean"):
             if olean.stem not in ("Propose", "Audit", "Gate", "Forged"):
                 shutil.copyfile(olean, job / olean.name)
+
+    def omissions(self) -> None:
+        """A test expectation is dropped unjudged, and the claim says which, where and why. It changes no verdict, it is
+        never full, and nothing but the three bare words is dropped."""
+        run, home = self.run, self.home
+
+        def place(name: str, step: str, invariant: str, settings: str) -> str:
+            self.place(name, EXPECTS % (step, invariant, settings))
+            return name
+
+        for name, step, invariant, word, status, states in [
+                ("kept", "wrap", "within", "ok", "verified-projected", None),
+                ("halts", "count", "within", "deadlock", "refuted", 3),
+                ("broken", "wrap", "low", "ok", "refuted", 3),
+                ("starts", "wrap", "within", "empty_init", "verified-projected", None)]:
+            source = place(f"expect-{name}.spock", step, invariant, f"expect = {word};")
+            assert CONSENT_REQUIRED in run(source, "m", "unverified", cwd=home)["reason"]
+            found = run(source, "m", status, CONSENT, cwd=home)
+            assert found["scope"] == dict(omitted=[["expect", 3]], constraints=[], pending=[]), found
+            assert found["omissions"] == [dict(setting=["expect", 3], reason={"test-expectation": word})], found
+            # The same source without the expectation: nothing is omitted, and the failure and its length are the same.
+            plain = place(f"plain-{name}.spock", step, invariant, "")
+            alone = run(plain, "m", "verified-full" if states is None else "refuted", cwd=home)
+            assert "omissions" not in alone, alone
+            assert (alone.get("failure"), alone.get("states")) == (found.get("failure"), states), (alone, found)
+            assert found.get("states") == states, found
+
+        # Every other value, a second setting and every other unread setting are refused, by Lean as well as by the
+        # engine that is asked first.
+        for name, settings in [("call", "expect = ok(State::within);"), ("other-word", "expect = nonsense;"),
+                               ("pair", "expect = State::ok;"), ("list", "expect = [ok];"),
+                               ("bare-invariant", "expect = invariant;"),
+                               ("no-deadlock", "deadlock = false; expect = deadlock;"),
+                               ("twice", "expect = ok; expect = ok;"),
+                               ("view", "expect = ok; view = State::within;"),
+                               ("unknown", "expect = ok; nothing = 1;")]:
+            source = place(f"refused-{name}.spock", "wrap", "within", settings)
+            run(source, "m", "unverified", CONSENT, cwd=home)
+            behind = self.finite(dict(graph=self.graph(source, home), model="m", consent=True, limit=4200))
+            assert behind["status"] == "unverified", (name, behind)
+            print("expectation,", name, "refused:", behind["reason"], flush=True)
+        behind = self.finite(dict(graph=self.graph("spock/specs/ewd998_chan.spock"), model="trace", consent=True,
+                                  limit=4200))
+        assert behind["status"] == "unverified" and "log" in behind["reason"], behind
+
+        # The kernel checks what the claim says of the omission, and the audit binds the packet to it.
+        job, inputs = self.job("omission", "expect-kept.spock", "m", cwd=home)
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["omissions"]
+        packet = json.loads((job / "packet.json").read_text())
+        one = packet["omissions"][0]
+        for name, changed in [("dropped omission", None), ("moved omission", [dict(one, setting=["expect", 2])]),
+                              ("other reason", [dict(one, reason={"test-expectation": "deadlock"})])]:
+            (job / "packet.json").write_text(json.dumps(dict(packet, omissions=changed)))
+            self.rejected(name, "Audit failed", check.compile_module, self.lean, self.lib, job, "Audit")
+            assert "evidence drift" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+
+        def described(position: int, word: str, listed: int, omissions: str | None = None) -> None:
+            said = omissions or f'[⟨("expect", {position}), .testExpectation .{word}⟩]'
+            (job / "Forged.lean").write_text(
+                "import Verify\nimport OmissionStatementV11\nopen OmissionStatementV11\n"
+                f'example : describes Job.subject Job.model some {said} (.Projected ("expect", {listed}) []) = true := '
+                "kernel_rfl%\n")
+            check.compile_module(self.lean, self.lib, job, "Forged")
+
+        described(3, "ok", 3)
+        for name, args in [("forged place", (2, "ok", 2)), ("forged reason", (3, "deadlock", 3)),
+                           ("unlisted omission", (3, "ok", 2)), ("no omission", (3, "ok", 3, "[]"))]:
+            self.rejected(name, "Forged failed", described, *args)
+            assert "(kernel)" in (job / "Forged.log").read_text(), (job / "Forged.log").read_text()
 
     def outcomes(self) -> None:
         run = self.run
@@ -3518,7 +3599,8 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
                   exercise.temporal_boundary, exercise.temporal_slices, exercise.past, exercise.past_receipts,
                   exercise.past_boundary,
-                  exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings]
+                  exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings,
+                  exercise.omissions]
         # Groups share only the sealed library, the review index and the budgets. The last ones change those.
         last = [exercise.forged_receipts, exercise.writers, exercise.cpu_budget, exercise.cache]
         if names:

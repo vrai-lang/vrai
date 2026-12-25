@@ -127,7 +127,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                                    "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 "
                                    "FairRefineStatementV11 BehaviorStatementV11 PlacedBehaviorStatementV11 "
-                                   "OrbitStatementV11 RankingStatementV11 PastStatementV11"),
+                                   "OrbitStatementV11 RankingStatementV11 PastStatementV11 OmissionStatementV11"),
     ),
     "v11-cert": (
         ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
