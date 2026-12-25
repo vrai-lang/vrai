@@ -159,8 +159,8 @@ class Audits:
         self.lean(cwd, "SymGeneral", text)
         return cwd
 
-    def report(self, model: Any, name: str, imports: str, root: str, *first: Path) -> dict[str, Any]:
-        needs = ('([``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ ' + model.needs() + ")")
+    def report(self, model: Any, name: str, imports: str, root: str, *first: Path, needs: str = "") -> dict[str, Any]:
+        needs = needs or ('([``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ ' + model.needs() + ")")
         said = self.lean(model.dir, name, f"import {imports}\nimport SymGeneral\n{prove['HEADER']}\n"
                          f"#eval auditGeneral `{root} {needs} \"{name}\"\n", *first)
         found = re.findall(r"GENERALITY (\{.*\})", said)
@@ -238,6 +238,48 @@ def roots(audits: Audits, model: Any) -> list[str]:
     return [*found, "finite\ta proof by a list of states"]
 
 
+def others(paths: dict[str, Path]) -> list[str]:
+    """Proofs of progress and of a ranking. They pass their own audits, and get no credit here. The writers of their
+    certificates are found below a proof, although no list has them."""
+    check, rank = (runpy.run_path(str(HERE.parent / x)) for x in ("v11_progress/check.py", "v11_rank/rank.py"))
+    paths = {**paths, "out": paths["out"] / "others"}
+    paths["out"].mkdir()
+    check["library"](paths, [*check["GOALS"], "RankAudit", "RankingStatementV11"])
+    closure = runpy.run_path(str(HERE.parent / "v11/build.py"))
+    closure["ROOTS"][:0] = [HERE.parent / "v11_rank", HERE, HERE.parent / "v11_cert"]
+    closure["ROOTS"].append(HERE.parents[1] / "generic")
+    paths["ranker"] = runpy.run_path(str(HERE / "native.py"))["link"](
+        paths["build"] / "src", paths["build"] / "lib", sorted(closure["closure"](["RankHint"])), paths["out"] / "native",
+        paths["lean"], main=("RankHint", "F0.V11.Sym.Make.rankMain"))
+    small = dict(adds="-", constraints="-", states="-", hint="-", options="-", each="8")
+    progress = check["Progress"](dict(
+        small, entry="formal/experimental/f0/frontend/v11_progress/controls/countdown.spock", model="holds",
+        exclusions="properties@3,fairness@4", proposal="controls/countdown.json", functions="-"), paths)
+    ranking = rank["Ranking"](dict(
+        small, entry="formal/experimental/f0/frontend/v11_rank/controls/countdown.spock", model="finishes", ranking="0",
+        exclusions="fairness@2,properties@4,rankings@5", open="-"), {**paths, "out": paths["out"] / "native"})
+    audits, found = Audits(paths), []
+    for model, module, root, claim in ((progress, "Settled", "settled", "ProgressStatementV11.Claim"),
+                                       (ranking, "Proof", "result", "RankingStatementV11.Claim")):
+        model.prove()
+        said = audits.report(model, "OtherGeneral", module, root, needs="[]")
+        need(said["verdict"] == "unclassified" and not said["credit"] and claim in said["reasons"][0], f"{claim}: {said}")
+        found.append(f"unclassified\ta proof of {claim}: is no claim whose certificates are followed")
+    says = "ProgressStatementV11.Claim " + progress.statement_of().format("[] ")
+    for writer in ("", "RankHint", "ProgressHint"):
+        # An older check of the audit fires first, because these writers import a search. So ask the rule itself.
+        name = f"With{writer or 'Nothing'}"
+        audits.lean(progress.dir, name, "import Settled\n" + (f"import {writer}\n" if writer else "") +
+                    f"{prove['HEADER']}\ntheorem bad : {says} := _root_.settled\n")
+        said = audits.lean(progress.dir, f"{name}Writers", f"import {name}\nimport SymAudit\nopen Lean\n"
+                           "#eval show F0029.B0.V1.Inventory.Inspect Unit from do\n"
+                           '  logInfo m!"WRITERS {← writersBelow (← getEnv) `bad}"\n')
+        names = re.search(r"WRITERS \[(.*?)\]", said, re.S)
+        need(names is not None and (writer in re.split(r",\s*", names[1]) if writer else not names[1]), f"{name}: {said}")
+        found.append(f"rejected\ta proof that imports {writer}" if writer else "accepted\tthe same proof without a writer")
+    return found
+
+
 def renamed(paths: dict[str, Path], audits: Audits, model: Any) -> str:
     """The same source under other names, of the file as well."""
     text = SOURCE.read_text()
@@ -264,7 +306,8 @@ def controls(paths: dict[str, Path]) -> None:
         for line in pool.map(lambda c: judged(audits, models[c.model], c, libraries), FOUND + MADE):
             print(line, flush=True)
     need({c.rule for c in FOUND + MADE} - {""} == set(RULES), "a rule that no control takes out")
-    for line in [*roots(audits, models["marks_small"]), renamed(paths, audits, models["marks_small"])]:
+    for line in [*roots(audits, models["marks_small"]), renamed(paths, audits, models["marks_small"]),
+                 *others(paths)]:
         print(line, flush=True)
     print(len(FOUND + MADE), "certificates,", len(RULES), "rules taken out")
 

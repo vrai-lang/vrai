@@ -666,14 +666,21 @@ def around(context: str, place: str = "place") -> str:
 def audits(lean: Lean, cwd: Path) -> list[str]:
     head = f"import Proof\n{HEADER}\n"
     lean.must(cwd, "SymHint", "")
+    # Two writers that no list has: one is a program, and the other one only has the name of a writer.
+    lean.must(cwd, "Helper", "def Helper.run (words : List String) : IO Unit := words.forM IO.println\n")
+    lean.must(cwd, "NewHint", "")
     lean.must(cwd, "ByStates", head + f"theorem bad : {toy.STATEMENT} := (fun _ => _root_.result) @F0.V11.closedC\n")
     lean.must(cwd, "ByAxiom", head + f"axiom cheat : {toy.STATEMENT}\ntheorem bad : {toy.STATEMENT} := cheat\n")
     lean.must(cwd, "ByHint", f"import SymHint\n{head}theorem bad : {toy.STATEMENT} := _root_.result\n")
+    for writer in ("Helper", "NewHint"):
+        lean.must(cwd, f"By{writer}", f"import {writer}\n{head}theorem bad : {toy.STATEMENT} := _root_.result\n")
     lean.must(cwd, "BySearch", f"import V11Search\n{head}theorem bad : {toy.STATEMENT} := _root_.result\n")
     lean.must(cwd, "ByNothing", head + f"theorem bad (h : {toy.STATEMENT}) : {toy.STATEMENT} := h\n")
     says = {"ByStates": ("a proof that uses a state set", "uses the closure theorem"),
             "ByAxiom": ("a proof by an axiom", "unexpected axiom"),
             "ByHint": ("a proof that imports the certificate writer", "imports the hint module SymHint"),
+            "ByHelper": ("a proof that imports a program", "imports the hint module Helper"),
+            "ByNewHint": ("a proof that imports a writer that is new", "imports the hint module NewHint"),
             "BySearch": ("a proof that imports a search", "search or second reader"),
             "ByNothing": ("a proof that does not go through the symbolic theorem", "does not use")}
     found = []

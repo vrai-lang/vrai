@@ -1564,6 +1564,11 @@ def finiteProofs : List Name := closures ++
    `F0.V11.Handle.safeHC, `F0.V11.Tree.safeS, `F0.V11.Tree.safeSC, `F0.V11.Tree.safeR,
    `F0.V11.Tree.safeRC, `F0.V11.Clean, `F0.V11.CleanC, `F0.V11.startsC]
 
+/-- The claims whose certificates are followed. Any other claim gets no credit, and so does one that is added later.
+Progress and rankings are among them: they rest on a region, a rank and a helper as well, which can list states like an
+invariant can, and nothing here looks at those. -/
+def followed : List Name := [`SourceStatementV11.Claim, `StepStatementV11.Claim, `RefineStatementV11.Claim]
+
 open F0.V11.Sym.General in
 /-- Say of an audited root how it is proved. The other audits throw. This one does not, because what it finds is no
 fault of the proof. The report is one line of JSON behind the word GENERALITY. -/
@@ -1577,6 +1582,9 @@ def auditGeneral (root : Name) (needs : List Name) (file : String) : Inspect Uni
     return ← say verdict #[s!"uses {n}, which goes through a list of states"] {}
   try auditSym root needs file catch e =>
     return ← say .unclassified #[s!"the audit of the root fails: {← e.toMessageData.toString}"] {}
+  let claim := (env.find? root).bind fun c => c.type.consumeMData.getAppFn.constName?
+  unless claim.any followed.contains do
+    return ← say .unclassified #[s!"{claim.getD .anonymous} is no claim whose certificates are followed"] {}
   let found ← Elab.Command.liftTermElabM do
     try
       let p ← partsOf (library env) root

@@ -30,7 +30,7 @@ and a proof that needs a hint, a template or a setting of its own does not count
 | `SymHint` | Untrusted. Finds a certificate and writes it as JSON. No proof may import it |
 | `SymRead` | `sym%`, which reads that JSON back as a term |
 | `SymGeneral` | `auditGeneral`: is the proof general, or does it go through the states in some disguise? Runs `auditSym` first |
-| `SymAudit` | `auditSym`: `auditRoot`, no hints, no state sets, and the theorems a root must use |
+| `SymAudit` | `auditSym`: `auditRoot`, no writer below the root, no state sets, and the theorems a root must use |
 
 ## What a reviewer should look at
 
@@ -70,7 +70,11 @@ and no table reads it. It changes no verdict about the claim, it only says wheth
 | `general` | No rule below objects. The only verdict with credit |
 | `enumerated` | At least one rule objects. `reasons` lists them |
 | `mixed`, `finite` | A duty, or the whole claim, is proved by a list of states or orbits |
-| `unclassified` | The audit cannot follow the proof, or does not know what the claim depends on |
+| `unclassified` | The audit cannot follow the proof, does not know what the claim depends on, or does not cover this kind of claim |
+
+Only the claims of `SourceStatementV11`, `StepStatementV11` and `RefineStatementV11` can be `general`. Progress and rankings
+rest on a region, a rank and a helper as well. Those can list states like an invariant can, and nothing here looks at
+them. So every such proof is `unclassified`, and so is any claim that is added later.
 
 - The root must be one of the `Sym.safe` theorems, applied to certificates whose compiled code is their definition.
 - A predicate of the hint must be made of reviewed relational forms. A list of combined values, a lookup in a constant
@@ -92,6 +96,10 @@ duty stay open, and a hint that somebody wrote by hand. `leaves` and `live` in t
 reads them.
 
 `just general` proves disguised certificates to a claim, and takes each rule out in turn to show that it is needed.
+
+`auditSym` finds a writer below a root without a list: it is a module that has a program (`main`, or a function from the
+words of a command line to `IO`), or whose name ends like that of a writer (`Hint`, `Search`, `Propose`, `Proposer`,
+`Writer`). A module that proposes something, is no program and has another name is not found.
 
 ## Marks: counting without states
 

@@ -10,8 +10,27 @@ must bind the loader and the starts as `Sym.safe` does.
 
 open Lean F0029.B0.V1.Inventory
 
-/-- Modules that propose symbolic certificates. -/
-def symHintModules : List Name := [`SymHint]
+/-- How the names of modules that propose something end here. -/
+def writerEnds : List String := ["Hint", "Search", "Propose", "Proposer", "Writer"]
+
+/-- Is this the type of a program, which takes the words of a command line? -/
+def isProgram : Expr → Bool
+  | .forallE _ (.app (.const ``List _) (.const ``String _)) out _ =>
+    [``IO, ``EIO, ``BaseIO].any out.getAppFn.isConstOf
+  | _ => false
+
+/-- The modules below a root that propose certificates. Such a module is a program, and nothing that a proof needs is one.
+So a new one is found without a list of them, whatever its name is, and one that is no program yet by its name. The module of
+the root itself may have any name. -/
+def writersBelow (env : Environment) (root : Name) : Inspect (List Name) := do
+  let own ← owner env root
+  let below := (← imports env root).map (·.1)
+  let mut found := []
+  for m in env.header.moduleNames, d in env.header.moduleData do
+    unless below.contains m && ![`Init, `Std, `Lean, `Lake].contains m.getRoot do continue
+    let program := d.constants.any fun c => c.name matches .str _ "main" || isProgram c.type
+    if program || (m != own && writerEnds.any fun e => m.toString.endsWith e) then found := found ++ [m]
+  return found
 
 /-- Proofs by a list of states. -/
 def closures : List Name :=
@@ -46,10 +65,10 @@ def auditSym (root : Name) (needs : List Name) (file : String) : Inspect Unit :=
   let used ← constants env root
   for n in closures do
     if used.contains n then throwError "{root} uses the closure theorem {n}"
+  let writers ← writersBelow env root
   for n in used.toList do
     if let some i := env.getModuleIdxFor? n then
-      if symHintModules.contains env.header.moduleNames[i.toNat]! then
+      if writers.contains env.header.moduleNames[i.toNat]! then
         throwError "{root} uses {n} from a hint module"
-  for (m, _) in ← imports env root do
-    if symHintModules.contains m then throwError "{root} imports the hint module {m}"
+  unless writers.isEmpty do throwError "{root} imports the hint module {", ".intercalate (writers.map toString)}"
   logInfo m!"SYMBOLIC {root}: closures 0"
