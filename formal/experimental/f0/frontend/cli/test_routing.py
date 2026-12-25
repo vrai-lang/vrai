@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -153,6 +154,26 @@ class Proposer(unittest.TestCase):
                 self.assertEqual((line["route"], line["status"], line["statement"]), ("proposed", "unverified", "-"))
                 self.assertTrue(line["reason"].startswith("no symbolic proof: "), line["reason"])
                 self.assertIn("wall_s", line)
+
+
+class Imports(unittest.TestCase):
+    def test_what_the_proposer_loads_opens_no_file_later(self) -> None:
+        """It may open none while it proposes, so a helper that is loaded on its first use stops it."""
+        script = """if True:
+            import runpy, sys
+            prove = runpy.run_path(sys.argv[1])
+
+            def forbid(event: str, args: tuple) -> None:
+                if event == "open":
+                    raise SystemExit(f"opened {args[0]}")
+
+            sys.addaudithook(forbid)
+            print(prove["coverage"]("fairness@3,refines@4:a.spock#main:State::f"))
+        """
+        found = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(HERE.parent / "v11/prove.py")],
+                               capture_output=True, text=True)
+        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertTrue(found.stdout.startswith("(.projected [(\"fairness\", 3)]"), found.stdout)
 
 
 if __name__ == "__main__":

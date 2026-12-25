@@ -43,6 +43,7 @@ READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit
          # The proposer's digest of what decides a proposal opens these. It runs none of them.
          f"{FRONTEND}/v11_sym/auto/native.py", f"{FRONTEND}/v11_sym/synthesis/native.py", f"{FRONTEND}/v11_rank/native.py",
          f"{FRONTEND}/cli/induction.py", f"{FRONTEND}/v11/prove.py", f"{FRONTEND}/v11_rank/rank.py",
+         f"{FRONTEND}/canonical/claim_scope.py",
          "formal/experimental/f0/cache_build.py"}
 # Where the binary chooses what to ask for. Its tests are at the end.
 REQUESTS = "spock/crates/spock/src/source_certificate.rs"
