@@ -8,6 +8,7 @@ import csv
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,8 @@ WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt:
         "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
         "gauge::five": ("safe", "full"),
-        "library::two": ("safe", "full"), "library::twice": ("violation", "-")}
+        "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
+        "jury::six": ("safe", "full"), "jury::lots": ("safe", "full")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
@@ -288,8 +290,28 @@ def unaudited(b: Bench) -> None:
          f"a ranking without its audit: {r['outcome']}, {r['detail']}")
 
 
+def dealt(b: Bench) -> None:
+    """A start that gives each key a value is one case, with `any` and with `one_of`, and the audit finds no other list in the proof.
+    With the 64 ways written out, the starts are the only thing that it refuses."""
+    audits, plain, made = runpy.run_path(str(HERE.parent / "general.py"))["Audits"], propose.prover, []
+
+    def prover(proposal: Proposal, request: Request) -> type:
+        class Kept(plain(proposal, request)):  # type: ignore[misc]
+            def __init__(self, *args: Any, **more: Any) -> None:
+                super().__init__(*args, **more)
+                made.append(self)
+        return Kept
+
+    for model in ("six", "lots"):
+        with mock.patch.object(propose, "prover", prover):
+            r = attempt(b.request(f"jury_{model}", {"jury": source("jury")}, model), b.paths, model)
+        need(r["outcome"] == "safe", f"jury::{model}: {r['outcome']} {r['detail']}")
+        said = audits(b.paths).report(made[-1], "General", "Proof", "result")
+        need((said["form_general"], said["starts"]) == (True, 0), f"jury::{model}: general, from {said['runs'].get('start')} start: {said['reasons']}")
+
+
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, broken, forged, kernel, partial,
-                                                                  environment, spent, unaudited, settles)}
+                                                                  environment, spent, unaudited, dealt, settles)}
 
 
 def main() -> None:
