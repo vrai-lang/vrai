@@ -35,10 +35,10 @@ def library(paths: dict[str, Path], goals: list[str]) -> None:
     """Compile what these modules import and BUILD does not have, into a library in OUT, and then the second writer."""
     shared = runpy.run_path(str(HERE / "run.py"))["Shared"]
     build = paths["out"] / "build"
-    for part in ("lib", "src"):
-        (build / part).mkdir(parents=True)
-        for x in (paths["build"] / part).iterdir():
-            (build / part / x.name).symlink_to(x)
+    shutil.copytree(paths["build"] / "src", build / "src")  # Lean follows links, and a source must be under its root
+    (build / "lib").mkdir()
+    for x in (paths["build"] / "lib").iterdir():
+        (build / "lib" / x.name).symlink_to(x)
     paths["build"] = build
     roots = runpy.run_path(str(HERE.parent / "v11/build.py"))
     roots["ROOTS"][:0] = [HERE, HERE.parent / "v11_rank", SYM, HERE.parent / "v11_cert"]
