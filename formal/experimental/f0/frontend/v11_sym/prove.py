@@ -9,13 +9,15 @@ result is a `SourceStatementV11.Claim`, a `StepStatementV11.Claim` for a row wit
 Without names, every model of targets.tsv runs, one after the other. A name may also be in open.tsv, which
 lists the models that are not proved.
 
-JOBS is the number of processes for the pieces of one model. With SAMPLE=n only n pieces of each run are
+JOBS is the number of processes for the pieces of one model, of which only as many run Lean at once as fit in
+the memory of the machine at the cap (slots.py). With SAMPLE=n only n pieces of each run are
 checked, the time of the rest is projected, and nothing is proved.
 
 A piece with a receipt is not proved again (`receipts.py`, which also says what RECEIPTS=lane, merge, fresh and off
 mean). The audit always runs. `cpu_s` and `peak_mb` are what the proof cost when each piece was checked, by this run
 or an earlier one. `receipts.tsv` beside the proof says which, and the last line how much this run spent.
 """
+import contextlib
 import csv
 import hashlib
 import json
@@ -33,6 +35,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE))
+import slots  # noqa: E402
 from receipts import CacheError, Plan, Receipts, asked_trust, cache_build, take  # noqa: E402
 
 FRONTEND = HERE.parent
@@ -40,7 +43,7 @@ ROOT = HERE.parents[4]
 v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
 # The corpus sources and graphs, as every lane pins them.
 PINS = {r["entry"]: r for r in v11["table"](FRONTEND.parent / "census/files.tsv")}
-MEMORY = 2000  # MB for each process that checks a proof
+MEMORY = slots.MEMORY  # MB for each process that checks a proof
 SECONDS = 1800  # wall time for one process
 SAMPLE = int(os.environ.get("SAMPLE", "0"))  # check only this many pieces of each run, and project the time
 JOBS = int(os.environ.get("JOBS", "4"))  # processes for the pieces of one model
@@ -194,7 +197,8 @@ class Model:
         """Run Lean, or without a memory limit the certificate writer, and record CPU time and peak memory."""
         program = [self.paths["writer"]] if memory is None else [self.paths["lean"], *lean_flags(memory)]
         cwd = cwd or self.dir
-        with (self.dir / f"{name}.log").open("wb") as log:
+        slot = contextlib.nullcontext() if memory is None else slots.LEAN
+        with slot, (self.dir / f"{name}.log").open("wb") as log:
             lean = subprocess.Popen([*program, *command], cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
                                     env=cache_build.lean_environment(f"{cwd}:{self.paths['build'] / 'lib'}"))
             limit = threading.Timer(SECONDS, lean.kill)

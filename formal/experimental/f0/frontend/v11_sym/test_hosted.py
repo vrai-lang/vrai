@@ -7,11 +7,14 @@ import json
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import hosted
+import slots
+import toy
 
 
 def names(jobs: list) -> list:
@@ -131,6 +134,43 @@ class Split(unittest.TestCase):
         self.assertEqual(self.assemble("whole")["outcome"], "safe")
 
 
+# In place of Lean: it fails if another copy of it runs at the same time.
+ALONE = f"""#!{sys.executable} -IS
+import os, sys, time
+held = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "held")
+try:
+    os.mkdir(held)
+except FileExistsError:
+    sys.exit("a second process ran at the same time")
+time.sleep(0.1)
+os.rmdir(held)
+"""
+
+
+class Slots(unittest.TestCase):
+    def test_the_caps_that_run_together_fit_in_memory(self) -> None:
+        self.assertEqual(slots.fitting(15_989), 1)  # a 16 GB runner
+        self.assertEqual(slots.fitting(7_900), 1)  # smaller than the cap: one, not none
+        self.assertEqual(slots.fitting(65_536), 8)
+        self.assertEqual(hosted.prove["MEMORY"], slots.MEMORY)
+
+    def test_both_ways_to_start_lean_share_the_slots(self) -> None:
+        with tempfile.TemporaryDirectory() as holder, mock.patch.object(slots, "LEAN", threading.BoundedSemaphore(1)):
+            root = Path(holder).resolve()
+            lean = root / "lean"
+            lean.write_text(ALONE)
+            lean.chmod(0o755)
+            model = hosted.Model.__new__(hosted.Model)
+            model.paths, model.dir = dict(build=root, lean=lean), root
+            model.cpu, model.peak, model.lock, model.costs = 0.0, 0.0, threading.Lock(), {}
+            checker = toy.Lean(root, lean, root)
+            with ThreadPoolExecutor(4) as pool:
+                piece = [pool.submit(model.run, f"Piece{i}", [], slots.MEMORY) for i in range(2)]
+                small = [pool.submit(checker.module, root, f"Toy{i}", "") for i in range(2)]
+            self.assertEqual([job.result() for job in piece], ["", ""])
+            self.assertEqual([job.result() for job in small], [(0, ""), (0, "")])
+
+
 class Assembly(unittest.TestCase):
     TEXT = "theorem step0 : true = true := rfl\n"
 
@@ -188,6 +228,11 @@ class Summary(unittest.TestCase):
 
     def test_the_row_of_the_ledger_passes(self) -> None:
         self.assertEqual(self.verdict(self.COVERED, hosted.ledger()[self.COVERED]), 0)
+
+    def test_only_a_process_that_reached_the_cap_fails_for_its_memory(self) -> None:
+        for peak, code in ((2500, 0), (slots.MEMORY - 1, 0), (slots.MEMORY, 1)):
+            with self.subTest(peak=peak):
+                self.assertEqual(self.verdict(self.COVERED, dict(hosted.ledger()[self.COVERED], peak_mb=str(peak))), code)
 
     def test_a_safe_proof_that_covers_something_else_fails(self) -> None:
         row = dict(hosted.ledger()[self.COVERED], detail="-")

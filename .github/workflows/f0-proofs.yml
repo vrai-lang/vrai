@@ -193,7 +193,8 @@ jobs:
         env:
           NAME: ${{ matrix.name }}
           MODELS: ${{ matrix.models }}
-          # A suite runs up to four proofs at once itself.
+          # A suite runs up to four proofs at once itself. slots.py lets their Lean processes run only as
+          # far as their memory caps fit in the runner.
           JOBS: "1"
         run: |
           read -ra models <<< "$MODELS"

@@ -11,6 +11,8 @@ import sys
 import time
 from pathlib import Path
 
+import slots
+
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "controls/relay.spock"
 LIMITS = {"relay_small": 10, "relay": 1000000}
@@ -28,10 +30,11 @@ class Lean:
 
     def module(self, cwd: Path, name: str, text: str) -> tuple[int, str]:
         (cwd / f"{name}.lean").write_text(text)
-        r = subprocess.run([self.lean, "-j1", "-M8000", "-s262144", "-DwarningAsError=true", "-o", f"{name}.olean",
-                            f"{name}.lean"], cwd=cwd, text=True, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, timeout=600,
-                           env=dict(os.environ, LEAN_PATH=f"{cwd}:{cwd.parent}:{self.lib}"))
+        with slots.LEAN:
+            r = subprocess.run([self.lean, "-j1", f"-M{slots.MEMORY}", "-s262144", "-DwarningAsError=true", "-o",
+                                f"{name}.olean", f"{name}.lean"], cwd=cwd, text=True, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, timeout=600,
+                               env=dict(os.environ, LEAN_PATH=f"{cwd}:{cwd.parent}:{self.lib}"))
         (cwd / f"{name}.log").write_text(r.stdout)
         return r.returncode, r.stdout
 
