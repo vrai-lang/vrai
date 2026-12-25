@@ -143,19 +143,94 @@ def reach (c : Context) (limit broad walks seed : Nat) : Probe.Found × Bool := 
       at_ := next[k]?.getD at_
   return (s, false)
 
-/-- States that runs of the source reach. With `one` only the first start is looked at, for a model whose starts are too many
-to list. Then the states are never all of them. -/
-def sample (graph model out : String) (limit broad walks seed : Nat) (one : Bool) : IO Unit := do
-  let c ← if one then
-      let g ← graphFile graph
-      let c ← stubOf g model
-      let some init := Loads.initOf g model | throw (.userError "no init")
-      let (_, v) ← firstStart c init true
-      pure { c with base := { c.base with starts := [v] } }
-    else Probe.context graph model
+/-- What a walk through `init` has: the steps that it may still take, the generator that draws one branch of each choice, or
+none to take all of them in order, and what it does with a state. -/
+structure Walk where
+  prog : Prog
+  left : IO.Ref Nat
+  draw : Option (IO.Ref StdGen)
+  give : V → IO Unit
+
+/-- The branches of a choice that this walk takes. -/
+def Walk.each {α} (w : Walk) (xs : List α) (f : α → IO Unit) : IO Unit := do
+  match w.draw with
+  | none => for x in xs do if (← w.left.get) > 0 then f x
+  | some r =>
+    if xs.isEmpty then return
+    let (k, r') := randNat (← r.get) 0 (xs.length - 1)
+    r.set r'
+    if let some x := xs[k]? then f x
+
+/-- The states of an action, as `runStep` has them, but one at a time. So what is not looked at costs nothing, and an element
+of `maps(keys, values)` is one choice for each key. -/
+partial def Walk.go (w : Walk) (s : List (Nat × List V × Act)) (n : Nat) (env : List V) (a : Act) : IO Unit := do
+  if (← w.left.get) == 0 then return
+  w.left.modify (· - 1)
+  let k + 1 := n | throw (.userError "init: fuel")
+  let ev := eval w.prog k env
+  let on := fun {α} (r : Res α) (f : α → IO Unit) => match r with
+    | .ok x => f x
+    | .fault => throw (.userError "init faults")
+    | .gap _ => throw (.userError "init has no result")
+  let truth := fun (r : Res V) (f : Bool → IO Unit) => on r fun
+    | .bool b => f b
+    | _ => throw (.userError "init: no condition")
+  match a with
+  | .ret e => on (ev e) fun v => match s with
+    | [] => w.give v
+    | (m, env', b) :: s => w.go s m (v :: env') b
+  | .require e a => truth (ev e) fun b => if b then w.go s k env a else pure ()
+  | .let_ e a => on (ev e) fun v => w.go s k (v :: env) a
+  | .ite e a b => truth (ev e) fun t => w.go s k env (if t then a else b)
+  | .any (.op .maps [ks, vs]) a =>
+    on (elements (ev ks)) fun ks => on (elements (ev vs)) fun vs =>
+      let rec keys : List V → List V → IO Unit
+        | [], made => w.go s k (.list made.reverse :: env) a
+        | key :: ks, made => do
+          if (← w.left.get) == 0 then return
+          w.left.modify (· - 1)
+          w.each vs fun v => keys ks (pairOf key v :: made)
+      keys ks []
+  | .any d a => on (elements (ev d)) fun vs => w.each vs fun v => w.go s k (v :: env) a
+  | .arms as => w.each as fun a => w.go s k env a
+  | .call f args => on (evals ev args) fun vs => match nth w.prog.acts f with
+    | some b => w.go s k (frame vs []) b
+    | none => throw (.userError "init: no action")
+  | .bind a b => w.go ((k, env, b) :: s) k env a
+  | .match_ part e arms => on (ev e) fun v => on (select (eval w.prog k) v env arms) fun
+    | some (env', b) => w.go s k env' b
+    | none => if part then pure () else throw (.userError "init: no arm")
+  | .unused => throw (.userError "init: unused")
+
+/-- Starts of the source, and whether they are all. Up to `steps` steps list them in order. If that is not enough, as many
+steps draw them. No clock decides which. -/
+def startsOf (c : Context) (init steps broad seed : Nat) : IO (List V × Bool) := do
+  let found ← IO.mkRef (#[] : Array V)
+  let left ← IO.mkRef steps
+  let give := fun v => found.modify (·.push v)
+  let act : Act := .call init []
+  Walk.go { prog := c.base.prog, left, draw := none, give } [] budget [] act
+  if (← left.get) > 0 then return ((← found.get).toList, true)
+  found.set #[]
+  left.set steps
+  let w : Walk := { prog := c.base.prog, left, draw := some (← IO.mkRef (mkStdGen seed)), give }
+  for _ in List.range (broad * broad) do
+    if (← left.get) > 0 && (← found.get).size < broad then w.go [] budget [] act
+  let kept := (← found.get).toList.filter fun v => holds (c.lets none v)
+  if kept.isEmpty then
+    let (_, v) ← firstStart c init true
+    return ([v], false)
+  return (kept, false)
+
+/-- States that runs of the source reach. -/
+def sample (graph model out : String) (limit broad walks seed steps : Nat) : IO Unit := do
+  let g ← graphFile graph
+  let c ← stubOf g model
+  let some init := Loads.initOf g model | throw (.userError "no init")
+  let (vs, all) ← startsOf c init steps broad seed
+  let c := { c with base := { c.base with starts := vs } }
   let (s, closed) := reach c limit broad walks seed
-  let starts := if one then limit else c.base.starts.length
-  Probe.save out (s.toJson.mergeObj (.mkObj [("closed", .bool (closed && !one)), ("starts", .num starts)]))
+  Probe.save out (s.toJson.mergeObj (.mkObj [("closed", .bool (closed && all)), ("all", .bool all), ("starts", .num vs.length)]))
 
 /-- One line for each invariant of the hint: the place of the first state on which it is not true, or null. -/
 def judge (hintGraph hintModel states : String) : IO Unit := do
@@ -171,8 +246,8 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["read", graph, model, most, out] =>
     Probe.save out (← Probe.orThrow (read (← graphFile graph) model most.toNat!))
-  | ["sample", graph, model, out, limit, broad, walks, seed, starts] =>
-    sample graph model out limit.toNat! broad.toNat! walks.toNat! seed.toNat! (starts == "one")
+  | ["sample", graph, model, out, limit, broad, walks, seed, steps] =>
+    sample graph model out limit.toNat! broad.toNat! walks.toNat! seed.toNat! steps.toNat!
   | ["judge", hintGraph, hintModel, states] => judge hintGraph hintModel states
   | _ => throw (.userError "usage: read | sample | judge")
   return 0

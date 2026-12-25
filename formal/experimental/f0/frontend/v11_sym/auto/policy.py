@@ -12,8 +12,8 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 SYM = HERE.parent
 # What decides a proposal: this lane, the parts of the synthesis loop that it runs, and the writers.
-DECIDES = ("auto/policy.py", "auto/propose.py", "auto/syntax.py", "auto/laws.py", "auto/pairs.py", "auto/guards.py", "auto/Request.lean", "synthesis/synth.py",
-           "synthesis/language.py", "synthesis/limits.py", "synthesis/Probe.lean", "SymHint.lean", "../v11_rank/RankHint.lean")
+DECIDES = ("auto/policy.py", "auto/propose.py", "auto/syntax.py", "auto/laws.py", "auto/pairs.py", "auto/guards.py",
+           "auto/Request.lean", "synthesis/synth.py", "synthesis/language.py", "synthesis/limits.py", "synthesis/Probe.lean", "SymHint.lean", "../v11_rank/RankHint.lean")
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,7 @@ class Policy:
     states: int = 2000
     broad: int = 300
     walks: int = 64
+    steps: int = 50_000  # steps through `init` that list the starts, and as many that draw some if there are more
     seed: int = 1
     # Candidates.
     terms: int = 16  # numbers of a state that a linear law may be about
@@ -42,7 +43,7 @@ class Policy:
     clauses: int = 128
     rounds: int = 48  # failures that are answered, over all stages
     # Limits. CPU seconds of this process and all below it, and MB for each process.
-    sample: float = 10.0
+    sample: float = 30.0  # only for a sample that costs far more than its counts say. The receipt shows it
     writer: float = 60.0
     discovery: float = 120.0
     proof: float = 600.0

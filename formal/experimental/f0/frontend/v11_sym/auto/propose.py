@@ -50,7 +50,7 @@ rank = runpy.run_path(str(SYM.parent / "v11_rank/rank.py"))
 REPOSITORY = str(prove["ROOT"]) + os.sep
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
-FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "pinned", "sample", "rounds", "invariants", "discovery_cpu_s",
+FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "pinned", "sample", "sample_cut", "rounds", "invariants", "discovery_cpu_s",
           "replay_cpu_s", "audit_cpu_s", "peak_mb", "graph", "policy", "first_failed", "last_failed", "detail")
 _proposing = threading.local()
 
@@ -121,6 +121,7 @@ class Auto(Synth):
         self.options: list[str] = []
         self.asked, self.round = 0, 0
         self.shed = False  # the last failure dropped a conjecture
+        self.cut = False  # the clock, and not a count, ended the sample
         self.lost: list[str] = []  # what the writer could not close, for the receipt only
         self.trail: list[Any] = []  # what was tried, without a name
         self.reset()
@@ -153,14 +154,16 @@ class Auto(Synth):
         return done
 
     def sampled(self, graph: object, model: object, out: object, limit: object, broad: object, seed: object) -> Any:
-        """The sample of this lane, from the source and nothing else. Too many starts to list are answered from one."""
+        """The sample of this lane, from the source and nothing else. Its size is counted in states and steps, so that every machine
+        has the same one. If the clock still stops it, a tenth is taken, and the receipt says so."""
         p = self.policy
-        for starts in ("all", "one"):
-            done = self.budget.run([self.paths["native"] / "request", "sample", graph, model, out, limit, p.broad, p.walks, seed, starts],
-                                   self.dir, p.sample)
+        for part in (1, 10):
+            done = self.budget.run([self.paths["native"] / "request", "sample", graph, model, out, int(str(limit)) // part, p.broad // part,
+                                    p.walks // part, seed, p.steps // part], self.dir, p.sample)
             if not done.killed:
                 break
-            self.log.say("starts", listed=starts, by=done.killed)
+            self.cut = True
+            self.log.say("sample-stopped", by=done.killed)
         return done
 
     @property
@@ -185,7 +188,7 @@ class Auto(Synth):
             self.sample.add(v, parent)
         self.starts = sum(p is None for p in found["parents"])
         # Every successor of a start is known only if none was left out for a limit.
-        self.first = found["starts"] <= self.starts and (found["closed"] or self.expanded())
+        self.first = found["all"] and found["starts"] <= self.starts and (found["closed"] or self.expanded())
         self.log.say("sample", states=len(self.sample.states), closed=found["closed"], starts=found["starts"], gap=found["gap"],
                      observations=len(self.language.observations), skipped=self.language.skipped, mute=self.language.mute)
         if found["failed"]:
@@ -607,7 +610,8 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         # No option of the policy lets the writer pin a value, so a receipt that says otherwise is of another policy.
         receipt.update(first_failed=auto.lost[0] if auto.lost else "-", last_failed=auto.lost[-1] if auto.lost else "-")
         receipt.update(pinned="yes" if any(x.startswith("pin=") for x in auto.options) else "no",
-                       sample=len(auto.sample.states) if hasattr(auto, "sample") else 0, rounds=auto.round, discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
+                       sample=len(auto.sample.states) if hasattr(auto, "sample") else 0,
+                       sample_cut="yes" if auto.cut else "no", rounds=auto.round, discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
         (out / "strategy.json").write_text(json.dumps(proposal.strategy if proposal else dict(policy=DIGEST, trail=auto.trail)))
     if proposal is not None and prove_it:
         record, costs = final(request, proposal, paths, out / "proof", policy)
