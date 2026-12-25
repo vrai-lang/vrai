@@ -2,12 +2,15 @@
 symmetry or proves a ranking. It runs nothing: `just judge-test`."""
 import copy
 import itertools
+import json
 import os
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -357,6 +360,32 @@ class Ranking(Judging):
         for kept_ in (omitted[1:], [omitted[0], omitted[2]], [["fairness", 5], *omitted]):
             with self.subTest(omitted=kept_):
                 self.refused(scope=RANKING["scope"] | dict(omitted=kept_))
+
+
+class Assumptions(unittest.TestCase):
+    """A claim about no state, from the output of the binary for controls/float/meaning.spock."""
+    CLAIM = dict(status="assumptions-checked", semantics="v1.1", assumptions=[dict(index=0, name="quotient", position=0)],
+                 omitted=[], receipt=dict(request="4d" * 32, statement="AssumeStatementV11.Claim"))
+
+    def read(self, **changed: object) -> dict:
+        """What `invoke` makes of a binary that prints this result."""
+        result = {k: v for k, v in (self.CLAIM | changed).items() if v is not None}
+        with tempfile.TemporaryDirectory() as tmp:
+            printed = json.dumps(dict(experimental=True, unsigned=True, model="divided", result=result))
+            binary = Path(tmp) / "spock"
+            binary.write_text(f"#!{sys.executable}\nprint({printed!r})\n")
+            binary.chmod(0o755)
+            with mock.patch.dict(corpus["invoke"].__globals__, BINARY=str(binary)):
+                return corpus["invoke"](("meaning.spock", "divided"), Path(tmp), "cold")["result"]
+
+    def test_one_is_read_with_its_receipt(self) -> None:
+        self.assertEqual(self.read(), self.CLAIM)
+
+    def test_one_with_another_part_or_receipt_is_rejected(self) -> None:
+        for changed in [dict(receipt=None), dict(receipt=dict(self.CLAIM["receipt"], statement="SourceStatementV11.Claim")),
+                        dict(symmetry=dict(position=0, type="T", states=1)), dict(engine="finite")]:
+            with self.subTest(changed), self.assertRaises(AssertionError):
+                self.read(**changed)
 
 
 class Optimized(unittest.TestCase):

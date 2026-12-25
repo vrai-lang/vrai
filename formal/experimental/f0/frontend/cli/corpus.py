@@ -66,7 +66,8 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     elif stateless(result):
         # A claim about assumptions is about no state, so it has no scope, no trace and no engine.
         assert result["semantics"] == "v1.1" and result["assumptions"]
-        assert set(result) - {"failure"} == {"status", "semantics", "assumptions", "omitted"}
+        assert set(result) - {"failure"} == {"status", "semantics", "assumptions", "omitted", "receipt"}
+        assert result["receipt"]["statement"] == "AssumeStatementV11.Claim"
     else:
         assert (result["engine"], result["semantics"]) in (
             ("finite", "v1.1"), ("induction", "v1.1"))
