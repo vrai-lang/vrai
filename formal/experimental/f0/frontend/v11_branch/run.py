@@ -11,7 +11,7 @@ BUILD holds the library that ../v11_sym/build.py makes, and OUT must not exist y
   the modules below them;
 - checks that the statement rests on no certificate, no quoting and no search, and that this check notices one.
 
-The CLI does not read these properties yet, so nothing here counts as automatic coverage.
+The CLI proves the same models by itself (`branching` in ../cli/exercise.py). Nothing here is a claim of it.
 """
 import hashlib
 import runpy
@@ -65,9 +65,9 @@ MODELS = {
 # The modules with theorems about models, each compiled beside the graphs and the certificates.
 PROVED = {"V11BranchTargets": "F0.V11.BranchTargets", "V11BranchPlain": "F0.V11.BranchPlain"}
 # What a theorem of those modules must go through, by the end of its name.
-NEEDS = {"_bound": ["F0.V11.readB"], "_holds": ["F0.V11.readB", "F0.V11.provesB", "F0.V11.closedP"],
-         "_fails": ["F0.V11.readB", "F0.V11.failsB", "F0.V11.closedP"],
-         "_claim": ["F0.V11.readB", "F0.V11.branched", "BranchStatementV11.describes"]}
+NEEDS = {"_bound": ["F0.V11.readW"], "_holds": ["F0.V11.readW", "F0.V11.provesW", "F0.V11.closedP"],
+         "_fails": ["F0.V11.readW", "F0.V11.failsW", "F0.V11.closedP"],
+         "_claim": ["F0.V11.readW", "F0.V11.branched", "BranchStatementV11.describes"]}
 # The modules that give the claim its meaning.
 MEANING = [*past["MEANING"], "V11Branch"]
 
@@ -82,7 +82,7 @@ class Lane(past["Lane"]):
             if code:
                 raise SystemExit(f"{name} does not compile\n{out}")
             print(f"built\t{name}\t{time.monotonic() - started:.1f} s", flush=True)
-        (self.lib / "Run.lean").write_text("import V11BranchSearch\ndef main := F0.V11.Search.mainB\n")
+        (self.lib / "Run.lean").write_text("import V11BranchSearch\ndef main := F0.V11.Search.mainW\n")
 
     def export(self, d: Path, file: str, out: str, edits: list[tuple[str, str]] | None = None) -> None:
         """The graph of a source, held to its pin if it is one of the corpus, or of the source with these changes."""
