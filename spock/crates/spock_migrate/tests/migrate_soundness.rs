@@ -761,6 +761,12 @@ fn membership_guard_does_not_narrow_through_a_compound_set() {
             "[i \\in {1, 2} |-> 1]",
         ),
         ("sequence set", "<<5>>", "owner \\in Seq(Seats)", "<<1>>"),
+        (
+            "function domain",
+            "[i \\in {5} |-> 1]",
+            "owner \\in [Seats -> {1}]",
+            "[i \\in 0..2 |-> 1]",
+        ),
         ("tuple", "5", "<<owner, 0>> \\in Seats \\X Seats", "1"),
         ("record", "5", "[s |-> owner] \\in [s : Seats]", "1"),
         (

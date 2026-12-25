@@ -2983,8 +2983,7 @@ fn without_bounds(ty: Ty, env: &TypeEnv) -> Ty {
         Ty::Set(t) => Ty::Set(strip(t)),
         Ty::Seq(t) => Ty::Seq(strip(t)),
         Ty::Option(t) => Ty::Option(strip(t)),
-        // Keys are left alone: they are the function's domain, which a test names exactly.
-        Ty::Map(key, value) => Ty::Map(key, strip(value)),
+        Ty::Map(key, value) => Ty::Map(strip(key), strip(value)),
         other => other,
     }
 }
