@@ -213,8 +213,12 @@ def request (graph model out : String) : IO Unit := do
           Json.mkObj [("property", .num n), ("part", .num k), ("later", match dutyOf p with
             | some d => .bool d.later
             | none => .null)]).toArray)]
+  -- The place of the step properties. A text says why they have no meaning here, and `null` that there are none.
+  let steps := if stepFree g model then Json.null else match judgedOf g model with
+    | .ok e => .num e.setting.position
+    | .error why => .str why
   IO.FS.writeFile out ((Json.mkObj [("owner", owner.text), ("next", next.text), ("omitted", places left),
-    ("constraints", places (filters.map (·.setting))), ("steps", .bool !(stepFree g model)),
+    ("constraints", places (filters.map (·.setting))), ("steps", steps),
     ("refines", .bool (match requests g model with | .ok [] => false | _ => true)), ("asked", asked)]).compress ++ "\n")
 
 def progressMain (args : List String) : IO UInt32 := do

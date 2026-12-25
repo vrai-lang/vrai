@@ -1,0 +1,434 @@
+// Controls for ../controls.py, one model for each rule of ../terms.py. `rank` is the quantity that the rule has to suggest from
+// `step`, and the search has to end with it. Where the table has one rule, the model suggests nothing else.
+
+type Task;
+
+// `a < b` guards a step.
+struct Less {
+    low: 0..=3,
+    high: 0..=3,
+}
+
+impl Less {
+    action init() -> Less {
+        Less { low: 0, high: 3 }
+    }
+
+    action step(self) -> Less {
+        require self.low < self.high;
+        Self { ..self, low: self.low + 1 }
+    }
+
+    fn rank(self) -> Int {
+        self.high - self.low
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: Less) { s.high <= s.low })
+    }
+}
+
+model less {
+    type Task = {a, b, c};
+    init = Less::init;
+    next = Less::step;
+    invariants = [];
+    properties = [Less::ends];
+    deadlock = false;
+    fairness = [weakly_fair(Less::step)];
+}
+
+// `a <= b` guards a step.
+struct AtMost {
+    low: 0..=4,
+    high: 0..=3,
+}
+
+impl AtMost {
+    action init() -> AtMost {
+        AtMost { low: 0, high: 3 }
+    }
+
+    action step(self) -> AtMost {
+        require self.low <= self.high;
+        Self { ..self, low: self.low + 1 }
+    }
+
+    fn rank(self) -> Int {
+        self.high - self.low + 1
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: AtMost) { s.high < s.low })
+    }
+}
+
+model at_most {
+    type Task = {a, b, c};
+    init = AtMost::init;
+    next = AtMost::step;
+    invariants = [];
+    properties = [AtMost::ends];
+    deadlock = false;
+    fairness = [weakly_fair(AtMost::step)];
+}
+
+// `!s.is_empty()` guards a step.
+struct NotEmpty {
+    pending: Set<Task>,
+}
+
+impl NotEmpty {
+    action init() -> NotEmpty {
+        NotEmpty { pending: {t for t: Task} }
+    }
+
+    action step(self) -> NotEmpty {
+        require !self.pending.is_empty();
+        any t in self.pending {
+            Self { ..self, pending: {x for x in self.pending if x != t} }
+        }
+    }
+
+    fn rank(self) -> Int {
+        self.pending.len()
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: NotEmpty) { s.pending.is_empty() })
+    }
+}
+
+model not_empty {
+    type Task = {a, b, c};
+    init = NotEmpty::init;
+    next = NotEmpty::step;
+    invariants = [];
+    properties = [NotEmpty::ends];
+    deadlock = false;
+    fairness = [weakly_fair(NotEmpty::step)];
+}
+
+// Another condition on the state guards a step. It tells the first of two steps from the last one.
+struct Condition {
+    on: Bool,
+    open: Bool,
+}
+
+impl Condition {
+    action init() -> Condition {
+        Condition { on: true, open: true }
+    }
+
+    action step(self) -> Condition {
+        any {
+            {
+                require self.on;
+                Self { ..self, on: !self.on }
+            },
+            Self { ..self, open: self.on },
+        }
+    }
+
+    fn rank(self) -> Int {
+        if self.on { 1 } else { 0 }
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: Condition) { !s.open })
+    }
+}
+
+model condition {
+    type Task = {a, b, c};
+    init = Condition::init;
+    next = Condition::step;
+    invariants = [];
+    properties = [Condition::ends];
+    deadlock = false;
+    fairness = [weakly_fair(Condition::step)];
+}
+
+// A condition on the state and one choice `k` guards a step.
+struct Choice {
+    pending: Set<Task>,
+}
+
+impl Choice {
+    action init() -> Choice {
+        Choice { pending: {t for t: Task} }
+    }
+
+    action step(self) -> Choice {
+        any t: Task {
+            require t in self.pending;
+            Self { ..self, pending: {x for x in self.pending if x != t} }
+        }
+    }
+
+    fn rank(self) -> Int {
+        {t for t: Task if t in self.pending}.len()
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: Choice) { s.pending.is_empty() })
+    }
+}
+
+model choice {
+    type Task = {a, b, c};
+    init = Choice::init;
+    next = Choice::step;
+    invariants = [];
+    properties = [Choice::ends];
+    deadlock = false;
+    fairness = [weakly_fair(Choice::step)];
+}
+
+// `f: self.f - e` with a number. The domain of the choice keeps it in its range, because a guard would suggest a quantity too.
+struct Minus {
+    left: 0..=3,
+}
+
+impl Minus {
+    action init() -> Minus {
+        Minus { left: 3 }
+    }
+
+    action step(self) -> Minus {
+        any d in {x for x: 1..=2 if x <= self.left} {
+            Self { ..self, left: self.left - d }
+        }
+    }
+
+    fn rank(self) -> Int {
+        self.left
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: Minus) { s.left == 0 })
+    }
+}
+
+model minus {
+    type Task = {a, b, c};
+    init = Minus::init;
+    next = Minus::step;
+    invariants = [];
+    properties = [Minus::ends];
+    deadlock = false;
+    fairness = [weakly_fair(Minus::step)];
+}
+
+// `f: self.f - e` with a set.
+struct Without {
+    pending: Set<Task>,
+}
+
+impl Without {
+    action init() -> Without {
+        Without { pending: {t for t: Task} }
+    }
+
+    action step(self) -> Without {
+        any t in self.pending {
+            Self { ..self, pending: self.pending - {t} }
+        }
+    }
+
+    fn rank(self) -> Int {
+        self.pending.len()
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: Without) { s.pending.is_empty() })
+    }
+}
+
+model without {
+    type Task = {a, b, c};
+    init = Without::init;
+    next = Without::step;
+    invariants = [];
+    properties = [Without::ends];
+    deadlock = false;
+    fairness = [weakly_fair(Without::step)];
+}
+
+// `f: self.f | e`.
+struct Union {
+    marked: Set<Task>,
+}
+
+impl Union {
+    action init() -> Union {
+        Union { marked: {} }
+    }
+
+    action step(self) -> Union {
+        any t in {x for x: Task if !(x in self.marked)} {
+            Self { ..self, marked: self.marked | {t} }
+        }
+    }
+
+    fn rank(self) -> Int {
+        {key for key: Task}.len() - self.marked.len()
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: Union) { all t: Task { t in s.marked } })
+    }
+}
+
+model union {
+    type Task = {a, b, c};
+    init = Union::init;
+    next = Union::step;
+    invariants = [];
+    properties = [Union::ends];
+    deadlock = false;
+    fairness = [weakly_fair(Union::step)];
+}
+
+// `f: self.f.update(k, v)`.
+struct Entry {
+    done: Map<Task, Bool>,
+}
+
+impl Entry {
+    action init() -> Entry {
+        Entry { done: { t -> false for t: Task } }
+    }
+
+    action step(self) -> Entry {
+        any t in {x for x: Task if !self.done[x]} {
+            Self { ..self, done: self.done.update(t, true) }
+        }
+    }
+
+    fn rank(self) -> Int {
+        {key for key: Task if self.done[key] != true}.len()
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: Entry) { all t: Task { s.done[t] } })
+    }
+}
+
+model entry {
+    type Task = {a, b, c};
+    init = Entry::init;
+    next = Entry::step;
+    invariants = [];
+    properties = [Entry::ends];
+    deadlock = false;
+    fairness = [weakly_fair(Entry::step)];
+}
+
+// `f: v` with a constant. It tells the first of two steps from the last one.
+struct Constant {
+    on: Bool,
+    open: Bool,
+}
+
+impl Constant {
+    action init() -> Constant {
+        Constant { on: true, open: true }
+    }
+
+    action step(self) -> Constant {
+        Self { ..self, on: false, open: self.on }
+    }
+
+    fn rank(self) -> Int {
+        if self.on != false { 1 } else { 0 }
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: Constant) { !s.open })
+    }
+}
+
+model constant {
+    type Task = {a, b, c};
+    init = Constant::init;
+    next = Constant::step;
+    invariants = [];
+    properties = [Constant::ends];
+    deadlock = false;
+    fairness = [weakly_fair(Constant::step)];
+}
+
+// Two quantities, and each step lowers one of them.
+struct Sum {
+    left: 0..=2,
+    right: 0..=2,
+}
+
+impl Sum {
+    action init() -> Sum {
+        Sum { left: 2, right: 2 }
+    }
+
+    action step(self) -> Sum {
+        any {
+            any d in {x for x: 1..=2 if x <= self.left} { Self { ..self, left: self.left - d } },
+            any d in {x for x: 1..=2 if x <= self.right} { Self { ..self, right: self.right - d } },
+        }
+    }
+
+    fn rank(self) -> Int {
+        self.left + self.right
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: Sum) { s.left == 0 && s.right == 0 })
+    }
+}
+
+model sum {
+    type Task = {a, b, c};
+    init = Sum::init;
+    next = Sum::step;
+    invariants = [];
+    properties = [Sum::ends];
+    deadlock = false;
+    fairness = [weakly_fair(Sum::step)];
+}
+
+// Two quantities. A step that lowers the first one raises the second.
+struct Weighted {
+    left: 0..=2,
+    right: 0..=2,
+}
+
+impl Weighted {
+    action init() -> Weighted {
+        Weighted { left: 2, right: 2 }
+    }
+
+    action step(self) -> Weighted {
+        any {
+            any d in {x for x: 1..=2 if x <= self.left} { Self { ..self, left: self.left - d, right: 2 } },
+            any d in {x for x: 1..=2 if x <= self.right} { Self { ..self, right: self.right - d } },
+        }
+    }
+
+    fn rank(self) -> Int {
+        16 * self.left + self.right
+    }
+
+    fn ends() -> Temporal {
+        eventually(fn(s: Weighted) { s.left == 0 && s.right == 0 })
+    }
+}
+
+model weighted {
+    type Task = {a, b, c};
+    init = Weighted::init;
+    next = Weighted::step;
+    invariants = [];
+    properties = [Weighted::ends];
+    deadlock = false;
+    fairness = [weakly_fair(Weighted::step)];
+}

@@ -373,7 +373,7 @@ def searchMaps (s : Subject) (maps : RefineContext) (limit : Nat) : IO (Found �
 
 /-- A replay of what was supplied or found, or else a search. `narrower` is the same without the step
     properties, for a model on which one of them has no verdict. -/
-def replay (s : Subject) (limit : Nat) (hint found : Json) (narrower : String → IO Unit) : IO Unit := do
+def replay (s : Subject) (limit : Nat) (hint found : Json) (untried : String) (narrower : String → IO Unit) : IO Unit := do
   if !hint.isNull then
     let read ← if (hint.getObjVal? "trace").isOk then engine s "hint.json"
       else if (hint.getObjVal? "step").isOk then pure do
@@ -399,7 +399,7 @@ def replay (s : Subject) (limit : Nat) (hint found : Json) (narrower : String �
   -- The engine's state set saves a search too.
   if let some proposal ← reached s found then return ← proposal.certify s
   -- The engine passed the budget, so a search would pass it as well.
-  if (found.getObjVal? "large").isOk then refuse "limit: state count"
+  if (found.getObjVal? "large").isOk then refuse untried
   let start ← IO.monoMsNow
   let limit := min limit replayable
   let ended ← match s.maps with
@@ -413,7 +413,7 @@ def replay (s : Subject) (limit : Nat) (hint found : Json) (narrower : String �
   | .inl (.states (.failed tr f _)) => certify s ⟨s.model,some f,tr⟩ 0
   | .inl (.states (.gap why _)) => refuse s!"unsupported: {F0.V11.Search.gapText why}"
   | .inl (.states (.hidden _)) => refuse "hidden: the constraints exclude a state that breaks an invariant"
-  | .inl (.states (.large _)) => refuse "limit: state count"
+  | .inl (.states (.large _)) => refuse untried
 
 /-- What the engine says of the properties, which only chooses what to attempt: a word for each of them in the order
     of the source, and the lasso of the first that fails, with its place there. -/
@@ -762,7 +762,12 @@ def propose : IO Unit := do
   let past := hint.isNull && !rewritten && Report.eligible filters && (found.getObjVal? "induction").isOk
   -- Such a job replays nothing. The finite route is another job.
   if (found.getObjVal? "induction").isOk && !past then refuse "no rule for a proof by induction"
-  if past && broad.isNone && !words then return ← induct g model plan filters listing
+  if past then return ← induct g model plan filters listing
+  -- A model that is past the cap and that the proposer cannot take is told why.
+  let untried := "limit: state count" ++
+    if rewritten then ", without an attempt by induction: there is no rule for handlers, generic functions or imports"
+    else if !Report.eligible filters then ", without an attempt by induction: there is no rule for a step constraint"
+    else ""
   -- The engine says if it has a word on the past or a deadline. A claim about fair requests has no place for those.
   if words && !fair && broad.isNone && (found.getObjVal? "past").isOk then
     if ← remembered g model plan filters found then return
@@ -771,8 +776,9 @@ def propose : IO Unit := do
       if ← decidedBroadly (← subject g model plan filters steps) lists found then return
   else if words || fair then
     if ← decided g model plan filters found then return
-  if past then return ← induct g model plan filters listing
-  if hint.isNull && (found.getObjVal? "large").isOk then refuse "limit: state count"
+  -- Past the cap `readC` would list starts that nothing needs. Only a proof by induction, which is another job, can
+  -- settle such a model.
+  if hint.isNull && !rewritten && Report.eligible filters && (found.getObjVal? "large").isOk then refuse untried
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>
@@ -784,11 +790,11 @@ def propose : IO Unit := do
   let narrower (why : String) : IO Unit := do
     if rewritten || (← IO.FS.readFile "consent") != "yes" then refuse s!"unsupported step property: {why}"
     settle (states.scope none)
-    replay states limit hint found fun why => refuse s!"unsupported: {why}"
+    replay states limit hint found untried fun why => refuse s!"unsupported: {why}"
   if !stepped then
-    replay states limit hint found narrower
+    replay states limit hint found untried narrower
   else match F0.V11.readS g model with
-    | .ok s => replay (← subject g model plan filters s) limit hint found narrower
+    | .ok s => replay (← subject g model plan filters s) limit hint found untried narrower
     | .error why => narrower (F0.V11.Search.describe why)
 
 end Select
