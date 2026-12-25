@@ -1246,7 +1246,7 @@ fn asks(formula: &spock_ir::Temporal) -> Option<Asks> {
     }
 }
 
-/// Whether no operator is inside another one, none has a bound, and none asks for a fair path.
+/// Whether no operator has a bound, and none asks for a fair path.
 fn plain(formula: &BranchFormula) -> bool {
     match formula {
         BranchFormula::State(_) => true,
@@ -1262,7 +1262,7 @@ fn plain(formula: &BranchFormula) -> bool {
                 BranchOp::PotentiallyAlways | BranchOp::PossiblyNext => true,
                 BranchOp::PossiblyFair(_) => false,
             };
-            unbounded && p.path_ops().next().is_none()
+            unbounded && plain(p)
         }
     }
 }
@@ -3200,10 +3200,12 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             // A deadline is a formula of branching time there, and no loop comes with its failure.
             (at("spock/examples/lease_deadline", "two_changes"), vec![Holds], None),
             (at("spock/examples/lease_deadline", "one_change"), vec![Fails], None),
-            // The rest of branching time has a word too, but not an operator inside another, a bound or a fair path.
+            // The rest of branching time has a word too, but not a bound or a fair path.
             (at("spock/examples/recovery_routes", "can_wait_forever"), vec![Holds], None),
             (at("spock/examples/recovery_routes", "recovery_not_inevitable"), vec![Fails], None),
-            (at("spock/examples/recovery_routes", "every_site_recoverable"), vec![Unknown], None),
+            (at("spock/examples/recovery_routes", "every_site_recoverable"), vec![Holds], None),
+            (at("spock/specs/recovery_choices", "recoverable"), vec![Holds, Unknown], None),
+            (at("spock/specs/recovery_choices", "no_rollback"), vec![Fails, Unknown], None),
             (branching("one_open"), vec![Holds, Holds, Unknown], None),
             (judging("faulty"), vec![Unknown], None),
             // The engine shows only the way to a state that is enough.
@@ -3523,9 +3525,10 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 assert_eq!(asked(both), Some(Asks::Branching), "{op:?}");
             }
             // Inside another one, also below a connective.
-            assert_eq!(asked(on(BranchOp::Always(None), paths(op))), None, "{op:?}");
+            let around = on(BranchOp::Always(None), paths(op));
+            assert_eq!(asked(around), Some(Asks::Branching), "{op:?}");
             let below = Not(Box::new(Or(state(), Box::new(paths(op)))));
-            assert_eq!(asked(on(op, below)), None, "{op:?}");
+            assert_eq!(asked(on(op, below)), Some(Asks::Branching), "{op:?}");
         }
         for op in [
             BranchOp::Possibly(Some(1)),
@@ -3536,6 +3539,11 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         ] {
             assert_eq!(asked(paths(op)), None, "{op:?}");
             assert_eq!(asked(And(Box::new(paths(op)), state())), None, "{op:?}");
+            // Around a plain one, inside it, and two deep.
+            assert_eq!(asked(on(op, paths(BranchOp::Possibly(None)))), None, "{op:?}");
+            let inside = on(BranchOp::Possibly(None), Not(Box::new(paths(op))));
+            assert_eq!(asked(on(BranchOp::Always(None), inside.clone())), None, "{op:?}");
+            assert_eq!(asked(inside), None, "{op:?}");
         }
         // A deadline is no property of branching time here, though the front end writes it as one.
         let due = Implies(state(), Box::new(paths(BranchOp::Inevitably(Some(2)))));
