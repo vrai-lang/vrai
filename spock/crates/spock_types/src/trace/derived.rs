@@ -5,7 +5,7 @@
 use spock_ir::{Seen, Ty, Type, TypeDefKind, TypeId};
 use spock_syntax::{Span, ast::PathStep};
 
-use super::{At, Given, R, Reader, fields_of};
+use super::{At, Given, R, RawJson, Reader, fields_of};
 
 impl Reader<'_> {
     /// The observed type of `ty`, if it holds derived fields.
@@ -101,8 +101,12 @@ impl Reader<'_> {
 
     /// What the JSON value `j`, a value of type `ty`, says of the derived fields it holds: a
     /// [`Seen`] of `ty`'s observed type.
-    fn derived_json(&self, j: &serde_json::Value, ty: Ty, path: &str) -> Result<Seen, String> {
-        use serde_json::Value as J;
+    fn derived_json(&self, j: &RawJson, ty: Ty, path: &str) -> Result<Seen, String> {
+        crate::grow_stack(|| self.derived_json_inner(j, ty, path))
+    }
+
+    fn derived_json_inner(&self, j: &RawJson, ty: Ty, path: &str) -> Result<Seen, String> {
+        use RawJson as J;
         let Some(oty) = self.observed(ty) else { return Ok(Seen::Unknown) };
         let program = self.program;
         Ok(match (j, program.ty(ty), program.ty(oty)) {
