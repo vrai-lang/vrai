@@ -11,6 +11,9 @@ checks of cli/corpus.py and agree with the ordinary check. It cannot be replayed
 
 A conclusion that rests on a row of cli/symbolic.tsv, a hint or options written by hand for one model, is marked
 `assisted` and is in no automatic total.
+
+How a conclusion was proved is `method`, apart from that. attempts.tsv has a row for each attempt of the CLI that a
+run recorded, with what it cost.
 """
 import csv
 import io
@@ -26,6 +29,15 @@ HERE = Path(__file__).resolve().parent
 FRONTEND = HERE.parent
 LEDGER = HERE / "coverage.tsv"
 CLAIMS = HERE / "claims.jsonl"
+ATTEMPTS = HERE / "attempts.tsv"
+ATTEMPT_FIELDS = ("entry model attempt engine route status statement reason omitted constraints pending ordinary "
+                  "wall_ms cpu_s peak_mb host_mb proposal_cpu_s replay_cpu_s audit_cpu_s commit assisted").split()
+# `general` is kernel-checked induction over arbitrary states whose derivation an audit has shown to list no states, and
+# `mixed` is one with a finite subproof for a required duty. No such audit exists yet, so no claim is either, and a
+# proof by induction is `unclassified`. `finite` covers a finite part of the model: a replay of states or of a trace.
+METHODS = ("general", "mixed", "unclassified", "finite", "-")
+OUTCOMES = {"verified-full": "full", "verified-full-constrained": "constrained", "verified-projected": "projected",
+            "refuted": "refuted", "assumptions-checked": "assumptions", "assumptions-refuted": "assumptions"}
 NO_CONCLUSION = ("unverified", "not-run")
 # The table of hints of the CLI, by its place in the repository. A tree without it assists no model.
 TABLE = "symbolic.tsv"
@@ -37,8 +49,8 @@ LANES = ("v11", "v11_cert", "v11_sym")
 # What a row of each lane can say. A start-free load is no proof, so `v11_load` is none of these lanes.
 ANSWERS = dict(zip(LANES, (DONE | {"loaded", "refused", "resource"}, DONE | {"deferred"}, {"safe"})))
 start_free = runpy.run_path(str(FRONTEND / "v11_load/rows.py"))
-FIELDS = ("entry model outcome scope exclusions constraints states failure proved_by over_cap v10_agreement "
-          "cli cli_steps cli_refines assisted detail").split()
+FIELDS = ("entry model outcome scope exclusions constraints states failure proved_by lane_hinted over_cap v10_agreement "
+          "cli method cli_steps cli_refines assisted detail").split()
 Key = tuple[str, str]
 Row = dict[str, str]
 
@@ -115,7 +127,10 @@ def harness() -> dict:
     try:
         # HINTED is what the table of this tree lists, which is nothing once it is gone.
         return runpy.run_path(str(FRONTEND / "cli/corpus.py")) | dict(
-            HINTED=listed(table_in_tree.read_text()) if table_in_tree.exists() else set())
+            HINTED=listed(table_in_tree.read_text()) if table_in_tree.exists() else set(),
+            # The models whose proof of `v11_sym` rests on something written by hand.
+            HAND={key for key, target in table("v11_sym/targets.tsv").items()
+                  if target["adds"] == "-" and hand_hinted(target)})
     finally:
         sys.argv = kept
         sys.path.remove(str(FRONTEND / "cli"))
@@ -184,6 +199,81 @@ def about_states(key: Key, row: Row, others: list[Row]) -> tuple[Row, dict | Non
     left.sort(key=lambda x: int(re.search(r"@(\d+)", x)[1]))
     judged = dict(position=int(covered[2]), names=covered[3].split()) if covered else None
     return dict(row, scope="projected", exclusions=",".join(left)), judged
+
+
+def method_of(result: dict) -> str:
+    return {"finite": "finite", "induction": "unclassified"}.get(result.get("engine"), "-")
+
+
+def hand_hinted(target: Row) -> bool:
+    """Whether the proof of `v11_sym` for this model rests on a hint, a template or settings written by hand."""
+    return (target["hint"], target["options"], target["each"]) != ("-", "-", "8")
+
+
+def attempts_of(key: Key, run: dict, assisted: bool, corpus: dict) -> list[dict]:
+    """The rows of attempts.tsv for one result of a run. The runner measures wall time, CPU and memory for the whole
+    identity, so only the last attempt has them. A run that kept no line for each attempt has one row, of its result,
+    and nothing about what else was tried or why."""
+    result = run["result"]
+    said = dict(zip(corpus["COLUMNS"], map(str, corpus["cells"](key, run, "-"))))
+    logged = run.get("attempts") or [{}]
+    rows = []
+    for at, log in enumerate(logged, 1):
+        row = dict.fromkeys(ATTEMPT_FIELDS, "-") | dict(entry=key[0], model=key[1], attempt=str(at),
+                                                        commit=run["commit"])
+        if log:
+            row |= {name: str(log[name]) for name in ("route", "status", "statement", "reason")}
+            row |= {f"{name}_cpu_s": str(log[name]["cpu_s"]) for name in ("proposal", "replay", "audit")}
+            row["engine"] = {"symbolic": "induction", "assumptions": "-", "-": "-"}.get(log["route"], "finite")
+        if at == len(logged):
+            row |= {name: said[name] for name in ("status", "reason", "omitted", "constraints", "pending")}
+            row |= dict(engine=said["engine"] if said["engine"] != "-" else row["engine"],
+                        statement=result.get("receipt", {}).get("statement", "-"), ordinary=run["ordinary"],
+                        assisted=TABLE if assisted and result["status"] != "unverified" else "-",
+                        wall_ms=said["warm_ms"], cpu_s=str(run.get("cpu_s", "-")),
+                        peak_mb=str(run.get("peak_mb", "-")), host_mb=str(run.get("host_mb", "-")))
+        rows.append(row)
+    return rows
+
+
+def write_attempts(rows: list[dict]) -> None:
+    with ATTEMPTS.open("w") as stream:
+        writer = csv.DictWriter(stream, ATTEMPT_FIELDS, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def read_attempts() -> dict[Key, list[dict]]:
+    found: dict[Key, list[dict]] = {}
+    with ATTEMPTS.open() as stream:
+        for row in csv.DictReader(stream, delimiter="\t"):
+            found.setdefault((row["entry"], row["model"]), []).append(row)
+    return found
+
+
+def attempted(key: Key, cli: Row, claim: dict | None, rows: list[dict], corpus: dict) -> None:
+    """Hold the attempts of one identity to its row of corpus.tsv and its claim. The last one is the result, and only
+    it can have concluded."""
+    if [row["attempt"] for row in rows] != [str(at) for at in range(1, len(rows) + 1)] or not rows:
+        raise SystemExit(f"the attempts are not numbered from one: {key}")
+    *earlier, last = rows
+    for row in earlier:
+        if row["status"] not in NO_CONCLUSION or any(row[c] != "-" for c in ("wall_ms", "cpu_s", "peak_mb")):
+            raise SystemExit(f"an earlier attempt concluded, or has the costs of the run: {key}")
+    said = dict(status=cli["status"], reason=cli["reason"], omitted=cli["omitted"], constraints=cli["constraints"],
+                pending=cli["pending"], wall_ms=cli["warm_ms"], statement="-", assisted="-")
+    if cli["engine"] != "-":
+        said["engine"] = cli["engine"]
+    if claim:
+        said |= dict(statement=claim["result"]["receipt"]["statement"], ordinary=claim["ordinary"],
+                     commit=claim["commit"], assisted=TABLE if claim["assisted"] else "-")
+    if differ := [column for column, value in said.items() if last[column] != value]:
+        raise SystemExit(f"the attempt and the result differ in {differ}: {key}")
+
+
+def totals(rows: list[Row]) -> Counter:
+    """Every identity once, by the outcome of the CLI, how it was proved and whether a hint assisted it."""
+    return Counter((OUTCOMES.get(r["cli"], "none"), r["method"], r["assisted"]) for r in rows)
 
 
 def steps_of(cli: Row) -> str:
@@ -271,8 +361,9 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row, free:
             cert["detail"] if not proofs and cert else admit["detail"])
     row = dict(entry=key[0], model=key[1], outcome=outcome, scope=first["scope"], exclusions=first["exclusions"],
                 constraints=first["constraints"], states=states, failure=first.get("failure", "-"),
-                proved_by="+".join(proofs) or "-", over_cap=over, v10_agreement=admit["agreement"],
-                cli=cli["status"], cli_steps=steps, cli_refines=refines, assisted="-", detail="-" if proofs else said)
+                proved_by="+".join(proofs) or "-",
+                lane_hinted="v11_sym" if "v11_sym" in proofs and key in corpus["HAND"] else "-", over_cap=over, v10_agreement=admit["agreement"],
+                cli=cli["status"], method=method_of(claim["result"]) if claim else "-", cli_steps=steps, cli_refines=refines, assisted="-", detail="-" if proofs else said)
     backed(key, row, cli, claim, corpus)
     return row | dict(assisted=TABLE) if claim and claim["assisted"] else row
 
@@ -292,9 +383,15 @@ def merged() -> list[Row]:
     claims, corpus = read_claims(), harness()
     if not claims.keys() <= admit.keys():
         raise SystemExit("a claim about no identity of the census")
-    return [merge(k, row, cert.get(k, {}), sym.get(k, {}), cli[k], bounds.get(k, {}), free.get(k, {}), pins[k[0]],
+    attempts = read_attempts()
+    if attempts.keys() != admit.keys():
+        raise SystemExit("attempts.tsv is not of the 294 identities")
+    for k in admit:
+        attempted(k, cli[k], claims.get(k), attempts[k], corpus)
+    rows = [merge(k, row, cert.get(k, {}), sym.get(k, {}), cli[k], bounds.get(k, {}), free.get(k, {}), pins[k[0]],
                   claims.get(k), corpus)
             for k, row in admit.items()]
+    return rows
 
 
 def report(rows: list[Row]) -> None:
@@ -304,8 +401,21 @@ def report(rows: list[Row]) -> None:
     concluded = [r for r in rows if r["cli"] not in NO_CONCLUSION]
     automatic = [r for r in concluded if r["assisted"] == "-"]
     by_hand = len(concluded) - len(automatic)
-    print("L10", len(done), "of", len(rows), dict(Counter(r["proved_by"] for r in done)))
-    print("F10", sum(r["scope"] == "full" for r in done))
+    for name, found, of in (("L10", done, f" of {len(rows)}"),
+                            ("F10", [r for r in done if r["scope"] == "full"], "")):
+        hinted_only = [r for r in found if r["proved_by"] == "v11_sym" and r["lane_hinted"] != "-"]
+        unhinted = Counter("v11" if r["proved_by"].startswith("v11+") else r["proved_by"] for r in found
+                           if r not in hinted_only)
+        print(f"{name} {len(found)}{of}: v11 {unhinted['v11']}, v11_cert only {unhinted['v11_cert']}, "
+              f"v11_sym only without a hint {unhinted['v11_sym']}, hand-hinted v11_sym only {len(hinted_only)}")
+    found = totals(rows)
+    for scope in ("full", "constrained", "projected"):
+        kind = "Full" if scope == "full" else f"{scope} Full" if scope == "constrained" else scope
+        print(f"{'HEADLINE ' if scope == 'full' else ''}automatic general {kind} proofs: {found[scope, 'general', '-']}")
+    print("outcome, method, assisted: identities")
+    for (outcome, method, assisted), count in sorted(found.items()):
+        print(f"  {outcome}, {method}, {assisted}: {count}")
+    print("  sum", sum(found.values()))
     print(f"C10 automatic {len(automatic)}, with {by_hand} hand-assisted {len(concluded)}")
     full = ("verified-full", "verified-full-constrained")
     print(f"CLI leaves out nothing, automatic {sum(r['cli'] in full for r in automatic)}, "

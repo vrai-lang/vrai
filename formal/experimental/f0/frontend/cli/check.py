@@ -1170,7 +1170,8 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
             return result
         except subprocess.TimeoutExpired:
             scope = scope_at(job) if (job / "scope.json").exists() else None
-            return dict(status="unverified", reason="resource timeout", scope=scope)
+            result = dict(status="unverified", reason="resource timeout", scope=scope)
+            return result
         except Refusal as error:
             reason = (job / "refusal").read_text() if (job / "refusal").exists() else str(error)
             if (job / "sym.json").exists() and UNPROVED.fullmatch(reason):
@@ -1178,12 +1179,17 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
             if request.get("hint") is not None and UNPROVED.fullmatch(reason):
                 reason = "hint rejected: no proof"
             scope = scope_at(job) if (job / "scope.json").exists() else None
-            return dict(status="unverified", reason=reason, scope=scope)
+            result = dict(status="unverified", reason=reason, scope=scope)
+            return result
         finally:
             if place := os.getenv("SPOCK_SOURCE_COSTS"):
+                plan = job / "plan.json"
                 with Path(place).open("a") as log:
                     log.write(json.dumps(dict(model=request["model"], request=inputs["request"].decode(),
-                                              status=result["status"], **costs(job))) + "\n")
+                                              route=json.loads(plan.read_bytes())["route"] if plan.exists() else "-",
+                                              status=result["status"], reason=result.get("reason", "-"),
+                                              statement=result.get("receipt", {}).get("statement", "-"),
+                                              **costs(job))) + "\n")
 
 
 # The processes of a job by what they are for. All others replay the proof.

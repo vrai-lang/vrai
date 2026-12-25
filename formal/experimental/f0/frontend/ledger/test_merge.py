@@ -8,6 +8,7 @@ import runpy
 import subprocess
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -170,6 +171,16 @@ class Forged(unittest.TestCase):
                    dict(status="assumptions-refuted", failure=dict(false=999))),
                   ("the receipt of another request", FAIR, (),
                    dict(behavior=CLAIMS[FAIR]["result"]["behavior"] | dict(request="0" * 64)))]
+        lasso = CLAIMS[FAILS]["result"]["temporal"]["lasso"]
+        said = CLAIMS[FAILS]["result"]["temporal"]
+        partial = next(k for k, c in CLAIMS.items()
+                       if c["result"]["status"] == "verified-projected" and c["result"]["engine"] == "finite")
+        cases += [("a projected claim with an empty scope", partial, (), dict(scope={})),
+                  ("assumptions that are no list", ASSUMED, (), dict(assumptions="x")),
+                  ("a loop that does not say where it goes back", FAILS, (),
+                   dict(temporal=said | dict(lasso={k: v for k, v in lasso.items() if k != "back"}))),
+                  ("a loop whose states are no list", FAILS, (),
+                   dict(temporal=said | dict(lasso=lasso | dict(states="x" * len(lasso["states"])))))]
         for name, key, drop, result in cases:
             with self.subTest(name), self.assertRaises(SystemExit):
                 forged(key, drop, **result)
@@ -223,6 +234,91 @@ class Assisted(unittest.TestCase):
             self.assertEqual(found, merge["listed"](here.read_text()))
         with self.assertRaisesRegex(SystemExit, "not in this repository"):
             merge["hinted"]("0" * 40)
+
+
+def reported() -> str:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        merge["report"](merge["merged"]())
+    return out.getvalue()
+
+
+class Method(unittest.TestCase):
+    """How a conclusion was proved is a column of its own, beside whether a hint assisted it."""
+
+    def test_the_method_is_that_of_the_engine_and_no_induction_is_general_yet(self) -> None:
+        for row in merge["merged"]():
+            claim = CLAIMS.get((row["entry"], row["model"]))
+            engine = claim["result"].get("engine") if claim else None
+            self.assertEqual(row["method"], {"finite": "finite", "induction": "unclassified", None: "-"}[engine], row)
+
+    def test_the_totals_are_disjoint_and_sum_to_the_census(self) -> None:
+        found = merge["totals"](merge["merged"]())
+        self.assertEqual(sum(found.values()), 294)
+        by_outcome = Counter()
+        for (outcome, _, _), count in found.items():
+            by_outcome[outcome] += count
+        self.assertEqual(by_outcome, dict(full=80, constrained=3, projected=70, refuted=52, assumptions=7, none=82))
+        self.assertEqual(found["full", "finite", "-"], 71)
+        self.assertEqual(found["full", "unclassified", "symbolic.tsv"], 9)
+
+    def test_the_headline_is_no_automatic_general_full_proof(self) -> None:
+        self.assertIn("HEADLINE automatic general Full proofs: 0\n", reported())
+
+    def test_hand_hinted_lane_proofs_are_shown_apart(self) -> None:
+        out = reported()
+        self.assertIn("L10 229 of 294: v11 204, v11_cert only 10, v11_sym only without a hint 4, "
+                      "hand-hinted v11_sym only 11\n", out)
+        self.assertIn("F10 54: v11 ", out)
+
+
+class Attempts(unittest.TestCase):
+    """One row for each attempt that a run recorded, with what it cost."""
+
+    def test_every_identity_has_its_attempt(self) -> None:
+        found = merge["read_attempts"]()
+        self.assertEqual(set(found), set(CLI))
+        for key, rows in found.items():
+            self.assertEqual([r["status"] for r in rows], [CLI[key]["status"]], key)
+            self.assertTrue(all(int(r["peak_mb"]) > 0 and float(r["cpu_s"]) >= 0 for r in rows), key)
+
+    def attempted(self, key: tuple[str, str], rows: list[dict]) -> None:
+        merge["attempted"](key, CLI[key], CLAIMS.get(key), rows, corpus)
+
+    def test_an_attempt_that_says_something_else_is_rejected(self) -> None:
+        found = merge["read_attempts"]()
+        key = PLAIN
+        (row,) = found[key]
+        self.attempted(key, [row])
+        for column, said in [("status", "refuted"), ("statement", "SourceStatementV11.Claim"), ("engine", "induction"),
+                             ("ordinary", "not asked"), ("commit", "0" * 40), ("assisted", "symbolic.tsv"),
+                             ("omitted", '[["fairness", 1]]'), ("wall_ms", "1")]:
+            with self.subTest(column=column), self.assertRaises(SystemExit):
+                self.attempted(key, [row | {column: said}])
+
+    def test_no_attempt_two_of_one_route_and_two_conclusions_are_rejected(self) -> None:
+        (row,) = merge["read_attempts"]()[PLAIN]
+        earlier = row | dict(status="unverified", statement="-", reason="resource timeout", wall_ms="-", cpu_s="-",
+                             peak_mb="-")
+        second = row | dict(attempt="2")
+        for rows in ([], [row, row], [row, second], [second]):
+            with self.subTest(rows=len(rows)), self.assertRaises(SystemExit):
+                self.attempted(PLAIN, rows)
+        # An earlier attempt that concluded nothing is kept beside the one that did.
+        self.attempted(PLAIN, [earlier, second])
+
+    def test_each_logged_attempt_is_a_row_and_only_the_last_has_the_costs_of_the_run(self) -> None:
+        stage = dict(cpu_s=2.0, processes=1, peak_mb=9)
+        log = dict(route="symbolic", status="unverified", reason="resource timeout", statement="-", proposal=stage,
+                   replay=stage, audit=stage)
+        claim = CLAIMS[PLAIN]
+        run = dict(result=claim["result"], ordinary=claim["ordinary"], commit=claim["commit"], ms=5, cpu_s=3,
+                   peak_mb=7, attempts=[log, log | dict(route="whole", status="verified-full", reason="-")])
+        first, last = merge["attempts_of"](PLAIN, run, False, corpus)
+        self.assertEqual([first[c] for c in ("engine", "route", "reason", "wall_ms", "proposal_cpu_s")],
+                         ["induction", "symbolic", "resource timeout", "-", "2.0"])
+        self.assertEqual([last[c] for c in ("engine", "route", "status", "wall_ms", "peak_mb")],
+                         ["finite", "whole", claim["result"]["status"], "5", "7"])
 
 
 class Record(unittest.TestCase):

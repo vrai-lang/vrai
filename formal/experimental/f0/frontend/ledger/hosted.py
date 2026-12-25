@@ -177,7 +177,11 @@ def library(home: Path) -> None:
 def row(binary: Path, out: Path, key: Key) -> dict[str, Any]:
     """One model, in a process of its own so that the peak and the CPU time are its own."""
     module = corpus(binary, out)
+    # check.py writes a line here for each attempt that it makes, with its costs.
+    log = out / f"attempts-{os.getpid()}.jsonl"
+    os.environ["SPOCK_SOURCE_COSTS"] = str(log)
     found = module["invoke"](key, Path(os.environ["HOME"]), "hosted")
+    found["attempts"] = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
     found["peak_mb"] = round(used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10))
     found["cpu_s"] = round(used.ru_utime + used.ru_stime, 1)
@@ -318,8 +322,11 @@ def record(found: Path) -> None:
         writer.writerow(module["COLUMNS"])
         writer.writerows(module["cells"](key, runs[key], "-") for key in keys)
     listed = merge["hinted"](next(iter(commits)))
-    merge["write_claims"]({key: merge["claim"](key, run, run["commit"], listed) for key, run in runs.items()
-                           if run["result"]["status"] != "unverified"}, keys)
+    claims = {key: merge["claim"](key, run, run["commit"], listed) for key, run in runs.items()
+              if run["result"]["status"] != "unverified"}
+    merge["write_claims"](claims, keys)
+    merge["write_attempts"]([row for key in keys for row in merge["attempts_of"](
+        key, runs[key], key in listed, module)])
 
 
 def main() -> None:

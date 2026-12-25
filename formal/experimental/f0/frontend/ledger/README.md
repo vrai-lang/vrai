@@ -43,6 +43,47 @@ out which of the two is wrong. Now 17 rows are such: 9 verified-full, 1 refuted 
 `refused`, with no scope or settings of a lane, so their claims are held to their own evidence and the ordinary check
 alone. A model that only loads takes no conclusion.
 
+## How each conclusion was proved
+
+`method` says how, apart from whether a hint assisted. The headline is the automatic general Full proofs, with every
+requested obligation proved and no setting left out: **0**. Constrained and projected general proofs are also 0.
+
+| `method` | Meaning |
+|---|---|
+| `general` | Induction over arbitrary states, checked by the kernel, whose derivation an audit has shown to list no states |
+| `mixed` | The same with a finite subproof for a required duty |
+| `unclassified` | Induction that no such audit has judged. It keeps its verdict and counts as no general proof |
+| `finite` | A replay of states or of a trace, which is about the sizes that the model sets |
+
+No audit of that kind exists yet, so no row is `general` or `mixed`. Every row once:
+
+| `cli` | `finite`, automatic | `unclassified`, hand-assisted | no method | All |
+|---|---:|---:|---:|---:|
+| verified-full | 71 | 9 | | 80 |
+| verified-full-constrained | 2 | 1 | | 3 |
+| verified-projected | 58 | 12 | | 70 |
+| refuted | 52 | 0 | | 52 |
+| assumptions-checked | | | 7 | 7 |
+| no conclusion | | | 82 | 82 |
+| All | 183 | 22 | 89 | **294** |
+
+[attempts.tsv](attempts.tsv) has a row for each attempt of the CLI: its engine and route, what it ended with and why,
+the statement that the audit passed, what is omitted, constrained or pending, the ordinary check, and the costs. The
+baseline at `a54bf543e` kept only the result of each identity, so it has one row each, with no route, no costs of the
+separate stages, and nothing about other attempts. From this change on `hosted.py` keeps the line that `check.py` writes
+for each attempt. The CLI does not say why it skipped a method, so no column has that. `merge.py` stops if the last
+attempt of an identity says something else than its result, or an earlier one concluded.
+
+The lanes are no part of these totals. `v11` and `v11_cert` prove over listed states or traces, and `v11_cert` takes a
+method that [models.tsv](../v11_cert/models.tsv) sets for each model by name. `v11_sym` proves by induction, with
+[targets.tsv](../v11_sym/targets.tsv) giving some models a hint, a template or settings written by hand. A row whose
+`v11_sym` proof has one says `v11_sym` in `lane_hinted`:
+
+| Outcomes of the lanes | All | By `v11` | By `v11_cert` only | By `v11_sym` only, no hint | Only by a hand-hinted `v11_sym` proof |
+|---|---:|---:|---:|---:|---:|
+| `L10` | 229 | 204 | 10 | 4 | 11 |
+| `F10` | 54 | 49 | 2 | 1 | 2 |
+
 ## Hand-assisted conclusions
 
 `cli/symbolic.tsv` gives the CLI a hint or options written by hand for one model, found by the hash of its source.
