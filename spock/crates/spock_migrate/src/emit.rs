@@ -139,6 +139,9 @@ struct Emitter<'a> {
     /// Unsupported constructs (e.g. unported INSTANCE refinement properties) that must prevent
     /// false-positive verification.
     unsupported_errors: Vec<String>,
+    /// Every name written in the module, then each one [`Emitter::names_apart`] gave out. Filled
+    /// on first use.
+    written: Option<String>,
     /// Whether the module uses integer exponentiation `a ^ b` (`InfixOp::Pow`).
     uses_pow: bool,
     /// Whether the module uses bitwise XOR (`a ^^ b` from `Bitwise`).
@@ -351,6 +354,7 @@ pub fn emit_spock(
         opts_applied,
         diagnostics: env.diagnostics.clone(),
         unsupported_errors: Vec::new(),
+        written: None,
         uses_pow: false,
         uses_bitxor: false,
         seqs_upto_helpers: BTreeMap::new(),
@@ -385,6 +389,55 @@ pub fn emit_spock(
         diagnostics: em.diagnostics,
         optimizations_applied: em.opts_applied,
     }
+}
+
+/// `expr` with each free use of a renamed name given the new one. The new names are written nowhere,
+/// so nothing captures them.
+fn rename_uses(expr: &Expr, renamed: &HashMap<String, String>) -> Expr {
+    let bindings = (renamed.iter())
+        .map(|(old, new)| (old.clone(), Expr::new(ExprKind::Ident(new.clone()), expr.span)))
+        .collect();
+    subst_expr(expr, &bindings)
+}
+
+fn rename_bounds(bounds: &[QuantBound], renamed: &HashMap<String, String>) -> Vec<QuantBound> {
+    let new = |name: &String| renamed.get(name).unwrap_or(name).clone();
+    (bounds.iter())
+        .map(|b| QuantBound {
+            pats: (b.pats.iter())
+                .map(|pat| match pat {
+                    BoundPat::Ident(name) => BoundPat::Ident(new(name)),
+                    BoundPat::Tuple(names) => BoundPat::Tuple(names.iter().map(new).collect()),
+                })
+                .collect(),
+            domain: b.domain.clone(),
+        })
+        .collect()
+}
+
+/// The definitions of a `LET` and its body, under the new names.
+fn rename_let(
+    defs: &[OpDef],
+    body: &Expr,
+    renamed: &HashMap<String, String>,
+) -> (Vec<OpDef>, Expr) {
+    if renamed.is_empty() {
+        return (defs.to_vec(), body.clone());
+    }
+    // A definition's body sees the names the definitions before it bind.
+    let mut earlier = HashMap::new();
+    let defs = (defs.iter())
+        .map(|def| {
+            let mut def = def.clone();
+            def.body = rename_uses(&def.body, &earlier);
+            if let Some(new) = renamed.get(&def.name) {
+                earlier.insert(def.name.clone(), new.clone());
+                def.name = new.clone();
+            }
+            def
+        })
+        .collect();
+    (defs, rename_uses(body, renamed))
 }
 
 impl<'a> Emitter<'a> {
@@ -3019,7 +3072,14 @@ impl<'a> Emitter<'a> {
         let mut flat_conjs = Vec::new();
         let mut stack: Vec<Expr> = conjs.into_iter().rev().collect();
         while let Some(c) = stack.pop() {
-            if let ExprKind::Quant { kind: QuantKind::Exists, bounds, body } = c.kind {
+            if let ExprKind::Quant { kind: QuantKind::Exists, mut bounds, mut body } = c.kind {
+                // Its scope becomes the whole of `Init`.
+                let bound = bounds.iter().flat_map(|b| &b.pats).flat_map(|p| p.names());
+                let renamed = self.names_apart(bound, flat_conjs.iter().chain(&stack));
+                if !renamed.is_empty() {
+                    bounds = rename_bounds(&bounds, &renamed);
+                    *body = rename_uses(&body, &renamed);
+                }
                 let b_str = self.emit_binders_into(&bounds, &scope.clone(), &mut scope);
                 any_wrappers.push(b_str);
                 let mut sub = Vec::new();
@@ -3742,6 +3802,39 @@ impl<'a> Emitter<'a> {
         self.emit_action_conjunction(expr, scope)
     }
 
+    /// The emitted code is about to put `moved` inside binders of `bound`, where a name of theirs
+    /// that `moved` uses would come to mean the bound variable. Gives each such binder a new name,
+    /// one written nowhere in the module and given to no other binder.
+    fn names_apart<'e>(
+        &mut self,
+        bound: impl IntoIterator<Item = &'e str>,
+        moved: impl IntoIterator<Item = &'e Expr>,
+    ) -> HashMap<String, String> {
+        let mut used = HashSet::new();
+        for expr in moved {
+            free_idents(expr, &mut used);
+        }
+        let mut renamed = HashMap::new();
+        for name in bound {
+            if !used.contains(name) || renamed.contains_key(name) {
+                continue;
+            }
+            let module = self.module;
+            let written = self.written.get_or_insert_with(|| format!("{module:?}"));
+            let mut n = 2;
+            let fresh = loop {
+                let fresh = format!("{name}_{n}");
+                if !written.contains(&format!("{fresh:?}")) {
+                    break fresh;
+                }
+                n += 1;
+            };
+            written.push_str(&format!("{fresh:?}"));
+            renamed.insert(name.to_string(), fresh);
+        }
+        renamed
+    }
+
     fn emit_exists_action(
         &mut self,
         bounds: &[QuantBound],
@@ -3749,6 +3842,16 @@ impl<'a> Emitter<'a> {
         extra_conjs: &[Expr],
         scope: &Scope,
     ) -> String {
+        let bound = bounds.iter().flat_map(|b| &b.pats).flat_map(|p| p.names());
+        let renamed = self.names_apart(bound, extra_conjs);
+        let (renamed_bounds, renamed_body);
+        let (bounds, body) = if renamed.is_empty() {
+            (bounds, body)
+        } else {
+            renamed_bounds = rename_bounds(bounds, &renamed);
+            renamed_body = rename_uses(body, &renamed);
+            (renamed_bounds.as_slice(), &renamed_body)
+        };
         let mut inner = scope.clone();
 
         // Check for tagged-set splitting on `\E m \in msgs : m.type = "1a" /\ ...`!
@@ -4058,12 +4161,11 @@ impl<'a> Emitter<'a> {
             if !cond_prefs.is_empty() {
                 // Flatten any sibling `LET d == e IN body` in `rest` that assigns a needed primed var.
                 let mut expanded_rest = Vec::new();
-                for r in rest {
+                for (ri, r) in rest.iter().enumerate() {
                     if let ExprKind::Let { defs: ldefs, body: lbody } = &r.kind
                         && ldefs.iter().all(|ld| ld.params.is_empty() && !expr_has_prime(&ld.body))
                     {
-                        let lconjs = split_conjuncts(lbody);
-                        let assigns_needed = lconjs.iter().any(|c| {
+                        let assigns_needed = split_conjuncts(lbody).iter().any(|c| {
                             matches!(
                                 &c.kind,
                                 ExprKind::Infix(InfixOp::Eq, lhs, _)
@@ -4072,7 +4174,19 @@ impl<'a> Emitter<'a> {
                             )
                         });
                         if assigns_needed {
-                            for ld in ldefs {
+                            // A sibling `LET` is flattened too, so its body counts as it
+                            // is, with the names it binds showing.
+                            let others = rest.iter().enumerate().filter(|(i, _)| *i != ri);
+                            let others = others.map(|(_, e)| match &e.kind {
+                                ExprKind::Let { body, .. } => body.as_ref(),
+                                _ => e,
+                            });
+                            let renamed = self.names_apart(
+                                ldefs.iter().map(|ld| ld.name.as_str()),
+                                others.chain([&*cond, &*then_br, &*else_br]),
+                            );
+                            let (ldefs, lbody) = rename_let(ldefs, lbody, &renamed);
+                            for ld in &ldefs {
                                 let sp_n = fresh_local_name(&to_snake(&ld.name), &if_scope);
                                 let lval = self.emit_expr(&ld.body, &if_scope, None);
                                 if let Some(lt) = self.guess_expr_ty(&ld.body, &if_scope) {
@@ -4081,11 +4195,11 @@ impl<'a> Emitter<'a> {
                                 if_scope.locals.insert(ld.name.clone(), sp_n.clone());
                                 stmts.push(format!("let {sp_n} = {lval};"));
                             }
-                            expanded_rest.extend(lconjs.into_iter().cloned());
+                            expanded_rest.extend(split_conjuncts(&lbody).into_iter().cloned());
                             continue;
                         }
                     }
-                    expanded_rest.push(r);
+                    expanded_rest.push(r.clone());
                 }
                 let mut hoisted_assigns = Vec::new();
                 let mut kept_rest = Vec::new();
@@ -4230,6 +4344,8 @@ impl<'a> Emitter<'a> {
                     rest.push(c);
                 }
             }
+            let renamed = self.names_apart(defs.iter().map(|d| d.name.as_str()), &rest);
+            let (defs, body) = rename_let(&defs, &body, &renamed);
             let mut pending_guards: Vec<(Expr, HashSet<String>)> = Vec::new();
             let mut kept_body = Vec::new();
             for bc in split_conjuncts(&body) {

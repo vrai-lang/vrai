@@ -99,21 +99,6 @@ fn reject_unapplied_module_assignments(cfg: &TlcConfig, env: &TypeEnv) -> Result
     Ok(())
 }
 
-/// Unfolding a definition renames a binder to a name with [`action::RENAMED_MARK`] in it, which a
-/// definition, constant or variable of the module would then share.
-fn reject_reserved_names(module: &ast::TlaModule) -> Result<(), String> {
-    let mark = action::RENAMED_MARK;
-    let mut names = (module.defs.iter().map(|d| &d.name))
-        .chain(module.constants.iter().map(|c| &c.name))
-        .chain(&module.variables);
-    match names.find(|name| name.contains(mark)) {
-        Some(name) => Err(format!(
-            "`{name}` contains `{mark}`, which `spock migrate` keeps for names it makes up"
-        )),
-        None => Ok(()),
-    }
-}
-
 /// Whether the definition of `from`, or of an operator it uses, mentions `name`.
 fn reaches(module: &ast::TlaModule, from: &str, name: &str) -> bool {
     let mut seen = std::collections::HashSet::new();
@@ -138,7 +123,6 @@ pub fn migrate_str(
     opts: &MigrateOptions,
 ) -> Result<MigrateResult, String> {
     let mut module = parse::parse_tla(tla_src)?;
-    reject_reserved_names(&module)?;
     rename::rename_shadowing_binders(&mut module);
     let cfg = match cfg_src {
         Some(s) => cfg::parse_cfg(s)?,
@@ -165,7 +149,6 @@ pub fn migrate_file(
     let mut merged = parse::merge_extended_modules(modules);
     let dir = tla_path.parent().unwrap_or_else(|| Path::new("."));
     parse::expand_aliased_instances(&mut merged, dir);
-    reject_reserved_names(&merged)?;
 
     let inferred_cfg = tla_path.with_extension("cfg");
     let cfg = if let Some(cp) = cfg_path {

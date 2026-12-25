@@ -31,6 +31,15 @@ fn migrated_modules(name: &str, modules: &[(&str, String)]) -> [MigrateResult; 2
     })
 }
 
+/// Migrates a module that stands alone, given what follows its header.
+fn single(body: &str) -> [MigrateResult; 2] {
+    let spec = format!("---- MODULE Single ----\n{body}\n====\n");
+    [true, false].map(|optimize| {
+        let opts = MigrateOptions { optimize, ..MigrateOptions::default() };
+        migrate_str(&spec, Some(CFG), &opts).unwrap_or_else(|err| panic!("must migrate: {err}"))
+    })
+}
+
 /// Migrates the module that `EXTENDS` `base`.
 fn migrated(name: &str, base: &str, top: &str) -> [MigrateResult; 2] {
     let base = format!("EXTENDS Naturals\n{base}");
@@ -161,8 +170,9 @@ fn a_with_expression_is_not_captured_by_a_lambda_parameter() {
 }
 
 #[test]
-fn an_argument_is_not_captured_by_a_lambda_parameter_of_the_action_it_goes_into() {
-    // `Keep` assigns only part of the state, so it is inlined where `Next` calls it.
+fn unfolding_that_would_capture_an_argument_is_refused() {
+    // `Keep` assigns only part of the state, so it is inlined where `Next` calls it, and its
+    // `LAMBDA` parameter would then capture the argument. TLC accepts the spec and violates `Inv`.
     let base = r#"EXTENDS Naturals, Sequences
 VARIABLES x, z
 Keep(v) == x' = SelectSeq(Append(Append(x, 1), 2), LAMBDA y : y = v)"#;
@@ -171,11 +181,14 @@ Init == x = <<>> /\ z = 0
 Next == (\E y \in {1} : z = 0 /\ Keep(y) /\ z' = y) \/ UNCHANGED <<x, z>>
 Inv == Len(x) # 1"#;
     let modules = [("Base", base.to_string()), ("Argument", top.to_string())];
-    assert_violated(migrated_modules("Argument", &modules));
+    for res in migrated_modules("Argument", &modules) {
+        assert_eq!(outcome(&res), None, "{}", res.code);
+        assert!(res.code.contains("under a binder of `y`"), "{}", res.code);
+    }
 }
 
 #[test]
-fn a_binder_renamed_while_unfolding_an_action_captures_no_variable() {
+fn unfolding_an_action_captures_no_variable() {
     let base = r#"EXTENDS Naturals, Sequences
 VARIABLES x, y_a, z
 Keep(v) == x' = IF v = 1 THEN SelectSeq(Append(Append(x, 1), 2), LAMBDA y : y = y_a) ELSE <<>>"#;
@@ -188,7 +201,7 @@ Inv == Len(x) # 1"#;
 }
 
 #[test]
-fn a_binder_renamed_while_unfolding_an_action_captures_no_other_binder() {
+fn unfolding_an_action_captures_no_other_binder() {
     let base = r#"EXTENDS Naturals
 VARIABLES x, z
 Keep(v) == x' = IF \E y, y_a \in {v, 2} : y < y_a THEN 1 ELSE 0"#;
@@ -201,7 +214,7 @@ Inv == x # 1"#;
 }
 
 #[test]
-fn a_binder_renamed_while_unfolding_an_action_is_not_read_as_a_definition() {
+fn unfolding_an_action_makes_no_name_that_a_definition_has() {
     // `Keep` never mentions `y_a`, a record set that another module could define.
     let base = r#"EXTENDS Naturals
 VARIABLES x, z, msg
@@ -216,10 +229,94 @@ Inv == z = 0 \/ x # 0"#;
 }
 
 #[test]
-fn a_definition_may_not_have_a_name_that_unfolding_makes_up() {
-    let spec = "---- MODULE Reserved ----\nVARIABLE x\ny__sub == 1\nInit == x = y__sub\n\
-                Next == UNCHANGED x\n====\n";
-    let refused = migrate_str(spec, None, &MigrateOptions::default()).map(|res| res.code);
-    let why = refused.expect_err("the name is reserved");
-    assert!(why.contains("`y__sub`"), "{why}");
+fn a_name_with_a_double_underscore_is_accepted() {
+    // `foo_!sub` is read as `foo__sub`.
+    let sub = "sub == 1".to_string();
+    let top = "EXTENDS Naturals\nVARIABLE x\nfoo_ == INSTANCE SubMod\nfoo__submit == 1\n\
+               Init == x = foo_!sub\nNext == UNCHANGED x\nInv == x = foo__submit"
+        .to_string();
+    for res in migrated_modules("AliasSub", &[("SubMod", sub), ("AliasSub", top)]) {
+        assert_eq!(outcome(&res), Some(Outcome::Ok), "{:?}\n{}", res.typecheck_errors, res.code);
+    }
+}
+
+#[test]
+fn unfolding_an_action_captures_no_outer_binder() {
+    let spec = r#"EXTENDS Naturals
+VARIABLES x, z
+Keep(v) == \E y \in {v} : x' = y
+Init == x = 0 /\ z = 0
+Next == \/ \E y \in {1} : \E y__sub \in {2} : z = 0 /\ Keep(y) /\ z' = y__sub
+        \/ UNCHANGED <<x, z>>
+Inv == z # 2"#;
+    assert_violated(single(spec));
+}
+
+// The emitted code puts some conjuncts inside a binder that stands beside them in TLA+: an `\E` or a
+// `LET` over the other conjuncts of an action, and an `\E` over the rest of `Init`. Where such a
+// conjunct uses the same name for something else, the binder gets a new one.
+
+#[test]
+fn an_exists_widened_over_another_keeps_both_apart() {
+    let spec = r#"EXTENDS Naturals
+VARIABLES x, z
+Init == x = 0 /\ z = 0
+Next == \/ x = 0 /\ (\E w \in {1} : x' = w) /\ (\E w \in {2} : z' = w)
+        \/ UNCHANGED <<x, z>>
+Inv == x = 0 \/ x = z"#;
+    assert_violated(single(spec));
+}
+
+#[test]
+fn an_exists_widened_over_init_keeps_both_apart() {
+    let spec = r#"EXTENDS Naturals
+VARIABLES x, z
+Init == (\E w \in {1} : x = w) /\ (\E w \in {2} : z = w)
+Next == UNCHANGED <<x, z>>
+Inv == x = z"#;
+    assert_violated(single(spec));
+}
+
+#[test]
+fn a_let_widened_over_another_keeps_both_apart() {
+    let spec = r#"EXTENDS Naturals
+VARIABLES x, z
+Init == x = 0 /\ z = 0
+Next == \/ x = 0 /\ (LET w == 1 IN x' = w) /\ (LET w == 2 IN z' = w)
+        \/ UNCHANGED <<x, z>>
+Inv == x = 0 \/ x = z"#;
+    assert_violated(single(spec));
+}
+
+#[test]
+fn a_let_moved_ahead_of_an_if_keeps_both_apart() {
+    let spec = r#"EXTENDS Naturals
+VARIABLES x, z, u
+Init == x = 0 /\ z = 0 /\ u = 0
+Next == \/ /\ x = 0
+           /\ LET w == 1 IN z' = w
+           /\ LET w == 2 IN u' = w
+           /\ IF z' = u' THEN x' = 1 ELSE x' = 2
+        \/ UNCHANGED <<x, z, u>>
+Inv == z # 1"#;
+    assert_violated(single(spec));
+}
+
+#[test]
+fn two_actions_that_bind_one_name_keep_it_apart() {
+    let spec = |inv: &str| {
+        format!(
+            r#"EXTENDS Naturals
+VARIABLES x, z
+Act1(v) == \E y \in {{v}} : x' = y
+Act2(v) == \E y \in {{v + 1}} : z' = y
+Init == x = 0 /\ z = 0
+Next == (\E y \in {{1}} : x = 0 /\ Act1(y) /\ Act2(y)) \/ UNCHANGED <<x, z>>
+Inv == {inv}"#
+        )
+    };
+    assert_violated(single(&spec("x = 0 \\/ x = z")));
+    for res in single(&spec("x = 0 \\/ x # z")) {
+        assert_eq!(outcome(&res), Some(Outcome::Ok), "{}", res.code);
+    }
 }
