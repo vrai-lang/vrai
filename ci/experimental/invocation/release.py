@@ -10,9 +10,8 @@ import sys
 from tempfile import TemporaryDirectory
 import tomllib
 
-from bundle import ARCHIVE, FEATURE, TARGET, identity, inventory, pack, run_in_image
+from bundle import ARCHIVE, FEATURE, TARGET, digest, identity, inventory, pack, run_in_image
 from provenance import canonical, require, sha
-from rebuild import digest
 
 ROOT = Path(__file__).resolve().parents[3]
 DRIVER = Path(__file__).resolve().relative_to(ROOT)

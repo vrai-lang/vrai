@@ -1,4 +1,3 @@
 entry	adds	model	exclusions	constraints	states	hint	options	each
 spock/specs/ewd998.spock	-	six	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	-	hints/ewd998.spock::hint_six	piece=450	1
 spock/specs/boulanger.spock	-	three_procs	-	constraints@5	-	hints/boulanger.spock::hint	piece=6000	1
-spock/specs/coffee_can.spock	-	three_thousand_beans	fairness@5,properties@6	-	4504500	hints/coffee_can.spock::hint_three_thousand	edges=4 pin=3001	1

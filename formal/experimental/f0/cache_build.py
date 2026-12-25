@@ -122,22 +122,26 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "v11": (
         ("frontend/v11", "V11Value V11Float V11FloatRound V11FloatWider V11FloatCodec V11FloatLiteral V11FloatWire "
-                         "V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain "
+                         "V11FloatOps V11FloatOrder V11Core V11Elab V11Link V11Admit V11System V11Replay V11Constrain "
                          "V11ConstrainCert V11Agree V11Quote V11Cert V11Witness V11Search V11Audit V11Refuse "
                          "V11Step V11StepCert V11StepQuote V11Refine V11RefineCert V11RefineQuote V11RefineSearch "
                          "V11Handle V11HandleCommit V11HandleRead V11HandleCert V11HandleQuote V11HandleSearch "
                          "V11AssumeEval V11Assume V11AssumeCert V11AssumeRules V11AssumeQuote V11AssumeSearch "
-                         "V11Specialize V11SpecializeRead V11SpecializeCert V11SpecializeQuote V11SpecializeSearch"),
+                         "V11Specialize V11SpecializeRead V11SpecializeCert V11SpecializeQuote V11SpecializeSearch "
+                         "V11Temporal V11TemporalCert V11TemporalQuote V11TemporalSearch "
+                         "V11Compose V11ComposeCert V11ComposeQuote V11ComposeSearch "
+                         "V11FairRefine V11FairRefineCert V11FairRefineQuote V11FairRefineSearch"),
         ("frontend/statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
-                                   "LanguageStatementV11"),
+                                   "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 "
+                                   "FairRefineStatementV11"),
     ),
     "v11-cert": (
         ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
-                                "V11AssumeFast V11AssumeHint"),
+                                "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ),
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
-                             "SymEdge SymRead SymAudit SymHint"),
+                             "SymEdge SymRefine SymRead SymAudit SymHint"),
     ),
     "cli": (
         ("frontend/cli", "Report SymReport Select Release"),
@@ -874,6 +878,7 @@ def compute_audit_key(
     expected: list[str],
     banned: list[str],
     banned_imports: list[str],
+    leaf_src: str,
     lib: Path,
 ) -> str:
     oleans = {
@@ -890,6 +895,7 @@ def compute_audit_key(
         "expected": list(expected),
         "banned": list(banned),
         "banned_imports": list(banned_imports),
+        "leaf_src_sha256": sha256(leaf_src.encode()).hexdigest(),
         "oleans": oleans,
     }
     return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -1007,31 +1013,6 @@ def audit_theorem(
     clean_ban_imp = [_check_ident(m, "ban-import") for m in (banned_imports or ())]
     flags = module_flags(memory_mb, stack_kb, warning_as_error=True)
 
-    audit_key: str | None = None
-    audit_cache_file: Path | None = None
-    if use_cache and cache_dir is not None and trust.mode == "lane":
-        audit_key = compute_audit_key(
-            lean_sha256=toolchain_sha256(lean_bin, cache_dir),
-            flags=flags,
-            imports=clean_imports,
-            root=clean_root,
-            expected=clean_expect,
-            banned=clean_ban,
-            banned_imports=clean_ban_imp,
-            lib=lib,
-        )
-        audit_cache_file = cache_dir / "audits" / f"{audit_key}.json"
-        if audit_cache_file.is_file() and not audit_cache_file.is_symlink():
-            cached = json.loads(audit_cache_file.read_text())
-            if (
-                cached.get("schema") == CACHE_SCHEMA
-                and cached.get("key") == audit_key
-                and cached.get("root") == clean_root
-                and sha256(cached.get("output", "").encode()).hexdigest() == cached.get("output_sha256")
-            ):
-                return cached["output"]
-            raise CacheError(f"corrupt audit cache entry: {audit_cache_file}")
-
     def name_list(items: list[str]) -> str:
         return "[" + ", ".join(f"`{n}" for n in items) + "]"
 
@@ -1062,6 +1043,40 @@ def runAudit : Inspect Unit := do
 
 run_cmd runAudit
 """
+
+    audit_key: str | None = None
+    audit_cache_file: Path | None = None
+    if use_cache and cache_dir is not None and trust.mode == "lane":
+        ensure_no_symlinks(cache_dir)
+        audit_key = compute_audit_key(
+            lean_sha256=toolchain_sha256(lean_bin, cache_dir),
+            flags=flags,
+            imports=clean_imports,
+            root=clean_root,
+            expected=clean_expect,
+            banned=clean_ban,
+            banned_imports=clean_ban_imp,
+            leaf_src=leaf_src,
+            lib=lib,
+        )
+        audit_cache_file = cache_dir / "audits" / f"{audit_key}.json"
+        if audit_cache_file.is_symlink():
+            raise CacheError(f"refusing symlinked audit cache entry: {audit_cache_file}")
+        if audit_cache_file.is_file():
+            try:
+                cached = json.loads(audit_cache_file.read_text())
+            except (OSError, ValueError) as exc:
+                raise CacheError(f"corrupt audit cache entry: {audit_cache_file}: {exc}") from exc
+            if (
+                isinstance(cached, dict)
+                and cached.get("schema") == CACHE_SCHEMA
+                and cached.get("key") == audit_key
+                and cached.get("root") == clean_root
+                and isinstance(cached.get("output"), str)
+                and sha256(cached["output"].encode()).hexdigest() == cached.get("output_sha256")
+            ):
+                return cached["output"]
+            raise CacheError(f"corrupt audit cache entry: {audit_cache_file}")
     # Place temp dir under /private/tmp so lane_lean.py's seatbelt profile allows writes.
     tmp_root = Path("/private/tmp") if Path("/private/tmp").is_dir() else None
     with tempfile.TemporaryDirectory(dir=tmp_root, prefix="vrai-f0-audit-") as tmp:
@@ -1260,6 +1275,16 @@ def main(argv: list[str] | None = None) -> int:
                         text=True,
                     )
                     changed = [line for line in diff.splitlines() if line.strip()]
+                    if args.head == "HEAD":
+                        dirty = subprocess.check_output(
+                            ["git", "-C", str(repo_root), "status", "--porcelain", "--untracked-files=all"],
+                            text=True,
+                        )
+                        for entry in dirty.splitlines():
+                            if len(entry) > 3:
+                                path = entry[3:].split(" -> ")[-1].strip()
+                                if path and path not in changed:
+                                    changed.append(path)
                 except subprocess.CalledProcessError:
                     changed = []
             sel = select_affected(

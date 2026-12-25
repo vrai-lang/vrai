@@ -1,0 +1,70 @@
+// Generic functions beside local specs, and no effect. Models start from another one here, which a model with
+// handlers may not.
+
+fn total<T>(xs: Seq<T>, weight: fn(T) -> Int) -> Int {
+    xs.fold(0, fn(n, x) { n + weight(x) })
+}
+
+struct Level { at: Int }
+impl Level {
+    action zero() -> Level { Level { at: 0 } }
+    action up(self) -> Level {
+        require self.at < 3;
+        Level { at: self.at + 1 }
+    }
+    action stay(self) -> Level {
+        require false;
+        self
+    }
+}
+
+spec climb {
+    init = Level::zero;
+    next = Level::up;
+}
+
+spec still {
+    init = Level::zero;
+    next = Level::stay;
+}
+
+struct Pile { stones: Seq<Int> }
+impl Pile {
+    action init() -> Pile { Pile { stones: [] } }
+    action next(self) -> Pile {
+        require self.stones.len() < 3;
+        Pile { stones: self.stones.push(1) }
+    }
+    fn low(self) -> Bool { total(self.stones, fn(s) { s }) <= 3 }
+    fn heavier(self, next: Pile) -> Bool {
+        total(self.stones, fn(s) { s }) < total(next.stones, fn(s) { s })
+    }
+    fn as_level(self) -> Level { Level { at: total(self.stones, fn(s) { s }) } }
+}
+
+model grows {
+    init = Pile::init;
+    next = Pile::next;
+    invariants = [Pile::low];
+    step_properties = [Pile::heavier];
+    refines = [climb via Pile::as_level];
+    deadlock = false;
+}
+
+// Asks for less than the model it starts from.
+model without {
+    ..grows;
+    refines = [];
+}
+
+// Asks for another one, which does not hold.
+model other {
+    ..grows;
+    refines = [climb via Pile::as_level, still via Pile::as_level];
+}
+
+// Starts from a model with an empty list.
+model again {
+    ..without;
+    refines = [climb via Pile::as_level];
+}

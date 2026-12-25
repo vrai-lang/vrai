@@ -1,0 +1,242 @@
+// One file with everything that a pass has to take out: two effects, generic functions with callbacks, step
+// predicates that take the state a step leads to, and local specs that the state is mapped to.
+
+type Id = 0..2;
+type Sent = | Delivered | Full;
+
+effect Net {
+    action new() -> Self;
+    action send(self, to: Id) -> (Self, Sent);
+    action recv(self) -> (Self, Id);
+}
+
+effect Clock {
+    action new() -> Self;
+    action tick(self) -> Self;
+}
+
+// At most one message.
+struct Slot { full: Bool, to: Id }
+impl Net for Slot {
+    action new() -> Slot { Slot { full: false, to: 0 } }
+    action send(self, to: Id) -> (Slot, Sent) {
+        if self.full { (self, Sent::Full) } else { (Slot { full: true, to: to }, Sent::Delivered) }
+    }
+    action recv(self) -> (Slot, Id) {
+        require self.full;
+        (Slot { full: false, to: 0 }, self.to)
+    }
+}
+
+// Any number of messages, in no order.
+struct Bag { flight: Set<Id> }
+impl Net for Bag {
+    action new() -> Bag { Bag { flight: {} } }
+    action send(self, to: Id) -> (Bag, Sent) { (Bag { flight: self.flight | {to} }, Sent::Delivered) }
+    action recv(self) -> (Bag, Id) {
+        any p in self.flight { (Bag { flight: self.flight - {p} }, p) }
+    }
+}
+
+struct Wrap { t: Int }
+impl Clock for Wrap {
+    action new() -> Wrap { Wrap { t: 0 } }
+    action tick(self) -> Wrap { Wrap { t: (self.t + 1) % 2 } }
+}
+
+fn count<T>(xs: Seq<T>, ok: fn(T) -> Bool) -> Int {
+    xs.fold(0, fn(n, x) { if ok(x) { n + 1 } else { n } })
+}
+
+fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> {
+    xs.map(f)
+}
+
+// What the mail looks like from outside: how much was posted, and how much has arrived.
+struct Tally { posted: Int, arrived: Int }
+impl Tally {
+    action zero() -> Tally { Tally { posted: 0, arrived: 0 } }
+    action post(self) -> Tally {
+        require self.posted < 2;
+        Tally { ..self, posted: self.posted + 1 }
+    }
+    action arrive(self) -> Tally {
+        require self.arrived < self.posted;
+        Tally { ..self, arrived: self.arrived + 1 }
+    }
+    action next(self) -> Tally {
+        any { self.post(), self.arrive() }
+    }
+}
+
+spec tally {
+    init = Tally::zero;
+    next = Tally::next;
+}
+
+// Nothing ever arrives here.
+spec silent {
+    init = Tally::zero;
+    next = Tally::post;
+}
+
+spec fair_tally {
+    init = Tally::zero;
+    next = Tally::next;
+    fairness = [weakly_fair(Tally::arrive)];
+}
+
+struct State { sent: Int, net: any Net, got: Seq<Id>, clock: any Clock }
+
+impl State {
+    action init() -> State {
+        let c = Clock::new();
+        let n = Net::new();
+        State { clock: c, sent: 0, got: [], net: n }
+    }
+
+    action post(self, to: Id) -> State {
+        require self.sent < 2;
+        let (n, r) = self.net.send(to);
+        let d = self.clock.tick();
+        State { ..self, sent: self.sent + 1, net: n, clock: d }
+    }
+
+    action take(self) -> State {
+        let (n, to) = self.net.recv();
+        State { ..self, got: self.got.push(to), net: n }
+    }
+
+    action next(self) -> State {
+        any { any to: Id { self.post(to) }, self.take() }
+    }
+
+    fn few(self) -> Bool { self.got.len() <= self.sent }
+
+    // Two copies of map_seq, and a closure that holds a local.
+    fn sorted_out(self) -> Bool {
+        let g = self.sent;
+        count(self.got, fn(x) { x == 0 }) + count(self.got, fn(x) { x == 1 }) == self.got.len()
+            && map_seq(self.got, fn(x) { x + g }).len() <= g
+    }
+
+    fn none_to_one(self) -> Bool { count(self.got, fn(x) { x == 1 }) == 0 }
+
+    fn grows(self, next: State) -> Bool { self.sent <= next.sent && self.got.len() <= next.got.len() }
+
+    // The callback counts in both states, and holds a local that comes from the second one.
+    fn counts(self, next: State) -> Bool {
+        let last = next.sent;
+        count(self.got, fn(x) { x == 1 }) <= count(next.got, fn(x) { x == 1 && last > 0 })
+    }
+
+    fn posts(self, next: State) -> Bool { self.sent < next.sent }
+    fn early(self, next: State) -> Bool { next.sent <= 1 }
+
+    fn outside(self) -> Tally { Tally { posted: self.sent, arrived: self.got.len() } }
+    fn counted(self) -> Tally { Tally { posted: self.sent, arrived: count(self.got, fn(x) { x >= 0 }) } }
+}
+
+// Handlers and generic functions.
+model hg {
+    type Net = Slot;
+    type Clock = Wrap;
+    init = State::init;
+    next = State::next;
+    invariants = [State::few, State::sorted_out];
+    deadlock = false;
+}
+
+model hg_false {
+    type Net = Slot;
+    type Clock = Wrap;
+    init = State::init;
+    next = State::next;
+    invariants = [State::few, State::none_to_one];
+    deadlock = false;
+}
+
+// Handlers and a refinement, whose map has no callback. The bindings are entries 0 and 2.
+model hr {
+    type Net = Slot;
+    init = State::init;
+    type Clock = Wrap;
+    next = State::next;
+    refines = [tally via State::outside];
+    deadlock = false;
+}
+
+// All three. The bindings come before the requests, at entries 1 and 3. The requests are entry 6.
+model hgr {
+    init = State::init;
+    type Clock = Wrap;
+    next = State::next;
+    type Net = Bag;
+    invariants = [State::few, State::sorted_out];
+    step_properties = [State::grows, State::counts];
+    refines = [tally via State::outside, tally via State::counted];
+    deadlock = false;
+}
+
+// The same requests with one that fails, behind one that is open and before one that holds.
+model one_fails {
+    type Net = Slot;
+    init = State::init;
+    next = State::next;
+    type Clock = Wrap;
+    refines = [fair_tally via State::outside, silent via State::outside, tally via State::counted];
+    deadlock = false;
+}
+
+// The request of a fair spec stays open.
+model one_open {
+    type Net = Slot;
+    init = State::init;
+    next = State::next;
+    type Clock = Wrap;
+    refines = [tally via State::counted, fair_tally via State::outside];
+    deadlock = false;
+}
+
+// The last step of a trace that reaches `take` breaks the second property of the list.
+model steps_false {
+    type Net = Slot;
+    type Clock = Wrap;
+    init = State::init;
+    next = State::next;
+    step_properties = [State::grows, State::posts];
+    deadlock = false;
+}
+
+// The step constraint is entry 3 of the source, and entry 1 of what is read. It excludes the second post.
+model bounded {
+    type Net = Slot;
+    init = State::init;
+    type Clock = Wrap;
+    step_constraints = [State::early];
+    next = State::next;
+    step_properties = [State::counts];
+    refines = [tally via State::outside];
+    deadlock = false;
+}
+
+// The step into an excluded state is judged, and it is the only one that breaks the property.
+model excluded_edge {
+    type Net = Slot;
+    init = State::init;
+    type Clock = Wrap;
+    step_constraints = [State::early];
+    next = State::next;
+    step_properties = [State::early];
+    deadlock = false;
+}
+
+// An empty list asks for nothing. It is a setting all the same.
+model asks_nothing {
+    type Net = Slot;
+    type Clock = Wrap;
+    init = State::init;
+    next = State::next;
+    refines = [];
+    deadlock = false;
+}

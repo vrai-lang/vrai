@@ -315,8 +315,8 @@ inductive Want where
   | ask (a : Atom)
   /-- There is no mark that says whether cell `i` holds one of `vs`. -/
   | mark (i : Nat) (vs : List V)
-  /-- There is no cell for the half of this form. -/
-  | half (a : Atom)
+  /-- There is no cell for the quotient of this form by `d`. -/
+  | quot (d : Int) (a : Atom)
   /-- There is no rule. The proof fails here. -/
   | stuck
 

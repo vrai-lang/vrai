@@ -1,5 +1,6 @@
 import V11Cert
 import V11FloatWire
+import V11Temporal
 
 /-!
 # Traces from the Rust engine
@@ -75,6 +76,56 @@ partial def decodeValue (env : Env) (t : Ty) (j : Json) : Except String V := do
     | _, _ => throw "declared value"
   | _, _ => throw "value"
 
+/-- The name that the engine gives a constructor: without the file that the linker puts before it. -/
+def bareName (label : String) : String := (label.splitOn "::").getLastD label
+
+/-- The other way around: a value as `decodeValue` reads it. -/
+partial def encodeValue (env : Env) (t : Ty) (v : V) : Except String Json := do
+  let all := fun (ts : List Ty) (vs : List V) => do
+    unless ts.length == vs.length do throw "arity"
+    (ts.zip vs).mapM fun (t, v) => encodeValue env t v
+  let many := fun (js : List Json) => Json.arr js.toArray
+  let text := fun (vs : List V) => vs.mapM fun
+    | .int (.ofNat n) => pure (Char.ofNat n)
+    | _ => throw "character"
+  match t, v with
+  | .bool, .bool b => pure (.bool b)
+  | .int, .int z | .nat, .int z | .range .., .int z => pure (.num ⟨z, 0⟩)
+  | .float w, v => do
+    let some w := floatWidth w | throw "float width"
+    let some b := Ieee.ofV w v | throw "float"
+    pure (Ieee.writeFloat w b)
+  | .rat, .con 0 [.int n, .int d] => pure (.str (if d == 1 then toString n else s!"{n}/{d}"))
+  | .char, v => do pure (.str (String.ofList (← text [v])))
+  | .text, .list vs => do pure (.str (String.ofList (← text vs)))
+  | .tuple ts, .con 0 vs => do pure (many (← all ts vs))
+  | .set t, .list vs | .seq t, .list vs => do pure (many (← vs.mapM (encodeValue env t)))
+  | .map k t, .list vs => do pure (many (← vs.mapM fun
+      | .con 0 [a, b] => do pure (many (← all [k, t] [a, b]))
+      | _ => throw "entry"))
+  | .opt _, .con 0 [] => pure (.str "None")
+  | .opt t, .con 1 [v] => do pure (.mkObj [("Some", ← encodeValue env t v)])
+  | .data d, .con i vs => do
+    let named := fun (fs : List (String × Ty)) => do
+      pure (Json.mkObj ((fs.map (·.1)).zip (← all (fs.map (·.2)) vs)))
+    let rows ← typed (signature env d)
+    match ← typed (decl env d) with
+    | .atoms ls =>
+      let some x := ls[i]? | throw "constructor"
+      pure (.str (bareName x))
+    | .struct _ => named (rows.headD [])
+    | .variant cs =>
+      let some c := cs[i]? | throw "constructor"
+      let x := bareName c.name.text
+      let fs := (nth rows i).getD []
+      if fs.isEmpty then pure (.str x) else
+      let js ← match fs, vs with
+        | [("", t)], [v] => encodeValue env t v
+        | ("", _) :: _, vs => pure (many (← all (fs.map (·.2)) vs))
+        | fs, _ => named fs
+      pure (.mkObj [(x, js)])
+  | _, _ => throw "value"
+
 /-- The names of a model, and the type of its states. -/
 def stateType (g : Graph) (m : String) : Except String (Env × Ty) := do
   let (plan, _) ← prepare g m
@@ -98,5 +149,27 @@ def engineTrace (g : Graph) (m path : String) : IO (List V) := do
   match read with
   | .ok vs => pure vs
   | .error e => throw (.userError s!"witness: {e}")
+
+/-- A lasso of the engine: its states first to last, named as in a trace, and the place that the last one goes
+back to, or none if it stutters. Never read one with `engineTrace`, which reverses. -/
+def engineLasso (g : Graph) (m : String) (j : Json) : Except String (Loop V) := do
+  let (env, t) ← stateType g m
+  let states ← (← (← j.getObjVal? "states").getArr?).toList.mapM (decodeValue env t)
+  let ending ← match ← j.getObjVal? "back" with
+    | .null => pure Ending.stutters
+    | .num ⟨.ofNat to, 0⟩ => pure (.back to)
+    | _ => throw "lasso ending"
+  match Loop.of states ending with
+  | some l => pure l
+  | none => throw "the lasso goes back to no state"
+
+/-- The same lasso as a result reports it. It must read back as the one that was proved. -/
+def lassoReport (g : Graph) (m : String) (l : Loop V) : Except String Json := do
+  let (env, t) ← stateType g m
+  let states ← l.states.mapM (encodeValue env t)
+  let j := Json.mkObj [("states", .arr states.toArray),
+    ("back", match l.ending with | .stutters => .null | .back to => .num to)]
+  unless (← engineLasso g m j) = l do throw "the lasso does not read back"
+  pure j
 
 end F0.V11

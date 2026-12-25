@@ -1,0 +1,54 @@
+// Termination of nodes that wake each other, detected at once or later. ring.spock refines it. Like
+// async_termination_detection.spock, with fewer parts and no fairness.
+
+const N: Int;
+
+type Node = 0..N;
+
+struct State {
+    active: Map<Node, Bool>,
+    detected: Bool,
+}
+
+impl State {
+    fn idle(self) -> Bool {
+        all n: Node { !self.active[n] }
+    }
+
+    // Any set of active nodes, and no detection unless there is none.
+    action init() -> State {
+        any active in maps({ n for n: Node }, {false, true}) {
+            let s = State { active, detected: false };
+            any detected in {false, s.idle()} { Self { ..s, detected } }
+        }
+    }
+
+    action stop(self, i: Node) -> State {
+        require self.active[i];
+        let s = Self { ..self, active: self.active.update(i, false) };
+        any detected in {self.detected, s.idle()} { Self { ..s, detected } }
+    }
+
+    action wake(self, i: Node, j: Node) -> State {
+        require self.active[i];
+        Self { ..self, active: self.active.update(j, true) }
+    }
+
+    action detect(self) -> State {
+        require self.idle();
+        Self { ..self, detected: true }
+    }
+
+    action next(self) -> State {
+        any {
+            any i: Node { self.stop(i) },
+            any i: Node, j: Node { self.wake(i, j) },
+            self.detect(),
+        }
+    }
+}
+
+spec main {
+    init = State::init;
+    next = State::next;
+}

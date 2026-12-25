@@ -1,6 +1,6 @@
-# The formal/Pipeline Lean build a merge group runs (gate.yml, `lean-queue`, only when the group
-# touches formal/ or this build's files): lake build, the sorry and axiom audits, and the
-# pipeline executable. Proofs.Big, Proofs.Nightly and the generated-module checks stay nightly
+# The formal/Pipeline Lean build gate.yml runs as `lean-queue` on pushes to main (unless these
+# inputs already passed) and in merge groups that touch formal/ or this build's files: lake build,
+# the sorry and axiom audits, and the pipeline executable. Proofs.Big, Proofs.Nightly and the generated-module checks stay nightly
 # (pipeline.yml). Restores main's Lake cache and never saves it, so a queue build cannot evict
 # the nightly's. By hand on any branch, for a timing run.
 name: lean-queue

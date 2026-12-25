@@ -83,7 +83,7 @@ SOURCES = [
        "refines = [high::other via State::capped];\n}\n\n// 4 is")],
      "refused modules: unresolved name other"),
     ("the list is empty", "low", "stutters", "low",
-     [("refines = [high::count via State::still];", "refines = [];")], "refused empty refinement"),
+     [("refines = [high::count via State::still];", "refines = [];")], "safe"),
     ("the setting is there twice", "low", "stutters", "low",
      [("refines = [high::count via State::still];", "refines = [high::count via State::still];" * 2)],
      "refused modules: duplicate model setting"),
@@ -252,8 +252,7 @@ def changed(spec: tuple) -> list[Row]:
     rows = [(name, "ok" if good else "FAILED", " ".join([kind, *standings]))]
     if SPOCK:
         says = engine(d, file, model)
-        # The engine takes an empty list, as it takes no setting. The plan of v1.0 refuses one.
-        other = {"the list is empty": "safe", "the spec becomes fair": "fairness"}
+        other = {"the spec becomes fair": "fairness"}
         fits = says == other.get(name, want.split()[0])
         rows.append((f"engine: {name}", "ok" if fits else "FAILED", says))
     if not good:

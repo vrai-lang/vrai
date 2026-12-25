@@ -1050,8 +1050,25 @@ experimental-refines-keying mode spock:
 experimental-ddmin-keying mode spock:
     python3 -IB ci/ddmin_keying.py {{quote(mode)}} {{quote(spock)}}
 
-# Merge queue path decisions, required check, reusable workflows and CI controls.
+# Gate path decisions, required check, reusable workflows and CI controls.
 gate-check:
     actionlint .github/workflows/gate.yml .github/workflows/fragment.yml .github/workflows/invocation-cover.yml
     python3 -B ci/filters_check.py
     python3 -B -m unittest discover -s ci -p 'test_*.py'
+
+# Experimental, macOS on Apple Silicon: debug edit-and-test with forge, incremental on,
+# e.g. `just spock-forge test -p spock_engine`. Forge v0.2.3 writes one object per codegen
+# unit for an inlined asm! block, each a weak copy of one symbol and none marked
+# .subsections_via_symbols, so Apple's ld reports a duplicate. rustc's ld64.lld merges them.
+# Forge gets its own target dir. A set RUSTFLAGS would override the linker flag.
+[positional-arguments]
+spock-forge cmd *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    export RUSTUP_TOOLCHAIN=1.100.1
+    lld="$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/bin/gcc-ld/ld64.lld"
+    cmd=$1
+    shift
+    "${FORGE:-$HOME/.forge/bin/forge}" "$cmd" --target-dir target/forge \
+        --config "target.aarch64-apple-darwin.rustflags=[\"-Clink-arg=-fuse-ld=$lld\"]" "$@"

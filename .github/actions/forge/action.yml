@@ -48,17 +48,18 @@ runs:
         rm -f "$archive"
         echo "$HOME/.forge/bin" >> "$GITHUB_PATH"
         RUSTUP_TOOLCHAIN="$FORGE_TOOLCHAIN" "$HOME/.forge/bin/forge" setup
+    # The key holds what the dependencies are built from, and no run ID. GitHub never
+    # overwrites an entry, so a partition saves once per change to these files. Workspace
+    # crates that change in between are rebuilt on each run.
     - id: key
       shell: bash
       env:
         FORGE_TOOLCHAIN: ${{ inputs.toolchain }}
         FORGE_KEY: ${{ inputs.key }}
-        LOCK_HASH: ${{ hashFiles('spock/Cargo.lock', 'spock/rust-toolchain.toml') }}
+        DEPS_HASH: ${{ hashFiles('spock/Cargo.lock', 'spock/rust-toolchain.toml', 'spock/**/Cargo.toml', 'spock/.cargo/**', '.cargo/**') }}
       run: |
-        prefix="forge-store-v0.2.3-rust${FORGE_TOOLCHAIN}-${{ runner.os }}-${{ runner.arch }}-${FORGE_KEY}-${LOCK_HASH}-"
         fallback="forge-store-v0.2.3-rust${FORGE_TOOLCHAIN}-${{ runner.os }}-${{ runner.arch }}-${FORGE_KEY}-"
-        echo "primary=${prefix}${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
-        echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+        echo "primary=${fallback}${DEPS_HASH}" >> "$GITHUB_OUTPUT"
         echo "fallback=${fallback}" >> "$GITHUB_OUTPUT"
     - id: restore
       uses: actions/cache/restore@v4
@@ -66,5 +67,4 @@ runs:
         path: ~/.forge/store
         key: ${{ steps.key.outputs.primary }}
         restore-keys: |
-          ${{ steps.key.outputs.prefix }}
           ${{ steps.key.outputs.fallback }}

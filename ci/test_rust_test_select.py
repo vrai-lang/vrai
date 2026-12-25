@@ -96,6 +96,40 @@ class RustTestSelect(unittest.TestCase):
         self.assertEqual(self.select()["all"], "true")
         self.assertEqual(self.select("docs/STATUS.md")["all"], "true")
 
+    def test_cross_crate_fixtures_fail_open(self):
+        for path in (
+            "spock/crates/spock/tests/fixtures/init_nonempty/mixed.spock",
+            "spock/crates/spock/tests/fixtures/unchecked.spock",
+            "spock/crates/spock/tests/fixtures/ewd998_trace/log.jsonl",
+            "spock/crates/spock/tests/fixtures/lint_models.spock",
+        ):
+            with self.subTest(path=path):
+                sel = self.select(path)
+                self.assertEqual(sel["all"], "true", path)
+                self.assertEqual(sel["smt"], "true")
+
+    def test_formal_read_by_rust_tests_fails_open(self):
+        for formal_path in (
+            "formal/experimental/deadlock/halt.spock",
+            "formal/experimental/f0/frontend/v11/Main.lean",
+        ):
+            with self.subTest(path=formal_path):
+                sel = self.select("README.md", formal_path)
+                self.assertEqual(sel["all"], "true", formal_path)
+                self.assertEqual(sel["cli"], "true")
+
+    def test_scanned_cross_crate_fixture_reads_never_bypass_selection(self):
+        import re
+        ref_re = re.compile(r'["/]((?:\.\./)+)(spock/tests/fixtures/[^"]+|formal/[^"]+)')
+        for rs in (self.root / "spock/crates").rglob("*.rs"):
+            text = rs.read_text(errors="replace")
+            for m in ref_re.finditer(text):
+                target = m.group(2)
+                rel = f"spock/crates/{target}" if target.startswith("spock/") else target
+                with self.subTest(source=str(rs.relative_to(self.root)), target=rel):
+                    sel = self.select("README.md", rel)
+                    self.assertEqual(sel["all"], "true", f"{rs} reads {rel}")
+
 
 if __name__ == "__main__":
     unittest.main()

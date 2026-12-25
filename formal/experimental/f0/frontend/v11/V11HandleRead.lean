@@ -245,6 +245,17 @@ theorem world_bindings {items x w} (h : worldOf items x = .ok w) :
     obtain ⟨_, k, _⟩ := every e m
     cases k
 
+/-- A model with a base has no normal form, so its entries are all that it has. -/
+theorem world_base {items x w} (h : worldOf items x = .ok w) : x.base = none := by
+  unfold worldOf at h
+  obtain ⟨_, h⟩ := ensure_bind h
+  obtain ⟨_, h⟩ := ensure_bind h
+  obtain ⟨_, _, h⟩ := bind_ok h
+  obtain ⟨_, h⟩ := ensure_bind h
+  obtain ⟨_, h⟩ := ensure_bind h
+  obtain ⟨alone, h⟩ := ensure_bind h
+  simpa using alone
+
 /-- **Nothing vanishes.** An entry of the model is read as an entry of the normal model, or it is a binding
 that the substitution used, with its place. `isBinding` decides which, so it is never both. -/
 theorem accounted {g m n f x w} (h : Normalizes g m n f x w) {i : Nat} {e} (at_ : x.entries[i]? = some e) :

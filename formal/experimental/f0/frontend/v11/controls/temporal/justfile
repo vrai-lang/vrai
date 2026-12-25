@@ -1,0 +1,28 @@
+# Temporal properties and fairness, beside ../../justfile. Absolute paths: `build` and `out` are directories to
+# create, `lean` is stock Lean 4.37.0, `dump` is surface_ast_dump, `spock` is the Rust engine.
+
+# Compile the modules of this lane and everything they import, warnings as errors.
+build build lean:
+    python3 -B ../../build.py "{{build}}" "{{lean}}" V11Audit CanonicalQuote V11TemporalQuote V11TemporalSearch TemporalStatementV11
+
+# Search every model, compile and audit the theorems, and break the sources in turn. With the Rust engine as
+# the last argument, compare each model with it. Observed evidence, never a verdict.
+controls build out lean dump *spock:
+    python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{spock}}
+
+# The files that give a claim its meaning are those of statement_v11/p1_temporal.json, and of this build. With
+# `--write`, write the list.
+p1 build *write:
+    python3 -B p1.py "{{build}}" {{write}}
+
+# The pinned v1.0.1 inputs are unchanged, and since the commit `base` only files of this lane differ.
+pins base:
+    python3 -B ../../pins.py
+    python3 -B ../../pins.py "{{base}}" formal/experimental/f0/frontend/v11/controls/temporal formal/experimental/f0/frontend/v11_temporal formal/experimental/f0/frontend/statement_v11/TemporalStatementV11.lean formal/experimental/f0/frontend/statement_v11/p1_temporal.json formal/experimental/f0/frontend/v11/TASKS_TEMPORAL.md formal/experimental/f0/frontend/v11/V11Temporal.lean formal/experimental/f0/frontend/v11/V11TemporalCert.lean formal/experimental/f0/frontend/v11/V11TemporalQuote.lean formal/experimental/f0/frontend/v11/V11TemporalSearch.lean formal/experimental/f0/frontend/v11/V11TemporalTargets.lean formal/experimental/f0/frontend/v11/V11TemporalControls.lean
+
+# Audit the pinned Lasso library by itself. `work` is a directory to create. This needs its four packages, from
+# the network or a cache of lake, and nothing of the lane depends on it.
+lasso work:
+    mkdir "{{work}}"
+    cp ../../../v11_temporal/lakefile.toml ../../../v11_temporal/lake-manifest.json ../../../v11_temporal/lean-toolchain ../../../v11_temporal/LassoAudit.lean "{{work}}"
+    lake --dir "{{work}}" build LassoAudit

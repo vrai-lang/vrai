@@ -292,7 +292,7 @@ class TestSelectAndAuditCache(unittest.TestCase):
         self.assertFalse(sel["all"])
         self.assertEqual(sel["modules"], [])
 
-    def test_audit_key_changes_when_olean_or_params_change(self):
+    def test_audit_key_changes_when_olean_params_or_template_change(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             lean_bin = root / "lean"
@@ -309,6 +309,7 @@ class TestSelectAndAuditCache(unittest.TestCase):
                 expected=["a"],
                 banned=[],
                 banned_imports=[],
+                leaf_src="run_cmd runAudit -- v1",
                 lib=lib,
             )
             k2 = cb.compute_audit_key(
@@ -319,10 +320,9 @@ class TestSelectAndAuditCache(unittest.TestCase):
                 expected=["a"],
                 banned=["bad"],
                 banned_imports=[],
+                leaf_src="run_cmd runAudit -- v1",
                 lib=lib,
             )
-            self.assertNotEqual(k1, k2)
-            (lib / "Mod.olean").write_bytes(b"mod-v2")
             k3 = cb.compute_audit_key(
                 lean_sha256=cb.sha256_file(lean_bin),
                 flags=["-j1"],
@@ -331,9 +331,46 @@ class TestSelectAndAuditCache(unittest.TestCase):
                 expected=["a"],
                 banned=[],
                 banned_imports=[],
+                leaf_src="run_cmd runAudit -- v2",
                 lib=lib,
             )
+            self.assertNotEqual(k1, k2)
             self.assertNotEqual(k1, k3)
+            (lib / "Mod.olean").write_bytes(b"mod-v2")
+            k4 = cb.compute_audit_key(
+                lean_sha256=cb.sha256_file(lean_bin),
+                flags=["-j1"],
+                imports=["Mod"],
+                root="my_thm",
+                expected=["a"],
+                banned=[],
+                banned_imports=[],
+                leaf_src="run_cmd runAudit -- v1",
+                lib=lib,
+            )
+            self.assertNotEqual(k1, k4)
+
+    def test_audit_cache_fails_closed_on_corrupt_json_or_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lean_bin = root / "lean"
+            lean_bin.write_bytes(b"lean-v1")
+            lib = root / "lib"
+            lib.mkdir()
+            (lib / "B0V1Inventory.olean").write_bytes(b"b0-v1")
+            (lib / "Mod.olean").write_bytes(b"mod-v1")
+            cache_dir = root / "cache"
+            (cache_dir / "audits").mkdir(parents=True)
+            # Symlink inside cache_dir must fail closed.
+            os.symlink(lean_bin, cache_dir / "audits" / "evil.json")
+            with self.assertRaises(cb.CacheError):
+                cb.audit_theorem(
+                    lib=lib,
+                    imports=["Mod"],
+                    root="my_thm",
+                    lean=lean_bin,
+                    cache_dir=cache_dir,
+                )
 
 
 if __name__ == "__main__":

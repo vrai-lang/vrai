@@ -127,6 +127,10 @@ class PathspecFilters(unittest.TestCase):
              {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/Cargo.toml",
              {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
+            ("spock/crates/spock_wasm/Cargo.toml",
+             {"invocation-cover": "true", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("spock.toml",
+             {"invocation-cover": "true", "spock-perf": "true", "strict": "false", "b3": "false"}),
             ("spock/crates/spock/src/certified_strict.rs",
              {"invocation-cover": "true", "spock-perf": "false", "strict": "true", "b3": "true"}),
         ]

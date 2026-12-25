@@ -81,7 +81,10 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: ./.github/actions/spock-bins
-      - run: curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none && echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - run: |
+          curl -fsSL --retry 3 --retry-all-errors https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       # At most two modules at once: LEAN_NUM_THREADS bounds how many modules Lake elaborates
       # (Lake 5.0 of Lean 4.36 has no --jobs), and two was the Jog runner's vCPU count (GitHub's has four).
       - name: build the Lean checker

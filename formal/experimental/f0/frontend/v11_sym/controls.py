@@ -84,6 +84,25 @@ def middle(without: int | None = None, by: int = 2) -> str:
     return f"yields [{facts}] (half (add (.var 0) (.var 1)) {by}) (.lin 0 [(1, 2)])"
 
 
+# Cell 0 is not negative and small, and cell 1 is its quotient by 3 from below and from above.
+THIRD = ["⟨0, [(-1, 0), (3, 1)]⟩", "⟨-2, [(1, 0), (-3, 1)]⟩", "⟨0, [(-1, 0)]⟩", "⟨-90, [(1, 0)]⟩", "⟨0, [(-1, 1)]⟩",
+         "⟨-30, [(1, 1)]⟩"]
+
+
+def dividing(op: str, want: str, without: int | None = None, by: int = 3, e: str = "(.var 0)", more: str = "") -> str:
+    """What this operator makes of cell 0 and a constant, with those facts."""
+    facts = ", ".join([f for i, f in enumerate(THIRD) if i != without] + ([more] if more else []))
+    return f"yields [{facts}] (.op (.arith .{op} true 64) [{e}, int {'(%d)' % by if by < 0 else by}]) {want}"
+
+
+def exact(op: str, a: int, b: int, says: str) -> str:
+    """The canonical evaluator and the symbolic one on two numbers of 8 bits."""
+    e = f"(.op (.arith .{op} true 8) [int ({a}), int ({b})])"
+    ok, value = (".fault", "true") if says == "fault" else (".ok (.int z)", f"z == {says}")
+    return (f"(match eval model 64 [] {e} with | {ok} => {value} | _ => false) && "
+            f"(match sev model ⟨[], []⟩ 64 [] {e} with | {'.fault => true' if says == 'fault' else f'.ok s => Cube.equal ⟨[], []⟩ s (val ({says}))'} | _ => false)")
+
+
 def ranging(low: tuple[int, int], high: tuple[int, int], e: str, want: str = "true") -> str:
     """The Boolean that a quantifier gives, with cell 0 and cell 1 within these bounds."""
     bounds = (f"⟨{a}, [(-1, {i})]⟩, ⟨{-b}, [(1, {i})]⟩" for i, (a, b) in enumerate((low, high)))
@@ -376,6 +395,34 @@ CHECKS = [
     ("the half of a sum that can overflow", middle(4), False),
     ("a half that can overflow", middle(7), False),
     ("a third in place of the half", middle(by=3), False),
+    # Quotient and remainder by a constant.
+    ("a quotient", dividing("div", "(.cell 1)"), True),
+    ("a quotient without its lower bound", dividing("div", "(.cell 1)", 0), False),
+    ("a quotient without its upper bound", dividing("div", "(.cell 1)", 1), False),
+    ("a quotient of a form that can be negative", dividing("div", "(.cell 1)", 2), False),
+    ("a remainder", dividing("intRem", "(.lin 0 [(1, 0), (-3, 1)])"), True),
+    ("a remainder of the other kind", dividing("rem", "(.lin 0 [(1, 0), (-3, 1)])"), True),
+    ("a remainder of a form that can be negative", dividing("intRem", "(.lin 0 [(1, 0), (-3, 1)])", 2), False),
+    ("the quotient in place of the remainder", dividing("intRem", "(.cell 1)"), False),
+    ("a remainder by another number", dividing("intRem", "(.lin 0 [(1, 0), (-3, 1)])", by=4), False),
+    ("a remainder by a negative number", dividing("intRem", "(.lin 0 [(1, 0), (-3, 1)])", by=-3), False),
+    ("a remainder by zero", dividing("intRem", "(.lin 0 [(1, 0), (-3, 1)])", by=0), False),
+    ("a quotient of the form three higher", dividing("div", "(.lin 1 [(1, 1)])", e="(add (.var 0) (int 3))"), True),
+    ("the same, called the first quotient", dividing("div", "(.cell 1)", e="(add (.var 0) (int 3))"), False),
+    ("a quotient of the form one higher, on the far side of a multiple",
+     dividing("div", "(.lin 1 [(1, 1)])", e="(add (.var 0) (int 1))", more="⟨2, [(-1, 0), (3, 1)]⟩"), True),
+    ("the same where the side is not known", dividing("div", "(.lin 1 [(1, 1)])", e="(add (.var 0) (int 1))"), False),
+    ("a form below the divisor", "yields [⟨0, [(-1, 0)]⟩, ⟨-2, [(1, 0)]⟩] (.op (.arith .intRem true 64) [.var 0, int 3]) (.cell 0)", True),
+    ("a form that can reach the divisor",
+     "yields [⟨0, [(-1, 0)]⟩, ⟨-3, [(1, 0)]⟩] (.op (.arith .intRem true 64) [.var 0, int 3]) (.cell 0)", False),
+    ("a remainder below zero keeps its sign", exact("intRem", -7, 3, "-1"), True),
+    ("a quotient below zero is rounded toward zero", exact("div", -7, 3, "-2"), True),
+    ("a quotient by zero faults", exact("div", 7, 0, "fault"), True),
+    ("a remainder by zero faults", exact("rem", 7, 0, "fault"), True),
+    ("a remainder of the other kind by zero faults", exact("intRem", 7, 0, "fault"), True),
+    ("the least number by -1 overflows", exact("div", -128, -1, "fault"), True),
+    ("`rem` of the least number by -1 faults, as its quotient does", exact("rem", -128, -1, "fault"), True),
+    ("`intRem` of the least number by -1 is 0", exact("intRem", -128, -1, "0"), True),
     # An element at an unknown place.
     ("an element at a place that the facts give", "yields [⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩] third (.val (.int 8))", True),
     ("the element before it", "yields [⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩] third (.val (.int 7))", False),
@@ -504,8 +551,8 @@ RELAY = [
     ("the frame itself", FRAMES + "1 2", False),
     ("a disabled branch as proof of a step", step("own := own (live := .leaf (.pick [.at 0]))"), False),
     ("`terminal`, which the model does not set", step("own := own (live := .leaf (.terminal yes))"), False),
-    ("a start under a step constraint", start().replace("context", STEPPED, 1), False),
-    ("a step under a step constraint", step().replace("context", STEPPED, 1), False),
+    ("a start under a step constraint, which judges no start", start().replace("context", STEPPED, 1), True),
+    ("a step under a step constraint that no landing answers", step().replace("context", STEPPED, 1), False),
 ]
 
 GUARDED = "        require state.inv();\n"
