@@ -74,7 +74,7 @@ class Summary(unittest.TestCase):
             found.mkdir()
             if result is not None:
                 one = dict(entry=self.key[0], model=self.key[1], ms=5, cpu_s=1.0, peak_mb=100,
-                           ordinary="not asked", commit=HEAD, result=result)
+                           ordinary="not asked", commit=HEAD, policy=hosted.POLICY, result=result)
                 (found / "row-0-0.json").write_text(json.dumps(one | more))
             with contextlib.redirect_stdout(io.StringIO()):
                 code = hosted.summary(self.run, found, Path(tmp) / "out")
@@ -98,6 +98,64 @@ class Summary(unittest.TestCase):
         code, text = self.held(dict(status="unverified", reason="resource limit"), peak_mb=hosted.LIMIT_MB)
         self.assertEqual(code, 1)
         self.assertIn(f"used {hosted.LIMIT_MB} MB", text)
+
+    def test_a_proof_near_the_limit_of_cpu_is_named(self) -> None:
+        line = dict(route="proposed", status="verified-full", wall_s=1.0)
+        refused = dict(status="unverified", reason="resource limit")
+        near = hosted.NEAR_SECONDS
+        code, text = self.held(refused, attempts=[line | dict(proof_cpu_s=near + 1)])
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"their 600: 1.", text)
+        self.assertIn(f"- {hosted.named(self.key)}: {near + 1} CPU s, verified-full", text)
+        self.assertIn("their 600: 0.", self.held(refused, attempts=[line | dict(proof_cpu_s=near)])[1])
+
+    def test_a_search_near_its_limit_of_cpu_is_named(self) -> None:
+        line = dict(route="proposed", status="unverified", wall_s=1.0)
+        refused = dict(status="unverified", reason="resource limit")
+        near = hosted.NEAR_DISCOVERY
+        text = self.held(refused, attempts=[line | dict(discovery_cpu_s=near + 1)])[1]
+        self.assertIn("their 120: 1.", text)
+        self.assertIn(f"- {hosted.named(self.key)}: {near + 1} CPU s, unverified", text)
+        self.assertIn("their 120: 0.", self.held(refused, attempts=[line | dict(discovery_cpu_s=near)])[1])
+
+    def test_a_row_of_another_policy_fails(self) -> None:
+        refused = dict(status="unverified", reason="resource limit")
+        code, text = self.held(refused, policy="0" * 64)
+        self.assertEqual(code, 1)
+        self.assertIn("a row of another policy", text)
+        self.assertIn(f"Policy of the proposer {hosted.POLICY}.", text)
+
+    def test_only_a_full_proof_by_induction_from_the_proposer_is_a_candidate(self) -> None:
+        full = dict(status="verified-full", engine="induction", receipt=dict(invariants="proposed"))
+        row = dict(commit=HEAD, policy=hosted.POLICY, ordinary="agrees", result=full)
+        self.assertTrue(hosted.candidate(row, HEAD))
+        for other in [dict(status="verified-full-constrained"), dict(status="verified-projected"),
+                      dict(engine="finite"), dict(receipt=dict(invariants="declared")), dict(receipt={})]:
+            with self.subTest(other=other):
+                self.assertFalse(hosted.candidate(row | dict(result=full | other), HEAD))
+        self.assertFalse(hosted.candidate(dict(error="no result"), HEAD))
+
+    def test_a_stale_or_failed_row_is_in_no_list_of_candidates(self) -> None:
+        """The artifacts of a failed summary are kept, so the list itself has to leave it out."""
+        full = dict(status="verified-full", engine="induction", semantics="v1.1",
+                    receipt=dict(invariants="proposed", request="0" * 64, statement="SourceStatementV11.Claim"))
+        item = f"record:{self.key[0]}::{self.key[1]}"
+        row = dict(entry=self.key[0], model=self.key[1], ms=5, cpu_s=1.0, peak_mb=100, ordinary="agrees", commit=HEAD,
+                   policy=hosted.POLICY, result=full)
+        for name, other, listed in [("as it should be", {}, True), ("another commit", dict(commit="0" * 40), False),
+                                    ("no commit", dict(commit=None), False),
+                                    ("another policy", dict(policy="0" * 64), False),
+                                    ("no policy", dict(policy=None), False), ("an error", dict(error="ended"), False),
+                                    ("the ordinary check disagrees", dict(ordinary="FAILED: no"), False),
+                                    ("the ordinary check was not asked", dict(ordinary="not asked"), False)]:
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                found, out = Path(tmp) / "found", Path(tmp) / "out"
+                found.mkdir()
+                (found / "row-0-0.json").write_text(json.dumps(row | other))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    hosted.summary(self.run, found, out)
+                self.assertEqual((out / "candidates.txt").read_text(), f"{item}\n" if listed else "")
+                self.assertIn(f"from the source alone: {int(listed)}.", (out / "summary.md").read_text())
 
     def test_a_reason_of_several_lines_stays_in_its_row_of_the_table(self) -> None:
         _, text = self.held(dict(status="unverified", reason="a fact is lost\r\n  at | x\nand\rmore"),
@@ -127,7 +185,7 @@ class Summary(unittest.TestCase):
     def test_a_second_result_is_named_in_the_summary(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             one = dict(entry=self.key[0], model=self.key[1], ms=5, cpu_s=1.0, peak_mb=100, ordinary="not asked",
-                       commit=HEAD, result=dict(status="unverified", reason="x"))
+                       commit=HEAD, policy=hosted.POLICY, result=dict(status="unverified", reason="x"))
             for name in ("row-0-0.json", "row-1-0.json"):
                 (Path(tmp) / name).write_text(json.dumps(one))
             with contextlib.redirect_stdout(io.StringIO()):
@@ -165,7 +223,7 @@ class Optimized(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "row-0-0.json").write_text(json.dumps(dict(
                 entry=key[0], model=key[1], ms=5, cpu_s=1.0, peak_mb=100, ordinary="agrees", commit=HEAD,
-                result=result)))
+                policy=hosted.POLICY, result=result)))
             return subprocess.run(
                 [sys.executable, "-B", hosted.HERE / "hosted.py", "summary", tmp, Path(tmp) / "out"],
                 env=dict(os.environ, RUN=f"baseline {hosted.named(key)}", PYTHONOPTIMIZE=optimize),

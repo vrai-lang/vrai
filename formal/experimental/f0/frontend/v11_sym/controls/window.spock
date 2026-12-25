@@ -501,6 +501,23 @@ model started {
     deadlock = false;
 }
 
+// It starts at one of the two ends. Two numbers are no list of numbers, but each is a start of its own.
+impl Marks {
+    action at_an_end() -> Marks {
+        let hi = one_of({0, MAX});
+        Marks { lo: 0, hi }
+    }
+}
+
+model started_ends {
+    const MAX = 3;
+    const LOW = 0;
+    init = Marks::at_an_end;
+    next = Marks::next;
+    invariants = [Marks::ordered];
+    deadlock = false;
+}
+
 type Light = | Red | Green
 
 // Two lights that are never green at once. Each guard asks for the other light.

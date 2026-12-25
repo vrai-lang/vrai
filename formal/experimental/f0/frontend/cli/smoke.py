@@ -4,7 +4,8 @@
 
 A fair refinement is proved, a wrong map is refuted, and one symbolic proof covers step properties and
 `refines` together. The last one is bakery::two_procs, with 655,200 states. The CLI reads nothing but the
-source, so a copy of either source that lost an invariant must conclude nothing.
+source, and the proposer finds what carries an induction when the source does not state it, so a copy of either
+source that lost an invariant is proved as well.
 """
 import json
 import shutil
@@ -63,8 +64,9 @@ def edited(path: Path, old: str, new: str) -> str:
 
 
 def steps_and_maps(binary: str) -> None:
-    """The ring has fewer states than a replay may hold, so the limit makes it one for a proof by induction. Its author
-    has to state an invariant that is inductive. The control leaves it in a file of its own, and here it is stated."""
+    """The ring has fewer states than a replay may hold, and under this limit only a proof by induction can settle it.
+    Its author states an invariant that is inductive in a file of its own, and here it is listed. The proposer finds
+    what carries the induction without that."""
     passed = (CONTROLS / "ring_hint.spock").read_text()
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copyfile(CONTROLS / "ring_spec.spock", Path(tmp) / "ring_spec.spock")
@@ -76,19 +78,19 @@ def steps_and_maps(binary: str) -> None:
         need(full["step_properties"]["names"] == ["at_rest"], full)
         need([e["open"] for e in full["refinements"]] == [False], full)
         ring.write_text((CONTROLS / "ring.spock").read_text() + passed)
-        lost = asked()
-        need(lost["status"] == "unverified" and lost["reason"].startswith("no symbolic certificate: "), lost)
+        found = asked()
+        need(found["status"] == "verified-full" and found["engine"] == "induction", found)
 
 
 def compiled_writer(binary: str) -> None:
-    """Without the conjunct that carries the induction, what is left is true and has no proof."""
+    """The proposer finds what carries the induction when the source does not state it."""
     found = check(binary, BAKERY, "two_procs")
     need(found["status"] == "verified-full" and found["engine"] == "induction", found)
     with tempfile.TemporaryDirectory() as tmp:
         weak = Path(tmp) / "bakery.spock"
         weak.write_text(edited(ROOT / BAKERY, "[State::mutual_exclusion, State::iinv]", "[State::mutual_exclusion]"))
         found = check(binary, str(weak), "two_procs")
-        need(found["status"] == "unverified" and found["reason"].startswith("no symbolic certificate: "), found)
+        need(found["status"] == "verified-full" and found["engine"] == "induction", found)
 
 
 def main() -> None:
