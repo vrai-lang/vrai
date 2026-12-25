@@ -38,7 +38,8 @@ theorem proved {g m scope i f js} {c : Context} (h : Hint) (quots : List (Int ×
     (around : AroundC g m c i) (same : c.base.scope = scope)
     (starts : startCheck c h i frames cert pick subs = true) (body : stepCheck c h t = true)
     (safe : SafeR g m .finite scope) (asked : asks g m = some (f, js)) (hint : hinted c h = true)
-    (serve : Serves c { h with quots } f f.clauses) (each : ∀ j ∈ js, Proved c { h with quots } i f j) : SafeT g m scope (js.map (·.at_)) := by
+    (serve : Serves c { h with quots } f f.clauses) (each : ∀ j ∈ js, Proved c { h with quots } i f j) :
+    SafeT g m scope (js.map (·.at_)) := by
   obtain ⟨raw, ran, _, bound, _, inside⟩ := Sym.covers h around same starts body
   obtain ⟨r, b, s⟩ := safe
   have ctx : r.steps.context = startAt c raw :=
