@@ -150,8 +150,8 @@ def trusted_markers(name):
         run = a.get("workflow_run") or {}
         if a.get("expired") or a.get("name") != name:
             continue
-        if run.get("head_repository_id") != run.get("repository_id"):
-            continue  # a fork's run: untrusted
+        if not run.get("repository_id") or run.get("head_repository_id") != run["repository_id"]:
+            continue  # a fork's run, or one that does not say: untrusted
         yield a, run
 
 

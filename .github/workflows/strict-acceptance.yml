@@ -222,6 +222,7 @@ jobs:
           name: passed-strict-acceptance
           path: memo.txt
           retention-days: 90
+          overwrite: true
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/strict-acceptance.yml@')

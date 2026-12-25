@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from filters_check import covered, lake_deps
+from filters_check import covered, lake_deps, parse_filters
 from test_workflow_env import workflows
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -183,6 +183,17 @@ class PathspecFilters(unittest.TestCase):
     def test_specs_the_shards_read_from_a_frozen_revision_do_not_trigger_strict(self):
         paths = ["spock/specs/paxos.spock", "spock/examples/order_pipeline.spock", "spock.toml"]
         self.assertEqual(self.strict_decisions(paths), dict.fromkeys(paths, "false"))
+
+
+class GateCargoFilters(unittest.TestCase):
+    """ci/memo.py keys these suites on their filters, so a missing input is skipped on main too."""
+
+    def test_suites_that_build_in_spock_list_its_workspace_files(self):
+        filters = parse_filters((ROOT / ".github/workflows/gate.yml").read_text())
+        for suite in ("parser-roundtrip", "tree-sitter"):
+            for path in ("spock/Cargo.toml", "spock/Cargo.lock", "spock/rust-toolchain.toml"):
+                with self.subTest(suite=suite, path=path):
+                    self.assertTrue(covered(path, filters[suite]))
 
 
 class VerdictsPushPaths(unittest.TestCase):

@@ -45,6 +45,12 @@ including the manifest. It compares a PR head with its merge base and a push
 to main with the previous tip. An incomplete comparison blocks the gate.
 Removing or replacing a base manifest fails the check.
 
+A push to main is also held to the last push that passed the freeze: the
+manifest, and the toolchain pins and Lake configuration of the frozen package and
+its local dependencies, must not differ from it. After a separately approved
+change to any of these, main stays red until a maintainer deletes the
+`passed-spec-freeze` artifacts.
+
 The CI recipe runs in a clean worktree at the PR base (the previous tip on
 push). It takes only regular Lean sources from the head. The package and its
 local dependencies must already have matching TOML configuration, manifests
