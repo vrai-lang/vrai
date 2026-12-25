@@ -12,6 +12,26 @@ author. Only a human can [sign off on a headline claim](../../REVIEW.md).
 - **Code, CI, gate and evidence changes** get independent review at each
   checkpoint, including when they accompany a proof.
 
+## Before or after merge
+
+Review comes before merge for what a later fix cannot undo: signed claims,
+publishing and secrets, and anything that could let a bad result pass. Other
+changes that need review get it after merge.
+
+Whoever merges decides, at merge time, from a clean `main` checkout:
+
+```sh
+git fetch origin
+just review-route origin/main <head SHA>
+```
+
+The first line is `before-merge` or `after-merge`. The output also names the
+head it checked and each path that forced `before-merge`; merge only that head.
+[`ci/review_route.py`](../../ci/review_route.py) holds the short list of
+after-merge paths. Every other path, and any input it cannot read, is
+`before-merge`. The recipe runs the script committed at the base, so a change
+cannot route itself.
+
 ## What to check
 
 **Extensibility.** Before accepting a refactor or abstraction, ask for a test

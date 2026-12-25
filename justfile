@@ -1,6 +1,17 @@
 review-render:
     python3 tools/review/review.py render
 
+# Review before or after merge? Run from a clean main checkout; the script and reviewed items come from <base>.
+review-route base head:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export GIT_NO_REPLACE_OBJECTS=1
+    if script=$(git show {{quote(base)}}:ci/review_route.py); then
+        python3 -I -B -c "$script" --git {{quote(base)}} {{quote(head)}}
+    else
+        echo before-merge
+    fi
+
 ci-concurrency:
     python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
 
