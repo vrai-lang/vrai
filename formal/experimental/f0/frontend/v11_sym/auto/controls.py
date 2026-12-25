@@ -163,7 +163,9 @@ def needless(b: Bench) -> None:
         clauses, verdict = judged("needed")
         need([(kind, "while" in what) for kind, what in clauses] == [("bound", False)], f"one plain bound is left: {clauses}")
         need(verdict == "general", f"the proof is general: {verdict}")
-        with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses):
+        # Every candidate goes to the writer at once, and what is not needed stays.
+        with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses), \
+                mock.patch.object(Auto, "awake", lambda auto: auto.at(auto.frame)):
             clauses, verdict = judged("all_kept")
         need(len(clauses) > 1 and verdict == "enumerated", f"with all {len(clauses)} clauses it is not: {verdict}")
 
