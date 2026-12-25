@@ -1015,3 +1015,39 @@ export function run(ctx) {
         );
     }
 }
+
+/// A driver's numbers reach the checker as written. Parsed and printed again, `-0` became `-0.0`,
+/// which an `Int` field rejects, and `runDrive` now sends `-0` as it is.
+#[test]
+fn drive_mode_reads_negative_zero_as_the_driver_wrote_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = r#"
+struct State { i: Int, f: f64 }
+impl State {
+    action init() -> State { State { i: 0, f: 0.0 } }
+    action step(self) -> State { self }
+}
+model m { init = State::init; next = State::step; }
+test signed_zero {
+    model = m;
+    mode = drive;
+    runtime = python;
+    entry = "driver.py";
+    seeds = 1;
+    steps = 2;
+}
+"#;
+    fs::write(dir.path().join("zero.spock"), spec).unwrap();
+    for (state, passes) in [(r#"{"i":-0,"f":0.0}"#, true), (r#"{"i":0,"f":-0}"#, false)] {
+        let driver = format!(
+            "import json, sys\nfor line in sys.stdin:\n    if json.loads(line).get('op') == 'quit':\n        break\n    print('{{\"state\":{state}}}', flush=True)\n"
+        );
+        fs::write(dir.path().join("driver.py"), driver).unwrap();
+        let run = run_spock(dir.path(), &["test", "zero.spock", "--json"]);
+        let results: Vec<Value> = serde_json::from_str(&run.stdout).unwrap();
+        assert_eq!(results[0]["passed"], passes, "{state}: {}", run.stdout);
+        if !passes {
+            assert_eq!(results[0]["actual"], "diverges", "{state}: {}", run.stdout);
+        }
+    }
+}
