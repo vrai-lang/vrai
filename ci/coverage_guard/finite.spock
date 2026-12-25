@@ -1,57 +1,18 @@
-// Two workers share one lock. A small model, so the automatic route lists its states.
-type Phase = | Idle | Waiting | Holding
+// A dial that jumps from notch to notch. It never stops on notch 8, but no invariant that the source states or that the
+// automatic proposer finds says why, so only the finite route can settle it.
+struct Dial { notch: Int }
 
-struct State { left: Phase, right: Phase }
+impl Dial {
+    action init() -> Dial { Dial { notch: 0 } }
 
-impl State {
-    action init() -> State { State { left: Idle, right: Idle } }
+    action turn(self) -> Dial { Dial { notch: (self.notch * 3 + 1) % 17 } }
 
-    action ask_left(self) -> State {
-        require self.left == Idle;
-        State { ..self, left: Waiting }
-    }
-
-    action ask_right(self) -> State {
-        require self.right == Idle;
-        State { ..self, right: Waiting }
-    }
-
-    action take_left(self) -> State {
-        require self.left == Waiting && self.right != Holding;
-        State { ..self, left: Holding }
-    }
-
-    action take_right(self) -> State {
-        require self.right == Waiting && self.left != Holding;
-        State { ..self, right: Holding }
-    }
-
-    action drop_left(self) -> State {
-        require self.left == Holding;
-        State { ..self, left: Idle }
-    }
-
-    action drop_right(self) -> State {
-        require self.right == Holding;
-        State { ..self, right: Idle }
-    }
-
-    action next(self) -> State {
-        any {
-            self.ask_left(),
-            self.ask_right(),
-            self.take_left(),
-            self.take_right(),
-            self.drop_left(),
-            self.drop_right(),
-        }
-    }
-
-    fn exclusive(self) -> Bool { !(self.left == Holding && self.right == Holding) }
+    fn never_eight(self) -> Bool { self.notch != 8 }
 }
 
 model shared_lock {
-    init = State::init;
-    next = State::next;
-    invariants = [State::exclusive];
+    init = Dial::init;
+    next = Dial::turn;
+    invariants = [Dial::never_eight];
+    deadlock = false;
 }

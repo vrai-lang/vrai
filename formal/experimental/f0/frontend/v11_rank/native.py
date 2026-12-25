@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 MAIN = "import RankHint\ndef main := F0.V11.Sym.Make.rankMain\n"
 
 
@@ -37,7 +39,7 @@ def native(build: Path, out: Path, lean: Path, jobs: int = 8) -> Path:
             subprocess.run([lean.parent / "leanc", "-c", "-O2", "-o", o, c], check=True)
         return o
 
-    with ThreadPoolExecutor(jobs) as pool:
+    with ThreadPoolExecutor(limited(jobs)) as pool:
         objects = list(pool.map(compile_one, [*modules, "RankHintMain"]))
     program = out / "rankhint"
     subprocess.run([lean.parent / "leanc", "-o", program, *objects], check=True)

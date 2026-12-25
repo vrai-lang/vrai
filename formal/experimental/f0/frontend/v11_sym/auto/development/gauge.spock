@@ -1,0 +1,56 @@
+// A level with a mark below it, and a slip that keeps one edition. The level, the mark and the amount are only compared.
+// The slip is found by its value, so an edition has to be one too.
+
+type Level = 0..=5;
+
+type Edition = 1..=4;
+
+type Slip = | Blank | Kept(Edition)
+
+struct State {
+    level: Level,
+    mark: Level,
+    edition: Edition,
+    slip: Slip,
+}
+
+impl State {
+    action init() -> State {
+        State { level: 0, mark: 0, edition: 1, slip: Blank }
+    }
+
+    action fill(self) -> State {
+        any amount in 1..=3 {
+            require amount <= 5 - self.level;
+            Self { ..self, level: self.level + amount }
+        }
+    }
+
+    action note(self) -> State {
+        Self { ..self, mark: self.level }
+    }
+
+    action reprint(self) -> State {
+        require self.edition < 4;
+        Self { ..self, edition: self.edition + 1 }
+    }
+
+    action keep(self) -> State {
+        require self.slip == Blank;
+        Self { ..self, slip: Kept(self.edition) }
+    }
+
+    action next(self) -> State {
+        any { self.fill(), self.note(), self.reprint(), self.keep() }
+    }
+
+    fn below(self) -> Bool {
+        self.mark <= self.level
+    }
+}
+
+model five {
+    init = State::init;
+    next = State::next;
+    invariants = [State::below];
+}

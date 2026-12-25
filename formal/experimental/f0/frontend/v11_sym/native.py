@@ -52,7 +52,8 @@ def native(build: Path, out: Path, lean: Path, jobs: int = 8) -> Path:
     v11 = runpy.run_path(str(HERE.parent / "v11/build.py"))
     v11["ROOTS"][:0] = [HERE, HERE.parent / "v11_cert"]
     v11["ROOTS"].append(F0 / "generic")
-    return link(build / "src", build / "lib", sorted(v11["closure"](["SymHint"])), out, lean, jobs)
+    # Asked here and not in `link`: the CLI calls that, and it may read no other file of the repository.
+    return link(build / "src", build / "lib", sorted(v11["closure"](["SymHint"])), out, lean, v11["limited"](jobs))
 
 
 if __name__ == "__main__":

@@ -76,8 +76,13 @@ No audit of that kind exists yet, so no row is `general` or `mixed`. Every row o
 the statement that the audit passed, what is omitted, constrained or pending, the ordinary check, and the costs. The
 baseline at `a54bf543e` kept only the result of each identity, so it has one row each, with no route, no costs of the
 separate stages, and nothing about other attempts. From this change on `hosted.py` keeps the line that `check.py` writes
-for each attempt. The CLI does not say why it skipped a method, so no column has that. `merge.py` stops if the last
-attempt of an identity says something else than its result, or an earlier one concluded.
+for each attempt. An identity can have two: the proof by induction and the finite route. The last one gave the result. `merge.py`
+stops if it says something else than the result, or an earlier one says more.
+
+A proof from a proposal has 600 CPU seconds for its writers and the kernel, so one that needs nearly as much can end
+otherwise on a busier runner. The line of such an attempt has `proof_cpu_s`, and the summary of a hosted run names each
+model over 450. The search of the proposer has 120 CPU seconds of its own: the line has `discovery_cpu_s`, and the
+summary names each model over 90.
 
 The lanes are no part of these totals, and none of their counts is automatic coverage.
 

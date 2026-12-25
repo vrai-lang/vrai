@@ -99,6 +99,25 @@ class Summary(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(f"used {hosted.LIMIT_MB} MB", text)
 
+    def test_a_proof_near_the_limit_of_cpu_is_named(self) -> None:
+        line = dict(route="proposed", status="verified-full", wall_s=1.0)
+        refused = dict(status="unverified", reason="resource limit")
+        near = hosted.NEAR_SECONDS
+        code, text = self.held(refused, attempts=[line | dict(proof_cpu_s=near + 1)])
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"their 600: 1.", text)
+        self.assertIn(f"- {hosted.named(self.key)}: {near + 1} CPU s, verified-full", text)
+        self.assertIn("their 600: 0.", self.held(refused, attempts=[line | dict(proof_cpu_s=near)])[1])
+
+    def test_a_search_near_its_limit_of_cpu_is_named(self) -> None:
+        line = dict(route="proposed", status="unverified", wall_s=1.0)
+        refused = dict(status="unverified", reason="resource limit")
+        near = hosted.NEAR_DISCOVERY
+        text = self.held(refused, attempts=[line | dict(discovery_cpu_s=near + 1)])[1]
+        self.assertIn("their 120: 1.", text)
+        self.assertIn(f"- {hosted.named(self.key)}: {near + 1} CPU s, unverified", text)
+        self.assertIn("their 120: 0.", self.held(refused, attempts=[line | dict(discovery_cpu_s=near)])[1])
+
     def test_a_reason_of_several_lines_stays_in_its_row_of_the_table(self) -> None:
         _, text = self.held(dict(status="unverified", reason="a fact is lost\r\n  at | x\nand\rmore"),
                             peak_mb=hosted.LIMIT_MB)

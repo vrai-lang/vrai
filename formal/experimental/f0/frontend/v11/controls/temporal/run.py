@@ -28,6 +28,8 @@ LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from build import closure  # noqa: E402
 from prove import HEADER, ROOT  # noqa: E402
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
 SPOCK = Path(sys.argv[5]).resolve() if len(sys.argv) > 5 else None
@@ -233,7 +235,7 @@ def models() -> list[Row]:
                 replays.append((model, want.split()[0], [x["state"]["x"] for x in report["trace"]], report["back_to"]))
         return rows
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         rows = [row for rows in pool.map(run, MODELS.items()) for row in rows]
     (d / "replays.json").write_text(json.dumps(sorted(replays)))
     return rows
@@ -411,7 +413,7 @@ def main() -> None:
     OUT.mkdir()
     (OUT / "Run.lean").write_text("import V11TemporalSearch\ndef main := F0.V11.Search.mainT\n")
     rows = models()
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         controls = pool.submit(theorems, "V11TemporalControls", "F0.V11.TemporalControls")
         proved = [pool.submit(theorems, "V11TemporalTargets", "F0.V11.TemporalTargets"), pool.submit(soundness),
                   pool.submit(statement)]

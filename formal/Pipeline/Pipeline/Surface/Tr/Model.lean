@@ -37,9 +37,25 @@ def andsO {Φ} : List (Open Φ .bool) → Open Φ .bool
 def fieldS {Φ} (ts : List Ty) (j : Nat) (v : SOpen Φ) : SOpen Φ :=
   fun Γ => do Tm.field ts j (← (← v Γ).at (Front.tupTy ts) "a record")
 
-/-- The ranges a value of `check`'s type `c` must lie in (`Elab.tyOk`), as a predicate of `v`;
-`none` if there are none. `main` is the model's unit: `elab` reads a struct of a used file as
-opaque, and a range of a used file as `Int`. -/
+mutual
+/-- `c` with each `Nat` it mentions read as `Int`: the same layout and the same ranges. -/
+def natAsInt : CTy → CTy
+  | .nat => .int
+  | .option t => .option (natAsInt t)
+  | .set t => .set (natAsInt t)
+  | .seq t => .seq (natAsInt t)
+  | .map k v => .map (natAsInt k) (natAsInt v)
+  | .tuple ts => .tuple (natAsIntAll ts)
+  | c => c
+def natAsIntAll : List CTy → List CTy
+  | [] => []
+  | t :: ts => natAsInt t :: natAsIntAll ts
+end
+
+/-- The ranges a value of `check`'s type `c` must lie in, as a predicate of `v`; `none` if there
+are none. spock checks every one, whichever file declares the type, and a bound is read in the
+names of the file that wrote it (`trBound`). Nothing reads `main`, the model's unit: it stays so that
+the proofs that pass it are unchanged. -/
 def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (Open Φ .bool))
   | 0, _, _ => fuelErr
   | fuel + 1, c, v => do
@@ -52,8 +68,9 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
       | [] => pure none
       | ps => pure (some (andsO ps))
     -- `Nat` inside an option, a tuple or a collection: every value spock stores there crossed
-    -- the boundary part by part (`natMeet`), so the parts hold no negative; spock checks none.
-    if natNested c then return none
+    -- the boundary part by part (`natMeet`), so the parts hold no negative and need no check.
+    -- Their ranges still do.
+    if natNested c then return ← tyOk cx main fuel (natAsInt c) v
     match c with
     | .bool | .int => return none
     -- `Nat` (S4d): never negative.
@@ -101,9 +118,7 @@ def tyOk {Φ} (cx : Cx) (main : Nat) : Nat → CTy → SOpen Φ → E (Option (O
       if cx.st.opaqueTys.contains id then return none
       match cx.st.types[id]?, cx.st.typeUnits[id]? with
       | some { kind := .atoms _, .. }, _ | some { kind := .abstract, .. }, _ => return none
-      | some { kind := .struct fs, .. }, some u =>
-        if u != main then return none
-        fields (fs.map (·.ty))
+      | some { kind := .struct fs, .. }, some _ => fields (fs.map (·.ty))
       | some { kind := .variant cs, .. }, _ =>
         -- Per constructor, the ranges of its payload's fields.
         let pts ← cx.payloadTys c

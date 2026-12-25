@@ -20,6 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 prove = runpy.run_path(str(HERE / "prove.py"))
 weak = runpy.run_path(str(HERE / "weak.py"))
 VOUCHER = "voucher_transaction::cancel"
@@ -170,7 +172,7 @@ def main() -> None:
     paths["out"].mkdir(parents=True)
     rows = {prove["named"](r): r for r in prove["v11"]["table"](HERE / "targets.tsv")}
     lines = [unreachable(paths, rows[name], files, hint) for name, files, hint in weak["WEAK"]]
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(limited(4)) as pool:
         lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
     lines += [seat(paths, name, phase) for name, phase in SEATS]
     lines.append(unsafe(paths, rows[VOUCHER]))
