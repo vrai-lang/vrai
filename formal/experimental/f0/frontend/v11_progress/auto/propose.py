@@ -7,7 +7,8 @@ The arguments are those of ../check.py, and PATH is from the root of the reposit
 and the name of the model, and on the numbers of policy.py.
 
 1. **Read.** `progresshint request` says what the source asks: its fairness, the parts of its properties, and where its steps are.
-2. **Safety.** The certificate for the declared invariants, as they are. Nothing is added to them.
+2. **Safety.** The certificate for the declared invariants, as they are. If there is none and `proposed.py` runs this, the invariants
+   and the split of the state come from the proposer of ../../v11_sym/auto. Otherwise nothing is added to them.
 3. **Measures.** For each part that something comes true later, the first of these guesses that the writer can close. The
    region is the whole invariant. The rank is zero and then each of `terms.ranks`, and for each rank the helper is each clause.
 4. **Prove.** The kernel checks the `Full` claim, and the audits decide, as in ../check.py.
@@ -39,6 +40,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "v11_sym/synthesis")]
 from limits import Budget, Done, Exhausted, Watch  # noqa: E402
 from policy import DIGEST, POLICY, Policy  # noqa: E402
+from proposer import Proposer  # noqa: E402
 from syntax import Node, Syntax, inside  # noqa: E402
 from terms import ranks  # noqa: E402
 
@@ -46,6 +48,7 @@ check = runpy.run_path(str(HERE.parent / "check.py"))
 prove, Progress = check["prove"], check["Progress"]
 FIELDS = ("entry", "model", "outcome", "blame", "invariant", "region", "rank", "helper", "guesses", "hint_cpu_s", "search_cpu_s", "proof_cpu_s",
           "peak_mb", "policy", "detail")
+MORE = (*FIELDS, "proposer", "origins", "propose_cpu_s")  # of a run that may ask the proposer
 PLACE = re.compile(r"(entry|rest|near|fall|duty)(\d+)x(\d+)")
 
 
@@ -73,10 +76,12 @@ class Guess:
 class Auto(Progress):
     """A request in the place of a row of ../targets.tsv. `name` is only the name of a directory."""
 
-    def __init__(self, request: Request, name: str, paths: dict[str, Path], policy: Policy = POLICY) -> None:
+    def __init__(self, request: Request, name: str, paths: dict[str, Path], policy: Policy = POLICY,
+                 proposer: Proposer | None = None) -> None:
         super().__init__(dict(entry=f"{name}.spock", adds="-", model=request.model, exclusions="-", constraints="-", states="-", hint="-",
                               options=" ".join(policy.options()), each=str(policy.each), proposal="-", functions="-"), paths)
-        self.request, self.policy = request, policy
+        self.request, self.policy, self.proposer = request, policy, proposer
+        self.base, self.base_model = request.graph, request.model  # what the ranks are added to
         self.tried: Counter[str] = Counter()
         self.guesses = 0
         self.asks: dict[str, Any] = {}
@@ -105,17 +110,44 @@ class Auto(Progress):
         self.record["invariant"] = "missing"
         self.later = [d for d in asks["asked"]["duties"] if d["later"]]
         self.asks = asks
+        try:
+            self.safe()
+            self.record["invariant"] = "declared"
+        except Open as e:
+            if self.proposer is None or e.blame != "safety":
+                raise
+            self.strengthen(self.proposer)
+            self.safe()
+            self.record["invariant"] = "guessed"
+        self.search()
+        self.adopt()
+
+    def safe(self) -> None:
+        """The certificate that the invariants of `base` are kept."""
         self.source([None] * len(self.later))
         budget = Budget(self.policy.safety, self.policy.memory)
-        done = self.ask(budget, "writer", "graph.json", self.request.model, "hint.json", self.request.model, "cert.json",
+        done = self.ask(budget, "writer", "graph.json", self.request.model, "hint.json", self.base_model, "cert.json",
                         *self.row["options"].split(), most=self.policy.safety)
         self.record["hint_cpu_s"] = f"{budget.cpu:.1f}"
         if done.code:
             said = self.failure("cert.json.failure") or done.said.strip()[-300:]
             raise Open("reader" if "no skeleton" in said else "safety", f"stopped by {done.killed}" if done.killed else said)
-        self.record["invariant"] = "declared"
-        self.search()
-        self.adopt()
+
+    def strengthen(self, proposer: Proposer) -> None:
+        """Take the invariants of the proposer and its split of the state. It has to cover the step properties, as the claim does."""
+        try:
+            answer = proposer.ask(self.request.graph, self.request.model, self.dir / "proposer")
+        except (RuntimeError, subprocess.SubprocessError) as e:
+            raise Open("writer", str(e)) from e
+        said = answer.receipt
+        self.record.update(proposer=said["policy"], origins=said.get("origins", "-"), propose_cpu_s=said.get("discovery_cpu_s", "-"))
+        if answer.proposal is None:
+            raise Open("safety", f"the proposer: {said['outcome']}, {said['kind']}, {said['detail']}")
+        options = answer.proposal["options"]
+        if self.asks["steps"] is not None and f"edges={self.asks['steps']}" not in options:
+            raise Open("safety", "the proposer leaves out the step properties")
+        self.row["options"] = " ".join(options)
+        self.base, self.base_model = json.dumps(answer.proposal["hint_graph"]).encode(), answer.proposal["hint"]
 
     def read(self) -> dict[str, Any]:
         done = self.ask(Budget(self.policy.guess, self.policy.memory), "progress_writer", "request", "graph.json", self.request.model,
@@ -143,9 +175,9 @@ class Auto(Progress):
     # Guesses
 
     def source(self, ranks_: list[Node | None]) -> list[str]:
-        """The request's graph with one more function for each measure, and their names. There are always as many, because the
+        """The base graph with one more function for each measure, and their names. There are always as many, because the
         places of the predicates in both certificates count every function. Nothing that was in the graph changes."""
-        s, graph = Syntax(), json.loads(self.request.graph)
+        s, graph = Syntax(), json.loads(self.base)
         used = {e["text"] for e in inside(graph) if isinstance(e.get("text"), str)}
         free = (n for i in range(len(used) + len(ranks_)) if (n := f"rank_{i}") not in used)
         named = [(next(free), r) for r in ranks_]
@@ -165,7 +197,7 @@ class Auto(Progress):
         """What the writer cannot close with these measures, or nothing if it wrote every certificate."""
         self.proposal(measures)
         (self.dir / "progress.json.failure").unlink(missing_ok=True)  # a writer that was killed may have left one
-        done = self.ask(budget, "progress_writer", "graph.json", self.request.model, "hint.json", self.request.model, "cert.json",
+        done = self.ask(budget, "progress_writer", "graph.json", self.request.model, "hint.json", self.base_model, "cert.json",
                         "proposal.json", "progress.json", *self.row["options"].split(), most=self.policy.guess)
         if not done.code:
             return None
@@ -257,7 +289,7 @@ class Auto(Progress):
         except Open as e:
             self.record.update(outcome="open", blame=e.blame, detail=e.detail)
         self.record["peak_mb"] = f"{self.peak:.0f}"
-        return {k: self.record.get(k, "-") for k in FIELDS}
+        return {k: self.record.get(k, "-") for k in (FIELDS if self.proposer is None else MORE)}
 
 
 def graph_of(entry: str, dump: Path) -> bytes:
@@ -271,11 +303,11 @@ def eligible() -> list[str]:
     return [f"{r['entry']}::{r['model']}" for r in check["v11"]["table"](HERE.parent / "requests.tsv") if r["standing"] == "ready"]
 
 
-def measured(asked: str, paths: dict[str, Path]) -> dict[str, object]:
+def measured(asked: str, paths: dict[str, Path], proposer: Proposer | None = None) -> dict[str, object]:
     """One row. A source that cannot be read is an open one, and does not stop the others."""
     entry, _, model = asked.partition("::")
     try:
-        run = Auto(Request(graph_of(entry, paths["dump"]), model), Path(entry).stem, paths)
+        run = Auto(Request(graph_of(entry, paths["dump"]), model), Path(entry).stem, paths, proposer=proposer)
     except (Open, ValueError, OSError, subprocess.SubprocessError) as e:
         detail = e.detail if isinstance(e, Open) else f"{type(e).__name__}: {e}"
         return {**dict.fromkeys(FIELDS, "-"), "entry": entry, "model": model, "outcome": "open", "blame": "reader",

@@ -26,6 +26,11 @@ check-controls build out lean dump writer:
 auto build out lean dump writer *requests:
     python3 -B auto/propose.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{requests}}
 
+# The same for the requests that auto/proposed.py names, with invariants from the frozen proposer of ../v11_sym/auto. For hosted runs:
+# it checks another commit out and compiles that commit's programs.
+proposed build out lean dump writer:
+    python3 -B auto/proposed.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
 # Win the models of auto/controls/ that hold. Those that are broken in one place must give the same policy nothing.
 auto-controls build out lean dump writer:
     python3 -B auto/controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"

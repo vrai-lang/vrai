@@ -68,6 +68,27 @@ Every number is in `policy.py`, the same for each request, and `DIGEST` binds th
 
 No state is listed or sampled. `propose.py` says what each `blame` means.
 
+## With invariants from the proposer
+
+Safety stops most requests before a rank is looked for. `proposed.py` is the same search, but where the declared invariants are not enough it
+asks the proposer of `v11_sym/auto` (#721), unchanged, at the commit `cdcbc7d37` where it was frozen. That gives invariants and a split of
+the state, and the ranks are looked for with those. The step properties have to be covered, as before.
+
+A blind evaluation of the proposer is running. Until it is over, this runs only on `coffee_can`, `ddmin` and `binary_search`, whose sources the
+proposer had seen before it was frozen. Each result here is **development evidence** and none is a clean one.
+
+**The proposer alone** ([hosted](https://github.com/vrai-lang/vrai/actions/runs/51778507734), policy `f28a1b87135e5e89`):
+
+| Requests | Outcome | Scope | Why |
+|---|---|---|---|
+| `coffee_can` (3) | safe | projected: without fairness and properties. The step properties are covered | two invariants from the init rule: at least 1 bean and at most `MAX_BEAN_COUNT` |
+| `ddmin` (4) | open | | one call of the writer reached its 60 CPU s. It has the endless loop described under Next, also with the split of the proposer |
+| `binary_search::five_values` | open | | the start does not fit the cells of the state |
+
+**Expected of the search with it**, written before its first hosted run: 0 of 8. In `coffee_can` the first property should get a rank, and the
+second should not. It says which color the last bean has if the number of white beans is even, and which if it is odd. The region is the
+whole invariant, so it also has the states of the other case, where the goal never comes. That needs a smaller region and no other rank.
+
 ## Controls
 
 `controls.py` has two models that the policy must win, and breaks each in three places: no fairness, fairness only of an action that
@@ -85,7 +106,12 @@ attempt left says nothing about the next one. A duty that had its measure and fa
 ```
 just auto BUILD OUT LEAN DUMP WRITER [PATH.spock::model ...]
 just auto-controls BUILD OUT LEAN DUMP WRITER
+just proposed BUILD OUT LEAN DUMP WRITER
 ```
+
+`proposed.py` starts with controls of its own on `controls/short.spock`, whose declared invariants are not enough. It is open without the
+proposer and won with it. Without fairness it is not, and the kernel proves that the source has no claim. A proposal with a bound that a
+start breaks gets no proof.
 
 These run in `..`. Hosted they are the suites `progress_auto`, which measures and passes if it ran, and `progress_auto_controls`.
 
