@@ -6,6 +6,29 @@ kernel check it and the audits pass.
 
 This says nothing yet about how many models it covers. That is for a holdout that this lane has not seen.
 
+## First look: 1 of 12
+
+The conversion panel is 12 requests that finite checking already verifies, chosen by a fixed rule and not by this lane. At
+`936d9b3ae`, policy `ed37591285515696`, before any rule here was made with the panel in view, **1 of 12 was proved Full**
+([hosted run](https://github.com/vrai-lang/vrai/actions/runs/51756816767)). This is the only clean measurement on the panel. Since
+then its failures have been read and rules were added because of them, so it is a development set. A later score on it is no
+evidence of generality and has to stand next to this one.
+
+| Request | Result | Why it stayed open |
+|---|---|---|
+| `history_idioms::revise_ready_step` | Full | |
+| `lost_update::one_proc` | open | no bound for an integer: a step from an unreachable state overflows |
+| `increment_locked::two_threads` | open | the same |
+| `pcr_stages::five` | open | the same |
+| `pcr_product::five` | open | the same |
+| `two_phase::three_rms` | open | 120 CPU s used up. Its constructors have named arguments, which the clauses could not say |
+| `ddmin::ddmin_dual_minimal` | open | one call of the writer reached its 60 CPU s |
+| `token_bucket_rational::bounded_bucket` | open | a part of the state has more than 128 values and no term |
+| `seat_reservations::first_booking_wins` | open | the state after a booking does not fit the skeleton |
+| `keyed_log::tail` | open | the v1.1 loader: unresolved model entry |
+| `init_order::m` | open | the v1.1 loader: unresolved model entry |
+| `token_ring::lossy` | open | the v1.1 loader: unsupported declaration |
+
 ## What it does
 
 1. **Read** (`Request.lean`). What the claim can cover, the shape of the state, and a bounded sample of states that runs reach.
