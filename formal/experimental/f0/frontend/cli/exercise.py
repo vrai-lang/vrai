@@ -2257,7 +2257,7 @@ print(json.dumps(result))
         assert "confined" not in free and [e["open"] for e in free["temporal"]["properties"]] == [False], free
         # One change to the source, under another name, and the answer is another one. Within a wider constraint the move is
         # taken, so the fair behavior goes on. Where the excluded state is not known, the exit breaks the invariant.
-        wider = ("constraints = [State::zero];", "constraints = [State::known];")
+        wider = ("constraints = [State::zero];", "constraints = [State::known];\n    deadlock = false;")
         strict = ("fn known(self) -> Bool { self.x < 10 }", "fn known(self) -> Bool { self.x < 1 }")
         for name, model, edit, status, asks in [
                 ("wider", "unfair", wider, full, [live]), ("wider", "unfair_state", wider, full, [state]),
