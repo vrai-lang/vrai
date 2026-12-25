@@ -414,6 +414,8 @@ def landing (c : Context) (h : Hint) (from_ : Option Sv) (x : Ctx) (s : Sv) (l :
   let harmless := fun range invs => do inside c x s range; whys x s (native c.base.invariants) invs
   match from_, l with
   | none, .keep ls cells ps => keep ls cells ps
+  -- The kernel looks once at what the reasons share. Here each reason is taken in full, as in `keep`.
+  | none, .rest ls cells _ ps => keep ls cells ps
   | _, .drop before last range invs => outside x s last (c.filters.map (·.pred)) before; harmless range invs
   | some a, .cross ls ts cells ps =>
     keep ls cells ps
