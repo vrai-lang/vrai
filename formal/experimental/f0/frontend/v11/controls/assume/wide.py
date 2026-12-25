@@ -29,7 +29,7 @@ LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT  # noqa: E402
 
-MEMORY, JOBS = 6000, 12
+MEMORY, JOBS = 8000, 12
 
 
 @dataclass(frozen=True)

@@ -23,7 +23,7 @@ LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from pins import ROOT, owned  # noqa: E402
 
-LEANFLAGS = ["-j1", "-M6000", "-s262144"]
+LEANFLAGS = ["-j1", "-M8000", "-s262144"]
 PROOFS = ["V11Float", "V11FloatRound", "V11FloatWider", "V11FloatLiteral", "V11FloatCodec", "V11FloatOps", "V11FloatOrder",
           "V11FloatVectors", "V11FloatOpVectors", "V11FloatOcp"]
 MODULES = [*PROOFS, "V11FloatWire"]

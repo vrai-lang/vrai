@@ -599,7 +599,7 @@ def safe_name(text: str) -> str:
 def lean(d: Path, name: str, text: str, seconds: int = 900) -> tuple[int, str]:
     """A timeout stops the run and is never a refusal. The limit leaves room for a busy host."""
     (d / f"{name}.lean").write_text(text)
-    r = subprocess.run([LEAN, "-j1", "-M6000", "-s262144", "-DwarningAsError=true", "-o",
+    r = subprocess.run([LEAN, "-j1", "-M8000", "-s262144", "-DwarningAsError=true", "-o",
                         f"{name}.olean", f"{name}.lean"], cwd=d, capture_output=True, text=True,
                        timeout=seconds, env=dict(os.environ, LEAN_PATH=f"{d}:{BUILD / 'lib'}"))
     (d / f"{name}.log").write_text(r.stdout + r.stderr)

@@ -37,7 +37,7 @@ OPEN_SHARDS = 4  # for a target of open.tsv, which has no figure in the ledger
 # What a hosted result must share with the ledger, and what is only shown when it differs.
 CLAIMED = ("outcome", "scope", "exclusions", "constraints", "states", "audit_roots")
 SHAPE = ("cells", "facts", "predicates", "parts", "cert_kb", "detail")
-LIMIT_MB = 2000
+LIMIT_MB = prove["MEMORY"]  # Lean stops a process here, so one that got this far had no room left
 
 
 def ident(name: str) -> str:

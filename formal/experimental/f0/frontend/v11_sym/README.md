@@ -294,7 +294,7 @@ It is not part of Gate and blocks no merge. A push to `main` that changes the pr
 concurrent jobs, and a push run up to 8.
 
 The run's summary holds each target to `results.tsv` and fails on a different claim, a missing result or a process
-of 2,000 MB. A run does not change `results.tsv`. Artifacts: `f0-summary` (the table and the joined results) and
+of 8,000 MB. A run does not change `results.tsv`. Artifacts: `f0-summary` (the table and the joined results) and
 one `f0-result-<file>_<model>` or `f0-result-<suite>` with the logs, `stages.tsv`, the audit output
 (`ProofAudit.log`), the commit and the runner. CPU seconds are those of hosted threads and are not comparable with
 a run on another machine.
@@ -302,6 +302,10 @@ a run on another machine.
 A heavy target is cut into jobs (`hosted.py`), with about the same weight of the certificate in each share. Its
 assembly imports the `.olean` files of the other jobs of the same run, which Lean does not check again. If a group
 reaches the memory limit in its job, that job checks its pieces alone and the assembly takes those. Hosted runs use no receipts.
+
+One Lean process may use 8,000 MB. Of the processes that one script starts, only as many run at once as fit in the
+memory of the machine at that cap (`slots.py`), whatever `JOBS` says. A runner has 16 GB, so its job checks one at a
+time.
 
 ## Commands
 

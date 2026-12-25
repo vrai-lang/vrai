@@ -55,7 +55,7 @@ receipts:
     python3 -B -m unittest -v test_receipts.py
 
 # Prove and audit every model of targets.tsv, one after the other. Writes OUT/results.tsv.
-# JOBS=n checks n pieces of a model at a time.
+# JOBS=n checks n pieces of a model at a time, or as many as fit in memory at the cap (slots.py).
 prove build out lean dump writer:
     python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
 
