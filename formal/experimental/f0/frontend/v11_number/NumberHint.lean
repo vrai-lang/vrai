@@ -117,7 +117,7 @@ def main (args : List String) : IO UInt32 := do
   let (some lo, some hi) := (lo.toInt?, hi.toInt?) | throw (.userError "the domain is two integers")
   unless domainOk lo hi do throw (.userError s!"no literal can be each number from {lo} to {hi}")
   let g ← readGraph graph
-  let some o := ownerOf g model x | throw (.userError s!"model {model} gives {x} no value")
+  let some o := ownerOf g model x | throw (.userError s!"model {model} gives {x} no value, or its name is in two files")
   let [.mk _ place] := values g o x | throw (.userError s!"model {o} gives {x} more than one value")
   let g := withNumber g o x marker
   let l := ← ofExcept (do (← partsOf g model).lifted x)

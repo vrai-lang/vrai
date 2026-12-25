@@ -399,7 +399,7 @@ def readGraph (path : String) : IO Graph := do
 elab "number_read " p:ident path:str model:str const:str : command => liftTermElabM do
   let (m, x) := (model.getString, const.getString)
   let g ← readGraph path.getString
-  let some o := ownerOf g m x | throwError "model {m} gives {x} no value"
+  let some o := ownerOf g m x | throwError "model {m} gives {x} no value, or its name is in two files"
   let [v] := values g o x | throwError "model {o} gives {x} more than one value"
   let ns := p.getId
   let new ← orThrow (partsOf (withNumber g o x marker) m)

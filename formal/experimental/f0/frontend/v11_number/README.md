@@ -54,6 +54,7 @@ Each of these ends as `open` or as an error, and nothing is proved:
 - a model that computes with the constant alone, such as `3 * T` or `N - 1`: the reader folds it, so the program changes its shape;
 - a type or a range of a binder with the constant as a bound, such as `0..=N` or `any i in 1..=N`;
 - state and step constraints, temporal properties and refinement;
+- a model whose name, or that of a model it extends, is also the name of a model in an imported file;
 - a constant with a value outside the model, more than one constant that varies, numbers below 0;
 - an invariant that is not inductive for all of the numbers. None is searched for;
 - failures whose trace has another length for other numbers, such as those of `open_door` for 1 and 2 together. Ask for them one by one.
@@ -63,8 +64,8 @@ Each of these ends as `open` or as an error, and nothing is proved:
 `just build BUILD LEAN`, then `just check BUILD OUT LEAN DUMP`. It proves every row of `targets.tsv`, allows Lean's three standard axioms and
 no other, and then has these refused:
 
-- by the search: domains with a value that fails, that deadlocks or that no literal has; a false invariant, one that is not inductive, and
-  sources without a guard;
+- by the search: domains with a value that fails, that deadlocks or that no literal has; a false invariant, one that is not inductive,
+  sources without a guard, and a model name that an imported file has too;
 - by the kernel: a good certificate for another source, another model or a wider domain.
 
 `just replay BUILD OUT LEAN DUMP SPOCK` also has the engine check the failing models at several of the numbers, and compares its trace with that of the

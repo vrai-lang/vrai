@@ -212,6 +212,24 @@ LOST = Request(STOCK, "lost_unit", "STOCK", 1, TOP)
 TICKETS = Request(MUSEUM, "ticketed_entry", "CAPACITY", 1, TOP)
 
 
+TWIN = """const STOCK: Int;
+
+struct Twin { left: Int }
+
+impl Twin {
+    action init() -> Twin { Twin { left: STOCK } }
+    action next(self) -> Twin { self }
+}
+
+model lost_unit {
+    const STOCK = 2;
+    init = Twin::init;
+    next = Twin::next;
+    deadlock = false;
+}
+"""
+
+
 def changed(lab: Lab, name: str, request: Request, old: str, new: str) -> Request:
     text = (ROOT / request.source).read_text()
     need(text.count(old) == 1, f"{name}: the source has moved")
@@ -233,8 +251,15 @@ def controls(lab: Lab) -> None:
             "a removed guard on free": ("Free", WHOLE, "require self.free > 0;\n", "\n"),
             "a removed guard on held": ("Held", WHOLE, "require self.held > 0;\n", "\n"),
             "a removed capacity guard": ("Door", TICKETS, "require !CHECK_CAPACITY || self.inside.len() < CAPACITY;\n", "\n")}
+    # A model of an imported file with the same name also gives STOCK a value. The number in the claim could then be that one, and
+    # `lost_unit` here would have its 2 for every number.
+    (lab.out / "twin_ledger.spock").write_text(TWIN)
+    twin = changed(lab, "Twin", LOST, "    expect = invariant(State::conservation);\n", "")
+    text = (lab.out / "Twin.spock").read_text()
+    (lab.out / "Twin.spock").write_text(text.replace("struct State {", "use twin_ledger { const STOCK = STOCK; }\n\nstruct State {"))
     requests = [(what, f"wide{i}", r) for i, (what, r) in enumerate(wide.items())]
     requests += [(what, name, changed(lab, name, r, old, new)) for what, (name, r, old, new) in weak.items()]
+    requests.append(("a name that an imported file also has", "twin", twin))
     for what, name, request in requests:
         result = lab.attempt(name, request)
         need(result.outcome == "open", f"{what}: {result.outcome}")

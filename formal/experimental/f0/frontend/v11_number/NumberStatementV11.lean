@@ -36,11 +36,12 @@ def values (g : Graph) (o x : String) : List Expr :=
     | .const c v _ => if c.text == x then some v else none
     | _ => none
 
-/-- The model that gives `x` its value in `m`: `m` itself, or the nearest one that it extends. -/
+/-- The model that gives `x` its value in `m`: `m` itself, or the nearest one that it extends. There is none if two files have a
+model of that name, since the number could then be the one of the other. -/
 def owner (g : Graph) (x : String) : Nat → String → Option String
   | 0, _ => none
-  | n + 1, m => if !(values g m x).isEmpty then some m else match models g m with
-    | [y] => y.base.bind fun b => owner g x n b.text
+  | n + 1, m => match models g m with
+    | [y] => if !(values g m x).isEmpty then some m else y.base.bind fun b => owner g x n b.text
     | _ => none
 
 def ownerOf (g : Graph) (m x : String) : Option String := owner g x (g.models.length + 1) m
