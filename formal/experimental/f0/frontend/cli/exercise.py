@@ -337,6 +337,26 @@ class Exercise:
             assert (alone.get("failure"), alone.get("states")) == (found.get("failure"), states), (alone, found)
             assert found.get("states") == states, found
 
+        # The place is that of the source also where the statement reads a composed model: one with handlers, and one
+        # of a source that imports, where a model takes the setting from the one that it extends.
+        (home / "omitted").mkdir(exist_ok=True)
+
+        def expecting(source: str, after: str) -> str:
+            text = (ROOT / source).read_text()
+            assert text.count(after) == 1, (source, after)
+            name = f"omitted/{Path(source).name}"
+            self.place(name, text.replace(after, after + "    expect = ok;\n"))
+            return name
+
+        mail = expecting(MAIL, "model hg {\n")
+        ring = expecting(RING, "model bag {\n")
+        self.place("omitted/ring_spec.spock", (ROOT / RING).with_name("ring_spec.spock").read_text())
+        for source, model in [(mail, "hg"), (ring, "bag"), (ring, "fifo")]:
+            found = run(source, model, "verified-projected", CONSENT, cwd=home)
+            print("omitted at", model, found["scope"], found["omissions"], flush=True)
+            [one] = found["omissions"]
+            assert one["setting"] == ["expect", 0] and found["scope"]["omitted"] == [one["setting"]], found
+
         # Every other value, a second setting and every other unread setting are refused, by Lean as well as by the
         # engine that is asked first.
         for name, settings in [("call", "expect = ok(State::within);"), ("other-word", "expect = nonsense;"),
