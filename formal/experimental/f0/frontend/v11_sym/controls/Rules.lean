@@ -68,7 +68,7 @@ def many (n : Nat) : List V := (List.range n).map fun i => .int (Int.ofNat i)
 /-- The pattern hides cell 0 and shows cell 1. Function 0 reads the first field of a pair. -/
 def fields : Tables := fun _ => ⟨[.op (.rel .gt) [.op (.proj 0) [.var 0], int 0]], [], []⟩
 def frame (a b : Dom) : Frame := ⟨.model, 0, [a, b], .con 0 [.cell 0, .cell 1],
-  .move (.split 0) [.leaf (), .leaf (), .leaf ()], []⟩
+  .move (.split 0) [.leaf (), .leaf (), .leaf ()], [], false⟩
 def shown : Frame := frame ints .any
 def pair (a b : Sv) : Sv := .con 0 [a, b]
 

@@ -41,7 +41,8 @@ echo '{{"model":"m","outcome":{{"kind":"ok"}},"seconds":1,"distinct":1,"depth":1
             path.chmod(0o700)
 
     def test_perf_alternates_pairs_after_warmup(self):
-        args = Namespace(workers=[1], repeats=3, warmup=True, timeout=5, answer_keys=perf.ANSWER_KEYS)
+        args = Namespace(workers=[1], repeats=3, warmup=True, timeout=5, answer_keys=perf.ANSWER_KEYS,
+                         confirm=False)
         engines = [perf.parse_engine(f"{Path(b).name}={b}") for b in self.binaries]
         perf.measure(args, engines, [dict(name="bench", model="m", spec="model.spock", args=[])])
         self.assertEqual(self.log.read_text().splitlines(), ["base", "head"] * 2 +

@@ -4,6 +4,8 @@ import contextlib
 import csv
 import io
 import json
+import os
+import runpy
 import sys
 import tempfile
 import threading
@@ -179,6 +181,24 @@ class Slots(unittest.TestCase):
         self.assertEqual(slots.fitting(7_900), 1)  # smaller than the cap: one, not none
         self.assertEqual(slots.fitting(65_536), 8)
         self.assertEqual(hosted.prove["MEMORY"], slots.MEMORY)
+
+    def test_a_shared_machine_runs_at_most_four_and_a_runner_what_fits(self) -> None:
+        def processes(physical_mb: int, environ: dict[str, str]) -> int:
+            """What `slots.LEAN` lets run at once on a machine of that size."""
+            sizes = {"SC_PAGE_SIZE": 1 << 20, "SC_PHYS_PAGES": physical_mb}
+            with mock.patch.dict(os.environ, environ, clear=True), mock.patch("os.sysconf", sizes.__getitem__):
+                lean = runpy.run_path(slots.__file__)["LEAN"]
+            count = 0
+            while lean.acquire(blocking=False):
+                count += 1
+            return count
+
+        github = {"GITHUB_ACTIONS": "true"}
+        self.assertEqual(processes(131_072, {}), 4)  # 16 would fit, and be the whole machine
+        self.assertEqual(processes(24_000, {}), 3)
+        self.assertEqual(processes(131_072, github), 16)
+        for environ in ({}, github):
+            self.assertEqual(processes(15_989, environ), 1)
 
     def test_both_ways_to_start_lean_share_the_slots(self) -> None:
         with tempfile.TemporaryDirectory() as holder, mock.patch.object(slots, "LEAN", threading.BoundedSemaphore(1)):
