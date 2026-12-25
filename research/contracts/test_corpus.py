@@ -84,6 +84,19 @@ class CorpusTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "at least"):
             core_identities("".join([*short, other]))
 
+    def test_the_census_refuses_a_repeated_row(self):
+        census = Path(__file__).parents[2].joinpath("ci/props_expected.txt").read_text()
+        models = [row for row in census.splitlines(keepends=True) if row.split(" | ")[1:2] == ["model"]]
+        for added in (True, False):
+            row = next(row for row in models if (row.split(" | ")[0] in EXTRA) is added)
+            with self.subTest(added=added), self.assertRaisesRegex(ValueError, "repeats"):
+                core_identities(census + row)
+
+    def test_only_the_second_field_makes_a_row_a_model(self):
+        census = Path(__file__).parents[2].joinpath("ci/props_expected.txt").read_text()
+        other = "fake.spock fake | invariant x | refused | model | tail\n"
+        self.assertEqual(core_identities(census + other), core_identities(census))
+
     def test_identity_substitution_and_duplication(self):
         for got in (["a", "a"], ["a", "c"], ["a"], ["a", "b", "c"]):
             with self.subTest(got=got), self.assertRaises(ValueError):
