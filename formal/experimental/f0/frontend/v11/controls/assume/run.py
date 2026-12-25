@@ -5,13 +5,13 @@
 BUILD is a build of this lane (`just build`), and OUT must not exist yet. The run
 
 - searches every model of assume.spock, linked.spock and unbounded.spock and the cheap targets of the corpus, and
-  compares the result with MODELS and TARGETS. It does so for the evaluator with its budgets, and for what the
-  source means where a range and `maps` have none (MEANT). With SPOCK it compares the Rust engine as well. That is
+  compares the result with MODELS and TARGETS. It does so for `eval`, and for `evalU`, which has no limit for a range
+  and `maps`. With SPOCK it compares the Rust engine as well. That is
   observed evidence and never a verdict;
 - compiles the modules of MODULES beside freshly exported graphs, and audits every theorem;
 - changes one place in a source, and proves that the changed model has no result, or the other result it has then,
   and that the old model is not what the changed source reads as;
-- does the same to the two corpus models that are past the budget (PAST);
+- does the same to the two corpus models with large sets (PAST);
 - checks that the statement rests on no evidence checker, and that this check notices one.
 
 wide.py proves the corpus models that take longer.
@@ -45,9 +45,10 @@ MODELS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("assume", "false_twice"): ("false 1", None), ("assume", "fault_first"): ("fault 0", None),
     ("assume", "fault_second"): ("fault 1", None), ("assume", "fault_overflow"): ("fault 0", None),
     ("assume", "fault_choose"): ("fault 2", None), ("assume", "fault_key"): ("fault 0", None),
-    # The engine has no such budget.
-    ("assume", "past_budget"): ("gap 1", "false"), ("assume", "past_range"): ("gap 0", "checked"),
-    ("assume", "false_before_budget"): ("false 0", None), ("assume", "derived"): ("false 0", None),
+    ("assume", "past_budget"): ("false 2", None), ("assume", "past_range"): ("checked", None),
+    # Past the engine's own limit it has an error.
+    ("assume", "past_limit"): ("gap 1", "fault"),
+    ("assume", "false_before_limit"): ("false 0", None), ("assume", "derived"): ("false 0", None),
     ("assume", "derived_list"): ("false 0", None), ("assume", "single"): ("checked", None),
     ("assume", "quantified"): ("checked", None), ("assume", "expects_ok"): ("checked", None),
     ("assume", "expects_false"): ("false 1", None),
@@ -55,26 +56,22 @@ MODELS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("assume", "with_states"): ("refused no states for init", "checked"),
     ("linked", "across"): ("checked", None), ("linked", "across_false"): ("false 2", None),
 }
-# Models of unbounded.spock: what the evaluator says, and what they mean. The engine must say the second.
 UNBOUNDED = {
-    "doubles": ("gap 1", "checked"), "short": ("gap 1", "checked"), "last_false": ("gap 1", "false 1"),
-    "open_end": ("gap 0", "checked"), "last_overflows": ("gap 1", "fault 1"), "last_divides": ("gap 0", "fault 0"),
-    "false_first": ("gap 0", "false 0"), "fault_first": ("gap 0", "fault 0"), "no_numbers": ("checked", "checked"),
-    "far": ("gap 0", "checked"), "far_overflows": ("gap 0", "fault 0"), "tables": ("gap 0", "checked"),
-    "tables_short": ("gap 0", "false 1"), "tables_last": ("gap 0", "fault 0"), "tables_first": ("gap 0", "fault 0"),
+    "doubles": "checked", "short": "checked", "last_false": "false 1", "open_end": "checked", "last_overflows": "fault 1",
+    "last_divides": "fault 0", "false_first": "false 0", "fault_first": "fault 0", "no_numbers": "checked",
+    "far": "checked", "far_overflows": "fault 0", "tables": "checked", "tables_short": "false 1",
+    "tables_last": "fault 0", "tables_first": "fault 0",
 }
-MODELS |= {("unbounded", m): (found, means.split()[0]) for m, (found, means) in UNBOUNDED.items()}
-# Nothing can list 2^62 numbers, so only the proofs of V11AssumeUnboundedControls are about what these mean.
+MODELS |= {("unbounded", m): (means, None) for m, means in UNBOUNDED.items()}
+# Nothing can list 2^62 numbers, so the proofs of V11AssumeUnboundedControls are about these. The engine refuses the range.
 UNLISTED = {("unbounded", "far"), ("unbounded", "far_overflows")}
+MODELS |= {k: (MODELS[k][0], "refused") for k in UNLISTED}
 TARGETS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("car_talk_puzzle", "model_1"): ("checked", None), ("simple_math", "seven_values"): ("checked", None),
-    ("car_talk_puzzle", "model_2"): ("gap 0", "checked"), ("sums_even", "mc"): ("gap 1", "checked"),
+    ("car_talk_puzzle", "model_2"): ("checked", None), ("sums_even", "mc"): ("checked", None),
 }
 # wide.py proves these three. The search takes long, so only the engine is asked here.
 PROVED_WIDE = [("stones", "forty_pounds"), ("transitive_closure", "up_to_three"), ("reachability_test", "all_graphs")]
-# What the source means, where the evaluator says something else. Subsets past the budget are a gap in both.
-MEANT = {("assume", "past_range"): "checked", ("car_talk_puzzle", "model_2"): "checked", ("sums_even", "mc"): "checked",
-         **{("unbounded", m): means for m, (_, means) in UNBOUNDED.items()}}
 MODULES = [("V11AssumeControls", "F0.V11.AssumeControls"), ("V11AssumeTargets", "F0.V11.AssumeTargets"),
            ("V11AssumeUnboundedControls", "F0.V11.AssumeUnbounded"), ("V11AssumeBreaks", "F0.V11.AssumeWide")]
 
@@ -156,8 +153,10 @@ SOURCES: list[Change] = [
     ("the atoms change", "assume", "checked", "assume",
      [("    type Color = {red, green};\n    const N = 4;\n    const LOW = 3;\n" + LIST,
        "    type Color = {red, green, blue};\n    const N = 4;\n    const LOW = 3;\n" + LIST)], "false 4", None),
-    ("the range passes the budget", "assume", "checked", "assume",
-     [("(0..4096).len() == 4096", "(0..4097).len() == 4097")], "gap 5", "checked"),
+    ("the range is longer", "assume", "checked", "assume",
+     [("(0..4096).len() == 4096", "(0..5000).len() == 5000")], "checked", None),
+    ("the longer range is one short", "assume", "checked", "assume",
+     [("(0..4096).len() == 4096", "(0..4999).len() == 5000")], "false 5", None),
     ("two entries change places", "assume", "false_third", "assume",
      [("[yes, also, no, yes]", "[yes, no, also, yes]")], "false 1", None),
     ("the false entry is gone", "assume", "false_third", "assume", [("[yes, also, no, yes]", "[yes, also, yes]")],
@@ -167,7 +166,7 @@ SOURCES: list[Change] = [
      [("const LIMIT = 3;", "const LIMIT = 12;")], "false 0", None),
 ]
 
-# Changes of the corpus models that are past the budget: name, file, model, replacements, and what the changed source
+# Changes of the corpus models with large sets: name, file, model, replacements, and what the changed source
 # means. The engine must say the same. For a range, the number at which it stops. For tables, whether the first one
 # decides, which is proved here. The other results for tables take as long as wide.py, and are observed only.
 Past = tuple[str, str, str, list[tuple[str, str]], str, int | None]
@@ -236,7 +235,7 @@ def export(d: Path, name: str, out: str, changed: str = "", edits: list[tuple[st
 
 def search(d: Path, graph: str, model: str, *flags: str) -> tuple[str, list[list[str]]]:
     """The result, as in MODELS, and what each assumption that was evaluated is: its occurrence, name and answer. With
-    the flag `meant` it is what the source means, as in MEANT."""
+    the flag `meant` it is by `evalU`."""
     r = subprocess.run([LEAN, "-j1", "--run", OUT / "Run.lean", graph, model, *flags], cwd=d, capture_output=True, text=True,
                        timeout=600, env=dict(os.environ, LEAN_PATH=str(BUILD / "lib")))
     lines = [x.split("\t") for x in (r.stdout + r.stderr).strip().splitlines()]
@@ -277,12 +276,10 @@ def models() -> list[Row]:
 
     def run(job: tuple[tuple[str, str], tuple[str, str | None]]) -> list[Row]:
         (name, model), (want, other) = job
-        kind, _ = search(d, f"{name}.json", model)
-        rows = [(f"{name}::{model}", "ok" if kind == want else "FAILED", kind)]
-        if (name, model) in UNLISTED:
-            return rows
-        means, _ = search(d, f"{name}.json", model, "meant")
-        rows.append((f"meant: {name}::{model}", "ok" if means == MEANT.get((name, model), want) else "FAILED", means))
+        rows = []
+        for label, flags in (("", []), ("meant: ", ["meant"])) if (name, model) not in UNLISTED else ():
+            kind, _ = search(d, f"{name}.json", model, *flags)
+            rows.append((f"{label}{name}::{model}", "ok" if kind == want else "FAILED", kind))
         if SPOCK:
             says = engine(d, name, model)
             rows.append((f"engine: {name}::{model}", "ok" if says == (other or want.split()[0]) else "FAILED", says))
@@ -433,14 +430,14 @@ def by_first_table() -> str:
     file = '"graph.json" "model_2" 2'
     columns = ", ".join(f"column% {file} {i}" for i in range(4))
     ints = lambda n: "[" + ", ".join(f".int {k}" for k in range(1, n + 1)) + "]"  # noqa: E731
-    return f"""def keep (t : V) : SourceSem.Res V := evalU context.prog 1014 [t] (keep% {file})
+    return f"""def keep (t : V) : SourceSem.Res V := evalU context.prog (budget - 10) [t] (keep% {file})
 theorem fault : sift keep [{columns}] [] = .fault :=
   sift_fault (sift_fault (sift_fault (sift_fault (f := keep) (rest := [])
     (done := (([] ++ [entry% {file} 0 0]) ++ [entry% {file} 1 0]) ++ [entry% {file} 2 0]) kernel_rfl%)))
-theorem breaks : evalU context.prog 1017 [] (.call 2 []) = .fault :=
+theorem breaks : evalU context.prog (budget - 7) [] (.call 2 []) = .fault :=
   (evalU_nullary rfl).trans (evalU_op_fault (collect_maps_fault (keys := {ints(4)}) (vals := {ints(15)})
     kernel_rfl% kernel_rfl% kernel_rfl% fault))
-theorem solutions : evalU context.prog 1020 [] (.call 5 []) = .fault :=
+theorem solutions : evalU context.prog (budget - 4) [] (.call 5 []) = .fault :=
   (evalU_nullary rfl).trans (evalU_op_fault (evalU_collect_fault breaks))
 theorem prints : evalU context.prog budget [] (.call 9 []) = .fault :=
   (evalU_nullary rfl).trans (evalU_op_fault (evalU_op_fault (evalU_collect_fault solutions)))

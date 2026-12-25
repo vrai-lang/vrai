@@ -20,7 +20,7 @@ from worker_limit import limited  # noqa: E402
 FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "bounds", "rationals", "valid",
          "types", "constant", "shared", "runtime", "constrained", "nat", "nat_constant", "ambiguous",
          "texts", "floats", "terminal", "omitted", "own_ok", "own_char", "linked",
-         "stepped", "own_rational", "driven", "queued", "nested"]
+         "stepped", "own_rational", "driven", "queued", "nested", "limits"]
 # What the engine must report for controls/step_props.spock: the kind, the property and the trace. The
 # search reads no step property, so V11StepControls.lean has the v1.1 side. The engine's trace of a
 # fault stops at the source of the step.
@@ -38,8 +38,11 @@ STEPS = {
     "bad_state": ("invariant", "below_four", [0, 1, 4]),
     "bad_outside": ("invariant", "below_four", [0, 1, 4]),
     "bad_source": ("invariant", "not_one", [0, 1]),
-    # v1.1 has a gap on these two, so it says nothing.
     "too_wide": ("ok", None, []), "wide_last": ("step_property", "never_four", [0, 1, 4]),
+    # v1.1 does not read this property.
+    "worded": ("ok", None, []), "worded_last": ("step_property", "never_four", [0, 1, 4]),
+    # Past the engine's limit it has an error, and v1.1 has a gap.
+    "too_many": ("error", None, [0]), "many_last": ("error", None, [0]),
 }
 RUN = """import V11Search
 def main (args : List String) : IO Unit := do
@@ -55,16 +58,23 @@ def ours(d: Path, name: str, models: list[str], build: Path, lean: Path, dump: P
     data = subprocess.run([dump, f"controls/{name}.spock"], cwd=HERE, capture_output=True, check=True).stdout
     (d / "graph.json").write_bytes(data)
     (d / "Run.lean").write_text(RUN)
-    r = subprocess.run([lean, "-j1", "--run", "Run.lean", "graph.json", *models], cwd=d, capture_output=True,
-                       text=True, timeout=100, env=dict(os.environ, LEAN_PATH=str(build / "lib")))
-    (d / "search.log").write_text(r.stdout + r.stderr)
-    found, model = {}, ""
-    for line in r.stdout.splitlines():
-        key, *rest = line.split("\t")
-        if key == "model":
-            model = rest[0]
-        else:
-            found[model] = [key, *rest]
+    found: dict[str, list[str]] = {}
+    # A model on which Lean itself stops, such as a recursion without an end, has no result. The next ones go on.
+    while left := models[len(found):]:
+        r = subprocess.run([lean, "-j1", "--run", "Run.lean", "graph.json", *left], cwd=d, capture_output=True,
+                           text=True, timeout=100, env=dict(os.environ, LEAN_PATH=str(build / "lib")))
+        with (d / "search.log").open("a") as log:
+            log.write(r.stdout + r.stderr)
+        begun = 0
+        for line in r.stdout.splitlines():
+            key, *rest = line.split("\t")
+            if key == "model":
+                model, begun = rest[0], begun + 1
+                found[model] = ["stopped"]
+            else:
+                found[model] = [key, *rest]
+        if not begun:
+            raise SystemExit(f"{name}: {r.stderr[:600]}")
     return found
 
 

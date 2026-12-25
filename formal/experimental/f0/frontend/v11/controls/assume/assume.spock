@@ -72,17 +72,22 @@ fn guarded() -> Bool {
     N == 4 || 1 / (N - 4) == 0
 }
 
-// 2^13 subsets, past the budget of 4096. The engine has no such budget.
+// 2^13 subsets.
 fn wide() -> Bool {
     (0..13).subsets().len() == 8192
 }
 
-// 4097 numbers, one past the budget.
+// More subsets than the engine goes over, or Lean.
+fn many() -> Bool {
+    (0..55).subsets().len() > 0
+}
+
+// 4097 numbers.
 fn long() -> Bool {
     (0..4097).len() == 4097
 }
 
-// 4096 numbers, all that the budget has.
+// 4096 numbers.
 fn longest() -> Bool {
     (0..4096).len() == 4096
 }
@@ -193,12 +198,19 @@ model past_range {
     assumptions = [long];
 }
 
-// The one that is false comes first, so the other is not evaluated.
-model false_before_budget {
+model past_limit {
     type Color = {red, green};
     const N = 4;
     const LOW = 3;
-    assumptions = [no, wide];
+    assumptions = [yes, many, no];
+}
+
+// The one that is false comes first, so the other is not evaluated.
+model false_before_limit {
+    type Color = {red, green};
+    const N = 4;
+    const LOW = 3;
+    assumptions = [no, many];
 }
 
 // V11AssumeControls.lean proves these two in pieces, as wide.py does for the corpus.
