@@ -208,7 +208,7 @@ class Exercise:
         inputs = check.stage(job, dict(graph=graph, model=model, consent=True, limit=4200, engine=engine,
                                        symbolic=symbolic))
         if propose:
-            check.compile_module(self.lean, self.lib, job, "Propose")
+            check.propose(self.lean, self.lib, job, inputs)
         return job, inputs
 
     def rejected(self, name: str, reason: str, step, *args) -> str:

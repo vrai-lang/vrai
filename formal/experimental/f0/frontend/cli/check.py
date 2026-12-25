@@ -1,17 +1,21 @@
 """Experimental source safety checks. Only model-independent Lean modules are cached."""
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import fcntl
 from graphlib import TopologicalSorter
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
+from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 SURFACE = HERE.parents[3] / "Surface"
@@ -54,9 +58,11 @@ SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
 
 # CPU seconds that one Lean process may use.
 LIBRARY_SECONDS, JOB_SECONDS = 45, 120
-# The same for a proposal with a symbolic hint, or for a model without states. The one searches for a certificate and
-# the other evaluates the assumptions, both in the interpreter.
+# The same for the writer of a symbolic certificate, which is a program of its own, and for a proposal about a model
+# without states, which evaluates the assumptions in the interpreter.
 WRITER_SECONDS = 1800
+# Megabytes that a process of a job may use. Lean enforces it, and the writer is measured.
+JOB_MEMORY = 8192
 # At most this many Lean processes at once, for the library and for parts of a search tree.
 WORKERS = min(4, os.cpu_count() or 1)
 # Slices and spans stay below 1 GB each, so more of them fit. This leaves some cores alone.
@@ -111,10 +117,47 @@ def schedule(deps: dict[str, set[str]], run: Callable[[str], None], workers: int
                 waiting.cancel()
 
 
+def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
+            env: dict[str, str]) -> tuple[int, dict[str, float]]:
+    """Run a process within CPU seconds, and elapsed ones that only stop it if it hangs. Its exit code and its cost."""
+    begin, late = monotonic(), threading.Event()
+    with log.open("wb") as out:
+        process = subprocess.Popen(["/bin/sh", "-c", 'ulimit -t "$0" && exec "$@"', str(seconds), *cmd], cwd=cwd, env=env,
+                                   stdout=out, stderr=subprocess.STDOUT)
+
+        def stop() -> None:
+            late.set()
+            process.kill()
+
+        timer = threading.Timer(timeout, stop)
+        timer.start()
+        try:
+            _, status, used = os.wait4(process.pid, 0)
+        except BaseException:
+            process.kill()
+            raise
+        finally:
+            timer.cancel()
+        code = process.returncode = os.waitstatus_to_exitcode(status)
+    cost = dict(cpu_s=used.ru_utime + used.ru_stime, wall_s=monotonic() - begin,
+                peak_mb=used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10))
+    if late.is_set() and code == -signal.SIGKILL:
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    if code == -signal.SIGXCPU:
+        raise subprocess.TimeoutExpired(cmd, seconds)
+    return code, cost
+
+
+def spend(job: Path, name: str, cost: dict[str, float]) -> None:
+    """Note what a process of a job used. Nothing that is concluded depends on it."""
+    with (job / "costs.jsonl").open("a") as log:
+        log.write(json.dumps(dict(process=name, **cost)) + "\n")
+
+
 def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | None = None) -> None:
     env = {"LEAN_PATH": str(lib) if job == lib else os.pathsep.join(map(str, (lib, job)))}
     # The library is checked in, so its needs are known. A model's are not.
-    memory = 4096 if job == lib else 8192
+    memory = 4096 if job == lib else JOB_MEMORY
     cmd = [lean, "-j1", "-s65536", f"-M{memory}", "-DwarningAsError=true", "-o", name + ".olean", name + ".lean"]
     # The budget is CPU time, so that a busy host changes no result. Elapsed time only stops a
     # process that hangs.
@@ -123,12 +166,9 @@ def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | No
     if job != lib:
         # The optional override can only reduce the time that a phase may take.
         timeout = min(timeout, max(1, int(os.getenv("SPOCK_SOURCE_TIMEOUT_MS", str(1000 * timeout)))) / 1000)
-    limited = ["/bin/sh", "-c", 'ulimit -t "$0" && exec "$@"', str(seconds), *cmd]
-    with (job / (name + ".log")).open("wb") as log:
-        code = subprocess.run(limited, cwd=job, env=env, timeout=timeout, stdout=log,
-                              stderr=subprocess.STDOUT).returncode
-    if code == -signal.SIGXCPU:
-        raise subprocess.TimeoutExpired(cmd, seconds)
+    code, cost = limited(cmd, seconds, timeout, job / (name + ".log"), job, env)
+    if job != lib:
+        spend(job, name, cost)
     if code:
         with (job / (name + ".log")).open("rb") as log:
             detail = log.read(8192)
@@ -156,6 +196,12 @@ def inventory(lib: Path, lean: Path) -> dict:
             "sources": sources}
 
 
+def imported(lib: Path, name: str) -> set[str]:
+    """The modules of the library that this one imports."""
+    text = (lib / (name + ".lean")).read_text()
+    return {m.replace(".", "/") for m in re.findall(r"^import (\S+)", text, re.M)} & SOURCES.keys()
+
+
 def build(lean: Path, lib: Path) -> None:
     for name, src in SOURCES.items():
         shutil.copyfile(src, lib / (name + ".lean"))
@@ -164,9 +210,7 @@ def build(lean: Path, lib: Path) -> None:
         (lib / (name + ".log")).unlink()
 
     # Lean itself rejects a missing import, so this scan only orders the work.
-    schedule({name: {m.replace(".", "/") for m in re.findall(
-        r"^import (\S+)", (lib / (name + ".lean")).read_text(), re.M)} & SOURCES.keys() for name in SOURCES},
-        one, WORKERS)
+    schedule({name: imported(lib, name) for name in SOURCES}, one, WORKERS)
 
 
 def library(lean: Path) -> Path:
@@ -187,6 +231,41 @@ def library(lean: Path) -> Path:
             or json.loads((cache / "seal.json").read_text()) != inventory(lib, lean)):
         raise Refusal("stale cache")
     return lib
+
+
+def writer(lean: Path, lib: Path) -> Path:
+    """The program that proposes symbolic certificates, compiled from the sealed library when a job first needs it.
+    It is in the cache of the library, so both go together. The seal detects a stale program, not a wrong one: the
+    kernel checks whatever it writes."""
+    cache = lib.parent
+    place = cache / "writer"
+    with (cache / "writer.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not place.exists():
+            modules, todo = set(), ["SymHint"]
+            while todo:
+                if (name := todo.pop()) not in modules:
+                    modules.add(name)
+                    todo.extend(imported(lib, name))
+            native = runpy.run_path(str(HERE.parent / "v11_sym/native.py"))
+            with tempfile.TemporaryDirectory(dir=cache) as tmp:
+                stage = Path(tmp) / "writer"
+                stage.mkdir()
+                try:
+                    program = native["link"](lib, lib, sorted(m.replace("/", ".") for m in modules), Path(tmp) / "objects",
+                                             lean, WORKERS)
+                except subprocess.CalledProcessError as error:
+                    raise Refusal("no certificate writer") from error
+                program.rename(stage / "symhint")
+                (stage / "seal.json").write_text(json.dumps(sealed(cache, stage)))
+                stage.rename(place)
+    if place.is_symlink() or json.loads((place / "seal.json").read_text()) != sealed(cache, place):
+        raise Refusal("stale cache")
+    return place / "symhint"
+
+
+def sealed(cache: Path, place: Path) -> dict[str, str]:
+    return {"library": digest(cache / "seal.json"), "program": digest(place / "symhint")}
 
 
 def registered(source: str, model: str) -> dict[str, str] | None:
@@ -237,6 +316,33 @@ def stage(job: Path, request: dict, digest: str | None = None) -> dict[str, byte
     for name, data in inputs.items():
         (job / name).write_bytes(data)
     return inputs
+
+
+def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
+    """Run the writer on copies of the inputs in a directory of its own, and take one file from there."""
+    asked, program, place = json.loads(inputs["symbolic.json"]), writer(lean, lib), job / "writer"
+    place.mkdir()
+    for name in ("graph.json", "hint_graph.json"):
+        (place / name).write_bytes(inputs[name])
+    cmd = [program, "graph.json", asked["model"], "hint_graph.json", asked["hint"], "sym.json", *asked["options"]]
+    code, cost = limited(cmd, WRITER_SECONDS, 20 * WRITER_SECONDS, job / "writer.log", place, dict(os.environ))
+    spend(job, "writer", cost)
+    if cost["peak_mb"] > JOB_MEMORY:
+        raise Refusal("resource limit")
+    if code:
+        said = (job / "writer.log").read_text(errors="replace").strip()
+        raise Refusal(f"no symbolic certificate: {said.rpartition('uncaught exception: ')[2][:8192]}")
+    found = place / "sym.json"
+    if found.is_symlink() or not found.is_file():
+        raise Refusal("no symbolic certificate: the writer left none")
+    shutil.copyfile(found, job / "sym.json")
+
+
+def propose(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], budget: int | None = None) -> None:
+    """Choose a path, and for a symbolic one get the certificate. Nothing here is trusted."""
+    compile_module(lean, lib, job, "Propose", budget)
+    if json.loads((job / "plan.json").read_bytes())["route"] == "symbolic":
+        certificate(lean, lib, job, inputs)
 
 
 def turns(depth: int) -> list[str]:
@@ -868,11 +974,12 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None) -> 
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
         inputs = stage(job, request, digest)
+        result = dict(status="unverified")
         try:
-            long = request.get("symbolic") or request.get("stateless")
-            compile_module(lean, lib, job, "Propose", WRITER_SECONDS if long else None)
+            propose(lean, lib, job, inputs, WRITER_SECONDS if request.get("stateless") else None)
             prove(lean, lib, job, inputs)
-            return inspect_job(lean, lib, job, inputs)
+            result = inspect_job(lean, lib, job, inputs)
+            return result
         except subprocess.TimeoutExpired:
             scope = scope_at(job) if (job / "scope.json").exists() else None
             return dict(status="unverified", reason="resource timeout", scope=scope)
@@ -884,6 +991,29 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None) -> 
                 reason = "hint rejected: no proof"
             scope = scope_at(job) if (job / "scope.json").exists() else None
             return dict(status="unverified", reason=reason, scope=scope)
+        finally:
+            if place := os.getenv("SPOCK_SOURCE_COSTS"):
+                with Path(place).open("a") as log:
+                    log.write(json.dumps(dict(model=request["model"], request=inputs["request"].decode(),
+                                              status=result["status"], **costs(job))) + "\n")
+
+
+# The processes of a job by what they are for. All others replay the proof.
+STAGES = {"Propose": "proposal", "writer": "proposal", "Audit": "audit"}
+
+
+def costs(job: Path) -> dict[str, dict]:
+    """What the proposal, the replay in the kernel and the audit used, apart from each other. A measurement and no more:
+    no result has it, because two runs of one request must agree."""
+    total = {name: dict(processes=0, cpu_s=0.0, peak_mb=0.0) for name in ("proposal", "replay", "audit")}
+    log = job / "costs.jsonl"
+    for line in log.read_text().splitlines() if log.exists() else ():
+        cost = json.loads(line)
+        of = total[STAGES.get(cost["process"], "replay")]
+        of["processes"] += 1
+        of["cpu_s"] = round(of["cpu_s"] + cost["cpu_s"], 2)
+        of["peak_mb"] = round(max(of["peak_mb"], cost["peak_mb"]))
+    return total
 
 
 def main() -> None:
