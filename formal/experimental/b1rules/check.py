@@ -23,7 +23,7 @@ MODULES = (
     "ActionReader",
     "ScalarReaders",
     "ProgramRule",
-    "Producer",
+    "ProducerRule",
     "Models",
     "Controls",
 )
@@ -103,6 +103,9 @@ def main() -> None:
     compiler(lean)
     pins = {m.stem + ".olean": m.object for m in build.inventory()}
     build.check_tree(library, pins)
+    # Lean takes the first match on its path. A clash makes an import cycle and exhausts memory.
+    if clash := {f"{name}.olean" for name in P2 + MODULES} & pins.keys():
+        raise ValueError(f"names of the pinned library: {sorted(clash)}")
     with TemporaryDirectory(prefix="b1rules-") as scratch:
         work = Path(scratch)
         export(args.exporter.absolute(), work)

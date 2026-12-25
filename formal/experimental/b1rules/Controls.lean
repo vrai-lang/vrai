@@ -11,7 +11,11 @@ def calls : Graph := graph% "calls"
 def ctx : SourceSem.Ctx := ((ready calls "calls").get (by decide +kernel)).1
 def core := (Machine.produce calls "calls").get (by decide +kernel)
 theorem admitted : accepted calls "calls" = true := by decide +kernel
-theorem agrees := emitted admitted (loads (by decide +kernel)) core
+theorem agrees (σ : State (columns ctx.frame.state)) (ok : Receiver.Matches σ) :
+    Agrees (columns ctx.frame.state) ctx
+      (SourceSem.step ctx (record ctx.frame.state.name.text σ))
+      (core.model.evA (Pipeline.Model.env (value σ)) core.model.next) :=
+  emitted admitted (loads (by decide +kernel)) core σ ok
 theorem translates : Translates calls "calls" :=
   Rules.translates admitted (loads (by decide +kernel)) (c := core) (by rfl')
 
