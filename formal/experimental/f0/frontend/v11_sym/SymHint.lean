@@ -1040,7 +1040,7 @@ def Why.asks : Why → List Move
 def Land.asks : Land → List Move
   | .cross ls ts _ ps => (ls ++ ps).flatMap Why.asks ++ ts.flatMap Total.asks
   | .bar ls b l r is => (ls ++ is).flatMap Why.asks ++ (l :: b).flatMap Total.asks ++ Case.asks (fun _ => []) r
-  | .keep ls _ ps => (ls ++ ps).flatMap Why.asks
+  | .keep ls _ ps | .rest ls _ _ ps => (ls ++ ps).flatMap Why.asks
   | .drop b l r is => (l :: b ++ is).flatMap Why.asks ++ Case.asks (fun _ => []) r
 
 /-- How a proof takes numbers apart: the questions about sums, the splits of a number of the state into its values, and the

@@ -94,7 +94,7 @@ again, one after the other, and stays listed only if the writer fails without th
 
 In the receipt, `numbers` says how many are whole and how many are listed, with the phase and the kind of the failure without it.
 `cases` says for each phase whether numbers stayed `whole`, were `compared`, or were split into `values`. `strategy.json` has both for
-each number. A range of two values has nothing between them, so there a comparison leaves single values too.
+each number. Rankings are tried only in the way in which the safety proof was found. A range of two values has nothing between them, so there a comparison leaves single values too.
 
 ## The rule for bounds
 

@@ -55,8 +55,8 @@ ORIGINS = {"source": "predicate of the source", "guard": "init rule", "bound": "
            "pair": "pair of the sample", "cti": "search"}
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
-FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "numbers", "cases", "pinned", "sample", "sample_all", "sample_cut", "rounds",
-          "invariants", "origins",
+FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "numbers", "cases", "pinned", "sample", "sample_all",
+          "sample_cut", "rounds", "invariants", "origins",
           "discovery_cpu_s", "replay_cpu_s", "audit_cpu_s", "peak_mb", "graph", "policy", "library", "first_failed", "last_failed", "detail")
 _proposing = threading.local()
 
@@ -672,7 +672,8 @@ def treatment(strategy: dict[str, Any]) -> dict[str, str]:
     numbers = f"{len(strategy['numbers']) - len(alone)} whole, {len(alone)} listed" + (f" ({', '.join(why)})" if why else "")
     if drawn := strategy["drawn"]:
         numbers += f", drawn {drawn['taken']}" + (f" ({':'.join(drawn['without'])})" if drawn["without"] else "")
-    cases = [f"{phase}=" + ("values" if n["values"] else "compared" if n["compared"] else "whole") for phase, n in strategy["cases"].items()]
+    cases = [f"{phase}=" + ("values" if n["values"] else "compared" if n["compared"] else "whole")
+             for phase, n in strategy["cases"].items()]
     return dict(numbers=numbers, cases=" ".join(cases) or "-")
 
 
