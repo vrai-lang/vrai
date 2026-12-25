@@ -364,6 +364,17 @@ class Remembered(Judging):
         self.judge(LEASED, DEADLINE, past=both, status="verified-projected",
                    scope=dict(omitted=[["properties", 2]], constraints=[], pending=[]))
 
+    def test_only_a_proof_by_induction_says_whose_invariants_it_stands_on(self) -> None:
+        receipt = dict(request="4d" * 32, statement="SourceStatementV11.Claim")
+        read = lambda engine, **more: corpus["statement"](dict(engine=engine, receipt=receipt | more),  # noqa: E731
+                                                          "SourceStatementV11.Claim")
+        for whose in ("proposed", "declared"):
+            self.assertEqual(read("induction", invariants=whose), receipt["request"])
+        for engine, more in [("finite", dict(invariants="declared")), ("induction", dict(invariants="hinted")),
+                             ("induction", dict(hint="x"))]:
+            with self.subTest(engine=engine, more=more), self.assertRaises(AssertionError):
+                read(engine, **more)
+
     def test_it_has_the_receipt_and_the_parts_of_its_statement(self) -> None:
         receipt = dict(request="4d" * 32, statement="PastStatementV11.Claim")
         for claim in (DEADLINE, MISSED):

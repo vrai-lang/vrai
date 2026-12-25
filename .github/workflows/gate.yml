@@ -262,6 +262,9 @@ jobs:
           check_suite coverage-guard \
             formal/experimental/f0/frontend \
             'formal/experimental/f0/F0*.lean' \
+            formal/experimental/f0/cache_build.py \
+            formal/experimental/f0/README.md \
+            README.md \
             formal/experimental/f0029/B0V1Inventory.lean \
             formal/experimental/scope \
             formal/experimental/semantics \

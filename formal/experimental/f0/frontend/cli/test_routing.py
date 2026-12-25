@@ -1,0 +1,211 @@
+"""How check.py chooses between the proof by induction and the finite route. Lean and the proposer are replaced by
+stubs that end as they can. `just judge-test`."""
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+REQUEST = dict(graph={"files": []}, model="bag", limit=2000, consent=True, hint=None, engine=None)
+
+
+def said(status: str, engine: str = "finite", *omitted: str) -> dict:
+    result = dict(status=status, engine=engine)
+    if status == "unverified":
+        return dict(status=status, reason="resource limit", scope=None)
+    if status != "verified-full":
+        result["scope"] = dict(omitted=[[name, i] for i, name in enumerate(omitted)], constraints=[], pending=[])
+    return result
+
+
+class Routing(unittest.TestCase):
+    def setUp(self) -> None:
+        self.check = runpy.run_path(str(HERE / "check.py"))
+        self.asked: list[str] = []
+
+    def route(self, induction: dict, finite: dict, violated: bool = False, **request: object) -> dict:
+        def induced(*_: object) -> tuple:
+            self.asked.append("induction")
+            return induction, violated
+
+        def searched(*_: object) -> dict:
+            self.asked.append("finite")
+            return finite
+
+        self.check["check"].__globals__.update(compiler=lambda: Path("lean"), library=lambda lean: Path("lib"),
+                                               induced=induced, searched=searched)
+        return self.check["check"](REQUEST | request)
+
+    def test_every_model_is_offered_to_the_proposer_and_a_full_proof_ends_there(self) -> None:
+        full = said("verified-full", "induction")
+        for engine in (None, {"certificate": {}}, {"large": True}):
+            self.asked.clear()
+            self.assertEqual(self.route(full, said("verified-full"), engine=engine), full)
+            self.assertEqual(self.asked, ["induction"])
+
+    def test_a_behavior_on_which_a_property_fails_is_not_hidden_by_a_proof_that_leaves_it_out(self) -> None:
+        """Also past the cap, where a proof by induction would else end the check."""
+        narrow, refuted = said("verified-projected", "induction", "properties"), said("refuted")
+        lasso = dict(answers=["fails"], lasso=dict(index=0, states=[dict(x=0)], back=None))
+        for engine in (dict(large=True, temporal=lasso), dict(temporal=lasso)):
+            with self.subTest(engine=engine):
+                self.asked.clear()
+                self.assertEqual(self.route(narrow, refuted, engine=engine), refuted)
+                self.assertEqual(self.asked, ["finite"])
+        # A word without a behavior shows no failure.
+        self.asked.clear()
+        self.assertEqual(self.route(narrow, refuted, engine=dict(large=True, temporal=dict(answers=["holds"]))), narrow)
+
+    def test_a_proposal_past_its_own_limit_says_that_limit(self) -> None:
+        self.assertEqual((self.check["PROOF_SECONDS"], self.check["PROPOSAL_OVERSPENT"]),
+                         (600, "the attempt reached its limit of 600 CPU seconds"))
+        self.assertIn("1800 CPU", self.check["OVERSPENT"])
+
+    def test_a_violation_that_the_search_found_goes_first(self) -> None:
+        refuted = said("refuted")
+        self.assertEqual(self.route(said("verified-full", "induction"), refuted, engine={"trace": []}), refuted)
+        self.assertEqual(self.asked, ["finite"])
+
+    def test_without_a_proof_by_induction_the_result_is_that_of_the_finite_route(self) -> None:
+        for finite in (said("verified-full"), said("verified-projected", "finite", "fairness"), said("refuted")):
+            self.assertIs(self.route(said("unverified"), finite), finite)
+
+    def test_past_the_cap_the_declared_invariants_are_tried_only_if_the_proposer_proves_nothing(self) -> None:
+        large, declared = {"large": True}, said("verified-full", "induction")
+        self.assertIs(self.route(said("unverified"), declared, engine=large), declared)
+        self.assertEqual(self.asked, ["induction", "finite"])
+        for status in ("verified-full", "verified-full-constrained", "verified-projected"):
+            self.asked.clear()
+            proposed = said(status, "induction")
+            self.assertIs(self.route(proposed, declared, engine=large), proposed)
+            self.assertEqual(self.asked, ["induction"])
+
+    def test_a_refusal_names_every_route_that_was_tried(self) -> None:
+        finite, induction = said("unverified"), dict(said("unverified"), reason="no symbolic proof: language")
+        proposer = "; by the proposer: no symbolic proof: language"
+        self.assertEqual(self.route(induction, finite)["reason"], "resource limit (on the finite route)" + proposer)
+        self.assertEqual(self.route(induction, finite, engine={"large": True})["reason"],
+                         "resource limit (from the declared invariants)" + proposer)
+        limit = dict(finite, reason="limit: state count, without an attempt by induction: no rule")
+        self.assertEqual(self.route(induction, limit, engine={"large": True})["reason"],
+                         limit["reason"] + " (on the finite route)" + proposer)
+        self.assertEqual(self.route(induction, finite, engine={"trace": []}), finite)
+
+    def test_a_route_that_raises_keeps_the_reason_of_the_other_and_stops_neither(self) -> None:
+        def raising(error: BaseException):
+            def route(*_: object) -> None:
+                raise error
+
+            return route
+
+        proposed = dict(said("unverified"), reason="no symbolic proof: language")
+        for error, why in [(self.check["Refusal"]("no limit of memory"), "no limit of memory"),
+                           (subprocess.TimeoutExpired("lean", 1), "resource timeout"), (MemoryError(), "resource limit: memory"),
+                           (OSError("gone"), "checker unavailable or malformed evidence")]:
+            with self.subTest(why=why):
+                self.check["check"].__globals__.update(compiler=lambda: Path("lean"), library=lambda lean: Path("lib"),
+                                                       induced=lambda *_: (proposed, False), searched=raising(error))
+                self.assertEqual(self.check["check"](REQUEST)["reason"],
+                                 f"{why} (on the finite route); by the proposer: no symbolic proof: language")
+                full = said("verified-full")
+                self.check["check"].__globals__.update(induced=raising(error), searched=lambda *_: full)
+                self.assertIs(self.check["check"](REQUEST), full)
+
+    def test_the_stronger_claim_is_kept(self) -> None:
+        full, narrow = said("verified-full"), said("verified-projected", "induction", "fairness", "properties")
+        wide = said("verified-projected", "finite", "fairness")
+        self.assertIs(self.route(narrow, full), full)
+        self.assertIs(self.route(narrow, wide), wide)
+        self.assertIs(self.route(narrow, said("unverified")), narrow)
+        less = said("verified-projected", "induction", "fairness")
+        more = said("verified-projected", "finite", "fairness", "properties")
+        self.assertIs(self.route(less, more), less)
+
+    def test_a_refutation_wins_over_every_proof(self) -> None:
+        refuted = said("refuted")
+        self.assertIs(self.route(said("verified-projected", "induction", "fairness"), refuted), refuted)
+        found = self.route(said("unverified"), said("verified-full"), violated=True)
+        self.assertEqual(found["status"], "unverified")
+        self.assertIn("conflicting evidence", found["reason"])
+
+
+class Proposer(unittest.TestCase):
+    """A proposer that crashes, hangs or proposes nothing gives no proof, and leaves a line in the log."""
+
+    def test_no_end_of_the_proposer_is_a_proof(self) -> None:
+        check = runpy.run_path(str(HERE / "check.py"))
+        receipts = dict(
+            open=dict(outcome="open", kind="no-witness", detail="a predicate is lost"),
+            violation=dict(outcome="violation", detail="violation 4"),
+            garbage="{",
+        )
+
+        def stopped(how: object):
+            def limited(cmd, seconds, timeout, log: Path, cwd: Path, env, memory=None) -> tuple:
+                if isinstance(how, BaseException):
+                    raise how
+                log.write_text("Traceback\nboom")
+                if how == "crash":
+                    return 1, dict(cpu_s=1.0, peak_mb=10.0)
+                text = receipts[how]
+                (cwd / "receipt.json").write_text(text if isinstance(text, str) else json.dumps(text))
+                return 0, dict(cpu_s=1.0, peak_mb=10.0)
+
+            return limited
+
+        for how in ("crash", "open", "violation", "garbage", subprocess.TimeoutExpired("lean", 1), MemoryError()):
+            check["induced"].__globals__.update(limited=stopped(how), writer=lambda *_: Path("/bin/true"),
+                                                attempt=lambda *_, **__: self.fail("a proof was tried"))
+            with self.subTest(how=str(how)), tempfile.TemporaryDirectory() as tmp:
+                log = Path(tmp) / "costs.jsonl"
+                with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(log)):
+                    result, violated = check["induced"](Path("lean"), Path(tmp), REQUEST, "0" * 64)
+                self.assertEqual(result["status"], "unverified")
+                self.assertTrue(result["reason"].startswith("no symbolic proof: "), result)
+                self.assertEqual(violated, how == "violation")
+                (line,) = [json.loads(x) for x in log.read_text().splitlines()]
+                self.assertEqual((line["route"], line["status"], line["statement"]), ("proposed", "unverified", "-"))
+                self.assertTrue(line["reason"].startswith("no symbolic proof: "), line["reason"])
+                self.assertIn("wall_s", line)
+                self.assertIn("discovery_cpu_s", line)
+                self.assertNotIn("proof_cpu_s", line)
+
+    def test_the_line_of_a_proposal_has_what_its_proof_limit_counts(self) -> None:
+        """Without the search of the proposer, which has a limit of its own."""
+        check = runpy.run_path(str(HERE / "check.py"))
+        of = lambda cpu: dict(processes=1, cpu_s=cpu, peak_mb=1.0)  # noqa: E731
+        check["attempt_line"].__globals__.update(costs=lambda _: dict(proposal=of(7.0), replay=of(400.0), audit=of(9.0)))
+        proposed = check["Proposed"](fixture=None, covers={}, cost=dict(cpu_s=100.0, peak_mb=1.0), begun=0.0)
+        inputs = {"request": b"0" * 64}
+        with tempfile.TemporaryDirectory() as tmp:
+            line = check["attempt_line"](Path(tmp), REQUEST, inputs, dict(status="unverified"), proposed)
+        self.assertEqual((line["proof_cpu_s"], line["discovery_cpu_s"], line["proposal"]["cpu_s"]), (407.0, 100.0, 107.0))
+
+
+class Imports(unittest.TestCase):
+    def test_what_the_proposer_loads_opens_no_file_later(self) -> None:
+        """It may open none while it proposes, so a helper that is loaded on its first use stops it."""
+        script = """if True:
+            import runpy, sys
+            prove = runpy.run_path(sys.argv[1])
+
+            def forbid(event: str, args: tuple) -> None:
+                if event == "open":
+                    raise SystemExit(f"opened {args[0]}")
+
+            sys.addaudithook(forbid)
+            print(prove["coverage"]("fairness@3,refines@4:a.spock#main:State::f"))
+        """
+        found = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(HERE.parent / "v11/prove.py")],
+                               capture_output=True, text=True)
+        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertTrue(found.stdout.startswith("(.projected [(\"fairness\", 3)]"), found.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

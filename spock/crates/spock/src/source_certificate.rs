@@ -262,6 +262,18 @@ struct Behavior {
 struct Receipt {
     request: String,
     statement: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    invariants: Option<Invariants>,
+}
+
+/// Whose invariants a proof by induction stands on.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Invariants {
+    /// Those that the automatic proposer found from the source.
+    Proposed,
+    /// Those that the model declares.
+    Declared,
 }
 
 /// A declaration of the source: the file, and its place there.
@@ -1487,7 +1499,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
         return Ok(reply);
     }
     let limit = closure_limit(args.experimental_source_limit);
-    // For a model that is too large to replay Lean attempts one proof by induction, from this source alone.
+    // Without a violation from this search, the checker attempts a proof by induction from this source alone.
     let answer = hunt(&read, &read.coverable(), limit as usize);
     // A property is judged only where nothing else fails, and so is a fairness. A hint proposes a claim about
     // something else.
