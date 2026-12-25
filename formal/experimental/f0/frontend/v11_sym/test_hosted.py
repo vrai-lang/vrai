@@ -51,10 +51,28 @@ class Plan(unittest.TestCase):
         for suite in hosted.SUITES:
             self.assertTrue(hosted.script(suite).is_file(), suite)
 
+    def test_each_request_of_the_proposer_is_a_job(self) -> None:
+        source = "formal/experimental/f0/frontend/v11_sym/auto/development/lease.spock"
+        jobs = hosted.plan(f"auto auto:{source}::six auto:{source}::careless auto:{source}::six")["proofs"]
+        self.assertEqual([(j["name"], j["models"]) for j in jobs],
+                         [("auto", ""), ("auto", f"{source}::six"), ("auto", f"{source}::careless")])
+        self.assertEqual(len({j["id"] for j in jobs}), 3)
+        self.assertFalse(any(c in j["id"] for j in jobs for c in ":/"))
+
     def test_what_is_not_listed_is_refused(self) -> None:
-        for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "$(true)"):
+        for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "$(true)", "auto:nothing.spock::here",
+                    "auto:/etc/hosts::x", "auto:spock/../README.md::x", "auto:formal"):
             with self.subTest(run=run), self.assertRaises(SystemExit):
                 hosted.plan(run)
+
+    def test_a_source_outside_the_repository_is_refused(self) -> None:
+        inside = hosted.HERE / "auto/development/lease.spock"
+        with tempfile.TemporaryDirectory() as holder:
+            outside = Path(holder).resolve() / "lease.spock"
+            outside.write_text(inside.read_text())
+            for path in (outside, inside):  # a source is named from the root of the repository, and never by its whole path
+                with self.subTest(path=path), self.assertRaises(SystemExit):
+                    hosted.plan(f"auto:{path}::six")
 
 
 class Shares(unittest.TestCase):

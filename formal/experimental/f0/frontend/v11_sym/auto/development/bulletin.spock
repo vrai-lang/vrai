@@ -1,0 +1,54 @@
+// A press publishes editions, and three readers each have some earlier one.
+
+use bulletin_spec;
+
+type Reader = 1..=3;
+
+struct State {
+    edition: 0..=30,
+    read: Map<Reader, 0..=30>,
+}
+
+impl State {
+    action init() -> State {
+        State { edition: 0, read: { r -> 0 for r: Reader } }
+    }
+
+    action publish(self) -> State {
+        require self.edition < 30;
+        Self { ..self, edition: self.edition + 1 }
+    }
+
+    action fetch(self, r: Reader) -> State {
+        require self.read[r] != self.edition;
+        Self { ..self, read: self.read.update(r, self.edition) }
+    }
+
+    action next(self) -> State {
+        any {
+            self.publish(),
+            any r: Reader { self.fetch(r) },
+        }
+    }
+
+    fn no_forecast(self) -> Bool {
+        all r: Reader { self.read[r] <= self.edition }
+    }
+
+    fn forward(self, next: State) -> Bool {
+        all r: Reader { self.read[r] <= next.read[r] }
+    }
+
+    fn seen(self) -> bulletin_spec::State {
+        bulletin_spec::State { edition: self.edition }
+    }
+}
+
+model three {
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_forecast];
+    step_properties = [State::forward];
+    refines = [bulletin_spec::main via State::seen];
+    deadlock = false;
+}

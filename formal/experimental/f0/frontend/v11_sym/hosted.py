@@ -14,6 +14,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import resource
 import runpy
 import shutil
@@ -32,16 +33,19 @@ SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edge
           "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True,
           "progress_check": True, "progress_check_controls": True, "progress_auto": True,
           "progress_auto_controls": True,
-          "past": False, "past_controls": False}
+          "past": False, "past_controls": False, "auto": True}
 # The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines, the
-# controls of each, and the measurement of the automatic ranks, which passes if it ran.
+# controls of each, the measurement of the automatic ranks, which passes if it ran, and the proposer.
 SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_controls": HERE.parent / "v11_progress/controls.py",
            "progress_check": HERE.parent / "v11_progress/check.py",
            "progress_check_controls": HERE.parent / "v11_progress/check_controls.py",
            "progress_auto": HERE.parent / "v11_progress/auto/propose.py",
            "progress_auto_controls": HERE.parent / "v11_progress/auto/controls.py",
-           "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py"}
+           "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py",
+           "auto": HERE / "auto/suite.py"}
+ROOT = HERE.parents[4]
+REQUEST = re.compile(r"[\w./-]+\.spock::\w+")  # what `auto:` takes: a source from the root of the repository, and a model
 # The modules of a proof that join the pieces. Every other module is a piece.
 JOINS = ("Data", "Loaded", "Begun", "Proof", "ProofAudit")
 SPLIT_AT = 400  # CPU seconds of kernel work in the ledger for each job of a heavy target
@@ -62,12 +66,14 @@ def ledger() -> dict[str, dict[str, str]]:
 
 
 def plan(run: str) -> dict[str, list[dict[str, Any]]]:
-    """The jobs for the items of RUN: `all`, `suites`, file::model, a suite, or mutants:file::model."""
+    """The jobs for the items of RUN: `all`, `suites`, file::model, a suite, mutants:file::model, or
+    auto:PATH.spock::model, which has the automatic proposer take a request of any source."""
     listed = [named(r) for r in table(HERE / "targets.tsv")]
     unproved = [named(r) for r in table(HERE / "open.tsv")]
     targets: list[str] = []
     suites: list[str] = []
     mutated: list[str] = []
+    requests: list[str] = []
     for item in run.replace(",", " ").split():
         if item == "all":
             targets += listed
@@ -79,10 +85,12 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
             suites.append(item)
         elif item.startswith("mutants:") and item.removeprefix("mutants:") in listed:
             mutated.append(item.removeprefix("mutants:"))
+        elif item.startswith("auto:") and asked(item.removeprefix("auto:")):
+            requests.append(item.removeprefix("auto:"))
         else:
             raise SystemExit(f"unknown item {item!r}: use all, suites, a suite ({', '.join(SUITES)}), "
-                             "mutants:file::model, or a file::model of targets.tsv or open.tsv")
-    if not (targets or suites or mutated):
+                             "mutants:file::model, auto:PATH.spock::model, or a file::model of targets.tsv or open.tsv")
+    if not (targets or suites or mutated or requests):
         raise SystemExit("nothing to run")
     proofs, split, pieces = [], [], []
     known = ledger()
@@ -101,7 +109,18 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
         proofs.append(dict(kind="suite", name=suite, id=suite, models=""))
     if mutated and "mutants" not in suites:
         proofs.append(dict(kind="suite", name="mutants", id="mutants", models=" ".join(dict.fromkeys(mutated))))
+    for request in dict.fromkeys(requests):
+        proofs.append(dict(kind="suite", name="auto", id=f"auto-{ident(request).replace('/', '_')}", models=request))
     return dict(proofs=proofs, split=split, pieces=pieces)
+
+
+def asked(request: str) -> bool:
+    """A source of this repository and the name of a model. Whether it has that model is for the proposer to say."""
+    file = Path(request.partition("::")[0])
+    if not REQUEST.fullmatch(request) or file.is_absolute() or ".." in file.parts:
+        return False
+    path = (ROOT / file).resolve()
+    return path.is_relative_to(ROOT) and path.is_file()
 
 
 def digest(path: Path) -> str:
@@ -391,7 +410,7 @@ def summary(run: str, found: Path, out: Path) -> int:
         if record is None or record["exit"] != "0":
             bad.append(f"suite {job['name']}: {'no result' if record is None else 'exit ' + record['exit']}")
         if record:
-            lines.append(f"\nSuite `{job['name']}`: exit {record['exit']}, wall {record['wall_s']} s, "
+            lines.append(f"\nSuite `{' '.join([job['name'], *job['models'].split()])}`: exit {record['exit']}, wall {record['wall_s']} s, "
                          f"CPU {record['cpu_s']} s, peak {record['peak_mb']} MB.")
     out.mkdir(parents=True)
     with (out / "results.tsv").open("w") as f:

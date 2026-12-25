@@ -1,0 +1,54 @@
+// Malt is mashed in batches of any size, and each batch counts. All amounts are integers without a bound in their type. No
+// single one of them has a bound that steps keep, but malt, mash and batches together have one.
+
+const MALT: Int;
+
+type Stage = | Idle | Mashing | Clean
+
+struct State {
+    malt: Int,
+    mash: Int,
+    beer: Int,
+    batches: Int,
+    stage: Stage,
+}
+
+impl State {
+    action init() -> State {
+        State { malt: MALT, mash: 0, beer: 0, batches: 0, stage: Idle }
+    }
+
+    action fill(self) -> State {
+        require self.stage == Idle;
+        any k in 1..=MALT {
+            require k <= self.malt;
+            Self { ..self, malt: self.malt - k, mash: k, stage: Mashing }
+        }
+    }
+
+    action brew(self) -> State {
+        require self.stage == Mashing;
+        Self { ..self, mash: 0, beer: self.beer + self.mash, batches: self.batches + 1, stage: Clean }
+    }
+
+    action rinse(self) -> State {
+        require self.stage == Clean;
+        Self { ..self, stage: Idle }
+    }
+
+    action next(self) -> State {
+        any { self.fill(), self.brew(), self.rinse() }
+    }
+
+    fn enough(self) -> Bool {
+        self.batches <= MALT && self.beer <= MALT
+    }
+}
+
+model small {
+    const MALT = 12;
+    init = State::init;
+    next = State::next;
+    invariants = [State::enough];
+    deadlock = false;
+}

@@ -1,0 +1,21 @@
+// What the readers of a bulletin may see: the edition only grows.
+
+struct State {
+    edition: 0..=30,
+}
+
+impl State {
+    action init() -> State {
+        State { edition: 0 }
+    }
+
+    action publish(self) -> State {
+        require self.edition < 30;
+        State { edition: self.edition + 1 }
+    }
+}
+
+spec main {
+    init = State::init;
+    next = State::publish;
+}

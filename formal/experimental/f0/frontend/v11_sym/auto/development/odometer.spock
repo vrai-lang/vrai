@@ -1,0 +1,45 @@
+// An integer that only grows. A bound is a guess until the kernel has checked it, so without the guard nothing may be proved.
+
+const TOP: Int;
+const FROM: Int;
+
+struct State {
+    km: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { km: FROM }
+    }
+
+    action drive(self) -> State {
+        require self.km < TOP;
+        Self { km: self.km + 1 }
+    }
+
+    action race(self) -> State {
+        Self { km: self.km + 3 }
+    }
+}
+
+// The sample ends long before the bound does.
+model capped {
+    const TOP = 90000;
+    const FROM = 0;
+    init = State::init;
+    next = State::drive;
+    deadlock = false;
+}
+
+// It overflows, but after more steps than any sample has. It must stay open.
+model endless {
+    ..capped;
+    next = State::race;
+}
+
+// It overflows after three steps. It must be refuted.
+model nearly {
+    ..capped;
+    const FROM = 9223372036854775800;
+    next = State::race;
+}
