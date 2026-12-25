@@ -655,6 +655,10 @@ structure Job where
   /-- The request that is judged, with the pattern of its images. -/
   request : Option (Refined × Image) := none
 
+/-- Is this about the states that `init` gives? There a picked value is one new cell, however few there are to pick from,
+unless the proof then has to split that cell. -/
+def Job.opening (j : Job) : Bool := j.phase == "start" || j.phase == "table"
+
 instance : Inhabited Own := ⟨.range (.leaf ())⟩
 instance {α} : Inhabited (Case α) := ⟨.move (.split 0) []⟩
 instance {δ} : Inhabited (Cert δ) := ⟨.off⟩
@@ -1331,6 +1335,18 @@ partial def lifted (x : Ctx) (n : Nat) (env : List Sv) (a : Act) (l : Case δ) :
     let kid ← if ← g.holds y s kid then pure kid else g.land y s
     lifted y n env a kid
 
+partial def _root_.F0.V11.Sym.Case.splits {α} (i : Nat) : Case α → Bool
+  | .leaf _ => false
+  | .move m kids => (match m with | .split c => c == i && kids.length > 1 | _ => false) || kids.any (Case.splits i)
+
+/-- Does the certificate go through the values of cell `i`? What a reason at its end asks does not count. -/
+partial def _root_.F0.V11.Sym.Cert.splits {α} (i : Nat) : Cert (Case α) → Bool
+  | .move m kids => (match m with | .split c => c == i && kids.length > 1 | _ => false) || kids.any (Cert.splits i)
+  | .arms kids | .any kids | .cover kids => kids.any (Cert.splits i)
+  | .fresh k | .maps k | .guard _ k => Cert.splits i k
+  | .off | .hole _ => false
+  | .done d => d.splits i
+
 /-- Does the action, before it returns or branches, come to a guard that needs a certificate? The checker takes the
 certificate of a guard for the first guard that it meets, so those before that one need one too, though they hold. This follows
 the action as `acting` does and says nothing of a state, so what comes after that guard is not looked at twice. -/
@@ -1435,9 +1451,20 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
       let y := x.add (ks.map fun _ => .fin vs)
       .maps <$> acting y s k (.list (entries x.cube.doms.length ks) :: env) a
     | none => on (sElements x.cube (ev d)) "domain" fun ss => match knowns x.cube ss with
-      | some vs => if vs.length > (if j.drawn && amounts j.named vs then 1 else j.fresh) then
-          .fresh <$> acting (x.add [.fin vs]) s k (.cell x.cube.doms.length :: env) a
-        else .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
+      | some vs => do
+        let cell := x.cube.doms.length
+        let whole := .fresh <$> acting (x.add [.fin vs]) s k (.cell cell :: env) a
+        let listed := .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
+        if vs.length > (if j.drawn && amounts j.named vs then 1 else j.fresh) then return ← whole
+        if !j.opening || vs.length < 2 then return ← listed
+        -- What a split leaves of the cell is one element, and the list has that with fewer questions before it.
+        let (frames, known, failed) := (← j.frames.get, ← j.known.get, ← j.failed.get)
+        let found ← (try some <$> whole catch _ => pure none : Make (Option (Cert (Case δ))))
+        if let some t := found then if !t.splits cell then return t
+        j.frames.set frames
+        j.known.set known
+        j.failed.set failed
+        listed
       | none => .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
   | .arms as => .arms <$> as.zipIdx.mapM fun (a, i) => into s!"arm {i}" (acting x s k env a)
   | .call f args => on (sEvals ev args) "arguments" fun vs => match nth (T .model).acts f with
