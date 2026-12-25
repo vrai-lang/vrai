@@ -619,68 +619,34 @@ refuted by its property with a lasso of two states, under any limit. Mutants los
 
 ## Measured results
 
-The results below and [corpus.tsv](corpus.tsv) are older than handlers, assumptions, generic functions, floats,
-temporal properties, imports, symmetries, rankings and the review index. 16 models without a conclusion here have one now: 6 verified-full, 3 refuted and
-7 assumptions-checked. [TASKS_W13C.md](TASKS_W13C.md) has them. 14 more were run again for temporal properties: 10 are
-now verified-full, 3 are refuted by a property and one omits less. [TASKS_W14C.md](TASKS_W14C.md) has those. Fair and
-symbolic refinements change five more: [TASKS_W14_15.md](TASKS_W14_15.md). [TASKS_W16C.md](TASKS_W16C.md) has what Wave 16 changes.
-The new sweep of all 294 is a later lane. The symbolic proofs among these results came from a table of hints, which is gone:
-[symbolic proofs by default](#symbolic-proofs-by-default) has what is left of them.
+[corpus.tsv](corpus.tsv) is one hosted run of all 294 identities, of `a54bf543e`
+([run 51731535231](https://github.com/vrai-lang/vrai/actions/runs/51731535231)), with every Lean process held to
+8,000 MB. The CLI reaches **190** conclusions automatically, and 22 more with a hint or options of
+`symbolic.tsv`, written by hand for one model each. Those are
+[hand-assisted](../ledger/README.md#hand-assisted-conclusions): 9 verified-full, 1 constrained and 12 projected. The counts below are of the
+whole run, both together. It has no cold times, which the hosted run does not measure.
 
-The CLI reaches 187 conclusions on the 294 identities, with the default limits. The rows
-come from several runs, and only the first was of all models:
-
-* 273 are from the run of all 294 at `10a5e4b1a`.
-* 8 got a registered hint after that, and their rows are from `c02205f01`:
-  `voucher_transaction::{redeem,cancel,transfer,issue}`, `nbacc_ray97::two`,
-  `fifo::three_messages` and `coffee_can::{hundred_beans,thousand_beans}`.
-* 13 are from `098e7fe94`: the nine with a refinement that the proof judges
-  ([TASKS_W12C.md](TASKS_W12C.md) has them), `barriers::six`, `readers_writers::three`,
-  `binary_search::five_values`, and `ewd998::five` with its new option.
-
-The checker of symbolic proofs changed before the last run. The 17 other corpus models with a hint
-ran again with it. Their results are the same, and their rows are not replaced.
+That table is gone, and the CLI now makes [one attempt](#symbolic-proofs) from the source alone, so this run is older
+than the present CLI. The next baseline replaces it.
 
 | Result | Count |
 | --- | ---: |
-| verified-full | 48 |
+| verified-full | 80 |
 | verified-full-constrained | 3 |
-| verified-projected | 91 |
-| refuted | 45 |
-| unverified | 107 |
+| verified-projected | 70 |
+| refuted | 52 |
+| assumptions-checked | 7 |
+| unverified | 82 |
 
-All 187 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md),
-except that some cover more than its rows, which are about states. Nine decide refinements: in
-eight all of them hold, and in `increment_racy::two_threads` one fails. 39 cover step properties. Of those 20
-hold, 6 list none, in 7 a step fails and in 6 a state fails first. 13 projected claims
-became full by this and 7 became refuted. [TASKS_W11C.md](TASKS_W11C.md) has each of them.
-19 are symbolic proofs, 19 are about models with constraints. The ordinary
-check by the same binary agrees with 183: 150 outright, 7 on the step property and 1 on the
-refinement that fails, 22 where it fails a setting that the result lists as omitted, and 3 where it counts
-fewer states because it reduces by symmetry. It was not asked about the other four, the
-models of `ewd998`, whose states are over a million or were never counted.
+The results of the conclusions are in [claims.jsonl](../ledger/claims.jsonl), and the [merged ledger](../ledger/README.md)
+holds each to the checks of `corpus.py`. 17 of them are about sources that `v11` refuses, by statements that read more than it does.
+22 are symbolic proofs. The ordinary check by the same binary agrees with 207. 19 of those agree where a setting fails
+that the result lists as omitted, and 3 count fewer states because the engine reduces by symmetry. It was not asked
+about the other five, which have more states than it lists.
 
-The ledger has 225 outcomes. The other 38 have no conclusion here:
-
-* 31 are closures of more than 2,000 states, which this version does not replay.
-  The ledger marks them `kept`, like seven more that now have a symbolic proof.
-* Four are those of `order_pipeline` and `escrow_ghost`, which the engine refuses.
-* `bcast_byz::no_bcast` reaches a resource limit. `v11_cert` proves it by
-  loading it in pieces, which the CLI does not do.
-* `barriers::six` and `binary_search::five_values` have a symbolic proof, but Lean interpreted the
-  writer of the certificate then, which ran out of its 1,800 CPU seconds. It is compiled now, and
-  `barriers::six` is verified-full, as described [below](#symbolic-proofs-1), and [smoke.py](smoke.py) checks it on main.
-  `binary_search::five_values` was not run again.
-
-The unverified identities comprise 72 state limits, 23 unsupported sources, 7
-engine refusals, 2 resource limits and 3 timeouts. Two of these are those above. Another run on a
-quiet host might decide the third, `coffee_can::three_thousand_beans`, differently.
-
-An earlier measurement, of `2a30d4940`, had 178 conclusions. No status, scope, failure or
-length of those changed but for the step properties and the refinements.
-
-Of the 52 v1.0.1 outcomes 51 are kept. The other is
-`order_pipeline::unchecked_discount`. No verdict flipped.
+The 82 unverified identities are 72 state limits, 5 unsupported sources, 3 engine refusals, a resource limit
+(`bcast_byz::no_bcast`) and a failed step of the build of a certificate (`inner_serial::mc`). All 52 outcomes of
+v1.0.1 are kept, and no verdict flipped.
 
 ### Latency
 

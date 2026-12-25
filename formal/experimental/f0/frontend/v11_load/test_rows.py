@@ -19,11 +19,13 @@ class Rows(unittest.TestCase):
                                          "v11_sym/results.tsv", "cli/corpus.tsv", "ledger/bounds.tsv")]
         self.free = table("v11_load/v11_load_coverage.tsv")
         self.pins = rows["pins"]()
+        self.claims, self.corpus = merge["read_claims"](), merge["harness"]()
 
     def merged(self, key: tuple[str, str], free: dict[str, str], **lanes: dict[str, str]) -> dict[str, str]:
         """The merged row of a model, from this start-free row and with these rows for other lanes."""
         found = {name: lane.get(key, {}) for name, lane in zip(("admit", "cert", "sym", "cli", "bound"), self.lanes)}
-        return merge["merge"](key, *(found | lanes).values(), free, self.pins[key[0]])
+        return merge["merge"](key, *(found | lanes).values(), free, self.pins[key[0]], self.claims.get(key),
+                              self.corpus)
 
     def refused(self, why: str, key: tuple[str, str], free: dict[str, str], **lanes: dict[str, str]) -> None:
         with self.assertRaisesRegex(SystemExit, why):
