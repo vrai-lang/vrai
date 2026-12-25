@@ -1,11 +1,11 @@
 {
  "compiler": "leanprover/lean4:v4.37.0",
  "dispatch": {
-  "cli/Release.lean": "cd74959ce8926687171a4d40d306e9c2c720ac0008e06efd07606ddde51933eb",
-  "cli/Report.lean": "60b2772ccbc3c5fe0556e82212221f61136877ee8b4381e8d85453fcdc183ab8",
-  "cli/Select.lean": "21e5cb1db5b391d895123e6f2946983fd9f2bef9da32314530b444ffc05dedac",
+  "cli/Release.lean": "b7d433ca2d08dbd6f414f2ae54c7e71d5be0f79ecd54acc5f583763e51f87edd",
+  "cli/Report.lean": "72847b28d8c2f7f2a5ae6eba1c3ff6d20fef08f301678a90c44e62b4882621cb",
+  "cli/Select.lean": "4feaad1632e61f64a66ae613ebd3c02d971b45ac77dcda1183fe8474275ee3c9",
   "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
-  "cli/check.py": "175c5211be962360eeeddb25bada850fd41e4072ccf3a71d4b6dcd15179dc3eb"
+  "cli/check.py": "bc6c293f46bb26fd5e1927b8ff80413e60363489be26522302293ed46b3a0fba"
  },
  "excluded": {
   "constants and namespaces": [
@@ -64,6 +64,7 @@
    "V11AssumeHint",
    "V11SpecializeSearch",
    "V11TemporalSearch",
+   "V11TemporalLinear",
    "V11ComposeSearch",
    "V11FairRefineSearch",
    "V11LinkImportsSearch",
@@ -89,10 +90,10 @@
    "F0.V11.holdsP_in",
    "F0.V11.provesP",
    "F0.V11.holdsP_of",
-   "F0.V11.holdsT_of",
-   "F0.V11.proves",
-   "F0.V11.closes_sound",
-   "F0.V11.sat_all"
+   "F0.V11.holdsT_each",
+   "F0.V11.judged_each",
+   "F0.V11.goes_on_sound",
+   "F0.V11.sat_each"
   ],
   "behavior: fair requests hold": [
    "F0.V11.baseB",
@@ -138,10 +139,10 @@
    "F0.V11.readT",
    "F0.V11.answers",
    "F0.V11.safeT_nil",
-   "F0.V11.holdsT_of",
-   "F0.V11.proves",
-   "F0.V11.closes_sound",
-   "F0.V11.sat_all"
+   "F0.V11.holdsT_each",
+   "F0.V11.judged_each",
+   "F0.V11.goes_on_sound",
+   "F0.V11.sat_each"
   ],
   "the past or a deadline holds": [
    "F0.V11.safeP_nil",
