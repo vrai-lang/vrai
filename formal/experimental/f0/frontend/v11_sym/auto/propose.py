@@ -50,7 +50,7 @@ REPOSITORY = str(prove["ROOT"]) + os.sep
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
 FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "pinned", "sample", "rounds", "invariants", "discovery_cpu_s",
-          "proof_cpu_s", "peak_mb", "graph", "policy", "detail")
+          "replay_cpu_s", "audit_cpu_s", "peak_mb", "graph", "policy", "first_failed", "last_failed", "detail")
 _proposing = threading.local()
 
 
@@ -120,6 +120,7 @@ class Auto(Synth):
         self.options: list[str] = []
         self.asked, self.round = 0, 0
         self.shed = False  # the last failure dropped a conjecture
+        self.lost: list[str] = []  # what the writer could not close, for the receipt only
         self.trail: list[Any] = []  # what was tried, without a name
         self.reset()
         self.log.say("begin", model=request.model, graph=self.digest, policy=DIGEST, at=now(), limits=asdict(policy))
@@ -315,6 +316,8 @@ class Auto(Synth):
         found = synth.failure(self.dir / f"{name}.failure")
         if found is None:
             raise Open("unsupported", done.said.strip()[-300:])
+        if name != "smaller.json":
+            self.lost.append(f"{found.phase}: {found.obligation[:160]} ({found.kind}, {found.why or 'no step is known'})")
         return found
 
     def settle(self, found: Failure, clauses: list[Clause]) -> None:
@@ -542,8 +545,9 @@ def prover(proposal: Proposal, request: Request) -> type:
     return Proof
 
 
-def final(request: Request, proposal: Proposal, paths: dict[str, Path], out: Path, policy: Policy = POLICY) -> dict[str, Any]:
-    """Prove and audit a proposal."""
+def final(request: Request, proposal: Proposal, paths: dict[str, Path], out: Path,
+          policy: Policy = POLICY) -> tuple[dict[str, Any], dict[str, tuple[float, float]]]:
+    """Prove and audit a proposal. Gives the record, and the CPU seconds and peak MB of each process."""
     out.mkdir(parents=True)
     base = prover(proposal, request)
     # `Watch` holds the CPU time. A limit in wall time says nothing on a busy machine.
@@ -564,7 +568,7 @@ def final(request: Request, proposal: Proposal, paths: dict[str, Path], out: Pat
         missing = [x for x in AUDIT if x not in lines]
         record["outcome"] = "open" if missing else "safe"
         record["detail"] = f"the audit does not say {missing[0]!r}" if missing else " | ".join(x for x in lines if x.strip())
-    return record
+    return record, model.costs
 
 
 def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool = True, policy: Policy = POLICY) -> dict[str, Any]:
@@ -593,12 +597,15 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         _proposing.out = None
     if auto is not None:
         # No option of the policy lets the writer pin a value, so a receipt that says otherwise is of another policy.
+        receipt.update(first_failed=auto.lost[0] if auto.lost else "-", last_failed=auto.lost[-1] if auto.lost else "-")
         receipt.update(pinned="yes" if any(x.startswith("pin=") for x in auto.options) else "no",
                        sample=len(auto.sample.states) if hasattr(auto, "sample") else 0, rounds=auto.round, discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
         (out / "strategy.json").write_text(json.dumps(proposal.strategy if proposal else dict(policy=DIGEST, trail=auto.trail)))
     if proposal is not None and prove_it:
-        record = final(request, proposal, paths, out / "proof", policy)
-        receipt.update(outcome=record["outcome"], proof_cpu_s=record["cpu_s"], peak_mb=record["peak_mb"], detail=record["detail"],
+        record, costs = final(request, proposal, paths, out / "proof", policy)
+        audit = sum(seconds for name, (seconds, _) in costs.items() if name.endswith("ProofAudit"))
+        receipt.update(outcome=record["outcome"], replay_cpu_s=f"{float(record['cpu_s']) - audit:.1f}", audit_cpu_s=f"{audit:.1f}",
+                       peak_mb=record["peak_mb"], detail=record["detail"],
                        kind="-" if record["outcome"] == "safe" else "proof")
     return receipt
 

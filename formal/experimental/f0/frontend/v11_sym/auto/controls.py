@@ -146,17 +146,17 @@ def forged(b: Bench) -> None:
     weak = json.loads(json.dumps(honest.__dict__))
     weak["hint_graph"] = json.loads(request.graph)
     weak["hint"] = "six"
-    record = final(request, Proposal(**weak), b.paths, b.paths["out"] / "weak")
+    record, _ = final(request, Proposal(**weak), b.paths, b.paths["out"] / "weak")
     need(record["outcome"] == "open", f"without its clauses it proves nothing: {record['detail'][:120]}")
     wrong = b.request("wrong", {"lease": text}, "careless")
-    record = final(wrong, Proposal(**{**honest.__dict__, "model": "careless"}), b.paths, b.paths["out"] / "wrong")
+    record, _ = final(wrong, Proposal(**{**honest.__dict__, "model": "careless"}), b.paths, b.paths["out"] / "wrong")
     need(record["outcome"] == "open", f"given to the broken model it proves nothing: {record['detail'][:120]}")
     text, spec = source("bulletin").replace("self.read[r] <= next.read[r]", "self.read[r] >= next.read[r]"), source("bulletin_spec")
     request = b.request("over", {"bulletin": text, "bulletin_spec": spec}, "three")
     need(attempt(request, b.paths, "over", prove_it=False)["outcome"] == "proposed", "a projected proposal is made")
     over = json.loads((b.paths["out"] / "over/proposal.json").read_text())
     need(over["exclusions"] != "-", "it leaves something out")
-    record = final(request, Proposal(**{**over, "exclusions": "-", "open": "-"}), b.paths, b.paths["out"] / "overclaimed")
+    record, _ = final(request, Proposal(**{**over, "exclusions": "-", "open": "-"}), b.paths, b.paths["out"] / "overclaimed")
     need(record["outcome"] == "open", f"called full it proves nothing: {record['detail'][:120]}")
 
 
