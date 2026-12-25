@@ -25,8 +25,12 @@ row of it. It stays the first number, and each later one has to stand next to it
 blame, the invariant or the writer.
 
 In this run 70 of the 71 guesses for `reachable::mc` were not looked at, by a fault of the driver: a new function moved the places of
-the predicates, and the two certificates did not agree. With that repaired, all 71 were looked at and none falls (a local run). So the
-blame of the row stands, but this run had not shown it.
+the predicates, and the two certificates did not agree. The second run has that repaired and looked at all 71.
+
+| Run | Policy | Won | What changed |
+|---|---|---|---|
+| [first](https://github.com/vrai-lang/vrai/actions/runs/51761479111) | `c1bfc140a99439ee` | **1** of 7 that could be won | |
+| [second](https://github.com/vrai-lang/vrai/actions/runs/51763672138) | `a8b5f10bbc3c12df` | 1 of 7 | the fault of the driver. No rule and no number |
 
 ## The policy
 

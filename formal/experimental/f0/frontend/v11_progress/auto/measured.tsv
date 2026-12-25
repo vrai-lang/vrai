@@ -17,3 +17,11 @@ run	commit	entry	model	outcome	blame	invariant	region	rank	helper	guesses	hint_c
 51761479111	2dc539b4d	spock/specs/span_tree_test.spock	four_nodes	open	safety	missing	-	-	-	-	4.4	-	-	80	c1bfc140a99439ee	step: stuck: domain
 51761479111	2dc539b4d	spock/specs/yo_yo_pruning.spock	five_nodes	open	safety	missing	-	-	-	-	0.0	-	-	82	c1bfc140a99439ee	uncaught exception: no skeleton for s.incoming[0]
 51761479111	2dc539b4d	spock/specs/yo_yo_pruning.spock	all_graphs	open	safety	missing	-	-	-	-	0.0	-	-	81	c1bfc140a99439ee	uncaught exception: no skeleton for s.incoming[0]
+51763672138	32f0a6594	spock/specs/bcast_byz.spock	no_bcast	open	safety	missing	-	-	-	-	120.5	-	-	93	a8b5f10bbc3c12df	stopped by cpu
+51763672138	32f0a6594	spock/specs/binary_search.spock	five_values	open	safety	missing	-	-	-	-	120.4	-	-	95	a8b5f10bbc3c12df	stopped by cpu
+51763672138	32f0a6594	spock/specs/cat.spock	odd_boxes	open	descent	declared	missing	missing	missing	71	0.0	2.6	-	79	a8b5f10bbc3c12df	71 × fall: falls: a step of clause 0 does not lower the rank
+51763672138	32f0a6594	spock/specs/cat.spock	even_boxes	open	descent	declared	missing	missing	missing	71	0.0	2.7	-	79	a8b5f10bbc3c12df	71 × fall: falls: a step of clause 0 does not lower the rank
+51763672138	32f0a6594	spock/specs/consensus.spock	live	won	-	declared	guessed	guessed	guessed	1	0.0	0.0	7.3	800	a8b5f10bbc3c12df	-
+51763672138	32f0a6594	spock/specs/reachable.spock	mc	open	descent	declared	missing	missing	missing	71	0.2	7.8	-	79	a8b5f10bbc3c12df	71 × fall: falls: a step of clause 0 does not lower the rank
+51763672138	32f0a6594	spock/specs/span_tree.spock	five_nodes	open	safety	missing	-	-	-	-	0.5	-	-	78	a8b5f10bbc3c12df	step: stuck: domain
+51763672138	32f0a6594	spock/specs/span_tree_test.spock	four_nodes	open	safety	missing	-	-	-	-	6.1	-	-	79	a8b5f10bbc3c12df	step: stuck: domain
