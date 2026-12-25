@@ -386,6 +386,16 @@ model bolted_wide {
     deadlock = false;
 }
 
+// Enough marks for blocks of four.
+model bolted_long {
+    const MAX = 15;
+    const LOW = 0;
+    init = Bolted::init;
+    next = Bolted::next;
+    invariants = [Bolted::ordered, Bolted::counted];
+    deadlock = false;
+}
+
 // The marks start again once both are at the end. The guards of that step alone fix the whole state.
 struct Filled {
     lo: Int,
@@ -514,6 +524,40 @@ model lights {
     init = Lights::init;
     next = Lights::next;
     invariants = [Lights::apart];
+    deadlock = false;
+}
+
+// Two lights that stay as they are, beside a setting.
+struct Paused {
+    a: Light,
+    b: Light,
+    gate: Int,
+}
+
+impl Paused {
+    action init() -> Paused {
+        Paused { a: Red, b: Red, gate: 0 }
+    }
+
+    action rest(self) -> Paused {
+        Self { ..self, a: self.a }
+    }
+
+    fn apart(self) -> Bool {
+        self.a == Red || self.b == Red
+    }
+
+    fn counted(self) -> Bool {
+        0 <= self.gate && self.gate <= 99
+    }
+}
+
+model paused {
+    const MAX = 0;
+    const LOW = 0;
+    init = Paused::init;
+    next = Paused::rest;
+    invariants = [Paused::apart, Paused::counted];
     deadlock = false;
 }
 

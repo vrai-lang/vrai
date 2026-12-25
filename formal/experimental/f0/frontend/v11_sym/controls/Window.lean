@@ -11,9 +11,7 @@ Cell 0 is the lower mark and 1 the upper one. Cell 2 is what `More` says.
 namespace Window
 open F0.V11 F0.V11.Sym
 
-/-! Both parameters are strings. The audit refuses a certificate if the compiled code of something in it might differ
-from the definition, as that of a new type does.
-
+/-!
 How the reachable states get into the proof:
 
 - `nested`: the relation itself, but each case splits both marks, one split above the holes and one in the pieces.
@@ -164,6 +162,56 @@ def listStep : StepCert where
 
 end
 
+/-! ### Marks in blocks
+
+The hint keeps the promise as it is and nothing else about the marks. Each case knows the block of both, so most pairs of
+blocks need no more than that, and the promise is only asked for where a block meets itself. This is for the states
+with two settings. -/
+
+section
+variable (width most : Nat)
+
+/-- Function `f` of the model is the promise. -/
+def blocksHint (f : Nat) : Hint where
+  shape := .con 0 [.cell 0, .cell 1, .cell 2, .cell 3]
+  cube := ⟨[.fin (lits (most + 1)), .fin (lits (most + 1)), .int, .int],
+    [⟨0, [(-1, 2)]⟩, ⟨-99, [(1, 2)]⟩, ⟨0, [(-1, 3)]⟩, ⟨-99, [(1, 3)]⟩]⟩
+  q := ⟨[], [], []⟩
+  preds := [(.model, f)]
+
+def blocksLand (a b : Sv) (gate bolt : Sv) (why : Case Unit) : Cert Landing :=
+  .done (.leaf (.keep [] [a, b, gate, bolt] [.case why]))
+
+def blocksStart : Cert Landing := blocksLand (num 0) (num 0) (num 0) (num 0) (.leaf ())
+
+/-- One case for each block of cell `i`, by its first value. -/
+def inBlocks (i : Nat) (f : Nat → Cert Landing) : Cert Landing :=
+  go ((List.range (most + 1)).filter fun a => a % width == 0)
+where
+  go : List Nat → Cert Landing
+    | [] => .off
+    | [a] => f a
+    | a :: as => .move (.ask ⟨-(a + width - 1 : Int), [(1, i)]⟩) [f a, go as]
+
+def inBlock (a b : Nat) : Cert Landing :=
+  let (a', b') := (min most (a + width - 1), min most (b + width - 1))
+  if b' < a then .move (.vacuous 0) [] else
+  let still := blocksLand (.lin 0 [(1, 0)]) (.lin 1 [(1, 1)]) (.cell 2) (.cell 3)
+    (if a' ≤ b + 1 then .leaf () else .move (.ask ⟨-1, [(1, 0), (-1, 1)]⟩) [.leaf (), .move (.vacuous 0) []])
+  let opens := .move (.ask ⟨-49, [(1, 2)]⟩) [.move (.ask ⟨-49, [(1, 3)]⟩) [still, .off], .off]
+  let closes := blocksLand (.lin 1 [(1, 0)]) (.cell 1) (.cell 2) (.cell 3) (.leaf ())
+  .arms [
+    if b' < most then opens else if most ≤ b then .off else .move (.ask ⟨1 - (most : Int), [(1, 1)]⟩) [opens, .off],
+    if a' < b then closes else if b' ≤ a then .off else .move (.ask ⟨1, [(1, 0), (-1, 1)]⟩) [closes, .off]]
+
+def blocksStep : StepCert where
+  frames := []
+  run := inBlocks width most 0 fun a => inBlocks width most 1 fun b => inBlock width most a b
+  own := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))),
+    .done (.leaf (.inv (.hyp 0))), .done (.leaf (.inv (.case (.leaf ()))))]
+
+end
+
 /-! ### Lights: a full split of cells that are no numbers -/
 
 def red : V := .con 0 []
@@ -204,6 +252,24 @@ def lightsNested (promises : Nat) : StepCert where
   own := lightsOwn promises
 
 end
+
+/-! ### Lights that stay as they are
+
+Hypothesis 0 is the promise, function `f` of the model, and 1 a predicate of the hint. -/
+
+def pausedHint (e : Core) (f : Nat) : Hint where
+  shape := .con 0 [.cell 0, .cell 1, .cell 2]
+  cube := ⟨[.fin [red, green], .fin [red, green], .int], [⟨0, [(-1, 2)]⟩, ⟨-99, [(1, 2)]⟩]⟩
+  q := ⟨[e], [], []⟩
+  preds := [(.model, f), (.hint, 0)]
+
+def pausedStart : Cert Landing := .done (.leaf (.keep [] [.val red, .val red, num 0] [.case (.leaf ()), .case (.leaf ())]))
+
+def pausedStep : StepCert where
+  frames := []
+  run := .done (.leaf (.keep [] [.cell 0, .cell 1, .cell 2] [.hyp 0, .hyp 1]))
+  own := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))),
+    .done (.leaf (.inv (.hyp 0))), .done (.leaf (.inv (.case (.leaf ()))))]
 
 /-! ### Changes to a certificate that is general -/
 

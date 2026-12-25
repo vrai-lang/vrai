@@ -1,6 +1,12 @@
-import SymRefine
+import SymGrammar
+import SymTerm
 import SymAudit
-import Lean.Meta.Eval
+import SymRead
+import SourceStatementV11
+import StepStatementV11
+import RefineStatementV11
+import V11RefineQuote
+import CanonicalQuote
 
 /-!
 # Is a symbolic proof general?
@@ -8,153 +14,13 @@ import Lean.Meta.Eval
 The kernel accepts a proof that lists the states in some form as gladly as one by a relation. This module tells them
 apart, for the audit of a root. It decides nothing about what is true.
 
-A certificate is followed as the kernel follows it, and what is left of the state at each leaf is held against what
-each duty depends on. The predicates of the hint are held against a short list of reviewed forms.
+Credit is for what is recognised, and everything else is `unclassified`. A certificate is read from the proof term by the
+kernel (`SymTerm`), so no code of the proof runs. The skeleton and the predicates of the hint have to be in the grammar of
+`SymGrammar`. Then the certificate is followed as the kernel follows it, and what is left of the state at each leaf is
+held against what each duty depends on.
 -/
 
-/-! ## What a cube still leaves open -/
-
 namespace F0.V11.Sym.General
-
-/-- The least and the greatest number that a cell can hold, where one is known. -/
-abbrev Span := Option Int × Option Int
-
-def isNumber : V → Bool
-  | .int _ | .bool _ => true
-  | _ => false
-
-def spanOf : Dom → Span
-  | .fin (v :: vs) => if (v :: vs).all isNumber then
-      let ns := vs.map num
-      (some (ns.foldl min (num v)), some (ns.foldl max (num v))) else (none, none)
-  | .mark .. => (some 0, some 1)
-  | _ => (none, none)
-
-/-- The least value of `a · x`. -/
-def leastOf (a : Int) (s : Span) : Option Int := if a ≥ 0 then s.1.map (a * ·) else s.2.map (a * ·)
-
-/-- What one fact `k + Σ a · x ≤ 0` says of each of its cells, given the spans of the others. -/
-def tighten (spans : Array Span) (f : Atom) : Array Span := Id.run do
-  let mut out := spans
-  for ((a, i), at_) in f.ts.zipIdx do
-    if a == 0 then continue
-    let rest := f.ts.zipIdx.foldl (init := some f.k) fun sum ((b, j), k) =>
-      if k == at_ then sum else do pure ((← sum) + (← leastOf b (spans[j]?.getD (none, none))))
-    let some rest := rest | continue
-    let (lo, hi) := out[i]?.getD (none, none)
-    if a > 0 then
-      let top := (-rest).fdiv a
-      out := out.setIfInBounds i (lo, some (hi.elim top (min top)))
-    else
-      let low := -((-rest).fdiv (-a))
-      out := out.setIfInBounds i (some (lo.elim low (max low)), hi)
-  return out
-
-/-- Bounds from the domains and a few rounds over all facts, so also those that several facts give together. -/
-def spansOf (c : Cube) : Array Span := Id.run do
-  let mut spans := (c.doms.map spanOf).toArray
-  for _ in [0:4] do
-    for f in c.facts do spans := tighten spans f
-  return spans
-
-/-- No state is in the cube. -/
-def empty (c : Cube) (spans : Array Span) : Bool :=
-  spans.any (fun | (some lo, some hi) => decide (hi < lo) | _ => false) || c.doms.any fun | .fin [] => true | _ => false
-
-/-- The cube leaves this cell at most one value. -/
-def fixed (c : Cube) (spans : Array Span) (i : Nat) : Bool :=
-  let (lo, hi) := spans[i]?.getD (none, none)
-  let inside := fun (v : V) => !isNumber v ||
-    (lo.all (fun a => decide (a ≤ num v)) && hi.all (fun b => decide (num v ≤ b)))
-  match nth c.doms i with
-  | some (.fin vs) => decide ((vs.filter inside).length ≤ 1)
-  | some .int => match lo, hi with
-    | some a, some b => decide (a ≥ b)
-    | _, _ => false
-  | some .any => false
-  | some (.mark ..) | none => true
-
-def bitCells : Bit → List Nat
-  | .lit _ => []
-  | .cell i => [i]
-  | .any is => is
-
-partial def cellsIn : Sv → List Nat
-  | .val _ => []
-  | .cell i => [i]
-  | .con _ as => (as.map cellsIn).flatten
-  | .list xs => (xs.map cellsIn).flatten
-  | .lin _ ts => ts.map (·.2)
-  | .pick gs xs => (gs.map bitCells).flatten ++ (xs.map cellsIn).flatten
-
-/-- The cells of a term that can differ, before any case. -/
-def openCells (c : Cube) (s : Sv) : List Nat :=
-  let spans := spansOf c
-  (cellsIn s).eraseDups.filter fun i => !fixed c spans i
-
-/-- A form that gives every assignment of its cells another number, like the digits of a code. One question about it
-is a question about all of them at once. -/
-def packed (c : Cube) (a : Atom) : Bool := Id.run do
-  let spans := spansOf c
-  let mut terms : Array (Nat × Option Nat) := #[]
-  for (b, i) in a.ts do
-    if b == 0 then continue
-    match spans[i]?.getD (none, none) with
-    | (some lo, some hi) => if lo < hi then terms := terms.push (b.natAbs, some (hi - lo).toNat)
-    | _ => terms := terms.push (b.natAbs, none)
-  if terms.size < 2 then return false
-  let mut sum := 0
-  for ((b, width), k) in (terms.qsort fun x y => x.1 < y.1).toList.zipIdx do
-    if b ≤ sum then return false
-    match width with
-    | some w => sum := sum + b * w
-    | none => if k + 1 < terms.size then return false
-  return true
-
-/-- The parts of a value that can differ between the values of a list, if they differ as they like: one list for each
-constructor and length, and any choice of parts is in it. Other lists relate the parts to each other. -/
-partial def rectangular (vs : List V) : Bool := Id.run do
-  let parts : V → Option (Nat × List V)
-    | .con t as => some (t + 1, as)
-    | .list xs => some (0, xs)
-    | _ => none
-  let split := vs.filterMap parts
-  let whole := (vs.filterMap fun | .list xs => some xs | _ => none).flatten.eraseDups
-  let subsets := split.length == vs.length && split.all (·.1 == 0) && vs.eraseDups.length == 2 ^ whole.length &&
-    split.all fun (_, xs) => xs.eraseDups.length == xs.length
-  if subsets then return true
-  let mut left := split
-  while true do
-    let (t, as) :: _ := left | break
-    let (these, others) := left.partition fun (u, bs) => u == t && bs.length == as.length
-    left := others
-    let columns := (List.range as.length).map fun i => (these.filterMap fun (_, bs) => bs[i]?).eraseDups
-    if (these.eraseDups.length != columns.foldl (fun n c => n * c.length) 1) || !columns.all rectangular then return false
-  return true
-
-/-- A value with two parts or more. -/
-def composite (v : V) : Bool := match v with
-  | .con _ (_ :: _ :: _) | .list (_ :: _ :: _) => true
-  | _ => false
-
-/-- A number, and not one that only tells two things apart. -/
-def isCount (root : Cube) (i : Nat) : Bool := match nth root.doms i with
-  | some (.fin vs) => vs.length > 2 && vs.any (· matches .int _)
-  | some .int => true
-  | _ => false
-
-/-- How many values the cube leaves this cell. Every number above `most` is given as the next one. -/
-def sizeOf_ (c : Cube) (spans : Array Span) (most : Nat) (i : Nat) : Nat :=
-  let (lo, hi) := spans[i]?.getD (none, none)
-  let inside := fun (v : V) => !isNumber v || (lo.all (fun a => decide (a ≤ num v)) && hi.all (fun b => decide (num v ≤ b)))
-  let n := match nth c.doms i with
-    | some (.fin vs) => (vs.filter inside).length
-    | some .int => match lo, hi with
-      | some a, some b => (b - a + 1).toNat
-      | _, _ => most + 1
-    | some .any => most + 1
-    | some (.mark ..) | none => 1
-  min n (most + 1)
 
 /-! ## The replay
 
@@ -233,6 +99,12 @@ def here : Walk Place := fun p => pure p
 def lost {α} (what : String) : Walk α := do
   throw (.userError s!"{(← here).what}: cannot be replayed: {what}")
 
+/-- Bounds that no further round makes closer. If there are none, nothing is said of the proof. -/
+def boundsOf (c : Cube) : Walk (Array Span) := do
+  let (spans, done) := spansIn c
+  unless done do lost "the bounds of a case do not settle"
+  return spans
+
 def note (why : String) : Walk Unit := do
   let why := s!"{(← here).what}: {why}"
   modify fun t => if t.reasons.contains why then t else { t with reasons := t.reasons.push why }
@@ -299,9 +171,9 @@ def branch_ (go : Walk Unit) : Walk Unit := do
   go
   modify fun t => { t with path, played, guarded }
 
-/-- The cube with what the hypotheses leave of each cell that they ask for. So a cell that is another name for one that
-is fixed is fixed as well. -/
-partial def settle (T : Tables) (hyps : List Hyp) (c : Cube) (rounds : Nat := 8) : Cube := Id.run do
+/-- The cube with what the hypotheses leave of each cell that they ask for, and whether they leave no more to do. So a cell
+that is another name for one that is fixed is fixed as well. -/
+partial def settle (T : Tables) (hyps : List Hyp) (c : Cube) (rounds : Nat := 256) : Cube × Bool := Id.run do
   let mut c := c
   let mut changed := false
   for h in hyps do
@@ -323,12 +195,15 @@ partial def settle (T : Tables) (hyps : List Hyp) (c : Cube) (rounds : Nat := 8)
         c := c.know a
         changed := true
     | _ => pure ()
-  if changed && rounds > 0 then return settle T hyps c (rounds - 1)
+  unless changed do return (c, true)
+  if rounds == 0 then return (c, false)
+  return settle T hyps c (rounds - 1)
+
+/-- The same, or nothing is said of the proof. -/
+def settledBy (T : Tables) (hyps : List Hyp) (c : Cube) : Walk Cube := do
+  let (c, done) := settle T hyps c
+  unless done do lost "the hypotheses of a case do not settle"
   return c
-
-
-
-
 
 def leaf : Walk Unit := do
   modify fun t => { t with leaves := t.leaves + 1 }
@@ -338,17 +213,17 @@ def ended (x : Ctx) : Walk Unit := do
   leaf
   let p ← here
   unless p.cells.isEmpty do
-    let c := settle p.T x.hyps x.cube
-    let spans := spansOf c
+    let c ← settledBy p.T x.hyps x.cube
+    let spans ← boundsOf c
     let shut := p.cells.filter (fixed c spans)
     let { played, guarded, .. } ← get
     -- A number that is split into its values was not asked for, even if the evaluator then reads the value.
     let given := p.asked.filter fun (id, m, _) => match m with
       | .split i => guarded.contains id && !isCount p.root (about x.cube i)
       | _ => played.contains id
-    let own := if given.isEmpty then c
-      else settle p.T x.hyps (given.foldl (fun c (_, _, undo) => undo c) x.cube)
-    let ownSpans := spansOf own
+    let own ← if given.isEmpty then pure c
+      else settledBy p.T x.hyps (given.foldl (fun c (_, _, undo) => undo c) x.cube)
+    let ownSpans ← boundsOf own
     let rest : Rest_ := ⟨p.duty, shut.foldl (fun b i => b ||| (1 <<< i)) 0, p.cells.map (sizeOf_ own ownSpans small)⟩
     unless empty c spans do modify fun t =>
       { t with shut := t.shut.insertIfNew rest.key (rest, p.what) }
@@ -370,6 +245,7 @@ def cases {α} (x : Ctx) (m : Move) (want : Option Want) (source : Bool) (kids :
         ((nth x.cube.doms j).getD .any)) })
     | .ask a => do
       let js := (a.ts.map (·.2)).filter (· < n)
+      let _ ← boundsOf x.cube
       if packed p.root a || packed x.cube a then note "a question about a packed form"
       modify fun t => { t with asks := t.asks + 1
                                used := (js ++ t.used).eraseDups
@@ -777,275 +653,19 @@ def reads (p : Prog) (c : Cube) (env : List Sv) (f : Nat) (args : List Core) : O
     let (is, _) ← d.foldlM (fun s (env, n, e) => reading (fun c => sev p c n env e) c s) (([], 20000) : List Nat × Nat)
     pure is
 
-def binds : Pat → Nat
-  | .bind => 1
-  | .con _ as => (as.map binds).sum
-  | .or (a :: _) => binds a
-  | _ => 0
+/-! ## The hint -/
 
-/-- The numbers of the state that a duty compares with constants other than zero, for equality or from both sides. A
-condition that does so for two of them singles out a point. -/
-partial def numbers (p : Prog) (root c : Cube) (d : Duty) : List Nat :=
-  let number := fun (i : Nat) => match nth root.doms i with
-    | some (.fin vs) => vs.length > 2 && vs.any (· matches .int _)
-    | some .int => true
-    | _ => false
-  let one := fun (s : Sr) => match s with
-    | .ok (.cell i) | .ok (.lin _ [(_, i)]) => if number i then some i else none
-    | _ => none
-  let constant := fun (s : Sr) => match s with
-    | .ok s => match s.known c with
-      | some (.int z) => z != 0
-      | some (.list vs) => vs.any (· matches .int _)
-      | _ => false
-    | _ => false
-  let rec go (env : List Sv) (n : Nat) (e : Core) : List (Nat × Nat) :=
-    if n == 0 then [] else
-    let ev := sev p c (n - 1) env
-    let all := fun (es : List Core) => es.flatMap (go env (n - 1))
-    let under := fun (d b : Core) => match sElements c (ev d) with
-      | .ok ss => ss.flatMap fun s => go (s :: env) (n - 1) b
-      | _ => []
-    match e with
-    | .op o as => all as ++ match o, as with
-      | .eq, [a, b] | .ne, [a, b] | .mem, [a, b] => match one (ev a), one (ev b) with
-        | some i, none => if constant (ev b) then [(i, 2)] else []
-        | none, some i => if constant (ev a) then [(i, 2)] else []
-        | _, _ => []
-      | .rel _, [a, b] => match one (ev a), one (ev b) with
-        | some i, none => if constant (ev b) then [(i, 1)] else []
-        | none, some i => if constant (ev a) then [(i, 1)] else []
-        | _, _ => []
-      | _, _ => []
-    | .ite a b c => all [a, b, c]
-    | .con _ as | .list as => all as
-    | .let_ a b => all [a] ++ match ev a with
-      | .ok s => go (s :: env) (n - 1) b
-      | _ => []
-    | .call f as => all as ++ match sEvals ev as, nth p.funcs f with
-      | .ok ss, some b => go (sFrame ss []) (n - 1) b
-      | _, _ => []
-    | .all d b | .exists_ d b | .collect d b => all [d] ++ under d b
-    | .match_ e arms => all [e] ++ arms.flatMap fun (q, _, b) =>
-      go (List.replicate (binds q) (.val (.bool false)) ++ env) (n - 1) b
-    | _ => []
-  let found := d.flatMap fun (env, n, e) => go env n e
-  (found.map (·.1)).eraseDups.filter fun i => ((found.filter (·.1 == i)).foldl (fun n (_, k) => n + k) 0) ≥ 2
-
-
-/-! ## The reviewed rules for predicates
-
-A predicate of the hint is free text, so it could be a list of the reachable states. The rules below say what one may be
-made of: reads of parts of the state, comparisons of one part with a constant or of parts with each other, membership,
-constructor patterns, the connectives, quantifiers over plain ranges, counts, and linear forms. All calls are expanded.
-Anything else is not on the list, and then the proof gets no credit. -/
-
-/-- A term of the predicate. `now` is its value in the present case and `was` that without any case, if it has one.
-`state` says that it is made from the state. -/
-structure Term where
-  now : Sv
-  was : Option Sv
-  state : Bool
-
-abbrev Rule := ExceptT (Want ⊕ String) (StateM Nat)
-
-partial def fromState (env : List Term) (n : Nat) : Core → Bool
-  | .var i => if i < n then false else ((nth env (i - n)).map (·.state)).getD true
-  | .lit _ => false
-  | .op _ as | .con _ as | .list as | .call _ as => as.any (fromState env n)
-  | .ite a b c => fromState env n a || fromState env n b || fromState env n c
-  | .let_ a b => fromState env n a || fromState env (n + 1) b
-  | .all d b | .exists_ d b | .choose d b | .collect d b => fromState env n d || fromState env (n + 1) b
-  | .match_ e _ => fromState env n e
-  | .store _ e => fromState env n e
-  | _ => true
-
-structure Rules where
-  p : Prog
-  root : Cube
-  cube : Cube
-
-namespace Rules
-variable (r : Rules)
-
-def bad {α} (why : String) : Rule α := throw (.inr why)
-
-def eval (env : List Term) (n : Nat) (e : Core) : Rule (Option Sv) :=
-  match sev r.p r.cube n (env.map (·.now)) e with
-  | .ok s => pure (some s)
-  | .fault => pure none
-  | .need w => throw (.inl w)
-
-def term (env : List Term) (n : Nat) (e : Core) : Rule (Option Term) := do
-  let some now ← r.eval env n e | return none
-  let was := match env.mapM (·.was) with
-    | some olds => match sev r.p r.root n olds e with
-      | .ok s => some s
-      | _ => none
-    | none => none
-  return some ⟨now, was, fromState env 0 e⟩
-
-/-- The cells of the state that a term is made of. -/
-def cells (t : Term) : List Nat := match t.was with
-  | some s => openCells r.root s
-  | none => openCells r.cube t.now
-
-/-- The values of a term, one for each way through its cases. It stops at two that are the same. -/
-partial def codes (env : List Term) (n : Nat) (e : Core) (c : Cube) (seen : List V) (left : Nat) : Except String (List V) :=
-  if left == 0 then .error "a value with too many cases" else
-  let over := fun (cs : List Cube) => cs.foldlM (fun seen c => codes env n e c seen (left - 1)) seen
-  match sev r.p c n (env.map fun t => t.was.getD t.now) e with
-  | .fault => .ok seen
-  | .ok (.lin k ts) => if packed c ⟨k, ts⟩ then .error "a number that is a code for several parts" else .error ""
-  | .ok s => match s.known c with
-    | some v => if seen.contains v then .error "" else .ok (v :: seen)
-    | none => if (openCells c s).length ≥ 2 then .error "several parts are compared with a constant at once" else .error ""
-  | .need (.split i) | .need (.mark i _) => match c.casesOf i with
-    | some ds => over (ds.map (·.2))
-    | none => .error "an unknown encoding"
-  | .need (.ask a) => if packed c a then .error "a number that is a code for several parts"
-    else over [c.know a, c.know a.neg]
-  | .need _ => .error "an unknown encoding"
-
-/-- A term against a constant. If each assignment of several cells gives it another value, it is a code for them. -/
-def against (env : List Term) (n : Nat) (e : Core) (t : Term) : Rule Unit := do
-  if (r.cells t).length < 2 then return
-  match r.codes env n e r.root [] 512 with
-  | .error "" => pure ()
-  | .error why => bad why
-  | .ok vs => if vs.length ≥ 3 then bad "a value that is a code for several parts"
-
-/-- The items of a constant list, if they are no table of their own. -/
-def plain (s : Sv) : Rule Unit := do
-  if let some (.list vs) := s.known r.cube then
-    unless rectangular vs do bad "a list of combined values"
-    if vs.any (· matches .int _) then
-      let ns := vs.map num
-      let lo := ns.foldl min (ns.headD 0)
-      let hi := ns.foldl max (ns.headD 0)
-      if hi - lo + 1 != ns.eraseDups.length then bad "a quantifier over a chosen list of numbers"
-
-def isEmptyList (s : Sv) : Bool := match s with
-  | .val (.list []) | .list [] => true
-  | _ => false
-
-partial def go (env : List Term) (n : Nat) (e : Core) : Rule Unit := do
-  let left ← get
-  if left == 0 then bad "too large to check"
-  set (left - 1)
-  let n + 1 := n | bad "too deep to check"
-  match e with
-  | .lit _ | .var _ => pure ()
-  | .con _ as | .list as => as.forM (go env n)
-  | .store _ e => go env n e
-  | .ite c a b =>
-    go env n c
-    let known := match (sev r.p r.cube n (env.map (·.now)) c).bind (Sv.truth r.cube) with
-      | .ok b => some b
-      | _ => none
-    if known != some false then go env n a
-    if known != some true then go env n b
-  | .let_ a b =>
-    go env n a
-    if let some t ← r.term env n a then go (t :: env) n b
-  | .call f as =>
-    as.forM (go env n)
-    let some b := nth r.p.funcs f | bad "an unknown function"
-    let mut args := []
-    for a in as do
-      let some t ← r.term env n a | return
-      args := t :: args
-    -- The last argument is variable 0, as in `sFrame`.
-    go args n b
-  | .all d b | .exists_ d b | .collect d b =>
-    go env n d
-    let some s ← r.term env n d | return
-    unless s.state do r.plain s.now
-    match sElements r.cube (.ok s.now) with
-    | .ok ss => for v in ss do go (⟨v, if s.state then none else some v, s.state⟩ :: env) n b
-    | .need w => throw (.inl w)
-    | .fault => pure ()
-  | .match_ e arms =>
-    go env n e
-    if arms.any fun (_, g, _) => g.isSome then bad "a pattern with a condition"
-    let some s ← r.term env n e | return
-    match sSelect r.cube (sev r.p r.cube n) s.now [] arms with
-    | .ok (some (bound, b)) => go (bound.map (⟨·, none, s.state⟩) ++ env) n b
-    | .ok none | .fault => pure ()
-    | .need w => throw (.inl w)
-  | .op o as =>
-    as.forM (go env n)
-    let state := as.map (fromState env 0)
-    match o, as, state with
-    | .not, _, _ | .isEmpty, _, _ | .len, _, _ | .toSet, _, _ | .union, _, _ | .inter, _, _ | .diff, _, _
-    | .flatten, _, _ | .min, _, _ | .max, _, _ | .sum, _, _ | .keys, _, _ | .toMap, _, _ | .proj _, _, _
-    | .head, _, _ | .tail, _, _ | .concat, _, _ | .range _, _, _ | .cast .., _, _ | .neg .., _, _
-    | .arith .add .., _, _ | .arith .sub .., _, _ => pure ()
-    | .arith .mul .., _, [true, true] => bad "a product of two parts of the state"
-    | .arith .mul .., _, _ => pure ()
-    | .get, _, true :: _ | .at, _, true :: _ | .hasKey, _, true :: _ => pure ()
-    | .get, _, _ | .at, _, _ | .hasKey, _, _ => bad "a lookup in a constant table"
-    | .eq, [a, b], [x, y] | .ne, [a, b], [x, y] | .rel _, [a, b], [x, y] | .subset, [a, b], [x, y] =>
-      if x && y then
-        let (some s, some t) := (← r.term env n a, ← r.term env n b) | return
-        if let (.lin k ts, .lin j us) := (s.was.getD s.now, t.was.getD t.now) then
-          if packed r.root (Atom.sub ⟨k, ts⟩ ⟨j, us⟩) then bad "a number that is a code for several parts"
-      else if x != y then
-        let (e, other) := if x then (a, b) else (b, a)
-        let (some s, some t) := (← r.term env n e, ← r.term env n other) | return
-        unless isEmptyList t.now do r.against env n e s
-    | .mem, [a, b], [x, y] =>
-      if y then pure ()
-      else if x then
-        let (some s, some t) := (← r.term env n a, ← r.term env n b) | return
-        if let some (.list vs) := t.now.known r.cube then
-          unless rectangular vs do bad "a list of combined values"
-        r.against env n a s
-      else bad "a choice from a constant list"
-    | _, _, _ => bad "an operator that is on no reviewed rule"
-  | .choose .. | .enabled _ | .unused => bad "an expression that is on no reviewed rule"
-
-end Rules
-
-/-- The rules on a predicate, in each case that its reads need. -/
-partial def ruled (p : Prog) (root : Cube) (shape : Sv) (f : Nat) (c : Cube) (left : Nat) : Except String Nat :=
-  if left == 0 then .error "too many cases" else
-  let over := fun (cs : List Cube) => cs.foldlM (fun left c => ruled p root shape f c left) (left - 1)
-  match (Rules.go ⟨p, root, c⟩ [⟨shape, some shape, true⟩] budget (.call f [.var 0])).run.run 20000 |>.1 with
-  | .ok () => .ok (left - 1)
-  | .error (.inr why) => .error why
-  | .error (.inl w) => match w with
-    | .split i | .mark i _ => match c.casesOf i with
-      | some ds => over (ds.map (·.2))
-      | none => .error "an unknown encoding"
-    | .ask a => if packed c a then .error "a number that is a code for several parts" else over [c.know a, c.know a.neg]
-    | _ => .error "an unknown encoding"
-
-/-- What is wrong with a skeleton. -/
-def skeletonReasons (c : Cube) (more : List Atom := []) : List String :=
-  c.doms.zipIdx.filterMap (fun (d, i) => match d with
-    | .fin vs => if rectangular vs then none else some s!"cell {i} has a list of combined values as its domain"
-    | .mark j vs => if !vs.any composite || rectangular vs then none
-        else some s!"a mark on cell {j} is a list of combined values"
-    | _ => none) ++
-  (c.facts ++ more).filterMap fun a => if packed c a then some "a linear form that is a code for several cells" else none
-
-/-- What is wrong with the skeleton and the predicates of a hint. `slices` says what each predicate depends on. -/
-def hintReasons (T : Tables) (h : Hint) (slices : List (Name_ × List Nat)) :
-    List String := Id.run do
+/-- What keeps a hint from credit: what the grammar does not know, and predicates that fix all that they depend on.
+`slices` says what each predicate depends on. -/
+def hintReasons (source : Prog) (T : Tables) (h : Hint) (slices : List (Name_ × List Nat)) : List String × List String :=
+  Id.run do
   let room := h.room
-  let mut out := ((skeletonReasons h.cube (h.quots.map (·.2))).map ("hint: " ++ ·)).toArray
+  let mut listed := #[]
   for ((tb, f), i) in h.preds.zipIdx do
-    match ruled (T tb) room h.shape f room 4000 with
-    | .ok _ => pure ()
-    | .error why => out := out.push s!"predicate {i}: {why}"
     let slice := ((slices.filter (·.1.name == s!"predicate {i}")).flatMap (·.2)).eraseDups
-    let a := asking T tb f h.shape slice 4000 room {}
-    for why in a.reasons do out := out.push s!"predicate {i}: {why}"
-    if (duties_ (T tb) (bare room) [h.shape] budget (.call f [.var 0])).any fun d =>
-        (numbers (T tb) room (bare room) d).length ≥ 2 then
-      out := out.push s!"predicate {i}: several numbers are compared with constants in one condition"
-  return out.toList
+    for why in (asking T tb f h.shape slice 4000 room {}).reasons do listed := listed.push s!"predicate {i}: {why}"
+  let preds := h.preds.zipIdx.map fun ((tb, f), i) => (s!"predicate {i}", T tb, f)
+  return (Grammar.outside source h.shape h.cube (h.quots.map (·.2)) preds, listed.toList)
 
 end F0.V11.Sym.General
 
@@ -1060,6 +680,7 @@ def deciding (T : Tables) (h : Hint) (f : Frame) (what : String) : IO (Tally × 
     | .fault => .ok ()
     | .need w => .need w
   let place : Place := { T, root := f.cube, cells := openCells f.cube f.pat, what }
+  unless (spansIn f.cube).2 do throw (.userError s!"{what}: the bounds of its cells do not settle")
   let ((), t) ← ((tree ⟨f.cube, []⟩ ev src f.tree fun y _ => do seek src y.cube ev; ended y).run place).run {}
   -- The same term, cell for cell, once each cell has a value of its own.
   let name := fun (i : Nat) => V.con i []
@@ -1074,6 +695,7 @@ def few (c : Cube) (s : Sv) : Bool :=
 def starting (c : Context) (h : Hint) (i : Nat) (cert : Cert Landing) (subs : Subs Landing) : Walk Unit := do
   action (fun x s t => tree x (fun _ => (.ok () : Sx Unit)) true t fun y l => do
       landing c h none y s l
+      let _ ← boundsOf y.cube
       if (← here).chosen && few y.cube s then modify fun t => { t with starts := t.starts + 1 })
     (.groups subs) nothing [] budget [] (.call i []) cert
 
@@ -1201,6 +823,7 @@ def opening (i : Nat) (r : Refined) (t : MapCert) : Walk Unit :=
       inner (tree y free true d.path fun z ps => do
         look true z.cube fun c => reaches r { z with cube := c } [] (.call r.init []) ps a
         ended z)
+      let _ ← boundsOf y.cube
       if (← here).chosen && few y.cube s then modify fun t => { t with starts := t.starts + 1 }
       ended y)
     (.groups t.openedSubs) nothing [] budget [] (.call i []) t.opened
@@ -1232,7 +855,10 @@ structure Parts where
   maps : List (Refined × MapCert) := []
 
 structure Report where
+  /-- What goes through the states in some form. -/
   reasons : Array String := #[]
+  /-- What is not known to be a relation. -/
+  unknown : Array String := #[]
   leaves : Array (String × Nat) := #[]
   /-- The cells of the state that can differ, those that a duty depends on, and how many each duty does. -/
   cells : Nat := 0
@@ -1252,6 +878,9 @@ def Report.add (r : Report) (name : String) (t : Tally) : Report :=
 
 def Report.say (r : Report) (whys : List String) : Report :=
   { r with reasons := r.reasons ++ (whys.eraseDups.filter (!r.reasons.contains ·)).toArray }
+
+def Report.ask (r : Report) (whys : List String) : Report :=
+  { r with unknown := r.unknown ++ (whys.eraseDups.filter (!r.unknown.contains ·)).toArray }
 
 /-! ### Branches against duties -/
 
@@ -1276,11 +905,15 @@ def enumerates (root : Cube) (cells slice : List Nat) (r : Rest_) : List String 
     | some (.fin vs) => vs.any composite
     | _ => false
   let single := slice.filter (size · == 1)
+  -- A number that is cut into blocks of a few values is as good as listed.
+  let spans := spansOf root
+  let blocks := (slice.filter (isCount root)).filter fun i =>
+    size i == 1 || size i ≤ 2 && sizeOf_ root spans small i > 2 || 4 * size i ≤ sizeOf_ root spans small i
   (if slice.length ≥ 2 && !single.isEmpty && slice.foldl (fun n i => min (n * size i) (small + 1)) 1 ≤ small then
     [s!"leaves no more than {small} states of the cells that it depends on"] else []) ++
   (if slice.length ≥ 3 && single.length + 1 == slice.length then
     ["leaves only one of the cells that it depends on"] else []) ++
-  (if single.any (isCount root) then ["takes a number one value at a time"] else []) ++
+  (if !blocks.isEmpty then ["takes a number a few values at a time"] else []) ++
   (if slice.length == 1 && single.any parts then ["splits the one value that it depends on into its cases"] else [])
 
 /-- What the runs over the source state have in common: each cell that is split is one that the source reads, and no
@@ -1341,6 +974,7 @@ def Parts.report (p : Parts) : IO Report := do
   let T := tables c.base.prog h
   let root := h.room
   let cells := openCells root h.shape
+  unless (spansIn root).2 do throw (.userError "the bounds of the skeleton do not settle")
   let base : Place := { T, frames := p.step.frames, root, cells }
   let mut r : Report := { cells := cells.length }
   r ← starting' c h p.place p.frames p.start p.startSubs "start" r
@@ -1362,7 +996,8 @@ def Parts.report (p : Parts) : IO Report := do
   for ((tb, f), i) in h.preds.zipIdx do
     duties := more ⟨s!"predicate {i}", some (tb, f)⟩ (reads (T tb) (bare root) [h.shape] f [.var 0]) duties
   if let some (e, h', frames, cert, subs, t) := p.edges then
-    r := r.say ((hintReasons (tables e.states.base.prog h') h' []).map ("table " ++ ·))
+    let (unknown, listed) := hintReasons e.states.base.prog (tables e.states.base.prog h') h' []
+    r := (r.ask (unknown.map ("table " ++ ·))).say (listed.map ("table " ++ ·))
     r ← starting' e.states h' e.place frames cert subs "table start" r
     let edge ← run { base with what := "edge" } (edging c h e.properties t)
     r := r.add "edge" edge
@@ -1375,7 +1010,8 @@ def Parts.report (p : Parts) : IO Report := do
     let im := t.image
     let spec : Place :=
       { T := fun _ => q.table, root := im.cube, cells := openCells im.cube im.shape, what := s!"image {i}" }
-    r := r.say ((skeletonReasons im.cube).map (s!"image {i}: " ++ ·))
+    unless (spansIn im.cube).2 do throw (.userError s!"image {i}: the bounds of its cells do not settle")
+    r := r.ask ((Grammar.outside q.table im.shape im.cube [] []).map (s!"image {i}: " ++ ·))
     let next ← run spec (answering ⟨im.cube, []⟩ [im.shape] (.call q.next [.var 0]) im.next im.nextSubs)
     r := alone spec next (r.add s!"image {i}" next)
     r := r.add s!"image start {i}" (← run { T := fun _ => q.table, what := s!"image start {i}" }
@@ -1389,7 +1025,8 @@ def Parts.report (p : Parts) : IO Report := do
     runs := moved :: seen :: runs
     duties := more ⟨"claim", none⟩ (reads q.table (bare root) [h.shape] q.map [.var 0]) duties
   let (r', slices) := together root duties cells runs whole r
-  return r'.say (hintReasons T h slices)
+  let (unknown, listed) := hintReasons c.base.prog T h slices
+  return (r'.ask unknown).say listed
 
 end F0.V11.Sym.General
 
@@ -1464,74 +1101,78 @@ partial def applied (lib : NameSet) (wanted : List Name) (e : Expr) (fuel : Nat 
   let some v := (← getConstInfo n).value? (allowOpaque := true) | throwError "{n} has no proof"
   applied lib wanted ((v.instantiateLevelParams (← getConstInfo n).levelParams us).beta args) (fuel - 1)
 
-/-- The compiled value of a term is only as good as the code of what the proof defines for it. -/
-def honest (lib : NameSet) (e : Expr) : MetaM Unit := do
-  let env ← getEnv
-  let mut seen : NameSet := {}
-  let mut todo := e.getUsedConstants.toList
-  while let n :: rest := todo do
-    todo := rest
-    if seen.contains n || reviewed env lib n then continue
-    seen := seen.insert n
-    let some c := env.find? n | throwError "no declaration for {n}"
-    if c.isUnsafe || c.isPartial || (Compiler.getImplementedBy? env n).isSome || isExtern env n then
-      throwError "the code of {n} is not its definition"
-    match c with
-    | .defnInfo _ | .thmInfo _ | .ctorInfo _ | .inductInfo _ | .recInfo _ => pure ()
-    | _ => throwError "{n} is opaque"
-    todo := c.getUsedConstantsAsSet.toList ++ todo
+/-- What a module of a proof may leave behind besides its declarations: places, comments, axioms, and code that nothing
+runs. An attribute, an instance, a notation, a macro or an initializer has an entry in another extension. -/
+def bookkeeping : List Name :=
+  [`Lean.declRangeExt, `Lean.docStringExt, `Lean.exportedAxiomsExt, `Lean.modPkgExt, `Lean.extraModUses, `Lean.deprecatedModuleExt,
+   `Lean.IR.declMapExt, `Lean.Compiler.LCNF.baseExt, `Lean.Compiler.LCNF.monoExt, `Lean.Compiler.LCNF.impureSigExt,
+   `Lean.Compiler.LCNF.UnreachableBranches.functionSummariesExt]
 
-unsafe def evalImpl (α : Type) (type e : Expr) : MetaM α := Meta.evalExpr α type e
+/-- The types of what the generated file of a proof defines are made of these. -/
+def written : List Name :=
+  [``Surface.Graph, ``String, ``Nat, ``Context, ``F0.Canonical.Coverage, ``Filter, ``Hint, ``Frame, ``Cert, ``Subs,
+   ``Pick, ``StepCert, ``EdgeCert, ``Judged, ``Refined, ``MapCert, ``Standing, ``Occurrence, ``Landing, ``List, ``Prod]
 
-@[implemented_by evalImpl]
-opaque evalAs (α : Type) (type e : Expr) : MetaM α
+/-- What the modules of a proof have that its generated file would not have. That file defines certificates and proves
+theorems. Nothing here runs what a proof defines, so the rest could not change the answer. It is refused all the same,
+so that nobody has to think about what it could do. -/
+def strange (env : Environment) (lib : NameSet) : Array String := Id.run do
+  let mut out := #[]
+  for m in env.header.moduleNames, d in env.header.moduleData do
+    if lib.contains m || [`Init, `Std, `Lean].contains m.getRoot then continue
+    for (n, entries) in d.entries do
+      let n := privateToUserName n
+      unless entries.isEmpty || bookkeeping.contains n do out := out.push s!"{m} has entries of {n}"
+    for c in d.constants do
+      let fine := match c with
+        | .thmInfo _ => true
+        | .defnInfo v =>
+          v.safety matches .safe && !v.type.isForall && v.type.getUsedConstants.all written.contains
+        | _ => false
+      unless fine do out := out.push s!"{m} declares {c.name}, which is no part of a generated proof"
+  return out
 
-def valueOf (lib : NameSet) (α : Type) (type e : Expr) : MetaM α := do
-  let e ← instantiateMVars e
-  if e.hasFVar || e.hasMVar then throwError "a certificate is not closed"
-  unless ← isDefEq (← inferType e) type do throwError "a certificate has another type"
-  honest lib e
-  evalAs α type e
-
-def listOf (e : Expr) : Expr := mkApp (mkConst ``List [.zero]) e
+/-- A value from the term, as the kernel reads it. -/
+def valueOf {α} (one : Lean.Expr → Term.Read α) (e : Expr) : MetaM α := do
+  match one (← instantiateMVars e) (← getEnv) with
+  | .ok a => return a
+  | .error why => throwError why
 
 section
 variable (lib : NameSet)
 
 /-- The refinement certificates, in the order of the requests. -/
-partial def mapsOf (lib : NameSet) (e : Expr) : MetaM (List (Refined × MapCert)) := do
+partial def mapsOf (e : Expr) : MetaM (List (Refined × MapCert)) := do
   let e ← applied lib [``Mapped.cons, ``Mapped.nil] e
   if e.isAppOf ``Mapped.nil then return []
   let arg ← arguments e
-  let one := (← valueOf lib Refined (mkConst ``Refined) (← arg `r), ← valueOf lib MapCert (mkConst ``MapCert) (← arg `t))
-  return one :: (← mapsOf lib (← arg `rest))
+  let one := (← valueOf Term.read_F0_V11_Refined (← arg `r), ← valueOf Term.read_F0_V11_Sym_MapCert (← arg `t))
+  return one :: (← mapsOf (← arg `rest))
 
 /-- The certificates of a root, from the theorem that it applies. -/
 def partsOf (root : Name) : MetaM Parts := do
   let claims := [`SourceStatementV11.claim, `StepStatementV11.claim, `RefineStatementV11.claim]
   let some v := (← getConstInfo root).value? (allowOpaque := true) | throwError "{root} has no proof"
   let claim ← applied lib claims v
-  let args := claim.getAppArgs
-  let some last := args.back? | throwError "a claim without a proof"
+  let some last := claim.getAppArgs.back? | throwError "a claim without a proof"
   let e ← applied lib [``Sym.safe, ``Sym.safeS, ``Sym.safeR, ``Sym.safeSR] last
   let arg ← arguments e
-  let landing := mkApp (mkConst ``Cert) (mkConst ``Landing)
-  let subs := mkApp (mkConst ``Subs) (mkConst ``Landing)
-  let frames := listOf (mkConst ``Frame)
+  let landing := Term.read_F0_V11_Sym_Cert (Term.read_F0_V11_Sym_Case Term.read_F0_V11_Sym_Land)
+  let subs := Term.list (Term.pair landing (Term.list landing))
+  let hint := Term.read_F0_V11_Sym_Hint
+  let frames := Term.list Term.read_F0_V11_Sym_Frame
   let p : Parts := {
-    context := ← valueOf lib Context (mkConst ``Context) (← arg `c)
-    place := ← valueOf lib Nat (mkConst ``Nat) (← arg `i)
-    hint := ← valueOf lib Hint (mkConst ``Hint) (← arg `h)
-    frames := ← valueOf lib (List Frame) frames (← arg `frames)
-    start := ← valueOf lib (Cert Landing) landing (← arg `cert)
-    startSubs := ← valueOf lib (Subs Landing) subs (← arg `subs)
-    step := ← valueOf lib StepCert (mkConst ``StepCert) (← arg `t) }
+    context := ← valueOf Term.read_F0_V11_Context (← arg `c)
+    place := ← valueOf Term.nat (← arg `i)
+    hint := ← valueOf hint (← arg `h)
+    frames := ← valueOf frames (← arg `frames)
+    start := ← valueOf landing (← arg `cert)
+    startSubs := ← valueOf subs (← arg `subs)
+    step := ← valueOf Term.read_F0_V11_Sym_StepCert (← arg `t) }
   let edges ← if e.isAppOf ``Sym.safeS || e.isAppOf ``Sym.safeSR then
-      pure (some (← valueOf lib Judged (mkConst ``Judged) (← arg `e), ← valueOf lib Hint (mkConst ``Hint) (← arg (.mkSimple "h'")),
-        ← valueOf lib (List Frame) frames (← arg (.mkSimple "frames'")),
-        ← valueOf lib (Cert Landing) landing (← arg (.mkSimple "cert'")),
-        ← valueOf lib (Subs Landing) subs (← arg (.mkSimple "subs'")),
-        ← valueOf lib EdgeCert (mkConst ``EdgeCert) (← arg `u)))
+      pure (some (← valueOf Term.read_F0_V11_Sym_Judged (← arg `e), ← valueOf hint (← arg (.mkSimple "h'")),
+        ← valueOf frames (← arg (.mkSimple "frames'")), ← valueOf landing (← arg (.mkSimple "cert'")),
+        ← valueOf subs (← arg (.mkSimple "subs'")), ← valueOf Term.read_F0_V11_Sym_EdgeCert (← arg `u)))
     else pure none
   let maps ← if e.isAppOf ``Sym.safeR || e.isAppOf ``Sym.safeSR then mapsOf lib (← arg `maps) else pure []
   return { p with edges, maps }
@@ -1585,6 +1226,8 @@ def auditGeneral (root : Name) (needs : List Name) (file : String) : Inspect Uni
   let claim := (env.find? root).bind fun c => c.type.consumeMData.getAppFn.constName?
   unless claim.any followed.contains do
     return ← say .unclassified #[s!"{claim.getD .anonymous} is no claim whose certificates are followed"] {}
+  let strange := strange env (library env)
+  unless strange.isEmpty do return ← say .unclassified strange {}
   let found ← Elab.Command.liftTermElabM do
     try
       let p ← partsOf (library env) root
@@ -1592,5 +1235,17 @@ def auditGeneral (root : Name) (needs : List Name) (file : String) : Inspect Uni
       pure (Except.ok r)
     catch e => pure (Except.error (← e.toMessageData.toString))
   match found with
-  | .ok r => say (if r.reasons.isEmpty then .general else if r.lost then .unclassified else .enumerated) r.reasons r
+  | .ok r =>
+    let verdict := if r.lost then Verdict.unclassified else if !r.reasons.isEmpty then .enumerated else
+      if r.unknown.isEmpty then .general else .unclassified
+    say verdict (r.reasons ++ r.unknown) r
   | .error why => say .unclassified #[why] {}
+
+/-- The same for roots of a module that is not imported where this runs. So no notation, macro or initializer of the
+proof is in force here, not even while this command is read. -/
+def auditGeneralOf (module : Name) (roots needs : List Name) (file : String) : Inspect Unit := do
+  let here ← getEnv
+  let some i := here.getModuleIdxFor? ``auditGeneral | throwError "the audit has to be imported"
+  let env ← importModules (loadExts := false) #[{ module }, { module := here.header.moduleNames[i.toNat]! }] {}
+  setEnv env
+  try for root in roots do auditGeneral root needs file finally setEnv here

@@ -39,7 +39,8 @@ edges build out lean dump writer:
     python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
 
 # Is a proof general, or does it go through the states? Disguised certificates that the kernel accepts, and each rule of
-# the audit taken out in turn. With models of targets.tsv, prove those and print what the audit says of them.
+# the audit taken out in turn. With models of targets.tsv, or directories with a proposer's cert.json, prove those and
+# print what the audit says of them.
 general build out lean dump writer *models:
     python3 -B general.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
 
