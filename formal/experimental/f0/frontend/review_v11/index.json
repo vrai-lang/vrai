@@ -3,9 +3,9 @@
  "dispatch": {
   "cli/Release.lean": "cd74959ce8926687171a4d40d306e9c2c720ac0008e06efd07606ddde51933eb",
   "cli/Report.lean": "60b2772ccbc3c5fe0556e82212221f61136877ee8b4381e8d85453fcdc183ab8",
-  "cli/Select.lean": "21e5cb1db5b391d895123e6f2946983fd9f2bef9da32314530b444ffc05dedac",
+  "cli/Select.lean": "1df44da4fd6c135edac18e8791cfeebfd241357d73a47ce0604bdff579974d4f",
   "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
-  "cli/check.py": "b74a3a6cb07ae3573e3a2cda137b7c15e2726e16de017431f4ca87ea4115d2a3"
+  "cli/check.py": "847e9df840471d3a2ea24c74809e36ca28874e019f1ebab78f722b7ae0c21592"
  },
  "excluded": {
   "constants and namespaces": [

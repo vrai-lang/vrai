@@ -108,7 +108,7 @@ jobs:
           (cd ../../../../../spock && rustup toolchain install)
           tar -xf "$RUNNER_TEMP/f0-download/baseline.tar" -C "$F0"
           just hosted-cap "$F0/cap"
-          PATH="$F0/cap:$PATH" just hosted-shard "$F0/spock" "$F0/home" "$F0/out" "$SHARD"
+          just hosted-shard "$F0/spock" "$F0/home" "$F0/out" "$SHARD"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
