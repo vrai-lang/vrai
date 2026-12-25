@@ -314,6 +314,19 @@ def drawnBlocks : StepCert where
     (fun (n : Nat) t => .move (.ask ⟨-(10 * n + 9 : Int), [(1, 2)]⟩) [drawnLand (.cell 2), t]) (drawnLand (.cell 2)))
   own := drawnOwn
 
+/-! ### Starts that are tried one by one
+
+`started` and `started_ends` pick the upper mark that they start with, and the writer takes it as one unknown. -/
+
+def startsLand (hi : Sv) : Cert Landing := .done (.leaf (.keep [] [num 0, hi] []))
+
+/-- One case for each number that the start can pick. -/
+def startsListed (his : List Nat) : Cert Landing := .any (his.map fun n => startsLand (num n))
+
+/-- One unknown, which is then split into its `n` values. -/
+def startsSplit (n : Nat) : Cert Landing :=
+  .fresh (.move (.split 0) ((List.range n).map fun _ => startsLand (.cell 0)))
+
 /-! ### Lights: a full split of cells that are no numbers -/
 
 def red : V := .con 0 []

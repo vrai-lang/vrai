@@ -40,7 +40,7 @@ GROUPS = (
                "V11Refine V11RefineCert V11RefineQuote V11RefineSearch V11Handle V11HandleCommit V11HandleRead "
                "V11HandleCert V11HandleQuote V11AssumeEval V11Assume V11AssumeCert V11AssumeRules V11AssumeQuote "
                "V11Specialize V11SpecializeRead V11SpecializeCert V11SpecializeQuote "
-               "V11Temporal V11TemporalCert V11TemporalQuote V11TemporalSearch "
+               "V11Temporal V11TemporalCert V11TemporalSplit V11TemporalQuote V11TemporalSearch V11TemporalLinear "
                "V11Compose V11ComposeCert V11ComposeQuote V11ComposeSearch "
                "V11FairRefine V11FairRefineCert V11FairRefineQuote V11FairRefineSearch "
                "V11LinkImports V11LinkImportsQuote V11Behavior V11BehaviorCert V11BehaviorQuote V11BehaviorSearch "
@@ -503,6 +503,20 @@ JUDGED_CLAIM = """theorem verified : TemporalStatementV11.Claim subject model sc
     (TemporalStatementV11.pendingOf subject model ({outcome})) answers% ({outcome}) :=
   TemporalStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
 """
+# What shows that a property holds, state by state: a way to a fair loop, which is the same for every property, and that no
+# fair run of the product of this one breaks it.
+WAYS = """waytable "temporal.json" {key}
+noncomputable def goes : V → Bool := judging.goesOn ways_
+"""
+PRODUCT = """nodetable {i} "temporal.json" {key}
+def asked{i} : JudgedT := askedOf% {i}
+noncomputable def passes{i} : V → Bool := judging.passes asked{i} nodes{i}_ empty{i}_
+theorem placed{i} : judging.at_ (holdingAt% {i}) = some asked{i} := kernel_rfl%
+theorem begins{i} : (judging.product asked{i}).begins nodes{i}_ asked{i}.form.plain = true := kernel_rfl%
+"""
+JUDGED = """theorem judged{i} : ∃ j ∈ judging.judged, j.at_ = holdingAt% {i} ∧ judging.Holds j :=
+  judged_each placed{i} {reached} w_ j{i}_ begins{i}
+"""
 # The same for a claim that decides a property of the past or a deadline. It has the older properties too, so `judging`
 # is part of it. What holds is proved over the list of all states, so every such result is finite.
 RECALLING = "def recalling : PastContext := recallingOf% judging\n"
@@ -628,14 +642,44 @@ def step_bound(plan: dict) -> str:
     return "step_bound" if plan["maps"] else "bound"
 
 
-def judgements(plan: dict, table: str) -> dict[str, str]:
-    """For each property that holds, the theorem that its proof passes. `table` has every reachable state."""
+def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
+    """For each property that holds, the theorems that its proof passes. The table has every reachable state: `t_` with its
+    slices, or the search tree `t` with its subtrees, down to `depth`."""
+    table = "t_" if sliced else "t"
+    # The theorem about the one reading of the fairness takes a check of the whole product.
     older = {f"Judge{i}": f"""def proof{i} : Proof := proof% "temporal.json" {json.dumps(key)}
 theorem judged{i} : proves judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
-""" for i, key in enumerate(plan["holding"])}
+""" for i, key in enumerate(plan["holding"])} if plan["behavior"] else statewise(plan, depth, sliced)
     return older | {f"Recall{i}": f"""def history{i} : Kept := kept% "past.json" {json.dumps(key)}
 theorem recalled{i} : provesP recalling (recalledAt% {i}) {table} history{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["recalled"])}
+
+
+def statewise(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
+    """The checks of each state for the properties that hold, along the slices or the subtrees, joined to the whole table."""
+    def along(h: str, r: str, good: str) -> str:
+        """`h_` for the table and `r_` for a state between two parts of it, from `good` at every state."""
+        if sliced:
+            parts = "".join(f'eachslice {h} {r} {good} "{at}"\n' for at in turns(depth))
+        else:
+            parts = "".join(f"theorem {h}_{at} : EachState {good} t{at} := (kernel_rfl% : t{at}.every {good} = true)\n"
+                            for at in turns(depth))
+        table = "t_" if sliced else "t"
+        return parts + "".join(
+            f"theorem {h}_{at} : EachState {good} {table}{at} := EachState.node {h}_{at}0 "
+            + (f"{r}_{at}" if sliced else f"(kernel_rfl% : {good} v{at} = true)") + f" {h}_{at}1\n"
+            for d in reversed(range(depth)) for at in turns(d))
+
+    if not plan["holding"]:
+        return {}
+    keys = [json.dumps(key) for key in plan["holding"]]
+    return {"Ways": WAYS.format(key=keys[0]) + along("w", "x", "goes")} | {
+        f"Product{i}": PRODUCT.format(i=i, key=key) + along(f"j{i}", f"k{i}", f"passes{i}") for i, key in enumerate(keys)}
+
+
+def joined(plan: dict, reached: str) -> str:
+    """That each of them holds, from those checks. `reached` says that the table has every reachable state."""
+    return "" if plan["behavior"] else "".join(JUDGED.format(i=i, reached=reached) for i in range(len(plan["holding"])))
 
 
 def keepings(plan: dict) -> dict[str, str]:
@@ -656,7 +700,7 @@ def kept(plan: dict, older: str, proof: str) -> str:
         checks = " ".join(f"{name.lower()}{i}" for name in KEEPS)
         held = f"(holdsF fair_bound {held} safety.2 starts c (provesF_of {checks}))"
     for i in reversed(range(len(plan["holding"]))):
-        whole = f"(holdsT_of judged_bound {whole} (reached_mem starts c) judged{i})"
+        whole = f"(holdsT_each judged_bound {whole} judged{i})"
     return text + claimed(plan, ".holds keptProperties% keptRequests%", f"⟨{whole}, {held}⟩")
 
 
@@ -681,7 +725,7 @@ def safe(plan: dict, proof: str, reached: str) -> str:
     # The properties go before the proof one by one, the last of the source first.
     proof = f"((safeT_nil judged_bound).mpr ({proof}))"
     for i in reversed(range(len(plan["holding"]))):
-        proof = f"(holdsT_of judged_bound {proof} {reached} judged{i})"
+        proof = f"(holdsT_each judged_bound {proof} judged{i})"
     if plan["past"]:
         proof = f"((safeP_nil past_bound).mpr {proof})"
         for i in reversed(range(len(plan["recalled"]))):
@@ -730,7 +774,8 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
         join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
     if plan["temporal"] or plan["past"] or plan["behavior"]:
-        judges = judgements(plan, "t")
+        judges = judgements(plan, depth, sliced=False)
+        join += joined(plan, "(reached_mem starts c)")
         if depth:
             parts |= judges
         else:
@@ -768,8 +813,8 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
         whole = "FastC.safeR bound starts c_ h_ opens m_" if held else "Fast.safeR bound rfl starts c_ h_ opens m_"
         steady = lambda at: f'heldslice "{at}"\nmapslice "{at}"\n'  # noqa: E731
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
-             safe(plan, whole, "(Fast.reached starts c_)"))
-    judges = judgements(plan, "t_")
+             joined(plan, "(Fast.reached starts c_)") + safe(plan, whole, "(Fast.reached starts c_)"))
+    judges = judgements(plan, depth, sliced=True)
     if depth == 0:
         return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + steady("") +
                            "".join(judges.values()) + proof)}

@@ -1,0 +1,48 @@
+// Properties that the older readers judge beside ones of branching time, in one model. No model of the corpus has both.
+type Step = | Asked | Checked | Granted | Denied
+const APPEAL: Bool;
+
+struct State { step: Step }
+
+impl State {
+    action init() -> State { State { step: Asked } }
+    action next(self) -> State {
+        match self.step {
+            Asked => State { step: Checked },
+            Checked => any { State { step: Granted }, State { step: Denied } },
+            Granted => self,
+            Denied => any { self, { require APPEAL; State { step: Asked } } },
+        }
+    }
+
+    fn checked(self) -> Bool { self.step == Checked }
+    fn granted(self) -> Bool { self.step == Granted }
+
+    // V11Temporal, V11Past and V11Branch have a meaning for one each.
+    fn stays_granted() -> Temporal { always(State::granted ==> always(State::granted)) }
+    fn checked_first() -> Temporal { always(State::granted ==> once(State::checked)) }
+    fn can_be_granted() -> Temporal { possibly(State::granted) }
+    fn is_granted() -> Temporal { inevitably(State::granted) }
+    // This one stays open: an operator inside another.
+    fn always_can() -> Temporal { always_branch(possibly(State::granted)) }
+}
+
+model all_three {
+    const APPEAL = true;
+    init = State::init;
+    next = State::next;
+    properties = [State::stays_granted, State::checked_first, State::can_be_granted];
+}
+
+// The last one fails, and leaves the first one open.
+model last_fails {
+    ..all_three;
+    properties = [State::stays_granted, State::is_granted];
+    expect = property(State::is_granted);
+}
+
+// The last one is not read, so `properties` stays open.
+model one_open {
+    ..all_three;
+    properties = [State::stays_granted, State::can_be_granted, State::always_can];
+}

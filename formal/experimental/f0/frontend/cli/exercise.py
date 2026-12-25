@@ -2061,7 +2061,7 @@ print(json.dumps(result))
             return [x for i, x in enumerate(proof[field]) if i != at]
         for name, edit in [
                 ("without a way for a state", dict(ways=cut("ways", 0))), ("without a node", dict(nodes=cut("nodes", 0))),
-                ("without an arc", dict(arcs=cut("arcs", 0))), ("without arcs", dict(arcs=[])),
+                ("without ways", dict(ways=[])), ("without nodes", dict(nodes=[])),
                 ("without a reason", dict(empty=["done"])), ("by the other clause", dict(empty=["weak", *proof["empty"][1:]]))]:
             write(job, "temporal.json", dict(good, properties={"3.0": dict(proof=dict(proof, **edit))}))
             unproved(f"proof {name}", job, "error")
@@ -2456,26 +2456,28 @@ print(json.dumps(result))
         said = check.inspect_job(self.lean, self.lib, job, inputs)
         assert said["status"] == "verified-full" and said["temporal"]["properties"] == judged(True, position=4), said
         (job / "audited.json").unlink()
-        self.recompiled("a closure without its property", job, "Verify", "import Judge0\n", "", "judged0")
+        self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "placed0")
+        self.recompiled("a property without its ways", job, "Verify", "import Ways\n", "", "w_")
+        self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ j0_0 begins0", "mismatch")
         # The table has to have every reachable state, or a proof about it says nothing of the others.
         self.recompiled("a property without its slices", job, "Verify", "(Fast.reached starts c_)", "(Fast.reached starts c_0)",
                         "mismatch")
         verify = (job / "Verify.lean").read_text()
-        inputs["Verify.lean"] = verify.replace("(holdsT_of judged_bound", "(Job.copied judged_bound").replace(
-            "theorem verified", """theorem copied {g m scope c ks k all p} (bound : BoundT g m scope c) (older : SafeT g m scope ks)
-    (reached : ∀ v, Reached c.base v → all.Mem v) (h : proves c k all p = true) : SafeT g m scope (k :: ks) := by
+        inputs["Verify.lean"] = verify.replace("(holdsT_each judged_bound", "(Job.copied judged_bound").replace(
+            "theorem verified", """theorem copied {g m scope c ks k} (bound : BoundT g m scope c) (older : SafeT g m scope ks)
+    (h : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j) : SafeT g m scope (k :: ks) := by
   obtain ⟨d, b, safe, holds⟩ := older
   cases Except.ok.inj (bound.1.symm.trans b.1)
   refine ⟨c, bound, safe, fun i mem => ?_⟩
   rcases List.mem_cons.mp mem with rfl | mem
-  · exact proves_sound reached h
+  · exact h
   · exact holds i mem
 theorem verified""").encode()
         assert inputs["Verify.lean"] != verify.encode()
         (job / "Verify.lean").write_bytes(inputs["Verify.lean"])
         check.compile_module(self.lean, self.lib, job, "Verify")
-        self.rejected("a copy of holdsT_of", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
-        assert "missing proof dependency F0.V11.holdsT_of" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+        self.rejected("a copy of holdsT_each", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
+        assert "missing proof dependency F0.V11.holdsT_each" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
 
     def induction(self) -> None:
         """From the binary to the release: symbolic proofs in v1.1, from what the source says and nothing else."""
