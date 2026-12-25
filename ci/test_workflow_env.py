@@ -1,13 +1,19 @@
 """Check workflow concurrency and keep credentials out of Actions logs."""
 
 import base64
+import contextlib
+import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import quote
 
+import scan_cache_logs
 from scan_cache_logs import findings
 
 
@@ -41,6 +47,10 @@ CACHE_VAR = re.compile(r"\b(?:JOG_TOKEN|NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN
                        r"SCCACHE_WEBDAV_TOKEN|CCACHE_REMOTE_STORAGE|TURBO_TOKEN)\b", re.I)
 
 
+# Run after a change reaches main, on its head, and gate no merge. One run of each at a time.
+POST_MERGE = ("f0-proofs", "f0-smoke", "strict-acceptance", "verdicts")
+
+
 class WorkflowEnvironment(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -65,8 +75,16 @@ class WorkflowEnvironment(unittest.TestCase):
                 # Reusable workflows inherit the caller's github.workflow. Include
                 # the file stem so Gate and its callees cannot cancel each other.
                 # Even with cancellation off, GitHub replaces pending runs in a
-                # shared group. Give each protected run its own group.
-                group = (Path(path).stem + "-${{ github.workflow }}-${{ github.ref }}-${{ "
+                # shared group. Give each protected run its own group, except
+                # main pushes of the post-merge workflows: they filled the runners.
+                stem = Path(path).stem
+                shared = ""
+                if stem in POST_MERGE:
+                    # A reusable call has the caller's github.workflow, so Gate's stays apart.
+                    called = "github.workflow == 'verdicts' && " if "workflow_call" in events else ""
+                    shared = ("github.run_attempt == '1' && " + called + "github.event_name == 'push' && "
+                              "github.ref == 'refs/heads/main' && 'main' || ")
+                group = (stem + "-${{ github.workflow }}-${{ github.ref }}-${{ " + shared
                          + lane + " && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}")
                 self.assertEqual(doc["concurrency"], {
                     "group": group,
@@ -146,6 +164,59 @@ class WorkflowEnvironment(unittest.TestCase):
                  b"c=$" + b"{JOG_TOKEN:i:1}"]
         self.assertEqual(list(findings(lines)), [(3, "SCCACHE_WEBDAV_TOKEN"), (5, "JOG_TOKEN"),
                                                 (6, "JOG_TOKEN"), (7, "TURBO_TOKEN")])
+
+    def scan_against(self, failures: dict[str, int]) -> tuple[int, int]:
+        """Run the scan with a `gh` that fails each request the given number of times first;
+        returns the exit code and the seconds the scan would have waited."""
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = Path(tmp, "gh")
+            gh.write_text(f"""#!/bin/bash
+case "$*" in *logs*) kind=log ;; *) kind=list ;; esac
+echo >> "{tmp}/$kind"
+limit=$([ $kind = log ] && echo {failures.get("log", 0)} || echo {failures.get("list", 0)})
+if (( $(wc -l < "{tmp}/$kind") <= limit )); then echo 'HTTP 503' >&2; exit 1; fi
+if [ $kind = list ]; then echo 7; else echo 'a clean line'; fi
+""")
+            gh.chmod(0o755)
+            waited = []
+            env = {"PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1"}
+            with patch.dict(os.environ, env), patch("scan_cache_logs.time.sleep", waited.append), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = scan_cache_logs.main()
+            return code, sum(waited)
+
+    def test_scan_rides_out_a_github_outage_of_over_a_minute(self):
+        for request in ("list", "log"):
+            with self.subTest(request=request):
+                code, waited = self.scan_against({request: 6})
+                self.assertEqual(code, 0)
+                self.assertGreaterEqual(waited, 60)
+
+    def test_scan_still_fails_when_github_never_answers(self):
+        for request in ("list", "log"):
+            with self.subTest(request=request):
+                code, waited = self.scan_against({request: 1000})
+                self.assertEqual(code, 1)
+                self.assertTrue(100 <= waited <= 180, waited)
+
+    def test_every_elan_installer_download_retries_for_about_two_minutes(self):
+        # curl doubles the pause from one second, so seven retries wait 127 seconds.
+        downloads = {".github/actions/lean/install-elan.sh":
+                     Path(".github/actions/lean/install-elan.sh").read_text()}
+        for path, doc in self.files.items():
+            jobs = doc.get("jobs", {}).values() if "jobs" in doc else [doc["runs"]]
+            for job in jobs:
+                run = "\n".join(step.get("run", "") for step in job.get("steps", []))
+                if "elan-init.sh" in run:
+                    downloads[path] = run
+        # spec-freeze keeps its own: it checks out a head that may predate the shared script.
+        self.assertEqual(sorted(downloads), [".github/actions/lean/install-elan.sh",
+                                             ".github/workflows/spec-freeze.yml"])
+        for path, text in downloads.items():
+            line, = [line for line in text.splitlines() if "curl " in line and "elan-init.sh" in line]
+            with self.subTest(path=path):
+                self.assertIn("curl -fsSL --retry 7 --retry-all-errors ", line)
+                self.assertNotIn("--retry-delay", line)
 
     def test_callers_allow_nested_log_scan(self):
         # GitHub validates permissions even for a scan skipped in workflow_call.
