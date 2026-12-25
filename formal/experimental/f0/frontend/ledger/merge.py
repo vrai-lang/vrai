@@ -56,7 +56,7 @@ Row = dict[str, str]
 
 
 def table(path: str) -> dict[Key, Row]:
-    with (FRONTEND / path).open() as f:
+    with (FRONTEND / path).open(newline="") as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     found = {(r["entry"], r["model"]): r for r in rows}
     if len(found) != len(rows):
@@ -262,7 +262,7 @@ def attempts_of(key: Key, run: dict, assisted: bool, corpus: dict) -> list[dict]
 
 
 def write_attempts(rows: list[dict]) -> None:
-    with ATTEMPTS.open("w") as stream:
+    with ATTEMPTS.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, ATTEMPT_FIELDS, delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
@@ -270,7 +270,7 @@ def write_attempts(rows: list[dict]) -> None:
 
 def read_attempts() -> dict[Key, list[dict]]:
     found: dict[Key, list[dict]] = {}
-    with ATTEMPTS.open() as stream:
+    with ATTEMPTS.open(newline="") as stream:
         for row in csv.DictReader(stream, delimiter="\t"):
             found.setdefault((row["entry"], row["model"]), []).append(row)
     return found

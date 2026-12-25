@@ -25,19 +25,6 @@ def edit_small(source: str, old: str, new: str) -> str:
     return start + marker + replace_once(body, old, new) + end + tail
 
 
-def with_agreement(source: str) -> str:
-    agreement = """impl State {
-    fn agreement(self) -> Bool {
-        all a: Replica, b: Replica, s: Slot {
-            s <= self.node[a].commit_up_to && s <= self.node[b].commit_up_to
-                ==> self.node[a].insts[s].cmd == self.node[b].insts[s].cmd
-        }
-    }
-"""
-    source = replace_once(source, "impl State {", agreement)
-    return edit_small(source, "State::linearizable]", "State::linearizable, State::agreement]")
-
-
 def inputs(source: str) -> dict[str, str]:
     def scale(text: str) -> str:
         return edit_small(text, "const MAX_BALLOT = 2;", "const MAX_BALLOT = 3;")
@@ -47,10 +34,11 @@ def inputs(source: str) -> dict[str, str]:
     slot_only = replace_once(slot_only, "written(m.cmd, n.kvalue)", "written(n.insts[s].cmd, n.kvalue)")
     scaled = scale(source)
     cases = {
-        "small": with_agreement(source),
-        "slot-only-small": with_agreement(slot_only),
-        "slot-only-scaled": scale(slot_only),
-        "scaled": with_agreement(scaled),
+        "small": source,
+        "slot-only-small": slot_only,
+        # Agreement fails first. Drop it to reach what the client sees.
+        "slot-only-scaled": edit_small(scale(slot_only), ", State::agreement]", "]"),
+        "scaled": scaled,
     }
     # Each extra negated step property must fail on the intended transition.
     # Blocking delivery or manufacturing a new vote cannot satisfy both controls.

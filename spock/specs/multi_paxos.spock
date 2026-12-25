@@ -506,6 +506,16 @@ impl State {
         }
     }
 
+    // Replicas agree on the command of every slot both have committed. The original has no such
+    // invariant: this port adds it because linearizable sees only what the client saw, and
+    // within these bounds it holds even if a follower commits a command the quorum didn't choose.
+    fn agreement(self) -> Bool {
+        all a: Replica, b: Replica, s: Slot {
+            s <= self.node[a].commit_up_to && s <= self.node[b].commit_up_to
+                ==> self.node[a].insts[s].cmd == self.node[b].insts[s].cmd
+        }
+    }
+
     // Once every command is acknowledged, some order of the commands explains what the client
     // saw.
     fn linearizable(self) -> Bool {
@@ -524,7 +534,7 @@ model small {
     init = State::init;
     next = State::next;
     assumptions = [replicas_assumption, writes_assumption, max_ballot_assumption];
-    invariants = [State::type_ok, State::linearizable];
+    invariants = [State::type_ok, State::linearizable, State::agreement];
     symmetry = [Replica, Write, Read];
 }
 
@@ -536,7 +546,7 @@ model mc {
     init = State::init;
     next = State::next;
     assumptions = [replicas_assumption, writes_assumption, max_ballot_assumption];
-    invariants = [State::type_ok, State::linearizable];
+    invariants = [State::type_ok, State::linearizable, State::agreement];
     // Not over Write: `in_order` lists the writes in the order of their names, so the
     // initial queue isn't symmetric in them, and the symmetric check refuses its `choose`
     // (RFD0007, "The symmetric evaluator"). Read has one atom.

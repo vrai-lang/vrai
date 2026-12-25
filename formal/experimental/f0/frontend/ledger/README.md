@@ -19,8 +19,13 @@ is stale. No proof was run to make it. Each row repeats what a lane established 
 |---|---:|---:|---|
 | `L10` | **229** | 209 | Not automatic coverage: see [lane proofs with help](#lane-proofs-that-rest-on-a-setting-for-one-model). Outcomes that Lean's kernel accepted: 188 safe and 41 violations. 187 from `v11` alone, 10 from `v11_cert` alone by a method set per model, 15 from `v11_sym` alone, 17 from two or three lanes |
 | `F10` | **54** | 50 | Those that leave out no setting. Not automatic coverage either |
-| `C10` | **190** | 148 | Automatic conclusions of the CLI, all 294 run. 212 with the [hand-assisted](#hand-assisted-conclusions) ones |
+| `C10` | **190** | 148 | Automatic conclusions of the CLI, all 294 run. 212 with the [hand-assisted](#hand-assisted-conclusions) ones, of a run before their table was removed |
 | `R10` | **23** | 39 | Models that no lane reads |
+
+**The CLI results here are older than the CLI.** They are of a run at `a54bf543e`, when `cli/symbolic.tsv` existed. It
+has since been removed, and every model over the cap now gets the same attempt from its source. The 22 assisted rows
+describe the old run and stay labelled hand-assisted until all 294 run again. They do not say what the CLI concludes
+for those models today.
 
 The other 42 have no verdict: 39 only load, and 3 are `starts-not-evaluated`. Those three exhausted memory in `v11`.
 Their source, scope and constraints are checked, and [nothing about their starts](../v11_load/README.md)
@@ -104,22 +109,25 @@ Looked for were corpus paths, `file::model` names and source digests in the code
 
 | Table | Feeds | What it sets by name |
 |---|---|---|
-| `cli/symbolic.tsv` | the CLI | a hint and options for one source digest. Being removed. The only one that the CLI reads |
+| `cli/symbolic.tsv`, removed | the recorded run of the CLI | a hint and options for one source digest. It was the only one that the CLI read |
 | `v11_cert/models.tsv` | `L10`, `F10` | the method, which models run, and which earlier proofs over the cap are kept |
 | `v11_sym/targets.tsv` | `L10`, `F10` | the hint or template, options, pieces, and which models are tried |
 | [bounds.tsv](bounds.tsv) | the column `over_cap` | a recorded state count, which decides only between `deferred` and nothing |
 | `v11_rank/targets.tsv` | neither, `merge.py` does not read it | hints for rankings |
+| `v11_progress/targets.tsv`, `requests.tsv` | neither, `merge.py` does not read them | hints and options for proofs of progress, and which models are asked for them |
 
-No headline CLI result depends on `models.tsv`. `spock` reads `symbolic.tsv`, and the `v11_sym` hint that a row of it
-names, and runs `check.py`, which reads `symbolic.tsv` and `review_v11/index.json`. Both use modules of `v11_cert` and no
-table of it. The search did not look for a model recognized by the names of its variables or the shape of its source.
+No headline CLI result depends on `models.tsv`, in the recorded run or now. The CLI compiles modules of `v11_cert` and
+reads no table of it. Of the tables above it read only `symbolic.tsv`, with the `v11_sym` hint that a row named. Now
+`spock` and `check.py` read none of them. The search did not look for a model recognized by the names of its variables or
+the shape of its source.
 
 ## Hand-assisted conclusions
 
-`cli/symbolic.tsv` gives the CLI a hint or options written by hand for one model, found by the hash of its source.
-A conclusion of such a model is not one that the CLI reaches from the source alone. Its row says `symbolic.tsv` in
+In the recorded run, `cli/symbolic.tsv` gave the CLI a hint or options written by hand for one model, found by the hash
+of its source. A conclusion of such a model is not one that the CLI reached from the source alone. Its row says `symbolic.tsv` in
 `assisted`, its claim says `assisted`, and it is in no automatic total. The mark is of the run: `just record` reads the
-table at the commit that ran, so removing the table does not unmark an old run.
+table at the commit that ran, so removing the table did not unmark these rows. A run since then has no table, and marks
+none.
 
 | Conclusions of the CLI | Automatic | Hand-assisted | Both |
 |---|---:|---:|---:|
@@ -176,8 +184,8 @@ No closure of more than 2,000 states is replayed any more. The column `over_cap`
 for a row:
 
 - `kept`, 38 rows: a closure over the cap that was finished before there was one. It counts, and is
-  not run again. The CLI concludes the 7 that have a symbolic proof too, hand-assisted.
-- `symbolic`, 15 rows: only a proof that lists no states. The CLI concludes all 15, hand-assisted.
+  not run again. In the recorded run the CLI concluded the 7 that have a symbolic proof too, hand-assisted.
+- `symbolic`, 15 rows: only a proof that lists no states. In the recorded run the CLI concluded all 15, hand-assisted.
 - `deferred`, 41 rows: over the cap and unfinished. It needs a proof of that kind.
 
 One row has no outcome although it is not known to be over the cap: `inner_serial::mc`, whose search ran out of

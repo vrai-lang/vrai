@@ -4,11 +4,14 @@ import copy
 import csv
 import io
 import json
+import os
 import runpy
 import subprocess
 import tempfile
 import unittest
 from collections import Counter
+from collections.abc import Callable
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -328,6 +331,54 @@ class Attempts(unittest.TestCase):
                          ["induction", "symbolic", "resource timeout", "-", "2.0"])
         self.assertEqual([last[c] for c in ("engine", "route", "status", "wall_ms", "peak_mb")],
                          ["finite", "whole", claim["result"]["status"], "5", "7"])
+
+
+class Logged(unittest.TestCase):
+    """The line that `check.py` logs for an attempt by induction, read back from attempts.tsv. Lean is not run: the
+    proposal and the proof are replaced by ones that end as they can."""
+
+    def logged(self, check: dict, propose: Callable, prove: Callable) -> dict:
+        check["attempt"].__globals__.update(propose=propose, prove=prove)
+        with tempfile.TemporaryDirectory() as tmp:
+            costs = Path(tmp) / "costs.jsonl"
+            with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(costs)):
+                result = check["attempt"](Path("lean"), Path(tmp), dict(graph={}, model="bag", limit=1, consent=False))
+            claim = CLAIMS[PLAIN]
+            run = dict(result=result, ordinary=claim["ordinary"], commit=claim["commit"], ms=5,
+                       attempts=[json.loads(line) for line in costs.read_text().splitlines()])
+            rows = merge["attempts_of"](PLAIN, run, False, corpus)
+            with mock.patch.dict(merge["write_attempts"].__globals__, ATTEMPTS=Path(tmp) / "attempts.tsv"):
+                merge["write_attempts"](rows)
+                (found,) = merge["read_attempts"]().values()
+        self.assertEqual(found, rows)
+        (row,) = found
+        return row
+
+    def test_the_reasons_of_an_attempt_by_induction_are_read_back(self) -> None:
+        check = runpy.run_path(str(HERE.parent / "cli/check.py"))
+        # What a writer says is free text, and the end of it is kept as it is.
+        said = 'no symbolic certificate: unsupported: "x"\tin Next\r\nand a second\rline'
+        limit = "no symbolic certificate: the writer reached its limit of 600 CPU seconds"
+        over = check["OVERSPENT"]
+        # What is raised, whether the writer left a certificate before that, and the reason that is kept.
+        for raised, certificate, reason in (
+                (check["Refusal"](said), False, said),
+                (check["Refusal"](limit), False, limit),
+                (check["Refusal"]("Verify failed"), True, "no symbolic proof: Verify failed"),
+                (check["Refusal"](over), True, f"no symbolic proof: {over}"),
+                (subprocess.TimeoutExpired("lean", 1), True, "no symbolic proof: resource timeout")):
+            with self.subTest(reason=reason):
+                def propose(lean, lib, job: Path, inputs, budget=None) -> None:
+                    (job / "plan.json").write_text(json.dumps(dict(route="symbolic")))
+                    if certificate:
+                        (job / "sym.json").write_text("{}")
+
+                def prove(lean, lib, job: Path, inputs) -> None:
+                    raise raised
+
+                row = self.logged(check, propose, prove)
+                self.assertEqual([row[c] for c in ("engine", "route", "status", "reason")],
+                                 ["induction", "symbolic", "unverified", reason])
 
 
 class Record(unittest.TestCase):

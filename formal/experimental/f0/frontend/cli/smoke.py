@@ -3,28 +3,23 @@
     python3 -B smoke.py BINARY
 
 A fair refinement is proved, a wrong map is refuted, and one symbolic proof covers step properties and
-`refines` together. No row of symbolic.tsv asks for both, so the third claim adds one for a control of
-v11_sym and takes it away again. The same row with either setting missing must not report Full. The last one
-is barriers::six, whose certificate only the compiled writer finds in time. With a hint that lost a conjunct
-it must conclude nothing.
+`refines` together. The last one is bakery::two_procs, with 655,200 states. The CLI reads nothing but the
+source, so a copy of either source that lost an invariant must conclude nothing.
 """
 import json
+import shutil
 import subprocess
 import sys
-from hashlib import sha256
+import tempfile
 from pathlib import Path
 from time import perf_counter
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
-REGISTRY = HERE / "symbolic.tsv"
 FAIRLY = "formal/experimental/f0/frontend/v11/controls/fair_refine/cases.spock"
-RING = "formal/experimental/f0/frontend/v11_sym/controls/ring.spock"
-BARRIERS = "spock/specs/barriers.spock"
-HINTS = HERE.parent / "v11_sym/hints"
+CONTROLS = HERE.parent / "v11_sym/controls"
+BAKERY = "spock/specs/bakery.spock"
 CONSENT = "--experimental-allow-projection"
-# The places of `refines` and of `step_properties` in `three_steps`, as v11_sym/refines.py passes them.
-MAPS, EDGES = "maps=5", "edges=7"
 
 
 def need(ok: bool, seen: object) -> None:
@@ -61,49 +56,39 @@ def wrong_map(binary: str) -> None:
     need(found["failure"] == dict(refinementStep=dict(position=3, index=0)), found)
 
 
+def edited(path: Path, old: str, new: str) -> str:
+    text = path.read_text()
+    need(text.count(old) == 1, (path, old))
+    return text.replace(old, new)
+
+
 def steps_and_maps(binary: str) -> None:
-    kept = REGISTRY.read_bytes()
-    digest = sha256((ROOT / RING).read_bytes()).hexdigest()
-
-    def asked(options: str, *flags: str) -> dict:
-        row = [digest, RING, "-", "three_steps", "controls/ring_hint.spock::template", options, "8"]
-        REGISTRY.write_bytes(kept + ("\t".join(row) + "\n").encode())
-        return check(binary, RING, "three_steps", *flags)
-
-    try:
-        full = asked(f"{MAPS} {EDGES}")
+    """The ring has fewer states than a replay may hold, so the limit makes it one for a proof by induction. Its author
+    has to state an invariant that is inductive. The control leaves it in a file of its own, and here it is stated."""
+    passed = (CONTROLS / "ring_hint.spock").read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        shutil.copyfile(CONTROLS / "ring_spec.spock", Path(tmp) / "ring_spec.spock")
+        ring = Path(tmp) / "ring.spock"
+        asked = lambda: check(binary, str(ring), "three_steps", "--experimental-source-limit", "1")  # noqa: E731
+        ring.write_text(edited(CONTROLS / "ring.spock", "[State::sound]", "[State::sound, State::passed]") + passed)
+        full = asked()
         need(full["status"] == "verified-full" and full["engine"] == "induction", full)
         need(full["step_properties"]["names"] == ["at_rest"], full)
         need([e["open"] for e in full["refinements"]] == [False], full)
-        for alone, lost in ((MAPS, "step_properties"), (EDGES, "refines")):
-            found = asked(alone, CONSENT)
-            # Projected and not merely "not Full", so that a proof that broke for another reason cannot pass.
-            need(found["status"] == "verified-projected", (alone, found))
-            need(lost in [kind for kind, _ in found["scope"]["omitted"]], (alone, found))
-    finally:
-        REGISTRY.write_bytes(kept)
+        ring.write_text((CONTROLS / "ring.spock").read_text() + passed)
+        lost = asked()
+        need(lost["status"] == "unverified" and lost["reason"].startswith("no symbolic certificate: "), lost)
 
 
 def compiled_writer(binary: str) -> None:
-    """The row of symbolic.tsv is the real one. Then the same row names a copy of its hint without the invariant
-    that counts the processes in, so that what is left is not inductive."""
-    found = check(binary, BARRIERS, "six")
+    """Without the conjunct that carries the induction, what is left is true and has no proof."""
+    found = check(binary, BAKERY, "two_procs")
     need(found["status"] == "verified-full" and found["engine"] == "induction", found)
-    need([e["open"] for e in found["refinements"]] == [False], found)
-
-    kept = REGISTRY.read_bytes()
-    real, weak = HINTS / "barriers.spock", HINTS / "smoke_barriers.spock"
-    hint, conjunct = real.read_text(), "State::counted, "
-    row = f"hints/{real.name}::".encode()
-    need(hint.count(conjunct) == 1 and kept.count(row) == 1, (conjunct, row))
-    try:
-        weak.write_text(hint.replace(conjunct, ""))
-        REGISTRY.write_bytes(kept.replace(row, f"hints/{weak.name}::".encode()))
-        found = check(binary, BARRIERS, "six")
+    with tempfile.TemporaryDirectory() as tmp:
+        weak = Path(tmp) / "bakery.spock"
+        weak.write_text(edited(ROOT / BAKERY, "[State::mutual_exclusion, State::iinv]", "[State::mutual_exclusion]"))
+        found = check(binary, str(weak), "two_procs")
         need(found["status"] == "unverified" and found["reason"].startswith("no symbolic certificate: "), found)
-    finally:
-        REGISTRY.write_bytes(kept)
-        weak.unlink(missing_ok=True)
 
 
 def main() -> None:

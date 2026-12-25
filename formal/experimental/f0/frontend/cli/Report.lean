@@ -485,28 +485,17 @@ def scopeO (p : F0.Loading.Plan) : Scope := ⟨OrbitStatementV11.uncovered p, []
 def scopeK (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (r : Ranks) : Scope :=
   ⟨RankingStatementV11.uncovered p r.settings r.source, SourceStatementV11.slots filters, p.pending.map line⟩
 
-/-- What `check.py` staged from the registry of symbolic hints. It says which proof to attempt.
-    It says nothing about the model. -/
-structure Attempt where
-  model : String
-  /-- The model of `hint_graph.json` whose invariants are the hint. -/
-  hint : String
-  options : List String
-  deriving FromJson
+/-- What a symbolic proof is about, if the source has a ranking that can be read: the first such entry of `rankings`.
+    The property that it names, and no others, is then part of the claim. -/
+def ranks (p : F0.Loading.Plan) (model : String) : Option Ranks :=
+  match F0.V11.rankingsOf p model with
+  | .error _ => none
+  | .ok settings => (List.range settings.entries.length).findSome? fun k =>
+    (F0.V11.rankSource p model settings k).toOption.map (⟨settings, ·⟩)
 
-def attempt : IO (Option Attempt) := do
-  IO.ofExcept (Json.parse (← IO.FS.readFile "symbolic.json") >>= fromJson?)
-
-/-- Whether the registry asks for a proof about the steps as well. Without this option the writer
-    leaves the step properties alone, and the claim must list them as omitted. -/
-def Attempt.judges (a : Attempt) : Bool := a.options.any (·.startsWith "edges=")
-
-/-- The same for the requests of `refines`. Without this option the claim must leave all of them open. -/
-def Attempt.maps (a : Attempt) : Bool := a.options.any (·.startsWith "maps=")
-
-/-- The entry of `rankings` that the proof is about, if it is about one. -/
-def Attempt.ranks (a : Attempt) : Option Nat :=
-  a.options.findSome? fun o => if o.startsWith "rank=" then (o.drop 5).toString.toNat? else none
+/-- Whether a symbolic proof judges the requests of `refines`. It has no rule for a fairness, so it is about all of
+    them or about none. -/
+def judgeable (os : List Obligation) : Bool := os.all (·.standing matches .selected)
 
 /-- The graph of the source. -/
 def source : IO Surface.Graph := F0.V11.graphFile "graph.json"
@@ -862,14 +851,11 @@ def symmetry : IO (Option Symmetry) := do
   let c ← F0.V11.orbitCertificate "orbit.json"
   return some ⟨o.symmetry, if c.failure.isSome then none else some c.count⟩
 
-/-- The ranking that the registry asks a symbolic proof for, read from the source. -/
+/-- The ranking that a symbolic proof is about, read from the source. -/
 def ranking : IO (Option Ranks) := do
   unless (← evidence) matches .symbolic do return none
-  let some k := (← attempt).bind (·.ranks) | return none
-  if (← composed).isSome then throw (IO.userError "a ranking of a normal form")
-  let (plan, _) ← plan
-  let settings ← IO.ofExcept (F0.V11.rankingsOf plan (← model))
-  return some ⟨settings, ← IO.ofExcept (F0.V11.rankSource plan (← model) settings k)⟩
+  if (← composed).isSome then throw (IO.userError "a symbolic proof of a normal form")
+  return ranks (← plan).1 (← model)
 
 /-- The step properties that the claim of this job covers. The packet only says whether it does. Both
     answers are honest claims, and the one that does not cover them lists them as omitted. What they are
@@ -882,22 +868,24 @@ def steps : IO (Option F0.V11.Listing) := do
   | none => throw (IO.userError "no step properties to cover")
 
 /-- Every request with its standing, read from the source again, if the claim of this job has them. The packet
-    has no say in this. A claim that leaves the step properties out has none, and neither has a symbolic proof if the
-    registry does not ask it for them. A claim that decides a property or a fair request always has them, also if there are none, and so has one by way of a normal form. -/
+    has no say in this. A claim that leaves the step properties out has none, and neither has a symbolic proof if one
+    of them is not `judgeable`. A claim that decides a property or a fair request always has them, also if there are none, and so has one by way of a normal form. -/
 def asked : IO (Option (List Obligation)) := do
   let (plan, _) ← plan
   let all := (← judged).isSome || (← fairly).isSome || (← behaving).isSome || (← composed).isSome
   if plan.pending.isEmpty && !all then return none
   if (← evidence) matches .orbit then return none
   if (← ranking).isSome then return none
-  if (← evidence) matches .symbolic then unless (← attempt).any (·.maps) do return none
   let set ← IO.ofExcept (F0.V11.listing plan (← model))
   if set.isSome && (← steps).isNone then
     if all then throw (IO.userError "a claim about everything without the step properties")
     return none
+  let symbolic := (← evidence) matches .symbolic
   match F0.V11.placed (← input) (← model) .finite with
-  | .ok xs => return some (xs.map (·.1))
-  | .error _ => throw (IO.userError "the requests have no meaning")
+  | .ok xs =>
+    let xs := xs.map (·.1)
+    return if symbolic && !judgeable xs then none else some xs
+  | .error _ => if symbolic then return none else throw (IO.userError "the requests have no meaning")
 
 /-- The scope that the inputs and the evidence give, for the graph of `input`. -/
 def claimed : IO Scope := do
@@ -932,10 +920,9 @@ def receipt (s : Statement) : IO Receipt := return ⟨← IO.FS.readFile "reques
 def refinements (asked : Option (List Obligation)) (failure : Option Fault)
     (fair : Option FairRefineStatementV11.Outcome := none) : Option (List Entry) := (asked.filter (!·.isEmpty)).map (entries · failure fair)
 
-/-- Whether the job may rest on a symbolic proof: the registry has a hint for this model, and no
-    step constraint, for which there is no rule. -/
-def eligible (model : String) (filters : List F0.V11.Filter) (a : Option Attempt) : Bool :=
-  a.any (·.model == model) && filters.all (·.kind matches .state)
+/-- Whether a job may rest on a symbolic proof: the model has no step constraint, for which there is no rule. Nothing
+    else about a model matters, and no list of models has a say. -/
+def eligible (filters : List F0.V11.Filter) : Bool := filters.all (·.kind matches .state)
 
 /-! Literals for the statement, each read from the inputs of the job. -/
 
