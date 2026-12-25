@@ -1,4 +1,4 @@
-// Deadlock is checked, and that is not covered yet.
+// Every step switches one atom on, so there is none when all are on. The invariant holds, and deadlock is checked.
 type RM;
 
 struct State {
@@ -11,7 +11,10 @@ impl State {
     }
 
     action next(self) -> State {
-        any rm: RM { Self { ..self, on: self.on.update(rm, true) } }
+        any rm: RM {
+            require !self.on[rm];
+            Self { ..self, on: self.on.update(rm, true) }
+        }
     }
 
     fn known(self) -> Bool {
@@ -24,5 +27,4 @@ model three {
     init = State::init;
     next = State::next;
     invariants = [State::known];
-    deadlock = true;
 }

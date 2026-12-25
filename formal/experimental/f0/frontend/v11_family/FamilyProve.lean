@@ -10,7 +10,8 @@ import FamilySafe
 - `p.source`: `SourceStatementV11.Claim` for the source as it is, which follows from `p.every`.
 
 The text of the program is `p.program` with `everyAtom` for the list of atoms, and the shape is the declared type of
-the state. Neither is trusted: the kernel compares the text to `p.program` with `N` as a variable, and evaluates `checks`.
+the state. Neither is trusted: the kernel compares the text to `p.program` with `N` as a variable. It checks the small states in
+parts, one theorem `p.part.i` for a few steps, so that a larger model takes more time and not more memory.
 -/
 
 namespace F0.V11.Family
@@ -44,18 +45,128 @@ partial def listExpr (t : Lean.Expr) (es : List Lean.Expr) : Lean.Expr :=
   es.foldr (fun e l => mkApp3 (mkConst ``List.cons [0]) t e l) (mkApp (mkConst ``List.nil [0]) t)
 end
 
-/-- Why the kernel finds no proof. -/
-def explain (P fs ts S next init invs : Lean.Expr) : MetaM MessageData := do
-  let some (_, b) := (← head (mkAppN (mkConst ``bound) #[fs, ts, S, next, init, invs])).app2? ``Option.some
-    | return "no fixed number of atoms decides a step"
-  let some b := (← head b).rawNatLit? | return "the number of atoms has no value"
+mutual
+/-- `fill` undone: the mark for the list of all `n` atoms. -/
+def unfill (n : Nat) : Core → Core
+  | .lit v => if v.same (.list (atoms n)) then everyAtom else .lit v
+  | .op o es => .op o (unfills n es)
+  | .con t es => .con t (unfills n es)
+  | .list es => .list (unfills n es)
+  | .ite c a b => .ite (unfill n c) (unfill n a) (unfill n b)
+  | .let_ a b => .let_ (unfill n a) (unfill n b)
+  | .call f es => .call f (unfills n es)
+  | .all d b => .all (unfill n d) (unfill n b)
+  | .exists_ d b => .exists_ (unfill n d) (unfill n b)
+  | .collect d b => .collect (unfill n d) (unfill n b)
+  | e => e
+def unfills (n : Nat) : List Core → List Core
+  | [] => []
+  | e :: es => unfill n e :: unfills n es
+end
+
+mutual
+def unfillA (n : Nat) : Act → Act
+  | .ret e => .ret (unfill n e)
+  | .require c a => .require (unfill n c) (unfillA n a)
+  | .let_ e a => .let_ (unfill n e) (unfillA n a)
+  | .ite c a b => .ite (unfill n c) (unfillA n a) (unfillA n b)
+  | .any d a => .any (unfill n d) (unfillA n a)
+  | .arms ts => .arms (unfillAs n ts)
+  | .call f es => .call f (unfills n es)
+  | a => a
+def unfillAs (n : Nat) : List Act → List Act
+  | [] => []
+  | a :: ts => unfillA n a :: unfillAs n ts
+end
+
+/-- The model as compiled code and as terms. The code proposes and says why there is no proof, and the kernel decides. -/
+structure Model where
+  at_ : Nat → Program
+  S : Sh
+  invs : List Nat
+  P : Lean.Expr
+  SE : Lean.Expr
+  invsE : Lean.Expr
+  /-- Where to put the parts of the proof. -/
+  part : Name
+
+/-- A small state, how many states come from it by more atoms, and those with one atom more. -/
+inductive Grown where
+  | node (u : V) (size : Nat) (next : List Grown)
+
+def Grown.size : Grown → Nat | .node _ size _ => size
+
+def Model.grown (m : Model) : Nat → Nat → V → Grown
+  | 0, _, u => .node u 0 []
+  | n + 1, k, u =>
+    let next := (more m.at_ m.S m.invs k u).map (m.grown n (k + 1))
+    .node u (next.foldl (fun c g => c + 1 + g.size) 0) next
+
+def someAtoms (k : Nat) : MessageData := if k == 1 then m!"1 atom" else m!"{k} atoms"
+
+/-- Why there is no proof with up to `b` atoms, if so. The fewest atoms come first. -/
+def Model.fails (m : Model) (init b : Nat) : Option MessageData := Id.run do
+  let mut level := pool m.at_ m.S m.invs 0
   for k in List.range b do
-    let k := mkRawNatLit (k + 1)
-    unless (← head (mkAppN (mkConst ``startsWell) #[mkApp P k, invs, init])).isConstOf ``Bool.true do
-      return m!"an invariant fails at the start with {k} atoms"
-    unless (← head (mkAppN (mkConst ``stepsWell) #[mkApp P k, S, invs, k])).isConstOf ``Bool.true do
-      return m!"the invariants are not preserved by a step that involves {k} atoms"
-  return "the kernel refuses the text or the shape"
+    let p := m.at_ (k + 1)
+    level := level.flatMap (more m.at_ m.S m.invs k)
+    unless startsWell p m.invs init do return m!"an invariant fails at the start with {someAtoms (k + 1)}"
+    if level.all (stepsWell p m.invs) then continue
+    if level.all (stepsWell { p with deadlock := false } m.invs) then
+      return m!"the invariants allow a state without a step, seen on {someAtoms (k + 1)}"
+    return m!"the invariants are not preserved by a step that involves {someAtoms (k + 1)}"
+  return none
+
+/-- A theorem of its own holds about this many steps, so that the kernel needs little memory for each. Lean's heartbeat limit
+counts for each of these theorems, as it does for theorems that somebody writes one after the other. -/
+def steps : Nat := 24
+
+abbrev Proof := StateT Nat MetaM
+
+def Model.theorem_ (m : Model) (type value : Lean.Expr) : Proof Lean.Expr := do
+  let name := m.part.num (← get)
+  modify (· + 1)
+  withCurrHeartbeats (declare name type value true)
+  pure (mkConst name)
+
+/-- `deep P S invs n k u = true`, in parts. -/
+partial def Model.deep (m : Model) (n k : Nat) : Grown → Proof Lean.Expr | .node u size next => do
+  let (nE, kE, uE, yes) := (mkRawNatLit n, mkRawNatLit k, toExpr u, mkConst ``Bool.true)
+  let goal ← mkEq (mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.invsE, nE, kE, uE]) yes
+  if n ≤ 1 || size ≤ steps then return ← m.theorem_ goal (← evaluated goal)
+  let parts ← next.mapM (m.deep (n - 1) (k + 1))
+  withCurrHeartbeats do
+  let (n', k') := (mkRawNatLit (n - 1), mkRawNatLit (k + 1))
+  let step (w : Lean.Expr) := mkAppN (mkConst ``stepsWell) #[mkApp m.P k', m.invsE, w]
+  let rest (w : Lean.Expr) := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.invsE, n', k', w]
+  let both := mkLambda `w .default (mkConst ``V) (mkApp2 (mkConst ``Bool.and) (step (.bvar 0)) (rest (.bvar 0)))
+  let mut all ← evaluated (← mkEq (← mkAppM ``List.all #[toExpr ([] : List V), both]) yes)
+  let mut tail : List V := []
+  for (.node w .., part) in (next.zip parts).reverse do
+    let a := mkAppN (mkConst ``and_of) #[step (toExpr w), rest (toExpr w), ← evaluated (← mkEq (step (toExpr w)) yes), part]
+    all := mkAppN (mkConst ``all_of) #[both, toExpr w, toExpr tail, a, all]
+    tail := w :: tail
+  let e ← evaluated (← mkEq (mkAppN (mkConst ``more) #[m.P, m.SE, m.invsE, kE, uE]) (toExpr tail))
+  m.theorem_ goal (mkAppN (mkConst ``deep_of) #[m.P, m.SE, m.invsE, n', kE, uE, toExpr tail, e, all])
+
+def Model.checked (m : Model) (init : Lean.Expr) (b : Nat) (grown : List Grown) : Proof Lean.Expr := do
+  let parts ← grown.mapM (m.deep b 0)
+  withCurrHeartbeats do
+  let (bE, zero, yes) := (mkRawNatLit b, mkRawNatLit 0, mkConst ``Bool.true)
+  let both := mkAppN (mkConst ``Family.deep) #[m.P, m.SE, m.invsE, bE, zero]
+  let mut all ← evaluated (← mkEq (← mkAppM ``List.all #[toExpr ([] : List V), both]) yes)
+  let mut tail : List V := []
+  for (.node w .., part) in (grown.zip parts).reverse do
+    all := mkAppN (mkConst ``all_of) #[both, toExpr w, toExpr tail, part, all]
+    tail := w :: tail
+  let e ← evaluated (← mkEq (mkAppN (mkConst ``pool) #[m.P, m.SE, m.invsE, zero]) (toExpr tail))
+  let whole ← evaluated (← mkEq (mkApp (mkConst ``Sh.whole) m.SE) yes)
+  let starts ← withLocalDeclD `k (mkConst ``Nat) fun k => do
+    mkLambdaFVars #[k] (mkAppN (mkConst ``startsWell) #[mkApp m.P (← mkAppM ``HAdd.hAdd #[k, mkNatLit 1]), m.invsE, init])
+  let starts ← evaluated (← mkEq (← mkAppM ``List.all #[mkApp (mkConst ``List.range) bE, starts]) yes)
+  let steps := mkAppN (mkConst ``steps_of) #[m.P, m.SE, m.invsE, toExpr tail, bE, e, all]
+  let value := mkAppN (mkConst ``Checked.mk) #[m.P, m.SE, m.invsE, init, bE, whole, starts, steps]
+  m.theorem_ (mkAppN (mkConst ``Checked) #[m.P, m.SE, m.invsE, init, bE]) value
 
 /-- See the head of this file. -/
 elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM do
@@ -63,35 +174,40 @@ elab "family_safe " p:ident path:str model:str T:str : command => liftTermElabM 
   let g ← graphAt path.getString
   let (n, new) ← markedParts g m T
   let program := new.program
-  if program.deadlock then throwError "the model checks deadlock, which is not covered"
+  if program.terminal.isSome then throwError "the model has a terminal predicate, which is not covered"
   if program.bounded then throwError "the state type has bounds, which are not covered"
   unless new.more.isEmpty do throwError "the model has constraints, which are not covered"
   -- The text, with the list of atoms left out.
-  let marker := toExpr (Core.lit (.list ((List.range n).map fun i => .con i [])))
-  let blank (e : Lean.Expr) := e.replace fun x => if x == marker then some (mkConst ``everyAtom) else none
-  let (fs, ts) := (blank (toExpr program.prog.funcs), blank (toExpr program.prog.acts))
+  let (fs, ts) := (unfills n program.prog.funcs, unfillAs n program.prog.acts)
   -- The shape of a state.
   let d ← ofOption "type" (declAt new.env T)
   let (typed, _, _) ← match front (link new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs with
     | .ok r => pure r
     | _ => throwError "state type"
-  let S := quoteSh (← shapeOf new.env d 32 typed.state)
-  let (P, K, init) := (mkConst (ns ++ `program), mkConst (ns ++ `constraints), mkConst (ns ++ `start))
-  let (next, invs) := (mkRawNatLit program.next, toExpr program.invariants)
+  let shape ← shapeOf new.env d 32 typed.state
+  let (S, P, K, init) := (quoteSh shape, mkConst (ns ++ `program), mkConst (ns ++ `constraints), mkConst (ns ++ `start))
+  let (next, invs, stuck) := (mkRawNatLit program.next, toExpr program.invariants, toExpr program.deadlock)
   let every (f : Lean.Expr → MetaM Lean.Expr) : MetaM Lean.Expr := withLocalDeclD `N (mkConst ``Nat) fun N => do
     mkLambdaFVars #[N] (← evaluated (← f N))
   let part (field : Name) (e : Lean.Expr) := every fun N => do mkEq (← mkAppM field #[mkApp P N]) e
   let list (field f : Name) (e : Lean.Expr) := every fun N => do
     mkEq (← mkAppM field #[← mkAppM ``Program.prog #[mkApp P N]]) (← mkAppM f #[N, e])
-  let uniform ← mkAppM ``Uniform.mk #[← list ``Prog.funcs ``fills fs, ← list ``Prog.acts ``fillAs ts, ← part ``Program.next next,
-    ← part ``Program.invariants invs, ← part ``Program.bounded (mkConst ``Bool.false), ← part ``Program.deadlock (mkConst ``Bool.false)]
+  let uniform ← mkAppM ``Uniform.mk #[← list ``Prog.funcs ``fills (toExpr fs), ← list ``Prog.acts ``fillAs (toExpr ts), ← part ``Program.next next,
+    ← part ``Program.invariants invs, ← part ``Program.bounded (mkConst ``Bool.false), ← part ``Program.deadlock stuck,
+    ← part ``Program.terminal (toExpr (none : Option Nat))]
   let free ← every fun N => do mkEq (mkApp K N) (toExpr ([] : List Constraint))
-  let check := mkAppN (mkConst ``checks) #[P, fs, ts, S, next, init, invs]
-  let safe := mkAppN (mkConst ``safe_every) #[P, fs, ts, S, next, init, invs, K, uniform, free,
-    ← evaluated (← mkEq check (mkConst ``Bool.true))]
-  let goal ← safeGoal P K init
-  try declare (ns ++ `safe) goal safe true
-  catch _ => throwError "{m} is not proved for every {T}: {← explain P fs ts S next init invs}"
+  let no {α} (why : MessageData) : MetaM α := throwError "{m} is not proved for every {T}: {why}"
+  let some b := Family.bound fs ts shape program.next new.init program.invariants program.deadlock
+    | no "no fixed number of atoms decides a step"
+  let at_ (k : Nat) : Program := { program with prog := { program.prog with funcs := fills k fs, acts := fillAs k ts } }
+  let code : Model := { at_, S := shape, invs := program.invariants, P, SE := S, invsE := invs, part := ns ++ `part }
+  if let some why := code.fails new.init b then no why
+  let grown := (pool at_ shape code.invs 0).map (code.grown b 0)
+  let (checked, _) ← (code.checked init b grown).run 0
+  withCurrHeartbeats do
+  let bounded ← evaluated (← mkEq (mkAppN (mkConst ``Family.bound) #[toExpr fs, toExpr ts, S, next, init, invs, stuck]) (toExpr (some b)))
+  let safe := mkAppN (mkConst ``safe_every) #[P, toExpr fs, toExpr ts, S, next, init, invs, stuck, K, uniform, free, mkRawNatLit b, bounded, checked]
+  declare (ns ++ `safe) (← safeGoal P K init) safe true
   -- The claims.
   let claimed := mkApp (mkConst (ns ++ `claimed)) (mkConst (ns ++ `safe))
   declare (ns ++ `every) (← inferType claimed) claimed true

@@ -3,8 +3,9 @@
     python3 -B run.py BUILD OUT LEAN DUMP
 
 BUILD holds the library that `just build` makes, and OUT must not exist yet. A row of targets.tsv is a request: a source, a model
-and the type that varies. Nothing else about a model is given to Lean, and the source is the pinned one of the census. The
-last column says what must come out: `safe`, or `read` if only the reader's part is proved and `p.claimed` still asks for safety.
+and the type that varies. Nothing else about a model is given to Lean. The other columns say what must come out: `safe`, or `read`
+if only the reader's part is proved, and whether the claim covers deadlock. The source is the pinned one of the census. If it has
+a `base`, then an author wrote more invariants into a copy of that pinned source, and such a proof is no automatic one.
 
 OUT/cost.tsv has the CPU seconds and the peak memory of each Lean process. A target over LIMIT fails.
 """
@@ -28,6 +29,7 @@ HEADER = "import FamilyProve\nimport FamilyBreak\nset_option maxRecDepth 65536\n
 LIMIT = (600, 8000)  # CPU seconds and MB for a target
 COMMIT = ("spock/specs/tcommit.spock", "three_rms", "RM")
 GUARD = " && self.can_commit()"
+VOTES = " && all rm: RM { rm in self.tm_prepared }"
 
 
 def need(ok: bool, what: str) -> None:
@@ -93,11 +95,23 @@ class Family:
         return ran
 
 
-def stated(name: str, model: str, kind: str) -> str:
-    """The claims, written here and not by the command. `false`: deadlock is not checked."""
+def stated(name: str, model: str, kind: str, deadlock: str = "false") -> str:
+    """The claims, written here and not by the command. `deadlock` says whether they cover it."""
     rest = f'.Full [] (SourceStatementV11.pendingOf {name}.graph "{model}")'
-    return (f'example : FamilyStatementV11.FamilyClaim {name}.graph "{model}" "{kind}" {rest} false := {name}.every\n'
+    return (f'example : FamilyStatementV11.FamilyClaim {name}.graph "{model}" "{kind}" {rest} {deadlock} := {name}.every\n'
             f'example : SourceStatementV11.Claim {name}.graph "{model}" {rest} .safe := {name}.source\n')
+
+
+def strengthened(base: str, text: str) -> bool:
+    """Is TEXT the source BASE with more invariants listed, more lines, and nothing taken out?"""
+    listed = re.compile(r"(\s*invariants = \[)(.*)\];")
+    lines = iter(text.splitlines())
+    for line in base.splitlines():
+        named = listed.fullmatch(line)
+        if not any(line == other or named and (found := listed.fullmatch(other)) and found[2].startswith(f"{named[2]}, ")
+                   for other in lines):
+            return False
+    return True
 
 
 def main() -> None:
@@ -110,20 +124,23 @@ def main() -> None:
 
     pinned = {r["entry"]: r for r in csv.DictReader((FRONTEND.parent / "census/files.tsv").open(), delimiter="\t")}
     for row in csv.DictReader((HERE / "targets.tsv").open(), delimiter="\t"):
-        entry, model, kind, proof = row["entry"], row["model"], row["type"], row["proof"]
-        need(proof in ("safe", "read"), f"{entry}: {proof}")
-        name = Path(entry).stem
+        entry, model, kind, proof, base = row["entry"], row["model"], row["type"], row["proof"], row["base"]
+        need(proof in ("safe", "read") and row["deadlock"] in ("true", "false"), f"{entry}: {row}")
+        name, origin = Path(entry).stem, entry if base == "-" else base
         path = family.graph(name, Path(entry))  # the graph holds the path as given
-        source = hashlib.sha256((ROOT / entry).read_bytes()).hexdigest()
-        graph = hashlib.sha256(path.read_bytes().rstrip(b"\n")).hexdigest()
-        need((source, graph) == (pinned[entry]["source_sha256"], pinned[entry]["graph_sha256"]), f"{name}: hash drift")
+        need(hashlib.sha256((ROOT / origin).read_bytes()).hexdigest() == pinned[origin]["source_sha256"], f"{origin}: source drift")
+        if base == "-":
+            need(hashlib.sha256(path.read_bytes().rstrip(b"\n")).hexdigest() == pinned[entry]["graph_sha256"], f"{entry}: graph drift")
+        else:
+            need(strengthened((ROOT / base).read_text(), (ROOT / entry).read_text()), f"{entry} is not {base} with more invariants")
         if proof == "safe":
-            text, parts = family.safe(name, model, kind) + stated(name, model, kind), READ + SAFE
+            text, parts = family.safe(name, model, kind) + stated(name, model, kind, row["deadlock"]), READ + SAFE
         else:
             text, parts = family.read(name, model, kind), READ
         ran = family.proved(f"Target_{name}", text, [f"{name}.{p}" for p in parts])
         need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"{name}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
-        print(f"{proof}     {entry}::{model} for every number of {kind}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
+        by = "" if base == "-" else ", with the author's invariants"
+        print(f"{proof}     {entry}::{model} for every number of {kind}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
     # Without the guard, two atoms are enough to break the invariant. The trace is replayed on the three of the source.
     entry, model, kind = COMMIT
@@ -149,7 +166,17 @@ def main() -> None:
     family.refused("Inner", family.read("inner", "three", kind), "(kernel) application type mismatch")
     family.refused("Late", family.safe("late", "three", kind), "the invariants are not preserved by a step that involves 3 atoms")
     family.refused("Some", family.safe("some", "three", kind), "no fixed number of atoms decides a step")
-    family.refused("Stuck", family.safe("stuck", "three", kind), "the model checks deadlock, which is not covered")
+    family.refused("Stuck", family.safe("stuck", "three", kind), "the invariants allow a state without a step, seen on 1 atom")
+    ran = family.proved("StuckTrace", family.read("stuck", "three", kind) + 'family_breaks stuck "stuck.json" "three"\n'
+                        "#check @stuck.broken\n", ["stuck.broken"])
+    need("Failure.deadlock" in ran.log, f"stuck: another outcome\n{ran.log[:2000]}")
+    # As published, the invariant of two_phase is true but not inductive. With the author's invariants, a commit without all votes fails.
+    family.refused("Published", family.safe("two_phase", model, kind), "the invariants allow a state without a step, seen on 1 atom")
+    text = (HERE / "models/two_phase_inductive.spock").read_text()
+    need(text.count(VOTES) == 1, "the guard of tm_commit has moved")
+    (out / "unvoted.spock").write_text(text.replace(VOTES, ""))
+    family.graph("unvoted", out / "unvoted.spock")
+    family.refused("Unvoted", family.safe("unvoted", model, kind), "the invariants are not preserved by a step that involves 1 atom")
     # Today's reader stops at 4,096 atoms, and this is why the claim is not about it.
     ran = family.compile("Limit", HEADER + f'''open Lean in
 run_meta do

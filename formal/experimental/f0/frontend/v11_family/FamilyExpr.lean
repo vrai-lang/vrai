@@ -230,7 +230,7 @@ def chkEq (c : Core → Sh → Bool) (i : Core → Option Sh) (a b : Core) : Boo
   | some s => s.flat && c b s
   | none => match i b with
     | some s => s.flat && c a s
-    | none => false
+    | none => c a .bool && c b .bool
 
 def chkMem (c : Core → Sh → Bool) (i : Core → Option Sh) (a b : Core) : Bool :=
   match i a with
@@ -396,7 +396,8 @@ theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) 
       · rename_i s e
         have h := Bool.and_eq_true_iff.mp h
         exact ⟨s, h.1, see h.2, say e⟩
-      · cases h
+      · have h := Bool.and_eq_true_iff.mp h
+        exact ⟨.bool, rfl, see h.1, see h.2⟩
   unfold chkOp at h
   split at h
   · rename_i m x y s

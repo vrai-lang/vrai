@@ -7,8 +7,8 @@ import FamilyRead
 Take any number of atoms and any state on which the invariants hold. If its step goes wrong, a few atoms show it: those that
 the step acts on, those that decide its guards, and those at which an invariant fails afterwards. `bound` computes how
 many that can be from the text of the model. The view of the state on these atoms is a small state on which the
-invariants hold too, and the same step goes wrong there. So it is enough that `checks` finds no such small state
-(`safe_every`). It looks at all small values of the shape, reachable or not.
+invariants hold too, and the same step goes wrong there. So it is enough that there is no such small state (`Checked`,
+`safe_every`). It looks at all small values of the shape, reachable or not.
 
 The number of atoms of the model is a variable throughout.
 -/
@@ -17,13 +17,15 @@ namespace F0.V11.Family
 open SourceSem (Gap Res)
 
 /-- What the check needs to know of a family of programs: one text, and settings that do not depend on the size. -/
-structure Uniform (P : Nat → Program) (fs : List Core) (ts : List Act) (next : Nat) (invs : List Nat) : Prop where
+structure Uniform (P : Nat → Program) (fs : List Core) (ts : List Act) (next : Nat) (invs : List Nat)
+    (stuck : Bool) : Prop where
   funcs : ∀ N, (P N).prog.funcs = fills N fs
   acts : ∀ N, (P N).prog.acts = fillAs N ts
   next : ∀ N, (P N).next = next
   invariants : ∀ N, (P N).invariants = invs
   bounded : ∀ N, (P N).bounded = false
-  deadlock : ∀ N, (P N).deadlock = false
+  deadlock : ∀ N, (P N).deadlock = stuck
+  terminal : ∀ N, (P N).terminal = none
 
 /-- Every invariant is true. -/
 def nice (p : Prog) (invs : List Nat) (v : V) : Bool := invs.all fun i =>
@@ -31,11 +33,26 @@ def nice (p : Prog) (invs : List Nat) (v : V) : Bool := invs.all fun i =>
   | .ok (.bool true) => true
   | _ => false
 
-/-- From each small state on which the invariants hold, the step has no fault and no gap, and leads only to such states. -/
-def stepsWell (p : Program) (S : Sh) (invs : List Nat) (k : Nat) : Bool := (values k S).all fun v =>
-  !nice p.prog invs v || match p.transition v with
-    | .done ws false => ws.all (nice p.prog invs)
-    | _ => false
+/-- The states with `k` atoms on which the invariants hold, each made from one with an atom less. The views of a state on which the
+invariants hold are among them. -/
+def pool (P : Nat → Program) (S : Sh) (invs : List Nat) : Nat → List V
+  | 0 => (values 0 S).filter (nice (P 0).prog invs)
+  | k + 1 => ((pool P S invs k).flatMap (ext k S)).filter (nice (P (k + 1)).prog invs)
+
+/-- The step from this state has no fault and no gap, and leads only to states on which the invariants hold.
+If deadlock is checked, it leads somewhere. -/
+def stepsWell (p : Program) (invs : List Nat) (v : V) : Bool := match p.transition v with
+  | .done ws false => ws.all (nice p.prog invs) && !(p.deadlock && ws.isEmpty)
+  | _ => false
+
+/-- The states of `pool` that come from `u`, which has `k` atoms, by one more atom. -/
+def more (P : Nat → Program) (S : Sh) (invs : List Nat) (k : Nat) (u : V) : List V :=
+  (ext k S u).filter (nice (P (k + 1)).prog invs)
+
+/-- The steps go well from all states of `pool` that come from `u` by up to `n` more atoms. -/
+def deep (P : Nat → Program) (S : Sh) (invs : List Nat) : Nat → Nat → V → Bool
+  | 0, _, _ => true
+  | n + 1, k, u => (more P S invs k u).all fun w => stepsWell (P (k + 1)) invs w && deep P S invs n (k + 1) w
 
 def startsWell (p : Program) (invs : List Nat) (init : Nat) : Bool :=
   match run p.prog budget [] (.call init []) with
@@ -49,18 +66,57 @@ def widI (fs : List Core) (S : Sh) : List Nat → Option Nat
     | some w, some m => if w.t.getD 0 == 0 then some (max m (max (w.f.getD 0) w.x)) else none
     | _, _ => none
 
-/-- The largest number of atoms that has to be looked at. -/
-def bound (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : List Nat) : Option Nat :=
-  match widI fs S invs, (nth ts next).bind (widA fs ts S 1000 [S]), nth ts init with
-  | some i, some w, some (.ret e) => match widA fs ts S 1000 [] (.ret e) with
-    | some u => some (max 1 (max (max (w.to + i) w.x) (max (u.to + i) u.x)))
-    | none => none
-  | _, _, _ => none
+/-- The atoms that it takes to see that a state has no step, if deadlock is checked. -/
+def widD (fs : List Core) (ts : List Act) (S : Sh) (next : Nat) (stuck : Bool) : Option Nat :=
+  if stuck then ((nth ts next).bind (widB fs ts 1000 [S])).map (·.getD 0) else some 0
 
-def checks (P : Nat → Program) (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : List Nat) : Bool :=
-  S.whole && match bound fs ts S next init invs with
-    | some b => (List.range b).all fun k => stepsWell (P (k + 1)) S invs (k + 1) && startsWell (P (k + 1)) invs init
-    | none => false
+/-- The largest number of atoms that has to be looked at. -/
+def bound (fs : List Core) (ts : List Act) (S : Sh) (next init : Nat) (invs : List Nat) (stuck : Bool) : Option Nat :=
+  match widI fs S invs, (nth ts next).bind (widA fs ts S 1000 [S]), widD fs ts S next stuck, nth ts init with
+  | some i, some w, some d, some (.ret e) => match widA fs ts S 1000 [] (.ret e) with
+    | some u => some (max (max 1 d) (max (max (w.to + i) w.x) (max (u.to + i) u.x)))
+    | none => none
+  | _, _, _, _ => none
+
+/-- What the kernel evaluates, for sizes up to `b`. The command cuts it in parts (`deep_of`). -/
+structure Checked (P : Nat → Program) (S : Sh) (invs : List Nat) (init b : Nat) : Prop where
+  whole : S.whole = true
+  starts : ((List.range b).all fun k => startsWell (P (k + 1)) invs init) = true
+  steps : (pool P S invs 0).all (deep P S invs b 0) = true
+
+theorem deep_of {P S invs n k u ws} (e : more P S invs k u = ws)
+    (h : (ws.all fun w => stepsWell (P (k + 1)) invs w && deep P S invs n (k + 1) w) = true) : deep P S invs (n + 1) k u = true := by
+  subst e
+  exact h
+
+theorem all_of {f : V → Bool} {w ws} (a : f w = true) (b : ws.all f = true) : (w :: ws).all f = true := by
+  rw [List.all_cons, a, b]
+  rfl
+
+theorem and_of {a b : Bool} (h : a = true) (k : b = true) : (a && b) = true := by rw [h, k]; rfl
+
+theorem steps_of {P S invs ws b} (e : pool P S invs 0 = ws) (h : ws.all (deep P S invs b 0) = true) :
+    (pool P S invs 0).all (deep P S invs b 0) = true := by
+  rw [e]
+  exact h
+
+theorem Checked.at_ {P S invs init b} (c : Checked P S invs init b) : ∀ k, k ≤ b → ∀ u ∈ pool P S invs k, deep P S invs (b - k) k u = true
+  | 0, _, u, m => List.all_eq_true.mp c.steps u m
+  | k + 1, h, w, m => by
+    obtain ⟨m, good⟩ := List.mem_filter.mp m
+    obtain ⟨u, m, e⟩ := List.mem_flatMap.mp m
+    have := c.at_ k (by omega) u m
+    rw [show b - k = (b - (k + 1)) + 1 by omega] at this
+    exact (Bool.and_eq_true_iff.mp (List.all_eq_true.mp this w (List.mem_filter.mpr ⟨e, good⟩))).2
+
+theorem Checked.small {P S invs init b} (c : Checked P S invs init b) (k) (h : k < b) :
+    (∀ w ∈ pool P S invs (k + 1), stepsWell (P (k + 1)) invs w = true) ∧ startsWell (P (k + 1)) invs init = true := by
+  refine ⟨fun w m => ?_, List.all_eq_true.mp c.starts k (List.mem_range.mpr h)⟩
+  obtain ⟨m, good⟩ := List.mem_filter.mp m
+  obtain ⟨u, m, e⟩ := List.mem_flatMap.mp m
+  have := c.at_ k (by omega) u m
+  rw [show b - k = (b - (k + 1)) + 1 by omega] at this
+  exact (Bool.and_eq_true_iff.mp (List.all_eq_true.mp this w (List.mem_filter.mpr ⟨e, good⟩))).1
 
 /-! ## The view on a few atoms -/
 
@@ -156,7 +212,7 @@ end
 /-! ## The invariants on a view -/
 
 section
-variable {P : Nat → Program} {fs : List Core} {ts : List Act} {S : Sh} {next init : Nat} {invs : List Nat} {N : Nat}
+variable {P : Nat → Program} {fs : List Core} {ts : List Act} {S : Sh} {next init : Nat} {invs : List Nat} {stuck : Bool} {N : Nat}
 
 theorem enter {p : Prog} {i v b} (h : nth p.funcs i = some b) : eval p budget [] (.call i [.lit v]) = eval p 1023 [v] b := by
   change evCall p (interp p 1023).ev [] i [.lit v] = _
@@ -254,6 +310,27 @@ theorem nice_view (T : ∀ N, (P N).prog.funcs = fills N fs) : ∀ {is m}, widI 
             cases e
             exact absurd rfl t
 
+theorem pool_view (T : ∀ N, (P N).prog.funcs = fills N fs) {m} (hi : widI fs S invs = some m) (whole : S.whole = true) {v}
+    (fits : Fits N S v) (good : nice (P N).prog invs v = true) : ∀ n (is : List Nat), is.length = n → Win N is →
+      ∃ u, u ∈ pool P S invs n ∧ Rel N is S v u
+  | 0, is, len, W => by
+    obtain ⟨u, m, r⟩ := view W whole fits
+    have n := (nice_view T hi v).1 good is W u r
+    rw [len] at m n
+    exact ⟨u, List.mem_filter.mpr ⟨m, n⟩, r⟩
+  | n + 1, is, len, W => by
+    rcases List.eq_nil_or_concat is with rfl | ⟨js, i, rfl⟩
+    · cases len
+    · simp only [List.concat_eq_append, List.length_append, List.length_singleton] at len W ⊢
+      have len : js.length = n := by omega
+      obtain ⟨u, m, r⟩ := pool_view T hi whole fits good n js len
+        ⟨fun i h => W.small i (List.mem_append_left _ h), (List.pairwise_append.mp W.rising).1⟩
+      obtain ⟨w, m', r'⟩ := ext_view W whole fits r
+      have good := (nice_view T hi v).1 good _ W w r'
+      rw [List.length_append, List.length_singleton, len] at good
+      rw [len] at m'
+      exact ⟨w, List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨u, m, m'⟩, good⟩, r'⟩
+
 /-! ## Safe at every size -/
 
 /-- What holds of the states that a run gives, if no view on a few atoms goes wrong. -/
@@ -340,7 +417,7 @@ theorem firstIndex_none {f : SourceSem.Pred → Bool} : ∀ {xs : List SourceSem
     rw [h x (by simp)]
     exact firstIndex_none fun y hy => h y (List.mem_cons_of_mem _ hy)
 
-theorem look_nice {p : Program} (b : p.bounded = false) (d : p.deadlock = false) {v ws} (n : nice p.prog p.invariants v = true)
+theorem look_nice {p : Program} (b : p.bounded = false) (z : p.terminal = none) {v ws} (d : (p.deadlock && ws.isEmpty) = false) (n : nice p.prog p.invariants v = true)
     (t : p.transition v = .done ws false) : p.look v = .ok (ws, none) := by
   have hold := slots_nice b n
   have g : (p.slots v).find? SourceSem.isGap = none := List.find?_eq_none.mpr fun q m => by
@@ -351,26 +428,22 @@ theorem look_nice {p : Program} (b : p.bounded = false) (d : p.deadlock = false)
   have fails : SourceSem.firstIndex (· == .verdict .fails) 0 (p.slots v) = none := firstIndex_none fun q m => by
     rw [hold q m]; rfl
   unfold Program.look
-  simp only [t, g, fault, fails, d, Bool.false_and, Bool.not_false, ite_true]
-  cases p.terminal <;> rfl
+  simp only [t, g, fault, fails, z, d]
+  rfl
 
-theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs) (free : ∀ N, K N = [])
-    (c : checks P fs ts S next init invs = true) : ∀ N, 0 < N → SafeAt P K init N := by
+theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs stuck) (free : ∀ N, K N = [])
+    {b} (hb : bound fs ts S next init invs stuck = some b) (c : Checked P S invs init b) : ∀ N, 0 < N → SafeAt P K init N := by
   intro N pos
-  have c := Bool.and_eq_true_iff.mp c
-  have whole := c.1
-  have c := c.2
-  split at c <;> try cases c
-  rename_i b hb
+  have whole := c.whole
   unfold bound at hb
   split at hb <;> try cases hb
-  rename_i i w e hi hw he
+  rename_i i w d e hi hw hd he
   split at hb
   case h_2 => cases hb
   rename_i u hu
   have hb := Option.some.inj hb
   obtain ⟨a, ha, hw⟩ := Option.bind_eq_some_iff.mp hw
-  have small := fun k hk => Bool.and_eq_true_iff.mp (List.all_eq_true.mp c k (List.mem_range.mpr hk))
+  have small := c.small
   have nextAt : ∀ M v, (P M).transition v = run (P M).prog 1023 [v] (fillA M a) := fun M v => by
     unfold Program.transition
     rw [U.next]
@@ -398,18 +471,44 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs)
     rintro v ⟨fits, good⟩
     obtain ⟨ws, hws, ok⟩ := run_well (N := N) U.funcs U.acts whole pos (b := b) (env := [v]) hw hi (by omega) (by omega) (by omega)
       (alone fits) fun is W k hk len => by
-        obtain ⟨u, m, r⟩ := view W whole fits
+        obtain ⟨u, m, r⟩ := pool_view U.funcs hi whole fits good _ is len W
         refine ⟨[u], alone r, ?_⟩
-        have := (small k hk).1
+        have := (small k hk).1 u m
         rw [← len] at this
-        have := List.all_eq_true.mp this u m
-        rw [(nice_view U.funcs hi v).1 good is W u r] at this
-        simp only [Bool.not_true, Bool.false_or] at this
+        unfold stepsWell at this
         split at this
         · rename_i ws h
-          exact ⟨ws, by rw [← nextAt]; exact h, this⟩
+          exact ⟨ws, by rw [← nextAt]; exact h, (Bool.and_eq_true_iff.mp this).1⟩
         · cases this
-    refine ⟨ws, look_nice (p := { P N with starts := compact vs }) (U.bounded N) (U.deadlock N) ?_ ?_, ok⟩
+    have moves : ((P N).deadlock && ws.isEmpty) = false := by
+      rw [U.deadlock]
+      cases stuck with
+      | false => rfl
+      | true =>
+        cases ws with
+        | cons => rfl
+        | nil =>
+          obtain ⟨o, ho, hd⟩ := Option.map_eq_some_iff.mp hd
+          rw [ha] at ho
+          obtain ⟨m, W, l, len, s⟩ := widB_seen (P := fun N => (P N).prog) (N := N) ⟨U.funcs⟩ U.acts ho 1023 (by omega) [v] hws
+          subst l
+          have hd : m = d := hd
+          obtain ⟨is, w, sub, k, hk, len⟩ := keep_few pos len.2 (Nat.le_trans len.1 (by omega : m ≤ b)) (by omega)
+          obtain ⟨u, m, r⟩ := pool_view U.funcs hi whole fits good _ is len w
+          have := (small k hk).1 u m
+          unfold stepsWell at this
+          rw [← len, U.deadlock] at this
+          have s := s is w sub [u] (alone r)
+          dsimp only at s
+          rw [← nextAt] at s
+          rcases s with s | s
+          · generalize (P is.length).transition u = x at s this
+            cases x with
+            | gap => cases this
+            | done => cases s
+          · rw [s] at this
+            cases this
+    refine ⟨ws, look_nice (p := { P N with starts := compact vs }) (U.bounded N) (U.terminal N) moves ?_ ?_, ok⟩
     · change nice (P N).prog (P N).invariants v = true
       rw [U.invariants]
       exact good

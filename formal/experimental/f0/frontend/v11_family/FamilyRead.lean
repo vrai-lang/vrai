@@ -182,7 +182,7 @@ def markedParts (g : Graph) (m T : String) : MetaM (Nat × Parts) := do
 def head (e : Lean.Expr) : MetaM Lean.Expr := do
   match Kernel.whnf (← getEnv) (← getLCtx) (← instantiateMVars e) with
   | .ok r => pure r
-  | .error _ => throwError "the kernel cannot evaluate{indentExpr e}"
+  | .error x => throwError "the kernel cannot evaluate {e.getAppFn}: {x.toMessageData (← getOptions)}"
 
 /-- The value that `e` returns, by evaluation with the names of the atoms as a variable. -/
 private def value (what : String) (e : Lean.Expr) : MetaM Lean.Expr := do

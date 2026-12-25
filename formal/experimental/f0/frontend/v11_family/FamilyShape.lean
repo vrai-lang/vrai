@@ -403,4 +403,173 @@ theorem viewAll {N is} (W : Win N is) : ∀ {ss : List Sh} {vs}, Sh.wholeAll ss 
     exact ⟨u, m, us, m', rfl⟩
 end
 
+/-! ## One more atom -/
+
+mutual
+/-- A flat value that mentions only the first `k` atoms. -/
+def Sh.holds (k : Nat) : Sh → V → Bool
+  | .bool, _ => true
+  | .atom, v => match v with | .con j _ => Nat.blt j k | _ => false
+  | .data rows, v => match v with | .con t vs => Sh.holdsAt k rows t vs | _ => false
+  | _, _ => false
+def Sh.holdsAt (k : Nat) : List (List Sh) → Nat → List V → Bool
+  | [], _, _ => false
+  | r :: _, 0, vs => Sh.holdsAll k r vs
+  | _ :: rs, t + 1, vs => Sh.holdsAt k rs t vs
+def Sh.holdsAll (k : Nat) : List Sh → List V → Bool
+  | s :: ss, v :: vs => Sh.holds k s v && Sh.holdsAll k ss vs
+  | _, _ => true
+end
+
+/-- Replace the value of each entry by one that `f` offers for it. -/
+def entries (f : V → List V) : List V → List (List V)
+  | .con 0 [a, w] :: es => let r := entries f es; (f w).flatMap fun w => r.map (pairOf a w :: ·)
+  | _ :: _ => []
+  | [] => [[]]
+
+mutual
+/-- What a view on `k` atoms can be if one more atom is kept, the last in order. -/
+def ext (k : Nat) : Sh → V → List V
+  | .bool, w | .atom, w => [w]
+  | .data rows, w => match w with | .con t ws => (extAt k rows t ws).map (.con t) | _ => []
+  | .set s, w => match w with
+    | .list ys => let old := ys.filter (s.holds k); (subs ((values (k + 1) s).filter (!s.holds k ·))).map fun new => .list (old ++ new)
+    | _ => []
+  | .table s, w => match w with
+    | .list es => let last := values (k + 1) s
+      (entries (ext k s) es).flatMap fun es => last.map fun w => .list (es ++ [pairOf (atomV k) w])
+    | _ => []
+def extAt (k : Nat) : List (List Sh) → Nat → List V → List (List V)
+  | [], _, _ => []
+  | r :: _, 0, ws => extAll k r ws
+  | _ :: rs, t + 1, ws => extAt k rs t ws
+def extAll (k : Nat) : List Sh → List V → List (List V)
+  | s :: ss, w :: ws => let r := extAll k ss ws; (ext k s w).flatMap fun w => r.map (w :: ·)
+  | _, _ => [[]]
+end
+
+mutual
+theorem holds_rel {N js i} : ∀ {s : Sh} {x y}, Rel N (js ++ [i]) s x y → s.holds js.length y = true → Rel N js s x y
+  | .bool, _, _, h, _ => h
+  | .atom, _, _, h, b => by
+    obtain ⟨j, i', e, rfl, rfl⟩ := h
+    have b : j < js.length := Nat.blt_eq.mp b
+    exact ⟨j, i', by rwa [List.getElem?_append_left b] at e, rfl, rfl⟩
+  | .data rows, _, _, h, b => by
+    obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h
+    exact ⟨t, vs, ws, rfl, rfl, holdsAt_rel h b⟩
+  | .set _, _, _, _, b => by cases b
+  | .table _, _, _, _, b => by cases b
+theorem holdsAt_rel {N js i} : ∀ {rs : List (List Sh)} {t vs ws}, RelAt N (js ++ [i]) rs t vs ws →
+    Sh.holdsAt js.length rs t ws = true → RelAt N js rs t vs ws
+  | [], _, _, _, h, _ => h.elim
+  | r :: _, 0, _, _, h, b => holdsAll_rel (ss := r) h b
+  | _ :: rs, t + 1, _, _, h, b => holdsAt_rel (rs := rs) (t := t) h b
+theorem holdsAll_rel {N js i} : ∀ {ss : List Sh} {vs ws}, RelAll N (js ++ [i]) ss vs ws → Sh.holdsAll js.length ss ws = true →
+    RelAll N js ss vs ws
+  | [], _, _, h, _ => h
+  | s :: ss, _, _, h, b => by
+    obtain ⟨v, w, vs, ws, rfl, rfl, a, c⟩ := h
+    have b := Bool.and_eq_true_iff.mp b
+    exact ⟨v, w, vs, ws, rfl, rfl, holds_rel (s := s) a b.1, holdsAll_rel (ss := ss) c b.2⟩
+end
+
+theorem mem_entries {f : V → List V} {g h : Nat → V} : ∀ {js : List Nat}, (∀ j ∈ js, g j ∈ f (h j)) →
+    js.map (fun j => pairOf (atomV j) (g j)) ∈ entries f (js.map fun j => pairOf (atomV j) (h j))
+  | [], _ => by simp [entries]
+  | j :: js, k => by
+    simp only [List.map_cons, pairOf, entries, List.mem_flatMap, List.mem_map]
+    exact ⟨g j, k j (by simp), _, mem_entries fun j m => k j (List.mem_cons_of_mem _ m), rfl⟩
+
+mutual
+theorem ext_view {N js i} (W : Win N (js ++ [i])) : ∀ {s : Sh} {v u}, s.whole = true → Fits N s v → Rel N js s v u →
+    ∃ w, w ∈ ext js.length s u ∧ Rel N (js ++ [i]) s v w
+  | .bool, _, u, _, _, h => ⟨u, by simp [ext], h⟩
+  | .atom, _, _, o, _, _ => by cases o
+  | .data rows, _, _, o, fits, h => by
+    obtain ⟨t, vs, ws, rfl, rfl, h⟩ := h
+    obtain ⟨t', _, _, e, e', fits⟩ := fits
+    cases e
+    cases e'
+    obtain ⟨us, m, r⟩ := extAt_view W o fits h
+    exact ⟨.con t us, by simp only [ext, List.mem_map]; exact ⟨us, m, rfl⟩, t, vs, us, rfl, rfl, r⟩
+  | .set s, _, _, o, _, h => by
+    obtain ⟨xs, ys, rfl, rfl, h⟩ := h
+    classical
+    refine ⟨.list (ys.filter (s.holds js.length) ++ ((values (js.length + 1) s).filter (!s.holds js.length ·)).filter
+      fun y => decide (∃ x ∈ xs, Rel N (js ++ [i]) s x y)), ?_, xs, _, rfl, rfl, fun x y r => ?_⟩
+    · simp only [ext, List.mem_map]
+      exact ⟨_, filter_subs _ _, rfl⟩
+    · have old := fun b => h x y (holds_rel r b)
+      have val := rel_values o r
+      rw [List.length_append] at val
+      simp only [List.mem_append, List.mem_filter, decide_eq_true_eq, Bool.not_eq_true']
+      constructor
+      · intro m
+        cases b : s.holds js.length y
+        · exact .inr ⟨⟨val, rfl⟩, x, m, r⟩
+        · exact .inl ⟨(old b).mp m, rfl⟩
+      · rintro (⟨m, b⟩ | ⟨_, x', m, r'⟩)
+        · exact (old b).mpr m
+        · exact (rel_eq W o r r').mpr rfl ▸ m
+  | .table s, _, _, o, fits, h => by
+    obtain ⟨f, g, rfl, rfl, h⟩ := h
+    obtain ⟨f', g', e1, e2, fits⟩ := fits
+    simp only [V.list.injEq] at e1
+    simp only [List.length_range, V.list.injEq] at e2
+    have own : ∀ i, i < N → Fits N s (f i) := fun i hi => by
+      have := fits i i (List.getElem?_range hi)
+      rwa [← tab_inj e1 i hi, ← tab_inj e2 i hi] at this
+    have pick : ∀ j : Nat, ∃ w : V, (∀ i' : Nat, js[j]? = some i' → w ∈ ext js.length s (g j) ∧ Rel N (js ++ [i]) s (f i') w) ∧
+        (j = js.length → w ∈ values (js.length + 1) s ∧ Rel N (js ++ [i]) s (f i) w) := fun j => by
+      cases k : js[j]? with
+      | none =>
+        obtain ⟨w, hw⟩ := view W (s := s) o (own i (W.small i (by simp)))
+        rw [List.length_append] at hw
+        exact ⟨w, fun i' e => (by cases e), fun _ => hw⟩
+      | some i' =>
+        obtain ⟨w, hw⟩ := ext_view W (s := s) o (own i' (W.small i' (List.mem_append_left _ (List.mem_of_getElem? k)))) (h j i' k)
+        refine ⟨w, fun i'' e => (by cases e; exact hw), fun e => ?_⟩
+        subst e
+        have := (List.getElem?_eq_some_iff.mp k).1
+        omega
+    obtain ⟨c, hc⟩ := Classical.axiomOfChoice pick
+    refine ⟨.list (tab (js ++ [i]).length c), ?_, f, c, rfl, rfl, fun j i' e => ?_⟩
+    · simp only [ext, List.mem_flatMap, List.mem_map]
+      refine ⟨tab js.length c, mem_entries fun j m => ?_, c js.length, ((hc _).2 rfl).1, ?_⟩
+      · have hj := List.mem_range.mp m
+        exact ((hc j).1 js[j] (List.getElem?_eq_getElem hj)).1
+      · rw [List.length_append, List.length_singleton, tab, tab, List.range_succ, List.map_append]
+        rfl
+    · by_cases hj : j < js.length
+      · rw [List.getElem?_append_left hj] at e
+        exact ((hc j).1 i' e).2
+      · have len := (List.getElem?_eq_some_iff.mp e).1
+        rw [List.length_append, List.length_singleton] at len
+        have : j = js.length := by omega
+        subst this
+        rw [List.getElem?_concat_length] at e
+        cases e
+        exact ((hc _).2 rfl).2
+theorem extAt_view {N js i} (W : Win N (js ++ [i])) : ∀ {rs : List (List Sh)} {t vs us}, Sh.wholeRows rs = true →
+    RelAt N (List.range N) rs t vs vs → RelAt N js rs t vs us → ∃ ws, ws ∈ extAt js.length rs t us ∧ RelAt N (js ++ [i]) rs t vs ws
+  | [], _, _, _, _, _, h => h.elim
+  | r :: _, 0, _, _, o, fits, h => extAll_view W (ss := r) (Bool.and_eq_true_iff.mp o).1 fits h
+  | _ :: rs, t + 1, _, _, o, fits, h => extAt_view W (rs := rs) (t := t) (Bool.and_eq_true_iff.mp o).2 fits h
+theorem extAll_view {N js i} (W : Win N (js ++ [i])) : ∀ {ss : List Sh} {vs us}, Sh.wholeAll ss = true →
+    RelAll N (List.range N) ss vs vs → RelAll N js ss vs us → ∃ ws, ws ∈ extAll js.length ss us ∧ RelAll N (js ++ [i]) ss vs ws
+  | [], _, _, _, _, h => ⟨[], by simp [extAll], h.1, rfl⟩
+  | s :: ss, _, _, o, fits, h => by
+    obtain ⟨v, u, vs, us, rfl, rfl, a, b⟩ := h
+    obtain ⟨_, _, _, _, e, e', fa, fb⟩ := fits
+    cases e
+    cases e'
+    have o := Bool.and_eq_true_iff.mp o
+    obtain ⟨w, m, r⟩ := ext_view W (s := s) o.1 fa a
+    obtain ⟨ws, m', r'⟩ := extAll_view W (ss := ss) o.2 fb b
+    refine ⟨w :: ws, ?_, v, w, vs, ws, rfl, rfl, r, r'⟩
+    simp only [extAll, List.mem_flatMap, List.mem_map]
+    exact ⟨w, m, ws, m', rfl⟩
+end
+
 end F0.V11.Family
