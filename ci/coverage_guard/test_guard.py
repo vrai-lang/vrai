@@ -1,9 +1,13 @@
 """The comparison of guard.py on made-up observations. Needs no binary and no Lean."""
 from collections.abc import Callable
 import copy
+import json
 from pathlib import Path
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 import guard
 import observe
@@ -18,7 +22,7 @@ def observer(change: Callable[[str, dict], None] = lambda label, seen: None) -> 
     def observe_(label: str, variant: guard.Variant, seed: dict[str, str] | None = None) -> Seen:
         identity = dict(name=variant.model, path=variant.path, text=variant.text)
         planted = seed is not None and all(identity[k] == v for k, v in seed.items())
-        seen = dict(settings=dict(consent=False, limit=2000, hint=None),
+        seen = dict(settings=dict(consent=False, limit=2000, hint=None), engine=["constrained", "states"], attempt=1800,
                     processes=[dict(command=["lean", "Verify.lean"], limits=dict(seconds=121 if planted else 120))],
                     jobs=[dict(route="whole", certificates={},
                                obligations={"Verify.lean": f"theorem verified : Claim {variant.model}"})])
@@ -54,7 +58,13 @@ class Guard(unittest.TestCase):
         def verdict(at: dict) -> None:
             at["result"]["statement"] = "less"
 
-        for change in (route, option, certificate, obligation, budget, verdict):
+        def attempt(at: dict) -> None:
+            at["seen"]["attempt"] = 3600
+
+        def engine(at: dict) -> None:
+            at["seen"]["engine"] = None
+
+        for change in (route, option, certificate, obligation, budget, verdict, attempt, engine):
             for variant in guard.CHANGES:
                 def keyed(label: str, at: dict) -> None:
                     if label == f"finite-{variant}":
@@ -79,8 +89,11 @@ class Guard(unittest.TestCase):
         def empty(label: str, at: dict) -> None:
             at["seen"]["jobs"].clear()
 
-        for change, why in ((unverified, "expected a full proof"), (empty, "nothing to compare")):
-            with self.subTest(why), self.assertRaisesRegex(guard.Failure, why):
+        def unlimited(label: str, at: dict) -> None:
+            at["seen"]["processes"].clear()
+
+        for change, why in ((unverified, "expected a full proof"), (empty, "nothing to compare"), (unlimited, "nothing to compare")):
+            with self.subTest(change=change.__name__), self.assertRaisesRegex(guard.Failure, why):
                 guard.compare("finite", FINITE, observer(change))
 
     def test_an_override_that_does_nothing_is_reported_as_missed(self) -> None:
@@ -129,6 +142,7 @@ class Guard(unittest.TestCase):
                 (f'14 openat(AT_FDCWD<{front}/v11_cert>, "models.tsv", O_RDONLY) = 5<{front}/v11_cert/models.tsv>', "v11_cert/models.tsv"),
                 (f'14 openat(7<{front}>, "v11_cert/models.tsv", O_RDONLY) = 5<{front}/v11_cert/models.tsv>', "v11_cert/models.tsv"),
                 (f'14 <... openat resumed>) = 5<{front}/v11_cert/models.tsv>', "v11_cert/models.tsv"),
+                (f'14 openat2(AT_FDCWD</tmp>, "{front}/v11_cert/models.tsv", {{flags=O_RDONLY}}, 24 <unfinished ...>', "v11_cert/models.tsv"),
                 # Lean that is about some models and in no library.
                 (f'14 openat(AT_FDCWD</tmp>, "{front}/v11_progress/CoffeeCan.lean", O_RDONLY) = 5', "v11_progress/CoffeeCan.lean")):
             with self.subTest(line=line):
@@ -137,7 +151,7 @@ class Guard(unittest.TestCase):
     def test_a_table_is_found_under_any_name(self) -> None:
         with tempfile.TemporaryDirectory() as place:
             root = Path(place).resolve()
-            for name in ("cli/policy.json", "cli/Table.lean", "v11_sym/budgets", "cli/__pycache__/check.pyc"):
+            for name in ("cli/policy.json", "cli/Table.lean", "v11_sym/budgets", "cli/__pycache__/check.pyc", "spock/target/debug/table"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text("")
                 with self.subTest(name):
@@ -148,12 +162,43 @@ class Guard(unittest.TestCase):
         specs = {"spock/specs/barriers.spock": b"model six {}"}
         plain = "# The `.spock` syntax, probe.spock, my_barriers.spock\nLIMITS = {}\n"
         self.assertEqual(guard.known({guard.CHECKER: plain, guard.REQUESTS: plain}, specs), [])
+        digest = guard.sha256(specs["spock/specs/barriers.spock"]).hexdigest()
         rows = dict(path='LIMITS = {("spock/specs/barriers.spock", "six"): 200}', name='LIMITS = {"barriers.spock::six": 200}',
-                    digest=f'LIMITS = {{"{guard.sha256(specs["spock/specs/barriers.spock"]).hexdigest()}": 200}}')
+                    digest=f'LIMITS = {{"{digest}": 200}}', upper=f'LIMITS = {{"{digest.upper()}": 200}}')
         for key, row in rows.items():
             with self.subTest(key):
                 self.assertEqual(len(guard.known({guard.CHECKER: plain + row}, specs)), 1)
         self.assertEqual(len(guard.known({guard.REQUESTS: 'const T: &str = include_str!("limits.txt");'}, specs)), 1)
+
+    def test_without_any_spec_to_look_for_the_code_is_not_cleared(self) -> None:
+        with self.assertRaisesRegex(guard.Failure, "no .spock file"):
+            guard.known({guard.CHECKER: ""}, {})
+
+    def test_a_run_whose_trace_does_not_show_the_checker_fails(self) -> None:
+        """The run itself is fine each time, and so is every file in the trace."""
+        checker = f'1 openat(AT_FDCWD</tmp>, "{guard.ROOT / guard.CHECKER}", O_RDONLY) = 3<{guard.ROOT / guard.CHECKER}>\n'
+        elsewhere = '1 openat(AT_FDCWD</tmp>, "/etc/hosts", O_RDONLY) = 3</etc/hosts>\n'
+        base = guard.variants(FINITE)[0]
+        record = dict(identity={}, settings={}, engine=None, attempt=1800, processes=[], jobs=[])
+        for name, trace, passes in (("missing", None, False), ("empty", "", False), ("elsewhere", elsewhere, False),
+                                    ("whole", elsewhere + checker, True)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as at, mock.patch.object(sys, "platform", "linux"):
+                place = Path(at).resolve()
+                bench = guard.Bench(place / "spock", place, guard.READS)
+                bench.prepare()
+                (place / "said").write_text(json.dumps(dict(result=dict(status="verified-full"))))
+                (place / "record").write_text(json.dumps(record))
+                (place / "opened").write_text(trace or "")
+                write = "" if trace is None else f'cat "{place}/opened" > "$2"; '
+                for path, script in ((place / "spock", f'cat "{place}/record" > "$COVERAGE_GUARD_RECORD"; cat "{place}/said"'),
+                                     (place / "bin/strace", f'while [ "$1" != -o ]; do shift; done; {write}shift 2; exec "$@"')):
+                    path.write_text(f"#!/bin/sh\n{script}\n")
+                    path.chmod(0o755)
+                if passes:
+                    bench.observe("finite-base", base)
+                else:
+                    with self.assertRaisesRegex(guard.Failure, "strace"):
+                        bench.observe("finite-base", base)
 
     def test_lookups_that_the_trace_does_not_show_are_reported_as_missed(self) -> None:
         class Bench:
@@ -170,6 +215,12 @@ class Guard(unittest.TestCase):
             guard.consulted("finite", FINITE, Bench([]))
         with self.assertRaises(guard.Extra):
             guard.consulted("finite", FINITE, Bench(guard.LANE_TABLES[:1]))
+
+    def test_the_record_has_the_limit_of_an_attempt_and_what_the_engine_said_but_no_states(self) -> None:
+        request = dict(model="m", graph=dict(files=[dict(path="a.spock", ast={})]), limit=2000, engine=dict(states=[1], constrained=False))
+        record = observe.recorded(SimpleNamespace(ATTEMPT_SECONDS=1800), request, [], [])
+        self.assertEqual((record["attempt"], record["engine"], record["settings"]), (1800, ["constrained", "states"], dict(limit=2000)))
+        self.assertIsNone(observe.recorded(SimpleNamespace(ATTEMPT_SECONDS=1), dict(request, engine=None), [], [])["engine"])
 
     def test_the_planted_budget_is_keyed_and_touches_one_limit(self) -> None:
         class Checker:

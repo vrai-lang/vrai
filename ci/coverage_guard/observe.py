@@ -81,6 +81,14 @@ def consult(tables: list[Path]) -> None:
         table.read_bytes()
 
 
+def recorded(checker: ModuleType, request: dict, processes: list[dict], jobs: list[dict]) -> dict:
+    """What guard.py compares. An attempt as a whole has a limit that no process is given, so it is read here."""
+    # The engine's answer has the states, so only what it is about is kept. A digest or a file of the source is no setting.
+    said = request.get("engine")
+    return dict(identity=identity(request), engine=sorted(said) if isinstance(said, dict) else said, attempt=checker.ATTEMPT_SECONDS,
+                settings={k: v for k, v in request.items() if k not in ("graph", "engine", "model")}, processes=processes, jobs=jobs)
+
+
 def main() -> None:
     script = Path(sys.argv[-1])
     if script.name != "check.py":
@@ -99,10 +107,7 @@ def main() -> None:
     checker.main()
     # The jobs run some processes side by side, so their order says nothing.
     processes.sort(key=lambda p: json.dumps(p, sort_keys=True))
-    # The engine's answer has the states, and a digest or a file of the source is no setting.
-    settings = {k: v for k, v in request.items() if k not in ("graph", "engine", "model")}
-    record = dict(identity=identity(request), settings=settings, processes=processes, jobs=jobs)
-    Path(os.environ["COVERAGE_GUARD_RECORD"]).write_text(json.dumps(record))
+    Path(os.environ["COVERAGE_GUARD_RECORD"]).write_text(json.dumps(recorded(checker, request, processes, jobs)))
 
 
 if __name__ == "__main__":

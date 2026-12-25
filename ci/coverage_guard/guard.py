@@ -39,7 +39,7 @@ REQUESTS = "spock/crates/spock/src/source_certificate.rs"
 # Tables with a row for each model, for the tests of single lanes. No answer of the CLI may come from one.
 LANE_TABLES = [f"{FRONTEND}/{name}" for name in ("v11_cert/models.tsv", "v11_progress/targets.tsv", "v11_sym/targets.tsv")]
 # The path that a process asked for, and the one that the system opened. Only the second is whole if the first is relative.
-ASKED = re.compile(r'\bopen(?:at)?\((?:(?:AT_FDCWD|\d+)(?:<[^>]*>)?, )?"((?:[^"\\]|\\.)*)"')
+ASKED = re.compile(r'\bopen(?:at2?)?\((?:(?:AT_FDCWD|\d+)(?:<[^>]*>)?, )?"((?:[^"\\]|\\.)*)"')
 GIVEN = re.compile(r"= \d+<([^>]*)>")
 SECONDS = 1200
 
@@ -147,11 +147,12 @@ def shape(seen: dict, exit_code: int, result: dict, names: dict[str, str]) -> di
     result.get("receipt", {}).pop("request", None)
     jobs = seen["jobs"]
     return restored(dict(
-        strategy=dict(settings=seen["settings"], routes=[j["route"] for j in jobs],
+        strategy=dict(settings=seen["settings"], engine=seen["engine"], routes=[j["route"] for j in jobs],
                       commands=[p["command"] for p in seen["processes"]],
                       certificates=[j["certificates"] for j in jobs]),
         obligations=[j["obligations"] for j in jobs],
         budgets=[dict(process=p["command"][0], **p["limits"]) for p in seen["processes"]],
+        attempt=seen["attempt"],
         verdict=dict(exit=exit_code, result=result)), names)
 
 
@@ -162,12 +163,15 @@ def library(root: Path = ROOT) -> set[str]:
 
 def known(code: dict[str, str], specs: dict[str, bytes]) -> list[str]:
     """Where the code of the route names a model of this repository, by its file or by the digest of that file."""
+    if not specs:
+        raise Failure("there is no .spock file whose name the code could have")
     names = {Path(path).name for path in specs}
     digests = {sha256(text).hexdigest(): path for path, text in specs.items()}
     found = []
     for path, text in sorted(code.items()):
         found += [f"{path}: {name}" for name in sorted(names & set(re.findall(r"[\w.-]+\.spock\b", text)))]
-        found += [f"{path}: the digest of {digests[x]}" for x in sorted(digests.keys() & set(re.findall(r"[0-9a-f]{64}", text)))]
+        written = {x.lower() for x in re.findall(r"[0-9a-fA-F]{64}", text)}
+        found += [f"{path}: the digest of {digests[x]}" for x in sorted(digests.keys() & written)]
         if path == REQUESTS and (more := re.findall(r"include(?:_str|_bytes)?!", text)):
             found.append(f"{path}: {more[0]} brings in a file that is not looked at")
     return found
@@ -184,18 +188,33 @@ def specs() -> dict[str, bytes]:
     return {path: (ROOT / path).read_bytes() for path in listed.stdout.split("\0") if path and (ROOT / path).is_file()}
 
 
-def forbidden(trace: Iterable[str], allowed: set[str], root: Path = ROOT) -> list[str]:
-    """The files of the checkout that a process opened and that the automatic route has no use for."""
+def opened(trace: Iterable[str], root: Path = ROOT) -> set[str]:
+    """The files of the checkout that a process opened."""
     found = set()
     # Most lines are about the toolchain. One about the checkout has its root in it: strace writes whole paths (`-y`).
     paths = {path for line in trace if str(root) in line for path in ASKED.findall(line) + GIVEN.findall(line)}
     for path in paths:
         full = Path(os.path.normpath(path))
         if full.is_absolute() and full.is_relative_to(root) and full.is_file():
-            name = str(full.relative_to(root))
-            if name not in allowed and not name.startswith("spock/target/"):
-                found.add(name)
-    return sorted(found)
+            found.add(str(full.relative_to(root)))
+    return found
+
+
+def forbidden(trace: Iterable[str], allowed: set[str], root: Path = ROOT) -> list[str]:
+    """Those of them that the automatic route has no use for."""
+    return sorted(opened(trace, root) - allowed)
+
+
+def inspect(label: str, trace: Path, allowed: set[str]) -> None:
+    """Every run reads the checker, so a trace without it shows nothing about the other files."""
+    if not trace.is_file():
+        raise Failure(f"{label}: strace left no trace")
+    with trace.open(errors="replace") as lines:
+        found = opened(lines)
+    if CHECKER not in found:
+        raise Failure(f"{label}: strace did not see the checker, only {len(found)} other files of the checkout")
+    if extra := sorted(found - allowed):
+        raise Extra(label, extra)
 
 
 @dataclass(frozen=True)
@@ -236,8 +255,8 @@ class Bench:
             env["COVERAGE_GUARD_TABLES"] = json.dumps([str(ROOT / path) for path in tables])
         command = [str(self.binary), "check", str(source), "--model", variant.model, "--experimental-source-certificate"]
         if sys.platform == "linux":
-            command = ["strace", "-f", "-y", "--seccomp-bpf", "-qq", "-s", "4096", "-e", "trace=open,openat", "-o", str(trace),
-                       *command]
+            command = ["strace", "-f", "-y", "--seccomp-bpf", "-qq", "-s", "4096", "-e", "trace=open,openat,openat2",
+                       "-o", str(trace), *command]
         start = perf_counter()
         done = subprocess.run(command, cwd=self.place, env=env, stdout=subprocess.PIPE, timeout=SECONDS)
         if not record.exists():
@@ -245,11 +264,8 @@ class Bench:
         seen, result = json.loads(record.read_text()), json.loads(done.stdout)["result"]
         print(f"{label}: {perf_counter() - start:.1f}s, exit {done.returncode}, {result['status']}, "
               f"{result.get('engine') or result.get('reason')}", flush=True)
-        if trace.exists():
-            with trace.open(errors="replace") as lines:
-                extra = forbidden(lines, self.allowed)
-            if extra:
-                raise Extra(label, extra)
+        if sys.platform == "linux":
+            inspect(label, trace, self.allowed)
         return shape(seen, done.returncode, result, variant.renames), seen["identity"]
 
 
@@ -336,12 +352,14 @@ def main() -> None:
     elif shutil.which("strace") is None:
         raise SystemExit("coverage guard: strace is not installed")
     allowed = READS | library()
-    if named := known(route(allowed), specs()):
-        raise SystemExit("coverage guard failed: the automatic route knows models by name:\n  " + "\n  ".join(named))
+    # Only the binary itself, and nothing that a build could leave beside it.
+    itself = {str(binary.relative_to(ROOT))} if binary.is_relative_to(ROOT) else set()
     with tempfile.TemporaryDirectory() as place:
-        bench = Bench(binary, Path(place).resolve(), allowed)
+        bench = Bench(binary, Path(place).resolve(), allowed | itself)
         bench.prepare()
         try:
+            if named := known(route(allowed), specs()):
+                raise Failure("the automatic route knows models by name:\n  " + "\n  ".join(named))
             for i, name in enumerate(names):
                 seen = compare(name, FIXTURES[name], bench.observe)
                 if i == 0 and sys.platform == "linux":
