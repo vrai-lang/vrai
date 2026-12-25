@@ -7,6 +7,8 @@
 - Each other model there is broken in one place. The same policy must find nothing. The kernel also checks a fair behavior on
   which the property is false, and that the source has no claim of `ProgressStatementV11` at all.
 - `holds` with every name of the file changed, from another path, gets the same guesses and the same rank.
+- What is no answer about a guess is not counted as one: a source that does not parse is a row of its own, a file that an earlier
+  attempt left says nothing about the next, and a duty that had its measure and fails again is a fault of the writer.
 """
 import json
 import re
@@ -73,12 +75,42 @@ def renamed(paths: dict[str, Path], file: str) -> str:
     return f"same\t{file}::holds with other names, {runs[0].guesses} guesses"
 
 
+def unread(paths: dict[str, Path]) -> str:
+    """A source that does not parse, and one that is not there, are open rows. So the requests after them still run."""
+    bad = paths["out"] / "bad.spock"
+    bad.write_text("model {")
+    for asked in (f"{bad}::holds", f"{paths['out']}/absent.spock::holds", f"{PLACE}/gap.spock"):
+        record = auto["measured"](asked, paths)
+        need(record["outcome"] == "open" and record["blame"] == "reader" and record["detail"] != "-", f"{asked}: {record}")
+    return "open\tthree requests that cannot be read, each as a row"
+
+
+def faults(paths: dict[str, Path]) -> str:
+    """The search of a model with two duties, from places where an answer of the writer is easy to take for another."""
+    run = Auto(Request(graph_of(f"{PLACE}/gap.spock", paths["dump"]), "both"), "faults", paths)
+    run.hint()
+    first, second = run.later
+    budget, syntax = auto["Budget"](run.policy.search, run.policy.memory), auto["Syntax"]()
+    unknown = auto["Guess"](syntax.field("nowhere"), 0)
+    (run.dir / "progress.json.failure").write_text(json.dumps(dict(phase="near0x0", obligation="of an earlier attempt")))
+    said = run.attempt(budget, [(first, unknown)])
+    need(said is not None and "does not compile" in said, f"a file that an earlier attempt left: {said}")
+    # The rank zero does not fall, so the first duty fails although it is given as closed.
+    try:
+        run.first(budget, second, [(first, auto["Guess"](None, 0))], [None], range(1))
+    except auto["Open"] as e:
+        need(e.blame == "writer" and "fall0x0x0" in e.detail, f"a duty that had its measure: {e}")
+    else:
+        raise SystemExit("a duty that had its measure fails, and the search goes on")
+    return "fault\tgap::both: a file that was left, and an earlier duty"
+
+
 def main() -> None:
     check = auto["check"]
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
     jobs = [lambda f=f: won(paths, f) for f in FAMILIES] + [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
-        [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN]
+        [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + [lambda: unread(paths), lambda: faults(paths)]
     with ThreadPoolExecutor(1) as pool:  # a budget counts the whole of this process
         print("\n".join(pool.map(lambda job: job(), jobs)))
     print(len(jobs), "controls of the automatic ranks passed")

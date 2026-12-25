@@ -164,13 +164,14 @@ class Auto(Progress):
     def attempt(self, budget: Budget, measures: list[tuple[dict[str, Any], Guess]]) -> str | None:
         """What the writer cannot close with these measures, or nothing if it wrote every certificate."""
         self.proposal(measures)
+        (self.dir / "progress.json.failure").unlink(missing_ok=True)  # a writer that was killed may have left one
         done = self.ask(budget, "progress_writer", "graph.json", self.request.model, "hint.json", self.request.model, "cert.json",
                         "proposal.json", "progress.json", *self.row["options"].split(), most=self.policy.guess)
         if not done.code:
             return None
         if done.killed:
             return f"limit: {done.killed}"
-        return self.failure("progress.json.failure") or done.said.strip()[-300:]
+        return self.failure("progress.json.failure") or done.said.strip().removeprefix("uncaught exception: ")[-300:]
 
     def search(self) -> None:
         """One duty after the other. The writer goes through them in order, so it names a later one if this one is closed."""
@@ -208,6 +209,10 @@ class Auto(Progress):
                     return guess
                 if at is None and re.match(r"(serve|answer)\d", said):
                     raise Open("safety", said)
+                if at and (int(at[2]), int(at[3])) < here:
+                    # That duty was closed with its measure. A part without one never was, and then the invariant is too weak.
+                    closed = any((x["property"], x["part"]) == (int(at[2]), int(at[3])) for x, _ in before)
+                    raise Open("writer" if closed else "safety", said)
                 step = at[1] if at else said.split(":")[0]
                 if at is None and step != "limit" and "does not compile" not in said:
                     raise Open("writer", said)
@@ -266,6 +271,18 @@ def eligible() -> list[str]:
     return [f"{r['entry']}::{r['model']}" for r in check["v11"]["table"](HERE.parent / "requests.tsv") if r["standing"] == "ready"]
 
 
+def measured(asked: str, paths: dict[str, Path]) -> dict[str, object]:
+    """One row. A source that cannot be read is an open one, and does not stop the others."""
+    entry, _, model = asked.partition("::")
+    try:
+        run = Auto(Request(graph_of(entry, paths["dump"]), model), Path(entry).stem, paths)
+    except (Open, ValueError, OSError, subprocess.SubprocessError) as e:
+        detail = e.detail if isinstance(e, Open) else f"{type(e).__name__}: {e}"
+        return {**dict.fromkeys(FIELDS, "-"), "entry": entry, "model": model, "outcome": "open", "blame": "reader",
+                "policy": DIGEST[:16], "detail": " ".join(detail.split())[-400:]}
+    return {**run.run_it(), "entry": entry}
+
+
 def main() -> None:
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:6], strict=True)}
     check["library"](paths, check["GOALS"])
@@ -274,9 +291,7 @@ def main() -> None:
         table = csv.DictWriter(f, FIELDS, delimiter="\t", lineterminator="\n")
         table.writeheader()
         for asked in sys.argv[6:] or eligible():
-            entry, _, model = asked.partition("::")
-            record = Auto(Request(graph_of(entry, paths["dump"]), model), Path(entry).stem, paths).run_it()
-            records.append({**record, "entry": entry})
+            records.append(measured(asked, paths))
             table.writerow(records[-1])
             f.flush()
             print("\t".join(f"{k}={v}" for k, v in records[-1].items()), flush=True)
