@@ -1,0 +1,121 @@
+// A control for ../check_controls.py. A cart is loaded and then emptied, by two fair actions, so which of them helps depends on the
+// state. Each model below `holds` is broken in one place.
+
+type Stage = | Load | Send | Done | Lost
+
+struct State {
+    stage: Stage,
+    cart: 0..4,
+}
+
+impl State {
+    action init() -> State {
+        State { stage: Load, cart: 0 }
+    }
+
+    action load(self) -> State {
+        require self.stage == Load;
+        if self.cart == 3 {
+            Self { ..self, stage: Send }
+        } else {
+            Self { ..self, cart: self.cart + 1 }
+        }
+    }
+
+    action send(self) -> State {
+        require self.stage == Send;
+        if self.cart == 0 {
+            Self { ..self, stage: Done }
+        } else {
+            Self { ..self, cart: self.cart - 1 }
+        }
+    }
+
+    action step(self) -> State {
+        any { self.load(), self.send() }
+    }
+
+    action raising_step(self) -> State {
+        any {
+            self.step(),
+            {
+                require self.stage == Send;
+                Self { ..self, stage: Load }
+            },
+        }
+    }
+
+    action escaping_step(self) -> State {
+        any {
+            self.step(),
+            {
+                require self.stage == Send;
+                Self { ..self, stage: Lost }
+            },
+        }
+    }
+
+    action halting(self) -> State {
+        require self.cart != 2;
+        self.send()
+    }
+
+    action halting_step(self) -> State {
+        any { self.load(), self.halting() }
+    }
+
+    fn fine(self) -> Bool {
+        true
+    }
+
+    fn arrives() -> Temporal {
+        eventually(fn(s: State) { s.stage == Done })
+    }
+
+    // The proposal.
+    fn on_the_way(self) -> Bool {
+        self.stage == Load || self.stage == Send
+    }
+
+    fn rank(self) -> Int {
+        if self.stage == Load { 10 - self.cart } else { self.cart }
+    }
+
+    fn helper(self) -> Int {
+        if self.stage == Load { 0 } else { 1 }
+    }
+}
+
+model holds {
+    init = State::init;
+    next = State::step;
+    invariants = [State::fine];
+    properties = [State::arrives];
+    fairness = [weakly_fair(State::load), weakly_fair(State::send)];
+    deadlock = false;
+}
+
+// The clause that helps in the second stage is missing.
+model unfair {
+    ..holds;
+    fairness = [weakly_fair(State::load)];
+}
+
+// A step goes back to the first stage and raises the rank.
+model raising {
+    ..holds;
+    next = State::raising_step;
+}
+
+// A step leaves the region, and a lost cart never arrives.
+model escaping {
+    ..holds;
+    next = State::escaping_step;
+}
+
+// The second fair action is not enabled at 2.
+model blocked {
+    ..holds;
+    next = State::halting_step;
+    fairness = [weakly_fair(State::load), weakly_fair(State::halting)];
+}

@@ -9,6 +9,10 @@ statement do not change, and the audit refuses a root that falls back on a state
 `results.tsv` is what the last run of each target said.
 The toy model in `controls/` has a certificate written by hand.
 
+`targets.tsv`, `hints/`, `templates/` and `models/` are fixtures for the tests of this proof engine. The CLI never reads them,
+and a proof that needs a hint, a template or a setting of its own does not count as coverage. The CLI makes
+[one attempt](../cli/README.md#symbolic-proofs) from the source alone, with the same settings for every model.
+
 | Module | What it has |
 |---|---|
 | `SymValue` | Terms over cells, cubes (a domain for each cell, and linear facts), new cells |
@@ -278,7 +282,8 @@ just hosted <branch> "<items>" [full-sha]
 ```
 
 An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
-`constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md)), `mutants:file::model`, `all` (every target) or `suites` (every suite). With a
+`constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md), and `past`,
+`past_controls` of [`v11_past`](../v11_past/README.md)), `mutants:file::model`, `all` (every target) or `suites` (every suite). With a
 SHA the run fails unless that commit is the head of the branch. The workflow is `.github/workflows/f0-proofs.yml`.
 It is not part of Gate and blocks no merge. A push to `main` that changes the proofs or what they build from runs
 `all suites`. Start one large run at a time: a dispatched run holds up to 30 of the account's

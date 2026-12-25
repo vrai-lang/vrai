@@ -1,10 +1,11 @@
-"""Prove both eventualities of coffee_can, under its fairness and without a list of states.
+"""Prove the claim about coffee_can, with both eventualities under its fairness, without a list of states or starts.
 
     python3 -B run.py BUILD OUT LEAN DUMP WRITER [MODEL ...]
 
 BUILD holds the library that ../v11_sym/build.py makes, and OUT must not exist yet. For each model
 `v11_sym/prove.py` proves the states and the step properties first. Then Fair.lean is made from the same graph and
-CoffeeCan.lean is checked as it stands here. An audit says what `progress` rests on. Nothing here is a claim of the CLI.
+CoffeeCan.lean is checked as it stands here. An audit says what `settled`, the claim of ProgressStatementV11, rests on.
+The CLI does not read it yet.
 """
 import runpy
 import shutil
@@ -15,17 +16,21 @@ HERE = Path(__file__).resolve().parent
 SYM = HERE.parent / "v11_sym"
 prove = runpy.run_path(str(SYM / "prove.py"))
 MODELS = ["hundred_beans", "thousand_beans", "three_thousand_beans"]
-MINE = ["Progress", "ProgressRead"]
+STATEMENTS = HERE.parent / "statement_v11"
+# In the order of their imports. The library of ../v11_sym does not have the two statements.
+MINE = {"Progress": HERE, "ProgressRead": HERE, "TemporalStatementV11": STATEMENTS, "ProgressStatementV11": STATEMENTS,
+        "ProgressBind": HERE}
 NEEDS = ["F0.V11.Progress.Ranked.eventually", "F0.V11.Progress.continues", "F0.V11.Progress.asks", "F0.V11.answers",
-         "F0.V11.Fairness.Fair", "F0.V11.Sym.edge_sound", "F0.V11.readC"]
+         "F0.V11.Fairness.Fair", "F0.V11.Sym.edge_sound", "F0.V11.readC", "F0.V11.readS", "F0.V11.readR", "F0.V11.readT",
+         "F0.V11.Progress.safeT", "ProgressStatementV11.claim", "TemporalStatementV11.claim"]
 
 
 def library(paths: dict[str, Path]) -> None:
-    """Compile the modules of this directory that every model shares."""
+    """Compile the modules that every model shares, and that the library of ../v11_sym does not have."""
     lib = paths["mine"] = paths["out"] / "lib"
     lib.mkdir(parents=True)
-    for name in MINE:
-        shutil.copy(HERE / f"{name}.lean", lib)
+    for name, place in MINE.items():
+        shutil.copy(place / f"{name}.lean", lib)
         prove["Model"].run(Shared(paths, lib), name, [*prove["FLAGS"], "-o", f"{name}.olean", f"{name}.lean"],
                            prove["MEMORY"])
 
@@ -108,7 +113,7 @@ def main() -> None:
         states = model.cpu
         model.fair()
         model.own("CoffeeCan")
-        said = model.audit("CoffeeCan", "progress", NEEDS)
+        said = model.audit("CoffeeCan", "settled", NEEDS)
         print(f"proved\t{name}\tstates {states:.1f} CPU s\tprogress {model.cpu - states:.1f} CPU s\t"
               f"peak {model.peak:.0f} MB\n{said.strip()}", flush=True)
 

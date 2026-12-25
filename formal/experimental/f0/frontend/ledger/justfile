@@ -6,6 +6,11 @@ write:
 check:
     python3 -B merge.py check
 
+# cli/corpus.tsv and claims.jsonl from the artifacts of a finished baseline, then coverage.tsv from those. Get them
+# with `gh run download <run> -D <dir>`.
+record dir: && write
+    python3 -B hosted.py record "{{dir}}"
+
 # Run the CLI's 294 identities on GitHub's runners, for the head of a pushed branch, and compare them with
 # coverage.tsv. `models` are file::model names, for a trial.
 hosted ref *models:
@@ -13,7 +18,7 @@ hosted ref *models:
 
 # The steps of .github/workflows/f0-baseline.yml.
 hosted-test:
-    python3 -B -m unittest -v test_hosted
+    python3 -B -m unittest -v test_hosted test_merge
 
 # Prints the shards for the items in the environment variable RUN.
 hosted-plan:

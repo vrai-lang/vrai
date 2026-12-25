@@ -1,4 +1,4 @@
-"""Controls: without fairness, and with a broken parity, the eventualities of coffee_can have no proof.
+"""Controls: without fairness, and with a broken parity, coffee_can has no claim of progress and none that is Full.
 
     python3 -B controls.py BUILD OUT LEAN DUMP WRITER
 
@@ -6,9 +6,11 @@ Each control changes the source in one place, and the kernel checks everything a
 
 - The fairness is taken away, or put on an action that is not enabled where the can stutters. The proof of the states
   and of the step properties still passes, so nothing else is wrong. `CoffeeCan.lean` must then be refused, and
-  `Unfair.lean` proves why: a start stutters forever, that is fair, and both properties are false of it.
+  `Unfair.lean` proves why: a start stutters forever, that is fair, and both properties are false of it. So no claim of
+  `ProgressStatementV11` exists for the source, and no `Full` one of `TemporalStatementV11`.
 - One step breaks the parity of the white beans, and still takes a bean out. The writer must refuse the step properties and
-  name the parity. `Odd.lean` proves that no certificate passes there, and that a fair behavior breaks the second property.
+  name the parity. `Odd.lean` proves that no certificate passes there, that a fair behavior breaks the second property, and
+  that the same claims do not exist.
 """
 import runpy
 import sys
@@ -63,10 +65,11 @@ def unfair(paths: dict[str, Path], name: str, label: str, new: str) -> str:
     model.prove()  # every state and every step is as safe as before
     model.fair()
     model.own("Unfair")
-    axioms = model.audit("Unfair", "unfair", ["F0.V11.Progress.refused", "F0.V11.Fairness.Fair", "F0.V11.answers"])
+    axioms = model.audit("Unfair", "unfair", ["F0.V11.Progress.refused", "F0.V11.Progress.withheld", "F0.V11.Fairness.Fair",
+                                               "F0.V11.answers"])
     at = broken(model, "CoffeeCan")
     need("one_clause" in at, f"{label}: CoffeeCan.lean fails at {at} and not at the clause")
-    return f"refused\t{label}: CoffeeCan.lean fails at {', '.join(at)}, and both properties are refuted\n{axioms.strip()}"
+    return f"refused\t{label}: CoffeeCan.lean fails at {', '.join(at)}, both properties are refuted, and no claim is Full\n{axioms.strip()}"
 
 
 def odd(paths: dict[str, Path]) -> str:
@@ -89,9 +92,10 @@ def odd(paths: dict[str, Path]) -> str:
     model.prove()
     model.fair()
     model.own("Odd")
-    axioms = model.audit("Odd", "odd", ["F0.V11.Sym.edge_sound", "F0.V11.Fairness.Fair", "F0.V11.answers"])
-    return (f"refused\t{label}: {run['prove']['said'](found)}; no certificate passes, and the second property is "
-            f"refuted\n{axioms.strip()}")
+    axioms = model.audit("Odd", "odd", ["F0.V11.Sym.edge_sound", "F0.V11.Progress.withheld", "F0.V11.Fairness.Fair",
+                                         "F0.V11.answers"])
+    return (f"refused\t{label}: {run['prove']['said'](found)}; no certificate passes, the second property is "
+            f"refuted, and no claim is Full\n{axioms.strip()}")
 
 
 def main() -> None:
