@@ -62,6 +62,10 @@ class Syntax:
     def field(self, base: Node, name: str) -> Node:
         return self.expr({"Field": {"base": base, "field": self.ident(name)}})
 
+    def part(self, base: Node, i: int) -> Node:
+        """A part of a tuple. For the decoder this is no field, though the source writes both with a dot."""
+        return self.expr({"Component": {"base": base, "index": i, "index_span": self.span()}})
+
     def index(self, base: Node, key: Node) -> Node:
         return self.expr({"Index": {"base": base, "index": key}})
 
@@ -301,7 +305,7 @@ class Written(Language):
         """What an observation looks at, without the element of a set."""
         s, e = self.syntax, self.syntax.expr("SelfValue")
         for kind, x, t in o.path:
-            e = s.field(e, x) if kind == "field" else s.index(e, self.value(x, t, names))
+            e = s.field(e, x) if kind == "field" else s.part(e, x) if kind == "part" else s.index(e, self.value(x, t, names))
         return e
 
     def seen(self, o: Seen, names: dict[Any, str]) -> Node:

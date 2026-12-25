@@ -335,11 +335,17 @@ def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (asked : Opt
     there is one that can be read, and else the states, the step properties, and the requests if all can be judged. -/
 def induct (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
     (listing : Option F0.V11.Listing) : IO Unit := do
-  if let some r := Report.ranks plan model then
+  -- The claim says no more than the proposer found. Without its word the source alone decides.
+  let said ← Report.covers
+  let ranked := match said with
+    | none => Report.ranks plan model
+    | some c => c.ranking.bind (Report.rankAt plan model)
+  let listing := if said.any (!·.steps) then none else listing
+  if let some r := ranked then
     let scope := Report.scopeK plan filters r
     settle scope
     return ← symbolic scope none none model (some r)
-  let asked := if plan.pending.isEmpty then none else
+  let asked := if plan.pending.isEmpty || said.any (!·.requests) then none else
     match F0.V11.placed g model .finite with
     | .ok xs => if Report.judgeable (xs.map (·.1)) then some (xs.map (·.1)) else none
     | .error _ => none
@@ -754,7 +760,11 @@ def propose : IO Unit := do
   -- Past the cap there is one attempt at a proof by induction, by the same rule and with the same settings for every
   -- model. `readS` and `readC` list every start, which it must not need. Only a behavior on which a property fails
   -- goes before it, as everywhere. By the one reading of the fairness there is none without a state set.
-  let past := hint.isNull && !rewritten && Report.eligible filters && (found.getObjVal? "large").isOk
+  -- A job for a proposal of the proposer is one too, whatever the size, and has no word on anything else.
+  let proposed := (found.getObjVal? "induction").isOk
+  let past := hint.isNull && !rewritten && Report.eligible filters && (proposed || (found.getObjVal? "large").isOk)
+  -- Such a job replays nothing. The finite route is another job.
+  if proposed && !past then refuse "no rule for a proof by induction"
   if past && (broad.isSome || !words) then return ← induct g model plan filters listing
   -- A model that is past the cap and gets none is told why.
   let untried := "limit: state count, without an attempt by induction: " ++
@@ -769,7 +779,6 @@ def propose : IO Unit := do
       if ← decidedBroadly (← subject g model plan filters steps) lists found then return
   else if words || fair then
     if ← decided g model plan filters found then return
-  if past then return ← induct g model plan filters listing
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>
