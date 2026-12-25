@@ -85,7 +85,8 @@ Each of these is refused, and none is read wrongly:
 - an invariant or a guard that is true only because of some atom among all, such as `exists a: T` as an invariant or `all` under
   `exists` (`controls/some.spock`);
 - a state that holds something other than Booleans, structs, variants, sets of those, and maps from `T`;
-- an invariant that is true but not inductive, as in `two_phase` as published. The author has to strengthen it.
+- an invariant that is true but not inductive, as in `two_phase` as published. The author has to
+  strengthen it in `invariants`: the source's `inductive` list is not read yet, as `v11_number` reads it.
 
 The budgets of the evaluator (4,096 for the subsets of a set, the maps between two sets and an integer range) are as they were.
 
