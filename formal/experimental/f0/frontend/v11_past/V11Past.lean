@@ -6,7 +6,7 @@ import V11Temporal
 `V11Temporal` leaves two shapes of `properties` open, and this file reads them beside it:
 
 - `always(p)`, where `p` is made of predicates of one state, the Boolean operators and `once`, `historically`,
-  `since` and `prev_distinct`;
+  `since`, `prev_distinct`, `previously` and `weak_previously`;
 - `within(k) { leads_to(p, q) }`, where `p` and `q` are about one state and `k` is the literal of the source.
 
 As in the Rust lowering and engine (`lower.rs`, `past.rs`, `branch.rs`) and in `TypedTLA` (`Past`, `Bounded`):
@@ -15,13 +15,15 @@ As in the Rust lowering and engine (`lower.rs`, `past.rs`, `branch.rs`) and in `
   one state keep their own pasts;
 - `prev_distinct(p)` asks `p` of the last state that was another one. A step that leaves the state as it is, also one
   that `next` gives, does not make a previous state. Without an earlier other state it is false;
+- `previously(p)` and `weak_previously(p)` ask `p` of the place before, also if a stutter came from there. At the first
+  place there is none, and then `previously` is false and `weak_previously` is true. So the two differ only there, and a
+  stutter can change either of them;
 - a deadline counts the steps that change the state. A stutter costs nothing;
 - a deadline is about the behaviors that go on: they change the state again and again, or are again and again where
   no step changes it. So waiting forever breaks no deadline, and a dead end before the goal breaks every one.
 
 Only what the older reader calls unsupported is read here, in a model with no constraint, no symmetry and no clause
-of fairness. The rest keeps the answer that it had: `previously`, `weak_previously`, every operator of branching time,
-and every other use of `within`.
+of fairness. The rest keeps the answer that it had: every operator of branching time, and every other use of `within`.
 
 This file is a part of the statement. What checks a certificate is in `V11PastCert`, and nothing here may import it.
 -/
@@ -44,6 +46,10 @@ inductive Past (α : Type) where
   /-- `since(p, q)`: `q` was true at some place, and `p` at every later one up to here. -/
   | since (p q : Past α)
   | prevDistinct (p : Past α)
+  /-- `p` was true at the place before, and there is one. -/
+  | previously (p : Past α)
+  /-- `p` was true at the place before, if there is one. -/
+  | weakPreviously (p : Past α)
   deriving DecidableEq, Repr
 
 /-- Does the formula hold at the place `n` of the behavior `σ`? -/
@@ -57,10 +63,12 @@ def Past.Sat {α} (P : α → V → Prop) (σ : Nat → V) : Past α → Nat →
   | .historically p, n => ∀ m, m ≤ n → p.Sat P σ m
   | .since p q, n => ∃ m, m ≤ n ∧ q.Sat P σ m ∧ ∀ i, m < i → i ≤ n → p.Sat P σ i
   | .prevDistinct p, n => ∃ m, m < n ∧ σ m ≠ σ n ∧ (∀ i, m < i → i ≤ n → σ i = σ n) ∧ p.Sat P σ m
+  | .previously p, n => ∃ m, m + 1 = n ∧ p.Sat P σ m
+  | .weakPreviously p, n => ∀ m, m + 1 = n → p.Sat P σ m
 
 def Past.atoms {α} : Past α → List α
   | .atom a => [a]
-  | .not p | .once p | .historically p | .prevDistinct p => p.atoms
+  | .not p | .once p | .historically p | .prevDistinct p | .previously p | .weakPreviously p => p.atoms
   | .and p q | .or p q | .implies p q | .since p q => p.atoms ++ q.atoms
 
 /-- How many of the `i` steps from the place `n` on change the state. -/
@@ -122,7 +130,9 @@ def pastFormula (env : Env) (state : Nat) : Nat → Nat → String → List Call
       | [f], [e] =>
         if f.text == "once" then one .once e else
         if f.text == "historically" then one .historically e else
-        if f.text == "prev_distinct" then one .prevDistinct e else no "temporal operator" s
+        if f.text == "prev_distinct" then one .prevDistinct e else
+        if f.text == "previously" then one .previously e else
+        if f.text == "weak_previously" then one .weakPreviously e else no "temporal operator" s
       | [f], [a, b] => if f.text == "since" then two .since a b else no "temporal operator" s
       | fs, [] =>
         if fs.any (otherOperators.contains ·.text) then no "temporal operator" s else
@@ -461,6 +471,21 @@ theorem Past.prevDistinct_stutter {α} {P : α → V → Prop} {σ n} {p : Past 
     · rw [e]
     · rw [h]
       exact run i a (by omega)
+
+/-- **At the first place `previously` is false and `weak_previously` is true**, whatever they ask. -/
+theorem Past.previously_first {α} {P : α → V → Prop} {σ} {p : Past α} :
+    ¬ (Past.previously p).Sat P σ 0 ∧ (Past.weakPreviously p).Sat P σ 0 :=
+  ⟨fun ⟨m, e, _⟩ => by omega, fun m e => by omega⟩
+
+/-- **At every later place both ask the place before**, also after a stutter. -/
+theorem Past.previously_later {α} {P : α → V → Prop} {σ n} {p : Past α} :
+    ((Past.previously p).Sat P σ (n + 1) ↔ p.Sat P σ n) ∧ ((Past.weakPreviously p).Sat P σ (n + 1) ↔ p.Sat P σ n) :=
+  ⟨⟨fun ⟨_, e, h⟩ => Nat.succ.inj e ▸ h, fun h => ⟨n, rfl, h⟩⟩, fun h => h n rfl, fun h _ e => Nat.succ.inj e ▸ h⟩
+
+/-- **A stutter can change what `previously` says**, unlike `prev_distinct`: here the state is the same at both places. -/
+theorem Past.previously_stutters {α} {P : α → V → Prop} {σ} {p : Past α} (h : p.Sat P σ 0) :
+    ¬ (Past.previously p).Sat P σ 0 ∧ (Past.previously p).Sat P σ 1 :=
+  ⟨Past.previously_first.1, Past.previously_later.1.mpr h⟩
 
 /-- **A stutter costs a deadline nothing**, and a change costs one. -/
 theorem changed_stutter {σ n i} (h : σ (n + i + 1) = σ (n + i)) : changed σ n (i + 1) = changed σ n i := by
