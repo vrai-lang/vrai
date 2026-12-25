@@ -83,6 +83,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
+          # A push to a branch or the merge queue restores main's entry and saves none of its own.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: build spock and spock_oracle
         working-directory: spock
         run: |

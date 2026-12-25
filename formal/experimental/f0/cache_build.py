@@ -628,6 +628,119 @@ def _check_ident(value: str, label: str) -> str:
     return value
 
 
+def compute_audit_key(
+    *,
+    lean_sha256: str,
+    flags: list[str],
+    imports: list[str],
+    root: str,
+    expected: list[str],
+    banned: list[str],
+    banned_imports: list[str],
+    leaf_src: str,
+    lib: Path,
+) -> str:
+    oleans = {
+        str(p.relative_to(lib)): sha256_file(p)
+        for p in sorted(lib.rglob("*.olean"))
+    }
+    payload = {
+        "schema": CACHE_SCHEMA,
+        "kind": "audit-v1",
+        "lean_sha256": lean_sha256,
+        "flags": list(flags),
+        "imports": list(imports),
+        "root": root,
+        "expected": list(expected),
+        "banned": list(banned),
+        "banned_imports": list(banned_imports),
+        "leaf_src_sha256": sha256(leaf_src.encode()).hexdigest(),
+        "oleans": oleans,
+    }
+    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def select_affected(
+    *,
+    layer: str,
+    changed_paths: list[str],
+    extra: list[str] | None = None,
+    extra_dirs: list[str] | None = None,
+    f0_root: Path = F0_DIR,
+    repo_root: Path | None = None,
+) -> dict[str, object]:
+    """Compute the transitive reverse-dependency closure of changed F0 Lean modules.
+
+    Fails open (selects all modules in the layer) when changed_paths is empty or
+    contains any build config, toolchain, Rust exporter, or unrecognized file.
+    """
+    modules = resolve_layer(layer, extra=extra, extra_dirs=extra_dirs, f0_root=f0_root)
+    known = set(modules)
+    deps: dict[str, list[str]] = {}
+    rev_deps: dict[str, set[str]] = {m: set() for m in modules}
+    for mod, src in modules.items():
+        local_deps = parse_local_imports(src.read_text(), known)
+        deps[mod] = local_deps
+        for dep in local_deps:
+            rev_deps[dep].add(mod)
+
+    topo = list(TopologicalSorter(deps).static_order())
+    root_dir = (repo_root or f0_root.parents[2]).resolve()
+
+    def all_result(reason: str) -> dict[str, object]:
+        controls = [m for m in topo if m.endswith(("Controls", "Audit", "Pilot"))]
+        return {
+            "layer": layer,
+            "all": True,
+            "reason": reason,
+            "total": len(topo),
+            "modules": topo,
+            "controls": controls,
+        }
+
+    if not changed_paths:
+        return all_result("empty-diff")
+
+    path_to_mod: dict[Path, str] = {src.resolve(): mod for mod, src in modules.items()}
+    f0_resolved = f0_root.resolve()
+    seeds: set[str] = set()
+    for raw in changed_paths:
+        cleaned = raw.strip().lstrip("./")
+        if not cleaned:
+            continue
+        candidate = (root_dir / cleaned).resolve()
+        if candidate in path_to_mod:
+            seeds.add(path_to_mod[candidate])
+            continue
+        if cleaned.startswith(("docs/", "paper/", "research/", "README.md")):
+            continue
+        # Another .lean file under f0/ that is not part of this layer cannot affect it.
+        if candidate.suffix == ".lean" and (f0_resolved in candidate.parents):
+            continue
+        return all_result(f"fail-open:{cleaned}")
+
+    # Compute transitive reverse-dependency closure.
+    affected: set[str] = set(seeds)
+    stack = list(seeds)
+    while stack:
+        cur = stack.pop()
+        for nxt in rev_deps.get(cur, ()):
+            if nxt not in affected:
+                affected.add(nxt)
+                stack.append(nxt)
+
+    ordered = [m for m in topo if m in affected]
+    controls = [m for m in ordered if m.endswith(("Controls", "Audit", "Pilot"))]
+    return {
+        "layer": layer,
+        "all": False,
+        "reason": f"seeds={','.join(sorted(seeds)) or 'none'}",
+        "total": len(topo),
+        "modules": ordered,
+        "controls": controls,
+    }
+
+
 def audit_theorem(
     *,
     lib: Path,
@@ -638,6 +751,8 @@ def audit_theorem(
     banned_imports: list[str] | None = None,
     lean: Path | None = None,
     lane: Path | None = None,
+    cache_dir: Path | None = DEFAULT_CACHE_DIR,
+    use_cache: bool = True,
     memory_mb: int = 4096,
     stack_kb: int = 65536,
 ) -> str:
@@ -651,6 +766,7 @@ def audit_theorem(
     clean_expect = [_check_ident(n, "expect") for n in (expected or ())]
     clean_ban = [_check_ident(n, "ban") for n in (banned or ())]
     clean_ban_imp = [_check_ident(m, "ban-import") for m in (banned_imports or ())]
+    flags = module_flags(memory_mb, stack_kb, warning_as_error=True)
 
     def name_list(items: list[str]) -> str:
         return "[" + ", ".join(f"`{n}" for n in items) + "]"
@@ -682,13 +798,46 @@ def runAudit : Inspect Unit := do
 
 run_cmd runAudit
 """
+
+    audit_key: str | None = None
+    audit_cache_file: Path | None = None
+    if use_cache and cache_dir is not None:
+        ensure_no_symlinks(cache_dir)
+        audit_key = compute_audit_key(
+            lean_sha256=sha256_file(lean_bin),
+            flags=flags,
+            imports=clean_imports,
+            root=clean_root,
+            expected=clean_expect,
+            banned=clean_ban,
+            banned_imports=clean_ban_imp,
+            leaf_src=leaf_src,
+            lib=lib,
+        )
+        audit_cache_file = cache_dir / "audits" / f"{audit_key}.json"
+        if audit_cache_file.is_symlink():
+            raise CacheError(f"refusing symlinked audit cache entry: {audit_cache_file}")
+        if audit_cache_file.is_file():
+            try:
+                cached = json.loads(audit_cache_file.read_text())
+            except (OSError, ValueError) as exc:
+                raise CacheError(f"corrupt audit cache entry: {audit_cache_file}: {exc}") from exc
+            if (
+                isinstance(cached, dict)
+                and cached.get("schema") == CACHE_SCHEMA
+                and cached.get("key") == audit_key
+                and cached.get("root") == clean_root
+                and isinstance(cached.get("output"), str)
+                and sha256(cached["output"].encode()).hexdigest() == cached.get("output_sha256")
+            ):
+                return cached["output"]
+            raise CacheError(f"corrupt audit cache entry: {audit_cache_file}")
     # Place temp dir under /private/tmp so lane_lean.py's seatbelt profile allows writes.
     tmp_root = Path("/private/tmp") if Path("/private/tmp").is_dir() else None
     with tempfile.TemporaryDirectory(dir=tmp_root, prefix="vrai-f0-audit-") as tmp:
         work = Path(tmp)
         (work / "AuditLeaf.lean").write_text(leaf_src)
         log_file = work / "AuditLeaf.log"
-        flags = module_flags(memory_mb, stack_kb, warning_as_error=True)
         run_lean(
             lean=lean_bin,
             lane=lane,
@@ -698,7 +847,21 @@ run_cmd runAudit
             extra_args=["AuditLeaf.lean"],
             log_file=log_file,
         )
-        return log_file.read_text()
+        output = log_file.read_text()
+
+    if audit_cache_file is not None and audit_key is not None:
+        audit_cache_file.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "schema": CACHE_SCHEMA,
+            "key": audit_key,
+            "root": clean_root,
+            "output": output,
+            "output_sha256": sha256(output.encode()).hexdigest(),
+        }
+        tmp_path = audit_cache_file.with_suffix(f".tmp.{os.getpid()}")
+        tmp_path.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n")
+        os.replace(tmp_path, audit_cache_file)
+    return output
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -735,8 +898,22 @@ def main(argv: list[str] | None = None) -> int:
     p_audit.add_argument("--lean", default=None)
     p_audit.add_argument("--lane", default=None)
     p_audit.add_argument("--no-lane", action="store_true")
+    p_audit.add_argument("--cache-dir", type=Path, default=DEFAULT_CACHE_DIR)
+    p_audit.add_argument("--no-cache", action="store_true")
     p_audit.add_argument("--memory", type=int, default=4096)
     p_audit.add_argument("--stack", type=int, default=65536)
+
+    p_select = sub.add_parser(
+        "select",
+        help="Select affected F0 Lean modules and controls from a git diff or --changed paths (fail-open).",
+    )
+    p_select.add_argument("--layer", default="cli", choices=sorted(LAYERS))
+    p_select.add_argument("--base", default="origin/main")
+    p_select.add_argument("--head", default="HEAD")
+    p_select.add_argument("--changed", action="append", default=None)
+    p_select.add_argument("--extra", action="append", default=[])
+    p_select.add_argument("--extra-dir", action="append", default=[])
+    p_select.add_argument("--json", action="store_true")
 
     sub.add_parser("layers", help="List available shared F0 layers and their module counts.")
 
@@ -824,6 +1001,47 @@ def main(argv: list[str] | None = None) -> int:
             seal = verify_out(args.out.resolve())
             print(f"OK {args.out}: layer={seal['layer']} modules={len(seal['modules'])}")
             return 0
+        if args.cmd == "select":
+            if args.changed is not None:
+                changed = args.changed
+            else:
+                repo_root = F0_DIR.parents[2]
+                try:
+                    mb = subprocess.check_output(
+                        ["git", "-C", str(repo_root), "merge-base", args.base, args.head], text=True
+                    ).strip()
+                    diff = subprocess.check_output(
+                        ["git", "-C", str(repo_root), "diff", "--name-only", "--no-renames", mb, args.head],
+                        text=True,
+                    )
+                    changed = [line for line in diff.splitlines() if line.strip()]
+                    if args.head == "HEAD":
+                        dirty = subprocess.check_output(
+                            ["git", "-C", str(repo_root), "status", "--porcelain", "--untracked-files=all"],
+                            text=True,
+                        )
+                        for entry in dirty.splitlines():
+                            if len(entry) > 3:
+                                path = entry[3:].split(" -> ")[-1].strip()
+                                if path and path not in changed:
+                                    changed.append(path)
+                except subprocess.CalledProcessError:
+                    changed = []
+            sel = select_affected(
+                layer=args.layer,
+                changed_paths=changed,
+                extra=args.extra,
+                extra_dirs=args.extra_dir,
+            )
+            if args.json:
+                print(json.dumps(sel, indent=2, sort_keys=True))
+            else:
+                print(f"layer={sel['layer']} all={sel['all']} selected={len(sel['modules'])}/{sel['total']} ({sel['reason']})")
+                if sel["modules"]:
+                    print("modules:", " ".join(sel["modules"]))
+                if sel["controls"]:
+                    print("controls:", " ".join(sel["controls"]))
+            return 0
         if args.cmd == "audit":
             lane = resolve_lane(args.lane, no_lane=args.no_lane)
             lean = resolve_lean(args.lean)
@@ -836,6 +1054,8 @@ def main(argv: list[str] | None = None) -> int:
                 banned_imports=args.ban_import,
                 lean=lean,
                 lane=lane,
+                cache_dir=args.cache_dir.resolve(),
+                use_cache=not args.no_cache,
                 memory_mb=args.memory,
                 stack_kb=args.stack,
             )

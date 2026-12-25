@@ -193,5 +193,8 @@ cache-audit lib mod root *args="":
 cache-test:
     python3 -B -m unittest -v test_cache_build.py
 
+cache-select layer="cli" base="origin/main" head="HEAD" *args="":
+    python3 -B cache_build.py select --layer {{quote(layer)}} --base {{quote(base)}} --head {{quote(head)}} {{args}}
+
 cache-bench layer="cli" workers="4" *args="":
     python3 -B cache_build.py bench --layer {{quote(layer)}} --workers {{quote(workers)}} {{args}}
