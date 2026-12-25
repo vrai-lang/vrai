@@ -150,6 +150,8 @@ Known limits, which are so by design. Nobody has shown that a certificate cannot
   parts, a list of the values of one pair of flags passes, since every relation over two flags is such a list. So does an
   equation between two numbers for each value of a flag.
 - **Two blocks.** A number that is cut once, into two parts of more than a third each, and a form that is cut at two places.
+- **Flags of a start.** Where the promise asks for several flags that a start picks, its proof may look at each of them, so it may go
+  through all their combinations. The start itself must still take them as unknowns.
 - **The author.** Whether a person or a program wrote the hint.
 
 `leaves` and `live` in the report are for a reviewer. No rule reads them.
