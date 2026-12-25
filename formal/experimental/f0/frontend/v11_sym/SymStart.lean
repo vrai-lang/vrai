@@ -181,10 +181,10 @@ def Cube.still (c : Cube) : Nat → List Bool → List Sv → Bool
   | _, _, _ => false
 
 /-- Every cell that is not `any` is marked. -/
-def reads : List Dom → List Bool → Bool
+def readsOnly : List Dom → List Bool → Bool
   | [], [] => true
-  | .any :: ds, _ :: bs => reads ds bs
-  | _ :: ds, b :: bs => b && reads ds bs
+  | .any :: ds, _ :: bs => readsOnly ds bs
+  | _ :: ds, b :: bs => b && readsOnly ds bs
   | _, _ => false
 
 /-- The frame is about the states of the hint: its pattern is the skeleton, and each of them satisfies its cube. -/
@@ -196,12 +196,12 @@ def Frame.within (h : Hint) (r : Frame) : Bool :=
 def Frame.placed (h : Hint) (r : Frame) : Bool := !r.whole || r.within h
 
 /-- Why a predicate of the hint holds of a state that shares the marked cells with the source. -/
-def rests (T : Tables) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (still : List Bool) (a : Table × Nat) :
+def restTrue (T : Tables) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) (still : List Bool) (a : Table × Nat) :
     Why → Bool
   | .same i j [] => match nth x.hyps i, nth frames j with
     | some ⟨tb, n, [old], .call g [.var 0], b⟩, some r =>
       r.whole && (a.1.same tb && (a.1.same r.table && (Nat.beq a.2 g && (Nat.beq a.2 r.f && (Nat.beq n budget &&
-        (beqBool b true && (reads r.doms still && x.cube.fits (ownCells 0 h.cube.doms.length) h.shape old)))))))
+        (beqBool b true && (readsOnly r.doms still && x.cube.fits (ownCells 0 h.cube.doms.length) h.shape old)))))))
     | _, _ => false
   | w => w.check T frames x a.1 a.2 true s
 
@@ -218,7 +218,7 @@ def land (c : Context) (h : Hint) (frames : List Frame) (x : Ctx) (s : Sv) : Lan
     let T := tables c.base.prog h
     allTrue T frames x s (limits c) ls && (x.cube.seats cells h.cube && (x.cube.fits cells h.shape s &&
       (x.cube.seats (ownCells 0 h.cube.doms.length) h.cube && (x.cube.still 0 still cells &&
-        zipAll (rests T h frames x s still) h.preds ps))))
+        zipAll (restTrue T h frames x s still) h.preds ps))))
   -- A start and a step without step constraints have no such answer.
   | .cross .. | .bar .. => false
 
@@ -262,20 +262,20 @@ theorem zipAll_length {α β} {f : α → β → Bool} : ∀ {as bs}, zipAll f a
     simp only [List.length_cons, zipAll_length h.2]
 
 /-- A cell that is read has the same value before and after. -/
-theorem still_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ds bs ss k}, c.still k bs ss = true → reads ds bs = true →
-    ∀ {i d}, nth ds i = some d → d ≠ .any → assign ss ρ i = ρ (k + i)
+theorem still_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ds bs ss k}, c.still k bs ss = true →
+    readsOnly ds bs = true → ∀ {i d}, nth ds i = some d → d ≠ .any → assign ss ρ i = ρ (k + i)
   | [], _, _, _, _, _, _, _, e, _ => by cases e
-  | _ :: _, [], _, _, _, r, _, _, _, _ => by simp [reads] at r
+  | _ :: _, [], _, _, _, r, _, _, _, _ => by simp [readsOnly] at r
   | _ :: _, _ :: _, [], _, h, _, _, _, _, _ => by cases h
   | e :: ds, b :: bs, s :: ss, k, h, r, i, d, at_, ne => by
     simp only [Cube.still, Bool.and_eq_true] at h
-    have rest : reads ds bs = true := by
-      cases e <;> simp only [reads, Bool.and_eq_true] at r <;> first | exact r | exact r.2
+    have rest : readsOnly ds bs = true := by
+      cases e <;> simp only [readsOnly, Bool.and_eq_true] at r <;> first | exact r | exact r.2
     cases i with
     | zero =>
       cases at_
       have : b = true := by
-        cases e <;> simp only [reads, Bool.and_eq_true] at r <;> first | exact r.1 | exact absurd rfl ne
+        cases e <;> simp only [readsOnly, Bool.and_eq_true] at r <;> first | exact r.1 | exact absurd rfl ne
       subst this
       simp only [Bool.not_true, Bool.false_or] at h
       exact (equal_sound sat h.1).symm
@@ -286,11 +286,12 @@ theorem still_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {ds bs ss k}, c.still
       congr 1
       omega
 
-theorem rests_sound {T : Tables} {h : Hint} {frames x s cells still a w ρ} (all : Framed T h frames) (v : x.Valid T ρ)
-    (seats : x.cube.seats cells h.cube = true) (fits : x.cube.fits cells h.shape s = true)
+theorem restTrue_sound {T : Tables} {h : Hint} {frames x s cells still a w ρ}
+    (all : Framed T h frames) (v : x.Valid T ρ) (seats : x.cube.seats cells h.cube = true)
+    (fits : x.cube.fits cells h.shape s = true)
     (source : x.cube.seats (ownCells 0 h.cube.doms.length) h.cube = true) (same : x.cube.still 0 still cells = true)
-    (ok : rests T h frames x s still a w = true) : Tests T a.1 a.2 true (s.inst ρ) := by
-  unfold rests at ok
+    (ok : restTrue T h frames x s still a w = true) : Tests T a.1 a.2 true (s.inst ρ) := by
+  unfold restTrue at ok
   split at ok
   · split at ok
     · rename_i i j tb n old g b r e k
@@ -356,7 +357,7 @@ theorem lands_sound {c : Context} {h : Hint} {frames from_}
     · exact of_native (allTrue_sound all v lim) k.pred (List.mem_map_of_mem m)
     · exact ⟨_, seats_sound v.sat seats, fits_sound v.sat fits⟩
     · obtain ⟨w, ok⟩ := zipAll_mem ps a m
-      exact rests_sound framed v seats fits source same ok
+      exact restTrue_sound framed v seats fits source same ok
   | drop before last range invs =>
     simp only [land, Bool.and_eq_true] at ok
     obtain ⟨out, range, invs⟩ := ok
