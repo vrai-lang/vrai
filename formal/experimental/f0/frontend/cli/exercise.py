@@ -816,7 +816,8 @@ run_cmd do
             data = dict(failure, policy=cert["policy"]) if failure else cert
             for count, args in [(default + 1, ()), (most + 1, (limit, str(most)))]:
                 found = hinted(model, dict(data, states=states[:count]), "unverified", *args)
-                assert found["reason"] == "hint rejected: too many states", (model, count, found)
+                # A model past the default also gets the advice.
+                assert found["reason"].split("; ")[0] == "hint rejected: too many states", (model, count, found)
         # The last gate, which every closure passes on its way to the kernel. The job asks for 4,200 states, and then for
         # more than there may be.
         job, _ = self.job("over-cap", "cap.spock", "past_cap", home, propose=False)
