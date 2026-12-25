@@ -88,7 +88,9 @@ jobs:
         run: |
           # Not the shared .github/actions/lean/install-elan.sh: this job checks out the PR head, which
           # an older branch has without that file, while the workflow comes from the merge commit.
-          curl -fsSL --retry 7 --retry-all-errors https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          # Keep the commit and digest the same as install-elan.sh's; ci/test_workflow_env.py checks.
+          curl -fsSL --retry 7 --retry-all-errors https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          echo "a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  $RUNNER_TEMP/elan-init.sh" | shasum -a 256 -c -
           sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Authenticate the host for the pinned freeze image

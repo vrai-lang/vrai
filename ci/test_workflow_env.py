@@ -47,6 +47,17 @@ CACHE_VAR = re.compile(r"\b(?:JOG_TOKEN|NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN
                        r"SCCACHE_WEBDAV_TOKEN|CCACHE_REMOTE_STORAGE|TURBO_TOKEN)\b", re.I)
 
 
+# The only workflows whose pushes to main share a group: one runs, the newest waits, and a commit
+# in between gets no run. Each runs after the merge, gates none, and checks its commit's whole
+# tree, so the newer run covers the one it replaces.
+POST_MERGE = {
+    "f0-proofs": "proves the whole F0 tree at its commit, the longest of the four",
+    "f0-smoke": "smoke-tests the F0 tools built from its commit",
+    "strict-acceptance": "accepts an installation of its commit, and records only a run that passed",
+    "verdicts": "runs the whole corpus at its commit; Gate's call of it keeps its own group",
+}
+
+
 class WorkflowEnvironment(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -71,8 +82,16 @@ class WorkflowEnvironment(unittest.TestCase):
                 # Reusable workflows inherit the caller's github.workflow. Include
                 # the file stem so Gate and its callees cannot cancel each other.
                 # Even with cancellation off, GitHub replaces pending runs in a
-                # shared group. Give each protected run its own group.
-                group = (Path(path).stem + "-${{ github.workflow }}-${{ github.ref }}-${{ "
+                # shared group. Give each protected run its own group, except
+                # main pushes of the post-merge workflows: they filled the runners.
+                stem = Path(path).stem
+                shared = ""
+                if stem in POST_MERGE:
+                    # A reusable call has the caller's github.workflow, so Gate's stays apart.
+                    called = "github.workflow == 'verdicts' && " if "workflow_call" in events else ""
+                    shared = ("github.run_attempt == '1' && " + called + "github.event_name == 'push' && "
+                              "github.ref == 'refs/heads/main' && 'main' || ")
+                group = (stem + "-${{ github.workflow }}-${{ github.ref }}-${{ " + shared
                          + lane + " && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}")
                 self.assertEqual(doc["concurrency"], {
                     "group": group,
@@ -200,11 +219,21 @@ if [ $kind = list ]; then echo 7; else echo 'a clean line'; fi
         # spec-freeze keeps its own: it checks out a head that may predate the shared script.
         self.assertEqual(sorted(downloads), [".github/actions/lean/install-elan.sh",
                                              ".github/workflows/spec-freeze.yml"])
+        pins = set()
         for path, text in downloads.items():
             line, = [line for line in text.splitlines() if "curl " in line and "elan-init.sh" in line]
             with self.subTest(path=path):
                 self.assertIn("curl -fsSL --retry 7 --retry-all-errors ", line)
                 self.assertNotIn("--retry-delay", line)
+                # A fixed commit, and its digest checked before the script runs.
+                url = re.search(r"leanprover/elan/([0-9a-f]{40})/elan-init\.sh -o (\S+)", line)
+                self.assertIsNotNone(url, "the download is not pinned to a commit")
+                target = url[2].strip('"')
+                check = re.search(r'echo "([0-9a-f]{64})  ' + re.escape(target) +
+                                  r'" \| shasum -a 256 -c -\n\s*sh "' + re.escape(target) + '"', text)
+                self.assertIsNotNone(check, "the download runs without its digest check")
+                pins.add((url[1], check[1]))
+        self.assertEqual(len(pins), 1, "the two installers pin different scripts")
 
     def test_callers_allow_nested_log_scan(self):
         # GitHub validates permissions even for a scan skipped in workflow_call.

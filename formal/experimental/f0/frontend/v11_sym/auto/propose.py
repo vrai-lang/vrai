@@ -155,9 +155,14 @@ class Auto(Synth):
             raise Open("unsupported", done.said.strip()[-300:] or f"stopped by {done.killed}")
         self.asks = json.loads((self.dir / "request.json").read_text())
         self.omitted = [(k, i) for k, i in self.asks["omitted"]]
-        self.row.update(exclusions=listed(self.omitted), constraints=listed(self.asks["constraints"]))
+        self.row.update(exclusions=self.excluded(self.omitted), constraints=listed(self.asks["constraints"]))
         if self.asks["wide"]:
             raise Open("unsupported", f"a part of the state has more than {self.policy.most} values and no other term")
+
+    def excluded(self, left: list[tuple[str, int]]) -> str:
+        """These settings as a row of `prove.py` has them. A refinement has the spec and the map that it asks for."""
+        plain = [f"{k}@{i}" for k, i in left if k != "refines"]
+        return ",".join(plain + [f"refines@{i}:{spec}:{via}" for i, spec, via in self.asks["pending"] if ("refines", i) in left]) or "-"
 
     def probe(self, *args: object, most: float = QUESTION) -> Any:
         """A question to `Probe`. Its hint model has our name, and too many starts to list are answered from one."""
@@ -451,10 +456,12 @@ class Auto(Synth):
         raise AssertionError("unreachable")
 
     def cover(self) -> tuple[list[Clause], list[str]]:
-        """The most of step properties and refinements that the writer closes. Clauses may be added on the way."""
+        """The most of step properties and refinements that the writer closes. Clauses may be added on the way. The rule for
+        refinements is for a model without step properties or with a proof of them, so they are never claimed without those."""
         steps, maps = self.asks["steps"], self.asks["maps"]
         parts = ([f"edges={steps}"] if steps is not None else []) + ([f"maps={maps}"] if maps is not None else [])
-        for more in ([parts] if len(parts) == 2 else []) + [[x] for x in parts]:
+        alone = [x for x in parts if x.startswith("edges=") or all(k != "step_properties" for k, _ in self.omitted)]
+        for more in ([parts] if len(parts) == 2 else []) + [[x] for x in alone]:
             before = [(c, c.dead) for c in self.clauses]
             try:
                 clauses = self.close(more)
@@ -550,7 +557,7 @@ class Auto(Synth):
         return Proposal(model=self.name, hint=self.hint_name, hint_graph=self.extended([c.text for c in clauses]),
                         options=self.options + more, claim="ranking" if ranked else "safety", ranking=best["index"] if ranked else None,
                         # The semantics of the states leaves the requests out, also if the claim has them.
-                        exclusions=listed(self.omitted if ranked else left), constraints=listed(self.asks["constraints"]),
+                        exclusions=self.excluded(self.omitted if ranked else left), constraints=listed(self.asks["constraints"]),
                         open=listed(open_), covers=covers, strategy=strategy)
 
 

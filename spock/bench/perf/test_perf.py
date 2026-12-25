@@ -2,6 +2,7 @@
 import argparse
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -51,6 +52,70 @@ class Compare(unittest.TestCase):
         point = {"model": "m", "workers": 1,
                  "engines": {"reference": run(0.1, 100.0), "head": run(0.2, 100.0)}}
         self.assertEqual(perf.compare([point], "reference", args(["head"])), [])
+
+
+class Confirm(unittest.TestCase):
+    """Real processes: a slowdown fails only when the second measurement shows it too."""
+
+    def check(self, slow_runs):
+        """Measures a reference against a build whose first `slow_runs` runs take twice as
+        long, and returns the point and the problems. A measurement is 4 runs of each."""
+        with tempfile.TemporaryDirectory() as tmp:
+            engines = []
+            for name, slow in (("reference", 0), ("head", slow_runs)):
+                binary, log = os.path.join(tmp, name), os.path.join(tmp, name + ".log")
+                with open(binary, "w") as f:
+                    f.write(f"""#!/bin/sh
+echo >> '{log}'
+if [ $(wc -l < '{log}') -le {slow} ]; then sleep 0.4; else sleep 0.2; fi
+echo '{{"outcome":{{"kind":"ok"}},"distinct":1,"generated":1,"depth":1}}'
+""")
+                os.chmod(binary, 0o700)
+                engines.append(perf.parse_engine(f"{name}={binary}"))
+            opts = args(["head"])
+            opts.min_seconds, opts.confirm, opts.workers = 0.1, True, [1]
+            opts.repeats, opts.warmup, opts.timeout = 3, True, 30
+            opts.max_geomean_time = 9  # one model: its ratio is the geomean, not under test
+            opts.answer_keys = perf.ANSWER_KEYS
+            model = {"name": "m", "spec": "m.spock", "model": "m", "args": []}
+            points = perf.measure(opts, engines, [model])
+            return points[0], perf.compare(points, "reference", opts)
+
+    def test_a_real_slowdown_fails_both_measurements(self):
+        point, problems = self.check(slow_runs=1000)
+        self.assertIn("confirm", point)
+        self.assertEqual(len(problems), 1)
+        self.assertIn(", then ", problems[0])
+
+    def test_a_slowdown_that_does_not_repeat_passes(self):
+        point, problems = self.check(slow_runs=4)
+        self.assertIn("confirm", point)
+        self.assertEqual(problems, [])
+
+    def test_a_build_within_the_limits_is_measured_once(self):
+        point, problems = self.check(slow_runs=0)
+        self.assertNotIn("confirm", point)
+        self.assertEqual(problems, [])
+
+    def test_the_second_measurement_must_succeed_and_agree(self):
+        for second in (dict(run(10.0, 100.0), failed=True), run(10.0, 100.0, "b")):
+            point = {"model": "m", "workers": 1,
+                     "engines": {"reference": run(10.0, 100.0), "head": run(20.0, 100.0)},
+                     "confirm": {"engines": {"reference": run(10.0, 100.0), "head": second}}}
+            opts = args(["head"])
+            opts.max_geomean_time = 9
+            problems = perf.compare([point], "reference", opts)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("second measurement", problems[0])
+
+    def test_each_limit_needs_its_own_second_measurement(self):
+        point = {"model": "m", "workers": 1,
+                 "engines": {"reference": run(10.0, 100.0), "head": run(20.0, 100.0)},
+                 "confirm": {"engines": {"reference": run(10.0, 100.0),
+                                         "head": run(10.0, 200.0)}}}
+        opts = args(["head"])
+        opts.max_geomean_time = 9
+        self.assertEqual(perf.compare([point], "reference", opts), [])
 
 
 def crossed(distinct):
