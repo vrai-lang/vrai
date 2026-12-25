@@ -56,6 +56,7 @@ jobs:
       # would skip on the next push and turn main green. On pushes the suites below with a memo
       # are all "changed" and skip only on a passing record; the others compare with the last
       # commit that passed them.
+      corpus-counts: ${{ steps.pathspecs.outputs.corpus-counts }}
       diffo: ${{ github.event_name == 'push' || steps.filter.outputs.diffo }}
       fragment-hit: ${{ steps.fragment-memo.outputs.fragment-hit }}
       fragment-key: ${{ steps.fragment-memo.outputs.fragment-key }}
@@ -246,6 +247,13 @@ jobs:
             .github/actions/forge \
             .github/actions/forge-save \
             .github/workflows/invocation-cover.yml \
+            .github/workflows/gate.yml
+          # Pull requests and merge groups only; a push counts the corpus in `fragment`.
+          check_suite corpus-counts \
+            'spock/specs/*.spock' \
+            'spock/examples/*.spock' \
+            'formal/Pipeline/scripts/*.spock' \
+            .github/workflows/corpus-counts.yml \
             .github/workflows/gate.yml
           check_suite spock-perf \
             spock/crates \
@@ -524,6 +532,14 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
+  corpus-counts:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.corpus-counts == 'true'
+    permissions: *scan-permissions
+    uses: ./.github/workflows/corpus-counts.yml
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+
   discipline:
     needs: changes
     if: needs.changes.outputs.discipline == 'true' && needs.changes.outputs.discipline-hit != 'true'
@@ -687,7 +703,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
+    needs: [changes, spock-bins, corpus-counts, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
@@ -709,6 +725,8 @@ jobs:
               ($event == "push" and .changes.outputs["fragment-hit"] == "true" and .fragment.result == "skipped")) and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and
+            ($event == "push" or .changes.outputs["corpus-counts"] != "true" or
+              .["corpus-counts"].result == "success") and
             .changes.result == "success" and
             ($event != "merge_group" or .changes.outputs["lean-queue"] != "true" or
               .changes.outputs["lean-queue-hit"] == "true" or .["lean-queue"].result == "success") and
@@ -845,7 +863,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
+    needs: [changes, spock-bins, corpus-counts, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
     permissions:
       actions: read
       contents: read

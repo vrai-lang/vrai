@@ -22,7 +22,7 @@ import re
 import subprocess
 import sys
 
-CORE_CRATES = ("spock_ir", "spock_types", "spock_engine", "spock_lint", "spock_trace")
+CORE_CRATES = ("spock_ir", "spock_types", "spock_engine", "spock_lint", "spock_trace", "spock_migrate")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 ZERO_SHA = "0" * 40
 

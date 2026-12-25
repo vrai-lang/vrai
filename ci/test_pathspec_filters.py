@@ -70,6 +70,7 @@ class PathspecFilters(unittest.TestCase):
 
             out = {}
             out.update(run_filter(repo, self.gate_script, base, head, event))
+            self.corpus_counts = out.pop("corpus-counts")
             if event == "pull_request":
                 out.update(run_filter(repo, self.strict_script, base, head, "push"))
                 out.update(run_filter(repo, self.b3_script, base, head, event))
@@ -110,6 +111,23 @@ class PathspecFilters(unittest.TestCase):
                     self.eval_single_file(path, "merge_group"),
                     {"invocation-cover": "false", "spock-perf": "false"},
                 )
+
+    def test_the_corpus_counts_run_when_a_model_changes(self):
+        cases = {
+            "spock/specs/new.spock": "true",
+            "spock/examples/effects/new.spock": "true",
+            "formal/Pipeline/scripts/whole_model.spock": "true",
+            ".github/workflows/corpus-counts.yml": "true",
+            ".github/workflows/gate.yml": "true",
+            "spock/crates/spock_types/src/lib.rs": "false",
+            "formal/Pipeline/Pipeline.lean": "false",
+            "ci/init/roots.spock": "false",
+        }
+        for path, expected in cases.items():
+            for event in ("pull_request", "merge_group"):
+                with self.subTest(path=path, event=event):
+                    self.eval_single_file(path, event)
+                    self.assertEqual(self.corpus_counts, expected)
 
     def test_real_inputs_and_linked_crates_trigger(self):
         cases = [
