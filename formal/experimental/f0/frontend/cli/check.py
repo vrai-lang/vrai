@@ -142,8 +142,9 @@ def limited(cmd: list, seconds: int, timeout: float, log: Path, cwd: Path,
     Lean keeps to its own limit of memory. Any other program is stopped once it holds more than `memory`."""
     begin, late, done, large = monotonic(), threading.Event(), threading.Event(), threading.Event()
     with log.open("wb") as out:
-        process = subprocess.Popen(["/bin/sh", "-c", 'ulimit -t "$0" && exec "$@"', str(seconds), *cmd], cwd=cwd, env=env,
-                                   stdout=out, stderr=subprocess.STDOUT)
+        # At the hard limit Linux kills a process without the signal that says why, so that one is a little higher.
+        process = subprocess.Popen(["/bin/sh", "-c", 'ulimit -S -t "$0" && ulimit -H -t "$(($0 + 5))" && exec "$@"',
+                                    str(seconds), *cmd], cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT)
 
         def stop() -> None:
             late.set()

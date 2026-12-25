@@ -225,16 +225,19 @@ class Exercise:
         file, name = row["hint"].split("::")
         prover = runpy.run_path(str(HINTS / "prove.py"))
         more = prover["instance"](file, model) if name == prover["TEMPLATE"] else ""
-        source = cwd / (source or entry)
-        text = source.read_text()
+        path = cwd / (source or entry)
+        text = path.read_text()
         for used in re.findall(r"^use (\w+)", text, re.M):
-            beside = source.with_name(f"{used}.spock")
+            beside = path.with_name(f"{used}.spock")
             if beside.exists() and beside.parent != self.home:
                 self.place(beside.name, beside.read_text())
-        place = f"fixture_{model}_{source.name}"
+        place = f"fixture_{model}_{path.name}"
         self.place(place, "\n".join([text, (HINTS / file).read_text(), more]))
         options = [] if row["options"] == "-" else row["options"].split()
-        return check.Fixture(self.graph(place, self.home), name,
+        # The source's own graph, so that its imports keep their places, with the text that has the hint.
+        graph, hinted = self.graph(source or entry, cwd), self.graph(place, self.home)
+        graph["files"][0]["ast"], graph["models"] = hinted["files"][0]["ast"], hinted["models"]
+        return check.Fixture(graph, name,
                              tuple(x for x in options if not x.startswith(("edges=", "maps=", "rank="))))
 
     def job(self, name: str, source: str, model: str, cwd: Path = ROOT, propose: bool = True,
