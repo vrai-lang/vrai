@@ -103,8 +103,31 @@ struct Past {
     lasso: Option<Lasso>,
 }
 
-/// One entry of those. With `asks` it is judged by the reader of the past and of deadlines, and `standing` has why the
-/// older one leaves it alone.
+/// The same if it decides one of branching time. The proof lists the states of the model also if one fails, so then the
+/// model is safe and every refinement that is judged holds.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Branching {
+    request: String,
+    properties: Vec<Recalled>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failing: Option<Failing>,
+}
+
+/// What shows that such a property fails, by the states ([`named_state`]).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+enum Failing {
+    /// A start where the formula is false. No single behavior shows that no path does something.
+    Start(serde_json::Value),
+    /// For `always_branch(p)`: from a start to a state where `p` is false, first state first.
+    Path(Vec<serde_json::Value>),
+    /// For `inevitably(p)`: a behavior with `p` nowhere on it.
+    Run(Lasso),
+}
+
+/// One entry of those. With `asks` it is judged by the reader of the past and of deadlines or by the one of branching
+/// time, and `standing` has why the oldest one leaves it alone.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Recalled {
@@ -122,6 +145,8 @@ enum Asks {
     Past,
     /// At most how many steps that change the state.
     Within(u32),
+    /// Operators of branching time, none inside another one and none with a bound.
+    Branching,
 }
 
 /// A behavior that ends in a loop: its states ([`named_state`]), first state first, and the place of the one
@@ -131,6 +156,16 @@ enum Asks {
 struct Lasso {
     states: Vec<serde_json::Value>,
     back: Option<usize>,
+}
+
+impl Lasso {
+    /// Whether it has a state, and goes back to one before its last if it goes back at all.
+    fn closes(&self) -> bool {
+        !self.states.is_empty()
+            && self
+                .back
+                .is_none_or(|to| to.checked_add(1).is_some_and(|next| next < self.states.len()))
+    }
 }
 
 /// What a claim says of the entries of `refines` whose specs state a fairness, and the behavior on which one
@@ -372,6 +407,7 @@ enum Part {
     Refinements,
     Temporal,
     Past,
+    Branching,
     Fair,
     Behavior,
     Handlers,
@@ -405,6 +441,7 @@ enum Statement {
     Refine,
     Temporal,
     Past,
+    Branch,
     FairRefine,
     Behavior,
     Compose,
@@ -415,13 +452,14 @@ enum Statement {
 }
 
 impl Statement {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::Assumptions,
         Self::Source,
         Self::Step,
         Self::Refine,
         Self::Temporal,
         Self::Past,
+        Self::Branch,
         Self::FairRefine,
         Self::Behavior,
         Self::Compose,
@@ -440,6 +478,7 @@ impl Statement {
             Self::Refine => "RefineStatementV11.Claim",
             Self::Temporal => "TemporalStatementV11.Claim",
             Self::Past => "PastStatementV11.Claim",
+            Self::Branch => "BranchStatementV11.Claim",
             Self::FairRefine => "FairRefineStatementV11.Claim",
             Self::Behavior => "BehaviorStatementV11.Claim",
             Self::Compose => "ComposeStatementV11.Claim",
@@ -461,6 +500,7 @@ impl Statement {
             Self::Refine => (&[&[Refinements]], &[Steps]),
             Self::Temporal => (&[&[Temporal]], &[Steps, Refinements]),
             Self::Past => (&[&[Past]], &[Steps, Refinements]),
+            Self::Branch => (&[&[Branching]], &[Steps, Refinements]),
             Self::FairRefine => (&[&[Fair], &[Refinements]], &[Steps, Temporal]),
             Self::Behavior => (&[&[Behavior]], &[Steps, Refinements]),
             Self::Compose => (&[&[Handlers, Generics]], &[Steps, Refinements]),
@@ -532,6 +572,7 @@ impl Reply {
                 refinements,
                 temporal,
                 past,
+                branching,
                 fair,
                 behavior,
                 handlers,
@@ -543,6 +584,7 @@ impl Reply {
                 (Part::Refinements, refinements.is_some()),
                 (Part::Temporal, temporal.is_some()),
                 (Part::Past, past.is_some()),
+                (Part::Branching, branching.is_some()),
                 (Part::Fair, fair.is_some()),
                 (Part::Behavior, behavior.is_some()),
                 (Part::Handlers, handlers),
@@ -569,8 +611,8 @@ impl Reply {
 /// `refinements` is there if the claim says what became of each entry of `refines`. Without it all of
 /// them are pending. `temporal` is there if the claim decides an entry of `properties`, and `fair` if it
 /// decides one of `refines` whose spec states a fairness. `behavior` is there instead of both if one reading of the
-/// fairness decides them, and `past` instead of `temporal` if an entry about the past or a deadline is decided. A model
-/// with constraints has none of the four.
+/// fairness decides them, and `past` instead of `temporal` if an entry about the past or a deadline is decided.
+/// `branching` is there instead of either if one of branching time is. A model with constraints has none of the five.
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case", deny_unknown_fields)]
 enum Disposition {
@@ -589,6 +631,8 @@ enum Disposition {
         temporal: Option<Temporal>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         past: Option<Past>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branching: Option<Branching>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fair: Option<Fair>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -625,6 +669,8 @@ enum Disposition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         past: Option<Past>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        branching: Option<Branching>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         fair: Option<Fair>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         behavior: Option<Behavior>,
@@ -645,6 +691,8 @@ enum Disposition {
         temporal: Option<Temporal>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         past: Option<Past>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branching: Option<Branching>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fair: Option<Fair>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -678,6 +726,7 @@ struct Claimed<'a> {
     refinements: Option<&'a [Refinement]>,
     temporal: Option<&'a Temporal>,
     past: Option<&'a Past>,
+    branching: Option<&'a Branching>,
     fair: Option<&'a Fair>,
     behavior: Option<&'a Behavior>,
     /// The claim is about a normal form of the source with handlers in place.
@@ -696,6 +745,7 @@ impl Disposition {
                 refinements,
                 temporal,
                 past,
+                branching,
                 fair,
                 behavior,
                 handlers,
@@ -704,7 +754,13 @@ impl Disposition {
             } => (
                 step_properties,
                 refinements,
-                (temporal.as_ref(), past.as_ref(), fair.as_ref(), behavior.as_ref()),
+                (
+                    temporal.as_ref(),
+                    past.as_ref(),
+                    branching.as_ref(),
+                    fair.as_ref(),
+                    behavior.as_ref(),
+                ),
                 (handlers, generics),
                 None,
             ),
@@ -718,7 +774,7 @@ impl Disposition {
             } => (
                 step_properties,
                 refinements,
-                (None, None, None, None),
+                (None, None, None, None, None),
                 (handlers, generics),
                 Some(scope),
             ),
@@ -727,6 +783,7 @@ impl Disposition {
                 refinements,
                 temporal,
                 past,
+                branching,
                 fair,
                 behavior,
                 scope,
@@ -739,6 +796,7 @@ impl Disposition {
                 refinements,
                 temporal,
                 past,
+                branching,
                 fair,
                 behavior,
                 scope,
@@ -748,7 +806,13 @@ impl Disposition {
             } => (
                 step_properties,
                 refinements,
-                (temporal.as_ref(), past.as_ref(), fair.as_ref(), behavior.as_ref()),
+                (
+                    temporal.as_ref(),
+                    past.as_ref(),
+                    branching.as_ref(),
+                    fair.as_ref(),
+                    behavior.as_ref(),
+                ),
                 (handlers, generics),
                 Some(scope),
             ),
@@ -756,12 +820,13 @@ impl Disposition {
             | Self::AssumptionsRefuted { .. }
             | Self::Unverified { .. } => return None,
         };
-        let (temporal, past, fair, behavior) = decided;
+        let (temporal, past, branching, fair, behavior) = decided;
         Some(Claimed {
             steps: steps.as_ref(),
             refinements: refinements.as_deref(),
             temporal,
             past,
+            branching,
             fair,
             behavior,
             handlers: normal.0.is_some(),
@@ -1160,13 +1225,16 @@ fn attend(model: &Model, covered: &[usize]) -> Option<Vec<Attended>> {
     Some(fair.iter().map(ask).collect())
 }
 
-/// What a formula asks of the past, or by when, as the front end lowers `always(p)` with a past in `p` and
-/// `within(k) { leads_to(p, q) }`. None for every other form.
+/// What a formula asks that the oldest reader has no meaning for: of the past, by when, or of branching time. The front
+/// end lowers `always(p)` with a past in `p` and `within(k) { leads_to(p, q) }` so. None for every other form.
 fn asks(formula: &spock_ir::Temporal) -> Option<Asks> {
     use spock_ir::Temporal::{Always, Branch, Past};
     match formula {
         Always(p) if matches!(**p, Past(_)) => Some(Asks::Past),
         Branch(p) => {
+            if plain(p) {
+                return Some(Asks::Branching);
+            }
             let BranchFormula::Paths(BranchOp::Always(None), p) = &**p else { return None };
             let BranchFormula::Implies(_, q) = &**p else { return None };
             match &**q {
@@ -1175,6 +1243,27 @@ fn asks(formula: &spock_ir::Temporal) -> Option<Asks> {
             }
         }
         _ => None,
+    }
+}
+
+/// Whether no operator is inside another one, none has a bound, and none asks for a fair path.
+fn plain(formula: &BranchFormula) -> bool {
+    match formula {
+        BranchFormula::State(_) => true,
+        BranchFormula::Not(p) => plain(p),
+        BranchFormula::And(p, q) | BranchFormula::Or(p, q) | BranchFormula::Implies(p, q) => {
+            plain(p) && plain(q)
+        }
+        BranchFormula::Paths(op, p) => {
+            let unbounded = match op {
+                BranchOp::Possibly(k) | BranchOp::Always(k) | BranchOp::Inevitably(k) => {
+                    k.is_none()
+                }
+                BranchOp::PotentiallyAlways | BranchOp::PossiblyNext => true,
+                BranchOp::PossiblyFair(_) => false,
+            };
+            unbounded && p.path_ops().next().is_none()
+        }
     }
 }
 
@@ -1187,7 +1276,7 @@ fn bare_word(outcome: &Outcome) -> Word {
     }
 }
 
-/// Whether a formula is about one behavior at a time and its future. [`asks`] has two forms of the others.
+/// Whether a formula is about one behavior at a time and its future. [`asks`] has three forms of the others.
 fn linear(formula: &spock_ir::Temporal) -> bool {
     use spock_ir::Temporal::{Branch, Probability};
     !matches!(formula, Branch(_) | Probability(..)) && !formula.contains_past()
@@ -1518,14 +1607,16 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
     let closed = matches!(answer, Answer::Closed(_));
     if let Some(said) = heard.as_ref().and_then(|heard| heard.proposal(closed)) {
         found["temporal"] = said;
-        // Lean needs the states for the past and for deadlines, and it looks for a behavior itself.
+        // Lean needs the states for these, and it looks for a behavior itself.
         let told = heard.as_ref().map(|heard| &heard.words[..]).unwrap_or_default();
-        if closed
-            && read.properties().iter().zip(told).any(|(property, word)| {
-                read.asks(*property).is_some() && matches!(word, Word::Holds | Word::Fails)
-            })
-        {
-            found["past"] = json!(true);
+        for (property, word) in read.properties().into_iter().zip(told) {
+            if let Some(asks) = read.asks(property)
+                && closed
+                && matches!(word, Word::Holds | Word::Fails)
+            {
+                let field = if asks == Asks::Branching { "branching" } else { "past" };
+                found[field] = json!(true);
+            }
         }
     }
     if let Some(all) = &attended {
@@ -1548,6 +1639,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
     if reply.attested.ranking.is_none() {
         judged(result, &read, heard.as_ref(), sent)?;
         recalled(result, &read, heard.as_ref(), sent)?;
+        forked(result, &read, heard.as_ref(), sent)?;
         fairly(result, &read, attended.as_deref(), sent)?;
         behaves(result, &read, heard.as_ref(), attended.as_deref(), sent)?;
     }
@@ -1604,6 +1696,7 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
     anyhow::ensure!(m.inductive.is_empty() || left("inductive"), "inductive scope drift");
     let judged = claimed.temporal.is_some()
         || claimed.past.is_some()
+        || claimed.branching.is_some()
         || claimed.fair.is_some()
         || claimed.behavior.is_some();
     anyhow::ensure!(
@@ -1790,6 +1883,8 @@ fn inventoried(result: &Disposition, expected: &[Expected<'_>]) -> bool {
     let decided = |entry: &Refinement| {
         (entry.standing == Standing::Selected || entry.standing == Standing::Fair && settled(entry))
             && match (result, failing) {
+                // The model is safe if a property of branching time fails, and so is each of them.
+                (Disposition::Refuted { branching: Some(_), .. }, None) => true,
                 (Disposition::Refuted { .. }, None) if entry.standing == Standing::Fair => true,
                 (Disposition::Refuted { .. }, None) => false,
                 (_, None) => true,
@@ -1823,8 +1918,9 @@ fn judged(
     let Some(temporal) = claimed.temporal else {
         // An older statement judges none, and says so.
         let silent = failing.is_none() && (omitted || model.properties().is_empty());
-        // [`recalled`] and [`behaves`] have the newer ones.
-        let newer = claimed.past.is_some() || claimed.behavior.is_some();
+        // [`recalled`], [`forked`] and [`behaves`] have the newer ones.
+        let newer =
+            claimed.past.is_some() || claimed.branching.is_some() || claimed.behavior.is_some();
         anyhow::ensure!(silent || newer, "property drift");
         return Ok(());
     };
@@ -1878,33 +1974,36 @@ fn judged(
     Ok(())
 }
 
-/// The same as [`judged`] for a conclusion that decides a property about the past or a deadline. What each entry asks is
-/// read from the engine's own model, and the result has to be one by a list of states.
-fn recalled(
+/// The same as [`judged`] for a conclusion that decides a property of a newer reader. What each entry asks is read from the
+/// engine's own model, and the result has to be one by a list of states. It decides one of branching time if `branching`,
+/// and else it has none that asks for that. Gives the entry that fails, if the conclusion is a refutation.
+fn newer<'a>(
     result: &Disposition,
     model: &Model,
     heard: Option<&Heard>,
-    sent: &str,
-) -> anyhow::Result<()> {
-    let Some(claimed) = result.claimed() else { return Ok(()) };
-    let Some(past) = claimed.past else { return Ok(()) };
-    anyhow::ensure!(past.request == sent, "stale temporal receipt");
+    entries: &'a [Recalled],
+    branching: bool,
+) -> anyhow::Result<Option<&'a Recalled>> {
     let finite = matches!(
         result,
         Disposition::VerifiedFull { engine: Engine::Finite, .. }
             | Disposition::VerifiedProjected { engine: Engine::Finite, .. }
             | Disposition::Refuted { engine: Engine::Finite, .. }
     );
-    anyhow::ensure!(finite, "a claim about the past that is not finite");
-    let Some(heard) = heard else { anyhow::bail!("property drift") };
-    let (entries, listed) = (&past.properties, model.properties());
+    let about = if branching { "branching time" } else { "the past" };
+    anyhow::ensure!(finite, "a claim about {about} that is not finite");
+    let (Some(claimed), Some(heard)) = (result.claimed(), heard) else {
+        anyhow::bail!("property drift")
+    };
+    let listed = model.properties();
     let same = entries.len() == listed.len()
         && entries.len() == heard.words.len()
         && entries.iter().zip(&listed).enumerate().all(|(i, (entry, property))| {
-            // The newer reader takes only what the older one has no meaning for.
+            // A newer reader takes only what the older ones have no meaning for.
             let read = match entry.asks {
                 Some(asks) => {
                     model.asks(*property) == Some(asks)
+                        && (branching || asks != Asks::Branching)
                         && matches!(entry.standing, Judging::Unsupported(_))
                 }
                 None => model.older(*property, &entry.standing, entry.open),
@@ -1912,15 +2011,18 @@ fn recalled(
             entry.index == i && entry.position == entries[0].position && read
         });
     let decided: Vec<&Recalled> = entries.iter().filter(|entry| !entry.open).collect();
-    anyhow::ensure!(same && decided.iter().any(|entry| entry.asks.is_some()), "property drift");
+    let own = |asks: Asks| (asks == Asks::Branching) == branching;
+    anyhow::ensure!(
+        same && decided.iter().any(|entry| entry.asks.is_some_and(own)),
+        "property drift"
+    );
     let open = decided.len() < entries.len();
-    // Lean reads neither of the two under a fairness, so there is none to leave out.
+    // Lean reads none of these under a fairness, so there is none to leave out.
     anyhow::ensure!(
         claimed.omits("properties") == open && model.program.model.fairness.is_empty(),
         "property scope drift"
     );
-    let Disposition::Refuted { states, failure, .. } = result else {
-        anyhow::ensure!(past.lasso.is_none(), "lasso drift");
+    let Disposition::Refuted { failure, .. } = result else {
         for entry in decided {
             anyhow::ensure!(
                 heard.words[entry.index] == Word::Holds,
@@ -1928,7 +2030,7 @@ fn recalled(
                 entry.index
             );
         }
-        return Ok(());
+        return Ok(None);
     };
     let [entry] = decided[..] else { anyhow::bail!("property drift") };
     let named = json!({"propertyFalse":{"position":entry.position,"index":entry.index}});
@@ -1938,10 +2040,61 @@ fn recalled(
         "engine disagrees: it does not find that property {} fails",
         entry.index
     );
-    let Some(lasso) = &past.lasso else { anyhow::bail!("lasso drift") };
-    let shaped = lasso.states.len() == *states
-        && lasso.back.is_none_or(|to| to.checked_add(1).is_some_and(|next| next < *states));
+    Ok(Some(entry))
+}
+
+/// What a conclusion says that decides a property about the past or a deadline.
+fn recalled(
+    result: &Disposition,
+    model: &Model,
+    heard: Option<&Heard>,
+    sent: &str,
+) -> anyhow::Result<()> {
+    let Some(past) = result.claimed().and_then(|claimed| claimed.past) else { return Ok(()) };
+    anyhow::ensure!(past.request == sent, "stale temporal receipt");
+    let failing = newer(result, model, heard, &past.properties, false)?;
+    let shaped = match (failing, &past.lasso, result) {
+        (None, None, _) => true,
+        (Some(_), Some(lasso), Disposition::Refuted { states, .. }) => {
+            lasso.states.len() == *states && lasso.closes()
+        }
+        _ => false,
+    };
     anyhow::ensure!(shaped, "lasso drift");
+    Ok(())
+}
+
+/// What a conclusion says that decides one of branching time. A failure is shown in the form that its formula has.
+fn forked(
+    result: &Disposition,
+    model: &Model,
+    heard: Option<&Heard>,
+    sent: &str,
+) -> anyhow::Result<()> {
+    let Some(all) = result.claimed().and_then(|claimed| claimed.branching) else { return Ok(()) };
+    anyhow::ensure!(all.request == sent, "stale temporal receipt");
+    let failing = newer(result, model, heard, &all.properties, true)?;
+    let operator = failing.and_then(|entry| {
+        let property = *model.properties().get(entry.index)?;
+        match &model.program.model.properties.get(property)?.formula {
+            spock_ir::Temporal::Branch(formula) => match &**formula {
+                BranchFormula::Paths(op, _) => Some(*op),
+                _ => None,
+            },
+            _ => None,
+        }
+    });
+    let shaped = match (failing, &all.failing) {
+        (None, None) | (Some(_), Some(Failing::Start(_))) => true,
+        (Some(_), Some(Failing::Path(states))) => {
+            !states.is_empty() && matches!(operator, Some(BranchOp::Always(None)))
+        }
+        (Some(_), Some(Failing::Run(lasso))) => {
+            lasso.closes() && matches!(operator, Some(BranchOp::Inevitably(None)))
+        }
+        _ => false,
+    };
+    anyhow::ensure!(shaped, "failure drift");
     Ok(())
 }
 
@@ -2191,6 +2344,10 @@ fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> 
             _,
         )
         | (_, Answer::Unknown | Answer::Large { safe: false }) => None,
+        // Unlike the others, one of branching time that fails says so of a safe model.
+        (Disposition::Refuted { branching: Some(_), .. }, Answer::Unsafe(_)) => {
+            Some("it found a violation")
+        }
         // [`judged`] and [`fairly`] compare these. That the states are safe says nothing against them.
         (Disposition::Refuted { .. }, _) if result.apart() => None,
         (
@@ -2489,6 +2646,7 @@ mod tests {
         let claim = |standings: Option<[Standing; 2]>| Disposition::VerifiedProjected {
             temporal: None,
             past: None,
+            branching: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -2549,6 +2707,7 @@ mod tests {
         let safe = |entries: Vec<Refinement>, scope| Disposition::VerifiedProjected {
             temporal: None,
             past: None,
+            branching: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -2562,6 +2721,7 @@ mod tests {
         let refuted = |entries: Vec<Refinement>, failure| Disposition::Refuted {
             temporal: None,
             past: None,
+            branching: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -2605,6 +2765,7 @@ mod tests {
         let silent = Disposition::VerifiedFull {
             temporal: None,
             past: None,
+            branching: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -2637,6 +2798,7 @@ mod tests {
         let full = |step_properties| Disposition::VerifiedFull {
             temporal: None,
             past: None,
+            branching: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -2649,6 +2811,7 @@ mod tests {
         let projected = |step_properties, omitted: &[&str]| Disposition::VerifiedProjected {
             temporal: None,
             past: None,
+            branching: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -2665,6 +2828,7 @@ mod tests {
         let refuted = |step_properties, omitted: &[&str], failure| Disposition::Refuted {
             temporal: None,
             past: None,
+            branching: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -2735,6 +2899,7 @@ model counter {{
         let safe = Disposition::VerifiedFull {
             temporal: None,
             past: None,
+            branching: None,
             fair: None,
             behavior: None,
             engine: Engine::Induction,
@@ -2824,6 +2989,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let full = Disposition::VerifiedFull {
             temporal: None,
             past: None,
+            branching: None,
             fair: None,
             behavior: None,
             engine: Engine::Finite,
@@ -2929,6 +3095,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             Disposition::VerifiedFull {
                 temporal: None,
                 past: None,
+                branching: None,
                 fair: None,
                 behavior: None,
                 engine: engine(),
@@ -2950,6 +3117,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             Disposition::VerifiedProjected {
                 temporal: None,
                 past: None,
+                branching: None,
                 fair: None,
                 behavior: None,
                 engine: engine(),
@@ -2964,6 +3132,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         let refuted = Disposition::Refuted {
             temporal: None,
             past: None,
+            branching: None,
             fair: None,
             behavior: None,
             engine: engine(),
@@ -2998,6 +3167,10 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         control("v11/controls/temporal/cases", model)
     }
 
+    fn branching(model: &str) -> Model {
+        control("v11_branch/controls/mixed", model)
+    }
+
     fn hear(model: &Model) -> Option<Heard> {
         listen(model, &model.coverable())
     }
@@ -3027,6 +3200,11 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             // A deadline is a formula of branching time there, and no loop comes with its failure.
             (at("spock/examples/lease_deadline", "two_changes"), vec![Holds], None),
             (at("spock/examples/lease_deadline", "one_change"), vec![Fails], None),
+            // The rest of branching time has a word too, but not an operator inside another, a bound or a fair path.
+            (at("spock/examples/recovery_routes", "can_wait_forever"), vec![Holds], None),
+            (at("spock/examples/recovery_routes", "recovery_not_inevitable"), vec![Fails], None),
+            (at("spock/examples/recovery_routes", "every_site_recoverable"), vec![Unknown], None),
+            (branching("one_open"), vec![Holds, Holds, Unknown], None),
             (judging("faulty"), vec![Unknown], None),
             // The engine shows only the way to a state that is enough.
             (judging("invariant_fails"), vec![Fails], None),
@@ -3313,6 +3491,192 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         assert!(forgotten(&good, &read, &holds).unwrap().starts_with("engine disagrees"));
     }
 
+    /// Why the binary withholds a conclusion about branching time.
+    fn unbranched(said: &serde_json::Value, read: &Model, heard: &Heard) -> Option<String> {
+        let result: Disposition = serde_json::from_value(said.clone()).unwrap();
+        judged(&result, read, Some(heard), "sent")
+            .and_then(|()| recalled(&result, read, Some(heard), "sent"))
+            .and_then(|()| forked(&result, read, Some(heard), "sent"))
+            .err()
+            .map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_formula_asks_of_branching_time_what_lean_reads_so() {
+        use BranchFormula::{And, Implies, Not, Or, Paths, State};
+        let state = || Box::new(State(spock_ir::FnId(0)));
+        let paths = |op| Paths(op, state());
+        let on = |op, p| Paths(op, Box::new(p));
+        let asked = |formula| asks(&spock_ir::Temporal::Branch(Box::new(formula)));
+        for op in [
+            BranchOp::Possibly(None),
+            BranchOp::Always(None),
+            BranchOp::Inevitably(None),
+            BranchOp::PotentiallyAlways,
+            BranchOp::PossiblyNext,
+        ] {
+            assert_eq!(asked(paths(op)), Some(Asks::Branching), "{op:?}");
+            assert_eq!(asked(Not(Box::new(paths(op)))), Some(Asks::Branching), "{op:?}");
+            assert_eq!(asked(on(op, And(state(), state()))), Some(Asks::Branching), "{op:?}");
+            for two in [And, Or, Implies] {
+                let both = two(Box::new(paths(op)), state());
+                assert_eq!(asked(both), Some(Asks::Branching), "{op:?}");
+            }
+            // Inside another one, also below a connective.
+            assert_eq!(asked(on(BranchOp::Always(None), paths(op))), None, "{op:?}");
+            let below = Not(Box::new(Or(state(), Box::new(paths(op)))));
+            assert_eq!(asked(on(op, below)), None, "{op:?}");
+        }
+        for op in [
+            BranchOp::Possibly(Some(1)),
+            BranchOp::Always(Some(1)),
+            BranchOp::Inevitably(Some(1)),
+            BranchOp::PossiblyFair(None),
+            BranchOp::PossiblyFair(Some(1)),
+        ] {
+            assert_eq!(asked(paths(op)), None, "{op:?}");
+            assert_eq!(asked(And(Box::new(paths(op)), state())), None, "{op:?}");
+        }
+        // A deadline is no property of branching time here, though the front end writes it as one.
+        let due = Implies(state(), Box::new(paths(BranchOp::Inevitably(Some(2)))));
+        assert_eq!(asked(on(BranchOp::Always(None), due)), Some(Asks::Within(2)));
+    }
+
+    #[test]
+    fn a_property_of_branching_time_holds_only_as_the_source_and_the_engine_have_it() {
+        let read = branching("all_three");
+        let heard = hear(&read).unwrap();
+        assert_eq!(heard.words, [Word::Holds; 3]);
+        let older = json!({"position":3,"index":0,"standing":"selected","asks":null,"open":false});
+        let newer = |index: usize, asks: &str| json!({"position":3,"index":index,"standing":{"unsupported":"temporal"},"asks":asks,"open":false});
+        let good = json!({"status":"verified-full","engine":"finite","semantics":"v1.1",
+            "branching":{"request":"sent","properties":[older, newer(1, "past"), newer(2, "branching")]}});
+        assert_eq!(unbranched(&good, &read, &heard), None);
+        for (at, why, value) in [
+            ("/engine", "a claim about branching time that is not finite", json!("induction")),
+            ("/branching/request", "stale temporal receipt", json!("another")),
+            ("/branching/properties", "property drift", json!([])),
+            ("/branching/properties/0/asks", "property drift", json!("branching")),
+            ("/branching/properties/1/asks", "property drift", json!("branching")),
+            ("/branching/properties/2/asks", "property drift", json!("past")),
+            ("/branching/properties/2/asks", "property drift", json!({"within":1})),
+            ("/branching/properties/2/asks", "property drift", json!(null)),
+            ("/branching/properties/2/standing", "property drift", json!("selected")),
+            ("/branching/properties/2/index", "property drift", json!(1)),
+            ("/branching/properties/2/open", "property drift", json!(true)),
+            ("/branching/properties/1/open", "property scope drift", json!(true)),
+        ] {
+            let mut bad = good.clone();
+            *bad.pointer_mut(at).unwrap() = value;
+            assert_eq!(unbranched(&bad, &read, &heard).as_deref(), Some(why), "{at}");
+        }
+        // What shows a failure has no place beside properties that hold.
+        let mut shown = good.clone();
+        shown["branching"]["failing"] = json!({"start":{}});
+        assert_eq!(unbranched(&shown, &read, &heard).as_deref(), Some("failure drift"));
+        // The claim about the past is another one. It leaves the third property open and has no word for it.
+        let mut past = good.clone();
+        past["past"] = past["branching"].take();
+        past.as_object_mut().unwrap().remove("branching");
+        assert_eq!(unbranched(&past, &read, &heard).as_deref(), Some("property drift"));
+        past["past"]["properties"][2]["open"] = json!(true);
+        past["status"] = json!("verified-projected");
+        past["scope"] = json!({"omitted":[["properties",3]],"constraints":[],"pending":[]});
+        assert_eq!(unbranched(&past, &read, &heard).as_deref(), Some("property drift"));
+        past["past"]["properties"][2]["asks"] = json!(null);
+        assert_eq!(unbranched(&past, &read, &heard), None);
+        for word in [Word::Fails, Word::Unclosed, Word::Unknown] {
+            let other = Heard { words: vec![Word::Holds, Word::Holds, word], lasso: None };
+            let why = unbranched(&good, &read, &other).unwrap();
+            assert!(why.starts_with("engine disagrees"), "{word:?}: {why}");
+        }
+    }
+
+    #[test]
+    fn a_failure_of_branching_time_is_shown_as_its_formula_has_it() {
+        let (start, path) = (json!({"start":{}}), json!({"path":[{},{}]}));
+        let run = json!({"run":{"states":[{},{}],"back":0}});
+        let plain = |model: &str| control("v11_branch/controls/plain", model);
+        for (read, position, right) in [
+            (plain("not_possible"), 5, vec![&start]),
+            (plain("not_always"), 5, vec![&start, &path]),
+            (plain("not_inevitable"), 5, vec![&start, &run]),
+            (plain("not_both"), 5, vec![&start]),
+        ] {
+            let name = read.program.model.name.clone();
+            let heard = hear(&read).unwrap();
+            assert_eq!(heard.words, [Word::Fails], "{name}");
+            let said = |failing: &serde_json::Value| {
+                json!({"status":"refuted","engine":"finite","semantics":"v1.1","states":4,
+                    "scope":{"omitted":[["expect",6]],"constraints":[],"pending":[]},
+                    "failure":{"propertyFalse":{"position":position,"index":0}},
+                    "branching":{"request":"sent","failing":failing,"properties":[{"position":position,"index":0,
+                        "standing":{"unsupported":"temporal"},"asks":"branching","open":false}]}})
+            };
+            for failing in [&start, &path, &run] {
+                let expected = (!right.contains(&failing)).then_some("failure drift");
+                let why = unbranched(&said(failing), &read, &heard);
+                assert_eq!(why.as_deref(), expected, "{name}: {failing}");
+            }
+            for bad in [
+                json!(null),
+                json!({"path":[]}),
+                json!({"run":{"states":[],"back":null}}),
+                json!({"run":{"states":[{},{}],"back":1}}),
+                json!({"run":{"states":[{},{}],"back":usize::MAX}}),
+            ] {
+                let why = unbranched(&said(&bad), &read, &heard);
+                assert_eq!(why.as_deref(), Some("failure drift"), "{name}: {bad}");
+            }
+            let good = said(&start);
+            // Every refinement holds beside it, so no other part of the failure is about one.
+            let result: Disposition = serde_json::from_value(good.clone()).unwrap();
+            assert!(inventoried(&result, &[]), "{name}");
+            let safe = Answer::Closed(json!({}));
+            assert_eq!(contradiction(&result, &safe), None, "{name}");
+            let bad = Answer::Unsafe(json!([]));
+            assert_eq!(contradiction(&result, &bad), Some("it found a violation"), "{name}");
+            for (at, why, value) in [
+                ("/failure/propertyFalse/index", "property drift", json!(1)),
+                ("/failure", "property drift", json!("deadlock")),
+                ("/branching/properties/0/open", "property drift", json!(true)),
+                ("/scope/omitted", "property scope drift", json!([["properties", 5]])),
+            ] {
+                let mut bad = good.clone();
+                *bad.pointer_mut(at).unwrap() = value;
+                assert_eq!(unbranched(&bad, &read, &heard).as_deref(), Some(why), "{name}: {at}");
+            }
+            let holds = Heard { words: vec![Word::Holds], lasso: None };
+            assert!(unbranched(&good, &read, &holds).unwrap().starts_with("engine disagrees"));
+        }
+        assert!(serde_json::from_value::<Failing>(json!({"start":{},"path":[{}]})).is_err());
+    }
+
+    /// Unlike every other refutation of a property, one of branching time says that each refinement holds.
+    #[test]
+    fn a_failure_of_branching_time_decides_every_refinement() {
+        let entry = |open: bool| {
+            json!({"position":4,"index":0,"spec":["main"],"map":["State","as_main"],
+                "standing":"selected","open":open})
+        };
+        let said = |part: &str, open: bool| {
+            let mut said = json!({"status":"refuted","engine":"finite","semantics":"v1.1","states":2,
+                "scope":{"omitted":[],"constraints":[],"pending":[]},
+                "failure":{"propertyFalse":{"position":3,"index":0}},"refinements":[entry(open)]});
+            if open {
+                said["scope"]["omitted"] = json!([["refines", 4]]);
+                said["scope"]["pending"] = json!([[4, ["main"], ["State", "as_main"]]]);
+            }
+            said[part] = json!({"request":"sent","properties":[]});
+            serde_json::from_value::<Disposition>(said).unwrap()
+        };
+        let expected = || [Expected { spec: "main", map: "State::as_main", fair: false }];
+        for (part, decided) in [("branching", true), ("temporal", false), ("past", false)] {
+            assert_eq!(inventoried(&said(part, false), &expected()), decided, "{part}");
+            assert_eq!(inventoried(&said(part, true), &expected()), !decided, "{part}");
+        }
+    }
+
     #[test]
     fn a_claim_about_some_properties_leaves_the_setting_open() {
         let read = judging("twice");
@@ -3561,6 +3925,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 "TemporalStatementV11.Claim",
             ),
             (full, vec![("past", temporal.clone())], "PastStatementV11.Claim"),
+            (full, vec![("branching", temporal.clone())], "BranchStatementV11.Claim"),
             (
                 full,
                 vec![("refinements", json!([])), ("temporal", temporal), ("fair", fair)],
@@ -3614,11 +3979,12 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     }
 
     const STEPS: &str = "step_properties";
-    const PARTS: [&str; 12] = [
+    const PARTS: [&str; 13] = [
         STEPS,
         "refinements",
         "temporal",
         "past",
+        "branching",
         "fair",
         "behavior",
         "handlers",
@@ -3635,12 +4001,13 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
 
     /// The parts of a conclusion by each statement about states, written out apart from the table that is tested: any
     /// one of the lists in the middle, with whatever there is of the last one. Nothing else is a conclusion.
-    const ACCEPTED: [Row; 12] = [
+    const ACCEPTED: [Row; 13] = [
         ("SourceStatementV11.Claim", &[&[]], &[]),
         ("StepStatementV11.Claim", &[&[STEPS]], &[]),
         ("RefineStatementV11.Claim", &[&["refinements"]], &[STEPS]),
         ("TemporalStatementV11.Claim", &[&["temporal"]], &[STEPS, "refinements"]),
         ("PastStatementV11.Claim", &[&["past"]], &[STEPS, "refinements"]),
+        ("BranchStatementV11.Claim", &[&["branching"]], &[STEPS, "refinements"]),
         ("FairRefineStatementV11.Claim", &[&["fair", "refinements"]], &[STEPS, "temporal"]),
         ("BehaviorStatementV11.Claim", &[&["behavior"]], &[STEPS, "refinements"]),
         (
@@ -3666,7 +4033,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         match name {
             STEPS => json!({"position":5,"names":["State::rises"]}),
             "refinements" | "handlers" => json!([]),
-            "temporal" | "past" => json!({"request":"sent","properties":[]}),
+            "temporal" | "past" | "branching" => json!({"request":"sent","properties":[]}),
             "fair" => json!({"request":"sent","requests":[],"fairness":[],"vacant":[]}),
             "behavior" => {
                 json!({"request":"sent","properties":[],"requests":[],"fairness":[],"vacant":[],"views":[]})
@@ -3751,6 +4118,12 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             &["fair", "refinements", "past"],
             &["past", "handlers"],
             &["past", "imports"],
+            &["branching", "temporal"],
+            &["branching", "past"],
+            &["branching", "behavior"],
+            &["fair", "refinements", "branching"],
+            &["branching", "handlers"],
+            &["branching", "imports"],
             &["fair", "refinements", "behavior", "imports"],
             &["symmetry", "ranking"],
             &["symmetry", "handlers"],
@@ -3797,6 +4170,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                     Part::Refinements => "refinements",
                     Part::Temporal => "temporal",
                     Part::Past => "past",
+                    Part::Branching => "branching",
                     Part::Fair => "fair",
                     Part::Behavior => "behavior",
                     Part::Handlers => "handlers",

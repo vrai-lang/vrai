@@ -5,7 +5,7 @@ ones, beside those checks and through their reader, evaluator and audit: `possib
 `potentially_always` and `possibly_next` over a formula about one state, and Boolean combinations of those.
 
 **The results are finite proofs over enumerated states.** Each proof lists every state that the model reaches, and the kernel checks
-that list. The CLI does not read these properties yet, so nothing here counts as automatic coverage.
+that list. [The CLI](../cli/README.md) gives the same claims from a source alone, under `branching`.
 
 ## Meaning
 
@@ -81,7 +81,6 @@ outcome, and the 3 of [`mixed.spock`](controls/mixed.spock). There one claim has
 
 ## What is missing
 
-- The CLI.
 - An operator inside another one, `within(k)` around one, and `possibly_fair`. `Branch.At` says what nesting means, but the reader
   turns it away.
 - These properties under a constraint or a symmetry, which the engine refuses as well. Under a fairness the engine has
