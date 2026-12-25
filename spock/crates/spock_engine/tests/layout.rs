@@ -4,7 +4,7 @@
 //! outside its types: after the constraints, which decide whether it counts. Every count
 //! and trace here is by hand.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Report, Value};
 use spock_ir::{Program, TypeId};

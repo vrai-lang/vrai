@@ -3,7 +3,7 @@
 //! to the schema shows up here as a diff to review. `seconds` is zeroed.
 //!
 //! To rewrite the files after an intended change:
-//! `cargo test -p spock-cli --test trace_golden -- --ignored bless`.
+//! `cargo test -p spock-cli --test it trace_golden::bless -- --ignored`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

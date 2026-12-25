@@ -1,5 +1,5 @@
 //! Baseline for experimental whole-action refusal goals (#418).
-mod common;
+use crate::common;
 
 use std::collections::HashSet;
 

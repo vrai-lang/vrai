@@ -413,6 +413,21 @@ Run `just exercise BINARY DUMP` with absolute paths to that binary and
 `surface_ast_dump` for the controls. Only the controls use the dump helper.
 The CLI parses files directly.
 
+## Smoke on main
+
+`.github/workflows/f0-smoke.yml` runs after a push to main that changes the front end, the Rust workspace or a
+toolchain. It never runs for a pull request and no rule requires it. It builds the binary and runs `just smoke`
+(`smoke.py`):
+
+- `fair_refine/cases.spock arrives` is Full, with its one fair request closed.
+- `wrong_step` of the same file, whose map is wrong, is refuted at a step.
+- `controls/ring.spock three_steps` has an induction over its step properties and its `refines`, and is Full.
+  Without `maps=` or without `edges=` it is not.
+- `spock/specs/barriers.spock six`, with its row of `symbolic.tsv` and the compiled writer, is Full. With a hint
+  that lost a conjunct it is unverified.
+
+It checks the path, not the breadth. `just exercise` is the full attack.
+
 ## Controls
 
 * **Engine.** Both models of `escrow_ghost` return
@@ -628,7 +643,8 @@ The ledger has 225 outcomes. The other 38 have no conclusion here:
   loading it in pieces, which the CLI does not do.
 * `barriers::six` and `binary_search::five_values` have a symbolic proof, but Lean interpreted the
   writer of the certificate then, which ran out of its 1,800 CPU seconds. It is compiled now, and
-  `barriers::six` is verified-full, as described [below](#symbolic-proofs-1). `binary_search::five_values` was not run again.
+  `barriers::six` is verified-full, as described [below](#symbolic-proofs-1), and [smoke.py](smoke.py) checks it on main.
+  `binary_search::five_values` was not run again.
 
 The unverified identities comprise 72 state limits, 23 unsupported sources, 7
 engine refusals, 2 resource limits and 3 timeouts. Two of these are those above. Another run on a

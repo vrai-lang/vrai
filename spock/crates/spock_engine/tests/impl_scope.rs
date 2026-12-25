@@ -1,6 +1,6 @@
 //! Concrete impl patterns refer to aliases in the declaration, even on a cache miss
 //! nested in a different generic impl.
-mod common;
+use crate::common;
 
 use common::{check_both, load};
 use spock_engine::{Outcome, Value};

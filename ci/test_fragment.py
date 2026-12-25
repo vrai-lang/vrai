@@ -22,7 +22,7 @@ class FragmentGate(unittest.TestCase):
     def required(self, result: str | None, checked: str = HEAD, other: str = "skipped",
                  cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
                  queue: str | None = None, event: str = "merge_group",
-                 perf: str | None = None, hit: bool = False) -> bool:
+                 perf: str | None = None, hit: bool = False, memo: str | None = None) -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
@@ -46,6 +46,8 @@ class FragmentGate(unittest.TestCase):
             needs["changes"]["outputs"]["spock-perf"] = "true"
             if perf:
                 needs["spock-perf"] = {"result": perf}
+        if memo is not None:
+            needs["changes"]["outputs"]["fragment-hit"] = memo
         if result:
             needs["fragment"] = {"result": result, "outputs": {"checked": checked}}
         completed = subprocess.run(
@@ -104,6 +106,16 @@ class FragmentGate(unittest.TestCase):
         for result in (None, "skipped", "pending", "in_progress", "failure", "cancelled"):
             with self.subTest(result=result):
                 self.assertFalse(self.required(result, event="push", queue="success"))
+
+    def test_main_push_may_skip_the_fragment_only_on_a_memo_hit(self):
+        self.assertTrue(self.required("skipped", event="push", queue="success", memo="true"))
+        for memo in (None, "", "false", "unknown"):
+            with self.subTest(memo=memo):
+                self.assertFalse(self.required("skipped", event="push", queue="success", memo=memo))
+        for result in (None, "failure", "cancelled"):
+            with self.subTest(result=result):
+                self.assertFalse(self.required(result, event="push", queue="success", memo="true"))
+        self.assertFalse(self.required("success", OTHER, event="push", queue="success", memo="true"))
 
     def test_fragment_may_skip_on_pull_request_and_merge_group(self):
         self.assertTrue(self.required("skipped", event="pull_request"))
@@ -169,6 +181,27 @@ class FragmentBuild(unittest.TestCase):
         for path in ('"formal/**"', '".github/actions/pipeline-build/**"',
                      '".github/workflows/lean-queue.yml"', '".github/workflows/gate.yml"'):
             self.assertIn(path, paths)
+
+    def test_fragment_builds_on_main_pushes_unless_its_inputs_passed(self):
+        gate = Path(".github/workflows/gate.yml").read_text()
+        job = gate.split("\n  fragment:\n")[1].split("\n\n", 1)[0]
+        self.assertIn("if: github.event_name == 'push' && needs.changes.outputs.fragment-hit != 'true'\n", job)
+        # Pull requests and merge groups never look the fragment up.
+        lookup = gate.split("        id: fragment-memo\n")[1].split("      - name:", 1)[0]
+        self.assertIn("if: github.event_name == 'push'\n", lookup)
+        self.assertIn("run: python3 ci/memo.py lookup --suite fragment\n", lookup)
+        for output in ("fragment-hit", "fragment-key"):
+            self.assertIn(f"{output}: ${{{{ steps.fragment-memo.outputs.{output} }}}}", gate)
+        # Only a build that passed on this run's own commit records the key.
+        remember = gate.split("\n  remember:\n")[1].split("\n  scan-logs:", 1)[0]
+        self.assertRegex(remember, r"needs: \[.*\bfragment\b.*\]")
+        self.assertIn(
+            "      - if: needs.fragment.result == 'success' && needs.fragment.outputs.checked == github.sha\n"
+            "        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2\n"
+            "        with:\n"
+            "          name: memo-fragment-${{ needs.changes.outputs.fragment-key }}\n", remember)
+        # The nightly build stays unconditional.
+        self.assertNotIn("memo.py", Path(".github/workflows/fragment.yml").read_text())
 
     def test_a_newer_main_push_does_not_cancel_an_older_run(self):
         gate = Path(".github/workflows/gate.yml").read_text()

@@ -2,7 +2,7 @@
 //! step of each action of `next`, and the actions no reachable state takes. The answers must
 //! preserve ordinary model-check outcomes, including budget and constraint boundaries.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Coverage, Options, Outcome, Report, cover_actions};
 use spock_ir::{Program, Seen};

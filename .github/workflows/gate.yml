@@ -1,7 +1,8 @@
 # Pull requests into main, merge groups and pushes to main run this workflow. Its last job,
 # `required`, is the one status check the main ruleset requires. It calls each suite as a
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
-# copy). The cold `fragment` build runs unconditionally on every push to main (and nightly).
+# copy). The cold `fragment` build runs on every push to main whose inputs
+# (ci/fragment_inputs.py) have not already passed it, and nightly regardless.
 # Other suites may skip for paths or memo hits. A failed suite always blocks
 # the merge. A change to this file runs every suite except the formal-only freeze.
 #
@@ -50,6 +51,8 @@ jobs:
       actions: read
     outputs:
       diffo: ${{ steps.filter.outputs.diffo }}
+      fragment-hit: ${{ steps.fragment-memo.outputs.fragment-hit }}
+      fragment-key: ${{ steps.fragment-memo.outputs.fragment-key }}
       discipline: ${{ steps.filter.outputs.discipline }}
       invocation-cover: ${{ steps.pathspecs.outputs.invocation-cover }}
       lean: ${{ steps.filter.outputs.lean }}
@@ -237,6 +240,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite lean --suite lean-queue --suite parser-roundtrip --suite review --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts --filters .github/workflows/gate.yml
+      # Only pushes to main run the fragment build, so only they look it up.
+      - name: fragment inputs already passed (ci/memo.py)
+        id: fragment-memo
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/memo.py lookup --suite fragment
       - name: Check suite input filters
         run: python3 ci/filters_check.py
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
@@ -590,12 +600,14 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
-  # Cold experimental fragment build: runs unconditionally on every push to main (plus
-  # nightly schedule + workflow_dispatch in fragment.yml), avoiding 18-21m cold Lean builds
-  # on pull_request and merge_group with zero risk of a stale path filter missing an input.
+  # Cold experimental fragment build: on pushes to main, never on pull requests or merge groups,
+  # which avoids 18-21m cold Lean builds there. It is skipped only when the inputs that
+  # ci/fragment_inputs.py defines (not a path filter) already passed it on main. A failed or
+  # cancelled build records nothing, so later pushes keep building. The nightly schedule and
+  # workflow_dispatch in fragment.yml always build.
   fragment:
     needs: changes
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && needs.changes.outputs.fragment-hit != 'true'
     # The scan reads job logs and the build pulls the pinned GHCR image.
     permissions:
       contents: read
@@ -614,7 +626,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
-      - name: Verify exact fragment build on main pushes and all suite results
+      - name: Verify exact or memoized fragment build on main pushes and all suite results
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_NO_REPLACE_OBJECTS: "1"
@@ -628,7 +640,8 @@ jobs:
           echo "$NEEDS" | jq -e --arg head "$EXPECTED" --arg event "$EVENT" '
             ($head | test("^[0-9a-f]{40}$")) and
             (($event != "push" and (.fragment.result == "skipped" or (.fragment.result == "success" and .fragment.outputs.checked == $head))) or
-              (.fragment.result == "success" and .fragment.outputs.checked == $head)) and
+              (.fragment.result == "success" and .fragment.outputs.checked == $head) or
+              ($event == "push" and .changes.outputs["fragment-hit"] == "true" and .fragment.result == "skipped")) and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and
             .changes.result == "success" and
@@ -647,7 +660,7 @@ jobs:
   # (ci/memo.py). Not a need of `required`: a failed upload costs a rerun, never a merge.
   remember:
     if: always() && needs.changes.result == 'success'
-    needs: [changes, diffo, discipline, lean, lean-queue, parser-roundtrip, review, spock-rust-tests, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
+    needs: [changes, diffo, discipline, fragment, lean, lean-queue, parser-roundtrip, review, spock-rust-tests, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
@@ -662,6 +675,12 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-discipline-${{ needs.changes.outputs.discipline-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.fragment.result == 'success' && needs.fragment.outputs.checked == github.sha
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: memo-fragment-${{ needs.changes.outputs.fragment-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.lean.result == 'success'

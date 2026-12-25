@@ -6,7 +6,9 @@ files of the checked-out commit it reads (path, mode, blob hash from `git ls-tre
 `--filters gate.yml`, a suite that has a path filter there reads exactly the files its filter
 matches: the gate already trusts those lists to skip a suite, ci/filters_check.py checks them,
 and the suite's workflow and gate.yml are in every list. A suite without a filter (pipeline,
-lean-full) reads every file except the excluded paths. A passing run records the key as an Actions artifact named `memo-<suite>-<key>`; a later
+lean-full) reads every file except the excluded paths. The `fragment` suite is the exception: its
+key is the hash ci/fragment_inputs.py defines, and only markers from runs on main count.
+A passing run records the key as an Actions artifact named `memo-<suite>-<key>`; a later
 run with the same key finds it through the REST API and skips the suite.
 
 Sound up to its declared inputs: a check is skipped only when every file it can read from the
@@ -94,6 +96,11 @@ def tree_entries(suite, prefixes, patterns=None):
 
 
 def suite_key(suite, extra_excludes, filters=None):
+    if suite == "fragment":
+        # The one definition of what the fragment build reads; excludes and filters do not apply.
+        # Imported here: other suites run memo.py without its siblings.
+        import fragment_inputs
+        return fragment_inputs.inputs("HEAD")[0]
     patterns = (filters or {}).get(suite)
     prefixes = tuple(p.rstrip("/") for p in DEFAULT_EXCLUDED + tuple(extra_excludes))
     h = hashlib.sha256()
@@ -136,6 +143,9 @@ def recorded_by(name):
             continue
         if run.get("head_repository_id") != run.get("repository_id"):
             continue  # a fork's run: untrusted
+        # A lane branch runs its own copy of the workflows: only main may skip the fragment.
+        if name.startswith("memo-fragment-") and run.get("head_branch") != "main":
+            continue
         return run
     return None
 

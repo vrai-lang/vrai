@@ -1,7 +1,7 @@
 //! Regression test for P1-T: a single state or small frontier emitting > 2^20 new successors
 //! must grow the seen set between flushed batches instead of panicking with "the seen set is full".
 
-mod common;
+use crate::common;
 
 use spock_engine::{Options, Outcome, check};
 

@@ -1,13 +1,16 @@
 # Absolute paths: `build` and `out` are directories to create, `lean` is stock Lean 4.37.0,
 # `dump` is surface_ast_dump.
 
+# RECEIPTS=lane or off says whether receipts and cached modules are reused (receipts.py). Reuse is feedback and
+# no evidence for a merge. It is the default outside CI.
+
 # Run targets or control suites of this directory on GitHub's runners, for the head of a pushed
 # branch. `run` holds `all`, `suites`, file::model names, suite names or mutants:file::model.
 # With `sha`, the run fails unless that full commit is the head of the branch.
 hosted ref run="all" sha="":
     gh workflow run f0-proofs.yml --ref {{quote(ref)}} -f run={{quote(run)}} -f sha={{quote(sha)}}
 
-# Compile this lane's modules and everything they import, warnings as errors.
+# Compile this lane's modules and everything they import, warnings as errors, through the shared cache.
 build build lean:
     python3 -B build.py "{{build}}" "{{lean}}"
 
@@ -47,8 +50,12 @@ refines build out lean dump writer:
 mutants build out lean dump writer *models:
     python3 -B mutants.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
 
+# Controls of the receipts: a changed certificate, checker or compiler must miss, and a damaged one must fail.
+receipts:
+    python3 -B -m unittest -v test_receipts.py
+
 # Prove and audit every model of targets.tsv, one after the other. Writes OUT/results.tsv.
-# JOBS=n checks n pieces of a model at a time.
+# JOBS=n checks n pieces of a model at a time, or as many as fit in memory at the cap (slots.py).
 prove build out lean dump writer:
     python3 -B prove.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
 

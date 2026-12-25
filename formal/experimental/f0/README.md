@@ -70,9 +70,14 @@ cold builds of shared F0 Lean layers across worktrees without weakening integrit
   or the CLI's own module list, lacks a module that one of its members imports.
 * `just cache-build <out> [layer] [workers] [--extra Mod=Path ...]` stages a fresh
   output directory, reuses cached `.olean` files keyed by
-  `(lean_sha256, flags, module, source_sha256, transitive dep keys)` from
+  `(toolchain digest, flags, module, source_sha256, input files, transitive dep keys)` from
   `$VRAI_F0_OLEAN_CACHE` (default `~/.cache/vrai-f0-olean`), builds uncached modules
   in parallel topological order, and writes `SHA256SUMS` + `seal.json`.
+  The toolchain digest covers the launcher, its shared libraries and every module of the toolchain,
+  because `bin/lean` alone does not change when the kernel does.
+* Lean does not check an imported `.olean` again, so an entry is worth what its writer is worth. A reused
+  entry is intact and is no evidence for a merge; `--no-cache` reuses none. See
+  [the receipts](frontend/v11_sym/README.md#receipts).
 * `just cache-build-guarded <out> <lane_lean.py> [layer] [workers]` runs every
   cache-miss Lean compilation through `lane_lean.py` while still reusing and
   populating verified `.olean` entries.

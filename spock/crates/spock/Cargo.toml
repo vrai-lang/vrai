@@ -9,6 +9,8 @@ keywords = ["model-checking", "tla", "formal-methods", "verification", "specific
 categories = ["development-tools", "command-line-utilities"]
 license.workspace = true
 repository.workspace = true
+# tests/it.rs holds the integration tests; the other programs are listed below.
+autotests = false
 
 [lib]
 name = "spock_cli"
@@ -72,3 +74,42 @@ wasmtime-wasi-http = "29"
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "certified_strict"
+path = "tests/certified_strict.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "check"
+path = "tests/check.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "check_one_memory"
+path = "tests/check_one_memory.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "compat_profile"
+path = "tests/compat_profile.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "diagnostics"
+path = "tests/diagnostics.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "history"
+path = "tests/history.rs"
+
+# Its own program: tests a feature.
+[[test]]
+name = "source_certificate"
+path = "tests/source_certificate.rs"

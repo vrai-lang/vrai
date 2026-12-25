@@ -1,6 +1,6 @@
 //! Compare an independent finite-walk oracle with source lowered and run on both CPUs.
 //! State 3 is outside the plant: a fairness action can be enabled without Next taking it.
-mod common;
+use crate::common;
 
 use spock_engine::{Backend, Ending, Options, Outcome, Value, WitnessKind, check_on};
 use std::collections::VecDeque;

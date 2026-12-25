@@ -2,26 +2,52 @@
 # lanes and reviewers need not run them on a developer machine. Not a gate: gate.yml does not call
 # it, the main ruleset does not require it, so it never blocks a merge.
 #
+# A push to main that changes the proofs or what they build from runs every target and every control
+# suite (`all suites`). Each such run has its own concurrency group, so a later push does not cancel it.
 # Run it by hand for the head of a pushed branch:
 #   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages controls"
+# `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml).
 # `run` holds `all` (every target of targets.tsv), `suites` (every control suite), file::model names
 # of targets.tsv or open.tsv, suite names, or mutants:file::model. `sha` makes the run fail unless
-# that commit is the head.
+# that commit is the head. The suites `progress` and `progress_controls` are those of frontend/v11_progress:
+# the eventualities of coffee_can under its fairness, and the changed sources that must be refused.
 #
 # One job builds the library, the certificate writer and surface_ast_dump. Then one job proves each
 # target or runs each suite. A target whose kernel work in results.tsv is heavy is cut into jobs
 # (hosted.py): the certificate, the shares of its pieces, and the assembly with its audit. At most 30
 # jobs of a run are active at once, which leaves half of the account's concurrent jobs to Gate, so
-# start one large run at a time. Nothing here reads or writes an Actions cache: every run compiles
+# start one large run at a time. A push run holds at most 8 (6 targets or suites and 2 stages of the
+# heavy targets), so that it does not starve Gate. Nothing here reads or writes an Actions cache: every run compiles
 # every proof from source. Each job's logs, stage times and audit output are in its artifact, and the
 # run's summary holds every result to results.tsv.
 name: Experimental f0 proofs
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/f0-proofs.yml
+      - .github/actions/f0-lean/**
+      - .github/actions/lean/**
+      # The Lean sources: the roots of frontend/v11/build.py.
+      - formal/experimental/f0/**
+      - formal/experimental/semantics/**
+      - formal/experimental/scope/**
+      - formal/experimental/f0029/**
+      - formal/Surface/**
+      # surface_ast_dump and the models that it reads.
+      - spock/.cargo/**
+      - spock/Cargo.toml
+      - spock/Cargo.lock
+      - spock/crates/spock_ir/**
+      - spock/crates/spock_syntax/**
+      - spock/crates/spock_types/**
+      - spock/examples/**
+      - spock/specs/**
   workflow_dispatch:
     inputs:
       run:
-        description: "all, suites, file::model, a suite, or mutants:file::model; space separated"
+        description: "all, suites, file::model, a suite, mutants:file::model (space separated), or baseline"
         type: string
         default: all
       sha:
@@ -45,10 +71,21 @@ permissions:
   contents: read
 
 env:
-  RUN: ${{ inputs.run }}
+  RUN: ${{ github.event_name == 'push' && 'all suites' || inputs.run }}
 
 jobs:
+  # `baseline`, or `baseline file::model ...` for a trial. None of the jobs of the proofs runs then.
+  baseline:
+    if: inputs.run == 'baseline' || startsWith(inputs.run, 'baseline ')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/f0-baseline.yml
+    with:
+      run: ${{ inputs.run }}
+      sha: ${{ inputs.sha }}
+
   build:
+    if: inputs.run != 'baseline' && !startsWith(inputs.run, 'baseline ')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -119,7 +156,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 7
+      max-parallel: ${{ github.event_name == 'push' && 2 || 7 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.split) }}
     steps:
@@ -149,7 +186,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 23
+      max-parallel: ${{ github.event_name == 'push' && 6 || 23 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.proofs) }}
     steps:
@@ -169,7 +206,8 @@ jobs:
         env:
           NAME: ${{ matrix.name }}
           MODELS: ${{ matrix.models }}
-          # A suite runs up to four proofs at once itself.
+          # A suite runs up to four proofs at once itself. slots.py lets their Lean processes run only as
+          # far as their memory caps fit in the runner.
           JOBS: "1"
         run: |
           read -ra models <<< "$MODELS"
@@ -200,7 +238,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 7
+      max-parallel: ${{ github.event_name == 'push' && 2 || 7 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.pieces) }}
     steps:
@@ -237,7 +275,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 7
+      max-parallel: ${{ github.event_name == 'push' && 2 || 7 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.split) }}
     steps:
@@ -302,7 +340,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [build, prepare, prove, pieces, assemble, summary]
+    needs: [baseline, build, prepare, prove, pieces, assemble, summary]
     permissions:
       actions: read
       contents: read

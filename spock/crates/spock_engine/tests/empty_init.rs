@@ -1,5 +1,5 @@
 //! An explicit check needs an initial state inside the search constraints (F0018).
-mod common;
+use crate::common;
 
 use spock_engine::{
     Backend, ErrorKind, Options, Outcome, Report, Seed, check_on, cover_actions, seed,
