@@ -1,12 +1,12 @@
 import Fair
-import Progress
+import ProgressBind
 
 /-!
 # Without fairness both eventualities are false
 
 A control. `controls.py` changes only the fairness of `coffee_can`, so that no clause makes a can of two white beans
 move. The states and the steps are as safe as before, and `Proof` says so. The can stutters forever, that is a fair
-behavior, and neither property holds. So there is no clause, invariant and rank to find.
+behavior, and neither property holds. So there is no clause, invariant and rank to find, and no `Full` claim.
 -/
 
 set_option Elab.async false
@@ -40,8 +40,10 @@ theorem unfair : ∃ raw, BoundC graph model scope (startAt context raw) ∧
     ((startAt context raw).base.Behaves fun _ => two) ∧ (fairness.Fair fun _ => two) ∧
     (∀ j ∈ eventualities, ¬ j.Sat fun _ => two) ∧
     (∀ j ∈ eventualities, ¬ Holds (startAt context raw).base fairness j) ∧
-    ∀ Q : V → Prop, ¬ Q two → ¬ ∃ k I rank, (∀ v ∈ (startAt context raw).base.starts, I v) ∧
-      Ranked (startAt context raw).base fairness k I Q rank := by
+    (∀ Q : V → Prop, ¬ Q two → ¬ ∃ k I rank, (∀ v ∈ (startAt context raw).base.starts, I v) ∧
+      Ranked (startAt context raw).base fairness k I Q rank) ∧
+    (∀ scope ks ps rs pending asked fs, ¬ ProgressStatementV11.Claim graph model scope ks ps rs pending asked fs) ∧
+    ∀ ks ps rs pending asked out, ¬ TemporalStatementV11.Claim graph model .Full ks ps rs pending asked out := by
   obtain ⟨raw, ran, _, bound, _, _⟩ := covers hint around same_scope starts steps
   have start := start_of two_starts ran
   have behaves : (startAt context raw).base.Behaves fun _ => two := ⟨start, fun _ => .inl rfl⟩
@@ -67,5 +69,7 @@ theorem unfair : ∃ raw, BoundC graph model scope (startAt context raw) ∧
         (.implies (.not (.atom 4)) (.eventually (.atom 8))) from rfl] at s
       obtain ⟨_, _, h⟩ := s.1 even
       cases not_black.symm.trans h
+  have first : eventualities[0] ∈ eventualities := List.getElem_mem _
+  obtain ⟨never, open_⟩ := withheld bound asked_ok first behaves fair (fails _ first)
   exact ⟨raw, bound, asked_ok, behaves, fair, fails, fun j m h => fails j m (h.sat _ behaves fair),
-    fun Q no => refused (idle_refutes disabled start no)⟩
+    fun Q no => refused (idle_refutes disabled start no), never, open_ (Nat.le_refl 2)⟩

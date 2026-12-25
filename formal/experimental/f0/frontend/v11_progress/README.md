@@ -3,7 +3,10 @@
 A rule that proves `eventually` from a fairness clause, an invariant and a rank, without listing a state. It is applied to
 both properties of `spock/specs/coffee_can.spock`, for its models of 100, 1,000 and 3,000 beans.
 
-**This earns no CLI credit.** `cli/` does not use it, no ledger counts it, and `fairness` and `properties` of
+Each of the three models has a `Full` claim of
+[`ProgressStatementV11`](../statement_v11/ProgressStatementV11.lean) here: nothing of the source is omitted.
+
+**This earns no CLI credit yet.** `cli/` does not read the claim, no ledger counts it, and `fairness` and `properties` of
 `coffee_can` stay excluded there. See [what is missing](#what-is-missing).
 
 ## The rule
@@ -36,10 +39,20 @@ strong. `Ranked.of_changes` is the case where each step that changes the state l
 | `enabled_above_one`: above one bean `next` is enabled | `State::next` evaluated on any can (`fair_gives`) |
 | `Known.falls`: each step that changes the state takes a bean out | `monotonic_decrease`, by `Sym.edge_sound` |
 | `Known.parity`: each step keeps the parity of the white beans | `loop_invariant`, by `Sym.edge_sound` |
-| `progress`: both properties hold | the rule, once for each parity |
+| `both`: both properties hold | the rule, once for each parity |
+| `progress`: they hold of what `readT` gives for the source | `ProgressBind.safeT` |
+| `settled`: the `Full` claim | `ProgressStatementV11.claim` |
+| `only`: no claim with another scope, property, step property or fairness passes | `claim_fixed` |
 
-`progress` is about the program that `readC` gives (`BoundC`), and the fairness and properties that `answers` gives
-(`asks`). The kernel checks both against the exported graph.
+## The binding
+
+`ProgressStatementV11.Claim` is `TemporalStatementV11.Claim` with every property proved, and it names the clauses of the
+fairness. So it has no meaning of its own, and `claim_temporal` gives the older claim back.
+
+That statement is about `readT`, which runs `init`. `ProgressBind.safeT` does not list what `init` gives. The certificate of
+the starts says that `init` runs through, so `readT` gives the program with some starts, and the properties are proved for
+whichever they are. The step properties, their own table, the fairness and the properties are all read from the same
+graph, and the kernel checks each.
 
 ## Controls
 
@@ -52,6 +65,9 @@ strong. `Ranked.of_changes` is the case where each step that changes the state l
   `loop_invariant`. `Odd.lean` proves that no certificate passes there, and that a fair behavior breaks
   `termination_hypothesis`.
 
+In all four the kernel also proves that the source has no claim of `ProgressStatementV11` under any description, and no
+`Full` claim of `TemporalStatementV11` with any outcome (`withheld`).
+
 ## Running it
 
 `just build`, then `just prove` and `just controls`. They need `surface_ast_dump` and the `symhint` that `just native` of
@@ -62,8 +78,8 @@ proofs runs them, and `just hosted <branch> "progress progress_controls"` in `v1
 
 ## What is missing
 
-- A statement. `readT` binds the fairness and the properties to the source, but it takes the finite route, which lists the
-  states. A claim needs that binding for the symbolic route, and an entry in the audit of the CLI.
+- The CLI. It needs an entry for the claim in its dispatch, its audit and the review index, and the list of files that
+  give the claim its meaning (`p1_progress.json`).
 - A search. The rank and the invariant are written by hand for `coffee_can`. The ranking driver should propose them.
 - A second model. Only `coffee_can` has used the rule.
 - `CoffeeCan.lean` is for up to 3,000 beans, so that no sum overflows, and for the numbers that the loader gives the
