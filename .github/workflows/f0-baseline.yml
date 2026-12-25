@@ -55,9 +55,6 @@ jobs:
         working-directory: formal/experimental/f0/frontend/ledger
         run: |
           set -euo pipefail
-          just check
-          just hosted-test
-          (cd ../cli && just judge-test)
           just hosted-plan | tee -a "$GITHUB_OUTPUT"
       - name: build the binary
         working-directory: formal/experimental/f0/frontend/cli
@@ -68,8 +65,7 @@ jobs:
       - name: build the proof library once, under the cap
         working-directory: formal/experimental/f0/frontend/ledger
         run: |
-          just hosted-cap "$F0/cap"
-          PATH="$F0/cap:$PATH" just hosted-library "$F0/home"
+          just hosted-library "$F0/home"  # scratch: no lowered cap, and as many processes at once as there are cores
           tar -C "$F0" -cf "$F0/baseline.tar" spock home/.cache home/commit
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -86,7 +82,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 10
       matrix:
         shard: ${{ fromJSON(needs.build.outputs.shards) }}
     steps:
@@ -107,8 +103,8 @@ jobs:
         run: |
           (cd ../../../../../spock && rustup toolchain install)
           tar -xf "$RUNNER_TEMP/f0-download/baseline.tar" -C "$F0"
-          just hosted-cap "$F0/cap"
-          PATH="$F0/cap:$PATH" just hosted-shard "$F0/spock" "$F0/home" "$F0/out" "$SHARD"
+          nproc; free -m
+          just hosted-shard "$F0/spock" "$F0/home" "$F0/out" "$SHARD"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

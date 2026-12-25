@@ -189,6 +189,9 @@ def row(binary: Path, out: Path, key: Key) -> dict[str, Any]:
     # check.py writes a line here for each attempt that it makes, with its costs.
     log = out / f"attempts-{os.getpid()}.jsonl"
     os.environ["SPOCK_SOURCE_COSTS"] = str(log)
+    record = out / f"record-{Path(key[0]).stem}-{key[1]}"  # scratch
+    record.mkdir()
+    os.environ["SPOCK_FINITE_RECORD"] = str(record)
     found = module["invoke"](key, Path(os.environ["HOME"]), "hosted")
     found["attempts"] = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     used = resource.getrusage(resource.RUSAGE_CHILDREN)

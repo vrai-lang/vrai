@@ -822,7 +822,7 @@ enum Semantics {
 const HUNT: u64 = 1 << 17;
 /// The most states that Lean may be asked to replay. The user can lower it but not raise it. Larger
 /// models need a proof that does not list their states.
-const LIMIT: u32 = 2_000;
+const LIMIT: u32 = 100_000; // scratch: a measurement
 
 /// The limit in force when the user asks for `asked`.
 fn closure_limit(asked: Option<u32>) -> u32 {

@@ -67,7 +67,7 @@ SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
 
 
 # CPU seconds that one Lean process may use.
-LIBRARY_SECONDS, JOB_SECONDS = 45, 120
+LIBRARY_SECONDS, JOB_SECONDS = 45, 7200  # scratch: 120 on main
 # The same for a proposal about a model without states, which evaluates the assumptions in the interpreter.
 STATELESS_SECONDS = 1800
 # A model past the cap gets one attempt at a proof by induction. It has these CPU seconds in all, and at most so many
@@ -94,7 +94,7 @@ PS = "ps"
 # At most this many Lean processes at once, for the library and for parts of a search tree.
 WORKERS = min(4, os.cpu_count() or 1)
 # Slices and spans stay below 1 GB each, so more of them fit. This leaves some cores alone.
-SMALL = max(1, min(12, (os.cpu_count() or 1) * 3 // 4))
+SMALL = os.cpu_count() or 1  # scratch: every core of a runner
 # A piece of a symbolic proof can need 2 GB.
 HEAVY = max(1, SMALL // 2)
 # Rough kernel seconds per millisecond of search, and the seconds one part
@@ -216,6 +216,25 @@ def spend(job: Path, name: str, cost: dict[str, float]) -> None:
     """Note what a process of a job used. Nothing that is concluded depends on it."""
     with (job / "costs.jsonl").open("a") as log:
         log.write(json.dumps(dict(process=name, **cost)) + "\n")
+    if place := os.getenv("SPOCK_FINITE_RECORD"):  # scratch: as it goes, so that a stopped job leaves it too
+        with (Path(place) / "costs.jsonl").open("a") as log:
+            log.write(json.dumps(dict(process=name, at=monotonic(), **cost)) + "\n")
+            log.flush()
+        if name in ("Propose", "Subject"):
+            measured(job)
+
+
+def measured(job: Path) -> None:
+    """Scratch: the sizes of the files of a job, its plan, and what Lean said where it failed."""
+    if place := os.getenv("SPOCK_FINITE_RECORD"):
+        sizes = {x.name: x.stat().st_size for x in sorted(job.iterdir()) if x.is_file() and not x.is_symlink()}
+        (Path(place) / "sizes.json").write_text(json.dumps(sizes))
+        for named in ("plan.json", "packet.json", "scope.json", "refusal"):
+            if (job / named).exists():
+                shutil.copyfile(job / named, Path(place) / named)
+        for log in job.glob("*.log"):
+            if log.stat().st_size:
+                (Path(place) / log.name).write_bytes(log.read_bytes()[:20000])
 
 
 def compile_module(lean: Path, lib: Path, job: Path, name: str, budget: int | None = None) -> float:
@@ -1274,6 +1293,7 @@ def proposable(request: dict) -> bool:
     a behavior on which a property fails. A proof by induction leaves the properties out, so it must not end a check
     that has one."""
     found = request.get("engine")
+    return False  # scratch: the finite route alone
     if request.get("hint") is not None or request.get("stateless"):
         return False
     if not isinstance(found, dict):
@@ -1500,6 +1520,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
             result = dict(status="unverified", reason=reason, scope=scope)
             return result
         finally:
+            measured(job)
             logged(lambda: attempt_line(job, request, inputs, result, proposed))
 
 

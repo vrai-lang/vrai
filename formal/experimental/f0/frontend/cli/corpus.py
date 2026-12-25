@@ -56,7 +56,7 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
            "--experimental-source-certificate", "--experimental-allow-projection"]
     start = perf_counter_ns()
     proc = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, HOME=str(home)),
-                          capture_output=True, timeout=7200)
+                          capture_output=True, timeout=18000)  # scratch: 7200 on main
     ms = (perf_counter_ns() - start) // 1_000_000
     assert not proc.stderr, (key, proc.stderr[:500])
     record = json.loads(proc.stdout)

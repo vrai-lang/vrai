@@ -15,7 +15,7 @@ open F0.V11 (Certificate StepCertificate RefineCertificate StepContext StepFailu
 
 /-- The states that a replayed closure may hold, and that a search in Lean may visit. No request
     raises it. A larger model needs a proof that does not list its states. -/
-def replayable : Nat := 2000
+def replayable : Nat := 100000  -- scratch: a measurement
 
 /-- Rough kernel seconds per millisecond of the interpreter. It only divides work. -/
 def rate : Float := 0.03
