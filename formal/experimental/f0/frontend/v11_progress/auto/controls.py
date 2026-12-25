@@ -10,7 +10,8 @@
 - `rules.spock` has a small model for each rule of terms.py. The rule has to suggest the quantity that the model names, and the search
   has to end with it, so a rule that never fires is seen. For these the writer decides, without the kernel.
 - What is no answer about a guess is not counted as one: a source that does not parse is a row of its own, a file that an earlier
-  attempt left says nothing about the next, and a duty that had its measure and fails again is a fault of the writer.
+  attempt left says nothing about the next, and a duty that had its measure and fails again is a fault of the writer. So is a failure
+  without a word.
 """
 import json
 import re
@@ -135,7 +136,16 @@ def faults(paths: dict[str, Path]) -> str:
         need(e.blame == "writer" and "fall0x0x0" in e.detail, f"a duty that had its measure: {e}")
     else:
         raise SystemExit("a duty that had its measure fails, and the search goes on")
-    return "fault\tgap::both: a file that was left, and an earlier duty"
+    # Nothing has to be measured, and the writer fails without a word.
+    run.later = []
+    run.attempt = lambda budget, measures: ""
+    try:
+        run.search()
+    except auto["Open"] as e:
+        need(e.blame == "writer" and e.detail, f"a writer that says nothing: {e.blame}, {e}")
+    else:
+        raise SystemExit("the writer fails without a word, and the search takes it for an answer")
+    return "fault\tgap::both: a file that was left, an earlier duty, and a writer that says nothing"
 
 
 def main() -> None:
