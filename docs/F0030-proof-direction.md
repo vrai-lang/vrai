@@ -50,6 +50,35 @@ already proves safety for every positive count on Pipeline.
 * **Current capacity** is two language lanes, one large-model lane and
   one lane for `tcommit` across manager counts, running in parallel.
 
+### Probability on finite reachable state spaces
+
+Each requested [reachability property](../spock/docs/rfds/RFD0012-branching-and-bounded-properties.md#when-retries-are-random)
+must hold at every initial state for **all fixed positive weights**. The
+scheduler picks an enabled arm using the history so far. Its outcome
+probabilities are positive, sum to one and stay fixed for that state and arm.
+At a dead end the state repeats.
+
+For `almost_surely(eventually(P))`, every such distribution and every scheduler
+must satisfy this test. For each integer `m ≥ 1`, some finite `n` makes the
+chance of missing `P` from step 0 through step `n` less than `1/m`.
+The time needed can depend on the weights, scheduler and target precision.
+
+Keep f0 Mathlib-free. In a separate package, prove once for all models in
+scope that this test is equivalent to eventually reaching `P` with probability
+one in Mathlib. Use [`ProbabilityTheory.Kernel.traj`](https://github.com/leanprover-community/mathlib4/blob/v4.37.0/Mathlib/Probability/Kernel/IonescuTulcea/Traj.lean#L512-L539)
+(Ionescu–Tulcea) for history-dependent schedulers. Match finite prefixes,
+then apply [continuity from above](https://github.com/leanprover-community/mathlib4/blob/v4.37.0/Mathlib/MeasureTheory/Measure/Continuity.lean#L220-L228)
+to the shrinking events of missing `P`. Verdicts do not wait for this theorem.
+
+[Mathlib v4.37.0](https://github.com/leanprover-community/mathlib4/blob/v4.37.0/lean-toolchain)
+matches [f0’s Lean pin](../formal/experimental/f0/frontend/v11_temporal/lean-toolchain).
+The trajectory import pulls in about 2,850 Mathlib modules. Use the
+[selective cache](https://github.com/leanprover-community/mathlib4/blob/v4.37.0/Cache/README.md#L11-L19).
+The [full release CI job](https://github.com/leanprover-community/mathlib4/actions/runs/49629609824/job/152846781376)
+spent 80 seconds retrieving the cache and 4 seconds building from it.
+The compiled Mathlib library used about 6.4 GiB on disk.
+Cold build time and the bridge’s own cost remain unmeasured.
+
 ## Four separate reports
 
 | Measure | Evidence on 25 December | Limit |
