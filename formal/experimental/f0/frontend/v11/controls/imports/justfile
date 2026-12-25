@@ -15,11 +15,11 @@ controls build out lean dump *engines:
 
 # The Rust engine with the three narrow features alone. ../generic/justfile has the one with all of upstream.
 engine target:
-    cd {{rust}} && CARGO_TARGET_DIR="{{target}}" cargo +1.97 build --locked --profile gate -p spock-cli --bin spock --features {{narrow}}
+    cd {{rust}} && CARGO_TARGET_DIR="{{target}}" cargo +1.97 build --locked ${JOBS:+--jobs "$JOBS"} --profile gate -p spock-cli --bin spock --features {{narrow}}
 
 # The tests of spock_types without features, with each narrow one alone, and with all of upstream.
 rust target:
     cd {{rust}} && for f in "" experimental-struct-lets experimental-action-guards experimental-predicate-patterns experimental-upstream; do \
         echo "features: ${f:-none}"; \
-        CARGO_TARGET_DIR="{{target}}" cargo +1.97 test --locked -p spock_types --features "$f" || exit 1; \
+        CARGO_TARGET_DIR="{{target}}" cargo +1.97 test --locked ${JOBS:+--jobs "$JOBS"} -p spock_types --features "$f" || exit 1; \
     done

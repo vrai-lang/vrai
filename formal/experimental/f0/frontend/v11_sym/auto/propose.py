@@ -8,7 +8,8 @@ model, no table of models and no hint: every number is in `policy.py`, and what 
 their graphs.
 
 1. **Read.** What the claim can cover, and the shape of the state (`Request.lean`). A sample of reachable states.
-2. **Split.** One or two ways to split the state, by its shape (`policy.splits`).
+2. **Split.** Numbers are terms, and proofs compare them as the source does. Only if that fails are the values of some listed, and of
+   all at the end (`policy.splits`). What the proof does not need is taken back, and the receipt says what was needed.
 3. **Strengthen.** The declared invariants alone. If they are not inductive, also the predicates that the source has and the linear
    laws of the sample and bounds from the numbers of the source, without those that a step loses. What is still missing comes
    from the counterexamples to induction, by the
@@ -43,7 +44,7 @@ from guards import projected  # noqa: E402
 from laws import laws  # noqa: E402
 from pairs import exclusions  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
-from policy import DIGEST, POLICY, Policy, splits, words  # noqa: E402
+from policy import DIGEST, POLICY, Parts, Policy, fewer, layout, splits, words  # noqa: E402
 from syntax import Node, Written, extended, fresh, taken  # noqa: E402
 from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation  # noqa: E402
 
@@ -54,8 +55,8 @@ ORIGINS = {"source": "predicate of the source", "guard": "init rule", "bound": "
            "pair": "pair of the sample", "cti": "search"}
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
-FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "pinned", "sample", "sample_all", "sample_cut", "rounds",
-          "invariants", "origins",
+FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "numbers", "cases", "pinned", "sample", "sample_all",
+          "sample_cut", "rounds", "invariants", "origins",
           "discovery_cpu_s", "replay_cpu_s", "audit_cpu_s", "peak_mb", "graph", "policy", "library", "first_failed", "last_failed", "detail")
 _proposing = threading.local()
 
@@ -130,7 +131,11 @@ class Auto(Synth):
         self.dir: Path = self.model.dir
         (self.dir / "graph.json").write_bytes(request.graph)
         self.log = Log(self.dir / "log.jsonl")
+        self.ways: list[dict[str, int]] = []  # how numbers can be treated, and the place of the way that is used
+        self.way = 0
         self.options: list[str] = []
+        self.needs: dict[str, list[str]] = {}  # what is listed of the numbers, and what fails without
+        self.cases: dict[str, dict[str, int]] = {}  # by phase: what the last certificate asks about numbers
         self.asked, self.round = 0, 0
         self.shed = False  # the last failure dropped a conjecture
         self.closed = False  # the sample has every state that a run reaches
@@ -364,6 +369,8 @@ class Auto(Synth):
                                 *(more or [])], self.dir, min(self.policy.writer, self.left))
         self.drop(graph)
         if done.code == 0 and not done.killed:
+            if name != "ranked.json":
+                self.cases = asked(done.said)
             self.log.say("certificate", clauses=len(clauses), cpu=round(done.cpu, 2), kb=(self.dir / name).stat().st_size // 1000)
             return None
         if done.killed:
@@ -428,15 +435,39 @@ class Auto(Synth):
 
     # Stages
 
+    def begin(self, way: int) -> None:
+        """A way to treat numbers, from nothing, with its share of the time that is left."""
+        self.reset()
+        self.until = self.budget.cpu + self.budget.left / (len(self.ways) - way)
+        self.use(way)
+        self.random = random.Random(self.policy.seed)
+        self.log.say("split", options=self.options)
+
+    def declared(self) -> tuple[bool, dict[int, Open]]:
+        """The declared invariants alone in every way, because most of what else holds only makes a proof longer. A counterexample to
+        induction says that the invariant is too weak, and then no other way helps. Gives whether one closes, and those that cannot."""
+        never: dict[int, Open] = {}
+        for way in range(len(self.ways)):
+            self.begin(way)
+            try:
+                self.turn()
+                found = self.ask_writer([], "discovery.json")
+                if found is not None and found.kind in ("start", "unsupported"):
+                    raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
+            except Open as e:
+                self.trail.append(["declared", way, e.kind])
+                self.log.say("open", kind=e.kind, detail=e.detail)
+                never[way] = e
+                continue
+            self.trail.append(["declared", way, "closed" if found is None else found.kind])
+            if found is None:
+                return True, never
+            if found.kind == "cti":
+                break
+        return False, never
+
     def strengthen(self) -> list[Clause]:
-        """First the declared invariants alone, because most of what else holds only makes a proof longer."""
-        self.turn()
-        found = self.ask_writer([], "discovery.json")
-        self.trail.append(["declared", found is None])
-        if found is None:
-            return []
-        if found.kind in ("start", "unsupported"):
-            raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
+        """More than the declared invariants: conjectures, and then the search alone."""
         self.conjecture()
         for conjectures in (True, False):
             if not conjectures:
@@ -462,19 +493,56 @@ class Auto(Synth):
         parts = ([f"edges={steps}"] if steps is not None else []) + ([f"maps={maps}"] if maps is not None else [])
         alone = [x for x in parts if x.startswith("edges=") or all(k != "step_properties" for k, _ in self.omitted)]
         for more in ([parts] if len(parts) == 2 else []) + [[x] for x in alone]:
-            before = [(c, c.dead) for c in self.clauses]
-            try:
-                clauses = self.close(more)
-            except Open as e:
-                self.trail.append(["cover", [x.split("=")[0] for x in more], e.kind])
-                self.log.say("uncovered", parts=more, kind=e.kind, detail=e.detail)
-                self.clauses, self.stopped = [c for c, _ in before], False
-                for c, dead in before:
-                    c.dead = dead
-            else:
-                self.trail.append(["cover", [x.split("=")[0] for x in more], "closed"])
-                return clauses, more
+            for way in range(self.way, len(self.ways)):
+                before, at = [(c, c.dead) for c in self.clauses], self.way
+                self.use(way)
+                # The numbers of an image are listed only in the last way.
+                image = [f"images={self.ways[way]['cap'] if way == len(self.ways) - 1 else 1}"] if any("maps=" in x for x in more) else []
+                try:
+                    clauses = self.close(more + image)
+                except Exhausted:
+                    self.use(at)
+                    raise
+                except Open as e:
+                    self.use(at)
+                    self.trail.append(["cover", [x.split("=")[0] for x in more], way, e.kind])
+                    self.log.say("uncovered", parts=more, way=way, kind=e.kind, detail=e.detail)
+                    self.clauses, self.stopped = [c for c, _ in before], False
+                    for c, dead in before:
+                        c.dead = dead
+                else:
+                    self.trail.append(["cover", [x.split("=")[0] for x in more], way, "closed"])
+                    return clauses, more + image
         return self.at(self.frame), []
+
+    def use(self, way: int) -> None:
+        self.way, self.options = way, words(self.ways[way])
+
+    def unlisted(self, clauses: list[Clause], more: list[str], ranks: list[dict[str, Any]]) -> None:
+        """Take back what is listed of the numbers, one after the other, unless the certificate needs it. What fails without it
+        stays in the receipt. A ranking has a certificate of its own, so then all stays as it is."""
+        if ranks:
+            return
+        now, changed = self.ways[self.way], True
+        while changed:  # a number that is copied into another can be made whole only after that one
+            changed = False
+            for what in dict(fewer(now, self.parts)):
+                less = dict(fewer(now, self.parts))[what]
+                kept, self.options = self.options, words(less)
+                try:
+                    found = self.ask_writer(clauses, "smaller.json", more)
+                    why = None if found is None else [found.phase, found.kind]
+                except Open as e:
+                    why = ["-", e.kind]
+                except Exhausted:
+                    self.options = kept
+                    raise
+                if why is None:
+                    now, changed = less, True
+                    self.needs.pop(what, None)
+                else:
+                    self.options, self.needs[what] = kept, why
+                self.trail.append(["unlisted", what, why])
 
     def fewer_(self, clauses: list[Clause], more: list[str], ranks: list[dict[str, Any]]) -> list[Clause]:
         """Leave out what the certificate does not need: halves first, then one by one, up to half of what is left. A ranking
@@ -514,34 +582,56 @@ class Auto(Synth):
     def propose(self) -> Proposal:
         self.read()
         self.load()
-        ways, why = splits(self.asks, self.numbers, self.policy), None
-        for i, way in enumerate(ways):
-            self.reset()
-            self.until = self.budget.cpu + self.budget.left / (len(ways) - i)
-            self.options, self.random = words(way), random.Random(self.policy.seed)
-            self.trail.append(["split", self.options])
-            self.log.say("split", options=self.options)
+        self.divide()
+        self.trail.append(["ways", [words(x) for x in self.ways]])
+        done, never = self.declared()
+        for way in [] if done else range(len(self.ways)):
+            if way in never:
+                continue
+            self.begin(way)
             try:
                 self.strengthen()
+                done = True
                 break
             except Open as e:
-                self.trail.append(["open", e.kind])
+                self.trail.append(["open", way, e.kind])
                 self.log.say("open", kind=e.kind, detail=e.detail)
-                why = why or e
-        else:
-            assert why is not None
-            raise why
+                never[way] = e
+        if not done:
+            raise never[min(never)]
         self.until = self.policy.discovery
         # From here on there is a certificate. What follows can only make it say more or cost less.
         clauses, more, ranks = self.at(self.frame), [], []
         try:
             clauses, more = self.cover()
             ranks = self.ranks(clauses)
+            self.unlisted(clauses, more, ranks)
             clauses = self.fewer_(clauses, more, ranks)
         except Exhausted as e:
             self.trail.append(["stopped"])
             self.log.say("stopped", by=str(e), clauses=len(clauses), parts=more, ranks=len(ranks))
         return self.result(clauses, more, ranks)
+
+    def divide(self) -> None:
+        """What the state has of numbers, and the ways to treat them."""
+        common = layout(self.asks, self.numbers, self.policy)
+        done = self.budget.run([self.paths["native"] / "request", "parts", "graph.json", self.name, "parts.json", *words(common)],
+                               self.dir, QUESTION)
+        if done.killed:
+            raise Open("timeout", f"the numbers of the state were stopped by a limit of {done.killed}")
+        if done.code:
+            raise Open("unsupported", done.said.strip()[-300:])
+        found = json.loads((self.dir / "parts.json").read_text())
+        self.parts = Parts(tuple((size, fixed) for size, fixed in found["numbers"]), found["drawn"])
+        self.ways = splits(common, self.parts)
+
+    def treated(self) -> dict[str, Any]:
+        """For the receipt: how each number with a range is treated, and what fails if its values are not listed."""
+        single = next(int(x.split("=")[1]) for x in self.options if x.startswith("single="))
+        drawn = dict(taken="one by one" if "drawn=0" in self.options else "whole", without=self.needs.get("drawn"))
+        return dict(numbers=[dict(values=size, listed=bool(single >> i & 1), without=self.needs.get(str(i)))
+                             for i, (size, _) in enumerate(self.parts.numbers)],
+                    drawn=drawn if self.parts.drawn else None, cases=self.cases)
 
     def result(self, clauses: list[Clause], more: list[str], ranks: list[dict[str, Any]]) -> Proposal:
         covered = {"step_properties" if x.startswith("edges=") else "refines" for x in more}
@@ -553,12 +643,38 @@ class Auto(Synth):
         else:
             covers, open_ = sorted(covered), left
         invariants = [self.conjectures[c.text] if c.text in self.conjectures else ["cti", self.shape_of(c.cube)] for c in clauses]
-        strategy = dict(policy=DIGEST, options=self.options, trail=self.trail, covers=covers, invariants=invariants)
+        strategy = dict(policy=DIGEST, options=self.options, trail=self.trail, covers=covers, invariants=invariants, **self.treated())
         return Proposal(model=self.name, hint=self.hint_name, hint_graph=self.extended([c.text for c in clauses]),
                         options=self.options + more, claim="ranking" if ranked else "safety", ranking=best["index"] if ranked else None,
                         # The semantics of the states leaves the requests out, also if the claim has them.
                         exclusions=self.excluded(self.omitted if ranked else left), constraints=listed(self.asks["constraints"]),
                         open=listed(open_), covers=covers, strategy=strategy)
+
+
+def asked(said: str) -> dict[str, dict[str, int]]:
+    """What the writer says of a certificate: for each phase how often it compares a sum of numbers, how often it splits a number of
+    the state into its values, and how often it splits a cell that the state does not have."""
+    found: dict[str, dict[str, int]] = {}
+    for line in said.splitlines():
+        if line.startswith("asked\t"):
+            _, phase, *counts = line.split("\t")
+            old = found.setdefault(phase, dict(compared=0, values=0, new=0))
+            for k, n in zip(old, counts, strict=True):
+                old[k] += int(n)
+    return found
+
+
+def treatment(strategy: dict[str, Any]) -> dict[str, str]:
+    """Two fields of the receipt: which numbers have their values listed and what fails without, and what each phase of the proof does
+    with numbers."""
+    alone = [x for x in strategy["numbers"] if x["listed"]]
+    why = sorted({":".join(x["without"]) for x in alone if x["without"]})
+    numbers = f"{len(strategy['numbers']) - len(alone)} whole, {len(alone)} listed" + (f" ({', '.join(why)})" if why else "")
+    if drawn := strategy["drawn"]:
+        numbers += f", drawn {drawn['taken']}" + (f" ({':'.join(drawn['without'])})" if drawn["without"] else "")
+    cases = [f"{phase}=" + ("values" if n["values"] else "compared" if n["compared"] else "whole")
+             for phase, n in strategy["cases"].items()]
+    return dict(numbers=numbers, cases=" ".join(cases) or "-")
 
 
 def extent(w: Written, t: Any, v: Any) -> tuple[int, int]:
@@ -650,6 +766,7 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         (out / "proposal.json").write_text(json.dumps(asdict(proposal)))
         receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",
                        claim=proposal.claim, covers=" ".join(proposal.covers) or "-", split=" ".join(proposal.options),
+                       **treatment(proposal.strategy),
                        invariants=len(proposal.strategy["invariants"]), origins=origins(proposal, len(auto.language.invariants)))
     except Open as e:
         receipt.update(outcome="open", kind=e.kind, detail=e.detail)

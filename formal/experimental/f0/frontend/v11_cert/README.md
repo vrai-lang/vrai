@@ -93,8 +93,8 @@ just manifest OUT
 ```
 
 `models.tsv` lists the models and the method for each. The method `kept` marks a proof of Wave 9
-over the cap below. `prove` does not run it, and `ledger` leaves its row as it is. `JOBS` sets the number of Lean processes,
-10 if unset. In the ledger, `proved_s` is wall time from the engine's start to an accepted
+over the cap below. `prove` does not run it, and `ledger` leaves its row as it is. At most 10 Lean processes run
+at once, or `JOBS` if that is lower. In the ledger, `proved_s` is wall time from the engine's start to an accepted
 theorem, `wall_s` adds the audit, and `cpu_s` is the CPU time of all Lean processes.
 
 The ledger joins several runs, made while other work kept the machine at a load of 100 to 300 on 16

@@ -20,6 +20,8 @@ from pathlib import Path
 from finite import agree, explore
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 prove = runpy.run_path(str(HERE / "prove.py"))
 LOW = "formal/experimental/f0/frontend/v11/controls/refine/low.spock"
 RING = "formal/experimental/f0/frontend/v11_sym/controls/ring.spock"
@@ -237,7 +239,7 @@ def main() -> None:
     names = ("build", "out", "lean", "dump", "writer")
     paths = {k: Path(x).resolve() for k, x in zip(names, sys.argv[1:], strict=True)}
     paths["out"].mkdir(parents=True)
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(limited(4)) as pool:
         jobs = {m[0]: pool.submit(small, paths, LOW, HINTS.get(m[0], "controls/stepped_hint.spock"), *m) for m in MODELS}
         for name, edges in [("three", None), ("three_steps", 7)]:
             jobs[name] = pool.submit(small, paths, RING, "controls/ring_hint.spock", name, 5, "safe", "-", edges)

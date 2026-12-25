@@ -25,6 +25,8 @@ HERE = Path(__file__).resolve().parent
 LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT  # noqa: E402
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 SPECS = ROOT / "spock/specs"
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
@@ -186,7 +188,7 @@ def models() -> list[Row]:
             rows.append((f"engine: {name}::{model}", "ok" if says == (other or want.split()[0]) else "FAILED", says))
         return rows
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         return [row for rows in pool.map(run, jobs) for row in rows]
 
 
@@ -327,7 +329,7 @@ def main() -> None:
     OUT.mkdir()
     (OUT / "Run.lean").write_text("import V11RefineSearch\ndef main := F0.V11.Search.mainR\n")
     rows = models()
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         proved = [pool.submit(theorems, "V11RefineControls", "F0.V11.RefineControls"),
                   pool.submit(theorems, "V11RefineTargets", "F0.V11.RefineTargets"),
                   pool.submit(soundness), pool.submit(statement)]

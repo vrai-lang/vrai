@@ -21,6 +21,8 @@ from pathlib import Path
 from prove import HEADER, ROOT
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 VALID = HERE / "controls/valid.spock"
 TYPES = HERE / "controls/types.spock"
 CONSTANT = HERE / "controls/constant.spock"
@@ -953,7 +955,7 @@ def oldShort : Old := old% "oldShort.json"
                          f'#eval auditRoot ``root [] "{module}"\n')
         return code == 0 and "legacy 0/0, search 0/0" in out
 
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(limited(3)) as pool:
         results += pool.map(run, jobs)
     text = (d / "cert.json").read_text()
     for i, (name, a_, b_, message) in enumerate(REJECTED):
@@ -996,7 +998,7 @@ def main() -> None:
     OUT.mkdir()
     models = sorted({(s, m) for _, s, m, *_ in SOURCES} | {(VALID, "subsets_seen"), (C, "cut_off")}
                     | {(CONTROLS / f"{s}.spock", m) for s, m in PROVED_MODELS})
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(limited(8)) as pool:
         certificate, meaning = map(pool.submit, (certificates, statement))
         proved = [pool.submit(theorems, *t) for t in THEOREMS]
         witnesses = [pool.submit(witness_control, w) for w in WITNESSES]

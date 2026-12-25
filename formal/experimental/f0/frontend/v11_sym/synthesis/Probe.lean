@@ -441,7 +441,7 @@ def relatives (what graph model hintGraph hintModel states : String) (a : Asked)
   let (_, v) ← firstStart c init (o.sets > 0)
   let (shape, sk) ← orThrow <| do
     let (env, t) ← stateType g model
-    (skeleton env o.cap o.span o.seq o.ints t v "s").run {}
+    (skeleton env o.cap o.span o.seq o.ints t v "s").run { single := o.single }
   let (h, from_) := hintFor q.base shape sk a.assumed
   let parts := h.preds.zip from_
   let assumed := (parts.filter (·.2 < a.assumed)).map (·.1)

@@ -18,7 +18,7 @@ controls build out lean dump writer ranker spock:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{ranker}}" "{{spock}}"
 
 # Prove and audit every row of targets.tsv, one after the other. Writes OUT/results.tsv.
-# JOBS=n checks n pieces of a model at a time.
+# Four pieces of a model at a time, or JOBS=n if that is lower.
 prove build out lean dump writer ranker:
     python3 -B rank.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{ranker}}"
 
