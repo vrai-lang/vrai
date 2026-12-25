@@ -1,0 +1,56 @@
+// A parcel is packed, sealed and sent, and may be opened again a few times. `sealed` is a record that no guard reads. What is
+// asked here needs only a bound for `tries`. The same bound can also be said once for each value of the record, and other
+// clauses about the record hold only because of each other.
+
+type Stage = | Open | Sealed | Sent
+
+const TRIES: Int;
+
+struct State {
+    stage: Stage,
+    tries: Int,
+    sealed: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { stage: Open, tries: 0, sealed: false }
+    }
+
+    // The record after a step from p: sealed now, or sealed before and not opened since.
+    fn noted(self, p: State) -> State {
+        Self { ..self, sealed: self.stage == Sealed || (self.stage != Open && p.sealed) }
+    }
+
+    action seal(self) -> State {
+        require self.stage == Open;
+        Self { ..self, stage: Sealed }.noted(self)
+    }
+
+    action reopen(self) -> State {
+        require self.stage == Sealed;
+        require self.tries < TRIES;
+        Self { ..self, stage: Open, tries: self.tries + 1 }.noted(self)
+    }
+
+    action send(self) -> State {
+        require self.stage == Sealed;
+        Self { ..self, stage: Sent }.noted(self)
+    }
+
+    action next(self) -> State {
+        any { self.seal(), self.reopen(), self.send() }
+    }
+
+    fn sent_sealed(self, next: State) -> Bool {
+        next.stage != Sent || self.stage in {Sealed, Sent}
+    }
+}
+
+model three {
+    const TRIES = 3;
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    step_properties = [State::sent_sealed];
+}

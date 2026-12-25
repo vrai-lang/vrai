@@ -48,12 +48,18 @@ SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_proposed": HERE.parent / "v11_progress/auto/proposed.py",
            "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py",
            "auto": HERE / "auto/suite.py", "origin": HERE / "origin/controls.py"}
+# Measurements that run only if a person asks for them by name, so `suites` leaves them out.
+MEASURES = {"cost": HERE / "cost/bench.py"}
+SUITES.update(dict.fromkeys(MEASURES, True))
+SCRIPTS.update(MEASURES)
 ROOT = HERE.parents[4]
 REQUEST = re.compile(r"[\w./-]+\.spock::\w+")  # what `auto:` takes: a source from the root of the repository, and a model
 # The modules of a proof that join the pieces. Every other module is a piece.
 JOINS = ("Data", "Loaded", "Begun", "Proof", "ProofAudit")
 SPLIT_AT = 400  # CPU seconds of kernel work in the ledger for each job of a heavy target
-RECORDS = 12  # requests of one job of `record:`, which makes its tools once and takes them one after the other
+# Requests of one job of `record:`, which makes its tools once and takes them one after the other. At 45 minutes for each, which
+# is the most that origin/record.py gives, they end before the job does.
+RECORDS = 4
 OPEN_SHARDS = 4  # for a target of open.tsv, which has no figure in the ledger
 # What a hosted result must share with the ledger, and what is only shown when it differs.
 CLAIMED = ("outcome", "scope", "exclusions", "constraints", "states", "audit_roots")
@@ -85,7 +91,7 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
         if item == "all":
             targets += listed
         elif item == "suites":
-            suites += SUITES
+            suites += (s for s in SUITES if s not in MEASURES)
         elif item in listed or item in unproved:
             targets.append(item)
         elif item in SUITES:

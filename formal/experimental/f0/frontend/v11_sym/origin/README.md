@@ -18,7 +18,7 @@ A run of `record:` takes nothing else. `auto:` stays the word for development: i
 
 ## What a job does
 
-1. `record.py` takes up to 12 requests. It has no option for a hint, a certificate, a directory or a library. The tools (the
+1. `record.py` takes up to 4 requests. It has no option for a hint, a certificate, a directory or a library. The tools (the
    library, the proposer's native programs and `surface_ast_dump`) are built from the checkout, with receipts off and under
    `strace`, and sealed with one digest.
 2. Each request runs alone, one after the other, in a new directory and with a trace of its own. `make.py` dumps the graph of the

@@ -27,7 +27,7 @@ private theorem noBound {t : Kind} {w : Nat} (v : SOpen .empty)
     have hit : (typeCx st u).st.types[i]? = some ⟨o,.variant (ctors cs)⟩ := valid.2.2.2.1
     have clear : (typeCx st u).st.opaqueTys.contains i = false := valid.2.2.2.2.1
     rw [Kind.check,tyOk]
-    simp only [natNested,clear,Bool.false_eq_true,↓reduceIte,hit,Cx.payloadTys,Cx.ctors,
+    simp only [show natNested (.def_ i) = false by rfl,clear,Bool.false_eq_true,↓reduceIte,hit,Cx.payloadTys,Cx.ctors,
       ctors,List.mapM_map,List.map_map,Function.comp_def,List.map_nil,List.mapM_nil,
       List.zipIdx_nil,List.filterMap_nil,Bind.bind,Except.bind,pure,Except.pure]
     simp [constants]

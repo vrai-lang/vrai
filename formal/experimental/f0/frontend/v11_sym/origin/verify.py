@@ -27,7 +27,7 @@ FIELDS: dict[str, tuple[type, ...]] = dict(
     policy_sha256=(str,), outcome=(str,), scope=(str,), constraints=(list,), pinned=(str,), audit_passed=(bool,),
     proof_sha256=(str,)) | {FORM: (bool,)}
 # What the automatic route reads of the checkout: what `policy.DIGEST` binds, what those files load, and this directory.
-ROUTE = ("receipts.py", "../worker_limit.py", "../v11/prove.py", "../canonical/jobs.py", "../../cache_build.py", "origin/make.py",
+ROUTE = ("receipts.py", "../worker_limit.py", "../v11/prove.py", "../canonical/claim_scope.py", "../../cache_build.py", "origin/make.py",
          "origin/audit.py", "origin/Claimed.lean")
 KINDS = (".lean", ".py", ".rs", ".toml", ".lock")  # what the tools are made of
 
