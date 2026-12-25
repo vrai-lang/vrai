@@ -339,7 +339,7 @@ user's own machine, and more time or cores can give a proof that they do not. Th
 - At most as many Lean processes start at once as have 2 GB each, which is 4 by default.
 - The checker has a process group of its own. At a limit, and on Ctrl-C, the binary ends all of it and removes its files
   ([run_limits.rs](../../../../../spock/crates/spock/src/source_certificate/run_limits.rs)). If the binary itself is killed, `check.py`
-  notices within a second and does the same.
+  notices within a second, or before it begins, and ends all of it. An empty temporary directory can then stay.
 
 ### Limits of a process
 

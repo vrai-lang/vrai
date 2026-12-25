@@ -23,6 +23,11 @@ pub(super) struct Limits {
 }
 
 impl Limits {
+    /// Rounded up, so that no limit reads as 0.
+    fn megabytes(&self) -> u64 {
+        self.memory.div_ceil(1 << 20)
+    }
+
     fn late(&self) -> String {
         format!(
             "not proven: the run reached its limit of {} seconds (--experimental-source-seconds raises it)",
@@ -33,7 +38,7 @@ impl Limits {
     fn large(&self) -> String {
         format!(
             "not proven: the run reached its limit of {} MB of memory (--experimental-source-memory raises it)",
-            self.memory >> 20
+            self.megabytes()
         )
     }
 }
@@ -150,7 +155,7 @@ impl Run {
             .env("TMPDIR", self.place.path())
             .env("SPOCK_SOURCE_PARENT", std::process::id().to_string())
             .env("SPOCK_SOURCE_SETUP", self.marker())
-            .env("SPOCK_SOURCE_MEMORY_MB", (self.limits.memory >> 20).to_string());
+            .env("SPOCK_SOURCE_MEMORY_MB", self.limits.megabytes().to_string());
         let mut child = {
             let mut state = lock(&self.state);
             let child = platform::spawn(command)?;

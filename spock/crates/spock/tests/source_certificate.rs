@@ -198,3 +198,102 @@ fn a_run_that_is_interrupted_leaves_no_process() {
     let (code, said) = ended(dir.path(), child);
     assert_eq!((code, said.is_empty()), (Some(130), true));
 }
+
+/// Whether each of these processes is gone within ten seconds. Those that are not are ended here.
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn all_gone(pids: &str) -> bool {
+    let begun = std::time::Instant::now();
+    loop {
+        let left: Vec<_> = pids
+            .split_whitespace()
+            .filter(|pid| {
+                let alive = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+                let state = String::from_utf8(alive.stdout).unwrap();
+                !state.trim().is_empty() && !state.starts_with('Z')
+            })
+            .collect();
+        if left.is_empty() {
+            return true;
+        }
+        if begun.elapsed().as_secs() >= 10 {
+            Command::new("kill").arg("-9").args(&left).status().unwrap();
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// What the file says once it is there. The program writes it in one step.
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn told(file: &std::path::Path) -> String {
+    let begun = std::time::Instant::now();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file) {
+            return text;
+        }
+        assert!(begun.elapsed().as_secs() < 60, "{} is not there", file.display());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// The real check.py with another `check`. PREPARE comes before its `main`, and WORK is what it does with a request.
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn real_checker(prepare: &str, work: &str) -> String {
+    r#"
+import os, pathlib, subprocess, sys, time
+sys.dont_write_bytecode = True
+sys.path.insert(0, "CLI")
+import check
+def tell(name, text):
+    pathlib.Path(name + ".part").write_text(text)
+    os.rename(name + ".part", name)
+def alone():
+    while os.getppid() == binary:
+        time.sleep(0.01)
+def stubborn():
+    code = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(600)"
+    child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
+    child.stdout.readline()
+    tell("pids", f"{os.getpid()} {child.pid}")
+def work(*_):
+    WORK
+    return dict(status="unverified", reason="the checker answered")
+binary = os.getppid()
+check.check = work
+PREPARE
+check.main()
+"#
+    .replace("CLI", concat!(env!("CARGO_MANIFEST_DIR"), "/../../../formal/experimental/f0/frontend/cli"))
+    .replace("PREPARE", prepare)
+    .replace("WORK", work)
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+#[test]
+fn a_killed_binary_leaves_no_process_that_ignores_the_first_signal() {
+    for (what, work) in [
+        ("check.py is at work", "stubborn(); time.sleep(600)"),
+        ("check.py ends by itself at that moment", "stubborn(); alone()"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = with_checker(dir.path(), &real_checker("", work), &[]);
+        let pids = told(&dir.path().join("pids"));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(all_gone(&pids), "{what}: a process is left");
+    }
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+#[test]
+fn a_binary_killed_while_the_checker_starts_leaves_no_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let prepare = r#"tell("pids", str(os.getpid())); alone()"#;
+    let program = real_checker(prepare, r#"tell("began", ""); time.sleep(600)"#);
+    let mut child = with_checker(dir.path(), &program, &[]);
+    let pids = told(&dir.path().join("pids"));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(all_gone(&pids), "check.py goes on without the binary");
+    assert!(!dir.path().join("began").exists(), "the check began without the binary");
+}
