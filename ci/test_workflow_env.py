@@ -1,13 +1,19 @@
 """Check workflow concurrency and keep credentials out of Actions logs."""
 
 import base64
+import contextlib
+import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import quote
 
+import scan_cache_logs
 from scan_cache_logs import findings
 
 
@@ -146,6 +152,55 @@ class WorkflowEnvironment(unittest.TestCase):
                  b"c=$" + b"{JOG_TOKEN:i:1}"]
         self.assertEqual(list(findings(lines)), [(3, "SCCACHE_WEBDAV_TOKEN"), (5, "JOG_TOKEN"),
                                                 (6, "JOG_TOKEN"), (7, "TURBO_TOKEN")])
+
+    def scan_against(self, failures: dict[str, int]) -> tuple[int, int]:
+        """Run the scan with a `gh` that fails each request the given number of times first;
+        returns the exit code and the seconds the scan would have waited."""
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = Path(tmp, "gh")
+            gh.write_text(f"""#!/bin/bash
+case "$*" in *logs*) kind=log ;; *) kind=list ;; esac
+echo >> "{tmp}/$kind"
+limit=$([ $kind = log ] && echo {failures.get("log", 0)} || echo {failures.get("list", 0)})
+if (( $(wc -l < "{tmp}/$kind") <= limit )); then echo 'HTTP 503' >&2; exit 1; fi
+if [ $kind = list ]; then echo 7; else echo 'a clean line'; fi
+""")
+            gh.chmod(0o755)
+            waited = []
+            env = {"PATH": f"{tmp}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1"}
+            with patch.dict(os.environ, env), patch("scan_cache_logs.time.sleep", waited.append), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = scan_cache_logs.main()
+            return code, sum(waited)
+
+    def test_scan_rides_out_a_github_outage_of_over_a_minute(self):
+        for request in ("list", "log"):
+            with self.subTest(request=request):
+                code, waited = self.scan_against({request: 6})
+                self.assertEqual(code, 0)
+                self.assertGreaterEqual(waited, 60)
+
+    def test_scan_still_fails_when_github_never_answers(self):
+        for request in ("list", "log"):
+            with self.subTest(request=request):
+                code, waited = self.scan_against({request: 1000})
+                self.assertEqual(code, 1)
+                self.assertTrue(100 <= waited <= 180, waited)
+
+    def test_the_elan_installer_download_retries_for_about_two_minutes(self):
+        # curl doubles the pause from one second, so seven retries wait 127 seconds.
+        downloads = []
+        for path, doc in self.files.items():
+            jobs = doc.get("jobs", {}).values() if "jobs" in doc else [doc["runs"]]
+            for job in jobs:
+                downloads += [(path, line.strip()) for step in job.get("steps", [])
+                              for line in step.get("run", "").splitlines()
+                              if "curl " in line and "elan-init.sh" in line]
+        self.assertGreaterEqual(len(downloads), 3)
+        for path, line in downloads:
+            with self.subTest(path=path):
+                self.assertIn("--retry 7 --retry-all-errors ", line)
+                self.assertNotIn("--retry-delay", line)
 
     def test_callers_allow_nested_log_scan(self):
         # GitHub validates permissions even for a scan skipped in workflow_call.
