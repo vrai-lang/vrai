@@ -130,15 +130,6 @@ pub fn check_states(
     search::check_states(program, options, Backend::default(), limit)
 }
 
-/// What [`check`] says about `program` before it looks at a state: an [`Outcome::Error`] if the
-/// engine can't compile the model or doesn't check what it asks for, a false assumption, and
-/// otherwise [`Outcome::Ok`], which says nothing about the states. `init` doesn't run, so it may
-/// have any number of results.
-#[cfg(feature = "experimental-state-set")]
-pub fn compiles(program: &spock_ir::Program, options: &Options) -> Outcome {
-    search::compiles(program, options, Backend::default())
-}
-
 /// A random walk through `program`'s model ([`walk`]): the initial states are checked as
 /// `check` checks them, then no state is explored but the walk's. The walk, or why there is
 /// none, is left in `walk.found`.
@@ -283,9 +274,7 @@ mod backend_tests {
 
 #[cfg(all(test, feature = "experimental-state-set"))]
 mod state_set_tests {
-    use super::{
-        ErrorKind, Options, Outcome, Report, StateSet, Value, check, check_states, compiles,
-    };
+    use super::{ErrorKind, Options, Outcome, Report, StateSet, Value, check, check_states};
 
     /// Counts up from 0, or from 0 and 5. `leap` also jumps from 0 to 7.
     const SPEC: &str = "struct State { x: Int }
@@ -416,31 +405,6 @@ mod state_set_tests {
             assert_eq!(export(SPEC, model, 3).1.map(|set| set.nodes.len()), Some(3), "{model}");
             assert!(export(SPEC, model, 2).1.is_none(), "{model}");
         }
-    }
-
-    #[test]
-    fn a_model_compiles_without_a_run_of_init() {
-        // A check stops in `init`, which divides by zero. Compiling never gets there.
-        let source = SPEC.replace("State { x: 0 }", "State { x: 1 / 0 }");
-        let program = load(&source, "step");
-        assert!(matches!(check(&program, &options(1)).outcome, Outcome::Error { .. }));
-        assert_eq!(compiles(&program, &options(1)), Outcome::Ok);
-        // Too many starts to list, and no answer about them.
-        let source = SPEC.replace("one_of({0, 5})", "one_of(0..1_000_000_000_000)");
-        assert_eq!(compiles(&load(&source, "plain"), &options(1)), Outcome::Ok);
-    }
-
-    #[test]
-    fn what_the_check_refuses_does_not_compile() {
-        // Liveness under a symmetry is refused before the search.
-        let source = SYMMETRIC.replace(
-            "symmetry = [Proc];",
-            "symmetry = [Proc]; properties = [eventually(State::fine)];",
-        );
-        let program = load(&source, "reduced");
-        let refused = check(&program, &options(1)).outcome;
-        assert!(matches!(refused, Outcome::Error { kind: ErrorKind::Internal, .. }), "{refused:?}");
-        assert_eq!(compiles(&program, &options(1)), refused);
     }
 
     #[test]

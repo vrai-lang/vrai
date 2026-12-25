@@ -328,8 +328,8 @@ def release (root : Name) : Inspect Unit := do
   let judging := if evidence matches .symbolic then steps.isSome else stepped
   let strategy ← match evidence with
     | .symbolic => do
-      unless Report.eligible model filters (← Report.attempt) do
-        throwError "no certificate, and no symbolic proof for this source"
+      unless Report.eligible filters && (← Report.composed).isNone do
+        throwError "no certificate, and no symbolic proof for such a source"
       pure "symbolic"
     | _ => pure "replay"
   let decided := (fairly.map (·.out)).or (behaving.map (·.out.below))

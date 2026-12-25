@@ -1,0 +1,111 @@
+// A control for ../check_controls.py. A set of tasks is emptied one at a time, by any task in it, while somebody else flips a
+// switch. Each model below `holds` is broken in one place.
+
+type Task;
+
+struct State {
+    pending: Set<Task>,
+    closed: Bool,
+    switch: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { pending: {t for t: Task}, closed: false, switch: false }
+    }
+
+    action take(self) -> State {
+        any t in self.pending {
+            Self { ..self, pending: self.pending - {t} }
+        }
+    }
+
+    action flip(self) -> State {
+        Self { ..self, switch: !self.switch }
+    }
+
+    action step(self) -> State {
+        any { self.take(), self.flip() }
+    }
+
+    action raising_step(self) -> State {
+        any {
+            self.step(),
+            any t: Task {
+                require !self.pending.is_empty();
+                Self { ..self, pending: self.pending | {t} }
+            },
+        }
+    }
+
+    action escaping_step(self) -> State {
+        any {
+            self.step(),
+            {
+                require !self.pending.is_empty();
+                Self { ..self, closed: true }
+            },
+        }
+    }
+
+    action halting(self) -> State {
+        require self.pending.len() != 1;
+        self.take()
+    }
+
+    action halting_step(self) -> State {
+        any { self.halting(), self.flip() }
+    }
+
+    fn fine(self) -> Bool {
+        true
+    }
+
+    fn drains() -> Temporal {
+        eventually(fn(s: State) { s.pending.is_empty() && !s.closed })
+    }
+
+    // The proposal.
+    fn open(self) -> Bool {
+        !self.closed
+    }
+
+    fn rank(self) -> Int {
+        self.pending.len()
+    }
+}
+
+model holds {
+    type Task = {a, b, c};
+    init = State::init;
+    next = State::step;
+    invariants = [State::fine];
+    properties = [State::drains];
+    fairness = [weakly_fair(State::take)];
+    deadlock = false;
+}
+
+// No fairness: the tasks may stay forever.
+model unfair {
+    ..holds;
+    fairness = [];
+}
+
+// A step puts a task back and raises the rank.
+model raising {
+    ..holds;
+    next = State::raising_step;
+}
+
+// A step leaves the region, and what is closed never drains.
+model escaping {
+    ..holds;
+    next = State::escaping_step;
+}
+
+// The fair action does not take the last task.
+model blocked {
+    ..holds;
+    next = State::halting_step;
+    fairness = [weakly_fair(State::halting)];
+}

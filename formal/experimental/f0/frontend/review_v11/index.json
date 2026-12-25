@@ -1,11 +1,11 @@
 {
  "compiler": "leanprover/lean4:v4.37.0",
  "dispatch": {
-  "cli/Release.lean": "f066bd524d70de8267069b9c6f22843e566bfa2f4ec621288bed8da9dca1cc42",
-  "cli/Report.lean": "1aacd1f9ea939ac19bddaf578376f1ddc18c75c5dfa8e84538bcf6c762307ffe",
-  "cli/Select.lean": "43230b2c2799f1e89ae0d75a108fc54904a4eb91b38842d0caaa86dbc99ba63b",
-  "cli/SymReport.lean": "2b6fdada03e83584ebc6cefac5acddd7c8c823eee1f12a40fa5e3e4dd8756767",
-  "cli/check.py": "0159c8bfd79fa77fd5713f438533615a2e251f4c1bad370c8b4afe8b5e6e2ab0"
+  "cli/Release.lean": "cd74959ce8926687171a4d40d306e9c2c720ac0008e06efd07606ddde51933eb",
+  "cli/Report.lean": "1afa267f8b080024948fd6455cf42ea66f51e0b2c9d8ac54f74836c1865b7cd6",
+  "cli/Select.lean": "6f10f3613a0784e21d475add21ff918f65619d17e2b474220d85b35c74397b85",
+  "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
+  "cli/check.py": "5d982201c44f65877a0920cb39ee30e2f8784638ae1902b728bbc003015017c8"
  },
  "excluded": {
   "constants and namespaces": [

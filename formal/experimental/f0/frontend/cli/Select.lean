@@ -323,10 +323,31 @@ def explore (s : Subject) (limit : Nat) : Found :=
     about, and `scope` lists them as omitted if there are none. `asked` has every request of `refines` if it is
     about those, and else `scope` leaves all of them open. -/
 def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (asked : Option (List Obligation))
-    (a : Report.Attempt) (ranking : Option Report.Ranks := none) : IO Unit := do
-  finish { receipt := ⟨"",""⟩, model := a.model, semantics := "v1.1", strategy := "symbolic", scope, handlers := none,
+    (model : String) (ranking : Option Report.Ranks := none) : IO Unit := do
+  finish { receipt := ⟨"",""⟩, model, semantics := "v1.1", strategy := "symbolic", scope, handlers := none,
            generics := none, steps, refinements := Report.refinements asked none, ranking, failure := none, states := 0 } 0
-    [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name)]
+    [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name),
+     -- Where the writers find what the claim is about, by its place in the model.
+     ("edges",toJson (steps.map (·.position))), ("requests",toJson ((asked.bind (·.head?)).map (·.request.at_.position))),
+     ("rank",toJson (ranking.map (·.source.index)))]
+
+/-- The claim of a proof by induction, which the source alone decides and the audit reads from it again: one ranking if
+    there is one that can be read, and else the states, the step properties, and the requests if all can be judged. -/
+def induct (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
+    (listing : Option F0.V11.Listing) : IO Unit := do
+  if let some r := Report.ranks plan model then
+    let scope := Report.scopeK plan filters r
+    settle scope
+    return ← symbolic scope none none model (some r)
+  let asked := if plan.pending.isEmpty then none else
+    match F0.V11.placed g model .finite with
+    | .ok xs => if Report.judgeable (xs.map (·.1)) then some (xs.map (·.1)) else none
+    | .error _ => none
+  let scope := match asked with
+    | some os => Report.scopeOf plan filters os none
+    | none => Report.scope plan filters listing.isSome
+  settle scope
+  symbolic scope listing asked model
 
 /-- What a search in Lean with the requests ends with. If one of them has no verdict on a state or a step,
     the states and the step properties may still fail later. No claim calls the model safe then, not even
@@ -703,7 +724,6 @@ def propose : IO Unit := do
   let some limit := (← IO.FS.readFile "limit").toNat? | throw (IO.userError "missing budget")
   let hint ← IO.ofExcept (Json.parse (← IO.FS.readFile "hint.json"))
   let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
-  let attempt ← Report.attempt
   let listing := (F0.V11.listing plan model).toOption.join
   let sets := listing.isSome
   -- A claim has to be about the steps if the model sets step properties or `refines`.
@@ -731,35 +751,11 @@ def propose : IO Unit := do
   | _, _ => settle (← least g model plan filters sets words fair)
   -- A job that ends without an outcome still says what it was about. It has decided no request.
   write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
-  -- `readC` lists every start. A symbolic proof must not need that, so it is chosen before. A
-  -- trace is worth it: a violation comes before any proof of safety.
-  if let some a := attempt then
-    if hint.isNull && !rewritten && Report.eligible model filters attempt then
-      if (found.getObjVal? "trace").isOk then
-        let s ← match F0.V11.readS g model with
-          | .ok steps => some <$> subject g model plan filters steps
-          | .error _ => pure ((F0.V11.readC g model).toOption.map fun c =>
-              ({ graph := g, model, plan, filters, context := c, steps := none } : Subject))
-        if let some s := s then
-          if let .ok proposal ← engine s "engine.json" then return ← proposal.certify s
-      if let some k := a.ranks then
-        let settings ← IO.ofExcept (F0.V11.rankingsOf plan model)
-        let source ← IO.ofExcept (F0.V11.rankSource plan model settings k)
-        let scope := Report.scopeK plan filters ⟨settings,source⟩
-        settle scope
-        return ← symbolic scope none none a (some ⟨settings,source⟩)
-      let steps := if a.judges then listing else none
-      -- Requests are about the steps, so a claim that has them cannot leave the step properties out.
-      let asked ← if a.maps && !plan.pending.isEmpty && steps.isSome == sets then
-          match F0.V11.placed g model .finite with
-          | .ok xs => pure (some (xs.map (·.1)))
-          | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
-        else pure none
-      let scope := match asked with
-        | some os => Report.scopeOf plan filters os none
-        | none => Report.scope plan filters steps.isSome
-      settle scope
-      return ← symbolic scope steps asked a
+  -- Past the cap there is one attempt at a proof by induction, by the same rule and with the same settings for every
+  -- model. `readS` and `readC` list every start, which it must not need. Only a behavior on which a property fails
+  -- goes before it, as everywhere.
+  let past := hint.isNull && !rewritten && Report.eligible filters && (found.getObjVal? "large").isOk
+  if past && broad.isNone && !words then return ← induct g model plan filters listing
   -- The engine says if it has a word on the past or a deadline. A claim about fair requests has no place for those.
   if words && !fair && broad.isNone && (found.getObjVal? "past").isOk then
     if ← remembered g model plan filters found then return
@@ -768,6 +764,7 @@ def propose : IO Unit := do
       if ← decidedBroadly (← subject g model plan filters steps) lists found then return
   else if words || fair then
     if ← decided g model plan filters found then return
+  if past then return ← induct g model plan filters listing
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>

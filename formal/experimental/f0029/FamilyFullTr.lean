@@ -29,7 +29,7 @@ theorem fullTranslation {n : Nat} {s : Check.St} (c : Components n s) (r : Setti
   have ranges : typeOkOf s (.def_ stateId) (familyTyped n).S route.init.2.1 = .ok generatedTm := c.ranges
   have rankings : trRankings s (familyTyped n).S = .ok [] := noRankings r
   have props : propsOf s (familyTyped n).S = ([],[]) := noTemporal r
-  simp only [trFull,modelTranslation c r,r.stateful,Bool.false_eq_true,↓reduceIte,
+  simp only [trFull,trFullFrom,modelTranslation c r,r.stateful,Bool.false_eq_true,↓reduceIte,
     c.state,c.behavior,r.constraints,r.steps,r.props,r.terminal,inv,Option.map_none,
     Option.getD_none,List.mapM_nil,Option.mapM_none,Bind.bind,Except.bind,
     pure,Except.pure,ranges,c.goals.names,r.fairness,r.temporal,r.inductiveInv,
