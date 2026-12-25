@@ -153,7 +153,7 @@ def lawCheck (g : Graph) (m : String) (p : Request) : Bool :=
   match accept g (m ++ "_laws") with
   | .error _ => false
   | .ok u => p.emitted && (u.invNames.any fun n => "Laws::" ++ n == p.alias) &&
-      admissible u.model.M
+      admissible u.model.M && (checkDeclared g (m ++ "_laws")).isOk
 
 def checkOne (g : Graph) (m : String) (r : Plan) (t : TFull) (p : Request) : Bool :=
   match p.kind with
@@ -161,7 +161,7 @@ def checkOne (g : Graph) (m : String) (r : Plan) (t : TFull) (p : Request) : Boo
   | .step_property => !r.stateless && (t.stepPropNames.zip t.model.M.stepProps).any (·.1 == p.alias)
   | .temporal => t.meaning.props.any fun q => q.1 == p.alias
   | .law => lawCheck g m p
-  | .refinement => checkElabRefine (Tr.Frontend.tr g) m p.index (plainly2 verifyRefineN)
+  | .refinement => checkElabRefine (Tr.Frontend.checked g) m p.index (plainly2 verifyRefineN)
 
 def needsLive (r : Plan) := r.fairness || r.claims.any (·.kind == .temporal)
 
@@ -181,8 +181,8 @@ instance (r : Plan) (t : TFull) : Decidable (ExactCoverage r t) := by
 def checkModel (g : Graph) (m : String) : Bool :=
   match requests g m, accept g m with
   | .ok r, .ok t =>
-    r.aligned && !(r.settings.any (·.1 == "view")) && safety r t && decide (ExactCoverage r t) &&
-    (!needsLive r || checkElabProps (Tr.Frontend.tr g) m) &&
+    (checkDeclared g m).isOk && r.aligned && !(r.settings.any (·.1 == "view")) && safety r t && decide (ExactCoverage r t) &&
+    (!needsLive r || checkElabProps (Tr.Frontend.checked g) m) &&
     r.claims.all (checkOne g m r t)
   | _, _ => false
 
@@ -194,20 +194,20 @@ def Satisfied (g : Graph) (m : String) (t : TFull) (p : Request) : Prop :=
   | .temporal => ∃ q ∈ t.meaning.props, q.1 = p.alias ∧ q.2.Holds t.model.M
   | .law => ∃ u, accept g (m ++ "_laws") = .ok u ∧ p.emitted = true ∧
       (∃ n ∈ u.invNames, "Laws::" ++ n = p.alias) ∧ SafeC u.model.M
-  | .refinement => ElabRefines (Tr.Frontend.tr g) m p.index
+  | .refinement => ElabRefines (Tr.Frontend.checked g) m p.index
 
 theorem checkModel_sound {g : Graph} {m : String} (h : checkModel g m = true) :
     ∃ r t, requests g m = .ok r ∧ accept g m = .ok t ∧
       Resolved g m r ∧ Mandatory r t ∧
       (∀ x ∈ r.settings, x.1 ≠ "view") ∧ ExactCoverage r t ∧
-      (needsLive r = true → ElabProps (Tr.Frontend.tr g) m) ∧
+      (needsLive r = true → ElabProps (Tr.Frontend.checked g) m) ∧
       ∀ p ∈ r.claims, Satisfied g m t p := by
   unfold checkModel at h
   split at h
   · next r t hr ht =>
     simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-    obtain ⟨⟨⟨⟨⟨ha, hv⟩, hs⟩, hc⟩, hl⟩, hall⟩ := h
-    have live : needsLive r = true → ElabProps (Tr.Frontend.tr g) m := by
+    obtain ⟨⟨⟨⟨⟨⟨_, ha⟩, hv⟩, hs⟩, hc⟩, hl⟩, hall⟩ := h
+    have live : needsLive r = true → ElabProps (Tr.Frontend.checked g) m := by
       intro hn
       simp [hn] at hl
       exact checkElabProps_sound hl
@@ -226,6 +226,7 @@ theorem checkModel_sound {g : Graph} {m : String} (h : checkModel g m = true) :
     · obtain ⟨q, hq⟩ := a
       obtain ⟨u, hu, _, _, _, _, _, _, _, hold⟩ :=
         live (by simp [needsLive]; exact Or.inr ⟨p, hp, hk⟩)
+      replace hu := (of_checked_meaning hu).1
       change (TFull.meaning <$> accept g m) = .ok u at hu
       rw [ht] at hu
       cases hu
@@ -235,7 +236,7 @@ theorem checkModel_sound {g : Graph} {m : String} (h : checkModel g m = true) :
       · cases a
       · next u hu =>
         simp at a
-        exact ⟨u, hu, a.1.1, a.1.2, (admissible_sound a.2).2⟩
+        exact ⟨u, hu, a.1.1.1, a.1.1.2, (admissible_sound a.1.2).2⟩
     · exact elabRefinesN a
   · cases h
 

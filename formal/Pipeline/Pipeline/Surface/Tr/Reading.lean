@@ -53,6 +53,67 @@ def trReading (fx : Bool) (g : _root_.Surface.Graph) (m : String) : E Reading :=
     disciplineOf st file m
     reading st t
 
+/-!
+## Declarations with no value
+
+spock computes every constant and range bound before it explores, and refuses a model where one
+has no value or is outside its declared type, read or not. The translator reads a constant only
+where an expression names it, and a bound only to check a value against it: under an empty set,
+`None`, another variant, or in a type no state has, it never does. So the verdict front end reads
+each of them by itself (`Frontend.checked`).
+-/
+
+/-- The value of the closed term `e`, the model refused where it has none. -/
+def closedValue (what : String) (e : TypedTLA.Expr) : E Val :=
+  match evalM Pipeline.Surface.elabCfg .empty (fun _ => none) e with
+  | .ok v => pure v
+  | .err => throw s!"translator: {what} has no value"
+
+/-- Constant `key` has a value of its declared type. -/
+def constValue (st : _root_.Surface.Check.St) (key : String) : E Unit := do
+  let some d := st.consts.get? key | throw s!"translator: no constant {key}"
+  let some v := d.value | throw s!"translator: the constant {key} has no value"
+  let some c := st.constTys.get? key | throw s!"translator: the constant {key} has no type"
+  let some τ := Front.lay st Front.layDepth c
+    | throw s!"translator: the constant {key} has a type `elab` does not lay out"
+  let cx : Cx := { st, unit := d.valueUnit, fn := "const", consts := [key] }
+  let read : SOpen .empty := fun Γ => return ⟨τ, ← trDest 1000 .empty Γ cx c τ v⟩
+  let _ ← closedValue s!"the constant {key}" (← read (fun _ => none)).tm.e
+  -- The ranges and `Nat` of its declared type, as the state's (`tyOk`).
+  if let some p ← tyOk (Φ := .empty) cx d.unit 400 c read then
+    unless Pipeline.isTrue (evalM Pipeline.Surface.elabCfg .empty (fun _ => none)
+        (← p (fun _ => none)).e) do
+      throw s!"translator: the constant {key} is outside its declared type"
+
+/-- The range bound `key` has a value. -/
+def boundValue (st : _root_.Surface.Check.St) (key : String) : E Unit := do
+  let (t, _) ← trBound 1000 .empty (fun _ => none) { st, unit := 0, fn := "bound" } key
+  let _ ← closedValue s!"the range bound {key}" t.e
+
+/-- Every constant and range bound `check` recorded has a value. -/
+def declaredValues (st : _root_.Surface.Check.St) : E Unit := do
+  st.constOrder.forM (constValue st)
+  (st.boundExprs.toList.map Prod.fst).forM (boundValue st)
+
+/-- `r`, refused where `ok` refuses, after every refusal of its own. -/
+def thenRequire {α : Type} (ok : E Unit) (r : E α) : E α := do
+  let a ← r
+  ok
+  return a
+
+/-- `fe`, reading a model only where `ok` passes it. Every reading is listed, so that a new one
+cannot be added without saying whether it is guarded. -/
+def requiring (fe : Frontend) (ok : String → E Unit) : Frontend where
+  models := fe.models
+  binds := fe.binds
+  meaning m := thenRequire (ok m) (fe.meaning m)
+  fxMeaning m := thenRequire (ok m) (fe.fxMeaning m)
+  refined m k := thenRequire (ok m) (fe.refined m k)
+  fxRefined m k := thenRequire (ok m) (fe.fxRefined m k)
+  reading fx m := thenRequire (ok m) (fe.reading fx m)
+  symModel m := thenRequire (ok m) (fe.symModel m)
+  symRefined m k := thenRequire (ok m) (fe.symRefined m k)
+
 /-- **The typed translator as a front end**, over the exporter's source graph of the entry
 file: `check` records each model (`Front.run`) and the translator gives it, refused where
 spock's handle discipline is (`disciplineOf`). -/
@@ -90,14 +151,24 @@ def Frontend.tr (g : _root_.Surface.Graph) : Frontend where
     disciplineOf st file m
     trRefineSym st k
 
+/-- `declaredValues` of `check`'s state of model `m`. -/
+def checkDeclared (g : _root_.Surface.Graph) (m : String) : E Unit := do
+  declaredValues (← Front.run g m)
+
+/-- **The front end of every verdict**: the translator's, over a model whose constants and range
+bounds all have values. -/
+def Frontend.checked (g : _root_.Surface.Graph) : Frontend :=
+  requiring (Frontend.tr g) (checkDeclared g)
+
 /-- Experimental safety comparison with Spock's experimental-upstream profile.
 Change just the checker's struct-let switch, retaining the handle discipline. -/
 def Frontend.structLets (g : _root_.Surface.Graph) : Frontend :=
-  { Frontend.tr g with meaning := fun m => do
+  { Frontend.checked g with meaning := fun m => do
       let some entry := g.files.head? | throw "no entry file"
       let (_, st) ← (_root_.Surface.Check.checkModelInfo g m true false (structLets := true)).mapError (·.msg)
       let t ← trFull st
       disciplineOf st (SurfaceErase.file entry.ast) m
+      declaredValues st
       return t.meaning }
 
 /-- The ordinary model returned by `Frontend.meaning` is the accepted model with
@@ -106,12 +177,26 @@ theorem tr_meaning_of_accept {g : _root_.Surface.Graph} {m : String} {t : TFull}
     (h : accept g m = .ok t) : (Frontend.tr g).meaning m = .ok t.meaning := by
   simp [Frontend.tr, h, Functor.map, Except.map]
 
+/-- What the checked front end reads is the translator's reading, of a model whose declarations
+all have values. -/
+theorem of_checked_meaning {g : _root_.Surface.Graph} {m : String} {r : Meaning}
+    (h : (Frontend.checked g).meaning m = .ok r) :
+    (Frontend.tr g).meaning m = .ok r ∧ checkDeclared g m = .ok () := by
+  change thenRequire (checkDeclared g m) ((Frontend.tr g).meaning m) = .ok r at h
+  unfold thenRequire at h
+  cases hr : (Frontend.tr g).meaning m with
+  | error e => rw [hr] at h; cases h
+  | ok a =>
+    cases hd : checkDeclared g m with
+    | error e => rw [hr, hd] at h; cases h
+    | ok u => rw [hr, hd] at h; cases h; exact ⟨rfl, rfl⟩
+
 /-- **The translator as a front end over a source graph given as JSON text**, what
 `pipeline leangraph` writes into a Lean module: the verdict theorems state their input this
 way, and the checker decodes it in the closed term. -/
 def Frontend.ofJson (text : String) : Frontend :=
   match Lean.Json.parse text >>= _root_.Surface.decodeGraph with
-  | .ok g => Frontend.tr g
+  | .ok g => Frontend.checked g
   | .error e => Frontend.failing s!"not a source graph: {e}"
 
 end Pipeline.Surface.Tr
