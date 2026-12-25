@@ -24,6 +24,8 @@ already proves safety for every positive count on Pipeline.
   Require semantics and a checked route for the combination requested.
   An unread test-only setting may be omitted by name and occurrence for
   a partial result only. Never use `expect` as evidence.
+* In the temporal lane, land branching properties first. Probability stays
+  in scope and follows immediately after branching.
 * Match Rust. [Safety](../spock/crates/spock_engine/src/properties.rs) checks
   excluded starts, boundary successors and changing steps as applicable.
   [Liveness](research/temporal-obligations.md) uses admitted paths plus stuttering,
@@ -74,10 +76,11 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    `Option` and `Result` examples. Reject a bad refinement map.
 2. **Temporal semantics.** Fair liveness and fair refinement use finite graphs.
    A declared ranking can give a projection. Past and deadline checks use finite histories.
-   Land branching properties first (13 requests on 11 projected models).
-   Prove recovery is possible and refute inevitability in [recovery routes](../spock/examples/recovery_routes.spock).
-   Add probability next (8 requests on 5 projected models).
-   Distinguish the fair coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
+   In the [approved order](#approved-on-25-december-2026), test branching
+   (13 requests on 11 projected models) by proving recovery is possible and
+   refuting inevitability in [recovery routes](../spock/examples/recovery_routes.spock).
+   For probability (8 requests on 5 projected models), distinguish the fair
+   coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.
 
