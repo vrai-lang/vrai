@@ -417,7 +417,7 @@ theorem stepRun_sound {c : Context} {h : Hint} {t : StepCert} {ρ}
       (Context.lets_stepless (List.isEmpty_iff.mp stepless) _) all) valid ok
     exact ⟨ws, transition_var.trans ran, each⟩
   · simp only [stepRun, stepGoal, stepFuel, stepAct, stepless, Bool.false_eq_true, ite_false] at ok
-    obtain ⟨us, ran, each⟩ := filled_sound (landsFrom_sound all) valid ok
+    obtain ⟨us, ran, each⟩ := filled_sound (landsFrom_sound fun r m => (all r m).1) valid ok
     cases r : c.base.transition (h.shape.inst ρ) with
     | gap g =>
       have : run c.base.prog (budget + 1) [h.shape.inst ρ] (paired c.base.next) = .gap g := by
