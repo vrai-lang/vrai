@@ -17,10 +17,15 @@ is stale. No proof was run to make it. Each row repeats what a lane established 
 
 | Count | Value | Wave 9 | Meaning |
 |---|---:|---:|---|
-| `L10` | **229** | 209 | Not automatic coverage, with hand-hinted proofs. Outcomes that Lean's kernel accepted: 188 safe and 41 violations. 187 from `v11` alone, 10 from `v11_cert` alone, 15 from `v11_sym` alone, 17 from two or three lanes |
+| `L10` | **229** | 209 | Not automatic coverage: see [lane proofs with help](#lane-proofs-that-rest-on-a-setting-for-one-model). Outcomes that Lean's kernel accepted: 188 safe and 41 violations. 187 from `v11` alone, 10 from `v11_cert` alone by a method set per model, 15 from `v11_sym` alone, 17 from two or three lanes |
 | `F10` | **54** | 50 | Those that leave out no setting. Not automatic coverage either |
-| `C10` | **190** | 148 | Automatic conclusions of the CLI, all 294 run. 212 with the [hand-assisted](#hand-assisted-conclusions) ones |
+| `C10` | **190** | 148 | Automatic conclusions of the CLI, all 294 run. 212 with the [hand-assisted](#hand-assisted-conclusions) ones, of a run before their table was removed |
 | `R10` | **23** | 39 | Models that no lane reads |
+
+**The CLI results here are older than the CLI.** They are of a run at `a54bf543e`, when `cli/symbolic.tsv` existed. It
+has since been removed, and every model over the cap now gets the same attempt from its source. The 22 assisted rows
+describe the old run and stay labelled hand-assisted until all 294 run again. They do not say what the CLI concludes
+for those models today.
 
 The other 42 have no verdict: 39 only load, and 3 are `starts-not-evaluated`. Those three exhausted memory in `v11`.
 Their source, scope and constraints are checked, and [nothing about their starts](../v11_load/README.md)
@@ -43,12 +48,86 @@ out which of the two is wrong. Now 17 rows are such: 9 verified-full, 1 refuted 
 `refused`, with no scope or settings of a lane, so their claims are held to their own evidence and the ordinary check
 alone. A model that only loads takes no conclusion.
 
+## How each conclusion was proved
+
+`method` says how, apart from whether a hint assisted. The headline is the automatic general Full proofs, with every
+requested obligation proved and no setting left out: **0**. Constrained and projected general proofs are also 0.
+
+| `method` | Meaning |
+|---|---|
+| `general` | Induction over arbitrary states, checked by the kernel, whose derivation an audit has shown to list no states |
+| `mixed` | The same with a finite subproof for a required duty |
+| `unclassified` | Induction that no such audit has judged. It keeps its verdict and counts as no general proof |
+| `finite` | A replay of states or of a trace, which is about the sizes that the model sets |
+
+No audit of that kind exists yet, so no row is `general` or `mixed`. Every row once:
+
+| `cli` | `finite`, automatic | `unclassified`, hand-assisted | no method | All |
+|---|---:|---:|---:|---:|
+| verified-full | 71 | 9 | | 80 |
+| verified-full-constrained | 2 | 1 | | 3 |
+| verified-projected | 58 | 12 | | 70 |
+| refuted | 52 | 0 | | 52 |
+| assumptions-checked | | | 7 | 7 |
+| no conclusion | | | 82 | 82 |
+| All | 183 | 22 | 89 | **294** |
+
+[attempts.tsv](attempts.tsv) has a row for each attempt of the CLI: its engine and route, what it ended with and why,
+the statement that the audit passed, what is omitted, constrained or pending, the ordinary check, and the costs. The
+baseline at `a54bf543e` kept only the result of each identity, so it has one row each, with no route, no costs of the
+separate stages, and nothing about other attempts. From this change on `hosted.py` keeps the line that `check.py` writes
+for each attempt. The CLI does not say why it skipped a method, so no column has that. `merge.py` stops if the last
+attempt of an identity says something else than its result, or an earlier one concluded.
+
+The lanes are no part of these totals, and none of their counts is automatic coverage.
+
+### Lane proofs that rest on a setting for one model
+
+A setting chosen for a model by its name is per-model tuning. `lane_help` says which proofs of a row have one:
+
+- `v11_cert` takes the method of every model from [models.tsv](../v11_cert/models.tsv). `default` is a method that one
+  rule would pick too, a trace for a violation and the engine's states otherwise. The code of the lane has no such rule.
+  It reads the table. `table` is a method that only the table picks: `bcast_byz::no_bcast` is loaded in pieces.
+- `v11_sym` takes a hint, a template or settings from [targets.tsv](../v11_sym/targets.tsv) for some models.
+
+| Outcomes of the lanes | `L10` | `F10` |
+|---|---:|---:|
+| With neither kind of help | 208 | 50 |
+| Only `v11_cert`, by the default method | 9 | 2 |
+| Only `v11_cert`, by a method that the table alone picks | 1 | 0 |
+| Only a hand-hinted `v11_sym` proof | 11 | 2 |
+| All | 229 | 54 |
+
+The 208 are 204 that `v11` proves and 4 that only `v11_sym` proves, without a hint. All 9 by the default method are over
+the cap of 2,000 states. The table marks them `kept`, which by name leaves their earlier proofs standing although no
+such model would be run now.
+
+### The other tables with settings by name
+
+Looked for were corpus paths, `file::model` names and source digests in the code and tables of the front end and of
+`spock`, apart from tests.
+
+| Table | Feeds | What it sets by name |
+|---|---|---|
+| `cli/symbolic.tsv`, removed | the recorded run of the CLI | a hint and options for one source digest. It was the only one that the CLI read |
+| `v11_cert/models.tsv` | `L10`, `F10` | the method, which models run, and which earlier proofs over the cap are kept |
+| `v11_sym/targets.tsv` | `L10`, `F10` | the hint or template, options, pieces, and which models are tried |
+| [bounds.tsv](bounds.tsv) | the column `over_cap` | a recorded state count, which decides only between `deferred` and nothing |
+| `v11_rank/targets.tsv` | neither, `merge.py` does not read it | hints for rankings |
+| `v11_progress/targets.tsv`, `requests.tsv` | neither, `merge.py` does not read them | hints and options for proofs of progress, and which models are asked for them |
+
+No headline CLI result depends on `models.tsv`, in the recorded run or now. The CLI compiles modules of `v11_cert` and
+reads no table of it. Of the tables above it read only `symbolic.tsv`, with the `v11_sym` hint that a row named. Now
+`spock` and `check.py` read none of them. The search did not look for a model recognized by the names of its variables or
+the shape of its source.
+
 ## Hand-assisted conclusions
 
-`cli/symbolic.tsv` gives the CLI a hint or options written by hand for one model, found by the hash of its source.
-A conclusion of such a model is not one that the CLI reaches from the source alone. Its row says `symbolic.tsv` in
+In the recorded run, `cli/symbolic.tsv` gave the CLI a hint or options written by hand for one model, found by the hash
+of its source. A conclusion of such a model is not one that the CLI reached from the source alone. Its row says `symbolic.tsv` in
 `assisted`, its claim says `assisted`, and it is in no automatic total. The mark is of the run: `just record` reads the
-table at the commit that ran, so removing the table does not unmark an old run.
+table at the commit that ran, so removing the table did not unmark these rows. A run since then has no table, and marks
+none.
 
 | Conclusions of the CLI | Automatic | Hand-assisted | Both |
 |---|---:|---:|---:|
@@ -60,8 +139,7 @@ table at the commit that ran, so removing the table does not unmark an old run.
 | All | **190** | **22** | **212** |
 
 All 22 are symbolic proofs of models over the cap of 2,000 states, so no automatic conclusion is. This is about the
-CLI's table only. The lane counts `L10` and `F10` include proofs of `v11_sym` with hand-written hints, so they are not
-automatic coverage.
+CLI's table only. The lanes have [their own](#lane-proofs-that-rest-on-a-setting-for-one-model).
 
 A row is about states and lists `step_properties` as left out. Of the lanes only `v11_sym` proves them, for the three models of
 `coffee_can`. The CLI covers them for more. Where it does, its claim says more than the row, and `cli_steps` says what. The counts
@@ -106,8 +184,8 @@ No closure of more than 2,000 states is replayed any more. The column `over_cap`
 for a row:
 
 - `kept`, 38 rows: a closure over the cap that was finished before there was one. It counts, and is
-  not run again. The CLI concludes the 7 that have a symbolic proof too, hand-assisted.
-- `symbolic`, 15 rows: only a proof that lists no states. The CLI concludes all 15, hand-assisted.
+  not run again. In the recorded run the CLI concluded the 7 that have a symbolic proof too, hand-assisted.
+- `symbolic`, 15 rows: only a proof that lists no states. In the recorded run the CLI concluded all 15, hand-assisted.
 - `deferred`, 41 rows: over the cap and unfinished. It needs a proof of that kind.
 
 One row has no outcome although it is not known to be over the cap: `inner_serial::mc`, whose search ran out of

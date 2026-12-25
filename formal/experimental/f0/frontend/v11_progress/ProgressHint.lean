@@ -193,7 +193,34 @@ def ofE {α} (what : String) : Except String α → IO α
   | .ok a => pure a
   | .error e => throw (.userError s!"{what}: {e}")
 
+/-- What an automatic proposer may ask of a source: where its steps are, the clauses of its fairness, the parts of its
+properties, and which settings a proof has to name. No name decides anything here. -/
+def request (graph model out : String) : IO Unit := do
+  let g ← graphFile graph
+  let (plan, filters) ← ofE "load" (F0.V11.prepare g model)
+  let .ok (_, items) := SourceSem.entryItems plan.view.graph | throw (.userError "load: unit")
+  let .ok m := SourceSem.selectModel model items | throw (.userError "load: selection")
+  let some (e, _) := SourceSem.setting (entriesOf m) "next" | throw (.userError "load: no next")
+  let some (owner, next) := SourceSem.pair e | throw (.userError "load: next is no action of a type")
+  let places := fun (xs : List (String × Nat)) => Json.arr (xs.map fun (k, i) => Json.arr #[.str k, .num i]).toArray
+  let left := plan.view.metadata.excluded.map fun
+    | (.set k .., i) => (k.text, i)
+    | (_, i) => ("?", i)
+  let asked := match F0.V11.Progress.asks g model with
+    | none => Json.null
+    | some (f, js) => .mkObj [("clauses", .arr (f.clauses.map fun l => Json.bool l.strong).toArray),
+        ("duties", .arr (js.zipIdx.flatMap fun (j, n) => j.form.conjuncts.zipIdx.map fun (p, k) =>
+          Json.mkObj [("property", .num n), ("part", .num k), ("later", match dutyOf p with
+            | some d => .bool d.later
+            | none => .null)]).toArray)]
+  IO.FS.writeFile out ((Json.mkObj [("owner", owner.text), ("next", next.text), ("omitted", places left),
+    ("constraints", places (filters.map (·.setting))), ("steps", .bool !(stepFree g model)),
+    ("refines", .bool (match requests g model with | .ok [] => false | _ => true)), ("asked", asked)]).compress ++ "\n")
+
 def progressMain (args : List String) : IO UInt32 := do
+  if let ["request", graph, model, out] := args then
+    request graph model out
+    return 0
   let graph :: model :: hintGraph :: hintModel :: cert :: proposal :: out :: rest := args
     | throw (.userError "usage: graph model hintGraph hintModel cert proposal out [option=number ...]")
   let opts ← ofE "option" (rest.foldlM Options.read {})
