@@ -21,6 +21,8 @@ FAIRLY = "formal/experimental/f0/frontend/v11/controls/fair_refine/cases.spock"
 CONTROLS = HERE.parent / "v11_sym/controls"
 BAKERY = "spock/specs/bakery.spock"
 CONSENT = "--experimental-allow-projection"
+# The language features that the binary of `just build` reads beyond the default ones. Every record names them.
+PROFILE = ["experimental-ghost-carriers", "experimental-generic-functions", "experimental-struct-lets"]
 
 
 def need(ok: bool, seen: object) -> None:
@@ -38,7 +40,7 @@ def check(binary: str, source: str, model: str, *flags: str) -> dict:
     result = record.pop("result")
     print(f"{source} {model} {' '.join(flags)} {perf_counter() - start:.1f}s exit {done.returncode}: "
           f"{json.dumps(result)}", flush=True)
-    need(record == dict(model=model, experimental=True, unsigned=True), record)
+    need(record == dict(model=model, experimental=True, unsigned=True, profile=PROFILE), record)
     need(done.returncode == {"refuted": 1, "unverified": 15}.get(result["status"], 0),
          f"exit {done.returncode} with {result}")
     return result

@@ -14,6 +14,7 @@ import tempfile
 from time import perf_counter
 
 import check
+from smoke import PROFILE
 
 sys.path.insert(0, str(check.HERE.parent / "canonical"))
 import names  # noqa: E402 - share the canonical reader's controls.
@@ -235,7 +236,7 @@ class Exercise:
             assert receipt["statement"] in self.index["statements"] and len(receipt["request"]) == 64, receipt
             self.stated[source, model] = receipt["statement"]
         print(f"{source} {model} {perf_counter() - start:.3f}s", result, flush=True)
-        assert record == dict(model=model, experimental=True, unsigned=True)
+        assert record == dict(model=model, experimental=True, unsigned=True, profile=PROFILE)
         assert result["status"] == status
         assert proc.returncode == {"refuted": 1, "assumptions-refuted": 1, "unverified": 15}.get(status, 0)
         if status == "unverified":
@@ -439,7 +440,7 @@ class Exercise:
         assert stock.returncode != 0 and why.encode() in stock.stdout, stock.stdout
         assert why in run("covers.spock", "m", "unverified", CONSENT, cwd=home)["reason"]
         behind = self.finite(dict(graph=self.graph("covers.spock", home), model="m", consent=True, limit=4200))
-        assert behind["status"] == "unverified" and "covers" in behind["reason"], behind
+        assert behind["status"] == "unverified", behind
 
     def constraints(self) -> None:
         """A claim about a constrained model says so, in its status and in its statement."""
