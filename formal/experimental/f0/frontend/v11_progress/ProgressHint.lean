@@ -242,7 +242,7 @@ def progressMain (args : List String) : IO UInt32 := do
     (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {}
   let names := proposed.flatMap fun p => [p.region, p.rank, p.helper].filterMap fun | .named s => some s | _ => none
   let (prog, places) ← relinked hg hintModel q.base.prog names
-  let (h, labels, _) := hintOf c.base { q.base with prog } shape sk opts.marks
+  let (h, labels, _) := hintOf c.base { q.base with prog } shape sk opts.marks opts.tests
   let wrote ← ofE "hint" (Json.parse (← IO.FS.readFile cert) >>= (·.getObjVal? "hint"))
   let plain := fun (j : Json) => match j with
     | .arr xs => (xs[1]?, xs[2]?, xs[4]?)

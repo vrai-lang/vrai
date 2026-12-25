@@ -28,6 +28,7 @@ class Policy:
     most: int = 128
     room: int = 8  # the longest sequence of a kept state
     marks: int = 128  # indicator cells for counts
+    tests: int = 16  # values of a part that is tested for one of them, each with an indicator cell if the source names it
     guards: int = 256  # cases of a guard
     own: int = 4096  # cases of a clause at the source state
     limit: int = 4000  # cases of a refutation
@@ -86,7 +87,7 @@ def layout(shape: dict[str, Any], sample: dict[str, int], p: Policy = POLICY) ->
     `shape` is what `request read` says of the type, and `sample` has the longest sequence and the greatest integer in one. The
     starts are never listed. An integer that an operator without a rule reads is never taken value by value (`Move.pin`): such a
     request stays open."""
-    common = dict(cap=max(p.few, shape["listed"]), span=1, marks=p.marks, guards=p.guards, own=p.own, limit=p.limit, piece=p.piece, sets=1)
+    common = dict(cap=max(p.few, shape["listed"]), span=1, marks=p.marks, tests=p.tests, guards=p.guards, own=p.own, limit=p.limit, piece=p.piece, sets=1)
     if shape["sequences"]:
         common["seq"] = min(p.room, max(1, sample["length"]))
     if shape["integers"]:

@@ -1952,6 +1952,8 @@ structure Options where
   pin : Nat := 0
   /-- Most marks. Without them a count of unknown cells splits every one of them. -/
   marks : Nat := 0
+  /-- A cell with at most so many values gets a mark for each value that the source names. -/
+  tests : Nat := 0
   /-- The most cases for one clause of an invariant at the state of the hint, before it goes part by part. -/
   own : Nat := 0
   /-- With 1 the elements of a domain are followed by kind, so that no set of starts is listed. -/
@@ -1997,11 +1999,24 @@ partial def marking (most : Nat) (evs : List (Cube → Sx Bool)) (c : Cube) : Cu
     | some (i, vs) => marking n evs { c with doms := c.doms ++ [.mark i vs] }
     | none => c
 
+/-- A mark for each value that the source names, in each cell with more than two values. A test for the value is then a case
+for it and one for all others together, where the cell alone would give a case to every value. An integer has questions of its
+own. -/
+def testing (p : Prog) (sk : Skeleton) (most : Nat) : List Dom :=
+  let texts := if most == 0 then [] else p.funcs.map (fun e => (encCore e).compress) ++ p.acts.map fun a => (encAct a).compress
+  let named := fun (v : V) => match v with
+    | .int _ => false
+    | v => let text := (encCore (.lit v)).compress; texts.any fun t => (t.splitOn text).length > 1
+  sk.doms.toList.zipIdx.flatMap fun (d, i) => match d with
+    | .fin vs => if 2 < vs.length && vs.length ≤ most then (vs.filter named).map fun v => .mark i [v] else []
+    | _ => []
+
 /-- The model's functions, one more for each conjunct of the hint's invariants, and the facts among
 them. A conjunct that holds in every state of the skeleton is left out. -/
-def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × List String × List (Nat × Nat) := Id.run do
+def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks tests : Nat) : Hint × List String × List (Nat × Nat) := Id.run do
   let truth := fun (e : Core) (c : Cube) => (sev q.prog c budget [shape] e).bind (Sv.truth c)
-  let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0])) ⟨sk.doms.toList, sk.facts.toList⟩
+  let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0]))
+    ⟨sk.doms.toList ++ testing p.prog sk tests, sk.facts.toList⟩
   let mut funcs := q.prog.funcs
   let mut preds := []
   let mut labels := []
@@ -2052,6 +2067,7 @@ def Options.read (o : Options) (text : String) : Except String Options := do
   | "images" => pure { o with images := some n }
   | "pin" => pure { o with pin := n }
   | "marks" => pure { o with marks := n }
+  | "tests" => pure { o with tests := n }
   | "ints" => pure { o with ints := n }
   | "sets" => pure { o with sets := n }
   | "own" => pure { o with own := n }
@@ -2184,7 +2200,7 @@ def main (args : List String) : IO UInt32 := do
   let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single } with
     | .ok r => pure r
     | .error e => throw (.userError e)
-  let (h, labels, places) := hintOf c.base q.base shape sk opts.marks
+  let (h, labels, places) := hintOf c.base q.base shape sk opts.marks opts.tests
   let judged ← match opts.edges, judgedOf g model with
     | none, _ => pure none
     | some n, .ok e => if e.setting.position == n then pure (some e) else
