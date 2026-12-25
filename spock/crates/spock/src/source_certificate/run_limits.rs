@@ -397,6 +397,8 @@ mod tests {
         let group = i32::try_from(child.id()).unwrap();
         let both = platform::held(Some(group)).unwrap();
         platform::stop(group);
+        // It is reaped already, so this can only fail.
+        assert!(child.wait().is_err());
         assert!(both > own + (150 << 20), "{own} {both}");
     }
 
