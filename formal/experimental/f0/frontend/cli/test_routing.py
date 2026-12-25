@@ -27,7 +27,7 @@ class Routing(unittest.TestCase):
         self.check = runpy.run_path(str(HERE / "check.py"))
         self.asked: list[str] = []
 
-    def route(self, induction: dict | None, finite: dict, violated: bool = False, **request: object) -> dict:
+    def route(self, induction: dict, finite: dict, violated: bool = False, **request: object) -> dict:
         def induced(*_: object) -> tuple:
             self.asked.append("induction")
             return induction, violated
@@ -53,10 +53,14 @@ class Routing(unittest.TestCase):
         self.assertEqual(self.asked, ["finite"])
 
     def test_without_a_proof_by_induction_the_result_is_that_of_the_finite_route(self) -> None:
-        for finite in (said("verified-full"), said("verified-projected", "finite", "fairness"), said("unverified"),
-                       said("refuted")):
-            for induction in (None, said("unverified")):
-                self.assertIs(self.route(induction, finite), finite)
+        for finite in (said("verified-full"), said("verified-projected", "finite", "fairness"), said("refuted")):
+            self.assertIs(self.route(said("unverified"), finite), finite)
+
+    def test_a_refusal_names_every_route_that_was_tried(self) -> None:
+        finite, induction = said("unverified"), dict(said("unverified"), reason="no symbolic proof: language")
+        self.assertEqual(self.route(induction, finite),
+                         dict(finite, reason="resource limit; by induction: no symbolic proof: language"))
+        self.assertEqual(self.route(induction, finite, engine={"trace": []}), finite)
 
     def test_the_stronger_claim_is_kept(self) -> None:
         full, narrow = said("verified-full"), said("verified-projected", "induction", "fairness", "properties")
@@ -71,7 +75,7 @@ class Routing(unittest.TestCase):
     def test_a_refutation_wins_over_every_proof(self) -> None:
         refuted = said("refuted")
         self.assertIs(self.route(said("verified-projected", "induction", "fairness"), refuted), refuted)
-        found = self.route(None, said("verified-full"), violated=True)
+        found = self.route(said("unverified"), said("verified-full"), violated=True)
         self.assertEqual(found["status"], "unverified")
         self.assertIn("conflicting evidence", found["reason"])
 
@@ -107,7 +111,8 @@ class Proposer(unittest.TestCase):
                 log = Path(tmp) / "costs.jsonl"
                 with mock.patch.dict(os.environ, SPOCK_SOURCE_COSTS=str(log)):
                     result, violated = check["induced"](Path("lean"), Path(tmp), REQUEST, "0" * 64)
-                self.assertIsNone(result)
+                self.assertEqual(result["status"], "unverified")
+                self.assertTrue(result["reason"].startswith("no symbolic proof: "), result)
                 self.assertEqual(violated, how == "violation")
                 (line,) = [json.loads(x) for x in log.read_text().splitlines()]
                 self.assertEqual((line["route"], line["status"], line["statement"]), ("symbolic", "unverified", "-"))

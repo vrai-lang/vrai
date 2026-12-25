@@ -1298,17 +1298,17 @@ def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Propos
         return None, "open", f"the proposer failed: {type(error).__name__}: {error}"[:600], cost
 
 
-def induced(lean: Path, lib: Path, request: dict, digest: str) -> tuple[dict | None, bool]:
-    """The proof by induction, if the proposer has a proposal, and whether it found a violation instead."""
+def induced(lean: Path, lib: Path, request: dict, digest: str) -> tuple[dict, bool]:
+    """What the proof by induction ended with, and whether the proposer found a violation instead."""
     begun = monotonic()
     proposed, outcome, reason, cost = proposal(lean, lib, request, begun)
     if proposed is None:
         stages = {name: dict(processes=0, cpu_s=0.0, peak_mb=0.0) for name in ("proposal", "replay", "audit")}
         stages["proposal"] = dict(processes=1, cpu_s=round(cost["cpu_s"], 2), peak_mb=round(cost["peak_mb"]))
+        said = f"no symbolic proof: {reason}"
         logged(lambda: dict(model=request["model"], request=digest, route="symbolic", status="unverified",
-                            reason=f"no symbolic proof: {reason}", statement="-",
-                            wall_s=round(monotonic() - begun, 1), **stages))
-        return None, outcome == "violation"
+                            reason=said, statement="-", wall_s=round(monotonic() - begun, 1), **stages))
+        return dict(status="unverified", reason=said, scope=None), outcome == "violation"
     # A job for a proposal hears nothing else of the engine, and leaves a symmetry out.
     asked = dict(request, engine=dict(induction=proposed.covers))
     return attempt(lean, lib, asked, digest, plain=True, proposed=proposed), False
@@ -1318,13 +1318,13 @@ def induced(lean: Path, lib: Path, request: dict, digest: str) -> tuple[dict | N
 STRENGTH = {"verified-projected": 1, "verified-full-constrained": 2, "verified-full": 3}
 
 
-def stronger(induction: dict | None, finite: dict, violated: bool) -> dict:
+def stronger(induction: dict, finite: dict, violated: bool) -> dict:
     """The result to give. A violation wins over everything. Else the proof by induction has to say more than the
     finite one, which is otherwise the result, exactly as without a proposer."""
     if violated and finite["status"] in STRENGTH:
         return dict(status="unverified", reason="conflicting evidence: the proposer found a violation",
                     scope=finite.get("scope"))
-    if induction is None or induction["status"] not in STRENGTH:
+    if induction["status"] not in STRENGTH:
         return finite
     if finite["status"] == "unverified":
         return induction
@@ -1346,9 +1346,13 @@ def check(request: dict, digest: str | None = None) -> dict:
         return searched(lean, lib, request, digest)
     digest = digest or digest_of(request)
     induction, violated = induced(lean, lib, request, digest)
-    if induction is not None and induction["status"] == "verified-full":
+    if induction["status"] == "verified-full":
         return induction
-    return stronger(induction, searched(lean, lib, request, digest), violated)
+    result = stronger(induction, searched(lean, lib, request, digest), violated)
+    # A refusal names both routes. It starts as the finite one does, which the ledgers sort by.
+    if result["status"] == "unverified" and induction["status"] == "unverified":
+        result = dict(result, reason=f"{result['reason']}; by induction: {induction['reason']}")
+    return result
 
 
 def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) -> dict:

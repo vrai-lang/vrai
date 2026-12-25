@@ -359,7 +359,8 @@ The result is the proof by induction only if it says more than the finite one: `
 A refutation wins over every proof. A violation that only the proposer's sample finds concludes nothing by itself, but
 a finite proof beside it is withheld as conflicting evidence. A crash, a timeout or an open end of the proposer leaves
 the finite result as it is. `engine` in the result says which route proved the claim, and the log of attempts has both,
-each with its cost.
+each with its cost. A request that ends `unverified` after both has one reason: that of the finite route, then
+`; by induction: ` and why there is no proof by induction.
 
 * **Source only.** The proposer reads the requested source and its imports. It can use more than the source states as
   invariants: it looks for the strengthening itself. No table lists the models, and no file has a hint, a helper model,
