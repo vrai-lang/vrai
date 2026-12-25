@@ -33,17 +33,30 @@ def madeOf (env : Environment) (n : Name) : NameSet := Id.run do
     todo := ((table.find? m).getD #[]).toList ++ todo
   return seen
 
+/-- What the audits take for granted: the modules that the one with this declaration is made of, and those whose file is one of
+the toolchain that runs here. A module of a proof can have any name, so no name says that. One without a file is not among
+them. -/
+def grantedBy (env : Environment) (n : Name) : IO NameSet := do
+  let some bin := (← IO.appPath).parent | return madeOf env n
+  let home := (bin.parent.getD bin / "lib" / "lean").toString ++ "/"
+  let path ← searchPathRef.get
+  let mut out := madeOf env n
+  for m in env.header.moduleNames do
+    if out.contains m then continue
+    if let some file ← path.findWithExt "olean" m then
+      if (← IO.FS.realPath file).toString.startsWith home then out := out.insert m
+  return out
+
 /-- The modules below a root that propose certificates. Such a module is a program, and nothing that a proof needs is one.
 So a new one is found without a list of them, whatever its name is, and one that is no program yet by its name. The module of
-the root itself may have any name. Only what this audit is made of is taken for granted, and nothing for its name: a proof can
-have a module of its own under any first name, `Lean` and `Lake` too. -/
+the root itself may have any name. -/
 def writersBelow (env : Environment) (root : Name) : Inspect (List Name) := do
   let own ← owner env root
   let below := (← imports env root).map (·.1)
-  let library := madeOf env ``writerEnds
+  let granted ← grantedBy env ``writerEnds
   let mut found := []
   for m in env.header.moduleNames, d in env.header.moduleData do
-    unless below.contains m && !library.contains m do continue
+    unless below.contains m && !granted.contains m do continue
     let program := d.constants.any fun c => c.name matches .str _ "main" || isProgram c.type
     if program || (m != own && writerEnds.any fun e => m.toString.endsWith e) then found := found ++ [m]
   return found

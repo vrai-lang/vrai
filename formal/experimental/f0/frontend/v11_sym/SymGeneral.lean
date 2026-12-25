@@ -1297,7 +1297,7 @@ def auditGeneral (root : Name) (needs : List Name) (file : String) : Inspect Uni
   let claim := (env.find? root).bind fun c => c.type.consumeMData.getAppFn.constName?
   unless claim.any followed.contains do
     return ← say .unclassified #[s!"{claim.getD .anonymous} is no claim whose certificates are followed"] {}
-  let strange := strange env (library env)
+  let strange := strange env (← grantedBy env ``Tally)
   unless strange.isEmpty do return ← say .unclassified strange {}
   let found ← Elab.Command.liftTermElabM do
     try

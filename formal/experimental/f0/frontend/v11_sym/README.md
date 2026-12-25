@@ -154,7 +154,7 @@ of those forms. It takes each rule out in turn to show that it is needed.
 
 `auditSym` finds a writer below a root without a list: it is a module that has a program (`main`, or a function from the
 words of a command line to `IO`), or whose name ends like that of a writer (`Hint`, `Search`, `Propose`, `Proposer`,
-`Writer`). Only the modules that the audit itself is made of are left out, and none for its name. A module that proposes something, is no program and has another name is not found.
+`Writer`). Only the modules that the audit itself is made of and the files of the toolchain are left out, and none for its name. A module that proposes something, is no program and has another name is not found.
 
 ## Marks: counting without states
 

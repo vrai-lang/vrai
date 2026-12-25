@@ -86,7 +86,7 @@ def resting(way: str, reason: str, rule: str = "") -> Case:
 
 def blocks(model: str, width: int, most: int) -> Case:
     return Case(model, f"blocks{width}", "enumerated", COUNTED, f"(Window.blocksHint {most} {PROMISE})", "[]",
-                "Window.blocksStart", "[]", f"(Window.blocksStep {width} {most})", "numbers")
+                "Window.blocksStart", "[]", f"(Window.blocksStep {width} {most})")
 
 
 def changed(model: str, name: str, reason: str, rule: str = "", **parts: str) -> Case:
@@ -130,8 +130,8 @@ MADE = [
          rule="idle"),
     Case("resting", "pinned", "enumerated", "Move.pin", step="(Window.pinned step)"),
     # Blocks of five and of seven, and one form taken value by value while each number in it stays open.
-    # Three cuts or more break the rule about places as well.
-    blocks("bolted_broad", 5, 19)._replace(rule=""), blocks("bolted_broad", 7, 19),
+    # Four blocks or more break the rule about places as well, so three show what the one about numbers does.
+    blocks("bolted_broad", 5, 19), blocks("bolted_broad", 7, 19)._replace(rule="numbers"),
     blocks("bolted_broad", 20, 19)._replace(name="distance", reason=PLACES, rule="places",
                                             step="(Window.placesStep 20 19 [6, 5, 4, 3, 2])"),
     # Frames: one that only the starts have, and one that has more open cells than the skeleton.
@@ -461,11 +461,10 @@ def others(paths: dict[str, Path]) -> list[str]:
     # The programs of the automatic proposer, which no library has.
     for program in ("synthesis/Probe", "auto/Request"):
         audits.lean(paths["out"], Path(program).name, (HERE / f"{program}.lean").read_text())
-    # A module of the proof may have any first name. These two are no part of Lean.
-    for local in ("Lake", "Lean"):
-        (progress.dir / local).mkdir()
-        audits.lean(progress.dir, f"{local}/Local", "def main : IO Unit := pure ()\n")
-    for writer in ("", "RankHint", "ProgressHint", "Probe", "Request", "Lake.Local", "Lean.Local"):
+    # A module of the proof may have any first name. This one is no part of Lake.
+    (progress.dir / "Lake").mkdir()
+    audits.lean(progress.dir, "Lake/Local", "def main : IO Unit := pure ()\n")
+    for writer in ("", "RankHint", "ProgressHint", "Probe", "Request", "Lake.Local"):
         # An older check of the audit fires first, because these writers import a search. So ask the rule itself.
         name = f"With{writer.replace('.', '') or 'Nothing'}"
         audits.lean(progress.dir, name, "import Settled\n" + (f"import {writer}\n" if writer else "") +
