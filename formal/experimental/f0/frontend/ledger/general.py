@@ -18,8 +18,7 @@ import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
-from types import UnionType
-from typing import Any, Protocol, get_args, get_origin
+from typing import Any, Protocol
 
 REPO = "vrai-lang/vrai"
 WORKFLOW = ".github/workflows/f0-proofs.yml"
@@ -59,7 +58,7 @@ class Run:
 
 @dataclass(frozen=True)
 class Record:
-    """The fields of origin.json. `form_general` is None on a commit without the audit of the form."""
+    """The fields of origin.json."""
     commit: str
     run_id: str
     run_attempt: str
@@ -74,12 +73,11 @@ class Record:
     pinned: str
     audit_passed: bool
     proof_sha256: str
-    form_general: bool | None
+    form_general: bool
 
 
-# The types that each field may have. `int` is no `bool` here, so they are compared and not tested by `isinstance`.
-TYPES = {f.name: tuple(get_origin(t) or t for t in (get_args(f.type) if isinstance(f.type, UnionType) else (f.type,)))
-         for f in fields(Record)}
+# The type that each field has. `int` is no `bool` here, so they are compared and not tested by `isinstance`.
+TYPES = {f.name: (f.type,) for f in fields(Record)}
 
 
 class GitHub(Protocol):
@@ -118,7 +116,9 @@ class Tree:
         return (self.root / path).read_bytes()
 
     def at(self, commit: str, path: str) -> bytes:
-        done = subprocess.run(["git", "show", f"{commit}:{path}"], cwd=self.root, capture_output=True)
+        # A replaced object would give other files under the name of the commit.
+        done = subprocess.run(["git", "--no-replace-objects", "show", f"{commit}:{path}"], cwd=self.root,
+                              capture_output=True)
         need(done.returncode == 0, f"this clone has no {path} at {commit[:12]}")
         return done.stdout
 
@@ -272,10 +272,15 @@ def answer(log: str, word: str) -> dict[str, Any]:
     return json.loads(found[0])
 
 
+def place_of(item: str) -> str:
+    """Where the artifact has the files of a request, as `name_of` in origin/record.py."""
+    return "out/" + item.removeprefix("record:").replace("::", "+").replace("/", "+")
+
+
 def held(item: str, verdict: str, why: str, files: zipfile.ZipFile, found: Checked, tree: Tree) -> Record:
     """The record of a request, if all of it holds."""
     need(verdict == "verified", f"the job withheld it: {why}")
-    place = "out/" + item.removeprefix("record:").replace("::", "_").replace("/", "_")
+    place = place_of(item)
     text = member(files, f"{place}/verified.json")
     need(text == member(files, f"{place}/own/origin.json"), "verified.json is not the record of the request")
     record = parsed(text)

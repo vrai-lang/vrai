@@ -33,7 +33,7 @@ GRAPH = (REAL / "two_phase/graph.json").read_bytes()
 ENTRY, MODEL = ORIGIN["entry"], ORIGIN["model"]
 KEY = (ENTRY, MODEL)
 ITEM = f"record:{ENTRY}::{MODEL}"
-PLACE = "out/spock_specs_two_phase.spock_three_rms"
+PLACE = g["place_of"](ITEM)
 RUN = API["run"]["id"]
 FORM_LOG = 'Form.lean:4:0: info: GENERALITY {"verdict":"general","form_general":true,"reasons":[]}\n'
 ROW = dict(outcome="safe", cli="verified-full")
@@ -128,7 +128,7 @@ class Bench(unittest.TestCase):
         text = json.dumps(self.record).encode()
         files = {f"{PLACE}/verified.json": text, f"{PLACE}/own/origin.json": text} | self.files
         # A record of another model lies where its job puts that request.
-        place = f"out/spock_specs_two_phase.spock_{self.record.get('model', MODEL)}" if self.listed != RUN else PLACE
+        place = g["place_of"](f"record:{ENTRY}::{self.record.get('model', MODEL)}") if self.listed != RUN else PLACE
         data = zipped({k.replace(PLACE, place): v for k, v in files.items() if v is not None})
         played = Played()
         run = self.listed
@@ -271,13 +271,13 @@ class OfTheRecord(Bench):
                 ("commit", "0" * 40), ("run_id", str(RUN + 1)), ("run_attempt", "2"), ("receipts", "lane"),
                 ("outcome", "open"), ("outcome", "violation"), ("scope", "projected"),
                 ("constraints", ["{ fst := \"constraints\", snd := 4 }"]), ("pinned", "yes"), ("audit_passed", False),
-                ("form_general", False), ("form_general", None), ("policy_sha256", zeros)):
+                ("form_general", False), ("policy_sha256", zeros)):
             with self.subTest(name=name, value=value):
                 self.setUp()
                 self.record[name] = value
                 self.refuses(f"{name} is {value!r}"[:80])
         for name, value in (("audit_passed", "true"), ("audit_passed", 1), ("form_general", "true"),
-                            ("form_general", 1), ("run_id", RUN), ("constraints", None), ("constraints", "[]")):
+                            ("form_general", 1), ("form_general", None), ("run_id", RUN), ("constraints", None), ("constraints", "[]")):
             with self.subTest(name=name, value=value):
                 self.setUp()
                 self.record[name] = value
@@ -421,7 +421,7 @@ class Real(Bench):
             record = (REAL / name / "origin.json").read_bytes()
             said = json.loads(record)
             found = g["Checked"](g["Run"](RUN, 1), API["run"]["head_sha"], said["policy_sha256"], audit, [0])
-            place = "out/" + item.removeprefix("record:").replace("::", "_").replace("/", "_")
+            place = g["place_of"](item)
             files = zipfile.ZipFile(io.BytesIO(zipped({
                 f"{place}/verified.json": record, f"{place}/own/origin.json": record,
                 f"{place}/again/Said.log": (REAL / name / "Said.log").read_bytes()})))
@@ -429,8 +429,7 @@ class Real(Bench):
                 with self.assertRaisesRegex(g["Refused"], "the job withheld it"):
                     g["held"](item, verdict, why, files, found, self.tree)
                 # Even called verified, the record does not hold.
-                expected = "constraints is" if name == "fifo" else "form_general is None"
-                with self.assertRaisesRegex(g["Refused"], expected):
+                with self.assertRaisesRegex(g["Refused"], "form_general has another type"):
                     g["held"](item, "verified", "-", files, found, self.tree)
 
 
@@ -465,11 +464,13 @@ class Drift(Bench):
         sys.path.insert(0, str(ROOT / g["SYM"] / "origin"))
         try:
             import audit
+            import record
             import verify
         finally:
             sys.path.pop(0)
         self.assertEqual(g["TYPES"], verify.FIELDS)
         self.assertEqual(audit.FORM, "form_general")
+        self.assertEqual(PLACE, f"out/{record.name_of(ITEM)}")
 
     def test_the_policy_is_computed_as_the_proposer_computes_it(self) -> None:
         self.assertEqual(self.policy, runpy.run_path(str(self.at / g["SYM"] / "auto/policy.py"))["DIGEST"])
