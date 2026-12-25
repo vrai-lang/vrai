@@ -236,7 +236,31 @@ def evalBvCmpVal (strict : Bool) (s : Signedness) {w : IntWidth}
   if strict then decide (bvToIntVal s a < bvToIntVal s b)
   else decide (bvToIntVal s a ≤ bvToIntVal s b)
 
-/-- Build a canonical finite integer interval set `[lo..hi]` (`[]` when `hi < lo`). -/
+/-- The longest range compiled code lists: spock's `MAX_ELEMENTS` (`spock_engine/src/rt.rs`), which
+is also `SpockIR.maxElements`. -/
+def maxListedRange : Nat := 2 ^ 24
+
+private def refuseRange (lo hi : Int) : IO (List Val) := do
+  try
+    (← IO.getStderr).putStrLn
+      s!"refused: the set {lo}..={hi} has more elements than pipeline lists ({maxListedRange})"
+  catch _ => pure ()
+  IO.Process.exit 1
+
+/-- What `makeRangeSet` runs as. Listing a long enough range takes all the machine's memory, so
+past `maxListedRange` this ends the process and no verdict is printed. Whenever it returns, it
+returns what `makeRangeSet` says. -/
+private unsafe def makeRangeSetBounded (lo hi : Int) : List Val :=
+  if hi < lo then []
+  else if hi - lo + 1 > maxListedRange then
+    match unsafeIO (refuseRange lo hi) with
+    | .ok xs => xs
+    | .error _ => makeRangeSetBounded lo hi -- `exit` does not return; never yield a list
+  else canonSet ((List.range (hi - lo + 1).toNat).map fun (i : Nat) => Val.int (lo + (i : Int)))
+
+/-- Build a canonical finite integer interval set `[lo..hi]` (`[]` when `hi < lo`). Compiled
+code runs `makeRangeSetBounded`. -/
+@[implemented_by makeRangeSetBounded]
 def makeRangeSet (lo hi : Int) : List Val :=
   if hi < lo then []
   else canonSet ((List.range (hi - lo + 1).toNat).map fun (i : Nat) => Val.int (lo + (i : Int)))

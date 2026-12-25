@@ -182,6 +182,18 @@ class Guard(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertRegex(guard.known({guard.CHECKER: table}, specs)[0], "the models six, two_procs")
 
+    def test_a_table_in_the_automatic_proposer_is_found(self) -> None:
+        auto = f"{guard.FRONTEND}/v11_sym/auto"
+        code = guard.route(guard.READS | guard.library())
+        for name in (f"{auto}/propose.py", f"{auto}/policy.py", f"{auto}/Request.lean", f"{guard.FRONTEND}/cli/induction.py"):
+            with self.subTest(name):
+                self.assertEqual(guard.known({name: code[name]}, guard.specs()), [])
+                planted = code[name] + '\nBUDGETS = {"six": 1, "two_procs": 2}\n'
+                self.assertIn("the models six, two_procs", guard.known(code | {name: planted}, guard.specs())[0])
+        for table in (f"{guard.FRONTEND}/canonical/jobs.py", f"{guard.FRONTEND}/census/files.tsv", f"{auto}/hints.json"):
+            with self.subTest(table):
+                self.assertNotIn(table, guard.READS | guard.library())
+
     def test_without_any_spec_to_look_for_the_code_is_not_cleared(self) -> None:
         with self.assertRaisesRegex(guard.Failure, "no .spock file"):
             guard.known({guard.CHECKER: ""}, {})

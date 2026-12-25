@@ -1,0 +1,47 @@
+// Porters share one trolley. What a porter does and how many trips it made is one pair for each of them.
+
+type Porter = 1..=3;
+type Hands = | Free | Loaded
+
+struct State {
+    porters: Map<Porter, (Hands, Int)>,
+    trolley_out: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { porters: { p -> (Hands::Free, 0) for p in 1..=3 }, trolley_out: false }
+    }
+
+    action lift(self, p: Porter) -> State {
+        let (hands, trips) = self.porters[p];
+        require hands == Hands::Free && !self.trolley_out && trips < 20;
+        Self { ..self, porters: self.porters.update(p, (Hands::Loaded, trips)), trolley_out: true }
+    }
+
+    action deliver(self, p: Porter) -> State {
+        let (hands, trips) = self.porters[p];
+        require hands == Hands::Loaded;
+        Self { ..self, porters: self.porters.update(p, (Hands::Free, trips + 1)), trolley_out: false }
+    }
+
+    action next(self) -> State {
+        any p: Porter {
+            any { self.lift(p), self.deliver(p) }
+        }
+    }
+
+    fn one_trolley(self) -> Bool {
+        all p: Porter, q: Porter {
+            p != q ==> !(self.porters[p].0 == Hands::Loaded && self.porters[q].0 == Hands::Loaded)
+        }
+    }
+}
+
+// Not inductive: it needs that a loaded porter has the trolley and that the trips are few, one fact for each part of the pair.
+model three {
+    init = State::init;
+    next = State::next;
+    invariants = [State::one_trolley];
+    deadlock = false;
+}

@@ -16,7 +16,7 @@ on:
             "spock/Cargo.toml", "spock/Cargo.lock", "spock/rust-toolchain.toml",
             "formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**",
             "formal/Surface/**",
-            "ci/elabdiff.py", "ci/init_test.py", "ci/bounds_test.py", "ci/state_range_test.py", "ci/init/**", "ci/counts_spock.py",
+            "ci/elabdiff.py", "ci/init_test.py", "ci/bounds_test.py", "ci/state_range_test.py", "ci/init/**", "ci/range_limit_test.py", "ci/counts_spock.py",
             "ci/verdicts_allow.txt", "ci/refusals.py", "ci/elab_refused.txt",
             "ci/verdicts_quick.txt", "tools/spock/**", "spock/.cargo/**", "spock.toml", ".cargo/config.toml", ".cargo/config",
             ".github/workflows/verdicts.yml", ".github/actions/lean/**", ".github/actions/spock-bins/**",
@@ -110,6 +110,8 @@ jobs:
       - name: build the pipeline executable
         working-directory: formal/Pipeline
         run: lake build pipeline
+      - name: refuse a range too long to list
+        run: python3 ci/range_limit_test.py
       - name: compare initialization verdicts on focused source fixtures
         run: python3 ci/init_test.py
       - name: compare range type bounds on both sides

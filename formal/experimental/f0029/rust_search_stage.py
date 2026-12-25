@@ -15,8 +15,8 @@ from time import monotonic
 
 HERE = Path(__file__).resolve().parent
 FORMAL = HERE.parents[1]
-PIN = "4970aa7a54ab22095895ea48e7cf6c7101fe58690a51242f32df65e67fd346d8"
-SOURCE_PIN = "151a761111e6c3431f7fae15987688f91bd1d319d5aed3ad556267d7f96d2925"
+PIN = "272de7c8ac872eb979fe63f4afa8c4a12df8992d5482d6b732da8c01235ea71b"
+SOURCE_PIN = "ae80fe0ece7236a95dcc91fbe3e33931faebde71a6bbd17a2b284d2803ecbcc2"
 TARGETS = ("RustSearchKernel.lean", "RustSearchVerify.lean")
 CHECKER = (*TARGETS, "RustSearchReadiness.lean", "rust_search_check.py", "edges.json", "front.json")
 

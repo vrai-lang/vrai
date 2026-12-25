@@ -34,7 +34,18 @@ CHECKER = f"{FRONTEND}/cli/check.py"
 # What the checker may read of this checkout, besides its library. A table, a hint or a saved proof is none of it.
 READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit", "Subject", "AssumeSubject", "SymSubject")),
          f"{FRONTEND}/v11_sym/native.py", f"{FRONTEND}/review_v11/index.json", "formal/Surface/lean-toolchain",
-         "ci/coverage_guard/observe.py"}
+         "ci/coverage_guard/observe.py",
+         # The automatic proposer, and the parts of the proof engine's lanes that it runs. No table is among them.
+         *(f"{FRONTEND}/v11_sym/auto/{name}.py" for name in ("propose", "policy", "syntax", "laws", "pairs", "guards",
+                                                             "bounds")),
+         *(f"{FRONTEND}/v11_sym/synthesis/{name}.py" for name in ("synth", "language", "limits")),
+         *(f"{FRONTEND}/v11_sym/{name}.py" for name in ("prove", "receipts", "slots")),
+         # The proposer's digest of what decides a proposal opens these. It runs none of them.
+         f"{FRONTEND}/v11_sym/auto/native.py", f"{FRONTEND}/v11_sym/synthesis/native.py", f"{FRONTEND}/v11_rank/native.py",
+         f"{FRONTEND}/cli/induction.py", f"{FRONTEND}/v11/prove.py", f"{FRONTEND}/v11_rank/rank.py",
+         f"{FRONTEND}/canonical/claim_scope.py",
+         f"{FRONTEND}/worker_limit.py",
+         "formal/experimental/f0/cache_build.py"}
 # Where the binary chooses what to ask for. Its tests are at the end.
 REQUESTS = "spock/crates/spock/src/source_certificate.rs"
 # Tables with a row for each model, for the tests of single lanes. No answer of the CLI may come from one.
@@ -85,10 +96,8 @@ class Fixture:
 
 FIXTURES = {
     "finite": Fixture("finite.spock", "shared_lock", "finite", None, dict(
-        Phase="DeskPhase", Idle="Resting", Waiting="Queueing", Holding="Occupying", State="DeskPair", left="north_desk",
-        right="south_desk", init="desk_opening", next="desk_advance", ask_left="queue_north", ask_right="queue_south",
-        take_left="grab_north", take_right="grab_south", drop_left="free_north", drop_right="free_south",
-        exclusive="at_most_one", shared_lock="z9_unseen")),
+        Dial="Wheel", notch="cog", init="wheel_opening", turn="wheel_advance", never_eight="skips_one",
+        shared_lock="z9_unseen")),
     "symbolic": Fixture("symbolic.spock", "busy_gate", "induction", "symbolic", dict(
         VISITORS="TALLY_MAX", State="TallyPair", entered="ups_seen", gone="downs_seen", init="tally_opening",
         next="tally_advance", enter="count_up", leave="count_down", ordered="tally_in_order", bounded="tally_in_range",
