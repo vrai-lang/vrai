@@ -60,7 +60,8 @@ requested obligation proved and no setting left out: **0**. Constrained and proj
 | `unclassified` | Induction that no such audit has judged. It keeps its verdict and counts as no general proof |
 | `finite` | A replay of states or of a trace, which is about the sizes that the model sets |
 
-No audit of that kind exists yet, so no row is `general` or `mixed`. Every row once:
+No claim of the CLI is judged by such an audit, so no row is `general` or `mixed`. The headline is not counted from this
+column: see [general proofs](#general-proofs). Every row once:
 
 | `cli` | `finite`, automatic | `unclassified`, hand-assisted | no method | All |
 |---|---:|---:|---:|---:|
@@ -80,6 +81,43 @@ for each attempt. The CLI does not say why it skipped a method, so no column has
 attempt of an identity says something else than its result, or an earlier one concluded.
 
 The lanes are no part of these totals, and none of their counts is automatic coverage.
+
+## General proofs
+
+The headline counts proofs of the [automatic proposer](../v11_sym/auto/README.md), and only from the
+[origin records](../v11_sym/origin/README.md) of hosted runs. [general_runs.tsv](general_runs.tsv) names the runs to
+look at. To count one, add its id and attempt there and run `just write`, which asks GitHub through `gh`.
+[general.tsv](general.tsv) then has a row for each of the 294 identities, counted or why not, and a row for each request
+or run beside them. `just check` asks GitHub again, so a row written by hand is found. No run is listed now.
+
+A record counts only if all of this holds, and anything that cannot be checked counts as nothing:
+
+| What | Held to |
+|---|---|
+| The run | GitHub's API: `f0-proofs.yml` in this repository, started by hand, this attempt succeeded, no job but those of `record:`, each on a runner of GitHub |
+| The commit | on `main`, by GitHub. It is in this clone |
+| The files that judge | `origin/` and the audits are at the commit what they are in this tree |
+| The files of the run | the artifact of that run and commit, with the digest that GitHub has for it |
+| The record | `records.tsv` says `verified`, `verified.json` is the record, exactly the fields of the format with their types |
+| Its values | the commit, run and attempt of the run, `off`, `safe`, `full`, no constraints, `no` pins, audit passed, form general |
+| The policy | `policy.DIGEST`, computed again from the files of the commit. All counted records have one |
+| The source | the graph of `census/files.tsv` at the commit and in this tree, and the file of the entry in this tree |
+| The logs of the job | what Lean said of the claim, the audit and the form agrees with the record |
+| The ledger | a model of the census that no lane has a violation of and that the CLI does not refute |
+
+A model that holds in two runs counts once. A change to a file that judges takes the earlier records out of the count,
+so that a proof does not stay general by an audit that has been repaired since.
+
+**Taken on trust.** Lean is not run here, so the scope, the constraints, the audit and the form are what the job said.
+The trace of the files that were opened is not read again. `proof_sha256` cannot be computed again, because the
+artifacts leave out the `.olean` files. The graph is not dumped again. Whoever may merge to `main` decides what the job
+does, and GitHub is believed about its runs, runners and artifacts. The list of runs decides what is looked at: leaving a
+run out can hide a failure and cannot add a proof. Nothing here shows that the policy was not tuned on a model, or that
+a source has no help in it.
+
+GitHub keeps an artifact for 90 days. After that its records cannot be checked and count as nothing. A run listed here
+also needs the history and a `GH_TOKEN` with `actions: read` wherever `just check` runs, which
+[f0-baseline.yml](../../../../../.github/workflows/f0-baseline.yml) does not give yet.
 
 ### Lane proofs that rest on a setting for one model
 

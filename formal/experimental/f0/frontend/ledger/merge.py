@@ -1,7 +1,10 @@
 """Join the ledgers of the three proof lanes, the start-free loads and the CLI into one row for each of the 294 identities.
 
-    python3 -B merge.py write    write coverage.tsv and print its counts
-    python3 -B merge.py check    fail unless coverage.tsv is what `write` would produce
+    python3 -B merge.py write    write coverage.tsv and general.tsv and print the counts
+    python3 -B merge.py check    fail unless both are what `write` would produce
+
+The headline, the automatic general Full proofs, is counted by general.py from the origin records of the runs of
+general_runs.tsv, and by nothing else. With a run listed there, both commands ask GitHub through `gh`.
 
 Nothing is proved here. The rows repeat what each lane's kernel runs established, and name the
 lane. Any contradiction between the lanes stops the merge.
@@ -30,11 +33,13 @@ FRONTEND = HERE.parent
 LEDGER = HERE / "coverage.tsv"
 CLAIMS = HERE / "claims.jsonl"
 ATTEMPTS = HERE / "attempts.tsv"
+GENERAL, GENERAL_RUNS = HERE / "general.tsv", HERE / "general_runs.tsv"
 ATTEMPT_FIELDS = ("entry model attempt engine route status statement reason omitted constraints pending ordinary "
                   "wall_ms cpu_s peak_mb host_mb proposal_cpu_s replay_cpu_s audit_cpu_s commit assisted").split()
 # `general` is kernel-checked induction over arbitrary states whose derivation an audit has shown to list no states, and
-# `mixed` is one with a finite subproof for a required duty. No such audit exists yet, so no claim is either, and a
-# proof by induction is `unclassified`. `finite` covers a finite part of the model: a replay of states or of a trace.
+# `mixed` is one with a finite subproof for a required duty. No claim of the CLI is judged by such an audit, so none is
+# either, and its proof by induction is `unclassified`. General proofs are counted from records alone (general.py).
+# `finite` covers a finite part of the model: a replay of states or of a trace.
 METHODS = ("general", "mixed", "unclassified", "finite", "-")
 OUTCOMES = {"verified-full": "full", "verified-full-constrained": "constrained", "verified-projected": "projected",
             "refuted": "refuted", "assumptions-checked": "assumptions", "assumptions-refuted": "assumptions"}
@@ -49,6 +54,7 @@ LANES = ("v11", "v11_cert", "v11_sym")
 # What a row of each lane can say. A start-free load is no proof, so `v11_load` is none of these lanes.
 ANSWERS = dict(zip(LANES, (DONE | {"loaded", "refused", "resource"}, DONE | {"deferred"}, {"safe"})))
 start_free = runpy.run_path(str(FRONTEND / "v11_load/rows.py"))
+general = runpy.run_path(str(HERE / "general.py"))
 FIELDS = ("entry model outcome scope exclusions constraints states failure proved_by lane_help over_cap v10_agreement "
           "cli method cli_steps cli_refines assisted detail").split()
 Key = tuple[str, str]
@@ -421,7 +427,14 @@ def merged() -> list[Row]:
     return rows
 
 
-def report(rows: list[Row]) -> None:
+def general_rows(rows: list[Row]) -> list[Row]:
+    """The rows of general.tsv: what the records of the listed runs prove, held to these rows of the ledger."""
+    runs = general["listed"](GENERAL_RUNS.read_text())
+    census = {(r["entry"], r["model"]): r for r in rows}
+    return general["counted"](runs, census, general["Tree"](FRONTEND.parents[3]), general["GhCli"]())
+
+
+def report(rows: list[Row], records: list[Row]) -> None:
     for outcome, scope in sorted({(r["outcome"], r["scope"]) for r in rows}):
         print(outcome, scope, sum((r["outcome"], r["scope"]) == (outcome, scope) for r in rows))
     done = [r for r in rows if r["outcome"] in DONE]
@@ -432,9 +445,8 @@ def report(rows: list[Row]) -> None:
     full = [r for r in done if r["scope"] == "full"]
     print(f"F10 {len(full)}: {lane_counts(full)}")
     found = totals(rows)
-    for scope in ("full", "constrained", "projected"):
-        kind = "Full" if scope == "full" else f"{scope} Full" if scope == "constrained" else scope
-        print(f"{'HEADLINE ' if scope == 'full' else ''}automatic general {kind} proofs: {found[scope, 'general', '-']}")
+    print(f"HEADLINE automatic general Full proofs: {sum(r['counted'] == 'yes' for r in records)}")
+    print("not counted", dict(Counter(r["why"] for r in records if r["counted"] == "no")))
     print("outcome, method, assisted: identities")
     for (outcome, method, assisted), count in sorted(found.items()):
         print(f"  {outcome}, {method}, {assisted}: {count}")
@@ -468,11 +480,15 @@ def main(mode: str) -> None:
     writer = csv.DictWriter(text, FIELDS, delimiter="\t", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
+    records = general_rows(rows)
+    files = {LEDGER: text.getvalue(), GENERAL: general["written"](records)}
     if mode == "write":
-        LEDGER.write_text(text.getvalue())
-    elif LEDGER.read_text() != text.getvalue():
-        raise SystemExit("coverage.tsv is stale")
-    report(rows)
+        for path, said in files.items():
+            path.write_text(said)
+    elif stale := [path.name for path, said in files.items() if not path.exists() or path.read_text() != said]:
+        report(rows, records)  # it says why a record no longer counts
+        raise SystemExit(f"{' and '.join(stale)} stale")
+    report(rows, records)
 
 
 if __name__ == "__main__":

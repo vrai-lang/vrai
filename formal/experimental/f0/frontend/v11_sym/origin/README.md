@@ -81,7 +81,7 @@ that counts has to ask, for each proof:
 5. All counted proofs have the same `policy_sha256`. A number that joins several policies is another number.
 6. Every request of the denominator has a line, and those that are withheld count as not proved.
 
-Nothing here does that yet.
+Nothing here does that. The ledger does: [general.py](../../ledger/general.py).
 
 ## What it does not show
 

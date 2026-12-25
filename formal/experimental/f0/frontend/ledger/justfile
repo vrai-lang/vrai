@@ -18,7 +18,7 @@ hosted ref *models:
 
 # The steps of .github/workflows/f0-baseline.yml.
 hosted-test:
-    python3 -B -m unittest -v test_hosted test_merge
+    python3 -B -m unittest -v test_hosted test_merge test_general
 
 # Prints the shards for the items in the environment variable RUN.
 hosted-plan:
