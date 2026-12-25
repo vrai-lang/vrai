@@ -30,7 +30,7 @@ def told(place: Path) -> dict[str, str]:
 
 
 def name_of(item: str) -> str:
-    return item.removeprefix(WORD).replace("::", "_").replace("/", "_")
+    return item.removeprefix(WORD).replace("::", "+").replace("/", "+")
 
 
 def make_tools(at: Path, lean: Path) -> None:
@@ -40,7 +40,8 @@ def make_tools(at: Path, lean: Path) -> None:
     clean()
     subprocess.run(["rustup", "toolchain", "install", RUST, "--profile", "minimal"], check=True)
     subprocess.run(["cargo", f"+{RUST}", "fetch", "-q", "--locked"], cwd=ROOT / "spock", check=True)
-    (at / "tmp").mkdir(parents=True)
+    at.mkdir(parents=True)  # which fails if it is there
+    (at / "tmp").mkdir()
     said = at.with_name(f"{at.name}.log")
     code = opened.traced(at.with_name(f"{at.name}.trace"), [*PYTHON, HERE / "make.py", "tools", at, lean], ROOT,
                          told(at), said, 3600)
@@ -79,6 +80,8 @@ def main() -> None:
         items = requested(" ".join(sys.argv[4:]))
     except Withheld as e:
         raise SystemExit(str(e))
+    if len({name_of(x) for x in items}) < len(items):
+        raise SystemExit("two requests would have the same directory")
     out.mkdir(parents=True)
     make_tools(at, lean)
     for item in items:

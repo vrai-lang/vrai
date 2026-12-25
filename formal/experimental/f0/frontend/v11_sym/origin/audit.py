@@ -8,7 +8,6 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
@@ -51,14 +50,7 @@ def one(word: str, said: str) -> dict[str, Any]:
     return json.loads(found[0])
 
 
-def needs(options: list[str]) -> str:
-    """What the ordinary audit asks of a root with these parts, as `prove.py` has it."""
-    parts = dict(x.split("=", 1) for x in options if x.startswith(("edges=", "maps=")))
-    asked = propose.prove["Model"].needs(SimpleNamespace(edges=parts.get("edges"), maps=parts.get("maps")))
-    return f"([``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ {asked})"
-
-
-def audited(build: Path, program: Path, proof: Path, cwd: Path, graph: bytes, model: str, options: list[str]) -> Audited:
+def audited(build: Path, program: Path, proof: Path, cwd: Path, graph: bytes, model: str) -> Audited:
     """`cwd` is a new directory, and `graph` is what the claim has to be about."""
     cwd.mkdir()
     (cwd / "graph.json").write_bytes(graph)
@@ -73,12 +65,12 @@ example : model = {json.dumps(model)} := rfl
     ok, said = lean(build, program, cwd, proof, "Claimed", (HERE / "Claimed.lean").read_text())
     if not ok:
         raise Unread(f"Claimed.lean: {said[:1000]}")
-    asked = needs(options)
     ok, said = lean(build, program, cwd, proof, "Said",
-                    f"import Claimed\n{OPTIONS}\n#eval Origin.auditOf `Proof `result {asked} \"result\"\n")
+                    f"import Claimed\n{OPTIONS}\n#eval Origin.auditOf `Proof `result \"result\"\n")
     claim = one("CLAIM", said)
     passed = ok and all(x in said.splitlines() for x in propose.AUDIT)
     form = None
+    asked = f"[{', '.join(f'`{x}' for x in claim['needs'])}]"
     if (build / "lib/SymGeneral.olean").is_file():
         ok, said = lean(build, program, cwd, proof, "Form",
                         f"import SymGeneral\n{OPTIONS}\n#eval auditGeneralOf `Proof [`result] {asked} \"result\"\n")

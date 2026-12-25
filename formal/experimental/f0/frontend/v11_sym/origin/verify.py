@@ -71,7 +71,8 @@ def parsed(text: str) -> dict[str, Any]:
 
 
 def git(*words: str) -> str:
-    return subprocess.run(["git", *words], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    done = subprocess.run(["git", "--no-replace-objects", *words], cwd=ROOT, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
 
 
 def clean() -> None:
@@ -82,21 +83,25 @@ def clean() -> None:
 def tool_rules(at: Path, lean: Path) -> opened.Rules:
     """What may be read while the tools are made: Lean, Rust, and the code of this checkout."""
     home = Path.home()
-    homes = (lean.parent.parent, Path(os.environ.get("CARGO_HOME", home / ".cargo")),
+    cargo = Path(os.environ.get("CARGO_HOME", home / ".cargo"))
+    # The locks and the calendar of Cargo. It takes no source and no result from them.
+    books = {str(cargo / x) for x in (".package-cache", ".package-cache-mutate", ".global-cache")}
+    homes = (lean.parent.parent, cargo,
              Path(os.environ.get("RUSTUP_HOME", home / ".rustup")), Path(sys.base_prefix))
 
     def ours(path: str) -> bool:
         return any(opened.within(path, x) for x in homes)
 
     return opened.Rules(at, lambda path: ours(path) or path == CENSUS or opened.within(path, ROOT) and path.endswith(KINDS),
-                        lambda path: ours(path) or opened.within(path, ROOT))  # compilers work where their sources are
+                        lambda path: ours(path) or opened.within(path, ROOT),  # compilers work where their sources are
+                        lambda path: path in books)
 
 
 def request_rules(at: Path, lean: Path, own: Path, graph: bytes) -> opened.Rules:
     """What may be read for one request: the tools of this job, the code of the route, and the source with its imports."""
     decides = propose.runpy.run_path(str(propose.HERE / "policy.py"))["DECIDES"]
     code = {str((propose.SYM / x).resolve()) for x in (*decides, *ROUTE)}
-    source = {str(ROOT / x["path"]) for x in json.loads(graph)["files"]}
+    source = {str((ROOT / x["path"]).resolve()) for x in json.loads(graph)["files"]}
     whole = (at / "build", at / "native", at / "surface_ast_dump", lean.parent.parent, Path(sys.base_prefix))
     known = {CENSUS, *code, *source}
     return opened.Rules(own, lambda path: path in known or any(opened.within(path, x) for x in whole),
@@ -136,14 +141,15 @@ def verify(at: Path, lean: Path, place: Path, item: str) -> None:
     need(record["proof_sha256"] == sealed(own / "run"), "the files of the proof are not those that the request left")
     try:
         opened.check(place / "trace", request_rules(at, lean, own, graph),
-                     [HERE / "make.py", ROOT / record["entry"], own / "run/proposal.json"])
+                     [HERE / "make.py", (ROOT / record["entry"]).resolve(), own / "run/proposal.json"])
     except opened.Refused as e:
         raise Withheld(f"trace: {e}") from e
     need(record["outcome"] == "safe", f"the outcome is {record['outcome'][:20]}")
     need(record["pinned"] == "no", "values were pinned")
     options = json.loads((own / "run/proposal.json").read_text())["options"]
+    need(not any(x.startswith("pin=") for x in options), "values were pinned, and the record does not say so")
     try:
-        found = audited(at / "build", lean, proof_of(own, record["model"]), place / "again", graph, record["model"], options)
+        found = audited(at / "build", lean, proof_of(own, record["model"]), place / "again", graph, record["model"])
     except Unread as e:
         raise Withheld(str(e)) from e
     for name in ("scope", "constraints", "audit_passed", FORM):

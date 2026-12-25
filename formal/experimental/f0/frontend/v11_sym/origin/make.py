@@ -20,7 +20,7 @@ sys.path[:0] = [str(HERE)]
 from audit import FORM, SYM, Unread, audited, propose  # noqa: E402
 
 ROOT = HERE.parents[5]
-PYTHON = [sys.executable, "-B", "-s"]
+PYTHON = [sys.executable, "-B", "-s", "-E"]
 RUST = "1.100.1"
 
 
@@ -74,9 +74,8 @@ def request(at: Path, lean: Path, place: Path, item: str) -> None:
     (place / "receipt.json").write_text(json.dumps(receipt))
     if receipt["outcome"] != "safe":
         return
-    options = json.loads((place / "run/proposal.json").read_text())["options"]
     try:
-        found = audited(at / "build", lean, proof_of(place, model), place / "audit", graph, model, options)
+        found = audited(at / "build", lean, proof_of(place, model), place / "audit", graph, model)
     except Unread as e:
         (place / "unread").write_text(f"{e}\n")
         return

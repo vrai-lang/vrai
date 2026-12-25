@@ -16,12 +16,14 @@ CALLS = ("openat", "openat2", "open_by_handle_at", "execve", "execveat", "rename
 NAMES = ("rename", "renameat", "renameat2", "link", "linkat", "symlink", "symlinkat")
 # Whoever uses these can read without a call that the log shows, so nobody may.
 BLIND = ("open_by_handle_at", "io_uring_setup", "connect", "fchdir")
+# How `open` says that it writes, makes or changes a file. `openat2` has the same words.
+CHANGES = re.compile(r"\bO_(?:WRONLY|RDWR|ACCMODE|CREAT|TRUNC|APPEND|TMPFILE)\b")
 SYSTEM = ("/usr/", "/lib/", "/lib64/", "/bin/", "/sbin/", "/etc/", "/proc/", "/sys/")
 DEVICES = ("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty")
 LINE = re.compile(r"(\d+) +(.*)")
 CALL = re.compile(r"(\w+)\((.*)\)\s+= (-?\d+|\?)(?:<(.*)>)?.*", re.S)
 TEXT = r'"((?:[^"\\]|\\.)*)"(\.\.\.)?'
-AT = re.compile(rf"(?:(?:AT_FDCWD|\d+)(?:<([^>]*)>)?, )?{TEXT}")
+AT = re.compile(rf"(?:(?:AT_FDCWD|\d+)(?:<([^>]*)>)?,\s*)?{TEXT}")
 
 
 class Refused(Exception):
@@ -34,13 +36,22 @@ class Rules:
     own: Path
     reads: Callable[[str], bool]
     goes: Callable[[str], bool] = lambda path: False  # where else they may work
+    writes: Callable[[str], bool] = lambda path: False  # what else they may write
 
     def may_open(self, path: str) -> bool:
         return within(path, self.own) or path.startswith(SYSTEM) or path in DEVICES or self.reads(path)
 
+    def may_write(self, path: str) -> bool:
+        """Whatever is written elsewhere could be read by a later request."""
+        return within(path, self.own) or path in DEVICES or self.writes(path)
+
 
 def within(path: str, place: Path) -> bool:
     return path == str(place) or path.startswith(f"{place}/")
+
+
+def plain(name: str) -> bool:
+    return "/" not in name and name not in ("", ".", "..")
 
 
 def traced(log: Path, command: list[object], cwd: Path, env: dict[str, str], said: Path, seconds: float) -> int:
@@ -79,20 +90,26 @@ def judge(call: str, rules: Rules, seen: set[str]) -> None:
         if path is None or not path.startswith("/"):
             raise Refused(f"a file without a path: {call[:200]}")
         seen.add(path)
+        flags = given.rsplit('"', 1)[-1]  # behind the name, which can have any word in it
+        if (name == "creat" or CHANGES.search(flags) or "O_RDONLY" not in flags) and not rules.may_write(path):
+            raise Refused(f"wrote {path}")
         # The names in a directory are no secret, and Python looks for its modules that way.
-        if "O_DIRECTORY" not in given and not rules.may_open(path):
+        if "O_DIRECTORY" not in flags and not rules.may_open(path):
             raise Refused(f"opened {path}")
         return
-    for base, text, cut in AT.findall(given):
-        where = os.path.normpath(os.path.join(base, text)) if base or text.startswith("/") else text
-        if cut or not where.startswith("/") and ".." in Path(where).parts:
+    paths = AT.findall(given)[:2 if name in NAMES else 1]  # behind the program of `execve` are its arguments
+    # Lean makes a file under another name in the same directory. Two plain names bring nothing in from elsewhere.
+    if name == "rename" and len(paths) == 2 and all(plain(text) and not cut for _, text, cut in paths):
+        return
+    if len(paths) < (2 if name in NAMES else 1):
+        raise Refused(f"{name} of a path that is not known: {call[:200]}")
+    for base, text, cut in paths:
+        where = os.path.normpath(os.path.join(base, text))
+        # The log does not say where a process works, so a path from there could be any file.
+        if cut or not where.startswith("/"):
             raise Refused(f"{name} of a path that is not known: {call[:200]}")
-        if name in ("execve", "execveat"):
-            if where.startswith("/") and not rules.may_open(where):
-                raise Refused(f"ran {where}")
-            return  # the others are its arguments
-        if not where.startswith("/"):
-            continue  # it is below the working directory, which `chdir` holds
+        if name in ("execve", "execveat") and not rules.may_open(where):
+            raise Refused(f"ran {where}")
         if name in NAMES and not within(where, rules.own):
             raise Refused(f"{name} of {where}")
         if name == "chdir" and not within(where, rules.own) and not rules.goes(where):
@@ -124,7 +141,7 @@ def check(log: Path, rules: Rules, must: list[Path]) -> None:
             if text.startswith("--- "):
                 continue
             if text.endswith("<unfinished ...>"):
-                begun[pid] = text.removesuffix("<unfinished ...>").rstrip()
+                begun[pid] = text.removesuffix("<unfinished ...>")
                 continue
             if resumed := re.match(r"<\.\.\. \w+ resumed>", text):
                 if pid not in begun:

@@ -54,8 +54,11 @@ A field that is missing, unknown, there twice or of another type withholds the r
 `opened.py` has a list of what may be opened, for every process and for native programs too. For a request that is its own
 directory, the tools of the job, Lean, Python, the system, the code of the route, and the source with its imports. A hint, a
 table of models, or a file of another request is not on the list. Other names for a file from elsewhere and connections are
-refused as well, since a log of opened files does not show what is read through them. For the same reason `strace` tells every
-process that the kernel has no `io_uring`. A log that is missing, cut, or does not follow every process to its end is refused.
+refused as well, since a log of opened files does not show what is read through them. So is a path from the working directory in a
+call that gives a name, starts a program or changes the directory, because the log does not say which directory that is. The one
+exception is a new name in the same directory, which is how Lean writes a file. What is read through an `io_uring` is not in the
+log either, so `strace` tells every process that the kernel has none. A request may write only in its own directory, or a later
+one could read what it left. A log that is missing, cut, or does not follow every process to its end is refused.
 
 One file on the list needs a reason: `census/files.tsv`. `prove.py` reads it when it is loaded, to hold its own targets to it. It has
 names and digests of sources and no hint.
@@ -89,6 +92,8 @@ Nothing here does that yet.
   says only which policy ran. Blind models answer that ([`auto/`](../auto/README.md)).
 - That the source has no help in it. Whoever writes a source can write an invariant that is easy to prove.
 - That the form is general beyond what the audit of the form can tell.
+- That the code of the route does not set out to deceive. The trace is for mistakes and for programs that read more than they say.
+  It does not follow, for example, messages over a socket that was never connected. The code is reviewed when it goes to `main`.
 - That Lean, Rust, the packages of Cargo, the runner and `strace` are what they should be. They are pinned or come from GitHub.
 
 ## Commands
