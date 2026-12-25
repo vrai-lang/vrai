@@ -32,6 +32,10 @@ the predicates, and the two certificates did not agree. The second run has that 
 | [first](https://github.com/vrai-lang/vrai/actions/runs/51761479111) | `c1bfc140a99439ee` | **1** of 7 that could be won | |
 | [second](https://github.com/vrai-lang/vrai/actions/runs/51763672138) | `a8b5f10bbc3c12df` | 1 of 7 | the fault of the driver. No rule and no number |
 | [third](https://github.com/vrai-lang/vrai/actions/runs/51766092966) | `9a1225230f17c64e` | 1 of 14 | step properties have a route, which adds 7 requests. No rule and no number |
+| [fourth](https://github.com/vrai-lang/vrai/actions/runs/51769657795) | `b869775863a0d858` | 1 of 14 | how the driver tells faults from failed guesses, after the review of #723. No rule and no number |
+
+The digest binds the whole driver, so it changes with every repair of it. `policy.py`, `terms.py` and `syntax.py` are the same files in the
+second, third and fourth run. In the third and fourth, each request has the same outcome, blame, number of guesses and detail.
 
 ### First look at the 7 with step properties: 0 of 7
 
@@ -64,6 +68,9 @@ No state is listed or sampled. `propose.py` says what each `blame` means.
 helps nobody, and a step that raises the rank. The same policy must find nothing, and the kernel proves that the source has no claim.
 It also changes every name and the path of the two models and asks for the same guesses. They were written for this, so they are
 no evidence of coverage.
+
+Three more are about the driver. A source that cannot be read is an open row, and the requests after it still run. A file that an earlier
+attempt left says nothing about the next one. A duty that had its measure and fails again is a fault of the writer and no failed guess.
 
 ```
 just auto BUILD OUT LEAN DUMP WRITER [PATH.spock::model ...]
