@@ -2,20 +2,21 @@
 
 This packet supports a fresh human reading of claim C4 ("What a `.spock` file means",
 [headline claims](../review/headline-claims.md#c4-what-a-spock-file-means)) for PR #499.
-The previous C4 sign-off covers the translator at
-[`be7b246c`](https://github.com/vrai-lang/vrai/tree/be7b246c19932c980e1f0872c10bbbf849a3fffb).
-PR #499 changes three of the declarations that sign-off pinned, so C4 is stale until the
-owner reads it again.
+**C4 is currently unsigned.** Josh Vera signed it on 2026-12-12 with verdict `holds`, for the
+translator at [`be7b246c`](https://github.com/vrai-lang/vrai/tree/be7b246c19932c980e1f0872c10bbbf849a3fffb)
+([the row as it stood before PR #499](https://github.com/vrai-lang/vrai/blob/b3f8f12b018db56a659573cd191d36499038f40d/REVIEW.md#sign-offs)).
+PR #499 changes three of the declarations that sign-off covered, so it does not carry over,
+and the C4 row in [`REVIEW.md`](../../REVIEW.md) is blank. By the owner's decision, signing
+again is not a condition for merging #499. It is deferred to
+[#583](https://github.com/vrai-lang/vrai/issues/583), with the upstream parity work.
 
-- **Old side:** the signed commit `be7b246c19932c980e1f0872c10bbbf849a3fffb` (C4 row of
-  [`REVIEW.md`](../../REVIEW.md), signed 2026-12-12, verdict `holds`).
+- **Old side:** `be7b246c19932c980e1f0872c10bbbf849a3fffb`, the commit signed on 2026-12-12.
 - **New side:** `4dbd2e54ca77249dbca4dddf58d75d53cce501a0`, PR #499 merged with main at
-  `f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c`. The Lean sources of this packet's commit are
-  identical to that merge.
-- **Review tool:** `python3 tools/review/review.py check` passes on main. On this branch it
-  reports exactly five C4 problems: `trFull`, `trModel` and `fairOf` changed, the item list
-  and packet wording changed, and the C4 hash is stale. That is the intended signal. Nothing
-  in this packet updates `REVIEW.md` or the hash.
+  `f43eaed74f3820f9f85fc8a578dba2cc03ef6a4c`. #499 has since been merged with a later main.
+  Refresh this packet against the commit under review before signing.
+- **Review tool:** `review.py check` skips a blank row's sign-off but still requires C4's
+  excerpts to match the source. With the 2026-12-12 row left in place it reports C4 as stale:
+  `trFull`, `trModel`, `fairOf`, the item list, the wording and the hash all changed.
 
 Permalinks below use `O` for the old commit and `N` for the new one:
 
@@ -238,9 +239,11 @@ refused by both `pipeline props` and `pipeline verdict`. CI runs both fixtures i
 The hosted runs cited in the PR description (baseline, fixed run, corpus differential,
 both lowering profiles, lean-full and experimental-fragment) ran on the PR's earlier heads
 (`dd6469f8` and `36ff31d3`), before this merge with main. They show the behaviour of the
-change, not of this exact tree. Hosted CI on the merged head is still needed before merge.
+change, not of this exact tree. The PR description names the runs on its final head.
 
 ## 5. Questions to answer before signing
+
+These are for the deferred reading in [#583](https://github.com/vrai-lang/vrai/issues/583).
 
 1. **Rejection versus visibility.** The 2026-12-12 note says unsupported fairness "must
    remain visible". Is a refusal with the cause an acceptable way to meet that, given that
