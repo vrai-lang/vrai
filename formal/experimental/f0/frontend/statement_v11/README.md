@@ -118,7 +118,8 @@ the source. Its outcomes are the older ones, `holds ks ps` with the older and th
 | `claim_exclusive` | No property holds in one claim and fails in another |
 | `recover_full` | A claim that omits nothing has decided every property and left no refinement open |
 
-[`v11_past`](../v11_past/README.md) has the checker and the models. No CLI uses it, and it has no `p1` list yet.
+[`v11_past`](../v11_past/README.md) has the checker and the models. The CLI uses it, and `p1_past.json` is its list.
+Every proof that ends in it lists the states of the model, so each result is finite.
 
 ## One claim for handlers, generic functions and refinements
 
@@ -151,7 +152,7 @@ that v1.0.1 already pins. The other 4 pinned inputs are listed too. `just p1` in
 `../v11` compares the list with the sources and a build. It is unsigned and
 inactive. `p1_step.json` is the same list for `StepStatementV11`: these files and
 two more, the statement itself and `../v11/V11Step.lean`. `p1_temporal.json` is the one for `TemporalStatementV11`,
-`p1_compose.json` for `ComposeStatementV11` and `p1_fair_refine.json` for `FairRefineStatementV11`.
+`p1_compose.json` for `ComposeStatementV11`, `p1_fair_refine.json` for `FairRefineStatementV11` and `p1_past.json` for `PastStatementV11`.
 
 Neither statement imports a certificate, state tree or search. What checks those is
 in `../v11/V11Replay.lean`, `../v11/V11ConstrainCert.lean` and

@@ -71,6 +71,7 @@ class PathspecFilters(unittest.TestCase):
             out = {}
             out.update(run_filter(repo, self.gate_script, base, head, event))
             self.corpus_counts = out.pop("corpus-counts")
+            self.coverage_guard = out.pop("coverage-guard")
             if event == "pull_request":
                 out.update(run_filter(repo, self.strict_script, base, head, "push"))
                 out.update(run_filter(repo, self.b3_script, base, head, event))
@@ -128,6 +129,38 @@ class PathspecFilters(unittest.TestCase):
                 with self.subTest(path=path, event=event):
                     self.eval_single_file(path, event)
                     self.assertEqual(self.corpus_counts, expected)
+
+    def test_the_coverage_guard_runs_when_the_automatic_route_changes(self):
+        frontend = "formal/experimental/f0/frontend"
+        cases = {
+            f"{frontend}/cli/check.py": "true",
+            f"{frontend}/cli/a_new_table.tsv": "true",
+            f"{frontend}/v11_cert/V11Hint.lean": "true",
+            f"{frontend}/statement_v11/RankingStatementV11.lean": "true",
+            "formal/experimental/semantics/SemEval.lean": "true",
+            "formal/Surface/lean-toolchain": "true",
+            "spock/crates/spock/src/source_certificate.rs": "true",
+            "spock/crates/spock_engine/src/search.rs": "true",
+            "spock/crates/spock_types/src/lib.rs": "true",
+            "spock/crates/spock_syntax/src/lib.rs": "true",
+            "spock/crates/spock_ir/Cargo.toml": "true",
+            "spock/Cargo.lock": "true",
+            "spock/rust-toolchain.toml": "true",
+            "spock/specs/new.spock": "true",
+            "ci/coverage_guard/guard.py": "true",
+            ".github/workflows/coverage-guard.yml": "true",
+            ".github/workflows/gate.yml": "true",
+            "spock/crates/spock_wasm/src/lib.rs": "false",
+            "spock/editors/tree-sitter/grammar.js": "false",
+            "formal/Pipeline/Pipeline.lean": "false",
+            "formal/experimental/f0/census/files.tsv": "false",
+            "docs/review/review-guide.md": "false",
+        }
+        for path, expected in cases.items():
+            for event in ("pull_request", "merge_group"):
+                with self.subTest(path=path, event=event):
+                    self.eval_single_file(path, event)
+                    self.assertEqual(self.coverage_guard, expected)
 
     def test_real_inputs_and_linked_crates_trigger(self):
         cases = [

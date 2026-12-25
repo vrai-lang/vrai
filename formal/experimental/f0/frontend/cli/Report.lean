@@ -14,6 +14,8 @@ import RankingStatementV11
 import V11LinkImportsQuote
 import V11BehaviorQuote
 import V11OrbitQuote
+import PastStatementV11
+import V11PastQuote
 
 /-! What a job reports, and the inputs that each of its phases reads again. -/
 namespace Report
@@ -136,6 +138,31 @@ structure Temporal where
 instance : ToJson Temporal where
   toJson t := .mkObj [("request",t.request), ("properties",toJson t.properties), ("lasso",t.lasso.getD .null)]
 
+/-- What a property asks that only the reader of the past and of deadlines has a meaning for. -/
+instance : ToJson F0.V11.Kind where
+  toJson
+    | .past => "past"
+    | .within k => .mkObj [("within", k)]
+
+/-- An entry of `properties` in a claim that decides one about the past or a deadline. `asks` is there if that reader
+    judges it. Then `standing` has why the older one does not. -/
+structure Recalled where
+  entry : Property
+  asks : Option F0.V11.Kind
+
+instance : ToJson Recalled where
+  toJson e := .mkObj [("position",e.entry.at_.position), ("index",e.entry.at_.index), ("standing",toJson e.entry.standing),
+    ("asks",toJson e.asks), ("open",e.entry.left)]
+
+/-- What such a claim says of the properties, the older ones too. The rest is as in `Temporal`. -/
+structure Past where
+  request : String
+  properties : List Recalled
+  lasso : Option Json
+
+instance : ToJson Past where
+  toJson t := .mkObj [("request",t.request), ("properties",toJson t.properties), ("lasso",t.lasso.getD .null)]
+
 /-- A clause of a fairness for one choice of values of its binders: where the source writes it, and the values as
     `V.toJson` has them. -/
 instance : ToJson F0.V11.Instance where
@@ -208,6 +235,12 @@ structure Judged where
   answers : List (Occurrence × AskedT)
   out : TemporalStatementV11.Outcome
 
+/-- The same with the ones about the past or a deadline, each with what it asks. -/
+structure Recalling where
+  answers : List (Occurrence × AskedT)
+  timed : List (Occurrence × F0.V11.Kind)
+  out : PastStatementV11.Outcome
+
 /-- Every setting of the model that the statement is about or leaves out. -/
 structure Scope where
   omitted : List Setting
@@ -253,8 +286,8 @@ instance : ToJson Imports where
     the evidence, and the proposal, the final theorem and the gate all ask it. `review_v11/index.json` has a row for
     each. -/
 inductive Statement where
-  | assumptions | source | step | refine | temporal | fairRefine | behavior | compose | imports | placedBehavior | orbit
-  | ranking
+  | assumptions | source | step | refine | temporal | past | fairRefine | behavior | compose | imports | placedBehavior
+  | orbit | ranking
   deriving BEq
 
 /-- The claim, by its name in Lean. -/
@@ -264,6 +297,7 @@ def Statement.claim : Statement → Name
   | .step => ``StepStatementV11.Claim
   | .refine => ``RefineStatementV11.Claim
   | .temporal => ``TemporalStatementV11.Claim
+  | .past => ``PastStatementV11.Claim
   | .fairRefine => ``FairRefineStatementV11.Claim
   | .behavior => ``BehaviorStatementV11.Claim
   | .compose => ``ComposeStatementV11.Claim
@@ -275,21 +309,22 @@ def Statement.claim : Statement → Name
 def Statement.name (s : Statement) : String := s.claim.toString
 
 def Statement.all : List Statement :=
-  [.assumptions, .source, .step, .refine, .temporal, .fairRefine, .behavior, .compose, .imports, .placedBehavior, .orbit,
-    .ranking]
+  [.assumptions, .source, .step, .refine, .temporal, .past, .fairRefine, .behavior, .compose, .imports, .placedBehavior,
+    .orbit, .ranking]
 
 /-- A part of a result that says what the claim is about beside its states, by its field there. -/
 inductive Part where
-  | steps | refinements | temporal | fair | behavior | handlers | generics | imports | symmetry | ranking
+  | steps | refinements | temporal | past | fair | behavior | handlers | generics | imports | symmetry | ranking
   deriving BEq
 
 def Part.all : List Part :=
-  [.steps, .refinements, .temporal, .fair, .behavior, .handlers, .generics, .imports, .symmetry, .ranking]
+  [.steps, .refinements, .temporal, .past, .fair, .behavior, .handlers, .generics, .imports, .symmetry, .ranking]
 
 def Part.name : Part → String
   | .steps => "step_properties"
   | .refinements => "refinements"
   | .temporal => "temporal"
+  | .past => "past"
   | .fair => "fair"
   | .behavior => "behavior"
   | .handlers => "handlers"
@@ -314,6 +349,7 @@ def Statement.shape : Statement → Shape
   | .step => ⟨[[.steps]],[]⟩
   | .refine => ⟨[[.refinements]],[.steps]⟩
   | .temporal => ⟨[[.temporal]],[.steps, .refinements]⟩
+  | .past => ⟨[[.past]],[.steps, .refinements]⟩
   | .fairRefine => ⟨[[.fair], [.refinements]],[.steps, .temporal]⟩
   | .behavior => ⟨[[.behavior]],[.steps, .refinements]⟩
   | .compose => ⟨[[.handlers, .generics]],[.steps, .refinements]⟩
@@ -336,7 +372,7 @@ structure Receipt where
     omitted. It is null if the model does not set it, or if `scope` does list it. `refinements` has every
     request of `refines` if the claim says what became of each. It is null if the model has none, or if the
     claim leaves all of them open. `temporal` has every entry of `properties` if the claim decides one of them, and
-    is null for any other claim. `fair` is there if it decides a request whose spec states a fairness. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
+    is null for any other claim. `past` is there instead if it decides one about the past or a deadline. `fair` is there if it decides a request whose spec states a fairness. `states` counts the trace, that of a lasso too, or the closure that was replayed. It is 0 for
     a symbolic proof. `imports` has the places of a source that was made one file, `behavior` is there instead of
     `temporal` and `fair` if one reading of the fairness decides both, `symmetry` if the claim covers that setting, and
     `ranking` if it proves one. -/
@@ -351,6 +387,7 @@ structure Packet where
   steps : Option F0.V11.Listing
   refinements : Option (List Entry)
   temporal : Option Temporal := none
+  past : Option Past := none
   fair : Option Fair := none
   imports : Option Imports := none
   behavior : Option Behavior := none
@@ -362,10 +399,10 @@ structure Packet where
 
 /-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
 def Packet.parts : Packet → List Part
-  | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, fair, imports,
-      behavior, symmetry, ranking, _failure, _states⟩ =>
-    ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.fair,fair.isSome),
-      (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
+  | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, fair,
+      imports, behavior, symmetry, ranking, _failure, _states⟩ =>
+    ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.past,past.isSome),
+      (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
       (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
         fun (p, there) => if there then some p else none
 
@@ -385,6 +422,8 @@ inductive Evidence where
   /-- `lasso.json`: a behavior that ends in a loop, and the property that fails on it. No closed set of states goes
       with it. -/
   | lasso
+  /-- `miss.json`: the same for a property of the past or a deadline, with the place where it fails. -/
+  | miss
   /-- `clause.json`: such a behavior, and the clause of a request's fairness that fails on it. -/
   | clause
   /-- `orbit.json`: representatives of a closure or a trace, with the renamings between them. -/
@@ -411,6 +450,8 @@ inductive Route where
   | map
   /-- `V11TemporalCert`: a fair behavior that ends in a loop, in one piece. -/
   | lasso
+  /-- `V11PastCert`: such a behavior for a property of the past or a deadline. -/
+  | miss
   /-- `V11FairRefineCert`: such a behavior for a clause of a request's fairness. -/
   | clause
   /-- `V11OrbitCert`: a closure up to renaming, or a trace that is replayed as it is. -/
@@ -428,6 +469,7 @@ def Route.name : Route → String
   | .edge => "edge"
   | .map => "map"
   | .lasso => "lasso"
+  | .miss => "miss"
   | .clause => "clause"
   | .orbit => "orbit"
   | .symbolic => "symbolic"
@@ -443,6 +485,7 @@ def route (evidence : Evidence) (scope : Scope) (steps failed : Bool) (states : 
   | .edge, _ => .edge
   | .map, _ => .map
   | .lasso, _ => .lasso
+  | .miss, _ => .miss
   | .clause, _ => .clause
   | .orbit, _ => .orbit
   | .replay, false => if fair || states ≤ 32 then .whole else if held then .slotsC else .slots
@@ -465,6 +508,12 @@ def scopeOf (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List O
 def scopeT (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Obligation) (j : Judged) : Scope :=
   let left := RefineStatementV11.leaves j.out.older asked
   ⟨TemporalStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left j.answers j.out,
+    SourceStatementV11.slots filters, left.map (line ·.pending)⟩
+
+/-- The same for one that decides a property of the past or a deadline. -/
+def scopeP (p : F0.Loading.Plan) (filters : List F0.V11.Filter) (asked : List Obligation) (r : Recalling) : Scope :=
+  let left := RefineStatementV11.leaves r.out.below.older asked
+  ⟨PastStatementV11.retained p (asked.map RefineStatementV11.Obligation.brief) left r.answers r.out,
     SourceStatementV11.slots filters, left.map (line ·.pending)⟩
 
 /-- The scope of a claim that decides a fair request. It covers all that one about a property does. -/
@@ -630,7 +679,7 @@ def plan : IO (F0.Loading.Plan × List F0.V11.Filter) := do
 
 def evidence : IO Evidence := do
   let there ← [("cert.json",Evidence.replay), ("edge.json",.edge), ("map.json",.map), ("lasso.json",.lasso),
-      ("clause.json",.clause), ("orbit.json",.orbit)].filterM
+      ("miss.json",.miss), ("clause.json",.clause), ("orbit.json",.orbit)].filterM
     fun (name, _) => System.FilePath.pathExists name
   match there with
   | [] => return .symbolic
@@ -679,10 +728,52 @@ def lasso : IO (Occurrence × Loop V) := do
   let [(k, _)] := (← standing).filter (F0.V11.occurrenceKey ·.1 == key) | throw (IO.userError "a lasso without a property")
   return (k, ← F0.V11.entry "lasso.json" key "lasso" F0.V11.Loop.ofJson)
 
+/-- Whether the evidence is about a property of the past or a deadline: `miss.json`, or `past.json` beside a closed set of
+    states. Then `temporal.json` belongs to the same claim. -/
+def recalls : IO Bool := do
+  if (← evidence) matches .miss then return true
+  System.FilePath.pathExists "past.json"
+
+/-- Every property of the past and every deadline that is judged, with what it asks. -/
+def timed : IO (List (Occurrence × F0.V11.Kind)) := do
+  match F0.V11.timely (← input) (← model) with
+  | .ok js => return js.map (·.brief)
+  | .error _ => throw (IO.userError "the past has no meaning")
+
+/-- The one property of `miss.json`, the behavior on which it fails, and the place where it does. -/
+def miss : IO (Occurrence × Loop V × F0.V11.Miss) := do
+  let [key] ← keys "miss.json" | throw (IO.userError "a miss is about one property")
+  let [(k, _)] := (← timed).filter (F0.V11.occurrenceKey ·.1 == key) | throw (IO.userError "a miss without a property")
+  return (k, ← F0.V11.entry "miss.json" key "broken" fun j => j.getObjVal? "lasso" >>= F0.V11.Loop.ofJson,
+    ← F0.V11.entry "miss.json" key "broken" F0.V11.Miss.ofJson)
+
+/-- What such evidence says: one of these properties fails, or some hold, and some of the older ones with them. -/
+def recalling : IO (Option Recalling) := do
+  unless ← recalls do return none
+  if (← broadly).isSome || (← composed).isSome then throw (IO.userError "the past by another reading")
+  let there := fun name => System.FilePath.pathExists name
+  if ← there "fair.json" then throw (IO.userError "fair requests beside the past")
+  match ← evidence with
+  | .miss =>
+    if (← there "past.json") || (← there "temporal.json") then throw (IO.userError "proofs beside a miss")
+    let (k, l, _) ← miss
+    return some ⟨← answers, ← timed, .refuted k l⟩
+  | .replay =>
+    if (← F0.V11.certificate "cert.json").failure.isSome then throw (IO.userError "proofs beside a trace")
+    let read := fun (name : String) (all : List Occurrence) => do
+      let keys ← keys name
+      let ks := all.filter fun k => keys.contains (F0.V11.occurrenceKey k)
+      if ks.isEmpty || ks.length != keys.length then throw (IO.userError "a proof without a property")
+      return ks
+    let (answers, timed) := (← answers, ← timed)
+    let older ← if ← there "temporal.json" then read "temporal.json" (answers.map (·.1)) else pure []
+    return some ⟨answers, timed, .holds older (← read "past.json" (timed.map (·.1)))⟩
+  | _ => throw (IO.userError "proofs without a closure")
+
 /-- What the evidence says of the properties: one fails (`lasso.json`), or some hold (`temporal.json`, beside a closed
     set of states). Else the claim is an older one, and leaves all of them open. -/
 def judged : IO (Option Judged) := do
-  if (← broadly).isSome then return none
+  if (← broadly).isSome || (← recalls) then return none
   let proofs ← System.FilePath.pathExists "temporal.json"
   -- The statements about a normal form that are not of the one reading say nothing of the properties.
   if (← composed).isSome then
@@ -811,6 +902,12 @@ def temporal (j : Judged) (lasso : Option Json) : IO Temporal := do
   let left := TemporalStatementV11.leaves j.out j.answers
   return ⟨← IO.FS.readFile "request", j.answers.map fun (k, a) => ⟨k,a,left.contains k⟩, lasso⟩
 
+/-- The same if it decides one about the past or a deadline. -/
+def past (r : Recalling) (lasso : Option Json) : IO Past := do
+  let left := PastStatementV11.leaves r.out r.answers
+  return ⟨← IO.FS.readFile "request", r.answers.map fun (k, a) =>
+    ⟨⟨k,a,left.contains k⟩,(r.timed.find? fun x => decide (x.1 = k)).map (·.2)⟩, lasso⟩
+
 /-- The outcome that the evidence shows, and the number of its states. -/
 def shown : IO (Option Fault × Nat) := do
   match ← evidence with
@@ -825,6 +922,9 @@ def shown : IO (Option Fault × Nat) := do
     return (some (.map c.failure), c.states.length)
   | .lasso =>
     let (k, l) ← lasso
+    return (some (.property k), l.states.length)
+  | .miss =>
+    let (k, l, _) ← miss
     return (some (.property k), l.states.length)
   | .clause =>
     let (k, i, l) ← clause
@@ -872,7 +972,7 @@ def steps : IO (Option F0.V11.Listing) := do
     of them is not `judgeable`. A claim that decides a property or a fair request always has them, also if there are none, and so has one by way of a normal form. -/
 def asked : IO (Option (List Obligation)) := do
   let (plan, _) ← plan
-  let all := (← judged).isSome || (← fairly).isSome || (← behaving).isSome || (← composed).isSome
+  let all := (← judged).isSome || (← recalling).isSome || (← fairly).isSome || (← behaving).isSome || (← composed).isSome
   if plan.pending.isEmpty && !all then return none
   if (← evidence) matches .orbit then return none
   if (← ranking).isSome then return none
@@ -894,7 +994,9 @@ def claimed : IO Scope := do
   if let some r ← ranking then return scopeK plan filters r
   match ← asked with
   | none => return scope plan filters (← steps).isSome
-  | some os => match ← behaving, ← fairly, ← judged with
+  | some os =>
+    if let some r ← recalling then return scopeP plan filters os r
+    match ← behaving, ← fairly, ← judged with
     | some b, _, _ => return scopeB plan filters os b
     | none, some f, _ => return scopeF plan filters os f
     | none, none, some j => return scopeT plan filters os j
@@ -909,6 +1011,7 @@ def statement : IO Statement := do
   if (← ranking).isSome then return .ranking
   if (← behaving).isSome then return if form matches .composed .. then .placedBehavior else .behavior
   if let .composed flat _ := form then return if flat.isSome then .imports else .compose
+  if (← recalling).isSome then return .past
   if (← fairly).isSome then return .fairRefine
   if (← judged).isSome then return .temporal
   if (← asked).isSome then return .refine
@@ -1021,15 +1124,34 @@ elab "clauseOn%" : term => return toExpr (← clause).2.2
 elab "answers%" : term => return toExpr (← answers)
 /-- The properties that hold, in the order of the source. -/
 elab "holding%" : term => do
+  if let some ⟨_, _, .holds ks _⟩ ← recalling then return toExpr ks
   let some ⟨_, .holds ks⟩ ← judged | throwError "no property holds"
   return toExpr ks
 /-- The property at one of those places. -/
 elab "holdingAt% " i:num : term => do
-  let ks ← match ← behaving, ← judged with
-    | some ⟨_, .holds ks _⟩, _ | _, some ⟨_, .holds ks⟩ => pure ks
-    | _, _ => throwError "no property holds"
+  let ks ← match ← behaving, ← judged, ← recalling with
+    | some ⟨_, .holds ks _⟩, _, _ | _, some ⟨_, .holds ks⟩, _ | _, _, some ⟨_, _, .holds ks _⟩ => pure ks
+    | _, _, _ => throwError "no property holds"
   let some k := ks[i.getNat]? | throwError "no such property"
   return toExpr k
+/-- `recallingOf% t`: the properties of the past and the deadlines, beside what `t` says of the older ones. -/
+elab "recallingOf% " t:term : term => do
+  let c ← readable "the past" (F0.V11.readP (← input) (← model))
+  return mkApp2 (mkConst ``F0.V11.PastContext.mk) (← Elab.Term.elabTerm t (some (mkConst ``F0.V11.TemporalContext)))
+    (toExpr c.judged)
+/-- Each of those with what it asks. -/
+elab "timed%" : term => return toExpr (← timed)
+/-- Those that hold, and the one at a place among them. -/
+private def recalled : Elab.Term.TermElabM (List Occurrence) := do
+  let some ⟨_, _, .holds _ ps⟩ ← recalling | throwError "no property of the past holds"
+  return ps
+elab "recalled%" : term => return toExpr (← recalled)
+elab "recalledAt% " i:num : term => do
+  let some k := (← recalled)[i.getNat]? | throwError "no such property"
+  return toExpr k
+elab "missedAt%" : term => return toExpr (← miss).1
+elab "missedOn%" : term => return toExpr (← miss).2.1
+elab "missedBy%" : term => return toExpr (← miss).2.2
 elab "failingAt%" : term => return toExpr (← lasso).1
 elab "failingOn%" : term => return toExpr (← lasso).2
 /-- `placesOf% i n`: where each of the `n` steps from position `i` of the trace goes. A step that
