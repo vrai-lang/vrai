@@ -1,0 +1,23 @@
+// The spec is fair, so the source safety check must leave this refinement pending.
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: 0 } }
+    action next(self) -> State { self }
+    fn observe(self) -> State { self }
+    fn zero(self) -> Bool { self.x == 0 }
+}
+spec base {
+    init = State::init;
+    next = State::next;
+}
+spec fair_base {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::next)];
+}
+model demo {
+    spec = base;
+    invariants = [State::zero];
+    refines = [fair_base via State::observe];
+    deadlock = false;
+}

@@ -1,0 +1,22 @@
+name: forge-save
+description: Trim and save ~/.forge/store on pushes to main
+inputs:
+  key:
+    description: Primary cache key emitted by ./.github/actions/forge
+    required: true
+  max-size:
+    description: Maximum ~/.forge/store size after garbage collection
+    default: '2G'
+runs:
+  using: composite
+  steps:
+    - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      name: Trim ~/.forge/store
+      shell: bash
+      run: |
+        "$HOME/.forge/bin/forge" store gc --max-size "${{ inputs.max-size }}"
+    - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.forge/store
+        key: ${{ inputs.key }}

@@ -1,0 +1,167 @@
+{
+  "audit": {
+    "Inspect.lean": "28ab32df22089340b5c7c56ba2dd5e14d515e5b2097217568fcc6b3b9298025d",
+    "Refusals.lean": "49494ff66263cea755f3ddf83faa2209a96d4474d920f08eef6efa9a6c2f4e38",
+    "b0-legacy.list": "f73a7f1e1642e2d0300533dbe37b4469339402eb72f3a699c947ce07ffb9237c",
+    "d1/inventory.txt": "1b74bf58a4e03f47056a1a83f01ba6b274a92b95a78ff89ca5d86ff172295fb2",
+    "imports.json": "9bd98e5e40acc22ce025b0a2e35d7eba7f5ab426c3e4cd62e20342452c089d76",
+    "profile.conf": "c5512d934a7822d7b752bdf5d90560679f589d6d41c24144fa29353041cc637a",
+    "statement.modules": "caceb1b61f92caa3c14b1fdc745d8206088355b1b956f32ad14151a443895c96",
+    "statements.tsv": "4f7f1b48df8c19ef7359d2faf7bbab7d4904202ec9c172658a8e462e5ffce09f"
+  },
+  "counts": {
+    "axiom": 1,
+    "const": 2108,
+    "exempt": 898,
+    "import": 4961,
+    "module": 26,
+    "root": 7,
+    "toolchain": 1,
+    "trust": 66
+  },
+  "frozen": {
+    "b0_bad.inventory": "6170233ace0559ffc18c5b681395483e2b8aec9143170b1884c41bce0eccb5fe",
+    "b0_safe.inventory": "4ddec181b92d40403410a5993917c8cf1bb1fb15a56d95899e67c0164d778d1e"
+  },
+  "inputs": {
+    "formal/Surface/Surface/Syntax.lean": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
+    "formal/experimental/f0/F0Graph.lean": "779723814842716ffc7db284564b1e78916311295bed11f7a631e5b4b8c5b5b0",
+    "formal/experimental/f0/F0Input.lean": "5f71f224d579e17e9faac16436e71b21dd94a16f3c298615564ba2c912aba33c",
+    "formal/experimental/f0/frontend/admission/Admission.lean": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
+    "formal/experimental/f0/frontend/admission/Compatibility.lean": "a0aad2b5453d8a65f1b21a9399c133b68cd0ce5f51ff34d0f6d6699fe750263d",
+    "formal/experimental/f0/frontend/admission/Frontend.lean": "2de487b784bdda51f3178d53cedd2998e04be2850545d139ea1d14c51894568d",
+    "formal/experimental/f0/frontend/admission/Projection.lean": "505375a014a097e5f4ab3bcf4fe2fb18bbe5d10a617edccb79a906ffc1b20900",
+    "formal/experimental/f0/frontend/canonical/Canonical.lean": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c",
+    "formal/experimental/f0/frontend/canonical/CanonicalEngines.lean": "404ae3172f9de0996ade10bd87418e9feb0222822ff8d41c0e1cc49a8711dc1f",
+    "formal/experimental/f0/frontend/census/integrated/Integrated.lean": "35e174617c5e569e093f146626354be86900023e1cc668f6993d3b9a2a3ae849",
+    "formal/experimental/f0/frontend/contract-design/SourceFamily.lean": "3aa0756f18587d47942d1533b216cc54693924345c1e74eab4832adbf042c93d",
+    "formal/experimental/f0/frontend/contract-design/SourceStatement.lean": "0ddf72bd8537205a9c3bfdf42b2a8880a5278b5dd75d7ae0b89613e0c797cb39",
+    "formal/experimental/f0/frontend/loading/LoadingBounds.lean": "f8a4163b7eca181a510fc36a15d08b24044fb33008ee2b7fb569f1653c2c9c41",
+    "formal/experimental/f0/frontend/loading/LoadingFrame.lean": "e6db61fe6eddadd0521b567f562f5bc07de04dded8d089376c5e13ec6fcc6f51",
+    "formal/experimental/f0/frontend/loading/LoadingPlan.lean": "aeee90ea93f20936717c9d96fd09ed1492ba5d097cd36887e37ba05f16de92c5",
+    "formal/experimental/f0/frontend/loading/LoadingStart.lean": "e00cc1a90e5bf875254dc43d89c321fc376f010d457b567a63cb9f3668fd03ea",
+    "formal/experimental/f0/frontend/models/ModelCompose.lean": "d227945b910e8b647e8eb8cd8af14b0fd072b9f61af488c65871abde94d607d1",
+    "formal/experimental/f0/frontend/modules/ModuleResolve.lean": "c1435d710004370ab7f9619ae76011d794883bbfd93665cac82136be0469de1e",
+    "formal/experimental/f0/frontend/modules/ModuleScope.lean": "74534c45bb3c51484c186099e5a232886b3bc497d6b4e39dd60c667e0f14d80a",
+    "formal/experimental/f0/frontend/modules/ModuleWalk.lean": "fe6d29b0f1e8d1b2b0689ea29f1ceea11d464f3131ea05af8db2c0ba89c2c9c0",
+    "formal/experimental/f0/frontend/semantics/CanonicalEval.lean": "c1df1e506a059e8686317785d50c56571fb29300bd27aa1e586c806662276655",
+    "formal/experimental/f0/frontend/semantics/ExpandedMatch.lean": "6b36abe693b0289c2ae2dec957effae7691916bd0a358078dbab6991d8ea48f0",
+    "formal/experimental/f0/frontend/semantics/ExpandedSystem.lean": "5fd3c93e2e575400b6acc885b7d5c53f1c444dcf06b3fdb9a9483ded96e51164",
+    "formal/experimental/f0/frontend/semantics/SemEvalMatch.lean": "4faf60c779352976b4772a4509c5bbeb9ae1d7e39e23a80cbb9876270bc145be",
+    "formal/experimental/f0/frontend/semantics/SemSystemV2.lean": "36b19ad46dd8b5bd1a0f72636a03c530b9ccfa2af1ad2ecc0ffa3b984c032ff4",
+    "formal/experimental/f0029/B0V1Inventory.lean": "46dcf61e03bd3d4ba63346d35d65aa8fa8f5a9029e6d89e39846a7a2a6c5271e",
+    "formal/experimental/scope/ScopeIdentity.lean": "122bb768df97e7b51bc60e604d62bb7e410a91faee6c5ee3aa1d1529b845d2f9",
+    "formal/experimental/semantics/SemCheck.lean": "d9ca95877417054d97faf8cb49ae6036ec41d654449b3bc9ef9f3e8e444c48ad",
+    "formal/experimental/semantics/SemEval.lean": "20929e11fc0281e0ac16989eac67bffa4ba09477e78f728820232d945e9a9c53",
+    "formal/experimental/semantics/SemFrame.lean": "b064de492d3a77cc9a0562bf928148c9af2365a5a7325100c765c52cb1461694",
+    "formal/experimental/semantics/SemObservation.lean": "a8d268a2b04d8d6e41aebaeb8c1193caf49d6c9f7b2c56859abb49128c89c005",
+    "formal/experimental/semantics/SemSystem.lean": "3a9eebc5820a89141923b16fbe8bcb071f79cbe8371cead7c658af7012801bd6",
+    "formal/experimental/semantics/SemValue.lean": "e932f4ed3edf3878816280dd6b15cced66ea77a170f7c796951d2f7470a2c2fe"
+  },
+  "legacy": "4d360adbc5900478d72a7f1d7673bf699404be401d9808103448cd3a6e73a3cd",
+  "roots": [
+    [
+      "SourceDraft.Claim",
+      [
+        5533,
+        [
+          707,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.byInduction",
+      [
+        5585,
+        [
+          710,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.byClosure",
+      [
+        5689,
+        [
+          710,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.byViolation",
+      [
+        5694,
+        [
+          710,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.fromCanonical",
+      [
+        5582,
+        [
+          710,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.recover_full",
+      [
+        5538,
+        [
+          707,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ],
+    [
+      "SourceDraft.refuse_constraints",
+      [
+        5534,
+        [
+          707,
+          [
+            "propext",
+            "Classical.choice",
+            "Quot.sound"
+          ]
+        ]
+      ]
+    ]
+  ],
+  "status": "unsigned, inactive",
+  "tools": {
+    "DepAudit.lean": "ef7ae3971341fe41affd3e9229429844bfd2da785e92b29ee34271d8e6970dfb",
+    "dep_audit.py": "1bf0cce8f0f2cd882108610a250ae5b34de0e7d9ae840868e56c757d6f7d15ec"
+  }
+}

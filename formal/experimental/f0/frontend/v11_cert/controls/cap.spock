@@ -1,0 +1,94 @@
+// Two sizes of one model, at the cap on replayed states and one state past it.
+
+const N: Int;
+
+struct State {
+    n: Int,
+    copy: Int,
+}
+
+// Counts in the same way, so the identity maps every step of a model to one of its steps.
+spec counting {
+    init = State::zero;
+    next = State::count;
+}
+
+impl State {
+    action zero() -> State {
+        State { n: 0, copy: 0 }
+    }
+
+    action count(self) -> State {
+        State { n: (self.n + 1) % N, copy: (self.n + 1) % N }
+    }
+
+    // Not inductive, so no symbolic rule can stand in for the closure.
+    fn small(self) -> Bool {
+        self.copy < N
+    }
+
+    fn within(self) -> Bool {
+        self.n < N
+    }
+
+    fn turns(self, next: State) -> Bool {
+        next.n == self.n + 1 || next.n == 0
+    }
+
+    fn same(self) -> State {
+        self
+    }
+}
+
+model at_cap {
+    const N = 2000;
+    init = State::zero;
+    next = State::count;
+    invariants = [State::small];
+}
+
+model past_cap {
+    const N = 2001;
+    init = State::zero;
+    next = State::count;
+    invariants = [State::small];
+}
+
+// The constraint admits every state. Constrained models take another route through the kernel.
+model held_at_cap {
+    const N = 2000;
+    init = State::zero;
+    next = State::count;
+    invariants = [State::small];
+    constraints = [State::within];
+}
+
+model held_past_cap {
+    const N = 2001;
+    init = State::zero;
+    next = State::count;
+    invariants = [State::small];
+    constraints = [State::within];
+}
+
+// The same with a step property, which the kernel judges on every step of the closure.
+model steady_at_cap {
+    ..at_cap;
+    step_properties = [State::turns];
+}
+
+model steady_past_cap {
+    ..past_cap;
+    step_properties = [State::turns];
+}
+
+// The same with a refinement map, which the kernel judges at every state and on every step.
+model mapped_at_cap {
+    ..at_cap;
+    refines = [counting via State::same];
+}
+
+model mapped_past_cap {
+    ..past_cap;
+    refines = [counting via State::same];
+}

@@ -1,0 +1,18 @@
+# Build the unsigned proposal in the fresh directory OUT and compare it with the checked-in pins.
+packet out:
+    python3 -B packet.py {{quote(out)}}
+
+# Break each promise of a built packet in turn. DUMP is an absolute path to surface_ast_dump.
+controls out dump:
+    python3 -B controls.py {{quote(out)}} {{quote(dump)}}
+
+# Two builds from clean directories give the same packet.
+reproduce first second:
+    python3 -B packet.py {{quote(first)}}
+    python3 -B packet.py {{quote(second)}}
+    cmp {{quote(first)}}/SHA256SUMS {{quote(second)}}/SHA256SUMS
+
+# The unsigned index of every v1.1 statement for #577 is that of this tree. With BUILD, a library made with
+# `cache_build.py build --layer cli`, also of the gate in it. With `--write` after it, write index.json.
+index *build:
+    python3 -B index.py {{build}}

@@ -35,8 +35,16 @@ fn struct_lets() -> bool {
     cfg!(feature = "experimental-struct-lets")
 }
 
-fn compat() -> bool {
-    cfg!(feature = "experimental-upstream")
+fn action_guards() -> bool {
+    cfg!(feature = "experimental-action-guards")
+}
+
+fn predicate_patterns() -> bool {
+    cfg!(feature = "experimental-predicate-patterns")
+}
+
+fn generic_functions() -> bool {
+    cfg!(feature = "experimental-generic-functions")
 }
 
 fn probes() -> Vec<Probe> {
@@ -45,7 +53,7 @@ fn probes() -> Vec<Probe> {
             name: "action match guard",
             source: plain("match self.x.0 { n if n == 0 => self, _ => self }", "", ""),
             refusal: "unsupported action match guards",
-            admitted: compat(),
+            admitted: action_guards(),
         },
         Probe {
             name: "predicate pattern",
@@ -55,7 +63,17 @@ fn probes() -> Vec<Probe> {
                 "properties = [State::check];",
             ),
             refusal: "unsupported predicate patterns",
-            admitted: compat(),
+            admitted: predicate_patterns(),
+        },
+        Probe {
+            name: "struct pattern in a fairness's view",
+            source: plain(
+                "self",
+                "",
+                "fairness = [weakly_fair(State::next, changes: fn(State { x: y }) { y })];",
+            ),
+            refusal: "unsupported struct patterns in let bindings",
+            admitted: struct_lets(),
         },
         Probe {
             name: "struct pattern in let",
@@ -64,10 +82,22 @@ fn probes() -> Vec<Probe> {
             admitted: struct_lets(),
         },
         Probe {
+            name: "struct pattern inside a tuple in let",
+            source: plain("let (State { x: y }, z) = (self, 0); self", "", ""),
+            refusal: "unsupported struct patterns in let bindings",
+            admitted: struct_lets(),
+        },
+        Probe {
+            name: "refutable let",
+            source: plain("let Some(y) = Some(0); self", "", ""),
+            refusal: "a `let` binds a name or a tuple of names",
+            admitted: false,
+        },
+        Probe {
             name: "generic function",
             source: format!("fn id<T>(v: T) -> T {{ v }}\n{}", plain("self", "", "")),
             refusal: "unsupported generic functions",
-            admitted: compat(),
+            admitted: generic_functions(),
         },
         Probe {
             name: "ghost field",
@@ -113,4 +143,41 @@ fn each_flag_admits_exactly_its_own_syntax() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The flag for generic functions opens nothing else. A generic function whose body has one of the
+/// other forms is refused for that form.
+#[cfg(all(
+    feature = "experimental-generic-functions",
+    not(feature = "experimental-upstream"),
+    not(feature = "experimental-struct-lets")
+))]
+#[test]
+fn a_generic_function_brings_no_other_syntax_with_it() {
+    let message = |source: &str| load("m.spock", source, Some("m")).map_err(|d| d.message);
+    let generic = "fn id<T>(v: T) -> T { v }";
+    message(&format!("{generic}\n{}", plain("State { x: id(self.x) }", "", ""))).unwrap();
+    for (next, items, entries, refusal) in [
+        (
+            "match id(self.x.0) { n if n == 0 => self, _ => self }",
+            "",
+            "",
+            "unsupported action match guards",
+        ),
+        (
+            "self",
+            "fn check() -> Temporal { always(fn(State { x: (a, b) }) -> Bool { id(a) + 1 == b }) }",
+            "properties = [State::check];",
+            "unsupported predicate patterns",
+        ),
+        (
+            "let State { x: y } = id(self); self",
+            "",
+            "",
+            "unsupported struct patterns in let bindings",
+        ),
+    ] {
+        let source = format!("{generic}\n{}", plain(next, items, entries));
+        assert_eq!(message(&source).unwrap_err(), refusal);
+    }
 }

@@ -3,7 +3,7 @@
 //! Each check here holds by its definition, so a model whose invariant states them all
 //! checks as Ok, and one wrong answer is a violation of it.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Options, Outcome};
 

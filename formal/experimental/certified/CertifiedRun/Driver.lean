@@ -1,21 +1,9 @@
 import CertifiedRun.Proof
+import CertifiedRun.Order
 
 namespace CertifiedRun
 open Lean (Json)
 open Pipeline.Lowering
-
-def readRows (p : SpockIR.Program) (j : Json) (key : String) :
-    Except String (List SpockIR.Val) := do
-  let rows : List Json ← j.getObjValAs? _ key
-  rows.mapM fun raw => do
-    let x ← SpockIR.decodeVal raw
-    unless SpockIR.encodeVal x == raw && vtB p (stateTy p) x do
-      throw s!"invalid or lossy {key} value"
-    return x
-
-def declarations (raw : Json) (key : String) : Except String (Array Site) := do
-  let decls : Array Json ← raw.getObjValAs? _ key
-  decls.mapM fun f => f.getObjValAs? _ "span"
 
 def decode (j : Json) : Except String (Request × Observation) := do
   let graph ← _root_.Surface.decodeGraph (← j.getObjVal? "graph")
@@ -51,6 +39,8 @@ def check (input : String) : IO (Except String Unit) := do
   match Lean.Json.parse input >>= decode with
   | .error why => return .error why
   | .ok (q,e) =>
+    unless continuationFree e.program do
+      return .error "unsupported: nested action continuation (#608)"
     match prepare q e with
     | .error why => return .error why
     | .ok p =>

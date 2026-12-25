@@ -1,0 +1,32 @@
+// As in `nat.spock`, with the empty collection in a constant.
+
+const NONE: Seq<Nat> = [];
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action start() -> State {
+        State { x: 0 }
+    }
+
+    action flip(self) -> State {
+        State { x: 1 - self.x }
+    }
+
+    fn always(self) -> Bool {
+        self.x <= 2
+    }
+
+    fn pushes(self) -> Bool {
+        NONE.push(self.x - 1).len() == 1
+    }
+}
+
+model constant {
+    init = State::start;
+    next = State::flip;
+    constraints = [State::always];
+    invariants = [State::pushes];
+}

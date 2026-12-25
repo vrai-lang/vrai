@@ -1277,9 +1277,26 @@ theorem M.bind_pure_err {α β : Type} {m : M α} {f : α → β} {e : Err}
 
 variable {fuel : Nat}
 
-/-- A callee whose successors a `bind` step lists has no failing run. -/
+/-- In the backward direction a failure of full collection witnesses a failing
+branch, even when a continuation can also yield earlier in the stream. -/
+theorem bind_collect_error {env : SpockIR.Env} {l a args k vals e}
+    (hv : (sem c fuel).evals env args = .ok vals)
+    (he : collect ((sem c fuel).call a vals) = .error e) :
+    Steps (sem c fuel) env (.bind l a args k) (.error e) := by
+  rcases collect_error he with h | ⟨t, ht⟩
+  · exact (none_not_mem_outsF (budget - 1) c fuel a vals h).elim
+  · exact .bindCallErr hv ht
+
+theorem bind_collected {env : SpockIR.Env} {l a args k vals succs v r}
+    (hv : (sem c fuel).evals env args = .ok vals)
+    (hc : collect ((sem c fuel).call a vals) = .ok succs) (hm : v ∈ succs)
+    (hk : Steps (sem c fuel) (env.put l v) k r) :
+    Steps (sem c fuel) env (.bind l a args k) r :=
+  .bind hv (((collect_ok hc).2 v).mp hm) hk
+
+/-- A callee with a clean exhaustive result has no failing run. -/
 theorem call_sem_noerr {a : ActionId} {vals succs : List Val}
-    (h : (sem c fuel).call a vals = .ok succs) :
+    (h : collect ((sem c fuel).call a vals) = .ok succs) :
     ∀ e s, ¬ (actionProg c fuel a vals).Run default (.err e s) := by
   have h1 : collect (outsF (budget - 1) c fuel a vals) = .ok succs := h
   have h2 := collect_outsF_mono (Nat.le_succ (budget - 1)) c fuel h1 not_budget_ok
@@ -4006,11 +4023,11 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     try simp only [L.single hsg H.ne] at *
     have hL := L.single hsg H.ne
     cases hst with
-    | bind hv hcall hmem hrest =>
-    rename_i vals succs s1
+    | bind hv hmem hrest =>
+    rename_i vals s1
     obtain ⟨tr, vs, rfl, hh, hvs⟩ :=
       op_args (c := c) (fuel := fuel) hS1 hloc1 hrecv hclean (budget - 4) hv
-    have hrun := actionProg_indep (s1 := tr) ((call_sem_ok hcall s1).1 hmem)
+    have hrun := actionProg_indep (s1 := tr) (call_sem_yield hmem)
     obtain ⟨l0, hl0⟩ := hrecv.hvar
     have hhk := (hI.ok.2 l0 h hl0).1
     have hres : (L.den c fuel).res a = mk.res := by simp [Layout.den, hm]
@@ -4063,11 +4080,11 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     try simp only [L.single hsg H.ne] at *
     have hL := L.single hsg H.ne
     cases hst with
-    | bind hv hcall hmem hrest =>
-    rename_i vals succs s1
+    | bind hv hmem hrest =>
+    rename_i vals s1
     obtain ⟨tr, m, kv, vs, rfl, hh, hidx, hkl, hvs⟩ :=
       opK_args (c := c) (fuel := fuel) hS1 hloc1 hrecv hclean (budget - 5) hv
-    have hrun := actionProg_indep (s1 := tr) ((call_sem_ok hcall s1).1 hmem)
+    have hrun := actionProg_indep (s1 := tr) (call_sem_yield hmem)
     obtain ⟨l0, hl0⟩ := hrecv.hvar
     have hhk := (hI.ok.2 l0 h hl0).1
     have hres : (L.den c fuel).res a = mk.res := by simp [Layout.den, hm]
@@ -4146,11 +4163,11 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     try simp only [L.single hsg H.ne] at *
     have hL := L.single hsg H.ne
     cases hst with
-    | bind hv hcall hmem hrest =>
-    rename_i vals succs s1
+    | bind hv hmem hrest =>
+    rename_i vals s1
     obtain ⟨tr, m, m₀, kv, krest, vs, rfl, hh, hm₀, hav₀, hup, hidx, hvs⟩ :=
       opI_args (c := c) (fuel := fuel) hS1 hloc1 hrecv hclean (budget - 5) hv
-    have hrun := actionProg_indep (s1 := tr) ((call_sem_ok hcall s1).1 hmem)
+    have hrun := actionProg_indep (s1 := tr) (call_sem_yield hmem)
     obtain ⟨l0, hl0, hl0₀, hl0a⟩ := hrecv.hvar
     have hhk := (hI.ok.2 l0 h hl0).1
     have hh₀k := (hI.ok.2 l0 h₀ hl0₀).1
@@ -4222,8 +4239,8 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     intro real ph env hI s' hst
     obtain ⟨ty, rest, rfl⟩ := hargs
     cases hst with
-    | bind hv hcall hmem hrest =>
-    rename_i vals succs s1
+    | bind hv hmem hrest =>
+    rename_i vals s1
     have hr : RelM _ ((sem c fuel).evals real (.mk (.local_ s) ty :: rest))
         ((sem c fuel).evals ph (.mk (.local_ s) ty :: rest)) :=
       call_args_rel (c := c) (fuel := fuel) H.fns hI.loc hs (by simpa using hclean) (budget - 3) ty
@@ -4234,7 +4251,7 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       rw [hp] at hr
       obtain ⟨t0, T, fs, vs, he, hlt, rfl, rfl⟩ := hr
       have hact : c.prog.actions[a]? = some callee := by rw [H.prog]; exact hcal
-      obtain ⟨har, hbody⟩ := (actionProg_ok hact).1 ((call_sem_ok hcall s1).1 hmem)
+      obtain ⟨har, hbody⟩ := (actionProg_ok hact).1 (call_sem_yield hmem)
       have har' : Arity callee (.struct T fs :: vs) := har
       have hhk := (hI.ok.2 s h (by rw [hs]; simp [Discipline.hvar])).1
       have he2 : (upd (upd env av (.data (.seq (.struct T fs :: vs)))) fr'
@@ -4315,11 +4332,11 @@ theorem tr_fwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
   | @mop F k l a recv rest ks mk cc h how av h' x kk t hm hmk hnew himpl hr hclean hav hh' hx hkk _ ih =>
     intro real ph env hI s' hst
     cases hst with
-    | bind hv hcall hmem hrest =>
-    rename_i vals succs s1
+    | bind hv hmem hrest =>
+    rename_i vals s1
     obtain ⟨tr, vs, d, xs, q, hcc, rfl, hargs, hcmd, hlv, hread, hq, hfin⟩ :=
       mop_core ob H.fns H.nodup hm hI hr hclean hv
-    have hrun := actionProg_indep (s1 := tr) ((call_sem_ok hcall s1).1 hmem)
+    have hrun := actionProg_indep (s1 := tr) (call_sem_yield hmem)
     have hres : (L.den c fuel).res a = mk.res := by simp [Layout.den, hmk]
     have key : ∃ r t', (opProg (L.den c fuel) a vs).Run tr (.ok r t') ∧
         s1 = if mk.res then .tuple [t', r] else t' := by
@@ -4782,8 +4799,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
           have := hvs'.symm.trans (show evalsF (budget - 4 + 3) c fuel ph rest = .ok vs from hvs)
           cases this; rfl
         subst hvv
-        cases hcall : (sem c fuel).call a (tr :: vs') with
-        | error e => exact Or.inl ⟨e, .bindCallErr hv hcall⟩
+        cases hcall : collect ((sem c fuel).call a (tr :: vs')) with
+        | error e => exact Or.inl ⟨e, bind_collect_error hv hcall⟩
         | ok succs =>
           have hnoerr := call_sem_noerr hcall
           obtain ⟨t0, hh0, hcase⟩ := seval_op_inv hk
@@ -4820,8 +4837,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
             · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
               cases Act.run_pure.1 ha3
               rcases ih hI3 hk3 with ⟨e, he⟩ | ⟨s', hg, hst⟩
-              · exact Or.inl ⟨e, .bind hv hcall hmem he⟩
-              · exact Or.inr ⟨s', hg, .bind hv hcall hmem hst⟩
+              · exact Or.inl ⟨e, bind_collected hv hcall hmem he⟩
+              · exact Or.inr ⟨s', hg, bind_collected hv hcall hmem hst⟩
             · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
               cases Act.run_pure.1 ha3
           · exfalso
@@ -4867,8 +4884,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
         have := hvs.symm.trans (show evalsF (budget - 5 + 4) c fuel ph (ke :: rest) = .ok ds from hds)
         cases this; rfl
       subst hdd
-      cases hcall : (sem c fuel).call a (tr :: vs) with
-      | error e => exact Or.inl ⟨e, .bindCallErr hv hcall⟩
+      cases hcall : collect ((sem c fuel).call a (tr :: vs)) with
+      | error e => exact Or.inl ⟨e, bind_collect_error hv hcall⟩
       | ok succs =>
         have hnoerr := call_sem_noerr hcall
         obtain ⟨t0, hh0, hcase⟩ := seval_op_inv hk
@@ -4925,8 +4942,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
           · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
             cases Act.run_pure.1 ha3
             rcases ih hI3 hk3 with ⟨e, he⟩ | ⟨s', hg, hst⟩
-            · exact Or.inl ⟨e, .bind hv hcall hmem he⟩
-            · exact Or.inr ⟨s', hg, .bind hv hcall hmem hst⟩
+            · exact Or.inl ⟨e, bind_collected hv hcall hmem he⟩
+            · exact Or.inr ⟨s', hg, bind_collected hv hcall hmem hst⟩
           · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
             cases Act.run_pure.1 ha3
         · exfalso
@@ -4981,8 +4998,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
         have := hvs.symm.trans (show evalsF (budget - 5 + 4) c fuel ph rest = .ok ds from hds)
         cases this; rfl
       subst hdd
-      cases hcall : (sem c fuel).call a (tr :: ds) with
-      | error e => exact Or.inl ⟨e, .bindCallErr hv hcall⟩
+      cases hcall : collect ((sem c fuel).call a (tr :: ds)) with
+      | error e => exact Or.inl ⟨e, bind_collect_error hv hcall⟩
       | ok succs =>
         have hnoerr := call_sem_noerr hcall
         obtain ⟨t0, hh0, hcase⟩ := seval_op_inv hk
@@ -5037,8 +5054,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
           · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
             cases Act.run_pure.1 ha3
             rcases ih hI3 hk3 with ⟨e, he⟩ | ⟨s', hg, hst⟩
-            · exact Or.inl ⟨e, .bind hv hcall hmem he⟩
-            · exact Or.inr ⟨s', hg, .bind hv hcall hmem hst⟩
+            · exact Or.inl ⟨e, bind_collected hv hcall hmem he⟩
+            · exact Or.inr ⟨s', hg, bind_collected hv hcall hmem hst⟩
           · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
             cases Act.run_pure.1 ha3
         · exfalso
@@ -5079,8 +5096,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
       | ok vals =>
         rw [hv] at hr
         obtain ⟨t0, T, fs, vs, he, hlt, rfl, rfl⟩ := hr
-        cases hcall : (sem c fuel).call a (.struct T (plugF L.cf fs t0) :: vs) with
-        | error e => exact Or.inl ⟨e, .bindCallErr hv hcall⟩
+        cases hcall : collect ((sem c fuel).call a (.struct T (plugF L.cf fs t0) :: vs)) with
+        | error e => exact Or.inl ⟨e, bind_collect_error hv hcall⟩
         | ok succs =>
           have hnoerr := call_sem_noerr hcall
           have hne' : ¬ (¬ Arity callee (.struct T (plugF L.cf fs t0) :: vs) ∨
@@ -5149,8 +5166,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
             · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
               cases Act.run_pure.1 ha3
               rcases ihk hI3 hk3 with ⟨e, he'⟩ | ⟨s', hg, hst⟩
-              · exact Or.inl ⟨e, .bind hv hcall hmem he'⟩
-              · exact Or.inr ⟨s', hg, .bind hv hcall hmem hst⟩
+              · exact Or.inl ⟨e, bind_collected hv hcall hmem he'⟩
+              · exact Or.inr ⟨s', hg, bind_collected hv hcall hmem hst⟩
             · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
               cases Act.run_pure.1 ha3
           · obtain ⟨T1, fs1, t1', ho, -, -, -⟩ := hbody h1
@@ -5212,8 +5229,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
     rcases seval_act_iff.1 hs with ⟨d', ha, hk⟩ | ⟨er, ha, -, rfl⟩
     · rw [hargs] at ha
       cases run_liftM_ok.1 ha
-      cases hcall : (sem c fuel).call a (tr :: vs) with
-      | error e => exact Or.inl ⟨e, .bindCallErr hv hcall⟩
+      cases hcall : collect ((sem c fuel).call a (tr :: vs)) with
+      | error e => exact Or.inl ⟨e, bind_collect_error hv hcall⟩
       | ok succs =>
         have hnoerr := call_sem_noerr hcall
         obtain ⟨t0, hh0, hcase⟩ := seval_op_inv hk
@@ -5237,8 +5254,8 @@ theorem tr_bwd (H : Hyp L c fuel S) {s : Step} {t : ITm} (h : Tr L S F k s t) :
           · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
             cases Act.run_pure.1 ha3
             rcases ih hI3 hk3 with ⟨e, he⟩ | ⟨s', hg, hst⟩
-            · exact Or.inl ⟨e, .bind hv hcall hmem he⟩
-            · exact Or.inr ⟨s', hg, .bind hv hcall hmem hst⟩
+            · exact Or.inl ⟨e, bind_collected hv hcall hmem he⟩
+            · exact Or.inr ⟨s', hg, bind_collected hv hcall hmem hst⟩
           · rw [obs2 hI2.fr (Source.upd_same _ _ _), run_put] at ha3
             cases Act.run_pure.1 ha3
         · exfalso

@@ -45,7 +45,7 @@ fn key(of: &str, kind: ClaimKind, name: &str, occurrence: u32, lo: u32) -> Reque
     RequestKey {
         model: model(of),
         kind,
-        name: QualifiedName::parse(name).unwrap(),
+        name: RequestName::Named(QualifiedName::parse(name).unwrap()),
         specialization: vec![],
         occurrence,
         origin: Origin::Source {
@@ -530,6 +530,31 @@ fn one_occurrence_transported_twice_is_not_an_inventory() {
         result,
         Err(EvidenceError::Inventory(InventoryError::Duplicate(Box::new(first), Box::new(second))))
     );
+}
+
+#[test]
+fn inline_temporal_positions_cannot_relabel_a_claim_or_duplicate_a_site() {
+    let mut first = key("one_proc", ClaimKind::Temporal, "live", 0, 100);
+    assert_eq!(serde_json::to_string(&first.name).unwrap(), r#""live""#);
+    first.name = RequestName::InlineTemporal(0);
+    let wire = serde_json::to_string(&first).unwrap();
+    assert_eq!(serde_json::from_str::<RequestKey>(&wire).unwrap(), first);
+    assert!(serde_json::from_str::<RequestName>(r#""property 1""#).is_err());
+    assert!(serde_json::from_str::<RequestName>(r#"{"inline_temporal":0,"extra":1}"#).is_err());
+    let check = |requests| RequestInventory::new(model("one_proc"), requests, mandatory());
+    let mut second = RequestKey { occurrence: 1, ..first.clone() };
+    let pair = |key| check(vec![resolved(first.clone()), resolved(key)]);
+    assert!(matches!(
+        pair(second.clone()),
+        Err(EvidenceError::Inventory(InventoryError::InvalidInline(_)))
+    ));
+    second.name = RequestName::InlineTemporal(1);
+    assert!(matches!(pair(second), Err(EvidenceError::Inventory(InventoryError::Duplicate(..)))));
+    let wrong_kind = RequestKey { kind: ClaimKind::Invariant, ..first };
+    assert!(matches!(
+        check(vec![resolved(wrong_kind)]),
+        Err(EvidenceError::Inventory(InventoryError::InvalidInline(_)))
+    ));
 }
 
 #[test]
@@ -1125,4 +1150,172 @@ fn replay_promotion_reads_only_the_reports_own_observation() {
         None,
     );
     assert_eq!(report.engine_status(foreign.key()), Some(ClaimStatus::Established));
+}
+
+fn blocked() -> (DeadlockCandidate, RequestInventory) {
+    let identity = identity("halt");
+    let request = resolved(key("halt", ClaimKind::Invariant, "State::bounded", 0, 20));
+    let inventory = RequestInventory::new(
+        identity.model.clone(),
+        vec![request],
+        BTreeSet::from([Mandatory::Initialization, Mandatory::TypeChecks, Mandatory::Deadlock]),
+    )
+    .unwrap();
+    (
+        DeadlockCandidate {
+            origin: identity.model.clone(),
+            identity,
+            trace: digest('d'),
+            receipt: digest('c'),
+        },
+        inventory,
+    )
+}
+
+#[test]
+fn deadlock_requires_a_checked_source_replay_of_the_enabled_inventory() {
+    let (candidate, inventory) = blocked();
+    let source = Expected {
+        scope: CertifiedScope::SourceModel,
+        ..expected(&candidate.identity, &inventory)
+    };
+    let check = |c, verdict| accept_deadlock(c, verdict, &source);
+    assert_eq!(check(candidate.clone(), CheckerVerdict::not_run()), Err(EvidenceError::Missing));
+    let mut changed = candidate.clone();
+    changed.origin = model("other");
+    assert!(matches!(
+        check(changed, checked()),
+        Err(EvidenceError::Rejected(Rejection::CrossedOrigin(_)))
+    ));
+    let mut stale = candidate.clone();
+    stale.identity.invocation = text("stale");
+    assert_eq!(check(stale, checked()), Err(EvidenceError::Rejected(Rejection::Identity)));
+    let mut other = candidate.clone();
+    other.receipt = digest('e');
+    assert!(matches!(
+        check(other, checked()),
+        Err(EvidenceError::Rejected(Rejection::Receipt { .. }))
+    ));
+    assert!(matches!(
+        accept_deadlock(candidate.clone(), checked(), &expected(&candidate.identity, &inventory)),
+        Err(EvidenceError::Rejected(Rejection::Scope { .. }))
+    ));
+    for omitted in inventory.mandatory() {
+        let mut missing = inventory.mandatory().clone();
+        missing.remove(omitted);
+        let short =
+            RequestInventory::new(candidate.origin.clone(), inventory.requests().to_vec(), missing)
+                .unwrap();
+        assert_eq!(
+            accept_deadlock(
+                candidate.clone(),
+                checked(),
+                &Expected { inventory: &short, ..source }
+            ),
+            Err(EvidenceError::Rejected(Rejection::DeadlockInventory))
+        );
+    }
+}
+
+#[test]
+fn only_the_matching_uncached_exit_11_refutes_the_mandatory_deadlock() {
+    let (candidate, inventory) = blocked();
+    let scope = CertifiedScope::SourceModel;
+    let id = &candidate.identity;
+    let checked = accept_deadlock(
+        candidate.clone(),
+        checked(),
+        &Expected { identity: id, inventory: &inventory, scope },
+    )
+    .unwrap();
+    let stopped = OmissionReason::StoppedAtFailure;
+    let assemble = |certification, raw, trace| {
+        let claims = inventory
+            .requests()
+            .iter()
+            .map(|r| {
+                ClaimResult::new(
+                    r.key.clone(),
+                    vec![],
+                    EngineObservation::unchecked(stopped.clone()),
+                    None,
+                )
+            })
+            .collect();
+        let mandatory = inventory
+            .mandatory()
+            .iter()
+            .map(|&obligation| MandatoryResult {
+                obligation,
+                engine: match obligation {
+                    Mandatory::Initialization => EngineObservation::established(),
+                    Mandatory::Deadlock => {
+                        EngineObservation::unknown(UnknownReason::UnvalidatedDeadlock {
+                            trace: Digest::clone(&trace),
+                        })
+                    }
+                    _ => EngineObservation::unchecked(stopped.clone()),
+                },
+                lean: None,
+            })
+            .collect();
+        VerificationReport::assemble(
+            id.clone(),
+            inventory.clone(),
+            RunScope::Model,
+            raw,
+            claims,
+            mandatory,
+            certification,
+        )
+    };
+    let raw = RawExecution { exit: Some(11), cached: false };
+    for (bad, trace) in [
+        (RawExecution { cached: true, ..raw }, digest('d')),
+        (RawExecution { exit: Some(12), ..raw }, digest('d')),
+        (RawExecution { exit: Some(150), ..raw }, digest('d')),
+        (raw, digest('f')),
+    ] {
+        let err = assemble(checked.clone(), bad, trace).unwrap_err();
+        assert_eq!(err, EvidenceError::Rejected(Rejection::DeadlockObservation));
+        assert_eq!(strict(Err(err), scope).exit_code(), 150);
+    }
+    let unverified = assemble(Certification::NotRequested, raw, candidate.trace.clone()).unwrap();
+    assert_eq!(unverified.engine_outcome().0, Aggregate::Incomplete);
+    assert_eq!(unverified.outcome().0, Aggregate::Incomplete);
+    let report = assemble(checked, raw, candidate.trace.clone()).unwrap();
+    assert_eq!(strict(Ok(&report), scope), StrictVerdict::CertifiedViolation);
+    assert_eq!(strict(Ok(&report), scope).exit_code(), 1);
+    assert_eq!(report.engine_outcome().0, Aggregate::Failure);
+    let record = ReportRecord::of(&report);
+    assert_eq!(record.schema, wire::DEADLOCK_REPORT_SCHEMA);
+    assert_eq!(record.outcome, Aggregate::Failure);
+    assert_eq!(record.certified_claims, 0);
+    assert_eq!(record.claims[0].certified, ClaimStatus::Unchecked(stopped.clone()));
+    assert_eq!(
+        record.certification,
+        wire::CertificationSummary::MandatoryViolation {
+            scope,
+            obligation: Mandatory::Deadlock,
+            origin: candidate.origin.clone(),
+            trace: candidate.trace.clone(),
+            receipt: candidate.receipt.clone(),
+        }
+    );
+    for m in &record.mandatory {
+        if m.obligation == Mandatory::Deadlock {
+            assert_eq!(m.certified, ClaimStatus::Refuted);
+            assert_eq!(m.engine, ClaimStatus::Refuted);
+            assert_eq!(
+                m.engine_reported,
+                Some(ClaimStatus::Unknown(UnknownReason::UnvalidatedDeadlock {
+                    trace: candidate.trace.clone()
+                }))
+            );
+        } else {
+            assert_eq!(m.certified, ClaimStatus::Unchecked(stopped.clone()));
+        }
+    }
+    let encoded = serde_json::to_vec(&record).unwrap();
+    assert_eq!(serde_json::from_slice::<ReportRecord>(&encoded).unwrap(), record);
 }

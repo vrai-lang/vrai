@@ -1,0 +1,10 @@
+// The abstract side of the certification probe: any step, stuttering included.
+struct A { n: Int }
+impl A {
+    action init() -> A { A { n: 9223372036854775807 } }
+    action next(self) -> A { self }
+}
+spec main {
+    init = A::init;
+    next = A::next;
+}

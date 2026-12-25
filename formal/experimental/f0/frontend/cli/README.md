@@ -1,0 +1,766 @@
+# Experimental unsigned source checks
+
+Use `just build` here for a checkout-local `spock` with the Cargo features
+`experimental-source-certificate`, `experimental-generic-functions` and `experimental-struct-lets`, at
+`spock/target/gate/spock`. The build is optimized, because a debug build
+spends seconds on a large state set. The default build omits the options and
+the engine code behind them. From the repository root, select one source and one model
+with `spock check spock/specs/lost_update.spock --model one_proc --experimental-source-certificate`.
+This path bypasses suite grading and rejects other explicit check options.
+It emits a single unsigned experimental JSON result and persists no receipt.
+No installation, signed statement or production issuer is involved.
+
+| Result | Exit | Meaning |
+| --- | ---: | --- |
+| verified-full | 0 | State safety, every step property, every refinement and every temporal property that the model sets, under its fairness. Nothing is omitted and the model has no state constraints |
+| verified-full-constrained | 0 | Nothing is omitted, but safety holds only within the listed `constraints` |
+| verified-projected | 0 | State safety without the listed settings, under explicit `--experimental-allow-projection` consent |
+| refuted | 1 | Checked violation of a state, a step, a refinement or a temporal property, with scope, diagnosis and trace length |
+| assumptions-checked | 0 | The model has no states, and every assumption that it lists is true |
+| assumptions-refuted | 1 | The model has no states. `failure` names the first assumption that is not true |
+| unverified | 15 | No conclusion, with reason, and with scope once the model is linked |
+
+Clap syntax errors retain exit 2. `scope` lists `omitted`, `constraints` and
+`pending`. Each setting has its name and zero-based position after linking and
+inheritance. Pending refinements also give the target and mapping paths. A
+projected or refuted result can list constraints too. No omitted request is
+discharged, and `expect` never supplies evidence.
+
+If the claim covers the model's `step_properties`, the result has their position and names under that
+key, and `omitted` does not list them. The names can be empty. If the result is `refuted` by a state,
+nothing is said about whether the properties hold. If Lean cannot judge one of them, or the proof is
+symbolic and its registry row does not ask about steps, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the
+details and the 41 results that this changed.
+
+If the model has `refines` and the proof judges them, the result has every request under `refinements`, in the order
+of the source:
+
+```json
+{"position": 3, "index": 0, "spec": ["spock/specs/lock.spock#main"], "map": ["State", "as_lock"], "standing": "selected", "open": false}
+```
+
+`position` is that of the setting and `index` the place in its list, so two equal requests differ. The proof judges a
+request whose `standing` is `selected`. One with a `fair` spec needs more (below), and one with `{"unsupported": why}` stays open. A symbolic
+proof judges them if its registry row asks for it (`maps=N`). A counterexample
+decides the request that it names and no other. Every open request is in `pending` too, and as long as there is one,
+`omitted` lists `refines` and the result needs consent. A result without `refinements` judges none, and all of them are
+pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the corpus.
+
+If the claim decides an entry of `properties`, the result has all of them under `temporal`, in the order of the source:
+
+```json
+{"request": "e9ca...", "properties": [{"position": 3, "index": 0, "standing": "selected", "open": false}], "lasso": {"states": [["Closed"], ["Open"]], "back": 0}}
+```
+
+`request` is the SHA-256 of the request that the binary sent, and the binary refuses any other. `standing` says whether
+[`V11Temporal`](../v11/TASKS_TEMPORAL.md) can judge the entry: `selected`, `constrained`, `reduced`, `{"unfair": why}` or
+`{"unsupported": why}`. An entry is `open` if this claim does not decide it. As long as one is, `omitted` lists `properties`
+and `fairness`, and the result needs consent. `lasso` is there only if a property fails. It is a whole fair behavior: its
+states in order, and the place that the last one goes back to, or null if the last state repeats forever. `failure` is then
+`{"propertyFalse": {"position": 3, "index": 0}}`, and nothing is said of the other properties. A result without `temporal`
+decides none. [TASKS_W14C.md](TASKS_W14C.md) has the details, the limits and why 95 models still omit theirs.
+
+If the claim decides a request of `refines` whose spec states a fairness, the result has them all under `fair`:
+
+```json
+{"request": "5ffd...", "requests": [{"position": 3, "index": 0, "standing": {"selected": [{"position": 2, "index": 0, "strong": false, "names": [], "values": []}]}, "open": false}], "fairness": [...], "vacant": [], "lasso": {"states": [{"x": 0}, {"x": 1}], "back": 0}}
+```
+
+`selected` lists the clauses that the spec asks for, one for each choice of values of its binders, with the place of the
+clause in the spec. `fairness` has those of the model in the same form, and `vacant` its clauses without any value. The other
+standings are `plain` (the spec states none), `{"vacant": [...]}`, `constrained`, `reduced`, `{"unfair": why}` and
+`{"unsupported": why}`. A request that is decided has `open` false here and under `refinements`. If a clause fails, `failure` is
+`{"fairnessFalse": {"position": 3, "index": 0, "clause": 0}}` and `lasso` is the fair behavior on which it does. If a start or a
+step is none of the spec, `failure` is that of any other request and there is no lasso. `omitted` lists `fairness` as long
+as a property or a request is open or `vacant` has an entry. [TASKS_W14_15.md](TASKS_W14_15.md) has the details.
+
+A model whose fairness has binders or watches a view, and one that is changed by handlers, generic functions or imports, has
+all this in one place, `behavior`, with `properties`, `requests`, `fairness`, `vacant` and `lasso` as above. Its claim has one
+reading of the fairness for the properties and the requests. If a failing behavior of such a model needs a view, the CLI attempts none.
+
+If the model binds effects to local handlers, the result has them under `handlers`, in the order of the source, each
+with its `effect`, its `handler` and the `position` of the binding. The proof is about the normal form that
+[`V11Handle`](../v11/TASKS_HANDLE.md) computes, and the theorem is about the source: it says that this is its normal form.
+Every position is one of the source, also those of step properties and refinements. A model may have handlers, generic
+functions, steps and refinements at once: [`V11Compose`](../v11/TASKS_COMPOSE.md) makes one normal form of all.
+
+If the source has generic functions or closures, the result has their copies under `generics`: each has the generic
+`function` and the `name` of the copy with its types, such as `map_seq<Int, Int>`. `idle` lists the generic functions that
+nothing calls, and the claim says nothing about those. The proof is about the first-order form that
+[`V11Specialize`](../v11/TASKS_GENERIC.md) computes, and the theorem is about the source. Settings keep their positions.
+The fairness of such a model, and of one with handlers, is read by `PlacedBehaviorStatementV11`, below. The Rust front end reads generic functions
+only with `experimental-generic-functions`, and a struct pattern in a `let` only with `experimental-struct-lets`. Each is a feature of
+its own that allows no other new syntax. Without it such a source is unverified.
+
+If effects, handlers or generic functions come from other files, the proof is about one flat file that
+[`V11LinkImports`](../v11/TASKS_IMPORTS.md) computes, and the theorem says that it is that of these sources. The result has
+`imports` with the `origins`: for each position the `file` and `index` in the sources. The binary compares each with the files that it sent.
+
+If the model has a `symmetry` over one finite type and no constraints, step properties or requests, the claim covers it. The result
+has `symmetry` with its position, its type and, if the model is safe, the number of states of the unreduced graph. The proof lists one
+state of each orbit, and the kernel checks a renaming for every start and step. The 2,000 state cap is on the unreduced graph.
+Without such a proof the job runs again and gives the older claim, which omits the symmetry.
+
+If a row of [symbolic.tsv](symbolic.tsv) has the option `rank=N`, the claim is about entry N of `rankings`, from 0, and the
+property that it names. The result has them under `ranking`. Such a claim is always `verified-projected`: the other properties, `rankings`
+itself, and whatever else the model sets stay omitted. A full one is refused by [check.py](check.py) and by the binary.
+
+Every conclusion has a `receipt` with the SHA-256 of the `request` and the name of the `statement` that is proved:
+
+```json
+{"receipt": {"request": "5ffd...", "statement": "SourceStatementV11.Claim"}}
+```
+
+`Report.statement` picks it from the source and the evidence, once for the proposal, the claim and the audit. The binary works out
+from the parts of the result which one it must be, and compares the rest of the result with its own model. A result by a statement has at
+least one part from each list under "needs", any under "may", and no others:
+
+| Statement | Needs | May have |
+| --- | --- | --- |
+| `AssumeStatementV11.Claim` | its own `status` | |
+| `SourceStatementV11.Claim` | | |
+| `StepStatementV11.Claim` | `step_properties` | |
+| `RefineStatementV11.Claim` | `refinements` | `step_properties` |
+| `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
+| `FairRefineStatementV11.Claim` | `fair`; `refinements` | `step_properties`, `temporal` |
+| `BehaviorStatementV11.Claim` | `behavior` | `step_properties`, `refinements` |
+| `ComposeStatementV11.Claim` | `handlers` or `generics` | `step_properties`, `refinements` |
+| `ComposeStatementV11.ImportClaim` | `imports` | `handlers`, `generics`, `step_properties`, `refinements` |
+| `PlacedBehaviorStatementV11.Claim` | `behavior`; `handlers`, `generics` or `imports` | `step_properties`, `refinements` |
+| `OrbitStatementV11.Claim` | `symmetry` | |
+| `RankingStatementV11.Claim` | `ranking` | |
+
+The table is `Statement.shape` in [Report.lean](Report.lean), which the proposal and the audit ask, and `Statement::shape` in the binary. The
+index has a copy of the first, and a test compares it with the second. Any other set of parts is refused, whatever the receipt names. The [review index](../review_v11/index.json) (#577) lists
+all twelve with their imports, pins, obligations, exclusions and controls. It is unsigned and inactive, and `just index` in
+[review_v11](../review_v11/justfile) checks it. A result by a statement whose sources differ from the index is withheld. The refusals are
+`parts that no statement has together`, `stale receipt`, `no receipt`, `swapped statement`, `a statement without a review entry` and `stale review index`.
+
+`f8`, `f16`, `f32` and `f64` have the meaning of IEEE 754 in [`V11Float`](../v11/TASKS_FLOAT.md), computed on whole numbers and with
+no machine float. `==` between two floats is that of the standard. Inside another value it compares bits, so `-0.0` and `0.0`
+are two states and NaN is one. Every operator, method and constructor of the language has a rule, and floats may be elements
+of sets and keys of maps, in the order of `totalOrder`. `f8` has no infinity. A float crosses from the engine to Lean as `[width, bits]`, in a trace and in a state set.
+`spock check --json` writes a number or a string, which has lost bits, so its report is no hint for a model with floats.
+
+A model that sets only constants, types and `assumptions` has no states, so nothing about it is safe or unsafe. Its result
+has a shape of its own, without `scope`, `states` and `engine`:
+
+```json
+{"status": "assumptions-refuted", "semantics": "v1.1", "assumptions": [{"position": 3, "index": 0, "name": "yes"}, {"position": 3, "index": 1, "name": "no"}], "omitted": [["expect", 4]], "failure": {"false": 1}}
+```
+
+`failure` is `{"false": i}` or `{"undefined": i}`, with the place in `assumptions`. The ones before it are true, and
+nothing is said about the ones after it. `expect` is an omission that needs consent, whatever it expects.
+The engine evaluates the same list in the same order. If it says anything else, the result is unverified.
+[TASKS_W13C.md](TASKS_W13C.md) has the details of all four.
+
+`semantics` names the Lean definitions that the theorem is stated in:
+
+| Semantics | Statement | Used for |
+| --- | --- | --- |
+| `v1.1` | [`SourceStatementV11.Claim`](../statement_v11/README.md) | Every replay and every registered symbolic proof, with or without `constraints` |
+| `v1.1` | [`StepStatementV11.Claim`](../statement_v11/README.md) | The same for a claim that covers step properties. It names them |
+| `v1.1` | [`RefineStatementV11.Claim`](../v11/TASKS_REFINE.md) | Every replay of a model with `refines`. It names each request with its standing |
+| `v1.1` | [`TemporalStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property. It names each entry with its standing |
+| `v1.1` | [`FairRefineStatementV11.Claim`](../v11/TASKS_FAIR_REFINE.md) | A claim that decides a request whose spec states a fairness. It names every clause |
+| `v1.1` | [`ComposeStatementV11.Claim`](../v11/TASKS_COMPOSE.md) | A model that binds effects, or a source with generic functions. It names each binding and what is idle |
+| `v1.1` | `ComposeStatementV11.ImportClaim` | The same for effects, handlers or generic functions of other files. It names the origin of each |
+| `v1.1` | [`BehaviorStatementV11.Claim`](../v11/TASKS_BEHAVIOR.md) | A model whose fairness has binders or watches a view. One reading of it for the properties and the requests |
+| `v1.1` | `PlacedBehaviorStatementV11.Claim` | The same for a model with a normal form of its own: handlers, generic functions or imports |
+| `v1.1` | [`OrbitStatementV11.Claim`](../v11/TASKS_ORBIT.md) | A model with a symmetry that a proof by orbits covers. It names the symmetry |
+| `v1.1` | `RankingStatementV11.Claim` | One ranking and its property. Always projected |
+| `v1.1` | [`AssumeStatementV11.Claim`](../v11/TASKS_ASSUME.md) | A model without states. It names each assumption |
+
+It names the omitted settings, the constraints and the open refinements, so
+the theorem itself says what the JSON says. No other value is accepted. The
+v1.0.1 claims of earlier versions are gone, with the rules that proved them.
+
+## No verdict against the engine
+
+Lean accepts a few programs that the Rust engine refuses, such as a struct
+pattern in a `let` (without its feature) or ghost fields (`escrow_ghost`). A
+verdict there would certify a model that `spock check` rejects. So the CLI
+first loads the model as the ordinary check does and lets the engine compile
+it, with a budget of one state. A model with a [symbolic hint](#symbolic-proofs)
+is only compiled, because `init` may have too many results to list. If the
+engine cannot check the model, the result is
+unverified with the reason `engine refused: ...`, and Lean does not start.
+Its reading of the model must also agree with Lean's on whether there are
+constraints.
+
+Then the engine looks for a counterexample to state safety, to a listed step
+property or to a refinement of a spec without fairness, among at most 131,072 states.
+It is asked about the temporal properties apart from that, as described [below](#temporal-properties). The front end turns a
+refinement into a property, a step property and a check of each image. The binary finds
+those by the indices that `spock_types` hands over, never by their names. If it finds none and the model has at most 2,000 states, the same
+search hands over every reachable state. For that it leaves out the model's
+symmetry and view, which would thin the set. If the budget then runs out, a
+second search with both looks for a counterexample only. For a model with
+constraints the set has the states that they admit, and says that it is
+`constrained`. Lean ignores a set whose flag disagrees with the source.
+
+A model with a symbolic hint is not searched at all. The engine then has no
+answer, which contradicts nothing and supports nothing.
+
+The answer has two uses, and neither is evidence:
+
+* A trace or a state set goes to Lean as a proposal. The engine's verdict is
+  not read. The kernel recomputes every step of a trace, and every successor
+  of every state in a set. If a proposal does not prove, it is dropped, and
+  Lean searches as if there were none.
+* If the engine finds a violation and Lean proves safety, or the other way
+  round, the result is unverified with the reason `engine disagrees: ...`.
+  This happens for no model in the corpus. If Lean leaves a refinement open that the engine
+  checked, the engine is asked again about the others, so that both speak of the same ones.
+
+One v1.0.1 outcome is lost to the first rule. `order_pipeline::unchecked_discount`
+was refuted before, although the ordinary check always refused that file.
+
+## How a job runs
+
+The trusted checkout supplies Python 3, elan's selected Lean toolchain,
+templates and Rust parsing. The theorem starts at the decoded source graph.
+The first invocation builds 151 shared modules, up to four at a time, under
+`~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
+source and entire library inventory against the local unsigned manifest.
+Remove the affected checkout cache to rebuild after drift. This detects
+stale files assuming a trusted local account and manifest.
+
+Each job creates a fresh private directory. [Propose](Propose.lean) runs
+[Select](Select.lean), which is untrusted and picks one path:
+
+1. A supplied hint is replayed. Nothing is searched.
+2. If the registry has a symbolic hint for this source and model, a trace in the
+   request is tried first, and then the [symbolic proof](#symbolic-proofs).
+   Nothing is searched, and no start is listed.
+3. A trace from the engine is replayed.
+4. A state set from the engine is replayed, with or without constraints. Lean
+   does not search.
+5. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
+
+A model with more than 2,000 states and no symbolic hint gets
+`limit: state count`.
+
+A replayed closure has at most 2,000 states, with or without constraints, and a
+search in Lean stops there too. `--experimental-source-limit` can lower this but
+not raise it: a larger number has no effect. The binary, the search and
+`Select.certify`, which every closure passes, each apply the cap. It is a choice
+about cost, not about soundness. The kernel checks every state, at 0.02 to 0.5
+CPU seconds each. A larger model needs a symbolic hint. A trace is no closure,
+and the cap does not apply to it.
+
+The evidence, the scope, the outcome and the number of states decide how the
+kernel proves an outcome, and the audit requires the theorem that belongs to it:
+
+| Outcome | Theorem | How |
+| --- | --- | --- |
+| Closure of more than 32 states | `F0.V11.Fast.safe` | [`V11Fast`](../v11_cert/README.md): a hint names the place of each successor in the table |
+| The same within constraints | `F0.V11.FastC.safe` | [`V11FastC`](../v11_cert/README.md): slot 0 says that a constraint stops the step |
+| Trace of more than one state | `F0.V11.replayed` | [`V11Span`](../v11_cert/README.md): spans of consecutive steps, joined end to end |
+| The same within constraints | `F0.V11.replayedC` | The same spans, and the constraints admit every state of the trace |
+| Any other closure or trace | `closed_safe`, `closedC` or `broken_sound` | A search tree, or the trace in one piece |
+| Any closure, with step properties | Also `safeS` or `safeSC` | [`V11StepFast`](../v11_cert/README.md): the same table, and every step out of its states |
+| Any closure of a model with `refines` | Also `safeR` | [`V11RefineFast`](../v11_cert/README.md): the same table, every raw start, every state and every raw step out of one |
+| Trace that ends where a refinement fails | `F0.V11.violationR` | [`V11RefineCert`](../v11/TASKS_REFINE.md): the trace in one piece, in `map.json` |
+| Any closure, with temporal properties that hold | Also `holdsT_of`, once for each | [`V11TemporalFast`](../v11_cert/README.md): the same table has every reachable state, and a product of it with the property has no fair run |
+| Lasso on which a property fails | `F0.V11.violationT` | [`V11TemporalCert`](../v11/TASKS_TEMPORAL.md): the whole behavior in one piece, in `lasso.json` |
+| Closure on which fair requests hold | `F0.V11.holdsF`, once for each | [`V11FairRefineCert`](../v11/TASKS_FAIR_REFINE.md): always a search tree. Every request is safe on it first, and then no fair run avoids a clause, in `fair.json` |
+| Lasso on which a clause of the spec fails | `F0.V11.violationF` | The same file: the whole behavior and the clause, in `clause.json` |
+| Trace that ends where a fair request fails | `F0.V11.unsafeF` | The same file: the trace in one piece, in `map.json` |
+| Trace whose last step fails | `F0.V11.violationS` | [`V11StepCert`](../v11/TASKS.md): the trace in one piece, in `edge.json` instead of `cert.json` |
+| No states at all | `F0.V11.Sym.safe` | [`SymInduct`](../v11_sym/README.md): an invariant over symbolic states |
+| The same with step properties | Also `F0.V11.Sym.safeS` | [`SymEdge`](../v11_sym/README.md): every step out of the invariant, on the table that the loader links for the properties |
+
+| The same with refinements | `F0.V11.Sym.safeR` or `safeSR` | [`SymRefine`](../v11_sym/README.md): every start, state and step of the invariant through each map |
+
+All of them end in `SourceStatementV11.Claim`, in `StepStatementV11.Claim` if step properties are covered, or in
+`RefineStatementV11.Claim` if a replayed model has `refines`. If a temporal property is decided it is
+`TemporalStatementV11.Claim`, and if a fair request is, `FairRefineStatementV11.Claim`. A model that is read by way of a
+normal form ends in `ComposeStatementV11.Claim`, whatever it asks. The threshold of 32 is
+measured. Below it both ways cost the same. At 129 states slots took 22 CPU
+seconds and 0.8 GB against 26 seconds and 5.3 GB.
+
+* [Subject](Subject.lean) quotes the graph, model, scope and elaborated
+  program with its constraints as literals. The kernel checks that they are
+  what v1.1 reads.
+* `Verify` holds the final theorem. `check.py` writes it for a replay, and
+  divides large jobs into modules that are proved at the same time. A closure
+  by slot becomes up to 1,024 slices and a trace up to 12 spans, with at most
+  12 processes at once. A search tree becomes up to 64 subtrees, four at a
+  time, because each needs more memory. `Slots` modules write the hints for the
+  slices and are not imported. No proof imports a search, the module that
+  writes hints or the reader of engine traces.
+* [Audit](Audit.lean) uses [Release](Release.lean) to re-read the inputs,
+  restate the claim from them and check the theorem against it. It rebuilds
+  the result packet, and excludes legacy imports, search and hint dependencies
+  and nonstandard axioms. A symbolic proof must also not depend on finite closure
+  or replay. Only a successful audit with matching inputs and packet can
+  release a conclusion.
+
+Library modules have 45 seconds of CPU time and 4096 MiB each. The proposal,
+the proof modules and the audit have 120 seconds and 8192 MiB. A proposal with a
+symbolic hint has 1800 seconds for the program that writes the certificate. CPU time keeps a
+busy host from changing a result. Twenty times as much elapsed time ends a
+process that hangs. The limits are per
+process, so a divided job can take much longer in total. `SPOCK_SOURCE_TIMEOUT_MS` can
+reduce the timeout for individual jobs.
+
+## Temporal properties
+
+A model with `properties` has a second question for the engine once its states are safe. The binary asks for each property
+apart, and for an answer of `holds` under fairness it also asks whether a fair behavior goes on from every state. The
+answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if the engine shows one. None of it is evidence.
+
+* `Select` attempts only what the engine has a word for. For `fails` it takes the lasso, or finds a fair behavior where the
+  engine shows only the way to a bad state. For `holds` it searches for a proof that no fair run of the product stays.
+* The kernel recomputes the lasso, with its closing edge and its fairness, or the arcs and marks of the product.
+  [Release](Release.lean) reads the properties, the fairness and the standings from the source again and restates the claim.
+* The binary checks the result against its own model: the digest of the request, the position and number of properties,
+  the scope, every step and the closing edge of the lasso, and its own words. Anything else is unverified, with
+  `stale temporal receipt`, `property drift`, `property scope drift`, `lasso drift` or `engine disagrees: ...`.
+* No proof is searched for with more than 512 states, and none with more than 1,250 arcs goes to the kernel. If there is
+  no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
+  them all. A property is never called unverified or true because of that.
+
+## Symbolic proofs
+
+[symbolic.tsv](symbolic.tsv) lists the models that get a proof by induction over
+symbolic states. A row names a source by the SHA-256 of its text, a model, and a
+hint file of [`v11_sym`](../v11_sym/README.md). A dash means that the model's
+own invariants are the hint. A hint named `template` is a file with predicates only,
+and the binary adds the model that asks them. The option `edges=N` asks for a proof
+about the `step_properties` at entry N as well, `maps=N` for one about the `refines` at entry N, and `rank=N` for one ranking. The claim then covers them.
+An edited source matches no row and takes the
+ordinary path.
+
+The registry chooses which proof is attempted. It never says what the model
+means. The theorem is about the graph that the binary parsed, without the hint,
+and the audit works out the claim and the eligibility from the inputs again.
+
+* The binary loads and compiles the model, and sends the graph of the hint and the
+  consent beside the graph of the source. It runs neither `init` nor a search.
+  `Select` and `check.py` check the consent.
+* The writer `SymHint` is compiled, from the C code that Lean makes of the sealed library. The first job that needs it links it with
+  `cc`, beside the library in the cache, which takes minutes. It runs in a directory of its own with copies of its inputs. Only a regular file
+  comes back, and nothing trusts it: a corrupted one is refused by the kernel. `RankHint` writes the ranking the same way.
+* The proposal leaves `sym.json`, and `rank.json` for a ranking, and there is no `cert.json`. The packet has the
+  strategy `symbolic` and no states. If a job has both files, or a replay has
+  none, the audit refuses it.
+* [SymSubject](SymSubject.lean) has the program without its starts. The kernel
+  checks it against the graph (`AroundC`).
+* The audit requires `Sym.safe` and the theorems that it stands on. If the claim
+  covers step properties it also requires `Sym.safeS`, the binding of the second
+  load and the reading of a step, and if it covers refinements `Sym.safeR` or `Sym.safeSR` with the check of every map.
+  It refuses the certificate writer, and every
+  closure theorem.
+* A step that breaks a property leaves the result unverified, not refuted. The writer
+  names the property, and only a trace refutes a model.
+* A step constraint makes a model ineligible here. [`v11_sym`](../v11_sym/TASKS_W15S.md) has a rule for one since Wave 15, and no
+  row of the registry needs it.
+
+The certificate says where to cut the two checks into pieces. A wrong cut can
+make a proof fail or run out of time, but it hides nothing: `Verify` states the
+whole check, and the kernel computes whatever the pieces leave out.
+
+If the proof fails, the result is unverified with `no symbolic certificate: ...`
+or `no symbolic proof: ...`, and no search replaces it. If the request has a
+trace, that comes first: a trace that checks gives refuted. The binary sends none
+for these models, because it does not search them. A hint of your own
+(`--experimental-source-hint`) also comes first. The model is then treated like
+any other, with the engine's answer.
+
+## Hints
+
+`--experimental-source-hint FILE` supplies a proposal from outside. Two
+formats work, for models with and without constraints:
+
+* A report of `spock check --json` with a trace. Only its states are read.
+* A v1.1 certificate, which is a trace or a closure. The format is the one
+  `Certificate.ofJson` reads in [V11Cert](../v11/V11Cert.lean):
+
+```json
+{"policy": "canonical-v11/1", "model": "two_procs", "failure": ["false", 0], "states": []}
+```
+
+`failure` is null for a closure, whose states may come in any order. A trace
+lists its last state first. A trace whose last step fails has `"step": ["false", 0]`, or
+`"fault"`, in place of `failure`. One that ends where a refinement fails has `"refinement": ["step", 3, 0]`, or `"start"`,
+with the position and the index of the request. A certificate has at most 2,000 states and is not
+subject to a lower `--experimental-source-limit`. It is never believed: the kernel recomputes
+every successor and predicate. A hint that does not check gives unverified with
+`hint rejected: ...`, and no search replaces it.
+
+## Reproduce the corpus check
+
+Run `just corpus BINARY OUT` here with an absolute path to a feature-enabled
+binary and a fresh output directory. The recipe needs Python 3.10 or newer,
+elan and the checkout toolchain. It builds its own caches. The optional
+third and fourth arguments set cold and remaining-corpus worker counts.
+Each worker can start twelve Lean processes. Use 1 for both on a small machine.
+
+* The [census](../census/unified/unified.tsv) supplies 294 unique file and
+  model pairs. Every invocation explicitly consents to projections.
+* The default cold run uses four workers, a separate empty home per model
+  and a complete library rebuild, for the 47 models of the
+  [review ledger](../review/outcomes.tsv). Cold refers to the CLI cache. OS
+  file caches can remain warm. The warm run prebuilds the library once, then
+  measures the same 47 serially. The remaining 247 use a separate warmed
+  library. Timing starts before launching the CLI and ends after process
+  exit. The report uses nearest-rank p50 and p95.
+* The harness checks unsigned JSON and exit status and rejects diagnostics on
+  stderr. Every conclusion must equal the one in the
+  [v1.1 ledger](../v11/v11_coverage.tsv) or the
+  [ledger of large models](../v11_cert/v11_cert_coverage.tsv) or that of the
+  [symbolic proofs](../v11_sym/results.tsv): status, omitted settings,
+  constraints, diagnosis and trace length. A conclusion about a model that none
+  of them decides is reported as such. Those ledgers are about states. If the CLI covers
+  the step properties or decides a refinement, that omission is gone, and a step or a refinement may fail where
+  every state is safe. Nothing else may differ.
+  Every v1.0.1 outcome must still hold unless the engine refuses the source.
+* The report then asks the ordinary check of the same binary about every
+  conclusion and every `engine refused` row, and requires agreement. It also
+  checks the 33 pinned v1.0.1 inputs. Only the harness reads the ledgers.
+
+The three JSONL files preserve raw results. [corpus.tsv](corpus.tsv) gives one
+row per identity. A run may leave out models of the remaining corpus if
+`OUT/deferred.tsv` names them, with the columns `entry` and `model`. The report
+counts them as `not-run`, apart from every result. `just corpus-some` replaces the rows of a few models, and
+`just corpus-compare` puts them through the same checks without a change to the file. A dash for a scope column means that no scope was available.
+An empty list means that the scope was read.
+
+Run `just exercise BINARY DUMP` with absolute paths to that binary and
+`surface_ast_dump` for the controls. Only the controls use the dump helper.
+The CLI parses files directly.
+
+## Smoke on main
+
+`.github/workflows/f0-smoke.yml` runs after a push to main that changes the front end, the Rust workspace or a
+toolchain. It never runs for a pull request and no rule requires it. It builds the binary and runs `just smoke`
+(`smoke.py`):
+
+- `fair_refine/cases.spock arrives` is Full, with its one fair request closed.
+- `wrong_step` of the same file, whose map is wrong, is refuted at a step.
+- `controls/ring.spock three_steps` has an induction over its step properties and its `refines`, and is Full.
+  Without `maps=` or without `edges=` it is not.
+- `spock/specs/barriers.spock six`, with its row of `symbolic.tsv` and the compiled writer, is Full. With a hint
+  that lost a conjunct it is unverified.
+
+It checks the path, not the breadth. `just exercise` is the full attack.
+
+## Controls
+
+* **Engine.** Both models of `escrow_ghost` return
+  `engine refused`. The same graphs passed to Lean directly do get verdicts,
+  so it is the engine's refusal that withholds them.
+* **Engine traces.** `die_hardest::five_three_three` is past a budget of 300
+  states without the engine's trace and refuted with it. A cut, skipped,
+  headless, empty or shapeless trace is ignored, and what the report calls the
+  outcome changes nothing. A trace altered after the proposal is rejected by
+  the kernel.
+* **Engine states.** With a budget below the closure, `two_phase::three_rms`
+  verifies from the engine's set in any order. A set with a missing, altered,
+  repeated or shapeless state is dropped, and so is an incomplete set that fits
+  in one slice. The engine exports all 599 states of
+  a model whose symmetry leaves fewer.
+* **Constrained engine states.** Under a budget of one state a small constrained
+  machine verifies from the engine's set, also reordered or with an
+  unreachable state that is closed and clean. A set without one of its states,
+  the set of the same machine without its constraint, and a set whose flag is
+  wrong or missing are ignored.
+* **Step properties.** A false and a faulting property are refuted with the right slot, also if a
+  constraint excludes the target, and a state that fails comes first. An empty setting is covered. A
+  property that Lean cannot judge is an omission, with consent only. If the engine finds that it
+  fails, the claim is withheld. A failed refinement is no step failure, alone or beside one, though the engine
+  calls it one.
+* **Failing steps.** The kernel rejects another slot, a fault for a false property and a trace without its last,
+  middle or first state. The audit rejects a packet that drops or renames the property, lists it as covered
+  and omitted, or changes the failure or the length. It also refuses two certificates and
+  the failing step of another model. The engine's traces and hints of this kind are altered in the same ways.
+* **Safe steps.** A closure that is right for one model is rejected for three others with the same states whose steps
+  fail. A proof about states alone is refused as a claim about steps. It passes if it lists the
+  omission and has consent. `Verify` does not compile if a slice says nothing about its steps.
+* **Refinements.** 33 small models have the expected outcome for each request: equal requests, a fair or an unsupported
+  sibling, an excluded start or target whose image is wrong, an illegal step to a state that is known, and a
+  state or a step property that fails first. Whenever a request stays open there is no result without consent. A map
+  or a spec without a value gives no verdict. With a changed map, spec step or spec start the outcome changes, and
+  with two maps or two specs swapped there is none.
+* **Failing refinements.** The kernel rejects the sibling's index, one past the list, another position, a start for a
+  step and a trace without its last, middle or first state. For two equal requests it accepts only the first index.
+  The audit rejects a packet with a missing, repeated, reordered or renamed request, with an open one called closed,
+  or with a scope that hides one.
+* **Safe refinements.** The theorem of a model with a fair request is refused as `Full`, with both requests selected, with one
+  missing, repeated or out of order, with nothing pending and for the other route. A proof about states and steps
+  alone is refused for a model with requests, and so is the theorem of a model whose requests differ only in
+  number or in the name of a map. `Verify` does not compile if a slice, a part or the starts say nothing about the requests.
+* **Temporal properties.** The three targets have their verdicts, `recurring_windows` and `consensus::live` in full and
+  `windows_missed` refuted with `expect` retained. So have the small models of `v11/controls/temporal`: a stutter, a fair
+  loop, a strong and a weak clause, a property that fails beside others, one that is not closed, and every kind that stays
+  open. A state, a step or a refinement that fails comes first. Whenever a property stays open there is no result without consent.
+* **Forged temporal receipts.** The kernel rejects a lasso with another closing edge, without its start, with a step that the
+  machine does not have, with an unfair loop or for another property, and a proof without a node, an arc or its reason. The audit rejects another property, another
+  fairness, a stale digest and a copy of `holdsT_of`. The binary withholds the receipt of another request, a
+  lasso changed on the way, a property that is both decided and omitted, and any verdict that its engine contradicts.
+* **Cap.** A model with 2,000 states verifies, with and without a constraint, a step property or a refinement. With
+  2,001 it gets `limit: state count`, whether the limit is left out or is 2,001, 60,000
+  or the largest that the option takes. The same holds for a request sent
+  to `check.py` directly, for a hint, and for a certificate handed to
+  `Select.certify`.
+* **Slots and slices.** The kernel rejects a slot that names another state, one
+  past the table, a missing or extra slot and an empty list. `Verify` does not
+  compile without one of its slices, with a slice used twice or with another
+  separating state.
+* **Spans.** The same holds for a missing, repeated or shortened span, a step to
+  another place and a trace that skips a step.
+* **Constrained slots and spans.** The kernel rejects a step or a start said to be
+  excluded that is not, an excluded step sent to a state of the table and a trace
+  that a constraint stops. The audit refuses a search tree where slots apply.
+* **Symbolic proofs.** From the binary to the release: `stock_ledger` with 70,000
+  units, `simple` with N = 8, `acp_sb::three_participants` with and without
+  consent, and `bakery::two_procs`. One more byte in a source, or a hint of the
+  user's, and there is no symbolic proof. The kernel rejects the certificate of
+  another model, one with a foreign step and one without predicates. `Verify` does
+  not compile without one of its pieces. The audit refuses the writer, three closure
+  theorems, a changed strategy, state count, outcome or semantics, a `cert.json`
+  beside the proof, and a job without a hint or with one for another model.
+* **Step properties past the cap.** `coffee_can::thousand_beans` has 501,500 states and both of its step
+  properties are proved, from the binary to the release. With a property that asks for more, or a step that takes
+  no bean out, the same row gives no proof, and the kernel rejects the real certificate for the first of these. A
+  proof about the states alone does not compile as this claim. The audit refuses either claim under
+  the packet of the other. It also refuses a copy of `Sym.safe` or `Sym.safeS` under another name, although the
+  kernel takes it. A row without `edges=N` gives a projected claim that lists the setting.
+* **Trace and symbolic hint.** An unsafe model with a row of its own is refuted
+  from its trace, and unverified without one. A trace that is none does not stop
+  the proof of a safe model.
+* **Hint module.** The audit refuses a proof that imports `V11Hint`, whether or
+  not it uses it. It also refuses a large closure that was proved without
+  slots, whatever the plan says.
+* **Constraints.** One small machine is refuted without its constraint and
+  verified-full-constrained with it. If the constraint excludes a state that
+  breaks the invariant, there is no verdict. The theorem is rejected as a
+  claim with an empty or another constraint slot, as `F0.V11.Safe` and as the
+  claim of v1.0.1. A packet that drops the constraint or names other semantics
+  is refused.
+* **Hints.** A correct closure, in any order, a correct trace and an engine
+  report are accepted under a search budget of one state. A missing or altered
+  state, an unsafe closure, a cut or skipped trace, a wrong diagnosis, another
+  model, another policy and malformed files are all rejected.
+* **Evidence.** The audit rejects a changed diagnosis or state count, a
+  removed trace, a changed rule or semantics, and a transplant of the
+  two-process theorem and evidence into the one-process job. A divided search
+  tree is rejected without its last part or its last state.
+* **Sources.** A renamed file keeps its refutation. An unfamiliar model
+  verifies. Changing the write in `lost_update` from +1 to +2 refutes slot 0
+  in three states. Missing consent, a float quotient, a one-state limit, a
+  1 ms timeout and a changed cached module return unverified. A module that
+  never ends is stopped by its CPU budget.
+* **Shared names.** Eight models use one bare name for two declarations. The
+  default engine finds a violation in seven. The CLI refutes two of these,
+  returns unverified for five and verifies the eighth. See
+  [shared names](../canonical/README.md#shared-names-v101).
+* **Registered mutants.** `simple::eight` gets a row for its own text and for three
+  changed ones. With a weaker invariant or a publish that writes 0 it is
+  unverified, `no symbolic ...`, and the kernel rejects the certificate of the
+  unchanged source for it. With a read from the other neighbour it is the
+  same ring the other way round, and it is proved like the unchanged source.
+* **Past the cap without a row.** Copies of `simple` with N = 8 and of `stock_ledger`
+  with 70,000 units, whose text no row matches, get `limit: state count`.
+* **Gates.** On seven roots, two with step properties, the counts of `Release` equal those of the shared
+  audit.
+
+* **Handlers.** The handled files of the corpus keep their verdicts. An invariant,
+  a constraint and an `expect` keep their places in the source. A changed handler changes the verdict. The
+  kernel rejects the claim for another handler, another place of the binding, the normal form in place of the source,
+  and the ordinary claim about either. The audit refuses a packet without the handlers or with others, and the proof for
+  another handler.
+* **Assumptions.** The first false or undefined assumption decides, also at the last of a million numbers, and in a quantifier
+  that is proved in pieces. A wrong answer of the engine changes nothing in what Lean says. The theorem is rejected
+  as each claim about states. The audit refuses another outcome, another place, and a `cert.json` beside the proof.
+  A plan that calls a false assumption true, or leaves out a value of a quantifier, does not compile.
+* **Generics.** Both models of `generic_pipeline` have their verdicts, and another limit or another captured value in the closure
+  changes one. The kernel rejects the claim about the copies as one about the source, one that calls a used function idle, and
+  the first-order form in place of the source. The audit refuses a packet with other copies, and the proof for another closure.
+* **All of these at once.** 14 small models with handlers, generic functions, steps, step constraints and refinements have the
+  outcome and the places of the source. The kernel rejects the places of the normal form, a handler less, another one or two at each
+  other's places, and a claim without the steps or the requests.
+* **Fair refinements.** 26 small models hold, fail on a lasso or on a step, or stay open, and `par_reach::mc` is verified in full. The
+  kernel rejects another clause, a loop that stutters or stops early, and a proof without a way, a station, an image or a
+  graph. The binary withholds a stale digest, another clause, a behavior given as a step, and a failure given as a proof.
+* **One dispatch.** A model for each of the twelve statements has the receipt that names it. An edited receipt, one of another request,
+  one that names another statement, no receipt, and a changed or missing entry of the review index withhold the result. So do properties or
+  fair requests beside imports, handlers or generics, and a symmetry beside assumptions.
+* **Forged packets.** `verified-full` for a projected claim, and a claim put under the statement of another route, are refused by the
+  audit and again by the binary.
+* **Certificate writers.** A writer that leaves nothing, a link or a corrupted certificate gives no conclusion. The kernel rejects a
+  certificate of `barriers::six` without its predicates, with another step and with another map.
+* **Imports, behaviors, symmetries and rankings.** The models of the lanes have their verdicts from the binary, and the mutants lose them. Lean
+  refuses a symmetry proof without a representative, with a lower count or without starts, and the kernel a ranking without some of its pieces or
+  with another sum of inequalities. The three rankings stay projected.
+* **Symbolic refinements.** `voucher_transaction::issue` is proved by induction with its request. The kernel rejects the proof without
+  a piece of the map or without the requests, and the audit a copy of `Sym.safeR`.
+* **Floats.** The three models of `fp_drift_vs_rational` have their verdicts, and NaN and the two zeros are states of their own.
+  A trace or a state set with another bit, another width, another NaN, a lost sign, a number or a string is dropped, and
+  the report of `spock check --json` is refused as a hint. A certificate with one other bit fails in the kernel.
+
+No control issues a receipt.
+
+`simple::five` is replayed, and a limit below its 723 states gives `limit: state count`. `real_time_hour_clock::mc` is
+refuted by its property with a lasso of two states, under any limit. Mutants lose the conclusion:
+
+| Mutant | CLI result |
+| --- | --- |
+| `simple`, publication conjunct replaced by true | unverified at a limit of 512 |
+| `simple`, publish writes 0 | refuted, slot 2, 2 states |
+| `real_time_hour_clock`, hour 12 wraps to 0 | refuted, slot 0, 3 states |
+
+## Measured results
+
+The results below and [corpus.tsv](corpus.tsv) are older than handlers, assumptions, generic functions, floats,
+temporal properties, imports, symmetries, rankings and the review index. 16 models without a conclusion here have one now: 6 verified-full, 3 refuted and
+7 assumptions-checked. [TASKS_W13C.md](TASKS_W13C.md) has them. 14 more were run again for temporal properties: 10 are
+now verified-full, 3 are refuted by a property and one omits less. [TASKS_W14C.md](TASKS_W14C.md) has those. Fair and
+symbolic refinements change five more: [TASKS_W14_15.md](TASKS_W14_15.md). [TASKS_W16C.md](TASKS_W16C.md) has what Wave 16 changes.
+The new sweep of all 294 is a later lane.
+
+The CLI reaches 187 conclusions on the 294 identities, with the default limits. The rows
+come from several runs, and only the first was of all models:
+
+* 273 are from the run of all 294 at `10a5e4b1a`.
+* 8 got a registered hint after that, and their rows are from `c02205f01`:
+  `voucher_transaction::{redeem,cancel,transfer,issue}`, `nbacc_ray97::two`,
+  `fifo::three_messages` and `coffee_can::{hundred_beans,thousand_beans}`.
+* 13 are from `098e7fe94`: the nine with a refinement that the proof judges
+  ([TASKS_W12C.md](TASKS_W12C.md) has them), `barriers::six`, `readers_writers::three`,
+  `binary_search::five_values`, and `ewd998::five` with its new option.
+
+The checker of symbolic proofs changed before the last run. The 17 other corpus models with a hint
+ran again with it. Their results are the same, and their rows are not replaced.
+
+| Result | Count |
+| --- | ---: |
+| verified-full | 48 |
+| verified-full-constrained | 3 |
+| verified-projected | 91 |
+| refuted | 45 |
+| unverified | 107 |
+
+All 187 are v1.1 claims, and all equal the [merged ledger](../ledger/README.md),
+except that some cover more than its rows, which are about states. Nine decide refinements: in
+eight all of them hold, and in `increment_racy::two_threads` one fails. 39 cover step properties. Of those 20
+hold, 6 list none, in 7 a step fails and in 6 a state fails first. 13 projected claims
+became full by this and 7 became refuted. [TASKS_W11C.md](TASKS_W11C.md) has each of them.
+19 are symbolic proofs, 19 are about models with constraints. The ordinary
+check by the same binary agrees with 183: 150 outright, 7 on the step property and 1 on the
+refinement that fails, 22 where it fails a setting that the result lists as omitted, and 3 where it counts
+fewer states because it reduces by symmetry. It was not asked about the other four, the
+models of `ewd998`, whose states are over a million or were never counted.
+
+The ledger has 225 outcomes. The other 38 have no conclusion here:
+
+* 31 are closures of more than 2,000 states, which this version does not replay.
+  The ledger marks them `kept`, like seven more that now have a symbolic proof.
+* Four are those of `order_pipeline` and `escrow_ghost`, which the engine refuses.
+* `bcast_byz::no_bcast` reaches a resource limit. `v11_cert` proves it by
+  loading it in pieces, which the CLI does not do.
+* `barriers::six` and `binary_search::five_values` have a symbolic proof, but Lean interpreted the
+  writer of the certificate then, which ran out of its 1,800 CPU seconds. It is compiled now, and
+  `barriers::six` is verified-full, as described [below](#symbolic-proofs-1), and [smoke.py](smoke.py) checks it on main.
+  `binary_search::five_values` was not run again.
+
+The unverified identities comprise 72 state limits, 23 unsupported sources, 7
+engine refusals, 2 resource limits and 3 timeouts. Two of these are those above. Another run on a
+quiet host might decide the third, `coffee_can::three_thousand_beans`, differently.
+
+An earlier measurement, of `2a30d4940`, had 178 conclusions. No status, scope, failure or
+length of those changed but for the step properties and the refinements.
+
+Of the 52 v1.0.1 outcomes 51 are kept. The other is
+`order_pipeline::unchecked_discount`. No verdict flipped.
+
+### Latency
+
+**All times here come from a busy host.** Other proof runs shared its 16 cores, and
+the one minute load average was mostly above 100 and at times above 300. Compare the two sides of a pair,
+not these times with those of another run or an earlier version of this file.
+
+The comparisons of this section and the next are older than the sweep above. "This
+version" is the one that introduced what is compared. The warm rows are a paired
+run. For each of the 47 reviewed models the CLI at 5e0f8e4c4 and this one ran back to back, one process tree at a time, with the
+order alternating. Both binaries have the optimized profile.
+
+| Warm, paired | p50 seconds | p95 seconds | Sum seconds |
+| --- | ---: | ---: | ---: |
+| 5e0f8e4c4 | 6.075 | 17.449 | 375.8 |
+| This version | 5.589 | 15.554 | 346.6 |
+
+The median speedup within a pair was 1.01, so the reviewed models, which are
+small, are about as fast as before. The load rose from 85 to 137 during the run. It was not
+repeated on a quiet host. Two larger models were paired the same way, once each,
+at a load of 143 to 165:
+
+| Model | Version | Result | Seconds | CPU seconds |
+| --- | --- | --- | ---: | ---: |
+| `sliding_puzzles::klotski` | 5e0f8e4c4 | refuted | 53.3 | 23.2 |
+| | This version | refuted | 21.3 | 35.9 |
+| `paxos::three_acceptors` | 5e0f8e4c4 | unverified, timeout | 150.0 | 48.5 |
+| | This version | verified-projected | 371.8 | 774.8 |
+
+The trace took 2.5 times less elapsed time, but more CPU time, because it is
+divided among processes. The closure has no speedup to report. The older version
+limits elapsed time and gave up on the busy host.
+
+#### Constrained closures by slot
+
+Both constrained models of `replicated_log` have 1,363 states. The version before
+slots (`e55445287`) and this one replayed the same request in turn, twice each, at a
+load of 48 to 135, with a warm library:
+
+| Model | Search tree, seconds | Slots, seconds | CPU, tree | CPU, slots |
+| --- | ---: | ---: | ---: | ---: |
+| `mc` | 114.3, 95.3 | 48.7, 42.8 | 268.5, 253.7 | 242.1, 253.2 |
+| `stuttering` | 166.9, 88.2 | 69.5, 64.9 | 275.4, 256.8 | 264.6, 262.7 |
+
+On average that is 2.3 and 1.9 times less elapsed time, and almost the same CPU
+time. Slices need less memory than subtrees, so twelve run at once instead of
+four. That is where the time goes, not into less work.
+
+#### Symbolic proofs
+
+One run each from the binary to the release, with a warm library, at a load of 16
+to 101. Lean interpreted the certificate writer then, which took 25 of the 226 CPU
+seconds of `bakery::two_procs` and 106 of the 319 of `ewd998::four`. Compiled, it
+needs 2 and 8, so these rows are too high for this version:
+
+| Model | Result | Seconds | CPU seconds |
+| --- | --- | ---: | ---: |
+| `stock_ledger::large` | verified-full | 4.2 | 6.0 |
+| `acp_sb::ac5` | verified-projected | 7.0 | 10.4 |
+| `acp_sb::decision_reached_no_fault` | verified-projected | 7.4 | 11.1 |
+| `acp_sb::three_participants` | verified-projected | 12.7 | 13.7 |
+| `simple::eight` | verified-full | 15.9 | 19.1 |
+| `ewd998::small_live` | verified-projected | 24.7 | 77.8 |
+| `chameneos::four` | verified-full | 28.3 | 51.1 |
+| `ewd998::small` | verified-projected | 34.7 | 82.2 |
+| `simple_regular::eight` | verified-full | 76.5 | 95.1 |
+| `ewd998::four` | verified-projected | 129.0 | 319.1 |
+| `bakery::two_procs` | verified-full | 134.3 | 225.6 |
+| `ewd998::five` | verified-projected | 728.6 | 1242.9 |
+
+The rules for `binary_search::five_values` made the certificate of `ewd998::five` dearer. A later run took 2,315 CPU
+seconds, 975 of them for the writer, at a load near 100.
+
+With the compiled writer `barriers::six` is verified-full within the limits that were there before. Each stage is measured apart
+if `SPOCK_SOURCE_COSTS` names a file. One run, on a host with a load near 90, took 1,670 seconds from the binary to the release:
+
+| Stage | Processes | CPU seconds | Peak MB |
+| --- | ---: | ---: | ---: |
+| Proposal, 144 of them in the writer | 2 | 144.9 | 515 |
+| Replay by the kernel | 82 | 674.4 | 1,502 |
+| Audit | 1 | 2.1 | 619 |
+
+#### Cold and warm in the last sweep
+
+The run of all 294 models took 65 minutes at a load of 85 to 165. The 47 reviewed models had a
+warm p50 of 4.9 seconds and a p95 of 11.1. A cold run, which builds the library
+first, had a p50 of 100.0 seconds and a p95 of 206.8, with four models at a time.
+Before the v1.0.1 rules and their modules were deleted it was 308.5 and 427.0, at another load.
+Cold and warm results were identical for all 47.

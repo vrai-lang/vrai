@@ -704,6 +704,15 @@ enum Mode<'r> {
     /// History stage, optionally rooted at a previous stage's witnesses.
     #[cfg(feature = "experimental-history-goals")]
     CoverFrom(&'r crate::history::Seeds<'r>),
+    /// [`Mode::Check`], then the states it kept ([`crate::check_states`]).
+    #[cfg(feature = "experimental-state-set")]
+    States {
+        limit: usize,
+        found: &'r Mutex<Option<crate::StateSet>>,
+    },
+    /// Explore nothing, and don't run `init` either ([`crate::compiles`]).
+    #[cfg(feature = "experimental-state-set")]
+    Compile,
     /// Explore nothing: walk from an initial state at random ([`crate::walk`]).
     Walk(&'r crate::walk::Walk),
     /// Explore nothing: take many walks, one after another ([`crate::walks`]).
@@ -747,6 +756,27 @@ pub(crate) fn certify(
         stop_after_graph: false,
     };
     checked(program, options, backend, mode, None, false).0
+}
+
+/// [`crate::compiles`]: what the check says before it looks at a state.
+#[cfg(feature = "experimental-state-set")]
+pub(crate) fn compiles(program: &Program, options: &Options, backend: Backend) -> Outcome {
+    checked(program, options, backend, Mode::Compile, None, true).0.outcome
+}
+
+/// [`crate::check_states`]: the check, and if it passes, the states it kept.
+#[cfg(feature = "experimental-state-set")]
+pub(crate) fn check_states(
+    program: &Program,
+    options: &Options,
+    backend: Backend,
+    limit: usize,
+) -> (Report, Option<crate::StateSet>) {
+    let found = Mutex::new(None);
+    let mode = Mode::States { limit, found: &found };
+    let report = checked(program, options, backend, mode, None, true).0;
+    let found = found.into_inner().ok().flatten().filter(|_| report.outcome == Outcome::Ok);
+    (report, found)
 }
 
 /// Whether the model takes each of `replay`'s inputs as the case expects.
@@ -1817,6 +1847,21 @@ fn run(
         }
         _ => None,
     };
+    // #585. Observe the compiler input after all search transformations. Program's
+    // serialization deliberately skips total_actions, which the parent checks separately.
+    #[cfg(feature = "experimental-certified-run")]
+    if let Ok(run) = std::env::var("VRAI_CAPTURE")
+        && let Ok(program_json) = serde_json::to_value(program)
+    {
+        let execution = serde_json::json!({
+            "run": run, "program": program_json, "total_actions": program.total_actions,
+            "check": matches!(mode, Mode::Check), "backend": format!("{backend:?}"),
+            "workers": workers, "progress": options.progress,
+            "coi": options.coi, "por": options.por, "max_distinct": options.max_distinct,
+            "expected_distinct": options.expected_distinct, "max_memory_bytes": options.max_memory_bytes,
+        });
+        eprintln!("#273 execution {execution}");
+    }
     // POR preserves unbounded safety & deadlock reachability (TypedTLA/POR.lean),
     // not bounded exploration budgets because delaying an independent action can lengthen paths.
     let mut compiled = match compile_with_options(
@@ -1911,6 +1956,11 @@ fn run(
     if matches!(mode, Mode::Replay(_, ReplayKind::Refusal { .. })) {
         compiled.symmetry = None;
         compiled.view = None;
+    }
+    // Everything that the engine refuses without looking at a state is refused by now.
+    #[cfg(feature = "experimental-state-set")]
+    if matches!(mode, Mode::Compile) {
+        return (report(0, 0, 0, Outcome::Ok), false, None);
     }
     let vars = compiled.vars;
     let seen = seen_set(program, &compiled, &store, workers, options.expected_distinct);
@@ -2115,7 +2165,10 @@ fn run(
                 // The observer reads completed frontiers while the seen set is still alive.
                 // No probes or extra state storage in the search loop.
                 #[cfg(feature = "experimental-certified-run")]
-                if report.outcome == Outcome::Ok && std::env::var_os("VRAI_CAPTURE").is_some() {
+                if report.outcome == Outcome::Ok
+                    && std::env::var_os("VRAI_CAPTURE").is_some()
+                    && std::env::var_os("VRAI_CAPTURE_NO_COVER").is_none()
+                {
                     for level in &search.frontiers {
                         for &id in level.iter() {
                             let state = Value::Struct(program.state, search.values(id).fields);
@@ -2125,6 +2178,29 @@ fn run(
                                 eprintln!("#273 invalid row");
                             }
                         }
+                    }
+                }
+                #[cfg(feature = "experimental-state-set")]
+                if let Mode::States { limit, found } = mode
+                    && report.outcome == Outcome::Ok
+                    && search.distinct <= limit
+                    && shared.compiled.symmetry.is_none()
+                    && program.model.view.is_none()
+                {
+                    // Read while the seen set is still alive, and at most `limit` of them. A state that
+                    // the constraints exclude was checked but never stored, so it isn't here.
+                    let nodes: Vec<Value> = search
+                        .frontiers
+                        .iter()
+                        .flat_map(|level| level.iter())
+                        .map(|id| Value::Struct(program.state, search.values(*id).fields))
+                        .collect();
+                    if nodes.len() == search.distinct
+                        && let Ok(mut found) = found.lock()
+                    {
+                        let constrained = !program.model.constraints.is_empty()
+                            || !program.model.step_constraints.is_empty();
+                        *found = Some(crate::StateSet { constrained, nodes });
                     }
                 }
                 report.search = Some(search.stats());
@@ -2772,6 +2848,9 @@ impl<'a> Search<'a, '_> {
         let shared = self.shared;
         let program = shared.program;
         let model = &program.model;
+        if crate::cert::enabled_through_bind(program) {
+            return Err("enabled observes a nested action continuation (#608)".into());
+        }
         if model.view.is_some() {
             return Err("a certificate needs the full graph: the model has a view, so the \
                         search's graph is a quotient (F0014)"

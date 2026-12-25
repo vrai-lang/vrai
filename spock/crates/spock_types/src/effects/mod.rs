@@ -434,6 +434,7 @@ impl<'f> Effects<'f> {
     fn check_carriers(&self) -> R<()> {
         let names: HashSet<&str> = self.carriers.iter().chain(&self.handlers).copied().collect();
         let reached = reach::reached(self.file);
+        let steps = self.step_predicates();
         let refuse = |t: &TypeExpr, what: &str| -> R<()> {
             match mention(t, &names) {
                 Some((span, name)) => err(span, self.carrier_message(name, what)),
@@ -481,7 +482,14 @@ impl<'f> Effects<'f> {
                         if handler {
                             continue; // A handler's actions take and return their own type.
                         }
-                        for p in &f.params {
+                        // The second state of a step predicate. This goes by name, for any
+                        // model of the file: [`typed`] knows what the model lists, and walks
+                        // the body.
+                        let next = steps.contains(&(i.ty.text.as_str(), f.name.text.as_str()))
+                            && f.kind == FnKind::Fn
+                            && f.self_param.is_some()
+                            && matches!(f.params.as_slice(), [p] if names_only(&p.ty, &i.ty.text));
+                        for p in f.params.iter().filter(|_| !next) {
                             refuse(&p.ty, "a parameter's type")?;
                         }
                         if !self.yields_own(i.ty.text.as_str(), f) {
@@ -499,6 +507,33 @@ impl<'f> Effects<'f> {
             }
         }
         Ok(())
+    }
+
+    /// `(owner, name)` of each method that a model of the file lists in `step_properties` or
+    /// `step_constraints`.
+    fn step_predicates(&self) -> HashSet<(&'f str, &'f str)> {
+        let mut out = HashSet::new();
+        for item in &self.file.items {
+            let Item::Model(m) = item else { continue };
+            for e in &m.entries {
+                let ModelEntry::Set { key, value, .. } = e else { continue };
+                if !["step_properties", "step_constraints"].contains(&key.text.as_str()) {
+                    continue;
+                }
+                let listed = match &value.kind {
+                    ExprKind::Seq(items) => items.as_slice(),
+                    _ => std::slice::from_ref(value),
+                };
+                for e in listed {
+                    if let ExprKind::Path(p) = &e.kind
+                        && let [owner, name] = p.segments.as_slice()
+                    {
+                        out.insert((owner.text.as_str(), name.text.as_str()));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Whether `f`, a method of `owner`, is an action that returns `owner`, or `owner` and a
@@ -758,6 +793,12 @@ impl<'f> Effects<'f> {
     fn op(&self, iface: &str, name: &str) -> Option<&'f OpDecl> {
         self.ifaces.get(iface)?.ops.iter().find(|o| o.name.text == name)
     }
+}
+
+/// Whether `t` is the type `name`, and nothing around it.
+fn names_only(t: &TypeExpr, name: &str) -> bool {
+    matches!(&t.kind, TypeExprKind::Path(p, args)
+        if args.is_empty() && p.segments.len() == 1 && p.segments[0].text == name)
 }
 
 /// An op's result is the interface, or the interface and a value; a constructor is `new`.

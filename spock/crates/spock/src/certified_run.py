@@ -171,12 +171,18 @@ class Evidence:
     receipt: str
 
 
-def observe(q: Frozen, child: subprocess.CompletedProcess, public: dict) -> Evidence:
+def observe(q: Frozen, child: subprocess.CompletedProcess, public: dict, *,
+            allow_deadlock: bool = False) -> Evidence:
     events = records(child.stderr)
     result = one(events.get("result", []), "explicit search result")
     require(result["cached"] is False, "stale cache")
     actual = one(events.get("input", []), "selected input")
     program = one(events.get("ir", []), "program")
+    execution = one(events.get("execution", []), "compiler input")
+    require(execution["run"] == q.identity["run"] and execution["check"] is True
+            and encode(execution["program"]) == encode(program), "executed IR mismatch")
+    require(isinstance(result["continuation"], bool), "missing continuation decision")
+    order = dict(continuation=result["continuation"], ir_sha256=digest(execution["program"]))
     require(actual["root"] == "." and actual["model"] == result["model"] == program["model"]["name"]
             and program["files"] == result["files"], "selected instance mismatch")
     files = imports(events, actual["entry"], actual["source"], q.edges)
@@ -193,6 +199,12 @@ def observe(q: Frozen, child: subprocess.CompletedProcess, public: dict) -> Evid
     name = ""
     if raw == "Ok":
         kind = "ok"
+    elif allow_deadlock and isinstance(raw, dict) and list(raw) == ["Deadlock"]:
+        kind = "deadlock"
+        require(child.returncode == 11 and public["outcome"]["kind"] == kind
+                and program["model"]["deadlock"] is True and not events.get("row")
+                and raw["Deadlock"]["trace"], "wrong deadlock observation")
+        rows = [{"Struct": [program["state"], step["fields"]]} for step in raw["Deadlock"]["trace"]]
     elif isinstance(raw, dict) and list(raw) == ["InvariantViolated"]:
         kind = "invariant"
         witness = raw["InvariantViolated"]
@@ -208,7 +220,7 @@ def observe(q: Frozen, child: subprocess.CompletedProcess, public: dict) -> Evid
     require(encode([render(program, row) for row in rows])
             == encode([step["state"] for step in public["trace"]]), "public trace mismatch")
     # The origin travels with the raw witness, before constructing the envelope.
-    packet = dict(requested=q.identity, observed=observed, graph=q.graph, program=program,
+    packet = dict(requested=q.identity, observed=observed, graph=q.graph, program=program, order=order,
                   invariants=q.inventory["invariant"], steps=q.inventory["step_property"],
                   kind=kind, name=name, rows=rows, origin=observed.copy() if rows else None,
                   publicKind=public["outcome"]["kind"], publicName=public["outcome"].get("name", ""),
@@ -221,6 +233,8 @@ def observe(q: Frozen, child: subprocess.CompletedProcess, public: dict) -> Evid
 
 def check(directory: Path, evidence: Evidence) -> str:
     packet = dict(evidence.packet, receipt=digest(evidence.packet), expectedReceipt=evidence.receipt)
+    if packet["order"]["continuation"] is not False:
+        return "uncertified: unsupported: nested action continuation (#608)"
     try:
         answer = subprocess.run([directory / "certified-check"], input=encode(packet),
                                 capture_output=True, timeout=600, env={})
@@ -310,8 +324,14 @@ def main(directory: Path, args: list[str]) -> int:
             verdict = check(directory, evidence)
             build = (directory / "build.txt").read_text().splitlines()
             require(tools(directory) == q.pins, "tool identity changed")
-            output.update(certification=verdict, evidence=evidence.receipt, scope="typed safety",
-                          tier="compiled Lean", invocation=q.identity, tools=q.pins, build=build)
+            if evidence.packet["order"]["continuation"]:
+                output.update(certification=verdict, invocation=q.identity,
+                              order=dict(status="unsupported", reason="nested_action_continuation",
+                                         ir_sha256=evidence.packet["order"]["ir_sha256"],
+                                         packet_sha256=evidence.receipt))
+            else:
+                output.update(certification=verdict, evidence=evidence.receipt, scope="typed safety",
+                              tier="compiled Lean", invocation=q.identity, tools=q.pins, build=build)
     except (ValueError, OSError, KeyError, TypeError, IndexError, AttributeError, RecursionError,
             subprocess.SubprocessError) as exc:
         output["certification"] = f"uncertified: {exc}"

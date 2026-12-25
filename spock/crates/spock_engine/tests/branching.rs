@@ -1,6 +1,6 @@
 //! Source, IR and both CPU backends agree on the graph semantics of CTL.
 
-mod common;
+use crate::common;
 
 use common::load;
 use spock_engine::{Backend, Ending, Options, Outcome, Report, Value, check_on};

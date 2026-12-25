@@ -8,7 +8,9 @@
 //!
 //! It covers every action that is not a handler's, and every function those actions reach.
 //! Invariants, properties and refinement mappings that no action calls may read handler
-//! state: each is a property of one model.
+//! state: each is a property of one model. A step predicate that takes a second state
+//! ([`second_state`]) may not: it is the one function with two states in hand, so both are as
+//! opaque in it, and in what it calls, as `self` is in an action.
 
 use std::collections::{HashMap, HashSet};
 
@@ -34,6 +36,12 @@ pub(crate) fn check(program: &Program, reads: &HashSet<String>) -> Result<(), Di
         c.step(&a.body)?;
         a.body.visit(&mut |e| calls(e, &mut fns), &mut |_| {});
     }
+    // Its body is the only place that a second state is allowed in, so it is always walked.
+    for f in step_predicates(program).filter(|&f| second_state(program, f)) {
+        if c.tainted(program.fns[f.index()].locals[1].ty) {
+            fns.push(f);
+        }
+    }
     let mut done: HashSet<FnId> = HashSet::new();
     while let Some(f) = fns.pop() {
         if !done.insert(f) {
@@ -46,7 +54,8 @@ pub(crate) fn check(program: &Program, reads: &HashSet<String>) -> Result<(), Di
         if c.tainted(func.ret) {
             return c.refuse(func.span, &format!("{} returns a handler", func.name));
         }
-        for l in &func.locals[func.params.min(1) as usize..func.params as usize] {
+        let states = if second_state(program, f) { 2 } else { func.params.min(1) };
+        for l in &func.locals[states as usize..func.params as usize] {
             if c.tainted(l.ty) {
                 return c.refuse(l.span, &format!("{} takes a handler", func.name));
             }
@@ -55,6 +64,26 @@ pub(crate) fn check(program: &Program, reads: &HashSet<String>) -> Result<(), Di
         func.body.visit(&mut |e| calls(e, &mut fns));
     }
     Ok(())
+}
+
+/// The functions that the model's `step_properties` and `step_constraints` name.
+fn step_predicates(p: &Program) -> impl Iterator<Item = FnId> {
+    p.model.step_properties.iter().chain(&p.model.step_constraints).copied()
+}
+
+/// Whether `f` is a step predicate as the source writes one, `fn(self, next: State) -> Bool`
+/// on the model's state. Its parameter 1 is the state the step leads to, and the only one
+/// besides `self` that may hold a handler. The check of a refinement, which lowering makes, is
+/// none: its name has a space.
+fn second_state(p: &Program, f: FnId) -> bool {
+    let func = &p.fns[f.index()];
+    let state = |l: &spock_ir::Local| matches!(p.ty(l.ty), Type::Def(id) if *id == p.state);
+    step_predicates(p).any(|x| x == f)
+        && !func.name.contains(' ')
+        && func.params == 2
+        && func.locals[0].name == "self"
+        && func.locals[..2].iter().all(state)
+        && matches!(p.ty(func.ret), Type::Bool)
 }
 
 /// The actions the model's behaviours take or ask about: its own and its refinements' `init`
@@ -539,6 +568,13 @@ pub(crate) fn linear(
 /// A path to a handler inside a value, with the interface it implements when known.
 type Tagged = (Vec<u32>, Option<String>);
 
+/// A handler slot discovered inside a value: its field path, carrier interface, and whether it is keyed.
+struct HandlerPath {
+    path: Vec<u32>,
+    iface: Option<String>,
+    keyed: bool,
+}
+
 /// One handler a body holds: where it is, how often it was used, and the interface it
 /// implements (the carrier field it came from, or the operation that gave it).
 #[derive(Clone)]
@@ -569,7 +605,7 @@ impl Held {
         span: spock_ir::Span,
         from: &[Tagged],
     ) -> Result<(), Diagnostic> {
-        for (path, iface, keyed) in c.paths(ty, span)? {
+        for HandlerPath { path, iface, keyed } in c.paths(ty, span)? {
             // A handler keeps the interface it had under its old name.
             let old = from.iter().find(|(p, i)| *p == path && i.is_some());
             let iface = old.map_or(iface, |(_, i)| i.clone());
@@ -582,19 +618,15 @@ impl Held {
 impl Check<'_> {
     /// The paths to the handlers inside a value of `ty`, each with the interface of the carrier
     /// field that holds it.
-    fn paths(
-        &self,
-        ty: Ty,
-        span: spock_ir::Span,
-    ) -> Result<Vec<(Vec<u32>, Option<String>, bool)>, Diagnostic> {
+    fn paths(&self, ty: Ty, span: spock_ir::Span) -> Result<Vec<HandlerPath>, Diagnostic> {
         if self.is_handler(ty) {
-            return Ok(vec![(Vec::new(), None, false)]);
+            return Ok(vec![HandlerPath { path: Vec::new(), iface: None, keyed: false }]);
         }
         if let Type::Map(k, v) = self.p.ty(ty)
             && self.is_handler(*v)
             && !self.tainted(*k)
         {
-            return Ok(vec![(Vec::new(), None, true)]);
+            return Ok(vec![HandlerPath { path: Vec::new(), iface: None, keyed: true }]);
         }
         if !self.tainted(ty) {
             return Ok(Vec::new());
@@ -610,10 +642,12 @@ impl Check<'_> {
         let mut out = Vec::new();
         for (i, t) in parts.into_iter().enumerate() {
             let tag = owner.and_then(|o| self.tags.get(&(o, i as u32)).cloned());
-            for (mut p, iface, keyed) in self.paths(t, span)? {
-                let iface = if p.is_empty() { tag.clone() } else { iface };
-                p.insert(0, i as u32);
-                out.push((p, iface, keyed));
+            for mut slot in self.paths(t, span)? {
+                if slot.path.is_empty() {
+                    slot.iface = tag.clone();
+                }
+                slot.path.insert(0, i as u32);
+                out.push(slot);
             }
         }
         Ok(out)
@@ -789,12 +823,11 @@ impl Check<'_> {
                 return self
                     .refuse(span, "an instance taken from this per-key field isn't put back");
             }
-            if rest.is_empty() {
-                if let (Some(d), Some(i)) = (dest, &u.iface)
-                    && d != i
-                {
-                    return self.refuse(span, &format!("a handler of {i} goes where {d}'s is"));
-                }
+            if rest.is_empty()
+                && let (Some(d), Some(i)) = (dest, &u.iface)
+                && d != i
+            {
+                return self.refuse(span, &format!("a handler of {i} goes where {d}'s is"));
             }
             named.push((rest.to_vec(), u.iface.clone()));
         }
@@ -949,8 +982,9 @@ impl Check<'_> {
 /// The declarations half of opacity, on the typed program (F0014 rev 1, as the source check of
 /// `Effects::check_types` and `Effects::check_carriers`): a handler, or a carrier (a struct
 /// with a field `tags` names), is the type of no field but a carrier's own, no payload, no
-/// constant, no parameter but `self`, and no result but the state an action of the carrier
-/// yields. The handlers' own actions and functions, and the bodies lowering lifts, are not
+/// constant, no parameter but `self` and the second state of a step predicate
+/// ([`second_state`], whose body [`check`] walks), and no result but the state an action of the
+/// carrier yields. The handlers' own actions and functions, and the bodies lowering lifts, are not
 /// declarations; `impls`, every struct that implements an effect trait whether this model
 /// binds it or not, count as handlers. This is what keeps a trait the source check doesn't see (a generic trait's
 /// instance, or another module's trait) from being copied out, compared or read through a
@@ -998,7 +1032,8 @@ pub(crate) fn declarations(
             continue;
         }
         let Some(own) = d.owner(&f.name, &f.locals, f.params) else { continue };
-        for l in &f.locals[own.params..f.params as usize] {
+        let states = if second_state(program, FnId(i as u32)) { 2 } else { own.params };
+        for l in &f.locals[states..f.params as usize] {
             d.refuse(l.ty, l.span, "a parameter's type")?;
         }
         d.refuse(f.ret, f.span, "a result type")?;

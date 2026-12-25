@@ -1,0 +1,23 @@
+// Imported by linked.spock. The spec and the model `live` share a name, as the engine allows.
+
+const limit: Int = 7;
+
+type Color = | White | Black
+
+type Token = | Held { color: Color, at: Int } | Lost
+
+struct State { token: Token }
+
+impl State {
+    action init() -> State { State { token: Lost } }
+    action next(self) -> State {
+        any { State { token: Held { color: White, at: 0 } }, State { token: Held { color: Black, at: 1 } } }
+    }
+    action never(self) -> State { require false; self }
+}
+
+spec live { init = State::init; next = State::next; }
+spec calm { init = State::init; next = State::never; }
+
+model live { spec = calm; }
+model alone { spec = calm; }

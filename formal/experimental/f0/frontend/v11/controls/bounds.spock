@@ -1,0 +1,14 @@
+// Bounds that an annotation or a stored value must meet.
+// The Rust engine and the v1.1 search must agree on every model: see edges.py.
+
+struct S { n: Nat, i: Int, small: 0..=3 }
+impl S {
+    action init() -> S { S { n: 0, i: 0, small: 0 } }
+    action natural(self) -> S { let x: Nat = one_of({self.i - 1, 1}); S { ..self, n: x } }
+    action whole(self) -> S { let x: Int = one_of({self.i - 1, 1}); S { ..self, i: x } }
+    action ranged(self) -> S { let x: 0..=3 = one_of({self.i + 7}); S { ..self, small: x } }
+    fn ok(self) -> Bool { self.i > -4 }
+}
+model natural { init = S::init; next = S::natural; invariants = [S::ok]; }
+model whole { init = S::init; next = S::whole; invariants = [S::ok]; }
+model ranged { init = S::init; next = S::ranged; invariants = [S::ok]; }

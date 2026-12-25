@@ -65,10 +65,10 @@ class Pipeline(unittest.TestCase):
         cache, = [s for s in steps if s.get("uses", "").startswith("Swatinem/rust-cache@")]
         self.assertEqual(cache["with"]["cache-workspace-crates"], "false")
         self.assertEqual(cache["with"]["cache-bin"], "false")
-        build, = [s for s in steps if "cargo +1.97 build --locked --release -p spock-cli" in s.get("run", "")]
+        build, = [s for s in steps if "cargo +1.100.1 build --locked --release -p spock-cli" in s.get("run", "")]
         self.assertLess(steps.index(cache), steps.index(build))
         self.assertNotIn("if", build)
-        self.assertIn("cargo +1.97 build --locked --release -p spock_engine --example walk_dump", build["run"])
+        self.assertIn("cargo +1.100.1 build --locked --release -p spock_engine --example walk_dump", build["run"])
 
     def test_packaging_rejects_each_substituted_release_binary(self):
         steps = self.jobs["build"]["steps"]

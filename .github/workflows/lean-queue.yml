@@ -1,8 +1,8 @@
-# The formal/Pipeline Lean build a merge group runs (gate.yml, `lean-queue`, only when the group
-# touches formal/ or this build's files): lake build, the sorry and axiom audits, and the
-# pipeline executable. Proofs.Big, Proofs.Nightly and the generated-module checks stay nightly
-# (pipeline.yml). Restores main's Lake cache and never saves it, so a queue build cannot evict
-# the nightly's. By hand on any branch, for a timing run.
+# The formal/Pipeline Lean build gate.yml runs as `lean-queue` on pushes to main (unless these
+# inputs already passed) and in merge groups that touch formal/ or this build's files: lake build,
+# the sorry and axiom audits, and the pipeline executable. Proofs.Big, Proofs.Nightly and the generated-module checks stay nightly
+# (pipeline.yml). Restores main's Lake cache; only a push to main saves it (invocation-cover and
+# lean-full restore it). By hand on any branch, for a timing run.
 name: lean-queue
 on:
   workflow_call:
@@ -57,7 +57,9 @@ jobs:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/pipeline-build
         with:
-          save-cache: "false"
+          # Pushes to main save: a new lakefile or toolchain changes the cache key, and the
+          # nightly alone would leave every pull request building from cold until it ran.
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           heavy: "false"
 
   scan-logs:

@@ -1,0 +1,200 @@
+# Serial cold build with the same stock Lean settings as the original F0 probe.
+probe out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    [[ "$d" == /private/tmp/* ]]
+    mkdir "$d"
+    mkdir -p "$d"/{src,lib}/Surface
+    cp ../../Surface/Surface/{Syntax,Json}.lean "$d/src/Surface/"
+    cp ../scope/ScopeIdentity.lean ../semantics/Sem{Observation,Value,Frame,Eval,System,Check,Quote}.lean F0*.lean "$d/src/"
+    (cd ../../.. && "{{dump}}" tools/surface/cases/case0081.spock) > "$d/src/corpus.json"
+    cd "$d/src"
+    for m in Surface/Syntax Surface/Json ScopeIdentity Sem{Observation,Value,Frame,Eval,System,Check,Quote} F0{Induction,Graph,Input,Fragment,Obligations,Discharge,Pilot,Controls,Corpus,Audit}; do
+        echo "$m"
+        opts=()
+        if [[ $m == F0* ]]; then opts=(-DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15); fi
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 "${opts[@]}" \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
+
+# Reproduce the first multi-field refusal without changing the scalar reader.
+phase3 out lane lean dump: (probe out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    (cd ../../.. && "{{dump}}" spock/specs/two_phase_handshake.spock) > "$d/src/handshake.json"
+    for name in scalar pair; do
+        "{{dump}}" "phase3/$name.spock" > "$d/src/$name.json"
+    done
+    cp phase3/FieldBoundary.lean "$d/src/"
+    cd "$d/src"
+    python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+        -DwarningAsError=true -o "$d/lib/FieldBoundary.olean" FieldBoundary.lean
+
+# Export each literal instance and mutation through the same parser.
+conservation out lane lean dump: (phase3 out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    cp conservation/*.lean conservation/ledger.spock "$d/src/"
+    cd "$d/src"
+    sed 's/free: 2,/free: 1000000,/; s/== 2 /== 1000000 /; s/<= 2 /<= 1000000 /' ledger.spock > million.spock
+    sed 's/self.free + 1/self.free + 0/' ledger.spock > lost.spock
+    sed 's/self.held - 1/self.held + 9223372036854775807/' ledger.spock > overflow.spock
+    for name in ledger million lost overflow; do
+        "{{dump}}" "$name.spock" > "$name.json"
+    done
+    for m in Ledger{Input,Bridge,Proof,Discharge,Pilot,Controls,Audit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
+
+# Validate source metadata independently of the existing source refusal.
+stock-ledger out lane lean dump: (conservation out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    cp stock/*.lean "$d/src/"
+    (cd ../../.. && "{{dump}}" spock/examples/stock_ledger.spock) > "$d/src/stock.json"
+    src=../../../spock/examples/stock_ledger.spock
+    sed 's/const STOCK = 2;/const STOCK = -1;/' "$src" > "$d/src/invalid.spock"
+    sed 's/self.held - 1/self.held + 9223372036854775807/' "$src" > "$d/src/fault.spock"
+    sed 's/, State::nonnegative//' "$src" > "$d/src/weak.spock"
+    cd "$d/src"
+    for name in invalid fault weak; do
+        "{{dump}}" "$name.spock" > "$name.json"
+    done
+    for m in SemFrameInductive StockInput ReaderControls Stock{Diagnostic,Controls} InheritedFrame Lost{Unit,Controls} StockAudit; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
+
+# One source export and one symbolic proof per property for the full stock range.
+parametric-stock out lane lean dump: (stock-ledger out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    cp parametric/*.lean "$d/src/"
+    cd "$d/src"
+    for m in Stock{Binding,Arithmetic,Steps,Conservation,Loss,Endpoints,FamilyAudit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
+
+# The phase3 dependency already exports the unchanged handshake from the repository root.
+generic-induction out lane lean dump: (parametric-stock out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    cp generic/*.lean "$d/src/"
+    (cd ../../.. && "{{dump}}" spock/specs/asynch_interface.spock) > "$d/src/interface.json"
+    src=../../../spock/specs/asynch_interface.spock
+    sed 's/require self.rdy == self.ack/require self.rdy != self.ack/' "$src" > "$d/src/stuck.spock"
+    sed 's/ack: 0[.][.]=1/ack: 0..=0/' "$src" > "$d/src/tight.spock"
+    (cd ../../.. && "{{dump}}" spock/specs/hour_clock.spock) > "$d/src/clock.json"
+    (cd ../../.. && "{{dump}}" formal/experimental/f0/generic/pulse.spock) > "$d/src/pulse.json"
+    sed '/State { hr: if/s/else { 1 }/else { 0 }/' ../../../spock/specs/hour_clock.spock > "$d/src/wrap.spock"
+    sed 's/self.level == 9223372036854775807/self.level == 1/' generic/pulse.spock > "$d/src/spike.spock"
+    sed 's/(self.p + 1) % 2/self.p + 2/' ../../../spock/specs/two_phase_handshake.spock > "$d/src/broken.spock"
+    cd "$d/src"
+    for name in broken wrap spike stuck tight; do
+        "{{dump}}" "$name.spock" > "$name.json"
+    done
+    for m in Tuple{IR,Read,Proof,Discharge,Pilot,Handshake,Clock,Atoms,Controls,Audit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
+
+# Census outputs are written only in the fresh build directory.
+induction-census out lane lean dump: (map-induction out lane lean dump)
+    python3 -B census/run.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+# Private fixture-only kernel gate. The output directory must be fresh.
+proof-contract out lane lean dump: (generic-induction out lane lean dump)
+    python3 -B contract/gate.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+# CP2 feasibility probe with the original tuple reader.
+finite-maps out lane lean dump: (generic-induction out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    (cd ../../.. && "{{dump}}" spock/specs/tcommit.spock) > "$d/src/tcommit.json"
+    cd "$d/src"
+    for m in TupleMap{,Probe,Audit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
+
+# CP3–4 add the map strategy only for this pilot and its census.
+map-induction out lane lean dump: (finite-maps out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    sed 's/ && self.not_committed()//' ../../../spock/specs/tcommit.spock > "$d/src/weak.spock"
+    cd "$d/src"
+    "{{dump}}" weak.spock > weak.json
+    for m in Map{Read,Proof,Discharge,Pilot,Audit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 \
+            -DwarningAsError=true -Dprofiler=true -Dprofiler.threshold=15 \
+            -o "$d/lib/$m.olean" "$m.lean"
+    done
+
+# Unsigned #577 revision. Reuse the frozen policy and both roots from /1.
+proof-contract-v2 out lane lean dump: (map-induction out lane lean dump)
+    python3 -B contract-v2/gate.py "{{out}}" "{{lane}}" "{{lean}}" "{{dump}}"
+
+# Cold, isolated source composition and load census.
+frontend-models out lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    mkdir "$d"
+    mkdir -p "$d"/{src,lib}/Surface
+    cp ../../Surface/Surface/{Syntax,Json}.lean "$d/src/Surface/"
+    cp ../scope/ScopeIdentity.lean ../semantics/Sem{Observation,Value,Frame,Eval,System,Quote}.lean ../f0029/B0V1Inventory.lean F0{Graph,Input}.lean frontend/models/*.lean "$d/src/"
+    python3 -B frontend/models/census.py export "$d" "{{dump}}"
+    cd "$d/src"
+    export LEAN_PATH="$d/lib"
+    for m in Surface/{Syntax,Json} ScopeIdentity Sem{Observation,Value,Frame,Eval,System,Quote} B0V1Inventory F0{Graph,Input} Model{Compose,Controls,Targets,Audit,Census}; do
+        "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/${m##*/}.log"
+    done
+    cd -
+    python3 -B frontend/models/census.py report "$d"
+
+# Shared content-addressed .olean cache + guarded Lean build helper.
+# Reuses prebuilt shared .olean files across worktrees and seals out/ with SHA256SUMS.
+cache-layers:
+    python3 -B cache_build.py layers
+
+cache-build out layer="canonical" workers="4" *args="":
+    python3 -B cache_build.py build --out {{quote(out)}} --layer {{quote(layer)}} --workers {{quote(workers)}} {{args}}
+
+cache-build-guarded out lane layer="canonical" workers="4" *args="":
+    python3 -B cache_build.py build --out {{quote(out)}} --lane {{quote(lane)}} --layer {{quote(layer)}} --workers {{quote(workers)}} {{args}}
+
+cache-verify out:
+    python3 -B cache_build.py verify {{quote(out)}}
+
+cache-audit lib mod root *args="":
+    python3 -B cache_build.py audit --lib {{quote(lib)}} --import {{quote(mod)}} --root {{quote(root)}} {{args}}
+
+cache-test:
+    python3 -B -m unittest -v test_cache_build.py
+
+cache-select layer="cli" base="origin/main" head="HEAD" *args="":
+    python3 -B cache_build.py select --layer {{quote(layer)}} --base {{quote(base)}} --head {{quote(head)}} {{args}}
+
+cache-bench layer="cli" workers="4" *args="":
+    python3 -B cache_build.py bench --layer {{quote(layer)}} --workers {{quote(workers)}} {{args}}

@@ -1,0 +1,17 @@
+use origin as o { const START = 4; }
+
+model parent {
+    spec = o::main;
+    properties = [o::State::live];
+    deadlock = false;
+}
+model child {
+    ..parent;
+}
+model restricted {
+    ..parent;
+    constraints = [o::State::positive];
+}
+model grandchild {
+    ..restricted;
+}

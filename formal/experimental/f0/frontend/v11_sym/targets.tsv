@@ -1,0 +1,25 @@
+entry	adds	model	exclusions	constraints	states	hint	options	each
+spock/specs/acp_sb.spock	-	three_participants	fairness@3	-	54944	-	-	8
+spock/specs/acp_sb.spock	-	decision_reached_no_fault	fairness@3,properties@4	-	54944	-	-	8
+spock/specs/acp_sb.spock	-	ac5	fairness@3,properties@4	-	54944	-	-	8
+spock/examples/stock_ledger.spock	models/stock_ledger.spock	large	-	-	70001	hints/stock_ledger.spock::hint	-	8
+spock/specs/chameneos.spock	-	four	-	-	34534	hints/chameneos.spock::hint	span=2	8
+spock/specs/simple.spock	models/simple.spock	eight	-	-	-	-	-	8
+spock/specs/simple_regular.spock	-	eight	-	-	277726	-	-	8
+spock/specs/ewd998.spock	-	small	fairness@5,inductive@8	constraints@9	1520618	hints/ewd998.spock::hint_small	piece=600	1
+spock/specs/ewd998.spock	-	small_live	fairness@5,inductive@8,properties@11,rankings@13,refines@12:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	1520618	hints/ewd998.spock::hint_small	piece=600	1
+spock/specs/ewd998.spock	-	four	fairness@5,inductive@8,properties@10,rankings@12,refines@11:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	219000000	hints/ewd998.spock::hint_four	piece=600	1
+spock/specs/ewd998.spock	-	five	fairness@5,inductive@8,properties@11,rankings@12,refines@10:spock/specs/async_termination_detection.spock#main:State::as_td	constraints@9	-	hints/ewd998.spock::hint_five	piece=300	1
+spock/specs/bakery.spock	-	two_procs	-	-	655200	hints/bakery.spock::hint	-	1
+spock/specs/voucher_transaction.spock	-	redeem	-	-	4199	templates/two_phase_commit.spock::template	-	8
+spock/specs/voucher_transaction.spock	-	cancel	-	-	4199	templates/two_phase_commit.spock::template	-	8
+spock/specs/voucher_transaction.spock	-	transfer	-	-	4197	templates/two_phase_commit.spock::template	-	8
+spock/specs/nbacc_ray97.spock	-	two	-	-	3016	-	cap=8	8
+spock/specs/fifo.spock	-	three_messages	-	constraints@4	3864	-	seq=3	8
+spock/specs/voucher_transaction.spock	-	issue	-	-	4199	templates/two_phase_commit.spock::template	maps=10	8
+spock/specs/coffee_can.spock	-	hundred_beans	fairness@5,properties@6	-	5150	hints/coffee_can.spock::hint_hundred	edges=4	8
+spock/specs/coffee_can.spock	-	thousand_beans	fairness@5,properties@6	-	501500	hints/coffee_can.spock::hint_thousand	edges=4	1
+spock/specs/coffee_can.spock	-	three_thousand_beans	fairness@5,properties@6	-	4504500	hints/coffee_can.spock::hint_three_thousand	edges=4	1
+spock/specs/barriers.spock	-	six	-	-	29279	hints/barriers.spock::hint	marks=200 piece=600 maps=6	4
+spock/specs/readers_writers.spock	-	three	fairness@4,properties@5	-	21527	hints/readers_writers.spock::hint	seq=6 marks=40 piece=250	4
+spock/specs/binary_search.spock	-	five_values	properties@6,fairness@7	-	27953	hints/binary_search.spock::hint	seq=8 ints=5 pin=9 piece=600 guards=200 own=8000 sets=1	4

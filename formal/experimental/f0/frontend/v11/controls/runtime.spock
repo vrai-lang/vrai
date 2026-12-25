@@ -1,0 +1,72 @@
+// Models that load and then cannot be judged, or fail while they run.
+
+struct State {
+    n: Int,
+    small: 0..=3,
+    log: Seq<Int>,
+    count: Map<Int, Int>,
+}
+
+fn forever(n: Int) -> Int {
+    forever(n + 1)
+}
+
+impl State {
+    action init() -> State {
+        State { n: 13, small: 3, log: [], count: {} }
+    }
+
+    action stay(self) -> State {
+        self
+    }
+
+    action overflow(self) -> State {
+        Self { ..self, n: self.n + 9223372036854775807 }
+    }
+
+    action leaves_range(self) -> State {
+        Self { ..self, small: self.small + 1 }
+    }
+
+    action divides(self) -> State {
+        Self { ..self, n: 1 / (self.n - 13) }
+    }
+
+    action past_end(self) -> State {
+        Self { ..self, n: self.log[0] }
+    }
+
+    action no_key(self) -> State {
+        Self { ..self, n: self.count[0] }
+    }
+
+    // A fault in a guard is a fault, not a disabled branch.
+    action guard_fault(self) -> State {
+        any {
+            { require self.log[0] == 0; self },
+            self,
+        }
+    }
+
+    fn runs(self) -> Bool {
+        forever(self.n) == 0
+    }
+
+    // 2^13 subsets, past the budget of 4096.
+    fn wide(self) -> Bool {
+        (0..self.n).subsets().len() > 0
+    }
+
+    fn ok(self) -> Bool {
+        true
+    }
+}
+
+model runaway { init = State::init; next = State::stay; invariants = [State::runs]; }
+model wide { init = State::init; next = State::stay; invariants = [State::wide]; }
+model overflow { init = State::init; next = State::overflow; invariants = [State::ok]; }
+model leaves_range { init = State::init; next = State::leaves_range; invariants = [State::ok]; }
+model divides { init = State::init; next = State::divides; invariants = [State::ok]; }
+model past_end { init = State::init; next = State::past_end; invariants = [State::ok]; }
+model no_key { init = State::init; next = State::no_key; invariants = [State::ok]; }
+model guard_fault { init = State::init; next = State::guard_fault; invariants = [State::ok]; }

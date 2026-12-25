@@ -292,6 +292,19 @@ def resultTy (ok failure : Ty) : M Ty := do
     monoOrigin := s.monoOrigin.insert id key }
   return .def_ id
 
+/-- Flattening skips the inner `exprInnerAt` visits. Keep their type stamps
+in the same namespace as the root, including first-write clash detection. -/
+def St.recordSuffix (s : St) (sp : Span) (t : Ty) : St :=
+  if s.inMono || s.synthetic then
+    match s.within with
+    | none => s
+    | some k =>
+      let key := (k, s.cur, sp.lo, sp.hi)
+      match s.monoTy.get? key with
+      | none => { s with monoTy := s.monoTy.insert key t }
+      | some old => if old != t then { s with monoClash := s.monoClash.insert key } else s
+  else { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) t }
+
 mutual
 
 -- ### Types
@@ -2139,7 +2152,7 @@ def ifExprAt (depth : Nat) (root : Expr) (want : Option Ty) : M V :=
         if b.ty != outTy && isInt outTy && isInt b.ty then outTy := .int
       if (← get).record then
         for sp in nested do
-          modify fun s => { s with tyAt := s.tyAt.insert (s.cur, sp.lo, sp.hi) outTy }
+          modify fun s => s.recordSuffix sp outTy
       return { ty := outTy, plain := vs.head!.plain }
 
 /-- `block`: a block as an expression, in its own scope. -/

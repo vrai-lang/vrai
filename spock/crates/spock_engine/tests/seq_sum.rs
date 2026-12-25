@@ -2,7 +2,7 @@
 //! sequence comprehension keeps its domain's order, a sum adds every value its binders give,
 //! and both give the same values, and the same errors, on both backends.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Backend, Options, Outcome, Report, check_on};
 

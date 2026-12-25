@@ -4,7 +4,7 @@
 //! last state stutters, or steps back to an earlier one, forever. Every verdict and lasso here
 //! is by hand.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Ending, ErrorKind, Outcome, Report, Value};
 use spock_ir::{ActionId, Program, Temporal};

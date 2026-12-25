@@ -1,0 +1,70 @@
+name: forge
+description: Install pinned 0xtlt/forge v0.2.3 on Rust 1.100.1 and restore ~/.forge/store
+inputs:
+  key:
+    description: Cache partition key for ~/.forge/store (for example, spock-rust-tests-s0)
+    required: true
+  toolchain:
+    description: Rust toolchain pinned to match the forge release manifest
+    default: '1.100.1'
+outputs:
+  cache-primary-key:
+    description: Primary cache key to pass to ./.github/actions/forge-save
+    value: ${{ steps.key.outputs.primary }}
+  cache-hit:
+    description: Whether ~/.forge/store restored an exact cache hit
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Install Rust ${{ inputs.toolchain }} and 0xtlt/forge v0.2.3
+      shell: bash
+      env:
+        FORGE_VERSION: v0.2.3
+        FORGE_TOOLCHAIN: ${{ inputs.toolchain }}
+      run: |
+        set -euo pipefail
+        rustup toolchain install "$FORGE_TOOLCHAIN" --profile minimal
+        case "$(uname -m)" in
+          x86_64)
+            target=x86_64-unknown-linux-gnu
+            sha=6939a0acb84feeb51ce298de09a2f07b8b926da27bd9021d62ca0ac027f6b432
+            ;;
+          aarch64|arm64)
+            target=aarch64-unknown-linux-gnu
+            sha=4d71e975668f456607d8bfdfdc415598e4633df59abc3fd3dbc0e37a62ea125a
+            ;;
+          *)
+            echo "unsupported architecture: $(uname -m)" >&2
+            exit 1
+            ;;
+        esac
+        archive="$RUNNER_TEMP/forge-${FORGE_VERSION}-${target}.tar.gz"
+        url="https://github.com/0xtlt/forge/releases/download/${FORGE_VERSION}/forge-${FORGE_VERSION}-${target}.tar.gz"
+        curl -fsSL --retry 3 --retry-all-errors -o "$archive" "$url"
+        printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
+        mkdir -p "$HOME/.forge"
+        tar -xzf "$archive" -C "$HOME/.forge"
+        rm -f "$archive"
+        echo "$HOME/.forge/bin" >> "$GITHUB_PATH"
+        RUSTUP_TOOLCHAIN="$FORGE_TOOLCHAIN" "$HOME/.forge/bin/forge" setup
+    # The key holds what the dependencies are built from, and no run ID. GitHub never
+    # overwrites an entry, so a partition saves once per change to these files. Workspace
+    # crates that change in between are rebuilt on each run.
+    - id: key
+      shell: bash
+      env:
+        FORGE_TOOLCHAIN: ${{ inputs.toolchain }}
+        FORGE_KEY: ${{ inputs.key }}
+        DEPS_HASH: ${{ hashFiles('spock/Cargo.lock', 'spock/rust-toolchain.toml', 'spock/**/Cargo.toml', 'spock/.cargo/**', '.cargo/**') }}
+      run: |
+        fallback="forge-store-v0.2.3-rust${FORGE_TOOLCHAIN}-${{ runner.os }}-${{ runner.arch }}-${FORGE_KEY}-"
+        echo "primary=${fallback}${DEPS_HASH}" >> "$GITHUB_OUTPUT"
+        echo "fallback=${fallback}" >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.forge/store
+        key: ${{ steps.key.outputs.primary }}
+        restore-keys: |
+          ${{ steps.key.outputs.fallback }}

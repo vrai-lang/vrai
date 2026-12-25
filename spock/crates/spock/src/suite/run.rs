@@ -311,6 +311,20 @@ fn explicit(
     cache: Option<&spock_check::Session<'_>>,
     gpu: bool,
 ) -> CaseRun {
+    // The strict parent selects terminal expansion and compares the full executed IR.
+    #[cfg(feature = "experimental-p2-capture")]
+    let loaded = if std::env::var_os("VRAI_CAPTURE").is_some()
+        && std::env::var_os("VRAI_P2_TERMINAL").is_some()
+        && !gpu
+        && cache.is_none()
+    {
+        match loaded.program.terminal_choice() {
+            Ok(program) => Loaded { program, ..loaded },
+            Err(_) => loaded,
+        }
+    } else {
+        loaded
+    };
     if let Some(message) = view_refusal(&loaded.program) {
         let problem = FileProblem {
             message: message.to_owned(),
@@ -329,7 +343,7 @@ fn explicit(
             (checked.report, matches!(checked.source, Source::Cache { .. }))
         }
     };
-    let Loaded { program, expect, warnings } = loaded;
+    let Loaded { program, expect, warnings, .. } = loaded;
     #[cfg(feature = "experimental-certified-run")]
     if let Ok(run) = std::env::var("VRAI_CAPTURE") {
         // Bind the returned witness to the program actually selected by the child.
@@ -343,6 +357,7 @@ fn explicit(
                 "cache": cache.is_some()
             },
             "cached": cached, "report": report,
+            "continuation": crate::certified_strict::order::has_continuation(&program),
         });
         eprintln!("#273 result {observed}");
         if let Ok(ir) = serde_json::to_string(&program) {

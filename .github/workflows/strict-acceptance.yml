@@ -1,0 +1,199 @@
+name: Strict installation acceptance
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: Shard count (12 initially, increase for slower measured runs)
+        type: number
+        default: 12
+        required: true
+
+concurrency:
+  group: >-
+    strict-acceptance-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+env:
+  PYTHON: python3
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      run: ${{ github.event_name != 'push' || steps.filter.outputs.strict == 'true' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: github.event_name == 'push'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check strict acceptance inputs via git pathspecs
+        id: filter
+        if: github.event_name == 'push'
+        env:
+          BASE: ${{ github.event.before }}
+          SOURCE: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BASE" =~ ^[0-9a-f]{40}$ ]] || [[ "$BASE" == "0000000000000000000000000000000000000000" ]]; then
+            echo 'strict=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$BASE" "$SOURCE" -- \
+            .github/workflows/strict-acceptance.yml \
+            .github/actions/lean \
+            ci/baseline \
+            formal/experimental \
+            ':(exclude)formal/experimental/f0' \
+            formal/Cert \
+            formal/Certificate273 \
+            formal/Composed \
+            formal/Pipeline \
+            formal/SpockIR \
+            formal/Surface \
+            formal/TypedTLA \
+            spock/crates \
+            ':(exclude,glob)spock/crates/*/tests/**' \
+            ':(exclude)spock/crates/spock/src/source_certificate.rs' \
+            ':(exclude)spock/crates/spock_wasm' \
+            ':(exclude)spock/crates/spock_oracle' \
+            ':(exclude)spock/crates/tear_spock' \
+            spock/.cargo \
+            ':(glob)spock/Cargo.*' \
+            ':(glob)spock/rust-toolchain*'; then
+            echo 'strict=false' >> "$GITHUB_OUTPUT"
+          else
+            test "$?" -eq 1
+            echo 'strict=true' >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    outputs:
+      matrix: ${{ steps.cold.outputs.matrix }}
+      receipt: ${{ steps.cold.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.60.0"
+      - run: just -f ci/baseline/justfile hosted-test
+      - id: cold
+        env:
+          SHARDS: ${{ inputs.shards || 12 }}
+        run: just -f ci/baseline/justfile hosted-build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: install-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict/install.tar
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict/receipt.json
+          if-no-files-found: error
+          retention-days: 30
+
+  verify:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: ${{ fromJSON(needs.build.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.60.0"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: install-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/strict
+      - id: measure
+        env:
+          SLOT: ${{ matrix.slot }}
+          RECEIPT: ${{ needs.build.outputs.receipt }}
+        run: just -f ci/baseline/justfile hosted-shard
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: strict-${{ github.run_attempt }}-shard-${{ matrix.slot }}-${{ steps.measure.outputs.digest }}
+          path: ${{ runner.temp }}/strict/shard-${{ matrix.slot }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  aggregate:
+    if: always() && needs.changes.outputs.run == 'true'
+    needs: [changes, build, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        with:
+          just-version: "1.60.0"
+      - name: Check cold build before requesting any artifacts
+        env:
+          BUILD_STATUS: ${{ needs.build.result }}
+        run: just -f ci/baseline/justfile hosted-require-build
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/evidence
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: strict-${{ github.run_attempt }}-shard-*
+          path: ${{ runner.temp }}/incoming
+      - env:
+          RECEIPT: ${{ needs.build.outputs.receipt }}
+          SHARD_STATUS: ${{ needs.verify.result }}
+        run: just -f ci/baseline/justfile hosted-aggregate
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: strict-acceptance-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Require a functioning strict installation
+        run: just -f ci/baseline/justfile hosted-accept
+
+  scan-logs:
+    if: always() && contains(github.workflow_ref, '/.github/workflows/strict-acceptance.yml@')
+    needs: [changes, build, verify, aggregate]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

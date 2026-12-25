@@ -64,7 +64,7 @@ jobs:
       - name: Regenerate the fixtures and check all 264 pinned models
         working-directory: research/lowering-six
         run: |
-          rustup toolchain install 1.97 --profile minimal
+          rustup toolchain install 1.100.1 --profile minimal
           just experimental-fresh ${{ matrix.profile }} "$RUNNER_TEMP/results" 2>&1 | tee "$RUNNER_TEMP/replay.log"
         shell: bash
       - uses: actions/upload-artifact@v4

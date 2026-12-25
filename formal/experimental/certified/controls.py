@@ -30,6 +30,17 @@ def cli(directory: Path, file: Path, model: str, status: int) -> dict:
     return report
 
 
+def blocked(directory: Path, file: Path, model: str) -> None:
+    result = subprocess.run([directory / "spock", "check", "--experimental-certified-run",
+                             file, "--model", model], capture_output=True, timeout=660)
+    out = run.parse(result.stdout)
+    run.require(result.returncode == out["exit"] == 0 and out["report"]["model"] == model
+                and out["report"]["outcome"]["kind"] == "ok" and "evidence" not in out
+                and out["order"]["reason"] == "nested_action_continuation"
+                and out["certification"].startswith("uncertified: unsupported"), str(out))
+    print(f"{file.name} {model}: engine safe, certification withheld (#608)")
+
+
 def capture(directory: Path, source: Path, name: str, model: str = "demo") -> run.Evidence:
     with TemporaryDirectory() as tmp:
         snapshot = Path(tmp).resolve()
@@ -152,9 +163,10 @@ def main(directory: Path) -> None:
         run.require(ok["distinct"] == 2 and bad["outcome"]["name"] == "S::safe"
                     and [x["state"] for x in bad["trace"]] == [{"n": 0}, {"n": 2}], "scalar path")
         controls(directory, root)
-    for file, model, status in [("asynch_interface", "three_data", 0), ("channel", "three_data", 0),
-                                ("lost_update", "one_proc", 0), ("die_hard", "die_hard", 12)]:
-        cli(directory, SPOCK / "specs" / f"{file}.spock", model, status)
+    for file, model in [("asynch_interface", "three_data"), ("channel", "three_data"),
+                        ("lost_update", "one_proc")]:
+        blocked(directory, SPOCK / "specs" / f"{file}.spock", model)
+    cli(directory, SPOCK / "specs/die_hard.spock", "die_hard", 12)
 
 
 if __name__ == "__main__":

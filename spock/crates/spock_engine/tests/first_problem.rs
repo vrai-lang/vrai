@@ -4,7 +4,7 @@
 //! put two problems on either side of each other, close together and far apart, among 40
 //! successors of one state. Every count is by hand.
 
-mod common;
+use crate::common;
 
 use spock_engine::{Outcome, Report};
 

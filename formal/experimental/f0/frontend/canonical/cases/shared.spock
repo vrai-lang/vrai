@@ -1,0 +1,39 @@
+// `Cs` belongs to this file's `Pc` and to `labels::Pc`. The engine reads each use by the
+// expected type. `names.py` replaces the body of `inv`.
+
+use labels;
+
+type Pc = | Cs | Idle
+
+struct State {
+    mine: Pc,
+    other: labels::Pc,
+}
+
+impl State {
+    action start() -> State {
+        State { mine: Cs, other: labels::Pc::Cs }
+    }
+
+    action stay(self) -> State {
+        self
+    }
+
+    fn get(self) -> labels::Pc {
+        self.other
+    }
+
+    fn inv(self) -> Bool {
+        self.other != Cs
+    }
+}
+
+fn copy(pc: labels::Pc) -> labels::Pc {
+    pc
+}
+
+model shared {
+    init = State::start;
+    next = State::stay;
+    invariants = [State::inv];
+}

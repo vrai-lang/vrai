@@ -1,0 +1,101 @@
+// What only the fallback linker reads: tuple patterns, patterns inside patterns, and one name for a
+// spec and a model. `Black` is a constructor here and in parts.spock. The type that a position
+// expects decides, and the linker refuses a `Black` whose type it does not know: see controls.py. The
+// arguments of `Full` are written in full here. nested.spock has bare ones.
+// The Rust engine and the v1.1 search must agree on every model: see edges.py.
+
+use parts;
+use parts::{limit, calm};
+
+type Shade = | Black | Grey
+
+type Box = | Full(parts::Token, Shade) | Empty
+
+struct State {
+    token: parts::Token,
+    box: Box,
+    pair: (Int, Int),
+}
+
+impl State {
+    action init() -> State { State { token: Lost, box: Empty, pair: (0, 1) } }
+
+    action next(self) -> State {
+        any {
+            State { token: Held { color: White, at: 0 }, box: Empty, pair: (1, 0) },
+            State { token: Held { color: Black, at: 1 }, box: Full(parts::Token::Lost, Grey), pair: (0, 1) },
+        }
+    }
+
+    action fill(self) -> State {
+        let (low, high) = self.pair;
+        require self.dark();
+        let at = match self.token { Held { color: Black, at } => at, _ => 0 };
+        Self { ..self, box: Full(parts::Token::Held { color: White, at }, Shade::Black), pair: (high, low) }
+    }
+
+    action turn(self) -> State { any { self.next(), self.fill() } }
+
+    // The inner constructor belongs to the other file, though this one has a `Black` too.
+    fn dark(self) -> Bool {
+        match self.token {
+            Held { color: Black, .. } => true,
+            Held { color: White, at } => at > 0,
+            Lost => false,
+        }
+    }
+    fn never_dark(self) -> Bool { !self.dark() }
+    fn dark_at_one(self) -> Bool {
+        match self.token { Held { color: Black, at } => at == 1, Held { color: White, at } => at == 0, Lost => true }
+    }
+
+    // One pattern takes constructors of both files, and binds in both.
+    fn both(self) -> Bool {
+        match self.box {
+            Full(Held { color: White, at: 1 }, Black) => true,
+            Full(Lost, Grey) => true,
+            Empty => true,
+            Full(_, _) => false,
+        }
+    }
+    fn filled(self) -> Bool { match self.box { Full(Held { at, .. }, Black) => at < 1, _ => true } }
+
+    // The local covers the imported constant of that name, in its own arm or block only.
+    fn covered(self) -> Bool {
+        let (limit, other) = self.pair;
+        limit < 2 && other < 2
+    }
+    fn uncovered(self) -> Bool {
+        let first = { let (limit, _) = self.pair; limit };
+        first < 2 && limit == 7
+    }
+    fn sibling(self) -> Bool {
+        match self.pair { (0, limit) => limit == 1, (_, _) => limit == 7 }
+    }
+    fn initializer(self) -> Bool {
+        let (limit, other) = (limit, 1);
+        limit == 7 && other == 1
+    }
+    fn elements(self) -> Bool { all (a, b) in {self.pair, (1, 1)} { a + b > 0 && a + b <= 2 } }
+
+    fn as_parts(self) -> parts::State { parts::State { token: self.token } }
+}
+
+// The spec comes after the model of its name here, and before it in `before` and in parts.spock.
+model live {
+    spec = live;
+    invariants = [State::dark_at_one, State::both];
+    refines = [parts::live via State::as_parts];
+}
+spec live { init = State::init; next = State::turn; }
+
+spec before { init = State::init; next = State::next; }
+model before {
+    spec = live;
+    invariants = [State::covered, State::uncovered, State::sibling, State::initializer, State::elements];
+}
+
+// The name of a spec that this file imports.
+model calm { spec = before; invariants = [State::never_dark]; }
+model theirs { spec = calm; }
+model filled { spec = live; invariants = [State::filled]; }

@@ -533,6 +533,28 @@ theorem PAg.oneOf {α : Type} {xs : List α} {k k' : α → Prog} (h : ∀ a, PA
   | some (.err _ _) => exact Or.inl rfl
   | some (.ok a s') => exact h a s'
 
+/-- Exhaustive observation sees every callee fault, even if all continued yields stop. -/
+theorem okOuts_forward_none {xs : Outs} (h : okOuts xs = none) (k : Val → Prog) (s : Val) :
+    okOuts (Act.eval 0 (Prog.forward xs k) s) = none := by
+  obtain ⟨o, ho, hf⟩ := okOuts_none_iff.mp h
+  rw [Prog.forward, Prog.eval_oneOf]
+  rcases o with _ | (⟨_, v⟩ | ⟨e, t⟩)
+  · exact okOuts_none_of_mem (o := some (.err unlistedErr s))
+      (List.mem_flatMap.mpr ⟨none, ho, List.mem_singleton_self _⟩) (by simp)
+  · exact (hf v rfl).elim
+  · exact okOuts_none_of_mem (o := some (.err e s))
+      (List.mem_flatMap.mpr ⟨_, ho, List.mem_singleton_self _⟩) (by simp)
+
+theorem PAg.forward {xs ys : Outs} {k k' : Val → Prog} (hx : OAg xs ys)
+    (hk : ∀ v, PAg (k v) (k' v)) : PAg (Prog.forward xs k) (Prog.forward ys k') := by
+  rcases hx with rfl | h
+  · apply PAg.oneOf
+    rintro (_ | (⟨_, v⟩ | ⟨e, _⟩))
+    · exact PAg.refl _
+    · exact hk v
+    · exact PAg.refl _
+  · exact fun s => Or.inr (okOuts_forward_none h k s)
+
 theorem PAg.or {p p' q q' : Prog} (hp : PAg p p') (hq : PAg q q') :
     PAg (Prog.or p q) (Prog.or p' q') :=
   PAg.oneOf fun b => by cases b <;> assumption
@@ -542,7 +564,7 @@ structure SemAg (S S' : Sem) : Prop where
   eval : ∀ env e, Ag (S.eval env e) (S'.eval env e)
   evals : ∀ env es, Ag (S.evals env es) (S'.evals env es)
   domain : ∀ env d, Ag (S.domain env d) (S'.domain env d)
-  call : ∀ a vals, Ag (S.call a vals) (S'.call a vals)
+  call : ∀ a vals, OAg (S.call a vals) (S'.call a vals)
 
 mutual
 theorem stepD_ag {S S' : Sem} (h : SemAg S S') :
@@ -557,8 +579,8 @@ theorem stepD_ag {S S' : Sem} (h : SemAg S S') :
       · exact stepD_ag h env f
       · exact stepD_ag h env t
   | env, .match_ _ arms => PAg.lift (h.eval _ _) fun v => armsD_ag h env v arms
-  | _, .bind _ _ _ k => PAg.lift (h.evals _ _) fun _ => PAg.lift (h.call _ _) fun _ =>
-      PAg.oneOf fun _ => stepD_ag h _ k
+  | _, .bind _ _ _ k => PAg.lift (h.evals _ _) fun _ =>
+      PAg.forward (h.call _ _) fun _ => stepD_ag h _ k
   | _, .random _ _ _ => PAg.lift (h.domain _ _) fun _ =>
       PAg.lift (Ag.mapM (fun _ => h.eval _ _) _) fun _ => PAg.refl _
 
@@ -607,7 +629,7 @@ structure AgAt (n : Nat) : Prop where
 
 theorem semS_ag {n : Nat} (ih : AgAt n) (c : Ctx) (fuel : Nat) :
     SemAg (semS n c fuel) (semAt n c fuel) :=
-  ⟨ih.eval c fuel, ih.evals c fuel, ih.domain c fuel, fun a vals => (ih.outs c fuel a vals).collect⟩
+  ⟨ih.eval c fuel, ih.evals c fuel, ih.domain c fuel, ih.outs c fuel⟩
 
 theorem agAt_zero : AgAt 0 := by
   refine ⟨fun _ _ _ _ => ?_, fun _ _ _ _ => ?_, fun _ _ _ _ => ?_, fun _ _ _ _ _ _ => ?_,

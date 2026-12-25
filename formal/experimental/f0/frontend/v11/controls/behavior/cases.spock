@@ -1,0 +1,150 @@
+// Properties and fair requests under one fairness with binders. V11BehaviorControls.lean says what each model means
+// here, and run.py compares that with the Rust engine.
+//
+//   narrow: 0 -> 1, 1 -> 0, 1 -> 2        drop: 0 -> 1        2 has no step
+
+use target;
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    action narrow(self) -> State {
+        any { self.turn(), self.finish() }
+    }
+
+    action turn(self) -> State {
+        require self.x < 2;
+        State { x: 1 - self.x }
+    }
+
+    action finish(self) -> State {
+        require self.x == 1;
+        State { x: 2 }
+    }
+
+    action drop(self) -> State {
+        require self.x == 0;
+        State { x: 1 }
+    }
+
+    action to(self, z: Int) -> State {
+        require self.x == 1;
+        State { x: z }
+    }
+
+    fn small(self) -> Bool { self.x < 4 }
+    fn not_done(self) -> Bool { self.x != 2 }
+    fn done(self) -> Bool { self.x == 2 }
+    fn eventually_done() -> Temporal { eventually(State::done) }
+    fn always_small() -> Temporal { always(State::small) }
+
+    // 0 and 1 are one state of the spec, and `turn` leaves it as it is.
+    fn low(self) -> target::State { target::State { y: if self.x == 2 { 1 } else { 0 } } }
+    fn same(self) -> target::State { target::State { y: self.x } }
+}
+
+// 1 comes again and again, and so `to(2)` is taken.
+model bound {
+    init = State::zero;
+    next = State::narrow;
+    fairness = [weakly_fair(State::narrow), all z in {0, 2} { strongly_fair(fn(s: State) { s.to(z) }) }];
+    properties = [State::eventually_done];
+    deadlock = false;
+}
+
+// Without the value 2 there is 0 and 1 forever.
+model late {
+    ..bound;
+    fairness = [weakly_fair(State::narrow), all z in {0} { strongly_fair(fn(s: State) { s.to(z) }) }];
+}
+
+// The inner z is the one that the closure reads. So each instance is about `to(0)`.
+model shadowed {
+    ..bound;
+    fairness = [
+        weakly_fair(State::narrow),
+        all z in {2} { all z in {0} { strongly_fair(fn(s: State) { s.to(z) }) } },
+    ];
+}
+
+// The property and the request need the same instance.
+model both {
+    ..bound;
+    refines = [target::rises via State::low];
+}
+
+// The first property holds, and the lasso of 0 and 1 breaks the second one and the request.
+model split {
+    ..late;
+    properties = [State::always_small, State::eventually_done];
+    refines = [target::rises via State::low];
+}
+
+// The last clause has no instance, and the others are enough.
+model nothing_model {
+    ..bound;
+    fairness = [
+        weakly_fair(State::narrow),
+        strongly_fair(State::finish),
+        all z in 0..0 { weakly_fair(fn(s: State) { s.to(z) }) },
+    ];
+}
+
+// The clause that would be needed has no instance.
+model nothing_left {
+    ..bound;
+    fairness = [weakly_fair(State::narrow), all z in 2..2 { strongly_fair(fn(s: State) { s.to(z) }) }];
+}
+
+// The property holds, and a clause of the spec has no instance.
+model nothing_goal {
+    ..bound;
+    refines = [target::nothing via State::low];
+}
+
+// `to(9)` is enabled at 1 forever and never taken. So no fair behavior goes on from there.
+model trapped {
+    ..bound;
+    next = State::drop;
+    fairness = [all z in {9} { weakly_fair(fn(s: State) { s.to(z) }) }];
+    properties = [State::always_small];
+}
+
+// These fairnesses are not read, so nothing is judged by them.
+model pairs {
+    ..bound;
+    fairness = [all (a, b) in {(1, 2)} { strongly_fair(fn(s: State) { s.to(b) }) }];
+}
+
+model faulty_domain {
+    ..bound;
+    fairness = [weakly_fair(State::narrow), all z in 0..(1 / 0) { strongly_fair(fn(s: State) { s.to(z) }) }];
+}
+
+model constrained {
+    ..bound;
+    constraints = [State::small];
+}
+
+// A step of the model is none of the spec.
+model wrong_step {
+    ..bound;
+    refines = [target::rises via State::same];
+}
+
+model state_first {
+    ..late;
+    invariants = [State::not_done];
+}
+
+// Nothing is asked for, and the fairness is not read.
+model unasked {
+    ..bound;
+    properties = [];
+}

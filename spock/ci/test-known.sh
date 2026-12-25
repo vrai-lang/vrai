@@ -17,7 +17,7 @@ known="$here/known-failures.txt"
 cargo test --workspace --locked --no-fail-fast > "$out/tests.raw" 2>&1
 rc=$?
 awk '/^ *Running/{p=$NF; gsub(/[()]/,"",p); n=split(p,a,"/"); b=a[n]; sub(/-[0-9a-f]+$/,"",b)}
-     /^test .* FAILED$/{print b"::"$2}' "$out/tests.raw" | sort -u > "$out/failures.txt"
+     /^test .* FAILED$/{print (b=="it" ? $2 : b"::"$2)}' "$out/tests.raw" | sort -u > "$out/failures.txt"
 lists=("$known")
 if ! command -v z3 > /dev/null; then
   echo "no z3 on PATH: the tests in ci/known-failures-no-z3.txt may fail too"

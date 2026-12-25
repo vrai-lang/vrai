@@ -42,4 +42,4 @@ jobs:
           python3 redteam/codegen/compile_corpus.py --spock target/release/spock --tsc tsc \
             specs examples redteam/codegen/fixtures | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Codegen tests (types_cmd), with tsc
-        run: SPOCK_TSC=tsc cargo test --locked -p spock-cli --test types_cmd
+        run: SPOCK_TSC=tsc cargo test --locked -p spock-cli --test it types_cmd::

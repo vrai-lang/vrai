@@ -1,0 +1,14 @@
+# Absolute paths: `build` and `out` are directories to create, `lean` is stock Lean 4.37.0, `dump` is
+# surface_ast_dump, and `writer` is the symhint that `just native` of ../v11_sym makes.
+
+# Compile what the modules here import, through the shared cache.
+build build lean:
+    python3 -B ../v11_sym/build.py "{{build}}" "{{lean}}"
+
+# Prove both eventualities of coffee_can for these models (all three without a name), and audit each proof.
+prove build out lean dump writer *models:
+    python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
+
+# Take the fairness away and break the parity. No proof may pass, and the kernel refutes the properties.
+controls build out lean dump writer:
+    python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"

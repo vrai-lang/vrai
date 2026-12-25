@@ -28,7 +28,7 @@ jobs:
           workspaces: spock
           key: contracts
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: rustup toolchain install 1.97 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal
       - name: F0026 release inventory and Rust/Lean controls
         run: just corpus
       - uses: actions/upload-artifact@v4

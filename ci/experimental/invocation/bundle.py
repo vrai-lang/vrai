@@ -10,13 +10,17 @@ import sys
 import tarfile
 
 from provenance import REPO, canonical, require, unique
-from rebuild import digest
 
 IMAGE = "ghcr.io/vrai-lang/fragment-ci@sha256:d02cc3ffa84a9205358ea8d218a0616546ed2f70649d2f28e5a2d72b339fafcf"
 TARGET = "x86_64-unknown-linux-gnu"
 FEATURE = "experimental-certified-run"
 ARCHIVE = f"spock-{TARGET}.tar.gz"
 MEMBERS = {"spock": 0o755, "ast_dump": 0o755, "certified-check": 0o755, "build.txt": 0o644}
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as src:
+        return hashlib.file_digest(src, "sha256").hexdigest()
 
 
 def identity(commit: str) -> dict[str, str]:

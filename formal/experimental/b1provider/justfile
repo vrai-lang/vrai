@@ -1,0 +1,4 @@
+# Private component checks only. The candidate owner supplies the release recipe.
+check lane lean:
+    python3 -B build.py --repo ../../.. --lane "{{lane}}" --lean "{{lean}}" --verify-only
+    python3 -B test_build.py -v

@@ -239,6 +239,13 @@ fn lower_prepared<'a>(
         allow_abstract,
         program,
         expect: crate::Expect::Ok,
+        #[cfg(any(
+            feature = "experimental-certified-run",
+            feature = "experimental-source-certificate"
+        ))]
+        refinement_requests: Vec::new(),
+        #[cfg(feature = "experimental-certified-run")]
+        temporal_sources: Vec::new(),
         specs: HashMap::new(),
         types: HashMap::new(),
         alias_stack: HashSet::new(),
@@ -404,7 +411,18 @@ fn lower_prepared<'a>(
             warnings.push(crate::Warning { code: "law-unchecked", diagnostic, fix, verify });
         }
     }
-    Ok(crate::Loaded { program: lowerer.program, expect: lowerer.expect, warnings })
+    Ok(crate::Loaded {
+        program: lowerer.program,
+        expect: lowerer.expect,
+        warnings,
+        #[cfg(any(
+            feature = "experimental-certified-run",
+            feature = "experimental-source-certificate"
+        ))]
+        refinement_requests: lowerer.refinement_requests,
+        #[cfg(feature = "experimental-certified-run")]
+        temporal_sources: lowerer.temporal_sources,
+    })
 }
 
 /// Where a model sets `symmetry`, and the file's other models that check without one, for
@@ -849,7 +867,7 @@ pub(super) fn units<'a>(
     // Check declarations across the resolved graph, including uninstantiated bodies.
     // Existing generic structs, traits and impls do not declare function type parameters.
     let ghost = cfg!(feature = "experimental-ghost-carriers");
-    let generic_functions = cfg!(feature = "experimental-upstream");
+    let generic_functions = cfg!(feature = "experimental-generic-functions");
     if !ghost || !generic_functions {
         for unit in &units {
             for item in &unit.file.items {
@@ -1080,6 +1098,13 @@ struct Lowerer<'a> {
     allow_abstract: bool,
     program: ir::Program,
     expect: crate::Expect,
+    #[cfg(any(
+        feature = "experimental-certified-run",
+        feature = "experimental-source-certificate"
+    ))]
+    refinement_requests: Vec<crate::RefinementRequest>,
+    #[cfg(feature = "experimental-certified-run")]
+    temporal_sources: Vec<crate::TemporalSource>,
     /// Every unit's specs, by qualified name, with their units.
     specs: HashMap<String, (&'a ast::SpecItem, usize)>,
     /// Types, constants, constructors and callables are by qualified name: `State`,
@@ -1266,6 +1291,14 @@ enum Arguments<'a> {
     Indirect(&'a [Opaque]),
 }
 
+/// Resolved target metadata for lowering a method call's receiver and arguments.
+struct MethodCall<'a> {
+    params: &'a [Ty],
+    name: &'a str,
+    span: Span,
+    signature: Arguments<'a>,
+}
+
 impl Arguments<'_> {
     fn shapes<'a>(&'a self, lowerer: &'a Lowerer<'_>) -> &'a [Opaque] {
         let signature = match self {
@@ -1329,7 +1362,7 @@ struct Body {
 impl Body {
     fn check_match_guards(&self, arms: &[ast::Arm]) -> R<()> {
         if self.ctx == Ctx::Action
-            && !cfg!(feature = "experimental-upstream")
+            && !cfg!(feature = "experimental-action-guards")
             && let Some(guard) = arms.iter().find_map(|arm| arm.guard.as_ref())
         {
             return err(guard.span, "unsupported action match guards");
@@ -4289,20 +4322,17 @@ impl<'a> Lowerer<'a> {
         b: &mut Body,
         recv: ir::Expr,
         args: &[ast::Arg],
-        params: &[Ty],
-        name: &str,
-        span: Span,
-        signature: Arguments<'_>,
+        call: MethodCall<'_>,
     ) -> R<Vec<ir::Expr>> {
-        let Some((first, trailing)) = params.split_first() else {
-            return err(span, format!("{name} doesn't take a receiver"));
+        let Some((first, trailing)) = call.params.split_first() else {
+            return err(call.span, format!("{} doesn't take a receiver", call.name));
         };
-        self.expect_ty(recv.ty, *first, span)?;
+        self.expect_ty(recv.ty, *first, call.span)?;
         // Signatures exclude a declared self. For positional dot syntax the
         // receiver instead occupies the first explicit annotation.
-        let shapes = signature.shapes(self);
+        let shapes = call.signature.shapes(self);
         let rest;
-        let trailing_signature = if shapes.len() == params.len()
+        let trailing_signature = if shapes.len() == call.params.len()
             && let Some((first_shape, tail)) = shapes.split_first()
         {
             self.check_binding(b, &recv, first_shape, "argument")?;
@@ -4319,10 +4349,17 @@ impl<'a> Lowerer<'a> {
                     "method receiver",
                 )?;
             }
-            signature
+            call.signature
         };
         let mut lowered = vec![recv];
-        lowered.extend(self.checked_args(b, args, trailing, name, span, trailing_signature)?);
+        lowered.extend(self.checked_args(
+            b,
+            args,
+            trailing,
+            call.name,
+            call.span,
+            trailing_signature,
+        )?);
         Ok(lowered)
     }
 
@@ -4848,8 +4885,12 @@ impl<'a> Lowerer<'a> {
             if let Some(Callable::Fn { id, params, .. }) =
                 self.callables.get(&sig.impl_key).cloned()
             {
-                let lowered =
-                    self.method_args(b, recv, args, &params, name, span, Arguments::Function(id))?;
+                let lowered = self.method_args(
+                    b,
+                    recv,
+                    args,
+                    MethodCall { params: &params, name, span, signature: Arguments::Function(id) },
+                )?;
                 return Ok(self.selected_call(b, id, lowered, &trait_key, sig, span));
             }
             // Authoring without an impl: typecheck args against trait signature.
@@ -4872,10 +4913,12 @@ impl<'a> Lowerer<'a> {
                         b,
                         recv,
                         args,
-                        &params,
-                        &key,
-                        span,
-                        Arguments::Function(id),
+                        MethodCall {
+                            params: &params,
+                            name: &key,
+                            span,
+                            signature: Arguments::Function(id),
+                        },
                     )?;
                     return Ok(self.mk(K::Call(id, lowered), ret, span));
                 }
@@ -5846,6 +5889,24 @@ impl<'a> Lowerer<'a> {
         opaque: Opaque,
         span: Span,
     ) -> R<Vec<(LocalId, ir::Expr)>> {
+        if !cfg!(feature = "experimental-struct-lets")
+            && let Some(at) = struct_pattern(pattern)
+        {
+            return err(at, "unsupported struct patterns in let bindings");
+        }
+        self.bind_pattern(b, pattern, value, opaque, span)
+    }
+
+    /// [`Self::let_pattern_opaque`] for a pattern whose syntax is already admitted. The state
+    /// parameters of a predicate have a flag of their own, so they come here directly.
+    fn bind_pattern(
+        &mut self,
+        b: &mut Body,
+        pattern: &ast::Pattern,
+        value: ir::Expr,
+        opaque: Opaque,
+        span: Span,
+    ) -> R<Vec<(LocalId, ir::Expr)>> {
         match &pattern.kind {
             PatternKind::Path(p) if p.segments.len() == 1 => {
                 let local = b.bind(&p.text(), value.ty, pattern.span);
@@ -5887,14 +5948,11 @@ impl<'a> Lowerer<'a> {
                         Opaque::Tuple(parts) => parts.get(i).cloned().unwrap_or(Opaque::None),
                         _ => Opaque::None,
                     };
-                    out.extend(self.let_pattern_opaque(b, item, part, part_opaque, span)?);
+                    out.extend(self.bind_pattern(b, item, part, part_opaque, span)?);
                 }
                 Ok(out)
             }
             PatternKind::Named { path, fields, rest } => {
-                if !cfg!(feature = "experimental-struct-lets") {
-                    return err(pattern.span, "unsupported struct patterns in let bindings");
-                }
                 if opaque.is_opaque() {
                     return err(pattern.span, "cannot destructure an opaque value");
                 }
@@ -5968,7 +6026,8 @@ impl<'a> Lowerer<'a> {
                             }
                         }
                     };
-                    out.extend(self.let_pattern(b, &sub_pat, part, span)?);
+                    let part_opaque = self.expr_opaque(b, &part);
+                    out.extend(self.bind_pattern(b, &sub_pat, part, part_opaque, span)?);
                 }
                 if !rest && let Some(i) = seen.iter().position(|&s| !s) {
                     return err(
@@ -6524,8 +6583,8 @@ impl<'a> Lowerer<'a> {
                     initial.retain(|name, _| !remaining.contains_key(name));
                     names = initial;
                 } else {
-                    for i in before..b.locals.len() {
-                        let name = &b.locals[i].name;
+                    for (i, local) in b.locals.iter().enumerate().skip(before) {
+                        let name = &local.name;
                         if names.insert(name.clone(), LocalId(i as u32)).is_some() {
                             return err(span, format!("alternative binds {name} twice"));
                         }
@@ -7070,14 +7129,17 @@ impl<'a> Lowerer<'a> {
                     else {
                         return Ok(None);
                     };
+                    let method_name = format!("{trait_key}::{}", method.text);
                     let lowered = self.method_args(
                         b,
                         recv,
                         args,
-                        &params,
-                        &format!("{trait_key}::{}", method.text),
-                        e.span,
-                        Arguments::Action(id),
+                        MethodCall {
+                            params: &params,
+                            name: &method_name,
+                            span: e.span,
+                            signature: Arguments::Action(id),
+                        },
                     )?;
                     return Ok(Some(ActionCall {
                         action: id,
@@ -7104,8 +7166,17 @@ impl<'a> Lowerer<'a> {
                         format!("{key} doesn't take `self`; call it as `{key}(..)`"),
                     );
                 }
-                let lowered =
-                    self.method_args(b, recv, args, &params, &key, e.span, Arguments::Action(id))?;
+                let lowered = self.method_args(
+                    b,
+                    recv,
+                    args,
+                    MethodCall {
+                        params: &params,
+                        name: &key,
+                        span: e.span,
+                        signature: Arguments::Action(id),
+                    },
+                )?;
                 Ok(Some(ActionCall {
                     action: id,
                     args: lowered,
@@ -7951,12 +8022,13 @@ impl<'a> Lowerer<'a> {
                         "past-time predicates need a whole property of the form always(history)",
                     );
                 }
-                m.properties.push(ir::Property {
-                    name,
-                    locals: body.locals,
-                    formula,
-                    span: self.sp(e.span),
+                let span = self.sp(e.span);
+                #[cfg(feature = "experimental-certified-run")]
+                self.temporal_sources.push(match &e.kind {
+                    ExprKind::Path(_) => crate::TemporalSource::Named(span),
+                    _ => crate::TemporalSource::Inline(span),
                 });
+                m.properties.push(ir::Property { name, locals: body.locals, formula, span });
             }
         }
         m.fairness = match &behavior {
@@ -8336,7 +8408,7 @@ impl<'a> Lowerer<'a> {
                 if *style == ast::ClosureStyle::Pipe {
                     return err(e.span, PIPE_CLOSURE_ERR);
                 }
-                if !cfg!(feature = "experimental-upstream")
+                if !cfg!(feature = "experimental-predicate-patterns")
                     && let Some(p) = params.iter().find(|p| p.as_ident().is_none())
                 {
                     return err(p.span, "unsupported predicate patterns");
@@ -8465,7 +8537,8 @@ impl<'a> Lowerer<'a> {
         let params = inner.locals.len() as u32;
         let mut param_lets = Vec::new();
         for (p, value) in patterns {
-            param_lets.extend(self.let_pattern(&mut inner, &p.pattern, value, p.span)?);
+            let opaque = self.expr_opaque(&inner, &value);
+            param_lets.extend(self.bind_pattern(&mut inner, &p.pattern, value, opaque, p.span)?);
         }
         let value = with_lets(param_lets, self.expr(&mut inner, body, ret)?);
         self.closures += 1;
@@ -8626,6 +8699,12 @@ impl<'a> Lowerer<'a> {
                         if params.len() != 1 {
                             return err(arg.span, "changes takes one state");
                         }
+                        // A view is no predicate: its parameter reads as a `let` of the state.
+                        if !cfg!(feature = "experimental-struct-lets")
+                            && let Some(at) = params.iter().find_map(|p| struct_pattern(&p.pattern))
+                        {
+                            return err(at, "unsupported struct patterns in let bindings");
+                        }
                         let (id, captured) = self.lift_fn(
                             &mut self.body(Ctx::Formula),
                             params,
@@ -8733,6 +8812,15 @@ fn pattern_names(p: &ast::Pattern) -> Vec<String> {
             })
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// Where a pattern that binds without a `match` first takes a struct apart.
+fn struct_pattern(p: &ast::Pattern) -> Option<Span> {
+    match &p.kind {
+        PatternKind::Named { .. } => Some(p.span),
+        PatternKind::Tuple(items) => items.iter().find_map(struct_pattern),
+        _ => None,
     }
 }
 

@@ -1,0 +1,26 @@
+import BoundSearch
+
+namespace Job
+open Frontend.Finite Frontend.BoundFinite F0.Canonical
+set_option Elab.async false
+set_option maxRecDepth 65536
+set_option maxHeartbeats 4000000
+
+-- This module is never imported by a proof. Do not compute hints for a
+-- failed proposal, including when elaboration recovers from an error.
+elab "indexedCandidate% " name:str fuel:num : term => do
+  let g ← input
+  let m := name.getString
+  let w ← match Frontend.BoundFinite.propose g m fuel.getNat with
+    | .error why => throwError "search refused: {why}"
+    | .ok w => pure w
+  let .ok c := read g m | throwError "unexpected canonical refusal"
+  let vs := w.states
+  let hints := (c.starts :: vs.map c.edges).map fun xs =>
+    xs.map fun x => vs.findIdx fun v => decide (v = x)
+  IO.FS.writeFile "candidate.json" (Lean.toJson w).compress
+  IO.FS.writeFile "slots.json" (Lean.toJson hints).compress
+  return Lean.toExpr w
+
+def witness : Witness := indexedCandidate% "@model@" @fuel@
+end Job

@@ -1,0 +1,25 @@
+"""Build this lane's library through the shared cache of `cache_build.py`.
+
+    python3 -B build.py BUILD LEAN
+
+BUILD must not exist yet. RECEIPTS says whether the cache is used, as in `receipts.py`.
+"""
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+F0 = HERE.parents[1]
+GOALS = ["SymInduct", "SymEdge", "SymRefine", "StepStatementV11", "RefineStatementV11", "V11RefineQuote", "SymAudit",
+         "SymRead", "SymHint", "V11Search", "V11RefineSearch", "CanonicalQuote", "SourceStatementV11",
+         "V11TemporalQuote"]  # the last one is for ../v11_progress
+
+if __name__ == "__main__":
+    sys.path.append(str(F0))
+    import cache_build
+    from receipts import asked_trust
+
+    try:
+        cache_build.build_layer(out=Path(sys.argv[1]).resolve(), layer="v11-sym", lean=Path(sys.argv[2]), goals=GOALS,
+                                workers=6, trust=asked_trust())
+    except cache_build.CacheError as e:
+        raise SystemExit(f"error: {e}")

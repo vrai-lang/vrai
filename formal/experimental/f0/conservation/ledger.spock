@@ -1,0 +1,27 @@
+// Inline stock_ledger.spock. The induction candidate is separate proof input.
+struct State { free: Int, held: Int }
+
+impl State {
+    action init() -> State { State { free: 2, held: 0 } }
+    action next(self) -> State {
+        any {
+            {
+                require self.free > 0;
+                State { free: self.free - 1, held: self.held + 1 }
+            },
+            {
+                require self.held > 0;
+                State { free: self.free + 1, held: self.held - 1 }
+            },
+        }
+    }
+    fn conservation(self) -> Bool { self.free + self.held == 2 }
+    fn within_stock(self) -> Bool { self.held <= 2 }
+}
+
+model conserved {
+    init = State::init;
+    next = State::next;
+    invariants = [State::conservation, State::within_stock];
+    deadlock = false;
+}

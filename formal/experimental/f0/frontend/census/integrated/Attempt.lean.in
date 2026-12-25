@@ -1,0 +1,35 @@
+import Integrated
+import Strategy
+import Promote
+import SemQuote
+
+set_option Elab.async false
+set_option maxRecDepth 8192
+set_option maxHeartbeats 4000000
+
+namespace @job@
+open Frontend.Integrated
+elab "input_graph%" : term => do SourceSem.quoteGraph (← IO.FS.readFile "@job@.json")
+def subject : Surface.Graph := input_graph%
+
+-- Select the statement before proving it. A failed canonical proof never
+-- falls back to a proof on the elaborated graph.
+elab "attempt " name:ident : command => do
+  let .ok g := Lean.Json.parse (← IO.FS.readFile "@job@.json") >>= Surface.decodeGraph
+    | throwError "invalid census graph"
+  let .ok p := read g "@model@" | throwError "failed integrated read"
+  if canonicalAvailable p.graph "@model@" then
+    Lean.Elab.Command.elabCommand (← `(#time theorem $name : ∃ p, read subject "@model@" = .ok p ∧
+        SemSystemV2.Safe p.graph "@model@" := by
+      apply establishV2 _ _ (by decide +kernel) rfl
+      prove_tuple))
+  else
+    Lean.Elab.Command.elabCommand (← `(#time theorem $name : ∃ p, read subject "@model@" = .ok p ∧
+        SemSystemV2.Safe p.graph "@model@" := by
+      let p := (read subject "@model@").toOption.get (by decide +kernel)
+      refine ⟨p,rfl,?_⟩
+      apply TupleProof.Dispatch.promote (by decide +kernel) (by rfl)
+      prove_dispatch))
+
+attempt censusSafe
+end @job@

@@ -2,7 +2,7 @@
 //! and an action that does an operation and then takes no step is an error, on both
 //! backends ([`check_both`]).
 
-mod common;
+use crate::common;
 
 use spock_engine::Outcome;
 

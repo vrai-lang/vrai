@@ -1,0 +1,53 @@
+# Use absolute tool paths and a fresh output directory.
+build out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    [[ "$d" == /private/tmp/* ]]
+    mkdir "$d"
+    mkdir -p "$d"/{src,lib}/Surface
+    cp ../../../../Surface/Surface/{Syntax,Json}.lean "$d/src/Surface/"
+    cp ../../../scope/ScopeIdentity.lean ../../../semantics/Sem{Observation,Value,Frame,Eval,System}.lean ../../F0{Graph,Input}.lean "$d/src/"
+    (cd ../../../../.. && python3 -B formal/experimental/f0/frontend/modules/export.py "{{dump}}" "$d")
+    cd "$d/src"
+    for m in Surface/Syntax Surface/Json ScopeIdentity Sem{Observation,Value,Frame,Eval,System} F0{Graph,Input}; do
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 -o "$d/lib/$m.olean" "$m.lean"
+    done
+
+check out lane lean dump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    "{{dump}}" cases/client.spock > "$d/src/client.json"
+    "{{dump}}" cases/select.spock > "$d/src/select.json"
+    cp ../../../f0029/B0V1Inventory.lean "$d/src/"
+    cp *.lean "$d/src/"
+    cd "$d/src"
+    for m in ModuleScope ModuleWalk ModuleResolve B0V1Inventory ModuleAudit; do
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean"
+    done
+
+probe out lane lean dump: (build out lane lean dump) (check out lane lean dump)
+
+# Rebuild the integrated reader and its scan from the same inputs as the proof jobs.
+kernel out lane lean dump: (probe out lane lean dump)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d="{{out}}"
+    (cd ../census/integrated && "{{dump}}" cases/consumer.spock) > "$d/src/consumer.json"
+    "{{dump}}" cases/paint.spock > "$d/src/paint.json"
+    cp ../../../semantics/SemQuote.lean ../../F0{Induction,Fragment,Obligations,Discharge}.lean \
+        ../../generic/{TupleIR,TupleRead,TupleProof,TupleMap,MapRead,MapProof,TupleDischarge,MapDischarge,TupleEnum}.lean \
+        ../admission/{Frontend,Admission,Projection,Compatibility}.lean ../models/ModelCompose.lean \
+        ../census/integrated/{Strategy,Integrated,Scan}.lean "$d/src/"
+    cd "$d/src"
+    mv graphs subset
+    mv corpus graphs
+    for m in SemQuote F0{Induction,Fragment,Obligations,Discharge} Tuple{IR,Read,Proof,Map} Map{Read,Proof} TupleDischarge MapDischarge TupleEnum \
+             Frontend Admission Projection Compatibility ModelCompose Strategy Integrated Scan Kernel{Cases,Loads,Imports,Aliases,Options,Audit}; do
+        echo "$m"
+        python3 -B "{{lane}}" --lean-path "$d/lib" "{{lean}}" -j1 -M6000 -s65536 -DwarningAsError=true \
+            -o "$d/lib/$m.olean" "$m.lean" | tee "$m.log"
+    done
+    cd - >/dev/null
+    python3 -B compare.py "$d/src"

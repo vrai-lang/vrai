@@ -1,0 +1,307 @@
+# Symbolic induction on v1.1
+
+Safety by an inductive invariant over symbolic states. No state is listed, and neither is any start.
+The claims are those of `SourceStatementV11`, of `StepStatementV11` for a model whose step properties are
+covered, and of `RefineStatementV11` for one whose refinements are. Everything here is on the proof side: `V11Core` and the
+statement do not change, and the audit refuses a root that falls back on a state set.
+
+`SymHint` proposes a certificate for each model of `targets.tsv` and `prove.py` has the kernel check it.
+`results.tsv` is what the last run of each target said.
+The toy model in `controls/` has a certificate written by hand.
+
+| Module | What it has |
+|---|---|
+| `SymValue` | Terms over cells, cubes (a domain for each cell, and linear facts), new cells |
+| `SymLinear` | Linear forms, bounds with overflow, `entails_sound`, `farkas` |
+| `SymEval` | `sev`, which follows `interp` on terms and says which cell or bound it needs. Operators on sets of known elements |
+| `SymSound` | `sev_ok`, `sev_fault`, and `eval_mono`, `run_mono` for more fuel |
+| `SymTotal` | The three tables, hypotheses, case splits (`open_sound`), `Total` (`total_sound`) |
+| `SymFrame` | `frame_sound`, and why a predicate holds of a term (`why_sound`) |
+| `SymCover` | `cover`: the kinds of element of a set that a function builds, `cover_sound` |
+| `SymCert` | The checker of actions, `check_sound`, `maps_cells` |
+| `SymStart` | `Hint.Inv`, `Enters`, `init_sound`, `contextStub%` |
+| `SymInduct` | `stepCheck`, `inductionC`, `Sym.safe`, and `covers`: the invariant holds within the constraints |
+| `SymEdge` | Step properties: `edgeCheck`, `edge_sound`, `AroundS`, `boundS`, `Sym.safeS`, `judged%` |
+| `SymRefine` | Refinement maps: `MapCheck`, `AroundR`, `boundR`, `Sym.safeR`, `Sym.safeSR` |
+| `SymHint` | Untrusted. Finds a certificate and writes it as JSON. No proof may import it |
+| `SymRead` | `sym%`, which reads that JSON back as a term |
+| `SymAudit` | `auditSym`: `auditRoot`, no hints, no state sets, and the theorems a root must use |
+
+## What a reviewer should look at
+
+- `Sym.safe`, `Sym.safeS`, `Sym.safeR` and `Sym.safeSR` are the only ways from here to a claim. Their certificate arguments are untrusted.
+- `tables` binds the table `.model` to the program under proof, `.hint` to the hint's own, and `.steps` to what
+  the hint says the step properties run on. `Sym.safeS` asks that this is the table of the source. A
+  hypothesis is reused only for the same table, function and argument, at no more fuel (`Hyp.says`).
+- A hypothesis is the invariant or a constraint on the *source* state, or a guard that this branch has
+  passed. `init` starts with none. The checker hands them down a branch, never up or across.
+- `Total` proves that a term gives a Boolean, or a given Boolean. `Why.parts` uses the second to prove a
+  predicate conjunct by conjunct. `know` takes one branch only after it has proved the condition.
+- In `Total` a condition that failed is recorded as itself with the value `false`, at the fuel of the
+  parts, not as a negation.
+- `Enters` and `inductionC` are about `Context.lets`, so about both kinds of constraint. See Step constraints.
+
+- A certificate may have holes, in two levels: groups, and the parts of a group. `filled` checks a range of
+  both and only looks the others up. `filled_sound` needs all of them, and `startCheck_of` and
+  `stepCheck_of` ask for ranges that cover everything. Every piece is a theorem of its own, because the
+  kernel's memory grows with the certificate that one theorem checks.
+- `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
+  elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
+  `diff_agrees`, `mem_agrees` and `sameSet_tells` are the rules, against the canonical operators.
+- What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action `duties`.
+- `Why.full` puts the cells of a landing into a `same` that lists none. It is applied before the check, so
+  soundness does not depend on it.
+- `begun` is the result about the starts alone: they are those of the source, there is one, and each
+  enters the invariant or is excluded.
+
+## Marks: counting without states
+
+`Dom.mark i vs` is a cell that nothing in the state holds. Its value is whether cell `i` has one of the values
+`vs`, so it is known once cell `i` is, and a certificate cannot choose it (`Dom.Has`, `Cube.seats`).
+
+- A Boolean cell counts as 0 or 1 in a linear form. So `{p for p in Proc if self.pc[p] in S}.len()` is the
+  sum of one mark for each process, and a step that changes one `pc` changes one term of the sum.
+- `overAll` bounds the marks of one cell together: exactly one value holds. That gives a partition (the marks of
+  all the values sum to 1) and that two marks without a common value are not both true.
+- `Move.split` on a mark leaves the cell with the values that the mark allows (`Cube.casesOf`).
+- `Bit.any is` is the disjunction of the marks `is`. `toSet` of a list with unknown elements (`toSet_agrees`) gives each
+  possible element such a bit, so an element that is there twice is in the set once.
+- A comprehension evaluates its condition once for each element (`sTest`, `test_splits`), and then takes the cases
+  of the bit. `gather_agrees` says that this agrees with `interp`.
+- A `Frame` may have linear facts about its cells. `Frame.facts` is checked where the frame is used, like its domains.
+- `duties` returns the source state once for each thing that it owes, with a number, so that each can be a
+  theorem of its own. `owed_stands` needs all of them.
+
+The writer decides which marks there are. It looks for a refutation with floating-point numbers and then finds exact
+weights for the facts that it used. The kernel sees only the weights.
+
+`just mutants` breaks a gate of `barriers` in two ways and the guard of the writer in `readers_writers`. For each the
+kernel proves that no certificate for the steps passes with the hint, and replays a trace of a small model to a
+state that fails an invariant. The small model of the source as it stands has none. `controls/queue.spock` lets a
+request wait twice and an actor wait with both kinds.
+
+For `binary_search` it reads the value at another place than the midpoint, and lets the lower end pass over an element. The
+kernel also refuses the certificate of the starts without any one of its 8 kinds, and the whole one for a source that starts
+from sequences in any order.
+
+## Quotients, places and ranges
+
+These are for an index that a proof does not know, such as the midpoint of a search.
+
+- `x / d` and `x % d`, for a linear form `x` and a constant `d ≥ 1`, use a cell `q` with `d * q <= x <= d * q + d - 1`
+  (`Cube.quot`, `sQuot`). The rule asks for `0 <= x`, because `/` rounds toward zero. `quot_value` compares it with the
+  canonical `tdiv` and `tmod`. The result is checked for its width like any other.
+- `Hint.quots` lists the forms that get such a cell in the source state. `Hint.room` adds the cells and their facts, and
+  `room_sat` shows that every state of the hint has them, so this assumes nothing.
+- The quotient of a form that differs from the listed one may be the same cell or one more. The facts decide
+  which, and otherwise the writer splits. So the parity of `white - 2` follows from that of `white`.
+- A divisor that is zero, negative or unknown, and a dividend that can be negative, have no rule. They are evaluated on
+  known values only. There a zero faults, and for the least number and -1 `rem` faults and `intRem` gives 0.
+- An element at an unknown place (`sPlace`) asks for `0 <= i`, then `i <= 0`, `i <= 1` and so on. An index below zero or
+  past the end is a fault, as in `interp`.
+- A quantifier over `a..=b` with unknown ends (`sOver`, `sSpan`) goes through the integers from the least `a` to the greatest
+  `b`, at most 64. Whether an integer is in the range matters only where the body would end the quantifier.
+  `span_agrees` compares this with the list that `rangeSet` makes.
+
+## Sets by kinds of element
+
+`cover` (`SymCover`) follows an expression that builds a set, such as the recursive `sorted_seqs`, and lists its kinds of
+element: terms over cells of their own, with domains and linear facts. The 1,286 sorted sequences up to length 8 are
+8 kinds, one for each length, and with the value they give 6,430 starts that nothing lists.
+
+- `cover_sound`: at this fuel the evaluation gives a list, every element is of one of the kinds, and the elements in `has`
+  are there. A kind may allow more than the set has, which makes a proof harder and not wrong.
+- `tidy` renames the cells of a kind and drops facts, so that the same kind found twice counts once. It checks its result by
+  `Cube.seats` and `Cube.fits`.
+- `Cert.cover` has one certificate for each kind. The checker computes the kinds itself, so one that is left out is
+  refused. It works only where there are no cells yet, which is so in `init`.
+- `Pick.member` names one of the elements in `has`. That is how the path to a start goes through such a set.
+
+## Step properties
+
+A row with the option `edges=N` claims the `step_properties` at entry N of the model, by
+`StepStatementV11.Claim`. The row does not list the setting as left out.
+
+- `SafeS` asks that every raw step from a state within the constraints satisfies the properties or changes
+  nothing. That includes a step to a state that a constraint excludes.
+- `edgeCheck` follows `next` a second time from the state of the invariant, as the action `paired`, which returns
+  each successor with its source. The certificates for the starts and the steps stay as they were. For a pair
+  there are two reasons: `Keep.same`, both states are equal, or `Keep.all`, one `Total` for each property.
+- The loader links the properties into a table of its own, with other places for the functions. `AroundS` says
+  that the source gives this table, this listing and these places, for any run of `init`.
+- `readS` also runs `init` on that table, and fails if it faults. So `Sym.safeS` needs a `startCheck` for the
+  table too. Its hint is `anything`, which allows every state.
+- Neither set of starts is listed. `readS_of`, `StepContext.judge_starts` and `StepContext.holds_within` of
+  `v11/` carry the result over to the context with the real starts.
+
+`just edges` has the controls. It breaks the properties or a step of `coffee_can::thousand_beans` in four ways, and for
+each the kernel proves that no certificate passes for that hint (`never`). It also runs small models
+of `v11/controls/step_props.spock` against what the Rust engine reports.
+
+## Step constraints
+
+A landing under `step_constraints` is judged as a pair, the source and the successor, in the order of `Context.lets`:
+the state constraints on the successor first, then the step constraints one after the other.
+
+- `Landing.cross` keeps the pair: every constraint gives `true`, and the successor is in the invariant.
+- `Landing.bar` leaves it out: the constraints before one give `true` and that one gives `false`. A later one is not
+  evaluated, so its fault does not count. The successor still owes its range and the invariants of the model.
+- A constraint that faults or has no result is neither, so the proof fails.
+- A start has no step, so only the state constraints judge it. `begun` still needs a start that they admit.
+- Deadlock is about the raw successors, before any constraint.
+
+`just constraints` proves small models here and again by their state sets, as the same statement, and compares the refused
+ones with the search. They have a state that is reached by an admitted step and by one that is not, a filter that
+hides the fault of the next, and a fault and a gap. `controls/tcp_opens.spock` is a small model with
+`State::single_active_open` of `tcp::two_peers`. That model itself has no proof here.
+
+## Refinements
+
+A row with the option `maps=N` claims the `refines` at entry N. The route is `.finite`, which selects the requests that
+the statement can judge. With `placed .states` they would count as not asked.
+
+- `AroundR` says what the source gives without its starts: which requests stand, and for each its map, its linked table and
+  the `init` and `next` of the spec. `boundR` adds the binding of the model and gives `BoundR`. No start is evaluated.
+- An `Image` is a term with cells for the abstract state. `MapCheck.answers` shows that `init` and `next` of the spec
+  have a result for each of its instances, so also for an abstract state that no source state maps to.
+- `MapCheck.looks`: the map has a value of that form at every state within the constraints. `opens`: the image of every raw
+  start is a start of the spec. `moves`: for every raw successor, also one that a constraint leaves out, both images are
+  equal or the spec has that step.
+- Each request has its own certificate, table and image. A map on one table proves nothing for another.
+- `none_open` in the generated proof shows that no request is left, and the claim then says `[]` for them.
+
+The writer restarts a case when the two images have no step between them, with the source cells that decided it split.
+`just refines` has the controls. `controls/ring.spock` has 192 starts and a map to a spec with several, like
+`ewd998`, and its proof names none of them. A broken map, gate or start has a theorem that no certificate passes for
+that hint and image, or is refused by the writer. A proof about another map, table, start or order of requests does not compile.
+
+## Hints
+
+A row of `targets.tsv` names the entry, text of this lane that is added to it (`models/`), the model, what the
+claim leaves out, the constraints, the number of states where an engine counted them, and a model of
+`hints/` whose invariants are the hint. The graph that a claim is about comes from the entry and `models/` only.
+
+A hint costs least when it is a conjunction of small clauses, because a case then cites one of them. In
+`ewd998` Safra's invariant is one clause for each place of the token. That took `small` from 506 CPU
+seconds to 64. `pin=N` lets the writer take a cell value by value, up to N of them, where an operator has no rule. Other options (`edges` and `maps` are above): `span` is the longest range whose values are listed, and `piece` the weight of one
+theorem. `each` is the least number of theorems in a process: neighbours share one while their parts of the
+certificate have at most `GROUP` nodes together, and a group that reaches the memory limit is checked again piece by piece. `cap` is the most values that a cell lists: a set with
+more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
+may add, and 0 without it. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
+clause of an invariant of the model is tried in up to N cases, and the writer first asks what the hypotheses
+answer, which makes the answers facts. `sets=1` follows the starts by kinds of element.
+
+A file in `templates/` has predicates and no model. Its first line names them, and a row asks for them with
+`::template`. `prove.py` then makes the hint model from the model of the row, so another target of the same
+shape needs a row and nothing else. `two_phase_commit` serves all four models of `voucher_transaction`.
+Its predicates never say that the vouchers have changed after a commit, because in `transfer` BEFORE and
+AFTER are the same and `before()` still holds.
+
+## When a proof fails
+
+The model is `open`. The writer leaves `cert.json.failure`: the phase (`start`, `step`, or `own` for the
+source state, `table` or `edges` for the step properties, `image`, `seen`, `opened` or `moved` for a refinement), the choices that lead to the first branch it could not close, the predicate that is lost,
+and what is known there. If a short search finds one, it adds a counterexample to induction (CTI): a state that
+the hint allows and a step from it that leaves the hint, computed by the canonical evaluator.
+
+**A CTI never refutes a model.** Nobody has shown that its state is reachable. It says that the hint is not
+inductive. Only a trace from a start that is replayed refutes a model, and nothing here looks for one.
+`just diagnose` has the controls: for two safe models the kernel proves that the state of the CTI is outside the
+full invariant.
+
+## Receipts
+
+`prove.py` does not check a piece again while nothing that it depends on has changed. A receipt is the `.olean` of a
+module in the shared cache. Its key has the text of the module, the flags, the whole toolchain, the files that it reads
+and the keys of its imports, down to the sources of the checker. Lean runs in a directory with only those files, so an
+input that the key leaves out is an error. The certificate is searched for, `Data` is compiled and the audit runs every time.
+
+A receipt is worth what its writer is worth, because Lean does not check an imported `.olean` again. So reuse is
+feedback and **no evidence for a merge**. `RECEIPTS` says whether `just build` and the `prove` recipes reuse:
+`lane`, the default outside CI, takes any receipt that is intact and writes new ones. `off`, the default in CI,
+reads and writes none.
+
+`cpu_s` and `peak_mb` in `results.tsv` are what the proof cost when its pieces were checked. A group that reached the
+memory limit adds its time and not its peak. `receipts.tsv` beside a proof
+says which pieces this run checked, and the last line of the output what it spent. `just receipts` has the controls.
+
+## What the claims say
+
+- `acp_sb`: Projected, and thin. The models have no invariants, so the claim is that no reachable state faults.
+  The temporal properties are left out.
+- `ewd998`: Projected, within the state constraint. Liveness and the refinement are left out or pending. The 219
+  million states of `four` are the figure in the notes of the spec, not a count of ours. Nobody counted those of `five`.
+- `chameneos`, `simple_regular`, `bakery`: Full.
+- `voucher_transaction`: all four are Full. `issue` includes its refinement of `voucher_life_cycle` by `as_life_cycle`.
+- `nbacc_ray97::two`: Full. The model has no invariants and does not select `validity`, so the claim is that
+  no reachable state faults or deadlocks.
+- `fifo::three_messages`: Full, within the constraint on the length of the queue. The model has no invariant
+  about the order of the messages, so the claim does not say that the queue is first in, first out.
+- `coffee_can`: Projected. The two step properties are covered: each step takes a bean out or changes nothing,
+  and the number of white beans keeps its parity. Fairness and the temporal properties are left out, so nothing
+  is said about termination. Every state of the model is a start.
+- `barriers::six`: Full. Deadlock is checked, so the claim includes that some process can always move. It also includes the
+  refinement of `barrier` by `as_barrier`.
+- `readers_writers::three`: Projected. Fairness and liveness are left out, so nothing is said about whether a
+  request is ever served. Neither `safety` nor the claim says that the queue is bounded. The hint does, by
+  `once`: no request waits twice.
+- `binary_search::five_values`: Projected. `result_correct`, `type_ok` and `inv` hold for every sorted sequence of 1 to 8 values
+  from 1 to 5. Fairness and `termination` are left out, so nothing is said about whether the search ends.
+- `stock_ledger::large` and `simple::eight` are not in the corpus. Their models are in `models/`.
+
+## Open
+
+`open.tsv` has two models that are not in `targets.tsv`. The limit for a target is 30 CPU minutes, which no code checks.
+For one process the code enforces 8,000 MB, as Lean's `-M` and in the summary of a hosted run, and 1,800 s of wall
+time.
+
+| Model | What is known |
+|---|---|
+| `boulanger::three_procs` | No certificate. The writer finds the one for the starts in 2 s and then reaches its limit of 1,800 s in the steps, so the first open obligation is `stepCheck`. An earlier version of this page said that the search took 290 s and that a sample projected 1,738 CPU s. The writer of that commit (`d5fcf8d68`) did not end within 15 CPU minutes on the same input either, so do not count on those figures |
+| `ewd998::six` | Proved and audited within its constraint. At `piece=1500` two hosted runs took 1,761.7 and 1,675.7 CPU s, only 38 and 124 under the limit, with a peak of 4,886 MB for one process (runs 51728775187 and 51730904615; [`cost/`](cost/README.md)). The runners had different CPUs. It has no row in `results.tsv` |
+
+## Limits
+
+- A refinement is about steps. Fairness, temporal properties and rankings have no symbolic proof here.
+- An operator without a rule of its own is evaluated only on known arguments, or on the values of a cell with
+  `pin`. Elsewhere `sev` asks
+  for a split or is stuck, and then the proof fails.
+- The checks are sound and not complete. A control that ends in `false` shows that this certificate
+  is refused, not that no other one exists.
+
+## Hosted runs
+
+Run proofs and controls on GitHub's runners, not on a developer machine. Push the branch, then
+
+```
+just hosted <branch> "<items>" [full-sha]
+```
+
+An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
+`constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md)), `mutants:file::model`, `all` (every target) or `suites` (every suite). With a
+SHA the run fails unless that commit is the head of the branch. The workflow is `.github/workflows/f0-proofs.yml`.
+It is not part of Gate and blocks no merge. A push to `main` that changes the proofs or what they build from runs
+`all suites`. Start one large run at a time: a dispatched run holds up to 30 of the account's
+concurrent jobs, and a push run up to 8.
+
+The run's summary holds each target to `results.tsv` and fails on a different claim, a missing result or a process
+of 8,000 MB. A run does not change `results.tsv`. Artifacts: `f0-summary` (the table and the joined results) and
+one `f0-result-<file>_<model>` or `f0-result-<suite>` with the logs, `stages.tsv`, the audit output
+(`ProofAudit.log`), the commit and the runner. CPU seconds are those of hosted threads and are not comparable with
+a run on another machine.
+
+A heavy target is cut into jobs (`hosted.py`), with about the same weight of the certificate in each share. Its
+assembly imports the `.olean` files of the other jobs of the same run, which Lean does not check again. If a group
+reaches the memory limit in its job, that job checks its pieces alone and the assembly takes those. Hosted runs use no receipts.
+
+One Lean process may use 8,000 MB. Of the processes that one script starts, only as many run at once as fit in the
+memory of the machine at that cap (`slots.py`), whatever `JOBS` says. A runner has 16 GB, so its job checks one at a
+time.
+
+## Commands
+
+`just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges`,
+`just constraints`, `just refines`, `just mutants` and `just prove`. The justfile says what
+each takes. The toy model is
+`controls/relay.spock`, and its certificate `controls/Relay.lean`. The same certificate, up to one
+number, proves the model with a limit of 10 and of 1,000,000.

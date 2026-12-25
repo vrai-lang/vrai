@@ -1,0 +1,54 @@
+// A baton that no runner may hold twice. Each new holder makes the state a renaming of the least one, so
+// a counterexample over representatives has to be renamed step by step to become a trace.
+
+type Runner;
+
+struct State {
+    holder: Option<Runner>,
+    used: Set<Runner>,
+}
+
+impl State {
+    action init() -> State {
+        State { holder: None, used: {} }
+    }
+
+    action pass(self) -> State {
+        any r: Runner {
+            require !(r in self.used);
+            Self { holder: Some(r), used: self.used | {r} }
+        }
+    }
+
+    fn held(self) -> Bool {
+        match self.holder {
+            Some(r) => r in self.used,
+            None => self.used.is_empty(),
+        }
+    }
+
+    fn short(self) -> Bool {
+        self.used.len() < 3
+    }
+}
+
+model relay {
+    type Runner = {ada, bea, cy};
+    init = State::init;
+    next = State::pass;
+    invariants = [State::held];
+    deadlock = false;
+    symmetry = [Runner];
+}
+
+model third_runner {
+    ..relay;
+    invariants = [State::held, State::short];
+    expect = invariant(State::short);
+}
+
+// The last runner has nobody to pass to.
+model last_runner {
+    ..relay;
+    deadlock = true;
+}

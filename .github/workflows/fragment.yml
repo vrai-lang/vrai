@@ -1,8 +1,9 @@
-# No paths or tree memo. Rust alone can change the source graph
-# consumed by the experimental Lean harness.
+# The complete build uses the same file set as the queue input comparison.
 name: experimental-fragment
 on:
-  # By hand for debugging. Gate calls it for pull requests and the merge queue.
+  # Nightly on main, by hand for debugging, and from Gate for pushes to main.
+  schedule:
+    - cron: "0 8 * * *"
   workflow_dispatch:
   workflow_call:
     secrets:
@@ -41,7 +42,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
       options: --memory=12g --memory-swap=12g
     env:
-      SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+      SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch","schedule"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
       GIT_NO_REPLACE_OBJECTS: "1"
       LEAN_NUM_THREADS: "2"
       CARGO_BUILD_JOBS: "2"
@@ -88,15 +89,18 @@ jobs:
               mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
             fi
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ env.SOURCE }}
           persist-credentials: false
 
+      - name: Prepare fragment inputs
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 -I ci/fragment_inputs.py prepare
       - name: Check complete experimental fragment
         id: complete
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "$SOURCE"
           cmp formal/Pipeline/lean-toolchain /opt/fragment/lean-toolchain
           just fragment-ci

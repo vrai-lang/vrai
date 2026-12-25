@@ -1,0 +1,33 @@
+# Join the ledgers of v11/, v11_cert/, v11_sym/, v11_load/ and cli/ into coverage.tsv.
+write:
+    python3 -B merge.py write
+
+# coverage.tsv is up to date and the lanes do not contradict each other.
+check:
+    python3 -B merge.py check
+
+# Run the CLI's 294 identities on GitHub's runners, for the head of a pushed branch, and compare them with
+# coverage.tsv. `models` are file::model names, for a trial.
+hosted ref *models:
+    gh workflow run f0-proofs.yml --ref {{quote(ref)}} -f run={{quote(trim("baseline " + models))}}
+
+# The steps of .github/workflows/f0-baseline.yml.
+hosted-test:
+    python3 -B -m unittest -v test_hosted
+
+# Prints the shards for the items in the environment variable RUN.
+hosted-plan:
+    python3 -B hosted.py plan
+
+hosted-cap dir:
+    python3 -B hosted.py cap "{{dir}}"
+
+hosted-library home:
+    python3 -B hosted.py library "{{home}}"
+
+hosted-shard binary home out index:
+    python3 -B hosted.py shard "{{binary}}" "{{home}}" "{{out}}" "{{index}}"
+
+# Compare the artifacts of the shards under `found` with coverage.tsv.
+hosted-summary found out:
+    python3 -B hosted.py summary "{{found}}" "{{out}}"

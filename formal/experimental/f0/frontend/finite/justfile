@@ -1,0 +1,77 @@
+# Absolute paths to a fresh directory, stock Lean and surface_ast_dump.
+build out lean:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    mkdir "$d"
+    mkdir -p "$d"/{src,lib}/Surface
+    cp ../../../../Surface/Surface/{Syntax,Json}.lean "$d/src/Surface/"
+    cp ../../../scope/ScopeIdentity.lean ../../../semantics/Sem{Observation,Value,Frame,Eval,System,Check,Quote}.lean ../../../f0029/B0V1Inventory.lean "$d/src/"
+    cp ../../F0{Graph,Input}.lean ../modules/Module{Scope,Walk,Resolve}.lean ../models/ModelCompose.lean ../admission/{Frontend,Admission,Projection,Compatibility}.lean ../census/integrated/Integrated.lean ../semantics/*.lean *.lean "$d/src/"
+    cd "$d/src"
+    export LEAN_PATH="$d/lib"
+    for m in Surface/{Syntax,Json} ScopeIdentity Sem{Observation,Value,Frame,Eval,System,Check,Quote} B0V1Inventory F0{Graph,Input} Frontend Admission Projection Compatibility ModuleScope ModuleWalk ModuleResolve ModelCompose Integrated SemEvalMatch SemSystemV2 FiniteCheck FiniteSearch MatchControls MatchAudit; do
+        echo "$m"
+        "{{lean}}" -j1 -s65536 -M4096 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/${m##*/}.log"
+    done
+
+census out lean dump: (build out lean)
+    python3 -B run.py "{{out}}" "{{lean}}" "{{dump}}"
+
+# Keep the Wave 3 build/import graph intact for canonical regression.
+phase-a out lean dump: (build out lean)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    cp ../loading/Loading{Plan,Frame,Bounds,Start}.lean "$d/src/"
+    (
+        cd "$d/src"
+        export LEAN_PATH="$d/lib"
+        for m in Loading{Plan,Frame,Bounds,Start} Expanded{Match,System,Check,Search,Controls,Audit}; do
+            "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/$m.log"
+        done
+    )
+    python3 -B phase_a.py "$d" "{{lean}}" "{{dump}}"
+
+canonical-base out lean: (build out lean)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    cp ../loading/Loading{Plan,Frame,Bounds,Start}.lean ../canonical/Canonical{,Engines,Quote}.lean "$d/src/"
+    cd "$d/src"
+    export LEAN_PATH="$d/lib"
+    for m in Loading{Plan,Frame,Bounds,Start} Expanded{Match,System} CanonicalEval Canonical{,Engines,Quote} ExpandedCheck; do
+        "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/$m.log"
+    done
+
+bound-modules out lean: (canonical-base out lean)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    (
+        cd "$d/src"
+        export LEAN_PATH="$d/lib"
+        for m in Bound{Check,Data,Search,Audit}; do
+            "{{lean}}" -j1 -M4096 -s65536 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean" | tee "$d/$m.log"
+        done
+    )
+
+canonical out lean dump: (bound-modules out lean)
+    python3 -B canonical_finite.py "{{out}}" "{{lean}}" "{{dump}}"
+
+# Separate from the 47-case Wave 5 application cohort.
+coverage out lean dump: (bound-modules out lean)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    d={{quote(out)}}
+    cp ../loading/FiniteSets.lean "$d/src/"
+    (
+        cd "$d/src"
+        export LEAN_PATH="$d/lib"
+        for m in BoundIndex Chunks BoundLimits FiniteSets SetCases PatternBoundary PatternCases ReceiverCases; do
+            "{{lean}}" -j1 -s65536 -M4096 -DwarningAsError=true -o "$d/lib/$m.olean" "$m.lean"
+        done
+    )
+    python3 -B limits.py "$d" "{{lean}}" "{{dump}}"
+    python3 -B boundary_cases.py "$d" "{{lean}}" "{{dump}}"
+    python3 -B expand.py "$d" "{{lean}}" "{{dump}}"

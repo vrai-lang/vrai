@@ -1,7 +1,8 @@
 # Pull requests into main, merge groups and pushes to main run this workflow. Its last job,
 # `required`, is the one status check the main ruleset requires. It calls each suite as a
 # reusable workflow when the change touches the suite's paths (listed here, the suites' only
-# copy). The experimental fragment always needs a successful run at the exact head.
+# copy). The cold `fragment` build runs on every push to main whose inputs
+# (ci/fragment_inputs.py) have not already passed it, and nightly regardless.
 # Other suites may skip for paths or memo hits. A failed suite always blocks
 # the merge. A change to this file runs every suite except the formal-only freeze.
 #
@@ -50,15 +51,19 @@ jobs:
       actions: read
     outputs:
       diffo: ${{ steps.filter.outputs.diffo }}
+      fragment-hit: ${{ steps.fragment-memo.outputs.fragment-hit }}
+      fragment-key: ${{ steps.fragment-memo.outputs.fragment-key }}
       discipline: ${{ steps.filter.outputs.discipline }}
-      invocation-cover: ${{ steps.filter.outputs.invocation-cover }}
+      invocation-cover: ${{ steps.pathspecs.outputs.invocation-cover }}
       lean: ${{ steps.filter.outputs.lean }}
       lean-queue: ${{ steps.filter.outputs.lean-queue }}
+      lean-queue-hit: ${{ steps.memo.outputs.lean-queue-hit }}
+      lean-queue-key: ${{ steps.memo.outputs.lean-queue-key }}
       parser-roundtrip: ${{ steps.filter.outputs.parser-roundtrip }}
       review: ${{ steps.filter.outputs.review }}
       spec-freeze: ${{ steps.freeze.outputs.changed }}
       spock: ${{ steps.filter.outputs.spock }}
-      spock-perf: ${{ steps.filter.outputs.spock-perf }}
+      spock-perf: ${{ steps.pathspecs.outputs.spock-perf }}
       spockir: ${{ steps.filter.outputs.spockir }}
       surface: ${{ steps.filter.outputs.surface }}
       tlc-certificates: ${{ steps.filter.outputs.tlc-certificates }}
@@ -68,8 +73,12 @@ jobs:
       diffo-key: ${{ steps.memo.outputs.diffo-key }}
       discipline-hit: ${{ steps.memo.outputs.discipline-hit }}
       discipline-key: ${{ steps.memo.outputs.discipline-key }}
+      lean-hit: ${{ steps.memo.outputs.lean-hit }}
+      lean-key: ${{ steps.memo.outputs.lean-key }}
       parser-roundtrip-hit: ${{ steps.memo.outputs.parser-roundtrip-hit }}
       parser-roundtrip-key: ${{ steps.memo.outputs.parser-roundtrip-key }}
+      review-hit: ${{ steps.memo.outputs.review-hit }}
+      review-key: ${{ steps.memo.outputs.review-key }}
       spock-hit: ${{ steps.memo.outputs.spock-hit }}
       spock-key: ${{ steps.memo.outputs.spock-key }}
       spockir-hit: ${{ steps.memo.outputs.spockir-hit }}
@@ -120,7 +129,7 @@ jobs:
               mask "${CCACHE_REMOTE_STORAGE%%|*}|bearer-token=$JOG_TOKEN"
             fi
           fi
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -151,17 +160,99 @@ jobs:
             test "$?" -eq 1
             echo 'changed=true' >> "$GITHUB_OUTPUT"
           fi
+      # dorny/paths-filter ORs patterns (predicate-quantifier: some), so `!` exclusions
+      # cannot be expressed there. Compute suites with exclusions via git pathspecs.
+      - name: Compare suites with git pathspec exclusions
+        id: pathspecs
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          SOURCE: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          start="$BASE"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            start=$(git merge-base --all "$BASE" "$SOURCE")
+            [[ "$start" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          check_suite() {
+            local name="$1"
+            shift
+            if [[ ! "$start" =~ ^[0-9a-f]{40}$ ]] || [[ "$start" == "0000000000000000000000000000000000000000" ]]; then
+              echo "${name}=true" >> "$GITHUB_OUTPUT"
+              return
+            fi
+            if git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$start" "$SOURCE" -- "$@"; then
+              echo "${name}=false" >> "$GITHUB_OUTPUT"
+            else
+              test "$?" -eq 1
+              echo "${name}=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          check_suite invocation-cover \
+            formal/Certificate273 \
+            formal/experimental \
+            ':(exclude)formal/experimental/f0' \
+            spock \
+            ':(exclude)spock/crates/spock/src/source_certificate.rs' \
+            ':(exclude)spock/crates/spock_wasm/src' \
+            ':(exclude)spock/crates/spock_oracle/src' \
+            ':(exclude)spock/crates/tear_spock/src' \
+            ':(exclude)spock/editors' \
+            ':(exclude)spock/bench/perf' \
+            ':(exclude)spock/plugins' \
+            spock.toml \
+            .cargo/config.toml \
+            .cargo/config \
+            formal/Pipeline \
+            formal/Cert \
+            formal/SpockIR \
+            formal/Composed \
+            formal/TypedTLA \
+            formal/Surface \
+            ci/experimental/invocation \
+            .github/actions/lean \
+            .github/actions/forge \
+            .github/actions/forge-save \
+            .github/workflows/invocation-cover.yml \
+            .github/workflows/gate.yml
+          check_suite spock-perf \
+            spock/crates \
+            ':(exclude,glob)spock/crates/*/tests/**' \
+            ':(exclude)spock/crates/spock/src/source_certificate.rs' \
+            ':(exclude)spock/crates/spock/src/certified_strict.rs' \
+            ':(exclude)spock/crates/spock/src/certified_strict' \
+            ':(exclude)spock/crates/spock/src/certified_run.py' \
+            ':(exclude)spock/crates/spock_wasm' \
+            ':(exclude)spock/crates/spock_oracle' \
+            ':(exclude)spock/crates/tear_spock' \
+            spock/Cargo.toml \
+            spock/Cargo.lock \
+            spock/specs \
+            spock/bench/perf \
+            research/upstream-parity/exact.spock \
+            spock.toml \
+            .cargo/config.toml \
+            .cargo/config \
+            .github/workflows/spock-perf.yml \
+            .github/workflows/gate.yml
       - name: suites whose inputs already passed (ci/memo.py)
         id: memo
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite parser-roundtrip --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts --filters .github/workflows/gate.yml
+        run: python3 ci/memo.py lookup --suite diffo --suite discipline --suite lean --suite lean-queue --suite parser-roundtrip --suite review --suite spock --suite spockir --suite surface --suite tlc-certificates --suite tree-sitter --suite verdicts --filters .github/workflows/gate.yml
+      # Only pushes to main run the fragment build, so only they look it up.
+      - name: fragment inputs already passed (ci/memo.py)
+        id: fragment-memo
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/memo.py lookup --suite fragment
       - name: Check suite input filters
         run: python3 ci/filters_check.py
-      - uses: extractions/setup-just@v3
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
       - name: Run CI regression tests
         run: python3 -m unittest discover -s ci -p 'test_*.py'
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: filter
         with:
           # Compare the entire queue group, including earlier PRs in it.
@@ -177,6 +268,8 @@ jobs:
               - "ci/diffo/**"
               - ".github/workflows/diffo.yml"
               - ".github/actions/spock-bins/**"
+              - ".github/actions/forge/**"
+              - ".github/actions/forge-save/**"
               - "spock.toml"
               - ".cargo/config.toml"
               - ".cargo/config"
@@ -193,20 +286,6 @@ jobs:
               - ".github/actions/lean/**"
               - "formal/TypedTLA/**"
               - ".github/workflows/gate.yml"
-            invocation-cover:
-              - "formal/Certificate273/**"
-              - "formal/experimental/**"
-              - "spock/**"
-              - "formal/Pipeline/**"
-              - "formal/Cert/**"
-              - "formal/SpockIR/**"
-              - "formal/Composed/**"
-              - "formal/TypedTLA/**"
-              - "formal/Surface/**"
-              - "ci/experimental/invocation/**"
-              - ".github/actions/lean/**"
-              - ".github/workflows/invocation-cover.yml"
-              - ".github/workflows/gate.yml"
             lean:
               - "formal/Composed/**"
               - "formal/TypedTLA/**"
@@ -215,7 +294,8 @@ jobs:
               - ".github/workflows/lean.yml"
               - ".github/actions/lean/**"
               - ".github/workflows/gate.yml"
-            # The trimmed formal/Pipeline build in the merge queue. The Lean build reads only
+            # The trimmed formal/Pipeline build on pushes to main and in merge groups. Pushes
+            # skip it only on a memo hit, keyed on these files. The Lean build reads only
             # formal/ (sources, lakefiles, lean-toolchain, the checked-in generated modules);
             # no file outside formal/ is an input of `lake build`.
             lean-queue:
@@ -251,21 +331,15 @@ jobs:
               - "ci/range/**"
               - "ci/vacuous/**"
               - "ci/determinism.py"
+              - "ci/rust_test_select.py"
               - ".github/workflows/spock.yml"
               - ".github/actions/spock-bins/**"
+              - ".github/actions/forge/**"
+              - ".github/actions/forge-save/**"
               - ".github/actions/proof-z3/**"
               - "spock.toml"
               - ".cargo/config.toml"
               - ".cargo/config"
-              - ".github/workflows/gate.yml"
-            spock-perf:
-              - "spock/crates/**"
-              - "spock/Cargo.toml"
-              - "spock/Cargo.lock"
-              - "spock/specs/**"
-              - "spock/bench/perf/**"
-              - "research/upstream-parity/exact.spock"
-              - ".github/workflows/spock-perf.yml"
               - ".github/workflows/gate.yml"
             spockir:
               - "formal/SpockIR/**"
@@ -276,6 +350,8 @@ jobs:
               - "ci/**"
               - ".github/workflows/spockir.yml"
               - ".github/actions/spock-bins/**"
+              - ".github/actions/forge/**"
+              - ".github/actions/forge-save/**"
               - "spock.toml"
               - ".cargo/config.toml"
               - ".cargo/config"
@@ -292,6 +368,8 @@ jobs:
               - "tools/surface/**"
               - ".github/workflows/surface.yml"
               - ".github/actions/spock-bins/**"
+              - ".github/actions/forge/**"
+              - ".github/actions/forge-save/**"
               - "spock.toml"
               - ".cargo/config.toml"
               - ".cargo/config"
@@ -305,6 +383,8 @@ jobs:
               - "ci/live_weak.spock.tail"
               - ".github/workflows/tlc-certificates.yml"
               - ".github/actions/spock-bins/**"
+              - ".github/actions/forge/**"
+              - ".github/actions/forge-save/**"
               - "spock.toml"
               - ".cargo/config.toml"
               - ".cargo/config"
@@ -340,10 +420,13 @@ jobs:
               - "ci/verdicts_quick.txt"
               - "ci/fuzz/**"
               - "formal/experimental/independence/**"
+              - "formal/experimental/f0029/**"
               - "justfile"
               - ".github/actions/specialization/**"
               - ".github/workflows/verdicts.yml"
               - ".github/actions/spock-bins/**"
+              - ".github/actions/forge/**"
+              - ".github/actions/forge-save/**"
               - "spock.toml"
               - ".cargo/config.toml"
               - ".cargo/config"
@@ -365,7 +448,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - *mask-cache
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/spock-bins
 
   diffo:
@@ -397,17 +480,23 @@ jobs:
 
   lean:
     needs: changes
-    if: needs.changes.outputs.lean == 'true'
+    if: needs.changes.outputs.lean == 'true' && needs.changes.outputs.lean-hit != 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/lean.yml
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
-  # The queue's own build of formal/Pipeline, without the nightly-only proofs (see
-  # .github/actions/pipeline-build). A pull request's lane already ran lean-full.yml.
+  # The build of formal/Pipeline without the nightly-only proofs (see
+  # .github/actions/pipeline-build), on every push to main and in merge groups, never on pull
+  # requests. A push ignores the paths filter, which only sees that push's own diff: it skips
+  # only when these exact inputs already passed. So once main fails here, each later push fails
+  # too until the inputs are fixed, rather than turning green by not touching formal/.
   lean-queue:
     needs: changes
-    if: github.event_name == 'merge_group' && needs.changes.outputs.lean-queue == 'true'
+    if: >-
+      (github.event_name == 'push' ||
+      (github.event_name == 'merge_group' && needs.changes.outputs.lean-queue == 'true')) &&
+      needs.changes.outputs.lean-queue-hit != 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/lean-queue.yml
     secrets:
@@ -423,7 +512,7 @@ jobs:
 
   review:
     needs: changes
-    if: needs.changes.outputs.review == 'true'
+    if: needs.changes.outputs.review == 'true' && needs.changes.outputs.review-hit != 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/review.yml
     secrets:
@@ -439,17 +528,32 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
+  spock-rust-tests:
+    needs: changes
+    if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
+    permissions: *scan-permissions
+    uses: ./.github/workflows/spock.yml
+    with:
+      mode: rust-tests
+    secrets:
+      JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
+
   spock:
     needs: [changes, spock-bins]
     if: needs.changes.outputs.spock == 'true' && needs.changes.outputs.spock-hit != 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/spock.yml
+    with:
+      mode: bins
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
+  # Heavy 14-model benchmark (sharded 2x7): runs on pushes to main when spock-perf
+  # inputs changed (plus nightly.yml and workflow_dispatch), keeping merge_group fast.
+  # Decoupled from spock-bins so upstream and head build immediately in parallel.
   spock-perf:
     needs: changes
-    if: needs.changes.outputs.spock-perf == 'true'
+    if: github.event_name == 'push' && needs.changes.outputs.spock-perf == 'true'
     permissions: *scan-permissions
     uses: ./.github/workflows/spock-perf.yml
     secrets:
@@ -496,9 +600,14 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
-  # A push result can be superseded while the other suites run. Every PR,
-  # including same-repository lanes, builds its exact head within this Gate.
+  # Cold experimental fragment build: on pushes to main, never on pull requests or merge groups,
+  # which avoids 18-21m cold Lean builds there. It is skipped only when the inputs that
+  # ci/fragment_inputs.py defines (not a path filter) already passed it on main. A failed or
+  # cancelled build records nothing, so later pushes keep building. The nightly schedule and
+  # workflow_dispatch in fragment.yml always build.
   fragment:
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.fragment-hit != 'true'
     # The scan reads job logs and the build pulls the pinned GHCR image.
     permissions:
       contents: read
@@ -510,25 +619,38 @@ jobs:
 
   required:
     if: always()
-    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
+    permissions:
+      contents: read
+      actions: read
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
-      - name: fragment passed at this head and every other suite passed or was skipped
+      - name: Verify exact or memoized fragment build on main pushes and all suite results
         env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_NO_REPLACE_OBJECTS: "1"
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.merge_group.base_sha }}
           EXPECTED: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) && github.sha || github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
+          set -eo pipefail
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$NEEDS" | jq -e --arg head "$EXPECTED" --arg event "$EVENT" '
             ($head | test("^[0-9a-f]{40}$")) and
-            .fragment.result == "success" and .fragment.outputs.checked == $head and
+            (($event != "push" and (.fragment.result == "skipped" or (.fragment.result == "success" and .fragment.outputs.checked == $head))) or
+              (.fragment.result == "success" and .fragment.outputs.checked == $head) or
+              ($event == "push" and .changes.outputs["fragment-hit"] == "true" and .fragment.result == "skipped")) and
             (.changes.outputs["invocation-cover"] != "true" or
               .["invocation-cover"].result == "success") and
             .changes.result == "success" and
             ($event != "merge_group" or .changes.outputs["lean-queue"] != "true" or
+              .changes.outputs["lean-queue-hit"] == "true" or .["lean-queue"].result == "success") and
+            ($event != "push" or .changes.outputs["lean-queue-hit"] == "true" or
               .["lean-queue"].result == "success") and
+            ($event != "push" or .changes.outputs["spock-perf"] != "true" or
+              .["spock-perf"].result == "success") and
             (.changes.outputs["spec-freeze"] == "false" or
               (.changes.outputs["spec-freeze"] == "true" and .["spec-freeze"].result == "success")) and
             all(.[]; .result == "success" or .result == "skipped")
@@ -538,61 +660,85 @@ jobs:
   # (ci/memo.py). Not a need of `required`: a failed upload costs a rerun, never a merge.
   remember:
     if: always() && needs.changes.result == 'success'
-    needs: [changes, diffo, discipline, parser-roundtrip, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
+    needs: [changes, diffo, discipline, fragment, lean, lean-queue, parser-roundtrip, review, spock-rust-tests, spock, spockir, surface, tlc-certificates, tree-sitter, verdicts]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
       - run: echo "${{ github.repository }} run ${{ github.run_id }} ${{ github.sha }}" > memo.txt
       - if: needs.diffo.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-diffo-${{ needs.changes.outputs.diffo-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.discipline.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-discipline-${{ needs.changes.outputs.discipline-key }}
           path: memo.txt
           retention-days: 90
+      - if: needs.fragment.result == 'success' && needs.fragment.outputs.checked == github.sha
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: memo-fragment-${{ needs.changes.outputs.fragment-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.lean.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: memo-lean-${{ needs.changes.outputs.lean-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: needs.lean-queue.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: memo-lean-queue-${{ needs.changes.outputs.lean-queue-key }}
+          path: memo.txt
+          retention-days: 90
       - if: needs.parser-roundtrip.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-parser-roundtrip-${{ needs.changes.outputs.parser-roundtrip-key }}
           path: memo.txt
           retention-days: 90
-      - if: needs.spock.result == 'success'
-        uses: actions/upload-artifact@v4
+      - if: needs.review.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: memo-review-${{ needs.changes.outputs.review-key }}
+          path: memo.txt
+          retention-days: 90
+      - if: github.event_name != 'pull_request' && needs.spock.result == 'success' && needs.spock-rust-tests.result == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-spock-${{ needs.changes.outputs.spock-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.spockir.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-spockir-${{ needs.changes.outputs.spockir-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.surface.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-surface-${{ needs.changes.outputs.surface-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.tlc-certificates.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-tlc-certificates-${{ needs.changes.outputs.tlc-certificates-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.tree-sitter.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-tree-sitter-${{ needs.changes.outputs.tree-sitter-key }}
           path: memo.txt
           retention-days: 90
       - if: needs.verdicts.result == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memo-verdicts-${{ needs.changes.outputs.verdicts-key }}
           path: memo.txt
@@ -600,7 +746,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
+    needs: [changes, spock-bins, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
     permissions:
       actions: read
       contents: read

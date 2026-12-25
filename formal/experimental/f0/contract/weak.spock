@@ -1,0 +1,18 @@
+// From 0 only 0 and 2 are reachable. The requested bound also admits
+// 1, whose successor 3 would leave the interval.
+struct Cell { x: Int }
+
+impl Cell {
+    action init() -> Cell { Cell { x: 0 } }
+    action next(self) -> Cell {
+        Cell { x: if self.x == 2 { 0 } else { self.x + 2 } }
+    }
+    fn lower(self) -> Bool { self.x >= 0 }
+    fn upper(self) -> Bool { self.x <= 2 }
+}
+
+model weak {
+    init = Cell::init;
+    next = Cell::next;
+    invariants = [Cell::lower, Cell::upper];
+}

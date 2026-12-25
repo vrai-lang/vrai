@@ -10,9 +10,8 @@ import sys
 from tempfile import TemporaryDirectory
 import tomllib
 
-from bundle import ARCHIVE, FEATURE, TARGET, identity, inventory, pack, run_in_image
+from bundle import ARCHIVE, FEATURE, TARGET, digest, identity, inventory, pack, run_in_image
 from provenance import canonical, require, sha
-from rebuild import TOOLS, digest, label
 
 ROOT = Path(__file__).resolve().parents[3]
 DRIVER = Path(__file__).resolve().relative_to(ROOT)
@@ -20,6 +19,8 @@ PIPELINE = ROOT / "formal/Pipeline"
 SPOCK = ROOT / "spock"
 LOCK = SPOCK / "Cargo.lock"
 RUST = "+1.97"  # Alias in the pinned image. Check both tools against the reviewed build.
+# SHA-256 of `rustc +1.97 -Vv` + `cargo +1.97 -V` in the pinned x86_64 fragment-ci image.
+TOOLS = "214a3f43fef38b04b1457031fccda9ac85fd86041ff29978bcc78c0087b1a903"
 
 
 def output(*args: str | Path, cwd: Path = ROOT) -> str:
@@ -65,10 +66,13 @@ def rust(commit: str, tools: Path, control: bool) -> str:
     shutil.copy(target / "release/spock", binary)
     shutil.copy(target / "release/examples/ast_dump", tools / "ast_dump")
     version = tomllib.loads((SPOCK / "Cargo.toml").read_text())["workspace"]["package"]["version"]
-    require(label(target) == commit and output(binary, "--version") == f"spock {version} ({commit})",
+    log, = (target / "release/build").glob("spock-cli-*/output")  # Cargo 1.97 layout.
+    lines = log.read_text().splitlines()
+    prefix = "cargo:rustc-env=SPOCK_COMMIT="
+    require([line for line in lines if line.startswith(prefix)] == [prefix + commit]
+            and output(binary, "--version") == f"spock {version} ({commit})",
             "build.rs or CLI revision mismatch")
-    log, = (target / "release/build").glob("spock-cli-*/output")
-    require(f"cargo:rustc-env=SPOCK_LOCKFILE={LOCK}" in log.read_text().splitlines(),
+    require(f"cargo:rustc-env=SPOCK_LOCKFILE={LOCK}" in lines,
             "build.rs chose a different workspace lockfile")
     with binary.open("rb") as data, mmap.mmap(data.fileno(), 0, access=mmap.ACCESS_READ) as elf:
         for source in (LOCK, SPOCK / "crates/spock/src/certified_run.py"):

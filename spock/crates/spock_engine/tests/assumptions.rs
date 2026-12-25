@@ -1,7 +1,7 @@
 //! A model's assumptions, TLA+'s `ASSUME`: functions of the constants, checked in order
 //! before the initial states.
 
-mod common;
+use crate::common;
 
 use common::{check_both, load};
 use spock_engine::Outcome;

@@ -1,0 +1,334 @@
+// Temporal properties and fairness. V11TemporalControls.lean says what each model means here, and run.py
+// compares that with the Rust engine. 0 is the start, and 3 is done and has no step.
+//
+//   narrow: 0 -> 1, 1 -> 0, 1 -> 3        wide: narrow, 0 -> 2, 2 -> 0        drop: 0 -> 1
+
+use target;
+
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State {
+        State { x: 0 }
+    }
+
+    action narrow(self) -> State {
+        any { self.turn(), self.finish() }
+    }
+
+    action wide(self) -> State {
+        any { self.turn(), self.aside(), self.finish() }
+    }
+
+    action turn(self) -> State {
+        require self.x < 2;
+        State { x: 1 - self.x }
+    }
+
+    action aside(self) -> State {
+        require self.x == 0 || self.x == 2;
+        State { x: 2 - self.x }
+    }
+
+    action finish(self) -> State {
+        require self.x == 1;
+        State { x: 3 }
+    }
+
+    // The same steps as `finish`, and `next` never names it.
+    action finish_too(self) -> State {
+        require self.x == 1;
+        State { x: self.x + 2 }
+    }
+
+    action drop(self) -> State {
+        require self.x == 0;
+        State { x: 1 }
+    }
+
+    // Enabled at 1, and no `next` here gives its result.
+    action jump(self) -> State {
+        require self.x == 1;
+        State { x: 9 }
+    }
+
+    // It gives a state everywhere, and never another one.
+    action stay(self) -> State {
+        self
+    }
+
+    // One branch is `finish`, and the other divides by zero at 1.
+    action finish_or_fault(self) -> State {
+        any {
+            self.finish(),
+            { require self.x == 1; State { x: 1 / (1 - self.x) } },
+        }
+    }
+
+    action to(self, y: Int) -> State {
+        require self.x == 1;
+        State { x: y }
+    }
+
+    fn at_zero(self) -> Bool { self.x == 0 }
+    fn at_one(self) -> Bool { self.x == 1 }
+    fn done(self) -> Bool { self.x == 3 }
+    fn small(self) -> Bool { self.x < 4 }
+    fn not_done(self) -> Bool { self.x != 3 }
+    fn rises(self, next: State) -> Bool { self.x <= next.x }
+
+    // Divides by zero at 1.
+    fn faults_at_one(self) -> Bool { 6 / (1 - self.x) == -3 }
+
+    // Divides by zero at 7, which no model reaches.
+    fn faults_at_seven(self) -> Bool { 6 / (7 - self.x) == 1 || self.x == 3 }
+
+    fn as_target(self) -> target::State { target::State { x: self.x } }
+
+    fn eventually_done() -> Temporal { eventually(State::done) }
+    fn always_small() -> Temporal { always(State::small) }
+    fn often_small() -> Temporal { always(eventually(State::small)) }
+    fn always_not_done() -> Temporal { always(State::not_done) }
+    fn from_zero() -> Temporal { State::at_zero }
+    fn from_one() -> Temporal { State::at_one }
+    fn one_to_done() -> Temporal { leads_to(State::at_one, State::done) }
+    fn zero_to_one() -> Temporal { leads_to(State::at_zero, State::at_one) }
+    fn eventually_one() -> Temporal { eventually(State::at_one) }
+    fn stays_done() -> Temporal { eventually(always(State::done)) }
+    fn again_and_again() -> Temporal { always(eventually(State::at_zero)) }
+
+    fn inline_done() -> Temporal { eventually(fn(s: State) { s.x == 3 }) }
+    fn connected() -> Temporal {
+        State::from_zero()
+            && State::always_small()
+            && (State::at_one || !always(State::not_done))
+            && (always(fn(s: State) { s.x < 9 }) ==> State::eventually_done())
+    }
+    fn partly() -> Temporal { State::always_small() && State::always_not_done() }
+
+    fn faulty() -> Temporal { eventually(State::faults_at_one) }
+    fn faulty_elsewhere() -> Temporal { eventually(State::faults_at_seven) }
+
+    fn of_steps() -> Temporal { always(fn(s: State, t: State) { s.x < 9 && t.x < 9 }) }
+    fn of_named_steps() -> Temporal { always(State::rises) }
+    fn bound() -> Temporal { all y in {1, 3} { eventually(fn(s: State) { s.x == y }) } }
+
+    fn steady() -> Fairness { [weakly_fair(State::narrow), State::sure()] }
+    fn sure() -> Fairness { [strongly_fair(State::finish)] }
+}
+
+// Holds: 1 comes again and again, and so finish is taken.
+model arrives {
+    init = State::zero;
+    next = State::narrow;
+    fairness = [weakly_fair(State::narrow), strongly_fair(State::finish)];
+    properties = [State::eventually_done];
+    deadlock = false;
+}
+
+// finish is disabled at 0, again and again.
+model late {
+    ..arrives;
+    fairness = [weakly_fair(State::narrow), weakly_fair(State::finish)];
+}
+
+// Nothing asks for a step.
+model idle {
+    init = State::zero;
+    next = State::narrow;
+    properties = [State::eventually_done];
+    deadlock = false;
+}
+
+// The three states 0, 1 and 2 as a whole fail the strong condition, and 0 with 2 meets it.
+model subcycle {
+    ..arrives;
+    next = State::wide;
+    fairness = [weakly_fair(State::wide), strongly_fair(State::finish)];
+}
+
+model leads {
+    ..arrives;
+    properties = [State::one_to_done];
+}
+
+model leads_late {
+    ..late;
+    properties = [State::one_to_done];
+}
+
+// 1 comes after 0 without a condition on finish, and the property holds of the loop too.
+model leads_first {
+    ..late;
+    properties = [State::zero_to_one];
+}
+
+model twice {
+    ..late;
+    properties = [State::always_small, State::eventually_done, State::always_not_done];
+}
+
+// The action is another one than the step, and it allows the same step.
+model other_name {
+    ..arrives;
+    fairness = [weakly_fair(State::narrow), strongly_fair(State::finish_too)];
+}
+
+model named_fairness {
+    ..arrives;
+    fairness = State::steady;
+}
+
+// An action that gives only the present state is not enabled.
+model stays {
+    ..arrives;
+    fairness = [weakly_fair(State::narrow), strongly_fair(State::finish), strongly_fair(State::stay)];
+}
+
+// jump is enabled at 1 forever and never taken. A fair behavior stays at 0.
+model trapped {
+    init = State::zero;
+    next = State::drop;
+    fairness = [weakly_fair(State::jump)];
+    properties = [State::often_small];
+    deadlock = false;
+}
+
+// The engine asks for a fair behavior only if a part is live. Here every property needs one.
+model trapped_invariant {
+    ..trapped;
+    properties = [State::always_small];
+}
+
+// The same, and the behavior that stays at 0 breaks the property.
+model trapped_fails {
+    ..trapped;
+    properties = [State::eventually_one];
+}
+
+model initial {
+    ..arrives;
+    properties = [State::from_zero];
+}
+
+model initial_fails {
+    ..arrives;
+    properties = [State::from_one];
+}
+
+model invariant_fails {
+    ..arrives;
+    properties = [State::always_not_done];
+}
+
+model stability {
+    ..arrives;
+    properties = [State::stays_done];
+}
+
+model recurs {
+    ..arrives;
+    properties = [State::again_and_again];
+}
+
+model inline {
+    ..arrives;
+    properties = [State::inline_done, eventually(State::done)];
+}
+
+model connected {
+    ..arrives;
+    properties = [State::connected];
+}
+
+// The first part holds, and the second does not.
+model partly {
+    ..arrives;
+    properties = [State::partly];
+}
+
+model faulty {
+    ..arrives;
+    properties = [State::faulty];
+}
+
+model faulty_elsewhere {
+    ..arrives;
+    properties = [State::faulty_elsewhere];
+}
+
+// A branch of the action faults at 1, beside one that is a step.
+model faulty_fairness {
+    ..arrives;
+    fairness = [weakly_fair(State::narrow), strongly_fair(State::finish_or_fault)];
+}
+
+// Each of the first ones stays open, and the last one is judged.
+model pending {
+    ..arrives;
+    properties = [
+        State::of_steps,
+        State::of_named_steps,
+        State::bound,
+        State::eventually_done,
+    ];
+}
+
+model pending_fairness {
+    ..arrives;
+    fairness = [
+        weakly_fair(State::narrow),
+        all y in {3} { strongly_fair(fn(s: State) { s.to(y) }) },
+    ];
+}
+
+model pending_view {
+    ..arrives;
+    fairness = [weakly_fair(State::narrow, changes: fn(s: State) { s.x }), strongly_fair(State::finish)];
+}
+
+model constrained {
+    ..arrives;
+    constraints = [State::small];
+}
+
+model step_constrained {
+    ..arrives;
+    step_constraints = [State::rises];
+}
+
+// A state fails, and then no property is judged.
+model invariant_first {
+    ..late;
+    invariants = [State::not_done];
+}
+
+model step_first {
+    ..late;
+    step_properties = [State::rises];
+}
+
+model refinement_first {
+    ..late;
+    refines = [target::still via State::as_target];
+}
+
+model refines {
+    ..arrives;
+    refines = [target::free via State::as_target];
+}
+
+// The property holds, and the refinement is about the fairness too.
+model refines_fair {
+    ..arrives;
+    refines = [target::fair via State::as_target];
+}
+
+model unasked {
+    init = State::zero;
+    next = State::narrow;
+    fairness = [weakly_fair(State::narrow)];
+    deadlock = false;
+}

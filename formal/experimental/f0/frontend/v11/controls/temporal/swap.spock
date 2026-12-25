@@ -1,0 +1,41 @@
+// A model with a symmetry. Its property stays open.
+
+type Side;
+
+struct State {
+    up: Set<Side>,
+}
+
+impl State {
+    action none() -> State {
+        State { up: {} }
+    }
+
+    action raise(self) -> State {
+        any s: Side {
+            State { up: {s} }
+        }
+    }
+
+    fn some_up(self) -> Bool { !self.up.is_empty() }
+    fn eventually_up() -> Temporal { eventually(State::some_up) }
+}
+
+model reduced {
+    type Side = {left, right};
+    init = State::none;
+    next = State::raise;
+    fairness = [weakly_fair(State::raise)];
+    properties = [State::eventually_up];
+    symmetry = [Side];
+    deadlock = false;
+}
+
+model whole {
+    type Side = {left, right};
+    init = State::none;
+    next = State::raise;
+    fairness = [weakly_fair(State::raise)];
+    properties = [State::eventually_up];
+    deadlock = false;
+}

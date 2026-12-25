@@ -1,0 +1,62 @@
+// Types that must be exact: elements and keys, chosen values, alternatives and action results.
+// The Rust engine accepts this file, and every model here is proved. controls.py changes one
+// type at a time.
+
+type Level = | Low(Int) | High
+type Mix = | Left(Nat) | Right(Nat)
+type Phase = | On | Off
+
+struct Box { r: Int }
+struct Crate { box: Box }
+struct Frac { r: Rational }
+
+struct State {
+    boxes: Set<Box>,
+    crates: Set<Option<Crate>>,
+    shelf: Map<Level, Int>,
+    mix: Mix,
+    n: Nat,
+    i: Int,
+}
+
+fn either(m: Mix) -> Nat {
+    match m { Left(x) | Right(x) => x }
+}
+
+impl Phase {
+    action begin() -> Phase { On }
+    action turn(self) -> Phase { self }
+}
+
+impl State {
+    action init() -> State {
+        State { boxes: {}, crates: {}, shelf: {}, mix: Left(1), n: 0, i: 1 }
+    }
+    action still(self) -> State { self }
+    action zero() -> Nat { 0 }
+    action count(self) -> Nat { 0 }
+
+    action choice(self) -> State {
+        // Nothing else reads `x`, so only its own type can be wrong.
+        let x: Int = one_of({1, 2});
+        State { ..self, i: 2 }
+    }
+
+    action low() -> Int { any { 0 - 1, 1 } }
+    action again() -> Int { State::low() }
+    action relay(self) -> State {
+        let x = State::again();
+        State { ..self, i: x }
+    }
+
+    fn listed(self) -> Bool { [Frac { r: Rational::new(1, 2) }].len() == 1 }
+    fn keyed(self) -> Bool { { 1 -> Frac { r: Rational::new(1, 2) } }.len() == 1 }
+    fn mixed(self) -> Bool { either(self.mix) >= 0 }
+    fn ok(self) -> Bool { true }
+}
+
+model elements { init = State::init; next = State::still; invariants = [State::ok]; }
+model literals { init = State::init; next = State::still; invariants = [State::listed, State::keyed]; }
+model choice { init = State::init; next = State::choice; invariants = [State::ok]; }
+model grouped_types { init = State::init; next = State::still; invariants = [State::mixed]; }
+model results { init = State::init; next = State::relay; invariants = [State::ok]; }
