@@ -1,0 +1,37 @@
+// The house picks a dish and whether the till is open. Each is a choice among a few values that are no numbers, so there are
+// only six starts. A proof must still take each choice as one unknown value, and not go through the starts one by one.
+type Guest = | Ada | Ben | Cleo | Dora | Emil | Fay
+type Dish = | Soup | Salad | Stew
+type Plate = | Empty | Served | Eaten
+
+struct State {
+    dish: Dish,
+    open: Bool,
+    paid: Map<Guest, Bool>,
+    plate: Map<Guest, Plate>,
+}
+
+impl State {
+    action laid() -> State {
+        any dish: Dish, open in {false, true} {
+            State { dish, open, paid: { g -> false for g: Guest }, plate: { g -> Empty for g: Guest } }
+        }
+    }
+    action pay(self, g: Guest) -> State {
+        require self.open && !self.paid[g];
+        Self { ..self, paid: self.paid.update(g, true) }
+    }
+    action serve(self, g: Guest) -> State {
+        require self.paid[g] && self.plate[g] == Empty;
+        Self { ..self, plate: self.plate.update(g, Served) }
+    }
+    action eat(self, g: Guest) -> State {
+        require self.plate[g] == Served;
+        Self { ..self, plate: self.plate.update(g, Eaten) }
+    }
+    action next(self) -> State { any g: Guest { any { self.pay(g), self.serve(g), self.eat(g) } } }
+
+    fn settled(self) -> Bool { self.plate[Ada] != Empty ==> self.paid[Ada] }
+}
+
+model six { init = State::laid; next = State::next; deadlock = false; invariants = [State::settled]; }

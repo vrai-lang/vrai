@@ -163,5 +163,5 @@ shortcut for one name would show; that a number has its values listed only where
 overclaimed proposals prove nothing. `kernel` hands the certificate of one model to the kernel for a broken one, without the writer.
 `partial` proves models from a sample of 40 states that is known not to have all of them. `environment` sets `SAMPLE` and `JOBS`,
 `spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away. `dealt` starts from every way to give each key a value, and the audit must find
-one start and no other list. `settles` proves the models of `development/` and finds the violations of its broken ones.
+one start and no other list. It also starts from two choices among a few values, and there the proof must have one start. `settles` proves the models of `development/` and finds the violations of its broken ones.
 These were written for this lane, so that they settle is no evidence of coverage.

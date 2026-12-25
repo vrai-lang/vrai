@@ -32,7 +32,7 @@ WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt:
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
         "gauge::five": ("safe", "full"), "porters::three": ("safe", "full"),
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
-        "jury::six": ("safe", "full"), "jury::lots": ("safe", "full")}
+        "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
@@ -308,6 +308,12 @@ def dealt(b: Bench) -> None:
         need(r["outcome"] == "safe", f"jury::{model}: {r['outcome']} {r['detail']}")
         said = audits(b.paths).report(made[-1], "General", "Proof", "result")
         need((said["form_general"], said["starts"]) == (True, 0), f"jury::{model}: general, from {said['runs'].get('start')} start: {said['reasons']}")
+    # Two choices among a few values, which make six starts. The audit still has reasons about the steps of this small model.
+    with mock.patch.object(propose, "prover", prover):
+        r = attempt(b.request("supper_six", {"supper": source("supper")}, "six"), b.paths, "supper")
+    need(r["outcome"] == "safe", f"supper::six: {r['outcome']} {r['detail']}")
+    said = audits(b.paths).report(made[-1], "General", "Proof", "result")
+    need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
 
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, broken, forged, kernel, partial,
