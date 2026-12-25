@@ -2,6 +2,10 @@
 exercise binary dump:
     python3 -B exercise.py "{{binary}}" "{{dump}}"
 
+# Three claims from the binary to the audit (smoke.py), as f0-smoke.yml runs them on main. It restores symbolic.tsv.
+smoke binary:
+    python3 -B smoke.py "{{binary}}"
+
 # Optimized, at spock/target/gate/spock. A debug build spends seconds on a large state set.
 build:
     cd ../../../../../spock && cargo build --profile gate -p spock-cli --features experimental-source-certificate,experimental-generic-functions

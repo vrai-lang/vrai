@@ -326,9 +326,15 @@ def summary(run: str, found: Path, out: Path) -> int:
             wall += max((s for i in range(job["shards"])
                          for _, s in walls(found / f"f0-pieces-{job['id']}-{i}")), default=0)
         claimed = [k for k in CLAIMED if was and record[k] != was[k]]
+        # Of a safe outcome, `detail` says what the proof covers: step properties and requests of `refines`.
+        if was and record["outcome"] == "safe" and record["detail"] != was["detail"]:
+            claimed.append("detail")
         differs = [f"{k} {was[k]} → {record[k]}" for k in (*CLAIMED, *SHAPE) if was and record[k] != was[k]]
         if record["outcome"] != "safe" or claimed:
             bad.append(f"{name}: {record['outcome']}, {', '.join(claimed) or record['detail']}")
+        elif record["audit_roots"] != "1":
+            # With or without a row in the ledger: a proof that no audit passed is not one.
+            bad.append(f"{name}: safe with {record['audit_roots']} audit roots")
         if float(record["peak_mb"]) >= LIMIT_MB:
             bad.append(f"{name}: a process used {record['peak_mb']} MB")
         cpu = float(record["cpu_s"])

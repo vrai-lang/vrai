@@ -378,6 +378,19 @@ Run `just exercise BINARY DUMP` with absolute paths to that binary and
 `surface_ast_dump` for the controls. Only the controls use the dump helper.
 The CLI parses files directly.
 
+## Smoke on main
+
+`.github/workflows/f0-smoke.yml` runs after a push to main that changes the front end, the Rust workspace or a
+toolchain. It never runs for a pull request and no rule requires it. It builds the binary and runs `just smoke`
+(`smoke.py`):
+
+- `fair_refine/cases.spock arrives` is Full, with its one fair request closed.
+- `wrong_step` of the same file, whose map is wrong, is refuted at a step.
+- `controls/ring.spock three_steps` has an induction over its step properties and its `refines`, and is Full.
+  Without `maps=` or without `edges=` it is not.
+
+It checks the path, not the breadth. `just exercise` is the full attack.
+
 ## Controls
 
 * **Engine.** All four models of `order_pipeline` and `escrow_ghost` return

@@ -1,4 +1,8 @@
-"""The plan of the hosted jobs, the choice of pieces and what an assembly refuses. `just hosted-test`."""
+"""The plan of the hosted jobs, the choice of pieces, what an assembly refuses and what a summary fails.
+`just hosted-test`."""
+import contextlib
+import csv
+import io
 import tempfile
 import threading
 import unittest
@@ -89,6 +93,36 @@ class Assembly(unittest.TestCase):
         (self.share / "Step0.olean").write_text("something else")
         with self.assertRaisesRegex(RuntimeError, "not the one"):
             self.model.module("Step0", self.TEXT)
+
+
+class Summary(unittest.TestCase):
+    COVERED = "coffee_can::hundred_beans"  # safe, with its step properties in `detail`
+
+    def verdict(self, name: str, row: dict[str, str]) -> int:
+        with tempfile.TemporaryDirectory() as holder:
+            found = Path(holder) / "found"
+            result = found / f"f0-result-{hosted.ident(name)}"
+            result.mkdir(parents=True)
+            with (result / "results.tsv").open("w") as f:
+                writer = csv.DictWriter(f, hosted.prove["FIELDS"], delimiter="\t", lineterminator="\n")
+                writer.writeheader()
+                writer.writerow(row)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return hosted.summary(name, found, Path(holder) / "out")
+
+    def test_the_row_of_the_ledger_passes(self) -> None:
+        self.assertEqual(self.verdict(self.COVERED, hosted.ledger()[self.COVERED]), 0)
+
+    def test_a_safe_proof_that_covers_something_else_fails(self) -> None:
+        row = dict(hosted.ledger()[self.COVERED], detail="-")
+        self.assertEqual(self.verdict(self.COVERED, row), 1)
+
+    def test_a_safe_proof_without_an_audit_root_fails_with_no_ledger_row(self) -> None:
+        name = "ewd998::six"  # of open.tsv
+        self.assertNotIn(name, hosted.ledger())
+        row = dict(hosted.ledger()[self.COVERED], model="six")
+        self.assertEqual(self.verdict(name, row), 0)
+        self.assertEqual(self.verdict(name, dict(row, audit_roots="0")), 1)
 
 
 if __name__ == "__main__":
