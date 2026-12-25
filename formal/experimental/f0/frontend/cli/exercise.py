@@ -2273,14 +2273,18 @@ print(json.dumps(result))
         first = run(MIXED, "recalled", "refuted", CONSENT)
         assert first["failure"] == broken(5) and "past" not in first, first
         assert [e["open"] for e in first["temporal"]["properties"]] == [False, True, True], first
-        partly = run(MIXED, "partly", "verified-projected", CONSENT)
+        # One for each of the three readers. One that none of them reads leaves the other two decided.
+        each = run(MIXED, "partly", "verified-full")
+        assert recalled(each) == [2, "older", "branching"], each
+        partly = run(self.mutate("partly.spock", MIXED, ("within(3) { inevitably(", "within(3) { possibly_fair(")), "partly",
+                     "verified-projected", CONSENT, cwd=home)
         assert recalled(partly) == [2, "older", ("older", "open")] and partly["scope"]["omitted"] == [["properties", 5]], partly
 
         # No credit for a form that has no meaning here, or for a fault that a false guard hides.
         fair = "    fairness = [weakly_fair(State::next)];\n"
         listed = "    properties = [State::respond_in_time];\n"
         for name, source, model, edits, omitted in [
-                ("bounded", LEASE, "two_changes", [(bound(2), "within(2) { inevitably(State::released) }")], ["properties"]),
+                ("bounded", LEASE, "two_changes", [(bound(2), "within(2) { possibly_fair(State::released) }")], ["properties"]),
                 ("hidden_fault", RELEASE, "reviewed_release", [("{ self.stage == Reviewed }",
                  "{ 1 / (if self.stage == Draft { 0 } else { 1 }) == 1 && self.stage == Reviewed }")], ["properties"])]:
             left = run(self.mutate(f"{name}.spock", source, *edits), model, "verified-projected", CONSENT, cwd=home)
