@@ -73,7 +73,8 @@ The other six are open for the reasons above.
    - clauses from the counterexamples to induction, by the loop of [`../synthesis`](../synthesis/README.md)
 
    A candidate that a step does not keep is dropped.
-4. **Cover.** Step properties, refinements and rankings. The claim is the one that leaves out least.
+4. **Cover.** Step properties, refinements and rankings. The claim is the one that leaves out least. The checker's rule for a
+   refinement needs the step properties too, so a claim that leaves those out leaves out the refinement as well.
 5. **Prove.** The kernel checks the certificate, and the audits decide.
 
 ## The rule for bounds

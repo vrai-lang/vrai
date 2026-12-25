@@ -168,7 +168,10 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
   let inductive_ := match setting (entriesOf model) "inductive" with
     | some (e, _) => Probe.names e
     | none => []
-  pure (.mkObj [("omitted", places (SourceDraft.omitted plan)), ("constraints", places (filters.map (·.setting))),
+  -- A claim that leaves a request open says what it asks for, as `coverageOf` does.
+  let text (p : Path) : Json := .str ("::".intercalate (p.segments.map (·.text)))
+  let pending := plan.pending.map fun r => Json.arr #[.num r.position, text r.request.spec, text r.request.map]
+  pure (.mkObj [("omitted", places (SourceDraft.omitted plan)), ("pending", .arr pending.toArray), ("constraints", places (filters.map (·.setting))),
     ("steps", steps), ("steps_refused", .str why), ("maps", maps), ("ranks", .arr ranks.toArray), ("owner", owner),
     ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_),
     ("init", toJson init), ("listed", .num s.listed), ("wide", .bool s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),

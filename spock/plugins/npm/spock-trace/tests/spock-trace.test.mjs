@@ -15,10 +15,13 @@ import {
   createDriveDispatcher,
   createRecorder,
   createTrace,
+  drive,
   expectConforms,
   formatReportSummary,
+  refused,
   runDrive,
   sanitizeState,
+  took,
 } from "../dist/esm/index.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -337,9 +340,80 @@ describe("spock-trace", () => {
       ok: "yes",
       count: 3,
       big: 42,
+      nan: "NaN",
+      inf: "Infinity",
       cyclic: { a: 1 },
       nested: { keep: true },
     });
+  });
+
+  test("observeEmitter never turns NaN, Infinity, or large numbers into wildcards (issue #65)", () => {
+    const rec = createRecorder();
+    const emitter = new EventEmitter();
+    rec.observeEmitter(emitter, ["init", "step"]);
+    emitter.emit("init", { x: 1.0 });
+    emitter.emit("step", { x: Number.NaN });
+    emitter.emit("step", { x: Infinity });
+    emitter.emit("step", { x: -Infinity });
+
+    const lines = rec.trace.lines();
+    assert.deepEqual(lines.map((l) => l.state), [
+      { x: 1 },
+      { x: "NaN" },
+      { x: "Infinity" },
+      { x: "-Infinity" },
+    ]);
+
+    assert.throws(() => {
+      emitter.emit("step", { x: 1e20 });
+    }, RangeError);
+  });
+
+  test("a recorded field that stops being a safe number fails the check", async () => {
+    for (const free of [Number.NaN, Infinity, -Infinity, 2 ** 60]) {
+      await assert.rejects(
+        async () => {
+          const rec = createRecorder();
+          const emitter = new EventEmitter();
+          rec.observeEmitter(emitter, ["init", "reserve", "cancel"]);
+          emitter.emit("init", { free: 2, held: 0 });
+          emitter.emit("reserve", { free, held: 1 });
+          emitter.emit("cancel", { free: 2, held: 0 });
+          await assertConforms(rec, SPEC, { model: "conserved" });
+        },
+        /free/,
+        `free = ${free} must not go unseen`,
+      );
+    }
+  });
+
+  test("a driven system whose field stops being a safe number fails the check", async () => {
+    // `free` turns into `bad` on the first reservation and stays there.
+    const broken = (bad) => () => {
+      let free = 2;
+      let held = 0;
+      return {
+        apply(action) {
+          if (action === "State::reserve") {
+            if (held === 2) return refused("no free stock");
+            free = bad;
+            held += 1;
+          } else if (action === "State::cancel") {
+            if (held === 0) return refused("nothing held");
+            held -= 1;
+          }
+          return took();
+        },
+        observe: () => ({ free, held }),
+      };
+    };
+    for (const bad of [Number.NaN, Infinity, 2 ** 60]) {
+      await assert.rejects(
+        drive(SPEC, broken(bad), { model: "conserved", seeds: { start: 0, end: 5 } }),
+        /free/,
+        `free = ${bad} must not go unseen`,
+      );
+    }
   });
 
   test("createTrace validates strictly and snapshots immutably", () => {

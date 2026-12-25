@@ -1123,7 +1123,9 @@ partial def landing (from_ : Option Sv) (x : Ctx) (s : Sv) : Make Landing := do
             for v in [overDomain 1 vs, overDomain (-1) vs].zipIdx do
               if let some h := v.1 then
                 let side := (if v.2 == 0 then a else a.scale (-1)).sub (.const h)
-                unless x.cube.entails side do return ← branch (.ask side) "domain"
+                unless x.cube.entails side do
+                  if x.cube.entails side.neg then return ← closed "a cell leaves its domain"
+                  return ← branch (.ask side) "domain"
             return ← closed "a cell leaves its domain"
           | _, _ => return ← closed "a cell leaves its domain"
     for a in j.h.cube.facts do
