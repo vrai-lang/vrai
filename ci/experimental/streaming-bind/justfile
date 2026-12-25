@@ -10,7 +10,7 @@ installed: pins
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     cd ../../..
-    rustup toolchain install 1.97 --profile minimal
+    rustup toolchain install 1.100.1 --profile minimal
     elan toolchain install "$(cat formal/TypedTLA/lean-toolchain)"
     just -f formal/experimental/f0029/b3.just b3-integration "$work/b3"
     just -f formal/experimental/f0029/b3.just b3-tcommit-repeat "$work/b3"
@@ -44,9 +44,9 @@ replay ops:
     git -C "$ref" archive HEAD formal docs/research/{nested-call-ordering,any-error} | tar -x -C "$work/base"
     git -C "$root" archive HEAD formal | tar -x -C "$work/head"
     git -C "$ref" archive HEAD formal/SpockIR/NestedEvents.lean docs/research/{nested-call-ordering,any-error} | tar -x -C "$work/head"
-    rustup toolchain install 1.97 --profile minimal
+    rustup toolchain install 1.100.1 --profile minimal
     elan toolchain install "$(cat "$root/formal/SpockIR/lean-toolchain")"
-    (cd "$root/spock" && cargo +1.97 build --release --locked -p spock-cli --bin spock --target-dir "$work/target")
+    (cd "$root/spock" && cargo +1.100.1 build --release --locked -p spock-cli --bin spock --target-dir "$work/target")
     binary="$work/target/release/spock"
     suite="$work/head/docs/research/nested-call-ordering"
     (cd "$suite" && echo "9c62f1923c37415cb1f47ca916a051e5f002d00e36399c34d01efe66f0d44aea  observed.tsv" | sha256sum -c - && just test && just rust "$binary")

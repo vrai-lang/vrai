@@ -86,10 +86,10 @@ jobs:
           echo "Base: $base ($(git log -1 --format=%s "$base"))" >> "$GITHUB_STEP_SUMMARY"
       - name: build spock, here and at the base
         run: |
-          rustup toolchain install 1.97 --profile minimal
-          (cd spock && cargo +1.97 build -q --release --locked --bin spock)
+          rustup toolchain install 1.100.1 --profile minimal
+          (cd spock && cargo +1.100.1 build -q --release --locked --bin spock)
           git worktree add -q /tmp/base "$BASE"
-          (cd /tmp/base/spock && cargo +1.97 build -q --release --locked --bin spock)
+          (cd /tmp/base/spock && cargo +1.100.1 build -q --release --locked --bin spock)
       - name: machine
         run: nproc; lscpu | grep -E "Model name|^CPU\(s\)"; free -g | head -2
       - name: RQ1, this engine and the base's
@@ -154,7 +154,8 @@ jobs:
           [[ $BASE =~ ^[0-9a-f]{40}$ && $HEAD_SHA =~ ^[0-9a-f]{40}$ && $REPEATS =~ ^[1-9][0-9]*$ ]]
           apt-get -o Acquire::Retries=3 update
           apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential ca-certificates curl git pkg-config libssl-dev python3
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97 --no-modify-path
+          curl -fsSL --retry 3 --retry-all-errors https://sh.rustup.rs -o "$RUNNER_TEMP/rustup-init.sh"
+          sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --default-toolchain 1.100.1 --no-modify-path
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v5
         with:
@@ -197,7 +198,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: extractions/setup-just@v3
-      - run: rustup toolchain install 1.97 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal
       - name: Build and measure on one machine
         timeout-minutes: 325
         env:

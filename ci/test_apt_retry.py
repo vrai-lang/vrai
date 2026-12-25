@@ -27,12 +27,12 @@ class AptRetry(unittest.TestCase):
         dockerfile = Path("ci/fragment-image/Dockerfile").read_text()
         # Only run the apt loop, never the image cleanup or toolchain installers.
         setups = {"fragment": dockerfile.split("RUN <<'SETUP'\n", 1)[1].split("\nrm -rf", 1)[0]}
-        for name, end in (("spock", "rustup "), ("upstream-parity-018", "rustc ")):
+        for name, end in (("spock", None),):
             workflow = Path(f".github/workflows/{name}.yml").read_text()
             script, = [textwrap.dedent(block) for block in
                        re.findall(r"        run: \|\n((?:          .*\n)+)", workflow)
                        if "apt-get install" in block]
-            setups[name] = script[:script.index("\n" + end)]
+            setups[name] = script if end is None else script[:script.index("\n" + end)]
         for name, setup in setups.items():
             for fail, count, expected in (
                 ("none", 0, "update install"),

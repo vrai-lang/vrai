@@ -85,8 +85,8 @@ jobs:
       - name: check every effect model (discipline, IR bridge hypotheses), and the IR mutants
         shell: bash
         run: |
-          rustup toolchain install 1.97 --profile minimal
-          rustup default 1.97
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
           ci/discipline.sh discipline | tee -a "$GITHUB_STEP_SUMMARY" discipline-controls.log
       - uses: extractions/setup-just@v3
         if: inputs.full

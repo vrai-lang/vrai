@@ -17,7 +17,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: spock
-      - run: rustup toolchain install 1.97 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal
       - run: just --justfile ci/experimental/impl-scope/justfile regressions
       - run: just --justfile ci/experimental/impl-scope/justfile related-tests
 
@@ -60,7 +60,7 @@ jobs:
           name: impl-scope-comparison
           path: comparison/
           if-no-files-found: error
-      - run: rustup toolchain install 1.97 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal
       - run: just --justfile ci/experimental/impl-scope/justfile oracle
 
   scan-logs:

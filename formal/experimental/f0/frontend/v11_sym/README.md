@@ -274,6 +274,29 @@ or takes the place of stock Lean.
 - The checks are sound and not complete. A control that ends in `false` shows that this certificate
   is refused, not that no other one exists.
 
+## Hosted runs
+
+Run proofs and controls on GitHub's runners, not on a developer machine. Push the branch, then
+
+```
+just hosted <branch> "<items>" [full-sha]
+```
+
+An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
+`constraints`, `refines`, `mutants`), `mutants:file::model`, `all` (every target) or `suites` (every suite). With a
+SHA the run fails unless that commit is the head of the branch. The workflow is `.github/workflows/f0-proofs.yml`.
+It is not part of Gate and blocks no merge. Start one large run at a time: a run holds up to 30 of the account's
+concurrent jobs.
+
+The run's summary holds each target to `results.tsv` and fails on a different claim, a missing result or a process
+of 2,000 MB. A run does not change `results.tsv`. Artifacts: `f0-summary` (the table and the joined results) and
+one `f0-result-<file>_<model>` or `f0-result-<suite>` with the logs, `stages.tsv`, the audit output
+(`ProofAudit.log`), the commit and the runner. CPU seconds are those of hosted threads and are not comparable with
+a run on another machine.
+
+A heavy target is cut into jobs (`hosted.py`). Its assembly imports the `.olean` files of the other jobs of the
+same run, which Lean does not check again.
+
 ## Commands
 
 `just build` and `just native`, then `just toy`, `just controls`, `just weak`, `just diagnose`, `just edges`,

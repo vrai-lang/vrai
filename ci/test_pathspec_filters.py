@@ -67,7 +67,7 @@ class PathspecFilters(unittest.TestCase):
             out = {}
             out.update(run_filter(repo, self.gate_script, base, head, event))
             if event == "pull_request":
-                out.update(run_filter(repo, self.strict_script, base, head, event))
+                out.update(run_filter(repo, self.strict_script, base, head, "push"))
                 out.update(run_filter(repo, self.b3_script, base, head, event))
             return out
 
@@ -81,7 +81,19 @@ class PathspecFilters(unittest.TestCase):
             ("spock/crates/spock_syntax/tests/roundtrip.rs",
              {"invocation-cover": "true", "spock-perf": "false", "strict": "false", "b3": "false"}),
             ("spock/crates/spock_wasm/src/lib.rs",
-             {"invocation-cover": "true", "spock-perf": "false", "strict": "false", "b3": "false"}),
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("spock/crates/spock_oracle/src/lib.rs",
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("spock/crates/tear_spock/src/lib.rs",
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("spock/editors/tree-sitter/grammar.js",
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("spock/bench/perf/perf.py",
+             {"invocation-cover": "false", "spock-perf": "true", "strict": "false", "b3": "false"}),
+            ("spock/plugins/crosscheck.py",
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            (".github/actions/spock-bins/action.yml",
+             {"invocation-cover": "false", "spock-perf": "false", "strict": "false", "b3": "false"}),
         ]
         for path, expected in cases:
             with self.subTest(path=path):
@@ -99,6 +111,8 @@ class PathspecFilters(unittest.TestCase):
         cases = [
             ("formal/experimental/f0029/b3.just",
              {"invocation-cover": "true", "spock-perf": "false", "strict": "true", "b3": "true"}),
+            ("formal/Pipeline/Pipeline.lean",
+             {"invocation-cover": "true", "spock-perf": "false", "strict": "true", "b3": "false"}),
             ("spock/crates/spock_engine/src/lib.rs",
              {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/crates/spock_ir/src/lib.rs",
@@ -113,6 +127,10 @@ class PathspecFilters(unittest.TestCase):
              {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/Cargo.toml",
              {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
+            ("spock/crates/spock_wasm/Cargo.toml",
+             {"invocation-cover": "true", "spock-perf": "false", "strict": "false", "b3": "false"}),
+            ("spock.toml",
+             {"invocation-cover": "true", "spock-perf": "true", "strict": "false", "b3": "false"}),
             ("spock/crates/spock/src/certified_strict.rs",
              {"invocation-cover": "true", "spock-perf": "false", "strict": "true", "b3": "true"}),
         ]

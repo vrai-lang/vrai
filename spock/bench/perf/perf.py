@@ -423,7 +423,8 @@ def main():
                     type=lambda s: [] if s == "all" else s.split(","),
                     help="report keys the engines must agree on, or `all` (default: %(default)s)")
     ap.add_argument("--out", help="write every run to this JSON file")
-    ap.add_argument("--load", help="read runs from this JSON file instead of measuring")
+    ap.add_argument("--load", action="append", default=[],
+                    help="read runs from one or more JSON files instead of measuring")
     ap.add_argument("--table", action="store_true", help="print a Markdown table")
     ap.add_argument("--check", action="store_true", help="exit 1 on a regression")
     ap.add_argument("--gate", default=None,
@@ -459,8 +460,28 @@ def main():
     if args.gate and set(args.gate) - {e["name"] for e in engines[1:]}:
         raise SystemExit(f"--gate names no compared engine: {args.gate}")
     if args.load:
-        with open(args.load) as f:
-            points = json.load(f)["points"]
+        points = []
+        seen_keys = set()
+        expected_engines = [e["name"] for e in engines]
+        for path in args.load:
+            with open(path) as f:
+                blob = json.load(f)
+            blob_engines = [e["name"] for e in blob.get("engines", [])]
+            if blob_engines and blob_engines != expected_engines:
+                raise SystemExit(
+                    f"--load {path}: engines {blob_engines} != expected {expected_engines}"
+                )
+            for pt in blob["points"]:
+                key = (pt["model"], pt["workers"])
+                if key in seen_keys:
+                    raise SystemExit(f"--load {path}: duplicate point {key}")
+                seen_keys.add(key)
+                points.append(pt)
+        if args.out:
+            with open(args.out, "w") as f:
+                json.dump({"machine": machine(), "engines": engines,
+                           "config": {k: v for k, v in vars(args).items() if k != "engine"},
+                           "points": points}, f, indent=1)
     else:
         models = parse_models(args.models, root, args.examples)
         if args.only:

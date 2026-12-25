@@ -75,6 +75,10 @@ jobs:
         with:
           key: pipeline
           save: "false"
+      - id: forge
+        uses: ./.github/actions/forge
+        with:
+          key: invocation-cover-proof
       - name: Compile experimental.invocation.Proof and audit axioms
         working-directory: ci/experimental/invocation
         run: |
@@ -83,15 +87,15 @@ jobs:
           just cover-gate
       - name: Check the experimental scalar source verdicts
         working-directory: formal/experimental/scalar
-        run: |
-          rustup toolchain install 1.97 --profile minimal --no-self-update
-          just experimental-scalar "$RUNNER_TEMP/scalar-evidence"
+        env:
+          RUSTUP_TOOLCHAIN: "1.100.1"
+          VRAI_CARGO: forge
+        run: just experimental-scalar "$RUNNER_TEMP/scalar-evidence"
+      - uses: ./.github/actions/forge-save
+        with:
+          key: ${{ steps.forge.outputs.cache-primary-key }}
 
   certified-run:
-    strategy:
-      fail-fast: false
-      matrix:
-        recipe: [gate, strict-gate]
     runs-on: ${{ vars.CI_RUNNER_16GB || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
@@ -107,12 +111,21 @@ jobs:
         with:
           key: pipeline
           save: "false"
-      - name: Audit certified_run_sound and run ${{ matrix.recipe }} with the real checker
+      - id: forge
+        uses: ./.github/actions/forge
+        with:
+          key: invocation-cover-certified-run
+      - name: Audit certified_run_sound and run gate + strict-gate with the real checker
         working-directory: formal/experimental/certified
+        env:
+          RUSTUP_TOOLCHAIN: "1.100.1"
+          VRAI_CARGO: forge
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          rustup toolchain install 1.97 --profile minimal --no-self-update
-          just "${{ matrix.recipe }}" "$RUNNER_TEMP/certified-run"
+          just gates "$RUNNER_TEMP/certified-run"
+      - uses: ./.github/actions/forge-save
+        with:
+          key: ${{ steps.forge.outputs.cache-primary-key }}
 
   scan-logs:
     if: always() && contains(github.workflow_ref, '/.github/workflows/invocation-cover.yml@')

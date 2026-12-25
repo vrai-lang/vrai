@@ -20,7 +20,7 @@ match-guards-test:
 
 # Keep the opt-in VM separate from the default release binary used by the census.
 result-patterns-test:
-    cd spock && cargo +1.97 build --release --locked -p spock-cli --features experimental-compat-profile --target-dir target/result-patterns
+    cd spock && cargo +1.100.1 build --release --locked -p spock-cli --features experimental-compat-profile --target-dir target/result-patterns
     python3 -B -OO ci/result_patterns_test.py
 
 # Occurrence-level refusal ledger (#536): reconcile both snapshots, then run the dropped, duplicated and filtered controls.
@@ -152,8 +152,8 @@ init-constrained-build: init-constrained-cli
     cd formal/Pipeline && lake build Pipeline.Proofs.CertFour Pipeline.Proofs.Ewd998.Live
 
 init-constrained-rust:
-    cd spock && cargo +1.97 build --release --locked --bin spock
-    cd spock && cargo +1.97 build --release --locked -p spock_types --example ast_dump
+    cd spock && cargo +1.100.1 build --release --locked --bin spock
+    cd spock && cargo +1.100.1 build --release --locked -p spock_types --example ast_dump
 
 # Use the binaries from init-constrained-build and init-constrained-rust or the verdicts workflow.
 init-constrained-diff:
@@ -220,7 +220,7 @@ triage-progress:
         bin="$dir/z3_solver-$version.0.data/data/bin"
         chmod +x "$bin/z3"
         "$bin/z3" --version | grep -F "Z3 version $version "
-        if ! PATH="$bin:$PATH" cargo +1.97 test --locked -p spock_smt --test progress -- \
+        if ! PATH="$bin:$PATH" cargo +1.100.1 test --locked -p spock_smt --test progress -- \
             --exact "$test_name" --format pretty --color never | tee "$dir/result" ||
             ! grep -Fxq "test $test_name ... ok" "$dir/result"; then
             echo "triage progress failed or did not run on Z3 $version" >&2
@@ -231,16 +231,16 @@ triage-progress:
 
 # F0017: compare finite non-vacuity outcomes with the F0023 inventory.
 nonvacuity-corpus:
-    cd spock && cargo +1.97 run --locked --profile gate -p spock_engine --example nonvacuity_corpus
+    cd spock && cargo +1.100.1 run --locked --profile gate -p spock_engine --example nonvacuity_corpus
 
 spock-cli-lint:
-    cd spock && cargo +1.97 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings
+    cd spock && cargo +1.100.1 clippy --locked -p spock-cli --bin spock --no-deps -- -D warnings
 
 # Exercise both failing and repaired overflow obligations with the real solver.
 diagnostics-publication:
     z3 --version
-    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-diagnostics --test diagnostics
-    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-diagnostics --bin spock suite::report::tests
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-diagnostics --test diagnostics
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-diagnostics --bin spock suite::report::tests
 
 # Keep separate executables. The first build has no experimental features.
 diagnostics-corpus:
@@ -250,9 +250,9 @@ diagnostics-corpus:
     trap 'rm -rf "$tmp"' EXIT
     (
         cd spock
-        cargo +1.97 build --locked --profile gate -p spock-cli --bin spock
+        cargo +1.100.1 build --locked --profile gate -p spock-cli --bin spock
         cp target/gate/spock "$tmp/ordinary"
-        cargo +1.97 build --locked --profile gate -p spock-cli --bin spock --features experimental-diagnostics
+        cargo +1.100.1 build --locked --profile gate -p spock-cli --bin spock --features experimental-diagnostics
     )
     python3 -B ci/diagnostics_corpus.py "$tmp/ordinary" spock/target/gate/spock
 
@@ -289,7 +289,7 @@ diagnostics-help:
     name=diagnostics_require_the_experimental_feature
     check_help() {
         # Cargo also succeeds when the integration target contains no matching test.
-        cargo +1.97 test --locked -p spock-cli --test diagnostics_cli "$@" -- --exact "$name" --format pretty --color never |
+        cargo +1.100.1 test --locked -p spock-cli --test diagnostics_cli "$@" -- --exact "$name" --format pretty --color never |
             awk -v expected="test $name ... ok" '
                 { print }
                 $0 == expected { passed = 1 }
@@ -373,18 +373,18 @@ diagnostics-m0 base:
 
 # F0024. Compare the cache's actual calls with the failed drive's inputs.
 replay-order:
-    cd spock && env -u SPOCK_DRIVE_SEED -u SPOCK_DRIVE_DUMP cargo +1.97 test --locked -p spock_trace --test drive_cache --test drive_kvs -- --nocapture
-    cd spock && env -u SPOCK_DRIVE_DUMP SPOCK_DRIVE_SEED=0 cargo +1.97 test --locked -p spock_trace --test drive_cache -- --exact recorded_order_keeps_repeated_calls_even_under_a_seed_override
+    cd spock && env -u SPOCK_DRIVE_SEED -u SPOCK_DRIVE_DUMP cargo +1.100.1 test --locked -p spock_trace --test drive_cache --test drive_kvs -- --nocapture
+    cd spock && env -u SPOCK_DRIVE_DUMP SPOCK_DRIVE_SEED=0 cargo +1.100.1 test --locked -p spock_trace --test drive_cache -- --exact recorded_order_keeps_repeated_calls_even_under_a_seed_override
 
 # F0024 M1. Runs the cache adapter and checker as separate processes.
 replay-m1:
-    cd spock && cargo +1.97 test --locked -p spock-cli --test replay
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --test replay
 
 # Check the two crates involved in failure capture.
 replay-m1-check:
     cd spock && rustfmt --edition 2024 --check --config skip_children=true crates/spock/build.rs crates/spock/src/trace.rs crates/spock/src/trace/drive.rs crates/spock/src/trace/package.rs crates/spock/tests/replay.rs crates/spock_types/src/files.rs crates/spock_types/src/lib.rs
-    cd spock && cargo +1.97 clippy --locked -p spock-cli -p spock_types --all-targets
-    cd spock && cargo +1.97 test --locked -p spock-cli -p spock_types
+    cd spock && cargo +1.100.1 clippy --locked -p spock-cli -p spock_types --all-targets
+    cd spock && cargo +1.100.1 test --locked -p spock-cli -p spock_types
 
 # Verify the published layout outside this workspace, with local versions of sibling crates.
 replay-m1-package:
@@ -402,16 +402,16 @@ replay-m1-package:
             printf '%s = { path = "%s" }\n' "$name" "$PWD/$crate" >> "$config"
         fi
     done
-    cargo +1.97 package -p spock-cli --config "$config" --allow-dirty --no-verify --offline --target-dir "$tmp/dist"
+    cargo +1.100.1 package -p spock-cli --config "$config" --allow-dirty --no-verify --offline --target-dir "$tmp/dist"
     # Cargo archives normalize mtimes. Always rebuild extracted sources when reusing a target.
     tar -xmzf "$tmp"/dist/package/spock-cli-*.crate -C "$tmp"
     pkg=$(echo "$tmp"/spock-cli-*)
-    cargo +1.97 build --offline --locked --config "$config" --manifest-path "$pkg/Cargo.toml" --target-dir "$target/standalone"
+    cargo +1.100.1 build --offline --locked --config "$config" --manifest-path "$pkg/Cargo.toml" --target-dir "$target/standalone"
     REPLAY_TEST_CLI="$target/standalone/debug/spock" REPLAY_TEST_LOCK="$pkg/Cargo.lock" \
-        cargo +1.97 test --offline --locked -p spock-cli --test replay relocated_flush_failure_agrees_with_batch
+        cargo +1.100.1 test --offline --locked -p spock-cli --test replay relocated_flush_failure_agrees_with_batch
 
 replay-m1-tally model=(home_directory() / "github/vrai-demo/model/sync.spock"):
-    cd spock && REPLAY_TALLY_MODEL={{quote(model)}} cargo +1.97 test --locked -p spock-cli --test replay tally_
+    cd spock && REPLAY_TALLY_MODEL={{quote(model)}} cargo +1.100.1 test --locked -p spock-cli --test replay tally_
 
 # F0024 EXPERIMENTAL. Supply the same private directory to both recipes.
 replay-m2 target:
@@ -421,7 +421,7 @@ replay-m2 target:
     [[ "$target" == /private/tmp/* && ! -L "$target" && -O "$target" && -d "$target" ]]
     cd spock
     rustfmt --edition 2024 --check --config skip_children=true crates/spock/src/trace.rs crates/spock/src/trace/package.rs crates/spock/src/trace/package/{replay.rs,replay/*.rs} crates/spock/tests/replay.rs crates/spock_types/src/{lib,trace}.rs crates/spock_report/src/json.rs
-    cargo +1.97 test --offline --locked -p spock-cli --bin spock --test replay --no-run --target-dir "$target" --message-format=json-render-diagnostics >"$target/build.jsonl"
+    cargo +1.100.1 test --offline --locked -p spock-cli --bin spock --test replay --no-run --target-dir "$target" --message-format=json-render-diagnostics >"$target/build.jsonl"
     for name in spock replay; do
         exe=$(jq -ser --arg name "$name" '[.[] | select(.target.name == $name and .profile.test and .executable) | .executable] | if length == 1 then .[0] else error("expected one test executable") end' "$target/build.jsonl")
         cp "$exe" "$target/$name-tests"
@@ -581,7 +581,7 @@ replay-m2-base target base:
     # Isolate Cargo fingerprints, including build.rs which embeds the checkout path.
     unset CARGO_ENCODED_RUSTFLAGS
     export RUSTFLAGS="--remap-path-prefix=$PWD=/replay-m1-base"
-    (cd spock && cargo +1.97 build --offline --locked --target-dir "$target" -p spock-cli --bin spock)
+    (cd spock && cargo +1.100.1 build --offline --locked --target-dir "$target" -p spock-cli --bin spock)
     check_base
     cp "$target/debug/spock" "$target/base-spock"
     shasum -a 256 "$target/base-spock" | tee "$target/base.pin"
@@ -653,16 +653,16 @@ discipline-corpus: discipline-corpus-test
     mkdir -p discipline/corpus
     cd spock
     log=../discipline/corpus/rust-controls.log
-    cargo +1.97 test --locked -p spock_types --lib effects::cases:: | tee "$log"
-    cargo +1.97 test --locked -p spock_types --test traits --test effects | tee -a "$log"
+    cargo +1.100.1 test --locked -p spock_types --lib effects::cases:: | tee "$log"
+    cargo +1.100.1 test --locked -p spock_types --test traits --test effects | tee -a "$log"
     for test in effects::cases::each_half_decides_each_case_as_pinned \
         commit_rule_closes_interprocedural_one_of_and_partial_trait_loopholes \
         spell_effects_rewrites_effects_and_keeps_pure_traits \
         only_explicit_conversion_opts_plain_traits_into_operation_tracing; do
         grep -Fx "test $test ... ok" "$log"
     done
-    cargo +1.97 build --locked --release -p spock_types --example ast_dump
-    cargo +1.97 build --locked --release --bin spock
+    cargo +1.100.1 build --locked --release -p spock_types --example ast_dump
+    cargo +1.100.1 build --locked --release --bin spock
     python3 -B ../ci/discipline_corpus.py ../discipline/corpus
 
 # Fresh isolated checkouts and binaries for the F0014 migration audit.
@@ -730,9 +730,9 @@ experimental-spec-controls:
 # that pin accepted certificates as never deserializable, and the strict CLI controls. The
 # spock workflow's test step runs the same commands.
 evidence-test:
-    cd spock && cargo +1.97 test --locked -p spock_report --features experimental-evidence
-    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
-    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-certified-run --test certified_strict
+    cd spock && cargo +1.100.1 test --locked -p spock_report --features experimental-evidence
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-certified-run --bin spock certified_strict
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-certified-run --test certified_strict
 
 # Experimental #585 foundation. The full gate runs the existing Rust collector
 # and custody regressions first. The verifier itself has no installation step.
@@ -770,12 +770,12 @@ paired-engine-perf:
     {
         echo "driver=$GITHUB_SHA base=$BASE head=$HEAD_SHA backend=$BACKEND repeats=$REPEATS"
         echo "runner=ubuntu-24.04 memory=12g cache=none"
-        rustc +1.97 -Vv
+        rustc +1.100.1 -Vv
         python3 --version
         grep -m1 'model name' /proc/cpuinfo
     } | tee paired-results/environment.txt
     for side in before after; do
-        (cd "$side/spock" && cargo +1.97 build --release --locked -p spock-cli)
+        (cd "$side/spock" && cargo +1.100.1 build --release --locked -p spock-cli)
         sha256sum "$side/spock/target/release/spock" | tee -a paired-results/environment.txt
     done
     out="$PWD/paired-results"
@@ -792,54 +792,54 @@ paired-engine-perf:
 
 # F0027 reachable goal and fixed-budget flat cover baseline
 history-flat:
-    cd spock && cargo +1.97 test --locked -p spock_engine --test history -- --nocapture
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --test history -- --nocapture
 
 # F0027 M1. Run the pinned effect verdicts on both sides of the ghost feature gate.
 history-carriers:
-    cd spock && cargo +1.97 test --locked -p spock_types --test ghost_carriers --test effects --test traits
-    cd spock && cargo +1.97 test --locked -p spock_types --lib effects::cases::
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --lib effects::cases::
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --test ghost_carriers
-    cd spock && cargo +1.97 test --locked -p spock_check --features experimental-ghost-carriers,experimental-upstream --test ghost --test ghost_carriers
-    cd spock && SPOCK_VM=1 cargo +1.97 test --locked -p spock_check --features experimental-ghost-carriers --test ghost_carriers
-    cd spock && cargo +1.97 test --locked -p spock_engine --test effects --test traits
+    cd spock && cargo +1.100.1 test --locked -p spock_types --test ghost_carriers --test effects --test traits
+    cd spock && cargo +1.100.1 test --locked -p spock_types --lib effects::cases::
+    cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers --lib effects::cases::
+    cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers --test ghost_carriers
+    cd spock && cargo +1.100.1 test --locked -p spock_check --features experimental-ghost-carriers,experimental-upstream --test ghost --test ghost_carriers
+    cd spock && SPOCK_VM=1 cargo +1.100.1 test --locked -p spock_check --features experimental-ghost-carriers --test ghost_carriers
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --test effects --test traits
 
 # P0. Each experimental flag admits only its own syntax, alone and combined.
 admission-test:
-    cd spock && cargo +1.97 test --locked -p spock_types --test admission
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --test admission
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-struct-lets --test admission
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-upstream --test admission
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers,experimental-upstream --test admission
-    cd spock && cargo +1.97 test --locked -p spock_engine --test admission
-    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test admission
-    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-compat-profile --test compat_profile
+    cd spock && cargo +1.100.1 test --locked -p spock_types --test admission
+    cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers --test admission
+    cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-struct-lets --test admission
+    cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-upstream --test admission
+    cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers,experimental-upstream --test admission
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --test admission
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --test admission
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-compat-profile --test compat_profile
 
 # F0027 M2. Resolve ghost reads and pin legacy program serialization.
 history-goals-test:
-    cd spock && cargo +1.97 test --locked -p spock_types --test history_goals
-    cd spock && cargo +1.97 test --locked -p spock_types --features experimental-ghost-carriers --test history_goals --test traits
-    cd spock && cargo +1.97 test --locked -p spock_ir
-    cd spock && cargo +1.97 test --locked -p spock_check --test cache
-    cd spock && cargo +1.97 test --locked -p spock_engine --lib past::
+    cd spock && cargo +1.100.1 test --locked -p spock_types --test history_goals
+    cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers --test history_goals --test traits
+    cd spock && cargo +1.100.1 test --locked -p spock_ir
+    cd spock && cargo +1.100.1 test --locked -p spock_check --test cache
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --lib past::
 
 # F0027 M3. Check the ladder and legacy cover families on the same engine.
 history-ladder:
-    cd spock && cargo +1.97 test --locked -p spock_engine --doc cover::Family
-    cd spock && SPOCK_FLAT=1 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history -- --nocapture
-    cd spock && SPOCK_VM=1 SPOCK_PACK=0 SPOCK_FLAT=0 cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test history ladder::
-    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --lib history::tests
-    cd spock && cargo +1.97 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
-    cd spock && cargo +1.97 test --locked -p spock_engine --test cover
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --doc cover::Family
+    cd spock && SPOCK_FLAT=1 cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --test history -- --nocapture
+    cd spock && SPOCK_VM=1 SPOCK_PACK=0 SPOCK_FLAT=0 cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --test history ladder::
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --lib history::tests
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --test reduction_overflow
+    cd spock && cargo +1.100.1 test --locked -p spock_engine --test cover
 
 history-cases:
-    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --bin spock cases::tests
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-history-goals --bin spock cases::tests
 
 # F0027 M4. Exercise the experimental CLI and the ordinary coverage controls.
 history-cli:
-    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test history -- --nocapture
-    cd spock && cargo +1.97 test --locked -p spock-cli --features experimental-history-goals --test check
-    cd spock && cargo +1.97 test --locked -p spock-cli --test check
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-history-goals --test history -- --nocapture
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-history-goals --test check
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --test check
 
 # Dispatch the checked-in workflow on a pushed branch. All builds run on GitHub.
 pipeline-run branch:
@@ -969,7 +969,7 @@ symmetry-verdict:
     git archive HEAD spock | tar -x -C "$scratch"
     cd "$scratch/spock"
     export CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0
-    check=(cargo +1.97 test --locked -p spock_engine --test symmetry_verdict --config 'profile.dev.package."*".opt-level=0')
+    check=(cargo +1.100.1 test --locked -p spock_engine --test symmetry_verdict --config 'profile.dev.package."*".opt-level=0')
     "${check[@]}" -- --nocapture | tee ../clean.log
     grep -F 'test result: ok. 2 passed;' ../clean.log
 
@@ -1050,8 +1050,25 @@ experimental-refines-keying mode spock:
 experimental-ddmin-keying mode spock:
     python3 -IB ci/ddmin_keying.py {{quote(mode)}} {{quote(spock)}}
 
-# Merge queue path decisions, required check, reusable workflows and CI controls.
+# Gate path decisions, required check, reusable workflows and CI controls.
 gate-check:
     actionlint .github/workflows/gate.yml .github/workflows/fragment.yml .github/workflows/invocation-cover.yml
     python3 -B ci/filters_check.py
     python3 -B -m unittest discover -s ci -p 'test_*.py'
+
+# Experimental, macOS on Apple Silicon: debug edit-and-test with forge, incremental on,
+# e.g. `just spock-forge test -p spock_engine`. Forge v0.2.3 writes one object per codegen
+# unit for an inlined asm! block, each a weak copy of one symbol and none marked
+# .subsections_via_symbols, so Apple's ld reports a duplicate. rustc's ld64.lld merges them.
+# Forge gets its own target dir. A set RUSTFLAGS would override the linker flag.
+[positional-arguments]
+spock-forge cmd *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd spock
+    export RUSTUP_TOOLCHAIN=1.100.1
+    lld="$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/bin/gcc-ld/ld64.lld"
+    cmd=$1
+    shift
+    "${FORGE:-$HOME/.forge/bin/forge}" "$cmd" --target-dir target/forge \
+        --config "target.aarch64-apple-darwin.rustflags=[\"-Clink-arg=-fuse-ld=$lld\"]" "$@"

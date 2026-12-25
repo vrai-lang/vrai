@@ -60,6 +60,9 @@ These were run too and stay as they are: `alternating_bit::two_data` (a fair ref
 `scheduling_allocator::refinement` (1,690 states, over the limit of 512 for a search), three models of `token_ring` (effects in
 several files), `token_ring::live`, `internal_memory::live` and `ewd998_chan::trace` (not read).
 
+Not yet run on this tree: `reachability_test::all_graphs`, which was stopped before it had a result, and every corpus row that
+this page does not name. They have neither passed nor failed here. None of them gates the base.
+
 `ledger/coverage.tsv` changes in one row, `three_thousand_beans`, which has 15S's proof.
 
 ## Limits
@@ -112,5 +115,5 @@ of `float` and of `v11_sym` were not run again. Their modules are those of the r
 
 ## Open
 
-Phase B: a sweep of all 294 models, the rows of `corpus.tsv` and `ledger/coverage.tsv` with it, the counts in both READMEs,
+Phase B: a sweep of all 294 models, with `reachability_test::all_graphs` and another budget or a compiled writer for `barriers::six`, the rows of `corpus.tsv` and `ledger/coverage.tsv` with it, the counts in both READMEs,
 and the review packet.

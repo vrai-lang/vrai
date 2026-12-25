@@ -43,7 +43,7 @@ jobs:
           fetch-depth: 16
           persist-credentials: false
       - uses: extractions/setup-just@v3
-      - run: rustup toolchain install 1.97 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal
       - run: just symmetry-verdict
 
   scan-logs:

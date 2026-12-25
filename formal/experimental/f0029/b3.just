@@ -16,7 +16,7 @@ b3-source-check install:
     unset VRAI_CAPTURE
     python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" --source
     cd ../../../spock
-    CARGO_TARGET_DIR="$VRAI_B3_INSTALL/../target" cargo +1.97 test --locked --profile gate \
+    CARGO_TARGET_DIR="$VRAI_B3_INSTALL/../target" cargo +1.100.1 test --locked --profile gate \
         -p spock-cli --bin spock --features experimental-rust-evidence crossed_issuers -- --ignored
 
 b3-install out profile="legacy":
@@ -39,11 +39,11 @@ b3-install out profile="legacy":
     export VRAI_B3_SEAL
     VRAI_B3_SEAL=$(cat "$install/seal")
     [[ "$VRAI_B3_SEAL" =~ ^[0-9a-f]{64}$ ]]
-    cargo +1.97 build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-certified-run
+    cargo +1.100.1 build --locked --profile gate -p spock_types --example surface_ast_dump --features experimental-certified-run
     cp "$CARGO_TARGET_DIR/gate/examples/surface_ast_dump" "$install/"
-    cargo +1.97 build --locked --profile gate -p spock-cli --bin spock --features experimental-rust-evidence
+    cargo +1.100.1 build --locked --profile gate -p spock-cli --bin spock --features experimental-rust-evidence
     cp "$CARGO_TARGET_DIR/gate/spock" "$install/"
-    { rustc +1.97 -Vv; sha256sum Cargo.lock; cat "$install/checker/sources.sha256" "$install/seal"; } > "$install/build.txt"
+    { rustc +1.100.1 -Vv; sha256sum Cargo.lock; cat "$install/checker/sources.sha256" "$install/seal"; } > "$install/build.txt"
 
 b3-integration out: b3-negative (b3-install out) (b3-check out)
 
@@ -57,11 +57,11 @@ b3-check out:
     VRAI_B3_SEAL=$(cat "$VRAI_B3_INSTALL/seal")
     unset VRAI_CAPTURE
     mkdir -m 700 "$VRAI_B3_SCRATCH" "$out/reports"
-    (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
+    (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.100.1 test --locked --profile gate \
         -p spock_report --lib --features experimental-evidence evidence::)
-    (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
+    (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.100.1 test --locked --profile gate \
         -p spock-cli --test check_one_memory --features experimental-rust-evidence)
-    (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.97 test --locked --profile gate \
+    (cd ../../../spock && CARGO_TARGET_DIR="$out/target" cargo +1.100.1 test --locked --profile gate \
         -p spock-cli --bin spock --features experimental-rust-evidence certified_strict::search:: \
         -- --include-ignored --skip crossed_issuers --test-threads=1 --nocapture)
     python3 -IB rust_search_readiness.py "$VRAI_B3_INSTALL" "$VRAI_B3_SCRATCH"
@@ -90,7 +90,7 @@ b3-perf before out:
     root=$(cd ../../../spock && pwd -P)
     for file in specs/lost_update.spock specs/kvstore.spock; do cmp "$before/spock/$file" "$root/$file"; done
     build() {
-        (cd "$1" && CARGO_TARGET_DIR="$out/target-$2" cargo +1.97 build --release --locked \
+        (cd "$1" && CARGO_TARGET_DIR="$out/target-$2" cargo +1.100.1 build --release --locked \
             -p spock-cli --bin spock)
         cp "$out/target-$2/release/spock" "$out/$2"
     }
@@ -98,11 +98,11 @@ b3-perf before out:
     build "$root" head
     cd "$root"
     export CARGO_TARGET_DIR="$out/target-head"
-    cargo +1.97 build --release --locked -p spock_types --example surface_ast_dump --features experimental-certified-run
+    cargo +1.100.1 build --release --locked -p spock_types --example surface_ast_dump --features experimental-certified-run
     cp "$CARGO_TARGET_DIR/release/examples/surface_ast_dump" "$out/capture/"
-    cargo +1.97 build --release --locked -p spock-cli --bin spock --features experimental-rust-evidence
+    cargo +1.100.1 build --release --locked -p spock-cli --bin spock --features experimental-rust-evidence
     cp "$CARGO_TARGET_DIR/release/spock" "$out/capture/"
-    { rustc +1.97 -Vv; sha256sum Cargo.lock; } > "$out/capture/build.txt"
+    { rustc +1.100.1 -Vv; sha256sum Cargo.lock; } > "$out/capture/build.txt"
     git -C "$before" rev-parse HEAD
     git rev-parse HEAD
     sha256sum "$out/base" "$out/head" "$out/capture/spock"

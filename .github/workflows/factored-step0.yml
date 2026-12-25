@@ -73,7 +73,7 @@ jobs:
       - name: Prepare one private target
         run: |
           echo "STEP0_TARGET=$(mktemp -d "$RUNNER_TEMP/step0.XXXXXXXX")" >> "$GITHUB_ENV"
-          rustup toolchain install 1.97 --profile minimal
+          rustup toolchain install 1.100.1 --profile minimal
       - name: Build and check controls
         run: |
           mkdir -p "$STEP0_TARGET/evidence"

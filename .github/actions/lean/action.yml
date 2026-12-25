@@ -19,7 +19,7 @@ runs:
         set -euo pipefail
         bootstrap=$(mktemp)
         trap 'rm -f "$bootstrap"' EXIT
-        curl -fsSL https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh -o "$bootstrap"
+        curl -fsSL --retry 3 --retry-all-errors https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh -o "$bootstrap"
         echo "a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  $bootstrap" | shasum -a 256 -c -
         sh "$bootstrap" -y --default-toolchain none
         echo "$HOME/.elan/bin" >> "$GITHUB_PATH"

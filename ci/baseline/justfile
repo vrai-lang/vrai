@@ -220,7 +220,7 @@ hosted-tools:
     elan toolchain install "$(cat ../../formal/TypedTLA/lean-toolchain)"
 
 hosted-build: hosted-tools
-    rustup toolchain install 1.97 --profile minimal
+    rustup toolchain install 1.100.1 --profile minimal
     PATH="$HOME/.elan/bin:$PATH" python3 -B hosted_install.py build
 
 hosted-shard: hosted-tools
