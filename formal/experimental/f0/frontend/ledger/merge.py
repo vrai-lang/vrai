@@ -5,12 +5,19 @@
 
 Nothing is proved here. The rows repeat what each lane's kernel runs established, and name the
 lane. Any contradiction between the lanes stops the merge.
+
+A conclusion of the CLI counts only with its result in claims.jsonl, which has to say what corpus.tsv says, pass the
+checks of cli/corpus.py and agree with the ordinary check. It cannot be replayed or audited here.
+
+A conclusion that rests on a row of cli/symbolic.tsv, a hint or options written by hand for one model, is marked
+`assisted` and is in no automatic total.
 """
 import csv
 import io
 import json
 import re
 import runpy
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -18,6 +25,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FRONTEND = HERE.parent
 LEDGER = HERE / "coverage.tsv"
+CLAIMS = HERE / "claims.jsonl"
+NO_CONCLUSION = ("unverified", "not-run")
+# The table of hints of the CLI, by its place in the repository. A tree without it assists no model.
+TABLE = "symbolic.tsv"
+TABLE_PATH = f"formal/experimental/f0/frontend/cli/{TABLE}"
 CAP = 2000  # states of a closure that may still be replayed
 DONE = {"safe", "violation"}
 CONCLUDED = {"safe": {"verified-full", "verified-full-constrained", "verified-projected"}, "violation": {"refuted"}}
@@ -26,7 +38,7 @@ LANES = ("v11", "v11_cert", "v11_sym")
 ANSWERS = dict(zip(LANES, (DONE | {"loaded", "refused", "resource"}, DONE | {"deferred"}, {"safe"})))
 start_free = runpy.run_path(str(FRONTEND / "v11_load/rows.py"))
 FIELDS = ("entry model outcome scope exclusions constraints states failure proved_by over_cap v10_agreement "
-          "cli cli_steps cli_refines detail").split()
+          "cli cli_steps cli_refines assisted detail").split()
 Key = tuple[str, str]
 Row = dict[str, str]
 
@@ -38,6 +50,103 @@ def table(path: str) -> dict[Key, Row]:
     if len(found) != len(rows):
         raise SystemExit(f"duplicate identity in {path}")
     return found
+
+
+# The statements that read more than the reader of `v11` does. `corpus.shaped` holds a claim to the parts of its
+# statement. `ComposeStatementV11` reads the normal form of a source with local
+# handlers, generic functions or imports, and `AssumeStatementV11` a model without states. The others read a source by
+# `prepare`, as `SourceStatementV11` does, however much more they claim of it: `Temporal`, `Refine`, `FairRefine`,
+# `Behavior`, `Orbit` and `Ranking`. `LanguageStatementV11` reads more too, but no claim of the CLI names it.
+EXTENDS = {"ComposeStatementV11.Claim", "ComposeStatementV11.ImportClaim", "PlacedBehaviorStatementV11.Claim",
+           "AssumeStatementV11.Claim"}
+
+
+def extends_reader(result: dict) -> bool:
+    """Whether the claim is by a statement that can conclude where `v11` refuses the source. Against any other, the
+    two disagree about what one reader reads."""
+    return result.get("receipt", {}).get("statement") in EXTENDS
+
+
+def listed(text: str) -> set[Key]:
+    """The models of the corpus that this text of the table of hints lists."""
+    return {(r["entry"], r["model"]) for r in csv.DictReader(io.StringIO(text), delimiter="\t") if r["adds"] == "-"}
+
+
+def hinted(commit: str) -> set[Key]:
+    """The models of the corpus that the table of hints listed at this commit. It is read from git and not from the
+    tree, so that a run keeps its mark once the table is gone."""
+    git = ["git", "-C", str(HERE)]
+    if not re.fullmatch(r"[0-9a-f]{40}", commit) or subprocess.run(
+            [*git, "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True).returncode:
+        raise SystemExit(f"the commit that ran is not in this repository: {commit}")
+    if not subprocess.check_output([*git, "ls-tree", "--full-tree", "--name-only", commit, "--", TABLE_PATH]):
+        return set()
+    text = subprocess.check_output([*git, "show", f"{commit}:{TABLE_PATH}"], text=True)
+    return listed(text)
+
+
+def claim(key: Key, run: dict, commit: str, assisting: set[Key]) -> dict:
+    """The evidence for a conclusion: the result, what the ordinary check said of it, the commit that ran, and
+    whether the table of that commit assisted it."""
+    return dict(entry=key[0], model=key[1], commit=commit, assisted=key in assisting, ordinary=run["ordinary"],
+                result=run["result"])
+
+
+def read_claims() -> dict[Key, dict]:
+    found = {}
+    for line in CLAIMS.read_text().splitlines() if CLAIMS.exists() else []:
+        one = json.loads(line)
+        key = (one["entry"], one["model"])
+        if key in found:
+            raise SystemExit(f"two claims for {key}")
+        found[key] = one
+    return found
+
+
+def write_claims(claims: dict[Key, dict], order: list[Key]) -> None:
+    CLAIMS.write_text("".join(json.dumps(claims[key], sort_keys=True) + "\n" for key in order if key in claims))
+
+
+def harness() -> dict:
+    """cli/corpus.py as a module, for its checks. It reads paths from the command line when it is loaded."""
+    kept, sys.argv = sys.argv, ["corpus.py", "-", "-", "1"]
+    sys.path.insert(0, str(FRONTEND / "cli"))
+    table_in_tree = FRONTEND / "cli" / TABLE
+    try:
+        # HINTED is what the table of this tree lists, which is nothing once it is gone.
+        return runpy.run_path(str(FRONTEND / "cli/corpus.py")) | dict(
+            HINTED=listed(table_in_tree.read_text()) if table_in_tree.exists() else set())
+    finally:
+        sys.argv = kept
+        sys.path.remove(str(FRONTEND / "cli"))
+
+
+def backed(key: Key, row: Row, cli: Row, claim: dict | None, corpus: dict) -> None:
+    """Hold a conclusion of the CLI to its evidence, by the checks of cli/corpus.py and against this row."""
+    if (cli["status"] not in NO_CONCLUSION) != (claim is not None):
+        raise SystemExit(f"a conclusion without its claim, or a claim without a conclusion: {key}")
+    if claim is None:
+        return
+    result, ordinary = claim["result"], claim["ordinary"]
+    # The mark is of the run, by `hinted`. It takes history to read that, which a shallow checkout lacks, so here only
+    # the table of the tree is held against it: a model that it lists is never automatic.
+    assisted = claim.get("assisted")
+    if type(assisted) is not bool or (key in corpus["HINTED"] and not assisted):
+        raise SystemExit(f"the claim says assisted {assisted!r}, and {TABLE} may list its model: {key}")
+    said = dict(zip(corpus["COLUMNS"], map(str, corpus["cells"](key, dict(result=result, ms="-"), "-"))))
+    if differ := [c for c in corpus["COLUMNS"] if not c.endswith("_ms") and said[c] != cli[c]]:
+        raise SystemExit(f"the claim and corpus.tsv differ in {differ}: {key}")
+    # A model with more states than the ordinary check lists has only a symbolic proof to show.
+    if not (ordinary.startswith("agrees")
+            or ordinary == "symbolic, too large for the ordinary check" and result.get("engine") == "induction"):
+        raise SystemExit(f"the ordinary check did not agree, {ordinary!r}: {key}")
+    if row["outcome"] == "refused" and not extends_reader(result):
+        raise SystemExit(f"v11 refuses what the CLI concludes by {result.get('receipt')}: {key}")
+    try:
+        corpus["shaped"](result)
+        corpus["parity"](key, result, row)
+    except (AssertionError, KeyError, TypeError, ValueError) as e:
+        raise SystemExit(f"the claim lacks its evidence: {key}: {type(e).__name__} {e}"[:600])
 
 
 def size(admit: Row, cert: Row, sym: Row, bound: Row) -> str:
@@ -85,7 +194,7 @@ def steps_of(cli: Row) -> str:
         return "-"
     failure = json.loads(cli["failure"])
     for kind, name in (("false", "stepPropertyFalse"), ("fault", "stepPropertyFault")):
-        if failure and name in failure:
+        if isinstance(failure, dict) and set(failure) == {name}:
             return f"{kind}:{failure[name]['slot']}"
     return "unsettled" if failure else "holds" if json.loads(cli["steps"])["names"] else "empty"
 
@@ -102,7 +211,7 @@ def refines_of(key: Key, cli: Row, exclusions: str) -> str:
         raise SystemExit(f"the CLI omits refines and has none pending, or the reverse: {key}")
     failure = json.loads(cli["failure"]) or {}
     for kind, name in (("start", "refinementStart"), ("step", "refinementStep")):
-        if name in failure:
+        if isinstance(failure, dict) and set(failure) == {name}:
             at = failure[name]
             if at["position"] not in asked or len(left) != len(asked) - 1:
                 raise SystemExit(f"the CLI refutes a request that the row does not list: {key}")
@@ -112,7 +221,8 @@ def refines_of(key: Key, cli: Row, exclusions: str) -> str:
     return "open" if left else "holds"
 
 
-def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row, free: Row, pin: Row) -> Row:
+def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row, free: Row, pin: Row,
+          claim: dict | None, corpus: dict) -> Row:
     for lane, row in zip(LANES, (admit, cert, sym)):
         if row and row["outcome"] not in ANSWERS[lane]:
             raise SystemExit(f"{lane} cannot say {row['outcome']}: {key}")
@@ -137,16 +247,21 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row, free:
     outcome = start_free["OUTCOME"] if free and not proofs else first["outcome"]
     states = size(admit, cert, sym, bound)
     steps = steps_of(cli)
-    if steps != "-" and "step_properties@" not in first["exclusions"]:
+    # A source that no lane reads has no settings here, so there is nothing for a claim to be held against.
+    if steps != "-" and outcome != "refused" and "step_properties@" not in first["exclusions"]:
         raise SystemExit(f"the CLI covers step properties that no lane omits: {key}")
     if judged and cli["status"] not in ("unverified", "not-run") and (
             steps not in ("holds", "empty") or json.loads(cli["steps"]) != judged):
         raise SystemExit(f"v11_sym proves {judged} and the CLI says {steps} of {cli['steps']}: {key}")
     refines = refines_of(key, cli, first["exclusions"])
-    # The outcome is about states. A step or a refinement can fail although every state is safe.
+    # The outcome is about states. A step, a refinement or a property can fail although every state is safe.
     wider = outcome == "safe" and cli["status"] == "refuted" and (
-        steps.startswith(("false:", "fault:")) or refines.startswith(("start:", "step:")))
-    if cli["status"] not in ("unverified", "not-run") and not wider and cli["status"] not in CONCLUDED.get(outcome, ()):
+        steps.startswith(("false:", "fault:")) or refines.startswith(("start:", "step:"))
+        or set(json.loads(cli["failure"]) or {}) == {"propertyFalse"})
+    # A lane that refuses a source says nothing about it, and the CLI may still conclude, by a statement that reads
+    # more (`backed`). No other row without a verdict of a lane takes a conclusion.
+    if (cli["status"] not in NO_CONCLUSION and outcome != "refused" and not wider
+            and cli["status"] not in CONCLUDED.get(outcome, ())):
         raise SystemExit(f"the CLI says {cli['status']}: {key}")
     # A trace is no closure, and a model that is refused has no states to replay.
     large = states != "-" and int(states.lstrip(">")) + states.startswith(">") > CAP
@@ -154,10 +269,12 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row, free:
             "-" if not large else "kept" if proofs else "deferred")
     said = ("v11_load: scope and constraints only, no count of starts" if free else
             cert["detail"] if not proofs and cert else admit["detail"])
-    return dict(entry=key[0], model=key[1], outcome=outcome, scope=first["scope"], exclusions=first["exclusions"],
+    row = dict(entry=key[0], model=key[1], outcome=outcome, scope=first["scope"], exclusions=first["exclusions"],
                 constraints=first["constraints"], states=states, failure=first.get("failure", "-"),
                 proved_by="+".join(proofs) or "-", over_cap=over, v10_agreement=admit["agreement"],
-                cli=cli["status"], cli_steps=steps, cli_refines=refines, detail="-" if proofs else said)
+                cli=cli["status"], cli_steps=steps, cli_refines=refines, assisted="-", detail="-" if proofs else said)
+    backed(key, row, cli, claim, corpus)
+    return row | dict(assisted=TABLE) if claim and claim["assisted"] else row
 
 
 def merged() -> list[Row]:
@@ -172,7 +289,11 @@ def merged() -> list[Row]:
     if len(admit) != 294 or admit.keys() != cli.keys() or (
             not cert.keys() | sym.keys() | bounds.keys() | free.keys() <= admit.keys()):
         raise SystemExit("not the 294 identities of the census")
-    return [merge(k, row, cert.get(k, {}), sym.get(k, {}), cli[k], bounds.get(k, {}), free.get(k, {}), pins[k[0]])
+    claims, corpus = read_claims(), harness()
+    if not claims.keys() <= admit.keys():
+        raise SystemExit("a claim about no identity of the census")
+    return [merge(k, row, cert.get(k, {}), sym.get(k, {}), cli[k], bounds.get(k, {}), free.get(k, {}), pins[k[0]],
+                  claims.get(k), corpus)
             for k, row in admit.items()]
 
 
@@ -180,17 +301,31 @@ def report(rows: list[Row]) -> None:
     for outcome, scope in sorted({(r["outcome"], r["scope"]) for r in rows}):
         print(outcome, scope, sum((r["outcome"], r["scope"]) == (outcome, scope) for r in rows))
     done = [r for r in rows if r["outcome"] in DONE]
-    concluded = [r for r in rows if r["cli"] not in ("unverified", "not-run")]
+    concluded = [r for r in rows if r["cli"] not in NO_CONCLUSION]
+    automatic = [r for r in concluded if r["assisted"] == "-"]
+    by_hand = len(concluded) - len(automatic)
     print("L10", len(done), "of", len(rows), dict(Counter(r["proved_by"] for r in done)))
     print("F10", sum(r["scope"] == "full" for r in done))
-    print("C10", len(concluded), dict(Counter(r["cli"] for r in rows)))
-    print("step properties", dict(Counter(r["cli_steps"].partition(":")[0] for r in rows if r["cli_steps"] != "-")),
-          "of", sum("step_properties@" in r["exclusions"] for r in rows))
-    print("refines", dict(Counter(r["cli_refines"].partition(":")[0] for r in rows if r["cli_refines"] != "-")),
-          "of", sum("refines@" in r["exclusions"] for r in rows))
+    print(f"C10 automatic {len(automatic)}, with {by_hand} hand-assisted {len(concluded)}")
+    full = ("verified-full", "verified-full-constrained")
+    print(f"CLI leaves out nothing, automatic {sum(r['cli'] in full for r in automatic)}, "
+          f"with hand-assisted {sum(r['cli'] in full for r in concluded)}")
+    print("automatic", dict(Counter(r["cli"] for r in automatic)))
+    print("hand-assisted", dict(Counter(r["cli"] for r in concluded if r["assisted"] != "-")))
+    reasons = table("cli/corpus.tsv")
+    print("no automatic conclusion", len(rows) - len(automatic), dict(Counter(
+        "hand-assisted" if r in concluded else reasons[(r["entry"], r["model"])]["reason"].partition(":")[0]
+        for r in rows if r not in automatic)))
+    own = [r for r in rows if r["assisted"] == "-"]
+    for name, column, setting in (("step properties", "cli_steps", "step_properties@"),
+                                  ("refines", "cli_refines", "refines@")):
+        said = [Counter(r[column].partition(":")[0] for r in found if r[column] != "-") for found in (own, rows)]
+        print(name, "automatic", dict(said[0]), "with hand-assisted", dict(said[1]), "of",
+              sum(setting in r["exclusions"] for r in rows))
     print("R10", sum(r["outcome"] == "refused" for r in rows))
     print("over the cap", dict(Counter(r["over_cap"] for r in rows if r["over_cap"] != "-")),
-          "and the CLI concluded", dict(Counter(r["over_cap"] for r in concluded if r["over_cap"] != "-")))
+          "and the CLI concluded", dict(Counter(r["over_cap"] for r in automatic if r["over_cap"] != "-")),
+          "automatic,", dict(Counter(r["over_cap"] for r in concluded if r["over_cap"] != "-")), "with hand-assisted")
     print("v1.0.1 agreements", sum(r["v10_agreement"] == "proved" for r in rows), "of",
           sum(r["v10_agreement"] != "-" for r in rows))
 
