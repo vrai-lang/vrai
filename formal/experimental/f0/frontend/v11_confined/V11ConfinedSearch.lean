@@ -79,7 +79,6 @@ inductive FoundQ where
   | undefined
   /-- No part fails, but no fair behavior goes on from a state. -/
   | unclosed
-  | failed (why : String)
 
 /-- A way for every state, or a state without one and why. -/
 def waysQ (c : ConfinedContext) (states : List V) : Except (V × Option Dead) (Map Way) :=
@@ -123,9 +122,14 @@ def liveQ (c : ConfinedContext) (j : JudgedQ) (p : Form Nat) : Except (Option (L
   | l :: ls => .error (some (ls.foldl (fun a b => if size b < size a then b else a) l))
   | [] => if fair.isEmpty then (n.finishBy step x order (e 0)).elim (.error none) .ok else .error none
 
+/-- The first trace in the order of the engine on which a part fails that is about a state or a step. -/
+def exitOf (c : ConfinedContext) (t : Trails) (j : JudgedQ) : Option (List V) :=
+  if j.duties.all (·.matter == .live) then none else
+  (visited c.context t).find? fun tr => j.duties.any (j.fails tr) && c.breaks j tr
+
 def judgeQ (c : ConfinedContext) (t : Trails) (states : List V) (ways : Except (V × Option Dead) (Map Way)) (j : JudgedQ) :
     FoundQ :=
-  match (visited c.context t).find? (c.breaks j) with
+  match exitOf c t j with
   | some tr => .broken tr
   | none =>
     let lives := j.duties.filterMap fun | .live p => some (liveQ c j p) | _ => none
@@ -190,7 +194,6 @@ def mainQ (args : List String) : IO UInt32 := do
       IO.println s!"refuted\t{key}\t{l.states.length}\t{ending}"
     | .undefined => IO.println s!"undefined\t{key}"; code := 1
     | .unclosed => IO.println s!"unclosed\t{key}"; code := 1
-    | .failed why => IO.println s!"failed\t{key}\t{why}"; code := 1
   let stuck := match ways with
     | .error (v, some d) => [("stuck", Json.mkObj [("trace", traceJson (t.to v)), ("dead", d.toJson)])]
     | _ => []

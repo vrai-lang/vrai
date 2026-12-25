@@ -1,5 +1,5 @@
 // What a constraint does to each kind of property. V11ConfinedTargets.lean says what becomes of each model, and so does the
-// group `confined` of ../../cli/exercise.py. The Rust engine is asked the same in controls/engine.tsv.
+// group `confined` of ../../cli/exercise.py, which asks the Rust engine as well.
 struct State { x: Int }
 
 impl State {
