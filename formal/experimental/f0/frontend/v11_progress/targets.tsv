@@ -1,0 +1,2 @@
+entry	adds	model	exclusions	constraints	states	hint	options	each	proposal
+spock/specs/consensus.spock	-	live	properties@5,fairness@6	-	4	-	-	8	proposals/consensus.json
