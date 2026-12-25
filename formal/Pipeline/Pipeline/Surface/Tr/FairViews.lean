@@ -1,6 +1,7 @@
 import Pipeline.Obligations
 import Pipeline.Search
 import Pipeline.Surface.Tr.Accept
+import Pipeline.Surface.Tr.Reading
 
 /-! Experimental ordinary-model fairness. Keep projected actions out of
 unflagged translation, effects, refinement and the weak-next shortcut. -/
@@ -186,6 +187,8 @@ def checked (g : _root_.Surface.Graph) (name : String) : E (Meaning × List Val)
   let m := install full.model rows
   let states ← searchSorted m.M
   validate m.M rows states
+  -- After its own refusals, as the verdict front end (`Frontend.checked`).
+  declaredValues st
   return ({ full.meaning with model := m.M, ignored := ignoredOf st true full.propErrs }, states)
 
 end Pipeline.Surface.Tr.FairViews

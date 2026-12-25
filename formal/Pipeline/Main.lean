@@ -35,7 +35,7 @@ def usage : String :=
 one entry). -/
 def loadFrontend (path : String) : IO Frontend := do
   match Lean.Json.parse (← IO.FS.readFile path) >>= Surface.decodeGraph with
-  | .ok g => return Pipeline.Surface.Tr.Frontend.tr g
+  | .ok g => return Pipeline.Surface.Tr.Frontend.checked g
   | .error e => throw (IO.userError s!"{path}: {e}")
 
 def loadIR (ir : String) : IO SpockIR.Program := do
@@ -90,7 +90,7 @@ def main (args : List String) : IO UInt32 := do
     let g ← Pipeline.Surface.Tr.graphOf graphs spec
     let P ← loadIR ir
     let t1 ← IO.monoMsNow
-    match (Pipeline.Surface.Tr.Frontend.tr g).meaning model with
+    match (Pipeline.Surface.Tr.Frontend.checked g).meaning model with
     | .error e => IO.println (Lean.Json.mkObj [("rejected", e)]).compress; return 2
     | .ok r =>
       let t2 ← IO.monoMsNow
@@ -148,7 +148,7 @@ def main (args : List String) : IO UInt32 := do
       return if ok then 0 else 1
   | ["props", graph, model] =>
     let g ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile graph) >>= Surface.decodeGraph)
-    let (line, ok) := propsLine (Tr.Frontend.tr g) model (Tr.reportRefusals g model)
+    let (line, ok) := propsLine (Tr.Frontend.checked g) model (Tr.reportRefusals g model)
     IO.println line
     return if ok then 0 else 1
   | ["fxrefine", graph, model, k] =>
