@@ -65,6 +65,15 @@ class Plan(unittest.TestCase):
             with self.subTest(run=run), self.assertRaises(SystemExit):
                 hosted.plan(run)
 
+    def test_a_source_outside_the_repository_is_refused(self) -> None:
+        inside = hosted.HERE / "auto/development/lease.spock"
+        with tempfile.TemporaryDirectory() as holder:
+            outside = Path(holder).resolve() / "lease.spock"
+            outside.write_text(inside.read_text())
+            for path in (outside, inside):  # a source is named from the root of the repository, and never by its whole path
+                with self.subTest(path=path), self.assertRaises(SystemExit):
+                    hosted.plan(f"auto:{path}::six")
+
 
 class Shares(unittest.TestCase):
     def test_every_module_is_in_one_share_and_the_weights_are_even(self) -> None:
