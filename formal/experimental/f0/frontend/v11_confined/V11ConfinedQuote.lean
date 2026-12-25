@@ -11,7 +11,7 @@ functions of `V11ConfinedCert`. A certificate file has, for each judged property
 namespace F0.V11
 open Lean Elab Term
 
-deriving instance ToExpr for Atom
+deriving instance ToExpr for AtomQ
 deriving instance ToExpr for Duty
 deriving instance ToExpr for Matter
 deriving instance ToExpr for JudgedQ

@@ -246,7 +246,7 @@
   },
   "formal/experimental/f0/frontend/v11_confined/V11Confined.lean": {
    "group": "new",
-   "sha256": "79014d5df3e584adea880badcbf72533ee184b196a760f14ccfad73f90528d41"
+   "sha256": "239af1b146586175e657c7b9501d599e07de53e0b556bb9dae459d3bde2fe4fc"
   },
   "formal/experimental/f0029/B0V1Inventory.lean": {
    "group": "P0",

@@ -34,13 +34,13 @@ open F0.Canonical (Coverage)
 /-! ## Formulas with predicates of a step -/
 
 /-- A predicate by its place among the functions, and what it is about. -/
-inductive Atom where
+inductive AtomQ where
   | state (i : Nat)
   /-- It takes the source of a step and its target. -/
   | step (i : Nat)
   deriving DecidableEq, Repr
 
-def Atom.fn : Atom → Nat
+def AtomQ.fn : AtomQ → Nat
   | .state i | .step i => i
 
 /-- Does a function take two states and nothing else? -/
@@ -50,7 +50,7 @@ def takesStep (env : Env) (state : Nat) (owner : String) (f : FnItem) : M Bool :
   | _ => pure false
 
 /-- A predicate of a state or a step that a path names. -/
-def atomAt (env : Env) (state : Nat) (p : Path) (s : Span) : M Atom := do
+def atomAt (env : Env) (state : Nat) (p : Path) (s : Span) : M AtomQ := do
   let some (o, name) := pathTo p | no "predicate path" s
   let some (i, f) := callable env.funcs o name | throw (.name name)
   unless f.typeParams.isEmpty do no "predicate of a state or a step" s
@@ -77,14 +77,14 @@ def inlinedStep (env : Env) (state : Nat) (owner : String) (x y : Ident) (t u re
     ret := plainly "Bool", body := .mk [] body s, span := s }⟩
 
 /-- `formula` with predicates of a step. -/
-def phrase (env : Env) (state : Nat) : Nat → Nat → String → List Callable → Expr → M (Form Atom × List Callable)
+def phrase (env : Env) (state : Nat) : Nat → Nat → String → List Callable → Expr → M (Form AtomQ × List Callable)
   | 0, _, _, _, _ => .error .fuel
   | n + 1, d, owner, extra, .mk k s =>
     if Nat.blt namedDepth d then no "a formula that refers to itself" s else
-    let one := fun (f : Form Atom → Form Atom) (e : Expr) => do
+    let one := fun (f : Form AtomQ → Form AtomQ) (e : Expr) => do
       let (p, extra) ← phrase env state n d owner extra e
       pure (f p, extra)
-    let two := fun (f : Form Atom → Form Atom → Form Atom) (a b : Expr) => do
+    let two := fun (f : Form AtomQ → Form AtomQ → Form AtomQ) (a b : Expr) => do
       let (p, extra) ← phrase env state n d owner extra a
       let (q, extra) ← phrase env state n d owner extra b
       pure (f p q, extra)
@@ -123,7 +123,7 @@ def phrase (env : Env) (state : Nat) : Nat → Nat → String → List Callable 
     | _ => no "temporal formula" s
 
 /-- One entry of `properties`, as `property` reads it. -/
-def phraseOf (env : Env) (state : Nat) : Expr → M (Form Atom × List Callable)
+def phraseOf (env : Env) (state : Nat) : Expr → M (Form AtomQ × List Callable)
   | .mk (.path p) s => match formulaAt env "Temporal" p with
     | some (o, e) => phrase env state elabFuel 0 o [] e
     | none => no "a function to Temporal" s
@@ -132,7 +132,7 @@ def phraseOf (env : Env) (state : Nat) : Expr → M (Form Atom × List Callable)
 /-! ## What a part of a property is about -/
 
 /-- The formula, if it has no predicate of a step. -/
-def Form.only : Form Atom → Option (Form Nat)
+def Form.only : Form AtomQ → Option (Form Nat)
   | .atom (.state i) => some (.atom i)
   | .atom (.step _) => none
   | .not p => p.only.map .not
@@ -147,7 +147,7 @@ def Form.only : Form Atom → Option (Form Nat)
 inductive Duty where
   | initial (p : Form Nat)
   | invariant (p : Form Nat)
-  | step (p : Form Atom)
+  | step (p : Form AtomQ)
   | live (p : Form Nat)
   deriving DecidableEq, Repr
 
@@ -164,13 +164,13 @@ def Duty.matter : Duty → Matter
 
 /-- A part by its kind. A predicate of a step in any other place gives none: the engine judges it on the graph, and this
 file does not. -/
-def Form.duty : Form Atom → Option Duty
+def Form.duty : Form AtomQ → Option Duty
   | .always p =>
     if p.still then some (match p.only with | some q => .invariant q | none => .step p) else
       (Form.always p).only.map .live
   | p => p.only.map fun q => if p.still then .initial q else .live q
 
-def dutiesOf : List (Form Atom) → Option (List Duty)
+def dutiesOf : List (Form AtomQ) → Option (List Duty)
   | [] => some []
   | p :: ps => p.duty.bind fun d => (dutiesOf ps).map (d :: ·)
 
@@ -178,7 +178,7 @@ def dutiesOf : List (Form Atom) → Option (List Duty)
 structure JudgedQ where
   at_ : Occurrence
   table : Prog
-  form : Form Atom
+  form : Form AtomQ
   duties : List Duty
 
 def judgedOfQ (env : Env) (defs : Defs) (state : Nat) (q : Query) : M JudgedQ := do
@@ -315,7 +315,7 @@ def Form.ask {α} (T : α → Res Bool) (f : Form α) : Res Bool :=
 def JudgedQ.about (j : JudgedQ) (p : Form Nat) : JudgedT := ⟨j.at_, j.table, p⟩
 
 /-- A predicate on a step. One of a state is about the source. -/
-def JudgedQ.pair (j : JudgedQ) (e : Edge) : Atom → Res Bool
+def JudgedQ.pair (j : JudgedQ) (e : Edge) : AtomQ → Res Bool
   | .state i => (j.about (.atom i)).truth i e.source
   | .step i => match eval j.table budget [] (.call i [.lit e.source, .lit e.target]) with
     | .ok (.bool b) => .ok b
@@ -324,7 +324,7 @@ def JudgedQ.pair (j : JudgedQ) (e : Edge) : Atom → Res Bool
     | .gap g => .gap g
 
 def JudgedQ.now (j : JudgedQ) (p : Form Nat) (v : V) : Res Bool := p.ask ((j.about p).truth · v)
-def JudgedQ.over (j : JudgedQ) (p : Form Atom) (e : Edge) : Res Bool := p.ask (j.pair e)
+def JudgedQ.over (j : JudgedQ) (p : Form AtomQ) (e : Edge) : Res Bool := p.ask (j.pair e)
 
 /-! ## What a property owes -/
 
@@ -568,7 +568,7 @@ theorem JudgedQ.now_sat {j : JudgedQ} {p : Form Nat} {σ : Nat → V} {n b} (sti
     simp only [Bool.false_eq_true, false_iff]
     exact no true
 
-theorem Form.only_still : ∀ {f : Form Atom} {q}, f.only = some q → q.still = f.still
+theorem Form.only_still : ∀ {f : Form AtomQ} {q}, f.only = some q → q.still = f.still
   | .atom (.state _), _, h => by cases h; rfl
   | .not p, q, h => by
     obtain ⟨a, e, rfl⟩ := Option.map_eq_some_iff.mp h
@@ -593,7 +593,7 @@ def Duty.still : Duty → Bool
   | .live _ => true
 
 /-- The formula of a duty about one moment has no temporal operator. -/
-theorem Form.duty_still {f : Form Atom} {d} (h : f.duty = some d) : d.still = true := by
+theorem Form.duty_still {f : Form AtomQ} {d} (h : f.duty = some d) : d.still = true := by
   unfold Form.duty at h
   split at h
   · rename_i p

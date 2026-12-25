@@ -875,7 +875,7 @@
    "limits": "Only a model with constraints and without a symmetry. Every result is finite, and full only within the constraints.",
    "manifest": {
     "file": "statement_v11/p1_confined.json",
-    "sha256": "3a9ad78b7dc5c3c913f9fa0bcb1e486e58eb0c82586861366440c66ab5a480ce"
+    "sha256": "d5e2be6d477a983dfde8c4d1880a61ee7c2353cf8e6b018a7a3ad3ca14276364"
    },
    "obligations": [
     "ConfinedStatementV11.claim",
@@ -934,7 +934,7 @@
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
     "V11Admit": "40d3e7958b3a2a53d83cb525c2de6b9c5eac403aab780a84d4c24821ade2f1cb",
     "V11Behavior": "4a32b9da2106d435ed9829d2190e7753cf513d46087ad9ad6eae2c85521aed34",
-    "V11Confined": "79014d5df3e584adea880badcbf72533ee184b196a760f14ccfad73f90528d41",
+    "V11Confined": "239af1b146586175e657c7b9501d599e07de53e0b556bb9dae459d3bde2fe4fc",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
     "V11Elab": "718299873ac50ebc60ea610648d2ae72defebe97dbacbabbbd99ca1c15749f8c",
