@@ -74,8 +74,9 @@ Safety stops most requests before a rank is looked for. `proposed.py` is the sam
 asks the proposer of `v11_sym/auto`. That gives invariants and a split of the state, and the ranks are looked for with those. The step
 properties have to be covered, as before.
 
-This runs on `coffee_can`, `ddmin` and `binary_search`, whose sources the proposer or its author had seen before it was measured. Each result
-here is **development evidence** and none is a clean one.
+This runs on the ten requests of the 14 that stop at safety: `coffee_can` (3), `ddmin` (4), `binary_search`, `span_tree` and `span_tree_test`.
+The proposer or its author had seen the first eight before it was measured, and the failures of all ten have been read here. Each result is
+**development evidence** and none is a clean one.
 
 **The proposer alone**, at `cdcbc7d37`, where it was frozen ([hosted](https://github.com/vrai-lang/vrai/actions/runs/51778507734), policy `f28a1b87135e5e89`):
 
@@ -91,6 +92,10 @@ whole invariant, so it also has the states of the other case, where the goal nev
 
 **Found: 0 of 8**, for the expected reasons ([hosted](https://github.com/vrai-lang/vrai/actions/runs/51780083064), `bd34ed061`, policy `d7d22db492f6dd8c`, with
 the frozen proposer). `proposed.tsv` has every row.
+
+**Expected of `span_tree::five_nodes` and `span_tree_test::four_nodes`**, written before their first run with the proposer: both stay open at
+safety. Their state where nothing can change has to be a spanning tree, which needs a relation between the distance of a node and that of
+its `mom`. And the writer was stuck at the domain of the choice of a distance, which an invariant does not repair.
 
 ## Controls
 

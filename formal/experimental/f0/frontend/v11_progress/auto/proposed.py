@@ -5,8 +5,8 @@
 The arguments are those of ../check.py. First the controls run, and one that fails ends it. Then REQUESTS are measured, and
 OUT/results.tsv says how each ended. An open request is no error.
 
-REQUESTS are models whose files the proposer or its author had seen before it was measured. So whatever is won here is development
-evidence and no clean result.
+REQUESTS are the ten that stop at safety with their declared invariants. The proposer or its author had seen most of their files before
+it was measured, and the failures of all ten have been read. So whatever is won here is development evidence and no clean result.
 """
 import copy
 import csv
@@ -27,7 +27,8 @@ from syntax import inside  # noqa: E402
 CONTROL = f"{controls['PLACE']}/short.spock"
 REQUESTS = (*(f"spock/specs/coffee_can.spock::{m}" for m in ("hundred_beans", "thousand_beans", "three_thousand_beans")),
             *(f"spock/specs/ddmin.spock::{m}" for m in ("ddmin_monotone", "ddmin_stateful", "ddmin_dual_minimal", "ddmin_tight_budget")),
-            "spock/specs/binary_search.spock::five_values")
+            "spock/specs/binary_search.spock::five_values", "spock/specs/span_tree.spock::five_nodes",
+            "spock/specs/span_tree_test.spock::four_nodes")
 
 
 class Replayed:
