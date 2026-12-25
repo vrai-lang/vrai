@@ -1,30 +1,12 @@
 # Automatic coverage counts only what the requested source drives. One finite and one small symbolic model are
 # checked in an empty home, then again moved, renamed and laid out anew, and nothing but the names may differ
-# (ci/coverage_guard/guard.py). It runs only for pull requests that touch the route, beside Gate and not in it.
+# (ci/coverage_guard/guard.py).
 name: Automatic coverage guard
 
 on:
-  pull_request:
-    paths:
-      - formal/experimental/f0/frontend/cli/**
-      - formal/experimental/f0/frontend/v11_sym/**
-      # Where the binary chooses what to ask for. A table that it read by itself was here.
-      - spock/crates/spock/src/source_certificate.rs
-      - ci/coverage_guard/**
-      - .github/workflows/coverage-guard.yml
+  # Pull requests and merge groups run it through gate.yml, which holds its paths.
+  workflow_call:
   workflow_dispatch:
-
-concurrency:
-  group: >-
-    coverage-guard-${{ github.workflow }}-${{ github.ref }}-${{
-    github.run_attempt == '1' &&
-    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
-    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
-    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: >-
-    ${{ github.run_attempt == '1' &&
-    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
-    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
 
 permissions:
   contents: read
@@ -60,7 +42,7 @@ jobs:
         run: just -f ci/coverage_guard/justfile guard "$GITHUB_WORKSPACE/spock/target/debug/spock"
 
   scan-logs:
-    if: always()
+    if: always() && contains(github.workflow_ref, '/.github/workflows/coverage-guard.yml@')
     needs: [guard]
     permissions:
       actions: read

@@ -205,6 +205,35 @@ class RuleMutation(unittest.TestCase):
             with self.subTest(output=bad), self.assertRaises(ValueError):
                 rules.nat_witness(bad)
 
+    def test_lean_only_cases_witness_only_their_known_wrong_answer(self):
+        for name in [rules.TERMS, rules.EMPTY_RANGES[3:], rules.FAIRNESS[3:],
+                     *(f"ci/rules/{case}.spock" for case in rules.RULE_CASES)]:
+            self.assertTrue((rules.ROOT / name).is_file(), name)
+        failed = ("/x/ci/rules/translator_terms.lean:10:0: error: Expression\n"
+                  "  false == true\ndid not evaluate to `true`\n")
+        self.assertIsNone(rules.terms_witness(0, ""))
+        self.assertIn(":10:", rules.terms_witness(1, failed))
+        for code, output in [(0, failed), (1, ""), (1, failed + "x.lean:1:0: error: unknown\n"),
+                             (1, "x.lean:1:0: error: unknown module\n"), (137, failed)]:
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                rules.terms_witness(code, output)
+
+        row = {"model": "literal_zero", "verdict": "unsafe"}
+        self.assertIsNone(rules.empty_witness("literal_zero", 0, row))
+        self.assertIsNotNone(rules.empty_witness("literal_zero", 0, {**row, "verdict": "safe"}))
+        for code, report in [(1, row), (0, {**row, "model": "named_one"}),
+                             (0, {"model": "literal_zero", "rejected": "no"})]:
+            with self.subTest(report=report), self.assertRaises(ValueError):
+                rules.empty_witness("literal_zero", code, report)
+
+        rejected = {"model": "changes", "rejected": rules.FAIR_DISAGREES + " at state 0"}
+        self.assertIsNone(rules.fairness_witness(0, rules.FAIR_ROW))
+        self.assertIn("state 0", rules.fairness_witness(1, rejected))
+        for code, report in [(0, rejected), (1, {**rejected, "rejected": "no such model"}),
+                             (0, {**rules.FAIR_ROW, "states": 2}), (1, {})]:
+            with self.subTest(report=report), self.assertRaises(ValueError):
+                rules.fairness_witness(code, report)
+
     def test_survivor_ledger_is_exact(self):
         ids = {"expr.add-sub", "walk.add-sub"}
         text = "expr.add-sub missing boundary in the corpus\n"

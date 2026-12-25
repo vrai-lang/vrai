@@ -1,0 +1,24 @@
+// A range's lower bound can reuse the entry an earlier exclusive upper bound recorded, and
+// the translator then has to take one off it. The model steps one below that lower bound.
+struct State {
+    // Records `4` as the predecessor of `5`.
+    a: 0..5,
+    b: 4..=9,
+}
+
+impl State {
+    action init() -> State {
+        State { a: 0, b: 4 }
+    }
+
+    action next(self) -> State {
+        State { ..self, b: 3 }
+    }
+}
+
+model literal_predecessor {
+    init = State::init;
+    next = State::next;
+    expect = invariant;
+    deadlock = false;
+}

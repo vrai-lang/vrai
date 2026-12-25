@@ -1,0 +1,67 @@
+// A courier carries requests and answers between a desk and four offices. The post is a set of letters.
+
+type Office = 1..=4;
+
+type Letter =
+    | Request(Office)
+    | Answer(Office)
+
+struct State {
+    asked: Set<Office>,
+    working: Set<Office>,
+    answered: Set<Office>,
+    post: Set<Letter>,
+}
+
+impl State {
+    action init() -> State {
+        State { asked: {}, working: {}, answered: {}, post: {} }
+    }
+
+    action ask(self, o: Office) -> State {
+        require !(o in self.asked);
+        Self { ..self, asked: self.asked | {o}, post: self.post | {Request(o)} }
+    }
+
+    action take(self, o: Office) -> State {
+        require Request(o) in self.post;
+        Self { ..self, working: self.working | {o}, post: self.post - {Request(o)} }
+    }
+
+    action answer(self, o: Office) -> State {
+        require o in self.working;
+        Self { ..self, working: self.working - {o}, post: self.post | {Answer(o)} }
+    }
+
+    action file(self, o: Office) -> State {
+        require Answer(o) in self.post;
+        Self { ..self, answered: self.answered | {o}, post: self.post - {Answer(o)} }
+    }
+
+    action forget(self, o: Office) -> State {
+        require o in self.answered;
+        Self { ..self, asked: self.asked - {o}, answered: self.answered - {o} }
+    }
+
+    action next(self) -> State {
+        any o: Office {
+            any { self.ask(o), self.take(o), self.answer(o), self.file(o), self.forget(o) }
+        }
+    }
+
+    // Nothing is answered that was not asked, and nobody works on what is filed.
+    fn asked_first(self) -> Bool {
+        all o: Office { o in self.answered ==> o in self.asked }
+    }
+
+    fn settled(self) -> Bool {
+        all o: Office { !(o in self.answered && o in self.working) }
+    }
+}
+
+model four {
+    init = State::init;
+    next = State::next;
+    invariants = [State::asked_first, State::settled];
+    deadlock = false;
+}

@@ -1,0 +1,62 @@
+// A kiln cools to zero and is then opened, while a lamp blinks. The ranking says that it is opened in the end.
+
+struct State {
+    heat: 0..=1500,
+    opened: Bool,
+    lamp: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any heat: 0..=1500 {
+            State { heat, opened: false, lamp: false }
+        }
+    }
+
+    action cool(self) -> State {
+        require !self.opened;
+        if self.heat == 0 {
+            State { ..self, opened: true }
+        } else {
+            State { ..self, heat: self.heat - 1 }
+        }
+    }
+
+    action blink(self) -> State {
+        State { ..self, lamp: !self.lamp }
+    }
+
+    action step(self) -> State {
+        any { self.cool(), self.blink() }
+    }
+
+    fn safe(self) -> Bool {
+        self.opened ==> self.heat == 0
+    }
+
+    fn closed(self) -> Bool {
+        !self.opened
+    }
+
+    fn done(self) -> Bool {
+        self.opened
+    }
+
+    fn rank(self) -> Int {
+        self.heat
+    }
+
+    fn opens() -> Temporal {
+        leads_to(State::closed, State::done)
+    }
+}
+
+model tall {
+    init = State::init;
+    next = State::step;
+    fairness = [weakly_fair(State::cool)];
+    invariants = [State::safe];
+    properties = [State::opens];
+    rankings = [ranking(State::opens, [(State::rank, State::cool)])];
+    deadlock = false;
+}
