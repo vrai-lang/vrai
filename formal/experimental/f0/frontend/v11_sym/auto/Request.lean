@@ -12,6 +12,7 @@ no name decides anything: names are only written down so that the claim and the 
 | Command | What it says |
 |---|---|
 | `read` | the settings that a claim leaves out, the parts that a symbolic proof can cover, and the shape of the state |
+| `numbers` | the integers that `init`, `next` and the invariants reach |
 | `sample` | a bounded number of states that runs of the source reach |
 | `judge` | for each invariant of a hint the first of these states on which it does not hold |
 -/
@@ -69,6 +70,63 @@ def predicates (env : Env) (owner : String) : List String :=
     let f := c.item
     if c.owner == owner && f.params.isEmpty && f.typeParams.isEmpty && !f.isSpec && f.selfParam.any (·.mode == .move) &&
       isBool f.ret then some f.name.text else none
+
+partial def intsIn : V → List Int
+  | .int z => [z]
+  | .con _ vs | .list vs => vs.flatMap intsIn
+  | .bool _ => []
+
+/-- The functions and actions that were read, and the integers in them. -/
+structure Numbers where
+  funcs : List Nat := []
+  acts : List Nat := []
+  ints : List Int := []
+
+mutual
+partial def inCore (p : Prog) : Core → StateM Numbers Unit
+  | .lit v => modify fun s => { s with ints := intsIn v ++ s.ints }
+  | .op _ es | .con _ es | .list es => es.forM (inCore p)
+  | .ite a b c => do inCore p a; inCore p b; inCore p c
+  | .let_ a b | .all a b | .exists_ a b | .choose a b | .collect a b => do inCore p a; inCore p b
+  | .call f es => do es.forM (inCore p); inFunc p f
+  | .match_ e arms => do
+    inCore p e
+    for (_, g, b) in arms do
+      g.forM (inCore p)
+      inCore p b
+  | .store _ e => inCore p e
+  | .enabled a => inAct p a
+  | .var _ | .unused => pure ()
+partial def inAct (p : Prog) : Act → StateM Numbers Unit
+  | .ret e => inCore p e
+  | .require e a | .let_ e a | .any e a => do inCore p e; inAct p a
+  | .ite e a b => do inCore p e; inAct p a; inAct p b
+  | .arms as => as.forM (inAct p)
+  | .call f es => do
+    es.forM (inCore p)
+    unless (← get).acts.contains f do
+      modify fun s => { s with acts := f :: s.acts }
+      (nth p.acts f).forM (inAct p)
+  | .bind a b => do inAct p a; inAct p b
+  | .match_ _ e arms => do
+    inCore p e
+    for (_, g, b) in arms do
+      g.forM (inCore p)
+      inAct p b
+  | .unused => pure ()
+partial def inFunc (p : Prog) (f : Nat) : StateM Numbers Unit := do
+  unless (← get).funcs.contains f do
+    modify fun s => { s with funcs := f :: s.funcs }
+    (nth p.funcs f).forM (inCore p)
+end
+
+/-- The integers that `init`, `next` and the invariants reach. A constant of the model has its value here. -/
+def numbers (c : Context) (init : Option Nat) : List Int :=
+  let ((), s) := (do
+    init.forM fun i => inAct c.base.prog (.call i [])
+    inAct c.base.prog (.call c.base.next [])
+    c.base.invariants.forM (inFunc c.base.prog)).run {}
+  (s.ints.mergeSort (· ≤ ·)).eraseReps
 
 def places (xs : List (String × Nat)) : Json := .arr (xs.map fun (k, i) => .arr #[.str k, .num i]).toArray
 
@@ -222,6 +280,11 @@ def startsOf (c : Context) (init steps broad seed : Nat) : IO (List V × Bool) :
     return ([v], false)
   return (kept, false)
 
+/-- The numbers of the source, as a list. -/
+def saidNumbers (graph model out : String) : IO Unit := do
+  let g ← graphFile graph
+  Probe.save out (.arr ((numbers (← stubOf g model) (Loads.initOf g model)).map fun z => Json.num (.fromInt z)).toArray)
+
 /-- States that runs of the source reach. -/
 def sample (graph model out : String) (limit broad walks seed steps : Nat) : IO Unit := do
   let g ← graphFile graph
@@ -248,8 +311,9 @@ def main (args : List String) : IO UInt32 := do
     Probe.save out (← Probe.orThrow (read (← graphFile graph) model most.toNat!))
   | ["sample", graph, model, out, limit, broad, walks, seed, steps] =>
     sample graph model out limit.toNat! broad.toNat! walks.toNat! seed.toNat! steps.toNat!
+  | ["numbers", graph, model, out] => saidNumbers graph model out
   | ["judge", hintGraph, hintModel, states] => judge hintGraph hintModel states
-  | _ => throw (.userError "usage: read | sample | judge")
+  | _ => throw (.userError "usage: read | numbers | sample | judge")
   return 0
 
 end F0.V11.Sym.Make.Request

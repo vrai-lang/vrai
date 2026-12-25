@@ -12,7 +12,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 SYM = HERE.parent
 # What decides a proposal: this lane, the parts of the synthesis loop that it runs, and the writers.
-DECIDES = ("auto/policy.py", "auto/propose.py", "auto/syntax.py", "auto/laws.py", "auto/pairs.py", "auto/guards.py",
+DECIDES = ("auto/policy.py", "auto/propose.py", "auto/syntax.py", "auto/laws.py", "auto/pairs.py", "auto/guards.py", "auto/bounds.py",
            "auto/Request.lean", "synthesis/synth.py", "synthesis/language.py", "synthesis/limits.py", "synthesis/Probe.lean", "SymHint.lean", "../v11_rank/RankHint.lean")
 
 
@@ -38,6 +38,8 @@ class Policy:
     # Candidates.
     terms: int = 16  # numbers of a state that a linear law may be about
     laws: int = 48
+    bounds: int = 160
+    chain: int = 4  # numbers that are tried for one bound, one after the other
     pairs: int = 6000  # pairs of literals that are looked at
     exclusions: int = 64
     clauses: int = 128

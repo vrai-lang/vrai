@@ -10,7 +10,7 @@ their graphs.
 1. **Read.** What the claim can cover, and the shape of the state (`Request.lean`). A sample of reachable states.
 2. **Split.** One or two ways to split the state, by its shape (`policy.splits`).
 3. **Strengthen.** The declared invariants alone. If they are not inductive, also the predicates that the source has and the linear
-   laws of the sample, without those that a step loses. What is still missing comes from the counterexamples to induction, by the
+   laws of the sample and bounds from the numbers of the source, without those that a step loses. What is still missing comes from the counterexamples to induction, by the
    loop of `../synthesis`.
 4. **Cover.** Step properties and refinements, both or one or none, and every ranking. The claim is the one that leaves out least.
 5. **Prove.** `../prove.py` or `../../v11_rank/rank.py` has the kernel check it, and the audits decide.
@@ -37,6 +37,7 @@ SYM = HERE.parent
 sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
 import synth  # noqa: E402
 from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
+from bounds import Bound, bounds  # noqa: E402
 from guards import projected  # noqa: E402
 from laws import laws  # noqa: E402
 from pairs import exclusions  # noqa: E402
@@ -48,9 +49,11 @@ from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation 
 prove = synth.prove
 rank = runpy.run_path(str(SYM.parent / "v11_rank/rank.py"))
 REPOSITORY = str(prove["ROOT"]) + os.sep
+ORIGINS = {"source": "predicate of the source", "guard": "init rule", "bound": "bounds rule", "law": "law of the sample",
+           "pair": "pair of the sample", "cti": "search"}
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
-FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "pinned", "sample", "sample_cut", "rounds", "invariants", "discovery_cpu_s",
+FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "pinned", "sample", "sample_all", "sample_cut", "rounds", "invariants", "origins", "discovery_cpu_s",
           "replay_cpu_s", "audit_cpu_s", "peak_mb", "graph", "policy", "first_failed", "last_failed", "detail")
 _proposing = threading.local()
 
@@ -95,6 +98,13 @@ class Proposal:
     strategy: dict[str, Any]
 
 
+def origins(proposal: Proposal, declared: int) -> str:
+    """How many of the clauses of a proof come from where. The declared invariants are part of every proof."""
+    found = [f"declared {declared}"] if declared else []
+    kinds = [x[0] for x in proposal.strategy["invariants"]]
+    return ", ".join(found + [f"{name} {kinds.count(k)}" for k, name in ORIGINS.items() if k in kinds]) or "none"
+
+
 def listed(settings: list[tuple[str, int]]) -> str:
     return ",".join(f"{k}@{i}" for k, i in settings) or "-"
 
@@ -121,6 +131,7 @@ class Auto(Synth):
         self.options: list[str] = []
         self.asked, self.round = 0, 0
         self.shed = False  # the last failure dropped a conjecture
+        self.closed = False  # the sample has every state that a run reaches
         self.cut = False  # the clock, and not a count, ended the sample
         self.lost: list[str] = []  # what the writer could not close, for the receipt only
         self.trail: list[Any] = []  # what was tried, without a name
@@ -130,6 +141,7 @@ class Auto(Synth):
     def reset(self) -> None:
         self.clauses: list[Clause] = []
         self.conjectures: dict[str, Any] = {}  # by text: where it is from
+        self.looser: dict[str, tuple[Bound, ...]] = {}  # by text of a bound: what takes its place
         self.frame, self.stopped, self.met, self.looked = 1, False, [], 0
 
     # What the request says
@@ -182,12 +194,13 @@ class Auto(Synth):
         found = json.loads((self.dir / "reach.json").read_text())
         if not found["states"]:
             raise Open("unsupported", "no admitted start is known")
-        self.language = Written(json.loads((self.dir / "types.json").read_text()), found["states"][0])
+        self.language = Written(json.loads((self.dir / "types.json").read_text()), found["states"][0], self.graph)
         self.sample = Sample(self.language)
         for v, parent in zip(found["states"], found["parents"], strict=True):
             self.sample.add(v, parent)
         self.starts = sum(p is None for p in found["parents"])
         # Every successor of a start is known only if none was left out for a limit.
+        self.closed = found["closed"]
         self.first = found["all"] and found["starts"] <= self.starts and (found["closed"] or self.expanded())
         self.log.say("sample", states=len(self.sample.states), closed=found["closed"], starts=found["starts"], gap=found["gap"],
                      observations=len(self.language.observations), skipped=self.language.skipped, mute=self.language.mute)
@@ -268,6 +281,9 @@ class Auto(Synth):
         if "#" not in owner:
             offered += [(f"law {what}", tree, ["law", what]) for what, tree in
                         laws(self.language, looks, self.policy.terms, self.policy.laws)]
+            for b in self.bounded(looks):
+                offered.append((f"bound {b.label}", b.tree, ["bound", b.label]))
+                self.looser[f"bound {b.label}"] = b.looser
         for text, tree, _ in offered:
             self.language.trees[text] = tree
         kept = self.true_of([text for text, _, _ in offered], self.sample.states)
@@ -277,6 +293,33 @@ class Auto(Synth):
                 self.clauses.append(Clause(Cube(()), text, ALWAYS, self.round, []))
         self.log.say("conjectures", offered=len(offered), kept=len(self.conjectures))
         self.exclude()
+
+    def bounded(self, looks: list[tuple[Any, ...]]) -> list[Bound]:
+        p = self.policy
+        done = self.budget.run([self.paths["native"] / "request", "numbers", "graph.json", self.name, "numbers.json"], self.dir, QUESTION)
+        if done.code or done.killed:
+            self.log.say("no-numbers", said=done.said.strip()[-300:])
+            return []
+        numbers = json.loads((self.dir / "numbers.json").read_text())
+        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds)
+
+    def loosen(self, lost: set[str], successor: Any) -> list[str]:
+        """The next number for each of these bounds. One that the same step loses too is passed over."""
+        rows = {t: self.looser.pop(t, ()) for t in sorted(lost)}
+        for b in (b for row in rows.values() for b in row):
+            self.language.trees[f"bound {b.label}"] = b.tree
+        texts = list(dict.fromkeys(f"bound {b.label}" for row in rows.values() for b in row))
+        kept = set(texts) if successor is None else self.true_of(texts, [successor])
+        new = []
+        for row in rows.values():
+            for i, b in enumerate(row):
+                text = f"bound {b.label}"
+                if text in kept and text not in self.conjectures:
+                    self.conjectures[text], self.looser[text] = ["bound", b.label], row[i + 1:]
+                    self.clauses.append(Clause(Cube(()), text, ALWAYS, self.round, []))
+                    new.append(text)
+                    break
+        return new
 
     def exclude(self) -> None:
         """What no known state shows, except what was tried already."""
@@ -329,7 +372,7 @@ class Auto(Synth):
 
     def settle(self, found: Failure, clauses: list[Clause]) -> None:
         """A conjecture that a step loses is dropped, with every other that is false of the same successor. Without a successor
-        the bounds go, which are the boldest. Anything else has to be strengthened."""
+        each bound is loosened, because they are the boldest. Anything else has to be strengthened."""
         self.shed = False
         lost = found.breaks if found.breaks is not None else found.lost
         at = None if lost is None else lost - len(self.language.invariants)
@@ -342,14 +385,16 @@ class Auto(Synth):
         if found.successor is not None:
             false |= set(texts) - self.true_of(texts, [found.successor])
         elif mine is None and found.kind == "no-witness":
-            false = {t for t in texts if self.conjectures[t][0] == "law" and not self.conjectures[t][1].startswith("equation")}
+            false = {t for t in texts if self.conjectures[t][0] == "bound" or self.conjectures[t][:1] == ["law"]
+                     and not self.conjectures[t][1].startswith("equation")}
         if not false:
             return super().settle(found, clauses)
         for c in clauses:
             if c.text in false:
                 c.dead = "lost"
         self.shed = True
-        self.log.say("dropped", clauses=sorted(false), phase=found.phase, why=found.why)
+        self.rounds += 1  # there are only so many conjectures, so this ends. Rounds are for what has to be found
+        self.log.say("dropped", clauses=sorted(false), looser=self.loosen(false, found.successor), phase=found.phase, why=found.why)
 
     def turn(self) -> None:
         self.round += 1
@@ -591,7 +636,7 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         (out / "proposal.json").write_text(json.dumps(asdict(proposal)))
         receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",
                        claim=proposal.claim, covers=" ".join(proposal.covers) or "-", split=" ".join(proposal.options),
-                       invariants=len(proposal.strategy["invariants"]))
+                       invariants=len(proposal.strategy["invariants"]), origins=origins(proposal, len(auto.language.invariants)))
     except Open as e:
         receipt.update(outcome="open", kind=e.kind, detail=e.detail)
     except Unsupported as e:
@@ -611,7 +656,7 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         receipt.update(first_failed=auto.lost[0] if auto.lost else "-", last_failed=auto.lost[-1] if auto.lost else "-")
         receipt.update(pinned="yes" if any(x.startswith("pin=") for x in auto.options) else "no",
                        sample=len(auto.sample.states) if hasattr(auto, "sample") else 0,
-                       sample_cut="yes" if auto.cut else "no", rounds=auto.round, discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
+                       sample_all="yes" if auto.closed else "no", sample_cut="yes" if auto.cut else "no", rounds=auto.round, discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
         (out / "strategy.json").write_text(json.dumps(proposal.strategy if proposal else dict(policy=DIGEST, trail=auto.trail)))
     if proposal is not None and prove_it:
         record, costs = final(request, proposal, paths, out / "proof", policy)

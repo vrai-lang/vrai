@@ -1,0 +1,56 @@
+// Runners do laps, a few each. Lap counts are integers without a bound in their type, so a step from a state that no run
+// reaches could overflow. The bound comes from the guard.
+
+type Runner;
+
+const LAPS: Int;
+
+type Pc = | Ready | Running | Rest
+
+struct State {
+    pc: Map<Runner, Pc>,
+    laps: Map<Runner, Int>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            pc: { r -> Ready for r: Runner },
+            laps: { r -> 0 for r: Runner },
+        }
+    }
+
+    action start(self, r: Runner) -> State {
+        require self.pc[r] == Ready && self.laps[r] < LAPS;
+        Self { ..self, pc: self.pc.update(r, Running) }
+    }
+
+    action finish(self, r: Runner) -> State {
+        require self.pc[r] == Running;
+        Self { pc: self.pc.update(r, Rest), laps: self.laps.update(r, self.laps[r] + 1) }
+    }
+
+    action again(self, r: Runner) -> State {
+        require self.pc[r] == Rest;
+        Self { ..self, pc: self.pc.update(r, Ready) }
+    }
+
+    action next(self) -> State {
+        any r: Runner {
+            any { self.start(r), self.finish(r), self.again(r) }
+        }
+    }
+
+    fn within(self) -> Bool {
+        all r: Runner { self.laps[r] <= LAPS }
+    }
+}
+
+model three {
+    type Runner = {a, b, c};
+    const LAPS = 40;
+    init = State::init;
+    next = State::next;
+    invariants = [State::within];
+    deadlock = false;
+}

@@ -2,7 +2,7 @@
 
 The numbers of a state are its integers, the sizes of its sets and sequences, its Booleans, and for a map from an index the sum of its integers
 or how many of its entries have a value. A law is an equation between a few of them, from the affine hull of the sample, or an
-order or a bound of single ones. That the sample satisfies it proves nothing. A law stays a candidate only as long as the writer
+order of two. Bounds are not from the sample: see `bounds.py`. That the sample satisfies it proves nothing. A law stays a candidate only as long as the writer
 finds no step that loses it.
 """
 import sys
@@ -26,7 +26,6 @@ class Term:
     of `Written.sized` come after the observations."""
     seen: tuple[int, ...]
     of: Any = None
-    free: bool = False  # its type gives it no bound
 
 
 def numbers(w: Written) -> list[Seen]:
@@ -47,7 +46,7 @@ def terms(w: Written, most: int) -> list[Term]:
     for (path, member, t), seen in families.items():
         mapped = any(kind == "at" for kind, _ in path)
         if t[0] in (INT, NAT, RANGE, SEQ, SET):
-            found.append(Term(tuple(seen), free=t[0] in (INT, NAT)))
+            found.append(Term(tuple(seen)))
         elif t[0] == BOOL:
             found.append(Term(tuple(seen), TRUE))
         elif mapped:
@@ -142,10 +141,6 @@ def laws(w: Written, looks: list[tuple[Any, ...]], most_terms: int, most: int) -
         if len(used) <= WIDE and max(map(abs, used)) <= STEEP:
             found.append((f"equation {law}", equation(w, ts, law)))
     columns = list(zip(*rows, strict=True))
-    for i, (t, xs) in enumerate(zip(ts, columns, strict=True)):
-        if t.free and min(xs) < max(xs):
-            found.append((f"lower {i} {min(xs)}", s.two("Ge", said(w, t), s.integer(min(xs)))))
-            found.append((f"upper {i} {max(xs)}", s.two("Le", said(w, t), s.integer(max(xs)))))
     for i, xs in enumerate(columns):
         for j, ys in enumerate(columns):
             # An order that the bounds of both do not give already.

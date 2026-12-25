@@ -124,6 +124,19 @@ def taken(graph: Node) -> set[str]:
     return found
 
 
+def imported(graph: Node) -> dict[str, str]:
+    """The files that the entry imports itself, by what it calls them."""
+    entry = next(f for f in graph["files"] if f["path"] == graph["entry"])
+    found = {}
+    for use in (i["Use"] for i in entry["ast"]["items"] if "Use" in i):
+        name = use["module"]["file"]["text"]
+        end = "/".join([x["text"] for x in use["module"]["dirs"]] + [f"{name}.spock"])
+        for f in graph["files"]:
+            if f["path"] == end or f["path"].endswith(f"/{end}"):
+                found[f["path"]] = use["alias"]["text"] if use["alias"] else name
+    return found
+
+
 def fresh(stem: str, used: set[str]) -> str:
     n = 0
     while f"{stem}_{n}" in used:
@@ -156,10 +169,20 @@ def extended(graph: Node, base: str, name: str, owner: str, asked: list[str | No
 class Written(Language):
     """The language of clauses, with a syntax tree for each. The text of a clause names it in logs and nowhere else."""
 
-    def __init__(self, types: dict[str, Any], sample: Any) -> None:
+    def __init__(self, types: dict[str, Any], sample: Any, graph: Node) -> None:
+        self.units = imported(graph)
         super().__init__(types, sample)
         self.trees: dict[str, Node] = {}
         self.syntax = Syntax()
+
+    def path(self, name: str) -> str:
+        """The name in the entry of what another file declares. If the entry does not import that file it has none."""
+        unit, mark, x = name.rpartition("#")
+        if not mark:
+            return name
+        if unit not in self.units:
+            raise Unsupported(f"{name} is not imported")
+        return f"{self.units[unit]}::{x}"
 
     def keys(self, t: Type) -> None:
         """An element of a set is as good as a key: what holds of one mostly holds of all."""
