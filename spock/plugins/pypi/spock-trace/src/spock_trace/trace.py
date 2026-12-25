@@ -86,7 +86,8 @@ def sanitize_value(value: Any, _seen: set[int] | None = None) -> Any:
 
     Returns `None` for `None`, converts dataclasses, NamedTuples, Enums,
     datetimes, timedeltas, UUIDs, and Paths, and drops non-JSON-serializable
-    values (locks, sockets, functions, framework objects, NaN/Inf, cycles).
+    values (locks, sockets, functions, framework objects, cycles). NaN and the
+    infinities become the strings "NaN", "Infinity" and "-Infinity".
     When called directly on a non-JSON value, returns `None`.
     """
     cleaned = _sanitize_inner(value, set() if _seen is None else _seen)
@@ -97,7 +98,12 @@ def _sanitize_inner(value: Any, seen: set[int]) -> Any:
     if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, float):
-        return value if math.isfinite(value) else _DROP
+        # Never dropped: the checker reads a missing field as "not observed".
+        if math.isfinite(value):
+            return value
+        if math.isnan(value):
+            return "NaN"
+        return "Infinity" if value > 0 else "-Infinity"
     if isinstance(value, Enum):
         return _sanitize_inner(value.value, seen)
     if isinstance(value, (datetime.datetime, datetime.date)):
@@ -176,8 +182,9 @@ def sanitize_state(state: Any) -> dict[str, Any]:
     """Sanitize a mapping, dataclass, or NamedTuple into a JSON-safe state dict.
 
     Non-JSON-encodable fields (locks, connections, requests, exceptions,
-    functions, NaN/Inf, cyclic references) are silently dropped so raw
-    logging extras and hook payloads never crash trace recording.
+    functions, cyclic references) are silently dropped so raw logging extras
+    and hook payloads never crash trace recording. NaN and the infinities are
+    kept, as strings.
     """
     if state is None:
         return {}
