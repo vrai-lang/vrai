@@ -406,7 +406,10 @@ Implemented (plan M5; front end replaced Dec 11, F0019 S4e). spock's exporter wr
 source graph (the parser's trees of it and of the files it uses) as JSON. A `Frontend`
 (`Meaning.lean`) is what a front end makes of each model; the typed translator gives one,
 `Tr.Frontend.tr` (`formal/Surface`'s `check` types the graph and resolves its names, then
-`Tr/*` translates each part as a term with its typing derivation). A verdict is
+`Tr/*` translates each part as a term with its typing derivation). The commands and the
+certificates read it through `Tr.Frontend.checked`, which also evaluates every constant and range
+bound `check` records and, as spock does, rejects the model where one has no value or is outside
+its type, read or not. A verdict is
 `OfElab fe model P := ∃ r, fe.meaning model = .ok r ∧ P r.model`; a theorem names the graph as a
 JSON string (`Surface/GenG`) read by `Tr.Frontend.ofJson`, and is proved by `native_decide`.
 

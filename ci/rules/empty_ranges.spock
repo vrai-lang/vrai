@@ -1,5 +1,5 @@
-// Every range ending before the least Int is empty. The engine refuses these bounds, so these
-// models are judged by `pipeline verdict` alone: each starts from a set holding an element
+// Every range ending before the least Int is empty. These models are judged by
+// `pipeline verdict` alone: each starts from a set holding an element
 // that the empty range lacks. A function-valued constant keeps the lower bound from folding.
 const LOW: Int = low();
 
