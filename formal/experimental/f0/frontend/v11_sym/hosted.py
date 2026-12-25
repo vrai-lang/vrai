@@ -47,6 +47,10 @@ SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_proposed": HERE.parent / "v11_progress/auto/proposed.py",
            "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py",
            "auto": HERE / "auto/suite.py"}
+# Measurements that run only if a person asks for them by name, so `suites` leaves them out.
+MEASURES = {"cost": HERE / "cost/bench.py"}
+SUITES.update(dict.fromkeys(MEASURES, True))
+SCRIPTS.update(MEASURES)
 ROOT = HERE.parents[4]
 REQUEST = re.compile(r"[\w./-]+\.spock::\w+")  # what `auto:` takes: a source from the root of the repository, and a model
 # The modules of a proof that join the pieces. Every other module is a piece.
@@ -81,7 +85,7 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
         if item == "all":
             targets += listed
         elif item == "suites":
-            suites += SUITES
+            suites += (s for s in SUITES if s not in MEASURES)
         elif item in listed or item in unproved:
             targets.append(item)
         elif item in SUITES:

@@ -544,23 +544,47 @@ class Auto(Synth):
                     self.options, self.needs[what] = kept, why
                 self.trail.append(["unlisted", what, why])
 
+    def plain(self, clause: Clause) -> bool:
+        """A candidate that is said of every state, and not for one case of another part. What the search finds excludes cases."""
+        kind, *what = self.conjectures.get(clause.text, ["cti"])
+        return kind in ("source", "guard", "law") or kind == "bound" and " while " not in what[0]
+
+    def without(self, gone: set[str], clauses: list[Clause], more: list[str], chained: bool, until: float) -> list[Clause] | None:
+        """What is left without these clauses, if the writer closes it. `chained` also leaves out what a step loses then."""
+        clauses = [c for c in clauses if c.text not in gone]
+        while self.budget.cpu < until:
+            try:
+                found = self.ask_writer(clauses, "smaller.json", more)
+            except (Open, Exhausted):
+                return None
+            if found is None:
+                return clauses
+            lost = found.breaks if found.breaks is not None else found.lost
+            at = -1 if lost is None else lost - len(self.language.invariants)
+            if not chained or at < 0:
+                return None
+            clauses = clauses[:at] + clauses[at + 1:]
+        return None
+
     def fewer_(self, clauses: list[Clause], more: list[str], ranks: list[dict[str, Any]]) -> list[Clause]:
-        """Leave out what the certificate does not need: halves first, then one by one, up to half of what is left. A ranking
-        may need any of them, so then all stay."""
+        """Leave out what the certificate does not need, up to half of the time that is left: halves first, then one by one, and
+        then each with those that hold only because of it, so that a chain does not stay for its own sake. The plain candidates
+        go last. So a bound of a number stays, and not the same bound once for each value of another part. A ranking may need
+        any of them, so then all stay."""
         if ranks:
             return clauses
         until = self.budget.cpu + self.left / 2
-        size = len(clauses)
-        while size >= 1 and clauses:
-            at = 0
-            while at < len(clauses) and self.budget.cpu < until:
-                rest = clauses[:at] + clauses[at + size:]
-                try:
-                    needless = self.ask_writer(rest, "smaller.json", more) is None
-                except (Open, Exhausted):
-                    needless = False
-                clauses, at = (rest, at) if needless else (clauses, at + size)
-            size //= 2
+        for chained in (False, True):
+            for plain in (False, True):
+                some = [c for c in clauses if self.plain(c) == plain]
+                size = 1 if chained else len(some)
+                while size >= 1:
+                    for at in range(0, len(some), size):
+                        gone = {c.text for c in some[at:at + size]} & {c.text for c in clauses}
+                        less = self.without(gone, clauses, more, chained, until) if gone else None
+                        clauses = clauses if less is None else less
+                    some = [c for c in clauses if self.plain(c) == plain]
+                    size //= 2
         return clauses
 
     def ranks(self, clauses: list[Clause]) -> list[dict[str, Any]]:

@@ -8,6 +8,10 @@ replay build out lean dump writer name *options:
 project n build out lean dump writer name *options:
     SAMPLE={{n}} python3 -B replay.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{name}}" {{options}}
 
+# Replay the known invariants of bench.tsv, or only the cases named, one after the other. An assisted benchmark, no coverage.
+bench build out lean dump writer *cases:
+    python3 -B bench.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{cases}}
+
 # CPU time by kind of module, and what the step certificate is made of, for model directories.
 profile +dirs:
     python3 -B profile.py {{dirs}}
