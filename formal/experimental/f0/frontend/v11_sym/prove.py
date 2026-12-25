@@ -52,7 +52,8 @@ GROUP = 9000
 # What a theorem weighs when shares are dealt, if nobody weighed it: a piece of the refinement of barriers::six takes
 # 1.8 CPU s on average, the time of about this many nodes there.
 UNWEIGHED = 1200
-UNSAVED = ("Data", "ProofAudit")  # Data proves nothing and is large, and the audit runs every time
+AUDITS = ("ProofAudit", "SettledAudit")  # they run every time. The second is that of ../v11_progress/check.py
+UNSAVED = ("Data", *AUDITS)  # Data proves nothing and is large
 FLAGS = ["-DwarningAsError=true"]
 FIELDS = ("entry model outcome scope exclusions constraints states cells facts predicates parts hint_s kernel_s cpu_s "
           "peak_mb cert_kb audit_roots detail").split()
@@ -226,7 +227,7 @@ class Model:
         """Check a module, or take its receipt."""
         (self.dir / f"{name}.lean").write_text(text)
         command = [*FLAGS, "-o", f"{name}.olean", f"{name}.lean"]
-        if self.receipts is None or name == "ProofAudit":
+        if self.receipts is None or name in AUDITS:
             return self.run(name, command, MEMORY)
         plan = self.made[name] = self.receipts.plan(self.dir, name, self.key_flags(), self.made)
         found = None if name in UNSAVED else self.receipts.find(plan)

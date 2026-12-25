@@ -1,0 +1,41 @@
+// A control for ../proposed.py. Two units of `left` become one of `right`. `init` bounds the sum, and nothing says that it stays
+// bounded: from a state that no run reaches, `right` leaves its range. So the declared invariants, of which there are none, are not
+// enough. The rank is what the guard of `pass` compares.
+
+struct State {
+    left: 0..=4,
+    right: 0..=4,
+}
+
+impl State {
+    action init() -> State {
+        any left in 0..=4, right in 0..=4 {
+            require left + right <= 4;
+            State { left, right }
+        }
+    }
+
+    action pass(self) -> State {
+        require self.left >= 2;
+        Self { ..self, left: self.left - 2, right: self.right + 1 }
+    }
+
+    fn drains() -> Temporal {
+        eventually(fn(s: State) { s.left < 2 })
+    }
+}
+
+model holds {
+    init = State::init;
+    next = State::pass;
+    invariants = [];
+    properties = [State::drains];
+    deadlock = false;
+    fairness = [weakly_fair(State::pass)];
+}
+
+// No fairness at all.
+model unfair {
+    ..holds;
+    fairness = [];
+}

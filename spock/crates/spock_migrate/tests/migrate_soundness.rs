@@ -799,3 +799,1161 @@ fn membership_guard_does_not_narrow_through_a_compound_set() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Holds,
+    Violated,
+    /// The importer emitted a test that does not type-check, so nothing is reported.
+    Refused,
+    /// The check stops with an evaluation error, so it neither passes nor finds a violation.
+    Stopped,
+}
+
+struct Membership {
+    name: &'static str,
+    module: &'static str,
+    cfg: &'static str,
+    /// TLC's verdict; `Refused` or `Stopped` where the test cannot be written in Spock.
+    tlc: Verdict,
+}
+
+const MEMBERSHIPS: &[Membership] = &[
+    Membership {
+        name: "Rep1Quantified",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A
+Next == UNCHANGED x
+Inv == \A a \in A : a \notin B
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "Rep1",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A
+Next == UNCHANGED x
+Inv == x \notin B
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "MixedState",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+TypeOK == x \in A
+Init == x \in A
+Next == \E b \in B : x' = b
+Inv == x \notin B
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {a1}
+ B = {b1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "ShadowQuantified",
+        module: r#"
+CONSTANTS Users
+VARIABLE deleted, opt
+Nil == CHOOSE v : v \notin Users
+Init == deleted = Users /\ opt \in Users
+Next == UNCHANGED <<deleted, opt>>
+Inv == \A Nil \in Users : Nil \notin deleted
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "ShadowLetState",
+        module: r#"
+CONSTANTS Users
+VARIABLE deleted, opt
+Nil == CHOOSE v : v \notin Users
+Init == deleted = Users /\ opt \in Users
+Next == UNCHANGED <<deleted, opt>>
+Inv == LET Nil == opt IN Nil \notin deleted
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "AtomEqC",
+        module: r#"
+CONSTANTS A, B, p, q
+VARIABLE x
+Init == x = p
+Next == UNCHANGED x
+Inv == p # q
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+ p = m1
+ q = m1
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "CapAtom",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Inv == A \cap B = {}
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "ModelConstantInSet",
+        module: r#"
+CONSTANTS NODE, Other, NoNode
+ASSUME Other \notin NODE /\ Other # NoNode
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Inv == Other \notin NODE /\ Other # NoNode
+"#,
+        cfg: r#"
+CONSTANTS
+ NODE = {n1, n2}
+ Other = Other
+ NoNode = NoNode
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "OkAssume",
+        module: r#"
+CONSTANTS NIL, Vals, Ops, MISSING
+ASSUME NIL \notin Vals \cup Ops \cup {MISSING}
+ASSUME Vals \cap Ops = {}
+ASSUME NIL # MISSING /\ NIL \notin Nat /\ NIL \notin STRING
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Inv == NIL \notin Vals
+"#,
+        cfg: r#"
+CONSTANTS
+ NIL = NIL
+ Vals = {v1, v2}
+ Ops = {o1}
+ MISSING = MISSING
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "OkSentinel",
+        module: r#"
+CONSTANTS Users
+VARIABLE opt
+Nil == CHOOSE v : v \notin Users
+ASSUME Nil \notin Users
+Init == opt = Nil
+Next == \E u \in Users : opt' = u
+Inv == opt \in Users \cup {Nil} /\ Nil \notin Users
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+ Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "AtomEqQ",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A
+Next == UNCHANGED x
+Inv == \A b \in B : x # b
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "AtomEqV",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x, y
+Init == x \in A /\ y \in B
+Next == UNCHANGED <<x, y>>
+Inv == x # y
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "CapAtomV",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x, y
+Init == x = A /\ y = B
+Next == UNCHANGED <<x, y>>
+Inv == x \cap y = {}
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "BadTuple",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A \X {0}
+Next == UNCHANGED x
+Inv == x \notin B \X {0}
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "BadFun",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in [{1} -> A]
+Next == UNCHANGED x
+Inv == x \notin [{1} -> B]
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "BadSum",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A
+Next == x' = [f |-> 1]
+Inv == x \notin B \cup [f : {1}]
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "BadSum2",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A \cup [f : {1}]
+Next == UNCHANGED x
+Inv == x \notin B \cup [f : {2}]
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "BadSubsetEq",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x = A
+Next == UNCHANGED x
+Inv == ~(x \subseteq B)
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "MixedSet",
+        module: r#"
+CONSTANTS A, B, b0
+VARIABLE x
+Init == x \in A
+Next == UNCHANGED x
+Inv == x \notin {b0, "z"}
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+ b0 = m1
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "SentinelWithoutValue",
+        module: r#"
+CONSTANTS Users
+VARIABLE x
+Nil == CHOOSE v : v \notin Users
+Init == x = 0
+Next == UNCHANGED x
+Inv == Nil \notin Users
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "ShadowEq",
+        module: r#"
+CONSTANTS Users, Other
+VARIABLE x
+Init == x = Users
+Next == UNCHANGED x
+Inv == \A Other \in Users : Other \notin x
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1}
+ Other = o1
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "ShadowLet",
+        module: r#"
+CONSTANTS Users
+VARIABLE deleted
+Nil == CHOOSE v : v \notin Users
+Init == deleted = Users
+Next == UNCHANGED deleted
+Inv == \A u \in Users : LET Nil == u IN Nil \notin deleted
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+ Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "BadShadowSet",
+        module: r#"
+CONSTANTS Users
+VARIABLE opt
+Nil == CHOOSE v : v \notin Users
+Init == opt \in Users \cup {Nil}
+Next == UNCHANGED opt
+Inv == \A Nil \in Users : opt \in {Nil}
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+ Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "IntOpt",
+        module: r#"
+CONSTANT Nil
+VARIABLE x
+Init == x = Nil
+Next == x' = 1
+Inv == x \in Int
+"#,
+        cfg: r#"
+CONSTANT Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "IntOptQ",
+        module: r#"
+CONSTANT Nil
+VARIABLE x
+Init == x = 1
+Next == x' = Nil
+Inv == \A y \in {x} : y \in Int
+"#,
+        cfg: r#"
+CONSTANT Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "NatOpt",
+        module: r#"
+CONSTANT Nil
+VARIABLE x
+Init == x = Nil
+Next == x' = 1
+Inv == x \in Nat
+"#,
+        cfg: r#"
+CONSTANT Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "BoolOpt",
+        module: r#"
+CONSTANT Nil
+VARIABLE x
+Init == x = Nil
+Next == x' = TRUE
+Inv == x \in BOOLEAN
+"#,
+        cfg: r#"
+CONSTANT Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "StrOpt",
+        module: r#"
+CONSTANT Nil
+VARIABLE x
+Init == x = Nil
+Next == x' = "a"
+Inv == x \in STRING
+"#,
+        cfg: r#"
+CONSTANT Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "SubInt",
+        module: r#"
+CONSTANT Nil
+VARIABLE x
+Init == x = {Nil, 1}
+Next == UNCHANGED x
+Inv == x \subseteq Int
+"#,
+        cfg: r#"
+CONSTANT Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "SubsetInt",
+        module: r#"
+CONSTANT Nil
+VARIABLE x
+Init == x = {Nil, 1}
+Next == UNCHANGED x
+Inv == x \in SUBSET Int
+"#,
+        cfg: r#"
+CONSTANT Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "FunInt",
+        module: r#"
+CONSTANT Nil
+VARIABLE x
+Init == x = [k \in {1,2} |-> Nil]
+Next == UNCHANGED x
+Inv == x \in [{1,2} -> Int]
+"#,
+        cfg: r#"
+CONSTANT Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "RecInt",
+        module: r#"
+CONSTANT Nil
+VARIABLE x
+Init == x = [f |-> Nil]
+Next == x' = [f |-> 1]
+Inv == x \in [f : Int]
+"#,
+        cfg: r#"
+CONSTANT Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "IntLit",
+        module: r#"
+VARIABLE x
+Init == x = {"a"}
+Next == UNCHANGED x
+Inv == \A s \in x : s \in Int
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "UntypedInt",
+        module: r#"
+VARIABLE x
+Init == x = <<0, "a">>
+Next == UNCHANGED x
+Inv == x[2] \in Int
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "OkInt",
+        module: r#"
+VARIABLE x
+Init == x = 0
+Next == x' = 1 - x
+Inv == x \in Int /\ x \in Nat /\ ~(x \notin Int)
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "OkStr",
+        module: r#"
+VARIABLE x, y
+Init == x = "a" /\ y = "zz"
+Next == x' = "b" /\ UNCHANGED y
+TypeOK == x \in {"a","b"}
+Inv == x \in STRING /\ y \in STRING
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "OkBool",
+        module: r#"
+VARIABLE x
+Init == x = TRUE
+Next == x' = ~x
+Inv == x \in BOOLEAN
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "OkFun",
+        module: r#"
+VARIABLE f
+Init == f = [k \in {1,2} |-> 0]
+Next == UNCHANGED f
+Inv == f \in [{1,2} -> Nat] /\ f \in [{1,2} -> Int]
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "OkRec",
+        module: r#"
+VARIABLE r
+Init == r = [a |-> 0, b |-> "s", c |-> TRUE]
+Next == UNCHANGED r
+Inv == r \in [a : Nat, b : STRING, c : BOOLEAN]
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "OkNatMinus",
+        module: r#"
+VARIABLE x
+Init == x = 1
+Next == UNCHANGED x
+Inv == x \in Nat \ {0}
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "BadRecInt",
+        module: r#"
+VARIABLE r
+Init == r = [a |-> 0 - 1]
+Next == UNCHANGED r
+Inv == r \in [a : Nat]
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "OkStatic",
+        module: r#"
+VARIABLE m
+Msgs == [type : {"a"}, v : 0..1] \cup [type : {"b"}]
+Init == m = [type |-> "a", v |-> 0]
+Next == m' = [type |-> "b"]
+Inv == m \in Msgs
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "OkEnumStatic",
+        module: r#"
+VARIABLE c
+Colors == {"r", "g"}
+Init == c = "r"
+Next == c' = "g"
+Inv == c \in Colors
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "BadTypeRef",
+        module: r#"
+VARIABLE x
+TypeOK == x \in 0..3
+Init == x = 0
+Next == x < 5 /\ x' = x + 1
+Inv == TypeOK
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "NatMinusSentinel",
+        module: r#"
+CONSTANT Nil
+VARIABLE x
+Init == x = Nil
+Next == x' = 1
+Inv == x \in Nat \ {0}
+"#,
+        cfg: r#"
+CONSTANT Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "NatMinusOverridden",
+        module: r#"
+VARIABLE x
+Small == 0..3
+Init == x = 5
+Next == UNCHANGED x
+Inv == x \in Nat \ {0}
+"#,
+        cfg: r#"
+CONSTANT Nat <- Small
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "ShadowExists",
+        module: r#"
+CONSTANTS Users
+VARIABLE deleted
+Nil == CHOOSE v : v \notin Users
+Init == deleted = Users
+Next == UNCHANGED deleted
+Inv == \E Nil \in Users : Nil \notin deleted
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+ Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "ShadowSetFilter",
+        module: r#"
+CONSTANTS Users
+VARIABLE deleted
+Nil == CHOOSE v : v \notin Users
+Init == deleted = Users
+Next == UNCHANGED deleted
+Inv == {Nil \in Users : Nil \notin deleted} = Users
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+ Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "ShadowFunction",
+        module: r#"
+CONSTANTS Users
+VARIABLE deleted
+Nil == CHOOSE v : v \notin Users
+Init == deleted = Users
+Next == UNCHANGED deleted
+Inv == \A u \in Users : [Nil \in Users |-> Nil \notin deleted][u]
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+ Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "SumOverlapAtom",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A \cup {0}
+Next == UNCHANGED x
+Inv == x \notin B
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "SumOverlapUnion",
+        module: r#"
+CONSTANTS A, B
+VARIABLE x
+Init == x \in A \cup {0}
+Next == UNCHANGED x
+Inv == x \notin B \cup {1}
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "SumOverlapLiteral",
+        module: r#"
+CONSTANTS A, B, b0
+VARIABLE x
+Init == x \in A \cup {0}
+Next == UNCHANGED x
+Inv == x \notin {b0}
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m1}
+ b0 = m1
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "ShadowUnion",
+        module: r#"
+CONSTANTS Users
+VARIABLE deleted, opt
+Nil == CHOOSE v : v \notin Users
+TypeOK == deleted \subseteq Users /\ opt \in Users \cup {Nil}
+Init == deleted = {} /\ opt = Nil
+Next == \E u \in Users : opt' = u /\ UNCHANGED deleted
+Inv == \A Nil \in Users : (deleted \cup {Nil}) = {opt}
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+ Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Stopped,
+    },
+    Membership {
+        name: "ShadowUnionStuttering",
+        module: r#"
+CONSTANTS Users
+VARIABLE deleted, opt
+Nil == CHOOSE v : v \notin Users
+TypeOK == deleted \subseteq Users /\ opt \in Users \cup {Nil}
+Init == deleted = {} /\ opt = Nil
+Next == UNCHANGED <<deleted, opt>>
+Inv == \A Nil \in Users : (deleted \cup {Nil}) = {opt}
+"#,
+        cfg: r#"
+CONSTANTS
+ Users = {u1, u2}
+ Nil = Nil
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Stopped,
+    },
+    Membership {
+        name: "ModuleScopedCfg",
+        module: r#"
+CONSTANTS A, B, p
+VARIABLE x
+Init == x = 0
+Next == UNCHANGED x
+Inv == p \notin A
+"#,
+        cfg: r#"
+CONSTANTS
+ A = {m1}
+ B = {m2}
+ A <-[ModuleScopedCfg] B
+ p = m2
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+    Membership {
+        name: "RecordArmsWithOneTag",
+        module: r#"
+VARIABLE msg
+Msg == [type: {"a"}, v: {1, 2}] \cup [type: {"b"}, w: {1}]
+Init == msg = [type |-> "a", v |-> 2]
+Next == msg' = [type |-> "b", w |-> 1]
+Inv == msg \notin [type: {"a"}, v: {1}] \cup [type: {"a"}, v: {2}]
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Violated,
+    },
+    Membership {
+        name: "SentRecordArmsWithOneTag",
+        module: r#"
+VARIABLE msgs
+Msg == [type: {"a"}, v: {1}] \cup [type: {"a"}, v: {2}] \cup [type: {"b"}, w: {1}]
+Init == msgs = {}
+Next == \/ msgs' = msgs \cup {[type |-> "a", v |-> 2]}
+        \/ msgs' = msgs \cup {[type |-> "b", w |-> 1]}
+Inv == msgs \subseteq Msg
+"#,
+        cfg: r#"
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Holds,
+    },
+    Membership {
+        name: "RecordTagFromConstant",
+        module: r#"
+CONSTANT Kinds
+VARIABLE msg
+Msg == [type: {"a"}, v: {1, 2}] \cup [type: {"b"}, w: {1}]
+Init == msg = [type |-> "a", v |-> 2]
+Next == msg' = [type |-> "b", w |-> 1]
+Inv == msg \notin [type: Kinds, v: {2}] \cup [type: {"b"}, w: {5}]
+"#,
+        cfg: r#"
+CONSTANTS
+ Kinds = {"a"}
+INIT Init
+NEXT Next
+INVARIANT Inv
+"#,
+        tlc: Verdict::Refused,
+    },
+];
+
+fn verdict(case: &Membership, optimize: bool) -> (Verdict, String) {
+    let name = case.name;
+    let tla = format!(
+        "---- MODULE {name} ----\nEXTENDS Integers, Sequences, FiniteSets, TLC\n{}\n====\n",
+        case.module
+    );
+    let opts = MigrateOptions { optimize, ..MigrateOptions::default() };
+    let res = migrate_str(&tla, Some(case.cfg), &opts)
+        .unwrap_or_else(|err| panic!("{name} must migrate: {err}"));
+    if !res.typecheck_errors.is_empty() {
+        return (Verdict::Refused, res.code);
+    }
+    let verdict = match check_migrated("membership.spock", &res.code).outcome {
+        Outcome::Ok => Verdict::Holds,
+        Outcome::InvariantViolated { .. } => Verdict::Violated,
+        Outcome::Error { ref message, .. } if message.contains("choose found no element") => {
+            Verdict::Stopped
+        }
+        other => panic!("{name}: unexpected outcome {other:?}\n{}", res.code),
+    };
+    (verdict, res.code)
+}
+
+#[test]
+fn a_membership_test_is_decided_at_import_only_from_known_values() {
+    let mut failures = Vec::new();
+    for case in MEMBERSHIPS {
+        let (found, code) = verdict(case, true);
+        if found != case.tlc {
+            failures.push(format!("{}: expected {:?}, got {found:?}\n{code}", case.name, case.tlc));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn membership_tests_get_the_same_verdict_with_and_without_optimization() {
+    for case in MEMBERSHIPS {
+        let (optimized, code) = verdict(case, true);
+        let (plain, plain_code) = verdict(case, false);
+        assert_eq!(optimized, plain, "{}:\n{code}\n--- optimize off\n{plain_code}", case.name);
+    }
+}
+
+#[test]
+fn a_nat_invariant_and_a_range_invariant_widen_to_nat_in_either_order() {
+    let (nat, range) = ("x \\in Nat", "x \\in 0..3");
+    for (first, second) in [(nat, range), (range, nat)] {
+        let tla = format!(
+            "---- MODULE Widen ----\nEXTENDS Naturals\nVARIABLE x\nTypeInv1 == {first}\nTypeInv2 == {second}\nInit == x = 0\nNext == x' = 5\n====\n"
+        );
+        let cfg = "INIT Init\nNEXT Next\nINVARIANT TypeInv1\n";
+        let res = migrate_str(&tla, Some(cfg), &MigrateOptions::default()).expect("must migrate");
+        assert!(res.typecheck_errors.is_empty(), "{:?}\n{}", res.typecheck_errors, res.code);
+        assert!(!res.code.contains("x: 0..=3"), "{first} first:\n{}", res.code);
+    }
+}
+
+#[test]
+fn what_cannot_be_translated_does_not_answer_a_check() {
+    // `V!Below` is an operator of an instance the importer cannot resolve. Written as `false`, its
+    // negation passed.
+    let tla = r#"
+---- MODULE Untranslated ----
+EXTENDS Naturals
+VARIABLE x
+V == INSTANCE Missing
+Init == x = 0
+Next == UNCHANGED x
+Inv == ~V!Below(x)
+====
+"#;
+    let cfg = "INIT Init\nNEXT Next\nINVARIANT Inv\n";
+    let res = migrate_str(tla, Some(cfg), &MigrateOptions::default()).expect("must migrate");
+    assert!(
+        !res.typecheck_errors.is_empty(),
+        "an untranslated operator must not load:\n{}",
+        res.code
+    );
+}
