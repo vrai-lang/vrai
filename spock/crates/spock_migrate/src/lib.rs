@@ -16,6 +16,36 @@ pub use emit::{EmitOptions as MigrateOptions, EmitOutput as MigrateResult};
 pub use infer::{Diagnostic, TypeEnv};
 pub use quint::{migrate_quint_file, migrate_quint_str};
 
+/// TLC reads `S <- T` in a `.cfg` as replacing the definition of `S` wherever it is used. Give a
+/// parameterless operator its replacement's body before anything reads either one, so that no later
+/// pass can check a model against the replaced set, or run the action it replaces.
+fn apply_operator_overrides(module: &mut ast::TlaModule, cfg: &TlcConfig) {
+    for assign in &cfg.constants {
+        let (None, cfg::AssignKind::Override(target)) = (&assign.module, &assign.kind) else {
+            continue;
+        };
+        let Some(body) = module
+            .defs
+            .iter()
+            .find(|d| d.name == *target && d.params.is_empty())
+            .map(|d| d.body.clone())
+        else {
+            continue;
+        };
+        let mut refs = std::collections::HashSet::new();
+        action::free_idents(&body, &mut refs);
+        // A replacement written in terms of what it replaces has no body to take over.
+        if refs.contains(&assign.name) {
+            continue;
+        }
+        if let Some(def) =
+            module.defs.iter_mut().find(|d| d.name == assign.name && d.params.is_empty())
+        {
+            def.body = body;
+        }
+    }
+}
+
 /// Migrate a single in-memory TLA+ source string and optional `.cfg` string into idiomatic Spock.
 pub fn migrate_str(
     tla_src: &str,
@@ -27,6 +57,7 @@ pub fn migrate_str(
         Some(s) => cfg::parse_cfg(s)?,
         None => TlcConfig::default(),
     };
+    apply_operator_overrides(&mut module, &cfg);
     parse::inline_primed_arg_calls(&mut module, &cfg);
     let env = infer::infer_module(&module, &cfg);
     Ok(emit::emit_spock(&module, &cfg, &env, opts))
@@ -59,6 +90,7 @@ pub fn migrate_file(
         TlcConfig::default()
     };
 
+    apply_operator_overrides(&mut merged, &cfg);
     parse::inline_primed_arg_calls(&mut merged, &cfg);
 
     let mut effective_opts = opts.clone();
