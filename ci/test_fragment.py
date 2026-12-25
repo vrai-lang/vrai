@@ -23,7 +23,7 @@ class FragmentGate(unittest.TestCase):
                  cover: str | None = None, freeze: str | None = None, decision: str | None = "false",
                  queue: str | None = None, event: str = "merge_group",
                  perf: str | None = None, hit: bool = False, memo: str | None = None,
-                 counts: str | None = None) -> bool:
+                 counts: str | None = None, guard: str | None = None) -> bool:
         gate = Path(".github/workflows/gate.yml").read_text()
         block = gate.split("\n  required:\n")[1].split("\n  remember:\n")[0]
         script, = re.findall(r"        run: \|\n((?:          .*\n)+)", block)
@@ -52,6 +52,9 @@ class FragmentGate(unittest.TestCase):
         if counts is not None:
             needs["changes"]["outputs"]["corpus-counts"] = "true"
             needs["corpus-counts"] = {"result": counts}
+        if guard is not None:
+            needs["changes"]["outputs"]["coverage-guard"] = "true"
+            needs["coverage-guard"] = {"result": guard}
         if result:
             needs["fragment"] = {"result": result, "outputs": {"checked": checked}}
         completed = subprocess.run(
@@ -79,6 +82,15 @@ class FragmentGate(unittest.TestCase):
                     self.assertFalse(self.required("success", counts=result, queue="success", event=event))
         # A push skips the job: `fragment` runs the same counts there.
         self.assertTrue(self.required("success", counts="skipped", queue="success", event="push"))
+
+    def test_route_changes_require_the_coverage_guard_before_the_merge(self):
+        for event in ("pull_request", "merge_group"):
+            self.assertTrue(self.required("success", guard="success", queue="success", event=event))
+            for result in ("skipped", "failure", "cancelled"):
+                with self.subTest(event=event, result=result):
+                    self.assertFalse(self.required("success", guard=result, queue="success", event=event))
+        # Main has only what a pull request or a merge group was checked for, so a push skips the job.
+        self.assertTrue(self.required("success", guard="skipped", queue="success", event="push"))
 
     def test_queue_groups_that_touch_formal_require_the_lean_build(self):
         self.assertTrue(self.required("success", queue="success"))

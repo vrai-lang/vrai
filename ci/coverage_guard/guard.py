@@ -8,8 +8,9 @@ strategy, the obligations, the budgets and the verdict have to be the same. For 
 by the name, the path or the text of the model is then planted, and the same comparison has to find each.
 
 On Linux no process may read a file of the checkout besides the checker and the Lean library that it compiles (strace), and
-a run that is made to read the tables of the lane tests has to be found. The code of the route may not name a model of this
-repository, by its file or by the digest of that file, which is how a table inside the code would know one.
+a run that is made to read the tables of the lane tests has to be found. The code of the route may not name a file of
+models in this repository or its digest, and no part of it may quote the names of two models, which is how a table inside
+the code would know them.
 """
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -38,6 +39,23 @@ READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit
 REQUESTS = "spock/crates/spock/src/source_certificate.rs"
 # Tables with a row for each model, for the tests of single lanes. No answer of the CLI may come from one.
 LANE_TABLES = [f"{FRONTEND}/{name}" for name in ("v11_cert/models.tsv", "v11_progress/targets.tsv", "v11_sym/targets.tsv")]
+# Where the models are that coverage is counted over, and how each is declared.
+CORPUS = ("spock/specs/", "spock/examples/")
+MODEL = re.compile(rb"^\s*(?:pub\s+)?model\s+(\w+)", re.M)
+# Names of models there that the route quotes for a reason of its own. A new one needs a reason too.
+WORDS = dict(
+    failure="a field of a certificate and of an answer: what goes wrong at the end of a trace",
+    fair="a field of an answer, and the standing of a request whose spec states a fairness",
+    inductive="a setting of the language",
+    issue="a field of the review index: the issue on GitHub",
+    json="an argument in a comment of SemQuote.lean, and a part of a function's path in source_certificate.rs",
+    live="a word for a kind of property in V11TemporalSearch.lean",
+    m="the tag of a map in a certificate, and a name in a term of V11RefineFast.lean",
+    refinement="a field of a certificate and of an answer",
+    tail="a field of a block in the syntax tree, and a function of the language",
+    trace="a field of a certificate and of the engine's answer")
+# What stands between two cells of a table in code: quotes, tabs, ends of lines and the `::` of file::model.
+CELLS = re.compile(r"""["'\t\n]|::""")
 # The path that a process asked for, and the one that the system opened. Only the second is whole if the first is relative.
 ASKED = re.compile(r'\bopen(?:at2?)?\((?:(?:AT_FDCWD|\d+)(?:<[^>]*>)?, )?"((?:[^"\\]|\\.)*)"')
 GIVEN = re.compile(r"= \d+<([^>]*)>")
@@ -162,16 +180,19 @@ def library(root: Path = ROOT) -> set[str]:
 
 
 def known(code: dict[str, str], specs: dict[str, bytes]) -> list[str]:
-    """Where the code of the route names a model of this repository, by its file or by the digest of that file."""
+    """Where the code of the route names models of this repository: their file, its digest, or two of them together."""
     if not specs:
         raise Failure("there is no .spock file whose name the code could have")
     names = {Path(path).name for path in specs}
+    models = {name.decode() for path, text in specs.items() if path.startswith(CORPUS) for name in MODEL.findall(text)}
     digests = {sha256(text).hexdigest(): path for path, text in specs.items()}
     found = []
     for path, text in sorted(code.items()):
         found += [f"{path}: {name}" for name in sorted(names & set(re.findall(r"[\w.-]+\.spock\b", text)))]
         written = {x.lower() for x in re.findall(r"[0-9a-fA-F]{64}", text)}
         found += [f"{path}: the digest of {digests[x]}" for x in sorted(digests.keys() & written)]
+        if len(quoted := sorted((models - WORDS.keys()) & set(CELLS.split(text)))) > 1:
+            found.append(f"{path}: the models {', '.join(quoted)} (a word that is no model here needs a reason in WORDS)")
         if path == REQUESTS and (more := re.findall(r"include(?:_str|_bytes)?!", text)):
             found.append(f"{path}: {more[0]} brings in a file that is not looked at")
     return found

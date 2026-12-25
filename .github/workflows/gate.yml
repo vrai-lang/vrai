@@ -57,6 +57,7 @@ jobs:
       # are all "changed" and skip only on a passing record; the others compare with the last
       # commit that passed them.
       corpus-counts: ${{ steps.pathspecs.outputs.corpus-counts }}
+      coverage-guard: ${{ steps.pathspecs.outputs.coverage-guard }}
       diffo: ${{ github.event_name == 'push' || steps.filter.outputs.diffo }}
       fragment-hit: ${{ steps.fragment-memo.outputs.fragment-hit }}
       fragment-key: ${{ steps.fragment-memo.outputs.fragment-key }}
@@ -255,6 +256,31 @@ jobs:
             'formal/Pipeline/scripts/*.spock' \
             .github/workflows/corpus-counts.yml \
             .github/workflows/gate.yml
+          # Pull requests and merge groups only. Everything that can change the automatic route: the checker,
+          # the Lean library that it compiles, and the binary. The guard also reads the names of all models.
+          # ci/test_suite_inputs.py compares this list with what the job reads.
+          check_suite coverage-guard \
+            formal/experimental/f0/frontend \
+            'formal/experimental/f0/F0*.lean' \
+            formal/experimental/f0029/B0V1Inventory.lean \
+            formal/experimental/scope \
+            formal/experimental/semantics \
+            formal/Surface \
+            spock/crates \
+            ':(exclude)spock/crates/spock_wasm/src' \
+            ':(exclude)spock/crates/spock_oracle/src' \
+            ':(exclude)spock/crates/tear_spock/src' \
+            spock/Cargo.toml \
+            spock/Cargo.lock \
+            spock/rust-toolchain.toml \
+            spock/.cargo \
+            .cargo/config.toml \
+            .cargo/config \
+            '*.spock' \
+            ci/coverage_guard \
+            .github/actions/lean \
+            .github/workflows/coverage-guard.yml \
+            .github/workflows/gate.yml
           check_suite spock-perf \
             spock/crates \
             ':(exclude,glob)spock/crates/*/tests/**' \
@@ -324,6 +350,8 @@ jobs:
               - "formal/SpockIR/**"
               - "formal/Composed/**"
               - "tools/spock/**"
+              - ".cargo/config.toml"
+              - ".cargo/config"
               - "ci/discipline*"
               - ".github/workflows/discipline.yml"
               - ".github/actions/lean/**"
@@ -540,6 +568,12 @@ jobs:
     secrets:
       JOG_TOKEN: ${{ secrets.JOG_TOKEN }}
 
+  coverage-guard:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.coverage-guard == 'true'
+    permissions: *scan-permissions
+    uses: ./.github/workflows/coverage-guard.yml
+
   discipline:
     needs: changes
     if: needs.changes.outputs.discipline == 'true' && needs.changes.outputs.discipline-hit != 'true'
@@ -703,7 +737,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [changes, spock-bins, corpus-counts, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
+    needs: [changes, spock-bins, corpus-counts, coverage-guard, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, review, fragment]
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - *mask-cache
@@ -727,6 +761,8 @@ jobs:
               .["invocation-cover"].result == "success") and
             ($event == "push" or .changes.outputs["corpus-counts"] != "true" or
               .["corpus-counts"].result == "success") and
+            ($event == "push" or .changes.outputs["coverage-guard"] != "true" or
+              .["coverage-guard"].result == "success") and
             .changes.result == "success" and
             ($event != "merge_group" or .changes.outputs["lean-queue"] != "true" or
               .changes.outputs["lean-queue-hit"] == "true" or .["lean-queue"].result == "success") and
@@ -863,7 +899,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [changes, spock-bins, corpus-counts, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
+    needs: [changes, spock-bins, corpus-counts, coverage-guard, diffo, discipline, invocation-cover, lean, lean-queue, parser-roundtrip, review, spec-freeze, spock-rust-tests, spock, spock-perf, spockir, surface, tlc-certificates, tree-sitter, verdicts, fragment, required, remember]
     permissions:
       actions: read
       contents: read

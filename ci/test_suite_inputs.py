@@ -6,6 +6,17 @@ workflows, actions and Lake packages. This derives more of what each job reads f
 itself: the local actions it uses, the repository files its scripts and recipes name (and those
 they name in turn), and for a cargo build the workspace files and the sources of every crate the
 built package depends on. It cannot see a path a program computes, so those stay listed by hand.
+
+Known limits: each could leave an input out of a key without failing here.
+
+- `just` is followed only in the form `just recipe` or `just -f file recipe`, one recipe at a time.
+- Only shell and Python scripts are followed, and only shell scripts for which spock-bins program
+  a job runs.
+- A composite action's `with:` values, `${{ github.action_path }}` and paths taken from `env:`.
+- Dependencies declared in a `[target.'cfg(..)']` table or changed by `[patch]`.
+- A file that library code opens while running, and anything after the first `#[cfg(test)]` in a
+  source of a build that runs no tests.
+- Lake packages that only a script, recipe or action builds, and files inside a submodule.
 """
 
 import functools
@@ -14,18 +25,24 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 from filters_check import parse_filters
 import memo
 from test_workflow_env import workflows
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "ci/coverage_guard"))
+import guard
+
 GATE = ".github/workflows/gate.yml"
 STRICT = ".github/workflows/strict-acceptance.yml"
 VERDICTS = ".github/workflows/verdicts.yml"
+COVERAGE = ".github/workflows/coverage-guard.yml"
 
 # Derived paths that do not decide a suite's result, by prefix, each with the reason.
 ELABDIFF_OTHER = "named by elabdiff.py subcommands that the verdicts job does not run"
@@ -83,12 +100,30 @@ def named_files(text: str, bases: list[str]) -> set[str]:
 
 @functools.lru_cache
 def manifests() -> dict[str, tuple[str, dict]]:
-    """Package name to its directory and parsed manifest, for the spock workspace."""
+    """Package name to its directory and parsed manifest: the spock workspace's crates, and any
+    package elsewhere that one of them depends on by path."""
+    shared = {}
+    if "spock/Cargo.toml" in tracked():
+        root = tomllib.loads((ROOT / "spock/Cargo.toml").read_text())
+        shared = root.get("workspace", {}).get("dependencies", {})
     found = {}
-    for path in sorted(tracked()):
-        if re.fullmatch(r"spock/crates/[^/]+/Cargo\.toml", path):
-            data = tomllib.loads((ROOT / path).read_text())
-            found[data["package"]["name"]] = (os.path.dirname(path), data)
+    pending = [os.path.dirname(p) for p in sorted(tracked())
+               if re.fullmatch(r"spock/crates/[^/]+/Cargo\.toml", p)]
+    seen = set()
+    while pending:
+        folder = pending.pop()
+        if folder in seen or f"{folder}/Cargo.toml" not in tracked():
+            continue
+        seen.add(folder)
+        data = tomllib.loads((ROOT / folder / "Cargo.toml").read_text())
+        found[data["package"]["name"]] = (folder, data)
+        for section in ("dependencies", "build-dependencies", "dev-dependencies"):
+            for name, spec in data.get(section, {}).items():
+                base = folder
+                if isinstance(spec, dict) and spec.get("workspace"):
+                    base, spec = "spock", shared.get(name)
+                if isinstance(spec, dict) and "path" in spec:
+                    pending.append(os.path.normpath(os.path.join(base, spec["path"])))
     return found
 
 
@@ -130,12 +165,14 @@ def cargo_inputs(command: str) -> set[str]:
     for package in packages & set(manifests()):
         folder, manifest = manifests()[package]
         for name in closure(package, testing or bool(examples)):
-            inner = manifests()[name][0]
-            sources = {p for p in tracked() if p == f"{inner}/build.rs"
+            inner, data = manifests()[name]
+            script = data["package"].get("build", "build.rs")
+            script = os.path.normpath(f"{inner}/{script}") if isinstance(script, str) else None
+            sources = {p for p in tracked() if p == script
                        or p.startswith(tuple(f"{inner}/{part}" for part in built))}
-            found |= sources
+            found |= sources | {f"{inner}/Cargo.toml"}
             for source in sources:
-                found |= rust_reads(source, inner, testing)
+                found |= rust_reads(source, inner, testing, source == script)
         for target in manifest.get("example", []):
             if "path" in target and (testing or target["name"] in examples):
                 found.add(os.path.normpath(os.path.join(folder, target["path"])))
@@ -143,23 +180,31 @@ def cargo_inputs(command: str) -> set[str]:
 
 
 @functools.lru_cache
-def rust_reads(source: str, crate: str, testing: bool) -> frozenset[str]:
-    """Files outside spock/ that a Rust source names, from its own directory or its crate's.
+def rust_reads(source: str, crate: str, testing: bool, script: bool) -> frozenset[str]:
+    """The files a Rust source reads.
 
-    A plain build only reads what it includes at compile time, outside test code."""
-    if not source.endswith(".rs") or (not testing and source.endswith("/tests.rs")):
+    `include_str!` and `include_bytes!` name a file next to the source, which may lie outside the
+    crate's sources. A build script runs from the crate's directory and opens what its strings
+    name. Anything else counts only outside spock/, which the suites' own lists cover, and in a
+    plain build only on a line that includes it outside test code."""
+    if not source.endswith(".rs") or (not testing and not script and source.endswith("/tests.rs")):
         return frozenset()
-    found = set()
     text = (ROOT / source).read_text(errors="replace")
-    if not testing:
-        text = "\n".join(line for line in text.split("#[cfg(test)]")[0].splitlines() if "include_" in line)
-    for line in text.splitlines():
-        if not line.lstrip().startswith("//"):
+    if not testing and not script:
+        text = text.split("#[cfg(test)]")[0]
+    lines = [line for line in text.splitlines() if not line.lstrip().startswith("//")]
+    found = {os.path.normpath(os.path.join(os.path.dirname(source), literal))
+             for literal in re.findall(r'\binclude_(?:str|bytes)!\s*\(\s*"([^"\n]+)"', "\n".join(lines))}
+    for line in lines:
+        if script:
+            for literal in re.findall(r'"(?:cargo::?rerun-if-changed=)?([^"\n{}]+)"', line):
+                found.add(os.path.normpath(os.path.join(crate, literal)))
+        if testing or script or "include_" in line:
             for literal in re.findall(r'"([^"\n]*\.\./[^"\n]*)"', line):
                 paths = {os.path.normpath(os.path.join(base, literal.lstrip("/")))
                          for base in (os.path.dirname(source), crate)}
-                found |= {p for p in paths & tracked() if not p.startswith("spock/")}
-    return frozenset(found)
+                found |= {p for p in paths if not p.startswith("spock/")}
+    return frozenset(found & tracked())
 
 
 def recipe_text(justfile: str, recipe: str, seen: set[str]) -> str:
@@ -328,6 +373,54 @@ class Records(unittest.TestCase):
             with self.subTest(suite=suite):
                 self.assertEqual(sorted(set(paths) - gate_suite_inputs(suite)), [])
 
+    def test_a_build_reads_more_than_the_crate_sources_of_the_workspace(self):
+        """A small workspace, since no file in the repository uses these yet."""
+        files = {
+            "spock/Cargo.toml": '[workspace]\n[workspace.dependencies]\nshared = { path = "../libs/shared" }\n',
+            "spock/crates/a/Cargo.toml": '[package]\nname = "a"\n[dependencies]\n'
+                                         'ext = { path = "../../../tools/ext" }\nshared.workspace = true\n',
+            "spock/crates/a/src/lib.rs": 'const X: &str = include_str!(\n    "../../b/table.txt"\n);\n'
+                                         'const Y: &[u8] = include_bytes!("blob.bin");\n',
+            "spock/crates/a/src/blob.bin": "",
+            "spock/crates/a/build.rs": 'fn main() { std::fs::read("schema.txt"); std::fs::read("../../../docs/x.txt"); }\n',
+            "spock/crates/a/schema.txt": "",
+            "spock/crates/b/table.txt": "",
+            "docs/x.txt": "",
+            "tools/ext/Cargo.toml": '[package]\nname = "ext"\n[dependencies]\ninner = { path = "../inner" }\n',
+            "tools/ext/src/lib.rs": "",
+            "tools/inner/Cargo.toml": '[package]\nname = "inner"\n',
+            "tools/inner/src/lib.rs": "",
+            "libs/shared/Cargo.toml": '[package]\nname = "shared"\n',
+            "libs/shared/src/lib.rs": "",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in files.items():
+                path = Path(tmp, name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            caches = (manifests, rust_reads)
+            for cache in caches:
+                cache.cache_clear()
+            try:
+                with patch(f"{__name__}.ROOT", Path(tmp)), patch(f"{__name__}.tracked", lambda: frozenset(files)):
+                    found = cargo_inputs("cargo build -p a")
+            finally:
+                for cache in caches:
+                    cache.cache_clear()
+        self.assertEqual(sorted(set(files) - found), [])
+
+    def test_a_cargo_config_that_does_not_exist_yet_is_already_keyed(self):
+        """Cargo reads it as soon as someone adds it, so the key has to name it before then."""
+        filters = parse_filters((ROOT / GATE).read_text())
+        lookup = next(s["run"] for s in workflows()[GATE]["jobs"]["changes"]["steps"] if s.get("id") == "memo")
+        builders = [suite for suite in re.findall(r"--suite (\S+)", lookup)
+                    if "spock/Cargo.lock" in gate_suite_inputs(suite)]
+        self.assertIn("discipline", builders)
+        for suite in builders:
+            for path in (".cargo/config.toml", ".cargo/config"):
+                with self.subTest(suite=suite, path=path):
+                    self.assertTrue(memo.matches(path, filters[suite]))
+
     def test_every_keyed_suite_covers_what_its_jobs_read(self):
         filters = parse_filters((ROOT / GATE).read_text())
         lookup = next(s["run"] for s in workflows()[GATE]["jobs"]["changes"]["steps"] if s.get("id") == "memo")
@@ -352,6 +445,21 @@ class Records(unittest.TestCase):
             inputs = job_inputs(STRICT, gate=False) | {"ci/scan_cache_logs.py", ".github/workflows/cache-log-scan.yml"}
             inputs = {path for path in inputs if decides("strict-acceptance", path)}
             self.assert_covered(inputs, listed(specs).__contains__)
+
+    def test_the_coverage_guard_starts_on_what_its_job_reads(self):
+        """It has no record, but a path that is missing here could change the automatic route unseen."""
+        sha = "a" * 40
+        env = {"BASE": sha, "SOURCE": sha, "GITHUB_EVENT_NAME": "merge_group"}
+        started = listed(pathspecs(GATE, "pathspecs", env)["coverage-guard"])
+        # check.py computes the paths of its library, so the guard asks it. The build enables the feature that
+        # compiles source_certificate.rs, so the exceptions of the other suites do not hold here.
+        library = guard.library()
+        inputs = job_inputs(COVERAGE) | {GATE} | guard.READS | library | set(guard.specs())
+        self.assertGreater(len(library), 100)
+        for path in (guard.REQUESTS, "spock/crates/spock_engine/src/search.rs", "spock/Cargo.lock",
+                     "ci/coverage_guard/observe.py", ".github/actions/lean/action.yml"):
+            self.assertIn(path, inputs)
+        self.assert_covered(inputs, started.__contains__)
 
     def test_full_verdicts_starts_on_what_it_reads_and_its_paths_are_keyed(self):
         workflow = workflows()[VERDICTS]
