@@ -85,9 +85,7 @@ for a row:
 
 - `kept`, 38 rows: a closure over the cap that was finished before there was one. It counts, and is
   not run again. The CLI concludes the 7 that have a symbolic proof too.
-- `symbolic`, 15 rows: only a proof that lists no states. The CLI concludes 12. For `barriers::six` and
-  `binary_search::five_values` it runs out of time while it looks for the certificate. Its row of
-  `coffee_can::three_thousand_beans` is older than the proof.
+- `symbolic`, 15 rows: only a proof that lists no states. The CLI concludes all 15.
 - `deferred`, 41 rows: over the cap and unfinished. It needs a proof of that kind.
 
 One row has no outcome although it is not known to be over the cap: `inner_serial::mc`, whose search ran out of

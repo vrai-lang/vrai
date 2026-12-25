@@ -114,6 +114,64 @@ class Refused(unittest.TestCase):
         self.assertEqual({k for k, r in CLI.items() if r["status"] not in ("unverified", "not-run")}, set(CLAIMS))
 
 
+def forged(key: tuple[str, str], drop: tuple[str, ...] = (), **result: object) -> None:
+    """Merge a claim with these changes, beside a corpus.tsv row that says the same, so that only its evidence can
+    stop it. A value of None is kept, as a result that says null would be."""
+    claim = copy.deepcopy(CLAIMS[key])
+    claim["result"] = {k: v for k, v in (claim["result"] | result).items() if k not in drop}
+    cells = corpus["cells"](key, dict(result=claim["result"], ms="-"), "-")
+    merged(key, claim, **dict(zip(corpus["COLUMNS"], map(str, cells))))
+
+
+def model(name: str) -> tuple[str, str]:
+    stem, _, wanted = name.partition("::")
+    return next(k for k in CLAIMS if Path(k[0]).stem == stem and k[1] == wanted)
+
+
+AT = dict(position=999, index=999)
+SLOT = dict(slot=0)
+STEPS, MAPS, ORBIT = (model(n) for n in ("seat_reservations::first_booking_wins", "alternating_bit::two_data",
+                                         "museum_capacity::ticketed_entry"))
+NO_STEPS, BAG = model("history_idioms::clean_native"), model("token_ring::bag")
+
+
+class Forged(unittest.TestCase):
+    """Each is a claim that no run printed. All have to stop the merge."""
+
+    def test_no_forged_claim_is_counted(self) -> None:
+        refuted = dict(status="refuted", states=1)
+        scope = dict(omitted=[], constraints=[], pending=[])
+        cases = [(f"a property without its block, beside {name}", key, (), refuted | dict(failure=dict(propertyFalse=AT)))
+                 for name, key in [("step properties", STEPS), ("refinements", MAPS), ("a symmetry", ORBIT)]]
+        stale = CLAIMS[FAILS]["result"]["failure"]
+        cases += [
+            ("two failures of a property row", FAILS, (), dict(failure=stale | dict(predicateFalse=SLOT))),
+            ("two failures of a step row", STEPS, (),
+             refuted | dict(failure=dict(stepPropertyFalse=SLOT, predicateFalse=SLOT))),
+            ("a step property that is not listed", NO_STEPS, (),
+             refuted | dict(failure=dict(stepPropertyFalse=dict(slot=999)))),
+        ]
+        cases += [(f"a refused source refuted by {failure!r}", BAG, (), refuted | dict(failure=failure, scope=scope))
+                  for failure in (None, {}, "bogus", dict(fairnessFalse={}), dict(predicateFalse={}),
+                                  dict(predicateFalse=dict(slot=-1)), dict(predicateFalse=SLOT, propertyFalse={}))]
+        cases += [("a refutation of no states", BAG, (),
+                   dict(status="refuted", states=0, scope=scope, failure=dict(predicateFalse=SLOT))),
+                  ("a result with a part that no claim has", BAG, (), dict(proof="trust me")),
+                  ("assumptions, of a model with states", BAG, ("imports", "handlers"),
+                   dict(assumptions=[], receipt=CLAIMS[ASSUMED]["result"]["receipt"])),
+                  ("imports that name nothing", BAG, (), dict(imports=[])),
+                  ("handlers that name nothing", model("init_order::m"), (), dict(handlers=[])),
+                  ("an assumption that fails in no way", ASSUMED, (),
+                   dict(status="assumptions-refuted", failure=dict(bogus=999))),
+                  ("an assumption that is not there", ASSUMED, (),
+                   dict(status="assumptions-refuted", failure=dict(false=999))),
+                  ("the receipt of another request", FAIR, (),
+                   dict(behavior=CLAIMS[FAIR]["result"]["behavior"] | dict(request="0" * 64)))]
+        for name, key, drop, result in cases:
+            with self.subTest(name), self.assertRaises(SystemExit):
+                forged(key, drop, **result)
+
+
 class Record(unittest.TestCase):
     def test_a_baseline_that_lacks_a_row_is_not_recorded(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

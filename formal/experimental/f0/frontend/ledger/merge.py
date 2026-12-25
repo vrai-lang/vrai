@@ -45,24 +45,19 @@ def table(path: str) -> dict[Key, Row]:
     return found
 
 
-# The statements that read more than the reader of `v11` does, each with the parts that its result has to have, one of
-# each group (`Statement.shape` in cli/Report.lean). `ComposeStatementV11` reads the normal form of a source with local
+# The statements that read more than the reader of `v11` does. `corpus.shaped` holds a claim to the parts of its
+# statement. `ComposeStatementV11` reads the normal form of a source with local
 # handlers, generic functions or imports, and `AssumeStatementV11` a model without states. The others read a source by
 # `prepare`, as `SourceStatementV11` does, however much more they claim of it: `Temporal`, `Refine`, `FairRefine`,
 # `Behavior`, `Orbit` and `Ranking`. `LanguageStatementV11` reads more too, but no claim of the CLI names it.
-EXTENDS = {
-    "ComposeStatementV11.Claim": [{"handlers", "generics"}],
-    "ComposeStatementV11.ImportClaim": [{"imports"}],
-    "PlacedBehaviorStatementV11.Claim": [{"behavior"}, {"handlers", "generics", "imports"}],
-    "AssumeStatementV11.Claim": [{"assumptions"}],
-}
+EXTENDS = {"ComposeStatementV11.Claim", "ComposeStatementV11.ImportClaim", "PlacedBehaviorStatementV11.Claim",
+           "AssumeStatementV11.Claim"}
 
 
 def extends_reader(result: dict) -> bool:
     """Whether the claim is by a statement that can conclude where `v11` refuses the source. Against any other, the
     two disagree about what one reader reads."""
-    parts = EXTENDS.get(result.get("receipt", {}).get("statement"))
-    return parts is not None and all(group & result.keys() for group in parts)
+    return result.get("receipt", {}).get("statement") in EXTENDS
 
 
 def claim(key: Key, run: dict, commit: str) -> dict:
@@ -164,7 +159,7 @@ def steps_of(cli: Row) -> str:
         return "-"
     failure = json.loads(cli["failure"])
     for kind, name in (("false", "stepPropertyFalse"), ("fault", "stepPropertyFault")):
-        if failure and name in failure:
+        if isinstance(failure, dict) and set(failure) == {name}:
             return f"{kind}:{failure[name]['slot']}"
     return "unsettled" if failure else "holds" if json.loads(cli["steps"])["names"] else "empty"
 
@@ -181,7 +176,7 @@ def refines_of(key: Key, cli: Row, exclusions: str) -> str:
         raise SystemExit(f"the CLI omits refines and has none pending, or the reverse: {key}")
     failure = json.loads(cli["failure"]) or {}
     for kind, name in (("start", "refinementStart"), ("step", "refinementStep")):
-        if name in failure:
+        if isinstance(failure, dict) and set(failure) == {name}:
             at = failure[name]
             if at["position"] not in asked or len(left) != len(asked) - 1:
                 raise SystemExit(f"the CLI refutes a request that the row does not list: {key}")
@@ -227,7 +222,7 @@ def merge(key: Key, admit: Row, cert: Row, sym: Row, cli: Row, bound: Row, free:
     # The outcome is about states. A step, a refinement or a property can fail although every state is safe.
     wider = outcome == "safe" and cli["status"] == "refuted" and (
         steps.startswith(("false:", "fault:")) or refines.startswith(("start:", "step:"))
-        or "propertyFalse" in (json.loads(cli["failure"]) or {}))
+        or set(json.loads(cli["failure"]) or {}) == {"propertyFalse"})
     # A lane that refuses a source says nothing about it, and the CLI may still conclude, by a statement that reads
     # more (`backed`). No other row without a verdict of a lane takes a conclusion.
     if (cli["status"] not in NO_CONCLUSION and outcome != "refused" and not wider
