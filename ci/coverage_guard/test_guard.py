@@ -170,6 +170,18 @@ class Guard(unittest.TestCase):
                 self.assertEqual(len(guard.known({guard.CHECKER: plain + row}, specs)), 1)
         self.assertEqual(len(guard.known({guard.REQUESTS: 'const T: &str = include_str!("limits.txt");'}, specs)), 1)
 
+    def test_a_table_inside_the_code_is_found_by_the_names_of_two_models(self) -> None:
+        specs = {"spock/specs/a.spock": b"model six {}\n  model two_procs {}\nmodel trace {}\nmodel fair {}\n",
+                 "ci/b.spock": b"model limit {}\nmodel seconds {}\n"}
+        for quiet in ('x = {"six": 1}', "# six and two_procs", 'say("the six and the two_procs")', '["trace", "fair", "six"]',
+                      '["limit", "seconds"]'):
+            with self.subTest(quiet=quiet):
+                self.assertEqual(guard.known({guard.CHECKER: quiet}, specs), [])
+        for table in ('{"six": 1, "two_procs": 2}', "['six', 'two_procs']", "six\t1\ntwo_procs\t2", '{"a::six": 1, "a::two_procs": 2}',
+                      '| "six" => 1\n  | "two_procs" => 2'):
+            with self.subTest(table=table):
+                self.assertRegex(guard.known({guard.CHECKER: table}, specs)[0], "the models six, two_procs")
+
     def test_without_any_spec_to_look_for_the_code_is_not_cleared(self) -> None:
         with self.assertRaisesRegex(guard.Failure, "no .spock file"):
             guard.known({guard.CHECKER: ""}, {})

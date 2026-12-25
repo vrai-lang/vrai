@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 import unittest
@@ -23,9 +24,13 @@ import memo
 from test_workflow_env import workflows
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "ci/coverage_guard"))
+import guard
+
 GATE = ".github/workflows/gate.yml"
 STRICT = ".github/workflows/strict-acceptance.yml"
 VERDICTS = ".github/workflows/verdicts.yml"
+COVERAGE = ".github/workflows/coverage-guard.yml"
 
 # Derived paths that do not decide a suite's result, by prefix, each with the reason.
 ELABDIFF_OTHER = "named by elabdiff.py subcommands that the verdicts job does not run"
@@ -352,6 +357,21 @@ class Records(unittest.TestCase):
             inputs = job_inputs(STRICT, gate=False) | {"ci/scan_cache_logs.py", ".github/workflows/cache-log-scan.yml"}
             inputs = {path for path in inputs if decides("strict-acceptance", path)}
             self.assert_covered(inputs, listed(specs).__contains__)
+
+    def test_the_coverage_guard_starts_on_what_its_job_reads(self):
+        """It has no record, but a path that is missing here could change the automatic route unseen."""
+        sha = "a" * 40
+        env = {"BASE": sha, "SOURCE": sha, "GITHUB_EVENT_NAME": "merge_group"}
+        started = listed(pathspecs(GATE, "pathspecs", env)["coverage-guard"])
+        # check.py computes the paths of its library, so the guard asks it. The build enables the feature that
+        # compiles source_certificate.rs, so the exceptions of the other suites do not hold here.
+        library = guard.library()
+        inputs = job_inputs(COVERAGE) | {GATE} | guard.READS | library | set(guard.specs())
+        self.assertGreater(len(library), 100)
+        for path in (guard.REQUESTS, "spock/crates/spock_engine/src/search.rs", "spock/Cargo.lock",
+                     "ci/coverage_guard/observe.py", ".github/actions/lean/action.yml"):
+            self.assertIn(path, inputs)
+        self.assert_covered(inputs, started.__contains__)
 
     def test_full_verdicts_starts_on_what_it_reads_and_its_paths_are_keyed(self):
         workflow = workflows()[VERDICTS]
