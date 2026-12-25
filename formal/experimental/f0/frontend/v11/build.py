@@ -10,6 +10,8 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 FORMAL = HERE.parents[3]
 F0 = HERE.parents[1]
 SEM = FORMAL / "experimental/semantics"
@@ -81,7 +83,7 @@ def build(out: Path, lean: Path, goals: list[str], jobs: int = 6) -> None:
             raise SystemExit(f"{module} failed")
         return True
 
-    with ThreadPoolExecutor(jobs) as pool:
+    with ThreadPoolExecutor(limited(jobs)) as pool:
         running = {}
         while len(done) < len(graph):
             for module, deps in graph.items():

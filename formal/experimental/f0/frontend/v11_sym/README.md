@@ -188,7 +188,8 @@ claim leaves out, the constraints, the number of states where an engine counted 
 A hint costs least when it is a conjunction of small clauses, because a case then cites one of them. In
 `ewd998` Safra's invariant is one clause for each place of the token. That took `small` from 506 CPU
 seconds to 64. `pin=N` lets the writer take a cell value by value, up to N of them, where an operator has no rule. Other options (`edges` and `maps` are above): `span` is the longest range whose values are listed, and `piece` the weight of one
-theorem. `each` is the least number of theorems in a process: neighbours share one while their parts of the
+theorem. `single` has one bit for each number of the state with a range, in the order of the skeleton, and lists the values of those whose bit is set. With
+`drawn=1` an integer from a domain that is not the range of a key is one new cell. `images` is `span` for the images of a refinement. `each` is the least number of theorems in a process: neighbours share one while their parts of the
 certificate have at most `GROUP` nodes together, and a group that reaches the memory limit is checked again piece by piece. `cap` is the most values that a cell lists: a set with
 more gets a bit for each possible element. `seq` is the length of the longest sequence in a kept state. `marks` is the most marks that the writer
 may add, and 0 without it. `ints=N` says that a sequence holds integers from 1 to N. With `own=N` a
