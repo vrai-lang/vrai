@@ -1347,6 +1347,20 @@ def stronger(induction: dict, finite: dict, violated: bool) -> dict:
     return induction if left(induction) < left(finite) else finite
 
 
+# What can stop a route from outside its own handling, and what a result then says.
+STOPPED = (Refusal, MemoryError, subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError)
+
+
+def stopped(error: BaseException) -> str:
+    if isinstance(error, Refusal):
+        return str(error)
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "resource timeout"
+    if isinstance(error, MemoryError):
+        return "resource limit: memory"
+    return "checker unavailable or malformed evidence"
+
+
 def check(request: dict, digest: str | None = None) -> dict:
     """One routing for every model: a violation that the search found, else a proof from the proposer, and the finite
     route unless that proof is full. A model with more states than a replay may hold has no finite route but the proof
@@ -1356,15 +1370,27 @@ def check(request: dict, digest: str | None = None) -> dict:
     if not proposable(request):
         return searched(lean, lib, request, digest)
     digest = digest or digest_of(request)
-    induction, violated = induced(lean, lib, request, digest)
+    try:
+        induction, violated = induced(lean, lib, request, digest)
+    except STOPPED as error:
+        # The other route still runs.
+        induction, violated = dict(status="unverified", reason=f"no symbolic proof: {stopped(error)}", scope=None), False
     found = request.get("engine")
     past = isinstance(found, dict) and "large" in found
     if induction["status"] == "verified-full" or past and induction["status"] in STRENGTH:
         return induction
-    result = stronger(induction, searched(lean, lib, request, digest), violated)
+    try:
+        other = searched(lean, lib, request, digest)
+    except STOPPED as error:
+        # The result still says what the proposer did.
+        other = dict(status="unverified", reason=stopped(error), scope=None)
+    result = stronger(induction, other, violated)
     # A refusal names both routes. It starts as the other one does, which the ledgers sort by.
     if result["status"] == "unverified" and induction["status"] == "unverified":
-        result = dict(result, reason=f"{result['reason']}; by the proposer: {induction['reason']}")
+        # Without an attempt, a model past the cap has only the limit.
+        named = past and not result["reason"].startswith("limit: state count")
+        route = "from the declared invariants" if named else "on the finite route"
+        result = dict(result, reason=f"{result['reason']} ({route}); by the proposer: {induction['reason']}")
     return result
 
 
@@ -1484,12 +1510,8 @@ def main() -> None:
     try:
         raw = sys.stdin.buffer.read()
         result = check(json.loads(raw), sha256(raw).hexdigest())
-    except Refusal as error:
-        result = dict(status="unverified", reason=str(error))
-    except subprocess.TimeoutExpired:
-        result = dict(status="unverified", reason="resource timeout")
-    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
-        result = dict(status="unverified", reason="checker unavailable or malformed evidence")
+    except STOPPED as error:
+        result = dict(status="unverified", reason=stopped(error))
     print(json.dumps(result))
 
 
