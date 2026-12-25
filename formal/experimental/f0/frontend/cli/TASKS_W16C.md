@@ -1,7 +1,7 @@
 # Wave 16 in one tree
 
-Experimental, unsigned and inactive. This joins five reviewed lanes on `70c7c044a` and puts their statements behind one dispatch and one
-review index (#577). The head has not been reviewed itself. [README.md](README.md) has the format of a result and the path of a job.
+Experimental, unsigned and inactive. This joins five reviewed lanes and puts their statements behind one dispatch and one
+review index (#577). The compiled writer of certificates landed before it (#695). The head has not been reviewed itself. [README.md](README.md) has the format of a result and the path of a job.
 
 | Lane | Head | What the CLI has of it |
 | --- | --- | --- |
@@ -75,13 +75,15 @@ The other large targets, each once and at a similar load:
 | `museum_capacity::open_door` | refuted, omits `symmetry` and `expect` | refuted, omits `expect` |
 | `ewd998::{small_live,four,five}` | omit `fairness`, `properties` and `rankings` | verified-projected, with `liveness` proved by a ranking. `inductive`, `refines` and `rankings` stay omitted |
 
-[corpus.tsv](corpus.tsv) and the ledgers have none of these. The sweep of all 294 models is Phase B and was not run.
-[corpus.py](corpus.py) records the statement and the costs of each row. Its comparison with the ledgers does not know `behavior`, `symmetry`,
-`ranking` and `imports` yet, so that lane has to teach it before the sweep.
+[corpus.tsv](corpus.tsv) and the ledgers have none of these. The sweep of all 294 models comes after this is on main and was not run.
+[corpus.py](corpus.py) records the statement and the costs of each row, and compares `behavior`, `fair`, `symmetry` and `ranking` claims with the
+ledgers. `just corpus-test` has results that it must refuse. [merge.py](../ledger/merge.py) is not changed here. Before it can join the sweep it
+needs two things: a CLI conclusion for a source that the `v11` lane refuses, such as `token_ring::bag`, and the failure `fairnessFalse`.
 
 ## Checks
 
-All with stock Lean 4.37.0, on this tree before its last commit unless it says otherwise. The final report has what was run on the commit.
+All with stock Lean 4.37.0, before main with #695 was merged into this branch. Afterwards only what the merge affects was run again, on GitHub's
+runners where possible. The pull request has those runs.
 
 | Check | Result |
 | --- | --- |
