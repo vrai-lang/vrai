@@ -180,6 +180,15 @@ jobs:
           ./target/release/examples/surface_ast_dump $(cat ../specs.txt) > ../graphs.jsonl
           cd ..
           python3 ci/elabdiff.py graphs graphs.jsonl src
+      - name: Reject unsupported fairness before issuing a safety or temporal verdict
+        working-directory: formal/Pipeline
+        run: |
+          export PATH="$GITHUB_WORKSPACE/spock/target/release/examples:$PATH"
+          for fixture in fair-translation temporal; do
+            surface_ast_dump "scripts/$fixture.spock" > "$RUNNER_TEMP/$fixture.json"
+            lake env lean --run "scripts/$fixture.lean" "$RUNNER_TEMP/$fixture.json"
+          done
+          lake env python3 ../../ci/ledger_test.py Ledger.test_unsupported_fairness_withholds_safety Ledger.test_mixed
       - name: Distinguish whole-value binders and nested constructors in expressions and actions
         run: python3 -B -OO ci/variant_binder_test.py
       - name: Check guarded matches against Spock lowering, IR and the VM (#158)
