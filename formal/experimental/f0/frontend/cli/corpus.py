@@ -164,6 +164,9 @@ def fair_evidence(result: dict) -> dict:
     prints, and to answer the same request as its properties."""
     evidence = result.get("fair")
     assert isinstance(evidence, dict), ("no fair block", result)
+    assert result["engine"] == "finite", ("a fair block without a replay", result)
+    # A loop shows that a clause fails, and no claim of that kind is accepted.
+    assert "lasso" not in evidence, ("a failing loop", result)
     request, owed = evidence.get("request"), evidence.get("requests")
     assert isinstance(request, str) and re.fullmatch(r"[0-9a-f]{64}", request), ("no request digest", result)
     assert "temporal" not in result or result["temporal"].get("request") == request, ("another request", result)
@@ -175,34 +178,81 @@ def fair_evidence(result: dict) -> dict:
 
 
 def fairly_shown(result: dict, at: int) -> bool:
-    """Whether the CLI shows the verdict on the fair request at `at`. That takes a closure that the kernel replayed, and
-    `check.py` gives `fair` only for a claim that the audit passed. A clause that fails on a loop is another verdict."""
-    if result["engine"] != "finite" or "fair" not in result:
+    """Whether the `fair` block shows the request at `at` as closed. That takes a closure that the kernel replayed, and
+    `check.py` gives `fair` only for a claim that the audit passed."""
+    if "fair" not in result:
         return False
-    evidence = fair_evidence(result)
-    owed = evidence["requests"][at]
+    owed = fair_evidence(result)["requests"][at]
     standing = owed.get("standing")
-    if "lasso" in evidence or owed["open"] or not isinstance(standing, dict) or set(standing) != {"selected"}:
+    if owed["open"] or not isinstance(standing, dict) or set(standing) != {"selected"}:
         return False
     clauses = standing["selected"]
     return isinstance(clauses, list) and bool(clauses) and all(isinstance(clause, dict) for clause in clauses)
 
 
-def judged(want: dict, result: dict) -> dict:
-    """The omissions of the ledger without the requests that the outcome decides. It has every request of the
-    source, and all are pending there. One that is open must have a reason."""
-    entries, failed = result["refinements"], map_failure(result)
-    assert [[e["position"], e["spec"], e["map"]] for e in entries] == want["pending"], (want, result)
-    assert [e["index"] for e in entries] == list(range(len(entries))), result
+VERIFIED = ("verified-full", "verified-full-constrained", "verified-projected")
+# What a claim can say fails, apart from a request of `refines`. Not `fairnessFalse`: no claim of a failing clause is
+# accepted here.
+OTHER_FAILURES = ("deadlock", "stepFault", "predicateFault", "predicateFalse", "stepPropertyFalse",
+                  "stepPropertyFault", "propertyFalse")
+
+# What a request of `refines` needs, by the verdict of the claim on it, its standing and whether it is open. A
+# combination that is not here is rejected. `claim` is the claim itself, which `check.py` gives only after the audit;
+# `replay` is a closure or a trace that the kernel replayed; `fair` is that and a `fair` block that shows it closed.
+EVIDENCE = {
+    ("verified", "selected", False): "claim",
+    ("verified", "fair", False): "fair",
+    ("verified", "fair", True): "claim",
+    ("verified", "unsupported", True): "claim",
+    ("it fails", "selected", False): "replay",
+    ("it fails", "fair", False): "fair",
+    ("another fails", "selected", True): "replay",
+    ("another fails", "fair", True): "replay",
+    ("another fails", "unsupported", True): "replay",
+}
+
+
+def standing_of(entry: dict) -> str | None:
+    standing = entry.get("standing")
+    if isinstance(standing, dict):
+        return "unsupported" if set(standing) == {"unsupported"} else None
+    return standing if standing in ("selected", "fair") else None
+
+
+def requests(result: dict) -> None:
+    """Hold the status, the failure and every request of `refines` of a claim to `EVIDENCE`."""
+    entries, failed, failure = result.get("refinements"), map_failure(result), result.get("failure")
+    if entries is None:
+        assert failed is None and "fair" not in result, ("evidence about requests that the claim lacks", result)
+        return
+    if result["status"] == "refuted":
+        kinds = [failure] if isinstance(failure, str) else list(failure) if isinstance(failure, dict) else []
+        assert len(kinds) == 1 and (failed is not None or kinds[0] in OTHER_FAILURES), ("no such failure", result)
+    else:
+        assert result["status"] in VERIFIED and failure is None, ("no verdict on requests", result)
     if "fair" in result:
         fair_evidence(result)
+    named = 0
     for at, e in enumerate(entries):
-        if result["status"] != "refuted":
-            decided = e["standing"] == "selected" or e["standing"] == "fair" and fairly_shown(result, at)
-        else:
-            decided = failed is not None and failed[1] == dict(position=e["position"], index=e["index"])
-            decided = decided and (e["standing"] != "fair" or fairly_shown(result, at))
-        assert e["open"] != decided and (e["standing"] in ("selected", "fair") or "unsupported" in e["standing"]), result
+        verdict = "verified"
+        if result["status"] == "refuted":
+            fails = failed is not None and failed[1] == dict(position=e["position"], index=e["index"])
+            named += fails
+            verdict = "it fails" if fails else "another fails"
+        assert type(e.get("open")) is bool, ("open is no boolean", result)
+        need = EVIDENCE.get((verdict, standing_of(e), e["open"]))
+        shown = {"claim": lambda: True, "replay": lambda: result["engine"] == "finite",
+                 "fair": lambda: fairly_shown(result, at), None: lambda: False}[need]
+        assert shown(), ("a request without its evidence", verdict, need, e, result)
+    assert failed is None or named == 1, ("the failure names no request", result)
+
+
+def judged(want: dict, result: dict) -> dict:
+    """The omissions of the ledger without the requests that the outcome decides. It has every request of the
+    source, and all are pending there. `requests` has held each to its evidence."""
+    entries = result["refinements"]
+    assert [[e["position"], e["spec"], e["map"]] for e in entries] == want["pending"], (want, result)
+    assert [e["index"] for e in entries] == list(range(len(entries))), result
     pending = [[e["position"], e["spec"], e["map"]] for e in entries if e["open"]]
     omitted = [entry for entry in want["omitted"] if entry[0] != "refines" or pending]
     return dict(want, omitted=omitted, pending=pending)
@@ -248,8 +298,11 @@ def refused(result: dict) -> bool:
 
 def parity(key: Key, result: dict) -> None:
     """A conclusion must be the ledger's conclusion. Where it has none, `stock` still judges it."""
+    if result["status"] == "unverified":
+        return
+    requests(result)
     want = expected(key)
-    if result["status"] == "unverified" or not want:
+    if not want:
         return
     want = widened(want, result)
     assert result["status"] == want["status"], (key, want, result)
