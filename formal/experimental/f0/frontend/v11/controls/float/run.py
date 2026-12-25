@@ -471,7 +471,8 @@ path = "{HERE / 'rust.rs'}"
     (d / "Cargo.lock").write_bytes((ROOT / "spock/Cargo.lock").read_bytes())
     target = Path(os.environ.get("CARGO_TARGET_DIR", d / "target")).resolve()
     with (d / "build.log").open("wb") as log:
-        subprocess.run(["cargo", "build", "--release", "--target-dir", target], cwd=d, check=True, stdout=log, stderr=log)
+        jobs = str(limited(os.cpu_count() or 1))
+        subprocess.run(["cargo", "build", "--release", "--jobs", jobs, "--target-dir", target], cwd=d, check=True, stdout=log, stderr=log)
     return target / "release/float_parity"
 
 

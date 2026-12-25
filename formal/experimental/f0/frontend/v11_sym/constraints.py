@@ -20,8 +20,6 @@ from pathlib import Path
 from finite import agree, explore
 
 HERE = Path(__file__).resolve().parent
-sys.path.append(str(HERE.parent))
-from worker_limit import limited  # noqa: E402
 prove = runpy.run_path(str(HERE / "prove.py"))
 CONTROLS = "formal/experimental/f0/frontend/v11_sym/controls"
 STEPPED = ("formal/experimental/f0/frontend/v11/controls/stepped.spock", "-", "controls/stepped_hint.spock", "-")
@@ -92,7 +90,7 @@ def main() -> None:
     names = ("build", "out", "lean", "dump", "writer")
     paths = {k: Path(x).resolve() for k, x in zip(names, sys.argv[1:], strict=True)}
     paths["out"].mkdir(parents=True)
-    with ThreadPoolExecutor(limited(4)) as pool:
+    with ThreadPoolExecutor(4) as pool:
         jobs = {m[1]: pool.submit(one, paths, *m) for m in MODELS}
     failed = [f"{k}: {e}" for k, job in jobs.items() if (e := job.exception())]
     if failed:

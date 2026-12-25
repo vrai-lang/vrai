@@ -1,6 +1,7 @@
 """JOBS is an upper limit for the workers of every script in formal/experimental/f0. `just hosted-test` in v11_sym."""
 import ast
 import os
+import re
 import runpy
 import subprocess
 import tempfile
@@ -21,6 +22,8 @@ OTHERS = {
     "frontend/cli/check.py": "the CLI. ci/coverage_guard lists the files that it may read, and the helper is not among them",
     "frontend/v11_sym/native.py": "`link` gets the number from its callers, because the CLI is one of them",
     "frontend/v11_sym/general.py": "not on main yet. The branch that adds it changes its pool",
+    "frontend/v11_sym/constraints.py": "#743 changes it, and comes first",
+    "frontend/cli/justfile": "#743 changes it, and comes first",
 }
 
 
@@ -101,6 +104,19 @@ class Scripts(unittest.TestCase):
                 one = [x for x in size if isinstance(x, ast.Constant) and x.value == 1]
                 self.assertTrue(asks or one, f"{name}:{call.lineno} starts workers without `limited`")
         self.assertGreater(pools, 40)
+
+    def test_every_cargo_build_has_a_number_of_jobs(self) -> None:
+        """Cargo takes one for each processor if nobody says how many."""
+        builds = 0
+        for path in sorted([*F0.rglob("*.py"), *F0.rglob("justfile")]):
+            name = path.relative_to(F0).as_posix()
+            if name in OTHERS or path.name.startswith("test_"):
+                continue
+            for line in path.read_text().splitlines():
+                if re.search(r'^[^#]*\bcargo\b[ ",+.\d]*(build|test|run)\b', line):
+                    builds += 1
+                    self.assertRegex(line, r'"--jobs", jobs|\${JOBS:\+--jobs "\$JOBS"}', name)
+        self.assertGreater(builds, 3)
 
     def test_the_callers_of_link_ask_for_its_number(self) -> None:
         for name in ("v11_sym/native.py", "v11_progress/check.py"):
