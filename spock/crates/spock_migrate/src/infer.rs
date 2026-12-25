@@ -2903,6 +2903,18 @@ fn extract_typeok_constraints(
     }
 }
 
+/// A set of integers narrower than `Int`: a range, `Nat`, or a name for either.
+fn is_bounded_int_set(ty: &Ty, env: &TypeEnv) -> bool {
+    let Ty::Set(element) = ty else {
+        return false;
+    };
+    let element = match element.as_ref() {
+        Ty::Alias(name) => env.aliases.get(name).unwrap_or(element),
+        other => other,
+    };
+    matches!(element, Ty::Range { .. } | Ty::Nat)
+}
+
 type RawOpSigs = HashMap<String, (Vec<(String, Ty)>, Ty)>;
 
 fn infer_expr(
@@ -3145,6 +3157,21 @@ fn infer_expr(
                             env.vars.insert(v.clone(), u);
                             return Ty::Bool;
                         }
+                    }
+                    // Testing a value against an integer range or `Nat` must not bound it, whether
+                    // this test or the value's definition is inferred first: unifying the element
+                    // types would hand the range to the state variable, parameter or `LET` name
+                    // being tested. It is only an integer.
+                    // A constant is the exception: `ASSUME N \in Nat` does say what `N` is.
+                    if is_bounded_int_set(&solver.resolve(&rt), env)
+                        && !matches!(&lhs.kind, ExprKind::Ident(c) if !locals.contains_key(c) && env.consts.contains_key(c))
+                        && matches!(
+                            solver.resolve(&lt),
+                            Ty::Var(_) | Ty::Int | Ty::Nat | Ty::Range { .. } | Ty::Alias(_)
+                        )
+                    {
+                        solver.unify(&lt, &Ty::Int);
+                        return Ty::Bool;
                     }
                     solver.unify(&rt, &Ty::Set(Box::new(lt)));
                     Ty::Bool

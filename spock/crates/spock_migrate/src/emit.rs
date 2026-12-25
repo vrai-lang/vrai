@@ -1807,6 +1807,15 @@ impl<'a> Emitter<'a> {
             && !self.env.cfg_overrides.contains_key("Seq")
         {
             if let Some(Ty::Map(kt, vt)) = eff_ty {
+                // A sequence's domain is `1..Len`, so a map that is not keyed by integers is one
+                // only when empty.
+                let key_ty = match kt.as_ref() {
+                    Ty::Alias(a) => self.env.aliases.get(a).unwrap_or(kt),
+                    other => other,
+                };
+                if !key_ty.is_int_like() {
+                    return format!("({lhs_recv}.len() == 0)");
+                }
                 let kv = fresh_local_name("_k", scope);
                 let mut inner_scope = scope.clone();
                 inner_scope.locals.insert(kv.clone(), kv.clone());
@@ -1820,11 +1829,11 @@ impl<'a> Emitter<'a> {
                     &inner_scope,
                     depth + 1,
                 );
-                return if check == "true" {
-                    "true".into()
-                } else {
-                    format!("(all {kv} in {lhs_recv}.keys() {{ {check} }})")
-                };
+                let mut checks = format!("{kv} >= 1 && {kv} <= {lhs_recv}.len()");
+                if check != "true" {
+                    checks = format!("{checks} && {check}");
+                }
+                return format!("(all {kv} in {lhs_recv}.keys() {{ {checks} }})");
             }
             let ev = fresh_local_name("_e", scope);
             let et = match eff_ty {
@@ -1988,6 +1997,13 @@ impl<'a> Emitter<'a> {
             && let Some(Ty::Struct(sn)) = eff_ty
             && let Some(sd) = self.env.structs.get(sn).cloned()
         {
+            // A record set holds the records with exactly its fields, so no value of a struct with
+            // other fields is in it.
+            if fields.len() != sd.fields.len()
+                || !sd.fields.iter().all(|(fk, _)| fields.iter().any(|(k, _)| k == fk))
+            {
+                return "false".into();
+            }
             let mut fchecks = Vec::new();
             for (fk, fty) in &sd.fields {
                 if let Some((_, fset)) = fields.iter().find(|(k, _)| k == fk) {
@@ -9950,7 +9966,11 @@ fn replace_standalone_self(src: &str) -> String {
 
 fn fresh_local_name(raw: &str, scope: &Scope) -> String {
     let base = to_snake(raw);
-    let collides = |cand: &str| scope.locals.iter().any(|(k, v)| k != raw && v == cand);
+    // A TLA+ name may rebind itself. A name the emitter makes up (`_k`, `_e`) never may: an inner
+    // check still refers to the outer binder, as in `x[_k][_k_]` for nested function sets.
+    let generated = raw.starts_with('_');
+    let collides =
+        |cand: &str| scope.locals.iter().any(|(k, v)| (generated || k != raw) && v == cand);
     if !collides(&base) {
         return base;
     }
