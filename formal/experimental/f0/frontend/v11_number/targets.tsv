@@ -7,3 +7,5 @@ spock/examples/natural_stock.spock	lost_unit	STOCK	1	9223372036854775807	violati
 spock/examples/museum_capacity.spock	ticketed_entry	CAPACITY	1	9223372036854775807	safe
 spock/examples/museum_capacity.spock	open_door	CAPACITY	3	9223372036854775807	safe
 spock/examples/museum_capacity.spock	open_door	CAPACITY	2	2	violation
+spock/specs/ddmin.spock	ddmin_protocol_singleton	BUDGET	96	9223372036854775807	safe
+spock/specs/history_idioms.spock	naive_prev_distinct	MAXREV	2	9223372036854775807	violation

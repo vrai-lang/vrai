@@ -5,7 +5,7 @@ A result about a model for **every allowed value of a number that the model fixe
     just prove BUILD OUT LEAN DUMP spock/examples/stock_ledger.spock::conserved STOCK=0..9223372036854775807
 
 The source is read as it is. It says nothing of this, and the constant and its values are parts of the claim. The invariant is the
-source's own `inductive` list. No value is listed, there is no Lean for a model, and one policy (`NumberHint.options`) serves all.
+source's own `inductive` list, or its checked invariants if it has no such list. No value is listed, there is no Lean for a model, and one policy (`NumberHint.options`) serves all.
 
 ## What is proved
 
@@ -19,6 +19,8 @@ source's own `inductive` list. No value is listed, there is no Lean for a model,
 | `museum_capacity::ticketed_entry` | `CAPACITY` | 1 to 9223372036854775807 | safe, for its three visitors |
 | `museum_capacity::open_door` | `CAPACITY` | 3 to 9223372036854775807 | safe: all three visitors fit |
 | `museum_capacity::open_door` | `CAPACITY` | 2 | fails when the third one enters |
+| `ddmin::ddmin_protocol_singleton` | `BUDGET` | 96 to 9223372036854775807 | its three invariants hold; its step property is not in the claim |
+| `history_idioms::naive_prev_distinct` | `MAXREV` | 2 to 9223372036854775807 | fails, with one trace of three states |
 
 9223372036854775807 is the greatest literal that the language has. `ticketed_entry` with no place at all is a deadlock, so 0 is refused there.
 
@@ -34,6 +36,7 @@ model `o` gives the number `n` to `x`. `o` is `m` or the model from which `m` ge
 - `at_source` gives today's `Claim` on the graph as it is written, if its own number is one of these.
 - `exclusive`: no number is in both a safe claim and one of a failure.
 - Numbers below 0 are left out, since the parser has no such literal.
+- What today's `Claim` does not check is named in `scope` here too: `inductive`, `expect`, `symmetry` and `step_properties` in the models above.
 
 ## How it is proved
 
