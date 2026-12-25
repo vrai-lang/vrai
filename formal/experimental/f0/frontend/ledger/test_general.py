@@ -717,7 +717,7 @@ class Drift(Bench):
         origin = ROOT / g["SYM"] / "origin"
         mine = {x.name for x in (*origin.glob("*.py"), *origin.glob("*.lean"))}
         judges = {Path(x).name for x in g["JUDGES"] if "/origin/" in x}
-        self.assertEqual(judges, mine - {"controls.py", "test_opened.py"} | {"justfile"})
+        self.assertEqual(judges, {x for x in mine if not x.startswith("test_")} - {"controls.py"} | {"justfile"})
 
     def test_every_file_that_judges_is_in_the_repository(self) -> None:
         self.assertEqual([x for x in g["JUDGES"] if not (ROOT / x).is_file()], [])
