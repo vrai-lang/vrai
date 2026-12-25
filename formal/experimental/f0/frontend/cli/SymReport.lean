@@ -22,10 +22,10 @@ elab "judgedOf%" : term => do elabTerm (← `(judged% "graph.json" $(← name):s
 /-- One request that the claim covers, by its place among them, with the table that it runs on. -/
 elab "refinedOf% " i:num : term => do elabTerm (← `(refined% "graph.json" $(← name):str $i:num)) none
 
-/-- What the source says of its rankings, and the one that the registry asks for. -/
+/-- What the source says of its rankings, and the one that the claim is about. -/
 private def ranked : Elab.Term.TermElabM (F0.V11.Rankings × F0.V11.Ranked) := do
-  let some k := (← attempt).bind (·.ranks) | throwError "no ranking"
-  readable "ranking" (F0.V11.rankedOf (← source) (← model) k)
+  let some r ← ranking | throwError "no ranking"
+  readable "ranking" (F0.V11.rankedOf (← source) (← model) r.source.index)
 elab "rankings%" : term => return toExpr (← ranked).1
 elab "rankSource%" : term => return toExpr (← ranked).2.source
 elab "rankedOf%" : term => return toExpr (← ranked).2

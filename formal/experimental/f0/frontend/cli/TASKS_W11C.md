@@ -136,7 +136,8 @@ lists as unverified, and `thousand_beans`, which had no outcome.
 ## Past the cap
 
 11A's [`SymEdge`](../v11_sym/SymEdge.lean) proves step properties without a list of states. The registry
-[symbolic.tsv](symbolic.tsv) asks for such a proof with the option `edges=N`, where N is the entry of the setting.
+`symbolic.tsv` asks for such a proof with the option `edges=N`, where N is the entry of the setting. (The registry is
+gone since. [README.md](README.md#symbolic-proofs) says what replaced it.)
 
 - **Select** settles the scope without `step_properties` if the row has the option, and puts them in the packet.
   A row without it keeps the older claim, which lists them as omitted.
