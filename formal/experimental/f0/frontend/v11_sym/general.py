@@ -506,7 +506,7 @@ class Refining(prove["Model"]):  # type: ignore[misc]
 
     def __init__(self, change: Callable[[list[Any]], list[Any]], paths: dict[str, Path]) -> None:
         entry = str((HERE / "controls/meal.spock").relative_to(prove["ROOT"]))
-        super().__init__(dict(row("meal", entry), options="maps=3"), paths)
+        super().__init__(dict(row("meal", entry), options="maps=2"), paths)
         self.change = change
 
     def hint(self) -> None:
