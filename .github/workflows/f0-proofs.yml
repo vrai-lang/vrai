@@ -14,7 +14,8 @@
 # target or runs each suite. A target whose kernel work in results.tsv is heavy is cut into jobs
 # (hosted.py): the certificate, the shares of its pieces, and the assembly with its audit. At most 30
 # jobs of a run are active at once, which leaves half of the account's concurrent jobs to Gate, so
-# start one large run at a time. Nothing here reads or writes an Actions cache: every run compiles
+# start one large run at a time. A push run holds at most 8 (6 targets or suites and 2 stages of the
+# heavy targets), so that it does not starve Gate. Nothing here reads or writes an Actions cache: every run compiles
 # every proof from source. Each job's logs, stage times and audit output are in its artifact, and the
 # run's summary holds every result to results.tsv.
 name: Experimental f0 proofs
@@ -142,7 +143,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 7
+      max-parallel: ${{ github.event_name == 'push' && 2 || 7 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.split) }}
     steps:
@@ -172,7 +173,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 23
+      max-parallel: ${{ github.event_name == 'push' && 6 || 23 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.proofs) }}
     steps:
@@ -223,7 +224,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 7
+      max-parallel: ${{ github.event_name == 'push' && 2 || 7 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.pieces) }}
     steps:
@@ -260,7 +261,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 7
+      max-parallel: ${{ github.event_name == 'push' && 2 || 7 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.split) }}
     steps:
