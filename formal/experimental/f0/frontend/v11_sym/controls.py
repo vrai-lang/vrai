@@ -18,6 +18,9 @@ from pathlib import Path
 import toy
 from toy import HEADER, HERE, LIMITS, SOURCE, Lean
 
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
+
 RULES = HEADER.replace("Relay", "Rules")
 LITERAL = "(.ite (bool true) (bool true) (bool false))"
 CONDS = "(.cond .leaf .leaf .leaf)"
@@ -719,7 +722,7 @@ def main() -> None:
         toy.prove(lean, out, model)
     rules = out / "rules"
     rules.mkdir()
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(limited(4)) as pool:
         jobs = [pool.submit(checked, lean, rules, "Checks", "import Rules\nimport SourceStatementV11", CHECKS),
                 pool.submit(checked, lean, out / "relay", "Checked", "import Data", RELAY),
                 pool.submit(audits, lean, out / "relay")]

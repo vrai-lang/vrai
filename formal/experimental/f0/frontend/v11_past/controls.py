@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 run = runpy.run_path(str(HERE / "run.py"))
 Lane, Row, MODULES = run["Lane"], run["Row"], run["MODULES"]
 HEADER = """set_option Elab.async false
@@ -214,7 +216,7 @@ def main() -> None:
     if code:
         raise SystemExit(out)
     rows += run["proofs"](lane, d, "V11PastControls", "F0.V11.PastControls")
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(limited(4)) as pool:
         jobs = [*(pool.submit(changed, lane, x) for x in SOURCES), *(pool.submit(rule, lane, x) for x in RULES)]
         rows += [row for job in jobs for row in job.result()]
     run["report"](lane, rows, "past_controls")

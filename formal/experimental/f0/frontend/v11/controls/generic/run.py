@@ -28,6 +28,8 @@ HERE = Path(__file__).resolve().parent
 LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT, export as corpus  # noqa: E402
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 EXAMPLES = ROOT / "spock/examples"
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
@@ -330,7 +332,7 @@ def models() -> list[Row]:
             rows.append(row(f"engine: {name}::{model}", says == words(want), says))
         return rows
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         return [r for rows in pool.map(run, MODELS.items()) for r in rows]
 
 
@@ -538,7 +540,7 @@ def main() -> None:
     OUT.mkdir()
     (OUT / "Run.lean").write_text("import V11SpecializeSearch\ndef main := F0.V11.Search.mainG\n")
     rows = models() + plain()
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         proved = [pool.submit(theorems, "V11SpecializeTargets", "F0.V11.SpecializeTargets"),
                   pool.submit(theorems, "V11SpecializeControls", "F0.V11.SpecializeControls"),
                   pool.submit(soundness), pool.submit(meaning)]

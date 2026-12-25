@@ -25,6 +25,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 # The helpers of the composed controls, which take the same arguments.
 SPEC = importlib.util.spec_from_file_location("compose_controls", HERE.parent / "compose" / "run.py")
 base = importlib.util.module_from_spec(SPEC)
@@ -280,7 +282,7 @@ def models() -> list[Row]:
         return [row(f"{name}::{model}", seen == want, seen),
                 *engines(f"{name}::{model}", d, f"{name}.json", name, model, other or base.words(want))]
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         return [r for rows in pool.map(run, MODELS.items()) for r in rows]
 
 
@@ -465,7 +467,7 @@ def main() -> None:
     OUT.mkdir()
     (OUT / "Run.lean").write_text("import V11LinkImportsSearch\ndef main := F0.V11.Search.mainI\n")
     rows = models()
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         proved = [pool.submit(theorems, "V11LinkImportsTargets", "F0.V11.ImportTargets"),
                   pool.submit(theorems, "V11LinkImportsControls", "F0.V11.ImportControls"), pool.submit(soundness)]
         sources = [pool.submit(changed, s) for s in SOURCES]

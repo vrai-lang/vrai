@@ -26,6 +26,8 @@ HERE = Path(__file__).resolve().parent
 LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT  # noqa: E402
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
 SPOCK = Path(sys.argv[5]).resolve() if len(sys.argv) > 5 else None
@@ -274,7 +276,7 @@ def models() -> list[Row]:
             rows.append(row(f"engine: {name}::{model}", says == (other or words(want)), says))
         return rows
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         return [r for rows in pool.map(run, MODELS.items()) for r in rows]
 
 
@@ -443,7 +445,7 @@ def main() -> None:
     OUT.mkdir()
     (OUT / "Run.lean").write_text("import V11ComposeSearch\ndef main := F0.V11.Search.mainQ\n")
     rows = models()
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         proved = [pool.submit(theorems, "V11ComposeTargets", "F0.V11.ComposeTargets"),
                   pool.submit(theorems, "V11ComposeControls", "F0.V11.ComposeControls"),
                   pool.submit(soundness), pool.submit(statement)]
