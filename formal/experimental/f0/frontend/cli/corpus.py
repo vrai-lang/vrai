@@ -155,6 +155,19 @@ def temporal(want: dict, result: dict) -> dict:
     return dict(want, omitted=[entry for entry in want["omitted"] if entry[0] not in closed])
 
 
+def fairly_held(result: dict, entry: dict) -> bool:
+    """Whether the CLI shows that this request holds under its fairness. That takes a closure that the kernel replayed,
+    and `check.py` gives `fair` only for a claim that the audit passed."""
+    evidence = result.get("fair")
+    if result["engine"] != "finite" or not evidence or "lasso" in evidence:
+        return False
+    if not re.fullmatch(r"[0-9a-f]{64}", evidence["request"]):
+        return False
+    owed = [r for r in evidence["requests"] if (r["position"], r["index"]) == (entry["position"], entry["index"])]
+    return (len(owed) == 1 and not owed[0]["open"] and isinstance(owed[0]["standing"], dict)
+            and bool(owed[0]["standing"].get("selected")))
+
+
 def judged(want: dict, result: dict) -> dict:
     """The omissions of the ledger without the requests that the outcome decides. It has every request of the
     source, and all are pending there. One that is open must have a reason."""
@@ -162,7 +175,8 @@ def judged(want: dict, result: dict) -> dict:
     assert [[e["position"], e["spec"], e["map"]] for e in entries] == want["pending"], (want, result)
     assert [e["index"] for e in entries] == list(range(len(entries))), result
     for e in entries:
-        decided = (e["standing"] == "selected" if result["status"] != "refuted" else
+        decided = (e["standing"] == "selected" or e["standing"] == "fair" and fairly_held(result, e)
+                   if result["status"] != "refuted" else
                    failed is not None and failed[1] == dict(position=e["position"], index=e["index"]))
         assert e["open"] != decided and (e["standing"] in ("selected", "fair") or "unsupported" in e["standing"]), result
     pending = [[e["position"], e["spec"], e["map"]] for e in entries if e["open"]]
@@ -185,6 +199,12 @@ def widened(want: dict, result: dict) -> dict:
         want = judged(want, result)
     if "temporal" in result:
         want = temporal(want, result)
+    # `FairRefineStatementV11.covers`: the fairness is no omission once a fair request holds, every request and
+    # property is decided, and no clause of it is without an instance.
+    if (any(e["standing"] == "fair" and not e["open"] for e in result.get("refinements", []))
+            and not want["pending"] and not result["fair"]["vacant"]
+            and all(name != "properties" for name, _ in want["omitted"])):
+        want = dict(want, omitted=[entry for entry in want["omitted"] if entry[0] != "fairness"])
     full = "verified-full-constrained" if want["constraints"] else "verified-full"
     status = "refuted" if want["failure"] else "verified-projected" if want["omitted"] else full
     want = dict(want, status=status)
