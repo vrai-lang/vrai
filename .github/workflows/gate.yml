@@ -462,6 +462,7 @@ jobs:
               - "tools/spock/**"
               - ".github/workflows/gate.yml"
             tlc-certificates:
+              - ".github/actions/lean/**"
               - "tlc/**"
               - "formal/Cert/**"
               - "formal/SpockIR/**"
