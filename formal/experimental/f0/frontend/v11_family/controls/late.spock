@@ -1,0 +1,30 @@
+// Safe with one or two atoms, and not with three. Its invariant looks at three atoms at once.
+type RM;
+
+struct State {
+    on: Map<RM, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { on: { rm -> false for rm: RM } }
+    }
+
+    action next(self) -> State {
+        any rm: RM { Self { ..self, on: self.on.update(rm, true) } }
+    }
+
+    fn few(self) -> Bool {
+        all a: RM, b: RM, c: RM {
+            !(self.on[a] && self.on[b] && self.on[c] && a != b && b != c && a != c)
+        }
+    }
+}
+
+model three {
+    type RM = {r1, r2, r3};
+    init = State::init;
+    next = State::next;
+    invariants = [State::few];
+    deadlock = false;
+}

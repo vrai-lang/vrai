@@ -1,0 +1,28 @@
+// Safe at every size. The invariant is true because of one atom among all, so no fixed number of atoms shows that it is true.
+type RM;
+
+struct State {
+    on: Map<RM, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { on: { rm -> true for rm: RM } }
+    }
+
+    action next(self) -> State {
+        any rm: RM { Self { ..self, on: self.on.update(rm, true) } }
+    }
+
+    fn known(self) -> Bool {
+        exists rm: RM { self.on[rm] }
+    }
+}
+
+model three {
+    type RM = {r1, r2, r3};
+    init = State::init;
+    next = State::next;
+    invariants = [State::known];
+    deadlock = false;
+}

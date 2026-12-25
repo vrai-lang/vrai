@@ -114,7 +114,7 @@ theorem today_of {g m T P K init old vs} (v : varies g m T = true) (is : domains
 
 open Lean Meta Elab Command
 
-private def ofM {α} (what : String) : M α → MetaM α
+def ofM {α} (what : String) : M α → MetaM α
   | .ok a => pure a
   | .error (.construct r s) => throwError "{what}: {r} at {s.lo}"
   | .error (.frame w) => throwError "{what}: {w}"
@@ -126,7 +126,7 @@ private def ofLoad {α} (what : String) : Load α → MetaM α
   | .gap g => ofM what (.error g)
   | .stop _ => throwError "{what}: the model does not start"
 
-private def ofOption {α} (what : String) : Option α → MetaM α
+def ofOption {α} (what : String) : Option α → MetaM α
   | some a => pure a
   | none => throwError "{what}: none"
 
@@ -171,8 +171,15 @@ def widest (g : Graph) : Nat := g.files.foldl (init := 0) fun n f => f.ast.items
     | _ => n
   | _ => n
 
+/-- What the reader makes of the graph with some number of atoms that no list in the source has, and that number. -/
+def markedParts (g : Graph) (m T : String) : MetaM (Nat × Parts) := do
+  let n := widest g + 1
+  let names := (List.range (n * 64)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
+    |>.filter (fun x => !(taken g T).contains x.text) |>.take n
+  pure (n, ← partsOf (withAtoms g m T names) m)
+
 /-- The weak head normal form that the kernel finds. -/
-private def head (e : Lean.Expr) : MetaM Lean.Expr := do
+def head (e : Lean.Expr) : MetaM Lean.Expr := do
   match Kernel.whnf (← getEnv) (← getLCtx) (← instantiateMVars e) with
   | .ok r => pure r
   | .error _ => throwError "the kernel cannot evaluate{indentExpr e}"
@@ -190,7 +197,7 @@ private def both (e : Lean.Expr) : MetaM (Lean.Expr × Lean.Expr) := do
   pure (r.appFn!.appArg!, r.appArg!)
 
 /-- `h : P`, for an equation `P` that the kernel must find true by evaluation. -/
-private def evaluated (p : Lean.Expr) : MetaM Lean.Expr := do
+def evaluated (p : Lean.Expr) : MetaM Lean.Expr := do
   let some (a, _, r) := p.eq? | throwError "not an equation"
   pure (mkApp2 (mkConst ``id [0]) p (mkApp2 (mkConst ``Eq.refl [← getLevel a]) a r))
 
@@ -207,35 +214,37 @@ private def fill (thm : Name) (known : List (Name × Lean.Expr)) : MetaM Lean.Ex
     type := b.instantiate1 arg
   pure proof
 
-private def scopeOfList : List Setting → Lean.Expr
+def scopeOfList : List Setting → Lean.Expr
   | [] => mkConst ``Scope.Full
   | x :: xs => mkApp2 (mkConst ``Scope.Projected) (toExpr x) (toExpr xs)
 
-private def safeGoal (P K init : Lean.Expr) : MetaM Lean.Expr := withLocalDeclD `N (mkConst ``Nat) fun N => do
+def safeGoal (P K init : Lean.Expr) : MetaM Lean.Expr := withLocalDeclD `N (mkConst ``Nat) fun N => do
   let positive ← mkAppM ``LT.lt #[mkNatLit 0, N]
   mkForallFVars #[N] (← mkArrow positive (← mkAppM ``SafeAt #[P, K, init, N]))
 
-private def declare (name : Name) (type value : Lean.Expr) (thm : Bool) : MetaM Unit := do
+def declare (name : Name) (type value : Lean.Expr) (thm : Bool) : MetaM Unit := do
   let type ← instantiateMVars type
   let value ← instantiateMVars value
   if type.hasFVar || value.hasFVar || type.hasMVar || value.hasMVar then throwError "{name}: open term"
-  addDecl <| if thm then .thmDecl { name, levelParams := [], type, value }
-    else .defnDecl { name, levelParams := [], type, value, hints := .abbrev, safety := .safe }
+  -- So that an error of the kernel is an exception here.
+  withOptions (Elab.async.set · false) do
+    addDecl (if thm then .thmDecl { name, levelParams := [], type, value } else
+      .defnDecl { name, levelParams := [], type, value, hints := .abbrev, safety := .safe })
+
+def graphAt (path : String) : MetaM Graph := do
+  match Json.parse (← IO.FS.readFile path) >>= decodeGraph with
+  | .ok g => pure g
+  | .error e => throwError "{path}: {e}"
 
 /-- See the head of this file. -/
 elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM do
   let (m, T) := (model.getString, T.getString)
-  let g ← match Json.parse (← IO.FS.readFile path.getString) >>= decodeGraph with
-    | .ok g => pure g
-    | .error e => throwError "{path.getString}: {e}"
+  let g ← graphAt path.getString
   unless varies g m T do throwError "model {m} does not give {T} its atoms once"
   let ns := p.getId
   -- Today's reader, on the source and at a size that marks the atoms of `T`.
-  let n := widest g + 1
-  let names := (List.range (n * 64)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
-    |>.filter (fun x => !(taken g T).contains x.text) |>.take n
   let old ← partsOf g m
-  let new ← partsOf (withAtoms g m T names) m
+  let (n, new) ← markedParts g m T
   let d ← ofOption "type" (declAt old.env T)
   let row ← ofOption "type" (nth old.rows d)
   let ks ← ofOption "constraints" (attach new.filters new.more)
