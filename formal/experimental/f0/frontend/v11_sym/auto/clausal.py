@@ -4,9 +4,10 @@
 
 is three: that the counts balance, and one for each half of `p1`, "or `p2`". The writer compares a state with every invariant, and one
 with a conjunction below a disjunction has a case for each way in which it can hold. Said in parts, a step cites the one that
-it needs. Only the form of the source decides: a conjunction is split wherever it can come to the top, and names of `let` and calls of
-other predicates of the state are followed for that. A part that is wrong here proves nothing, because the declared invariants
-have to follow from the parts.
+it needs. Only the form of the source decides. A conjunction below a disjunction or an implication is split, and names of `let` and
+calls of other predicates of the state are followed for that. One that is at the top anyway stays whole, because it has no such cases
+and each part costs the writer some time. A part that is wrong here proves nothing, because the declared invariants have to
+follow from the parts.
 """
 from typing import Any
 
@@ -28,10 +29,10 @@ class Clausal:
         """The parts of OWNER::NAME, or none if it has only one or too many, or is not a predicate of the state in the entry."""
         owner, _, name = path.rpartition("::")
         f = self.methods.get(name) if owner == self.owner else None
-        parts = self.block(f["body"], {}, frozenset(), (name,)) if f else []
+        parts = self.block(f["body"], {}, frozenset(), (name,), False) if f else []
         return [self.renewed(p) for p in parts] if 1 < len(parts) <= self.most else []
 
-    def block(self, b: Node, lets: Lets, scope: Scope, calls: tuple[str, ...]) -> list[Node]:
+    def block(self, b: Node, lets: Lets, scope: Scope, calls: tuple[str, ...], below: bool) -> list[Node]:
         lets = dict(lets)
         for s in b["stmts"]:
             (what, x), = s.items()
@@ -40,7 +41,7 @@ class Clausal:
                 return [self.syntax.expr({"Block": b})]
             lets[name] = (x["value"], dict(lets), scope)
             scope |= {name}
-        return [self.under(b["stmts"], p) for p in self.parts(b["tail"], lets, scope, calls)]
+        return [self.under(b["stmts"], p) for p in self.parts(b["tail"], lets, scope, calls, below)]
 
     def under(self, stmts: list[Node], tail: Node) -> Node:
         """The part below those `let` that it uses. The writer evaluates each, used or not."""
@@ -51,31 +52,33 @@ class Clausal:
                 used |= taken(s["Let"]["value"])
         return self.syntax.expr({"Block": {**self.syntax.block(tail), "stmts": kept}}) if kept else tail
 
-    def parts(self, e: Node, lets: Lets, scope: Scope, calls: tuple[str, ...]) -> list[Node]:
+    def parts(self, e: Node, lets: Lets, scope: Scope, calls: tuple[str, ...], below: bool) -> list[Node]:
         k, v = kind(e)
         s, found = self.syntax, [e]
         if k == "Binary" and v["op"] in ("And", "Or", "Implies"):
-            right = self.parts(v["rhs"], lets, scope, calls)
+            below = below or v["op"] != "And"
+            right = self.parts(v["rhs"], lets, scope, calls, below)
             if v["op"] == "Implies":
                 found = [s.two("Implies", v["lhs"], b) for b in right]
             else:
-                left = self.parts(v["lhs"], lets, scope, calls)
+                left = self.parts(v["lhs"], lets, scope, calls, below)
                 found = [*left, *right] if v["op"] == "And" else [s.two("Or", a, b) for a in left for b in right]
+                found = found if below or len(found) > 2 else [e]
         elif k == "Quant" and v["quant"] == "All":
             names = [variable(b["pattern"]) for b in v["binders"]]
             if all(n is not None and n not in scope for n in names):
-                inner = self.block(v["body"], lets, scope | frozenset(names), calls)
+                inner = self.block(v["body"], lets, scope | frozenset(names), calls, below)
                 found = [s.expr({"Quant": {**v, "body": s.block(p)}}) for p in inner]
         elif k == "Block":
-            found = self.block(v, lets, scope, calls)
+            found = self.block(v, lets, scope, calls, below)
         elif k == "Path" and (name := variable(e)) in lets:
             value, before, there = lets[name]
             if not taken(value) & (scope - there):  # no name in it means something else here
-                found = self.parts(value, before, there, calls)
+                found = self.parts(value, before, there, calls, below)
         elif k == "Method" and v["receiver"]["kind"] == "SelfValue" and not v["args"] and v["method"]["text"] not in calls:
             f = self.methods.get(name := v["method"]["text"])
             if f and not (taken(f["body"]) - bound(f["body"])) & scope:
-                found = self.block(f["body"], {}, frozenset(), (*calls, name))
+                found = self.block(f["body"], {}, frozenset(), (*calls, name), below)
                 found = found if len(found) > 1 else [e]
         return found if len(found) <= self.most else [e]
 

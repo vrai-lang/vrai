@@ -22,6 +22,7 @@ says nothing about the model.
 """
 import csv
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -112,6 +113,10 @@ def origins(proposal: Proposal, declared: int) -> str:
 
 def listed(settings: list[tuple[str, int]]) -> str:
     return ",".join(f"{k}@{i}" for k, i in settings) or "-"
+
+
+class Slow(Exception):
+    """The writer needs more time, and nothing is known to fail."""
 
 
 class Auto(Synth):
@@ -327,12 +332,14 @@ class Auto(Synth):
     def wake(self, state: Any) -> bool:
         """Use a conjecture that is false of this state, if there is one. Without a state, use all of the next kind."""
         texts = [c.text for c in self.clauses if c.dead is None and c.text in self.idle]
-        texts.sort(key=lambda t: EAGER.index(self.conjectures[t][0]))
+        # A bound for every state comes before one that holds only while a part has some value.
+        order = {t: (EAGER.index(self.conjectures[t][0]), " while " in str(self.conjectures[t][1])) for t in texts}
+        texts.sort(key=order.__getitem__)
         if state is not None:
             true = self.true_of(texts, [state])
             texts = [t for t in texts if t not in true][:1]
         else:
-            texts = [t for t in texts if self.conjectures[t][0] == self.conjectures[texts[0]][0]]
+            texts = [t for t in texts if order[t] == order[texts[0]]]
         self.idle -= set(texts)
         if texts:
             self.log.say("used", clauses=texts, idle=len(self.idle))
@@ -412,10 +419,9 @@ class Auto(Synth):
 
     # The writer
 
-    def ask(self, clauses: list[Clause], more: list[str], name: str = "discovery.json") -> Failure | None:
+    def quick(self, clauses: list[Clause], more: list[str], name: str = "discovery.json") -> Failure | None:
         """The writer goes through all branches in order, and a failure may be behind many that close. So it first gets a little
-        time. If that is not enough, single changes of known states are tried, and only if none of them shows a failure the writer
-        gets its whole time."""
+        time. If that is not enough, single changes of known states are tried. `Slow` says that neither came to an answer."""
         try:
             return self.ask_writer(clauses, name, more, self.policy.leash)
         except Open as e:
@@ -424,7 +430,7 @@ class Auto(Synth):
         self.stopped = False
         for x in self.nearby(clauses, [])["own"]:
             return Failure("nearby", x["why"], None, [], {}, x["state"], x["successor"], x["why"], x["breaks"])
-        return self.ask_writer(clauses, name, more)
+        raise Slow
 
     def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None, most: float | None = None) -> Failure | None:
         graph = self.hint([c.text for c in clauses])
@@ -494,7 +500,14 @@ class Auto(Synth):
         while True:
             self.turn()
             clauses = self.awake()
-            found = self.ask(clauses, more, name)
+            try:
+                found = self.quick(clauses, more, name)
+            except Slow:
+                # What is missing is not known, and with too little to go on the writer takes the longest.
+                if self.wake(None):
+                    self.rounds += 1
+                    continue
+                found = self.ask_writer(clauses, name, more)
             if found is None:
                 return clauses
             self.settle(found, clauses)
@@ -518,17 +531,23 @@ class Auto(Synth):
         """The declared invariants alone in every way, because most of what else holds only makes a proof longer. A counterexample to
         induction says that the invariant is too weak, and then no other way helps. Gives whether one closes, and those that cannot."""
         never: dict[int, Open] = {}
-        for way in range(len(self.ways)):
+        slow: list[int] = []
+        # The writer gets its whole time only when a little of it has settled no way.
+        for way, patient in itertools.chain(((w, False) for w in range(len(self.ways))), ((w, True) for w in slow)):
             self.begin(way)
             try:
                 self.turn()
-                found = self.ask([], [])
+                found = self.ask_writer([], "discovery.json") if patient else self.quick([], [])
                 if found is not None and found.kind in ("start", "unsupported"):
                     raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
             except Open as e:
                 self.trail.append(["declared", way, e.kind])
                 self.log.say("open", kind=e.kind, detail=e.detail)
                 never[way] = e
+                continue
+            except Slow:
+                self.trail.append(["declared", way, "slow"])
+                slow.append(way)
                 continue
             self.trail.append(["declared", way, "closed" if found is None else found.kind])
             if found is None:
