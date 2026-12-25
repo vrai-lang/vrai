@@ -624,9 +624,11 @@ specs/missionaries_and_cannibals.spock three_each | invariant State::solution | 
 specs/multi_paxos.spock mc | model | no-temporal fair=0/0/0 bindings=f70a1812a23718c5711c11d1e29ae7a0c11d1b64e75b772072336bc3ebf76136 | unchecked:no-temporal | unchecked:no-temporal
 specs/multi_paxos.spock mc | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/multi_paxos.spock mc | invariant State::linearizable | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/multi_paxos.spock mc | invariant State::agreement | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/multi_paxos.spock small | model | no-temporal fair=0/0/0 bindings=c2a9af0daef1815809552fdd39cfaecc1004a39c01210e6ef59982921ddadad5 | unchecked:no-temporal | unchecked:no-temporal
 specs/multi_paxos.spock small | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/multi_paxos.spock small | invariant State::linearizable | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
+specs/multi_paxos.spock small | invariant State::agreement | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
 specs/nbacc_ray97.spock two | model | no-temporal fair=0/0/0 bindings=8379a89e15c1c3ba174faca468e6cdc552649217c6afd285629a54380ec40e68 | unchecked:no-temporal | unchecked:no-temporal
 specs/nbacg_guer01.spock three | model | run fair=1/1/1 bindings=72cef1372188a9935f81d41e3ddfe8e30b9fe676f32795eb6c4a3866893674e9 | open | ok
 specs/nbacg_guer01.spock three | invariant State::type_ok | inventory | unchecked:outside temporal comparison | unchecked:outside temporal comparison
