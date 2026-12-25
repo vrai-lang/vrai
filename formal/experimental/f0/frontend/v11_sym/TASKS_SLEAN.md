@@ -74,8 +74,23 @@ ends so there. `Data` of each, compiled alone:
 | `least_circular_substring::medium` | memory | memory | accepted, peak 18,520 MB |
 | `ewd998::six` | recursion depth and memory | recursion depth and memory | recursion depth |
 
-What slean accepts there does not count, because stock Lean does not. It would decide nothing either: these have more states than
-the 2,000 that a proof by states may replay. In `cli/corpus.tsv`, `bcast_byz::no_bcast` and `inner_serial::mc` have
+What slean accepts there does not count, because stock Lean does not. **A higher cap is not the way to load these.** `Data` has one
+theorem that lists every start. `AroundC` of `../v11_cert/V11Load.lean`, which this lane uses, says how a model loads for any run
+of `init`. Stock Lean at 8000 MB, one process at a time:
+
+| Model | `AroundC` and the scope, CPU s | Peak MB |
+|---|---|---|
+| `ewd998::six` | 5.2 | 1,275 |
+| `least_circular_substring::medium` | 2.6 | 809 |
+| `yo_yo_pruning::all_graphs` | 4.4 | 997 |
+
+The axioms are `propext`, `Classical.choice` and `Quot.sound`. With another `next`, another start action or the other deadlock
+setting, each of the three is refused. This is no verdict, and it does not say which starts there are or how many, so the rows of
+the ledger stay as they are. What such a row may say is open.
+
+All three have more states than the 2,000 that a proof by states may replay, so they need an induction. `ewd998::six` has one.
+For the other two the writer was tried with the invariants of the model and no hint. It stops at once, with `no skeleton for
+s.incoming[0]` (`all_graphs`) and `no skeleton for s.b` (`medium`). They need a hint, not memory. In `cli/corpus.tsv`, `bcast_byz::no_bcast` and `inner_serial::mc` have
 `resource limit` under a cap of 8,192 MB, so this change does not reach them. They were not run again.
 
 ## Memory
@@ -85,6 +100,8 @@ the 2,000 that a proof by states may replay. In `cli/corpus.tsv`, `bcast_byz::no
   library, whose needs are known.
 - A hosted runner (`ubuntu-latest`) has 4 cores and 15 GiB in all, by `free -g` in the logs of `spock-perf` (2026-12-20) and
   `effects-eval` (2026-12-13). One process at the cap fits, and two do not. Four at the peaks above do, at 7 GB with stock Lean.
+- `-M` counts the library files that Lean maps, about 375 MB here: a small file with 87 MB of its own is refused at `-M400` and
+  passes at `-M500`. So a cap leaves that much less for the proof.
 - No workflow runs this lane, so nothing in CI has used the new cap.
 
 ## Controls
