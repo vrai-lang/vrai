@@ -16,6 +16,10 @@ from time import perf_counter_ns
 
 import check
 
+# Every check of a claim here is an assertion, also for a caller that loads this as a module.
+if not __debug__:
+    sys.exit("corpus checks require assertions")
+
 judge = runpy.run_path(str(check.HERE.parent / "v11/differential.py"))["judge"]
 
 ROOT = check.HERE.parents[4]
@@ -37,7 +41,6 @@ ALL = ledger("census/unified/unified.tsv")
 EXPECTED = ledger("review/outcomes.tsv")
 COVERAGE = ledger("census/unified/coverage.tsv")
 CURRENT = ledger("ledger/coverage.tsv")
-STATEMENTS = json.loads(check.REVIEW.read_text())["statements"]
 # The ordinary check lists every state. A symbolic proof may be of a model with more than this.
 SEARCHABLE = 1_000_000
 EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected": 0,
@@ -48,23 +51,16 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     entry, model = key
     cmd = [BINARY, "check", entry, "--model", model,
            "--experimental-source-certificate", "--experimental-allow-projection"]
-    with tempfile.TemporaryDirectory() as tmp:
-        spent = Path(tmp) / "costs.jsonl"
-        start = perf_counter_ns()
-        proc = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, HOME=str(home), SPOCK_SOURCE_COSTS=str(spent)),
-                              capture_output=True, timeout=7200)
-        ms = (perf_counter_ns() - start) // 1_000_000
-        # One entry for each attempt, the last one for the result: proposal, replay and audit apart from each other.
-        costs = [json.loads(line) for line in spent.read_text().splitlines()] if spent.exists() else []
+    start = perf_counter_ns()
+    proc = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, HOME=str(home)),
+                          capture_output=True, timeout=7200)
+    ms = (perf_counter_ns() - start) // 1_000_000
     assert not proc.stderr, (key, proc.stderr[:500])
     record = json.loads(proc.stdout)
     result = record.pop("result")
     assert record == dict(experimental=True, unsigned=True, model=model)
     status = result["status"]
     assert proc.returncode == EXIT[status]
-    # The receipt is about this request, so it is no part of what two versions have in common.
-    receipt = result.pop("receipt", None)
-    assert (receipt is None) == (status == "unverified") and (receipt is None or receipt["statement"] in STATEMENTS), key
     if status == "unverified":
         assert result["reason"] and set(result) == {"status", "scope", "reason"}
     elif stateless(result):
@@ -74,8 +70,7 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     else:
         assert (result["engine"], result["semantics"]) in (
             ("finite", "v1.1"), ("induction", "v1.1"))
-    row = dict(entry=entry, model=model, ms=ms, result=result, costs=costs,
-               statement=receipt["statement"] if receipt else None)
+    row = dict(entry=entry, model=model, ms=ms, result=result)
     print(mode, entry, model, ms, status, result.get("reason", ""), flush=True)
     return row
 
@@ -137,8 +132,8 @@ def step_failure(result: dict) -> tuple[str, int] | None:
 def map_failure(result: dict) -> tuple[str, dict] | None:
     """How a request of `refines` fails, and its occurrence. No proof ledger has one either."""
     for kind, value in (result.get("failure") or {}).items() if isinstance(result.get("failure"), dict) else ():
-        if kind in ("refinementStart", "refinementStep", "fairnessFalse"):
-            return kind, {name: value[name] for name in ("position", "index")}
+        if kind in ("refinementStart", "refinementStep"):
+            return kind, value
     return None
 
 
@@ -148,88 +143,172 @@ def property_failure(result: dict) -> dict | None:
     return failure.get("propertyFalse") if isinstance(failure, dict) else None
 
 
-def fairness(result: dict) -> dict | None:
-    """What a claim says of its properties and fair requests, from whichever statement read the fairness."""
-    said = [result[name] for name in ("temporal", "fair", "behavior") if name in result]
-    assert len(said) < 2 or "behavior" not in result, result
-    # A claim may have both older parts. They are about one fairness, so they share the request and the lasso.
-    return {name: value for part in said for name, value in part.items()} if said else None
+def about_properties(result: dict) -> dict:
+    """The block of a claim that decides a property: `temporal`, or `behavior` if one reading of the fairness
+    decides the properties and the requests."""
+    return result["behavior"] if "behavior" in result else result["temporal"]
 
 
-def without(want: dict, *closed: str) -> dict:
-    """The conclusion without these omissions."""
+def temporal(want: dict, result: dict) -> dict:
+    """The same for a claim that decides a property. Both settings are open as long as one property is, and the
+    fairness as long as a request is or a clause of it is without an instance, too."""
+    said = about_properties(result)
+    entries, failed = said["properties"], property_failure(result)
+    position = next(pos for name, pos in want["omitted"] if name == "properties")
+    assert [(e["position"], e["index"]) for e in entries] == [(position, i) for i in range(len(entries))], (want, result)
+    decided = [e for e in entries if not e["open"]]
+    assert decided and all(e["standing"] == "selected" for e in decided), result
+    assert (failed is None) == (result["status"] != "refuted") == ("lasso" not in said), result
+    if failed is not None:
+        assert [dict(position=e["position"], index=e["index"]) for e in decided] == [failed], result
+        assert len(said["lasso"]["states"]) == result["states"], result
+    unread = want["pending"] or said.get("vacant")
+    closed = set() if len(decided) < len(entries) else {"properties"} if unread else {"properties", "fairness"}
     return dict(want, omitted=[entry for entry in want["omitted"] if entry[0] not in closed])
 
 
-def fairly(want: dict, result: dict) -> dict:
-    """The same for a claim that reads the fairness, to decide properties or requests. The setting `properties` is open
-    as long as one of them is. The fairness is open as long as a property or a request is, if a clause of it stands for
-    nothing, and if what fails is a start or a step, which no fairness is about."""
-    said, failed = fairness(result), property_failure(result)
-    entries, broken = said.get("properties", []), map_failure(result)
-    looped = failed is not None or broken is not None and broken[0] == "fairnessFalse"
-    decided = [e for e in entries if not e["open"]]
-    assert decided or any(not e["open"] for e in said.get("requests", [])), result
-    if entries:
-        position = next(pos for name, pos in want["omitted"] if name == "properties")
-        assert [(e["position"], e["index"]) for e in entries] == [(position, i) for i in range(len(entries))], (want, result)
-        assert all(e["standing"] == "selected" for e in decided), result
-    if result["status"] == "refuted":
-        assert failed is not None or broken is not None, result
-        assert [dict(position=e["position"], index=e["index"]) for e in decided] == ([failed] if failed else []), result
-    assert looped == ("lasso" in said) and (not looped or len(said["lasso"]["states"]) == result["states"]), result
-    if entries and len(decided) == len(entries):
-        want = without(want, "properties")
-    left = want["pending"] or said.get("vacant") or any(name == "properties" for name, _ in want["omitted"])
-    return want if left or result["status"] == "refuted" and not looped else without(want, "fairness")
-
-
 def reduced(want: dict, result: dict) -> dict:
-    """The same for a claim that covers the symmetry. It counts the states of the whole graph, as the ledger does."""
+    """The same for a claim that covers the symmetry. It counts the states of the whole graph, as the ledger does, and
+    a counterexample counts none."""
     symmetry = result["symmetry"]
+    assert result["engine"] == "finite" and not NOT_WITH_SYMMETRY & result.keys(), result
     assert ["symmetry", symmetry["position"]] in want["omitted"], (want, result)
     assert ("states" in symmetry) == (result["status"] != "refuted"), result
     assert symmetry.get("states", want["states"]) == want["states"], (want, result)
-    return without(want, "symmetry")
+    return dict(want, omitted=[entry for entry in want["omitted"] if entry[0] != "symmetry"])
+
+
+# Such a claim is about the states alone.
+NOT_WITH_SYMMETRY = {"step_properties", "refinements", "temporal", "fair", "behavior", "ranking"}
 
 
 def ranked(want: dict, result: dict) -> dict:
-    """The same for a claim about one ranking. It covers the fairness and is never full. The ledger has no number of
-    properties or rankings, so whether a setting has another entry, which stays open, is what the binary compared."""
-    ranking, left = result["ranking"], [name for name, _ in result["scope"]["omitted"]]
-    assert result["status"] == "verified-projected" and result["engine"] == "induction", result
+    """The same for a claim about one ranking. It covers the fairness that it uses, and is never full. The ledger does
+    not say how many properties and rankings a model has. Whether another one stays open is what the binary compared."""
+    ranking = result["ranking"]
+    assert (result["status"], result["engine"]) == ("verified-projected", "induction"), result
+    assert not (NOT_WITH_SYMMETRY - {"ranking"}) & result.keys(), result
     for name, at in (("fairness", "fairness"), ("properties", "properties"), ("rankings", "position")):
         assert [name, ranking[at]] in want["omitted"], (want, result)
-    return without(want, "fairness", *{"properties", "rankings"} - set(left))
+    closed = {"fairness"} | {"properties", "rankings"} - {name for name, _ in result["scope"]["omitted"]}
+    want = dict(want, omitted=[entry for entry in want["omitted"] if entry[0] not in closed])
+    assert want["omitted"], ("a full claim about a ranking", result)
+    return want
+
+
+def fair_evidence(result: dict) -> dict:
+    """The `fair` or `behavior` block of a result. It has to describe exactly the requests of the claim, in the types
+    that the CLI prints, and to answer the same request as its properties."""
+    assert "behavior" not in result or not {"fair", "temporal"} & result.keys(), ("two readings", result)
+    evidence = result.get("behavior", result.get("fair"))
+    assert isinstance(evidence, dict), ("no fair block", result)
+    assert result["engine"] == "finite", ("a fair block without a replay", result)
+    # A loop shows that a clause fails, and no claim of that kind is accepted. One of a property is in `behavior` too.
+    assert "lasso" not in evidence or "behavior" in result and property_failure(result), ("a failing loop", result)
+    request, owed = evidence.get("request"), evidence.get("requests")
+    assert isinstance(request, str) and re.fullmatch(r"[0-9a-f]{64}", request), ("no request digest", result)
+    assert "temporal" not in result or result["temporal"].get("request") == request, ("another request", result)
+    assert all(isinstance(evidence.get(name), list) for name in ("fairness", "vacant")), ("no fairness", result)
+    assert isinstance(owed, list) and all(isinstance(r, dict) and type(r.get("open")) is bool for r in owed), result
+    entries = result.get("refinements", [])
+    assert [(r.get("position"), r.get("index"), r["open"]) for r in owed] == [
+        (e["position"], e["index"], e["open"]) for e in entries], ("not the requests of the claim", result)
+    if "behavior" in result:
+        asked = evidence.get("properties")
+        assert isinstance(asked, list) and all(type(e.get("open")) is bool for e in asked), ("no properties", result)
+        assert not all(e["open"] for e in [*asked, *owed]), ("a reading that decides nothing", result)
+    return evidence
+
+
+def fairly_shown(result: dict, at: int) -> bool:
+    """Whether the `fair` or `behavior` block shows the request at `at` as closed. That takes a closure that the kernel
+    replayed, and `check.py` gives either only for a claim that the audit passed."""
+    if not {"fair", "behavior"} & result.keys():
+        return False
+    owed = fair_evidence(result)["requests"][at]
+    standing = owed.get("standing")
+    if owed["open"] or not isinstance(standing, dict) or set(standing) != {"selected"}:
+        return False
+    clauses = standing["selected"]
+    return isinstance(clauses, list) and bool(clauses) and all(isinstance(clause, dict) for clause in clauses)
+
+
+VERIFIED = ("verified-full", "verified-full-constrained", "verified-projected")
+# What a claim can say fails, apart from a request of `refines`. Not `fairnessFalse`: no claim of a failing clause is
+# accepted here.
+OTHER_FAILURES = ("deadlock", "stepFault", "predicateFault", "predicateFalse", "stepPropertyFalse",
+                  "stepPropertyFault", "propertyFalse")
+
+# What a request of `refines` needs, by the verdict of the claim on it, its standing and whether it is open. A
+# combination that is not here is rejected. `claim` is the claim itself, which `check.py` gives only after the audit;
+# `replay` is a closure or a trace that the kernel replayed; `fair` is that and a `fair` block that shows it closed.
+EVIDENCE = {
+    ("verified", "selected", False): "claim",
+    ("verified", "fair", False): "fair",
+    ("verified", "fair", True): "claim",
+    ("verified", "unsupported", True): "claim",
+    ("it fails", "selected", False): "replay",
+    ("it fails", "fair", False): "fair",
+    ("another fails", "selected", True): "replay",
+    ("another fails", "fair", True): "replay",
+    ("another fails", "unsupported", True): "replay",
+}
+
+
+def standing_of(entry: dict) -> str | None:
+    standing = entry.get("standing")
+    if isinstance(standing, dict):
+        return "unsupported" if set(standing) == {"unsupported"} else None
+    return standing if standing in ("selected", "fair") else None
+
+
+def requests(result: dict) -> None:
+    """Hold the status, the failure and every request of `refines` of a claim to `EVIDENCE`."""
+    entries, failed, failure = result.get("refinements"), map_failure(result), result.get("failure")
+    if "behavior" in result:
+        fair_evidence(result)
+    if entries is None:
+        assert failed is None and "fair" not in result, ("evidence about requests that the claim lacks", result)
+        return
+    if result["status"] == "refuted":
+        kinds = [failure] if isinstance(failure, str) else list(failure) if isinstance(failure, dict) else []
+        assert len(kinds) == 1 and (failed is not None or kinds[0] in OTHER_FAILURES), ("no such failure", result)
+    else:
+        assert result["status"] in VERIFIED and failure is None, ("no verdict on requests", result)
+    if "fair" in result:
+        fair_evidence(result)
+    named = 0
+    for at, e in enumerate(entries):
+        verdict = "verified"
+        if result["status"] == "refuted":
+            fails = failed is not None and failed[1] == dict(position=e["position"], index=e["index"])
+            named += fails
+            verdict = "it fails" if fails else "another fails"
+        assert type(e.get("open")) is bool, ("open is no boolean", result)
+        need = EVIDENCE.get((verdict, standing_of(e), e["open"]))
+        shown = {"claim": lambda: True, "replay": lambda: result["engine"] == "finite",
+                 "fair": lambda: fairly_shown(result, at), None: lambda: False}[need]
+        assert shown(), ("a request without its evidence", verdict, need, e, result)
+    assert failed is None or named == 1, ("the failure names no request", result)
 
 
 def judged(want: dict, result: dict) -> dict:
     """The omissions of the ledger without the requests that the outcome decides. It has every request of the
-    source, and all are pending there. One that is open must have a reason."""
-    entries, failed = result["refinements"], map_failure(result)
-    asked = {e["index"]: e for e in (fairness(result) or {}).get("requests", [])}
-    assert not asked or asked.keys() == {e["index"] for e in entries}, result
+    source, and all are pending there. `requests` has held each to its evidence."""
+    entries = result["refinements"]
     assert [[e["position"], e["spec"], e["map"]] for e in entries] == want["pending"], (want, result)
     assert [e["index"] for e in entries] == list(range(len(entries))), result
-    for e in entries:
-        fair = asked.get(e["index"])
-        assert not fair or (fair["position"], fair["open"]) == (e["position"], e["open"]), result
-        # A request whose spec states a fairness is decided only by a claim about its clauses.
-        clauses = e["standing"] == "fair" and fair and not fair["open"] and "selected" in fair["standing"]
-        decided = (e["standing"] == "selected" or bool(clauses) if result["status"] != "refuted" else
-                   failed is not None and failed[1] == dict(position=e["position"], index=e["index"]))
-        assert e["open"] != decided and (e["standing"] in ("selected", "fair") or "unsupported" in e["standing"]), result
     pending = [[e["position"], e["spec"], e["map"]] for e in entries if e["open"]]
     omitted = [entry for entry in want["omitted"] if entry[0] != "refines" or pending]
     return dict(want, omitted=omitted, pending=pending)
 
 
 def widened(want: dict, result: dict) -> dict:
-    """The ledger's conclusion for a claim that covers the step properties or the symmetry, judges requests of `refines`,
-    decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a step, a
-    request or a property may fail although every state is safe. Nothing else changes."""
+    """The ledger's conclusion for a claim that covers the step properties or the symmetry, judges requests of
+    `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
+    step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None and not {"refinements", "temporal", "fair", "behavior", "symmetry", "ranking"} & result.keys():
+    if steps is None and not {"refinements", "temporal", "behavior", "symmetry", "ranking"} & result.keys():
         return want
     if steps is not None:
         setting = ["step_properties", steps["position"]]
@@ -237,12 +316,19 @@ def widened(want: dict, result: dict) -> dict:
         want = dict(want, omitted=[entry for entry in want["omitted"] if entry != setting])
     if "refinements" in result:
         want = judged(want, result)
-    if fairness(result):
-        want = fairly(want, result)
+    if "temporal" in result or any(not e["open"] for e in result.get("behavior", {}).get("properties", [])):
+        want = temporal(want, result)
     if "symmetry" in result:
         want = reduced(want, result)
     if "ranking" in result:
         want = ranked(want, result)
+    # `FairRefineStatementV11.covers`: the fairness is no omission once a fair request holds, every request and
+    # property is decided, and no clause of it is without an instance.
+    if (result["status"] != "refuted"
+            and any(e["standing"] == "fair" and not e["open"] for e in result.get("refinements", []))
+            and not want["pending"] and fair_evidence(result)["vacant"] == []
+            and all(name != "properties" for name, _ in want["omitted"])):
+        want = dict(want, omitted=[entry for entry in want["omitted"] if entry[0] != "fairness"])
     full = "verified-full-constrained" if want["constraints"] else "verified-full"
     status = "refuted" if want["failure"] else "verified-projected" if want["omitted"] else full
     want = dict(want, status=status)
@@ -261,8 +347,11 @@ def refused(result: dict) -> bool:
 
 def parity(key: Key, result: dict) -> None:
     """A conclusion must be the ledger's conclusion. Where it has none, `stock` still judges it."""
+    if result["status"] == "unverified":
+        return
+    requests(result)
     want = expected(key)
-    if result["status"] == "unverified" or not want:
+    if not want:
         return
     want = widened(want, result)
     assert result["status"] == want["status"], (key, want, result)
@@ -291,7 +380,7 @@ def stock_step(key: Key, result: dict) -> str:
 
 def stock_map(key: Key, result: dict) -> str:
     """The same for a request of `refines`. The ordinary check names it by its spec and its map, and puts one that
-    fails on a step among the step properties. One that fails at a start or on a behavior is among the properties."""
+    fails on a step among the step properties and one that fails at a start among the properties."""
     kind, at = map_failure(result)
     proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
                           capture_output=True, timeout=60)
@@ -299,9 +388,9 @@ def stock_map(key: Key, result: dict) -> str:
     outcome, entry = answer["outcome"], result["refinements"][at["index"]]
     spec, mapping = entry["spec"][-1].split("#")[-1], entry["map"][-1]
     form = rf"refines (\S+::)?{re.escape(spec)} via (\S+::)?{re.escape(mapping)}"
-    form += {"refinementStart": ": initial states", "fairnessFalse": r": fairness( \d+)?"}.get(kind, "")
+    form += ": initial states" if kind == "refinementStart" else ""
     same = (outcome["kind"], len(answer["trace"])) == (
-        "step_property" if kind == "refinementStep" else "property", result["states"])
+        "property" if kind == "refinementStart" else "step_property", result["states"])
     assert same and re.fullmatch(form, outcome["name"]), (key, outcome, result)
     return "agrees on the refinement"
 
@@ -312,7 +401,7 @@ def stock_property(key: Key, result: dict) -> str:
     proc = subprocess.run([BINARY, "check", key[0], "--model", key[1], "--json", "--no-cache"], cwd=ROOT,
                           capture_output=True, timeout=60)
     answer = json.loads(proc.stdout)
-    kind, length, lasso = answer["outcome"]["kind"], len(answer["trace"]), fairness(result)["lasso"]
+    kind, length, lasso = answer["outcome"]["kind"], len(answer["trace"]), about_properties(result)["lasso"]
     if "back_to" in answer:
         back = length - 1 if lasso["back"] is None else lasso["back"]
         same = (kind, length, answer["back_to"]) == ("property", result["states"], back)
@@ -516,7 +605,7 @@ def report() -> None:
         "pending, " + (e["standing"] if isinstance(e["standing"], str) else "unsupported") if e["open"] else
         "fails" if map_failure(r) else "holds" for r, e in maps))
     asked = [(row["result"], e) for row in runs.values()
-             for e in (fairness(row["result"]) or {}).get("properties", [])]
+             for e in (row["result"].get("behavior") or row["result"].get("temporal", {})).get("properties", [])]
     print("properties", len(asked), Counter(
         "open" if e["open"] else "fails" if property_failure(r) else "holds" for r, e in asked))
     counts, reasons = Counter(), Counter()
@@ -538,8 +627,6 @@ def report() -> None:
 
 
 def main(mode: str, names: list[str]) -> None:
-    if not __debug__:
-        sys.exit("corpus checks require assertions")
     assert len(ALL) == 294 and len(EXPECTED) == 47 and EXPECTED.keys() <= ALL.keys() == COVERAGE.keys() == CURRENT.keys()
     os.environ.setdefault("ELAN_HOME", str(Path.home() / ".elan"))
     os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]

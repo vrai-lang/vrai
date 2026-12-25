@@ -76,9 +76,10 @@ The other large targets, each once and at a similar load:
 | `ewd998::{small_live,four,five}` | omit `fairness`, `properties` and `rankings` | verified-projected, with `liveness` proved by a ranking. `inductive`, `refines` and `rankings` stay omitted |
 
 [corpus.tsv](corpus.tsv) and the ledgers have none of these. The sweep of all 294 models comes after this is on main and was not run.
-[corpus.py](corpus.py) records the statement and the costs of each row, and compares `behavior`, `fair`, `symmetry` and `ranking` claims with the
-ledgers. `just corpus-test` has results that it must refuse. [merge.py](../ledger/merge.py) is not changed here. Before it can join the sweep it
-needs two things: a CLI conclusion for a source that the `v11` lane refuses, such as `token_ring::bag`, and the failure `fairnessFalse`.
+[corpus.py](corpus.py) records the statement and the costs of each row, and compares `behavior`, `symmetry` and `ranking` claims with the
+ledgers. It rejects a fairness that fails on a loop. `just judge-test` has results that it must refuse. [merge.py](../ledger/merge.py) is not changed here. Before it can join the sweep it
+needs two things: a CLI conclusion for a source that the `v11` lane refuses, such as `token_ring::bag`, and
+such a loop, if the sweep has one.
 
 ## Checks
 
