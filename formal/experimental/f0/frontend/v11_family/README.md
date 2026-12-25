@@ -8,7 +8,9 @@ counted apart from the results for single models.
     just prove BUILD OUT LEAN DUMP spock/specs/tcommit.spock::three_rms RM=1..
 
 names what varies and its domain, and the model file is not changed. The domain is always every number from 1 up. One with an upper
-bound, or that starts elsewhere, is refused. The claim records both, as `T` and `0 < N`. A request ends as `safe`, or as `open` with the reason.
+bound, or that starts elsewhere, is refused. The claim records both, as `T` and `0 < N`. A request ends as `safe`, with the method, its bound and
+the cost, or as `open` with the reason. The method here is `cutoff-enumeration (bound=k)` of docs/F0030-proof-direction.md: Lean proves that the states of up to
+`k` elements suffice for every size, and computes `k` from the source.
 
 ## The claim
 
@@ -17,19 +19,10 @@ nothing in it. It says that, for every `N > 0` and every list `ls` of `N` names 
 `withAtoms g m T ls` loads, starts, and has no reachable state that fails. `withAtoms` changes the atoms of `T` and nothing else.
 
 - `N` is a variable of the statement, and nothing in it is an upper bound. `exists_fresh` shows that each `N` has such names.
-- `at_source` gives today's `Claim` on the graph as it is written, and `at_size` gives it for any other size up to 4,096.
+- `at_source` gives today's `Claim` on the graph as it is written, and `at_size` gives it for every other size.
 - `deadlock` says whether the source checks deadlock. It is `false` for `tcommit`, so a claim there says nothing about deadlock. It is `true`
   for `two_phase`, whose claim says that some step is always possible.
-- The reader is `readUpTo limit`, for every `limit` that is at least `N` and 4,096. Today's reader refuses a binder over more than
-  4,096 values, so `Claim` is false for larger models, whatever they do. With 4,096 the two readers are equal (`readUpTo_budget`).
-
-`readUpTo` is not a second reader that somebody has to compare with the first. `abstract_constant` takes `readC` and every
-definition under it that mentions the budget of binders, and makes that budget a parameter. For each copy the kernel checks
-that it is the original again when the parameter is.
-
-`readUpTo` is here for now. The fixed limits come out of `readC` itself, and then the claim is about `readC` and this copy goes. Only the statement and the bridge (`V11Wide`, `FamilyStatementV11`,
-`FamilyReader`, `FamilyBridge`, `FamilyRead`) mention it. `SafeAt`, `p.safe` and all that the proof below uses are about `p.program N`,
-so another reader changes nothing there.
+- The reader is `readC`, as in `Claim`.
 
 ## The bridge
 
@@ -41,13 +34,16 @@ gives the program `p.program N` with `N` as a variable, and these theorems:
 | --- | --- |
 | `p.varies` | the source gives `T` its atoms once, under free names |
 | `p.described` | scope, constraints and open requests are the same at every size |
-| `p.reads` | for all names and limits, the reader gives `p.program N` with the states that `init` returns |
+| `p.reads` | for all names, `readC` gives `p.program N` with the states that `init` returns |
 | `p.today` | `readC` gives `p.program` at the size of the source, on the graph as it is |
 | `p.claimed` | `FamilyClaim` holds if `p.program N` starts and is safe for all `N > 0` (`SafeAt`) |
 
 The command gets a graph, a model and a type, and has no other input. `FamilyReader`, `FamilyLoad` and `FamilyBridge` prove once, for any
 source, the parts of the reader that look at the names: that they are distinct and not reserved, the table of constructors, and
 the domain of a binder. The kernel evaluates the rest with the names as a variable.
+
+For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with
+that function as a parameter, and the kernel checks that the copy is `readC` again when the parameter is the original. No statement mentions the copy.
 
 ## The proof
 
@@ -97,7 +93,7 @@ Each of these is refused, and none is read wrongly:
 - an invariant that is true but not inductive, as in `two_phase` as published. The author has to
   strengthen it in `invariants`: the source's `inductive` list is not read yet, as `v11_number` reads it.
 
-The budgets of the evaluator (4,096 for the subsets of a set, the maps between two sets and an integer range) are as they were.
+The evaluator keeps its limits on the subsets of a set, the maps between two sets and an integer range.
 
 ## Run it
 
@@ -112,4 +108,4 @@ no other. The controls:
 - `controls/late.spock` fails with three atoms and with no fewer, and is refused at three;
 - `controls/stuck.spock` ends without a step, is refused for that, and its trace to the deadlock is replayed;
 - each source named above is refused for its own reason;
-- today's reader stops at 4,097 atoms with `binder budget`. This is observed by running it, and is no theorem.
+- the reader takes 4,097 atoms, one more than it once did. This is observed by running it. That it takes any number is `p.reads`.

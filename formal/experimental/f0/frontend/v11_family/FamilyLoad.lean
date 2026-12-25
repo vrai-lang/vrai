@@ -99,7 +99,7 @@ theorem load_parts {dom plan m extra x all model gs env defs}
     (h6 : defsOf env = .ok defs)
     (h7 : constBounds defs gs env.consts = .ok ()) :
     Wide.loadWith dom plan m extra =
-      (front (Wide.link dom env) (fun d => (erase defs depth (.data d), holdsRange defs 64 [] (.data d)))
+      (front (Wide.link dom env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
         plan extra (entriesOf model) env defs >>= fun (p, init, more) => launch p init more) := by
   have pre : ∀ {α} (a : α) (f : α → Load (Program × List Nat)), (Load.ok a >>= f) = f a := fun _ _ => rfl
   have e1 : Load.of (ofRes (SourceSem.entryItems plan.view.graph)) = .ok (x, all) := by rw [h1]; rfl

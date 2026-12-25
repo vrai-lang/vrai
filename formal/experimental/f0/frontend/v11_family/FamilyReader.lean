@@ -1,17 +1,24 @@
-import V11Wide
+import V11Constrain
+import WideAbstract
 
 /-!
 # Reading a graph with an unknown number of atoms
 
-`readUpTo` on a graph whose type `T` has the atoms `ls`, for a variable `ls`. The kernel evaluates the reader on such a
+`readC` on a graph whose type `T` has the atoms `ls`, for a variable `ls`. The kernel evaluates the reader on such a
 graph wherever the result does not depend on the atoms. It stops at five places that go through the list, and here each has a rule:
 
 - the names are distinct and not reserved (`unambiguous_relabel`, `unreserved_relabel`);
 - the table of constructors has an empty row for each atom, which states no bound (`holdsRange_alike`, `erase_alike`);
-- the domain of a binder over `T` is the list of all atoms (`domainUpTo_atoms`), wherever a function is compiled (`link_domain`).
+- the domain of a binder over `T` is the list of all atoms (`domainOf_atoms`), wherever a function is compiled (`link_domain`).
+
+For the last rule the proof needs the reader with that one function replaced by an equal one, inside definitions that call each other. `abstract_constant`
+writes `Wide.readC` for this, which is `readC` with `domainOf` as an argument. No statement mentions it, and `Wide.readC.same` says that with
+`domainOf` it is `readC`.
 
 The rules are about every environment. No model has a rule of its own.
 -/
+
+abstract_constant F0.V11.domainOf in F0.V11.readC as F0.V11.Wide
 
 namespace F0.V11.Family
 open Surface
@@ -203,32 +210,27 @@ theorem mapM_ok {α β} {f : α → M β} {g : α → β} : ∀ {xs : List α}, 
     rw [List.mapM_cons, h x (by simp), mapM_ok fun y hy => h y (List.mem_cons_of_mem _ hy)]
     rfl
 
-theorem size_atoms {limit env n} : ∀ (ls : List String) (acc : Nat), acc + ls.length ≤ limit →
-    (ls.map fun _ => ([] : List (String × Ty))).foldlM (fun acc ts => do
-      let k ← (ts.map (·.2)).foldlM (fun acc t => do
-        let s ← sizeUpTo limit env n t
-        if Nat.ble (acc * s) limit then pure (acc * s) else throw (.frame "binder budget")) 1
-      if Nat.ble (acc + k) limit then pure (acc + k) else throw (.frame "binder budget")) acc =
-      (Except.ok (acc + ls.length) : M Nat)
-  | [], _, _ => rfl
-  | l :: ls, acc, h => by
-    simp only [List.length_cons] at h
-    simp only [List.map_cons, List.foldlM_cons, List.map_nil, List.foldlM_nil, pure_bind]
-    have : Nat.ble (acc + 1) limit = true := Nat.ble_eq.mpr (by omega)
-    rw [ite_eq_left this, pure_bind, size_atoms ls (acc + 1) (by omega)]
-    simp only [List.length_cons]
+/-- Atoms have no fields, so each counts as one value. -/
+theorem fold_blank {β} {f : Nat → List β → M Nat} (h : ∀ k, f k [] = .ok (k + 1)) : ∀ (ls : List String) k,
+    (ls.map fun _ => ([] : List β)).foldlM f k = .ok (k + ls.length)
+  | [], _ => rfl
+  | l :: ls, k => by
+    rw [List.map_cons, List.foldlM_cons, h k]
+    change (ls.map fun _ => ([] : List β)).foldlM f (k + 1) = _
+    rw [fold_blank h ls (k + 1), List.length_cons]
     congr 1
     omega
 
-theorem domainUpTo_atoms {limit env d x} {ls : List String} (is : nth env.decls d = some (x, .atoms ls))
-    (small : ls.length ≤ limit) : domainUpTo limit env (.data d) = .ok (.lit (.list (atoms ls.length))) := by
+/-- The reader lists any number of atoms. -/
+theorem domainOf_atoms {env d x} {ls : List String} (is : nth env.decls d = some (x, .atoms ls)) :
+    domainOf env (.data d) = .ok (.lit (.list (atoms ls.length))) := by
   have sig : signature env d = .ok (ls.map fun _ => []) := by
     simp only [signature, decl, is]
     rfl
-  have sized : ∀ n, sizeUpTo limit env (n + 1) (.data d) = .ok ls.length := by
+  have sized : ∀ n, size env (n + 1) (.data d) = .ok ls.length := by
     intro n
-    simp only [sizeUpTo, sig]
-    exact (size_atoms (limit := limit) ls 0 (by rw [Nat.zero_add]; exact small)).trans (by rw [Nat.zero_add])
+    simp only [size, sig]
+    exact (fold_blank (fun _ => rfl) ls 0).trans (by rw [Nat.zero_add])
   have listed : ∀ n, elementsOf env (n + 1) (.data d) = .ok (atoms ls.length) := by
     intro n
     simp only [elementsOf, sig]
@@ -254,101 +256,28 @@ theorem domainUpTo_atoms {limit env d x} {ls : List String} (is : nth env.decls 
         exact e.symm
       subst this
       rfl
-  have s := sized 23
-  have e := listed 23
-  unfold domainUpTo
-  rw [show depth = 23 + 1 from rfl, s, e]
+  have s := sized 11999
+  have e := listed 11999
+  unfold domainOf
+  rw [show depth = 11999 + 1 from rfl, s, e]
   rfl
 
-/-- What answers with `x` still does so with `y`. -/
-def Le {α} (x y : M α) : Prop := ∀ a, x = .ok a → y = .ok a
+/-- The domain of a binder, for a type `d` of `N` atoms: what the kernel can evaluate. -/
+def domain (d N : Nat) (env : Env) (t : Ty) : M Core := match t with
+  | .data i => if Nat.beq i d then .ok (.lit (.list (atoms N))) else domainOf env (.data i)
+  | t => domainOf env t
 
-theorem Le.refl {α} (x : M α) : Le x x := fun _ h => h
-
-theorem Le.bind {α β} {x y : M α} {f g : α → M β} (h : Le x y) (k : ∀ a, Le (f a) (g a)) : Le (x >>= f) (y >>= g) := by
-  intro b e
-  cases x with
-  | error => cases e
-  | ok a => rw [h a rfl]; exact k a b e
-
-theorem Le.fold {α β} {f g : β → α → M β} (h : ∀ b a, Le (f b a) (g b a)) : ∀ (xs : List α) b,
-    Le (xs.foldlM f b) (xs.foldlM g b)
-  | [], _ => Le.refl _
-  | x :: xs, b => by
-    simp only [List.foldlM_cons]
-    exact Le.bind (h b x) fun b => Le.fold h xs b
-
-theorem Le.cap {limit limit'} (h : limit ≤ limit') (k : Nat) :
-    Le (if Nat.ble k limit then pure k else throw (.frame "binder budget"))
-      (if Nat.ble k limit' then pure k else throw (.frame "binder budget")) := by
-  intro a e
-  split at e
-  · rename_i small
-    rw [ite_eq_left (Nat.ble_eq.mpr (Nat.le_trans (Nat.ble_eq.mp small) h))]
-    exact e
-  · cases e
-
-/-- A higher limit refuses no type that a lower one allows. -/
-theorem sizeUpTo_le {limit limit' env} (h : limit ≤ limit') : ∀ n t, Le (sizeUpTo limit env n t) (sizeUpTo limit' env n t)
-  | 0, _ => Le.refl _
-  | n + 1, t => by
-    have ih := sizeUpTo_le (env := env) h n
-    have many : ∀ ts : List Ty, Le
-        (ts.foldlM (fun acc t => do
-          let s ← sizeUpTo limit env n t
-          if Nat.ble (acc * s) limit then pure (acc * s) else throw (.frame "binder budget")) 1)
-        (ts.foldlM (fun acc t => do
-          let s ← sizeUpTo limit' env n t
-          if Nat.ble (acc * s) limit' then pure (acc * s) else throw (.frame "binder budget")) 1) :=
-      fun ts => Le.fold (fun acc t => Le.bind (ih t) fun s => Le.cap h _) ts 1
-    cases t <;> simp only [sizeUpTo] <;> try exact Le.refl _
-    · exact Le.cap h _
-    · exact Le.bind (Le.refl _) fun sig => Le.fold (fun acc ts => Le.bind (many _) fun s => Le.cap h _) sig 0
-    · exact Le.bind (ih _) fun s => Le.cap h _
-    · exact many _
-    · refine Le.bind (ih _) fun k => ?_
-      split
-      · exact Le.cap h _
-      · exact Le.refl _
-    · refine Le.bind (ih _) fun k => Le.bind (ih _) fun v => ?_
-      split
-      · exact Le.refl _
-      · split
-        · exact Le.cap h _
-        · exact Le.refl _
-
-theorem domainUpTo_le {limit env t c} (h : budgetSet ≤ limit) (is : domainOf env t = .ok c) :
-    domainUpTo limit env t = .ok c := by
-  rw [← domainUpTo_budget] at is
-  exact Le.bind (sizeUpTo_le h _ _) (fun _ => Le.refl _) c is
-
-/-- The domain of a binder, for a type `d` of `N` atoms and any limit that `N` is within: what the kernel can evaluate. -/
-noncomputable def domain (limit d N : Nat) (env : Env) (t : Ty) : M Core :=
-  let other := fun t => match domainOf env t with
-    | .ok c => .ok c
-    | .error _ => domainUpTo limit env t
-  match t with
-  | .data i => if Nat.beq i d then .ok (.lit (.list (atoms N))) else other t
-  | t => other t
-
-theorem domain_eq {limit d env x} {ls : List String} (is : nth env.decls d = some (x, .atoms ls))
-    (today : budgetSet ≤ limit) (small : ls.length ≤ limit) :
-    domainUpTo limit env = domain limit d ls.length env := by
+theorem domain_eq {d env x} {ls : List String} (is : nth env.decls d = some (x, .atoms ls)) :
+    domainOf env = domain d ls.length env := by
   funext t
-  have other : ∀ t, domainUpTo limit env t = (match domainOf env t with
-      | .ok c => .ok c
-      | .error _ => domainUpTo limit env t) := fun t => by
-    split
-    · exact domainUpTo_le today (by assumption)
-    · rfl
   unfold domain
   split
   · split
     · rename_i i e
       cases Nat.eq_of_beq_eq_true e
-      exact domainUpTo_atoms is small
-    · exact other _
-  · exact other _
+      exact domainOf_atoms is
+    · rfl
+  · rfl
 
 /-! ## Compiling asks for a domain only in its own environment -/
 
@@ -378,24 +307,37 @@ theorem elaborator_domain (h : dom env = dom' env) : ∀ n, Wide.elaborator dom 
       ⟨Wide.Rec.expr dom' (Wide.elaborator dom' n env) env, Wide.Rec.action dom' (Wide.elaborator dom' n env) env⟩
     rw [elaborator_domain h n, expr_domain h, action_domain h]
 
+/-! The two proofs that follow keep `scopeOf env c` folded. Otherwise the kernel compares two compilers under different names for one
+environment, and unfolds them through all of their fuel. -/
+
+theorem compileFn_domain (h : ∀ owner, dom { env with owner } = dom' { env with owner }) :
+    Wide.compileFn dom env = Wide.compileFn dom' env := by
+  funext c
+  have e := elaborator_domain (env := scopeOf env c) (h c.owner) elabFuel
+  delta Wide.compileFn
+  dsimp only
+  rw [e]
+
+theorem compileAct_domain (h : ∀ owner, dom { env with owner } = dom' { env with owner }) :
+    Wide.compileAct dom env = Wide.compileAct dom' env := by
+  funext c
+  have e := elaborator_domain (env := scopeOf env c) (h c.owner) elabFuel
+  delta Wide.compileAct
+  dsimp only
+  rw [e]
+
+theorem reached_domain (h : ∀ owner, dom { env with owner } = dom' { env with owner }) :
+    Wide.reached dom env = Wide.reached dom' env := by
+  have : Wide.reached._f dom env = Wide.reached._f dom' env := by
+    delta Wide.reached._f
+    simp only [compileFn_domain h, compileAct_domain h]
+  delta Wide.reached
+  rw [this]
+
 theorem link_domain (h : ∀ owner, dom { env with owner } = dom' { env with owner }) :
     Wide.link dom env = Wide.link dom' env := by
-  have fn : Wide.compileFn dom env = Wide.compileFn dom' env := by
-    funext c
-    delta Wide.compileFn
-    simp only [scopeOf, elaborator_domain (h c.owner)]
-  have act : Wide.compileAct dom env = Wide.compileAct dom' env := by
-    funext c
-    delta Wide.compileAct
-    simp only [scopeOf, elaborator_domain (h c.owner)]
-  have all : Wide.reached dom env = Wide.reached dom' env := by
-    have : Wide.reached._f dom env = Wide.reached._f dom' env := by
-      delta Wide.reached._f
-      simp only [fn, act]
-    delta Wide.reached
-    rw [this]
   delta Wide.link
-  rw [all]
+  rw [reached_domain h]
 end
 
 end F0.V11.Family
