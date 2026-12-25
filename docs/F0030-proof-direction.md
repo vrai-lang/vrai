@@ -33,6 +33,16 @@ already proves safety for every positive count on Pipeline.
   After full measurement and review, raise replay from 2,000 states to
   10,000, with 100,000 opt-in. [Trials](research/2026-12-25-finite-cap.md)
   are incomplete. Temporal limits remain separate.
+* Name what varies and its allowed values on the command line. Record both
+  in the claim so the model file runs unchanged. An every-size proof must
+  cover the stated domain with **no upper bound on the count**.
+* Prove safety on two or three families before widening the rules.
+  [#517](https://github.com/vrai-lang/vrai/issues/517) still requires safety
+  and fair liveness on the same family.
+* On a user's machine, stop by default at **10 minutes of elapsed time or
+  8 GB of memory**, whichever comes first. Let users raise either limit.
+  Report **not proven** when a limit is reached. These defaults are a
+  starting point and can be revised. Larger CPU budgets are for hosted runs only.
 * **Current capacity** is two language lanes, one large-model lane and
   one lane for `tcommit` across manager counts, running in parallel.
 
@@ -64,8 +74,9 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    `Option` and `Result` examples. Reject a bad refinement map.
 2. **Temporal semantics.** Fair liveness and fair refinement use finite graphs.
    A declared ranking can give a projection. Past and deadline checks use finite histories.
-   First decide branching and probability (21 requests on 16 projected models).
+   Land branching properties first (13 requests on 11 projected models).
    Prove recovery is possible and refute inevitability in [recovery routes](../spock/examples/recovery_routes.spock).
+   Add probability next (8 requests on 5 projected models).
    Distinguish the fair coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.
@@ -95,7 +106,7 @@ Of these, 94 need at least three extra rule groups. These estimates cannot predi
    in `voting`, then graph, sum and ring rules in `echo`, `ewd998` and `token_ring`.
    Reject weakened topology or threshold assumptions.
 
-Authors supply `inductive` and `rankings` in source. Require each pilot proof
+Authors supply `inductive` and `rankings` in source. Require each hosted pilot proof
 within **600 CPU seconds and 8,000 MB** without increasing heartbeat limits,
 enumerating sizes or adding model-specific Lean. Apply the [installed driver gates](../AGENTS.md#graduate-proof-capabilities-through-the-driver)
 before graduation, including automatic selection and independent reuse.
@@ -128,14 +139,9 @@ shortcut labels and research notes. The material findings follow.
   Recover [past](https://github.com/vrai-lang/vrai/pull/407) and [symmetry](https://github.com/vrai-lang/vrai/pull/397)
   controls when extending those features.
 
-## Open decisions and recommendations
+## PROPOSED hosted replay budgets
 
-* **How to declare what varies?** Name the constant or type and its allowed values
-  on the command line. Record both in the claim so the original model still runs unchanged.
-* **When to widen?** Prove safety on two families first. A second protocol exposes
-  hidden assumptions cheaply. Still require safety and fair liveness together on
-  one family for [#517](https://github.com/vrai-lang/vrai/issues/517).
-* **What limits should the installed driver promise?** For finite replay allow 1,800 CPU seconds
-  at 10,000 states and 10,800 at 100,000 opt-in, with 8,000 MB per process and
-  15,000 MB across the job. Return unknown at the limit. Trials peaked at 9,116 CPU
-  seconds and 14,344 MB on different models. A state count cannot guarantee completion.
+Allow 1,800 CPU seconds at 10,000 states and 10,800 at 100,000 opt-in,
+with 8,000 MB per process and 15,000 MB across the job. Trials peaked at
+9,116 CPU seconds and 14,344 MB on different models. A state count cannot
+guarantee completion.
