@@ -1449,6 +1449,8 @@ def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dic
         # The proposer is part of this attempt, and the route says so.
         line["route"] = "proposed"
         of = stages["proposal"]
+        # What PROOF_SECONDS limits: the writers and the kernel, without the search of the proposer.
+        line["proof_cpu_s"] = round(of["cpu_s"] + stages["replay"]["cpu_s"], 2)
         stages["proposal"] = dict(processes=of["processes"] + 1, cpu_s=round(of["cpu_s"] + proposed.cost["cpu_s"], 2),
                                   peak_mb=round(max(of["peak_mb"], proposed.cost["peak_mb"])))
         line["wall_s"] = round(monotonic() - proposed.begun, 1)

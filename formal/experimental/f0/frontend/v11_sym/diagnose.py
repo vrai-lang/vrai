@@ -7,11 +7,14 @@
   no run of the model gets there. The model stays safe, as `prove.py` shows.
 - The template of the vouchers loses one predicate at a time, or gets one that is false. The diagnosis must
   name the phase and the predicate that is lost first.
+- An integer in a sequence that the writer has no value for ends it with a diagnosis, at a start and at a step. It must not ask about
+  that integer for ever.
 - A model that really has a violation is `open`, like every model without a proof. The diagnosis does not
   say that it is unsafe, because the state that it shows need not be reachable.
 """
 import json
 import runpy
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -32,6 +35,9 @@ MUTANTS = [
     ("with a predicate that a step breaks", None, ("State::started", STARTED), "step", "State::started"),
     ("with a predicate that no start has", None, ("State::prepared", PREPARED), "start", "State::prepared"),
 ]
+# Models of controls/seat.spock, and the phase in which an integer has no value.
+SEATS = [("start_below", "start"), ("start_above", "start"), ("step_above", "step")]
+SOON = 60  # seconds. The writer needs less than one for these
 # The provider commits before everybody is prepared.
 GUARDS = ("        require self.vtp_prepared_h == { h for h: Holder };\n",
           "        require self.vtp_prepared_c == { c for c: Counterparty };\n")
@@ -113,6 +119,22 @@ def mutant(paths: dict[str, Path], row: dict[str, str], i: int) -> str:
     return f"diagnosed\t{label}: {phase}, {place or found['obligation']}"
 
 
+def seat(paths: dict[str, Path], name: str, phase: str) -> str:
+    row = dict(entry=str((HERE / "controls/seat.spock").relative_to(prove["ROOT"])), adds="-", model=name, exclusions="-",
+               constraints="-", states="-", hint="-", options="seq=2 ints=2", each="8")
+    model = prove["Model"](row, paths)
+    model.graph("graph.json")
+    try:
+        done = subprocess.run([paths["writer"], "graph.json", name, "graph.json", name, "none.json", *row["options"].split()],
+                              cwd=model.dir, capture_output=True, text=True, timeout=SOON)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"{name}: the writer does not end") from None
+    found = model.diagnosis("none.json", [])
+    need(done.returncode != 0 and found is not None, f"{name}: no diagnosis: {done.stdout[-200:]}{done.stderr[-200:]}")
+    need((found["phase"], found["obligation"]) == (phase, "a cell leaves its domain"), f"{name}: {found['phase']}: {found['obligation']}")
+    return f"diagnosed\t{name}: {phase}, {found['obligation']}"
+
+
 def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
     """The same model without the guards of its commit, which does break `consistent`."""
     out = paths["out"] / "unsafe"
@@ -150,6 +172,7 @@ def main() -> None:
     lines = [unreachable(paths, rows[name], files, hint) for name, files, hint in weak["WEAK"]]
     with ThreadPoolExecutor(4) as pool:
         lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
+    lines += [seat(paths, name, phase) for name, phase in SEATS]
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))
     print(len(lines), "diagnoses as expected")

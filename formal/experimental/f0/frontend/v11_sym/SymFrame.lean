@@ -292,6 +292,8 @@ structure Frame where
   tree : Case Unit
   /-- What the tree may take for granted. Both states have to satisfy it. -/
   facts : List Atom := []
+  /-- The frame is about the states of the hint, cell by cell, so that `Land.rest` may use it. `Frame.placed` checks it. -/
+  whole : Bool := false
 
 def Frame.cube (r : Frame) : Cube := ⟨r.doms, r.facts⟩
 

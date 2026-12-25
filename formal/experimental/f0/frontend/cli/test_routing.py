@@ -154,6 +154,18 @@ class Proposer(unittest.TestCase):
                 self.assertEqual((line["route"], line["status"], line["statement"]), ("proposed", "unverified", "-"))
                 self.assertTrue(line["reason"].startswith("no symbolic proof: "), line["reason"])
                 self.assertIn("wall_s", line)
+                self.assertNotIn("proof_cpu_s", line)
+
+    def test_the_line_of_a_proposal_has_what_its_proof_limit_counts(self) -> None:
+        """Without the search of the proposer, which has a limit of its own."""
+        check = runpy.run_path(str(HERE / "check.py"))
+        of = lambda cpu: dict(processes=1, cpu_s=cpu, peak_mb=1.0)  # noqa: E731
+        check["attempt_line"].__globals__.update(costs=lambda _: dict(proposal=of(7.0), replay=of(400.0), audit=of(9.0)))
+        proposed = check["Proposed"](fixture=None, covers={}, cost=dict(cpu_s=100.0, peak_mb=1.0), begun=0.0)
+        inputs = {"request": b"0" * 64}
+        with tempfile.TemporaryDirectory() as tmp:
+            line = check["attempt_line"](Path(tmp), REQUEST, inputs, dict(status="unverified"), proposed)
+        self.assertEqual((line["proof_cpu_s"], line["proposal"]["cpu_s"]), (407.0, 107.0))
 
 
 class Imports(unittest.TestCase):

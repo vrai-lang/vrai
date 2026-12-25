@@ -1,0 +1,49 @@
+// For `diagnose.py`: a sequence with an integer that the writer has no value for. With `ints=2` its cells hold 1 and 2.
+
+struct State {
+    row: Seq<Int>,
+}
+
+impl State {
+    action below() -> State {
+        State { row: [0, 1] }
+    }
+
+    action above() -> State {
+        State { row: [1, 3] }
+    }
+
+    action fits() -> State {
+        State { row: [1, 2] }
+    }
+
+    action stay(self) -> State {
+        self
+    }
+
+    action leave(self) -> State {
+        State { row: [2, 3] }
+    }
+
+    fn short(self) -> Bool {
+        self.row.len() <= 2
+    }
+}
+
+model start_below {
+    init = State::below;
+    next = State::stay;
+    invariants = [State::short];
+}
+
+model start_above {
+    init = State::above;
+    next = State::stay;
+    invariants = [State::short];
+}
+
+model step_above {
+    init = State::fits;
+    next = State::leave;
+    invariants = [State::short];
+}

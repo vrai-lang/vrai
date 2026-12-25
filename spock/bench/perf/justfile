@@ -25,7 +25,7 @@ exact:
     fi
     test "$(grep -Ec '^[^#[:space:]]' bench/perf/models.txt)" = 14
     python3 -B bench/perf/perf.py --exact "${engines[@]}" --models bench/perf/models.txt \
-        --workers 1,4 --repeats 3 --out perf.json --table --check --gate head | tee perf.md
+        --workers 1,4 --repeats 3 --out perf.json --table --check --gate head --confirm | tee perf.md
 
 # Run one interleaved shard (0-indexed out of TOTAL) of the 14-model exact corpus.
 exact-shard shard total:
@@ -66,7 +66,7 @@ exact-shard shard total:
     ' "$shard" "$total")
     echo "Shard $shard/$total models: $only"
     python3 -B bench/perf/perf.py --exact "${engines[@]}" --models bench/perf/models.txt \
-        --only "$only" --workers 1,4 --repeats 3 --out "perf-shard-${shard}.json"
+        --only "$only" --workers 1,4 --repeats 3 --gate head --confirm --out "perf-shard-${shard}.json"
 
 # Merge all shard JSONs and enforce the full 14-model per-model + geomean regression gate.
 exact-merge total:
