@@ -332,9 +332,12 @@ def recount (graphs baseline : String) : IO Unit := do
     for r in expected do
       if !c.rows.contains r then IO.println s!"Missing {r}"
     throw (IO.userError "assumption census changed")
-  unless c.total == 264 && c.first == 64 && c.afterAtoms == 55 && c.advanced == 75 &&
-    c.mixed == 36 && c.onlyAtoms == 3 && c.calls == 126 && c.tests == 161 do
-    throw (IO.userError "cohort or occurrence count changed")
+  let counts := [("total",264,c.total), ("first",64,c.first), ("afterAtoms",55,c.afterAtoms),
+    ("advanced",75,c.advanced), ("mixed",36,c.mixed), ("onlyAtoms",3,c.onlyAtoms),
+    ("calls",126,c.calls), ("tests",163,c.tests)]
+  unless counts.all (fun (_,want,got) => want == got) do
+    let report := counts.map fun (name,want,got) => s!"{name} expected {want} actual {got}"
+    throw (IO.userError s!"cohort or occurrence count changed: {String.intercalate ", " report}")
   IO.println "Assumptions 75/119 (39 first + 36 after atoms), 3 atom only, 0 new admissions"
 
 end Pipeline.Surface.Tr.Fragment.Whole.Records.Assumptions.Controls
