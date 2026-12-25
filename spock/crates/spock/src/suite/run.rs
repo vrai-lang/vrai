@@ -293,10 +293,23 @@ fn unbound_problem(case: &Case) -> FileProblem {
     FileProblem { detail: format!("{}: {message}\n", case.spec), message, location: None }
 }
 
+/// Why no verdict is given for a model that the loader takes. The experimental source certificate admits ghost
+/// carriers, and the loader then admits `covers` too, whose goals nothing here searches.
+pub(crate) fn setting_refusal(program: &Program) -> Option<&'static str> {
+    let unchecked_goals = cfg!(all(
+        feature = "experimental-source-certificate",
+        not(feature = "experimental-history-goals")
+    ));
+    if unchecked_goals && !program.model.covers.is_empty() {
+        return Some("spock check doesn't check covers goals in this build");
+    }
+    view_refusal(program)
+}
+
 // Ordinary local checks promise a full-state result. The engine can also search
 // a view quotient, which need not preserve the model's properties. Pure-past
 // safety already refuses views with a more specific error before search.
-pub(crate) fn view_refusal(program: &Program) -> Option<&'static str> {
+fn view_refusal(program: &Program) -> Option<&'static str> {
     let model = &program.model;
     model.view.as_ref()?;
     if model.properties.iter().any(|p| p.formula.past_safety().is_some()) {
@@ -325,7 +338,7 @@ fn explicit(
     } else {
         loaded
     };
-    if let Some(message) = view_refusal(&loaded.program) {
+    if let Some(message) = setting_refusal(&loaded.program) {
         let problem = FileProblem {
             message: message.to_owned(),
             detail: format!("{}: {message}\n", loaded.program.model.name),
