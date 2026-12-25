@@ -12,13 +12,13 @@ is stale. No proof was run to make it. Each row repeats what a lane established 
 | the same, the 7 models that `just prove` still runs | | `2a30d4940` | `06720dac13764a102df3b17e2a1d9c25fc8900de14153a7ad71618c15da93315` |
 | `v11_sym`, symbolic induction | [results](../v11_sym/results.tsv) | `ffeb5b7d1` | see [its README](../v11_sym/README.md) |
 | `v11_load`, no verdicts | [v11_load](../v11_load/v11_load_coverage.tsv) | this change | see [its README](../v11_load/README.md) |
-| the CLI | [corpus](../cli/corpus.tsv) | `10a5e4b1a`, 8 rows `c02205f01` and 13 rows `098e7fe94` | see [its README](../cli/README.md#measured-results) |
+| the CLI | [corpus](../cli/corpus.tsv) | `a54bf543e`, all 294 on GitHub's runners | [claims.jsonl](claims.jsonl), see below |
 
 | Count | Value | Wave 9 | Meaning |
 |---|---:|---:|---|
 | `L10` | **226** | 209 | Outcomes that Lean's kernel accepted: 187 safe and 39 violations. 184 from `v11` alone, 10 from `v11_cert` alone, 15 from `v11_sym` alone, 17 from two or three lanes |
 | `F10` | **53** | 50 | Those that leave out no setting |
-| `C10` | **187** | 148 | Conclusions of the CLI, all 294 run |
+| `C10` | **212** | 148 | Conclusions of the CLI, all 294 run |
 | `R10` | **26** | 39 | Models that no lane reads |
 
 The other 42 have no verdict: 39 only load, and 3 are `starts-not-evaluated`. Those three exhausted memory in `v11`.
@@ -26,12 +26,24 @@ Their source, scope and constraints are checked, and [nothing about their starts
 is, not even that there is one. All 52 outcomes of v1.0.1 hold, each with a proof of agreement. Where two lanes decided the same model, their outcomes, state counts and
 failures are equal, and no conclusion of the CLI contradicts Lean. `merge.py` stops otherwise.
 
+## Conclusions of the CLI and their evidence
+
+A conclusion counts only with its result in [claims.jsonl](claims.jsonl), one line each, with the commit that ran and
+what the ordinary check said. `merge.py` stops for a conclusion without one, or one that says something else than
+`corpus.tsv`, lacks what [corpus.py](../cli/corpus.py) requires of such a claim, or did not pass the ordinary check.
+It cannot replay or audit a result. It trusts the file to be what the run produced, which `just record <dir>`
+rewrites from the artifacts of a baseline.
+
+A lane that refuses a source says nothing about it, and the CLI may still conclude: 10 verified-full, 3 refuted and 7
+assumptions-checked. Those rows stay `refused`, with no scope or settings of a lane, so their claims are held to their
+own evidence and the ordinary check alone. A model that only loads takes no conclusion.
+
 A row is about states and lists `step_properties` as left out. Of the lanes only `v11_sym` proves them, for the three models of
 `coffee_can`. The CLI covers them for more. Where it does, its claim says more than the row, and `cli_steps` says what:
 
 | `cli_steps` | Rows | Meaning |
 |---|---:|---|
-| `holds` | 20 | Every step satisfies the properties |
+| `holds` | 21 | Every step satisfies the properties |
 | `empty` | 6 | The setting lists none |
 | `false:n`, `fault:n` | 7, 0 | The property at place `n` fails on a step. The row stays `safe`, because every state is, and `cli` says `refuted` |
 | `unsettled` | 6 | A state fails first |
@@ -41,14 +53,13 @@ and `barriers::six` since Wave 15, and `merge.py` puts them back so that the row
 
 | `cli_refines` | Rows | Meaning |
 |---|---:|---|
-| `holds` | 8 | Every request of the model is judged and holds |
+| `holds` | 13 | Every request of the model is judged and holds |
 | `start:p.i`, `step:p.i` | 0, 1 | Request `i` of the setting at `p` fails at a start or on a step. The row stays `safe` and `cli` says `refuted` |
-| `open` | 9 | All are pending: five have a fair spec, and four models have a symbolic proof, which judges none |
+| `open` | 5 | All are pending |
 
-The CLI has 51 conclusions that leave out no setting: 48 without and 3 with constraints. 13 of them are full because
-it covers the step properties, and 3 because it judges refinements.
+The CLI has 83 conclusions that leave out no setting: 80 without and 3 with constraints. 10 of them are of refused sources.
 `F10` counts proofs of the lanes, so it did not change. `merge.py` stops if the CLI covers step properties that a row does
-not omit, refutes a safe row for any reason but a step or a refinement, judges only some requests of a safe model, or does not confirm step properties that `v11_sym` proves.
+not omit, refutes a safe row for any reason but a step, a refinement or a property, judges only some requests of a safe model, or does not confirm step properties that `v11_sym` proves.
 
 `v11_sym` has two more proofs, `stock_ledger::large` and `simple::eight`. Their models are not among
 the 294, so they do not count here.

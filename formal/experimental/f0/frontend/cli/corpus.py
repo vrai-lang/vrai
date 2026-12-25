@@ -61,19 +61,27 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     assert record == dict(experimental=True, unsigned=True, model=model)
     status = result["status"]
     assert proc.returncode == EXIT[status]
-    if status == "unverified":
-        assert result["reason"] and set(result) == {"status", "scope", "reason"}
-    elif stateless(result):
-        # A claim about assumptions is about no state, so it has no scope, no trace and no engine.
-        assert result["semantics"] == "v1.1" and result["assumptions"]
-        assert set(result) - {"failure"} == {"status", "semantics", "assumptions", "omitted", "receipt"}
-        assert result["receipt"]["statement"] == "AssumeStatementV11.Claim"
-    else:
-        assert (result["engine"], result["semantics"]) in (
-            ("finite", "v1.1"), ("induction", "v1.1"))
+    shaped(result)
     row = dict(entry=entry, model=model, ms=ms, result=result)
     print(mode, entry, model, ms, status, result.get("reason", ""), flush=True)
     return row
+
+
+def shaped(result: dict) -> None:
+    """What every result has, by its status. Any other status is none."""
+    status = result["status"]
+    assert status in EXIT, result
+    if status == "unverified":
+        assert result["reason"] and set(result) == {"status", "scope", "reason"}, result
+        return
+    assert ("failure" in result) == (status in ("refuted", "assumptions-refuted")), result
+    if stateless(result):
+        # A claim about assumptions is about no state, so it has no scope, no trace and no engine.
+        assert result["semantics"] == "v1.1" and result["assumptions"], result
+        assert set(result) - {"failure"} == {"status", "semantics", "assumptions", "omitted", "receipt"}, result
+        assert result["receipt"]["statement"] == "AssumeStatementV11.Claim", result
+    else:
+        assert (result["engine"], result["semantics"]) in (("finite", "v1.1"), ("induction", "v1.1")), result
 
 
 def cold(key: Key) -> dict:
@@ -104,9 +112,10 @@ def settings(text: str) -> tuple[list[list], list[list]]:
     return [[name, pos] for pos, name in sorted(omitted)], pending
 
 
-def expected(key: Key) -> dict | None:
-    """What the proof ledger concludes: status, omitted settings, constraints, failure, states."""
-    row = CURRENT[key]
+def expected(key: Key, row: dict[str, str] | None = None) -> dict | None:
+    """What the proof ledger concludes: status, omitted settings, constraints, failure, states. `row` is the one of
+    a ledger that is being written, in place of the one that is there."""
+    row = row or CURRENT[key]
     if row["outcome"] not in ("safe", "violation"):
         return None
     failure = None
@@ -346,12 +355,12 @@ def refused(result: dict) -> bool:
     return result["status"] == "unverified" and result["reason"].startswith("engine refused: ")
 
 
-def parity(key: Key, result: dict) -> None:
+def parity(key: Key, result: dict, row: dict[str, str] | None = None) -> None:
     """A conclusion must be the ledger's conclusion. Where it has none, `stock` still judges it."""
     if result["status"] == "unverified":
         return
     requests(result)
-    want = expected(key)
+    want = expected(key, row)
     if not want:
         return
     want = widened(want, result)
@@ -524,7 +533,10 @@ def compared(keys: list[Key]) -> dict[Key, dict]:
     runs = read_run("some", set(keys))
     asked = [key for key in keys if runs[key]["result"]["status"] != "unverified" or refused(runs[key]["result"])]
     with ThreadPoolExecutor(6) as pool:
-        print("ordinary check", Counter(pool.map(lambda key: stock(key, runs[key]["result"]), asked)))
+        verdicts = list(pool.map(lambda key: stock(key, runs[key]["result"]), asked))
+    for key, verdict in zip(asked, verdicts):
+        runs[key]["ordinary"] = verdict
+    print("ordinary check", Counter(verdicts))
     print("compared", len(runs), "models", Counter(r["result"]["status"] for r in runs.values()))
     return runs
 
@@ -542,6 +554,15 @@ def update(runs: dict[Key, dict]) -> None:
         for row in rows:
             key = (row[0], row[1])
             writer.writerow(cells(key, runs[key], "-") if key in runs else row)
+    # merge.py counts a conclusion only with its result, so the evidence moves with the rows.
+    merge = runpy.run_path(str(check.HERE.parent / "ledger/merge.py"))
+    claims = merge["read_claims"]()
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    for key, run in runs.items():
+        claims.pop(key, None)
+        if run["result"]["status"] != "unverified":
+            claims[key] = merge["claim"](key, run, commit)
+    merge["write_claims"](claims, list(ALL))
     print("replaced", len(runs), "of", len(rows), "rows")
 
 
