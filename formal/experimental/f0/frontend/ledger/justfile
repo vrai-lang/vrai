@@ -12,7 +12,8 @@ record dir: && write
     python3 -B hosted.py record "{{dir}}"
 
 # Run the CLI's 294 identities on GitHub's runners, for the head of a pushed branch, and compare them with
-# coverage.tsv. `models` are file::model names, for a trial.
+# coverage.tsv. `models` are file::model names, for a trial. The summary says what the attempt at a proof by induction
+# added to each model, with the median and p95.
 hosted ref *models:
     gh workflow run f0-proofs.yml --ref {{quote(ref)}} -f run={{quote(trim("baseline " + models))}}
 

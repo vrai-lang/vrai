@@ -39,7 +39,7 @@ OLD_RATE = 0.8
 PART_SECONDS = 20
 FIELDS = ("entry model outcome scope exclusions constraints starts states source failure v10_outcome agreement "
           "parts search_ms proof_s audit_roots detail").split()
-coverage = runpy.run_path(str(FRONTEND / "canonical/jobs.py"))["coverage"]
+coverage = runpy.run_path(str(FRONTEND / "canonical/claim_scope.py"))["coverage"]
 HEADER = """set_option Elab.async false
 set_option maxRecDepth 65536
 set_option maxHeartbeats 0

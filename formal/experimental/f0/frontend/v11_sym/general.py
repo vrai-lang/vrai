@@ -107,7 +107,9 @@ FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS f
          Case("bolted_long", "relation", "general"),
          Case("marks_huge", "relation", "general"), Case("resting", "relation", "general"),
          Case("dimmed_wide", "relation", "general"),
-         Case("started", "relation", "enumerated", "4 starts are tried one by one", rule="starts"),
+         # The rule about picked numbers refuses the first of these too, so the second shows what the one about starts does.
+         Case("started", "relation", "enumerated", "4 starts are tried one by one"),
+         Case("started_ends", "relation", "enumerated", "2 starts are tried one by one", rule="starts"),
          # These proofs are by a relation too, and the rules refuse them all the same. In `lights` two flags are the whole
          # state. In `filled` the guards of one step fix it. `dimmed_small` has the proof of `dimmed_wide`, but with
          # ten counts, so what is left of the state in a branch is as little as in a disguise.
