@@ -79,15 +79,14 @@ proved of each. The first three have the start 0, only the move from 0 to 1, and
 
 ## The corpus
 
-13 models of the corpus leave only such properties open.
+What became of the 13 models of the corpus that seemed to lack only such properties:
 
 | Models | Now |
 | --- | --- |
 | `replicated_log`: `stuttering`, `insufficiently_fair_a`, `_b`, `_c` | refuted, by a fair behavior within the constraints |
 | `replicated_log`: `mc`, `exec_fair`, `effectively_false_a`, `_b` | open: a binder in the formula |
 | `alternating_bit::two_data`, `tcp::two_peers` | open: a binder in the formula |
-| `ewd998::small_live` | open: more than 2,000 states |
-| `ewd998::four`, `five` | open: too many states to list |
+| `ewd998`: `small_live`, `four`, `five` | nothing here: more than 2,000 states. [`RankingStatementV11`](../statement_v11/RankingStatementV11.lean) has the claim about their property, by induction |
 
 ## Running it
 
