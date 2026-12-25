@@ -155,8 +155,9 @@ def cases() -> dict[str, tuple[str, str]]:
         ]:
             out[f"{kind}__{name}"] = (program(decls, "x: Int", "x: 0", safe), expected)
     # One constant is an exclusive end and an inclusive one: the inclusive one still has no value.
+    # y holds a number because the translator evaluates a bound only to check a value against it.
     out["shared_end"] = (
-        program("", "x: Set<0..MN>,\n    y: Set<0..=(MN - 1)>", "x: {}, y: {}"), "overflow")
+        program("", "x: Set<0..MN>,\n    y: Set<0..=(MN - 1)>", "x: {}, y: {0}"), "overflow")
     return out
 
 
