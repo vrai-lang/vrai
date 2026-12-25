@@ -508,6 +508,7 @@ jobs:
               - "ci/elabdiff.py"
               - "ci/init_test.py"
               - "ci/bounds_test.py"
+              - "ci/state_range_test.py"
               - "ci/init/**"
               - "ci/counts_spock.py"
               - "ci/verdicts_allow.txt"
