@@ -50,8 +50,17 @@ class Plan(unittest.TestCase):
         for suite in hosted.SUITES:
             self.assertTrue(hosted.script(suite).is_file(), suite)
 
+    def test_each_request_of_the_proposer_is_a_job(self) -> None:
+        source = "formal/experimental/f0/frontend/v11_sym/auto/development/lease.spock"
+        jobs = hosted.plan(f"auto auto:{source}::six auto:{source}::careless auto:{source}::six")["proofs"]
+        self.assertEqual([(j["name"], j["models"]) for j in jobs],
+                         [("auto", ""), ("auto", f"{source}::six"), ("auto", f"{source}::careless")])
+        self.assertEqual(len({j["id"] for j in jobs}), 3)
+        self.assertFalse(any(c in j["id"] for j in jobs for c in ":/"))
+
     def test_what_is_not_listed_is_refused(self) -> None:
-        for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "$(true)"):
+        for run in ("", "nothing::here", "controls;true", "mutants:nothing::here", "$(true)", "auto:nothing.spock::here",
+                    "auto:/etc/hosts::x", "auto:spock/../README.md::x", "auto:formal"):
             with self.subTest(run=run), self.assertRaises(SystemExit):
                 hosted.plan(run)
 

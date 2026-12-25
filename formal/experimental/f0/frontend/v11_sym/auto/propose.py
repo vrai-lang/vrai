@@ -1,0 +1,642 @@
+"""Propose a symbolic proof for a request, from its source alone. Untrusted.
+
+    python3 -B propose.py BUILD OUT LEAN DUMP NATIVE FILE::MODEL ...
+
+BUILD is a library of `../build.py` and NATIVE has the programs of `native.py`. FILE is any source, and `surface_ast_dump`
+reads it with its imports. From then on the graph and the name of the model are the only inputs. There is no option for a
+model, no table of models and no hint: every number is in `policy.py`, and what differs between two requests is derived from
+their graphs.
+
+1. **Read.** What the claim can cover, and the shape of the state (`Request.lean`). A sample of reachable states.
+2. **Split.** One or two ways to split the state, by its shape (`policy.splits`).
+3. **Strengthen.** The declared invariants alone. If they are not inductive, also the predicates that the source has and the linear
+   laws of the sample, without those that a step loses. What is still missing comes from the counterexamples to induction, by the
+   loop of `../synthesis`.
+4. **Cover.** Step properties and refinements, both or one or none, and every ranking. The claim is the one that leaves out least.
+5. **Prove.** `../prove.py` or `../../v11_rank/rank.py` has the kernel check it, and the audits decide.
+
+An outcome is `safe` with a proof and its audit, `violation` with a run that the kernel replays, or `open` with the reason. `open`
+says nothing about the model.
+"""
+import csv
+import hashlib
+import json
+import os
+import random
+import runpy
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+SYM = HERE.parent
+sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
+import synth  # noqa: E402
+from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
+from laws import laws  # noqa: E402
+from pairs import exclusions  # noqa: E402
+from limits import Budget, Exhausted, Watch, now  # noqa: E402
+from policy import DIGEST, POLICY, Policy, splits, words  # noqa: E402
+from syntax import Node, Written, extended, fresh, taken  # noqa: E402
+from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation  # noqa: E402
+
+prove = synth.prove
+rank = runpy.run_path(str(SYM.parent / "v11_rank/rank.py"))
+REPOSITORY = str(prove["ROOT"]) + os.sep
+ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
+MAPS = ("image", "seen", "opened", "moved")
+FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "pinned", "sample", "rounds", "invariants", "discovery_cpu_s",
+          "proof_cpu_s", "peak_mb", "graph", "policy", "detail")
+_proposing = threading.local()
+
+
+def _withhold(event: str, args: tuple[Any, ...]) -> None:
+    """A proposal comes from the request. While one is made, this process opens nothing of the repository."""
+    allowed = getattr(_proposing, "out", None)
+    if event == "open" and allowed is not None and isinstance(args[0], (str, os.PathLike)):
+        path = os.path.abspath(os.fspath(args[0]))
+        if path.startswith(REPOSITORY) and not path.startswith(allowed):
+            raise PermissionError(f"withheld from a proposal: {path}")
+
+
+sys.addaudithook(_withhold)
+
+
+@dataclass(frozen=True)
+class Request:
+    """All that a proposal may depend on."""
+    graph: bytes
+    model: str
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.graph).hexdigest()
+
+
+@dataclass
+class Proposal:
+    """What `prove.py` gets in the place of a row. `strategy` has no name in it, so two sources that differ only in names,
+    places or layout must agree on it."""
+    model: str
+    hint: str
+    hint_graph: Node
+    options: list[str]
+    claim: str  # `safety` or `ranking`
+    ranking: int | None
+    exclusions: str
+    constraints: str
+    open: str
+    covers: list[str]
+    strategy: dict[str, Any]
+
+
+def listed(settings: list[tuple[str, int]]) -> str:
+    return ",".join(f"{k}@{i}" for k, i in settings) or "-"
+
+
+class Auto(Synth):
+    """The loop of `../synthesis` for a request, with conjectures from the source and the sample."""
+
+    def __init__(self, request: Request, paths: dict[str, Path], policy: Policy = POLICY) -> None:
+        self.request, self.policy, self.paths, self.seed = request, policy, paths, policy.seed
+        self.rounds, self.most, self.limit = policy.rounds, policy.clauses, policy.states
+        self.budget = Budget(policy.discovery, policy.memory)
+        self.until = policy.discovery  # CPU seconds of the budget at which this way to split ends
+        self.random = random.Random(policy.seed)
+        self.name, self.digest = request.model, request.digest
+        self.graph: Node = json.loads(request.graph)
+        self.used = taken(self.graph)
+        self.hint_name = fresh("proposal", set(self.used))
+        self.row = dict(entry="request.spock", adds="-", model=request.model, exclusions="-", constraints="-", states="-",
+                        hint="-", options="-", each=str(policy.each))
+        self.model = prove["Model"](self.row, paths)
+        self.dir: Path = self.model.dir
+        (self.dir / "graph.json").write_bytes(request.graph)
+        self.log = Log(self.dir / "log.jsonl")
+        self.options: list[str] = []
+        self.asked, self.round = 0, 0
+        self.shed = False  # the last failure dropped a conjecture
+        self.trail: list[Any] = []  # what was tried, without a name
+        self.reset()
+        self.log.say("begin", model=request.model, graph=self.digest, policy=DIGEST, at=now(), limits=asdict(policy))
+
+    def reset(self) -> None:
+        self.clauses: list[Clause] = []
+        self.conjectures: dict[str, Any] = {}  # by text: where it is from
+        self.frame, self.stopped, self.met, self.looked = 1, False, [], 0
+
+    # What the request says
+
+    def read(self) -> None:
+        done = self.budget.run([self.paths["native"] / "request", "read", "graph.json", self.name, self.policy.most, "request.json"],
+                               self.dir, QUESTION)
+        if done.code:
+            raise Open("unsupported", done.said.strip()[-300:] or f"stopped by {done.killed}")
+        self.asks = json.loads((self.dir / "request.json").read_text())
+        self.omitted = [(k, i) for k, i in self.asks["omitted"]]
+        self.row.update(exclusions=listed(self.omitted), constraints=listed(self.asks["constraints"]))
+        if self.asks["wide"]:
+            raise Open("unsupported", f"a part of the state has more than {self.policy.most} values and no other term")
+
+    def probe(self, *args: object, most: float = QUESTION) -> Any:
+        """A question to `Probe`. Its hint model has our name, and too many starts to list are answered from one."""
+        if args[0] == "reach":
+            return self.sampled(*args[1:])
+        args = tuple(self.hint_name if x == "synth" else x for x in args)
+        done = super().probe(*args, most=min(most, self.left))
+        return done
+
+    def sampled(self, graph: object, model: object, out: object, limit: object, broad: object, seed: object) -> Any:
+        """The sample of this lane, from the source and nothing else. Too many starts to list are answered from one."""
+        p = self.policy
+        for starts in ("all", "one"):
+            done = self.budget.run([self.paths["native"] / "request", "sample", graph, model, out, limit, p.broad, p.walks, seed, starts],
+                                   self.dir, p.sample)
+            if not done.killed:
+                break
+            self.log.say("starts", listed=starts, by=done.killed)
+        return done
+
+    @property
+    def left(self) -> float:
+        """CPU seconds for this way to split. At least one, so that a limit is met by a process and never by a crash."""
+        return max(1.0, min(self.until - self.budget.cpu, self.budget.left))
+
+    def load(self) -> None:
+        for args in (("types", "graph.json", self.name, "types.json"),
+                     ("reach", "graph.json", self.name, "reach.json", self.limit, self.policy.broad, self.seed)):
+            done = self.probe(*args)
+            if done.killed:
+                raise Open("timeout", f"the {args[0]} of the source were stopped by a limit of {done.killed}")
+            if done.code:
+                raise Open("unsupported", done.said.strip()[-300:])
+        found = json.loads((self.dir / "reach.json").read_text())
+        if not found["states"]:
+            raise Open("unsupported", "no admitted start is known")
+        self.language = Written(json.loads((self.dir / "types.json").read_text()), found["states"][0])
+        self.sample = Sample(self.language)
+        for v, parent in zip(found["states"], found["parents"], strict=True):
+            self.sample.add(v, parent)
+        self.starts = sum(p is None for p in found["parents"])
+        # Every successor of a start is known only if none was left out for a limit.
+        self.first = found["starts"] <= self.starts and (found["closed"] or self.expanded())
+        self.log.say("sample", states=len(self.sample.states), closed=found["closed"], starts=found["starts"], gap=found["gap"],
+                     observations=len(self.language.observations), skipped=self.language.skipped, mute=self.language.mute)
+        if found["failed"]:
+            raise Violation(self.sample.path(found["failed"][0]))
+        length, greatest = 0, 0
+        for v in self.sample.states:
+            a, b = extent(self.language, self.language.state, v)
+            length, greatest = max(length, a), max(greatest, b)
+        self.numbers = dict(length=length, greatest=greatest)
+
+    # Hints
+
+    def hint(self, clauses: list[str]) -> str:
+        self.asked += 1
+        name = f"q{self.asked}.json"
+        try:
+            graph = self.extended(clauses)
+        except Unsupported as e:
+            raise Open("language", str(e)) from e
+        (self.dir / name).write_text(json.dumps(graph))
+        return name
+
+    def extended(self, clauses: list[str]) -> Node:
+        asked = [*self.language.invariants, *(self.language.trees[c] for c in clauses)]
+        return extended(self.graph, self.name, self.hint_name, self.language.owner, asked, self.used)
+
+    def drop(self, graph: str) -> None:
+        (self.dir / graph).unlink()
+
+    def offers(self, state: Any, doubted: Any) -> list[Cube]:
+        if self.language.mute:
+            raise Open("language", self.language.mute)
+        cubes = super().offers(state, doubted)
+        kept = [c for c in cubes if self.language.symbolic(c)]
+        self.log.say("symbolic", cubes=len(cubes), kept=len(kept))
+        return kept
+
+    def widen(self, kept: dict[int, Any], i: int, ordered: bool, shades: Any) -> None:
+        """A quantity is bounded on one side, or it is not in the cube in a way that a clause may use."""
+        x = kept[i]
+        t = x.seen.type
+        if t[0] != RANGE or not isinstance(x.allowed, frozenset) or t in self.language.indices:
+            return super().widen(kept, i, ordered, shades)
+        every, (v,) = self.language.values(t) or [], x.allowed
+        for wide in (frozenset(u for u in every if u >= v), frozenset(u for u in every if u <= v)):
+            kept[i] = Literal(x.seen, wide)
+            if len(wide) < len(every) and shades.free(kept, ordered):
+                return
+        kept[i] = x
+
+    def cost(self, cube: Cube) -> float:
+        """Ties are broken by what a cube shows and never by its text, which has names."""
+        tie = int.from_bytes(hashlib.sha256(repr(self.shape_of(cube)).encode()).digest()[:4], "big") / (1 << 32)
+        return super().cost(cube) + 1e-6 * tie
+
+    def shape_of(self, cube: Cube) -> list[Any]:
+        """A cube without a name: places of observations, and values."""
+        return [cube.ordered, *sorted([self.language.place[x.seen], sorted(map(repr, x.allowed)) if isinstance(x.allowed, frozenset)
+                                       else list(x.allowed)] for x in cube.literals)]
+
+    # Conjectures
+
+    def conjecture(self) -> None:
+        """What the source and the sample suggest. Those that a state of the sample breaks are left out."""
+        offered: list[tuple[str, Any, Any]] = []
+        owner = self.asks["owner"]
+        paths = [f"{owner}::{x}" for x in self.asks["predicates"]] if "#" not in owner else []
+        # What the author calls inductive comes first, then the others in the order of the source.
+        named = [x for x in self.asks["inductive"] if x in paths]
+        for x in dict.fromkeys(named + paths):
+            if x not in self.language.invariants:
+                offered.append((f"source {x}", x, ["source", paths.index(x)]))
+        looks = [(*self.language.look(v), *self.language.sizes(v)) for v in self.sample.states]
+        if "#" not in owner:
+            offered += [(f"law {what}", tree, ["law", what]) for what, tree in
+                        laws(self.language, looks, self.policy.terms, self.policy.laws)]
+        for text, tree, _ in offered:
+            self.language.trees[text] = tree
+        kept = self.true_of([text for text, _, _ in offered], self.sample.states)
+        for text, _, source in offered:
+            if text in kept:
+                self.conjectures[text] = source
+                self.clauses.append(Clause(Cube(()), text, ALWAYS, self.round, []))
+        self.log.say("conjectures", offered=len(offered), kept=len(self.conjectures))
+        self.exclude()
+
+    def exclude(self) -> None:
+        """What no known state shows, except what was tried already."""
+        self.looked = len(self.sample.states)
+        found = [(self.language.clause(c), c) for c in
+                 exclusions(self.language, self.sample, self.policy.pairs, self.policy.exclusions)]
+        new = [(text, cube) for text, cube in found if text not in self.conjectures and all(c.text != text for c in self.clauses)]
+        for text, cube in new:
+            self.conjectures[text] = ["pair", self.shape_of(cube)]
+            self.clauses.append(Clause(cube, text, ALWAYS, self.round, self.language.instances(cube)))
+        self.log.say("exclusions", found=len(found), new=len(new))
+
+    def true_of(self, texts: list[str], states: list[Any]) -> set[str]:
+        """The clauses that the evaluator finds true of all these states."""
+        if not texts:
+            return set()
+        graph = self.hint(texts)
+        (self.dir / "states.json").write_text(json.dumps(states))
+        done = self.budget.run([self.paths["native"] / "request", "judge", graph, self.hint_name, "states.json"], self.dir,
+                               min(4 * QUESTION, self.left))
+        self.drop(graph)
+        said = done.said.splitlines()[len(self.language.invariants):] if not done.code and not done.killed else []
+        if len(said) != len(texts):
+            self.log.say("unjudged", texts=len(texts), said=done.said.strip()[-300:])
+            return set()
+        return {t for t, x in zip(texts, said, strict=True) if x == "null"}
+
+    # The writer
+
+    def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None) -> Failure | None:
+        graph = self.hint([c.text for c in clauses])
+        for old in (self.dir / name, self.dir / f"{name}.failure"):
+            old.unlink(missing_ok=True)
+        done = self.budget.run([self.paths["writer"], "graph.json", self.name, graph, self.hint_name, name, *self.options,
+                                *(more or [])], self.dir, min(self.policy.writer, self.left))
+        self.drop(graph)
+        if done.code == 0 and not done.killed:
+            self.log.say("certificate", clauses=len(clauses), cpu=round(done.cpu, 2), kb=(self.dir / name).stat().st_size // 1000)
+            return None
+        if done.killed:
+            self.budget.check()
+            self.stopped = True
+            raise Open("timeout", f"the writer was stopped at {done.cpu:.0f} CPU s ({done.killed})")
+        found = synth.failure(self.dir / f"{name}.failure")
+        if found is None:
+            raise Open("unsupported", done.said.strip()[-300:])
+        return found
+
+    def settle(self, found: Failure, clauses: list[Clause]) -> None:
+        """A conjecture that a step loses is dropped, with every other that is false of the same successor. Without a successor
+        the bounds go, which are the boldest. Anything else has to be strengthened."""
+        self.shed = False
+        lost = found.breaks if found.breaks is not None else found.lost
+        at = None if lost is None else lost - len(self.language.invariants)
+        mine = clauses[at] if at is not None and at >= 0 else None
+        texts = [c.text for c in clauses if c.text in self.conjectures]
+        if lost is not None and (mine is None or mine.text not in self.conjectures):
+            return super().settle(found, clauses)
+        # The writer makes a fact of an equation or a bound, and does not say whose fact was lost.
+        false = {mine.text} if mine else set()
+        if found.successor is not None:
+            false |= set(texts) - self.true_of(texts, [found.successor])
+        elif mine is None and found.kind == "no-witness":
+            false = {t for t in texts if self.conjectures[t][0] == "law" and not self.conjectures[t][1].startswith("equation")}
+        if not false:
+            return super().settle(found, clauses)
+        for c in clauses:
+            if c.text in false:
+                c.dead = "lost"
+        self.shed = True
+        self.log.say("dropped", clauses=sorted(false), phase=found.phase, why=found.why)
+
+    def turn(self) -> None:
+        self.round += 1
+        self.budget.check()
+        if self.round > self.rounds:
+            raise Exhausted(f"{self.rounds} rounds")
+        if self.budget.cpu >= self.until:
+            raise Open("budget", "this way to split used its share")
+
+    def close(self, more: list[str], name: str = "discovery.json") -> list[Clause]:
+        """Clauses with which the writer makes a certificate with these options."""
+        while True:
+            self.turn()
+            clauses = self.at(self.frame)
+            found = self.ask_writer(clauses, name, more)
+            if found is None:
+                return clauses
+            self.settle(found, clauses)
+            if self.conjectures and len(self.sample.states) > self.looked:
+                self.exclude()  # a state that was learned can be of a kind that the sample did not have
+            # Without a conjecture the frames stay what they were, only wider, so nothing moves on.
+            if not self.shed and self.round > 1:
+                self.push()
+
+    # Stages
+
+    def strengthen(self) -> list[Clause]:
+        """First the declared invariants alone, because most of what else holds only makes a proof longer."""
+        self.turn()
+        found = self.ask_writer([], "discovery.json")
+        self.trail.append(["declared", found is None])
+        if found is None:
+            return []
+        if found.kind in ("start", "unsupported"):
+            raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
+        self.conjecture()
+        for conjectures in (True, False):
+            if not conjectures:
+                self.reset()
+            elif not self.conjectures:
+                continue
+            try:
+                clauses = self.close([])
+            except Open as e:
+                self.trail.append(["strengthen", conjectures, e.kind])
+                self.log.say("gave-up", conjectures=conjectures, kind=e.kind, detail=e.detail)
+                if not conjectures or e.kind == "budget":
+                    raise
+            else:
+                self.trail.append(["strengthen", conjectures, "closed"])
+                return clauses
+        raise AssertionError("unreachable")
+
+    def cover(self) -> tuple[list[Clause], list[str]]:
+        """The most of step properties and refinements that the writer closes. Clauses may be added on the way."""
+        steps, maps = self.asks["steps"], self.asks["maps"]
+        parts = ([f"edges={steps}"] if steps is not None else []) + ([f"maps={maps}"] if maps is not None else [])
+        for more in ([parts] if len(parts) == 2 else []) + [[x] for x in parts]:
+            before = [(c, c.dead) for c in self.clauses]
+            try:
+                clauses = self.close(more)
+            except Open as e:
+                self.trail.append(["cover", [x.split("=")[0] for x in more], e.kind])
+                self.log.say("uncovered", parts=more, kind=e.kind, detail=e.detail)
+                self.clauses, self.stopped = [c for c, _ in before], False
+                for c, dead in before:
+                    c.dead = dead
+            else:
+                self.trail.append(["cover", [x.split("=")[0] for x in more], "closed"])
+                return clauses, more
+        return self.at(self.frame), []
+
+    def fewer_(self, clauses: list[Clause], more: list[str], ranks: list[dict[str, Any]]) -> list[Clause]:
+        """Leave out what the certificate does not need: halves first, then one by one, up to half of what is left. A ranking
+        may need any of them, so then all stay."""
+        if ranks:
+            return clauses
+        until = self.budget.cpu + self.left / 2
+        size = len(clauses)
+        while size >= 1 and clauses:
+            at = 0
+            while at < len(clauses) and self.budget.cpu < until:
+                rest = clauses[:at] + clauses[at + size:]
+                try:
+                    needless = self.ask_writer(rest, "smaller.json", more) is None
+                except (Open, Exhausted):
+                    needless = False
+                clauses, at = (rest, at) if needless else (clauses, at + size)
+            size //= 2
+        return clauses
+
+    def ranks(self, clauses: list[Clause]) -> list[dict[str, Any]]:
+        """The rankings that the writer of `v11_rank` closes with this invariant."""
+        if not self.asks["ranks"]:
+            return []
+        if self.ask_writer(clauses, "ranked.json") is not None:
+            return []
+        graph, found = self.hint([c.text for c in clauses]), []
+        for r in self.asks["ranks"]:
+            done = self.budget.run([self.paths["ranker"], "graph.json", self.name, graph, self.hint_name, "ranked.json", r["index"],
+                                    "rank.json", *self.options], self.dir, min(self.policy.writer, self.left))
+            self.trail.append(["rank", r["index"], done.code == 0 and not done.killed])
+            if self.trail[-1][-1]:
+                found.append(r)
+        self.drop(graph)
+        return found
+
+    def propose(self) -> Proposal:
+        self.read()
+        self.load()
+        ways, why = splits(self.asks, self.numbers, self.policy), None
+        for i, way in enumerate(ways):
+            self.reset()
+            self.until = self.budget.cpu + self.budget.left / (len(ways) - i)
+            self.options, self.random = words(way), random.Random(self.policy.seed)
+            self.trail.append(["split", self.options])
+            self.log.say("split", options=self.options)
+            try:
+                self.strengthen()
+                break
+            except Open as e:
+                self.trail.append(["open", e.kind])
+                self.log.say("open", kind=e.kind, detail=e.detail)
+                why = why or e
+        else:
+            assert why is not None
+            raise why
+        self.until = self.policy.discovery
+        # From here on there is a certificate. What follows can only make it say more or cost less.
+        clauses, more, ranks = self.at(self.frame), [], []
+        try:
+            clauses, more = self.cover()
+            ranks = self.ranks(clauses)
+            clauses = self.fewer_(clauses, more, ranks)
+        except Exhausted as e:
+            self.trail.append(["stopped"])
+            self.log.say("stopped", by=str(e), clauses=len(clauses), parts=more, ranks=len(ranks))
+        return self.result(clauses, more, ranks)
+
+    def result(self, clauses: list[Clause], more: list[str], ranks: list[dict[str, Any]]) -> Proposal:
+        covered = {"step_properties" if x.startswith("edges=") else "refines" for x in more}
+        left = [(k, i) for k, i in self.omitted if k not in covered]
+        best = min(ranks, key=lambda r: len(r["open"]), default=None)
+        ranked = best is not None and len(best["open"]) < len(left)
+        if ranked:
+            more, covers, open_ = [], [f"ranking {best['index']}"], [(k, i) for k, i in best["open"]]
+        else:
+            covers, open_ = sorted(covered), left
+        invariants = [self.conjectures[c.text] if c.text in self.conjectures else ["cti", self.shape_of(c.cube)] for c in clauses]
+        strategy = dict(policy=DIGEST, options=self.options, trail=self.trail, covers=covers, invariants=invariants)
+        return Proposal(model=self.name, hint=self.hint_name, hint_graph=self.extended([c.text for c in clauses]),
+                        options=self.options + more, claim="ranking" if ranked else "safety", ranking=best["index"] if ranked else None,
+                        # The semantics of the states leaves the requests out, also if the claim has them.
+                        exclusions=listed(self.omitted if ranked else left), constraints=listed(self.asks["constraints"]),
+                        open=listed(open_), covers=covers, strategy=strategy)
+
+
+def extent(w: Written, t: Any, v: Any) -> tuple[int, int]:
+    """The longest sequence in a value of this type, and the greatest integer in one."""
+    length, greatest = 0, 0
+
+    def walk(t: Any, v: Any, within: bool) -> None:
+        nonlocal length, greatest
+        match t[0]:
+            case 2 | 3 | 4:
+                greatest = max(greatest, v) if within else greatest
+            case 10:
+                for (_, u), x in zip(w.decls[t[1]]["args"][v["k"]], v["a"], strict=True):
+                    walk(w.typed(u), x, within)
+            case 11:
+                for x in v["a"]:
+                    walk(w.typed(t[1]), x, within)
+            case 13:
+                for u, x in zip(t[1], v["a"], strict=True):
+                    walk(w.typed(u), x, within)
+            case 14 | 15:
+                if t[0] == 15:
+                    length = max(length, len(v))
+                for x in v:
+                    walk(w.typed(t[1]), x, within or t[0] == 15)
+            case 16:
+                for e in v:
+                    walk(w.typed(t[2]), e["a"][1], within)
+
+    walk(t, v, False)
+    return length, greatest
+
+
+def prover(proposal: Proposal, request: Request) -> type:
+    """The model of `prove.py`, or that of `rank.py`, which takes its two graphs from here and not from a file."""
+    base = rank["Ranking"] if proposal.claim == "ranking" else prove["Model"]
+
+    class Proof(base):  # type: ignore[misc, valid-type]
+        def graph(self, name: str, *adds: str, more: str = "") -> None:
+            if name == "graph.json":
+                (self.dir / name).write_bytes(request.graph)
+            else:
+                (self.dir / f"{name}.json").write_text(json.dumps(proposal.hint_graph))
+
+    return Proof
+
+
+def final(request: Request, proposal: Proposal, paths: dict[str, Path], out: Path, policy: Policy = POLICY) -> dict[str, Any]:
+    """Prove and audit a proposal."""
+    out.mkdir(parents=True)
+    base = prover(proposal, request)
+    # `Watch` holds the CPU time. A limit in wall time says nothing on a busy machine.
+    for module in (prove["Model"], rank["Ranking"].__mro__[1]):
+        module.run.__globals__["SECONDS"] = 36000
+    row = dict(entry="request.spock", adds="-", model=request.model, exclusions=proposal.exclusions, open=proposal.open,
+               constraints=proposal.constraints, states="-", hint=f"proposal::{proposal.hint}", options=" ".join(proposal.options),
+               each=str(policy.each), ranking=str(proposal.ranking))
+    model = base(row, {**paths, "out": out})
+    with Watch(policy.proof, policy.memory) as watch:
+        record = model.attempt()
+    done = "ranked" if proposal.claim == "ranking" else "safe"
+    if record["outcome"] == done and watch.killed:
+        raise ValueError("a proof passed although a process of it was killed")
+    record["detail"] = f"budget: {watch.killed} ({record['detail']})" if watch.killed else record["detail"]
+    if record["outcome"] == done:
+        lines = (model.dir / "ProofAudit.log").read_text().splitlines()
+        missing = [x for x in AUDIT if x not in lines]
+        record["outcome"] = "open" if missing else "safe"
+        record["detail"] = f"the audit does not say {missing[0]!r}" if missing else " | ".join(x for x in lines if x.strip())
+    return record
+
+
+def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool = True, policy: Policy = POLICY) -> dict[str, Any]:
+    """One request, from its graph to a receipt. `name` is only the directory."""
+    out = paths["out"] / name
+    out.mkdir(parents=True)
+    receipt: dict[str, Any] = dict(model=name, graph=request.digest[:16], policy=DIGEST[:16], kind="-", detail="-")
+    auto, proposal = None, None
+    _proposing.out = str(out) + os.sep
+    try:
+        auto = Auto(request, {**paths, "out": out}, policy)
+        proposal = auto.propose()
+        (out / "proposal.json").write_text(json.dumps(asdict(proposal)))
+        receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",
+                       claim=proposal.claim, covers=" ".join(proposal.covers) or "-", split=" ".join(proposal.options),
+                       invariants=len(proposal.strategy["invariants"]))
+    except Open as e:
+        receipt.update(outcome="open", kind=e.kind, detail=e.detail)
+    except Unsupported as e:
+        receipt.update(outcome="open", kind="language", detail=str(e))
+    except Exhausted as e:
+        receipt.update(outcome="open", kind="budget", detail=f"discovery stopped at its limit of {e}")
+    except Violation as e:
+        receipt.update(synth.refute(auto, e.trace))
+    finally:
+        _proposing.out = None
+    if auto is not None:
+        # No option of the policy lets the writer pin a value, so a receipt that says otherwise is of another policy.
+        receipt.update(pinned="yes" if any(x.startswith("pin=") for x in auto.options) else "no",
+                       sample=len(auto.sample.states) if hasattr(auto, "sample") else 0, rounds=auto.round, discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
+        (out / "strategy.json").write_text(json.dumps(proposal.strategy if proposal else dict(policy=DIGEST, trail=auto.trail)))
+    if proposal is not None and prove_it:
+        record = final(request, proposal, paths, out / "proof", policy)
+        receipt.update(outcome=record["outcome"], proof_cpu_s=record["cpu_s"], peak_mb=record["peak_mb"], detail=record["detail"],
+                       kind="-" if record["outcome"] == "safe" else "proof")
+    return receipt
+
+
+def graph_of(dump: Path, file: Path) -> bytes:
+    """The graph of a source with what it imports. The loader finds the imports of an entry below a directory with a name."""
+    file = file.resolve()
+    done = subprocess.run([dump, f"{file.parent.name}/{file.name}"], cwd=file.parent.parent, capture_output=True, timeout=90)
+    if done.returncode:
+        raise SystemExit(f"{file}: {done.stderr.decode()[:300]}")
+    return done.stdout
+
+
+def setting(argv: list[str]) -> dict[str, Path]:
+    paths = {k: Path(x).resolve() for k, x in zip(("build", "out", "lean", "dump", "native"), argv, strict=True)}
+    return {**paths, "writer": paths["native"] / "symhint", "ranker": paths["native"] / "rankhint"}
+
+
+def table(path: Path, receipts: list[dict[str, Any]]) -> None:
+    with path.open("w") as f:
+        writer = csv.DictWriter(f, FIELDS, delimiter="\t", lineterminator="\n", extrasaction="ignore", restval="-")
+        writer.writeheader()
+        writer.writerows({k: " ".join(str(v).split()) for k, v in r.items()} for r in receipts)
+
+
+def main() -> None:
+    paths = setting(sys.argv[1:6])
+    paths["out"].mkdir(parents=True, exist_ok=True)
+    receipts = []
+    for item in sys.argv[6:]:
+        file, _, model = item.rpartition("::")
+        begin = time.monotonic()
+        source = Path(file).resolve()
+        receipts.append(attempt(Request(graph_of(paths["dump"], source), model), paths, f"{source.stem}_{model}"))
+        table(paths["out"] / "results.tsv", receipts)
+        print(*(f"{k}={receipts[-1].get(k, '-')}" for k in FIELDS), f"wall={time.monotonic() - begin:.0f}s", flush=True)
+    raise SystemExit(any(r["outcome"] != "safe" for r in receipts))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,71 @@
+// One lease and six clients. The server knows who holds it, and the claim is only that two never do.
+
+type Client = 1..=6;
+
+type Stage = | Resting | Asking | Holding | Finished
+
+struct State {
+    stage: Map<Client, Stage>,
+    lease: Option<Client>,
+}
+
+impl State {
+    action init() -> State {
+        State { stage: { c -> Resting for c: Client }, lease: None }
+    }
+
+    action ask(self, c: Client) -> State {
+        require self.stage[c] == Resting;
+        Self { ..self, stage: self.stage.update(c, Asking) }
+    }
+
+    action grant(self, c: Client) -> State {
+        require self.stage[c] == Asking && self.lease == None;
+        Self { stage: self.stage.update(c, Holding), lease: Some(c) }
+    }
+
+    // The mistake of `careless`: nobody looks at the lease.
+    action snatch(self, c: Client) -> State {
+        require self.stage[c] == Asking;
+        Self { stage: self.stage.update(c, Holding), lease: Some(c) }
+    }
+
+    action release(self, c: Client) -> State {
+        require self.stage[c] == Holding;
+        Self { stage: self.stage.update(c, Finished), lease: None }
+    }
+
+    action again(self, c: Client) -> State {
+        require self.stage[c] == Finished;
+        Self { ..self, stage: self.stage.update(c, Resting) }
+    }
+
+    action next(self) -> State {
+        any c: Client {
+            any { self.ask(c), self.grant(c), self.release(c), self.again(c) }
+        }
+    }
+
+    action careless_next(self) -> State {
+        any c: Client {
+            any { self.ask(c), self.snatch(c), self.release(c), self.again(c) }
+        }
+    }
+
+    fn exclusive(self) -> Bool {
+        all a: Client, b: Client { a != b ==> !(self.stage[a] == Holding && self.stage[b] == Holding) }
+    }
+}
+
+model six {
+    init = State::init;
+    next = State::next;
+    invariants = [State::exclusive];
+    deadlock = false;
+}
+
+// Two clients hold it after four steps.
+model careless {
+    ..six;
+    next = State::careless_next;
+}

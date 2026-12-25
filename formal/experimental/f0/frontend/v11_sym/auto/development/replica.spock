@@ -1,0 +1,53 @@
+// A leader appends entries to its log, and a copy takes them over one by one. The copy is never ahead.
+
+type Entry = | Red | Green | Blue
+
+struct State {
+    leader: Seq<Entry>,
+    copy: Seq<Entry>,
+    acknowledged: 0..=5,
+}
+
+impl State {
+    action init() -> State {
+        State { leader: [], copy: [], acknowledged: 0 }
+    }
+
+    action append(self, e: Entry) -> State {
+        require self.leader.len() < 5;
+        Self { ..self, leader: self.leader.push(e) }
+    }
+
+    action copy_one(self) -> State {
+        require self.copy.len() < self.leader.len();
+        Self { ..self, copy: self.copy.push(self.leader[self.copy.len()]) }
+    }
+
+    action acknowledge(self) -> State {
+        require self.acknowledged < self.copy.len();
+        Self { ..self, acknowledged: self.acknowledged + 1 }
+    }
+
+    action next(self) -> State {
+        any {
+            any e: Entry { self.append(e) },
+            self.copy_one(),
+            self.acknowledge(),
+        }
+    }
+
+    fn behind(self) -> Bool {
+        self.acknowledged <= self.leader.len()
+    }
+
+    fn same(self) -> Bool {
+        all i in 0..self.copy.len() { self.copy[i] == self.leader[i] }
+    }
+}
+
+model five {
+    init = State::init;
+    next = State::next;
+    invariants = [State::behind];
+    deadlock = false;
+}

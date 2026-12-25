@@ -1,0 +1,14 @@
+# Absolute paths: `build` is the library of `../justfile build`, `out` is a directory to create, `lean` is stock Lean 4.37.0,
+# `dump` is surface_ast_dump, and `tools` is what `native` made.
+
+# Compile the writers, the probe and the reader of requests into OUT.
+native build out lean:
+    python3 -B native.py "{{build}}" "{{out}}" "{{lean}}"
+
+# Propose and prove models from their sources alone, named as PATH.spock::model. Writes OUT/results.tsv.
+propose build out lean dump tools +models:
+    python3 -B propose.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{tools}}" {{models}}
+
+# All controls, or those named: withheld invariance keyed broken forged settles.
+controls build out lean dump tools *names:
+    python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{tools}}" {{names}}
