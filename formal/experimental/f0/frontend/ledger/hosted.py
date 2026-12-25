@@ -39,6 +39,9 @@ Key = tuple[str, str]
 
 # The cap of the symbolic proofs: for each Lean process, and for the peak of every process of a row.
 LIMIT_MB = runpy.run_path(str(HERE.parent / "v11_sym/slots.py"))["MEMORY"]
+# A proof from a proposal stops at 600 CPU seconds (`PROOF_SECONDS` of `cli/check.py`). One that comes near may end
+# otherwise on a busier runner, so the summary names it.
+NEAR_SECONDS = 450
 SHARDS = 20  # leaves a third of the account's concurrent jobs to Gate
 NEW_MS = 30_000  # the weight of a model that corpus.tsv has no time for
 COLUMNS = ("entry model status ledger_cli cli_steps ledger_cli_steps cli_refines ledger_cli_refines states "
@@ -294,6 +297,10 @@ def summary(run: str, found: Path, out: Path) -> int:
         lines += ["", f"Time added by the attempt at a proof by induction, for {len(added)} models: median "
                       f"{added[ceil(len(added) / 2) - 1]} s, p95 {added[ceil(len(added) * 95 / 100) - 1]} s, "
                       f"{sum(added) / 3600:.2f} h in all. `added_s` of results.tsv has each."]
+    near = [(key, line) for key in keys for line in runs.get(key, {}).get("attempts", [])
+            if line.get("proof_cpu_s", 0) > NEAR_SECONDS]
+    lines += ["", f"Proofs from a proposal that used more than {NEAR_SECONDS} CPU seconds of their 600: {len(near)}."]
+    lines += [f"- {named(key)}: {line['proof_cpu_s']:.0f} CPU s, {line['status']}" for key, line in near]
     differing = [r for r in rows if r["differs"] != "-"]
     if differing:
         lines += ["", "| identity | hosted | ledger | reason | peak MB | differs |", "|---|---|---|---|---:|---|"]

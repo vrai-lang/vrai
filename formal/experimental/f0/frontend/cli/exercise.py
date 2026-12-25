@@ -2691,9 +2691,12 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         covered = dict(position=4, names=["monotonic_decrease", "loop_invariant"])
         denied = self.run(BEANS, "thousand_beans", "unverified")
         assert denied["reason"].startswith(CONSENT_REQUIRED) and denied["scope"] == scope
-        # The source states no invariant that is inductive, so only the fixture of the engine leads to a proof.
-        lost = self.run(BEANS, "thousand_beans", "unverified", CONSENT)
-        assert lost["reason"].startswith("no symbolic certificate: "), lost
+        # The source states no invariant that is inductive, so what it declares gives no certificate.
+        declared = self.finite(dict(graph=self.graph(BEANS), model="thousand_beans", consent=True, limit=2000, engine=PAST))
+        assert declared["status"] == "unverified" and declared["reason"].startswith("no symbolic certificate: "), declared
+        # The proposer finds one by itself. It claims what the fixture of the engine claims below, and no more.
+        assert self.run(BEANS, "thousand_beans", "verified-projected", CONSENT) == dict(
+            status="verified-projected", engine="induction", semantics="v1.1", scope=scope, step_properties=covered)
 
         job, inputs = self.job("symbolic-beans", BEANS, "thousand_beans", engine=PAST,
                                fixture=self.fixture(BEANS, "thousand_beans"))
