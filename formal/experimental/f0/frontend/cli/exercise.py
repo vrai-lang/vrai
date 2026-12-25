@@ -852,12 +852,12 @@ run_cmd do
 
         sizes: list[tuple[float, int, int]] = []
 
-        def watched(*args: str, end: signal.Signals | None = None) -> tuple[int, bytes, float, set[str]]:
+        def watched(*args: str, end: signal.Signals | None = None, of: tuple[str, str] = (CAPPED, "at_cap")) -> tuple[int, bytes, float, set[str]]:
             """The exit code, the output, the time, and what the run started. `end` goes to the binary once Lean runs. `sizes`
             gets the memory of the run at each look, and what the binary and check.py have of it."""
             begun, seen, names = perf_counter(), {}, set()
             sizes.clear()
-            process = subprocess.Popen([self.binary, "check", CAPPED, "--model", "at_cap", "--experimental-source-certificate",
+            process = subprocess.Popen([self.binary, "check", of[0], "--model", of[1], "--experimental-source-certificate",
                                         *args], cwd=ROOT, env=dict(os.environ, TMPDIR=str(tmp)), stdout=subprocess.PIPE)
             while process.poll() is None:
                 now = below(process.pid)
@@ -891,20 +891,9 @@ run_cmd do
         assert self.run(CAPPED, "at_cap", "verified-full")["engine"] == "finite"
         whole = perf_counter() - whole
         assert whole > 4, whole
-        # The binary looks twice a second, so what counts is the memory that the run holds for longer than that. With 2 GB it
-        # starts one Lean process at a time, as it does with less.
-        code, out, _, _ = watched(MEMORY, "2G")
-        assert code == 0 and json.loads(out)["result"]["status"] == "verified-full", out
-        held = max(min(size for at, size, _ in sizes if since <= at <= since + 1.2)
-                   for since, *_ in sizes if since + 1.2 <= sizes[-1][0]) >> 20
-        alone = max(size for *_, size in sizes) >> 20
-        print(f"the run holds {held} MB for more than a second, and at most {alone} MB without the processes of check.py", flush=True)
-        # Only a run whose Lean processes count can reach a limit between the two.
-        between = (held + alone) // 2
-        assert 64 < alone + 32 < between, (held, alone)
         reached = set()
         for args, why in [*(((SECONDS, str(n)), f"{n} seconds ({SECONDS}") for n in sorted({1, 2, int(whole / 2)})),
-                          ((MEMORY, "64M"), f"64 MB of memory ({MEMORY}"), ((MEMORY, f"{between}M"), f"{between} MB of memory ({MEMORY}")]:
+                          ((MEMORY, "64M"), f"64 MB of memory ({MEMORY}")]:
             code, out, took, names = watched(*args)
             assert code == 15 and json.loads(out)["result"] == dict(
                 status="unverified", scope=None, reason=f"not proven: the run reached its limit of {why} raises it)"), (args, out)
@@ -912,6 +901,20 @@ run_cmd do
             reached |= names
             print("limit", *args, f"stopped the run after {took:.1f}s", flush=True)
         assert "lean" in reached, reached
+        # One Lean process of this model needs gigabytes. The binary looks twice a second, so what counts is the memory that the
+        # run holds for longer than that. Only a run whose Lean processes count can reach this limit.
+        ring = "spock/specs/chang_roberts.spock", "three"
+        code, out, _, _ = watched(*ROOM, of=ring)
+        assert code == 0 and json.loads(out)["result"]["status"] == "verified-full", out
+        held = max(min(size for at, size, _ in sizes if since <= at <= since + 1.2)
+                   for since, *_ in sizes if since + 1.2 <= sizes[-1][0]) >> 20
+        alone = max(size for *_, size in sizes) >> 20
+        print(f"the run holds {held} MB for more than a second, and at most {alone} MB without the processes of check.py", flush=True)
+        assert alone < 1024 < held, (alone, held)
+        code, out, took, _ = watched(MEMORY, "1G", of=ring)
+        assert code == 15 and json.loads(out)["result"]["reason"].startswith(
+            f"not proven: the run reached its limit of 1024 MB of memory ({MEMORY}"), out
+        print("limit", MEMORY, f"1G stopped the run after {took:.1f}s", flush=True)
         for end, code in [(signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGKILL, -signal.SIGKILL)]:
             ended = watched(end=end)
             assert ended[:2] == (code, b""), (end, ended)
