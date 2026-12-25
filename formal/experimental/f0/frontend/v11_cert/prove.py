@@ -23,7 +23,7 @@ FRONTEND = HERE.parent
 ROOT = HERE.parents[4]
 v11 = runpy.run_path(str(FRONTEND / "v11/prove.py"))
 engine = runpy.run_path(str(HERE / "engine.py"))
-JOBS = int(os.environ.get("JOBS", "10"))
+JOBS = 10  # Lean processes, or fewer if the environment has a lower JOBS
 PROOF_SECONDS = 3600  # wall time, and the machine may be shared
 KERNEL_RATE = 0.03  # kernel seconds per interpreter millisecond, only used to split work
 PART_SECONDS = 25
@@ -249,7 +249,7 @@ def failure : SourceSem.Failure := failure% "cert.json"
         else:
             self.module(loaded, ["Data"],
                         f"import Data\n{HEADER}\n{self.BOUNDC if under else self.BOUND}", 1e4)
-        batches = min(JOBS, len(slices))
+        batches = min(self.tasks.jobs, len(slices))
         firsts = [i * len(slices) // batches for i in range(batches + 1)]
         for a, b in zip(firsts, firsts[1:]):
             self.task(f"slots{a}", ["start"], lambda a=a, b=b: self.seats(depth, a, b - a), 1e4)
