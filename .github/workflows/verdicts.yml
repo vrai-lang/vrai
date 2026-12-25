@@ -32,9 +32,12 @@ on:
         type: boolean
         default: false
 
+# Pushes to main share one group: one run at a time, and only the newest one waits. A commit
+# replaced there gets no run of its own. Gate's calls (github.workflow is then Gate) stay apart.
 concurrency:
   group: >-
     verdicts-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' && github.workflow == 'verdicts' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' ||
     github.run_attempt == '1' &&
     (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
     (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
