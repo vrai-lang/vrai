@@ -47,8 +47,15 @@ CACHE_VAR = re.compile(r"\b(?:JOG_TOKEN|NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN
                        r"SCCACHE_WEBDAV_TOKEN|CCACHE_REMOTE_STORAGE|TURBO_TOKEN)\b", re.I)
 
 
-# Run after a change reaches main, on its head, and gate no merge. One run of each at a time.
-POST_MERGE = ("f0-proofs", "f0-smoke", "strict-acceptance", "verdicts")
+# The only workflows whose pushes to main share a group: one runs, the newest waits, and a commit
+# in between gets no run. Each runs after the merge, gates none, and checks its commit's whole
+# tree, so the newer run covers the one it replaces.
+POST_MERGE = {
+    "f0-proofs": "proves the whole F0 tree at its commit, the longest of the four",
+    "f0-smoke": "smoke-tests the F0 tools built from its commit",
+    "strict-acceptance": "accepts an installation of its commit, and records only a run that passed",
+    "verdicts": "runs the whole corpus at its commit; Gate's call of it keeps its own group",
+}
 
 
 class WorkflowEnvironment(unittest.TestCase):
@@ -212,11 +219,21 @@ if [ $kind = list ]; then echo 7; else echo 'a clean line'; fi
         # spec-freeze keeps its own: it checks out a head that may predate the shared script.
         self.assertEqual(sorted(downloads), [".github/actions/lean/install-elan.sh",
                                              ".github/workflows/spec-freeze.yml"])
+        pins = set()
         for path, text in downloads.items():
             line, = [line for line in text.splitlines() if "curl " in line and "elan-init.sh" in line]
             with self.subTest(path=path):
                 self.assertIn("curl -fsSL --retry 7 --retry-all-errors ", line)
                 self.assertNotIn("--retry-delay", line)
+                # A fixed commit, and its digest checked before the script runs.
+                url = re.search(r"leanprover/elan/([0-9a-f]{40})/elan-init\.sh -o (\S+)", line)
+                self.assertIsNotNone(url, "the download is not pinned to a commit")
+                target = url[2].strip('"')
+                check = re.search(r'echo "([0-9a-f]{64})  ' + re.escape(target) +
+                                  r'" \| shasum -a 256 -c -\n\s*sh "' + re.escape(target) + '"', text)
+                self.assertIsNotNone(check, "the download runs without its digest check")
+                pins.add((url[1], check[1]))
+        self.assertEqual(len(pins), 1, "the two installers pin different scripts")
 
     def test_callers_allow_nested_log_scan(self):
         # GitHub validates permissions even for a scan skipped in workflow_call.

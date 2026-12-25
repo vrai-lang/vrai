@@ -86,12 +86,13 @@ instance {δ} [Enc δ] : Enc (Cert δ) := ⟨encCert⟩
 instance : Enc Why := ⟨fun
   | .case t => at_ 0 [enc t] | .parts t => at_ 1 [enc t] | .hyp i => at_ 2 [enc i]
   | .same i j cs => at_ 3 [enc i, enc j, enc cs]⟩
-instance : Enc Frame := ⟨fun r => at_ 0 [enc r.table, enc r.f, enc r.doms, enc r.pat, enc r.tree, enc r.facts]⟩
+instance : Enc Frame := ⟨fun r => at_ 0 [enc r.table, enc r.f, enc r.doms, enc r.pat, enc r.tree, enc r.facts, enc r.whole]⟩
 instance : Enc Land := ⟨fun
   | .keep ls cs ps => at_ 0 [enc ls, enc cs, enc ps]
   | .drop b l r is => at_ 1 [enc b, enc l, enc r, enc is]
   | .cross ls ts cs ps => at_ 2 [enc ls, enc ts, enc cs, enc ps]
-  | .bar ls b l r is => at_ 3 [enc ls, enc b, enc l, enc r, enc is]⟩
+  | .bar ls b l r is => at_ 3 [enc ls, enc b, enc l, enc r, enc is]
+  | .rest ls cs bs ps => at_ 4 [enc ls, enc cs, enc bs, enc ps]⟩
 instance : Enc Pick := ⟨fun
   | .at i => at_ 0 [enc i] | .map is => at_ 1 [enc is] | .member i => at_ 2 [enc i]
   | .term s => at_ 3 [enc s] | .terms ss => at_ 4 [enc ss]⟩
@@ -949,7 +950,8 @@ partial def frameOf (tb : Table) (f : Nat) : Make (Option Frame) := do
   let doms := j.h.cube.doms.zipIdx.map fun (d, i) => if read.contains i then d else .any
   let facts := j.h.cube.facts.filter fun a => a.ts.all fun t => read.contains t.2
   let some tree ← go (← IO.mkRef 3000) reads ⟨⟨doms, facts⟩, []⟩ | return none
-  let r : Frame := ⟨tb, f, doms, j.h.shape, tree, facts⟩
+  let r : Frame := ⟨tb, f, doms, j.h.shape, tree, facts, false⟩
+  let r := { r with whole := r.within j.h }
   return if r.decides T then some r else none
 
 def frameAt (tb : Table) (f place : Nat) : Make (Option Nat) := do
@@ -1014,6 +1016,7 @@ def Land.weight : Land → Nat
   | .bar ls b l r is => 10 + ((ls ++ is).map Why.weight).sum + ((l :: b).map Total.weight).sum +
       Case.weight (fun _ => 3) r
   | .keep ls _ ps => 10 + (ls.map Why.weight).sum + (ps.map Why.weight).sum
+  | .rest ls _ _ ps => 30 + (ls.map Why.weight).sum + (ps.map fun | .same .. => 2 | w => Why.weight w).sum
   | .drop b l r is => 10 + ((l :: b ++ is).map Why.weight).sum + Case.weight (fun _ => 3) r
 
 /-- The questions that a certificate asks, those on the way to more cases more often. -/
@@ -1188,7 +1191,9 @@ partial def landing (from_ : Option Sv) (x : Ctx) (s : Sv) : Make Landing := do
             for v in [overDomain 1 vs, overDomain (-1) vs].zipIdx do
               if let some h := v.1 then
                 let side := (if v.2 == 0 then a else a.scale (-1)).sub (.const h)
-                unless x.cube.entails side do return ← branch (.ask side) "domain"
+                unless x.cube.entails side do
+                  if x.cube.entails side.neg then return ← closed "a cell leaves its domain"
+                  return ← branch (.ask side) "domain"
             return ← closed "a cell leaves its domain"
           | _, _ => return ← closed "a cell leaves its domain"
     for a in j.h.cube.facts do
@@ -1202,7 +1207,13 @@ partial def landing (from_ : Option Sv) (x : Ctx) (s : Sv) : Make Landing := do
       let some w ← whyTrue x tb f s (some cells) (some place)
         | stop s!"predicate {place} is lost: {j.labels[place]?.getD ""}" x (some place)
       pure w
-    light preds (if from_.isSome then .cross whys (List.replicate crossed .leaf) cells preds else .keep whys cells preds)
+    if from_.isSome then return ← light preds (.cross whys (List.replicate crossed .leaf) cells preds)
+    -- Several predicates that only read what the step left alone share one look at the two states.
+    let still := cells.zipIdx.map fun (t, i) => x.cube.equal (.cell i) t
+    let shared := Land.rest whys cells still preds
+    if (preds.filter fun | .same .. => true | _ => false).length > 1 && land j.c j.h (← j.frames.get).toList x s shared then
+      light preds shared
+    else light preds (.keep whys cells preds)
 
 /-! ## Actions -/
 

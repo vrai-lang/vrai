@@ -11,6 +11,8 @@
 #   16 MB, or
 # - is slower over all models (geomean of the runs of at least 0.25 s) by more than 5%,
 #   so slowdowns under the per-model bar can't add up.
+# A model past the time or peak limit is measured again in its shard, the two builds taking turns,
+# and fails only if the second measurement is past that limit too. The geomean is not re-measured.
 # `head-unpacked` (SPOCK_PACK=0) is timed too, so packing's own cost stays visible; only its
 # answers are checked.
 #
