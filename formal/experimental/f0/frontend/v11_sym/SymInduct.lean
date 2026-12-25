@@ -231,14 +231,14 @@ theorem stepRun_parts {c h t a b p q r} (l : stepRun c h t a b p q = true) (m : 
     stepRun c h t a b p r = true := check_meet parts_join l m
 
 def stepCheck (c : Context) (h : Hint) (t : StepCert) : Bool :=
-  decided (tables c.base.prog h) t.frames 0 t.frames.length && (t.frames.all (Frame.within h) &&
+  decided (tables c.base.prog h) t.frames 0 t.frames.length && (t.frames.all (Frame.placed h) &&
     (stepOwn c h t 0 t.ownSubs.length 0 (longest t.ownSubs) && stepRun c h t 0 t.subs.length 0 (longest t.subs)))
 
 theorem stepCheck_of {c h t k n m n' m'} (all : decided (tables c.base.prog h) t.frames 0 k = true)
     (own : stepOwn c h t 0 n' 0 m' = true) (run : stepRun c h t 0 n 0 m = true)
     (sizes : (Nat.beq t.frames.length k && (Nat.beq t.ownSubs.length n' &&
       (Nat.beq (longest t.ownSubs) m' && (Nat.beq t.subs.length n && (Nat.beq (longest t.subs) m &&
-        t.frames.all (Frame.within h)))))) = true) :
+        t.frames.all (Frame.placed h)))))) = true) :
     stepCheck c h t = true := by
   simp only [Bool.and_eq_true] at sizes
   obtain ⟨f, a, b, d, e, within⟩ := sizes

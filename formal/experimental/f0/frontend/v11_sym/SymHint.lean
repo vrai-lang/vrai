@@ -86,7 +86,7 @@ instance {δ} [Enc δ] : Enc (Cert δ) := ⟨encCert⟩
 instance : Enc Why := ⟨fun
   | .case t => at_ 0 [enc t] | .parts t => at_ 1 [enc t] | .hyp i => at_ 2 [enc i]
   | .same i j cs => at_ 3 [enc i, enc j, enc cs]⟩
-instance : Enc Frame := ⟨fun r => at_ 0 [enc r.table, enc r.f, enc r.doms, enc r.pat, enc r.tree, enc r.facts]⟩
+instance : Enc Frame := ⟨fun r => at_ 0 [enc r.table, enc r.f, enc r.doms, enc r.pat, enc r.tree, enc r.facts, enc r.whole]⟩
 instance : Enc Land := ⟨fun
   | .keep ls cs ps => at_ 0 [enc ls, enc cs, enc ps]
   | .drop b l r is => at_ 1 [enc b, enc l, enc r, enc is]
@@ -907,7 +907,8 @@ partial def frameOf (tb : Table) (f : Nat) : Make (Option Frame) := do
   let doms := j.h.cube.doms.zipIdx.map fun (d, i) => if read.contains i then d else .any
   let facts := j.h.cube.facts.filter fun a => a.ts.all fun t => read.contains t.2
   let some tree ← go (← IO.mkRef 3000) reads ⟨⟨doms, facts⟩, []⟩ | return none
-  let r : Frame := ⟨tb, f, doms, j.h.shape, tree, facts⟩
+  let r : Frame := ⟨tb, f, doms, j.h.shape, tree, facts, false⟩
+  let r := { r with whole := r.within j.h }
   return if r.decides T then some r else none
 
 def frameAt (tb : Table) (f place : Nat) : Make (Option Nat) := do
@@ -1184,6 +1185,12 @@ partial def count (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) : Make B
       return true
   | _ => return true
 
+/-- The first thing that this asks of an action, after its cases, is a guard. -/
+partial def Cert.guarded {δ} : Cert δ → Bool
+  | .guard .. => true
+  | .move _ kids => kids.any Cert.guarded
+  | _ => false
+
 /-- What an action is followed for: what to say of each state that it gives, how much work that is for the
 kernel, and whether it still holds of another term. -/
 structure Goal (δ : Type) where
@@ -1297,7 +1304,10 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
         let kid ← acting y s k env a
         pure (.guard t (ms.foldr (fun m c => .move m [c]) kid))
     match truth x.cube with
-    | .ok true => acting x s k env a
+    | .ok true =>
+      let t ← acting x s k env a
+      -- The checker takes the first certificate of a guard for the first guard, also for one that is known to hold.
+      if Cert.guarded t then .guard .leaf <$> acting (x.assume ⟨.model, k, env, e, true⟩) s k env a else pure t
     | .ok false => pure .off
     | .fault => closed "a guard faults"
     | .need w => if ← count (← IO.mkRef j.guards) truth x then branch w "guard" else apart ()
