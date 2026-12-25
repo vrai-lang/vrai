@@ -212,8 +212,9 @@ jobs:
           NAME: ${{ matrix.name }}
           MODELS: ${{ matrix.models }}
           # A suite runs up to four proofs at once itself. slots.py lets their Lean processes run only as
-          # far as their memory caps fit in the runner.
-          JOBS: "1"
+          # far as their memory caps fit in the runner. JOBS is the limit for all of them together
+          # (frontend/worker_limit.py), so inside such a suite each proof checks one piece at a time.
+          JOBS: "4"
         run: |
           read -ra models <<< "$MODELS"
           just hosted-suite "$BUILD" "$F0/out" "$LEAN" "$DUMP" "$WRITER" "$NAME" ${models[@]+"${models[@]}"}

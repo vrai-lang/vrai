@@ -30,6 +30,8 @@ LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from build import closure, locate  # noqa: E402
 from prove import HEADER, ROOT  # noqa: E402
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 # It takes the same arguments. `lean` compiles one module, and `audit` audits theorems of others.
 TEMPORAL = runpy.run_path(str(HERE.parent / "temporal/run.py"))
@@ -263,7 +265,7 @@ def models() -> list[Row]:
                 replays.append((name, model, *broken.groups(), trace, report["back_to"]))
         return rows
 
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         rows = [row for rows in pool.map(run, MODELS.items()) for row in rows]
     (d / "replays.json").write_text(json.dumps(sorted(replays, key=lambda x: x[:2])))
     return rows
@@ -473,7 +475,7 @@ def main() -> None:
     OUT.mkdir()
     (OUT / "Run.lean").write_text("import V11BehaviorSearch\ndef main := F0.V11.Search.mainB\n")
     rows = models()
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         targets = pool.submit(theorems, "V11BehaviorTargets", "F0.V11.BehaviorTargets")
         controls = pool.submit(theorems, "V11BehaviorControls", "F0.V11.BehaviorControls")
         others = [pool.submit(soundness), pool.submit(statement)]

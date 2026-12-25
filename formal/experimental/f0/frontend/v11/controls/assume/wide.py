@@ -28,6 +28,8 @@ HERE = Path(__file__).resolve().parent
 LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT  # noqa: E402
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 MEMORY, JOBS = 8000, 12
 
@@ -227,7 +229,7 @@ def main() -> None:
     shared = ["V11AssumeParts"] * bool(chosen) + ["V11AssumeBreaks"] * car
     if not all([run(name, (LANE / f"{name}.lean").read_text())[1] for name in shared]):
         raise SystemExit("no contexts")
-    with ThreadPoolExecutor(JOBS) as pool:
+    with ThreadPoolExecutor(limited(JOBS)) as pool:
         broken = [pool.submit(run, *p) for p in [*table_pieces(), *solved_pieces()]] if car else []
         todo = {w.module: [pool.submit(run, *p) for p in pieces(w)] for w in chosen}
         good = [w for w in chosen if all(f.result()[1] for f in todo[w.module])]

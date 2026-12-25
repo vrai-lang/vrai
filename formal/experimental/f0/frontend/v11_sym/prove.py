@@ -9,8 +9,8 @@ result is a `SourceStatementV11.Claim`, a `StepStatementV11.Claim` for a row wit
 Without names, every model of targets.tsv runs, one after the other. A name may also be in open.tsv, which
 lists the models that are not proved.
 
-JOBS is the number of processes for the pieces of one model, of which only as many run Lean at once as fit in
-the memory of the machine at the cap (slots.py). With SAMPLE=n only n pieces of each run are
+Four pieces of one model are checked at once, or JOBS if that is lower (../worker_limit.py). Only as many run Lean at once as
+fit in the memory of the machine at the cap (slots.py). With SAMPLE=n only n pieces of each run are
 checked, the time of the rest is projected, and nothing is proved.
 
 A piece with a receipt is not proved again (`receipts.py`, which also says what RECEIPTS=lane and off mean). The audit always runs. `cpu_s` and `peak_mb` are what the proof cost when each piece was checked, by this run
@@ -36,6 +36,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE))
 import slots  # noqa: E402
 from receipts import CacheError, Plan, Receipts, asked_trust, cache_build, take  # noqa: E402
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 
 FRONTEND = HERE.parent
 ROOT = HERE.parents[4]
@@ -45,7 +47,7 @@ PINS = {r["entry"]: r for r in v11["table"](FRONTEND.parent / "census/files.tsv"
 MEMORY = slots.MEMORY  # MB for each process that checks a proof
 SECONDS = 1800  # wall time for one process
 SAMPLE = int(os.environ.get("SAMPLE", "0"))  # check only this many pieces of each run, and project the time
-JOBS = int(os.environ.get("JOBS", "4"))  # processes for the pieces of one model
+JOBS = 4  # processes for the pieces of one model, or fewer if the environment has a lower JOBS
 # Neighbours share a process up to this weight, in nodes of the certificate. 1,000 nodes cost at most about 2.6 CPU s
 # on the targets and a process 0.6. It is a constant, because another cut makes other modules and so other receipts.
 GROUP = 9000
@@ -282,7 +284,7 @@ class Model:
         chosen, before = modules, self.cpu
         if SAMPLE and len(modules) > SAMPLE:
             chosen = [modules[(2 * i + 1) * len(modules) // (2 * SAMPLE)] for i in range(SAMPLE)]
-        with ThreadPoolExecutor(JOBS) as pool:
+        with ThreadPoolExecutor(limited(JOBS)) as pool:
             for made in pool.map(lambda x: self.group(*x), chosen):
                 self.modules += made
         if chosen:

@@ -30,6 +30,8 @@ HERE = Path(__file__).resolve().parent
 LANE = HERE.parent.parent
 sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT  # noqa: E402
+sys.path.append(str(HERE.parents[2]))
+from worker_limit import limited  # noqa: E402
 
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
 SPOCK = Path(sys.argv[5]).resolve() if len(sys.argv) > 5 else None
@@ -291,7 +293,7 @@ def models() -> list[Row]:
         export(d, name, f"{name}.json")
         says = engine(d, name, model)
         wide.append((f"engine: {name}::{model}", "ok" if says == "checked" else "FAILED", says))
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         return wide + [row for rows in pool.map(run, [*MODELS.items(), *TARGETS.items()]) for row in rows]
 
 
@@ -512,7 +514,7 @@ def main() -> None:
     OUT.mkdir()
     (OUT / "Run.lean").write_text("import V11AssumeSearch\ndef main := F0.V11.Search.mainA\n")
     rows = models()
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         proved = [*(pool.submit(theorems, *m) for m in MODULES), pool.submit(soundness), pool.submit(statement)]
         sources = [*(pool.submit(changed, s) for s in SOURCES), *(pool.submit(past, s) for s in PAST)]
         rows += [row for f in sources + proved for row in f.result()]

@@ -28,6 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parent))
+from worker_limit import limited  # noqa: E402
 prove = runpy.run_path(str(HERE / "prove.py"))
 v11 = prove["v11"]
 LIMIT = 5000  # states of a small model
@@ -279,7 +281,7 @@ def main() -> None:
     rows = {prove["named"](r): r for r in v11["table"](HERE / "targets.tsv")}
     chosen = [i for i, m in enumerate(MUTANTS) if m[0] in wanted]
     need(wanted == {MUTANTS[i][0] for i in chosen}, "a target without mutants")
-    with ThreadPoolExecutor(4) as pool:
+    with ThreadPoolExecutor(limited(4)) as pool:
         certs = dict(zip(sorted(wanted), pool.map(lambda x: certificate(paths, rows[x]), sorted(wanted))))
         jobs = [pool.submit(mutant, paths, rows[MUTANTS[i][0]], certs[MUTANTS[i][0]], i) for i in chosen]
         if "readers_writers::three" in wanted:
