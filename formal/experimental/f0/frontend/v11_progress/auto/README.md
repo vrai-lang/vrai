@@ -31,6 +31,21 @@ the predicates, and the two certificates did not agree. The second run has that 
 |---|---|---|---|
 | [first](https://github.com/vrai-lang/vrai/actions/runs/51761479111) | `c1bfc140a99439ee` | **1** of 7 that could be won | |
 | [second](https://github.com/vrai-lang/vrai/actions/runs/51763672138) | `a8b5f10bbc3c12df` | 1 of 7 | the fault of the driver. No rule and no number |
+| [third](https://github.com/vrai-lang/vrai/actions/runs/51766092966) | `9a1225230f17c64e` | 1 of 14 | step properties have a route, which adds 7 requests. No rule and no number |
+
+### First look at the 7 with step properties: 0 of 7
+
+They ran for the first time in the third run (`65fbc9b38`), with the rules of the first. All stop at safety, so no rank was looked for.
+
+| Requests | Result | Invariant | Region, rank, helper | Why it stayed open |
+|---|---|---|---|---|
+| `coffee_can` (3) | open | missing | not looked for | safety: the source declares no invariant. From 100 black and 2 white beans, more than `init` allows, a step gives 101 black ones |
+| `ddmin` (4) | open | missing | not looked for | safety: 120 CPU s used up. This does not say whether the declared invariants are enough |
+
+### Known fault: a rule that never fired
+
+`terms.py` says that `f: self.f | e` suggests how many elements are not in `self.f`. It looks for an operator `BitOr`, and the syntax tree calls it
+`Union`, so the rule gave no guess in any of these runs. It is not repaired yet, so that the runs above have the same rules.
 
 ## The policy
 
@@ -59,7 +74,9 @@ These run in `..`. Hosted they are the suites `progress_auto`, which measures an
 
 ## Next
 
-- Safety stops 5 of the 8 before a rank is looked for. The invariants of `v11_sym/auto` can come in here, but a domain that the writer cannot
+- Safety stops 12 of the 15 before a rank is looked for. The invariants of `v11_sym/auto` can come in here, but a domain that the writer cannot
   follow and a time limit are not repaired by an invariant.
-- `cat` and `reachable` have a certificate for their invariant, and no guess falls on all of it. They need more quantities in one rank,
-  or a region that is smaller than the invariant. This run does not tell which.
+- `cat` and `reachable` lack a rank and not a smaller region. Every guess fails on a step from a state that is itself a start and not at the
+  goal, and the region has to hold each of those. For `reachable::mc` it is the one start, in all 71 guesses: marking the root marks one node
+  and adds one to visit. In `cat` every state is a start.
+- `coffee_can` needs what `init` requires, said of the state. The proposer of `v11_sym/auto` suggests that.
