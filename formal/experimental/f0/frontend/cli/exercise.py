@@ -539,8 +539,12 @@ class Exercise:
                             ("skipped report", report["trace"][:1] + report["trace"][2:])]:
             assert hinted(name, dict(report, trace=trace), "two_procs", "unverified")["reason"].startswith(
                 "hint rejected: ")
-        assert hinted("behind", dict(safe, model="conserved_escrow"), "conserved_escrow", "unverified",
-                      ESCROW)["reason"].startswith("engine refused: ")
+        # No hint stands in for the engine: the build leaves action match guards out.
+        self.place("hint-guarded.spock", GUARDED)
+        path = self.home / "behind.json"
+        path.write_text(json.dumps(dict(safe, model="counter")))
+        refused = self.run("hint-guarded.spock", "counter", "unverified", HINT, str(path), cwd=self.home)
+        assert refused["reason"].startswith("engine refused: "), refused
 
     def engine_traces(self) -> None:
         """The engine's trace is only a proposal. Lean replays it, or searches as if it had none."""
