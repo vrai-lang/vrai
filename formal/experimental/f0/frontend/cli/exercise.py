@@ -2,6 +2,7 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -837,14 +838,31 @@ run_cmd do
                         todo.append(pid)
             return found
 
+        def own(pid: int) -> int:
+            """The bytes of a process that no file has, read here again so that the binary's figure is not the judge of itself."""
+            if sys.platform == "darwin":
+                info = (ctypes.c_uint64 * 64)()
+                done = ctypes.CDLL(None).proc_pid_rusage(pid, 2, info)
+                return 0 if done else info[9]
+            try:
+                status = Path(f"/proc/{pid}/status").read_text()
+            except OSError:
+                return 0
+            return sum(int(size) << 10 for size in re.findall(r"^(?:RssAnon|RssShmem|VmSwap):\s*(\d+) kB$", status, re.M))
+
+        sizes: list[tuple[float, int, int]] = []
+
         def watched(*args: str, end: signal.Signals | None = None) -> tuple[int, bytes, float, set[str]]:
-            """The exit code, the output, the time, and what the run started. `end` goes to the binary once Lean runs."""
+            """The exit code, the output, the time, and what the run started. `end` goes to the binary once Lean runs. `sizes`
+            gets the memory of the run at each look, and what the binary and check.py have of it."""
             begun, seen, names = perf_counter(), {}, set()
+            sizes.clear()
             process = subprocess.Popen([self.binary, "check", CAPPED, "--model", "at_cap", "--experimental-source-certificate",
                                         *args], cwd=ROOT, env=dict(os.environ, TMPDIR=str(tmp)), stdout=subprocess.PIPE)
             while process.poll() is None:
                 now = below(process.pid)
                 seen |= now
+                sizes.append((perf_counter(), sum(map(own, [process.pid, *now])), sum(map(own, [process.pid, *list(now)[:1]]))))
                 if now:
                     said = subprocess.run(["ps", "-o", "comm=", "-p", ",".join(map(str, now))], capture_output=True, text=True)
                     names |= {Path(line.strip()).name for line in said.stdout.splitlines()}
@@ -873,9 +891,20 @@ run_cmd do
         assert self.run(CAPPED, "at_cap", "verified-full")["engine"] == "finite"
         whole = perf_counter() - whole
         assert whole > 4, whole
+        # The binary looks twice a second, so what counts is the memory that the run holds for longer than that. With 2 GB it
+        # starts one Lean process at a time, as it does with less.
+        code, out, _, _ = watched(MEMORY, "2G")
+        assert code == 0 and json.loads(out)["result"]["status"] == "verified-full", out
+        held = max(min(size for at, size, _ in sizes if since <= at <= since + 1.2)
+                   for since, *_ in sizes if since + 1.2 <= sizes[-1][0]) >> 20
+        alone = max(size for *_, size in sizes) >> 20
+        print(f"the run holds {held} MB for more than a second, and at most {alone} MB without the processes of check.py", flush=True)
+        # Only a run whose Lean processes count can reach a limit between the two.
+        between = (held + alone) // 2
+        assert 64 < alone + 32 < between, (held, alone)
         reached = set()
         for args, why in [*(((SECONDS, str(n)), f"{n} seconds ({SECONDS}") for n in sorted({1, 2, int(whole / 2)})),
-                          ((MEMORY, "64M"), f"64 MB of memory ({MEMORY}"), ((MEMORY, "400M"), f"400 MB of memory ({MEMORY}")]:
+                          ((MEMORY, "64M"), f"64 MB of memory ({MEMORY}"), ((MEMORY, f"{between}M"), f"{between} MB of memory ({MEMORY}")]:
             code, out, took, names = watched(*args)
             assert code == 15 and json.loads(out)["result"] == dict(
                 status="unverified", scope=None, reason=f"not proven: the run reached its limit of {why} raises it)"), (args, out)
