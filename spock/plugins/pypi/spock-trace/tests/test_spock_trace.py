@@ -16,14 +16,18 @@ import pytest
 
 import spock_trace
 from spock_trace import (
+    TOOK,
     CoverageTracker,
     DriveContext,
+    Recorder,
+    Refused,
     SpockConformanceError,
     SpockProtocolError,
     Trace,
     TraceEvent,
     assert_conforms,
     check_trace,
+    drive,
     drive_object,
     drive_stdio,
     emit_init,
@@ -222,7 +226,7 @@ def test_sanitize_state_drops_non_json_and_handles_cycles() -> None:
         }
     )
     assert cleaned["snap"] == {"mode": "ready", "level": 3, "when": "2026-01-02", "path": "/tmp/a"}
-    assert "nan" not in cleaned
+    assert cleaned["nan"] == "NaN"
     assert "fn" not in cleaned
     assert "exc" not in cleaned
     assert cleaned["cyclic"] == {"ok": 1}
@@ -430,3 +434,44 @@ def test_drive_stdio_and_drive_object() -> None:
         {"state": {"n": 0}},
         {"state": {"n": 5}},
     ]
+
+
+@pytest.mark.parametrize("free", [float("nan"), float("inf"), float("-inf")])
+def test_a_recorded_non_finite_field_fails_the_check(free: float) -> None:
+    rec = Recorder()
+    rec.init({"free": 2, "held": 0})
+    rec.step("reserve", {"free": free, "held": 1})
+    rec.step("cancel", {"free": 2, "held": 0})
+    with pytest.raises(SpockProtocolError, match="free"):
+        rec.assert_conforms(SPEC, model="conserved")
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_a_driven_system_with_a_non_finite_field_fails_the_check(bad: float) -> None:
+    class BrokenLedger:
+        """`free` turns into `bad` on the first reservation and stays there."""
+
+        def __init__(self) -> None:
+            self.free, self.held = 2, 0
+
+        def apply(self, action, args):
+            if action == "State::reserve":
+                if self.held == 2:
+                    return Refused("no free stock")
+                self.free, self.held = bad, self.held + 1
+            elif action == "State::cancel":
+                if self.held == 0:
+                    return Refused("nothing held")
+                self.held -= 1
+            return TOOK
+
+        def observe(self):
+            return {"free": self.free, "held": self.held}
+
+    with pytest.raises(SpockConformanceError, match="state.free: expected a value of Int"):
+        drive(SPEC, BrokenLedger, model="conserved", seeds=range(5))
+
+
+def test_sanitizer_keeps_non_finite_floats_and_the_length_of_lists() -> None:
+    state = {"x": float("nan"), "xs": [1.0, float("inf"), float("-inf")]}
+    assert sanitize_state(state) == {"x": "NaN", "xs": [1.0, "Infinity", "-Infinity"]}
