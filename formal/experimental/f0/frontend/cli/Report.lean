@@ -1159,6 +1159,15 @@ elab "holdingAt% " i:num : term => do
     | _, _, _ => throwError "no property holds"
   let some k := ks[i.getNat]? | throwError "no such property"
   return toExpr k
+/-- What is judged of that property. -/
+elab "askedOf% " i:num : term => do
+  let ks ← match ← judged, ← recalling with
+    | some ⟨_, .holds ks⟩, _ | _, some ⟨_, _, .holds ks _⟩ => pure ks
+    | _, _ => throwError "no property holds"
+  let some k := ks[i.getNat]? | throwError "no such property"
+  let c ← readable "properties" (F0.V11.readT (← input) (← model))
+  let some j := c.at_ k | throwError "a property that is not judged"
+  return toExpr j
 /-- `recallingOf% t`: the properties of the past and the deadlines, beside what `t` says of the older ones. -/
 elab "recallingOf% " t:term : term => do
   let c ← readable "the past" (F0.V11.readP (← input) (← model))
