@@ -21,7 +21,13 @@ name = "spock"
 path = "src/main.rs"
 
 [features]
-experimental-source-certificate = ["spock_engine/experimental-state-set", "spock_types/experimental-source-certificate"]
+# The experimental checker reads one language profile for all requests. Its ghost carriers admit `#field` state
+# fields, and with them the `covers` setting, which is refused until it is checked (`experimental-history-goals`).
+experimental-source-certificate = [
+    "spock_engine/experimental-state-set",
+    "spock_types/experimental-source-certificate",
+    "spock_types/experimental-ghost-carriers",
+]
 # Functions with type parameters. The source certificate has a meaning for them, and no other experiment needs them.
 experimental-generic-functions = ["spock_types/experimental-generic-functions"]
 experimental-struct-lets = ["spock_types/experimental-struct-lets"]
