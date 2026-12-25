@@ -74,8 +74,15 @@ jobs:
             ':(exclude)spock/crates/spock_oracle' \
             ':(exclude)spock/crates/tear_spock' \
             spock/.cargo \
+            ':(glob).cargo/config*' \
             ':(glob)spock/Cargo.*' \
-            ':(glob)spock/rust-toolchain*'; then
+            ':(glob)spock/rust-toolchain*' \
+            ci/experimental/f0029 \
+            spock/specs/lost_update.spock \
+            spock/specs/tcommit.spock \
+            spock/specs/two_phase_handshake.spock \
+          && git diff --quiet --no-ext-diff --no-textconv --no-renames --ignore-submodules=none "$BASE" "$SOURCE" -- \
+            ':(glob)spock/crates/*/Cargo.toml'; then
             echo 'strict=false' >> "$GITHUB_OUTPUT"
           else
             test "$?" -eq 1

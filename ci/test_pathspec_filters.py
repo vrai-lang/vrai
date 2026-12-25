@@ -2,11 +2,15 @@
 
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 import unittest
 
+from filters_check import covered, lake_deps
 from test_workflow_env import workflows
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def step_script(workflow_path: str, job_name: str, step_id: str) -> str:
@@ -128,7 +132,7 @@ class PathspecFilters(unittest.TestCase):
             ("spock/Cargo.toml",
              {"invocation-cover": "true", "spock-perf": "true", "strict": "true", "b3": "false"}),
             ("spock/crates/spock_wasm/Cargo.toml",
-             {"invocation-cover": "true", "spock-perf": "false", "strict": "false", "b3": "false"}),
+             {"invocation-cover": "true", "spock-perf": "false", "strict": "true", "b3": "false"}),
             ("spock.toml",
              {"invocation-cover": "true", "spock-perf": "true", "strict": "false", "b3": "false"}),
             ("spock/crates/spock/src/certified_strict.rs",
@@ -137,6 +141,63 @@ class PathspecFilters(unittest.TestCase):
         for path, expected in cases:
             with self.subTest(path=path):
                 self.assertEqual(self.eval_single_file(path, "pull_request"), expected)
+
+    def strict_decisions(self, paths: list[str]) -> dict[str, str]:
+        """Strict acceptance's answer to a push that changes each path alone."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q")
+            git(repo, "commit", "-qm", "base", "--allow-empty")
+            decisions = {}
+            for path in paths:
+                base = git(repo, "rev-parse", "HEAD")
+                target = repo / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("changed\n")
+                git(repo, "add", "-f", path)
+                git(repo, "commit", "-qm", path)
+                head = git(repo, "rev-parse", "HEAD")
+                decisions[path] = run_filter(repo, self.strict_script, base, head, "push")["strict"]
+            return decisions
+
+    def test_what_the_cold_strict_build_opens_triggers_it(self):
+        f0029 = ROOT / "ci/experimental/f0029"
+        pinned = {line.split()[1] for name in ("sources.sha256", "anchor.sha256")
+                  for line in (f0029 / name).read_text().splitlines()}
+        readiness = runpy.run_path(str(ROOT / "formal/experimental/f0029/rust_search_readiness.py"))
+        refusals = runpy.run_path(str(ROOT / "formal/experimental/deadlock/refusals.py"))
+        staged = [case[0] for case in readiness["MODELS"].values()]
+        staged += [readiness["SOURCE"], refusals["HANDSHAKE"], refusals["HALT"]]
+        inputs = pinned | {str(path.relative_to(ROOT)) for path in staged}
+        inputs |= {str(path.relative_to(ROOT)) for path in ROOT.glob("spock/crates/*/Cargo.toml")}
+        inputs |= {"ci/experimental/f0029/sources.sha256", "ci/experimental/f0029/anchor.sha256",
+                   "ci/experimental/f0029/anchor.py", "ci/experimental/f0029/gate.py",
+                   ".cargo/config.toml"}
+        # Pathspecs under formal/ name directories, so one pinned file per directory is enough.
+        samples = {str(Path(path).parent) if path.startswith("formal/") else path: path
+                   for path in sorted(inputs)}
+        inputs = set(samples.values())
+        missed = [path for path, run in self.strict_decisions(sorted(inputs)).items() if run != "true"]
+        self.assertEqual(missed, [])
+
+    def test_specs_the_shards_read_from_a_frozen_revision_do_not_trigger_strict(self):
+        paths = ["spock/specs/paxos.spock", "spock/examples/order_pipeline.spock", "spock.toml"]
+        self.assertEqual(self.strict_decisions(paths), dict.fromkeys(paths, "false"))
+
+
+class VerdictsPushPaths(unittest.TestCase):
+    """The full verdicts run is not a gate: only these paths start it on main."""
+
+    def test_the_paths_cover_what_the_job_builds(self):
+        workflow = workflows()[".github/workflows/verdicts.yml"]
+        paths = workflow.get("on", workflow.get("true"))["push"]["paths"]
+        packages = set()
+        lake_deps("Pipeline", packages)
+        needed = {f"formal/{package}/" for package in packages}
+        needed |= {step["uses"].removeprefix("./") + "/" for step in workflow["jobs"]["verdicts"]["steps"]
+                   if str(step.get("uses", "")).startswith("./")}
+        needed |= {"spock/Cargo.toml", "spock/Cargo.lock", "spock/rust-toolchain.toml"}
+        self.assertEqual(sorted(path for path in needed if not covered(path, paths)), [])
 
 
 if __name__ == "__main__":

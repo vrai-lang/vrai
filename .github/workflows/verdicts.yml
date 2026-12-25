@@ -12,11 +12,13 @@ name: verdicts
 on:
   push:
     branches: [main]
-    paths: ["spock/crates/**", "spock/specs/**", "spock/examples/**", "spock/Cargo.lock",
+    paths: ["spock/crates/**", "spock/specs/**", "spock/examples/**",
+            "spock/Cargo.toml", "spock/Cargo.lock", "spock/rust-toolchain.toml",
             "formal/Pipeline/**", "formal/TypedTLA/**", "formal/Composed/**", "formal/SpockIR/**", "formal/Cert/**",
+            "formal/Surface/**",
             "ci/elabdiff.py", "ci/init_test.py", "ci/init/**", "ci/counts_spock.py",
             "ci/verdicts_allow.txt", "ci/refusals.py", "ci/elab_refused.txt",
-            ".github/workflows/verdicts.yml", ".github/actions/lean/**"]
+            ".github/workflows/verdicts.yml", ".github/actions/lean/**", ".github/actions/spock-bins/**"]
   workflow_dispatch:
   workflow_call:
     secrets:
