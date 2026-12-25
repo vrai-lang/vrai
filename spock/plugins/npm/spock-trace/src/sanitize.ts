@@ -11,17 +11,21 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 
 /**
  * Convert an arbitrary JS runtime value into a safe Spock JSON value, or {@link SKIP}
- * if it is a non-JSON runtime object (functions, symbols, undefined, NaN/Infinity,
- * Buffers/TypedArrays, circular references, or framework class instances such as
- * Sockets, Requests, or Docs).
+ * if it is a non-JSON runtime object (functions, symbols, undefined, Buffers/TypedArrays,
+ * circular references, or framework class instances such as Sockets, Requests, or Docs).
+ *
+ * A number is never dropped, because the checker reads a missing field as "not observed":
+ * `NaN`, `Infinity` and `-Infinity` become Spock's float strings, and large finite numbers
+ * are kept for the trace validation to reject.
  */
 export function sanitizeValue(value: unknown, seen: Set<object> = new Set()): unknown {
   if (value === null || typeof value === "boolean" || typeof value === "string") {
     return value;
   }
   if (typeof value === "number") {
-    if (!Number.isFinite(value)) return SKIP;
-    if (Number.isInteger(value) && !Number.isSafeInteger(value)) return SKIP;
+    if (Number.isNaN(value)) return "NaN";
+    if (value === Infinity) return "Infinity";
+    if (value === -Infinity) return "-Infinity";
     return value;
   }
   if (typeof value === "bigint") {
@@ -119,7 +123,7 @@ export function sanitizeValue(value: unknown, seen: Set<object> = new Set()): un
 
 /**
  * Sanitize an object into a clean plain {@link TraceState}, dropping non-JSON values
- * (undefined, functions, NaN/Infinity, Buffers, circular references, and nested class instances).
+ * (undefined, functions, Buffers, circular references, and nested class instances).
  */
 export function sanitizeState(value: unknown): TraceState {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
