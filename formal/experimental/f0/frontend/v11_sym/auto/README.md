@@ -36,12 +36,26 @@ evidence of generality and has to stand next to this one.
 3. **Strengthen.** The declared invariants alone. If they are not inductive, more candidates:
    - what `init` requires of its choices, said of the state (`guards.py`)
    - the predicates that the source has
+   - bounds for integers, from the numbers of the source (`bounds.py`, below)
    - linear laws of the sample (`laws.py`), and pairs of literals that exclude each other (`pairs.py`)
    - clauses from the counterexamples to induction, by the loop of [`../synthesis`](../synthesis/README.md)
 
    A candidate that a step does not keep is dropped.
 4. **Cover.** Step properties, refinements and rankings. The claim is the one that leaves out least.
 5. **Prove.** The kernel checks the certificate, and the audits decide.
+
+## The rule for bounds
+
+An `Int` is a checked 64-bit integer, so a step from a state that no run reaches can overflow, and a proof needs a bound. Take the
+integers of the state whose type gives no bound: each field, each entry of a map for all of its keys, and the sums of two or three
+fields. Take the numbers of the source: those that `init`, `next` and the invariants reach, the sizes of the finite types that are
+keys, the values at the starts, and the neighbours of all these, because a guard may be strict. For each integer, alone and while
+a listed control field has a certain value, offer the number that is the closest on each side and that no state of the sample
+contradicts. If a step loses a bound, the next number is offered, and after a few of them none.
+
+No bound is assumed. It is an invariant like any other, and overflow stays a possible outcome in the claim. Three controls hold it to
+that: an integer that grows without end stays open, one that overflows after three steps is refuted, and the kernel refuses the
+certificate of the guarded model for the one without its guard.
 
 ## Rules it keeps
 
@@ -72,7 +86,9 @@ receipt = propose.attempt(request, paths, name)    # `name` is only a directory 
 | `violation` | The kernel replayed a run that breaks the model |
 | `open` | Nothing is known. `kind` and `detail` say why, and `first_failed` and `last_failed` what the writer could not close |
 
-A caller must read `scope` too: `safe` with a projected scope is no Full result. `discovery_cpu_s`, `replay_cpu_s` and
+A caller must read `scope` too: `safe` with a projected scope is no Full result. `sample_all` says whether the sample had every
+state that a run reaches. `origins` says how many invariants of the proof the source declares, and how many came from the init
+rule, the bounds rule, the sample or the search. `discovery_cpu_s`, `replay_cpu_s` and
 `audit_cpu_s` are apart.
 
 ## Commands
@@ -90,5 +106,6 @@ requests, one job for each. PATH is from the root of the repository. An open req
 
 `controls.py` checks that a proposal cannot read the repository; that names, places, layout and comments change nothing; that a
 shortcut for one name would show; that a broken step property or refinement is left out of the claim; and that weak, foreign and
-overclaimed proposals prove nothing. `settles` proves the models of `development/` and finds the violations of its broken ones.
+overclaimed proposals prove nothing. `kernel` hands the certificate of one model to the kernel for a broken one, without the writer.
+`partial` proves models from a sample of 40 states that is known not to have all of them. `settles` proves the models of `development/` and finds the violations of its broken ones.
 These were written for this lane, so that they settle is no evidence of coverage.

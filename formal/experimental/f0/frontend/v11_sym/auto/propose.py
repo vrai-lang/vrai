@@ -10,7 +10,8 @@ their graphs.
 1. **Read.** What the claim can cover, and the shape of the state (`Request.lean`). A sample of reachable states.
 2. **Split.** One or two ways to split the state, by its shape (`policy.splits`).
 3. **Strengthen.** The declared invariants alone. If they are not inductive, also the predicates that the source has and the linear
-   laws of the sample and bounds from the numbers of the source, without those that a step loses. What is still missing comes from the counterexamples to induction, by the
+   laws of the sample and bounds from the numbers of the source, without those that a step loses. What is still missing comes
+   from the counterexamples to induction, by the
    loop of `../synthesis`.
 4. **Cover.** Step properties and refinements, both or one or none, and every ranking. The claim is the one that leaves out least.
 5. **Prove.** `../prove.py` or `../../v11_rank/rank.py` has the kernel check it, and the audits decide.
@@ -53,8 +54,9 @@ ORIGINS = {"source": "predicate of the source", "guard": "init rule", "bound": "
            "pair": "pair of the sample", "cti": "search"}
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
-FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "pinned", "sample", "sample_all", "sample_cut", "rounds", "invariants", "origins", "discovery_cpu_s",
-          "replay_cpu_s", "audit_cpu_s", "peak_mb", "graph", "policy", "first_failed", "last_failed", "detail")
+FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "pinned", "sample", "sample_all", "sample_cut", "rounds",
+          "invariants", "origins",
+          "discovery_cpu_s", "replay_cpu_s", "audit_cpu_s", "peak_mb", "graph", "policy", "first_failed", "last_failed", "detail")
 _proposing = threading.local()
 
 
@@ -627,7 +629,8 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
     """One request, from its graph to a receipt. `name` is only the directory."""
     out = paths["out"] / name
     out.mkdir(parents=True)
-    receipt: dict[str, Any] = dict(model=name, graph=request.digest[:16], policy=DIGEST[:16], kind="-", detail="-")
+    receipt: dict[str, Any] = dict(model=name, graph=request.digest[:16], kind="-", detail="-",
+                                   policy=DIGEST[:16] if policy == POLICY else "changed")
     auto, proposal = None, None
     _proposing.out = str(out) + os.sep
     try:
@@ -656,7 +659,8 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         receipt.update(first_failed=auto.lost[0] if auto.lost else "-", last_failed=auto.lost[-1] if auto.lost else "-")
         receipt.update(pinned="yes" if any(x.startswith("pin=") for x in auto.options) else "no",
                        sample=len(auto.sample.states) if hasattr(auto, "sample") else 0,
-                       sample_all="yes" if auto.closed else "no", sample_cut="yes" if auto.cut else "no", rounds=auto.round, discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
+                       sample_all="yes" if auto.closed else "no", sample_cut="yes" if auto.cut else "no",
+                       rounds=auto.round, discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
         (out / "strategy.json").write_text(json.dumps(proposal.strategy if proposal else dict(policy=DIGEST, trail=auto.trail)))
     if proposal is not None and prove_it:
         record, costs = final(request, proposal, paths, out / "proof", policy)

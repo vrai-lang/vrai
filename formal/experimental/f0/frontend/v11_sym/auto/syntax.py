@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
-from language import BOOL, MAP, RANGE, SEQ, SET, Cube, Language, Literal, Seen, Type, Unsupported  # noqa: E402
+from language import BOOL, DATA, MAP, RANGE, SEQ, SET, Cube, Language, Literal, Seen, Type, Unsupported  # noqa: E402
 
 Node = dict[str, Any]
 FAR = 1 << 28
@@ -109,6 +109,13 @@ class Syntax:
                          "ty_args": [], "type_params": []}}
 
 
+def within(n: int) -> int:
+    """An `Int` has 64 bits. A source with a greater number in it does not load."""
+    if not -(1 << 63) <= n < 1 << 63:
+        raise Unsupported(f"{n} is no Int")
+    return n
+
+
 def taken(graph: Node) -> set[str]:
     """Every name in the graph, so that ours are new."""
     found: set[str] = set()
@@ -184,6 +191,15 @@ class Written(Language):
             raise Unsupported(f"{name} is not imported")
         return f"{self.units[unit]}::{x}"
 
+    def constant(self, v: Any, t: Type, names: dict[tuple[Type, Any], str]) -> str:
+        """As in the base, and also a constructor whose arguments have names."""
+        if (t, v) not in names and t[0] == DATA and self.decls[t[1]]["kind"] == "variant":
+            d = self.decls[t[1]]
+            args = [(n, self.constant(x, self.typed(u), names)) for x, (n, u) in zip(v[2:], d["args"][v[1]], strict=True)]
+            if any(n for n, _ in args):
+                return f"{self.path(d['name'])}::{d['labels'][v[1]].rpartition('#')[2]} {{ {', '.join(f'{n}: {x}' for n, x in args)} }}"
+        return super().constant(v, t, names)
+
     def keys(self, t: Type) -> None:
         """An element of a set is as good as a key: what holds of one mostly holds of all."""
         super().keys(t)
@@ -248,7 +264,7 @@ class Written(Language):
         return False
 
     def clause(self, cube: Cube) -> str:
-        said = super().clause(cube)  # this also refuses what neither form can say
+        said = super().clause(cube)  # this also refuses what neither form can say, and `tree` a number that is none
         if said not in self.trees:
             self.trees[said] = self.tree(cube)
         return said
@@ -266,7 +282,7 @@ class Written(Language):
             case 1:
                 return s.boolean(v[1])
             case 2 | 3 | 4:
-                return s.integer(v)
+                return s.integer(within(v))
             case 11:
                 return s.name("None") if v[1] == 0 else s.call("Some", [self.value(v[2], self.typed(t[1]), names)])
             case 13:
@@ -274,8 +290,11 @@ class Written(Language):
             case 10:
                 d = self.decls[t[1]]
                 name = f"{self.path(d['name'])}::{d['labels'][v[1]].rpartition('#')[2]}"
-                args = [self.value(x, self.typed(u), names) for x, (_, u) in zip(v[2:], d["args"][v[1]], strict=True)]
-                return s.call(name, args) if args else s.name(name)
+                args = [(n, self.value(x, self.typed(u), names)) for x, (n, u) in zip(v[2:], d["args"][v[1]], strict=True)]
+                if any(n for n, _ in args):
+                    return s.expr({"Struct": {"base": None, "fields": [[s.ident(n), e] for n, e in args], "path": s.path(name),
+                                              "type_args": []}})
+                return s.call(name, [e for _, e in args]) if args else s.name(name)
         raise Unsupported(f"type {t}")
 
     def place_(self, o: Seen, names: dict[Any, str]) -> Node:
@@ -294,8 +313,8 @@ class Written(Language):
         s, t, e = self.syntax, x.seen.type, self.seen(x.seen, names)
         if not isinstance(x.allowed, frozenset):
             lo, hi = x.allowed
-            parts = [s.two("Ge", e, s.integer(lo))] if lo is not None else []
-            parts += [s.two("Le", e, s.integer(hi))] if hi is not None else []
+            parts = [s.two("Ge", e, s.integer(within(lo)))] if lo is not None else []
+            parts += [s.two("Le", e, s.integer(within(hi)))] if hi is not None else []
             return s.join("And", parts)
         if t[0] == BOOL:
             return e if ("b", True) in x.allowed else s.no(e)

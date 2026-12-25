@@ -2,11 +2,13 @@
 
     python3 -B controls.py BUILD OUT LEAN DUMP NATIVE [NAME ...]
 
-The models are those of `development/`, which were written for this lane. No model of the corpus is read.
+The models are those of `development/`, which were written for this lane. Only `partial` reads one of the corpus, for its size.
 """
 import json
 import re
+import shutil
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 from unittest import mock
@@ -21,7 +23,12 @@ MODELS = HERE / "development"
 WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
         "bulletin::three": ("safe", "full"), "kiln::tall": ("safe", "full"), "semaphore::eight": ("safe", "full"),
         "courier::four": ("safe", "full"), "committee::six": ("safe", "full"), "replica::five": ("safe", "full"),
-        "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-")}
+        "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-"),
+        "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
+        "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
+        "library::two": ("safe", "full"), "library::twice": ("violation", "-")}
+# A sample that is far too small to have every state.
+SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
 
 
@@ -162,7 +169,44 @@ def forged(b: Bench) -> None:
     need(record["outcome"] == "open", f"called full it proves nothing: {record['detail'][:120]}")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, broken, forged, settles)}
+def partial(b: Bench) -> None:
+    """A proof does not need a sample that has every state. These get at most 40 and some that the search learns."""
+    corpus = Path(propose.REPOSITORY) / "spock/specs"
+    for file, model in ((MODELS / "brewery.spock", "small"), (MODELS / "library.spock", "two"), (corpus / "bakery.spock", "two_procs")):
+        r = attempt(Request(graph_of(b.paths["dump"], file), model), b.paths, f"{file.stem}_{model}", policy=SMALL)
+        need((r["outcome"], r.get("scope"), r["sample_all"]) == ("safe", "full", "no"),
+             f"{file.stem}::{model}: {r['outcome']} from {r['sample']} states, all of them: {r['sample_all']} ({r.get('origins')}, {r['detail'][:80]})")
+
+
+def kernel(b: Bench) -> None:
+    """The honest certificate of one model, for a broken one. The writer would refuse, so here it does not run."""
+    plain = propose.prover
+    for file, good, bad in (("odometer", "capped", "endless"), ("lease", "six", "careless")):
+        graph = graph_of(b.paths["dump"], MODELS / f"{file}.spock")
+        need(attempt(Request(graph, good), b.paths, f"{file}_{good}")["outcome"] == "safe", f"{file}::{good} has a proof")
+        made = b.paths["out"] / f"{file}_{good}"
+        proof = next((made / "proof").iterdir())
+
+        def prover(proposal: Proposal, request: Request, proof: Path = proof) -> type:
+            class Copied(plain(proposal, request)):  # type: ignore[misc]
+                def hint(self) -> None:
+                    self.graph("graph.json")
+                    self.graph("hint")
+                    shutil.copy(proof / "cert.json", self.dir / "cert.json")
+                    row = next(x.split("\t") for x in (proof / "hint.log").read_text().splitlines() if x.startswith("cells\t"))
+                    self.record.update(zip(row[::2], row[1::2]), hint_s="0", cert_kb=0)
+            return Copied
+
+        honest = Proposal(**json.loads((made / "proposal.json").read_text()))
+        with mock.patch.object(propose, "prover", prover):
+            again, _ = final(Request(graph, good), honest, b.paths, b.paths["out"] / f"{file}_again")
+            wrong, _ = final(Request(graph, bad), Proposal(**{**honest.__dict__, "model": bad}), b.paths, b.paths["out"] / f"{file}_wrong")
+        need(again["outcome"] == "safe", f"{file}::{good}: a copied certificate still passes, so the copy is no reason to fail")
+        need(wrong["outcome"] == "open" and "(kernel)" in str(wrong["detail"]),
+             f"{file}::{bad}: the kernel refuses it: {str(wrong['detail'])[-160:]}")
+
+
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, broken, forged, kernel, partial, settles)}
 
 
 def main() -> None:
