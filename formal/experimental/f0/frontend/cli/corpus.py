@@ -16,6 +16,10 @@ from time import perf_counter_ns
 
 import check
 
+# Every check of a claim here is an assertion, also for a caller that loads this as a module.
+if not __debug__:
+    sys.exit("corpus checks require assertions")
+
 judge = runpy.run_path(str(check.HERE.parent / "v11/differential.py"))["judge"]
 
 ROOT = check.HERE.parents[4]
@@ -155,17 +159,33 @@ def temporal(want: dict, result: dict) -> dict:
     return dict(want, omitted=[entry for entry in want["omitted"] if entry[0] not in closed])
 
 
-def fairly_held(result: dict, entry: dict) -> bool:
-    """Whether the CLI shows that this request holds under its fairness. That takes a closure that the kernel replayed,
-    and `check.py` gives `fair` only for a claim that the audit passed."""
+def fair_evidence(result: dict) -> dict:
+    """The `fair` block of a result. It has to describe exactly the requests of the claim, in the types that the CLI
+    prints, and to answer the same request as its properties."""
     evidence = result.get("fair")
-    if result["engine"] != "finite" or not evidence or "lasso" in evidence:
+    assert isinstance(evidence, dict), ("no fair block", result)
+    request, owed = evidence.get("request"), evidence.get("requests")
+    assert isinstance(request, str) and re.fullmatch(r"[0-9a-f]{64}", request), ("no request digest", result)
+    assert "temporal" not in result or result["temporal"].get("request") == request, ("another request", result)
+    assert all(isinstance(evidence.get(name), list) for name in ("fairness", "vacant")), ("no fairness", result)
+    assert isinstance(owed, list) and all(isinstance(r, dict) and type(r.get("open")) is bool for r in owed), result
+    assert [(r.get("position"), r.get("index"), r["open"]) for r in owed] == [
+        (e["position"], e["index"], e["open"]) for e in result["refinements"]], ("not the requests of the claim", result)
+    return evidence
+
+
+def fairly_shown(result: dict, at: int) -> bool:
+    """Whether the CLI shows the verdict on the fair request at `at`. That takes a closure that the kernel replayed, and
+    `check.py` gives `fair` only for a claim that the audit passed. A clause that fails on a loop is another verdict."""
+    if result["engine"] != "finite" or "fair" not in result:
         return False
-    if not re.fullmatch(r"[0-9a-f]{64}", evidence["request"]):
+    evidence = fair_evidence(result)
+    owed = evidence["requests"][at]
+    standing = owed.get("standing")
+    if "lasso" in evidence or owed["open"] or not isinstance(standing, dict) or set(standing) != {"selected"}:
         return False
-    owed = [r for r in evidence["requests"] if (r["position"], r["index"]) == (entry["position"], entry["index"])]
-    return (len(owed) == 1 and not owed[0]["open"] and isinstance(owed[0]["standing"], dict)
-            and bool(owed[0]["standing"].get("selected")))
+    clauses = standing["selected"]
+    return isinstance(clauses, list) and bool(clauses) and all(isinstance(clause, dict) for clause in clauses)
 
 
 def judged(want: dict, result: dict) -> dict:
@@ -174,10 +194,14 @@ def judged(want: dict, result: dict) -> dict:
     entries, failed = result["refinements"], map_failure(result)
     assert [[e["position"], e["spec"], e["map"]] for e in entries] == want["pending"], (want, result)
     assert [e["index"] for e in entries] == list(range(len(entries))), result
-    for e in entries:
-        decided = (e["standing"] == "selected" or e["standing"] == "fair" and fairly_held(result, e)
-                   if result["status"] != "refuted" else
-                   failed is not None and failed[1] == dict(position=e["position"], index=e["index"]))
+    if "fair" in result:
+        fair_evidence(result)
+    for at, e in enumerate(entries):
+        if result["status"] != "refuted":
+            decided = e["standing"] == "selected" or e["standing"] == "fair" and fairly_shown(result, at)
+        else:
+            decided = failed is not None and failed[1] == dict(position=e["position"], index=e["index"])
+            decided = decided and (e["standing"] != "fair" or fairly_shown(result, at))
         assert e["open"] != decided and (e["standing"] in ("selected", "fair") or "unsupported" in e["standing"]), result
     pending = [[e["position"], e["spec"], e["map"]] for e in entries if e["open"]]
     omitted = [entry for entry in want["omitted"] if entry[0] != "refines" or pending]
@@ -201,8 +225,9 @@ def widened(want: dict, result: dict) -> dict:
         want = temporal(want, result)
     # `FairRefineStatementV11.covers`: the fairness is no omission once a fair request holds, every request and
     # property is decided, and no clause of it is without an instance.
-    if (any(e["standing"] == "fair" and not e["open"] for e in result.get("refinements", []))
-            and not want["pending"] and not result["fair"]["vacant"]
+    if (result["status"] != "refuted"
+            and any(e["standing"] == "fair" and not e["open"] for e in result.get("refinements", []))
+            and not want["pending"] and result["fair"]["vacant"] == []
             and all(name != "properties" for name, _ in want["omitted"])):
         want = dict(want, omitted=[entry for entry in want["omitted"] if entry[0] != "fairness"])
     full = "verified-full-constrained" if want["constraints"] else "verified-full"
@@ -496,8 +521,6 @@ def report() -> None:
 
 
 def main(mode: str, names: list[str]) -> None:
-    if not __debug__:
-        sys.exit("corpus checks require assertions")
     assert len(ALL) == 294 and len(EXPECTED) == 47 and EXPECTED.keys() <= ALL.keys() == COVERAGE.keys() == CURRENT.keys()
     os.environ.setdefault("ELAN_HOME", str(Path.home() / ".elan"))
     os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
