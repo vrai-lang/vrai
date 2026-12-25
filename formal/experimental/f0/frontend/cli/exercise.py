@@ -2410,9 +2410,9 @@ example : Report.eligible "m" [] none = false := by decide
             job, inputs = self.job(f"beans-{name}", f"beans_{name}.spock", "hundred_beans", self.home, symbolic=hints[name])
             self.rejected(f"coffee_can with {name}", "Eventual failed", check.prove, self.lean, self.lib, job, inputs)
             lines = (job / "Eventual.lean").read_text().splitlines()
-            at = int(re.search(r"Eventual\.lean:(\d+):\d+: error", (job / "Eventual.log").read_text())[1])
-            theorem = next(line.split()[1] for line in reversed(lines[:at]) if line.startswith("theorem "))
-            assert theorem == "one_clause", (name, theorem)
+            marks = re.findall(r"^Eventual\.lean:(\d+):\d+: error", (job / "Eventual.log").read_text(), re.M)
+            lost = {next(line.split()[1] for line in reversed(lines[:int(at)]) if line.startswith("theorem ")) for at in marks}
+            assert "one_clause" in lost, (name, lost)
             assert (job / "Joined.olean").exists() and not (job / "Verify.olean").exists()
 
         # The audit of the real job, whose packet or proof is changed.

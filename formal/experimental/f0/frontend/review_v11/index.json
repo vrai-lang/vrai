@@ -2,7 +2,7 @@
  "compiler": "leanprover/lean4:v4.37.0",
  "dispatch": {
   "cli/Release.lean": "ad4552c7e658edbf3d527b879e70f71476b8a12e24aff33ad955898a42231521",
-  "cli/Report.lean": "4825cfe8d3e91df62a91fbf9dcfc550bce9e57f8ff0f92ff0fbc2f2c22a65101",
+  "cli/Report.lean": "d0fa6656c87b599b9474aa8811a6659e8b50a1eb74a87d43b98d226f3496bf86",
   "cli/Select.lean": "0d286638039fea72a4d988f462ecec8ceaf29a7fbc5302011eac37c663ae50f0",
   "cli/SymReport.lean": "c45fc8d1cfe9cc20eb6573e4867152a39afda3bf3d63486e04b63e3ddc0478df",
   "cli/check.py": "a3c27cfd311f38a8a90ebea644b4ad0f11816a55f55f002d177b656bf31a5efa"
