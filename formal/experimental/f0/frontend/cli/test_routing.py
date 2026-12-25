@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -56,11 +57,46 @@ class Routing(unittest.TestCase):
         for finite in (said("verified-full"), said("verified-projected", "finite", "fairness"), said("refuted")):
             self.assertIs(self.route(said("unverified"), finite), finite)
 
+    def test_past_the_cap_the_declared_invariants_are_tried_only_if_the_proposer_proves_nothing(self) -> None:
+        large, declared = {"large": True}, said("verified-full", "induction")
+        self.assertIs(self.route(said("unverified"), declared, engine=large), declared)
+        self.assertEqual(self.asked, ["induction", "finite"])
+        for status in ("verified-full", "verified-full-constrained", "verified-projected"):
+            self.asked.clear()
+            proposed = said(status, "induction")
+            self.assertIs(self.route(proposed, declared, engine=large), proposed)
+            self.assertEqual(self.asked, ["induction"])
+
     def test_a_refusal_names_every_route_that_was_tried(self) -> None:
         finite, induction = said("unverified"), dict(said("unverified"), reason="no symbolic proof: language")
-        self.assertEqual(self.route(induction, finite),
-                         dict(finite, reason="resource limit; by induction: no symbolic proof: language"))
+        proposer = "; by the proposer: no symbolic proof: language"
+        self.assertEqual(self.route(induction, finite)["reason"], "resource limit (on the finite route)" + proposer)
+        self.assertEqual(self.route(induction, finite, engine={"large": True})["reason"],
+                         "resource limit (from the declared invariants)" + proposer)
+        limit = dict(finite, reason="limit: state count, without an attempt by induction: no rule")
+        self.assertEqual(self.route(induction, limit, engine={"large": True})["reason"],
+                         limit["reason"] + " (on the finite route)" + proposer)
         self.assertEqual(self.route(induction, finite, engine={"trace": []}), finite)
+
+    def test_a_route_that_raises_keeps_the_reason_of_the_other_and_stops_neither(self) -> None:
+        def raising(error: BaseException):
+            def route(*_: object) -> None:
+                raise error
+
+            return route
+
+        proposed = dict(said("unverified"), reason="no symbolic proof: language")
+        for error, why in [(self.check["Refusal"]("no limit of memory"), "no limit of memory"),
+                           (subprocess.TimeoutExpired("lean", 1), "resource timeout"), (MemoryError(), "resource limit: memory"),
+                           (OSError("gone"), "checker unavailable or malformed evidence")]:
+            with self.subTest(why=why):
+                self.check["check"].__globals__.update(compiler=lambda: Path("lean"), library=lambda lean: Path("lib"),
+                                                       induced=lambda *_: (proposed, False), searched=raising(error))
+                self.assertEqual(self.check["check"](REQUEST)["reason"],
+                                 f"{why} (on the finite route); by the proposer: no symbolic proof: language")
+                full = said("verified-full")
+                self.check["check"].__globals__.update(induced=raising(error), searched=lambda *_: full)
+                self.assertIs(self.check["check"](REQUEST), full)
 
     def test_the_stronger_claim_is_kept(self) -> None:
         full, narrow = said("verified-full"), said("verified-projected", "induction", "fairness", "properties")
@@ -115,9 +151,29 @@ class Proposer(unittest.TestCase):
                 self.assertTrue(result["reason"].startswith("no symbolic proof: "), result)
                 self.assertEqual(violated, how == "violation")
                 (line,) = [json.loads(x) for x in log.read_text().splitlines()]
-                self.assertEqual((line["route"], line["status"], line["statement"]), ("symbolic", "unverified", "-"))
+                self.assertEqual((line["route"], line["status"], line["statement"]), ("proposed", "unverified", "-"))
                 self.assertTrue(line["reason"].startswith("no symbolic proof: "), line["reason"])
                 self.assertIn("wall_s", line)
+
+
+class Imports(unittest.TestCase):
+    def test_what_the_proposer_loads_opens_no_file_later(self) -> None:
+        """It may open none while it proposes, so a helper that is loaded on its first use stops it."""
+        script = """if True:
+            import runpy, sys
+            prove = runpy.run_path(sys.argv[1])
+
+            def forbid(event: str, args: tuple) -> None:
+                if event == "open":
+                    raise SystemExit(f"opened {args[0]}")
+
+            sys.addaudithook(forbid)
+            print(prove["coverage"]("fairness@3,refines@4:a.spock#main:State::f"))
+        """
+        found = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(HERE.parent / "v11/prove.py")],
+                               capture_output=True, text=True)
+        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertTrue(found.stdout.startswith("(.projected [(\"fairness\", 3)]"), found.stdout)
 
 
 if __name__ == "__main__":

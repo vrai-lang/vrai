@@ -59,7 +59,9 @@ module Spock
         when Symbol
           value.to_s
         when Float
-          value.finite? ? value : UNSERIALIZABLE
+          # Never dropped: the checker reads a missing field as "not observed".
+          # to_s gives "NaN", "Infinity" or "-Infinity".
+          value.finite? ? value : value.to_s
         when Time
           value.utc.iso8601(6)
         when DateTime

@@ -262,6 +262,18 @@ struct Behavior {
 struct Receipt {
     request: String,
     statement: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    invariants: Option<Invariants>,
+}
+
+/// Whose invariants a proof by induction stands on.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Invariants {
+    /// Those that the automatic proposer found from the source.
+    Proposed,
+    /// Those that the model declares.
+    Declared,
 }
 
 /// A declaration of the source: the file, and its place there.

@@ -1099,7 +1099,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
 
         def compiled(name: str) -> None:
             # Only a proof by induction has no other bound on its pieces.
-            if spent and sum(spent) > (PROOF_SECONDS if inducing(inputs) else ATTEMPT_SECONDS):
+            if spent and sum(spent) > (PROOF_SECONDS if proposing(inputs) else ATTEMPT_SECONDS):
                 raise Refusal(OVERSPENT)
             seconds = compile_module(lean, lib, job, name)
             if spent:
@@ -1135,10 +1135,17 @@ def scope_at(job: Path) -> dict:
     return scope
 
 
-def inducing(inputs: dict[str, bytes]) -> bool:
-    """Whether this job is for a proof by induction. Only then may a claim list no state."""
+def proposing(inputs: dict[str, bytes]) -> bool:
+    """Whether this job is for a proposal of the proposer."""
     said = json.loads(inputs["engine.json"])
     return isinstance(said, dict) and "induction" in said
+
+
+def inducing(inputs: dict[str, bytes]) -> bool:
+    """Whether this job may end with a proof by induction: one for a proposal, or one for a model with more states than a
+    replay may hold. Only then may a claim list no state."""
+    said = json.loads(inputs["engine.json"])
+    return isinstance(said, dict) and ("induction" in said or "large" in said)
 
 
 def assumed(packet: dict, inputs: dict[str, bytes], scope: dict) -> dict:
@@ -1193,7 +1200,10 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         engine = "induction"
     else:
         raise Refusal("strategy mismatch")
-    result = dict(receipt=packet["receipt"], engine=engine, semantics=packet["semantics"], scope=scope)
+    receipt = packet["receipt"]
+    if engine == "induction":
+        receipt = dict(receipt, invariants="proposed" if proposing(inputs) else "declared")
+    result = dict(receipt=receipt, engine=engine, semantics=packet["semantics"], scope=scope)
     if packet["handlers"] is not None:
         # The effects that the source binds, each with the handler that stands for it.
         result["handlers"] = packet["handlers"]
@@ -1306,7 +1316,7 @@ def induced(lean: Path, lib: Path, request: dict, digest: str) -> tuple[dict, bo
         stages = {name: dict(processes=0, cpu_s=0.0, peak_mb=0.0) for name in ("proposal", "replay", "audit")}
         stages["proposal"] = dict(processes=1, cpu_s=round(cost["cpu_s"], 2), peak_mb=round(cost["peak_mb"]))
         said = f"no symbolic proof: {reason}"
-        logged(lambda: dict(model=request["model"], request=digest, route="symbolic", status="unverified",
+        logged(lambda: dict(model=request["model"], request=digest, route="proposed", status="unverified",
                             reason=said, statement="-", wall_s=round(monotonic() - begun, 1), **stages))
         return dict(status="unverified", reason=said, scope=None), outcome == "violation"
     # A job for a proposal hears nothing else of the engine, and leaves a symmetry out.
@@ -1337,21 +1347,50 @@ def stronger(induction: dict, finite: dict, violated: bool) -> dict:
     return induction if left(induction) < left(finite) else finite
 
 
+# What can stop a route from outside its own handling, and what a result then says.
+STOPPED = (Refusal, MemoryError, subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError)
+
+
+def stopped(error: BaseException) -> str:
+    if isinstance(error, Refusal):
+        return str(error)
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "resource timeout"
+    if isinstance(error, MemoryError):
+        return "resource limit: memory"
+    return "checker unavailable or malformed evidence"
+
+
 def check(request: dict, digest: str | None = None) -> dict:
-    """One routing for every model: a violation that the search found, else a proof by induction, and the finite route
-    unless that proof is full."""
+    """One routing for every model: a violation that the search found, else a proof from the proposer, and the finite
+    route unless that proof is full. A model with more states than a replay may hold has no finite route but the proof
+    by induction from the invariants that its source declares, which is tried if the proposer proves nothing."""
     lean = compiler()
     lib = library(lean)
     if not proposable(request):
         return searched(lean, lib, request, digest)
     digest = digest or digest_of(request)
-    induction, violated = induced(lean, lib, request, digest)
-    if induction["status"] == "verified-full":
+    try:
+        induction, violated = induced(lean, lib, request, digest)
+    except STOPPED as error:
+        # The other route still runs.
+        induction, violated = dict(status="unverified", reason=f"no symbolic proof: {stopped(error)}", scope=None), False
+    found = request.get("engine")
+    past = isinstance(found, dict) and "large" in found
+    if induction["status"] == "verified-full" or past and induction["status"] in STRENGTH:
         return induction
-    result = stronger(induction, searched(lean, lib, request, digest), violated)
-    # A refusal names both routes. It starts as the finite one does, which the ledgers sort by.
+    try:
+        other = searched(lean, lib, request, digest)
+    except STOPPED as error:
+        # The result still says what the proposer did.
+        other = dict(status="unverified", reason=stopped(error), scope=None)
+    result = stronger(induction, other, violated)
+    # A refusal names both routes. It starts as the other one does, which the ledgers sort by.
     if result["status"] == "unverified" and induction["status"] == "unverified":
-        result = dict(result, reason=f"{result['reason']}; by induction: {induction['reason']}")
+        # Without an attempt, a model past the cap has only the limit.
+        named = past and not result["reason"].startswith("limit: state count")
+        route = "from the declared invariants" if named else "on the finite route"
+        result = dict(result, reason=f"{result['reason']} ({route}); by the proposer: {induction['reason']}")
     return result
 
 
@@ -1407,7 +1446,8 @@ def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dic
                 status=result["status"], reason=result.get("reason", "-"),
                 statement=result.get("receipt", {}).get("statement", "-"))
     if proposed is not None:
-        # The proposer is part of this attempt.
+        # The proposer is part of this attempt, and the route says so.
+        line["route"] = "proposed"
         of = stages["proposal"]
         stages["proposal"] = dict(processes=of["processes"] + 1, cpu_s=round(of["cpu_s"] + proposed.cost["cpu_s"], 2),
                                   peak_mb=round(max(of["peak_mb"], proposed.cost["peak_mb"])))
@@ -1470,12 +1510,8 @@ def main() -> None:
     try:
         raw = sys.stdin.buffer.read()
         result = check(json.loads(raw), sha256(raw).hexdigest())
-    except Refusal as error:
-        result = dict(status="unverified", reason=str(error))
-    except subprocess.TimeoutExpired:
-        result = dict(status="unverified", reason="resource timeout")
-    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
-        result = dict(status="unverified", reason="checker unavailable or malformed evidence")
+    except STOPPED as error:
+        result = dict(status="unverified", reason=stopped(error))
     print(json.dumps(result))
 
 

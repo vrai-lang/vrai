@@ -253,9 +253,10 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
    does not search.
 5. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
 
-A model with more than 2,000 states and no symbolic proof is unverified, with `limit: state count`. If there is no
-rule for a proof by induction, for its handlers, generic functions, imports or step constraint, the reason says that too.
-Why the proposer had no proof is in the log of attempts.
+A model with more than 2,000 states and no symbolic proof is unverified. The reason is that of
+the attempt. A model that gets none has `limit: state count, without an attempt by induction: ` and why: there is no rule for
+its handlers, generic functions, imports or step constraint, or the engine did not find it too large. If the proposer
+was tried, its reason follows.
 
 A replayed closure has at most 2,000 states, with or without constraints, and a
 search in Lean stops there too. `--experimental-source-limit` can lower this but
@@ -352,15 +353,20 @@ Every model is routed the same way, by [check.py](check.py):
 1. A violation that the engine's bounded search found is replayed. Nothing else is tried.
 2. Else the [automatic proposer](../v11_sym/auto/) looks for an inductive invariant over symbolic states
    ([induction.py](induction.py), a process of its own). A proposal is proved and audited as any certificate is.
-3. Unless that proof is `verified-full`, the finite route runs as well, exactly as it would without a proposer.
+3. Unless that proof is `verified-full`, the finite route runs as well, exactly as it would without a proposer. For a
+   model with more states than a replay may hold, that route is one proof by induction from the `constraints`,
+   `invariants` and `inductive` that the source declares. It runs only if the proposer proves nothing.
 
 The result is the proof by induction only if it says more than the finite one: `verified-full` before
 `verified-full-constrained` before `verified-projected`, and of two with the same word the one that omits strictly less.
 A refutation wins over every proof. A violation that only the proposer's sample finds concludes nothing by itself, but
 a finite proof beside it is withheld as conflicting evidence. A crash, a timeout or an open end of the proposer leaves
-the finite result as it is. `engine` in the result says which route proved the claim, and the log of attempts has both,
+the finite result as it is. `engine` in the result says if the claim is proved by induction or on a finite closure, and for induction
+`receipt.invariants` says whose invariants it stands on: `proposed` or `declared`. The log of attempts has both routes,
 each with its cost. A request that ends `unverified` after both has one reason: that of the finite route, then
-`; by induction: ` and why there is no proof by induction.
+which route that was,
+`; by the proposer: ` and why it has no proof. A route that stops with an error does not end the check: the other one
+still runs, and the reason has both.
 
 * **Source only.** The proposer reads the requested source and its imports. It can use more than the source states as
   invariants: it looks for the strengthening itself. No table lists the models, and no file has a hint, a helper model,
