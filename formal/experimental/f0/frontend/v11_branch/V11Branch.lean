@@ -4,8 +4,8 @@ import V11Past
 # Properties of branching time
 
 `V11Temporal` and `V11Past` leave open what a source asks of the graph of its states. This file reads `possibly`, `always_branch`,
-`inevitably`, `potentially_always` and `possibly_next` over formulas about one state, one inside another too, and Boolean
-combinations of all of those.
+`inevitably`, `potentially_always` and `possibly_next` over formulas about one state, one inside another too, the first three also
+with a bound, and Boolean combinations of all of those.
 
 As in the Rust lowering and engine (`lower/branching.rs`, `branch.rs`) and in `TypedTLA` (`Branching`):
 
@@ -16,10 +16,13 @@ As in the Rust lowering and engine (`lower/branching.rs`, `branch.rs`) and in `T
 - a state is on its own runs, so `possibly(p)` is true where `p` is;
 - `possibly_next(p)` asks for a step to **another** state. A step that leaves the state as it is, also one that `next` gives,
   does not count;
-- `always(p)` in such a formula means `always_branch(p)`. `eventually` and `leads_to` have no place in one.
+- `within(k)` bounds each `possibly`, `always_branch` and `inevitably` in it that has no nearer bound. It counts the changes of the
+  state on a run (`changed`). The engine takes no bound on the two others. `leads_to(p, q)` in one is
+  `always_branch(p ==> within(k) { inevitably(q) })`: the way to `p` has no bound;
+- `always(p)` in such a formula means `always_branch(p)`. `eventually`, and `leads_to` without a bound, have no place in one.
 
 Only what both older readers leave open is read here, in a model with no constraint, no symmetry and no clause of
-fairness. `within(k)` around an operator and `possibly_fair` keep the answer that they had.
+fairness. `possibly_fair` keeps the answer that it had.
 
 This file is a part of the statement. What checks a certificate is in `V11BranchCert`, and nothing here may import it.
 -/
@@ -47,6 +50,12 @@ inductive Branch (α : Type) where
   | potentiallyAlways (f : Branch α)
   /-- Some step goes to another state where it is true. -/
   | possiblyNext (f : Branch α)
+  /-- Some run reaches it before the state has changed more than `k` times. -/
+  | possiblyWithin (k : Nat) (f : Branch α)
+  /-- It is true along every run until the state has changed more than `k` times. -/
+  | alwaysWithin (k : Nat) (f : Branch α)
+  /-- Every run reaches it before the state has changed more than `k` times. -/
+  | inevitablyWithin (k : Nat) (f : Branch α)
   deriving DecidableEq, Repr
 
 /-- A run from `v` that goes on. -/
@@ -67,47 +76,60 @@ def Branch.At {α} (p : Program) (P : α → V → Prop) : Branch α → V → P
   | .inevitably f, v => ∀ σ, p.Onward v σ → ∃ n, f.At p P (σ n)
   | .potentiallyAlways f, v => ∃ σ, p.Onward v σ ∧ ∀ n, f.At p P (σ n)
   | .possiblyNext f, v => ∃ w ∈ p.edges v, w ≠ v ∧ f.At p P w
+  | .possiblyWithin k f, v => ∃ σ, p.Onward v σ ∧ ∃ n, changed σ 0 n ≤ k ∧ f.At p P (σ n)
+  | .alwaysWithin k f, v => ∀ σ, p.Onward v σ → ∀ n, changed σ 0 n ≤ k → f.At p P (σ n)
+  | .inevitablyWithin k f, v => ∀ σ, p.Onward v σ → ∃ n, changed σ 0 n ≤ k ∧ f.At p P (σ n)
 
 def Branch.atoms {α} : Branch α → List α
   | .atom a => [a]
-  | .not f | .possibly f | .alwaysBranch f | .inevitably f | .potentiallyAlways f | .possiblyNext f => f.atoms
+  | .not f | .possibly f | .alwaysBranch f | .inevitably f | .potentiallyAlways f | .possiblyNext f
+  | .possiblyWithin _ f | .alwaysWithin _ f | .inevitablyWithin _ f => f.atoms
   | .and f g | .or f g | .implies f g => f.atoms ++ g.atoms
 
 /-! ## Reading the source -/
 
-/-- A formula as the source writes it. Atoms, named formulas and `extra` are as in `formula`. -/
-def branchFormula (env : Env) (state : Nat) : Nat → Nat → String → List Callable → Expr → M (Branch Nat × List Callable)
-  | 0, _, _, _, _ => .error .fuel
-  | n + 1, d, owner, extra, .mk k s =>
+/-- A formula as the source writes it, with the bound of the nearest `within` around it. Atoms, named formulas and `extra` are as in `formula`. -/
+def branchFormula (env : Env) (state : Nat) :
+    Nat → Nat → Option Nat → String → List Callable → Expr → M (Branch Nat × List Callable)
+  | 0, _, _, _, _, _ => .error .fuel
+  | n + 1, d, bound, owner, extra, .mk k s =>
     if Nat.blt namedDepth d then no "a formula that refers to itself" s else
     let one := fun (f : Branch Nat → Branch Nat) (e : Expr) => do
-      let (p, extra) ← branchFormula env state n d owner extra e
+      let (p, extra) ← branchFormula env state n d bound owner extra e
       pure (f p, extra)
     let two := fun (f : Branch Nat → Branch Nat → Branch Nat) (a b : Expr) => do
-      let (p, extra) ← branchFormula env state n d owner extra a
-      let (q, extra) ← branchFormula env state n d owner extra b
+      let (p, extra) ← branchFormula env state n d bound owner extra a
+      let (q, extra) ← branchFormula env state n d bound owner extra b
       pure (f p q, extra)
     let inline := fun (x : Ident) (t ret : Option TypeExpr) (body : Expr) => do
       let f ← inlined env state owner x t ret body s
       pure (Branch.atom (env.funcs.length + extra.length), extra ++ [f])
+    let bounded := fun (f : Branch Nat → Branch Nat) (g : Nat → Branch Nat → Branch Nat) (e : Expr) => one (bound.elim f g) e
     match k with
     | .path p => match formulaAt env "Temporal" p with
-      | some (o, e) => branchFormula env state n (d + 1) o extra e
+      | some (o, e) => branchFormula env state n (d + 1) bound o extra e
       | none => do pure (.atom (← predicateAt env state p s), extra)
+    | .within i (.mk [] e _) => branchFormula env state n d (some i) owner extra e
     | .call (.mk (.path p) _) args => do
       let es ← plain args s
       match p.segments, es with
       | [f], [e] =>
-        if f.text == "possibly" then one .possibly e else
-        if f.text == "always_branch" then one .alwaysBranch e else
-        if f.text == "always" then one .alwaysBranch e else
-        if f.text == "inevitably" then one .inevitably e else
+        if f.text == "possibly" then bounded .possibly .possiblyWithin e else
+        if f.text == "always_branch" then bounded .alwaysBranch .alwaysWithin e else
+        if f.text == "always" then bounded .alwaysBranch .alwaysWithin e else
+        if f.text == "inevitably" then bounded .inevitably .inevitablyWithin e else
+        if bound.isSome then no "a bound on this operator" s else
         if f.text == "potentially_always" then one .potentiallyAlways e else
         if f.text == "possibly_next" then one .possiblyNext e else no "temporal operator" s
+      | [f], [a, b] => match bound with
+        | some i =>
+          if f.text == "leads_to" then two (fun p q => .alwaysBranch (.implies p (.inevitablyWithin i q))) a b else
+          no "temporal operator" s
+        | none => no "temporal operator" s
       | fs, [] =>
         if fs.any (otherOperators.contains ·.text) then no "temporal operator" s else
         match formulaAt env "Temporal" p with
-        | some (o, e) => branchFormula env state n (d + 1) o extra e
+        | some (o, e) => branchFormula env state n (d + 1) bound o extra e
         | none => no "temporal formula" s
       | _, _ => no "temporal operator" s
     | .unary .not e => one .not e
@@ -124,9 +146,9 @@ def branchProperty (env : Env) (state : Nat) (e : Expr) : M (Branch Nat × List 
   let .mk k s := e
   match k with
   | .path p => match formulaAt env "Temporal" p with
-    | some (o, e) => branchFormula env state elabFuel 0 o [] e
+    | some (o, e) => branchFormula env state elabFuel 0 none o [] e
     | none => no "a function to Temporal" s
-  | _ => branchFormula env state elabFuel 0 "" [] e
+  | _ => branchFormula env state elabFuel 0 none "" [] e
 
 /-- A property that is judged here, with a table of its own as in `JudgedT`. -/
 structure JudgedW where
@@ -197,11 +219,18 @@ structure BranchContext.Holds (c : BranchContext) (j : JudgedW) : Prop where
   answers : ∀ v, Reached c.base v → j.Answers v
   sat : ∀ v ∈ c.base.starts, j.At c.base v
 
+/-- Each step of a path changes the state. -/
+def Changing : List V → Prop
+  | v :: w :: tr => v ≠ w ∧ Changing (w :: tr)
+  | _ => True
+
 /-- What shows that a property fails. -/
 inductive Failing where
   /-- A start where the formula is false. No single run shows that, for example, no run reaches a goal. -/
   | start (v : V)
-  /-- For `always_branch(f)`: a path from a start to a state where `f` is false, last state first. -/
+  /-- A path from a start, last state first. For `always_branch(f)` it ends where `f` is false, and within a bound has no more
+  steps than that. For a bounded `inevitably(f)` the state changes at each step and as often as the bound, and `f` is false all
+  along. -/
   | path (tr : List V)
   /-- For `inevitably(f)`: a run from a start that goes on, with `f` at none of its states. -/
   | run (l : Loop V)
@@ -209,8 +238,14 @@ inductive Failing where
 
 def Failing.Shows (p : Program) (P : Nat → V → Prop) (form : Branch Nat) : Failing → Prop
   | .start v => v ∈ p.starts ∧ ¬ form.At p P v
-  | .path tr => ∃ f, form = .alwaysBranch f ∧ p.path tr ∧ ∃ v, tr.head? = some v ∧ ¬ f.At p P v
-  | .run l => ∃ f, form = .inevitably f ∧ p.Behaves l.run ∧ p.Progresses l.run ∧ ∀ n, ¬ f.At p P (l.run n)
+  | .path tr => p.path tr ∧ match form with
+    | .alwaysBranch f => ∃ v, tr.head? = some v ∧ ¬ f.At p P v
+    | .alwaysWithin k f => tr.length ≤ k + 1 ∧ ∃ v, tr.head? = some v ∧ ¬ f.At p P v
+    | .inevitablyWithin k f => k < tr.length ∧ Changing tr ∧ ∀ v ∈ tr, ¬ f.At p P v
+    | _ => False
+  | .run l => p.Behaves l.run ∧ p.Progresses l.run ∧ match form with
+    | .inevitably f | .inevitablyWithin _ f => ∀ n, ¬ f.At p P (l.run n)
+    | _ => False
 
 /-- The property fails, as this shows. The predicates have a value at every reachable state here too: the engine asks for
 the values before it judges. -/
@@ -411,6 +446,27 @@ theorem Program.Onward.cons {p : Program} {v w σ} (step : w ∈ p.edges v) (h :
   · obtain ⟨m, le, go⟩ := h.goes n
     exact ⟨m + 1, by omega, go⟩
 
+theorem Program.Onward.tail {p : Program} {v σ} (h : p.Onward v σ) : p.Onward (σ 1) fun i => σ (i + 1) := by
+  simpa only [Nat.add_comm 1] using h.drop 1
+
+/-- What the first step adds to the changes of the rest. -/
+theorem changed_head (σ : Nat → V) :
+    ∀ n, changed σ 0 (n + 1) = (if (σ 0).same (σ 1) then 0 else 1) + changed (fun i => σ (i + 1)) 0 n
+  | 0 => by simp [changed]
+  | n + 1 => by
+    show changed σ 0 (n + 1) + _ = _
+    rw [changed_head σ n]
+    simp [changed, Nat.add_assoc]
+
+theorem changed_none {σ : Nat → V} : ∀ {n}, changed σ 0 n = 0 → σ n = σ 0
+  | 0, _ => rfl
+  | n + 1, h => by
+    simp only [changed, Nat.zero_add] at h
+    split at h
+    · rename_i same
+      exact (same_iff.mp same).symm.trans (changed_none (by omega))
+    · omega
+
 theorem Program.Onward.reaches {p : Program} {v σ} (h : p.Onward v σ) (n : Nat) : Reaches p v (σ n) := by
   induction n generalizing v σ with
   | zero => exact h.from_ ▸ .here _
@@ -489,22 +545,82 @@ theorem Program.path_reaches {p : Program} : ∀ {tr v}, p.path (v :: tr) → �
     | here => exact .step step (.here v)
     | step first _ ih => exact .step first (ih step)
 
+/-- A path before a run gives one, and each step of the path that changes the state counts. -/
+theorem Program.path_onward {p : Program} : ∀ {tr v σ}, p.path (v :: tr) → p.Onward v σ → ∃ s ∈ p.starts, ∃ τ, p.Onward s τ ∧
+    (∀ n, τ (n + tr.length) = σ n) ∧ (∀ i, i < tr.length → τ i ∈ tr) ∧
+      (∀ n, changed τ 0 (n + tr.length) ≤ changed σ 0 n + tr.length) ∧
+        (Changing (v :: tr) → ∀ n, changed τ 0 (n + tr.length) = changed σ 0 n + tr.length)
+  | [], v, σ, h, go => ⟨v, h, σ, go, fun _ => rfl, fun _ lt => absurd lt (Nat.not_lt_zero _), fun _ => Nat.le_refl _, fun _ _ => rfl⟩
+  | w :: tr, v, σ, h, go => by
+    obtain ⟨s, start, τ, run, rest, first, most, all⟩ := path_onward h.1 (go.cons h.2)
+    refine ⟨s, start, τ, run, fun n => ?_, fun i lt => ?_, fun n => ?_, fun moves n => ?_⟩ <;>
+      try rw [show n + (w :: tr).length = n + 1 + tr.length by simp only [List.length_cons]; omega]
+    · exact rest (n + 1)
+    · rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ lt) with lt | rfl
+      · exact List.mem_cons_of_mem _ (first i lt)
+      · have := rest 0
+        rw [Nat.zero_add] at this
+        exact this ▸ List.mem_cons_self
+    · have := most (n + 1)
+      rw [changed_head] at this
+      change _ ≤ (if w.same (σ 0) then 0 else 1) + changed σ 0 n + tr.length at this
+      have small : ∀ b : Bool, (if b then 0 else 1) ≤ 1 := by decide
+      have := small (w.same (σ 0))
+      simp only [List.length_cons]
+      omega
+    · have := all moves.2 (n + 1)
+      rw [changed_head] at this
+      have ne : w.same (σ 0) = false := by
+        rw [← Bool.not_eq_true, same_iff, go.from_]
+        exact fun e => moves.1 e.symm
+      change _ = (if w.same (σ 0) then 0 else 1) + changed σ 0 n + tr.length at this
+      rw [ne] at this
+      simp only [Bool.false_eq_true, ite_false] at this
+      simp only [List.length_cons]
+      omega
+
 /-- **Whatever shows a failure, the formula is false at a start.** -/
 theorem Failing.Shows.start {p : Program} {P form} {e : Failing} (h : e.Shows p P form) :
     ∃ v ∈ p.starts, ¬ form.At p P v := by
   cases e with
   | start v => exact ⟨v, h.1, h.2⟩
   | path tr =>
-    obtain ⟨f, rfl, path, v, head, bad⟩ := h
+    obtain ⟨path, h⟩ := h
     cases tr with
     | nil => cases path
     | cons w tr =>
-      cases head
-      obtain ⟨s, start, r⟩ := Program.path_reaches path
-      exact ⟨s, start, fun all => bad (Branch.alwaysBranch_iff.mp all _ r)⟩
+      obtain ⟨σ, go⟩ := p.onward w
+      obtain ⟨s, start, τ, run, rest, first, most, each⟩ := Program.path_onward path go
+      have last := rest 0
+      rw [Nat.zero_add, go.from_] at last
+      refine ⟨s, start, fun all => ?_⟩
+      split at h
+      · obtain ⟨_, head, bad⟩ := h
+        cases head
+        exact bad (last ▸ all τ run tr.length)
+      · obtain ⟨short, _, head, bad⟩ := h
+        cases head
+        have few := most 0
+        rw [Nat.zero_add] at few
+        simp only [changed, List.length_cons] at few short
+        exact bad (last ▸ all τ run tr.length (by omega))
+      · obtain ⟨long, moves, never⟩ := h
+        obtain ⟨n, few, good⟩ := all τ run
+        rcases Nat.lt_or_ge n tr.length with lt | ge
+        · exact never _ (List.mem_cons_of_mem _ (first n lt)) good
+        · obtain ⟨m, rfl⟩ := Nat.exists_eq_add_of_le' ge
+          rw [each moves m] at few
+          simp only [List.length_cons] at long
+          rw [rest m, changed_none (show changed σ 0 m = 0 by omega), go.from_] at good
+          exact never _ List.mem_cons_self good
+      · exact h
   | run l =>
-    obtain ⟨f, rfl, b, goes, never⟩ := h
-    exact ⟨_, b.1, fun all => (all _ ⟨rfl, b.2, goes⟩).elim never⟩
+    obtain ⟨b, goes, h⟩ := h
+    refine ⟨_, b.1, fun all => ?_⟩
+    split at h
+    · exact (all _ ⟨rfl, b.2, goes⟩).elim h
+    · exact (all _ ⟨rfl, b.2, goes⟩).elim fun n good => h n good.2
+    · exact h
 
 /-! ## Never both -/
 

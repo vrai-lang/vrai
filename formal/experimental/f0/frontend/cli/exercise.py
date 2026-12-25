@@ -54,6 +54,7 @@ ROUTES = "spock/examples/recovery_routes.spock"
 CHOICES = "spock/specs/recovery_choices.spock"
 TOWNS = "formal/experimental/f0/frontend/v11_branch/controls/plain.spock"
 INNER = "formal/experimental/f0/frontend/v11_branch/controls/nested.spock"
+BOUNDS = "formal/experimental/f0/frontend/v11_branch/controls/bounded.spock"
 BESIDE = "formal/experimental/f0/frontend/v11_branch/controls/mixed.spock"
 MAPS = "formal/experimental/f0/frontend/v11/controls/refine/low.spock"
 PETERSON = "spock/specs/peterson.spock"
@@ -1912,8 +1913,7 @@ print(json.dumps(result))
             assert "temporal" not in found and found["behavior"]["views"] == views, found
             assert [e["open"] for e in found["behavior"]["properties"]] == [False], found
         # The formula is about a step, or it asks for a path. Both stay pending.
-        for source, model in [("spock/specs/hour_clock.spock", "live"), (FAIR, "fair"),
-                              ("spock/examples/snapshot_order.spock", "both_orders_reachable")]:
+        for source, model in [("spock/specs/hour_clock.spock", "live"), (FAIR, "fair")]:
             left = run(source, model, "verified-projected", CONSENT)
             assert "temporal" not in left and "properties" in dict(left["scope"]["omitted"]), left
         # A state, a step and a request that fail come first.
@@ -2445,9 +2445,11 @@ print(json.dumps(result))
             assert recalled(full) == ["branching"] and set(full["branching"]) == {"request", "properties"}, full
             assert full == dict(status="verified-full", engine="finite", semantics="v1.1", branching=full["branching"]), full
 
-        # One that has a bound stays open beside one that is decided.
-        both = run(CHOICES, "recoverable", "verified-projected", CONSENT)
-        assert recalled(both) == ["branching", ("older", "open")] and both["scope"]["omitted"] == [["properties", 3]], both
+        # With a bound too, and beside a step property.
+        both = run(CHOICES, "recoverable", "verified-full")
+        assert recalled(both) == ["branching"] * 2 and "scope" not in both, both
+        orders = run("spock/examples/snapshot_order.spock", "both_orders_reachable", "verified-full")
+        assert recalled(orders) == ["branching"] and orders["step_properties"]["names"] == ["held_stays_put"], orders
 
         def fails(source: str, model: str, at: int, count: int, *asks: object, cwd: Path = ROOT) -> dict:
             """What the claim shows. It says how many states the model has, not how many are shown."""
@@ -2490,7 +2492,27 @@ print(json.dumps(result))
                 ("not_in_the_end", named("place", "Home", "Ring", back=0)), ("not_after_two", dict(start=home_))]:
             assert fails(INNER, model, 2, 4, "branching") == shows, model
         pending = dict(path=[dict(phase="Pending")])
-        assert fails(CHOICES, "no_rollback", 3, 3, "branching", ("older", "open")) == pending
+        assert fails(CHOICES, "no_rollback", 3, 3, "branching", ("branching", "open")) == pending
+
+        # Within a bound. A path shows as many changes as it has, unless the run comes back or ends before that.
+        full = run(BOUNDS, "bounded", "verified-full")
+        assert recalled(full) == ["branching"] * 8 and full["engine"] == "finite", full
+        assert recalled(run(BOUNDS, "straight", "verified-full")) == ["branching"]
+        for model, count, shows in [
+                ("too_soon", 4, dict(start=home_)), ("not_away_for_two", 4, dict(path=towns("Home", "Road", "Town"))),
+                ("round_for_five", 4, named("place", "Home", "Ring", back=0)),
+                ("too_slow", 3, dict(path=towns("Home", "Road"))),
+                ("ends_in_town", 3, named("place", "Home", "Road", "Town"))]:
+            assert fails(BOUNDS, model, 3, count, "branching") == shows, model
+        # The front end lowers a deadline to the same formula as this one. The reader of deadlines knows only `leads_to`.
+        hurry = "within(1) { possibly(State::settled) }"
+        for name, form, asks in [
+                ("written_out", "always_branch(State::retrying ==> within(1) { inevitably(State::pending) })", "branching"),
+                ("deadline", "within(1) { leads_to(State::retrying, State::pending) }", 1)]:
+            due = run(self.mutate(f"{name}.spock", CHOICES, (hurry, form), (
+                "    fn settled(self)", "    fn retrying(self) -> Bool { self.phase == Retrying }\n    fn settled(self)")),
+                "recoverable", "verified-full", cwd=home)
+            assert recalled(due) == ["branching", asks], due
 
         # One change to the source, under another name, and the answer is another one.
         back = "StandbySync => any { State { route: PrimaryDown }, State { route: Serving } },"
@@ -2522,8 +2544,7 @@ print(json.dumps(result))
             assert "branching" not in first and first[block]["properties"][2]["open"], first
 
         # No credit for a form that has no meaning here.
-        for name, form in [("bounded", "within(1) { possibly(State::parked) }"), ("fair", "possibly_fair(State::parked)"),
-                           ("inner_bound", "always_branch(within(1) { possibly(State::parked) })"),
+        for name, form in [("fair", "possibly_fair(State::parked)"), ("bounded_fair", "within(1) { possibly_fair(State::parked) }"),
                            ("inner_fair", "possibly(possibly_fair(State::parked))")]:
             left = run(self.mutate(f"{name}_way.spock", FAIR, (park, "{ " + form + " }")), "ordinary", "verified-projected",
                        CONSENT, cwd=home)
