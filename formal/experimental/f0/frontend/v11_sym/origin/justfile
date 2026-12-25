@@ -8,9 +8,9 @@ record tools out lean +requests:
 controls build out lean dump:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
 
-# How the log of strace is read. Runs anywhere.
+# How the log of strace is read, and that the rules name the code that a request loads. Runs anywhere.
 test:
-    python3 -B -m unittest -v test_opened
+    python3 -B -m unittest -v test_opened test_verify
 
 # strace, which GitHub's runners may not have.
 strace:
