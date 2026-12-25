@@ -61,6 +61,8 @@ def Past.first (A : Nat → Bool) : Past Nat → Memo
   | .once p | .historically p => .node (p.first A).now (p.first A) .leaf
   | .since p q => .node (q.first A).now (p.first A) (q.first A)
   | .prevDistinct p => .node false (p.first A) .leaf
+  | .previously p => .node false (p.first A) .leaf
+  | .weakPreviously p => .node true (p.first A) .leaf
 
 /-- The history after one more step. `A` has the atoms after it, and `same` says whether it leaves the state as it is. -/
 def Past.next (A : Nat → Bool) (same : Bool) : Past Nat → Memo → Memo
@@ -77,6 +79,7 @@ def Past.next (A : Nat → Bool) (same : Bool) : Past Nat → Memo → Memo
   | .since p q, m => .node ((q.next A same m.right).now || ((p.next A same m.left).now && m.now))
       (p.next A same m.left) (q.next A same m.right)
   | .prevDistinct p, m => .node (if same then m.now else m.left.now) (p.next A same m.left) .leaf
+  | .previously p, m | .weakPreviously p, m => .node m.left.now (p.next A same m.left) .leaf
 
 /-- The history at each place of a behavior. -/
 def Past.memo (A : Nat → V → Bool) (σ : Nat → V) (p : Past Nat) : Nat → Memo
@@ -124,6 +127,20 @@ theorem memo_prevDistinct {p} : ∀ n, ((Past.prevDistinct p).memo A σ n).left 
   | n + 1 => by
     show p.next _ _ ((Past.prevDistinct p).memo A σ n).left = _
     rw [memo_prevDistinct n]
+    rfl
+
+theorem memo_previously {p} : ∀ n, ((Past.previously p).memo A σ n).left = p.memo A σ n
+  | 0 => rfl
+  | n + 1 => by
+    show p.next _ _ ((Past.previously p).memo A σ n).left = _
+    rw [memo_previously n]
+    rfl
+
+theorem memo_weakPreviously {p} : ∀ n, ((Past.weakPreviously p).memo A σ n).left = p.memo A σ n
+  | 0 => rfl
+  | n + 1 => by
+    show p.next _ _ ((Past.weakPreviously p).memo A σ n).left = _
+    rw [memo_weakPreviously n]
     rfl
 
 theorem memo_since {p q} : ∀ n, ((Past.since p q).memo A σ n).left = p.memo A σ n ∧
@@ -218,6 +235,16 @@ theorem memo_sat {P : Nat → V → Prop} (same : ∀ i v, A i v = true ↔ P i 
         by_cases le : m = n
         · exact le ▸ sat
         · exact (ne (run n (by omega) (by omega))).elim
+  | .previously p, 0 => by
+    show false = true ↔ _
+    exact ⟨(nomatch ·), fun h => (Past.previously_first.1 h).elim⟩
+  | .previously p, n + 1 => by
+    rw [Past.memo, Past.next, memo_previously, Memo.now, memo_sat same p n, Past.previously_later.1]
+  | .weakPreviously p, 0 => by
+    show true = true ↔ _
+    exact ⟨fun _ => Past.previously_first.2, fun _ => rfl⟩
+  | .weakPreviously p, n + 1 => by
+    rw [Past.memo, Past.next, memo_weakPreviously, Memo.now, memo_sat same p n, Past.previously_later.2]
 
 end Memos
 

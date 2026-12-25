@@ -46,6 +46,7 @@ LEASE = "spock/examples/lease_deadline.spock"
 RELEASE = "spock/examples/signed_release.spock"
 SHIPPING = "spock/specs/shipping_history.spock"
 MIXED = "formal/experimental/f0/frontend/v11_past/controls/mixed.spock"
+PREVIOUS = "formal/experimental/f0/frontend/v11_past/controls/previous.spock"
 STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
 STEPPED = "formal/experimental/f0/frontend/v11/controls/stepped.spock"
 REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
@@ -2134,15 +2135,29 @@ print(json.dumps(result))
         # too many on the way, and the way that merges with the reviewed one.
         bound = "within({}) {{ leads_to(State::requested, State::released) }}".format
         track = "const FAST_TRACK = {};".format
+        once = "always(State::published ==> once(State::reviewed))"
         for name, source, model, edits, status, asks in [
                 ("sooner", LEASE, "two_changes", [(bound(2), bound(1))], "refuted", 1),
                 ("later", LEASE, "one_change", [(bound(1), bound(2))], "verified-projected", 2),
                 ("back", LEASE, "two_changes", [("Draining => State { phase: Released }", "Draining => any { "
                  "State { phase: Requested }, State { phase: Released } }")], "refuted", 2),
                 ("merged", RELEASE, "reviewed_release", [(track("false"), track("true"))], "refuted", "past"),
-                ("apart", RELEASE, "unsigned_release", [(track("true"), track("false"))], "verified-projected", "past")]:
+                ("apart", RELEASE, "unsigned_release", [(track("true"), track("false"))], "verified-projected", "past"),
+                ("previously", RELEASE, "reviewed_release", [(once, once.replace("once", "previously"))], "refuted", "past"),
+                ("weak", RELEASE, "reviewed_release", [(once, once.replace("once", "weak_previously"))], "refuted", "past")]:
             found = run(self.mutate(f"{name}.spock", source, *edits), model, status, CONSENT, cwd=home)
             assert recalled(found) == [asks] and found["engine"] == "finite", found
+
+        # The place before. No model of the corpus asks for it. The first state has none, and a stutter makes one, which the
+        # engine finds too: the binary withholds a result that it contradicts.
+        for model, count in [("first_weak", 1), ("stutter_distinct", 1), ("steady", 5)]:
+            full = run(PREVIOUS, model, "verified-full")
+            assert recalled(full) == ["past"] * count and full["engine"] == "finite", full
+        for model, steps in [("first_strong", ["Off"]), ("stutter_strong", ["Off", "Warm", "On", "On"]),
+                             ("stutter_weak", ["Off", "Warm", "On", "On"])]:
+            bad = run(PREVIOUS, model, "refuted")
+            assert bad["failure"] == broken(2) and recalled(bad) == ["past"] and bad["engine"] == "finite", bad
+            assert [s["step"] for s in bad["past"]["lasso"]["states"]] == steps and bad["past"]["lasso"]["back"] is None, bad
 
         # Properties of the older kind in the same model.
         for model, asks in [("kept", ["older", "past", 2]), ("stepped", ["older", "past", 2]), ("wide", ["older", "past", 2])]:
@@ -2163,10 +2178,9 @@ print(json.dumps(result))
 
         # No credit for a form that has no meaning here, or for a fault that a false guard hides.
         fair = "    fairness = [weakly_fair(State::next)];\n"
-        listed, once = "    properties = [State::respond_in_time];\n", "always(State::published ==> once(State::reviewed))"
+        listed = "    properties = [State::respond_in_time];\n"
         for name, source, model, edits, omitted in [
                 ("bounded", LEASE, "two_changes", [(bound(2), "within(2) { inevitably(State::released) }")], ["properties"]),
-                ("previously", RELEASE, "reviewed_release", [(once, once.replace("once", "previously"))], ["properties"]),
                 ("hidden_fault", RELEASE, "reviewed_release", [("{ self.stage == Reviewed }",
                  "{ 1 / (if self.stage == Draft { 0 } else { 1 }) == 1 && self.stage == Reviewed }")], ["properties"])]:
             left = run(self.mutate(f"{name}.spock", source, *edits), model, "verified-projected", CONSENT, cwd=home)

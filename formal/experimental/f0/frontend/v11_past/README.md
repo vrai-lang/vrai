@@ -3,7 +3,7 @@
 `TemporalStatementV11` calls two shapes of `properties` unsupported. This directory judges them, beside that check and
 through its reader, its evaluator and its audit:
 
-- `always(p)`, with `once`, `historically`, `since` and `prev_distinct` in `p`;
+- `always(p)`, with `once`, `historically`, `since`, `prev_distinct`, `previously` and `weak_previously` in `p`;
 - `within(k) { leads_to(p, q) }`, where `p` and `q` are about one state.
 
 **The results for the corpus are finite proofs over enumerated states.** Each proof lists every state that the model reaches, and for
@@ -20,6 +20,9 @@ meaning, the checker and its controls.
 - The past of a place is every earlier place of the same behavior, and the place itself. Two behaviors that meet in one state
   keep their own pasts.
 - `prev_distinct(p)` asks `p` of the last state that was another one. A step that rebuilds the state makes no previous state.
+- `previously(p)` and `weak_previously(p)` ask `p` of the place before, also if a stutter came from there. At the first
+  place there is none: `previously` is false there and `weak_previously` is true, and everywhere else they agree. So a
+  stutter can change what they say, and never what `prev_distinct` says.
 - A deadline counts the steps that change the state. A stutter costs nothing.
 - A deadline is about the behaviors that go on (`Program.Progresses`), as in the Rust engine. Waiting forever breaks none.
   A dead end before the goal breaks every one.
@@ -62,6 +65,15 @@ No model of the corpus sets such a property beside one that `TemporalStatementV1
 [`V11PastMixed.lean`](V11PastMixed.lean) proves both kinds in one claim, `.holds ks ps` with neither list empty, for
 `kept` of [`mixed.spock`](controls/mixed.spock), and shows that the claim is not Full without the older one.
 
+No model of the corpus has `previously` or `weak_previously` either, so they add nothing to the count above.
+[`V11PastPrevious.lean`](V11PastPrevious.lean) proves the models of [`previous.spock`](controls/previous.spock). They have
+the same states and differ in one property:
+
+| Property | `previously` | `weak_previously` | `prev_distinct` |
+| --- | --- | --- | --- |
+| Off ==> the state before is Off | fails at the first state | Full | |
+| On ==> the state before is Warm | fails after a stutter in On | fails after a stutter in On | Full |
+
 ## Controls
 
 `just controls` breaks one place at a time.
@@ -70,7 +82,10 @@ No model of the corpus sets such a property beside one that `TemporalStatementV1
   into one, a stutter read as a change, a missing state, the certificate of another request, a bound of 2 where the source
   says 1. `merging_is_unsound` shows that a checker which merges histories accepts a property that is false.
 - **Sources** (`SOURCES` in [`controls.py`](controls.py)): the bound, a dead end, a cycle, swapped sides, a fault under a
-  false guard, a missing or wrong `expect`, and forms that must stay open.
+  false guard, a missing or wrong `expect`, each of the three operators for the state before in place of another, and
+  forms that must stay open.
+- **Reading** (`READINGS` there): a reader that takes one of those operators for another. The theorems of
+  `V11PastPrevious` about the text of the source must fail.
 - **Rules** (`RULES` there): one change of the meaning or the checker, after which its soundness proof must not compile.
 
 ## Running it
@@ -83,6 +98,5 @@ No model of the corpus sets such a property beside one that `TemporalStatementV1
 
 - A general proof. No result here holds for every size of a model.
 - In the CLI, these properties in a model with handlers, generic functions or imports, or beside a fair refinement that is decided.
-- Bounded formulas of branching time, `previously`, `weak_previously`, and these properties under a fairness, a constraint
-  or a symmetry. They stay open.
+- Bounded formulas of branching time, and these properties under a fairness, a constraint or a symmetry. They stay open.
 - A comparison with the Rust engine in these suites. The CLI has one: its binary withholds a result that the engine contradicts.

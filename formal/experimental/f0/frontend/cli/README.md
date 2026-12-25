@@ -59,7 +59,8 @@ states in order, and the place that the last one goes back to, or null if the la
 `{"propertyFalse": {"position": 3, "index": 0}}`, and nothing is said of the other properties. A result without `temporal`
 decides none. [TASKS_W14C.md](TASKS_W14C.md) has the details, the limits and why 95 models still omit theirs.
 
-If it decides one about the past, `always(p)` with `once`, `historically`, `since` or `prev_distinct` in `p`, or a deadline,
+If it decides one about the past, `always(p)` with `once`, `historically`, `since`, `prev_distinct`, `previously` or `weak_previously`
+in `p`, or a deadline,
 `within(k) { leads_to(p, q) }`, the result has all of `properties` under `past` instead, those of the older kind too:
 
 ```json

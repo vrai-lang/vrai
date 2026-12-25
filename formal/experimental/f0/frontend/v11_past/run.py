@@ -6,8 +6,9 @@ BUILD holds the library that ../v11_sym/build.py makes, and OUT must not exist y
 
 - compiles the modules of this directory and the statement;
 - exports the four sources, holds each to its pinned digest, and lets the untrusted search propose a certificate for each
-  model. What it finds must be MODELS. controls/mixed.spock has models with properties of the older kind as well;
-- compiles V11PastTargets and V11PastMixed, where the kernel checks every certificate and claim, and audits every theorem
+  model. What it finds must be MODELS. controls/mixed.spock has models with properties of the older kind as well, and
+  controls/previous.spock has `previously` and `weak_previously`;
+- compiles the modules of PROVED, where the kernel checks every certificate and claim, and audits every theorem
   there and in the modules below them;
 - checks that the statement rests on no certificate, no quoting and no search, and that this check notices one.
 
@@ -40,7 +41,8 @@ MODULES = {"V11Past": (HERE, "F0.V11"), "V11PastCert": (HERE, "F0.V11"),
            "TemporalStatementV11": (STATEMENTS, ""), "PastStatementV11": (STATEMENTS, "PastStatementV11"),
            "V11PastQuote": (HERE, ""), "V11TemporalSearch": (FRONTEND / "v11", ""), "V11PastSearch": (HERE, "")}
 PLACES = {"lease_deadline": "spock/examples", "signed_release": "spock/examples", "history_idioms": "spock/specs",
-          "shipping_history": "spock/specs", "mixed": "formal/experimental/f0/frontend/v11_past/controls"}
+          "shipping_history": "spock/specs", "mixed": "formal/experimental/f0/frontend/v11_past/controls",
+          "previous": "formal/experimental/f0/frontend/v11_past/controls"}
 # What the search says of each model. A lasso is given by the states of its trace and the place where the property fails.
 MODELS = {
     ("lease_deadline", "two_changes"): "2.0 within 2 holds",
@@ -59,8 +61,17 @@ MODELS = {
     ("mixed", "fast"): "5.0 holds, 5.1 past refuted 3 at 2, 5.2 within 2 holds",
     ("mixed", "late"): "5.0 holds, 5.1 within 1 refuted 4 at 1, 5.2 past holds",
     ("mixed", "recalled"): "5.0 refuted 4 older, 5.1 past holds, 5.2 within 2 holds",
+    # `previously` and `weak_previously`, which no model of the corpus has.
+    ("previous", "first_strong"): "2.0 past refuted 1 at 0",
+    ("previous", "first_weak"): "2.0 past holds",
+    ("previous", "stutter_strong"): "2.0 past refuted 4 at 3",
+    ("previous", "stutter_weak"): "2.0 past refuted 4 at 3",
+    ("previous", "stutter_distinct"): "2.0 past holds",
+    ("previous", "steady"): "2.0 past holds, 2.1 past holds, 2.2 past holds, 2.3 past holds, 2.4 past holds",
 }
-# What a theorem of V11PastTargets or V11PastMixed must go through, by the end of its name.
+# The modules with theorems about models, each compiled beside the graphs and the certificates.
+PROVED = {"V11PastTargets": "F0.V11.PastTargets", "V11PastMixed": "F0.V11.PastMixed", "V11PastPrevious": "F0.V11.PastPrevious"}
+# What a theorem of those modules must go through, by the end of its name.
 NEEDS = {"_with_older": ["F0.V11.readP", "F0.V11.provesP", "F0.V11.holdsP", "F0.V11.proves", "F0.V11.holdsT"],
          "_bound": ["F0.V11.readP"], "_holds": ["F0.V11.readP", "F0.V11.provesP", "F0.V11.closedP"],
          "_fails": ["F0.V11.readP", "F0.V11.brokenP"],
@@ -184,7 +195,7 @@ def proofs(lane: Lane, d: Path, module: str, space: str) -> list[Row]:
     if code:
         return [(f"theorems of {module}", "FAILED", out[:2000])]
     print(f"built\t{module}\t{time.monotonic() - started:.1f} s", flush=True)
-    ends = NEEDS if module in ("V11PastTargets", "V11PastMixed") else {}
+    ends = NEEDS if module in PROVED else {}
     needs = {n: next((x for end, x in ends.items() if n.endswith(end)), []) for n in theorems(path)}
     return lane.audit(d, f"{module}Audit", [module], {f"{space}.{n}": x for n, x in needs.items()})
 
@@ -247,9 +258,9 @@ def main() -> None:
     lane.library()
     d = lane.out / "models"
     rows = models(lane, d)
-    rows += proofs(lane, d, "V11PastTargets", "F0.V11.PastTargets") + proofs(lane, d, "V11PastMixed", "F0.V11.PastMixed")
+    rows += [row for name, space in PROVED.items() for row in proofs(lane, d, name, space)]
     rows += soundness(lane) + statement(lane)
-    for name in ("V11PastTargets", "V11PastMixed"):
+    for name in PROVED:
         shutil.copy(HERE / f"{name}.lean", lane.out)
     report(lane, rows, "past")
 
