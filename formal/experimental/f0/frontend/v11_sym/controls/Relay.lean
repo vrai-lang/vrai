@@ -46,6 +46,10 @@ def turnWide : Frame := { turnOnly with
 def turnAll : Frame := { turnWide with
   doms := [.fin [idle, waiting, critical], .fin [idle, waiting, critical], .fin [.int 1, .int 2], .any] }
 
+/-- The two again, as frames that `Land.rest` may use. -/
+def turnWhole : Frame := { turnWide with whole := true }
+def turnEvery : Frame := { turnAll with whole := true }
+
 /-- Not decided: nobody asks for the turn. -/
 def turnOpen : Frame := { turnOnly with tree := .leaf () }
 
@@ -82,6 +86,10 @@ def waits (o : Nat) (a b : Sv) : Landing := .leaf (.keep [yes] [a, b, .cell 2, .
 /-- `waits` with the cells of the landing, listed once. -/
 def waitsShort (o : Nat) (a b : Sv) (frame : Nat) : Landing := .leaf (.keep [yes] [a, b, .cell 2, .cell 3]
   [.case (by3 o ok ok (by2 2 (if o = 1 then never 1 else ok) (if o = 1 then ok else never 1))), .same 2 frame []])
+
+/-- `waits` with one look at the cells that the step left alone. -/
+def waitsRest (o : Nat) (a b : Sv) (still : List Bool) (hyp frame : Nat) : Landing := .leaf (.rest [yes] [a, b, .cell 2, .cell 3]
+  still [.case (by3 o ok ok (by2 2 (if o = 1 then never 1 else ok) (if o = 1 then ok else never 1))), .same hyp frame []])
 
 def enters (o : Nat) (a b : Sv) : Landing :=
   .leaf (.keep [yes] [a, b, .cell 2, .cell 3] [.case (by3 o ok ok (never 1)), yes])

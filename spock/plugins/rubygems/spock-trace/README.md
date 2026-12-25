@@ -64,7 +64,7 @@ Spock::Trace.expect(
 end
 ```
 
-Non-JSON Ruby objects in notification payloads (`ActiveRecord` records, `Time`, `Exception`, `Proc`, `Thread`, `Float::NAN`) are automatically sanitized or safely dropped.
+Non-JSON Ruby objects in notification payloads (`ActiveRecord` records, `Time`, `Exception`, `Proc`, `Thread`) are automatically sanitized or safely dropped. Non-finite floats are kept, as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`, so the checker sees them.
 
 ### 4. Drive the system from the spec, with no logs in it (`drive`)
 

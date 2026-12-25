@@ -98,8 +98,8 @@ class SpockTraceTest < Minitest::Test
     assert_equal "primary", clean["role"]
     assert_equal "2026-12-11T10:00:00.000000Z", clean["at"]
     assert_equal %w[a b], clean["tags"].sort
-    refute clean.key?("bad_nan")
-    refute clean.key?("bad_inf")
+    assert_equal "NaN", clean["bad_nan"]
+    assert_equal "Infinity", clean["bad_inf"]
     refute clean.key?("bad_proc")
     refute clean.key?("bad_thread")
     refute clean.key?("bad_err")
@@ -462,5 +462,61 @@ class SpockTraceTest < Minitest::Test
       doc[:coverage].delete(:spec_fields)
       assert_raises(Spock::Trace::ProtocolError) { parse.call }
     end
+  end
+
+  def test_a_recorded_non_finite_field_fails_the_check
+    [Float::NAN, Float::INFINITY, -Float::INFINITY].each do |free|
+      rec = Spock::Trace.record
+      rec.init(free: 2, held: 0)
+      rec.step("reserve", free: free, held: 1)
+      rec.step("cancel", free: 2, held: 0)
+      err = assert_raises(Spock::Trace::ConformanceError, "free = #{free} must not go unseen") do
+        Spock::Trace.assert_conforms(rec, SPEC, model: "conserved")
+      end
+      assert_includes err.message, "state.free: expected a value of Int"
+    end
+  end
+
+  # `free` turns into `bad` on the first reservation and stays there.
+  class BrokenLedger
+    def initialize(bad)
+      @bad = bad
+      @free = 2
+      @held = 0
+    end
+
+    def apply(action, _args)
+      case action
+      when "State::reserve"
+        return Spock::Trace::Drive::Refused.new("no free stock") if @held == 2
+
+        @free = @bad
+        @held += 1
+      when "State::cancel"
+        return Spock::Trace::Drive::Refused.new("nothing held") if @held.zero?
+
+        @held -= 1
+      end
+      Spock::Trace::Drive::TOOK
+    end
+
+    def observe
+      { "free" => @free, "held" => @held }
+    end
+  end
+
+  def test_a_driven_system_with_a_non_finite_field_fails_the_check
+    [Float::NAN, Float::INFINITY].each do |bad|
+      err = assert_raises(Spock::Trace::Drive::Failure, "free = #{bad} must not go unseen") do
+        Spock::Trace.drive(SPEC, model: "conserved", seeds: 0...5) { BrokenLedger.new(bad) }
+      end
+      assert_includes err.message, "state.free: expected a value of Int"
+    end
+  end
+
+  def test_sanitizer_keeps_non_finite_floats_and_the_length_of_lists
+    state = { "x" => Float::NAN, "xs" => [1.0, Float::INFINITY, -Float::INFINITY] }
+    assert_equal({ "x" => "NaN", "xs" => [1.0, "Infinity", "-Infinity"] },
+                 Spock::Trace::Sanitizer.sanitize_state(state))
   end
 end

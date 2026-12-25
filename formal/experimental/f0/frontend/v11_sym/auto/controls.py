@@ -141,11 +141,15 @@ def broken(b: Bench) -> None:
             ("misread", "bulletin_spec::State { edition: self.edition }", "bulletin_spec::State { edition: 30 - self.edition }",
              "refines")):
         need(text.count(old) == 1, f"{at}: the part is there once")
-        receipt = attempt(b.request(at, {"bulletin": text.replace(old, new), "bulletin_spec": spec}, "three"), b.paths, at,
-                          prove_it=False)
+        receipt = attempt(b.request(at, {"bulletin": text.replace(old, new), "bulletin_spec": spec}, "three"), b.paths, at)
         scope = receipt.get("scope", "-")
-        need(receipt["outcome"] == "proposed" and scope.startswith("projected ") and left in scope,
-             f"{at}: the claim leaves out {left} ({receipt['outcome']}, {scope}, {receipt['detail']})")
+        need(receipt["outcome"] == "safe" and scope.startswith("projected ") and left in scope,
+             f"{at}: the proof leaves out {left} ({receipt['outcome']}, {scope}, {receipt['detail'][:120]})")
+    # The run that refutes a model is a claim too, and it has to say which refinement it does not judge.
+    old, new = "read: self.read.update(r, self.edition)", "read: self.read.update(r, 30)"
+    need(text.count(old) == 1, "ahead: the part is there once")
+    receipt = attempt(b.request("ahead", {"bulletin": text.replace(old, new), "bulletin_spec": spec}, "three"), b.paths, "ahead")
+    need(receipt["outcome"] == "violation", f"ahead: a model with a refinement is refuted ({receipt['outcome']}, {receipt['detail'][:120]})")
 
 
 def forged(b: Bench) -> None:
