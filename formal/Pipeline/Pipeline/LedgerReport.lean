@@ -33,7 +33,7 @@ private def typeNames (st : Checked) : Except String (List String) := do
 
 def observe (g : Graph) (m : String) : Except String Json := do
   let r ← requests g m
-  let fe := Tr.Frontend.tr g
+  let fe := Tr.Frontend.checked g
   let st ← Front.run g m
   let assumptions := ((setting st "assumptions").map Tr.listOf).getD []
   let names ← assumptions.mapM fun e => do return (← refFn st e).2.2
@@ -43,7 +43,7 @@ def observe (g : Graph) (m : String) : Except String Json := do
   if !r.aligned then
     return Json.mkObj (fields ++ [("ok", toJson false),
       ("error", toJson "spec expansion disagrees with source resolution")])
-  match accept g m with
+  match thenRequire (checkDeclared g m) (accept g m) with
   | .error e => return Json.mkObj (fields ++ [("ok", toJson false), ("error", toJson e)])
   | .ok t =>
     let M := t.model.M

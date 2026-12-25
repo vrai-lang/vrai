@@ -263,6 +263,8 @@ def check (g : _root_.Surface.Graph) (name : String) (limit : Nat := 4096) :
   let states := d.states.zipIdx.map fun (s,i) => Json.mkObj
     [("state", stateJson s), ("prefix", toJson (proof.trace i)),
      ("edges", toJson ((succsC M s).map d.ix))]
+  -- After its own refusals, as the verdict front end (`Frontend.checked`).
+  declaredValues st
   let established := proof.closed && engine.closed
   return (Json.mkObj [("model", name), ("stateLimit", toJson limit), ("states", toJson states),
     ("safety", toJson (checkTreeC M t)), ("initial", toJson ((initsC M).map d.ix)),
