@@ -261,8 +261,9 @@ just hosted <branch> "<items>" [full-sha]
 An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
 `constraints`, `refines`, `mutants`), `mutants:file::model`, `all` (every target) or `suites` (every suite). With a
 SHA the run fails unless that commit is the head of the branch. The workflow is `.github/workflows/f0-proofs.yml`.
-It is not part of Gate and blocks no merge. Start one large run at a time: a run holds up to 30 of the account's
-concurrent jobs.
+It is not part of Gate and blocks no merge. A push to `main` that changes the proofs or what they build from runs
+`all suites`. Start one large run at a time: a dispatched run holds up to 30 of the account's
+concurrent jobs, and a push run up to 8.
 
 The run's summary holds each target to `results.tsv` and fails on a different claim, a missing result or a process
 of 2,000 MB. A run does not change `results.tsv`. Artifacts: `f0-summary` (the table and the joined results) and
