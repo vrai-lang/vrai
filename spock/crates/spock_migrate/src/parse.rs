@@ -379,9 +379,13 @@ fn expand_aliased_instances_rec(
     // Lower higher-order operator calls (e.g. `ChooseOne(S, LAMBDA x : ...)`) and hoist recursive
     // `LET f[x \in S] == ... f[y] ...` definitions into top-level recursive functions, and inline
     // non-recursive parameterized `LET F(x, y) == body IN tail` definitions.
+    // Before inlining, so that a substitution cannot be captured by a definition's name, and after,
+    // since hoisting a recursive `LET` makes one.
+    crate::rename::rename_shadowing_binders(merged);
     inline_higher_order_ops(merged);
     inline_let_op_defs(merged);
     hoist_recursive_let_funcs(merged);
+    crate::rename::rename_shadowing_binders(merged);
 }
 
 /// Inline non-recursive operator calls whose arguments contain primed expressions (e.g.

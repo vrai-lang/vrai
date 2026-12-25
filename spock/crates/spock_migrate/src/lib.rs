@@ -8,6 +8,7 @@ pub mod emit;
 pub mod infer;
 pub mod parse;
 pub mod quint;
+mod rename;
 
 use std::path::Path;
 
@@ -70,6 +71,34 @@ fn apply_cfg_to_definitions(module: &mut ast::TlaModule, cfg: &TlcConfig) -> Res
     Ok(())
 }
 
+/// Refuses an assignment made inside a module (`N <-[M] T`, `N = [M] v`) that the emitted code would
+/// not apply, since the model would then answer for the definition TLC replaced. Two have their
+/// effect anyway: one that repeats what the `.cfg` says for the whole spec, and a range for `Nat`,
+/// which inference takes as the meaning of `Nat`.
+fn reject_unapplied_module_assignments(cfg: &TlcConfig, env: &TypeEnv) -> Result<(), String> {
+    for scoped in &cfg.constants {
+        let Some(module) = &scoped.module else {
+            continue;
+        };
+        let name = &scoped.name;
+        let mut others = cfg.constants.iter().filter(|a| a.name == *name);
+        let repeats = others.clone().any(|a| a.module.is_none() && a.kind == scoped.kind);
+        let applied_to_nat = name == "Nat" && env.nat_override.is_some();
+        if (repeats || applied_to_nat) && others.all(|a| a.kind == scoped.kind) {
+            continue;
+        }
+        let written = match &scoped.kind {
+            cfg::AssignKind::Override(target) => format!("{name} <-[{module}] {target}"),
+            cfg::AssignKind::Value(_) => format!("{name} = [{module}] .."),
+        };
+        return Err(format!(
+            "`.cfg` replaces `{name}` inside module `{module}` (`{written}`), which `spock migrate` \
+             does not apply"
+        ));
+    }
+    Ok(())
+}
+
 /// Whether the definition of `from`, or of an operator it uses, mentions `name`.
 fn reaches(module: &ast::TlaModule, from: &str, name: &str) -> bool {
     let mut seen = std::collections::HashSet::new();
@@ -94,6 +123,7 @@ pub fn migrate_str(
     opts: &MigrateOptions,
 ) -> Result<MigrateResult, String> {
     let mut module = parse::parse_tla(tla_src)?;
+    rename::rename_shadowing_binders(&mut module);
     let cfg = match cfg_src {
         Some(s) => cfg::parse_cfg(s)?,
         None => TlcConfig::default(),
@@ -101,6 +131,7 @@ pub fn migrate_str(
     apply_cfg_to_definitions(&mut module, &cfg)?;
     parse::inline_primed_arg_calls(&mut module, &cfg);
     let env = infer::infer_module(&module, &cfg);
+    reject_unapplied_module_assignments(&cfg, &env)?;
     Ok(emit::emit_spock(&module, &cfg, &env, opts))
 }
 
@@ -141,5 +172,6 @@ pub fn migrate_file(
     }
 
     let env = infer::infer_module(&merged, &cfg);
+    reject_unapplied_module_assignments(&cfg, &env)?;
     Ok(emit::emit_spock(&merged, &cfg, &env, &effective_opts))
 }

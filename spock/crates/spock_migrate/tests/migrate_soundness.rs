@@ -1986,8 +1986,11 @@ fn verdict(case: &Membership, optimize: bool) -> (Verdict, String) {
         case.module
     );
     let opts = MigrateOptions { optimize, ..MigrateOptions::default() };
-    let res = migrate_str(&tla, Some(case.cfg), &opts)
-        .unwrap_or_else(|err| panic!("{name} must migrate: {err}"));
+    let res = match migrate_str(&tla, Some(case.cfg), &opts) {
+        Ok(res) => res,
+        Err(refused) if refused.contains("does not apply") => return (Verdict::Refused, refused),
+        Err(err) => panic!("{name} must migrate: {err}"),
+    };
     if !res.typecheck_errors.is_empty() {
         return (Verdict::Refused, res.code);
     }
