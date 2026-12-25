@@ -64,15 +64,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # A push's BASE is the previous push, which may be the commit that failed. The manifest is
-      # immutable, so also hold it to the last commit that passed. Only the data is compared: the
-      # tooling still comes from BASE, so a broken control can be fixed by a later push.
+      # immutable, and so are the toolchain pins and Lake configuration of the packages it
+      # builds, so also hold them to the last commit that passed. Only the data is compared: the
+      # tooling still comes from BASE, so a broken control can be fixed by a later push. An
+      # approved change stays red until a maintainer deletes the passed-spec-freeze artifacts.
       - name: Keep the freeze manifest of the last passing push
         if: inputs.passed != ''
         env:
           PASSED: ${{ inputs.passed }}
         run: |
+          set -euo pipefail
           if git cat-file -e "$PASSED:formal/spec-freeze.json" 2>/dev/null; then
             git diff --exit-code "$PASSED" "$SOURCE" -- formal/spec-freeze.json
+            package=$(git show "$PASSED:formal/spec-freeze.json" | jq -er .package)
+            dependencies=$(git show "$PASSED:formal/$package/lake-manifest.json" | jq -r '.packages[].name')
+            for name in $package $dependencies; do
+              git diff --exit-code "$PASSED" "$SOURCE" -- \
+                "formal/$name/lean-toolchain" "formal/$name/lakefile.toml" "formal/$name/lake-manifest.json"
+            done
           fi
       - uses: extractions/setup-just@v3
       - name: Install elan for a clean build
