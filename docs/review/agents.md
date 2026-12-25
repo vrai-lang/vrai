@@ -28,8 +28,8 @@ just review-route origin/main <head SHA>
 The first line is `before-merge` or `after-merge`. The output also names the
 head it checked and each path that forced `before-merge`; merge only that head.
 [`ci/review_route.py`](../../ci/review_route.py) holds the short list of
-after-merge paths. Every other path, and any input it cannot read, is
-`before-merge`. The recipe runs the script committed at the base, so a change
+after-merge paths. Every other path, a symlink, submodule or executable
+anywhere, and any input it cannot read are `before-merge`. The recipe runs the script committed at the base, so a change
 cannot route itself.
 
 ## What to check

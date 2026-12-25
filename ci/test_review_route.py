@@ -2,8 +2,10 @@
 
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
+import textwrap
 import unittest
 
 import review_route
@@ -56,8 +58,9 @@ class Route(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
 
-    def commit(self) -> str:
-        run(self.repo, "git", "add", "-A")
+    def commit(self, stage: bool = True) -> str:
+        if stage:
+            run(self.repo, "git", "add", "-A")
         run(self.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com",
             "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "change")
         return run(self.repo, "git", "rev-parse", "HEAD").strip()
@@ -101,6 +104,68 @@ class Route(unittest.TestCase):
                 run(self.repo, "git", "mv", old, new)
                 self.assertEqual(self.route(self.base, self.commit())[2:], [f"  {forced!r}"])
 
+    def test_only_plain_files_are_after_merge(self) -> None:
+        link = "docs/designs/link.md"
+        sub = "docs/designs/sub"
+        for name, path in (("symlink", link), ("submodule", sub),
+                           ("executable", "docs/research/old.md")):
+            with self.subTest(name):
+                run(self.repo, "git", "checkout", "-q", "-f", "--detach", self.base)
+                if name == "symlink":
+                    (self.repo / link).parent.mkdir(parents=True, exist_ok=True)
+                    (self.repo / link).symlink_to("../../REVIEW.md")
+                    run(self.repo, "git", "add", link)
+                elif name == "submodule":
+                    run(self.repo, "git", "update-index", "--add", "--cacheinfo",
+                        f"160000,{self.base},{sub}")
+                else:
+                    run(self.repo, "git", "update-index", "--chmod=+x", path)
+                head = self.commit(stage=False)
+                self.assertEqual(self.route(self.base, head),
+                                 ["before-merge", f"head {head}", f"  {path!r}"])
+
+    def test_odd_names_are_before_merge(self) -> None:
+        for path in ("docs/F0001-a\nb.md", "docs/F0001-.md", "docs/designs/a\rb.md",
+                     "docs/designs/.gitattributes", "formal/experimental/f0/.gitignore",
+                     "formal/experimental/f0/.hidden/A.lean", "formal/experimental/f0/a\tb"):
+            with self.subTest(path=path):
+                self.assertEqual(self.changed(path), ["before-merge", f"  {path!r}"])
+
+    def test_several_merge_bases_are_before_merge(self) -> None:
+        def side(start: str, text: str) -> str:
+            run(self.repo, "git", "checkout", "-q", "--detach", start)
+            self.write("ci/foo.py", text)
+            return self.commit()
+
+        def merge(ours: str, theirs: str) -> str:
+            run(self.repo, "git", "checkout", "-q", "--detach", ours)
+            run(self.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                "-c", "commit.gpgsign=false", "merge", "-q", "-s", "ours", "-m", "merge", theirs)
+            return run(self.repo, "git", "rev-parse", "HEAD").strip()
+
+        one, two = side(self.base, "one\n"), side(self.base, "two\n")
+        base = merge(two, one)
+        merge(one, two)
+        self.write("docs/designs/ok.md")
+        output = self.route(base, self.commit())
+        self.assertEqual(output, ["before-merge", "head unchecked", "error: 2 merge bases"])
+
+    def test_recipe_reads_the_script_from_a_commit(self) -> None:
+        recipe = (ROOT / "justfile").read_text().split("\nreview-route base head:\n")[1]
+        recipe = textwrap.dedent(recipe.split("\n\n")[0])
+        self.write("ci/review_route.py", SCRIPT.read_text())
+        base = self.commit()
+        self.write("docs/designs/ok.md")
+        head = self.commit()
+        self.write("ci/review_route.py", "print('from the index')\n")
+        run(self.repo, "git", "add", "ci/review_route.py")
+        for revision, verdict in ((base, "after-merge"), ("", "before-merge"),
+                                  (":0", "before-merge")):
+            with self.subTest(base=revision):
+                script = recipe.replace("{{quote(base)}}", shlex.quote(revision))
+                script = script.replace("{{quote(head)}}", shlex.quote(head))
+                self.assertEqual(run(self.repo, "bash", "-c", script).splitlines()[0], verdict)
+
     def test_diff_starts_at_the_merge_base(self) -> None:
         self.write("docs/designs/ok.md")
         head = self.commit()
@@ -128,6 +193,8 @@ class Route(unittest.TestCase):
             with self.subTest(name):
                 output = self.route(base, to, cwd)
                 self.assertEqual(output[:2], ["before-merge", "head unchecked"])
+                if name == "shallow":
+                    self.assertEqual(output[2], "error: shallow clone")
 
 
 class Drift(unittest.TestCase):

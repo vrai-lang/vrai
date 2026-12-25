@@ -10,12 +10,16 @@ import re
 import subprocess
 import sys
 
+# A plain name: no control characters, and no dotfile such as .gitattributes.
+NAME = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
 ALLOW = tuple(map(re.compile, (
-    r"formal/experimental/f0/.+",
-    r"docs/F[0-9]{4}-[^/]*\.md",
-    r"docs/designs/.+",
+    rf"formal/experimental/f0/(?:{NAME}/)*{NAME}",
+    rf"docs/F[0-9]{{4}}-{NAME}\.md",
+    rf"docs/designs/(?:{NAME}/)*{NAME}",
     r"docs/research/[a-z0-9][a-z0-9-]*\.md",
 )))
+# Absent, or a regular file: a symlink, submodule or executable is not.
+PLAIN = frozenset({b"000000", b"100644"})
 DENY = frozenset({"docs/research/scope-ledger.md"})
 ITEMS = "docs/review/items.toml"
 
@@ -42,14 +46,22 @@ def route(base: str, head: str) -> tuple[str, list[str]]:
     base, head = commit(base), commit(head)
     reviewed = tomllib.loads(git("show", f"{base}:{ITEMS}").decode())
     claimed = {item["file"] for item in reviewed["item"]}
-    merge_base = git("merge-base", base, head).decode().strip()
+    merge_bases = git("merge-base", "--all", base, head).decode().split()
+    if len(merge_bases) != 1:
+        raise ValueError(f"{len(merge_bases)} merge bases")
     # Without rename detection a rename lists both its old and its new path.
-    names = git("diff-tree", "-r", "-z", "--name-only", "--no-renames",
-                "--ignore-submodules=none", merge_base, head)
-    paths = [name.decode() for name in names.split(b"\0") if name]
-    if not paths:
+    fields = git("diff-tree", "-r", "-z", "--raw", "--no-renames",
+                 "--ignore-submodules=none", merge_bases[0], head).split(b"\0")[:-1]
+    if not fields:
         raise ValueError("no changed files")
-    return head, [path for path in paths if path in claimed or not allowed(path)]
+    forced = []
+    # Each change is ":<old mode> <new mode> <old id> <new id> <status>", then its path.
+    for change, name in zip(fields[::2], fields[1::2], strict=True):
+        path = name.decode()
+        modes = set(change.lstrip(b":").split()[:2])
+        if not modes <= PLAIN or path in claimed or not allowed(path):
+            forced.append(path)
+    return head, forced
 
 
 def main(argv: list[str]) -> int:

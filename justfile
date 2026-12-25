@@ -6,8 +6,10 @@ review-route base head:
     #!/usr/bin/env bash
     set -euo pipefail
     export GIT_NO_REPLACE_OBJECTS=1
-    if script=$(git show {{quote(base)}}:ci/review_route.py); then
-        python3 -I -B -c "$script" --git {{quote(base)}} {{quote(head)}}
+    # Resolve a commit first: "" or ":0" before the colon would read the index.
+    if base=$(git rev-parse --verify --end-of-options {{quote(base)}}'^{commit}') &&
+        script=$(git cat-file blob "$base:ci/review_route.py"); then
+        python3 -I -B -c "$script" --git "$base" {{quote(head)}}
     else
         echo before-merge
     fi
