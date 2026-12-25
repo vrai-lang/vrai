@@ -12,3 +12,11 @@ prove build out lean dump writer *models:
 # Take the fairness away and break the parity. No proof may pass, and the kernel refutes the properties.
 controls build out lean dump writer:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Prove the progress properties of the rows of targets.tsv (all without a name) from the proposals there, and audit each proof.
+check build out lean dump writer *models:
+    python3 -B check.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{models}}
+
+# Prove the models of controls/ that hold. Those that are broken in one place must have no proof at all.
+check-controls build out lean dump writer:
+    python3 -B check_controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"

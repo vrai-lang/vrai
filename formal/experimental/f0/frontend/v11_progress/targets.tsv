@@ -1,0 +1,3 @@
+entry	adds	model	exclusions	constraints	states	hint	options	each	proposal	functions
+spock/specs/consensus.spock	-	live	properties@5,fairness@6	-	4	-	-	8	proposals/consensus.json	-
+spock/specs/binary_search.spock	-	five_values	properties@6,fairness@7	-	27953	hints/binary_search.spock::hint	seq=8 ints=5 pin=9 piece=600 guards=200 own=8000 sets=1	4	proposals/binary_search.json	hints/binary_search.spock

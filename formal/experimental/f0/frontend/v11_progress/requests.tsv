@@ -1,0 +1,85 @@
+entry	model	standing	forms	why
+spock/examples/lease_deadline.spock	two_changes	out	within(leads_to)	a deadline
+spock/examples/lease_deadline.spock	one_change	out	within(leads_to)	a deadline
+spock/examples/tide_ferry.spock	recurring_windows	out	eventually	strong fairness
+spock/examples/tide_ferry.spock	windows_missed	out	eventually	the property is false
+spock/specs/aba_asyn_byz.spock	four	out	premise => eventually, always(premise => eventually)	another property of the request has no rule: premise => always
+spock/specs/acp_nb.spock	two_participants	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/acp_nb.spock	all_commit	out	by hand	the property is false
+spock/specs/acp_nb.spock	all_abort	out	by hand	the property is false
+spock/specs/acp_nb.spock	decision_reached_no_fault	out	by hand	the property is false
+spock/specs/acp_sb.spock	valid	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/acp_sb.spock	decision_reached_no_fault	out	by hand	the property is false
+spock/specs/acp_sb.spock	ac5	out	by hand	the property is false
+spock/specs/alternating_bit.spock	two_data	out	by hand	constraints
+spock/specs/async_termination_detection.spock	four	out	by hand	constraints
+spock/specs/bcast_byz.spock	four	out	premise => eventually, always(premise => eventually)	another property of the request has no rule: premise => always
+spock/specs/bcast_byz.spock	no_bcast	ready	premise => eventually, always(premise => eventually)	no fairness, and no premise is ever true
+spock/specs/bcast_folklore.spock	four	out	premise => eventually, always(premise => eventually), eventually(always)	persistence, which no rank to a goal proves
+spock/specs/binary_search.spock	five_values	ready	eventually	-
+spock/specs/cat.spock	odd_boxes	ready	eventually	-
+spock/specs/cat.spock	even_boxes	ready	eventually	-
+spock/specs/cf1s_folklore.spock	four_procs	out	premise => eventually	another property of the request has no rule: premise => always
+spock/specs/chang_roberts.spock	three	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/coffee_can.spock	hundred_beans	ready	eventually, premise => eventually	-
+spock/specs/coffee_can.spock	thousand_beans	ready	eventually, premise => eventually	-
+spock/specs/coffee_can.spock	three_thousand_beans	ready	eventually, premise => eventually	-
+spock/specs/consensus.spock	live	ready	eventually	-
+spock/specs/crdt.spock	mc	out	by hand	constraints
+spock/specs/ddmin.spock	ddmin_monotone	ready	eventually	-
+spock/specs/ddmin.spock	ddmin_stateful	ready	eventually	-
+spock/specs/ddmin.spock	ddmin_dual_minimal	ready	eventually	-
+spock/specs/ddmin.spock	ddmin_tight_budget	ready	eventually	-
+spock/specs/dijkstra_mutex.spock	three	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/dining_philosophers.spock	five	out	by hand	strong fairness
+spock/specs/dining_philosophers_pcal.spock	five	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/disruptor_mpmc.spock	mpmc_liveliness	out	by hand	constraints
+spock/specs/disruptor_spmc.spock	spmc	out	by hand	constraints
+spock/specs/elevator.spock	liveness_medium	out	by hand	strong fairness
+spock/specs/elevator.spock	liveness_large	out	by hand	strong fairness
+spock/specs/ewd687a.spock	mc	out	by hand	constraints
+spock/specs/ewd840.spock	ring_of_3	refinement	leads_to	check.py has no route for a refinement, the theorem takes one
+spock/specs/ewd998.spock	small_live	out	by hand	constraints
+spock/specs/ewd998.spock	four	out	by hand	constraints
+spock/specs/ewd998.spock	five	out	by hand	constraints
+spock/specs/ewd998.spock	six	out	by hand	constraints
+spock/specs/flash_with_mutex.spock	live	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/hour_clock.spock	live	out	by hand	a property of steps
+spock/specs/huang.spock	five	out	by hand	constraints
+spock/specs/inner_sequential.spock	mc	out	by hand	constraints
+spock/specs/inner_serial.spock	mc	out	by hand	constraints
+spock/specs/internal_memory.spock	live	out	by hand	the reader refuses the properties
+spock/specs/mc_reachability.spock	graph_7	out	eventually, eventually(always)	persistence, which no rank to a goal proves
+spock/specs/nbacg_guer01.spock	three	out	always => eventually	a premise about the whole behavior
+spock/specs/pcr_product.spock	five	refinement	eventually	check.py has no route for a refinement, the theorem takes one
+spock/specs/pcr_stages.spock	five	refinement	eventually	check.py has no route for a refinement, the theorem takes one
+spock/specs/prisoner.spock	three	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/prisoner.spock	three_light_unknown	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/prisoner.spock	solo	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/prisoner.spock	solo_light_unknown	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/prisoners.spock	four	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/queens_pluscal.spock	four	out	eventually	an invariant of the request is false
+spock/specs/quicksort.spock	three_values	ready	eventually	-
+spock/specs/reachable.spock	mc	ready	eventually	-
+spock/specs/readers_writers.spock	three	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/real_time_hour_clock.spock	mc	out	eventually(always)	persistence, which no rank to a goal proves
+spock/specs/replicated_log.spock	mc	out	by hand	constraints
+spock/specs/replicated_log.spock	exec_fair	out	by hand	constraints
+spock/specs/replicated_log.spock	stuttering	out	by hand	constraints
+spock/specs/replicated_log.spock	insufficiently_fair_a	out	by hand	constraints
+spock/specs/replicated_log.spock	insufficiently_fair_b	out	by hand	constraints
+spock/specs/replicated_log.spock	insufficiently_fair_c	out	by hand	constraints
+spock/specs/replicated_log.spock	effectively_false_a	out	by hand	constraints
+spock/specs/replicated_log.spock	effectively_false_b	out	by hand	constraints
+spock/specs/scheduling_allocator.spock	three_clients	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/simple_allocator.spock	three_clients	out	by hand	strong fairness
+spock/specs/single_lane_bridge.spock	two_each_way	reader	weak-fair, by hand	the reader refuses the fairness: a clause of an action with arguments, or of a named list
+spock/specs/span_tree.spock	five_nodes	ready	eventually	-
+spock/specs/span_tree_test.spock	four_nodes	ready	eventually	-
+spock/specs/sync_termination_detection.spock	seven	out	leads_to	another property of the request has no rule: always(premise => always)
+spock/specs/tcp.spock	two_peers	out	by hand	constraints
+spock/specs/tlcmc.spock	graph_7	out	eventually(always)	persistence, which no rank to a goal proves
+spock/specs/token_ring.spock	six	out	eventually(always)	persistence, which no rank to a goal proves
+spock/specs/yo_yo.spock	five_nodes	out	eventually(always)	persistence, which no rank to a goal proves
+spock/specs/yo_yo_pruning.spock	five_nodes	ready	eventually	-
+spock/specs/yo_yo_pruning.spock	all_graphs	ready	eventually	-
