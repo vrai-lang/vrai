@@ -278,6 +278,50 @@ def Statement.all : List Statement :=
   [.assumptions, .source, .step, .refine, .temporal, .fairRefine, .behavior, .compose, .imports, .placedBehavior, .orbit,
     .ranking]
 
+/-- A part of a result that says what the claim is about beside its states, by its field there. -/
+inductive Part where
+  | steps | refinements | temporal | fair | behavior | handlers | generics | imports | symmetry | ranking
+  deriving BEq
+
+def Part.all : List Part :=
+  [.steps, .refinements, .temporal, .fair, .behavior, .handlers, .generics, .imports, .symmetry, .ranking]
+
+def Part.name : Part → String
+  | .steps => "step_properties"
+  | .refinements => "refinements"
+  | .temporal => "temporal"
+  | .fair => "fair"
+  | .behavior => "behavior"
+  | .handlers => "handlers"
+  | .generics => "generics"
+  | .imports => "imports"
+  | .symmetry => "symmetry"
+  | .ranking => "ranking"
+
+/-- The parts of a result by one statement: at least one of each list in `needs`, and any in `may`. It has no others. -/
+structure Shape where
+  needs : List (List Part)
+  may : List Part
+
+def Shape.fits (s : Shape) (parts : List Part) : Bool :=
+  s.needs.all (·.any parts.contains) && parts.all fun p => s.may.contains p || s.needs.any (·.contains p)
+
+/-- What a result by this statement has. `Statement::shape` in the binary is the same table, and `review_v11/index.json`
+    has a copy of this one. No two statements about states have a set of parts in common. A part that is not listed is
+    refused: the statement does not prove what it says. -/
+def Statement.shape : Statement → Shape
+  | .assumptions | .source => ⟨[],[]⟩
+  | .step => ⟨[[.steps]],[]⟩
+  | .refine => ⟨[[.refinements]],[.steps]⟩
+  | .temporal => ⟨[[.temporal]],[.steps, .refinements]⟩
+  | .fairRefine => ⟨[[.fair], [.refinements]],[.steps, .temporal]⟩
+  | .behavior => ⟨[[.behavior]],[.steps, .refinements]⟩
+  | .compose => ⟨[[.handlers, .generics]],[.steps, .refinements]⟩
+  | .imports => ⟨[[.imports]],[.handlers, .generics, .steps, .refinements]⟩
+  | .placedBehavior => ⟨[[.behavior], [.handlers, .generics, .imports]],[.steps, .refinements]⟩
+  | .orbit => ⟨[[.symmetry]],[]⟩
+  | .ranking => ⟨[[.ranking]],[]⟩
+
 /-- What a result is an answer to: the digest of the very request, and the statement that is proved. A receipt for
     another request, or one that names another statement, is known by it. -/
 structure Receipt where
@@ -315,6 +359,20 @@ structure Packet where
   failure : Option Fault
   states : Nat
   deriving ToJson
+
+/-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
+def Packet.parts : Packet → List Part
+  | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, fair, imports,
+      behavior, symmetry, ranking, _failure, _states⟩ =>
+    ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.fair,fair.isSome),
+      (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
+      (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
+        fun (p, there) => if there then some p else none
+
+/-- A packet by this statement has the parts that it proves, and no others. The proposal and the audit both ask here. -/
+def Packet.fits (p : Packet) (s : Statement) : IO Unit := do
+  unless s != .assumptions && s.shape.fits p.parts do
+    throw (IO.userError s!"parts that {s.name} does not have: {p.parts.map (·.name)}")
 
 /-- What a job of v1.1 rests on. -/
 inductive Evidence where
@@ -637,6 +695,10 @@ def lasso : IO (Occurrence × Loop V) := do
 def judged : IO (Option Judged) := do
   if (← broadly).isSome then return none
   let proofs ← System.FilePath.pathExists "temporal.json"
+  -- The statements about a normal form that are not of the one reading say nothing of the properties.
+  if (← composed).isSome then
+    if proofs || (← evidence) matches .lasso then throw (IO.userError "properties of a normal form")
+    return none
   match ← evidence with
   | .lasso =>
     if proofs then throw (IO.userError "proofs beside a lasso")
@@ -804,6 +866,7 @@ def symmetry : IO (Option Symmetry) := do
 def ranking : IO (Option Ranks) := do
   unless (← evidence) matches .symbolic do return none
   let some k := (← attempt).bind (·.ranks) | return none
+  if (← composed).isSome then throw (IO.userError "a ranking of a normal form")
   let (plan, _) ← plan
   let settings ← IO.ofExcept (F0.V11.rankingsOf plan (← model))
   return some ⟨settings, ← IO.ofExcept (F0.V11.rankSource plan (← model) settings k)⟩

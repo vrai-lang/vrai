@@ -16,7 +16,10 @@ review index (#577). The compiled writer of certificates landed before it (#695)
 `Report.statement` picks the statement from the source and the evidence. [Select](Select.lean) puts its name in the receipt, and
 [Release](Release.lean) picks it again, restates the claim and requires that the theorem is of that statement. Then
 [check.py](check.py) compares the receipt with the request and with [index.json](../review_v11/index.json), and `attests()` in
-`source_certificate.rs` works out from the shape of the result which statement it must be. The other checks there compare it with the model. None of the three believes another.
+`source_certificate.rs` works out from the parts of the result which statement it must be. The other checks there compare it with the model. None of the three believes another.
+
+Which parts a result by each statement needs and may have is a closed table, in Lean and in Rust ([README.md](README.md) shows it). No two statements
+about states have a set of parts in common, which `Index.lean` checks for all 1,024 sets. A set that fits none is refused.
 
 The order is: assumptions, symmetry, ranking, one reading of the fairness, imports or a normal form, fair requests, temporal properties,
 requests, steps, states. The older statements keep their files, and each has its own `p1_*.json`.

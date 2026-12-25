@@ -326,6 +326,7 @@ def release (root : Name) : Inspect Unit := do
     { receipt := ← Report.receipt statement, model, semantics := "v1.1", strategy, scope, handlers, generics, steps,
       refinements := Report.refinements asked failure decided, temporal, fair, imports := ← Report.imports, behavior,
       symmetry := ← Report.symmetry, ranking, failure, states }
+  packet.fits statement
   let actual := (toJson packet).compress
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
   stated root statement

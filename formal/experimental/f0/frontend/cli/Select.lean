@@ -38,7 +38,9 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
   let sourced ← Report.sourced p
   -- The dispatch reads the packet too, so the receipt goes in last.
   write "packet.json" (toJson sourced)
-  write "packet.json" (toJson { sourced with receipt := ← Report.receipt (← Report.statement) })
+  let statement ← Report.statement
+  sourced.fits statement
+  write "packet.json" (toJson { sourced with receipt := ← Report.receipt statement })
   -- A claim that decides a property is about the steps and the requests as well, also if there are none. So is one by
   -- way of a normal form.
   let fair := p.fair.isSome

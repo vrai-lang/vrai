@@ -320,6 +320,111 @@ impl Attested {
     }
 }
 
+/// A part of a conclusion that says what the claim is about beside its states.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Steps,
+    Refinements,
+    Temporal,
+    Fair,
+    Behavior,
+    Handlers,
+    Generics,
+    Imports,
+    Symmetry,
+    Ranking,
+}
+
+/// The parts of a conclusion by one statement: at least one of each list in `needs`, and any in `may`. It has no others.
+struct Shape {
+    needs: &'static [&'static [Part]],
+    may: &'static [Part],
+}
+
+impl Shape {
+    fn fits(&self, parts: &[Part]) -> bool {
+        self.needs.iter().all(|any| any.iter().any(|part| parts.contains(part)))
+            && parts.iter().all(|part| {
+                self.may.contains(part) || self.needs.iter().any(|any| any.contains(part))
+            })
+    }
+}
+
+/// The statements that a conclusion can be by, as `Report.Statement` has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Statement {
+    Assumptions,
+    Source,
+    Step,
+    Refine,
+    Temporal,
+    FairRefine,
+    Behavior,
+    Compose,
+    Imports,
+    PlacedBehavior,
+    Orbit,
+    Ranking,
+}
+
+impl Statement {
+    const ALL: [Self; 12] = [
+        Self::Assumptions,
+        Self::Source,
+        Self::Step,
+        Self::Refine,
+        Self::Temporal,
+        Self::FairRefine,
+        Self::Behavior,
+        Self::Compose,
+        Self::Imports,
+        Self::PlacedBehavior,
+        Self::Orbit,
+        Self::Ranking,
+    ];
+
+    /// Its name in Lean.
+    fn claim(self) -> &'static str {
+        match self {
+            Self::Assumptions => "AssumeStatementV11.Claim",
+            Self::Source => "SourceStatementV11.Claim",
+            Self::Step => "StepStatementV11.Claim",
+            Self::Refine => "RefineStatementV11.Claim",
+            Self::Temporal => "TemporalStatementV11.Claim",
+            Self::FairRefine => "FairRefineStatementV11.Claim",
+            Self::Behavior => "BehaviorStatementV11.Claim",
+            Self::Compose => "ComposeStatementV11.Claim",
+            Self::Imports => "ComposeStatementV11.ImportClaim",
+            Self::PlacedBehavior => "PlacedBehaviorStatementV11.Claim",
+            Self::Orbit => "OrbitStatementV11.Claim",
+            Self::Ranking => "RankingStatementV11.Claim",
+        }
+    }
+
+    /// What a conclusion by it has. This is `Report.Statement.shape`, and the review index has a copy that a test
+    /// compares. No two statements about states have a set of parts in common. A part that is not listed is refused:
+    /// the statement does not prove what it says.
+    fn shape(self) -> Shape {
+        use Part::*;
+        let (needs, may): (&[&[Part]], &[Part]) = match self {
+            Self::Assumptions | Self::Source => (&[], &[]),
+            Self::Step => (&[&[Steps]], &[]),
+            Self::Refine => (&[&[Refinements]], &[Steps]),
+            Self::Temporal => (&[&[Temporal]], &[Steps, Refinements]),
+            Self::FairRefine => (&[&[Fair], &[Refinements]], &[Steps, Temporal]),
+            Self::Behavior => (&[&[Behavior]], &[Steps, Refinements]),
+            Self::Compose => (&[&[Handlers, Generics]], &[Steps, Refinements]),
+            Self::Imports => (&[&[Imports]], &[Handlers, Generics, Steps, Refinements]),
+            Self::PlacedBehavior => {
+                (&[&[Behavior], &[Handlers, Generics, Imports]], &[Steps, Refinements])
+            }
+            Self::Orbit => (&[&[Symmetry]], &[]),
+            Self::Ranking => (&[&[Ranking]], &[]),
+        };
+        Shape { needs, may }
+    }
+}
+
 /// Lean's answer to a request.
 struct Reply {
     result: Disposition,
@@ -343,51 +448,67 @@ impl Reply {
     }
 
     /// The statement that makes a conclusion with just these parts. None for no conclusion. It is worked out here
-    /// again, so a proof of another statement cannot stand for this one.
-    fn statement(&self) -> Option<&'static str> {
-        let claimed = match &self.result {
-            Disposition::Unverified { .. } => return None,
-            Disposition::AssumptionsChecked { .. } | Disposition::AssumptionsRefuted { .. } => {
-                return Some("AssumeStatementV11.Claim");
-            }
-            other => other.claimed()?,
+    /// again, so a proof of another statement cannot stand for this one. A conclusion with parts that no one statement
+    /// has together is by none, and is refused whatever its receipt names.
+    fn statement(&self) -> anyhow::Result<Option<Statement>> {
+        let stateless = match &self.result {
+            Disposition::Unverified { .. } => return Ok(None),
+            Disposition::AssumptionsChecked { .. } | Disposition::AssumptionsRefuted { .. } => true,
+            Disposition::VerifiedFull { .. }
+            | Disposition::VerifiedFullConstrained { .. }
+            | Disposition::VerifiedProjected { .. }
+            | Disposition::Refuted { .. } => false,
         };
-        let imported = self.attested.imports.is_some();
-        Some(if self.attested.symmetry.is_some() {
-            "OrbitStatementV11.Claim"
-        } else if self.attested.ranking.is_some() {
-            "RankingStatementV11.Claim"
-        } else if claimed.behavior.is_some() {
-            match imported || claimed.rewritten {
-                true => "PlacedBehaviorStatementV11.Claim",
-                false => "BehaviorStatementV11.Claim",
-            }
-        } else if imported {
-            "ComposeStatementV11.ImportClaim"
-        } else if claimed.rewritten {
-            "ComposeStatementV11.Claim"
-        } else if claimed.fair.is_some() {
-            "FairRefineStatementV11.Claim"
-        } else if claimed.temporal.is_some() {
-            "TemporalStatementV11.Claim"
-        } else if claimed.refinements.is_some() {
-            "RefineStatementV11.Claim"
-        } else if claimed.steps.is_some() {
-            "StepStatementV11.Claim"
-        } else {
-            "SourceStatementV11.Claim"
-        })
+        let parts = self.parts();
+        Statement::ALL
+            .into_iter()
+            .filter(|statement| (*statement == Statement::Assumptions) == stateless)
+            .find(|statement| statement.shape().fits(&parts))
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("parts that no statement has together"))
+    }
+
+    /// Every part that this conclusion has. Both patterns are complete, so a new field has to be placed here.
+    fn parts(&self) -> Vec<Part> {
+        let Attested { receipt: _, imports, symmetry, ranking } = &self.attested;
+        let mut there = vec![
+            (Part::Imports, imports.is_some()),
+            (Part::Symmetry, symmetry.is_some()),
+            (Part::Ranking, ranking.is_some()),
+        ];
+        if let Some(claimed) = self.result.claimed() {
+            let Claimed {
+                steps,
+                refinements,
+                temporal,
+                fair,
+                behavior,
+                handlers,
+                generics,
+                scope: _,
+            } = claimed;
+            there.extend([
+                (Part::Steps, steps.is_some()),
+                (Part::Refinements, refinements.is_some()),
+                (Part::Temporal, temporal.is_some()),
+                (Part::Fair, fair.is_some()),
+                (Part::Behavior, behavior.is_some()),
+                (Part::Handlers, handlers),
+                (Part::Generics, generics),
+            ]);
+        }
+        there.into_iter().filter(|(_, is_there)| *is_there).map(|(part, _)| part).collect()
     }
 
     /// The receipt is for this very request, and for the statement that the parts of the conclusion belong to.
     fn attests(&self) -> anyhow::Result<()> {
-        let Some(statement) = self.statement() else {
+        let Some(statement) = self.statement()? else {
             anyhow::ensure!(self.attested.is_empty(), "a receipt without a conclusion");
             return Ok(());
         };
         let Some(receipt) = &self.attested.receipt else { anyhow::bail!("no receipt") };
         anyhow::ensure!(receipt.request == self.sent, "stale receipt");
-        anyhow::ensure!(receipt.statement == statement, "swapped statement");
+        anyhow::ensure!(receipt.statement == statement.claim(), "swapped statement");
         Ok(())
     }
 }
@@ -499,8 +620,10 @@ struct Claimed<'a> {
     temporal: Option<&'a Temporal>,
     fair: Option<&'a Fair>,
     behavior: Option<&'a Behavior>,
-    /// The claim is about a normal form of the source, with handlers in place or generic functions copied.
-    rewritten: bool,
+    /// The claim is about a normal form of the source with handlers in place.
+    handlers: bool,
+    /// The same with generic functions copied.
+    generics: bool,
     scope: Option<&'a Scope>,
 }
 
@@ -577,7 +700,8 @@ impl Disposition {
             temporal,
             fair,
             behavior,
-            rewritten: normal.0.is_some() || normal.1.is_some(),
+            handlers: normal.0.is_some(),
+            generics: normal.1.is_some(),
             scope,
         })
     }
@@ -1462,7 +1586,8 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
             let bare = claimed.steps.is_none()
                 && claimed.refinements.is_none()
                 && !judged
-                && !claimed.rewritten
+                && !claimed.handlers
+                && !claimed.generics
                 && attested.imports.is_none()
                 && attested.ranking.is_none();
             anyhow::ensure!(counted && named && bare && !left("symmetry"), "symmetry drift");
@@ -1480,7 +1605,8 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
     let bare = claimed.steps.is_none()
         && claimed.refinements.is_none()
         && !judged
-        && !claimed.rewritten
+        && !claimed.handlers
+        && !claimed.generics
         && attested.imports.is_none();
     let symbolic =
         matches!(result, Disposition::VerifiedProjected { engine: Engine::Induction, .. });
@@ -3217,7 +3343,11 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 vec![("refinements", json!([])), ("temporal", temporal.clone())],
                 "TemporalStatementV11.Claim",
             ),
-            (full, vec![("temporal", temporal), ("fair", fair)], "FairRefineStatementV11.Claim"),
+            (
+                full,
+                vec![("refinements", json!([])), ("temporal", temporal), ("fair", fair)],
+                "FairRefineStatementV11.Claim",
+            ),
             (full, vec![("behavior", behavior.clone())], "BehaviorStatementV11.Claim"),
             (full, vec![("handlers", json!([]))], "ComposeStatementV11.Claim"),
             (full, vec![("imports", imports.clone())], "ComposeStatementV11.ImportClaim"),
@@ -3263,6 +3393,205 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         // A field that nobody reads is no part of an answer.
         let more = attested(full, &[("signed", json!(true))], "SourceStatementV11.Claim");
         assert!(Reply::read(more.to_string().as_bytes(), String::new()).is_err());
+    }
+
+    const STEPS: &str = "step_properties";
+    const PARTS: [&str; 11] = [
+        STEPS,
+        "refinements",
+        "temporal",
+        "fair",
+        "behavior",
+        "handlers",
+        "generics",
+        "imports",
+        "symmetry",
+        "ranking",
+        // No statement has this one. A result with a part that nobody knows is no result.
+        "signed",
+    ];
+
+    /// A statement, the least that a conclusion by it can have, and what else it may have.
+    type Row = (&'static str, &'static [&'static [&'static str]], &'static [&'static str]);
+
+    /// The parts of a conclusion by each statement about states, written out apart from the table that is tested: any
+    /// one of the lists in the middle, with whatever there is of the last one. Nothing else is a conclusion.
+    const ACCEPTED: [Row; 11] = [
+        ("SourceStatementV11.Claim", &[&[]], &[]),
+        ("StepStatementV11.Claim", &[&[STEPS]], &[]),
+        ("RefineStatementV11.Claim", &[&["refinements"]], &[STEPS]),
+        ("TemporalStatementV11.Claim", &[&["temporal"]], &[STEPS, "refinements"]),
+        ("FairRefineStatementV11.Claim", &[&["fair", "refinements"]], &[STEPS, "temporal"]),
+        ("BehaviorStatementV11.Claim", &[&["behavior"]], &[STEPS, "refinements"]),
+        (
+            "ComposeStatementV11.Claim",
+            &[&["handlers"], &["generics"], &["handlers", "generics"]],
+            &[STEPS, "refinements"],
+        ),
+        (
+            "ComposeStatementV11.ImportClaim",
+            &[&["imports"]],
+            &["handlers", "generics", STEPS, "refinements"],
+        ),
+        (
+            "PlacedBehaviorStatementV11.Claim",
+            &[&["behavior", "handlers"], &["behavior", "generics"], &["behavior", "imports"]],
+            &["handlers", "generics", "imports", STEPS, "refinements"],
+        ),
+        ("OrbitStatementV11.Claim", &[&["symmetry"]], &[]),
+        ("RankingStatementV11.Claim", &[&["ranking"]], &[]),
+    ];
+
+    fn part(name: &str) -> serde_json::Value {
+        match name {
+            STEPS => json!({"position":5,"names":["State::rises"]}),
+            "refinements" | "handlers" => json!([]),
+            "temporal" => json!({"request":"sent","properties":[]}),
+            "fair" => json!({"request":"sent","requests":[],"fairness":[],"vacant":[]}),
+            "behavior" => {
+                json!({"request":"sent","properties":[],"requests":[],"fairness":[],"vacant":[],"views":[]})
+            }
+            "generics" => json!({"copies":[],"idle":[]}),
+            "imports" => {
+                json!({"items":[],"origins":[{"value":{"file":"a.spock","index":0}}],"copies":[]})
+            }
+            "symmetry" => json!({"position":3,"type":"Visitor","states":7}),
+            "ranking" => json!({"position":6,"index":1,"property":"liveness","helper":"system",
+                "fairness":2,"properties":4}),
+            _ => json!(true),
+        }
+    }
+
+    /// Why the binary does not take a conclusion with these parts for one by the statement that it names.
+    fn refusal(mut said: serde_json::Value, parts: &[&str]) -> Option<String> {
+        for name in parts {
+            said[*name] = part(name);
+        }
+        Reply::read(said.to_string().as_bytes(), "sent".into())
+            .and_then(|reply| reply.attests())
+            .err()
+            .map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_conclusion_has_the_parts_of_its_statement_and_no_others() {
+        let stateless = "AssumeStatementV11.Claim";
+        let mut wrong: std::collections::BTreeMap<&str, Vec<Vec<&str>>> = Default::default();
+        let mut seen = std::collections::BTreeSet::new();
+        for set in 0..1_u32 << PARTS.len() {
+            let parts: Vec<&str> =
+                (0..PARTS.len()).filter(|i| set >> i & 1 == 1).map(|i| PARTS[i]).collect();
+            for named in ACCEPTED.iter().map(|row| row.0).chain([stateless]) {
+                let listed = ACCEPTED.iter().any(|(statement, cores, more)| {
+                    *statement == named
+                        && cores.iter().any(|core| {
+                            core.iter().all(|part| parts.contains(part))
+                                && parts
+                                    .iter()
+                                    .all(|part| core.contains(part) || more.contains(part))
+                        })
+                });
+                let scope = json!({"omitted":[["rankings",6]],"constraints":[],"pending":[]});
+                for said in [
+                    attested("verified-full", &[], named),
+                    attested("verified-projected", &[("scope", scope)], named),
+                ] {
+                    if refusal(said, &parts).is_none() != listed {
+                        wrong.entry(named).or_default().push(parts.clone());
+                    }
+                }
+                let assumed = json!({"status":"assumptions-checked","semantics":"v1.1","assumptions":[],"omitted":[],
+                    "receipt":{"request":"sent","statement":named}});
+                if refusal(assumed, &parts).is_none() != (named == stateless && parts.is_empty()) {
+                    wrong.entry("a claim about assumptions").or_default().push(parts.clone());
+                }
+                if listed {
+                    seen.insert(named);
+                }
+            }
+        }
+        assert_eq!(seen.len(), ACCEPTED.len(), "a statement that no case reaches");
+        let first: Vec<_> = wrong.iter().map(|(name, all)| (name, all.len(), &all[0])).collect();
+        assert!(first.is_empty(), "judged wrongly, by statement with the first: {first:#?}");
+    }
+
+    /// A forged part is refused as such, whichever of the statements around it the receipt names.
+    #[test]
+    fn a_part_of_another_statement_is_refused_under_every_name() {
+        for parts in [
+            &["temporal", "handlers"][..],
+            &["temporal", "generics"],
+            &["temporal", "imports"],
+            &["fair", "refinements", "handlers"],
+            &["fair", "refinements", "generics"],
+            &["fair", "refinements", "imports"],
+            &["temporal", "behavior"],
+            &["fair", "refinements", "behavior", "imports"],
+            &["symmetry", "ranking"],
+            &["symmetry", "handlers"],
+            &["ranking", "imports"],
+        ] {
+            for statement in Statement::ALL {
+                let said = attested("verified-full", &[], statement.claim());
+                assert_eq!(
+                    refusal(said, parts).as_deref(),
+                    Some("parts that no statement has together"),
+                    "{parts:?} as {statement:?}"
+                );
+            }
+        }
+        for beside in ["imports", "symmetry", "ranking"] {
+            for status in ["assumptions-checked", "assumptions-refuted"] {
+                let mut said = json!({"status":status,"semantics":"v1.1","assumptions":[],"omitted":[],
+                    "receipt":{"request":"sent","statement":"AssumeStatementV11.Claim"}});
+                if status == "assumptions-refuted" {
+                    said["failure"] = json!({"false":0});
+                }
+                assert_eq!(refusal(said.clone(), &[]), None);
+                assert_eq!(
+                    refusal(said, &[beside]).as_deref(),
+                    Some("parts that no statement has together"),
+                    "{beside}"
+                );
+            }
+        }
+    }
+
+    /// Lean writes its table to the review index, and this is the same one.
+    #[test]
+    fn the_review_index_has_the_same_parts_for_every_statement() {
+        let index: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../formal/experimental/f0/frontend/review_v11/index.json"
+        ))
+        .unwrap();
+        let named = |parts: &[Part]| -> Vec<&str> {
+            parts
+                .iter()
+                .map(|part| match part {
+                    Part::Steps => STEPS,
+                    Part::Refinements => "refinements",
+                    Part::Temporal => "temporal",
+                    Part::Fair => "fair",
+                    Part::Behavior => "behavior",
+                    Part::Handlers => "handlers",
+                    Part::Generics => "generics",
+                    Part::Imports => "imports",
+                    Part::Symmetry => "symmetry",
+                    Part::Ranking => "ranking",
+                })
+                .collect()
+        };
+        let listed = index["statements"].as_object().unwrap();
+        assert_eq!(listed.len(), Statement::ALL.len());
+        for statement in Statement::ALL {
+            let Shape { needs, may } = statement.shape();
+            let needs: Vec<_> = needs.iter().map(|any| named(any)).collect();
+            assert_eq!(
+                listed[statement.claim()]["parts"],
+                json!({"needs":needs,"may":named(may)}),
+                "{statement:?}"
+            );
+        }
     }
 
     /// Why such an answer is not complete, if it is not.

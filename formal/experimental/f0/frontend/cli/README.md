@@ -112,10 +112,29 @@ Every conclusion has a `receipt` with the SHA-256 of the `request` and the name 
 ```
 
 `Report.statement` picks it from the source and the evidence, once for the proposal, the claim and the audit. The binary works out
-from the shape of the result which one it must be, and compares the rest of the result with its own model. The [review index](../review_v11/index.json) (#577) lists
+from the parts of the result which one it must be, and compares the rest of the result with its own model. A result by a statement has at
+least one part from each list under "needs", any under "may", and no others:
+
+| Statement | Needs | May have |
+| --- | --- | --- |
+| `AssumeStatementV11.Claim` | its own `status` | |
+| `SourceStatementV11.Claim` | | |
+| `StepStatementV11.Claim` | `step_properties` | |
+| `RefineStatementV11.Claim` | `refinements` | `step_properties` |
+| `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
+| `FairRefineStatementV11.Claim` | `fair`; `refinements` | `step_properties`, `temporal` |
+| `BehaviorStatementV11.Claim` | `behavior` | `step_properties`, `refinements` |
+| `ComposeStatementV11.Claim` | `handlers` or `generics` | `step_properties`, `refinements` |
+| `ComposeStatementV11.ImportClaim` | `imports` | `handlers`, `generics`, `step_properties`, `refinements` |
+| `PlacedBehaviorStatementV11.Claim` | `behavior`; `handlers`, `generics` or `imports` | `step_properties`, `refinements` |
+| `OrbitStatementV11.Claim` | `symmetry` | |
+| `RankingStatementV11.Claim` | `ranking` | |
+
+The table is `Statement.shape` in [Report.lean](Report.lean), which the proposal and the audit ask, and `Statement::shape` in the binary. The
+index has a copy of the first, and a test compares it with the second. Any other set of parts is refused, whatever the receipt names. The [review index](../review_v11/index.json) (#577) lists
 all twelve with their imports, pins, obligations, exclusions and controls. It is unsigned and inactive, and `just index` in
 [review_v11](../review_v11/justfile) checks it. A result by a statement whose sources differ from the index is withheld. The refusals are
-`stale receipt`, `no receipt`, `swapped statement`, `a statement without a review entry` and `stale review index`.
+`parts that no statement has together`, `stale receipt`, `no receipt`, `swapped statement`, `a statement without a review entry` and `stale review index`.
 
 `f8`, `f16`, `f32` and `f64` have the meaning of IEEE 754 in [`V11Float`](../v11/TASKS_FLOAT.md), computed on whole numbers and with
 no machine float. `==` between two floats is that of the standard. Inside another value it compares bits, so `-0.0` and `0.0`
@@ -567,7 +586,8 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   kernel rejects another clause, a loop that stutters or stops early, and a proof without a way, a station, an image or a
   graph. The binary withholds a stale digest, another clause, a behavior given as a step, and a failure given as a proof.
 * **One dispatch.** A model for each of the twelve statements has the receipt that names it. An edited receipt, one of another request,
-  one that names another statement, no receipt, and a changed or missing entry of the review index withhold the result.
+  one that names another statement, no receipt, and a changed or missing entry of the review index withhold the result. So do properties or
+  fair requests beside imports, handlers or generics, and a symmetry beside assumptions.
 * **Forged packets.** `verified-full` for a projected claim, and a claim put under the statement of another route, are refused by the
   audit and again by the binary.
 * **Certificate writers.** A writer that leaves nothing, a link or a corrupted certificate gives no conclusion. The kernel rejects a

@@ -76,7 +76,7 @@ def facts(build: Path) -> dict[str, dict[str, object]]:
         return json.loads((Path(tmp) / "index.facts.json").read_text())
 
 
-def row(name: str, obligations: object) -> dict[str, object]:
+def row(name: str, obligations: object, parts: object) -> dict[str, object]:
     dispatched, manifest, routes, controls, limits = ROWS[name]
     module = name.rpartition(".")[0]
     listed = json.loads((STATEMENTS / manifest).read_text())
@@ -98,6 +98,8 @@ def row(name: str, obligations: object) -> dict[str, object]:
             "manifest": {"file": f"statement_v11/{manifest}", "sha256": digest(STATEMENTS / manifest)},
             "closure": {"modules": len(groups), "reused-P0": groups.count("reused-P0"), "new": groups.count("new")},
             "sources": dict(sorted(named.items())), "evidence": routes, "obligations": obligations,
+            # What a result by it has: at least one of each list in `needs`, any in `may`, and nothing else.
+            "parts": parts,
             "controls": controls, "limits": limits}
 
 
@@ -110,7 +112,7 @@ def index(found: dict[str, dict[str, object]]) -> dict[str, object]:
         "compiler": (ROOT / "formal/Surface/lean-toolchain").read_text().strip(),
         "pins": {"file": PINS, "sha256": digest(ROOT / PINS)},
         "dispatch": {path: digest(FRONTEND / path) for path in DISPATCH}, "gate": GATE,
-        "statements": {name: row(name, found["statements"][name]) for name in sorted(ROWS)},
+        "statements": {name: row(name, found["statements"][name], found["parts"][name]) for name in sorted(ROWS)},
         "routes": found["routes"], "outcomes": found["outcomes"], "excluded": found["excluded"],
     }
 
@@ -125,6 +127,7 @@ def main() -> None:
         # What only the gate can say is taken as it is listed.
         old = json.loads(INDEX.read_text())
         found = {"statements": {name: entry["obligations"] for name, entry in old["statements"].items()},
+                 "parts": {name: entry["parts"] for name, entry in old["statements"].items()},
                  **{name: old[name] for name in ("routes", "outcomes", "excluded")}}
     now = json.dumps(index(found), indent=1, sort_keys=True, ensure_ascii=False) + "\n"
     if args[1:]:

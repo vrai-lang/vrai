@@ -1,9 +1,9 @@
 {
  "compiler": "leanprover/lean4:v4.37.0",
  "dispatch": {
-  "cli/Release.lean": "5bae161b2bf9bf94d3b4331527fbb7623a6b3ba6594f379207023ceb68afd274",
-  "cli/Report.lean": "52ce3df5cb5fd36f3fa5ac64e9d37bc76305f9b7893f257b97865fe2b614787e",
-  "cli/Select.lean": "53478fcb18d65c89f79c3dfb10b9c6d8ec0ff49594c7a4e4ed9d9bd24f3afd09",
+  "cli/Release.lean": "e5b44ba6c5920c79d38b7b1451739f55081f8a594847b463c8bf65d39a692a7c",
+  "cli/Report.lean": "ac204bddd3dafb73099e65606769a8266f182fa531e382064a061273c533896b",
+  "cli/Select.lean": "875d61931cc53dde42c6f5b6447f10661400f5bc60746cfa9745060802f27771",
   "cli/SymReport.lean": "2b6fdada03e83584ebc6cefac5acddd7c8c823eee1f12a40fa5e3e4dd8756767",
   "cli/check.py": "ecbb206dd57ae2cb7722ca4427c6d5975fd2102aded0817350c2c4c58b23076d"
  },
@@ -409,6 +409,10 @@
     "F0.V11.readA",
     "F0.V11.evalU"
    ],
+   "parts": {
+    "may": [],
+    "needs": []
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "AssumeStatementV11": "bf56f0457d11dfbffebe9793b088d6c23fd2ee4382ffe01c474bdba35eee54b0",
@@ -491,6 +495,17 @@
     "F0.V11.readR",
     "F0.V11.readS"
    ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "behavior"
+     ]
+    ]
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "BehaviorStatementV11": "41d6448553180cfeb5f89945350ebfc07d50dd19840cec8abfd2a79fab494706",
@@ -581,6 +596,18 @@
     "F0.V11.readR",
     "F0.V11.readS"
    ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "handlers",
+      "generics"
+     ]
+    ]
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "Canonical": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c",
@@ -673,6 +700,19 @@
     "F0.V11.readR",
     "F0.V11.readS"
    ],
+   "parts": {
+    "may": [
+     "handlers",
+     "generics",
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "imports"
+     ]
+    ]
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "Canonical": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c",
@@ -757,6 +797,20 @@
     "F0.V11.readR",
     "F0.V11.readS"
    ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "temporal"
+    ],
+    "needs": [
+     [
+      "fair"
+     ],
+     [
+      "refinements"
+     ]
+    ]
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "Canonical": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c",
@@ -833,6 +887,14 @@
     "OrbitStatementV11.claim",
     "F0.V11.readO"
    ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "symmetry"
+     ]
+    ]
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "Canonical": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c",
@@ -917,6 +979,22 @@
     "F0.V11.readR",
     "F0.V11.readS"
    ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "behavior"
+     ],
+     [
+      "handlers",
+      "generics",
+      "imports"
+     ]
+    ]
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "BehaviorStatementV11": "41d6448553180cfeb5f89945350ebfc07d50dd19840cec8abfd2a79fab494706",
@@ -1015,6 +1093,14 @@
     "F0.V11.Sym.live",
     "RankingStatementV11.claim"
    ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "ranking"
+     ]
+    ]
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "Canonical": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c",
@@ -1096,6 +1182,16 @@
     "F0.V11.readR",
     "F0.V11.readS"
    ],
+   "parts": {
+    "may": [
+     "step_properties"
+    ],
+    "needs": [
+     [
+      "refinements"
+     ]
+    ]
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "Canonical": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c",
@@ -1172,6 +1268,10 @@
    "obligations": [
     "SourceStatementV11.claim"
    ],
+   "parts": {
+    "may": [],
+    "needs": []
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "Canonical": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c",
@@ -1245,6 +1345,14 @@
     "StepStatementV11.claim",
     "F0.V11.readS"
    ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "step_properties"
+     ]
+    ]
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "Canonical": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c",
@@ -1318,6 +1426,17 @@
     "F0.V11.readR",
     "F0.V11.readS"
    ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "temporal"
+     ]
+    ]
+   },
    "sources": {
     "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
     "Canonical": "c0660058f6ea2ff5275fe6650a97075be1b8e01e20e1bd648e6fb278ac81151c",

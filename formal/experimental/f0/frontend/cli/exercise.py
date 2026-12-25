@@ -1480,6 +1480,17 @@ print(json.dumps(result))
             self.tampered(f"{model} for another request", "result['receipt']['request'] = '0' * 64", "stale receipt",
                           path, model)
             self.tampered(f"{model} without a receipt", "del result['receipt']", "no receipt", path, model)
+        # A part that the proof says nothing of, beside a true claim and its receipt. The binary knows the parts of each
+        # statement and takes no others.
+        temporal = ("result['temporal'] = dict(request=hashlib.sha256(raw).hexdigest(), properties=[dict(position=1, "
+                    "index=0, standing='selected', open=False)])")
+        fair = ("result['fair'] = dict(request=hashlib.sha256(raw).hexdigest(), requests=[], fairness=[], vacant=[]); "
+                "result['refinements'] = []")
+        for path, model in [(MAIL, "hr"), (RING, "fifo"), (BATCH, "calibrated_batch")]:
+            for name, forged in [("properties", temporal), ("fair requests", fair)]:
+                self.tampered(f"{name} beside {model}", forged, "parts that no statement has together", path, model)
+        self.tampered("a symmetry beside assumptions", "result['symmetry'] = dict(position=0, type='T', states=1)",
+                      "parts that no statement has together", MEANING, "divided")
         # The answer to one request, given to another. Only the limit differs.
         good = check.check(self.sent(LOST, "one_proc"))
         self.tampered("the receipt of another request", f"result = {good!r}", "stale receipt", LOST, "one_proc")
@@ -2640,6 +2651,11 @@ example : Report.eligible "m" [] none = false := by decide
         check.prove(self.lean, self.lib, job, inputs)
         audit = lambda: check.inspect_job(self.lean, self.lib, job, inputs)  # noqa: E731
         assert audit()["status"] == full
+        # The statement about a normal form says nothing of the properties, so evidence about one has no place here.
+        (job / "temporal.json").write_text('{"properties":{}}')
+        self.rejected("properties of a normal form", "Audit failed", audit)
+        assert "properties of a normal form" in (job / "Audit.log").read_text(), (job / "Audit.log").read_text()
+        (job / "temporal.json").unlink()
         good = dict(origin="Job.origin", idle="[]", bound='[⟨"Clock", "Wrap", 1⟩, ⟨"Net", "Bag", 3⟩]',
                     steps="sourceListing%", asked="sourceStandings%")
 
