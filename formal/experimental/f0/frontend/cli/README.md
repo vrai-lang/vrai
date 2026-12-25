@@ -616,7 +616,10 @@ refuted by its property with a lasso of two states, under any limit. Mutants los
 
 [corpus.tsv](corpus.tsv) is one hosted run of all 294 identities, of `a54bf543e`
 ([run 51731535231](https://github.com/vrai-lang/vrai/actions/runs/51731535231)), with every Lean process held to
-8,000 MB. The CLI reaches **212** conclusions. It has no cold times, which the hosted run does not measure.
+8,000 MB. The CLI reaches **190** conclusions automatically, and 22 more with a hint or options of
+[symbolic.tsv](symbolic.tsv), written by hand for one model each. Those are
+[hand-assisted](../ledger/README.md#hand-assisted-conclusions): 9 verified-full, 1 constrained and 12 projected. The counts below are of the
+whole run, both together. It has no cold times, which the hosted run does not measure.
 
 | Result | Count |
 | --- | ---: |

@@ -691,10 +691,11 @@ def update(runs: dict[Key, dict]) -> None:
     merge = runpy.run_path(str(check.HERE.parent / "ledger/merge.py"))
     claims = merge["read_claims"]()
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    listed = merge["hinted"](commit)
     for key, run in runs.items():
         claims.pop(key, None)
         if run["result"]["status"] != "unverified":
-            claims[key] = merge["claim"](key, run, commit)
+            claims[key] = merge["claim"](key, run, commit, listed)
     merge["write_claims"](claims, list(ALL))
     print("replaced", len(runs), "of", len(rows), "rows")
 

@@ -19,7 +19,7 @@ is stale. No proof was run to make it. Each row repeats what a lane established 
 |---|---:|---:|---|
 | `L10` | **229** | 209 | Outcomes that Lean's kernel accepted: 188 safe and 41 violations. 187 from `v11` alone, 10 from `v11_cert` alone, 15 from `v11_sym` alone, 17 from two or three lanes |
 | `F10` | **54** | 50 | Those that leave out no setting |
-| `C10` | **212** | 148 | Conclusions of the CLI, all 294 run |
+| `C10` | **190** | 148 | Automatic conclusions of the CLI, all 294 run. 212 with the [hand-assisted](#hand-assisted-conclusions) ones |
 | `R10` | **23** | 39 | Models that no lane reads |
 
 The other 42 have no verdict: 39 only load, and 3 are `starts-not-evaluated`. Those three exhausted memory in `v11`.
@@ -43,12 +43,32 @@ out which of the two is wrong. Now 17 rows are such: 9 verified-full, 1 refuted 
 `refused`, with no scope or settings of a lane, so their claims are held to their own evidence and the ordinary check
 alone. A model that only loads takes no conclusion.
 
+## Hand-assisted conclusions
+
+`cli/symbolic.tsv` gives the CLI a hint or options written by hand for one model, found by the hash of its source.
+A conclusion of such a model is not one that the CLI reaches from the source alone. Its row says `symbolic.tsv` in
+`assisted`, its claim says `assisted`, and it is in no automatic total. The mark is of the run: `just record` reads the
+table at the commit that ran, so removing the table does not unmark an old run.
+
+| Conclusions of the CLI | Automatic | Hand-assisted | Both |
+|---|---:|---:|---:|
+| verified-full | 71 | 9 | 80 |
+| verified-full-constrained | 2 | 1 | 3 |
+| verified-projected | 58 | 12 | 70 |
+| refuted | 52 | 0 | 52 |
+| assumptions-checked | 7 | 0 | 7 |
+| All | **190** | **22** | **212** |
+
+All 22 are symbolic proofs of models over the cap of 2,000 states, so no automatic conclusion is. This is about the
+CLI's table only. The proofs of the lane `v11_sym`, which `L10` and `F10` count, use hand-written hints too.
+
 A row is about states and lists `step_properties` as left out. Of the lanes only `v11_sym` proves them, for the three models of
-`coffee_can`. The CLI covers them for more. Where it does, its claim says more than the row, and `cli_steps` says what:
+`coffee_can`. The CLI covers them for more. Where it does, its claim says more than the row, and `cli_steps` says what. The counts
+of this table and the next are of all rows, the hand-assisted ones with them:
 
 | `cli_steps` | Rows | Meaning |
 |---|---:|---|
-| `holds` | 21 | Every step satisfies the properties |
+| `holds` | 21, 18 automatic | Every step satisfies the properties |
 | `empty` | 6 | The setting lists none |
 | `false:n`, `fault:n` | 7, 0 | The property at place `n` fails on a step. The row stays `safe`, because every state is, and `cli` says `refuted` |
 | `unsettled` | 6 | A state fails first |
@@ -58,11 +78,12 @@ and `barriers::six` since Wave 15, and `merge.py` puts them back so that the row
 
 | `cli_refines` | Rows | Meaning |
 |---|---:|---|
-| `holds` | 13 | Every request of the model is judged and holds |
+| `holds` | 13, 11 automatic | Every request of the model is judged and holds |
 | `start:p.i`, `step:p.i` | 0, 1 | Request `i` of the setting at `p` fails at a start or on a step. The row stays `safe` and `cli` says `refuted` |
-| `open` | 5 | All are pending |
+| `open` | 5, 2 automatic | All are pending |
 
-The CLI has 83 conclusions that leave out no setting: 80 without and 3 with constraints. 9 of them are of refused sources.
+The CLI has 73 automatic conclusions that leave out no setting, 71 without and 2 with constraints, and 83 with the
+hand-assisted ones. 9 of them are of refused sources.
 `F10` counts proofs of the lanes, so it did not change. `merge.py` stops if the CLI covers step properties that a row does
 not omit, refutes a safe row for any reason but a step, a refinement or a property, judges only some requests of a safe model, or does not confirm step properties that `v11_sym` proves.
 
@@ -84,8 +105,8 @@ No closure of more than 2,000 states is replayed any more. The column `over_cap`
 for a row:
 
 - `kept`, 38 rows: a closure over the cap that was finished before there was one. It counts, and is
-  not run again. The CLI concludes the 7 that have a symbolic proof too.
-- `symbolic`, 15 rows: only a proof that lists no states. The CLI concludes all 15.
+  not run again. The CLI concludes the 7 that have a symbolic proof too, hand-assisted.
+- `symbolic`, 15 rows: only a proof that lists no states. The CLI concludes all 15, hand-assisted.
 - `deferred`, 41 rows: over the cap and unfinished. It needs a proof of that kind.
 
 One row has no outcome although it is not known to be over the cap: `inner_serial::mc`, whose search ran out of

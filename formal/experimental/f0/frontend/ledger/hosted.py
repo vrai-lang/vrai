@@ -317,7 +317,8 @@ def record(found: Path) -> None:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(module["COLUMNS"])
         writer.writerows(module["cells"](key, runs[key], "-") for key in keys)
-    merge["write_claims"]({key: merge["claim"](key, run, run["commit"]) for key, run in runs.items()
+    listed = merge["hinted"](next(iter(commits)))
+    merge["write_claims"]({key: merge["claim"](key, run, run["commit"], listed) for key, run in runs.items()
                            if run["result"]["status"] != "unverified"}, keys)
 
 

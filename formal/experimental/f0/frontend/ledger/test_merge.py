@@ -1,8 +1,11 @@
 """Run with `just hosted-test`. The claims are the committed ones, changed one thing at a time."""
+import contextlib
 import copy
 import csv
+import io
 import json
 import runpy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -170,6 +173,54 @@ class Forged(unittest.TestCase):
         for name, key, drop, result in cases:
             with self.subTest(name), self.assertRaises(SystemExit):
                 forged(key, drop, **result)
+
+
+LISTED = next(k for k, c in CLAIMS.items() if c["assisted"])
+HEAD = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
+
+
+class Assisted(unittest.TestCase):
+    """A conclusion that needed a row of cli/symbolic.tsv is kept, and is in no automatic total."""
+
+    def test_the_marked_rows_of_the_ledger_are_those_of_the_claims(self) -> None:
+        marked = {(r["entry"], r["model"]) for r in merge["merged"]() if r["assisted"] == merge["TABLE"]}
+        self.assertEqual(marked, {k for k, c in CLAIMS.items() if c["assisted"]})
+        self.assertEqual(len(marked), 22)
+        self.assertEqual({CLAIMS[k]["result"]["engine"] for k in marked}, {"induction"})
+
+    def test_the_totals_say_both_numbers(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            merge["report"](merge["merged"]())
+        self.assertIn("C10 automatic 190, with 22 hand-assisted 212", out.getvalue())
+        self.assertIn("CLI leaves out nothing, automatic 73, with hand-assisted 83", out.getvalue())
+
+    def test_a_claim_has_to_say_whether_it_was_assisted(self) -> None:
+        for said in (None, "no", 0, 1):
+            claim = CLAIMS[PLAIN] | dict(assisted=said)
+            if said is None:
+                del claim["assisted"]
+            with self.subTest(said=said), self.assertRaisesRegex(SystemExit, "assisted"):
+                merged(PLAIN, claim)
+
+    def test_a_model_that_the_table_lists_cannot_be_counted_as_automatic(self) -> None:
+        listing = corpus | dict(HINTED={LISTED})
+        for assisted, mark in [(True, merge["TABLE"]), (False, None)]:
+            claim = CLAIMS[LISTED] | dict(assisted=assisted)
+            sym = SYM.get(LISTED, {}) if TARGETS.get(LISTED, {}).get("adds", "-") == "-" else {}
+            given = (LISTED, ADMIT[LISTED], CERT.get(LISTED, {}), sym, CLI[LISTED], BOUNDS.get(LISTED, {}),
+                     FREE.get(LISTED, {}), PINS[LISTED[0]], claim, listing)
+            if mark:
+                self.assertEqual(merge["merge"](*given)["assisted"], mark)
+            else:
+                with self.assertRaisesRegex(SystemExit, "assisted"):
+                    merge["merge"](*given)
+
+    def test_the_table_is_read_at_the_commit_that_ran(self) -> None:
+        here = HERE.parent / "cli" / merge["TABLE"]
+        self.assertEqual(merge["hinted"](HEAD), merge["listed"](here.read_text()) if here.exists() else set())
+        with self.assertRaisesRegex(SystemExit, "not in this repository"):
+            merge["hinted"]("0" * 40)
 
 
 class Record(unittest.TestCase):
