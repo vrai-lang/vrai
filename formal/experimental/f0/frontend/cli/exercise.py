@@ -51,7 +51,6 @@ STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
 STEPPED = "formal/experimental/f0/frontend/v11/controls/stepped.spock"
 REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
 ROUTES = "spock/examples/recovery_routes.spock"
-PARKING = "spock/specs/fair_recovery.spock"
 CHOICES = "spock/specs/recovery_choices.spock"
 TOWNS = "formal/experimental/f0/frontend/v11_branch/controls/plain.spock"
 BESIDE = "formal/experimental/f0/frontend/v11_branch/controls/mixed.spock"
@@ -1912,7 +1911,7 @@ print(json.dumps(result))
             assert "temporal" not in found and found["behavior"]["views"] == views, found
             assert [e["open"] for e in found["behavior"]["properties"]] == [False], found
         # The formula is about a step, or it asks for a path. Both stay pending.
-        for source, model in [("spock/specs/hour_clock.spock", "live"), (FAIR, "ordinary"), (FAIR, "fair")]:
+        for source, model in [("spock/specs/hour_clock.spock", "live"), (ROUTES, "every_site_recoverable"), (FAIR, "fair")]:
             left = run(source, model, "verified-projected", CONSENT)
             assert "temporal" not in left and "properties" in dict(left["scope"]["omitted"]), left
         # A state, a step and a request that fail come first.
@@ -2438,7 +2437,7 @@ print(json.dumps(result))
         """The plain properties of branching time, from the binary, with nothing said of any model. Each result lists states,
         and says that it is finite."""
         run, home = self.run, self.home
-        for source, model in [(ROUTES, "can_wait_forever"), (PARKING, "ordinary")]:
+        for source, model in [(ROUTES, "can_wait_forever"), (FAIR, "ordinary")]:
             full = run(source, model, "verified-full")
             assert recalled(full) == ["branching"] and set(full["branching"]) == {"request", "properties"}, full
             assert full == dict(status="verified-full", engine="finite", semantics="v1.1", branching=full["branching"]), full
@@ -2485,9 +2484,9 @@ print(json.dumps(result))
                 ("no_wait", ROUTES, "can_wait_forever", [(back, only)], "refuted"),
                 ("every_state", ROUTES, "can_wait_forever", [(stay, stay.replace("potentially_always", "always_branch"))],
                  "refuted"),
-                ("closed_way", PARKING, "ordinary", [(split, "0 => self.move_to(2),")], "refuted"),
-                ("next_one", PARKING, "ordinary", [(park, park.replace("possibly", "possibly_next"))], "verified-full"),
-                ("opposite", PARKING, "ordinary", [(park, park.replace("possibly", "!possibly"))], "refuted")]:
+                ("closed_way", FAIR, "ordinary", [(split, "0 => self.move_to(2),")], "refuted"),
+                ("next_one", FAIR, "ordinary", [(park, park.replace("possibly", "possibly_next"))], "verified-full"),
+                ("opposite", FAIR, "ordinary", [(park, park.replace("possibly", "!possibly"))], "refuted")]:
             found = run(self.mutate(f"{name}.spock", source, *edits), model, status, CONSENT, cwd=home)
             assert recalled(found) == ["branching"] and found["engine"] == "finite", found
 
@@ -2507,7 +2506,7 @@ print(json.dumps(result))
         # No credit for a form that has no meaning here.
         for name, form in [("nested", "always_branch(possibly(State::parked))"), ("bounded", "within(1) { possibly(State::parked) }"),
                            ("fair", "possibly_fair(State::parked)")]:
-            left = run(self.mutate(f"{name}_way.spock", PARKING, (park, "{ " + form + " }")), "ordinary", "verified-projected",
+            left = run(self.mutate(f"{name}_way.spock", FAIR, (park, "{ " + form + " }")), "ordinary", "verified-projected",
                        CONSENT, cwd=home)
             assert not {"branching", "past", "temporal"} & left.keys(), left
             assert [k for k, _ in left["scope"]["omitted"]] == ["properties"], left
