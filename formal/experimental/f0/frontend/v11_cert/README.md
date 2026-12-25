@@ -71,7 +71,8 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
   raw step out of a slice, and the starts are a check of their own. It also has the certificate of a request that
   fails. The [CLI](../cli/TASKS_W12C.md) uses it. `prove.py` does not.
 - `V11TemporalFast`: temporal properties beside these closures. A table checked by slot has every reachable state
-  (`Fast.reached`), and `holdsT_of` adds one property to a proof of safety from any proof of that. The
+  (`Fast.reached`), and `eachslice` proves the checks of `v11/V11TemporalSplit` slice by slice. `holdsT_of` does the same
+  as `holdsT_each` there, from one check of the whole product. The
   [CLI](../cli/TASKS_W14C.md) uses it. `prove.py` does not.
 - `V11Hint`: untrusted. Sorts the engine's states, finds slots and places, and cuts starts. It
   reads traces with `decodeValue` of `v11/V11Witness.lean`, and explores nothing.

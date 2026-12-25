@@ -18,6 +18,7 @@
 # found from the source alone, with controls in `progress_auto_controls`. `past` and `past_controls` are those of frontend/v11_past: properties of the past and deadlines, and their controls.
 # `branch` and `branch_controls` are those of frontend/v11_branch: the plain properties of branching time, and their controls.
 # `confined` and `confined_controls` are those of frontend/v11_confined: temporal properties of models with constraints.
+# `number` is that of frontend/v11_number: proofs for every value of a constant, and their controls.
 #
 # One job builds the library, the certificate writer and surface_ast_dump. Then one job proves each
 # target or runs each suite. A target whose kernel work in results.tsv is heavy is cut into jobs
