@@ -89,6 +89,12 @@ def chosen(run: str) -> list[Key]:
     return [k for k in keys if not items or named(k) in items]
 
 
+def trials(run: str) -> list[tuple[Key, str]]:
+    """Scratch: `file::model@mode` runs a model with one of the ways to check its properties, a job for each."""
+    keys = {named(k): k for k in ledger()}
+    return [(keys[name], mode or "today") for name, _, mode in (x.partition("@") for x in run.split()[1:])]
+
+
 def weights() -> dict[Key, int]:
     """The time of each model in the CLI's last measured run."""
     return {k: int(r["warm_ms"]) for k, r in merge["table"]("cli/corpus.tsv").items() if r["warm_ms"].isdigit()}
@@ -189,7 +195,7 @@ def row(binary: Path, out: Path, key: Key) -> dict[str, Any]:
     # check.py writes a line here for each attempt that it makes, with its costs.
     log = out / f"attempts-{os.getpid()}.jsonl"
     os.environ["SPOCK_SOURCE_COSTS"] = str(log)
-    record = out / f"record-{Path(key[0]).stem}-{key[1]}"  # scratch
+    record = out / f"record-{Path(key[0]).stem}-{key[1]}-{os.environ['SPOCK_TEMPORAL_MODE']}"  # scratch
     record.mkdir()
     os.environ["SPOCK_FINITE_RECORD"] = str(record)
     found = module["invoke"](key, Path(os.environ["HOME"]), "hosted")
@@ -213,7 +219,9 @@ def shard(binary: Path, home: Path, out: Path, index: int) -> None:
     if built != commit:
         raise SystemExit(f"the build is of {built} and this tree is {commit}")
     out.mkdir(parents=True)
-    keys = shares(chosen(os.environ["RUN"]), SHARDS)[index]
+    key, mode = trials(os.environ["RUN"])[index]
+    os.environ["SPOCK_TEMPORAL_MODE"] = mode
+    keys = [key]
     for at, key in enumerate(keys):
         place = out / f"row-{index}-{at}.json"
         started = time.monotonic()
@@ -383,8 +391,7 @@ def record(found: Path) -> None:
 def main() -> None:
     command, *args = sys.argv[1:]
     if command == "plan":
-        keys = chosen(os.environ["RUN"])  # from the workflow's input, so not from a shell line
-        print(f"shards={json.dumps([i for i, share in enumerate(shares(keys, SHARDS)) if share])}")
+        print(f"shards={json.dumps(list(range(len(trials(os.environ['RUN'])))))}")
     elif command == "cap":
         lean = subprocess.check_output(["elan", "which", "lean"], cwd=CLI.parents[3] / "Surface", text=True).strip()
         cap(Path(args[0]).resolve(), shutil.which("elan"), Path(lean).resolve(strict=True))

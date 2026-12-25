@@ -58,6 +58,7 @@ GROUPS = (
     ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
+    ("../v11_sym/cost", "V11TemporalSplit V11TemporalQuick"),  # scratch
     (".", "Report SymReport Select Release"),
 )
 # What each statement is for a review: unsigned, and without a say in any proof. `review_v11/index.py` makes it.
@@ -229,7 +230,7 @@ def measured(job: Path) -> None:
     if place := os.getenv("SPOCK_FINITE_RECORD"):
         sizes = {x.name: x.stat().st_size for x in sorted(job.iterdir()) if x.is_file() and not x.is_symlink()}
         (Path(place) / "sizes.json").write_text(json.dumps(sizes))
-        for named in ("plan.json", "packet.json", "scope.json", "refusal"):
+        for named in ("plan.json", "packet.json", "scope.json", "refusal", *(f"product{i}.json" for i in range(9))):
             if (job / named).exists():
                 shutil.copyfile(job / named, Path(place) / named)
         for log in job.glob("*.log"):
@@ -377,6 +378,7 @@ def stage(job: Path, request: dict, digest: str | None = None, plain: bool = Fal
         "plain": b"yes" if plain else b"no",
         "hint.json": json.dumps(request.get("hint")).encode(),
         "engine.json": json.dumps(request.get("engine")).encode(),
+        "temporal.mode": os.getenv("SPOCK_TEMPORAL_MODE", "today").encode(),  # scratch
         "Propose.lean": (HERE / "Propose.lean").read_bytes(),
         "Audit.lean": (HERE / "Audit.lean").read_bytes(),
     }
@@ -698,7 +700,8 @@ def safe(plan: dict, proof: str, reached: str) -> str:
     # The properties go before the proof one by one, the last of the source first.
     proof = f"((safeT_nil judged_bound).mpr ({proof}))"
     for i in reversed(range(len(plan["holding"]))):
-        proof = f"(holdsT_of judged_bound {proof} {reached} judged{i})"
+        proof = (f"(holdsT_split judged_bound {proof} judged{i})" if plan["mode"] == "split" and plan.get("depth") else
+                 f"(holdsT_of judged_bound {proof} {reached} judged{i})")
     if plan["past"]:
         proof = f"((safeP_nil past_bound).mpr {proof})"
         for i in reversed(range(len(plan["recalled"]))):
@@ -764,6 +767,41 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     return data, parts, join + safe(plan, proof, "(reached_mem starts c)")
 
 
+# Scratch: the properties state by state. `EachState` joins the slices as `Held` does.
+SPLIT_WAYS = """waystable "temporal.json" {key}
+noncomputable def on : V → Bool := judging.goesOn ways_
+"""
+SPLIT_PRODUCT = """producttable {i} "temporal.json" {key}
+def entry{i} : JudgedT := entryOf% {i}
+noncomputable def passes{i} : V → Bool := judging.passes entry{i} nodes{i}_ empty{i}_
+theorem here{i} : judging.at_ (holdingAt% {i}) = some entry{i} := kernel_rfl%
+theorem first{i} : (judging.product entry{i}).begins nodes{i}_ entry{i}.form.plain = true := kernel_rfl%
+"""
+
+
+def split(plan: dict) -> tuple[dict[str, tuple[set[str], str]], str, set[str]]:
+    """The modules for the properties, the text that joins them, and what that needs."""
+    depth = plan["depth"]
+    while plan["states"] >> depth > 100 and depth < 9:
+        depth += 1
+    modules = {"Ways": ({"Subject"}, SPLIT_WAYS.format(key=json.dumps(plan["holding"][0])))}
+    kinds = [("w", "x", "on", "Ways")]
+    for i, key in enumerate(plan["holding"]):
+        modules[f"Product{i}"] = ({"Subject"}, SPLIT_PRODUCT.format(i=i, key=json.dumps(key)))
+        kinds.append((f"j{i}", f"k{i}", f"passes{i}", f"Product{i}"))
+    text, needs = "", set(modules)
+    for h, r, good, home in kinds:
+        for at in turns(depth):
+            modules[f"{home}At{at}"] = ({home}, f'alongslice {h} {r} {good} "{at}"\n')
+            needs.add(f"{home}At{at}")
+        text += "".join(f"theorem {h}_{at} : EachState {good} t_{at} := EachState.node {h}_{at}0 {r}_{at} {h}_{at}1\n"
+                        for d in reversed(range(depth)) for at in turns(d))
+    for i in range(len(plan["holding"])):
+        text += (f"theorem judged{i} : ∃ j ∈ judging.judged, j.at_ = holdingAt% {i} ∧ judging.Holds j :=\n"
+                 f"  judged_split here{i} (Fast.reached starts c_) w_ j{i}_ first{i}\n")
+    return modules, text, needs
+
+
 def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A closure whose successors have known slots: modules by name, with what each one needs."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
@@ -784,9 +822,11 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
                          for d in reversed(range(depth)) for at in turns(d)) + OPENS
         whole = "FastC.safeR bound starts c_ h_ opens m_" if held else "Fast.safeR bound rfl starts c_ h_ opens m_"
         steady = lambda at: f'heldslice "{at}"\nmapslice "{at}"\n'  # noqa: E731
-    proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
+    apart = plan["temporal"] and plan["mode"] == "split" and depth > 0
+    more, text, needs = split(plan) if apart else ({}, "", set())
+    proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' + text +
              safe(plan, whole, "(Fast.reached starts c_)"))
-    judges = judgements(plan, "t_")
+    judges = {} if apart else judgements(plan, "t_")
     if depth == 0:
         return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + steady("") +
                            "".join(judges.values()) + proof)}
@@ -798,7 +838,8 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
         for at in paths[a:b]:
             modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n' + steady(at))
     modules |= {name: ({"Subject"}, body) for name, body in judges.items()}
-    modules["Verify"] = ({"Bound", *judges} | {f"Part{at}" for at in paths}, proof)
+    modules |= more
+    modules["Verify"] = ({"Bound", *judges, *needs} | {f"Part{at}" for at in paths}, proof)
     return modules
 
 
@@ -1059,6 +1100,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
         (job / (name + ".lean")).write_bytes(inputs[name + ".lean"])
 
     plan = json.loads((job / "plan.json").read_bytes())
+    plan["mode"] = inputs["temporal.mode"].decode()  # scratch
     wrap = lambda body: f"{HEAD}{body}end Job\n"  # noqa: E731
     if plan["route"] == "assumptions":
         emit("Subject", (HERE / "AssumeSubject.lean").read_text())

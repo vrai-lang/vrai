@@ -82,7 +82,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 8
       matrix:
         shard: ${{ fromJSON(needs.build.outputs.shards) }}
     steps:
@@ -115,7 +115,7 @@ jobs:
 
   summary:
     needs: [build, shard]
-    if: "!cancelled() && needs.build.result == 'success'"
+    if: false  # scratch: the trials are no rows of the ledger
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

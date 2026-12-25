@@ -1,6 +1,8 @@
 import Report
 import V11RefineSearch
 import V11TemporalSearch
+import V11TemporalQuick
+import V11TemporalSplit
 import V11FairRefineSearch
 import V11BehaviorSearch
 import V11PastSearch
@@ -456,11 +458,11 @@ def least (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters
 /-- The most arcs of a product that the kernel is asked to compute, which it does in one piece. A proof of 1,002 arcs
     takes 38 CPU seconds and 5.2 of the 8 GB here, and one of 3,800 runs out of memory. The claim without the property
     is there either way. -/
-def arcs : Nat := 1250
+def arcs : Nat := 100000000  -- scratch: 1250 on main
 
 /-- The most states that a proof is searched for, which looks at each of them many times. A model with 305 passes here,
     and one with 1,236 takes all of the budget. It is no time, so that a busy host gives the same claim. -/
-def searchable : Nat := 512
+def searchable : Nat := 100000  -- scratch: 512 on main
 
 /-- The failure of a start or a step of a fair request, from a search with every judged one. -/
 def failingFair (s : Subject) (c : F0.V11.FairContext) : Option RefineCertificate :=
@@ -485,7 +487,8 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
   let refuted := fun (k : Occurrence) (l : Loop V) => { s with judged := some ⟨c.standings,.refuted k l⟩ : Subject }
   let states := match F0.V11.Hint.engineStates g model found with
     | .ok vs => if vs.length > replayable then [] else vs
-    | .error _ => []
+    -- Scratch, for a trial without the engine.
+    | .error _ => match F0.V11.Search.exploreR c.refined 5000 with | .closed vs => vs | _ => []
   for j in c.judged do
     unless word j.at_ == "fails" do continue
     let given := given.filter fun (i, _) => (c.standings[i]?).any fun x => decide (x.1 = j.at_)
@@ -520,12 +523,28 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
   if holding.isEmpty && !keeping.any (!·.2.isEmpty) then return false
   let some ms ← sample s states.toArray | return false
   let mut proofs : List (Occurrence × Json) := []
-  let ways := F0.V11.Search.waysOf c states
-  for j in holding do
-    match F0.V11.Search.judge c states ways j with
-    | .holds p => if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
-    | .refuted l => return ← certifyLasso (refuted j.at_ l) j.at_ l
-    | _ => pure ()
+  -- Scratch: `today` is the search and the check of main. `whole` has the linear search and the check of main, and
+  -- `split` the linear search and the check state by state.
+  let mode ← IO.FS.readFile "temporal.mode"
+  if mode == "today" then
+    let ways := F0.V11.Search.waysOf c states
+    for j in holding do
+      match F0.V11.Search.judge c states ways j with
+      | .holds p =>
+        write s!"product{proofs.length}.json" (.mkObj [("nodes",(p.nodes.toList.flatMap (·.2)).length), ("arcs",p.arcs.length)])
+        proofs := proofs ++ [(j.at_,p.toJson)]
+      | .refuted l => return ← certifyLasso (refuted j.at_ l) j.at_ l
+      | _ => pure ()
+  else
+    let some space := F0.V11.Search.Quick.spaceOf c states | refuse "scratch: a state is missing"
+    let some ways := F0.V11.Search.Quick.waysOf c space | refuse "scratch: a state without a way"
+    for j in holding do
+      match F0.V11.Search.Quick.judge c space ways j (mode == "whole") with
+      | .ok (p, nodes, count) =>
+        write s!"product{proofs.length}.json" (.mkObj [("nodes",nodes), ("arcs",count), ("bodies",j.form.plain.bodies.length),
+          ("clauses",c.fairness.clauses.length)])
+        proofs := proofs ++ [(j.at_,p.toJson)]
+      | .error why => refuse s!"scratch: {why}"
   let mut requests : List (Occurrence × Json) := []
   if let some (f, rs) := keeping then
     -- Every judged request has to be safe for any of them to hold.

@@ -1,5 +1,6 @@
 import V11RefineFast
 import V11TemporalFast
+import V11TemporalSplit
 import V11FairRefineQuote
 import V11AssumeFast
 import V11ComposeQuote
@@ -1159,6 +1160,13 @@ elab "holdingAt% " i:num : term => do
     | _, _, _ => throwError "no property holds"
   let some k := ks[i.getNat]? | throwError "no such property"
   return toExpr k
+/-- Scratch: what is judged of that property. -/
+elab "entryOf% " i:num : term => do
+  let some ⟨_, .holds ks⟩ ← judged | throwError "no property holds"
+  let some k := ks[i.getNat]? | throwError "no such property"
+  let c ← readable "properties" (F0.V11.readT (← input) (← model))
+  let some j := c.at_ k | throwError "a property that is not judged"
+  return toExpr j
 /-- `recallingOf% t`: the properties of the past and the deadlines, beside what `t` says of the older ones. -/
 elab "recallingOf% " t:term : term => do
   let c ← readable "the past" (F0.V11.readP (← input) (← model))

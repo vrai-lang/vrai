@@ -1,0 +1,218 @@
+import V11TemporalSearch
+
+/-!
+# A search for temporal proofs that is linear in the product (scratch, for a measurement)
+
+It finds the same certificates as `V11TemporalSearch`, for properties that hold. That one filters the whole list of
+arcs once for each component, and the whole list of steps once for each distance to a loop.
+
+Nothing here is imported by a proof, and what it writes is checked again.
+-/
+
+namespace F0.V11.Search.Quick
+
+/-- At each node its arcs: the target, and the marks as bits. -/
+abbrev Out := Array (Array (Nat × Nat))
+
+/-- The strongly connected components. No arc goes from one to a later one. -/
+def sccs (out : Out) : Array (Array Nat) := Id.run do
+  let n := out.size
+  let mut index := Array.replicate n 0
+  let mut low := Array.replicate n 0
+  let mut on := Array.replicate n false
+  let mut stack : Array Nat := #[]
+  let mut comps : Array (Array Nat) := #[]
+  let mut time := 0
+  for root in [0:n] do
+    if index[root]! != 0 then continue
+    time := time + 1
+    index := index.set! root time
+    low := low.set! root time
+    stack := stack.push root
+    on := on.set! root true
+    let mut work : Array (Nat × Nat) := #[(root, 0)]
+    while !work.isEmpty do
+      let (v, k) := work.back!
+      work := work.pop
+      if k < out[v]!.size then
+        work := work.push (v, k + 1)
+        let w := (out[v]![k]!).1
+        if index[w]! == 0 then
+          time := time + 1
+          index := index.set! w time
+          low := low.set! w time
+          stack := stack.push w
+          on := on.set! w true
+          work := work.push (w, 0)
+        else if on[w]! then
+          low := low.set! v (min low[v]! index[w]!)
+      else
+        if let some (u, _) := work.back? then low := low.set! u (min low[u]! low[v]!)
+        if low[v]! == index[v]! then
+          let mut comp : Array Nat := #[]
+          let mut more := true
+          while more do
+            let w := stack.back!
+            stack := stack.pop
+            on := on.set! w false
+            comp := comp.push w
+            more := w != v
+          comps := comps.push comp
+  return comps
+
+/-- Each component with the arcs inside it, by the places of its nodes there, and whether no arc leaves it. -/
+def parts (out : Out) : Array (Array Nat × Out × Bool) := Id.run do
+  let comps := sccs out
+  let mut home := Array.replicate out.size 0
+  let mut place := Array.replicate out.size 0
+  for i in [0:comps.size] do
+    let comp := comps[i]!
+    for k in [0:comp.size] do
+      home := home.set! comp[k]! i
+      place := place.set! comp[k]! k
+  let mut found := #[]
+  for i in [0:comps.size] do
+    let comp := comps[i]!
+    let inner := comp.map fun v => (out[v]!.filter fun a => home[a.1]! == i).map fun a => (place[a.1]!, a.2)
+    found := found.push (comp, inner, comp.all fun v => out[v]!.all fun a => home[a.1]! == i)
+  return found
+
+/-- As `Search.solve`: the components that a fair run may stay in, and a proof if there are none. -/
+partial def solve (cs : List Cond) (out : Out) : Array (Array Nat × Out) × Piece := Id.run do
+  let mut fair := #[]
+  let mut pieces : Array Piece := #[]
+  for (comp, inner, _) in parts out do
+    if inner.all (·.isEmpty) then
+      pieces := pieces.push (comp.toList, fun _ => .done)
+      continue
+    let any := fun b => inner.any (·.any fun a => a.2.testBit b)
+    let all := fun b => inner.all (·.all fun a => a.2.testBit b)
+    match cs.find? fun | .often c => !any c | .strong i t => !(any t || all i) with
+    | none =>
+      fair := fair.push (comp, inner)
+      pieces := pieces.push (comp.toList, fun _ => .done)
+    | some (.often c) => pieces := pieces.push (comp.toList, fun _ => .often c)
+    | some (.strong i t) =>
+      let (more, order, p) := solve cs (inner.map (·.filter (·.2.testBit i)))
+      fair := fair ++ more.map fun (vs, o) => (vs.map (comp[·]!), o)
+      pieces := pieces.push (order.map (comp[·]!), fun k => .strong i t (p k))
+  return (fair, join pieces.toList)
+
+def bits (width mask : Nat) : List Nat := (List.range width).filter mask.testBit
+def maskOf (marks : List Nat) : Nat := marks.foldl (fun m b => m ||| 1 <<< b) 0
+
+/-- The states in the order of a tree, and what each steps to: itself, and then as the kernel lists them. -/
+structure Space where
+  states : Array V
+  number : Std.TreeMap V Nat V.cmp
+  next : Out
+
+def spaceOf (c : TemporalContext) (all : List V) : Option Space := do
+  let sorted := (all.foldl (fun m v => m.insert v 0) (∅ : Std.TreeMap V Nat V.cmp)).toList.map (·.1)
+  let number := sorted.zipIdx.foldl (fun m (v, i) => m.insert v i) (∅ : Std.TreeMap V Nat V.cmp)
+  let next ← sorted.mapM fun v => do
+    let ws ← (v :: legal.steps c.base v).mapM (number.get? ·)
+    let moves := c.fairness.clauses.map fun k => match c.fairness.changes k v with
+      | .ok xs => (k.strong, xs.isEmpty, xs.filterMap (number.get? ·))
+      | _ => (k.strong, false, [])
+    pure (ws.map fun w => (w, maskOf (moves.zipIdx.flatMap fun ((strong, idle, xs), n) =>
+      let took := xs.contains w
+      if strong then (if idle then [2 * n] else []) ++ (if took then [2 * n + 1] else [])
+      else if idle || took then [2 * n] else []))).toArray
+  pure ⟨sorted.toArray, number, next.toArray⟩
+
+/-- The same walk without a state that comes twice in a row. -/
+def short : List Nat → List Nat
+  | a :: b :: rest => if a == b then short (b :: rest) else a :: short (b :: rest)
+  | xs => xs
+
+/-- A way for every state: a fair loop in each component that none leaves, and shortest paths to those. -/
+def waysOf (c : TemporalContext) (s : Space) : Option (Map Way) := do
+  let cs := fairConds 0 c.fairness.clauses
+  let width := 2 * c.fairness.clauses.length
+  let n := s.states.size
+  let mut ways : Array (Option Way) := .replicate n none
+  let mut queue : Array Nat := #[]
+  for (comp, inner, bottom) in parts s.next do
+    unless bottom do continue
+    let (vs, out) ← (solve cs inner).1[0]?
+    let arcs := (out.toList.zipIdx).flatMap fun (row, i) => row.toList.map fun (k, m) => (⟨i, k, bits width m⟩ : Arc)
+    let walk := short ((← tour cs arcs 0).map fun i => comp[vs[i]!]!)
+    let h :: rest := walk | none
+    ways := ways.set! h (some (.loop ⟨[], s.states[h]!, rest.map (s.states[·]!)⟩))
+    queue := queue.push h
+  let mut back : Array (Array Nat) := .replicate n #[]
+  for v in [0:n] do
+    for (w, _) in s.next[v]! do back := back.modify w (·.push v)
+  let mut far := Array.replicate n 0
+  let mut at_ := 0
+  while at_ < queue.size do
+    let w := queue[at_]!
+    at_ := at_ + 1
+    for v in back[w]! do
+      if ways[v]!.isNone then
+        far := far.set! v (far[w]! + 1)
+        ways := ways.set! v (some (.step (far[w]! + 1) s.states[w]!))
+        queue := queue.push v
+  let found ← (s.states.toList.zip ways.toList).mapM fun (v, y) => y.map (v, ·)
+  pure (treeOf found)
+
+/-- A proof for a property that holds, with the number of its nodes and arcs. `listed` says whether the arcs go in,
+    in the order in which the kernel computes them. -/
+def judge (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT) (listed : Bool) :
+    Except String (Proof × Nat × Nat) := do
+  let x := c.product j
+  let f := j.form.plain
+  let clauses := 2 * c.fairness.clauses.length
+  let width := clauses + x.bodies.length
+  let guesses := (vectors x.bodies.length).toArray
+  let size := j.form.atoms.foldl max 0 + 1
+  if s.states.any (!c.answered j ·) then throw "undefined"
+  let truth := s.states.map fun v => (Array.range size).map fun i => j.form.atoms.contains i && j.reads i v
+  let A := fun (v i : Nat) => (truth[v]!)[i]!
+  let mut viables : Array (Array Nat) := #[]
+  for v in [0:s.states.size] do
+    viables := viables.push ((Array.range guesses.size).filter fun b => viable (A v) x.bodies guesses[b]!)
+  let mut ids : Std.HashMap Nat Nat := ∅
+  let mut nodes : Array (Nat × Nat) := #[]
+  for v in c.base.starts do
+    let some v := s.number.get? v | throw "a start is missing"
+    for b in viables[v]! do
+      if !f.value (A v) x.bodies guesses[b]! && !ids.contains (v * guesses.size + b) then
+        ids := ids.insert (v * guesses.size + b) nodes.size
+        nodes := nodes.push (v, b)
+  let mut out : Out := #[]
+  let mut count := 0
+  while out.size < nodes.size do
+    let (v, b) := nodes[out.size]!
+    let own := maskOf (bodyMarks (A v) x.bodies guesses[b]! clauses x.bodies)
+    let mut row : Array (Nat × Nat) := #[]
+    for (w, mask) in s.next[v]! do
+      for d in viables[w]! do
+        if carries (A v) x.bodies guesses[b]! guesses[d]! then
+          let key := w * guesses.size + d
+          let k ← match ids.get? key with
+            | some k => pure k
+            | none =>
+              ids := ids.insert key nodes.size
+              nodes := nodes.push (w, d)
+              pure (nodes.size - 1)
+          row := row.push (k, mask ||| own)
+    count := count + row.size
+    out := out.push row
+  let (fair, order, p) := solve x.conds out
+  unless fair.isEmpty do throw "a fair component"
+  let mut new := Array.replicate nodes.size 0
+  for (old, i) in order.zipIdx do new := new.set! old i
+  let mut rows : Array (List (List Bool × Nat)) := .replicate s.states.size []
+  let mut arcs : Array Arc := #[]
+  for v in [0:s.states.size] do
+    let here := (List.range guesses.size).filterMap fun b => (ids.get? (v * guesses.size + b)).map (b, ·)
+    rows := rows.set! v (here.map fun (b, old) => (guesses[b]!, new[old]!))
+    if listed then
+      for (_, old) in here do
+        for (k, mask) in out[old]! do arcs := arcs.push ⟨new[old]!, new[k]!, bits width mask⟩
+  let tree := treeOf ((s.states.toList.zip rows.toList).filter (!·.2.isEmpty))
+  pure (⟨ways, tree, arcs.toList, p 0⟩, nodes.size, count)
+
+end F0.V11.Search.Quick
