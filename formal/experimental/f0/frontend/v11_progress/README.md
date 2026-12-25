@@ -94,6 +94,10 @@ source on states with unknown parts, and checks for any state of the invariant:
 - `ProgressSym.lean`: what the kernel evaluates, and `holds_of`, by which passing certificates give `Holds`.
 - `ProgressProve.lean`: `proved` gives `SafeT` for the source. The claim is that of `ProgressStatementV11`, unchanged.
 
+If the model has step properties, `edges=N` in the options has the safety proof cover them, where N is their place in the model. The
+claim then names every one of them, in the order of the source. It cannot leave one out: the claim is a function of the source
+(`claim_fixed`), and without the option the kernel refuses the proof, since the source does not pass for one without step properties.
+
 A stutter changes nothing, so it keeps the region and the rank, and fairness is what ends it. The forms with a rule are
 `eventually(q)`, `p ==> eventually(q)`, `always(eventually(q))`, `always(p ==> eventually(q))`, `leads_to(p, q)`, and `p` and
 `always(p)` without progress, where `p` and `q` have no temporal operator, and conjunctions of these.
@@ -113,10 +117,13 @@ at that obligation. This alone would only say that it found nothing, so the kern
 property is false, and proves that the source has no claim of `ProgressStatementV11` at all. Then certificates that pass
 must not pass for another rank, helper, clause, entry, property or fairness. `queue` is about leads-to.
 
+`stepped` is about step properties. A step that breaks one leaves no claim, although the rank still falls, and the kernel replays that
+step from a start. The same steps with only the step property that they keep are proved. No claim passes with a list of step properties
+that is not the source's, and the certificate for the one that holds does not pass for the one that is broken.
+
 What it does not do:
 
-- strong fairness, constraints, step properties and refinements. `proved` takes the last two if `SafeR` is proved, but `check.py`
-  has no route for them;
+- strong fairness, constraints and refinements. `proved` takes the last if `SafeR` is proved, but `check.py` has no route for them;
 - `eventually(always(p))`, `p ==> always(q)`, a rank with several levels, or one that needs the past;
 - fairness of an action with arguments or of a named list, which `answers` refuses.
 
@@ -124,8 +131,7 @@ What it does not do:
 
 | Standing | Requests | What is missing |
 | --- | --- | --- |
-| `ready` | 8 | an invariant and a rank. One of them, `bcast_byz::no_bcast`, has no fairness and premises that are never true, so at most 7 can be won by a rank |
-| `steps` | 7 | a route of `check.py` for step properties |
+| `ready` | 15 | an invariant and a rank. One of them, `bcast_byz::no_bcast`, has no fairness and premises that are never true, so at most 14 can be won by a rank |
 | `skeleton` | 3 | a skeleton for a set or a map of integers, in the writer of the safety proof |
 | `refinement` | 3 | a route of `check.py` for refinements |
 | `reader` | 14 | a reader that accepts the fairness, and for two also formulas that bind variables. Their forms were read by hand |

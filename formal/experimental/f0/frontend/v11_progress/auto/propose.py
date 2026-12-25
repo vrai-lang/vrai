@@ -108,7 +108,7 @@ class Auto(Progress):
         self.source([None] * len(self.later))
         budget = Budget(self.policy.safety, self.policy.memory)
         done = self.ask(budget, "writer", "graph.json", self.request.model, "hint.json", self.request.model, "cert.json",
-                        *self.policy.options(), most=self.policy.safety)
+                        *self.row["options"].split(), most=self.policy.safety)
         self.record["hint_cpu_s"] = f"{budget.cpu:.1f}"
         if done.code:
             said = self.failure("cert.json.failure") or done.said.strip()[-300:]
@@ -123,7 +123,9 @@ class Auto(Progress):
         if done.code:
             raise Open("reader", f"stopped by {done.killed}" if done.killed else done.said.strip()[-300:])
         found = json.loads((self.dir / "request.json").read_text())
-        for key, what in (("steps", "step properties"), ("refines", "refinements"), ("constraints", "constraints")):
+        if isinstance(found["steps"], str):
+            raise Open("reader", f"the step properties are not judged: {found['steps']}")
+        for key, what in (("refines", "refinements"), ("constraints", "constraints")):
             if found[key]:
                 raise Open("reader", f"no route for {what}")
         if found["asked"] is None:
@@ -132,7 +134,10 @@ class Auto(Progress):
             raise Open("reader", "strong fairness")
         if any(d["later"] is None for d in found["asked"]["duties"]):
             raise Open("reader", "a part of a property has no rule")
-        self.row["exclusions"] = ",".join(f"{k}@{i}" for k, i in found["omitted"]) or "-"
+        if found["steps"] is not None:
+            # The claim covers every one of them, or it is not Full.
+            self.row["options"] += f" edges={found['steps']}"
+        self.row["exclusions"] = ",".join(f"{k}@{i}" for k, i in found["omitted"] if k != "step_properties") or "-"
         return found
 
     # Guesses
@@ -160,7 +165,7 @@ class Auto(Progress):
         """What the writer cannot close with these measures, or nothing if it wrote every certificate."""
         self.proposal(measures)
         done = self.ask(budget, "progress_writer", "graph.json", self.request.model, "hint.json", self.request.model, "cert.json",
-                        "proposal.json", "progress.json", *self.policy.options(), most=self.policy.guess)
+                        "proposal.json", "progress.json", *self.row["options"].split(), most=self.policy.guess)
         if not done.code:
             return None
         if done.killed:

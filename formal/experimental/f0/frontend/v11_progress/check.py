@@ -25,6 +25,7 @@ v11 = prove["v11"]
 NEEDS = ["ProgressStatementV11.claim", "TemporalStatementV11.claim", "F0.V11.readT", "F0.V11.answers", "F0.V11.Fairness.Fair",
          *(f"F0.V11.Progress.{x}" for x in ("proved", "holds_of", "asks", "dutiesOf", "duty_sat", "serves", "Helped.eventually",
                                             "measured", "entry_sound", "served_sound", "answered_sound", "pair_sound"))]
+STEPPED = ["F0.V11.Sym.safeS", "F0.V11.Sym.edge_sound", "F0.V11.readS"]  # and if the claim has step properties
 NAMES = ("build", "out", "lean", "dump", "writer")
 P = "F0.V11.Progress"
 MAIN = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
@@ -144,10 +145,25 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
     def statement_of(self) -> str:
         """The claim. What the safety proof leaves out beside the properties and the fairness stays left out."""
         rest = [x for x in self.row["exclusions"].split(",") if x.split("@")[0] not in ("-", "properties", "fairness")]
+        steps = "none"
+        if self.edges:
+            # Every step property of the source, in its order. The claim is false of it with any other list.
+            names = ", ".join(json.dumps(x) for x in self.setting["names"])
+            steps = f"(some ⟨{self.setting['position']}, [{names}]⟩)"
         asked = ", ".join(f"(⟨{p['position']}, {p['index']}⟩, .selected [{', '.join('.' + x for x in p['parts'])}])"
                           for p in self.found["properties"])
         clauses = ", ".join(self.clauses())
-        return f"graph model ({v11['settings'](','.join(rest) or '-')}) [] none [] {{}}[{asked}] [{clauses}]"
+        return f"graph model ({v11['settings'](','.join(rest) or '-')}) [] {steps} [] {{}}[{asked}] [{clauses}]"
+
+    def safety(self) -> str:
+        """That the model is safe, as `proved` wants it. If the source has step properties, the proof of the steps has to be there
+        too: without it the kernel does not take that there are none."""
+        free = "(show requests graph model = .ok [] from kernel_rfl%)"
+        if self.edges:
+            return (f"((safeR_free {free}).mpr (Sym.safeS hint around same_scope starts steps anything properties numbers "
+                    "table_starts rfl kept))")
+        return (f"({P}.plain (stepFree_sound (g := graph) (m := model) kernel_rfl%)\n      {free} "
+                "(Sym.safe hint around same_scope starts steps))")
 
     def clauses(self) -> list[str]:
         return [f"⟨{str(strong).lower()}, {act}⟩" for strong, act in self.found["clauses"]]
@@ -200,8 +216,7 @@ theorem served : {P}.Serves context rule fairness fairness.clauses := {served}
 /-- **Every property of the source holds**, of what `readT` gives for it. -/
 theorem progress : SafeT graph model scope ([{wanted}].map (·.at_)) :=
   {P}.proved hint (sym% "progress.json" "quots") around same_scope starts steps
-    ({P}.plain (stepFree_sound (g := graph) (m := model) kernel_rfl%)
-      (show requests graph model = .ok [] from kernel_rfl%) (Sym.safe hint around same_scope starts steps))
+    {self.safety()}
     asked_ok kernel_rfl% served {each}
 
 /-- **The claim.** The model is safe and each of its properties holds under its fairness, within the stated scope. -/
@@ -215,7 +230,7 @@ import SymAudit
 example : graph = (inputGraph% "graph.json") := rfl
 example : ProgressStatementV11.Claim {claim.format('[] ')} := _root_.settled
 #print axioms settled
-#eval auditSym `settled [{', '.join('`' + n for n in NEEDS)}] "settled"
+#eval auditSym `settled [{', '.join('`' + n for n in [*NEEDS, *(STEPPED if self.edges else [])])}] "settled"
 """)
 
     def prove(self) -> None:
