@@ -1,0 +1,7 @@
+// invariants: State::filled
+// For the models of guards.spock.
+impl State {
+    fn filled(self) -> Bool {
+        0 <= self.level && self.level <= LIMIT
+    }
+}

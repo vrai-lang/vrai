@@ -354,7 +354,7 @@ says which pieces this run checked, and the last line of the output what it spen
 
 ## Open
 
-`open.tsv` has two models that are not in `targets.tsv`. The limit for a target is 30 CPU minutes, which no code checks.
+`open.tsv` has three models that are not in `targets.tsv`. The limit for a target is 30 CPU minutes, which no code checks.
 For one process the code enforces 8,000 MB, as Lean's `-M` and in the summary of a hosted run, and 1,800 s of wall
 time.
 
@@ -362,6 +362,7 @@ time.
 |---|---|
 | `boulanger::three_procs` | No certificate. The writer finds the one for the starts in 2 s and then reaches its limit of 1,800 s in the steps, so the first open obligation is `stepCheck`. An earlier version of this page said that the search took 290 s and that a sample projected 1,738 CPU s. The writer of that commit (`d5fcf8d68`) did not end within 15 CPU minutes on the same input either, so do not count on those figures |
 | `ewd998::six` | Proved and audited within its constraint. At `piece=1500` two hosted runs took 1,761.7 and 1,675.7 CPU s, only 38 and 124 under the limit, with a peak of 4,886 MB for one process (runs 51728775187 and 51730904615; [`cost/`](cost/README.md)). The runners had different CPUs. It has no row in `results.tsv` |
+| `voting::three_acceptors` | Proved and audited from the invariant that the source declares, with `refines` and `symmetry` left out, so the claim is Projected. An assisted benchmark for quorums that share a member, and no coverage |
 
 ## Limits
 
@@ -384,8 +385,9 @@ An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `cont
 `constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md), and `past`,
 `past_controls` of [`v11_past`](../v11_past/README.md)), `mutants:file::model`,
 `general:file::model` (what `auditGeneral` says of it), `auto` and `auto:PATH.spock::model` of the
-[automatic proposer](auto/README.md), `origin`, `all` (every target) or `suites` (every suite). A run of
-`record:PATH.spock::model` takes nothing else and [records where each proof comes from](origin/README.md). With a
+[automatic proposer](auto/README.md), `origin`, `cost` (the [assisted benchmark](cost/README.md), which `suites` leaves out),
+`all` (every target) or `suites` (every suite). A run of `record:PATH.spock::model` takes nothing else and
+[records where each proof comes from](origin/README.md). With a
 SHA the run fails unless that commit is the head of the branch. The workflow is `.github/workflows/f0-proofs.yml`.
 It is not part of Gate and blocks no merge. A push to `main` that changes the proofs or what they build from runs
 `all suites`. Start one large run at a time: a dispatched run holds up to 30 of the account's

@@ -6,7 +6,8 @@
 # suite (`all suites`). A later push does not cancel a running one (see `concurrency` below).
 # Run it by hand for the head of a pushed branch:
 #   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages controls"
-# `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml).
+# `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml). Or `cli`, alone or with
+# items: the CLI's controls of proofs by induction, and frontend/v11_rank (f0-cli.yml).
 # `run` holds `all` (every target of targets.tsv), `suites` (every control suite), file::model names
 # of targets.tsv or open.tsv, suite names, mutants:file::model, general:file::model, or auto:PATH.spock::model. A run of
 # record:PATH.spock::model takes nothing else: it records where each automatic proof comes from (frontend/v11_sym/origin).
@@ -91,8 +92,19 @@ jobs:
       run: ${{ inputs.run }}
       sha: ${{ inputs.sha }}
 
+  # `cli`, or `cli <items>`. None of the jobs of the proofs runs then.
+  cli:
+    if: inputs.run == 'cli' || startsWith(inputs.run, 'cli ')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/f0-cli.yml
+    with:
+      run: ${{ inputs.run }}
+      sha: ${{ inputs.sha }}
+
   build:
-    if: inputs.run != 'baseline' && !startsWith(inputs.run, 'baseline ')
+    if: >-
+      inputs.run != 'baseline' && !startsWith(inputs.run, 'baseline ') && inputs.run != 'cli' && !startsWith(inputs.run, 'cli ')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -396,7 +408,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [baseline, build, prepare, prove, record, pieces, assemble, summary]
+    needs: [baseline, cli, build, prepare, prove, record, pieces, assemble, summary]
     permissions:
       actions: read
       contents: read
