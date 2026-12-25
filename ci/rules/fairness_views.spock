@@ -1,0 +1,41 @@
+// Weak fairness of the steps that change `n`: flipping `b` forever doesn't satisfy it.
+struct State {
+    n: 0..=1,
+    b: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { n: 0, b: false }
+    }
+
+    action flip(self) -> State {
+        State { ..self, b: !self.b }
+    }
+
+    action tick(self) -> State {
+        State { ..self, n: 1 - self.n }
+    }
+
+    action next(self) -> State {
+        any {
+            self.flip(),
+            self.tick(),
+        }
+    }
+
+    fn one(self) -> Bool {
+        self.n == 1
+    }
+
+    fn progress() -> Temporal {
+        eventually(State::one)
+    }
+}
+
+model changes {
+    init = State::init;
+    next = State::next;
+    fairness = [weakly_fair(State::next, changes: fn(s: State) { s.n })];
+    properties = [State::progress];
+}
