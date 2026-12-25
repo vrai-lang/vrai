@@ -494,7 +494,7 @@ impl Solver {
             ) => {
                 let eff_hi = |hi: &str, inc: bool| -> Option<i64> {
                     let n = hi.parse::<i64>().ok()?;
-                    Some(if inc { n } else { n - 1 })
+                    if inc { Some(n) } else { n.checked_sub(1) }
                 };
                 match (
                     lo1.parse::<i64>().ok(),
@@ -509,6 +509,10 @@ impl Solver {
                     },
                     _ => Ty::Int,
                 }
+            }
+            // `Nat` holds every range that starts at or above zero, in whichever order they meet.
+            (Ty::Nat, Ty::Range { lo, .. }) | (Ty::Range { lo, .. }, Ty::Nat) => {
+                if lo.parse::<i64>().is_ok_and(|n| n >= 0) { Ty::Nat } else { Ty::Int }
             }
             (Ty::Int, Ty::Range { .. } | Ty::Alias(_) | Ty::Nat) => b.clone(),
             (Ty::Range { .. } | Ty::Alias(_) | Ty::Nat, Ty::Int) => a.clone(),

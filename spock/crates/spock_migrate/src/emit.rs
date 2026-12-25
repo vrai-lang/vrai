@@ -8,7 +8,7 @@ use crate::action::{
     free_idents, is_action_disjunction, is_action_expr, primed_refs, subst_expr, unpack_spec,
 };
 use crate::ast::*;
-use crate::cfg::TlcConfig;
+use crate::cfg::{AssignKind, CfgVal, TlcConfig};
 use crate::infer::{
     Diagnostic, Ty, TypeEnv, eval_const_int_str, extract_string_set, flatten_cup,
     is_type_invariant_name, split_conjuncts, split_disjuncts, to_snake, try_range_extend_cup,
@@ -41,6 +41,78 @@ pub struct EmitOutput {
     pub typecheck_errors: Vec<String>,
     pub diagnostics: Vec<Diagnostic>,
     pub optimizations_applied: Vec<String>,
+}
+
+/// Stands for what the importer cannot translate. The function does not exist, so the model does
+/// not load: a placeholder value would answer a check that was never made.
+fn untranslatable(what: &str) -> String {
+    format!("/* TODO(migrate): {what} */ untranslated_by_migrate()")
+}
+
+/// A value the importer knows exactly at import time. See [`Emitter::known_truth`].
+enum Known {
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    Model(String),
+    Set(Vec<Known>),
+}
+
+impl From<&CfgVal> for Known {
+    fn from(value: &CfgVal) -> Self {
+        match value {
+            CfgVal::Int(n) => Known::Int(*n),
+            CfgVal::Bool(b) => Known::Bool(*b),
+            CfgVal::Str(s) => Known::Str(s.clone()),
+            CfgVal::ModelValue(name) => Known::Model(name.clone()),
+            CfgVal::Set(items) => Known::Set(items.iter().map(Known::from).collect()),
+        }
+    }
+}
+
+impl Known {
+    /// TLC's equality: a model value differs from every other value. `None` where TLC would raise
+    /// an error instead of answering, as between an integer and a string.
+    fn equals(&self, other: &Known) -> Option<bool> {
+        match (self, other) {
+            (Known::Model(a), Known::Model(b)) => Some(a == b),
+            (Known::Model(_), _) | (_, Known::Model(_)) => Some(false),
+            (Known::Int(a), Known::Int(b)) => Some(a == b),
+            (Known::Bool(a), Known::Bool(b)) => Some(a == b),
+            (Known::Str(a), Known::Str(b)) => Some(a == b),
+            (Known::Set(a), Known::Set(b)) => {
+                for (xs, ys) in [(a, b), (b, a)] {
+                    for x in xs {
+                        if !x.is_in(ys)? {
+                            return Some(false);
+                        }
+                    }
+                }
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    fn is_in(&self, set: &[Known]) -> Option<bool> {
+        let mut unsure = false;
+        for item in set {
+            match self.equals(item) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                None => unsure = true,
+            }
+        }
+        (!unsure).then_some(false)
+    }
+
+    fn has_model_value(&self) -> bool {
+        match self {
+            Known::Model(_) => true,
+            Known::Set(items) => items.iter().any(Known::has_model_value),
+            _ => false,
+        }
+    }
 }
 
 struct Emitter<'a> {
@@ -761,10 +833,16 @@ impl<'a> Emitter<'a> {
                     skip.insert(d.name.clone());
                 }
             }
-            // Skip `TypeOK` if statically covered by State types (unless `--keep-typeok`).
+            // Skip `TypeOK` if statically covered by State types (unless `--keep-typeok`), but not
+            // while another definition uses it: that use still checks it.
             if !self.opts.keep_typeok
                 && is_type_invariant_name(&d.name)
                 && self.is_typeok_fully_covered(d)
+                && !self.module.defs.iter().any(|other| {
+                    let mut refs = HashSet::new();
+                    free_idents(&other.body, &mut refs);
+                    other.name != d.name && refs.contains(&d.name)
+                })
             {
                 skip.insert(d.name.clone());
             }
@@ -1000,6 +1078,12 @@ impl<'a> Emitter<'a> {
             d.params.is_empty()
                 && matches!(&d.body.kind, ExprKind::Ident(inner) if self.env.sentinels.contains_key(inner))
         })
+    }
+
+    /// [`Self::is_sentinel_expr`], unless a local binding shadows the name.
+    fn is_sentinel_in(&self, expr: &Expr, scope: &Scope) -> bool {
+        !matches!(&expr.kind, ExprKind::Ident(name) if scope.locals.contains_key(name))
+            && self.is_sentinel_expr(expr)
     }
 
     /// Returns `true` ONLY when `State`'s declared Spock type `ty` provably and strictly enforces
@@ -1533,6 +1617,10 @@ impl<'a> Emitter<'a> {
         scope: &Scope,
         depth: usize,
     ) -> Option<String> {
+        // Taking a sentinel apart as `match None` would decide the test without knowing its value.
+        if self.is_sentinel_in(lhs, scope) {
+            return None;
+        }
         if depth > 12 {
             return None;
         }
@@ -1604,21 +1692,33 @@ impl<'a> Emitter<'a> {
 
         // 1. Primitive infinite / built-in TLA+ sets.
         match &rhs.kind {
-            ExprKind::IntSet if eff_ty.is_none_or(Ty::is_int_like) => return "true".into(),
-            ExprKind::NatSet => {
+            // Spock has no value for `Int`, `STRING` or `BOOLEAN`. Each becomes a test that only
+            // type-checks on a value of that kind, so a wrong guess at the type is an error.
+            ExprKind::IntSet if eff_ty.is_none_or(Ty::is_int_like) => {
+                return format!("({lhs_str} >= 0 || {lhs_str} < 0)");
+            }
+            ExprKind::NatSet if !matches!(eff_ty, Some(Ty::Option(_))) => {
                 if let Some(ov) = &self.env.nat_override {
                     let s = self.set_expr_for_type(ov);
                     return format!("({lhs_str} in {s})");
                 }
-                if matches!(eff_ty, Some(Ty::Nat)) {
-                    return "true".into();
-                }
                 return format!("({lhs_str} >= 0)");
             }
-            ExprKind::StrSet if matches!(eff_ty, Some(Ty::Str | Ty::Enum(_))) => {
-                return "true".into();
+            ExprKind::StrSet if eff_ty.is_none_or(|t| matches!(t, Ty::Str)) => {
+                return format!("({lhs_str} == \"\" || {lhs_str} != \"\")");
             }
-            ExprKind::BoolSet if matches!(eff_ty, Some(Ty::Bool)) => return "true".into(),
+            ExprKind::StrSet => {
+                if let Some(Ty::Enum(name)) = eff_ty
+                    && let Some(def) = self.env.enums.get(name)
+                {
+                    let all: Vec<String> =
+                        def.variants.iter().map(|(_, v)| self.env.format_ctor(name, v)).collect();
+                    return format!("({lhs_str} in {{{}}})", all.join(", "));
+                }
+            }
+            ExprKind::BoolSet if eff_ty.is_none_or(|t| matches!(t, Ty::Bool)) => {
+                return format!("({lhs_str} in {{true, false}})");
+            }
             _ => {}
         }
 
@@ -1868,7 +1968,7 @@ impl<'a> Emitter<'a> {
                 if let ExprKind::SetLit(items) = &arm.kind {
                     let mut non_s = Vec::new();
                     for it in items {
-                        if self.is_sentinel_expr(it) {
+                        if self.is_sentinel_in(it, scope) {
                             has_sentinel = true;
                         } else {
                             non_s.push(it.clone());
@@ -1877,7 +1977,7 @@ impl<'a> Emitter<'a> {
                     if !non_s.is_empty() {
                         rest_arms.push(Expr::new(ExprKind::SetLit(non_s), arm.span));
                     }
-                } else if self.is_sentinel_expr(arm) {
+                } else if self.is_sentinel_in(arm, scope) {
                     has_sentinel = true;
                 } else {
                     rest_arms.push(arm.clone());
@@ -1999,10 +2099,16 @@ impl<'a> Emitter<'a> {
         {
             // A record set holds the records with exactly its fields, so no value of a struct with
             // other fields is in it.
+            // The binding has the type checker confirm that the value is such a struct, so that a wrong
+            // guess at its type is an error and not an answer.
             if fields.len() != sd.fields.len()
                 || !sd.fields.iter().all(|(fk, _)| fields.iter().any(|(k, _)| k == fk))
             {
-                return "false".into();
+                let r = fresh_local_name("_r", scope);
+                return format!(
+                    "{{ let {r}: {} = {lhs_str}; false }}",
+                    Ty::Struct(sn.clone()).render()
+                );
             }
             let mut fchecks = Vec::new();
             for (fk, fty) in &sd.fields {
@@ -4818,7 +4924,7 @@ impl<'a> Emitter<'a> {
                         return self.emit_expr(&primed_inner, scope, expected);
                     }
                 }
-                format!("/* TODO: prime {} */ false", self.emit_expr(inner, scope, None))
+                untranslatable(&format!("prime {}", self.emit_expr(inner, scope, None)))
             }
             ExprKind::Prefix(op, rhs) => match op {
                 PrefixOp::Not => {
@@ -5015,7 +5121,7 @@ impl<'a> Emitter<'a> {
                             self.emit_set_value(d, scope)
                         }
                     })
-                    .unwrap_or_else(|| "/* TODO: choose domain */ {}".into());
+                    .unwrap_or_else(|| untranslatable("choose domain"));
                 let p_str = if let Some(ref et) = elem_ty {
                     bind_pat_typed(pat, et, &mut inner)
                 } else {
@@ -5615,7 +5721,7 @@ impl<'a> Emitter<'a> {
                         format!("{{ {elem_expr} for {} }}", binders.join(", "))
                     }
                 } else {
-                    "/* TODO(migrate): record set */ {}".into()
+                    untranslatable("record set")
                 }
             }
             ExprKind::FieldAccess(base, field) => {
@@ -6065,10 +6171,10 @@ impl<'a> Emitter<'a> {
                 if let Some(sub) = crate::infer::resolve_subexpr_ref(prefix, op, &defs_owned) {
                     return self.emit_expr(sub, scope, expected);
                 }
-                format!("/* TODO(migrate): {}! */ false", prefix.join("!"))
+                untranslatable(&format!("{}!", prefix.join("!")))
             }
-            ExprKind::Unsupported(txt) => format!("/* TODO(migrate): {txt} */ false"),
-            _ => "/* TODO(migrate): expr */ false".into(),
+            ExprKind::Unsupported(txt) => untranslatable(txt),
+            _ => untranslatable("expr"),
         }
     }
 
@@ -6101,14 +6207,6 @@ impl<'a> Emitter<'a> {
         if let Some(sig) = self.env.ops.get(name)
             && let Some(sp) = self.op_names.get(name)
         {
-            // If referencing an elided TypeOK inside another invariant (e.g. `Inv == TypeOK /\ ...`),
-            // substitute `true` since State types already enforce it!
-            if !self.opts.keep_typeok
-                && is_type_invariant_name(name)
-                && self.defs.get(name).is_some_and(|d| self.is_typeok_fully_covered(d))
-            {
-                return "true".into();
-            }
             return if sig.uses_state && scope.in_state_method {
                 format!("self.{sp}()")
             } else if sig.params.is_empty() {
@@ -6216,7 +6314,7 @@ impl<'a> Emitter<'a> {
                         .collect();
                     format!("{{ {sn} {{ {} }} for {} }}", fnames.join(", "), binders.join(", "))
                 } else {
-                    format!("/* TODO: set of {sn} */ {{}}")
+                    untranslatable(&format!("set of {sn}"))
                 }
             }
             Ty::TaggedEnum(tn) => {
@@ -6251,26 +6349,128 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     if arms.is_empty() {
-                        format!("/* TODO: set of {tn} */ {{}}")
+                        untranslatable(&format!("set of {tn}"))
                     } else if arms.len() == 1 {
                         arms.remove(0)
                     } else {
                         format!("({})", arms.join(" | "))
                     }
                 } else {
-                    format!("/* TODO: set of {tn} */ {{}}")
+                    untranslatable(&format!("set of {tn}"))
                 }
             }
             Ty::Set(inner) => {
                 let inner_s = self.set_expr_for_type(inner);
                 if inner_s.contains("TODO") {
-                    format!("/* TODO: set of Set<{}> */ {{}}", inner.render())
+                    untranslatable(&format!("set of Set<{}>", inner.render()))
                 } else {
                     format!("({inner_s}).subsets()")
                 }
             }
-            other => format!("/* TODO: set of {} */ {{}}", other.render()),
+            other => untranslatable(&format!("set of {}", other.render())),
         }
+    }
+
+    /// The value of `expr`, where the importer knows it exactly: a literal, a constant that the
+    /// `.cfg` gives a value and nothing shadows, or a union, intersection or difference of those.
+    fn known_value(&self, expr: &Expr, scope: &Scope) -> Option<Known> {
+        match &expr.kind {
+            ExprKind::Int(n) => Some(Known::Int(*n)),
+            ExprKind::Bool(b) => Some(Known::Bool(*b)),
+            ExprKind::Str(s) => Some(Known::Str(s.clone())),
+            ExprKind::Ident(name) => {
+                if scope.locals.contains_key(name) || self.var_set.contains(name.as_str()) {
+                    return None;
+                }
+                let assigned = self
+                    .cfg
+                    .constants
+                    .iter()
+                    .rev()
+                    .find(|a| a.module.is_none() && a.name == *name)?;
+                match &assigned.kind {
+                    AssignKind::Value(value) => Some(Known::from(value)),
+                    AssignKind::Override(_) => None,
+                }
+            }
+            ExprKind::SetLit(items) => items
+                .iter()
+                .map(|item| self.known_value(item, scope))
+                .collect::<Option<Vec<_>>>()
+                .map(Known::Set),
+            ExprKind::Infix(op @ (InfixOp::Cup | InfixOp::Cap | InfixOp::SetMinus), a, b) => {
+                let (Known::Set(a), Known::Set(b)) =
+                    (self.known_value(a, scope)?, self.known_value(b, scope)?)
+                else {
+                    return None;
+                };
+                if matches!(op, InfixOp::Cup) {
+                    return Some(Known::Set(a.into_iter().chain(b).collect()));
+                }
+                let mut out = Vec::new();
+                for item in a {
+                    if item.is_in(&b)? == matches!(op, InfixOp::Cap) {
+                        out.push(item);
+                    }
+                }
+                Some(Known::Set(out))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether any value written in `expr` is a model value.
+    fn mentions_model_value(&self, expr: &Expr, scope: &Scope) -> bool {
+        match &expr.kind {
+            ExprKind::Infix(InfixOp::Cup | InfixOp::Cap | InfixOp::SetMinus, a, b) => {
+                self.mentions_model_value(a, scope) || self.mentions_model_value(b, scope)
+            }
+            _ => self.known_value(expr, scope).is_some_and(|v| v.has_model_value()),
+        }
+    }
+
+    /// Decides `lhs op rhs` at import time. This is the only place a membership or equality test may
+    /// become a constant, and it does so only when both sides are known exactly. It is limited to
+    /// tests of model values, which Spock types apart, so they often cannot be written; other tests
+    /// keep referring to their constants. `None` means: emit the test as written, even if it then
+    /// fails to type-check.
+    fn known_truth(&self, op: &InfixOp, lhs: &Expr, rhs: &Expr, scope: &Scope) -> Option<bool> {
+        let negated = matches!(op, InfixOp::Neq | InfixOp::NotIn);
+        if !negated && !matches!(op, InfixOp::Eq | InfixOp::In) {
+            return None;
+        }
+        let equality = matches!(op, InfixOp::Eq | InfixOp::Neq);
+        // `S = {}` can always be written, unless `S` intersects sets that Spock types apart.
+        let is_empty = |e: &Expr| matches!(&e.kind, ExprKind::SetLit(xs) if xs.is_empty());
+        let is_cap = |e: &Expr| matches!(e.kind, ExprKind::Infix(InfixOp::Cap, _, _));
+        if equality && ((is_empty(rhs) && !is_cap(lhs)) || (is_empty(lhs) && !is_cap(rhs))) {
+            return None;
+        }
+        if !self.mentions_model_value(lhs, scope)
+            && !(equality && self.mentions_model_value(rhs, scope))
+        {
+            return None;
+        }
+        let left = self.known_value(lhs, scope)?;
+        let truth = if equality {
+            left.equals(&self.known_value(rhs, scope)?)?
+        } else {
+            // A model value belongs to no built-in set.
+            let builtin = match rhs.kind {
+                ExprKind::NatSet => self.env.nat_override.is_none(),
+                ExprKind::IntSet | ExprKind::StrSet | ExprKind::BoolSet => true,
+                _ => false,
+            };
+            if builtin && matches!(left, Known::Model(_)) {
+                false
+            } else {
+                let Known::Set(items) = self.known_value(rhs, scope)? else {
+                    return None;
+                };
+                left.is_in(&items)?
+            }
+        };
+        Some(truth != negated)
     }
 
     fn emit_infix(
@@ -6281,6 +6481,10 @@ impl<'a> Emitter<'a> {
         scope: &Scope,
         expected: Option<&Ty>,
     ) -> String {
+        if let Some(truth) = self.known_truth(op, lhs, rhs, scope) {
+            return truth.to_string();
+        }
+
         // Optimization: `S = {}` / `s = <<>>` -> `S.is_empty()`, `S # {}` / `s # <<>>` -> `!S.is_empty()`
         // AND `{x \in S : P} # {}` -> `exists x in S { P }`!
         if self.opts.optimize && matches!(op, InfixOp::Eq | InfixOp::Neq) {
@@ -6294,14 +6498,6 @@ impl<'a> Emitter<'a> {
                 None
             };
             if let Some(other) = empty_side {
-                // Disjoint atom-type intersection `(AtomA \cap AtomB) = {}` -> statically `true`!
-                if let ExprKind::Infix(InfixOp::Cap, a, b) = &other.kind
-                    && let (Some(Ty::Set(ta)), Some(Ty::Set(tb))) =
-                        (self.guess_expr_ty(a, scope), self.guess_expr_ty(b, scope))
-                    && matches!((ta.as_ref(), tb.as_ref()), (Ty::Atom(x), Ty::Atom(y)) if x != y)
-                {
-                    return if is_neq { "false".into() } else { "true".into() };
-                }
                 if let ExprKind::SetFilter { bound, filter } = &other.kind {
                     let mut inner = scope.clone();
                     let bs = self.emit_binders_into(std::slice::from_ref(bound), scope, &mut inner);
@@ -6409,28 +6605,10 @@ impl<'a> Emitter<'a> {
         // Membership `x \in S` where `x` has type `Ty::Sum(sn)` and `S` has element type matching
         // a variant of `sn` (e.g. `p_state.location \in Floor`, `buf[p] \in MReq`, `buf[p] \in Val`):
         if matches!(op, InfixOp::In | InfixOp::NotIn) {
-            // Sentinel membership against non-Option set union (e.g. `ASSUME NIL \notin Vals \cup Ops \cup {MISSING}`):
-            // `None` is statically disjoint from every non-Option set!
-            if let ExprKind::Ident(sn) = &lhs.kind
-                && self.env.sentinels.contains_key(sn)
-                && !matches!(
-                    self.guess_expr_ty(rhs, scope),
-                    Some(Ty::Set(el)) if matches!(el.as_ref(), Ty::Option(_))
-                )
-            {
-                let mut r_ids = HashSet::new();
-                free_idents(rhs, &mut r_ids);
-                if !r_ids.contains(sn) {
-                    return if matches!(op, InfixOp::NotIn) {
-                        "true".into()
-                    } else {
-                        "false".into()
-                    };
-                }
-            }
             let lty = self.guess_expr_ty(lhs, scope);
             let rty = self.guess_expr_ty(rhs, scope);
             let sum_name_opt = match &lty {
+                _ if self.is_sentinel_in(lhs, scope) => None,
                 Some(Ty::Sum(sn)) => Some((sn.clone(), false)),
                 Some(Ty::Option(inner)) => match inner.as_ref() {
                     Ty::Sum(sn) => Some((sn.clone(), true)),
@@ -6444,13 +6622,6 @@ impl<'a> Emitter<'a> {
                     && let Some((ctor, _)) = self.env.find_sum_variant(&sn, et)
                 {
                     let l = self.emit_expr(lhs, scope, None);
-                    if is_opt && l == "None" {
-                        return if matches!(op, InfixOp::NotIn) {
-                            "true".into()
-                        } else {
-                            "false".into()
-                        };
-                    }
                     let r = self.emit_set_value(rhs, scope);
                     let fq = self.env.format_ctor(&sn, &ctor);
                     let check = if is_opt {
@@ -6479,34 +6650,6 @@ impl<'a> Emitter<'a> {
                     };
                 }
             }
-            // Disjoint concrete types in membership (`"missing" \notin Vals`, `Nil \notin WRITES`,
-            // `AtomA \notin Set<AtomB>`): only fold explicit literal / sentinel / constant
-            // membership — never silently fold arbitrary variable/field expressions whose inferred
-            // types disagree (e.g. a string sentinel in a record field vs `Set<Users>`), so the
-            // Spock typechecker surfaces the mismatch instead of rewriting guards to `false`/`true`.
-            if let (Some(lt), Some(Ty::Set(rt))) = (&lty, &rty) {
-                let disjoint = matches!(
-                    (lt, rt.as_ref()),
-                    (Ty::Atom(a), Ty::Atom(b)) if a != b && matches!(&lhs.kind, ExprKind::Ident(_))
-                ) || matches!(
-                    (lt, rt.as_ref()),
-                    (Ty::Str, Ty::Atom(_)) if matches!(&lhs.kind, ExprKind::Str(_))
-                ) || matches!(
-                    (lt, rt.as_ref()),
-                    (Ty::Atom(_), Ty::Str)
-                        if matches!(&rhs.kind, ExprKind::SetLit(xs) if !xs.is_empty() && xs.iter().all(|x| matches!(x.kind, ExprKind::Str(_))))
-                ) || matches!(
-                    (lt, rt.as_ref()),
-                    (Ty::Option(_), Ty::Atom(_)) if matches!(&lhs.kind, ExprKind::Ident(n) if self.env.sentinels.contains_key(n))
-                );
-                if disjoint {
-                    return if matches!(op, InfixOp::NotIn) {
-                        "true".into()
-                    } else {
-                        "false".into()
-                    };
-                }
-            }
             // Fast O(n^2) multiset equality for `s \in PermsOf(t)` instead of enumerating all n! perms!
             if let ExprKind::Apply { callee, args } = &rhs.kind
                 && args.len() == 1
@@ -6523,25 +6666,17 @@ impl<'a> Emitter<'a> {
             }
         }
 
-        // Idiomatic Nat / Int membership rewrites:
-        // `x \in Nat` -> `x >= 0`, `x \in Nat \ {0}` -> `x >= 1`, `x \in Int` -> `true`!
-        if matches!(op, InfixOp::In) {
-            if matches!(rhs.kind, ExprKind::NatSet) {
-                let l = self.emit_expr(lhs, scope, Some(&Ty::Int));
-                return format!("{l} >= 0");
-            }
-            if matches!(rhs.kind, ExprKind::IntSet) {
-                return "true".into();
-            }
-            if let ExprKind::Infix(InfixOp::SetMinus, base, sub) = &rhs.kind
-                && matches!(base.kind, ExprKind::NatSet)
-                && let ExprKind::SetLit(xs) = &sub.kind
-                && xs.len() == 1
-                && matches!(xs[0].kind, ExprKind::Int(0))
-            {
-                let l = self.emit_expr(lhs, scope, Some(&Ty::Int));
-                return format!("{l} >= 1");
-            }
+        // Idiomatic `Nat` membership rewrite: `x \in Nat \ {0}` -> `x >= 1`.
+        if matches!(op, InfixOp::In)
+            && self.env.nat_override.is_none()
+            && let ExprKind::Infix(InfixOp::SetMinus, base, sub) = &rhs.kind
+            && matches!(base.kind, ExprKind::NatSet)
+            && let ExprKind::SetLit(xs) = &sub.kind
+            && xs.len() == 1
+            && matches!(xs[0].kind, ExprKind::Int(0))
+        {
+            let l = self.emit_expr(lhs, scope, None);
+            return format!("{l} >= 1");
         }
 
         // Cartesian product: `A \X B` -> `{ (a, b) for a in A, b in B }`!
@@ -6592,39 +6727,6 @@ impl<'a> Emitter<'a> {
             return format!("{l}..={r}");
         }
 
-        // Disjoint Atom types compared for equality/inequality (e.g. `cur_ptr == Other` where
-        // `cur_ptr: Option<NODE>` and `Other: NODEExtra`) -> statically false / true!
-        if matches!(op, InfixOp::Eq | InfixOp::Neq) {
-            fn atom_of(t: &Option<Ty>) -> Option<&str> {
-                match t {
-                    Some(Ty::Atom(a)) => Some(a.as_str()),
-                    Some(Ty::Option(inn)) => match inn.as_ref() {
-                        Ty::Atom(a) => Some(a.as_str()),
-                        _ => None,
-                    },
-                    _ => None,
-                }
-            }
-            let lt = self.guess_expr_ty(lhs, scope);
-            let rt = self.guess_expr_ty(rhs, scope);
-            if let (Some(la), Some(ra)) = (atom_of(&lt), atom_of(&rt))
-                && la != ra
-            {
-                return if matches!(op, InfixOp::Neq) { "true".into() } else { "false".into() };
-            }
-        }
-
-        // `A \cap B = {}` when `A` and `B` are distinct Atom types -> statically disjoint (`true`)!
-        if matches!(op, InfixOp::Eq)
-            && matches!(&rhs.kind, ExprKind::SetLit(xs) if xs.is_empty())
-            && let ExprKind::Infix(InfixOp::Cap, a, b) = &lhs.kind
-            && let (Some(Ty::Set(ta)), Some(Ty::Set(tb))) =
-                (self.guess_expr_ty(a, scope), self.guess_expr_ty(b, scope))
-            && matches!((ta.as_ref(), tb.as_ref()), (Ty::Atom(x), Ty::Atom(y)) if x != y)
-        {
-            return "true".into();
-        }
-
         // Equality / inequality on TaggedEnum tag field: `msg.phase == "down"` ->
         // `match msg { MessagesDown { .. } => true, _ => false }`!
         if matches!(op, InfixOp::Eq | InfixOp::Neq) {
@@ -6663,49 +6765,6 @@ impl<'a> Emitter<'a> {
             };
             if let Some(s) = check_te_tag(lhs, rhs).or_else(|| check_te_tag(rhs, lhs)) {
                 return s;
-            }
-        }
-
-        // Standalone disjoint model-value constant vs sentinel or unrelated Atom/Option<Atom>
-        // (e.g. `Other # NoNode` -> `true`, `cur_ptr' = Other` where `cur_ptr: Option<NODE>` -> `false`)!
-        if matches!(op, InfixOp::Neq | InfixOp::Eq) {
-            let is_disjoint_mv = |a: &Expr, b: &Expr| -> bool {
-                let ExprKind::Ident(ma) = &a.kind else {
-                    return false;
-                };
-                if !self.env.consts.get(ma).is_some_and(|ci| self.is_bare_mv_const(ci)) {
-                    return false;
-                }
-                if matches!(&b.kind, ExprKind::Ident(sb) if self.env.sentinels.contains_key(sb)) {
-                    return true;
-                }
-                match self.guess_expr_ty(b, scope) {
-                    Some(Ty::Atom(_)) => true,
-                    Some(Ty::Option(inner)) if matches!(inner.as_ref(), Ty::Atom(_)) => true,
-                    _ => false,
-                }
-            };
-            if is_disjoint_mv(lhs, rhs) || is_disjoint_mv(rhs, lhs) {
-                return if matches!(op, InfixOp::Neq) { "true".into() } else { "false".into() };
-            }
-        }
-
-        // Disjoint atom-type set intersection `(AtomA \cap AtomB) = {}` -> `true` (distinct atom
-        // types are statically disjoint in Spock!).
-        if matches!(op, InfixOp::Eq | InfixOp::Neq) {
-            let is_disjoint_cap_empty = |cap_e: &Expr, empty_e: &Expr| -> bool {
-                matches!(&empty_e.kind, ExprKind::SetLit(xs) if xs.is_empty())
-                    && match &cap_e.kind {
-                        ExprKind::Infix(InfixOp::Cap, a, b) => matches!(
-                            (self.guess_expr_ty(a, scope), self.guess_expr_ty(b, scope)),
-                            (Some(Ty::Set(ta)), Some(Ty::Set(tb)))
-                                if matches!((ta.as_ref(), tb.as_ref()), (Ty::Atom(x), Ty::Atom(y)) if x != y)
-                        ),
-                        _ => false,
-                    }
-            };
-            if is_disjoint_cap_empty(lhs, rhs) || is_disjoint_cap_empty(rhs, lhs) {
-                return if matches!(op, InfixOp::Eq) { "true".into() } else { "false".into() };
             }
         }
 
@@ -6794,15 +6853,24 @@ impl<'a> Emitter<'a> {
             return format!("{ls} {sym} {rs}");
         }
 
-        // Subset of Int / Nat (`S \subseteq Int` -> `true`, `S \subseteq Nat` -> `all _x in S { _x >= 0 }`)
-        if matches!(op, InfixOp::SubsetEq) {
-            if matches!(rhs.kind, ExprKind::IntSet) {
-                return "true".into();
+        // `S \subseteq Int` / `S \subseteq Nat`: test each element.
+        if matches!(op, InfixOp::SubsetEq)
+            && matches!(rhs.kind, ExprKind::IntSet | ExprKind::NatSet)
+        {
+            let elem_ty = match self.guess_expr_ty(lhs, scope) {
+                Some(Ty::Set(elem)) => Some(*elem),
+                _ => None,
+            };
+            let l = self.emit_set_value(lhs, scope);
+            let x = fresh_local_name("_x", scope);
+            let mut inner = scope.clone();
+            inner.locals.insert(x.clone(), x.clone());
+            if let Some(t) = &elem_ty {
+                inner.local_tys.insert(x.clone(), t.clone());
             }
-            if matches!(rhs.kind, ExprKind::NatSet) {
-                let l = self.emit_set_value(lhs, scope);
-                return format!("all _x in {l} {{ _x >= 0 }}");
-            }
+            let check =
+                self.emit_typed_membership_with_recv(&x, &x, elem_ty.as_ref(), rhs, &inner, 0);
+            return format!("all {x} in {l} {{ {check} }}");
         }
 
         // `S \cup {None}` / `{None} \cup S` -> `({Some(_v) for _v in S} | {None})`!
@@ -6984,71 +7052,6 @@ impl<'a> Emitter<'a> {
         }
 
         if matches!(op, InfixOp::In | InfixOp::NotIn) {
-            // Sentinel membership against non-Option set union (e.g. `ASSUME NIL \notin Vals \cup Ops \cup {MISSING}`):
-            // `None` is statically disjoint from every non-Option set!
-            if let ExprKind::Ident(sn) = &lhs.kind
-                && self.env.sentinels.contains_key(sn)
-                && !matches!(
-                    self.guess_expr_ty(rhs, scope),
-                    Some(Ty::Set(el)) if matches!(el.as_ref(), Ty::Option(_))
-                )
-            {
-                let mut r_ids = HashSet::new();
-                free_idents(rhs, &mut r_ids);
-                if !r_ids.contains(sn) {
-                    return if matches!(op, InfixOp::NotIn) {
-                        "true".into()
-                    } else {
-                        "false".into()
-                    };
-                }
-            }
-            // Static type membership: `m \in Messages` when `m`'s static Spock type strictly
-            // enforces every constraint of `Messages` (never fold widened types!).
-            if let ExprKind::Ident(tn) = &rhs.kind
-                && let Some(set_el_ty) = self.env.set_def_types.get(tn)
-                && matches!(
-                    set_el_ty,
-                    Ty::TaggedEnum(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Atom(_) | Ty::Sum(_)
-                )
-                && self.guess_expr_ty(lhs, scope).as_ref() == Some(set_el_ty)
-                && self.set_expr_exact_match_ty(rhs, set_el_ty, None, 0)
-            {
-                return if matches!(op, InfixOp::NotIn) { "false".into() } else { "true".into() };
-            }
-            // Disjoint Atom membership (e.g. `any \notin Values \cup {none}` where
-            // `any: ValuesExtra` and `Values \cup {none}: Set<Option<Values>>`) -> statically disjoint!
-            if let Some(Ty::Atom(la)) = self.guess_expr_ty(lhs, scope)
-                && let Some(Ty::Set(rhs_el)) = self.guess_expr_ty(rhs, scope)
-            {
-                let ra = match rhs_el.as_ref() {
-                    Ty::Atom(b) => Some(b.as_str()),
-                    Ty::Option(inn) => match inn.as_ref() {
-                        Ty::Atom(b) => Some(b.as_str()),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                if let Some(rb) = ra
-                    && la != rb
-                {
-                    return if matches!(op, InfixOp::NotIn) {
-                        "true".into()
-                    } else {
-                        "false".into()
-                    };
-                }
-            }
-            // `None \notin S` / `Other \notin NODE` when LHS is a sentinel or disjoint bare model value
-            // and `S` is a non-Option set -> statically disjoint!
-            if let ExprKind::Ident(sn) = &lhs.kind
-                && (self.env.sentinels.contains_key(sn)
-                    || self.env.consts.get(sn).is_some_and(|ci| self.is_bare_mv_const(ci)))
-                && let Some(Ty::Set(inner)) = self.guess_expr_ty(rhs, scope)
-                && !matches!(inner.as_ref(), Ty::Option(_))
-            {
-                return if matches!(op, InfixOp::NotIn) { "true".into() } else { "false".into() };
-            }
             // `X \in SUBSET Seq(S)` -> `all _s in X { all _e in _s.elements() { _e in S } }`!
             if let ExprKind::Prefix(PrefixOp::Powerset, inner) = &rhs.kind
                 && let ExprKind::Apply { callee, args } = &inner.kind
@@ -7206,45 +7209,6 @@ impl<'a> Emitter<'a> {
                 let filt_check = self.emit_expr(&filt, &inner, Some(&Ty::Bool));
                 let check = format!("({{ let {sp_bv} = {l_str}; {dom_check} && ({filt_check}) }})");
                 return if matches!(op, InfixOp::NotIn) { format!("!{check}") } else { check };
-            }
-
-            // Heterogeneous `SetLit` membership (e.g. `{A, B} \in {{A, B}, C, {D, E}}` in SimpleMath):
-            // only trigger when the set literal's own items mix incompatible value families (NEVER
-            // for homogeneous integer/range/enum sets like `i \in {0, 1, 2, 3}` where `i: 0..=7`),
-            // and filter compatible items by value family rather than raw enum discriminant.
-            if let ExprKind::SetLit(items) = &rhs.kind
-                && items.len() >= 2
-                && let Some(lt) = self.guess_expr_ty(lhs, scope)
-            {
-                let item_tys: Vec<Option<Ty>> =
-                    items.iter().map(|it| self.guess_expr_ty(it, scope)).collect();
-                let known_items: Vec<&Ty> = item_tys.iter().flatten().collect();
-                let items_mixed = known_items.len() >= 2
-                    && known_items
-                        .iter()
-                        .skip(1)
-                        .any(|t| !self.same_value_family(known_items[0], t));
-                let lhs_incompatible = !known_items.is_empty()
-                    && known_items.iter().any(|t| !self.same_value_family(t, &lt));
-                if items_mixed || lhs_incompatible {
-                    let l_str = self.emit_expr(lhs, scope, None);
-                    let mut disj = Vec::new();
-                    for (it, it_ty) in items.iter().zip(&item_tys) {
-                        if let Some(t) = it_ty
-                            && !self.same_value_family(t, &lt)
-                        {
-                            continue;
-                        }
-                        let rs = self.emit_expr(it, scope, Some(&lt));
-                        disj.push(format!("{l_str} == {rs}"));
-                    }
-                    let check = if disj.is_empty() {
-                        "false".to_string()
-                    } else {
-                        format!("({})", disj.join(" || "))
-                    };
-                    return if matches!(op, InfixOp::NotIn) { format!("!{check}") } else { check };
-                }
             }
 
             // Structural membership decomposition for Powerset (including tag-split vars),
@@ -7676,9 +7640,6 @@ impl<'a> Emitter<'a> {
                     return format!(
                         "{{ let {af} = {f}; {{ {v} -> (choose {k1} in {af}.keys() {{ {af}[{k1}] == {v} }}) for {v} in {{ {af}[{k2}] for {k2} in {af}.keys() }} }} }}"
                     );
-                }
-                "IsStrictlyTotallyOrderedUnder" if args.len() == 2 => {
-                    return "true".into();
                 }
                 "JsonSerialize" | "TLCSet" if args.len() == 2 => {
                     return "true".into();
