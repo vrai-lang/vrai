@@ -11,7 +11,8 @@ follows the Rust front end (`generics.rs`, `defunc.rs` and `hofs.rs`), or is str
   at the call, or come from the wanted result and the arguments, closures last;
 - a closure becomes a constructor that holds the locals it reads. For each type of function there is one variant
   and one function that applies it, with an arm for each closure of the source;
-- `map`, `all` and `fold` on a sequence read the sequence once and apply that function, in order;
+- `all` and `any` quantify over set elements or sequence indices. Like `map` and `fold` on a sequence, they
+  read the receiver once before the callback;
 - a callback of a method of `Option` or `Result` stays where it is. The reader applies it in place.
 
 No source can write the names that this file makes: each has a `?` or a `<`. What has no reading here is refused,
@@ -136,7 +137,7 @@ structure Free where
 
 def Free.generic? (w : Free) (x : String) : Option FnItem := w.generics.find? (·.name.text == x)
 
-def hofs : List String := ["map", "all", "fold"]
+def hofs : List String := ["map", "all", "any", "fold"]
 
 def Free.declares (w : Free) (x : String) : Bool := w.plain.contains x || (w.generic? x).isSome
 
@@ -147,7 +148,7 @@ def Free.unnamed (w : Free) : Node → Bool
   | .expr (.mk (.path ⟨[x], _⟩) _) => (w.generic? x.text).isNone
   | _ => true
 
-/-- This file has nothing to do at the node: it is no generic call, and no function on a sequence with a callback.
+/-- This file has nothing to do at the node: it is no generic call, and no collection method with a callback.
 Any other closure is for the reader. It has a meaning for those in temporal formulas and for the callbacks of `Option` and
 `Result`, and refuses the rest. -/
 def Free.first (w : Free) (x : Node) : Bool := w.unnamed x && match x with
@@ -765,7 +766,22 @@ def foldFor (s : Span) (f : Fold) : T String := do
     set { g with folds := g.folds ++ [f], env := { g.env with funcs := g.env.funcs ++ [(⟨"", item⟩ : Callable)] } }
     return foldName h
 
-/-- `map`, `all` and `fold` on a sequence. The sequence is read once, before the callback. -/
+/-- Spock quantifies over set elements and over the indices of a sequence.
+Keep the predicate inside the quantifier so that it short-circuits on the same element. -/
+def Ctx.quantified (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m : String)
+    (f : Expr) (s : Span) (indexed : Bool) : T Expr := do
+  let (f, k) ← callback go c ls (some [elem]) (some .bool) f
+  let xs := var s "xs?"
+  let name := if indexed then "i?" else "x?"
+  let x := var s name
+  let domain := if indexed then Expr.mk (.range (int s 0) (len s xs) false) s else xs
+  let arg := if indexed then Expr.mk (.index xs x) s else x
+  let q := if m == "any" then Quant.exists_ else Quant.all
+  return block s [let_ s "xs?" recv, let_ s "f?" f]
+    (.mk (.quant q [.mk (bind s name) (.in_ domain) s]
+      (.mk [] (call s (applyName k) [var s "f?", arg]) s)) s)
+
+/-- The sequence is read once, before the callback. -/
 def Ctx.sequence (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m : String) (args : List Expr)
     (s : Span) : T Expr := do
   let v := var s
@@ -774,12 +790,7 @@ def Ctx.sequence (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m 
     let (f, k) ← callback go c ls (some [elem]) none f
     return block s [let_ s "xs?" recv, let_ s "f?" f]
       (.mk (.seqOf (call s (applyName k) [v "f?", v "x?"]) [.mk (bind s "x?") (.in_ (v "xs?")) s] none) s)
-  | "all", [f] => do
-    let (f, k) ← callback go c ls (some [elem]) (some .bool) f
-    let at_ := Expr.mk (.index (v "xs?") (v "i?")) s
-    return block s [let_ s "xs?" recv, let_ s "f?" f]
-      (.mk (.quant .all [.mk (bind s "i?") (.in_ (.mk (.range (int s 0) (len s (v "xs?")) false) s)) s]
-        (.mk [] (call s (applyName k) [v "f?", at_]) s)) s)
+  | "all", [f] | "any", [f] => c.quantified go ls recv elem m f s (indexed := true)
   | "fold", [init, f] => do
     let init ← go c ls none init
     let acc := sibling depth (← c.infer ls none init)
@@ -923,6 +934,9 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
   if hofs.contains m.text || args.any (fun | .mk _ e => literal e) then
     match ← c.infer ls none r with
     | .seq t => if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
+    | .set t => if m.text == "all" || m.text == "any" then
+        let [f] ← positional m.text args | throw s!"{m.text} expects one predicate"
+        return ← c.quantified go ls r t m.text f s (indexed := false)
     | .opt u => return .mk (.method r m (← args.mapM (c.applied go ls u))) s
     | .res u e =>
       return .mk (.method r m (← args.mapM (c.applied go ls (if m.text == "map_err" then e else u)))) s

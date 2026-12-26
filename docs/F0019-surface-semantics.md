@@ -580,6 +580,11 @@ uses the declared type for a bare value in a model constant binding. As in Spock
 unbound name can denote a constructor of the declared type, even through an alias
 to an imported type. This gives no other expression access to that constructor.
 
+The experimental f0 [closure reader](../formal/experimental/f0/frontend/v11/TASKS_GENERIC.md)
+evaluates a collection once before applying its predicate. Following Spock's `lower/hofs.rs`,
+`all` and `any` quantify over set elements or sequence indices. A fault in a predicate
+matters only when evaluation reaches that element.
+
 ## TT+
 
 ### Constants
