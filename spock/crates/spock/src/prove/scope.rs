@@ -41,10 +41,12 @@ pub(crate) fn describe(
     }
     for c in &program.consts {
         if let Some(value) = &c.value {
-            // Do not advertise a generated bound or a source definition as a model input.
-            if file.items.iter().any(
-                |item| matches!(item, Item::Const(d) if d.value.is_none() && d.name.text == c.name),
-            ) {
+            // A generated range bound can have the same name as its input
+            // (e.g. the N in 1..=N). Only the declaration owns the binding.
+            if file.items.iter().any(|item| {
+                matches!(item, Item::Const(d) if d.value.is_none() && d.name.text == c.name
+                    && d.span.lo == c.span.lo && d.span.hi == c.span.hi)
+            }) {
                 let label = match value.kind {
                     ExprKind::Int(n) => n.to_string(),
                     ExprKind::Bool(b) => b.to_string(),

@@ -783,6 +783,7 @@ fn proof_scope_tracks_bindings_and_keeps_plain_grading() {
         r#"
 type Agent;
 const START: Int;
+type Row = 1..=START;
 const ENABLE: Bool;
 const DEFINED: Int = 2;
 struct State { x: Int }
