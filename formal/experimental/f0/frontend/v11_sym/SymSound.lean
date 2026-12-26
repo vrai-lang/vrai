@@ -1268,6 +1268,65 @@ theorem place_agrees {ss i other} (sat : c.Sat ρ) (rest : Agrees (Sv.inst ρ) (
       simp only [opAt, neg]
       exact rfl
 
+theorem cut_agrees (sat : c.Sat ρ) {a : Atom} : ∀ {n lo : Nat},
+    lo ≤ a.eval ρ → a.eval ρ ≤ (lo : Int) + n →
+    Agrees id (.ok (a.eval ρ).toNat) (sCut c a lo n)
+  | 0, lo, low, high => by
+    simp only [sCut, Agrees, id_eq, Res.ok.injEq]
+    omega
+  | n + 1, lo, low, high => by
+    have here := le_agrees (a := a) (b := .const lo) sat
+    rw [const_eval] at here
+    unfold sCut
+    cases h : c.le a (.const lo) with
+    | need => trivial
+    | fault => rw [h] at here; cases here
+    | ok b =>
+      rw [h] at here
+      have hb : ile (a.eval ρ) lo = b := Res.ok.inj here
+      cases b with
+      | true =>
+        have := ile_iff.mp hb
+        rw [show (a.eval ρ).toNat = lo by omega]
+        exact rfl
+      | false =>
+        have : ¬ a.eval ρ ≤ lo := fun he => by rw [ile_iff.mpr he] at hb; cases hb
+        exact cut_agrees sat (a := a) (lo := lo + 1) (n := n) (by omega) (by omega)
+
+theorem Agrees.decided {α} {s : Sx α} {a : α} (h : Agrees id (.ok a) s) :
+    s = .ok a ∨ ∃ w, s = .need w := by
+  cases s with
+  | need w => exact .inr ⟨w, rfl⟩
+  | fault => cases h
+  | ok b => exact .inl (congrArg Sx.ok (Res.ok.inj h).symm)
+
+theorem slice_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .slice (insts ρ ss)) (sSlice c ss) := by
+  unfold sSlice
+  split <;> try exact gen_agrees sat
+  split <;> try exact gen_agrees sat
+  rename_i xs x y hs hx hy
+  simp only [insts, elems_sound sat hs, form_sound sat hx, form_sound sat hy, apply, opSlice, insts_length]
+  have neg := lt_agrees (a := x) (b := .const 0) sat
+  have back := lt_agrees (a := y) (b := x) sat
+  have past := lt_agrees (a := .const xs.length) (b := y) sat
+  rw [const_eval] at neg past
+  rcases neg.decided with h | ⟨_, h⟩ <;> rw [h] <;> try trivial
+  rcases back.decided with k | ⟨_, k⟩ <;> rw [k] <;> try trivial
+  rcases past.decided with m | ⟨_, m⟩ <;> rw [m] <;> try trivial
+  simp only [Sx.bind]
+  split <;> split <;> try contradiction
+  · exact rfl
+  · rename_i valid
+    simp only [Bool.or_eq_true, ilt_iff] at valid
+    have left := cut_agrees sat (a := x) (lo := 0) (n := xs.length) (by omega) (by omega)
+    have right := cut_agrees sat (a := y) (lo := (x.eval ρ).toNat) (n := xs.length - (x.eval ρ).toNat)
+      (by omega) (by omega)
+    rcases left.decided with i | ⟨_, i⟩ <;> rw [i] <;> try trivial
+    simp only
+    rcases right.decided with j | ⟨_, j⟩ <;> rw [j] <;> try trivial
+    simp [Agrees, Sv.inst, insts_map, List.map_drop, List.map_take]
+
 theorem at_agrees {ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply .at (insts ρ ss)) (sAt c ss) := by
   unfold sAt
@@ -1403,6 +1462,7 @@ theorem apply_agrees {o ss} (sat : c.Sat ρ) :
   · exact put_agrees sat
   · exact keys_agrees sat
   · exact at_agrees sat
+  · exact slice_agrees sat
   · exact setAt_agrees sat
   · exact push_agrees sat
   · exact head_agrees sat
@@ -1934,22 +1994,85 @@ theorem span_agrees {all} {f : V → Res V} {g : Sv → Sr} {x y : Atom} {w inc}
     · trivial
   · trivial
 
-/-- A range has the ends that a tuple of the same arguments has. -/
-def Ranges (ev : List V → Core → Res V) : Prop := ∀ env inc args t us, ev env (.con 0 args) = .ok (.con t us) →
-  ev env (.op (.range inc) args) = apply (.range inc) us
+/-- An operator has the operands that a tuple of the same arguments has. -/
+def Operands (ev : List V → Core → Res V) : Prop := ∀ env op args t us, ev env (.con 0 args) = .ok (.con t us) →
+  ev env (.op op args) = apply op us
 
-theorem interp_ranges {p} : ∀ {n}, Ranges (interp p n).ev
+theorem interp_operands {p} : ∀ {n}, Operands (interp p n).ev
   | 0, _, _, _, _, _, h => by cases h
-  | n + 1, env, inc, args, t, us, h => by
+  | n + 1, env, op, args, t, us, h => by
     change (evals ((interp p n).ev env) args).bind (fun vs => .ok (V.con 0 vs)) = _ at h
-    change (evals ((interp p n).ev env) args).bind (apply (.range inc)) = _
+    change (evals ((interp p n).ev env) args).bind (apply op) = _
     cases e : evals ((interp p n).ev env) args with
     | ok vs => rw [e] at h; cases h; rfl
     | fault => rw [e] at h; cases h
     | gap => rw [e] at h; cases h
 
+/-- Insertion changes the head only if the new value is strictly smaller. -/
+theorem least_agrees (sat : c.Sat ρ) : ∀ {ss},
+    Agrees (Sv.inst ρ) (orFault (toSet (insts ρ ss)).head?) (sLeast c ss)
+  | [] => rfl
+  | [_] => rfl
+  | s :: t :: ss => by
+    have tail := least_agrees sat (ss := t :: ss)
+    rw [insts, toSet]
+    unfold sLeast
+    cases k : sLeast c (t :: ss) with
+    | need => trivial
+    | fault =>
+      rw [k] at tail
+      cases e : toSet (insts ρ (t :: ss)) with
+      | nil =>
+        have h := mem_toSet.mpr (show t.inst ρ ∈ insts ρ (t :: ss) from List.mem_cons_self)
+        rw [e] at h
+        cases h
+      | cons => rw [e] at tail; cases tail
+    | ok best =>
+      rw [k] at tail
+      cases e : toSet (insts ρ (t :: ss)) with
+      | nil => rw [e] at tail; cases tail
+      | cons v vs =>
+        rw [e] at tail
+        have eq : v = best.inst ρ := Res.ok.inj tail
+        subst v
+        simp only [Sx.bind]
+        split
+        · rename_i x y hx hy
+          have lt := lt_agrees (a := x) (b := y) sat
+          cases h : c.lt x y with
+          | need => trivial
+          | fault => rw [h] at lt; cases lt
+          | ok b =>
+            rw [h] at lt
+            have hb : ilt (x.eval ρ) (y.eval ρ) = b := Res.ok.inj lt
+            subst b
+            simp only [Agrees, insert, form_sound sat hx, form_sound sat hy, V.cmp]
+            cases cmp : icmp (x.eval ρ) (y.eval ρ) <;>
+              simp [ilt, cmp, orFault, form_sound sat hx, form_sound sat hy]
+        · exact undecided_agrees
+
+theorem operator_agrees {f : List V → Core → Res V} {g : List Sv → Core → Sr} {env o args} (sat : c.Sat ρ)
+    (h : ∀ env e, Agrees (Sv.inst ρ) (f (insts ρ env) e) (g env e)) (ops : Operands f) :
+    Agrees (Sv.inst ρ) ((evals (f (insts ρ env)) args).bind (apply o)) (sOperator c (g env) o args) := by
+  unfold sOperator
+  split
+  · split <;> try trivial
+    rename_i es _
+    split <;> try trivial
+    rename_i t s k
+    split
+    · rename_i ss hs
+      have tuple := h env (.con 0 es)
+      rw [k] at tuple
+      have set := ops _ .toSet _ _ _ tuple
+      simp only [insts, elems_sound sat hs, apply, opList] at set
+      simp only [evals, set, Res.bind, apply, opList]
+      exact least_agrees sat
+    · exact undecided_agrees
+  · exact (evals_agrees (h env)).bind fun _ => apply_agrees sat
+
 theorem over_agrees {all} {f : List V → Core → Res V} {g : List Sv → Core → Sr} {env d b} (sat : c.Sat ρ)
-    (h : ∀ env e, Agrees (Sv.inst ρ) (f (insts ρ env) e) (g env e)) (range : Ranges f) :
+    (h : ∀ env e, Agrees (Sv.inst ρ) (f (insts ρ env) e) (g env e)) (range : Operands f) :
     Agrees (Sv.inst ρ) ((elements (f (insts ρ env) d)).bind (quant all fun v => f (v :: insts ρ env) b))
       (sOver c all g env d b) := by
   have dom := elements_agrees sat (h env d)
@@ -1972,7 +2095,7 @@ theorem over_agrees {all} {f : List V → Core → Res V} {g : List Sv → Core 
       split at ends <;> cases ends
       have pair := h env (.con 0 args)
       rw [k] at pair
-      have pair := range _ inc _ _ _ pair
+      have pair := range _ (.range inc) _ _ _ pair
       simp only [insts, form_sound sat hu, form_sound sat hv, apply, opInts] at pair
       rw [pair]
       refine span_agrees sat body ?_
@@ -2344,7 +2467,7 @@ structure Mirror (ρ : Nat → V) (I : Interp) (J : Sinterp) : Prop where
   rn : ∀ env a, AgreesRun ρ (I.rn (insts ρ env) a) (J.rn env a)
   test : ∀ env e, Splits ρ (I.ev (insts ρ env) e) (J.test env e)
 
-theorem evalStep_agrees {p I J} {K : Cube → List Sv → Core → Sr} (sat : c.Sat ρ) (h : Mirror ρ I J) (range : Ranges I.ev)
+theorem evalStep_agrees {p I J} {K : Cube → List Sv → Core → Sr} (sat : c.Sat ρ) (h : Mirror ρ I J) (range : Operands I.ev)
     (other : ∀ d, d.Sat ρ → ∀ env e, Agrees (Sv.inst ρ) (I.ev (insts ρ env) e) (K d env e)) (env : List Sv) (e : Core) :
     Agrees (Sv.inst ρ) (evalStep p I (insts ρ env) e) (sevStep p c J K env e) := by
   cases e with
@@ -2352,7 +2475,7 @@ theorem evalStep_agrees {p I J} {K : Cube → List Sv → Core → Sr} (sat : c.
   | var i =>
     simp only [evalStep, evLocal, sevStep, sLocal, insts_nth]
     cases nth env i <;> first | exact rfl | trivial
-  | op => exact (evals_agrees (h.ev env)).bind fun _ => apply_agrees sat
+  | op => exact operator_agrees sat h.ev range
   | con => exact (evals_agrees (h.ev env)).bind fun _ => rfl
   | list => exact (evals_agrees (h.ev env)).bind fun _ => rfl
   | ite =>
@@ -2478,7 +2601,7 @@ theorem test_splits {p n env e} (sat : c.Sat ρ) (h : Mirror ρ (interp p n) (si
 
 theorem mirrors {p} : ∀ n (c : Cube), c.Sat ρ → Mirror ρ (interp p n) (sinterp p c n)
   | 0, _, _ => ⟨fun _ _ => trivial, fun _ _ => trivial, fun _ _ => nofun⟩
-  | n + 1, c, sat => ⟨evalStep_agrees sat (mirrors n c sat) interp_ranges fun d ok => (mirrors n d ok).ev,
+  | n + 1, c, sat => ⟨evalStep_agrees sat (mirrors n c sat) interp_operands fun d ok => (mirrors n d ok).ev,
       runStep_agrees sat (mirrors n c sat), fun _ _ => test_splits sat (mirrors n c sat)⟩
 
 theorem mirror {p} (sat : c.Sat ρ) (n) : Mirror ρ (interp p n) (sinterp p c n) := mirrors n c sat
