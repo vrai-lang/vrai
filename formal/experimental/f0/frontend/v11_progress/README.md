@@ -9,6 +9,29 @@ Each of the three models has a `Full` claim of
 **This earns no CLI credit yet.** `cli/` does not read the claim, no ledger counts it, and `fairness` and `properties` of
 `coffee_can` stay excluded there. See [what is missing](#what-is-missing).
 
+## Checking a request from source
+
+The experimental [fairness driver](auto/fair.py) takes one or more explicit requests.
+Run `just fair BUILD OUT LEAN DUMP WRITER PATH.spock::MODEL ...` from this directory.
+The build and executable paths are the ones described under [running it](#running-it).
+No cohort, hint, saved proof or control model is an input. The driver reads each source graph
+once to select a rule. The kernel reads the source settings again to check the selected claim.
+
+| Answer | What passed |
+| --- | --- |
+| `Full` | The [progress search](auto/README.md) proved the full request under the declared fairness. |
+| `Filter.Claim` | The [constrained response checker](auto/FILTERED.md) proved the properties over admitted behaviors, with the original safety scope. The output identifies the filters and any omissions from safety. |
+| `open` | Neither a positive proof nor a refutation is claimed. The output reports why the check stopped. |
+
+Requests for refinement stay open. A constraint selects only the constrained proof. A failure
+there cannot lead to a retry with the constraint dropped. Both paths require a start and fair
+continuation from every reachable state. Each success needs both kernel checks and the audits.
+These results are unsigned and uncounted.
+
+`just fair-controls BUILD OUT LEAN DUMP WRITER` exercises both claims in a single batch, with
+failed requests between successes. The files of [the older proof](#earlier-hand-proof-for-coffee_can)
+and the test proposals play no part in `just fair`.
+
 ## The rule
 
 `Progress.lean` is about any `Program` and `Fairness` of `V11Temporal`. `Ranked p f k I Q rank` asks four things of the

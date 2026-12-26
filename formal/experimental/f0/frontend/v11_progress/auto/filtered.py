@@ -20,17 +20,12 @@ class Filtered(auto["Auto"]):
     def hint(self) -> None:
         if self.found:
             return
-        (self.dir / "graph.json").write_bytes(self.request.graph)
-        done = self.ask(Budget(self.policy.guess, self.policy.memory), "progress_writer", "request", "graph.json",
-                        self.request.model, "request.json", most=self.policy.guess)
-        if done.code:
-            raise Open("reader", done.killed or done.said)
-        found = json.loads((self.dir / "request.json").read_text())
+        found = self.describe()
         if not found["constraints"] or found["steps"] is not None or found["refines"]:
             raise Open("reader", "need constraints and no step properties or refinements")
         self.row["exclusions"] = ",".join(f"{k}@{i}" for k, i in found["omitted"]) or "-"
         self.row["constraints"] = ",".join(f"{k}@{i}" for k, i in found["constraints"])
-        done = self.ask(Budget(self.policy.search, self.policy.memory), "progress_writer", "graph.json",
+        done = self.ask(Budget(self.policy.search, self.policy.memory), "progress_writer", "response", "graph.json",
                         self.request.model, "progress.json", *self.row["options"].split(), most=self.policy.guess)
         if done.code:
             raise Open("progress", done.killed or done.said)
@@ -103,7 +98,7 @@ def setup(args: list[str]) -> dict[str, Path]:
     if prove["SAMPLE"]:
         raise ValueError("a sample cannot prove this claim")
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], args, strict=True)}
-    check["library"](paths, ["FilterQuote", "FilterHint"], ("FilterHint", "F0.V11.Sym.Make.filterMain"))
+    check["library"](paths, [*check["GOALS"], "FilterQuote", "FilterHint"], ("FilterHint", "F0.V11.Sym.Make.fairMain"))
     return paths
 
 
@@ -112,12 +107,16 @@ def run(paths: dict[str, Path], entry: str, model: str) -> Filtered:
     return Filtered(req, Path(entry).stem, paths)
 
 
+def policy(*extra: str) -> str:
+    digest = hashlib.sha256(auto["DIGEST"].encode())
+    for name in ("auto/filtered.py", "FilterResponse.lean", "FilterTasks.lean", "FilterHint.lean", *extra):
+        digest.update((HERE.parent / name).read_bytes())
+    return digest.hexdigest()[:16]
+
+
 def main() -> None:
     paths = setup(sys.argv[1:6])
-    digest = hashlib.sha256(auto["DIGEST"].encode())
-    for name in ("auto/filtered.py", "FilterResponse.lean", "FilterTasks.lean", "FilterHint.lean"):
-        digest.update((HERE.parent / name).read_bytes())
-    print(f"Experimental, uncounted. Policy {digest.hexdigest()[:16]}")
+    print(f"Experimental, uncounted. Policy {policy()}")
     for name in sys.argv[6:]:
         entry, _, model = name.partition("::")
         try:
