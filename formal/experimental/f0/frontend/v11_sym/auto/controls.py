@@ -89,6 +89,15 @@ def settles(b: Bench) -> None:
              f"{name}: {r['outcome']} {r.get('scope', '-')} {r.get('covers', '-')} {r['kind']} {r['detail']}")
 
 
+def buffers(b: Bench) -> None:
+    """Replay the two sequence laws and check that a stale counter still fails."""
+    for file, model, outcome in (("batch", "recorded", "safe"), ("batch", "forgotten", "violation"), ("tray", "packed", "safe")):
+        request = b.request(model, {file: source(file)}, model)
+        r = attempt(request, b.paths, model)
+        need(r["outcome"] == outcome and (outcome != "safe" or r["scope"] == "full"),
+             f"{file}::{model}: {r['outcome']} {r['kind']} {r['detail']}")
+
+
 def renamed(text: str, names: dict[str, str]) -> str:
     return re.sub(r"\b[A-Za-z_]\w*\b", lambda m: names.get(m[0], m[0]), text)
 
@@ -398,7 +407,7 @@ def dealt(b: Bench) -> None:
 
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
-                                                                  kernel, partial, environment, spent, ranking, unaudited, dealt, settles)}
+                                                                  kernel, partial, environment, spent, ranking, unaudited, dealt, buffers, settles)}
 
 
 def main() -> None:

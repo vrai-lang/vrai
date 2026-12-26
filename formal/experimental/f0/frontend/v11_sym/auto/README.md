@@ -130,6 +130,20 @@ try that too. The rule applies to a press that loads only one ink at a time, or 
 Try the laws alone first. The writer must prove all the original assertions from them, as well as
 induction and the other obligations. If that fails, resume with the declared predicates in the remaining budget.
 
+## Sequence lengths and unused slots
+
+When a sequence grows or shrinks, a counter may track its length only while a flag is set or clear.
+Try that implication if the sample shows at least two lengths while the flag has that value and
+some disagreement otherwise. In `batch`, appending invalidates the published count until the next publication.
+
+For a fixed width, try a uniform value in unused slots. For example, the tray in `tray` starts at
+a position on a belt. Every slot `i` with `start + i >= end` should be empty. Look for an empty and a
+full interval, at least one different entry, and a common Boolean or nullary constructor in all unused
+slots. The candidate includes the width so the writer must also prove that each index exists.
+
+Both rules use the remaining space for laws after the linear candidates. The sample proposes each
+relation. The kernel still checks the starts, preservation and the original assertions.
+
 ## Intervals and comparisons on parts of a sequence
 
 For a pair of fields averaged in the source, try both orders. Also try inclusive endpoints that

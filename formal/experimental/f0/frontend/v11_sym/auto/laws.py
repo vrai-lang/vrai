@@ -16,7 +16,7 @@ from typing import Any, Iterable
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
 from bounds import families, names  # noqa: E402
 from guards import intervals  # noqa: E402
-from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Literal, Seen  # noqa: E402
+from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Literal, Seen, Unsupported  # noqa: E402
 from syntax import Node, Written  # noqa: E402
 
 WIDE = 6  # terms of one equation
@@ -150,6 +150,70 @@ def laws(w: Written, looks: list[tuple[Any, ...]], most_terms: int, most: int) -
             if i != j and max(xs) > min(ys) and all(x <= y for x, y in zip(xs, ys, strict=True)):
                 found.append((f"order {i} {j}", s.two("Le", said(w, ts[i]), said(w, ts[j]))))
     return found[:most]
+
+
+def sequence_laws(w: Written, states: list[Any], looks: list[tuple[Any, ...]], terms: int, room: int) -> Iterable[tuple[str, Node]]:
+    """Suggest relations between a sequence and the scalar fields of the same state."""
+    s = w.syntax
+    fields = [(i, o) for i, o in enumerate(w.observations) if o.member is None and all(k != "at" for k, _, _ in o.path)]
+    flags = [(i, o) for i, o in fields if o.type[0] == BOOL][:terms]
+    counts = [(i, o) for i, o in fields if o.type[0] in (INT, NAT, RANGE)][:terms]
+    for j, seq in enumerate(getattr(w, "sized", [])[:terms]):
+        if seq.type[0] != SEQ or any(k == "at" for k, _, _ in seq.path):
+            continue
+        size = len(w.observations) + j
+        widths = {row[size] for row in looks}
+        if len(widths) > 1:
+            # A counter can agree with the length only while a flag is set (or clear).
+            for i, flag in flags:
+                for value in w.values(flag.type) or []:
+                    here = [r for r in looks if r[i] == value]
+                    if len({r[size] for r in here}) < 2:
+                        continue
+                    for k, count in counts:
+                        if all(r[size] == r[k] for r in here) and any(r[size] != r[k] for r in looks):
+                            guard = w.holds(Literal(flag, frozenset([value])), {})
+                            eq = s.two("Eq", w.seen(count, {}), s.size(w.seen(seq, {})))
+                            yield f"length {j} {k} while {i} {value == TRUE}", s.two("Implies", guard, eq)
+            continue
+
+        # For a fixed buffer, look for a uniform fill value beyond a moving endpoint.
+        # Use only Booleans and nullary constructors, never a sampled opaque identity.
+        if not widths:
+            continue
+        width = next(iter(widths))
+        if not 0 < width <= room:
+            continue
+        elem = w.typed(seq.type[1])
+        if elem[0] != BOOL and not (elem[0] == DATA and w.decls[elem[1]]["kind"] == "variant"):
+            continue
+        rows = [w.at(v, seq)[1:] for v in states]
+        for i, start in counts:
+            if start.type[0] != RANGE or start.type[2] + width - 1 >= 2**63:
+                continue
+            for k, end in counts:
+                if i == k:
+                    continue
+                used = [max(0, r[k] - r[i]) for r in looks]
+                if 0 not in used or max(used) < width:
+                    continue
+                fill = rows[used.index(0)][0]
+                if elem[0] == DATA and len(fill) != 2:
+                    continue
+                if not any(x != fill for row in rows for x in row):
+                    continue
+                if any(x != fill for row, n in zip(rows, used, strict=True) for x in row[n:]):
+                    continue
+                try:
+                    default = w.value(fill, elem, {})
+                except Unsupported:  # A constructor from an indirect import may have no name here.
+                    continue
+                pos = s.two("Add", w.seen(start, {}), s.name("i"))
+                inactive = s.two("Ge", pos, w.seen(end, {}))
+                padded = s.two("Eq", s.index(w.seen(seq, {}), s.name("i")), default)
+                all_slots = s.all([s.binder("i", {"In": s.range(0, width - 1)})], s.two("Implies", inactive, padded))
+                fixed = s.two("Eq", s.size(w.seen(seq, {})), s.integer(width))
+                yield f"padding {j} {i} {k}", s.two("And", fixed, all_slots)
 
 
 def counts(rows: list[tuple[int, ...]], field: int, width: int) -> tuple[set[int], int] | None:
