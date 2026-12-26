@@ -29,6 +29,18 @@ def main(binary: Path) -> None:
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
+    def range_violation(source: Path, model: str, field: str) -> dict:
+        run = subprocess.run([binary, "check", source, "--model", model, "--json", "--no-cache"],
+                             capture_output=True, text=True)
+        assert run.returncode != 0, run.stdout
+        report = json.loads(run.stdout)
+        assert report["outcome"]["kind"] == "invariant", report
+        assert report["outcome"]["name"].startswith(f"State.{field}: "), report
+        assert report["trace"][-1]["action"] == "State::next", report
+        failed = prove(source, model, "Item", exit_code=15)
+        assert not failed["checked"] and "outside the declared control cases" in failed["result"]["reason"], failed
+        return report
+
     ledger = EXAMPLES / "stock_ledger.spock"
     commit = SPECS / "tcommit.spock"
     fixed = prove(commit, "three_rms")
@@ -57,14 +69,23 @@ def main(binary: Path) -> None:
         # The first transition leaves the range. Spock gives a concrete witness
         # at the anchor, while symbolic preservation must refuse the family.
         source.write_text(pair.read_text().replace("5 - self.phase", "6 - self.phase"))
-        run = subprocess.run([binary, "check", source, "--model", "pair", "--json", "--no-cache"],
-                             capture_output=True, text=True)
-        assert run.returncode != 0, run.stdout
-        report = json.loads(run.stdout)
+        report = range_violation(source, "pair", "phase")
         assert report["outcome"] == {"kind": "invariant", "name": "State.phase: 2..=3"}, report
         assert [step["state"]["phase"] for step in report["trace"]] == [2, 4], report
-        failed = prove(source, "pair", "Item", exit_code=15)
-        assert not failed["checked"] and "outside the declared control cases" in failed["result"]["reason"], failed
+    containers = Path(__file__).with_name("ranged_containers.spock")
+    nested = prove(containers, "containers", "Item")
+    assert nested["scope"] == "every" and nested["method"] == "symbolic-preservation", nested
+    assert set(nested["checked"]) == {"fault freedom", "deadlock freedom"}, nested
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "containers.spock"
+        for old, new, field in (
+            ("update(1,", "update(3,", "slots"),
+            ("Some(3)", "Some(4)", "slots"),
+            ("{2, 3}", "{1, 3}", "seen"),
+            ("[3, 2, 3]", "[3, 2, 4]", "history"),
+        ):
+            source.write_text(containers.read_text().replace(old, new))
+            range_violation(source, "containers", field)
     bounded = prove(SPECS / "barrier.spock", "six", "N=1..16777216")
     assert bounded["scope"] == "range" and bounded["varying"][0]["domain"] == "1..=16777216"
     assert bounded["varying"][0]["anchor"] == "6"

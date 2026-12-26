@@ -1,0 +1,35 @@
+type Item;
+type Index = 1..=2;
+type Phase = 2..=3;
+
+struct State {
+    item: Item,
+    slots: Map<Index, Option<Phase>>,
+    seen: Set<Phase>,
+    history: Seq<Phase>,
+}
+
+impl State {
+    action init() -> State {
+        any item: Item {
+            State { item, slots: { i -> None for i: Index }, seen: {}, history: [] }
+        }
+    }
+
+    action next(self) -> State {
+        any item: Item {
+            State {
+                item,
+                slots: self.slots.update(1, Some(3)),
+                seen: {2, 3},
+                history: [3, 2, 3],
+            }
+        }
+    }
+}
+
+model containers {
+    type Item = {a, b};
+    init = State::init;
+    next = State::next;
+}
