@@ -1202,7 +1202,7 @@ run_cmd do
                 # The engine's trace of a fault ends at the source, and Lean finds the target.
                 ("faulting", fault, 3), ("fault_first", fault, 3),
                 # The constraint excludes the target, and the step to it counts.
-                ("outside", false(), 3), ("outside_step", false(), 3),
+                ("outside", false(), 3), ("outside_step", false(), 3), ("wide_last", false(), 3),
                 # A state that breaks an invariant comes first, and no step goes on from one.
                 ("bad_state", SLOT, 3), ("bad_source", SLOT, 2)]:
             found = run(STEPS, model, "refuted")
@@ -1210,6 +1210,7 @@ run_cmd do
             assert found["scope"]["omitted"] == [] and found["step_properties"]["position"] == 3, found
         for model, status, names in [("climbs", "verified-full", ["rises"]), ("empty", "verified-full", []),
                                      ("still", "verified-full", ["moves", "faults_on_a_stutter"]),
+                                     ("too_wide", "verified-full", ["wide"]),
                                      ("outside_holds", "verified-full-constrained", ["rises"])]:
             assert run(STEPS, model, status)["step_properties"] == dict(position=3, names=names)
         assert "step_properties" not in run(STEPS, "free", "verified-full")
@@ -1217,12 +1218,15 @@ run_cmd do
             assert run(STEPS, model, "unverified")["reason"].startswith(why)
 
         # Lean has no verdict on this property. Nothing hides that: the claim omits it, with consent only.
-        lost = run(STEPS, "too_wide", "unverified")
+        lost = run(STEPS, "worded", "unverified")
         assert lost["reason"].startswith("unsupported step property: ") and lost["scope"]["omitted"] == []
-        narrow = run(STEPS, "too_wide", "verified-projected", CONSENT)
+        narrow = run(STEPS, "worded", "verified-projected", CONSENT)
         assert narrow["scope"]["omitted"] == [["step_properties", 3]] and "step_properties" not in narrow
         # Here the engine finds a step that breaks the omitted properties, so even that claim is withheld.
-        assert run(STEPS, "wide_last", "unverified", CONSENT)["reason"] == "engine disagrees: it found a violation"
+        assert run(STEPS, "worded_last", "unverified", CONSENT)["reason"] == "engine disagrees: it found a violation"
+        # A set past the engine's own limit has no verdict on either side.
+        lost = self.finite(dict(graph=self.graph(STEPS), model="too_many", consent=False, limit=2000))
+        assert lost["reason"].startswith("unsupported step property: set budget"), lost
 
         # The engine reports a step that a spec does not have as a step property. Here it is none.
         for model, names in [("refined", ["turns"]), ("unrefined", ["turns"]), ("unlisted", [])]:
@@ -1402,7 +1406,7 @@ run_cmd do
         assert [s["counter"] for s in states] == [0, 0, 0, 1, 1], states
 
         holds, fails, left = "selected", "selected", "selected open"
-        fair, huge = "fair open", "unsupported open"
+        fair, unread = "fair open", "unsupported open"
         step, start = (lambda k=0: failing("Step", 3, k)), (lambda k=0: failing("Start", 3, k))
         full, held, less = "verified-full", "verified-full-constrained", "verified-projected"
         for model, status, failure, length, requests in [
@@ -1417,7 +1421,7 @@ run_cmd do
                 # first, and the proof judges the sibling of one that Lean cannot read.
                 ("one_fair", "refuted", {"fairnessFalse": dict(position=3, index=1, clause=0)}, 1, [left, "fair"]),
                 ("one_fair_illegal", "refuted", step(1), 5, [fair, fails]),
-                ("unsupported", less, None, 0, [huge, holds]),
+                ("unsupported", less, None, 0, [unread, holds]), ("too_wide", full, None, 0, [holds]),
                 # A constraint excludes the start or the target, and the request is about them anyway.
                 ("bad_start", "refuted", start(), 1, [fails]), ("excluded_start", "refuted", start(), 1, [fails]),
                 ("excluded_step", "refuted", step(), 5, [fails]), ("excluded_step_by_step", "refuted", step(), 5, [fails]),
@@ -1446,12 +1450,9 @@ run_cmd do
                            ("faulting_outside", "a map or a spec faults"), ("faulting_start", "a map or a spec faults")]:
             lost = run(MAPS, model, "unverified", CONSENT)
             assert lost["reason"].startswith(f"unsupported refinement: {why}") and lost["scope"]["pending"], lost
-        # A request that is only too wide is no fault. The finite route has no verdict, and a proof by induction
-        # leaves the request out, by name.
-        lost = self.finite(dict(graph=self.graph(MAPS), model="too_wide", consent=True, limit=2000))
+        # A spec with a set past the engine's own limit is no fault. The finite route has no verdict.
+        lost = self.finite(dict(graph=self.graph(MAPS), model="too_many", consent=True, limit=2000))
         assert lost["reason"] == "unsupported refinement: set budget" and lost["scope"]["pending"], lost
-        left = run(MAPS, "too_wide", "verified-projected", CONSENT)
-        assert left["engine"] == "induction" and left["scope"]["pending"], left
         for model, why in [("unanswered", "unsupported: constraint faults"), ("excluded_start_bad", "hidden: ")]:
             assert run(MAPS, model, "unverified", CONSENT)["reason"].startswith(why)
         assert "refinements" not in run(MAPS, "none", "verified-full")
@@ -1515,12 +1516,12 @@ run_cmd do
 
         # Lean has no verdict on the step property, and a request is about the same steps. The claim leaves both out.
         wide = ("    fn capped(self) -> high::State {",
-                "    fn wide(self, next: State) -> Bool { (0..13).subsets().len() > 0 }\n"
+                "    fn wide(self, next: State) -> Bool { \"a\" < \"b\" }\n"
                 "    fn capped(self) -> high::State {")
         path = self.variant("maps-wide", """
 model wide { ..capped; step_properties = [State::wide]; }
 model wide_illegal { ..illegal; step_properties = [State::wide]; }
-model huge_illegal { ..capped; refines = [high::huge via State::same, high::count via State::capped]; }
+model huge_illegal { ..capped; refines = [high::worded via State::same, high::count via State::capped]; }
 """, wide)
         assert run(path, "wide", "unverified", cwd=home)["reason"].startswith("unsupported step property: ")
         narrow = run(path, "wide", "verified-projected", CONSENT, cwd=home)
@@ -3760,11 +3761,23 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         # No claim covers `expect`, whatever it expects.
         assert run(ASSUMED, "expects_false", "unverified")["reason"].startswith(CONSENT_REQUIRED)
         assert run(ASSUMED, "expects_false", "assumptions-refuted", CONSENT)["omitted"] == [["expect", 4]]
-        assert run(ASSUMED, "past_budget", "unverified")["reason"].startswith("unsupported: set budget")
+        assert run(ASSUMED, "past_budget", "assumptions-refuted")["failure"] == {"false": 2}
+        assert run(ASSUMED, "past_limit", "unverified")["reason"].startswith("engine refused: ")
         assert run(UNBOUNDED, "far", "unverified")["reason"].startswith("engine refused: ")
         (home / "none.json").write_text("{}")
         assert run(ASSUMED, "checked", "unverified", HINT, str(home / "none.json"))["reason"] == \
             "hint rejected: a model without states"
+        # No rule shows this one, so the whole range would be listed. The limit of memory ends that, and there is no result.
+        endless = home / "endless.spock"
+        endless.write_text("fn halves() -> Bool { all n in 0..=1099511627776 { n / 2 <= n } }\n"
+                           "model endless { assumptions: [halves] }\n")
+        kept, check.JOB_MEMORY = check.JOB_MEMORY, 3000
+        try:
+            answer = self.finite(dict(graph=self.graph("endless.spock", home), model="endless", consent=False, limit=2000,
+                                      engine=None))
+        finally:
+            check.JOB_MEMORY = kept
+        assert (answer["status"], answer["reason"]) == ("unverified", "resource limit"), answer
         # What the engine says saves work and proves nothing. Lean says the same without it, or if it is wrong.
         graph = self.graph(ASSUMED)
         for engine in (None, {"assumptions": "checked"}, {"assumptions": "undefined", "index": 3}, {"assumptions": "false", "index": 0}):

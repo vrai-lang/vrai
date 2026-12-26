@@ -61,9 +61,9 @@ spec faults {
     fairness = [weakly_fair(State::count, changes: fn(t: State) { 1 / (2 - t.y) })];
 }
 
-// More than 4096 values at 1 and at 2.
+// The subsets of 55 elements at 1 and of 110 at 2.
 spec gaps {
     init = State::any_start;
     next = State::anywhere;
-    fairness = [weakly_fair(State::count, changes: fn(t: State) { (0..t.y * 5000).len() })];
+    fairness = [weakly_fair(State::count, changes: fn(t: State) { (0..t.y * 55).subsets().len() })];
 }

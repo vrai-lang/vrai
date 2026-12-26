@@ -243,7 +243,7 @@ def Expansion.vacant (x : Expansion) : List Occurrence :=
   x.written.filter fun k => !x.instances.any (·.at_ = k)
 
 /-- What a clause and its domains reach in the declarations. -/
-def Family.roots (f : Family) : List Entry := f.domains.flatMap (coreCalls 256) ++ actCalls 256 f.body
+def Family.roots (f : Family) : List Entry := f.domains.flatMap (coreCalls budget) ++ actCalls budget f.body
 
 def instancesFrom (t : Prog) (position : Nat) : Nat → List Family → M (List Instance)
   | _, [] => .ok []
@@ -397,7 +397,7 @@ theorem expansionOn_changes {t position fs is j v} {f : Family} {i : Instance}
     rw [List.getElem?_append_right (by omega)]
     simp [at_]
   unfold Fairness.changes Family.changes
-  rw [show budget = 1021 + 3 from rfl]
+  rw [show budget = budget - 3 + 3 from rfl]
   simp only [Expansion.fairness]
   rw [run_instance entry body]
   rfl

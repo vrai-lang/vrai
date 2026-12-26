@@ -28,8 +28,8 @@ theorem closed_number {env : Env} {t : Ty} {n : Int} {s} (is : t = .int ∨ t = 
   have lit : ∀ h, h = some .int ∨ h = some .nat →
       (elaborator elabFuel env).inf [] h (.mk (.int n) s) = .ok (.lit (.int n), .int) := by
     intro h k
-    rw [show elabFuel = 255 + 1 from rfl]
-    change Rec.expr (elaborator 255 env) env [] h (.mk (.int n) s) = _
+    rw [show elabFuel = 11999 + 1 from rfl]
+    change Rec.expr (elaborator 11999 env) env [] h (.mk (.int n) s) = _
     unfold Rec.expr
     rcases k with rfl | rfl <;> simp only [fits low high] <;> rfl
   have neg : isNeg n = false := by
@@ -245,7 +245,7 @@ def front (plan : Loading.Plan) (extra : List (FilterKind × String)) (es : List
       (asms ++ invs ++ terminal.toList ++ maps ++ more).map (false, ·))
   pure ({
       scope := coverageOf plan, prog := { linked with defs }, next, invariants := invs
-      state := erase defs depth (.data d), bounded := holdsRange defs 64 [] (.data d)
+      state := erase defs depth (.data d), bounded := holdsRange defs typeDepth [] (.data d)
       deadlock := deadlock.enabled, terminal, starts := [] }, init, asms, more)
 
 /-- Check the assumptions, run `init` and give the program its starts. -/

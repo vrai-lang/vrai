@@ -5,7 +5,7 @@
   "cli/Report.lean": "6337dc051ac420c2448500501a7c1df225d1762b4c23ad50450b79bdec2fc204",
   "cli/Select.lean": "da9f469543bddf2bc9db94176011ce8e542fa07693cad49eccb32930e358c6c9",
   "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
-  "cli/check.py": "e4247c6e1c1e0b92abf495880bd4d6a767e3b222a4c235766438242c3226e5ef"
+  "cli/check.py": "7e5b9c9061203a5776fba7e5628789a6b992d7e1cc2fd276f4eac9db142cc789"
  },
  "excluded": {
   "constants and namespaces": [
@@ -96,7 +96,7 @@
   "limits": "Only `expect = ok`, `deadlock` and `empty_init`. It says nothing of what a test run finds.",
   "manifest": {
    "file": "statement_v11/p1_omission.json",
-   "sha256": "0f2fa012b9c03a9d9d7e57dc0fdad4a3f1fcc2ee6781198993b90de86cf40260"
+   "sha256": "a4b397a836f4c9a23ea3e36144c2fe9b8a22f2f756afa32afefc8571defcc01c"
   },
   "sources": {
    "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
@@ -136,23 +136,23 @@
    "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
    "V11Compose": "7301a1ba9f487ba8e187a0e9c277b2f3279bb61e98e732dab1a80eeed020e076",
    "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-   "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-   "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+   "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+   "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
    "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
    "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
    "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
    "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
    "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-   "V11Handle": "5b1d346ef42dbb0f4e29144797de5b6eeceac4c60227da5b668dca88a294603f",
-   "V11HandleCommit": "2686c2a0c2cafe5114957d6fd1b3ed7657131af474a07f7d5d3bd95df2db0e9f",
+   "V11Handle": "ac4946155dd936236e10baf4e49d051474b5874e8f9d214ddf075a44892d89f3",
+   "V11HandleCommit": "70cac9e0134e08f1c7e1d5e089c1cd246f0d9d109809d5a90c7390a3bbd6a01a",
    "V11HandleRead": "94d9f0e1d09d1dc9ff30ac7c34bafe2f8c5542e7a983b149783db22788b2c7f3",
-   "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
-   "V11LinkImports": "953d0cd90f050933d6dd3b2c3dabeb0b903e4a4ae3a8592267c7242f302e6c61",
+   "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
+   "V11LinkImports": "0ae6f0a454c11ea4454a1ccce65dca6d989fed498c3c028fd990a893df097296",
    "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
-   "V11Specialize": "da44d7ee27a5c198ea1834165d6d09cf4588f8bd61ea3791c0b17a11bff0311b",
+   "V11Specialize": "4163b03ecb59c14c14581a1560c07580c8a26c2d8a387b39fd187885ea41c6b6",
    "V11SpecializeRead": "1a1710f2aaf94c71f0bb43c421c4ededb08a2630acf9027ae82c0236819a3180",
    "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-   "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+   "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
    "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
   }
  },
@@ -590,7 +590,7 @@
    "limits": "It is about no state, so it is never full.",
    "manifest": {
     "file": "statement_v11/p1_assume.json",
-    "sha256": "c5588a137eb934df6b1739dc954ac61f4a02a19d6a16ce737d823653cc2ef45c"
+    "sha256": "af4b8117adefa30b9bd075bb42e2aa9cad640c4b8dc07acd8237daae4b0334ee"
    },
    "obligations": [
     "AssumeStatementV11.claimU",
@@ -637,19 +637,19 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Assume": "f1bcc2e465980bdb8e73d347aba1db3d4cb790e9e34a51459578508b96422807",
-    "V11AssumeEval": "e9e170677f122c161658e1ba063b02ce4bc74cf06c8be4eee7abb23ad9e3c2bf",
+    "V11AssumeEval": "8f7d20b233631a0977b1cfebc1e3bb13342eefe7d44e7de4e53b4f74b3d3042c",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
   },
@@ -673,7 +673,7 @@
    "limits": "The CLI attempts no failing behavior in a model whose fairness watches a view.",
    "manifest": {
     "file": "statement_v11/p1_behavior.json",
-    "sha256": "62ad9b18c989aa0b3062849f5e22125b408cfa7c0c50e7bcf35d863025c6c4c5"
+    "sha256": "64447fe3220758df0d91a82848b777961e4841b05cb49d79ad8b5f6d3a1111d7"
    },
    "obligations": [
     "BehaviorStatementV11.claim",
@@ -731,20 +731,20 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
-    "V11Behavior": "4a32b9da2106d435ed9829d2190e7753cf513d46087ad9ad6eae2c85521aed34",
+    "V11Behavior": "cedcbe44343973fb145ae04123d899ea5132cac088660e5068ecc4a0a94e310d",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
-    "V11FairRefine": "26598fd7e88c2ffb9a62d936fd87f665da6006345736d9b3b0b032997bf22aba",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
+    "V11FairRefine": "e73170d4d824b387a7ddd81118ab708b7dd523c08df83bb746a9b7a526fc5f70",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Temporal": "0818c47d7b6d4e00f11266ae059fb9160b1d9c9a80ea434788d9d33cf6ed7f39",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
@@ -767,7 +767,7 @@
    "limits": "Every result is finite, and so is one that a property fails: it lists the states of the model. Only without a fairness, a constraint and a symmetry. No `possibly_fair` and no probability.",
    "manifest": {
     "file": "statement_v11/p1_branch.json",
-    "sha256": "e1bc6e7b65871549c628fdba5ee0ed783f28e6cd8d4d0c440aa64c3293274478"
+    "sha256": "ea969d55a5a779081b7179a45fa9e78054c858892baf93f542bd203f3f4a1bd5"
    },
    "obligations": [
     "BranchStatementV11.claim",
@@ -831,18 +831,18 @@
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Branch": "0c92432631b43dc0ec074b760dc1727bbe9f98c2d9b8659c3ca560af3e6c8815",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11Past": "cf8a32c4996f96c81c821ae3fbd41e08f736fc61642e55a34456ec8afc07f026",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Temporal": "0818c47d7b6d4e00f11266ae059fb9160b1d9c9a80ea434788d9d33cf6ed7f39",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
@@ -871,7 +871,7 @@
    "limits": "Fairness is omitted.",
    "manifest": {
     "file": "statement_v11/p1_compose.json",
-    "sha256": "c8d27b924737c577d759ef2a030b2a6d125ac682dcbc624eb11d97e6dfa743bf"
+    "sha256": "b8b5181065ce19b9e59913e1fdd0501d1f826a009b0953952c789bde196ef0d3"
    },
    "obligations": [
     "ComposeStatementV11.claim",
@@ -931,23 +931,23 @@
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Compose": "7301a1ba9f487ba8e187a0e9c277b2f3279bb61e98e732dab1a80eeed020e076",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Handle": "5b1d346ef42dbb0f4e29144797de5b6eeceac4c60227da5b668dca88a294603f",
-    "V11HandleCommit": "2686c2a0c2cafe5114957d6fd1b3ed7657131af474a07f7d5d3bd95df2db0e9f",
+    "V11Handle": "ac4946155dd936236e10baf4e49d051474b5874e8f9d214ddf075a44892d89f3",
+    "V11HandleCommit": "70cac9e0134e08f1c7e1d5e089c1cd246f0d9d109809d5a90c7390a3bbd6a01a",
     "V11HandleRead": "94d9f0e1d09d1dc9ff30ac7c34bafe2f8c5542e7a983b149783db22788b2c7f3",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
-    "V11LinkImports": "953d0cd90f050933d6dd3b2c3dabeb0b903e4a4ae3a8592267c7242f302e6c61",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
+    "V11LinkImports": "0ae6f0a454c11ea4454a1ccce65dca6d989fed498c3c028fd990a893df097296",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
-    "V11Specialize": "da44d7ee27a5c198ea1834165d6d09cf4588f8bd61ea3791c0b17a11bff0311b",
+    "V11Specialize": "4163b03ecb59c14c14581a1560c07580c8a26c2d8a387b39fd187885ea41c6b6",
     "V11SpecializeRead": "1a1710f2aaf94c71f0bb43c421c4ededb08a2630acf9027ae82c0236819a3180",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
   },
@@ -973,7 +973,7 @@
    "limits": "Every place is one of the flat file, and `origins` has its source.",
    "manifest": {
     "file": "statement_v11/p1_compose.json",
-    "sha256": "c8d27b924737c577d759ef2a030b2a6d125ac682dcbc624eb11d97e6dfa743bf"
+    "sha256": "b8b5181065ce19b9e59913e1fdd0501d1f826a009b0953952c789bde196ef0d3"
    },
    "obligations": [
     "ComposeStatementV11.import_flat",
@@ -1036,23 +1036,23 @@
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Compose": "7301a1ba9f487ba8e187a0e9c277b2f3279bb61e98e732dab1a80eeed020e076",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Handle": "5b1d346ef42dbb0f4e29144797de5b6eeceac4c60227da5b668dca88a294603f",
-    "V11HandleCommit": "2686c2a0c2cafe5114957d6fd1b3ed7657131af474a07f7d5d3bd95df2db0e9f",
+    "V11Handle": "ac4946155dd936236e10baf4e49d051474b5874e8f9d214ddf075a44892d89f3",
+    "V11HandleCommit": "70cac9e0134e08f1c7e1d5e089c1cd246f0d9d109809d5a90c7390a3bbd6a01a",
     "V11HandleRead": "94d9f0e1d09d1dc9ff30ac7c34bafe2f8c5542e7a983b149783db22788b2c7f3",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
-    "V11LinkImports": "953d0cd90f050933d6dd3b2c3dabeb0b903e4a4ae3a8592267c7242f302e6c61",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
+    "V11LinkImports": "0ae6f0a454c11ea4454a1ccce65dca6d989fed498c3c028fd990a893df097296",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
-    "V11Specialize": "da44d7ee27a5c198ea1834165d6d09cf4588f8bd61ea3791c0b17a11bff0311b",
+    "V11Specialize": "4163b03ecb59c14c14581a1560c07580c8a26c2d8a387b39fd187885ea41c6b6",
     "V11SpecializeRead": "1a1710f2aaf94c71f0bb43c421c4ededb08a2630acf9027ae82c0236819a3180",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
   },
@@ -1076,7 +1076,7 @@
    "limits": "Only a model with constraints and without a symmetry. Every result is finite, and full only within the constraints.",
    "manifest": {
     "file": "statement_v11/p1_confined.json",
-    "sha256": "d438d6d73b71be7580f6a61526922a6feed53d56bcb1b641c4a0859cf480403e"
+    "sha256": "84ce279e5f9a5d72a41376bedd38eea62350717e5fd13ab62db94e42b0d6ab8d"
    },
    "obligations": [
     "ConfinedStatementV11.claim",
@@ -1134,21 +1134,21 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
-    "V11Behavior": "4a32b9da2106d435ed9829d2190e7753cf513d46087ad9ad6eae2c85521aed34",
+    "V11Behavior": "cedcbe44343973fb145ae04123d899ea5132cac088660e5068ecc4a0a94e310d",
     "V11Confined": "239af1b146586175e657c7b9501d599e07de53e0b556bb9dae459d3bde2fe4fc",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
-    "V11FairRefine": "26598fd7e88c2ffb9a62d936fd87f665da6006345736d9b3b0b032997bf22aba",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
+    "V11FairRefine": "e73170d4d824b387a7ddd81118ab708b7dd523c08df83bb746a9b7a526fc5f70",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Temporal": "0818c47d7b6d4e00f11266ae059fb9160b1d9c9a80ea434788d9d33cf6ed7f39",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
@@ -1172,7 +1172,7 @@
    "limits": "Binders and views in the fairness of properties are not read.",
    "manifest": {
     "file": "statement_v11/p1_fair_refine.json",
-    "sha256": "ab38a349016e97fb56645d48a8c6c0c50119e15f40a625edc0ec9ea895c3f139"
+    "sha256": "708be77e442c24f0ddaf65b1497c1935ec4d148bffa037e5fa36e41711a62a74"
    },
    "obligations": [
     "FairRefineStatementV11.claim",
@@ -1231,18 +1231,18 @@
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
-    "V11FairRefine": "26598fd7e88c2ffb9a62d936fd87f665da6006345736d9b3b0b032997bf22aba",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
+    "V11FairRefine": "e73170d4d824b387a7ddd81118ab708b7dd523c08df83bb746a9b7a526fc5f70",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Temporal": "0818c47d7b6d4e00f11266ae059fb9160b1d9c9a80ea434788d9d33cf6ed7f39",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
@@ -1264,7 +1264,7 @@
    "limits": "Only a model without constraints, step properties and requests has one here.",
    "manifest": {
     "file": "statement_v11/p1_orbit.json",
-    "sha256": "b566db287992de83d96a2546bfe1edfeddad4af38e7ae4a84d8da67cb04aa2a7"
+    "sha256": "e23a9178dc750cc050ca29cf559737ba3d76771c61f473b999ca7d1123c49d42"
    },
    "obligations": [
     "OrbitStatementV11.claim",
@@ -1313,17 +1313,17 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
-    "V11Orbit": "97df859701bdc95d537f1644b7049837ee3d1e4a828f2ab7102a6839481cb5b7",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
+    "V11Orbit": "e4231a65bf0165c79a5da6881821142ef123cba275086fcea41b973854ced27e",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
   },
@@ -1346,7 +1346,7 @@
    "limits": "Every result is finite: a proof lists the states of the model. Only without a fairness, a constraint and a symmetry.",
    "manifest": {
     "file": "statement_v11/p1_past.json",
-    "sha256": "a1418bd6285ff025bc3eb899906a70ed902021c0c08f79b4e933ed26b9c17e37"
+    "sha256": "5394546735e9883360da13720bc7bb2a2ea3f0cf39db974010376d7f38fd2d22"
    },
    "obligations": [
     "PastStatementV11.claim",
@@ -1406,18 +1406,18 @@
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11Past": "cf8a32c4996f96c81c821ae3fbd41e08f736fc61642e55a34456ec8afc07f026",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Temporal": "0818c47d7b6d4e00f11266ae059fb9160b1d9c9a80ea434788d9d33cf6ed7f39",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
@@ -1443,7 +1443,7 @@
    "limits": "Every place is one of the flat file, and `origins` has its source.",
    "manifest": {
     "file": "statement_v11/p1_placed_behavior.json",
-    "sha256": "b16800b6957a7e074c74b7480388ce76317979372bbacdbfed0756a53482d29c"
+    "sha256": "fbba73e7177c048c5bf461015ef74781fade918c2862f847dc0f8e347b2c34c3"
    },
    "obligations": [
     "PlacedBehaviorStatementV11.claim",
@@ -1512,27 +1512,27 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
-    "V11Behavior": "4a32b9da2106d435ed9829d2190e7753cf513d46087ad9ad6eae2c85521aed34",
+    "V11Behavior": "cedcbe44343973fb145ae04123d899ea5132cac088660e5068ecc4a0a94e310d",
     "V11Compose": "7301a1ba9f487ba8e187a0e9c277b2f3279bb61e98e732dab1a80eeed020e076",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
-    "V11FairRefine": "26598fd7e88c2ffb9a62d936fd87f665da6006345736d9b3b0b032997bf22aba",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
+    "V11FairRefine": "e73170d4d824b387a7ddd81118ab708b7dd523c08df83bb746a9b7a526fc5f70",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Handle": "5b1d346ef42dbb0f4e29144797de5b6eeceac4c60227da5b668dca88a294603f",
-    "V11HandleCommit": "2686c2a0c2cafe5114957d6fd1b3ed7657131af474a07f7d5d3bd95df2db0e9f",
+    "V11Handle": "ac4946155dd936236e10baf4e49d051474b5874e8f9d214ddf075a44892d89f3",
+    "V11HandleCommit": "70cac9e0134e08f1c7e1d5e089c1cd246f0d9d109809d5a90c7390a3bbd6a01a",
     "V11HandleRead": "94d9f0e1d09d1dc9ff30ac7c34bafe2f8c5542e7a983b149783db22788b2c7f3",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
-    "V11LinkImports": "953d0cd90f050933d6dd3b2c3dabeb0b903e4a4ae3a8592267c7242f302e6c61",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
+    "V11LinkImports": "0ae6f0a454c11ea4454a1ccce65dca6d989fed498c3c028fd990a893df097296",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
-    "V11Specialize": "da44d7ee27a5c198ea1834165d6d09cf4588f8bd61ea3791c0b17a11bff0311b",
+    "V11Specialize": "4163b03ecb59c14c14581a1560c07580c8a26c2d8a387b39fd187885ea41c6b6",
     "V11SpecializeRead": "1a1710f2aaf94c71f0bb43c421c4ededb08a2630acf9027ae82c0236819a3180",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Temporal": "0818c47d7b6d4e00f11266ae059fb9160b1d9c9a80ea434788d9d33cf6ed7f39",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
@@ -1554,7 +1554,7 @@
    "limits": "Always projected. `cli/check.py` and the binary refuse a full one.",
    "manifest": {
     "file": "statement_v11/p1_ranking.json",
-    "sha256": "07dbf5ef62ddc07c6cd160c4fdd3b5cad45abd7aaacb7804965b2eff379ac302"
+    "sha256": "5089e4447085e0f74609cb0d3535a94888961db2a61e1a1c479eece9108beb47"
    },
    "obligations": [
     "F0.V11.rankedOf",
@@ -1614,18 +1614,18 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11Ranking": "a15a40b39f478a5610f77880fe96350a7c6a235945aa61f4858f170598882238",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
   },
@@ -1652,7 +1652,7 @@
    "limits": "A request whose spec states a fairness stays pending.",
    "manifest": {
     "file": "statement_v11/p1_refine.json",
-    "sha256": "c0480aee551cd0937cf67835cb854bb1ff31c5066aefb981b222a990174dbe0e"
+    "sha256": "8f2457435fbb1711974a0032f7b734656102a52eeb9f392123dae933d1c38d35"
    },
    "obligations": [
     "RefineStatementV11.claim",
@@ -1705,17 +1705,17 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
   },
@@ -1741,7 +1741,7 @@
    "limits": "Steps, requests and fairness are omitted if the source sets them.",
    "manifest": {
     "file": "statement_v11/p1.json",
-    "sha256": "5f45386bc920ab9768a0333ab8c567fbdd837675227ea151ca56986232aac923"
+    "sha256": "ec44975d5493055021c51fc29f992de679d72d8389a71243b87b4385b8b6bd08"
    },
    "obligations": [
     "SourceStatementV11.claim"
@@ -1783,15 +1783,15 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
   },
@@ -1817,7 +1817,7 @@
    "limits": "Requests stay pending.",
    "manifest": {
     "file": "statement_v11/p1_step.json",
-    "sha256": "821d5a8374e0533898d6ebd64b570b10ff87a709e6e12f156c879f569c8071c7"
+    "sha256": "28a5c9e7a78e39df0ca2e44c9f33b09d490002682b3ede30077badd3a8cee2ce"
    },
    "obligations": [
     "StepStatementV11.claim",
@@ -1865,16 +1865,16 @@
     "Surface/Syntax": "8a58ae8a15ead35c639c5ee04ce7c98cddff91fcb6f70dcd32b9e1f5eb966233",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }
   },
@@ -1896,7 +1896,7 @@
    "limits": "A property without a proof stays open, and so does the fairness.",
    "manifest": {
     "file": "statement_v11/p1_temporal.json",
-    "sha256": "12e46659190907e68a0decf09216843b79e96cecb24beadf6eca407cdd814b2c"
+    "sha256": "486845ebb72dd353a72efabbb3af9bf63f8fab56adde494bc9d4e43460c0c3fc"
    },
    "obligations": [
     "TemporalStatementV11.claim",
@@ -1951,17 +1951,17 @@
     "TemporalStatementV11": "fb4592ccf866e038a3d9354c32aa71e08aa9536b1a18dad0f1e83a9ce1284ef7",
     "V11Admit": "01cbd3e6d50cfd76af906fb5257f9b59333a61cba5a27e3054bf6d9b8df43e06",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
-    "V11Core": "7acadecd22d64fc4bd944a3c1f5bf467e044c368085c40e979a891d952c10076",
-    "V11Elab": "a42da84ca1d7f52ec87a29e9151b674793ab810367234fc0481244fee69a8ac5",
+    "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
+    "V11Elab": "bcf852d95bd56db13b052a94e94f44202a333638ec8acaee6318d8fb726cb28d",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
     "V11FloatRound": "ab8b7dd46551fc12abf99b5c7e07df9c7b2a0730541acb76f8bd6ac90da6911a",
     "V11FloatWider": "b37296e9e21c92122480f72303c98ca8657fb57ec7a8730475758166477080d1",
-    "V11Link": "6055e020474e410ec030763df28e932c93dd468275967e9d11ae863b1739b24b",
+    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
-    "V11System": "644ed28644b9dcc17f2b046778f9db57ccc0addb4cab7753d1324c4aeaba871a",
+    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
     "V11Temporal": "0818c47d7b6d4e00f11266ae059fb9160b1d9c9a80ea434788d9d33cf6ed7f39",
     "V11Value": "94ebf4d6fb0962d63e6e035ae094f63d820e31c1692722b077dec852bbfab1ee"
    }

@@ -41,8 +41,8 @@ def badState : StepContext := steps% "step_props.json" "bad_state"
 def badOutside : StepContext := steps% "step_props.json" "bad_outside"
 def unanswered : StepContext := steps% "step_props.json" "unanswered"
 def badSource : StepContext := steps% "step_props.json" "bad_source"
-def tooWide : StepContext := steps% "step_props.json" "too_wide"
-def wideLast : StepContext := steps% "step_props.json" "wide_last"
+def tooMany : StepContext := steps% "step_props.json" "too_many"
+def manyLast : StepContext := steps% "step_props.json" "many_last"
 def free : StepContext := steps% "step_props.json" "free"
 def empty : StepContext := steps% "step_props.json" "empty"
 
@@ -67,8 +67,8 @@ theorem badOutsideBound : BoundS subject "bad_outside" unread badOutside :=
 theorem unansweredBound : BoundS subject "unanswered" unread unanswered :=
   ⟨kernel_rfl%, kernel_rfl%⟩
 theorem badSourceBound : BoundS subject "bad_source" unread badSource := ⟨kernel_rfl%, kernel_rfl%⟩
-theorem tooWideBound : BoundS subject "too_wide" unread tooWide := ⟨kernel_rfl%, kernel_rfl%⟩
-theorem wideLastBound : BoundS subject "wide_last" unread wideLast := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem tooManyBound : BoundS subject "too_many" unread tooMany := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem manyLastBound : BoundS subject "many_last" unread manyLast := ⟨kernel_rfl%, kernel_rfl%⟩
 theorem freeBound : BoundS subject "free" .full free := ⟨kernel_rfl%, kernel_rfl%⟩
 theorem emptyBound : BoundS subject "empty" unread empty := ⟨kernel_rfl%, kernel_rfl%⟩
 
@@ -236,24 +236,24 @@ theorem first_listed :
     faultFirst.judge (step 3 4) = .ok (some (.stepPropertyFault 0)) ∧
     falseFirst.judge (step 3 4) = .ok (some (.stepPropertyFalse 0)) := by decide +kernel
 
-/-- Past the budget there is no verdict on the step, in either direction. -/
+/-- Past the limit of the engine there is no verdict on the step, in either direction. -/
 theorem gap_silent :
-    (tooWide.judge (step 0 1) matches .gap _) = true ∧
-    (wideLast.judge (step 1 4) matches .gap _) = true ∧
-    wideLast.table.scan (step 1 4) (wideLast.properties.take 1) = .ok (some (.stepPropertyFalse 0)) := by
+    (tooMany.judge (step 0 1) matches .gap _) = true ∧
+    (manyLast.judge (step 1 4) matches .gap _) = true ∧
+    manyLast.table.scan (step 1 4) (manyLast.properties.take 1) = .ok (some (.stepPropertyFalse 0)) := by
   decide +kernel
 
-theorem gap_no_safe : ¬ SafeS subject "too_wide" unread := by
+theorem gap_no_safe : ¬ SafeS subject "too_many" unread := by
   rintro ⟨s, b, safe⟩
-  cases Except.ok.inj (b.1.symm.trans tooWideBound.1)
+  cases Except.ok.inj (b.1.symm.trans tooManyBound.1)
   refine StepContext.owed (e := step 0 1) ⟨.start ?_ ?_, ?_⟩ ?_ safe <;> decide +kernel
 
-/-- A property that is false beside one with a gap is not reported. That withholds a failure of the
-engine, and gives no false one. -/
-theorem gap_no_violation {before f} : ¬ wideLast.Violation (at' 4 :: at' 1 :: before) f := by
+/-- A property that is false beside one with a gap is not reported. That withholds a failure, and
+gives no false one. -/
+theorem gap_no_violation {before f} : ¬ manyLast.Violation (at' 4 :: at' 1 :: before) f := by
   intro w
   have := w.fails
-  have gap : (wideLast.judge ⟨at' 1, at' 4⟩ matches .ok (some _)) = false := by decide +kernel
+  have gap : (manyLast.judge ⟨at' 1, at' 4⟩ matches .ok (some _)) = false := by decide +kernel
   rw [this] at gap
   cases gap
 

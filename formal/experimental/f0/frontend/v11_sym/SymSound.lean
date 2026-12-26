@@ -1926,14 +1926,9 @@ theorem span_agrees {all} {f : V → Res V} {g : Sv → Sr} {x y : Atom} {w inc}
       generalize lo : -((x.scale (-1)).k + m) = z at few ⊢
       have size : ((if inc then b + 1 else b) - x.eval ρ).toNat = (y.eval ρ + 1 - x.eval ρ).toNat := by
         rw [last]; cases inc <;> simp <;> omega
-      have fits : Nat.ble ((if inc then b + 1 else b) - x.eval ρ).toNat budgetSet = true := by
-        rw [size]
-        refine Nat.ble_eq_true_of_le (Nat.le_trans (m := spanMost) ?_ (by decide))
-        omega
       have all_ : rangeSet (x.eval ρ) b inc = .ok (.list (rest (x.eval ρ) (y.eval ρ) z)) := by
         unfold rangeSet rest
-        dsimp only
-        rw [ite_eq_left fits, range_ints, size, show max z (x.eval ρ) = x.eval ρ by omega]
+        rw [range_ints, size, show max z (x.eval ρ) = x.eval ρ by omega]
       rw [all_]
       exact spanned_agrees sat h (by simp only [Int.ofNat_eq_natCast]; omega)
     · trivial

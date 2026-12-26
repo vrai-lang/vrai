@@ -128,7 +128,7 @@ def Load.of {α} : M α → Load α
 /-- Evaluate a closed expression, compiling the functions it calls. -/
 def closed (env : Env) (t : Ty) (e : Expr) : M (Res V) := do
   let c ← (elaborator elabFuel env).check [] t e
-  let p ← link env (coreCalls 256 c)
+  let p ← link env (coreCalls budget c)
   pure (eval p budget [] c)
 
 /-- One pass over the waiting constants. A constant that names another waiting one waits. -/
@@ -173,7 +173,7 @@ def holdsRange (defs : Defs) : Nat → List Nat → Ty → Bool
 /-- Erase the parts of a type that state no bound: `never` admits every value. -/
 def erase (defs : Defs) : Nat → Ty → Ty
   | 0, t => t
-  | n + 1, t => if !holdsRange defs 64 [] t then .never else match t with
+  | n + 1, t => if !holdsRange defs typeDepth [] t then .never else match t with
     | .opt t => .opt (erase defs n t)
     | .set t => .set (erase defs n t)
     | .seq t => .seq (erase defs n t)
@@ -348,7 +348,7 @@ def loadWith (plan : Loading.Plan) (m : String) (extra : List (FilterKind × Str
   | .done [] false => .stop .emptyStart
   | .done vs false => pure ({
       scope := coverageOf plan, prog, next, invariants := invs
-      state := erase defs depth (.data d), bounded := holdsRange defs 64 [] (.data d)
+      state := erase defs depth (.data d), bounded := holdsRange defs typeDepth [] (.data d)
       deadlock := deadlock.enabled, terminal, starts := compact vs }, more)
 
 def load (plan : Loading.Plan) (m : String) : Load Program := do
