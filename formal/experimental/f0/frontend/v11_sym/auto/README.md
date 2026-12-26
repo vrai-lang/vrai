@@ -67,7 +67,7 @@ The other six are open for the reasons above.
 2. **Split** (`policy.splits`). How numbers are treated, below.
 3. **Strengthen.** The declared invariants alone. If they are not inductive, more candidates:
    - what `init` requires of its choices, said of the state (`guards.py`)
-   - the predicates that the source has
+   - the predicates that the source has, in parts where a conjunction is below a disjunction (`clausal.py`)
    - that nothing is twice in a sequence, if no state of the sample has that (`repeats.py`)
    - bounds for integers, from the numbers of the source (`bounds.py`, below)
    - linear laws of the sample (`laws.py`), and pairs of literals that exclude each other (`pairs.py`)

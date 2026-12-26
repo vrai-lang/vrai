@@ -1,0 +1,69 @@
+// A lamp that is lit while a parcel is under way between five stations. Written for the development of the proposer.
+//
+// The predicate has a conjunction below a disjunction three times: under a `let`, in another predicate and below a quantifier.
+
+type Stage = | Resting | Moving
+type Stop = 0..=4;
+
+struct State {
+    stage: Stage,
+    at: Stop,
+    lamp: Bool,
+    seen: Set<Stop>,
+}
+
+impl State {
+    action init() -> State {
+        State { stage: Resting, at: 0, lamp: false, seen: {} }
+    }
+
+    action start(self) -> State {
+        require self.stage == Resting;
+        Self { ..self, stage: Moving, lamp: true, seen: self.seen | {0} }
+    }
+
+    action pass(self) -> State {
+        require self.stage == Moving && self.at < 4;
+        Self { ..self, at: self.at + 1, seen: self.seen | {self.at + 1} }
+    }
+
+    action stop(self) -> State {
+        require self.stage == Moving && self.at == 4;
+        Self { stage: Resting, at: 0, lamp: false, seen: {} }
+    }
+
+    // Forgets the lamp.
+    action stop_lit(self) -> State {
+        require self.stage == Moving && self.at == 4;
+        Self { stage: Resting, at: 0, lamp: true, seen: {} }
+    }
+
+    action next(self) -> State {
+        any { self.start(), self.pass(), self.stop() }
+    }
+
+    action next_lit(self) -> State {
+        any { self.start(), self.pass(), self.stop_lit() }
+    }
+
+    fn at_rest(self) -> Bool {
+        self.at == 0 && !self.lamp
+    }
+
+    fn consistent(self) -> Bool {
+        let moving = self.stage == Moving && self.lamp;
+        (moving || self.at_rest()) && all i: Stop { self.stage == Resting && !(i in self.seen) || self.stage == Moving && (i in self.seen) == (i <= self.at) }
+    }
+}
+
+model five {
+    init = State::init;
+    next = State::next;
+    invariants = [State::consistent];
+    deadlock = false;
+}
+
+model lit {
+    ..five;
+    next = State::next_lit;
+}
