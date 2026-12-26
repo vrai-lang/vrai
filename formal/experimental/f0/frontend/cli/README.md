@@ -517,6 +517,11 @@ or the search finds nothing, the job goes on as if there were none.
 
 Those about chances go before all of these, and no other kind is ever beside them. The engine's word on each only chooses what to try.
 
+For a model whose fairness binds variables, the experimental selector can replay a failing lasso before
+searching a closure or trying induction. It requires a source property at the reported position, a matching
+`fails` answer and a fair loop that breaks that property. The direct path excludes rewritten sources and fairness
+clauses that watch a view. See the `broad_lasso` group of `just exercise-some`.
+
 The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of
 the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it
 searches with at most 512 states, and the same limit on arcs. Without a claim about them the job goes on as before.
