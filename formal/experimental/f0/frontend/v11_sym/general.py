@@ -117,6 +117,8 @@ def lights(model: str, reason: str, rule: str = "") -> Case:
 
 # What the writer finds.
 FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS for size in SIZES),
+         Case("dial", "relation", "general"), Case("switches", "relation", "general"),
+         Case("relayed", "relation", "general"), Case("numbered", "relation", "enumerated", ONES),
          Case("bolted_long", "relation", "general"),
          Case("marks_huge", "relation", "general"), Case("resting", "relation", "general"),
          Case("dimmed_wide", "relation", "general"),
@@ -137,6 +139,11 @@ FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS f
          # The writer looks at both lights here as well, and the audit cannot tell that from `nested`.
          Case("signs", "relation", "enumerated", ONE)]
 MADE = [
+    # Go through the dial in single ticks to exhibit a step. Only the last cut belongs to the source.
+    Case("dial", "ticks", "enumerated", COUNTED, step="""{ step with own := .arms [
+      .done (.leaf (.range (.leaf ()))),
+      .done (.leaf (.live ((List.range 19).foldr (fun (n : Nat) rest =>
+        .move (.ask ⟨-(n : Int), [(1, 0)]⟩) [.leaf (.pick []), rest]) (.leaf (.pick [])))))] }"""),
     *(disguise(struct, size, way, reason) for struct in MARKS for size in SIZES for way, reason in WAYS.items()
       if way == "nested" or size == "small"),
     *(resting(way, reason) for way, reason in WAYS.items() if way != "nested"),

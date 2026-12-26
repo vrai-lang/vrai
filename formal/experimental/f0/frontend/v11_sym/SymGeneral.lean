@@ -511,6 +511,91 @@ def wants (T : Tables) (c : Cube) (n : Nat) (env : List Sv) (a : Act) : Option W
     | r => wantOf r
   | _ => none
 
+/-! ## Integer keys as action names
+
+A small source grammar. The local at position i selects a participant, the next local is
+the state. The selected map entry controls the action and is updated in every result.
+No value expression may use the index except to address a map of those participants. -/
+namespace Dispatch
+
+/-- A field with one distinct open cell per key, in the order of the source domain. -/
+def slots (cells : List Nat) (keys : List Int) (field : Sv) : Bool := Id.run do
+  let .list entries := field | return false
+  if entries.length != keys.length then return false
+  let mut seen := []
+  for entry in entries, key in keys do
+    let .con 0 [.val (.int k), .cell j] := entry | return false
+    unless k == key && cells.contains j && !seen.contains j do return false
+    seen := j :: seen
+  return true
+
+def fieldOf (maps : List Nat) (i : Nat) : Core → Option Nat
+  | .op (.proj f) [.var j] => if j == i + 1 && maps.contains f then some f else none
+  | _ => none
+
+/-- A neighbour address may use arithmetic on the index and constants. No lookup or branch. -/
+partial def address (i : Nat) : Core → Bool
+  | .var j => j == i
+  | .lit (.int _) => true
+  | .op (.arith _ _ _) args => args.all (address i)
+  | _ => false
+
+def key (q : Prog) (i : Nat) : Core → Bool
+  | .call f [.var j] => i == j && (nth q.funcs f).any (address 0)
+  | e => address i e
+
+partial def value (q : Prog) (maps : List Nat) (i : Nat) : Core → Bool
+  | .var j => i != j
+  | .lit _ => true
+  | .op .get [m, k] => (fieldOf maps i m).isSome && key q i k
+  | .op _ args | .con _ args => args.all (value q maps i)
+  | .ite c a b => [c, a, b].all (value q maps i)
+  | _ => false
+
+def selected (maps : List Nat) (i : Nat) : Core → Option Nat
+  | .op .get [m, .var j] => if i == j then fieldOf maps i m else none
+  | _ => none
+
+/-- Inspect all arms, including those disabled in the current cube. A nested choice
+shifts the two locals. Only calls forwarding the pair unchanged can introduce a new frame. -/
+def body (q : Prog) (maps : List Nat) : Nat → Nat → Option Nat → Act → Bool
+  | 0, _, _, _ => false
+  | n + 1, i, guard, a =>
+    let go := body q maps n
+    let safe := value q maps i
+    match a with
+    | .arms as => !as.isEmpty && as.all (go i guard)
+    | .call f [.var s, .var j] =>
+      s == i + 1 && j == i && (nth q.acts f).any (go 0 guard)
+    | .require e b =>
+      let slot := match e with
+        | .op .eq [r, .lit _] | .op .ne [r, .lit _] => selected maps i r
+        | _ => none
+      safe e && go i (guard.orElse fun _ => slot) b
+    | .match_ _ e arms =>
+      let slot := selected maps i e
+      slot.isSome && !arms.isEmpty && arms.all fun
+        | (.con _ [], none, b) => go i slot b
+        | _ => false
+    | .any d b => safe d && go (i + 1) guard b
+    | .ret (.con _ fields) => guard.any fun f =>
+      f < fields.length && fields.zipIdx.all fun (e, k) => match e with
+        | .op .put [m, .var j, v] => j == i && fieldOf maps i m == some k && safe v
+        | _ => k != f && safe e
+    | _ => false
+
+def accepts (p : Place) (env : List Sv) (d : Core) (a : Act) : Bool := Id.run do
+  if p.opening || p.cells.isEmpty then return false
+  let [.con _ fields] := env | return false
+  let .lit (.list vs) := d | return false
+  let some keys := Grammar.intsOf vs | return false
+  let first :: _ := keys | return false
+  unless keys.zipIdx.all (fun (k, i) => k == first + i) do return false
+  let maps := fields.zipIdx.filterMap fun (v, i) => if slots p.cells keys v then some i else none
+  return !maps.isEmpty && body (p.T .model) maps 32 0 none a
+
+end Dispatch
+
 /-- The elements of the kind are integers. -/
 def _root_.F0.V11.Sym.Fam.number (f : Fam) : Bool := match f.term with
   | .val (.int _) | .lin .. => true
@@ -611,7 +696,8 @@ partial def action (goal : Ctx → Sv → δ → Walk Unit) (fills : Fill δ) (x
         seek true x.cube (fun c => sElements c (ev d c)) (guard := true)
         let .ok ss := sElements x.cube (ev d x.cube) | lost "a domain"
         if ss.length != kids.length then lost "another number of elements"
-        if ss.length > 2 && ss.any (· matches .val (.int _)) then note "the numbers that the source picks from are tried one by one"
+        if ss.length > 2 && ss.any (· matches .val (.int _)) && !Dispatch.accepts p env d b then
+          note "the numbers that the source picks from are tried one by one"
         if p.opening && ss.length > 1 then note "the values that a start picks from are tried one by one"
         for (e, t) in ss.zip kids do branch_ (wide (ss.length > 1) (go x s m (e :: env) b t))
       | _ => lost "no domain"
@@ -824,6 +910,35 @@ def stepping (c : Context) (h : Hint) (t : StepCert) : Walk Unit := do
         tree x none_ true t fun y l => landing c h (some a) y s l)
       (.groups t.subs) x [] (stepFuel c) [h.shape] (stepAct c) t.run
 
+/-- The first question along the deterministic prefix of next. Stop before any choice of
+witness: which witness the certificate supplies must not determine which cut we forgive. -/
+def liveWant (T : Tables) (c : Cube) : Nat → List Sv → Act → Option Want
+  | 0, _, _ => none
+  | n + 1, env, a => Id.run do
+    let ev := sev (T .model) c n env
+    match a with
+    | .call f args =>
+      if let .ok vs := sEvals ev args then
+        if let some body := nth (T .model).acts f then return liveWant T c n (sFrame vs []) body
+    | .require e body =>
+      if let .ok true := (ev e).bind (Sv.truth c) then return liveWant T c n env body
+    | .ite e yes no =>
+      if let .ok b := (ev e).bind (Sv.truth c) then return liveWant T c n env (if b then yes else no)
+    | .let_ e body =>
+      if let .ok v := ev e then return liveWant T c n (v :: env) body
+    | .ret _ => pure ()
+    | _ => return none
+    return wants T c (n + 1) env a
+
+/-- The move can enclose the live duty itself. Credit only a lone comparison, never
+a sequence of questions or a split that merely implies the answer. -/
+def creditLive (next : Nat) (s : Sv) (c : Cube) : Walk Unit := do
+  let p ← here
+  let [(id, .ask a, undo)] := p.asked | return
+  let before := undo c
+  if meets before (.ask a) (liveWant p.T before budget [s] (.call next [.var 0])) then
+    modify fun t => { t with played := id :: t.played }
+
 def owning (c : Context) (h : Hint) (t : StepCert) : Walk Unit := do
   let p ← here
   let none_ := fun (_ : Cube) => (.ok () : Sx Unit)
@@ -840,7 +955,7 @@ def owning (c : Context) (h : Hint) (t : StepCert) : Walk Unit := do
               | .terminal w => match c.base.terminal with
                 | some f => why y .model f true s w
                 | none => lost "no terminal"
-              | .pick _ => pure ()
+              | .pick _ => creditLive c.base.next s y.cube
               ended y)
         | i + 2, .inv w =>
           let some f := nth c.base.invariants i | lost "no such invariant"

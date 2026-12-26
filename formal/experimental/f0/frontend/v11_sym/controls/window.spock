@@ -1228,3 +1228,92 @@ model blink {
     invariants = [Blink::lit];
     deadlock = false;
 }
+
+// One comparison of the source is needed to show that a step exists.
+struct Dial {
+    tick: 0..=19,
+}
+
+impl Dial {
+    action init() -> Dial {
+        Dial { tick: 0 }
+    }
+
+    action turn(self) -> Dial {
+        Dial { tick: if self.tick < 19 { self.tick + 1 } else { 0 } }
+    }
+}
+
+model dial {
+    const MAX = 0;
+    const LOW = 0;
+    init = Dial::init;
+    next = Dial::turn;
+}
+
+// The same integer can select a switch or be a value in its own right.
+type SwitchId = 1..=6;
+
+struct Panel {
+    lights: Map<SwitchId, Light>,
+    level: 0..=6,
+}
+
+fn adjacent(i: Int) -> Int {
+    i % 6 + 1
+}
+
+impl Panel {
+    action init() -> Panel {
+        Panel { lights: { i -> Red for i: SwitchId }, level: 0 }
+    }
+
+    action light(self, i: SwitchId) -> Panel {
+        require self.lights[i] == Red;
+        Self { ..self, lights: self.lights.update(i, Green) }
+    }
+
+    action switch(self) -> Panel {
+        any i: SwitchId { self.light(i) }
+    }
+
+    action relay(self) -> Panel {
+        any i: SwitchId {
+            match self.lights[i] {
+                Red => Self { ..self, lights: self.lights.update(i, self.lights[adjacent(i)]) },
+                Green => Self { ..self, lights: self.lights.update(i, Red) },
+            }
+        }
+    }
+
+    action draw(self) -> Panel {
+        any i: SwitchId {
+            require self.lights[i] == Red;
+            Self { ..self, lights: self.lights.update(i, Green), level: i }
+        }
+    }
+}
+
+model switches {
+    const MAX = 0;
+    const LOW = 0;
+    init = Panel::init;
+    next = Panel::switch;
+    deadlock = false;
+}
+
+model relayed {
+    const MAX = 0;
+    const LOW = 0;
+    init = Panel::init;
+    next = Panel::relay;
+    deadlock = false;
+}
+
+model numbered {
+    const MAX = 0;
+    const LOW = 0;
+    init = Panel::init;
+    next = Panel::draw;
+    deadlock = false;
+}

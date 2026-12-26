@@ -103,6 +103,12 @@ Declared invariants are inputs. External hints, identity-based tuning and custom
 Checked refutations count regardless of route. The [unsigned statements](../formal/experimental/f0/frontend/review_v11/README.md)
 concern decoded graphs. Observed Rust agreement proves no translation theorem.
 
+For fixed requests, the [experimental form audit](../formal/experimental/f0/frontend/v11_sym/README.md#the-branches)
+allows a single comparison required by the deterministic part of a step to show that a successor exists.
+It also allows a case per integer map key when the action tests and updates that participant's slot
+and uses the key only for addressing. Every case still has to pass the state checks.
+This says nothing about another participant count. A change to the judge requires fresh records.
+
 ## f0 language order (accepted 25 December 2026)
 
 Each lane works down its list. Require a checked example, a failing control
