@@ -94,6 +94,7 @@ class Result:
     derived: int = 0  # how many predicates of the invariant come from `init`, and not from the author
     cpu: float = 0.0
     peak: float = 0.0
+    binder_gap: bool = False  # writer exit 4: readC refused a number in this interval
 
 
 class Lab:
@@ -138,7 +139,7 @@ class Lab:
         wrote = self.process(["-s65536", "--run", self.out / "write.lean", "graph.json", request.model, request.constant,
                               str(request.lo), str(request.hi), "cert.json", *required(work, request.model)], work, work / "write.log")
         if wrote.code:
-            return Result("open", wrote.log.strip(), cpu=wrote.cpu, peak=wrote.peak)
+            return Result("open", wrote.log.strip(), cpu=wrote.cpu, peak=wrote.peak, binder_gap=wrote.code == 4)
         cert = json.loads((work / "cert.json").read_text())
         counted, spent = "edges" in cert, 0.0
         proof = self.compile("Proof", proof_of(request, cert["outcome"], counted), work, work / "Proof.olean")
@@ -332,8 +333,40 @@ def changed(lab: Lab, name: str, request: Request, old: str, new: str) -> Reques
     return Request(path, request.model, request.constant, request.lo, request.hi)
 
 
+def recursion_controls(lab: Lab) -> None:
+    """A recursive initializer may be valid for some arguments and miss its base for others."""
+    source = lab.out / "Recursive.spock"
+    source.write_text(TWIN.replace("struct Twin", """fn descend(n: Int) -> Set<Int> {
+    if n == 2 { {n} } else { descend(n - 2) }
+}
+
+struct Twin""").replace("Twin { left: STOCK }", "any x in descend(STOCK) { Twin { left: x } }"))
+    for start in (0, 5):
+        bad = lab.attempt(f"miss{start}", Request(source, "lost_unit", "STOCK", start, TOP))
+        need(bad.outcome == "open" and f"init at STOCK={start}:" in bad.said and "cannot reach base 2" in bad.said,
+             f"unreachable recursion base at {start}: {bad.said[:300]}")
+    # Keep the recursive argument concrete while the model's separate stock varies.
+    finite = changed(lab, "Finite", Request(source, "lost_unit", "STOCK", 0, TOP),
+                     "descend(STOCK) { Twin { left: x }", "descend(6) { Twin { left: STOCK }")
+    good = lab.attempt("reachesBase", finite)
+    need(good.outcome == "safe", f"recursion reaches its base after two calls: {good.said[:300]}")
+
+
+def binder_controls(lab: Lab) -> None:
+    """The same oversized probe can rule out a full interval but not a smaller one."""
+    source = Path("spock/specs/barrier.spock")
+    wide = lab.attempt("wideBinder", Request(source, "six", "N", 1, TOP))
+    need(wide.outcome == "open" and "binder budget at N=" in wide.said and wide.binder_gap,
+         f"missing in-domain reader refusal: {wide.said}")
+    small = lab.attempt("smallBinder", Request(source, "six", "N", 1, 16777216))
+    need(small.outcome == "open" and not small.binder_gap,
+         f"an out-of-domain probe blocked the count proof: {small.said}")
+
+
 def controls(lab: Lab) -> None:
     """What must not be proved. First by the search, and then by the kernel, which is given a good certificate for something else."""
+    binder_controls(lab)
+    recursion_controls(lab)
     wide = {"a loss from 0": Request(STOCK, "lost_unit", "STOCK", 0, TOP),
             "no place at all": Request(MUSEUM, "ticketed_entry", "CAPACITY", 0, TOP),
             "an open door for two": Request(MUSEUM, "open_door", "CAPACITY", 2, TOP),
@@ -373,6 +406,8 @@ def controls(lab: Lab) -> None:
         need(result.outcome == "open", f"{what}: {result.outcome}")
         print(f"refused  {what}: {' '.join(result.said.split('init requires:')[-1].split())[:400]}", flush=True)
 
+    half_open_controls(lab)
+
     # A step to an equal state owes no step property, however the source writes that state.
     idle = changed(lab, "Idle", BEANS, "== 1;\n        self\n", "== 1;\n        Self { ..self }\n")
     result = lab.attempt("idle", idle)
@@ -409,6 +444,19 @@ def controls(lab: Lab) -> None:
         need(run.code == 1 and first is not None and int(first[1]) == line and "(kernel)" in first[2],
              f"{what}: expected the kernel to refuse {theorem}\n{run.log[:3000]}")
         print(f"refused  {what}: the kernel, at {theorem}", flush=True)
+
+
+def half_open_controls(lab: Lab) -> None:
+    """The last member of 0..STOCK is STOCK - 1, even at the smallest positive stock."""
+    source = lab.out / "HalfOpen.spock"
+    source.write_text(TWIN.replace("left: Int", "left: 0..STOCK"))
+    outside = Request(source, "lost_unit", "STOCK", 1, TOP)
+    inside = changed(lab, "LastMember", outside, "left: STOCK", "left: STOCK - 1")
+    good = lab.attempt("lastMember", inside)
+    need(good.outcome == "safe", f"the last member of a half-open type: {good.said}")
+    bad = lab.attempt("excludedEnd", outside)
+    need(bad.outcome == "open" and "a type ends at the number" in bad.said,
+         f"the excluded endpoint of a half-open type: {bad.outcome} {bad.said}")
 
 
 def main() -> None:
