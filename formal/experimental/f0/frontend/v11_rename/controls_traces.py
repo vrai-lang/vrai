@@ -1,4 +1,4 @@
-"""A constrained failure must survive the entire product of permutations."""
+"""Every failure must survive the entire product of permutations."""
 from pathlib import Path
 import sys
 
@@ -11,13 +11,19 @@ def main() -> None:
     build, out, lean, dump, spock = (Path(x).resolve() for x in sys.argv[1:])
     tools = Tools(lean, build / "lib", dump)
     out.mkdir(parents=True)
-    src = (HERE / "Pairs.spock").read_text().replace(
+    grid = (HERE / "Pairs.spock").read_text().replace("<= 4", "<= 0")
+    plain = out / "plain.spock"
+    plain.write_text(grid)
+    result = traces(tools, spock, out / "unfiltered", f"{plain}::grid")
+    assert result == "replayed violation\t2", result
+    print("without constraints", result, flush=True)
+    src = grid.replace(
         "symmetry =", "constraints = [Grid::allowed];\n    symmetry ="
     ).replace("    fn small", """    fn allowed(self) -> Bool {
         self.marked.len() <= 1
     }
 
-    fn small""").replace("<= 4", "<= 0")
+    fn small""")
     path = out / "failure.spock"
     path.write_text(src)
     d = out / "failure"
@@ -29,6 +35,7 @@ def main() -> None:
     engine(spock, path, "grid", "can't name atoms")
     outcome = traces(tools, spock, out / "asymmetric", f"{path}::grid")
     assert outcome.startswith("refused no derivation"), outcome
+    assert "refused constrained or unreadable" in outcome, outcome
     # Also exercise the replay independently of the syntactic check.
     (d / "Counter.lean").write_text(f"""import Trace
 {HEADER}
