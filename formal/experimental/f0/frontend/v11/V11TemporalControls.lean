@@ -187,7 +187,7 @@ theorem forged_proofs :
 def passed (c : TemporalContext) (k : Occurrence) (all : Tree) (p : Proof) : Bool :=
   match c.at_ k with
   | none => false
-  | some j => all.every (c.goesOn p.ways) && all.every (c.passes j p.nodes p.empty) &&
+  | some j => all.every (c.goesOn p.ways) && all.every (c.passes j p.nodes p.empty false) &&
       (c.product j).begins p.nodes j.form.plain
 
 theorem passed_sound {c : TemporalContext} {k all p} (reached : ∀ v, Reached c.base v → all.Mem v)
@@ -197,12 +197,24 @@ theorem passed_sound {c : TemporalContext} {k all p} (reached : ∀ v, Reached c
   · cases h
   · rename_i j at_
     simp only [Bool.and_eq_true] at h
-    exact judged_each at_ reached h.1.1 h.1.2 h.2
+    exact judged_each false at_ reached h.1.1 h.1.2 h.2
 
 /-- `late_proofs` again: with a weak condition for `finish`, or of another property, it is no proof. -/
 theorem late_passed : passed arrives ⟨3, 0⟩ three arrivesProof = true ∧
     passed late ⟨3, 0⟩ three arrivesProof = false ∧ passed arrives ⟨3, 1⟩ three arrivesProof = false := by
   decide +kernel
+
+/-- An empty product misses the trigger at 1 if checked only at 0. A bare eventuality
+cannot use the suffix rule even with an empty table. -/
+theorem suffix_needs_later_states :
+    (match leadsLate.at_ ⟨3, 0⟩ with
+     | some j => leadsLate.startsFor j .leaf true &&
+         leadsLate.passes j .leaf .done true (at' 0) &&
+         !leadsLate.passes j .leaf .done true (at' 1)
+     | none => false) = true ∧
+    (match arrives.at_ ⟨3, 0⟩ with
+     | some j => arrives.startsFor j .leaf true
+     | none => true) = false := by decide +kernel
 
 /-- `forged_proofs` again. Only the list of arcs is not read, because each arc is computed from its state. -/
 theorem forged_passed :

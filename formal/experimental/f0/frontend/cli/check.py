@@ -537,12 +537,12 @@ noncomputable def goes : V → Bool := judging.goesOn ways_
 """
 PRODUCT = """nodetable {i} "temporal.json" {key}
 def asked{i} : JudgedT := askedOf% {i}
-noncomputable def passes{i} : V → Bool := judging.passes asked{i} nodes{i}_ empty{i}_
+noncomputable def passes{i} : V → Bool := judging.passes asked{i} nodes{i}_ empty{i}_ suffix{i}_
 theorem placed{i} : judging.at_ (holdingAt% {i}) = some asked{i} := kernel_rfl%
-theorem begins{i} : (judging.product asked{i}).begins nodes{i}_ asked{i}.form.plain = true := kernel_rfl%
+theorem begins{i} : judging.startsFor asked{i} nodes{i}_ suffix{i}_ = true := kernel_rfl%
 """
 JUDGED = """theorem judged{i} : ∃ j ∈ judging.judged, j.at_ = holdingAt% {i} ∧ judging.Holds j :=
-  judged_each placed{i} {reached} w_ j{i}_ begins{i}
+  judged_each suffix{i}_ placed{i} {reached} w_ j{i}_ begins{i}
 """
 # The same for a claim that decides a property of the past or a deadline. It has the older properties too, so `judging`
 # is part of the finite proof. Induction uses the same claim with no older properties.

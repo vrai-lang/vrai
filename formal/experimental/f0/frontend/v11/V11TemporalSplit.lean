@@ -109,7 +109,7 @@ theorem Product.none_each {x : Product} {ns p} {P : Nat → V → Prop} {σ : Na
     (same : ∀ i v, x.values i v = true ↔ P i v) (closed : ∀ p ∈ x.bodies, ∀ q ∈ p.bodies, q ∈ x.bodies)
     (tight : ∀ n, x.tight ns p (σ n) = true)
     (runs : x.context.base.Runs σ) (fair : x.context.fairness.Fair σ)
-    (first : (ns.number (σ 0) (truths P σ x.bodies 0)).isSome = true) : False := by
+    {start : Nat} (first : (ns.number (σ start) (truths P σ x.bodies start)).isSome = true) : False := by
   have step : ∀ n i, ns.number (σ n) (truths P σ x.bodies n) = some i →
       ∃ k, ns.number (σ (n + 1)) (truths P σ x.bodies (n + 1)) = some k ∧
         p.fine x.conds ⟨i, k, x.marks (σ n) (truths P σ x.bodies n) (σ (n + 1))⟩ = true := by
@@ -137,27 +137,28 @@ theorem Product.none_each {x : Product} {ns p} {P : Nat → V → Prop} {σ : Na
         rw [there] at number
         exact Option.bind_eq_some_iff.mpr ⟨rows', there, number⟩
     · cases at_
-  have inside : ∀ n, ∃ i, ns.number (σ n) (truths P σ x.bodies n) = some i := by
-    intro n
-    induction n with
-    | zero => exact Option.isSome_iff_exists.mp first
-    | succ n ih =>
+  have inside : ∀ n, start ≤ n → ∃ i, ns.number (σ n) (truths P σ x.bodies n) = some i := by
+    intro n le
+    induction le with
+    | refl => exact Option.isSome_iff_exists.mp first
+    | step le ih =>
+      rename_i n
       obtain ⟨i, here⟩ := ih
       obtain ⟨k, there, _⟩ := step n i here
       exact ⟨k, there⟩
   let at_ := fun n => ((ns.number (σ n) (truths P σ x.bodies n)).getD 0)
-  have place : ∀ n, ns.number (σ n) (truths P σ x.bodies n) = some (at_ n) := by
-    intro n
-    obtain ⟨i, e⟩ := inside n
+  have place : ∀ n, start ≤ n → ns.number (σ n) (truths P σ x.bodies n) = some (at_ n) := by
+    intro n le
+    obtain ⟨i, e⟩ := inside n le
     simp only [at_, e, Option.getD_some]
   let e : Nat → Arc := fun n => ⟨at_ n, at_ (n + 1), x.marks (σ n) (truths P σ x.bodies n) (σ (n + 1))⟩
-  refine Empty.fine_sound (cs := x.conds) (e := e) (fun n => rfl) ?_ (p := p) 0 fun m _ => ?_
+  refine Empty.fine_sound (cs := x.conds) (e := e) (fun n => rfl) ?_ (p := p) start fun m le => ?_
   · intro c hc
     rcases List.mem_append.mp hc with hc | hc
     · exact fair_met (n := 0) fair (fun m c h => List.mem_append_left _ h) c hc
     · exact body_met same closed (fun _ h => h) (fun m c h => List.mem_append_right _ h) c hc
-  · obtain ⟨k, there, fine⟩ := step m _ (place m)
-    rw [place] at there
+  · obtain ⟨k, there, fine⟩ := step m _ (place m le)
+    rw [place _ (Nat.le.step le)] at there
     cases there
     exact fine
 
@@ -169,9 +170,22 @@ def TemporalContext.goesOn (c : TemporalContext) (ways : Map Way) (v : V) : Bool
   | some y => leads c ways v y
   | none => false
 
-/-- The atoms and the fairness have a meaning at the state, and no arc from it breaks the proof of emptiness. -/
-def TemporalContext.passes (c : TemporalContext) (j : JudgedT) (ns : Nodes) (p : Empty) (v : V) : Bool :=
-  c.answered j v && (c.product j).tight ns p v
+/-- A product for a formula over the original property's atoms. -/
+def TemporalContext.forFormula (c : TemporalContext) (j : JudgedT) (f : Plain) : Product :=
+  ⟨c, j.reads, f.bodies⟩
+
+/-- With an outer always, a second certificate can start the inner product at every reachable state.
+    A non-universal formula cannot use this certificate. -/
+def TemporalContext.startsFor (c : TemporalContext) (j : JudgedT) (ns : Nodes) (suffix : Bool) : Bool :=
+  if suffix then j.form.plain matches .always _ else (c.product j).begins ns j.form.plain
+
+def TemporalContext.passes (c : TemporalContext) (j : JudgedT) (ns : Nodes) (p : Empty) (suffix : Bool)
+    (v : V) : Bool :=
+  c.answered j v && if suffix then
+    match j.form.plain with
+    | .always f => (c.forFormula j f).beginsAt ns f v && (c.forFormula j f).tight ns p v
+    | _ => false
+  else (c.product j).tight ns p v
 
 theorem goes_on_sound {c : TemporalContext} {ways} (h : ∀ v, Reached c.base v → c.goesOn ways v = true) :
     ∀ n v y, Reached c.base v → ways.find v = some y → y.left ≤ n → c.Continues v := by
@@ -219,26 +233,26 @@ theorem behaves_reached {p : Program} {σ : Nat → V} (h : p.Behaves σ) : ∀ 
     · exact stays ▸ behaves_reached h n
     · exact (behaves_reached h n).step goes
 
-theorem sat_each {c : TemporalContext} {j ns p} (first : (c.product j).begins ns j.form.plain = true)
-    (tight : ∀ v, Reached c.base v → (c.product j).tight ns p v = true) :
-    ∀ σ, c.base.Behaves σ → c.fairness.Fair σ → j.Sat σ := by
+/-- Exclude a counterexample starting at any position of the original fair behavior. -/
+theorem sat_each {c : TemporalContext} {j : JudgedT} {ns p σ start} {f : Plain}
+    (behaves : c.base.Behaves σ) (fair : c.fairness.Fair σ)
+    (first : (c.forFormula j f).beginsAt ns f (σ start) = true)
+    (tight : ∀ v, Reached c.base v → (c.forFormula j f).tight ns p v = true) :
+    f.Sat (fun i v => j.truth i v = .ok true) σ start := by
   classical
-  intro σ behaves fair
   refine Decidable.byContradiction fun no => ?_
-  have same : ∀ i v, (c.product j).values i v = true ↔ (fun i v => j.truth i v = .ok true) i v :=
-    fun i v => JudgedT.reads_iff
-  have closed : ∀ p ∈ (c.product j).bodies, ∀ q ∈ p.bodies, q ∈ (c.product j).bodies :=
-    fun p hp => Plain.bodies_closed hp
-  refine Product.none_each same closed (fun n => tight _ (behaves_reached behaves n)) behaves.2 fair ?_
-  have all := List.all_eq_true.mp (List.all_eq_true.mp first _ behaves.1) _
-    (show truths (fun i v => j.truth i v = .ok true) σ (c.product j).bodies 0 ∈ _ by
-      have := @mem_vectors (truths (fun i v => j.truth i v = .ok true) σ (c.product j).bodies 0)
-      rwa [show (truths (fun i v => j.truth i v = .ok true) σ (c.product j).bodies 0).length =
-        (c.product j).bodies.length by simp [truths]] at this)
-  have value := value_truths (n := 0) (σ := σ) same (f := j.form.plain) (ps := (c.product j).bodies) fun _ h => h
+  let x := c.forFormula j f
+  have same : ∀ i v, x.values i v = true ↔ j.truth i v = .ok true := fun i v => JudgedT.reads_iff
+  have closed : ∀ a ∈ x.bodies, ∀ q ∈ a.bodies, q ∈ x.bodies := fun a ha => Plain.bodies_closed ha
+  refine Product.none_each (start := start) same closed (fun n => tight _ (behaves_reached behaves n))
+    behaves.2 fair ?_
+  have all := List.all_eq_true.mp first _
+    (show truths (fun i v => j.truth i v = .ok true) σ x.bodies start ∈ vectors x.bodies.length by
+      have := @mem_vectors (truths (fun i v => j.truth i v = .ok true) σ x.bodies start)
+      simpa only [truths, List.length_map] using this)
+  have value := value_truths (n := start) (σ := σ) same (f := f) (ps := x.bodies) fun _ h => h
   rw [viable_truths same closed, value] at all
-  have fails : ¬ j.form.plain.Sat (fun i v => j.truth i v = .ok true) σ 0 := fun s => no (Form.plain_sat.mp s)
-  simpa [fails] using all
+  simpa [no] using all
 
 /-! ## Slices -/
 
@@ -251,19 +265,34 @@ theorem EachState.node {good l v r} (a : EachState good l) (b : good v = true) (
   simp only [a, b, c, Bool.and_self]
 
 /-- **The property at `k` holds**, by one check at each state of a table that has every reachable one. -/
-theorem judged_each {c : TemporalContext} {k j all ways ns p} (at_ : c.at_ k = some j)
-    (reached : ∀ v, Reached c.base v → all.Mem v) (on : EachState (c.goesOn ways) all) (each : EachState (c.passes j ns p) all)
-    (first : (c.product j).begins ns j.form.plain = true) : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j := by
+theorem judged_each {c : TemporalContext} {k j all ways ns p} (suffix : Bool) (at_ : c.at_ k = some j)
+    (reached : ∀ v, Reached c.base v → all.Mem v) (on : EachState (c.goesOn ways) all)
+    (each : EachState (c.passes j ns p suffix) all) (first : c.startsFor j ns suffix = true) :
+    ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j := by
   have on : ∀ v, Reached c.base v → c.goesOn ways v = true := fun v r => Tree.every_mem on (reached v r)
-  have each : ∀ v, Reached c.base v → c.answered j v = true ∧ (c.product j).tight ns p v = true := fun v r => by
-    have := Tree.every_mem each (reached v r)
-    simpa only [TemporalContext.passes, Bool.and_eq_true] using this
-  refine holdsAt at_ ⟨fun v r => TemporalContext.answered_iff.mp (each v r).1, fun v r => ?_,
-    sat_each first fun v r => (each v r).2⟩
-  have here := on v r
-  cases found : ways.find v with
-  | none => simp [TemporalContext.goesOn, found] at here
-  | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
+  have checks := fun v (r : Reached c.base v) => Bool.and_eq_true_iff.mp
+    (show c.passes j ns p suffix v = true from Tree.every_mem each (reached v r))
+  refine holdsAt at_ ⟨fun v r => TemporalContext.answered_iff.mp (checks v r).1, fun v r => ?_, ?_⟩
+  · have here := on v r
+    cases found : ways.find v with
+    | none => simp [TemporalContext.goesOn, found] at here
+    | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
+  · intro σ behaves fair
+    apply Form.plain_sat.mp
+    cases suffix with
+    | false =>
+      exact sat_each (j := j) (ns := ns) (p := p) behaves fair (List.all_eq_true.mp
+        (show (c.product j).begins ns j.form.plain = true from first) _ behaves.1) fun v r => (checks v r).2
+    | true =>
+      simp only [TemporalContext.startsFor, ↓reduceIte] at first
+      split at first <;> try contradiction
+      rename_i f eq
+      rw [eq, Plain.Sat]
+      have parts : ∀ v, Reached c.base v →
+          (c.forFormula j f).beginsAt ns f v = true ∧ (c.forFormula j f).tight ns p v = true := by
+        intro v r
+        simpa only [eq, ↓reduceIte, Bool.and_eq_true] using (checks v r).2
+      exact fun n _ => sat_each behaves fair (parts _ (behaves.reached n)).1 fun v r => (parts v r).2
 
 /-- **Safe, and one more property holds.** -/
 theorem holdsT_each {g : Graph} {m : String} {scope : Coverage} {c ks k} (bound : BoundT g m scope c)

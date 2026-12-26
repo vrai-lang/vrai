@@ -470,6 +470,11 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
 * The binary checks the result against its own model: the digest of the request, the position and number of properties,
   the scope, every step and the closing edge of the lasso, and its own words. Anything else is unverified, with
   `stale temporal receipt`, `property drift`, `property scope drift`, `lasso drift` or `engine disagrees: ...`.
+* If a product exceeds the arc limit, the experimental state-by-state checker can prove `always(f)` by
+  checking `f` from every reachable state. This includes `leads_to(p, q)`, whose inner formula is
+  `p ⇒ eventually(q)`. The kernel checks the starts at every state, including triggers that arise only
+  later, and checks the original fairness and fair continuation obligations. The smaller product must
+  fit the same limit. The `temporal_suffixes` group of `just exercise-some` exercises this path.
 * No proof is searched for with more than 512 states, and none with more than 1,250 arcs goes to the kernel. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
