@@ -38,24 +38,34 @@ private def loopsIn (c : ConfinedContext) (edges : Edges) : List (Loop V) :=
     let l ← lassoIn x.conds { n with arcs } (arcs.map (·.src)) arcs
     pure (shorten c.fairly l)
 
-private def routes (c : ConfinedContext) (states : List V) : Option (Map Way) := do
+/-- Witness fair continuation over the admitted part of a closed safety table. -/
+def routes (c : ConfinedContext) (states : List V) : Option (Map Way) := do
   let edges : Edges := states.foldl (fun acc v => acc.insert v (onward c.context v)) ∅
-  let loops := loopsIn c edges
   let back := edges.toList.foldl (fun (acc : Edges) (v, ws) =>
     ws.foldl (fun a w => a.insert w (v :: a.getD w [])) acc) ∅
   let mut ways : Std.TreeMap V Way V.cmp := ∅
   let mut todo := #[]
-  for l in loops do
-    ways := ways.insert l.head (.loop l)
-    todo := todo.push (l.head, 0)
+  -- Check stationary continuations locally, even in components outside
+  -- the sample. Only raw disabledness justifies staying at a state.
+  for v in states do
+    if c.fairness.clauses.all (fun k => c.fairness.idle k v) then
+      ways := ways.insert v (.loop ⟨[], v, []⟩)
+      todo := todo.push (v, 0)
   let mut i := 0
-  while h : i < todo.size do
-    let (w, n) := todo[i]
-    i := i + 1
-    for v in back.getD w [] do
-      unless ways.contains v do
-        ways := ways.insert v (.step (n + 1) w)
-        todo := todo.push (v, n + 1)
+  for sampleLoops in [false, true] do
+    if sampleLoops then
+      if ways.size == states.length then break
+      for l in loopsIn c edges do
+        unless ways.contains l.head do
+          ways := ways.insert l.head (.loop l)
+          todo := todo.push (l.head, 0)
+    while h : i < todo.size do
+      let (w, n) := todo[i]
+      i := i + 1
+      for v in back.getD w [] do
+        unless ways.contains v do
+          ways := ways.insert v (.step (n + 1) w)
+          todo := todo.push (v, n + 1)
   guard (states.all ways.contains)
   pure (treeOf ways.toList)
 

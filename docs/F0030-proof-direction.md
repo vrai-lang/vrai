@@ -196,6 +196,11 @@ shortcut labels and research notes. The material findings follow.
   must satisfy a family of action predicates. It requires a fair extension from
   each reachable state. The implication can hold with an impossible antecedent.
   This draft statement is outside the certification driver and the ledger.
+* [Experimental quantified response](../formal/experimental/f0/frontend/v11_response)
+  keeps each reply pending even after the trigger stops holding. The kernel
+  checks emptiness on all moves that keep it pending, including stutters.
+  It shares the constrained fair extension check. This draft statement is
+  also outside the driver and the ledger.
 
 ## PROPOSED hosted replay budgets
 
