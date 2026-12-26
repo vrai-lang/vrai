@@ -293,6 +293,21 @@ class Method(unittest.TestCase):
 class Attempts(unittest.TestCase):
     """One row for each attempt that a run recorded, with what it cost."""
 
+    def test_a_projected_result_keeps_its_route_when_the_log_explains_the_omissions(self) -> None:
+        key, claim = next((k, c) for k, c in CLAIMS.items() if c["result"]["status"] == "verified-projected"
+                          and c["result"]["engine"] == "induction")
+        result = claim["result"]
+        stage = dict(cpu_s=2.0, processes=1, peak_mb=9)
+        log = dict(status=result["status"], statement=result["receipt"]["statement"],
+                   reason="projected by induction", omitted=result["scope"]["omitted"],
+                   route="proposed", proposal=stage, replay=stage, audit=stage)
+        other = dict(log, route="whole", reason="projected by replay",
+                     omitted=[*log["omitted"], ["properties", 42]])
+        run = dict(result=result, ordinary=claim["ordinary"], commit=claim["commit"], ms=5, attempts=[log, other])
+        first, last = merge["attempts_of"](key, run, False, corpus)
+        self.assertEqual((first["route"], last["route"]), ("whole", "proposed"))
+        self.assertEqual(first["reason"], "projected by replay")
+
     def test_every_identity_has_its_attempt(self) -> None:
         found = merge["read_attempts"]()
         self.assertEqual(set(found), set(CLI))

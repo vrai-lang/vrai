@@ -1039,6 +1039,8 @@ if `SPOCK_SOURCE_COSTS` names a file, one line for each attempt, with its route 
 For a projected proof the log's `reason` names the omitted settings and any open properties the reader reported.
 For example, `properties@3[0]` means the first property of the fourth setting, using the receipt's zero-based positions.
 The selector can also explain why it fell back to a narrower proof. This diagnostic is outside the evidence.
+The log records the omitted settings separately so that the hosted summary can match the selected
+proof even when two attempts prove the same statement with different omissions.
 If an attempt is interrupted before it can return a result, the log records the interruption.
 The CLI result still gives the scope of a projection and reserves refusal reasons for failures.
 

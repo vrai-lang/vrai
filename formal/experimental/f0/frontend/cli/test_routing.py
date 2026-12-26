@@ -215,6 +215,13 @@ class AttemptReasons(unittest.TestCase):
         result = said("verified-projected", "finite", "properties")
         self.assertIn("properties@0", self.line(result, "{")["reason"])
 
+    def test_a_finite_attempt_without_a_temporal_answer_identifies_the_missing_input(self) -> None:
+        result = said("verified-projected", "finite", "properties", "fairness")
+        line = self.line(result, engine={"certificate": {}})
+        self.assertEqual(line["omitted"], result["scope"]["omitted"])
+        self.assertIn("no temporal answer supplied", line["reason"])
+        self.assertNotIn("no temporal answer supplied", self.line(result, engine={"temporal": {}})["reason"])
+
     def test_an_interruption_leaves_a_reason_and_still_ends_the_attempt(self) -> None:
         check = runpy.run_path(str(HERE / "check.py"))
         with tempfile.TemporaryDirectory() as tmp:

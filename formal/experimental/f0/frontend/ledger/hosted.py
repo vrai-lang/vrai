@@ -254,6 +254,11 @@ def compared(module: dict[str, Any], key: Key, want: dict[str, str], run: dict[s
     cli = dict(zip(module["COLUMNS"], map(str, module["cells"](key, run, "-"))))
     record.update(status=cli["status"], states=cli["states"], reason=cli["reason"], wall_ms=run["ms"],
                   cpu_s=run["cpu_s"], peak_mb=run["peak_mb"], ordinary=run["ordinary"])
+    if result["status"] == "verified-projected":
+        for log in reversed(run.get("attempts") or []):
+            if log and merge["matches_result"](log, result):
+                record["reason"] = log.get("reason") or record["reason"]
+                break
     wrong = []
     try:
         record["cli_steps"] = merge["steps_of"](cli)

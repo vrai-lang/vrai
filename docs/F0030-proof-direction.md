@@ -142,6 +142,12 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    the change bound. This separate property claim awaits approval.
    For probability (8 requests on 5 projected models), distinguish the fair
    coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
+   For finite property binders, expand the source domains and retain the
+   original property position. A positive claim needs every conjunct. A
+   counterexample must replay the loop under the same expanded fairness.
+   The experimental CLI exercises both in the `bound_properties` group of
+   `just exercise-some`. [The corpus breakdown](research/2026-12-26-projected-proofs.md)
+   separates reader gaps from missing certificates.
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.
    The [family fairness experiment](../formal/experimental/f0/frontend/v11_twostate/README.md#quantified-properties-under-family-fairness)

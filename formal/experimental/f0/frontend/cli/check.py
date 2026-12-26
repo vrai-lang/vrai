@@ -1908,6 +1908,8 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
             except (OSError, ValueError, KeyError, TypeError):
                 if names.isdisjoint({"properties", "refines"}):
                     details.append("no standalone proof of fair continuation")
+                elif "properties" in names and isinstance(engine, dict) and "temporal" not in engine:
+                    details.append("no temporal answer supplied for replay")
                 else:
                     details.append("no temporal proof selected for replay")
     for entry in properties:
@@ -1934,6 +1936,8 @@ def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dic
                 route=json.loads(plan.read_bytes())["route"] if plan.exists() else "-",
                 status=result["status"], reason=attempt_reason(job, request, result, proposed),
                 statement=result.get("receipt", {}).get("statement", "-"))
+    if result["status"] == "verified-projected" and result.get("scope"):
+        line["omitted"] = result["scope"]["omitted"]
     if proposed is not None:
         # The proposer is part of this attempt, and the route says so.
         line["route"] = "proposed"

@@ -78,7 +78,8 @@ model moving {
     wide = exercise.run(source, "wide", "verified-projected", CONSENT, cwd=exercise.home, room=(),
                         SPOCK_SOURCE_COSTS=str(costs))
     logs = [json.loads(line) for line in costs.read_text().splitlines()]
-    assert any(a["status"] == wide["status"] and "at least 2046 arcs" in a["reason"] for a in logs), logs
+    assert any(a["status"] == wide["status"] and a["omitted"] == wide["scope"]["omitted"]
+               and "at least 2046 arcs" in a["reason"] for a in logs), logs
     # A predicate that reads a second state still needs the history reader.
     moving = exercise.run(source, "moving", "verified-projected", CONSENT, cwd=exercise.home, room=())
     assert ["properties", 3] in moving["scope"]["omitted"] and "behavior" not in moving, moving
