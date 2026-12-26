@@ -1,0 +1,40 @@
+// Each pair of switches can be on together. The interlock prevents an overload.
+struct State {
+    left: Bool,
+    right: Bool,
+    boost: Bool,
+    overloaded: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { left: false, right: false, boost: false, overloaded: false }
+    }
+
+    action adjust(self) -> State {
+        any a in {false, true}, b in {false, true}, c in {false, true} {
+            require !(a && b && c);
+            Self { ..self, left: a, right: b, boost: c }
+        }
+    }
+
+    action trip(self) -> State {
+        require self.left && self.right && self.boost;
+        Self { ..self, overloaded: true }
+    }
+
+    action next(self) -> State {
+        any { self.adjust(), self.trip() }
+    }
+
+    fn protected(self) -> Bool {
+        !self.overloaded
+    }
+}
+
+model checked {
+    init = State::init;
+    next = State::next;
+    invariants = [State::protected];
+    deadlock = false;
+}
