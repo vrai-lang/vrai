@@ -57,6 +57,7 @@ REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
 ROUTES = "spock/examples/recovery_routes.spock"
 CHOICES = "spock/specs/recovery_choices.spock"
 TOWNS = "formal/experimental/f0/frontend/v11_branch/controls/plain.spock"
+INNER = "formal/experimental/f0/frontend/v11_branch/controls/nested.spock"
 BESIDE = "formal/experimental/f0/frontend/v11_branch/controls/mixed.spock"
 MAPS = "formal/experimental/f0/frontend/v11/controls/refine/low.spock"
 PETERSON = "spock/specs/peterson.spock"
@@ -2145,7 +2146,8 @@ print(json.dumps(result))
             assert "temporal" not in found and found["behavior"]["views"] == views, found
             assert [e["open"] for e in found["behavior"]["properties"]] == [False], found
         # The formula is about a step, or it asks for a path. Both stay pending.
-        for source, model in [("spock/specs/hour_clock.spock", "live"), (ROUTES, "every_site_recoverable"), (FAIR, "fair")]:
+        for source, model in [("spock/specs/hour_clock.spock", "live"), (FAIR, "fair"),
+                              ("spock/examples/snapshot_order.spock", "both_orders_reachable")]:
             left = run(source, model, "verified-projected", CONSENT)
             assert "temporal" not in left and "properties" in dict(left["scope"]["omitted"]), left
         # A state, a step and a request that fail come first.
@@ -2884,13 +2886,18 @@ print(json.dumps(result))
         print("the engine's word gives no credit", flush=True)
 
     def branching(self) -> None:
-        """The plain properties of branching time, from the binary, with nothing said of any model. Each result lists states,
+        """The properties of branching time, from the binary, with nothing said of any model. Each result lists states,
         and says that it is finite."""
         run, home = self.run, self.home
-        for source, model in [(ROUTES, "can_wait_forever"), (FAIR, "ordinary")]:
+        for source, model in [(ROUTES, "can_wait_forever"), (FAIR, "ordinary"), (ROUTES, "every_site_recoverable"),
+                              ("spock/examples/reset_cause.spock", "same_open_reader")]:
             full = run(source, model, "verified-full")
             assert recalled(full) == ["branching"] and set(full["branching"]) == {"request", "properties"}, full
             assert full == dict(status="verified-full", engine="finite", semantics="v1.1", branching=full["branching"]), full
+
+        # One that has a bound stays open beside one that is decided.
+        both = run(CHOICES, "recoverable", "verified-projected", CONSENT)
+        assert recalled(both) == ["branching", ("older", "open")] and both["scope"]["omitted"] == [["properties", 3]], both
 
         def fails(source: str, model: str, at: int, count: int, *asks: object, cwd: Path = ROOT) -> dict:
             """What the claim shows. It says how many states the model has, not how many are shown."""
@@ -2925,6 +2932,16 @@ print(json.dumps(result))
                 ("no_other_town", 3, dict(start=home_))]:
             assert fails(TOWNS, model, 5, count, "branching") == shows, model
 
+        # One operator inside another. The path ends, and the run stays, where the inner formula is false.
+        full = run(INNER, "nested", "verified-full")
+        assert recalled(full) == ["branching"] * 8 and full["engine"] == "finite", full
+        for model, shows in [
+                ("no_way_back", dict(path=towns("Home", "Road"))), ("not_every_way", dict(path=[home_])),
+                ("not_in_the_end", named("place", "Home", "Ring", back=0)), ("not_after_two", dict(start=home_))]:
+            assert fails(INNER, model, 2, 4, "branching") == shows, model
+        pending = dict(path=[dict(phase="Pending")])
+        assert fails(CHOICES, "no_rollback", 3, 3, "branching", ("older", "open")) == pending
+
         # One change to the source, under another name, and the answer is another one.
         back = "StandbySync => any { State { route: PrimaryDown }, State { route: Serving } },"
         only, stay = "StandbySync => State { route: Serving },", "potentially_always(State::offline)"
@@ -2934,6 +2951,7 @@ print(json.dumps(result))
                 ("no_wait", ROUTES, "can_wait_forever", [(back, only)], "refuted"),
                 ("every_state", ROUTES, "can_wait_forever", [(stay, stay.replace("potentially_always", "always_branch"))],
                  "refuted"),
+                ("no_way_out", ROUTES, "every_site_recoverable", [(back, "StandbySync => self,")], "refuted"),
                 ("closed_way", FAIR, "ordinary", [(split, "0 => self.move_to(2),")], "refuted"),
                 ("next_one", FAIR, "ordinary", [(park, park.replace("possibly", "possibly_next"))], "verified-full"),
                 ("opposite", FAIR, "ordinary", [(park, park.replace("possibly", "!possibly"))], "refuted")]:
@@ -2954,8 +2972,9 @@ print(json.dumps(result))
             assert "branching" not in first and first[block]["properties"][2]["open"], first
 
         # No credit for a form that has no meaning here.
-        for name, form in [("nested", "always_branch(possibly(State::parked))"), ("bounded", "within(1) { possibly(State::parked) }"),
-                           ("fair", "possibly_fair(State::parked)")]:
+        for name, form in [("bounded", "within(1) { possibly(State::parked) }"), ("fair", "possibly_fair(State::parked)"),
+                           ("inner_bound", "always_branch(within(1) { possibly(State::parked) })"),
+                           ("inner_fair", "possibly(possibly_fair(State::parked))")]:
             left = run(self.mutate(f"{name}_way.spock", FAIR, (park, "{ " + form + " }")), "ordinary", "verified-projected",
                        CONSENT, cwd=home)
             assert not {"branching", "past", "temporal"} & left.keys(), left
@@ -2996,7 +3015,7 @@ print(json.dumps(result))
         # Credit for the one that a refutation leaves open, and for the one that has no meaning.
         decided = f"[e.update(open=False) for e in {said}['properties']]"
         self.tampered("branching, all as decided", decided, "property scope drift", BESIDE, "last_fails")
-        self.tampered("branching, the nested one", decided + "; del result['scope']; result['status'] = 'verified-full'", claim,
+        self.tampered("branching, the fair one", decided + "; del result['scope']; result['status'] = 'verified-full'", claim,
                        BESIDE, "one_open")
         self.tampered("branching, without the older one", f"del {said}['properties'][0]", claim, BESIDE, "all_three")
         self.tampered("branching as the past", f"result['past'] = result.pop('branching'); "

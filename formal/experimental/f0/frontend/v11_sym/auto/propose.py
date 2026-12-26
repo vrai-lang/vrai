@@ -42,7 +42,7 @@ import synth  # noqa: E402
 from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from guards import projected  # noqa: E402
-from laws import laws  # noqa: E402
+from laws import laws, phases  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
 from repeats import repeats  # noqa: E402
@@ -105,7 +105,7 @@ class Proposal:
 
 
 def origins(proposal: Proposal, declared: int) -> str:
-    """How many of the clauses of a proof come from where. The declared invariants are part of every proof."""
+    """How many of the clauses of a proof come from where. Count declared predicates used for induction."""
     found = [f"declared {declared}"] if declared else []
     kinds = [x[0] for x in proposal.strategy["invariants"]]
     return ", ".join(found + [f"{name} {kinds.count(k)}" for k, name in ORIGINS.items() if k in kinds]) or "none"
@@ -352,7 +352,7 @@ class Auto(Synth):
             self.log.say("no-numbers", said=done.said.strip()[-300:])
             return []
         numbers = json.loads((self.dir / "numbers.json").read_text())
-        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds)
+        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds, p.far)
 
     def loosen(self, lost: set[str], successor: Any) -> list[str]:
         """The next number for each of these bounds. One that the same step loses too is passed over."""
@@ -525,6 +525,34 @@ class Auto(Synth):
         self.use(way)
         self.random = random.Random(self.policy.seed)
         self.log.say("split", options=self.options)
+
+    def compact(self) -> bool:
+        """Try a small set of laws in place of assuming the assertions as well. The writer still has to derive every
+        assertion of graph.json from these laws. On any failure resume with the declared predicates."""
+        w, policy = self.language, self.policy
+        try:
+            rules = phases(w, self.sample.states, policy.terms, policy.laws)
+        except Unsupported:
+            return False
+        if not rules or len(rules) > policy.clauses:
+            return False
+        self.begin(0)
+        declared, w.invariants = w.invariants, []
+        for name, node in rules:
+            w.trees[name] = node
+            self.suggest(name, ["law", name])
+        self.idle.clear()
+        try:
+            self.turn()
+            found = self.ask_writer(self.awake(), "discovery.json")
+            self.trail.append(["compact", "closed" if found is None else found.kind])
+            if found is None:
+                return True
+        except Open as e:
+            self.trail.append(["compact", e.kind])
+            self.log.say("open", kind=e.kind, detail=e.detail)
+        w.invariants = declared
+        return False
 
     def declared(self) -> tuple[bool, dict[int, Open]]:
         """The declared invariants alone in every way, because most of what else holds only makes a proof longer. A counterexample to
@@ -704,7 +732,7 @@ class Auto(Synth):
         self.load()
         self.divide()
         self.trail.append(["ways", [words(x) for x in self.ways]])
-        done, never = self.declared()
+        done, never = (True, {}) if self.compact() else self.declared()
         self.stuck: tuple[Any, ...] | None = None
         for way in [] if done else range(len(self.ways)):
             if way in never:

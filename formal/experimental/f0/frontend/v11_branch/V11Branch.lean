@@ -3,13 +3,14 @@ import V11Past
 /-!
 # Properties of branching time
 
-`V11Temporal` and `V11Past` leave open what a source asks of the graph of its states. This file reads the plain part of it: `possibly`,
-`always_branch`, `inevitably`, `potentially_always` and `possibly_next` over a formula about one state, and Boolean
-combinations of those.
+`V11Temporal` and `V11Past` leave open what a source asks of the graph of its states. This file reads `possibly`, `always_branch`,
+`inevitably`, `potentially_always` and `possibly_next` over formulas about one state, one inside another too, and Boolean
+combinations of all of those.
 
 As in the Rust lowering and engine (`lower/branching.rs`, `branch.rs`) and in `TypedTLA` (`Branching`):
 
-- a formula is true or false at a state, and a property holds if its formula is true at **every** initial state;
+- a formula is true or false at a state, and an inner one is asked at each state that the outer one looks at. A property
+  holds if its formula is true at **every** initial state;
 - the runs from a state are those that go on (`Program.Progresses`): they change the state again and again, or are where no
   step changes it. So a model does not wait forever where it could move, and a dead end is a run that stays there;
 - a state is on its own runs, so `possibly(p)` is true where `p` is;
@@ -18,8 +19,7 @@ As in the Rust lowering and engine (`lower/branching.rs`, `branch.rs`) and in `T
 - `always(p)` in such a formula means `always_branch(p)`. `eventually` and `leads_to` have no place in one.
 
 Only what both older readers leave open is read here, in a model with no constraint, no symmetry and no clause of
-fairness. An operator inside another one, `within(k)` around one and `possibly_fair` keep the answer that they had. `Branch.At`
-says what nesting means, but no property with it is read.
+fairness. `within(k)` around an operator and `possibly_fair` keep the answer that they had.
 
 This file is a part of the statement. What checks a certificate is in `V11BranchCert`, and nothing here may import it.
 -/
@@ -73,20 +73,6 @@ def Branch.atoms {α} : Branch α → List α
   | .not f | .possibly f | .alwaysBranch f | .inevitably f | .potentiallyAlways f | .possiblyNext f => f.atoms
   | .and f g | .or f g | .implies f g => f.atoms ++ g.atoms
 
-/-- Is it about one state only? -/
-def Branch.still {α} : Branch α → Bool
-  | .atom _ => true
-  | .not f => f.still
-  | .and f g | .or f g | .implies f g => f.still && g.still
-  | .possibly _ | .alwaysBranch _ | .inevitably _ | .potentiallyAlways _ | .possiblyNext _ => false
-
-/-- Is no operator inside another one? -/
-def Branch.flat {α} : Branch α → Bool
-  | .atom _ => true
-  | .not f => f.flat
-  | .and f g | .or f g | .implies f g => f.flat && g.flat
-  | .possibly f | .alwaysBranch f | .inevitably f | .potentiallyAlways f | .possiblyNext f => f.still
-
 /-! ## Reading the source -/
 
 /-- A formula as the source writes it. Atoms, named formulas and `extra` are as in `formula`. -/
@@ -136,13 +122,11 @@ def branchFormula (env : Env) (state : Nat) : Nat → Nat → String → List Ca
 /-- One entry of `properties`, as in `property`. -/
 def branchProperty (env : Env) (state : Nat) (e : Expr) : M (Branch Nat × List Callable) := do
   let .mk k s := e
-  let (f, extra) ← match k with
-    | .path p => match formulaAt env "Temporal" p with
-      | some (o, e) => branchFormula env state elabFuel 0 o [] e
-      | none => no "a function to Temporal" s
-    | _ => branchFormula env state elabFuel 0 "" [] e
-  unless f.flat do no "a branching operator inside another one" s
-  pure (f, extra)
+  match k with
+  | .path p => match formulaAt env "Temporal" p with
+    | some (o, e) => branchFormula env state elabFuel 0 o [] e
+    | none => no "a function to Temporal" s
+  | _ => branchFormula env state elabFuel 0 "" [] e
 
 /-- A property that is judged here, with a table of its own as in `JudgedT`. -/
 structure JudgedW where
