@@ -286,6 +286,15 @@ class OneReading(Judging):
     def reads(self, **changed: object) -> dict:
         return BEHAVIOR["behavior"] | changed
 
+    def test_checked_inductive_setting_only_covers_its_own_slot(self) -> None:
+        listed = dict(position=8, names=["type_ok", "inv", "qb"])
+        rest = RANKING["scope"] | dict(omitted=[["refines", 12], ["rankings", 13]])
+        self.judge(EWD998, RANKING, inductive=listed, scope=rest)
+        self.refused(EWD998, RANKING, scope=rest)
+        self.refused(EWD998, RANKING, inductive=listed)
+        self.refused(EWD998, RANKING, inductive=listed | dict(position=12), scope=rest)
+        self.refused(EWD998, RANKING, inductive=listed, scope=rest | dict(omitted=[]))
+
     def test_it_closes_the_properties_and_the_fairness(self) -> None:
         self.judge(SOLO, BEHAVIOR)
         self.judge(REACH, READ)
@@ -335,7 +344,7 @@ MISSED = dict(engine="finite", semantics="v1.1", status="refuted", states=3, fai
 
 
 class Remembered(Judging):
-    """A claim about the past or a deadline. The proof lists every state, so its engine is `finite` and no other."""
+    """Only a full proof of past properties can use history induction."""
 
     def refused(self, key: tuple[str, str], result: dict, **changed: object) -> None:
         with self.assertRaises(AssertionError):
@@ -345,9 +354,47 @@ class Remembered(Judging):
         self.judge(LEASED, DEADLINE)
         self.judge(UNSIGNED, MISSED)
 
-    def test_it_is_finite(self) -> None:
+    def test_deadlines_and_refutations_still_need_finite_replay(self) -> None:
         self.refused(LEASED, DEADLINE, engine="induction")
         self.refused(UNSIGNED, MISSED, engine="induction")
+
+    def test_history_induction_covers_every_past_property_and_no_other_duty(self) -> None:
+        receipt = dict(request="4d" * 32, statement="PastStatementV11.Claim", invariants="proposed")
+        entries = [dict(DUE, position=3, index=i, asks="past") for i in range(4)]
+        past = dict(request=receipt["request"], properties=entries)
+        steps = dict(position=0, names=[])
+        full = dict(DEADLINE, engine="induction", receipt=receipt, past=past, step_properties=steps)
+        row = dict(outcome="safe", scope="projected", exclusions="step_properties@0,properties@3",
+                   constraints="-", states="32768")
+        key = ("wide_history.spock", "switch_history")
+
+        def check(result: dict) -> None:
+            corpus["shaped"](result)
+            corpus["parity"](key, result, row)
+
+        check(full)
+        changed = 10 ** 63
+        for edit in [dict(engine="finite"), dict(receipt={k: v for k, v in receipt.items() if k != "invariants"}),
+                     dict(receipt=dict(receipt, invariants="declared")), dict(engine_comparison="not-compared"),
+                     dict(receipt=dict(receipt, request=changed), past=dict(past, request=changed)),
+                     dict(past=dict(past, request="0" * 64)), dict(past=dict(past, properties=[])),
+                     dict(step_properties=dict(steps, names=["steady"])),
+                     dict(status="verified-projected", scope=dict(omitted=[["properties", 3]], pending=[], constraints=[]))]:
+            with self.subTest(edit=edit), self.assertRaises(AssertionError):
+                check(full | edit)
+        for edit in [dict(open=True), dict(open=0), dict(asks=dict(within=2)), dict(asks=None, standing="selected"),
+                     dict(index=2), dict(position=4)]:
+            with self.subTest(edit=edit), self.assertRaises(AssertionError):
+                check(dict(full, past=dict(past, properties=[*entries[:-1], entries[-1] | edit])))
+        with self.assertRaises(AssertionError):
+            corpus["parity"](key, full, dict(row, exclusions=row["exclusions"] + ",fairness@4"))
+
+    def test_changing_a_finite_past_receipt_to_induction_is_not_a_proof(self) -> None:
+        receipt = dict(request="4d" * 32, statement="PastStatementV11.Claim")
+        finite = dict(DEADLINE, receipt=receipt, past=dict(DEADLINE["past"], properties=[dict(DUE, asks="past")]))
+        corpus["shaped"](finite)
+        with self.assertRaises(AssertionError):
+            corpus["shaped"](dict(finite, engine="induction"))
 
     def test_a_full_claim_without_it_is_rejected(self) -> None:
         self.refused(LEASED, DEADLINE, past=None)
@@ -757,13 +804,12 @@ class Evidence(unittest.TestCase):
 
 
 class Shapes(unittest.TestCase):
-    """corpus.SHAPES is a copy of `Statement.shape` in Report.lean, as review_v11/index.json is. That one is held to the
-    binary, so this one is held to it."""
+    """Rust and Python use the same contract, checked against compiled Report.Statement.shape in CI."""
 
-    def test_the_parts_of_each_statement_are_those_of_the_review_index(self) -> None:
-        index = json.loads((HERE.parent / "review_v11/index.json").read_text())["statements"]
+    def test_the_parts_of_each_statement_match_the_contract(self) -> None:
+        contract = json.loads((HERE.parent / "review_v11/contract.json").read_text())["statements"]
         listed = {name: ([sorted(group) for group in row["parts"]["needs"]], sorted(row["parts"]["may"]))
-                  for name, row in index.items()}
+                  for name, row in contract.items()}
         # A claim about assumptions has no states and no parts, and `shaped` judges it apart.
         here = {name: ([sorted(group) for group in needs], sorted(may))
                 for name, (needs, may) in (corpus["SHAPES"] | {"AssumeStatementV11.Claim": ([], [])}).items()}

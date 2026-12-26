@@ -151,6 +151,19 @@ def counters(paths: dict[str, Path]) -> str:
     return "counters\tbounds proved, excess service, excess issue and missing ticket refused"
 
 
+def switches(paths: dict[str, Path]) -> str:
+    """Independent map entries must still give the right whole state in every branch."""
+    row = dict(entry=str((HERE / "controls/switches.spock").relative_to(prove["ROOT"])), adds="-", model="switches",
+               exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"switches: {record['detail']}")
+    missed = prove["Model"]({**row, "model": "missed"}, paths)
+    missed.graph("graph.json")
+    found = refused(missed, "graph.json", "missed", [])
+    need(found["phase"] == "step" and found["cti"] is not None, f"missed: {found}")
+    return "switches\tall entries replayed, missed change refused"
+
+
 def channels(paths: dict[str, Path]) -> str:
     """Opening one channel should cost at most one step piece per choice, even with nested acknowledgements."""
     row = dict(entry=str((HERE / "controls/channels.spock").relative_to(prove["ROOT"])), adds="-", model="channels",
@@ -166,6 +179,19 @@ def channels(paths: dict[str, Path]) -> str:
     found = refused(broken, "graph.json", "broken", [])
     need(found["phase"] == "step", f"broken channel: {found['obligation']}")
     return f"channels\t{parts} step pieces, broken update refused"
+
+
+def toggle(paths: dict[str, Path]) -> str:
+    """Both values must have a successor. A disabled return cannot witness progress."""
+    row = dict(entry=str((HERE / "controls/toggle.spock").relative_to(prove["ROOT"])), adds="-", model="toggle",
+               exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"toggle: {record['detail']}")
+    stuck = prove["Model"]({**row, "model": "stuck"}, paths)
+    stuck.graph("graph.json")
+    found = refused(stuck, "graph.json", "stuck", [])
+    need((found["phase"], found["obligation"]) == ("own", "a deadlock"), f"stuck: {found}")
+    return "toggle\tboth cases replayed, disabled successor refused"
 
 
 def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
@@ -207,7 +233,9 @@ def main() -> None:
         lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
     lines += [seat(paths, name, phase) for name, phase in SEATS]
     lines.append(counters(paths))
+    lines.append(switches(paths))
     lines.append(channels(paths))
+    lines.append(toggle(paths))
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))
     print(len(lines), "diagnoses as expected")

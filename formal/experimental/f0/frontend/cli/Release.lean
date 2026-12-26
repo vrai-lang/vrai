@@ -221,7 +221,7 @@ def field (name : String) : IO String := do
 
 /-- The claim that this job may publish, from the inputs and the evidence. `Report.statement` picks the statement, and
     everything that it names is read again. -/
-elab "claim%" : term => do
+elab "claimFor% " graph:term:max covered:term:max : term => do
   let said ← field "semantics"
   unless said == "v1.1" do throwError "unknown semantics {said}"
   let statement ← Report.statement
@@ -239,16 +239,16 @@ elab "claim%" : term => do
     | _ => pure out
   let kept ← `(.holds keptProperties% keptRequests%)
   let stx ← match statement with
-    | .assumptions => `(AssumeStatementV11.Claim (inputGraph% "graph.json") modelName% assumptions% uncovered%
+    | .assumptions => `(AssumeStatementV11.Claim $graph modelName% assumptions% uncovered%
         assumeOutcome%)
     | .orbit => do
       let out ← match failure with
         | none => `(.safe (count% "orbit.json"))
         | some _ => `(.violation (lifted% "orbit.json") (orbitfailure% "orbit.json"))
-      `(OrbitStatementV11.Claim (inputGraph% "graph.json") modelName% scope% symmetryOf%
-        (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
-    | .ranking => `(RankingStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% rankings% rankSource%
-        (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%))
+      `(OrbitStatementV11.Claim $graph modelName% $covered symmetryOf%
+        (SourceStatementV11.pendingOf $graph modelName%) $out)
+    | .ranking => `(RankingStatementV11.Claim $graph modelName% $covered slots% rankings% rankSource%
+        (SourceStatementV11.pendingOf $graph modelName%))
     | .placedBehavior => do
       let (out, at_) ← match failure with
         | none => pure (kept, ← `(.holds sourceKeptProperties% sourceKeptRequests%))
@@ -257,7 +257,7 @@ elab "claim%" : term => do
             ← `(.broken sourceClauseAt% clausePlace% clauseOn%))
         | _ => pure (← `(.violation (mapTrace% "map.json") (mapFailure% "map.json")),
             ← `(.violation (mapTrace% "map.json") sourceFailure%))
-      `(PlacedBehaviorStatementV11.Claim (inputGraph% "graph.json") modelName% items% origins% copies% idle% bindings%
+      `(PlacedBehaviorStatementV11.Claim $graph modelName% items% origins% copies% idle% bindings%
         sourceScope% sourceSlots% sourceListing% sourceStandings% sourceLists%
         (PlacedBehaviorStatementV11.pendingOf normalOf% modelName% $out) $at_)
     | .behavior => do
@@ -266,12 +266,12 @@ elab "claim%" : term => do
         | some (.property _) => pure out
         | some (.clause ..) => `(.broken clauseAt% clausePlace% clauseOn%)
         | _ => `(.violation (mapTrace% "map.json") (mapFailure% "map.json"))
-      `(BehaviorStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing% standings% lists%
-        (BehaviorStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) $out)
-    | .compose => `(ComposeStatementV11.Claim (inputGraph% "graph.json") modelName% .finite idle% bindings%
+      `(BehaviorStatementV11.Claim $graph modelName% $covered slots% listing% standings% lists%
+        (BehaviorStatementV11.pendingOf $graph modelName% $out) $out)
+    | .compose => `(ComposeStatementV11.Claim $graph modelName% .finite idle% bindings%
         sourceScope% sourceSlots% sourceListing% sourceStandings%
         (ComposeStatementV11.pendingOf normalOf% modelName% .finite $out) $placed)
-    | .imports => `(ComposeStatementV11.ImportClaim (inputGraph% "graph.json") modelName% .finite items% origins% copies%
+    | .imports => `(ComposeStatementV11.ImportClaim $graph modelName% .finite items% origins% copies%
         idle% bindings% sourceScope% sourceSlots% sourceListing% sourceStandings%
         (ComposeStatementV11.pendingOf normalOf% modelName% .finite $out) $placed)
     | .fairRefine => do
@@ -279,44 +279,46 @@ elab "claim%" : term => do
         | none => pure kept
         | some (.map _) => `(.violation (mapTrace% "map.json") (mapFailure% "map.json"))
         | _ => pure out
-      `(FairRefineStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots%
-        listing% standings% fairs% (FairRefineStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers%
+      `(FairRefineStatementV11.Claim $graph modelName% $covered slots%
+        listing% standings% fairs% (FairRefineStatementV11.pendingOf $graph modelName% $out) answers%
         $out)
     | .temporal => do
       let out ← if failure.isNone then `(.holds holding%) else pure out
-      `(TemporalStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
-        standings% (TemporalStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% $out)
+      `(TemporalStatementV11.Claim $graph modelName% $covered slots% listing%
+        standings% (TemporalStatementV11.pendingOf $graph modelName% $out) answers% $out)
     | .past => do
       let out ← if failure.isNone then `(.holds holding% recalled%) else `(.refuted missedAt% missedOn%)
-      `(PastStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
-        standings% (PastStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% timed% $out)
+      `(PastStatementV11.Claim $graph modelName% $covered slots% listing%
+        standings% (PastStatementV11.pendingOf $graph modelName% $out) answers% timed% $out)
     | .branch => do
       let out ← if failure.isNone then `(.holds holding% recalled% forkHolding%) else `(.refuted forkFailing% forkShown%)
-      `(BranchStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
-        standings% (BranchStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% timed% forked% $out)
+      `(BranchStatementV11.Claim $graph modelName% $covered slots% listing%
+        standings% (BranchStatementV11.pendingOf $graph modelName% $out) answers% timed% forked% $out)
     | .prob => do
       let out ← if failure.isNone then `(.holds chanceHolding%) else `(.refuted chanceFailing% chanceStart%)
-      `(ProbStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
-        standings% (ProbStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% timed% forked% chancePlaces%
+      `(ProbStatementV11.Claim $graph modelName% $covered slots% listing%
+        standings% (ProbStatementV11.pendingOf $graph modelName% $out) answers% timed% forked% chancePlaces%
         $out)
     | .confined => do
       let out ← match ← Report.evidence with
         | .exit => `(.broken exitAt% exitOn%)
         | .round => `(.refuted roundAt% roundOn%)
         | _ => `(.holds boundsKept%)
-      `(ConfinedStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
-        standings% (ConfinedStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% bounds% $out)
-    | .refine => `(RefineStatementV11.Claim (inputGraph% "graph.json") modelName% .finite scope% slots% listing%
-        standings% (RefineStatementV11.pendingOf (inputGraph% "graph.json") modelName% .finite $out) $out)
-    | .step => `(StepStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
-        (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
-    | .source => `(SourceStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots%
-        (SourceStatementV11.pendingOf (inputGraph% "graph.json") modelName%) $out)
+      `(ConfinedStatementV11.Claim $graph modelName% $covered slots% listing%
+        standings% (ConfinedStatementV11.pendingOf $graph modelName% $out) answers% bounds% $out)
+    | .refine => `(RefineStatementV11.Claim $graph modelName% .finite $covered slots% listing%
+        standings% (RefineStatementV11.pendingOf $graph modelName% .finite $out) $out)
+    | .step => `(StepStatementV11.Claim $graph modelName% $covered slots% listing%
+        (SourceStatementV11.pendingOf $graph modelName%) $out)
+    | .source => `(SourceStatementV11.Claim $graph modelName% $covered slots%
+        (SourceStatementV11.pendingOf $graph modelName%) $out)
   -- A setting that was dropped unjudged is part of the claim, with the reason for it.
   let stx ← if (← Report.omissions).isEmpty then pure stx else do
-    let scope ← if (← Report.composed).isSome then `(sourceScope%) else `(scope%)
-    `(OmissionStatementV11.Claim (inputGraph% "graph.json") modelName% omissions% $scope $stx)
+    let scope ← if (← Report.composed).isSome then `(sourceScope%) else pure covered
+    `(OmissionStatementV11.Claim $graph modelName% omissions% $scope $stx)
   Term.elabTerm stx (some (.sort .zero))
+
+macro "claim%" : term => `(claimFor% (inputGraph% "graph.json") scope%)
 
 /-- The theorem of a job, inside the claim that names each unjudged setting. -/
 elab "released% " job:ident : term <= expected => do
@@ -383,7 +385,7 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
   let handlers ← Report.handlers
   let generics ← Report.generics
   let model ← Report.model
-  let (_,filters) ← Report.plan
+  let (plan,filters) ← Report.plan
   let steps ← Report.steps
   let asked ← Report.asked
   let scope ← Report.claimed
@@ -436,7 +438,7 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
   let judging := if evidence matches .symbolic then steps.isSome else stepped
   let strategy ← match evidence with
     | .symbolic => do
-      unless Report.eligible filters && (← Report.composed).isNone do
+      unless Report.eligible plan filters && (← Report.composed).isNone do
         throwError "no certificate, and no symbolic proof for such a source"
       pure "symbolic"
     | _ => pure "replay"
@@ -465,6 +467,22 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
   stated root statement
   wrapped root statement around
+  if packet.inductive_.isSome then
+    let some (.thmInfo info) := (← getEnv).find? `Job.checkedInductive | throwError "no inductive claim"
+    unless info.type.getAppFn.constName? == some ``InductiveStatementV11.Claim &&
+        info.value.getUsedConstants.contains (around.getD root) do throwError "swapped inductive claim"
+    for ax in ← collectAxioms `Job.checkedInductive do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
+    audit ``InductiveStatementV11.claim [``InductiveStatementV11.expand, ``InductiveStatementV11.remaining] []
+  if packet.hidden.isSome then
+    let some (.thmInfo info) := (← getEnv).find? `Job.hidden | throwError "no hidden roles"
+    let expected := if around.isSome then ``OmissionStatementV11.Claim else statement.claim
+    unless info.type.getAppFn.constName? == some ``HiddenStatementV11.Claim &&
+        info.type.getAppArgs.back?.bind (·.getAppFn.constName?) == some expected &&
+        info.value.getUsedConstants.contains (around.getD root) do throwError "swapped hidden claim"
+    for ax in ← collectAxioms `Job.hidden do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
+    audit ``HiddenStatementV11.claim [``HiddenStatementV11.listing, ``HiddenStatementV11.remaining] []
   audit root (roots statement ++ [``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
     (match evidence with | .symbolic => closures | _ => [])
   IO.FS.writeFile "audited.json" actual
@@ -472,12 +490,28 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
 /-- Rebind the theorem of a job to a second read of the inputs and the evidence, and audit it. With an unjudged
     setting what is bound is the claim that names it, around the theorem of the job. -/
 elab "rebind% " job:ident : command => do
-  if (← Report.omissions).isEmpty then
+  let inner ← if (← Report.omissions).isEmpty then do
     Command.elabCommand (← `(command| example : claim% := $job))
-    release job.getId
-  else
+    pure job
+  else do
     let name := mkIdent `Job.released
     Command.elabCommand (← `(command| theorem $name:ident : claim% := released% $job))
-    release job.getId (some name.getId)
+    pure name
+  if (← Report.expanded).isSome then
+    let checked := mkIdent `Job.checkedInductive
+    Command.elabCommand (← `(command|
+      theorem $checked:ident : InductiveStatementV11.Claim (inputGraph% "original.json") modelName%
+          inductiveListing% sourceScope% (fun g s => claimFor% g s) :=
+        InductiveStatementV11.claim (read := inputGraph% "graph.json") (inner := scope%)
+          kernel_rfl% kernel_rfl% $inner))
+  else
+    unless (← Report.form) matches .assumptions _ do
+      if (← Report.hiddenRoles (← Report.claimed)).isSome then
+        let name := mkIdent `Job.hidden
+        Command.elabCommand (← `(command|
+          theorem $name:ident : HiddenStatementV11.Claim (inputGraph% "graph.json") modelName%
+              hiddenRoles% sourceScope% scope% claim% :=
+            HiddenStatementV11.claim kernel_rfl% kernel_rfl% $inner))
+  release job.getId (if inner.getId == job.getId then none else some inner.getId)
 
 end Release

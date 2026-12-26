@@ -122,6 +122,12 @@ def lists(value: object, keys: set[str]) -> bool:
 
 # Every part that a claim with states can have beside them, and what it looks like. An empty one says nothing.
 PARTS = {
+    "inductive": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
+    and count(v["position"]) and isinstance(v["names"], list) and bool(v["names"])
+    and all(isinstance(name, str) and name for name in v["names"]),
+    "hidden": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
+    and count(v["position"]) and isinstance(v["names"], list) and bool(v["names"])
+    and all(isinstance(name, str) and name for name in v["names"]) and len(set(v["names"])) == len(v["names"]),
     "step_properties": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
     and count(v["position"]) and isinstance(v["names"], list),
     "refinements": lambda v: isinstance(v, list) and bool(v),
@@ -171,6 +177,14 @@ def parts(result: dict) -> None:
     groups, others = SHAPES[named]
     present = result.keys() & PARTS.keys()
     assert all(present & set(group) for group in groups), ("a part of the statement is missing", result)
+    if "inductive" in present:
+        assert not ({"imports", "handlers", "generics"} & present), result
+        assert all(name != "inductive" for name, _ in result.get("scope", {}).get("omitted", [])), result
+        others = [*others, "inductive"]
+    if "hidden" in present:
+        assert not ({"imports", "handlers", "generics"} & present), result
+        assert all(name != "hidden" for name, _ in result.get("scope", {}).get("omitted", [])), result
+        others = [*others, "hidden"]
     assert present <= {*others, *(part for group in groups for part in group)}, ("a part that it cannot have", result)
     assert all(PARTS[name](result[name]) for name in present), ("a part that says nothing", result)
     for name in present & {"temporal", "past", "branching", "chances", "confined", "fair", "behavior"}:
@@ -209,9 +223,30 @@ def way(failure: object) -> str:
     return name
 
 
+def history(result: dict) -> None:
+    """The one symbolic PastStatement route. Spock has already compared every property."""
+    assert result["engine"] == "induction", result
+    request = statement(result, "PastStatementV11.Claim")
+    assert result["status"] == "verified-full" and result["receipt"].get("invariants") == "proposed", result
+    assert not {"engine_comparison", "scope", "refinements"} & result.keys(), result
+    assert "step_properties" not in result or result["step_properties"]["names"] == [], result
+    past = result["past"]
+    assert isinstance(request, str) and set(past) == {"request", "properties"} and past["request"] == request, result
+    entries = past["properties"]
+    assert isinstance(entries, list) and entries, result
+    for i, entry in enumerate(entries):
+        assert set(entry) == {"position", "index", "open", "asks", "standing"}, result
+        assert entry["open"] is False and entry["asks"] == "past" and readable(entry), result
+        assert isinstance(entry["standing"]["unsupported"], str), result
+        assert count(entry["index"]) and entry["index"] == i, result
+        assert count(entry["position"]) and entry["position"] == entries[0]["position"], result
+
+
 def evidenced(result: dict) -> None:
     """Hold the status of a claim and what it says fails to the parts that carry that. Anything else is rejected."""
     status = result["status"]
+    if "past" in result and result["engine"] != "finite":
+        history(result)
     blocks = [result[n] for n in ("temporal", "past", "branching", "chances", "confined", "behavior") if n in result]
     evidence = any({"lasso", "failing", "trace"} & block.keys() for block in blocks)
     if status == "assumptions-refuted":
@@ -373,11 +408,15 @@ def temporal(want: dict, result: dict) -> dict:
     """The same for a claim that decides a property. Both settings are open as long as one property is, and the
     fairness as long as a request is or a clause of it is without an instance, too."""
     said = about_properties(result)
-    # A proof about the past, a deadline, branching time, chances or within constraints lists every state. It is never a general one.
     newer = {"past", "branching", "chances", "confined"} & result.keys()
     if newer:
-        assert result["engine"] == "finite" and len(newer) == 1, result
+        assert len(newer) == 1, result
         assert not {"temporal", "behavior", "fair"} & result.keys(), result
+        if result["engine"] != "finite":
+            # History induction is the sole exception. `evidenced` checks its receipt.
+            assert newer == {"past"} and result["engine"] == "induction", result
+            assert not want["constraints"] and not want["pending"], (want, result)
+            assert [name for name, _ in want["omitted"]] == ["properties"], (want, result)
     assert "confined" not in result or want["constraints"], ("no constraints", want, result)
     entries, failed = said["properties"], property_failure(result)
     position = next(pos for name, pos in want["omitted"] if name == "properties")
@@ -541,15 +580,17 @@ def judged(want: dict, result: dict) -> dict:
 
 
 def widened(want: dict, result: dict) -> dict:
-    """The ledger's conclusion for a claim that covers the step properties or the symmetry, judges requests of
+    """The ledger's conclusion for a claim that checks inductive predicates, steps or symmetry, judges requests of
     `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None and not {"refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
+    if steps is None and not {"inductive", "hidden", "refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
                               "ranking"} & result.keys():
         return want
-    if steps is not None:
-        setting = ["step_properties", steps["position"]]
+    for key in ("inductive", "hidden", "step_properties"):
+        if key not in result:
+            continue
+        setting = [key, result[key]["position"]]
         assert setting in want["omitted"], (want, result)
         want = dict(want, omitted=[entry for entry in want["omitted"] if entry != setting])
     if "refinements" in result:

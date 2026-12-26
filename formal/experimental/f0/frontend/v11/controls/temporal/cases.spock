@@ -332,3 +332,17 @@ model unasked {
     fairness = [weakly_fair(State::narrow)];
     deadlock = false;
 }
+
+// Fails on 0, 1 forever. Assuming the second property as fairness would exclude that loop.
+fn reaches_done() -> Temporal { eventually(State::done) }
+
+model asked_fairness {
+    ..late;
+    properties = [reaches_done, State::sure, always(State::small)];
+}
+
+// The engine can refute the fairness property even when every ordinary property holds.
+model missing_fairness {
+    ..late;
+    properties = [State::sure, always(State::small)];
+}

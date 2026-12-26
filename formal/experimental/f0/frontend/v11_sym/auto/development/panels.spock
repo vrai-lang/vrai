@@ -1,0 +1,49 @@
+// The display alternates between two banks of lights. It only counts the bank it shows.
+type Lamp = 1..=7;
+
+struct State {
+    low: 0..=90,
+    level: 0..=90,
+    high: 0..=90,
+    front: Bool,
+    left: Map<Lamp, Bool>,
+    right: Map<Lamp, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            low: 0, level: 30, high: 90, front: true,
+            left: { i -> false for i: Lamp }, right: { i -> true for i: Lamp },
+        }
+    }
+
+    action next(self) -> State { Self { ..self, left: self.right, right: self.left } }
+
+    fn lit(self) -> Int {
+        let bank = if self.front { self.left } else { self.right };
+        sum i: Lamp { if bank[i] { 1 } else { 0 } }
+    }
+
+    fn fits(self) -> Bool { self.lit() <= 7 }
+
+    fn calibrated(self) -> Bool { self.low <= self.level && self.level <= self.high }
+
+    fn reading(self) -> Bool {
+        let shown = self.lit();
+        self.low <= self.high && shown <= 7
+    }
+}
+
+model display {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    invariants = [State::fits];
+}
+
+// Calibration rules out the case where the limits are reversed, whichever bank is shown.
+model meter {
+    ..display;
+    invariants = [State::calibrated, State::reading];
+}

@@ -1,0 +1,34 @@
+struct State { n: 0..=3 }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State {
+        require self.n < 3;
+        State { n: self.n + 1 }
+    }
+    fn valid(self) -> Bool { self.n <= 3 }
+    fn low(self) -> Bool { self.n < 2 }
+    fn positive(self) -> Bool { self.n > 0 }
+    fn defined(self) -> Bool { 1 / (2 - self.n) <= 1 }
+}
+
+model only {
+    init = State::init;
+    next = State::next;
+    inductive = [State::valid];
+    deadlock = false;
+}
+
+model bad_start { ..only; inductive = [State::positive]; }
+model bad_step { ..only; inductive = [State::low]; }
+model fault { ..only; inductive = [State::defined]; }
+
+model mixed {
+    ..only;
+    invariants = [State::valid];
+    inductive = [State::valid, State::low];
+}
+
+model override { ..mixed; inductive = [State::valid]; }
+model original { ..override; invariants = [State::positive]; }
+model boundary { ..mixed; constraints = [State::low]; }
