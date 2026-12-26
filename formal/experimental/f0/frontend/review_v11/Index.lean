@@ -40,6 +40,8 @@ private def someone : F0.V11.Occurrence := ⟨0, 0⟩
     ("a property of branching time holds", named (Release.forkingNeeds (.holds [] [] [someone]))),
     ("older properties hold beside one", named (Release.forkingNeeds (.holds [someone] [someone] [someone]))),
     ("a property of branching time fails", named (Release.forkingNeeds (.refuted someone (.path [])))),
+    ("a property about chances holds", named (Release.chancingNeeds (.holds [someone]))),
+    ("a property about chances fails", named (Release.chancingNeeds (.refuted someone (.bool true)))),
     ("a property holds within constraints", named (Release.confiningNeeds (.holds [someone]))),
     ("fair requests hold", named (Release.fairNeeds (.holds [] [someone]))),
     ("behavior: properties hold", named (Release.behaviorNeeds (.holds [someone] []))),

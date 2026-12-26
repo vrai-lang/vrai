@@ -34,13 +34,15 @@ SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edge
           "progress_check": True, "progress_check_controls": True, "progress_auto": True,
           "progress_auto_controls": True, "progress_proposed": True,
           "past": False, "past_controls": False, "branch": False, "branch_controls": False,
+          "prob": False, "prob_controls": False,
           "confined": False, "confined_controls": False, "number": False, "limits": False, "family": False,
-          "auto": True, "origin": False}
+          "auto": True, "origin": False,
+          "generic": False, "assume": False, "handle": False, "imports": False, "library": False, "compose": False}
 # The suites that also run for some models, as suite:file::model.
 MODELS = ("mutants", "general")
 # The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines, those of
-# branching time, those within constraints, the controls of each, the proofs for every size of a type, the old limits of the reader
-# put back in turn, the two measurements of the automatic ranks, which pass if they ran, the proposer, and the controls of the
+# branching time, those about chances, those within constraints, the controls of each, the proofs for every size of a type, the
+# old limits of the reader put back in turn, the two measurements of the automatic ranks, which pass if they ran, the proposer, and the controls of the
 # record of where its proofs come from.
 SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_controls": HERE.parent / "v11_progress/controls.py",
@@ -51,12 +53,20 @@ SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_proposed": HERE.parent / "v11_progress/auto/proposed.py",
            "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py",
            "branch": HERE.parent / "v11_branch/run.py", "branch_controls": HERE.parent / "v11_branch/controls.py",
+           "prob": HERE.parent / "v11_prob/run.py", "prob_controls": HERE.parent / "v11_prob/controls.py",
            "confined": HERE.parent / "v11_confined/run.py", "confined_controls": HERE.parent / "v11_confined/controls.py",
            "number": HERE.parent / "v11_number/number.py", "limits": HERE.parent / "v11/controls/limits/mutate.py",
            "family": HERE.parent / "v11_family/run.py",
            "auto": HERE / "auto/suite.py", "origin": HERE / "origin/controls.py"}
 # Measurements that run only if a person asks for them by name, so `suites` leaves them out.
 MEASURES = {"cost": HERE / "cost/bench.py"}
+# The controls of the reader that compare Lean with the Rust engine (frontend/v11/controls): the directory whose `just build`
+# makes the modules of each, and the engines that it takes, as f0-build names them.
+CONTROLS = HERE.parent / "v11/controls"
+COMPARED = {"generic": ("generic", ("upstream",)), "assume": ("assume", ("upstream",)),
+            "handle": ("handle", ("upstream",)), "imports": ("imports", ("upstream", "narrow")),
+            "library": ("generic", ("upstream",)), "compose": ("compose", ("upstream",))}
+SCRIPTS.update({name: CONTROLS / name / "run.py" for name in COMPARED})
 SUITES.update(dict.fromkeys(MEASURES, True))
 SCRIPTS.update(MEASURES)
 ROOT = HERE.parents[4]
@@ -83,7 +93,7 @@ def ledger() -> dict[str, dict[str, str]]:
     return {named(r): r for r in table(HERE / "results.tsv")}
 
 
-def plan(run: str) -> dict[str, list[dict[str, Any]]]:
+def plan(run: str) -> dict[str, list[Any]]:
     """The jobs for the items of RUN: `all`, `suites`, file::model, a suite, mutants:file::model and the like, or
     auto:PATH.spock::model, which has the automatic proposer take a request of any source. Or only items
     record:PATH.spock::model, which do the same from a clean build and record where the proof comes from."""
@@ -143,7 +153,9 @@ def plan(run: str) -> dict[str, list[dict[str, Any]]]:
     recorded = list(dict.fromkeys(recorded))
     records = [dict(id=f"record-{i // RECORDS}", requests=" ".join(recorded[i:i + RECORDS]))
                for i in range(0, len(recorded), RECORDS)]
-    return dict(proofs=proofs, split=split, pieces=pieces, records=records)
+    # The suites that need the engines, which only their jobs download.
+    compared = [j["name"] for j in proofs if j["kind"] == "suite" and j["name"] in COMPARED]
+    return dict(proofs=proofs, split=split, pieces=pieces, records=records, compared=compared)
 
 
 def asked(request: str) -> bool:
@@ -364,12 +376,27 @@ def script(name: str) -> Path:
     return SCRIPTS.get(name, HERE / f"{name}.py")
 
 
+def engines(name: str) -> list[Path]:
+    """The Rust engines of a suite that compares with them. Without one it would pass and compare nothing, so that is refused."""
+    if name not in COMPARED:
+        return []
+    found = [Path(os.environ.get("ENGINES") or "/nonexistent").resolve() / f"spock-{e}" for e in COMPARED[name][1]]
+    for path in found:
+        if not path.is_file():
+            raise SystemExit(f"{name}: no engine {path.name} in ENGINES, so nothing would be compared")
+    return found
+
+
 def suite(paths: dict[str, Path], name: str, models: list[str]) -> None:
     """One control suite, with what it cost."""
     started, out = time.monotonic(), paths["out"]
+    takes = [paths[k] for k in ("build", "out", "lean", "dump", "writer") if k != "writer" or SUITES[name]] + engines(name)
     out.mkdir(parents=True)
-    takes = [paths[k] for k in ("build", "out", "lean", "dump", "writer") if k != "writer" or SUITES[name]]
     takes[1] = out / "work"
+    if name in COMPARED:
+        # The library of the run lacks some modules of these suites. This compiles only those, into this job's copy.
+        subprocess.run(["just", "--justfile", CONTROLS / COMPARED[name][0] / "justfile", "build", paths["build"], paths["lean"]],
+                       check=True)
     with (out / f"{name}.log").open("wb") as log:
         run = subprocess.Popen([sys.executable, "-B", script(name), *takes, *models], cwd=HERE,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

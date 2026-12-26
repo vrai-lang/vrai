@@ -14,6 +14,7 @@ import V11OrbitCert
 import V11PastCert
 import V11BranchCert
 import V11BranchWitness
+import V11ProbCert
 import V11ConfinedFast
 import RankAudit
 import B0V1Inventory
@@ -35,7 +36,8 @@ def banned : List Name := [``SourceSem.load, ``SourceSem.readFrame, ``F0.Loading
 
 def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11Search,
   `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch, `V11TemporalSearch, `V11TemporalLinear, `V11ComposeSearch,
-  `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11BranchSearch, `V11ConfinedSearch, `V11FloatWire, `V11Witness,
+  `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11BranchSearch, `V11ProbSearch, `V11ConfinedSearch,
+  `V11FloatWire, `V11Witness,
   `V11BranchWitness, `V11Hint, `SymHint, `RankHint, `LimitScan, `Witness, `Select]
 
 def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
@@ -149,6 +151,14 @@ def confiningNeeds : ConfinedStatementV11.Outcome → List Name
       ``F0.V11.ConfinedContext.owesAll_sound]
   | _ => []
 
+/-- What a claim about chances goes through: the model is safe, and then the numbers of each property here, over a list of the
+    states. One that fails needs the same, and has a theorem of its own. -/
+def chancingNeeds : ProbStatementV11.Outcome → List Name
+  | .holds _ => [``F0.V11.safeD_nil, ``F0.V11.safeP_nil, ``F0.V11.safeT_nil, ``F0.V11.holdsD_in, ``F0.V11.provesD,
+      ``F0.V11.Odds.sound]
+  | .refuted .. => [``F0.V11.safeP_nil, ``F0.V11.safeT_nil, ``F0.V11.violationD_in, ``F0.V11.failsD, ``F0.V11.Odds.sound]
+  | .older _ => []
+
 /-- What a claim about the fair requests goes through: the reading of every fairness with its binders. For those that
     hold also the starts and the steps of each, and a proof that a fair behavior goes on from every state and that
     each keeps every clause. No other theorem shows a failing start or step of one. -/
@@ -181,7 +191,8 @@ def roots : Report.Statement → List Name
   | .refine => ``RefineStatementV11.claim :: requests
   | .temporal => ``TemporalStatementV11.claim :: requests
   | .past => ``PastStatementV11.claim :: past
-  | .branch => [``BranchStatementV11.claim, ``F0.V11.readW, ``F0.V11.branched] ++ past
+  | .branch => ``BranchStatementV11.claim :: branching
+  | .prob => [``ProbStatementV11.claim, ``F0.V11.readD, ``F0.V11.questions] ++ branching
   | .confined => [``ConfinedStatementV11.claim, ``F0.V11.readQ, ``F0.V11.confined, ``F0.V11.answers] ++ requests
   | .fairRefine => ``FairRefineStatementV11.claim :: requests
   | .behavior => behavior
@@ -194,6 +205,7 @@ def roots : Report.Statement → List Name
   | .ranking => rankNeeds
 where
   requests : List Name := [``F0.V11.placed, ``F0.V11.readR, ``F0.V11.readS]
+  branching : List Name := [``F0.V11.readW, ``F0.V11.branched] ++ past
   past : List Name := [``F0.V11.readP, ``F0.V11.timely, ``F0.V11.readT, ``F0.V11.answers] ++ requests
   behavior : List Name := [``BehaviorStatementV11.claim, ``F0.V11.readB, ``F0.V11.behaviors] ++ requests
   composed : List Name := [``ComposeStatementV11.claim, ``F0.V11.Compose.compose, ``F0.V11.Compose.BoundQ]
@@ -277,6 +289,11 @@ elab "claim%" : term => do
       let out ← if failure.isNone then `(.holds holding% recalled% forkHolding%) else `(.refuted forkFailing% forkShown%)
       `(BranchStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
         standings% (BranchStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% timed% forked% $out)
+    | .prob => do
+      let out ← if failure.isNone then `(.holds chanceHolding%) else `(.refuted chanceFailing% chanceStart%)
+      `(ProbStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
+        standings% (ProbStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% timed% forked% chancePlaces%
+        $out)
     | .confined => do
       let out ← match ← Report.evidence with
         | .exit => `(.broken exitAt% exitOn%)
@@ -335,13 +352,14 @@ def assumeNeeds : F0.V11.AssumeOutcome → List Name
 def stateful : List Name := [``F0.V11.readC, ``F0.V11.Context, ``F0.V11.SafeC, ``F0.V11.ViolationC,
   ``SourceDraft.Scope.Full, ``SourceStatementV11.claim, ``StepStatementV11.claim, ``RefineStatementV11.claim,
   ``LanguageStatementV11.Claim, ``TemporalStatementV11.claim, ``PastStatementV11.claim, ``BranchStatementV11.claim,
-  ``ConfinedStatementV11.claim, ``ComposeStatementV11.claim, ``FairRefineStatementV11.claim,
+  ``ProbStatementV11.claim, ``ConfinedStatementV11.claim, ``ComposeStatementV11.claim, ``FairRefineStatementV11.claim,
   ``BehaviorStatementV11.claim, ``PlacedBehaviorStatementV11.claim, ``OrbitStatementV11.claim, ``RankingStatementV11.claim]
 
 /-- The same for a model without states. It has no certificate of states. -/
 def releaseAssumptions (root : Name) : Inspect Unit := do
   for name in ["cert.json", "edge.json", "map.json", "lasso.json", "temporal.json", "miss.json", "past.json",
-      "branch.json", "exit.json", "round.json", "confined.json", "clause.json", "fair.json", "orbit.json", "sym.json", "rank.json"] do
+      "branch.json", "odds.json", "exit.json", "round.json", "confined.json", "clause.json", "fair.json", "orbit.json", "sym.json",
+      "rank.json"] do
     if ← System.FilePath.pathExists name then throwError "states of a model without any"
   let out ← Report.assumeOutcome
   let actual := (toJson (← Report.assumePacket out)).compress
@@ -384,6 +402,12 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
       | .refuted _ e => some <$> IO.ofExcept (F0.V11.failingReport (← Report.input) model e)
       | _ => pure none
     Report.branching f named
+  let chancing ← Report.chancing
+  let chances ← chancing.mapM fun c => do
+    let named ← match c.out with
+      | .refuted _ v => some <$> IO.ofExcept (F0.V11.failingReport (← Report.input) model (.start v))
+      | _ => pure none
+    Report.chances c named
   let confining ← Report.confining
   let confined ← confining.mapM fun r => do
     Report.confinement r (← IO.ofExcept (Report.shownBy (F0.V11.lassoReport (← Report.input) model) r.out))
@@ -412,8 +436,8 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
       pure "symbolic"
     | _ => pure "replay"
   let decided := (fairly.map (·.out)).or (behaving.map (·.out.below))
-  -- A property of branching time fails in a safe model, so the evidence is a closure as for one that holds.
-  let failed := failure.isSome && forking.isNone
+  -- A property of branching time or about chances fails in a safe model, so the evidence is a closure as for one that holds.
+  let failed := failure.isSome && forking.isNone && chancing.isNone
   let route := Report.route evidence scope stepped failed states decided.isSome
   let needs := if let some b := behaving then behaviorNeeds b.out else
     if let some f := fairly then fairNeeds f.out ++ (judged.map (judgedNeeds ·.out)).getD [] else
@@ -424,11 +448,11 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
       | .symbolic, some _, none => [``F0.V11.Sym.safeR]
       | .symbolic, some _, some _ => [``F0.V11.Sym.safeSR]
       | _, _, _ => []) ++ (judged.map (judgedNeeds ·.out)).getD [] ++ (recalling.map (recallingNeeds ·.out)).getD [] ++
-      (forking.map (forkingNeeds ·.out)).getD [] ++ (confining.map (confiningNeeds ·.out)).getD []
+      (forking.map (forkingNeeds ·.out)).getD [] ++ (chancing.map (chancingNeeds ·.out)).getD [] ++ (confining.map (confiningNeeds ·.out)).getD []
   let packet ← Report.sourced
     { receipt := ← Report.receipt statement, model, semantics := "v1.1", strategy, scope, handlers, generics, steps,
-      refinements := Report.refinements asked (if failed then failure else none) decided, temporal, past, branching, confined, fair,
-      imports := ← Report.imports, behavior,
+      refinements := Report.refinements asked (if failed then failure else none) decided, temporal, past, branching, chances,
+      confined, fair, imports := ← Report.imports, behavior,
       symmetry := ← Report.symmetry, ranking, failure, states }
   packet.fits statement
   let actual := (toJson packet).compress

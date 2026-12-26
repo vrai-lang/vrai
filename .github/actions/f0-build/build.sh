@@ -29,6 +29,15 @@ case "$PRODUCT" in
         (cd "$frontend/cli" && just build)
         cp spock/target/gate/spock "$F0/"
         files=(spock) ;;
+    engines)
+        # The engines of frontend/v11/controls. Their --version may name an older commit with the same spock tree.
+        rustup toolchain install 1.97 --profile minimal
+        mkdir "$F0/engines"
+        for lane in generic:upstream imports:narrow; do
+            just -f "$frontend/v11/controls/${lane%:*}/justfile" engine "$F0/engines-target"
+            cp "$F0/engines-target/gate/spock" "$F0/engines/spock-${lane#*:}"
+        done
+        files=(engines) ;;
     proofs)
         (cd "$frontend/v11_sym"
          just build "$F0/build" "$LEAN"

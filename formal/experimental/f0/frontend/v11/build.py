@@ -21,7 +21,7 @@ ROOTS = [HERE, F0 / "frontend/finite", F0 / "frontend/canonical", F0 / "frontend
          F0 / "frontend/modules", F0 / "frontend/census/integrated", F0, SEM,
          FORMAL / "experimental/scope", FORMAL / "experimental/f0029", FORMAL / "Surface",
          F0 / "frontend/statement_v11", F0 / "frontend/contract-design", F0 / "frontend/v11_past",
-         F0 / "frontend/v11_branch", F0 / "frontend/v11_confined"]
+         F0 / "frontend/v11_branch", F0 / "frontend/v11_prob", F0 / "frontend/v11_confined"]
 IMPORT = re.compile(r"^import ([\w.]+)$", re.M)
 
 
@@ -96,4 +96,8 @@ def build(out: Path, lean: Path, goals: list[str], jobs: int = 6) -> None:
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:])
+    goals = sys.argv[3:]
+    if os.environ.get("F0_V11_BUILD") == "1":
+        from suite_files import targets
+        goals = targets("v11", goals)
+    build(Path(sys.argv[1]), Path(sys.argv[2]), goals)
