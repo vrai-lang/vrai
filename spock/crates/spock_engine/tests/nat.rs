@@ -80,6 +80,28 @@ const BOUNDARIES: &str = r#"
 "#;
 
 #[test]
+fn fold_checks_the_declared_nat_result_on_every_call() {
+    for body in [
+        "[1].fold(0, fn(t: Int, x: Int) -> Nat { t - x }) == -1",
+        "[1, -1].fold(0, fn(t: Int, x: Int) -> Nat { t - x }) == 0",
+    ] {
+        let report = check_both(&load(&BOUNDARIES.replace("BODY", body)));
+        assert!(
+            matches!(report.outcome, Outcome::Error { ref message, .. }
+                if message.contains("-1 is not a Nat: a Nat is never negative")),
+            "{body}: {:?}",
+            report.outcome
+        );
+    }
+    for body in [
+        "[1].fold(0, fn(t: Int, x: Int) -> Int { t - x }) == -1",
+        "[1].fold(0, fn(t: Int, x: Int) -> Nat { t + x }) == 1",
+    ] {
+        assert_eq!(check_both(&load(&BOUNDARIES.replace("BODY", body))).outcome, Outcome::Ok);
+    }
+}
+
+#[test]
 fn negative_values_fail_at_every_nat_boundary_without_clamping_or_wrapping() {
     for body in [
         "natural(self.input)",

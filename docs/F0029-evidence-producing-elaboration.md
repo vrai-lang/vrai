@@ -47,12 +47,23 @@ types, the order of checks and conversions, including where no conversion
 was recorded. This avoids recovering each decision from a final table that
 may no longer distinguish the intermediate steps.
 
+For [match alternatives](../formal/experimental/f0/frontend/v11/PATTERNS.md),
+the f0 reader checks each name against its exact type in the first
+alternative. It puts values from the first matching alternative into that
+order before testing the guard. A false guard skips the rest of the
+alternatives in that arm ([#856](https://github.com/vrai-lang/vrai/issues/856)).
+
 The verifier is experimental. Ordinary Rust checking and execution keep
 their existing paths. Certification is opt-in and uses the pinned Lean
 kernel without Mathlib or SMT. Define the source semantics independently of
 the producer and the translation. Existing proofs supply semantic requirements,
 reusable results and regression tests. Retire a recovery proof only after
 all callers and the claim it supports have been accounted for.
+
+The experimental f0 reader checks exhaustiveness as Spock does. When
+every row binds or ignores the first field, it continues with the remaining
+fields. Expanding every constructor of that field could unfold a closure
+that captures another function of its own type indefinitely ([#855](https://github.com/vrai-lang/vrai/issues/855)).
 
 ## Finite Rust evidence
 

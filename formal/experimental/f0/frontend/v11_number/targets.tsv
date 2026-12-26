@@ -1,11 +1,16 @@
-entry	model	constant	lo	hi	outcome
-spock/examples/stock_ledger.spock	conserved	STOCK	0	9223372036854775807	safe
-spock/examples/stock_ledger.spock	lost_unit	STOCK	1	9223372036854775807	violation
-spock/examples/stock_ledger.spock	lost_unit	STOCK	0	0	safe
-spock/examples/natural_stock.spock	two_units	STOCK	0	9223372036854775807	safe
-spock/examples/natural_stock.spock	lost_unit	STOCK	1	9223372036854775807	violation
-spock/examples/museum_capacity.spock	ticketed_entry	CAPACITY	1	9223372036854775807	safe
-spock/examples/museum_capacity.spock	open_door	CAPACITY	3	9223372036854775807	safe
-spock/examples/museum_capacity.spock	open_door	CAPACITY	2	2	violation
-spock/specs/ddmin.spock	ddmin_protocol_singleton	BUDGET	96	9223372036854775807	safe
-spock/specs/history_idioms.spock	naive_prev_distinct	MAXREV	2	9223372036854775807	violation
+entry	model	constant	lo	hi	outcome	omits
+spock/examples/stock_ledger.spock	conserved	STOCK	0	9223372036854775807	safe	inductive
+spock/examples/stock_ledger.spock	lost_unit	STOCK	1	9223372036854775807	violation	inductive expect
+spock/examples/stock_ledger.spock	lost_unit	STOCK	0	0	safe	inductive expect
+spock/examples/natural_stock.spock	two_units	STOCK	0	9223372036854775807	safe	inductive
+spock/examples/natural_stock.spock	lost_unit	STOCK	1	9223372036854775807	violation	inductive expect
+spock/examples/museum_capacity.spock	ticketed_entry	CAPACITY	1	9223372036854775807	safe	symmetry
+spock/examples/museum_capacity.spock	open_door	CAPACITY	3	9223372036854775807	safe	symmetry expect
+spock/examples/museum_capacity.spock	open_door	CAPACITY	2	2	violation	symmetry expect
+spock/specs/ddmin.spock	ddmin_protocol_singleton	BUDGET	96	9223372036854775807	safe	step_properties
+spock/specs/history_idioms.spock	naive_prev_distinct	MAXREV	2	9223372036854775807	violation	step_properties expect
+spock/specs/coffee_can.spock	hundred_beans	MAX_BEAN_COUNT	1	4611686018427387903	safe	fairness properties
+spock/specs/coffee_can.spock	thousand_beans	MAX_BEAN_COUNT	1	4611686018427387903	safe	fairness properties
+spock/specs/coffee_can.spock	three_thousand_beans	MAX_BEAN_COUNT	1	4611686018427387903	safe	fairness properties
+spock/specs/pcr_clean.spock	five	DNA	1	2147483647	safe	-
+spock/specs/pcr_clean.spock	five	PRIMER	1	2147483647	safe	-

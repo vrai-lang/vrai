@@ -25,8 +25,8 @@ open Lean Surface SourceSem
 structure Shape where
   /-- The most values of a part that has to be listed. -/
   listed : Nat := 1
-  /-- A part has more values than may be listed. -/
-  wide : Bool := false
+  /-- Field positions that need a candidate domain from the sample. Map keys share the same field layout. -/
+  wide : List (List Nat) := []
   /-- The widest range, whether one is the key of a map or the element of a set, and whether the state has integers without
   a bound. -/
   range : Nat := 0
@@ -37,10 +37,10 @@ structure Shape where
   integers : Bool := false
 
 /-- Follows `skeleton`: what has a term of its own needs nothing, and the rest is listed. -/
-partial def shape (env : Env) (most : Nat) (t : Ty) : StateM Shape Unit := do
+partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : StateM Shape Unit := do
   let listed := fun (vs : Option (List V)) => match vs with
     | some xs => modify fun s => { s with listed := max s.listed xs.length }
-    | none => modify fun s => { s with wide := true }
+    | none => modify fun s => { s with wide := path :: s.wide }
   let rows : Ty → Bool → StateM Shape Unit := fun e isSet => do
     let some fields := rowFields env most e isSet | listed none
     for f in fields do
@@ -50,15 +50,15 @@ partial def shape (env : Env) (most : Nat) (t : Ty) : StateM Shape Unit := do
       | _ => modify fun s => { s with unbounded := true }
   match t with
   | .data d => match signature env d with
-    | .ok [fs@(_ :: _)] => for (_, t) in fs do shape env most t
+    | .ok [fs@(_ :: _)] => for ((_, t), i) in fs.zipIdx do shape env most t (path ++ [i])
     | _ => listed (cellValues env most t)
-  | .tuple ts@(_ :: _) => for t in ts do shape env most t
+  | .tuple ts@(_ :: _) => for (t, i) in ts.zipIdx do shape env most t (path ++ [i])
   | .map k v =>
     if let .range .. := k then modify fun s => { s with keyed := true }
     if let some variants := mapCases env most v then
       modify fun s => { s with listed := max s.listed variants.length }
       for vs in variants.flatten do listed (some vs)
-    else shape env most v
+    else shape env most v path
   | .int | .nat => modify fun s => { s with unbounded := true }
   | .range a b => modify fun s => { s with range := max s.range (b - a + 1).toNat }
   | .set e =>
@@ -196,16 +196,21 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
   let init := match setting (entriesOf model) "init" with
     | some (e, _) => Probe.names e
     | none => []
-  let inductive_ := match setting (entriesOf model) "inductive" with
+  -- The safety view leaves this setting out. Its entries can suggest predicates, never assumptions.
+  let inductive_ := match setting (plan.view.metadata.excluded.map (·.1)) "inductive" with
     | some (e, _) => Probe.names e
     | none => []
+  -- `prepare` has removed both kinds of filters. Only state filters are predicates on one state.
+  let limits := filters.filterMap fun f => match f.kind with
+    | .state => some s!"{owner}::{f.name}"
+    | .step => none
   -- A claim that leaves a request open says what it asks for, as `coverageOf` does.
   let text (p : Path) : Json := .str ("::".intercalate (p.segments.map (·.text)))
   let pending := plan.pending.map fun r => Json.arr #[.num r.position, text r.request.spec, text r.request.map]
   pure (.mkObj [("omitted", places (SourceDraft.omitted plan)), ("pending", .arr pending.toArray), ("constraints", places (filters.map (·.setting))),
     ("steps", steps), ("steps_refused", .str why), ("maps", maps), ("ranks", .arr ranks.toArray), ("owner", owner),
-    ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_),
-    ("init", toJson init), ("listed", .num s.listed), ("wide", .bool s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
+    ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_), ("limits", toJson limits),
+    ("init", toJson init), ("listed", .num s.listed), ("wide", toJson s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
     ("sequences", .bool s.sequences), ("integers", .bool s.integers)])
 
 /-- Breadth first up to `broad` states, then `walks` random walks from starts, up to `limit` states. -/
@@ -329,7 +334,7 @@ def parts (graph model out : String) (options : List String) : IO Unit := do
   let (_, v) ← firstStart c init (opts.sets > 0)
   let (_, sk) ← Probe.orThrow do
     let (env, t) ← stateType g model
-    (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {}
+    (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { observed := opts.observed }
   let ((), s) := (inAct c.base.prog (.call c.base.next [])).run {}
   -- A domain that depends on the state may be any, so it counts.
   let drawn := s.draws.any fun d => match elements (eval c.base.prog budget [] d) with

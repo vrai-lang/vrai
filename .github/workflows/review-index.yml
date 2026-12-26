@@ -1,0 +1,89 @@
+name: Unsigned f0 review index
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - formal/Surface/**
+      - formal/experimental/f0/**
+      - formal/experimental/f0029/**
+      - formal/experimental/scope/**
+      - formal/experimental/semantics/**
+      - spock/crates/spock/src/source_certificate.rs
+      - ci/coverage_guard/**
+      - .github/actions/lean/**
+      - .github/actions/f0-lean/**
+      - .github/workflows/review-index.yml
+
+concurrency:
+  group: >-
+    review-index-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+jobs:
+  index:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/f0-lean
+        with:
+          library: "false"
+      - name: Check consumers before any index exists
+        run: |
+          test ! -e formal/experimental/f0/frontend/review_v11/index.json
+          (cd spock && rustup toolchain install)
+          cd formal/experimental/f0/frontend/cli
+          just receipt-test
+          just judge-test
+          just contract-test
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Build each revision with its own sources, gate and review rows
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/review"
+          mkdir "$out"
+          for revision in base head; do
+            tree="$GITHUB_WORKSPACE"
+            if [[ $revision == base ]]; then tree="$tree/base"; fi
+            git -C "$tree" rev-parse HEAD > "$out/$revision.sha"
+            cd "$tree/formal/experimental/f0"
+            just cache-build "$RUNNER_TEMP/$revision" cli 2 --no-cache
+            just -f frontend/review_v11/justfile index "$RUNNER_TEMP/$revision"
+            cp frontend/review_v11/index.json "$out/$revision.json"
+          done
+          just -f frontend/review_v11/justfile index-diff "$out/base.json" "$out/head.json" > "$out/review.diff"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-review-index
+          path: ${{ runner.temp }}/review
+          if-no-files-found: error
+          overwrite: true
+
+  scan-logs:
+    if: always()
+    needs: [index]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml

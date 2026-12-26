@@ -1,0 +1,38 @@
+// The log stays empty until the final edge. Its contents then distinguish
+// two possible outcomes of the same open state.
+struct State { done: Bool, log: Seq<Bool>, tick: Int }
+
+impl State {
+    action init() -> State { State { done: false, log: [], tick: 0 } }
+    action advance(self) -> State {
+        require !self.done;
+        if self.tick >= 0 && self.tick < 12000 { Self { ..self, tick: self.tick + 1 } }
+        else { self }
+    }
+    action save(self, bit: Bool) -> State {
+        require !self.done;
+        Self { ..self, done: true, log: self.log.push(bit) }
+    }
+    action next(self) -> State { any { self.advance(), self.save(true), self.save(false) } }
+    action one(self) -> State { any { self.advance(), self.save(false) } }
+    action restart(self) -> State { if self.done { State::init() } else { self.next() } }
+    action parked(self) -> State { if self.done { self } else { self.next() } }
+
+    fn done_now(self) -> Bool { self.done }
+    fn yes(self) -> Bool { self.log == [true] }
+    fn no(self) -> Bool { self.log == [false] }
+    fn fragile(self) -> Bool { !self.no() || 10 / self.tick > 0 }
+    fn both() -> Temporal { possibly_next(State::yes) && possibly_next(State::no) }
+    fn partial() -> Temporal { possibly(State::fragile) }
+}
+
+model saved {
+    init = State::init;
+    next = State::next;
+    terminal = State::done_now;
+    properties = [State::both];
+}
+model one_bit { ..saved; next = State::one; }
+model moves_again { ..saved; next = State::restart; }
+model parked { ..saved; next = State::parked; }
+model invalid { ..saved; properties = [State::partial]; }

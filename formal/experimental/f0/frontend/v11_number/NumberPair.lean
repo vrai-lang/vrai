@@ -1,4 +1,4 @@
-import NumberLift
+import NumberType
 import SymInduct
 
 /-!
@@ -16,6 +16,14 @@ namespace F0.V11.Number
 open SourceSem (Res Gap Failure Pred)
 open F0.V11.Sym (More MoreRun)
 
+/-- The types of a program in which some range ends at the number. -/
+structure Typing where
+  /-- The definitions of the source for each number. -/
+  defs : Int → Defs
+  depth : Nat
+  /-- The state type with the number left open. -/
+  fits : Fits
+
 /-- One program for all values of the number, apart from the starts. -/
 structure Lifted where
   /-- With lifted functions and actions. The places are those of the source. -/
@@ -24,10 +32,21 @@ structure Lifted where
   init : Nat
   /-- The assumptions, in the order of the source. -/
   asms : List Nat
+  /-- Nothing, if no type depends on the number. -/
+  types : Option Typing := none
+
+def Lifted.retyped (l : Lifted) (n : Int) (p : Prog) : Prog := match l.types with
+  | some t => { p with defs := t.defs n }
+  | none => p
 
 /-- The program for one value. -/
 def Lifted.at (l : Lifted) (n : Int) : Option Program :=
-  (dropProg n l.ar l.base.prog).map fun p => { l.base with prog := p }
+  (dropProg n l.ar l.base.prog).map fun p => { l.base with prog := l.retyped n p }
+
+/-- What is written for the state type is that type for the number. -/
+def Lifted.typed (l : Lifted) (n : Int) : Prop := match l.types with
+  | some t => Nat.ble t.depth typeDepth = true ∧ t.fits.like n (t.defs n) t.depth l.base.state
+  | none => True
 
 def takes (xs : List Nat) (k i : Nat) : Bool := match nth xs i with
   | some d => Nat.beq d k
@@ -43,7 +62,7 @@ theorem takes_iff {xs k i} (h : takes xs k i = true) : nth xs i = some k := by
 def Lifted.shaped (l : Lifted) : Bool :=
   let one := fun i => takes l.ar.funcs 1 i && Nat.blt i l.base.prog.funcs.length
   takes l.ar.acts 1 l.base.next && (takes l.ar.acts 0 l.init && (l.base.invariants.all one &&
-    (l.base.terminal.all one && l.asms.all (takes l.ar.funcs 0))))
+    (l.base.terminal.all one && (l.asms.all (takes l.ar.funcs 0) && (l.types.isNone || l.base.bounded)))))
 
 /-! ## The model over pairs -/
 
@@ -57,19 +76,28 @@ def asks (i : Nat) : Core := .call i [number, rest]
 def steps (next : Nat) : Act := .bind (.call next [number, rest]) (.ret (.con 0 [.op (.proj 0) [.var 1], .var 0]))
 def begins (init : Nat) : Act := .bind (.call init [.var 0]) (.ret (.con 0 [.var 1, .var 0]))
 
-def pairedProg (p : Prog) (next init : Nat) : Prog :=
-  ⟨p.funcs ++ (List.range p.funcs.length).map asks, p.acts ++ [steps next, begins init], p.defs⟩
+/-- With `more` functions about pairs after those of the source. -/
+def pairedProg (p : Prog) (next init : Nat) (more : List Core) : Prog :=
+  ⟨p.funcs ++ ((List.range p.funcs.length).map asks ++ more), p.acts ++ [steps next, begins init], p.defs⟩
+
+/-- The range check of a pair: the state has its type for the number. -/
+def ranged (k : Nat) (f : Fits) : Core := .let_ number (.let_ (.op (.proj 1) [.var 1]) (f.core k 1))
+
+def Lifted.more (l : Lifted) : List Core := match l.types with
+  | some t => [ranged t.depth t.fits]
+  | none => []
 
 def Lifted.wrapped (l : Lifted) : Context where
   constraints := []
   base :=
     let k := l.base.prog.funcs.length
     { scope := l.base.scope
-      prog := pairedProg l.base.prog l.base.next l.init
+      prog := pairedProg l.base.prog l.base.next l.init l.more
       next := l.base.prog.acts.length
-      invariants := l.base.invariants.map (k + ·)
+      -- The range check is the first thing asked, here as in the source.
+      invariants := (if l.types.isSome then [k + k] else []) ++ l.base.invariants.map (k + ·)
       state := .tuple [.int, l.base.state]
-      bounded := l.base.bounded
+      bounded := l.base.bounded && l.types.isNone
       deadlock := l.base.deadlock
       terminal := l.base.terminal.map (k + ·)
       starts := [] }
@@ -88,16 +116,25 @@ theorem nth_after {α} {ys : List α} {i} : ∀ {xs : List α}, nth (xs ++ ys) (
     rw [List.length_cons, show xs.length + 1 + i = (xs.length + i) + 1 by omega]
     exact nth_after (xs := xs)
 
-theorem Drops.paired {n ar l p next init} (h : Drops n ar l p) : Drops n ar (pairedProg l next init) p where
+theorem Drops.paired {n ar l p next init more} (h : Drops n ar l p) : Drops n ar (pairedProg l next init more) p where
   funcs i d e := let ⟨b, b', k, x, y, z⟩ := h.funcs i d e; ⟨b, b', k, nth_append x, y, z⟩
   acts i d e := let ⟨b, b', k, x, y, z⟩ := h.acts i d e; ⟨b, b', k, nth_append x, y, z⟩
   defs := h.defs
 
-theorem asks_at {p : Prog} {next init i} (lt : i < p.funcs.length) :
-    nth (pairedProg p next init).funcs (p.funcs.length + i) = some (asks i) := by
+theorem asks_at {p : Prog} {next init more i} (lt : i < p.funcs.length) :
+    nth (pairedProg p next init more).funcs (p.funcs.length + i) = some (asks i) := by
   unfold pairedProg
-  rw [nth_after, Sym.nth_get, List.getElem?_map, List.getElem?_range lt]
+  rw [nth_after]
+  refine nth_append ?_
+  rw [Sym.nth_get, List.getElem?_map, List.getElem?_range lt]
   rfl
+
+theorem more_at {p : Prog} {next init more i} :
+    nth (pairedProg p next init more).funcs (p.funcs.length + p.funcs.length + i) = nth more i := by
+  unfold pairedProg
+  rw [Nat.add_assoc, nth_after]
+  have := nth_after (xs := (List.range p.funcs.length).map asks) (ys := more) (i := i)
+  rwa [List.length_map, List.length_range] at this
 
 theorem nth_lt {α} : ∀ {xs : List α} {i x}, nth xs i = some x → i < xs.length
   | [], _, _, h => by cases h
@@ -106,32 +143,48 @@ theorem nth_lt {α} : ∀ {xs : List α} {i x}, nth xs i = some x → i < xs.len
 
 /-! ## Back to the source -/
 
-variable {l : Lifted} {n : Int} {p : Program}
+variable {l : Lifted} {n : Int} {p : Program} {more : List Core}
 
 theorem at_drops (h : l.at n = some p) : ∃ q, p = { l.base with prog := q } ∧
-    Drops n l.ar (pairedProg l.base.prog l.base.next l.init) q := by
+    Drops n l.ar (pairedProg l.base.prog l.base.next l.init l.more) q := by
   unfold Lifted.at at h
   obtain ⟨q, d, rfl⟩ := Option.map_eq_some_iff.mp h
-  exact ⟨q, rfl, (dropProg_drops d).paired⟩
+  refine ⟨_, rfl, Drops.paired ?_⟩
+  unfold Lifted.retyped
+  split
+  · exact (dropProg_drops d).with_defs _
+  · exact dropProg_drops d
+
+theorem at_defs (h : l.at n = some p) : p.prog.defs = match l.types with
+    | some t => t.defs n
+    | none => l.base.prog.defs := by
+  unfold Lifted.at at h
+  obtain ⟨q, d, rfl⟩ := Option.map_eq_some_iff.mp h
+  unfold Lifted.retyped
+  split
+  · rfl
+  · unfold dropProg at d
+    split at d <;> cases d
+    rfl
 
 theorem evals_lits {q : Prog} {m} : ∀ {us : List V}, evals (eval q (m + 1) []) (us.map .lit) = .ok us
   | [] => rfl
   | u :: us => by rw [List.map_cons, Sym.evals_cons, evals_lits]; rfl
 
 theorem asks_eval {w next init i m} {v : V} (lt : i < w.funcs.length) :
-    eval (pairedProg w next init) (m + 4) [] (.call (w.funcs.length + i) [.lit (pair n v)]) =
-      eval (pairedProg w next init) (m + 3) [] (.call i [.lit (.int n), .lit v]) := by
+    eval (pairedProg w next init more) (m + 4) [] (.call (w.funcs.length + i) [.lit (pair n v)]) =
+      eval (pairedProg w next init more) (m + 3) [] (.call i [.lit (.int n), .lit v]) := by
   change evCall _ (eval _ (m + 3)) [] _ [.lit (pair n v)] = _
   unfold evCall
-  rw [show evals (eval (pairedProg w next init) (m + 3) []) [.lit (pair n v)] = .ok [pair n v] from
+  rw [show evals (eval (pairedProg w next init more) (m + 3) []) [.lit (pair n v)] = .ok [pair n v] from
     evals_lits (us := [pair n v])]
   simp only [Res.bind, asks_at lt]
   rfl
 
 /-- A predicate of a pair is that predicate of the state. -/
-theorem asks_drops {q : Prog} {w : Prog} {ar next init i v r} (h : Drops n ar (pairedProg w next init) q)
+theorem asks_drops {q : Prog} {w : Prog} {ar next init i v r} (h : Drops n ar (pairedProg w next init more) q)
     (one : takes ar.funcs 1 i = true) (lt : i < w.funcs.length)
-    (e : eval (pairedProg w next init) budget [] (.call (w.funcs.length + i) [.lit (pair n v)]) = r)
+    (e : eval (pairedProg w next init more) budget [] (.call (w.funcs.length + i) [.lit (pair n v)]) = r)
     (some : ∀ g, r ≠ .gap g) : eval q budget [] (.call i [.lit v]) = r :=
   Sym.eval_mono (n := budget - 4 + 3) (by decide)
     (call_drops (m := budget - 4 + 1) (vs := [v]) h (takes_iff one) ((asks_eval (m := budget - 4) lt).symm.trans e) some) some
@@ -161,6 +214,28 @@ theorem within_more {defs} : ∀ {k t v}, More (within defs k t v) (within defs 
              · exact .rfl')
           | (split <;> first | exact each (fun _ => ih) | exact .rfl'))
 
+theorem within_most {defs t v k} : ∀ {j}, k ≤ j → More (within defs k t v) (within defs j t v)
+  | 0, h => by cases Nat.le_zero.mp h; exact .rfl'
+  | j + 1, h => by
+    rcases Nat.lt_or_eq_of_le h with h | rfl
+    · exact More.trans (within_most (Nat.le_of_lt_succ h)) within_more
+    · exact .rfl'
+
+/-- The range check of a pair is the one of its state, for the type that the number gives. -/
+theorem ranged_slot {w : Prog} {next init k f t v} {defs : Defs} (small : k ≤ typeDepth) (like : f.like n defs k t) :
+    More (eval (pairedProg w next init [ranged k f]) budget [] (.call (w.funcs.length + w.funcs.length) [.lit (pair n v)]))
+      (truth (within defs typeDepth t v)) := by
+  refine More.trans ?_ ((within_most small).bind fun _ => .rfl')
+  rw [show budget = budget - 6 + 6 from rfl]
+  generalize budget - 6 = m
+  change More (evCall _ (eval _ (m + 5)) [] _ [.lit (pair n v)]) _
+  unfold evCall
+  rw [show evals (eval (pairedProg w next init [ranged k f]) (m + 5) []) [.lit (pair n v)] = .ok [pair n v] from
+    evals_lits (us := [pair n v])]
+  have at_ : nth (pairedProg w next init [ranged k f]).funcs (w.funcs.length + w.funcs.length) = some (ranged k f) := more_at (i := 0)
+  simp only [Res.bind, at_]
+  exact fits_core k f t like (m + 3) 1 [v, .int n, pair n v] v rfl rfl
+
 theorem pair_within {defs t v} (some : ∀ g, within defs typeDepth (.tuple [.int, t]) (pair n v) ≠ .gap g) :
     within defs typeDepth t v = within defs typeDepth (.tuple [.int, t]) (pair n v) := by
   have e : within defs typeDepth (.tuple [.int, t]) (pair n v) = within defs 12031 t v := by
@@ -179,27 +254,27 @@ theorem pair_within {defs t v} (some : ∀ g, within defs typeDepth (.tuple [.in
 theorem run_call {q : Prog} {m env f args} : run q (m + 1) env (.call f args) = rnCall q (interp q m) env f args := rfl
 
 theorem steps_run {w : Prog} {next init m} {v : V} :
-    run (pairedProg w next init) (m + 5) [] (.call w.acts.length [.lit (pair n v)]) =
-      rnBind (run (pairedProg w next init) (m + 3)) [pair n v] (.ret (.con 0 [.op (.proj 0) [.var 1], .var 0]))
-        (run (pairedProg w next init) (m + 3) [] (.call next [.lit (.int n), .lit v])) := by
+    run (pairedProg w next init more) (m + 5) [] (.call w.acts.length [.lit (pair n v)]) =
+      rnBind (run (pairedProg w next init more) (m + 3)) [pair n v] (.ret (.con 0 [.op (.proj 0) [.var 1], .var 0]))
+        (run (pairedProg w next init more) (m + 3) [] (.call next [.lit (.int n), .lit v])) := by
   rw [run_call]
-  have at_ : nth (pairedProg w next init).acts w.acts.length = some (steps next) := by
+  have at_ : nth (pairedProg w next init more).acts w.acts.length = some (steps next) := by
     exact nth_after (xs := w.acts) (ys := [steps next, begins init]) (i := 0)
   unfold rnCall
-  rw [show evals ((interp (pairedProg w next init) (m + 4)).ev []) [.lit (pair n v)] = .ok [pair n v] from
+  rw [show evals ((interp (pairedProg w next init more) (m + 4)).ev []) [.lit (pair n v)] = .ok [pair n v] from
     evals_lits (us := [pair n v])]
   simp only [Run.after, at_]
   rfl
 
 theorem begins_run {w : Prog} {next init m} :
-    run (pairedProg w next init) (m + 5) [.int n] (.call (w.acts.length + 1) [.var 0]) =
-      rnBind (run (pairedProg w next init) (m + 3)) [.int n] (.ret (.con 0 [.var 1, .var 0]))
-        (run (pairedProg w next init) (m + 3) [] (.call init [.lit (.int n)])) := by
+    run (pairedProg w next init more) (m + 5) [.int n] (.call (w.acts.length + 1) [.var 0]) =
+      rnBind (run (pairedProg w next init more) (m + 3)) [.int n] (.ret (.con 0 [.var 1, .var 0]))
+        (run (pairedProg w next init more) (m + 3) [] (.call init [.lit (.int n)])) := by
   rw [run_call]
-  have at_ : nth (pairedProg w next init).acts (w.acts.length + 1) = some (begins init) := by
+  have at_ : nth (pairedProg w next init more).acts (w.acts.length + 1) = some (begins init) := by
     exact nth_after (xs := w.acts) (ys := [steps next, begins init]) (i := 1)
   unfold rnCall
-  rw [show evals ((interp (pairedProg w next init) (m + 4)).ev [.int n]) [.var 0] = .ok [.int n] from rfl]
+  rw [show evals ((interp (pairedProg w next init more) (m + 4)).ev [.int n]) [.var 0] = .ok [.int n] from rfl]
   simp only [Run.after, at_]
   rfl
 
@@ -214,17 +289,17 @@ theorem numbered {rn : Runner} {env b r ws f} (one : ∀ w, rn (w :: env) b = .d
     exact ⟨us, rfl, rfl⟩
 
 /-- The step of a pair is the step of its state. -/
-theorem steps_drops {q : Prog} {w : Prog} {ar next init v ws f} (h : Drops n ar (pairedProg w next init) q)
+theorem steps_drops {q : Prog} {w : Prog} {ar next init v ws f} (h : Drops n ar (pairedProg w next init more) q)
     (one : takes ar.acts 1 next = true)
-    (e : run (pairedProg w next init) budget [] (.call w.acts.length [.lit (pair n v)]) = .done ws f) :
+    (e : run (pairedProg w next init more) budget [] (.call w.acts.length [.lit (pair n v)]) = .done ws f) :
     ∃ us, run q budget [] (.call next [.lit v]) = .done us f ∧ ws = us.map (pair n) := by
   obtain ⟨us, r, m⟩ := numbered (fun _ => rfl) ((steps_run (m := budget - 5)).symm.trans e)
   exact ⟨us, Sym.run_mono (n := budget - 5 + 3) (by decide) (run_drops (m := budget - 5 + 1) (vs := [v]) h (takes_iff one) r), m⟩
 
 /-- The start of a pair is the start of the source. -/
-theorem begins_drops {q : Prog} {w : Prog} {ar next init ws f} (h : Drops n ar (pairedProg w next init) q)
+theorem begins_drops {q : Prog} {w : Prog} {ar next init ws f} (h : Drops n ar (pairedProg w next init more) q)
     (none_ : takes ar.acts 0 init = true)
-    (e : run (pairedProg w next init) budget [.int n] (.call (w.acts.length + 1) [.var 0]) = .done ws f) :
+    (e : run (pairedProg w next init more) budget [.int n] (.call (w.acts.length + 1) [.var 0]) = .done ws f) :
     ∃ us, run q budget [] (.call init []) = .done us f ∧ ws = us.map (pair n) := by
   obtain ⟨us, r, m⟩ := numbered (fun _ => rfl) ((begins_run (m := budget - 5)).symm.trans e)
   exact ⟨us, Sym.run_mono (n := budget - 5 + 3) (by decide) (run_drops (m := budget - 5 + 1) (vs := []) h (takes_iff none_) r), m⟩
@@ -238,21 +313,33 @@ theorem predOf_same {r s : Res V} (h : (∀ g, r ≠ .gap g) → s = r) (some : 
 theorem map_all {α β} {f g : α → β} {xs : List α} (h : ∀ x ∈ xs, f x = g x) : xs.map f = xs.map g :=
   List.map_congr_left h
 
-theorem wrapped_slots {v} : l.wrapped.base.slots (pair n v) =
+theorem wrapped_slots {v} (plain : l.types = none) : l.wrapped.base.slots (pair n v) =
     (if l.base.bounded = true then [predOf ((within l.base.prog.defs typeDepth (.tuple [.int, l.base.state]) (pair n v)).bind
       fun b => .ok (.bool b))] else []) ++ l.base.invariants.map fun i => predOf (eval l.wrapped.base.prog budget []
         (.call (l.base.prog.funcs.length + i) [.lit (pair n v)])) := by
-  rw [show l.wrapped.base.slots (pair n v) = _ ++ (l.base.invariants.map (l.base.prog.funcs.length + ·)).map _ from rfl,
-    List.map_map]
+  unfold Program.slots
+  simp only [Lifted.wrapped, plain, Option.isSome_none, Option.isNone_none, Bool.and_true, Bool.false_eq_true, ite_false,
+    List.nil_append, List.map_map]
+  rfl
+
+/-- With a type that depends on the number, the range check is a function of the pair. -/
+theorem typed_slots {v t} (typed : l.types = some t) : l.wrapped.base.slots (pair n v) =
+    predOf (eval l.wrapped.base.prog budget [] (.call (l.base.prog.funcs.length + l.base.prog.funcs.length) [.lit (pair n v)])) ::
+      l.base.invariants.map fun i => predOf (eval l.wrapped.base.prog budget []
+        (.call (l.base.prog.funcs.length + i) [.lit (pair n v)])) := by
+  unfold Program.slots
+  simp only [Lifted.wrapped, typed, Option.isSome_some, Option.isNone_some, Bool.and_false, Bool.false_eq_true, ite_false, ite_true,
+    List.nil_append, List.map_cons, List.map_map, List.cons_append]
   rfl
 
 /-- Where a pair has a look, its state has the same one: the same failure, and the same steps without the number. -/
-theorem look_drops {v ws f} (d : l.at n = some p) (ok : l.shaped = true)
+theorem look_drops {v ws f} (d : l.at n = some p) (ok : l.shaped = true) (ty : l.typed n)
     (e : l.wrapped.base.look (pair n v) = .ok (ws, f)) :
     ∃ us, p.look v = .ok (us, f) ∧ ws = us.map (pair n) := by
+  have ds := at_defs d
   obtain ⟨q, rfl, h⟩ := at_drops d
   simp only [Lifted.shaped, Bool.and_eq_true, List.all_eq_true] at ok
-  obtain ⟨next1, _, invs, term, _⟩ := ok
+  obtain ⟨next1, _, invs, term, _, sized⟩ := ok
   unfold Program.look at e
   cases ran : l.wrapped.base.transition (pair n v) with
   | gap g => rw [ran] at e; cases e
@@ -272,20 +359,46 @@ theorem look_drops {v ws f} (d : l.at n = some p) (ok : l.shaped = true)
           | gap g => simp only [k] at e; cases e
           | verdict => cases this
     have same : ({ l.base with prog := q } : Program).slots v = l.wrapped.base.slots (pair n v) := by
-      rw [wrapped_slots] at gaps ⊢
-      change (if l.base.bounded = true then _ else _) ++ _ = _
-      refine congr (congrArg _ ?_) ?_
-      · split
+      have rest : (∀ x ∈ l.base.invariants.map fun i => predOf (eval l.wrapped.base.prog budget []
+          (.call (l.base.prog.funcs.length + i) [.lit (pair n v)])), SourceSem.isGap x = false) →
+          (l.base.invariants.map fun i => predOf (eval q budget [] (.call i [.lit v]))) =
+            l.base.invariants.map fun i => predOf (eval l.wrapped.base.prog budget []
+              (.call (l.base.prog.funcs.length + i) [.lit (pair n v)])) := fun gaps => by
+        refine map_all fun i m => ?_
+        exact predOf_same (fun some => asks_drops h (invs i m).1 (Nat.le_of_ble_eq_true (invs i m).2) rfl some)
+          (gaps _ (List.mem_map_of_mem m))
+      cases types : l.types with
+      | none =>
+        rw [wrapped_slots types] at gaps ⊢
+        change (if l.base.bounded = true then _ else _) ++ _ = _
+        refine congr (congrArg _ ?_) (rest fun x m => gaps x (List.mem_append_right _ m))
+        split
         · rename_i b
           have here := gaps _ (List.mem_append_left _ (by rw [ite_eq_left b]; exact List.mem_singleton_self _))
-          rw [show q.defs = l.base.prog.defs from h.defs.symm, pair_within (n := n)]
+          simp only [types] at ds
+          rw [ds, pair_within (n := n)]
           intro g k
           rw [k] at here
           cases here
         · rfl
-      · refine map_all fun i m => ?_
-        exact predOf_same (fun some => asks_drops h (invs i m).1 (Nat.le_of_ble_eq_true (invs i m).2) rfl some)
-          (gaps _ (List.mem_append_right _ (List.mem_map_of_mem m)))
+      | some t =>
+        rw [typed_slots types] at gaps ⊢
+        simp only [Lifted.typed, types] at ty
+        simp only [types, Option.isNone_some, Bool.false_or] at sized
+        simp only [types] at ds
+        change (if l.base.bounded = true then _ else _) ++ _ = _
+        rw [ite_eq_left sized, ds, List.singleton_append]
+        refine congr (congrArg _ ?_) (rest fun x m => gaps x (List.mem_cons_of_mem _ m))
+        have more : l.more = [ranged t.depth t.fits] := by simp only [Lifted.more, types]
+        have here := gaps _ List.mem_cons_self
+        refine predOf_same (fun some => ?_) here
+        rcases ranged_slot (w := l.base.prog) (next := l.base.next) (init := l.init) (v := v) (Nat.le_of_ble_eq_true ty.1) ty.2 with
+          ⟨g, e⟩ | e
+        · refine absurd ?_ (some g)
+          simp only [Lifted.wrapped, more]
+          exact e
+        · simp only [Lifted.wrapped, more]
+          exact e.symm
     have none_ : (l.wrapped.base.slots (pair n v)).find? SourceSem.isGap = none :=
       List.find?_eq_none.mpr fun x m => by simp [gaps x m]
     have empty : (us.map (pair n)).isEmpty = us.isEmpty := by cases us <;> rfl

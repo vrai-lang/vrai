@@ -75,7 +75,8 @@ impl Failure {
 }
 
 fn formatted(path: &Path, original: String, effects: bool) -> Result<Prepared, Failure> {
-    let renamed = if effects { spock_types::spell_effects(&original) } else { Ok(original.clone()) };
+    let renamed =
+        if effects { spock_types::spell_effects(&original) } else { Ok(original.clone()) };
     match renamed.and_then(|source| spock_syntax::format(&source)) {
         Ok(formatted) => Ok(Prepared { path: path.to_path_buf(), original, formatted }),
         Err(diagnostic) => Err(Failure {

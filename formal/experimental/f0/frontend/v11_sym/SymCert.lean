@@ -61,6 +61,8 @@ inductive Cert (δ : Type) where
   | hole (i : Nat)
   /-- One for each kind of element that `cover` finds in a domain, before there is any cell. -/
   | cover (kids : List (Cert δ))
+  /-- One new cell, with two facts for its bounds, stands for every integer of a range whose ends are integers. -/
+  | range (kid : Cert δ)
 
 /-- What is still to do with a result: an action for each, innermost first, with its fuel. -/
 abbrev Stack := List (Nat × List Sv × Act)
@@ -85,6 +87,25 @@ def values (c : Cube) (s : Sv) : Option (List V) :=
   | some ss => knowns c ss
   | none => none
 
+/-- The first and the last integer of a range, at the fuel `n` of the domain. The ends are evaluated as the domain does it, so one
+that may fault or lacks fuel gives nothing. The range may be empty. -/
+def rangeOf (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (d : Core) : Option (Atom × Atom) :=
+  match n, d with
+  | m + 1, .op (.range inclusive) args => match sEvals (sev p c m env) args with
+    | .ok [a, b] => match a.form c, b.form c with
+      | some x, some y => some (x, if inclusive then y else y.sub (.const 1))
+      | _, _ => none
+    | _ => none
+  | _, _ => none
+
+/-- The cell `i` as a linear form. -/
+def Atom.cell (i : Nat) : Atom := ⟨0, [(1, i)]⟩
+
+/-- A new integer from `x` to `y`. -/
+def Ctx.between (c : Ctx) (x y : Atom) : Ctx :=
+  let i := c.cube.doms.length
+  { c with cube := ((c.cube.add [.int]).know (x.sub (.cell i))).know ((Atom.cell i).sub y) }
+
 section
 variable {δ : Type} (T : Tables) (goal : Ctx → Sv → δ → Bool)
 
@@ -104,6 +125,14 @@ def checkMaps (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv)
     | _ => false
   | _, _ => false
 
+/-- `one_of(a..b)`. The facts are about terms of the old cube, so the new cell is no part of its own bounds. -/
+def checkRange (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (d : Core) (a : Act)
+    (kid : Cert δ) : Bool :=
+  match rangeOf (T .model) x.cube n env d with
+  | some (u, v) => x.cube.terms u.ts && (x.cube.terms v.ts && (x.closed s env &&
+      rec (x.between u v) s n (.cell x.cube.doms.length :: env) a kid))
+  | none => false
+
 def checkAny (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (d : Core) (a : Act) :
     Cert δ → Bool
   | .fresh kid => match (sev (T .model) x.cube n env d).bind fun r => match values x.cube r with
@@ -116,6 +145,7 @@ def checkAny (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) 
     | some k => x.cube.doms.isEmpty && (x.closed s env &&
         zipAll (fun f t => rec ⟨f.cube, []⟩ s n (f.term :: env) a t) k.fams kids)
     | none => false
+  | .range kid => checkRange T rec x s n env d a kid
   | .any kids => match sElements x.cube (sev (T .model) x.cube n env d) with
     | .ok ss => zipAll (fun e t => rec x s n (e :: env) a t) ss kids
     | _ => false
@@ -299,6 +329,57 @@ theorem entries_inst {ρ : Nat → V} : ∀ {ks xs : List V} {i}, xs.length = ks
     simp only [entries, insts, Sv.inst, rest, List.zipWith_cons_cons, pairOf]
     rw [show ρ i = x from at_ 0 x rfl]
 
+/-! ### Ranges -/
+
+/-- The domain is a list with exactly the integers between the two forms. -/
+theorem rangeOf_sound {p : Prog} {c : Cube} {n env d x y ρ} (sat : c.Sat ρ) (h : rangeOf p c n env d = some (x, y)) :
+    ∃ vs, eval p n (env.map (Sv.inst ρ)) d = .ok (.list vs) ∧
+      ∀ w, w ∈ vs ↔ ∃ z, w = .int z ∧ x.eval ρ ≤ z ∧ z ≤ y.eval ρ := by
+  unfold rangeOf at h
+  split at h <;> try contradiction
+  rename_i m inclusive args
+  split at h <;> try contradiction
+  rename_i a b k
+  split at h <;> try contradiction
+  rename_i u v hu hv
+  cases h
+  have ends := evals_agrees (es := args) fun e => sev_agrees (p := p) (n := m) (env := env) (e := e) sat
+  rw [k] at ends
+  refine ⟨(List.range ((if inclusive then v.eval ρ + 1 else v.eval ρ) - x.eval ρ).toNat).map fun k => .int (x.eval ρ + Int.ofNat k),
+    ?_, fun w => ?_⟩
+  · change (evals (eval p m _) args).bind (apply (.range inclusive)) = _
+    rw [show evals _ _ = _ from ends]
+    simp only [insts, form_sound sat hu, form_sound sat hv]
+    rfl
+  · simp only [List.mem_map, List.mem_range, Int.ofNat_eq_natCast]
+    have last : (if inclusive then v else v.sub (.const 1)).eval ρ + 1 = if inclusive then v.eval ρ + 1 else v.eval ρ := by
+      cases inclusive
+      · simp only [Bool.false_eq_true, ite_false, sub_eval, const_eval]; omega
+      · rfl
+    rw [← last]
+    constructor
+    · rintro ⟨k, l, rfl⟩
+      exact ⟨_, rfl, by omega, by omega⟩
+    · rintro ⟨z, rfl, l, r⟩
+      exact ⟨(z - x.eval ρ).toNat, by omega, by rw [show x.eval ρ + ((z - x.eval ρ).toNat : Int) = z by omega]⟩
+
+theorem valid_between {T : Tables} {x : Ctx} {s env u v z ρ} (valid : x.Valid T ρ) (closed : x.closed s env = true)
+    (hu : x.cube.terms u.ts = true) (hv : x.cube.terms v.ts = true) (low : u.eval ρ ≤ z) (high : z ≤ v.eval ρ) :
+    (x.between u v).Valid T (extend ρ x.cube.doms.length [.int z]) := by
+  have more := valid_add valid closed (.int (z := z) .nil)
+  have same : ∀ {a : Atom}, x.cube.terms a.ts = true → a.eval (extend ρ x.cube.doms.length [.int z]) = a.eval ρ := fun h => by
+    unfold Atom.eval
+    rw [same_tsum same_extend h]
+  have new : (Atom.cell x.cube.doms.length).eval (extend ρ x.cube.doms.length [.int z]) = z := by
+    have at_ : extend ρ x.cube.doms.length [V.int z] x.cube.doms.length = .int z := extend_at (j := 0) rfl
+    simp only [Atom.cell, Atom.eval, tsum, at_, num]
+    omega
+  refine ⟨sat_know (sat_know more.sat ?_) ?_, more.hyps⟩
+  · simp only [Atom.Holds, sub_eval, new, same hu]
+    omega
+  · simp only [Atom.Holds, sub_eval, new, same hv]
+    omega
+
 /-! ### The checker -/
 
 section
@@ -343,6 +424,28 @@ theorem maps_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a kid �
   rw [← insts_map] at this ⊢
   simp only [insts, Sv.inst, same_insts same_extend wf.2.1,
     entries_inst len fun j x => extend_at] at this
+  exact this
+
+theorem between_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a kid ρ} (v : x.Valid T ρ)
+    (h : checkRange T rec x s n env d a kid = true) :
+    Good (run (T .model) (n + 1) (env.map (Sv.inst ρ)) (.any d a)) (Post T ρ Q s) := by
+  unfold checkRange at h
+  split at h <;> try contradiction
+  rename_i lo hi found
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨wl, wh, closed, h⟩ := h
+  have wf := closed
+  simp only [Ctx.closed, Bool.and_eq_true] at wf
+  obtain ⟨vs, dom, each⟩ := rangeOf_sound v.sat found
+  change Good (Run.after (elements (eval (T .model) n _ d)) _) _
+  rw [dom]
+  refine good_runs fun w hw => ?_
+  obtain ⟨z, rfl, low, high⟩ := (each w).mp hw
+  have := ih (valid_between v closed wl wh low high) h
+  rw [post_same same_extend wf.2.2.1] at this
+  rw [← insts_map] at this ⊢
+  have new : extend ρ x.cube.doms.length [V.int z] x.cube.doms.length = .int z := extend_at (j := 0) rfl
+  simp only [insts, Sv.inst, same_insts same_extend wf.2.1, new] at this
   exact this
 
 theorem any_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a t ρ} (v : x.Valid T ρ)
@@ -391,6 +494,7 @@ theorem any_sound {rec : Checker δ} (ih : Checks T Q rec) {x s n env d a t ρ} 
     have := ih (x := ⟨f.cube, []⟩) ⟨sat', fun _ m => by cases m⟩ h
     rw [post_same same closed.2.2.1, List.map_cons, ← insts_map, same_insts same closed.2.1, insts_map] at this
     exact this
+  · exact between_sound ih v h
   · split at h <;> try contradiction
     rename_i ss r
     have d' := elements_agrees v.sat (sev_agrees (p := T .model) (n := n) (env := env) (e := d) v.sat)
@@ -549,6 +653,15 @@ theorem maps_meet {r₁ r₂ r₃ : Checker δ} (m : Meets r₁ r₂ r₃) {x s 
   simp only [e₁, e₂, Bool.and_eq_true] at h₁ h₂ ⊢
   exact ⟨h₁.1, h₁.2.1, m h₁.2.2 h₂.2.2⟩
 
+theorem range_meet {r₁ r₂ r₃ : Checker δ} (m : Meets r₁ r₂ r₃) {x s n env d a kid}
+    (h₁ : checkRange T r₁ x s n env d a kid = true) (h₂ : checkRange T r₂ x s n env d a kid = true) :
+    checkRange T r₃ x s n env d a kid = true := by
+  unfold checkRange at *
+  split at h₁ <;> try contradiction
+  rename_i e
+  simp only [e, Bool.and_eq_true] at h₁ h₂ ⊢
+  exact ⟨h₁.1, h₁.2.1, h₁.2.2.1, m h₁.2.2.2 h₂.2.2.2⟩
+
 theorem any_meet {r₁ r₂ r₃ : Checker δ} (m : Meets r₁ r₂ r₃) {x s n env d a t}
     (h₁ : checkAny T r₁ x s n env d a t = true) (h₂ : checkAny T r₂ x s n env d a t = true) :
     checkAny T r₃ x s n env d a t = true := by
@@ -565,6 +678,7 @@ theorem any_meet {r₁ r₂ r₃ : Checker δ} (m : Meets r₁ r₂ r₃) {x s n
     rename_i e
     simp only [e, Bool.and_eq_true] at h₁ h₂ ⊢
     exact ⟨h₁.1, h₁.2.1, zipAll_meet m h₁.2.2 h₂.2.2⟩
+  · exact range_meet m h₁ h₂
   · dsimp only at h₂ ⊢
     split at h₁ <;> try contradiction
     rename_i e
