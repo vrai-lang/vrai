@@ -53,11 +53,6 @@ def expects (names : List String) : Expr → Bool
     (SourceSem.bare c).any (·.text == "assumption") && (SourceSem.bare a).any fun f => names.contains f.text
   | e => (SourceSem.bare e).any fun x => ["ok", "deadlock", "invariant", "assumption"].contains x.text
 
-/-- The entries of a list. Rust takes an expression that is no list as a list of one. -/
-def listOf : Expr → List Expr
-  | .mk (.seq xs) _ => xs
-  | e => [e]
-
 def namesOf : List Expr → Except String (List String)
   | [] => .ok []
   | e :: es => match SourceSem.bare e with

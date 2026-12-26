@@ -204,15 +204,17 @@ private def losesName (g : Graph) (m T x y : String) : Bool :=
       | _ => false
   | _ => false
 
+/-- Pick fresh names without retaining an atom used in a fixed binding. -/
+def freshNames (g : Graph) (T : String) (old : List Surface.Ident) (n : Nat) : List Surface.Ident :=
+  let excluded := taken g T ++ builtinNames ++ old.map (·.text)
+  (List.range (n + excluded.length)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
+    |>.filter (fun x => !excluded.contains x.text) |>.take n
+
 /-- What the reader makes of the graph with some number of atoms that no list in the source has, and that number. -/
 def markedParts (g : Graph) (m T : String) (named : Option Surface.Expr := none) : MetaM (Nat × Parts) := do
   let n := widest g + 1
-  -- Markers must not accidentally keep an atom used in a fixed binding.
-  -- Each excluded spelling can remove at most one candidate.
   let old := (domains g m T).flatten
-  let excluded := taken g T ++ builtinNames ++ old.map (·.text)
-  let names := (List.range (n + excluded.length)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
-    |>.filter (fun x => !excluded.contains x.text) |>.take n
+  let names := freshNames g T old n
   let explain (x : String) : MetaM Unit := do
     let some y := names.head? | return
     let test ← mkAppM ``losesName #[toExpr g, toExpr m, toExpr T, toExpr x, toExpr y.text]
@@ -346,11 +348,37 @@ private theorem fixed_atom {g : Graph} {T : String} {ls : List Surface.Ident}
     exact fun eq => different_key free known x hx (beq_iff_eq.mp eq)
   simp [atomTail, List.find?_append, clear, fixed]
 
+private def ambiguousAtom (g : Graph) (m T key : String) : Bool :=
+  let ls : List Surface.Ident := [⟨key, default⟩]
+  fresh g T ls && match readC (withAtoms g m T ls) m with
+    | .error (.admission e) => e == "modules: ambiguous name " ++ key
+    | _ => false
+
+/-- An imported constructor may be referenced bare without reserving its name
+at the entry. Probe all candidate spellings together to avoid a link per name.
+Only refuse if the kernel reproduces the ambiguity on a fresh singleton. -/
+private def checkConstructors (g : Graph) (m T : String) (graph : Lean.Expr)
+    (scopes : List F0.Modules.Scope) : MetaM Unit := do
+  let keys := (scopes.dropLast.flatMap (·.unit.symbols)).filterMap fun s =>
+    if s.kind == .ctor then some s.key else none
+  if keys.isEmpty then return
+  let reserved := taken g T ++ builtinNames
+  let names := (keys.eraseDups.filter (!reserved.contains ·)).map fun key =>
+    (⟨key, default⟩ : Surface.Ident)
+  if names.isEmpty then return
+  let .error e := prepare (withAtoms g m T names) m | return
+  let some x := names.find? (fun x => e == "modules: ambiguous name " ++ x.text) | return
+  let test ← mkAppM ``ambiguousAtom #[graph, toExpr m, toExpr T, toExpr x.text]
+  if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
+    throwError "admission: fresh {T} atom {x.text} at size 1 fails with {e}"
+
 /-- Split the effective domains around the varying type. Evaluation uses a fact
 only when its left side matches the actual linker test. The kernel checks the
 closed premises on the fixed names by reduction. -/
 private def linkFacts (g : Graph) (m T : String) (graph ls free : Lean.Expr) : MetaM (List Fact) := do
-  let some root := (Link.scopes g true).toOption.bind (·.getLast?) | return []
+  let .ok scopes := Link.scopes g true | return []
+  let some root := scopes.getLast? | return []
+  checkConstructors g m T graph scopes
   let models := root.unit.file.ast.items.filterMap fun | .model x => some x | _ => none
   let some model := models.find? (·.name.text == m) | return []
   let .ok entries := F0.Modules.inherited models model models.length | return []
@@ -394,6 +422,82 @@ private def linkFacts (g : Graph) (m T : String) (graph ls free : Lean.Expr) : M
       facts := (← Fact.of proof) :: facts
   return facts
 
+/-- A reference to a fixed atom scans every atom declaration for ambiguity.
+Fresh labels cannot supply a second match. -/
+private theorem fixed_position {g : Graph} {T : String} {ls : List Surface.Ident}
+    (x : String) (free : fresh g T ls = true) (fixed : (taken g T).contains x = true) :
+    position (· == x) (ls.map (·.text)) = none := by
+  simp only [fresh, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at free
+  have out := free.2
+  clear free
+  induction ls with
+  | nil => rfl
+  | cons y ys ih =>
+    have ne : y.text ≠ x := by
+      intro h
+      subst x
+      rw [(out y (by simp)).1] at fixed
+      cases fixed
+    simp [position, ne, ih (fun z hz => out z (List.mem_cons_of_mem _ hz))]
+
+/-- After the first i successful bindings, including any deferred by an earlier pass. -/
+private def prefixEnv (bare env : Env) (i : Nat) : Env :=
+  let done := env.consts.take i
+  { bare with consts := done, waiting := bare.waiting.filter fun x => !done.any (·.1 == x) }
+
+/-- A positive domain has a known first element. Keep the tail symbolic. -/
+private theorem domain_head {ls : List Surface.Ident} (env : Env) (d : Nat) (T : String)
+    (positive : ls.isEmpty = false)
+    (atD : nth env.decls d = some (T, .atoms (ls.map (·.text)))) :
+    domainOf env (.data d) = .ok (.lit (.list (.con 0 [] :: (atoms ls.length).tail))) := by
+  rw [domainOf_atoms atD, List.length_map]
+  cases ls with
+  | nil => cases positive
+  | cons x xs => simp only [atoms, List.length_cons, List.range_eq_range', List.range'_succ, List.map_cons,
+      List.tail_cons]; rfl
+
+/-- Resizing a row of nullary constructors cannot introduce a range.
+Only erasure uses the old table. The actual bound check uses the resized one. -/
+private theorem erase_resized (defs : Defs) (d N : Nat) (row : List (List Ty)) (t : Ty)
+    (place : nth defs d = some row) (blank : row.all (·.isEmpty) = true) :
+    erase (setRow (List.replicate N []) defs d) depth t = erase defs depth t :=
+  erase_alike (alike_setRow (fun _ h => (List.mem_replicate.mp h).2) place blank) depth t
+
+/-- The original environment proposes the values. Replay the actual loader with
+variable labels and prove both equations required by read_atoms. A prefix is
+used only if it matches the environment at that point in the loader. -/
+private def constantProofs (g : Graph) (T : String) (old : Parts) (d : Nat) (row : List (List Ty))
+    (graph ls labels names_ free gs bare env N : Lean.Expr) : MetaM (List (Name × Lean.Expr)) := do
+  if old.env.consts.isEmpty then return []
+  let tE := toExpr T
+  let yes := mkConst ``Bool.true
+  let blankRow := toExpr ([] : List Ty)
+  let reserved := taken g T
+  let mut facts := []
+  for (owner, decl) in old.env.decls do
+    if owner == T then continue
+    let .atoms fixed := decl | continue
+    for x in fixed do
+      if reserved.contains x then
+        let proof := mkAppN (mkConst ``fixed_position) #[graph, tE, ls, toExpr x, free, ← mkEqRefl yes]
+        facts := (← Fact.of proof) :: facts
+  let givenEnv ← mkAppM ``reenv #[tE, labels, bare]
+  for i in [:old.env.consts.length] do
+    let stage := mkApp3 (mkConst ``prefixEnv) givenEnv env (mkRawNatLit i)
+    let target ← mkAppM ``nth #[← mkAppM ``Env.decls #[stage], mkRawNatLit d]
+    let proof := mkAppN (mkConst ``domain_head) #[ls, stage, mkRawNatLit d, tE, names_, ← mkEqRefl target]
+    facts := (← Fact.of proof) :: facts
+  let (_, consts) ← reduce facts (← mkAppM ``constants #[← mkAppM ``List.length #[gs], givenEnv, gs])
+  let defs := toExpr old.defs
+  let index := mkRawNatLit d
+  let resized ← mkAppM ``setRow #[← mkAppM ``List.replicate #[N, blankRow], defs, index]
+  let eraseFacts ← old.env.consts.mapM fun (_, t, _) => do
+    let proof := mkAppN (mkConst ``erase_resized) #[defs, index, N, toExpr row, toExpr t,
+      ← mkEqRefl (← mkAppM ``nth #[defs, index]), ← mkEqRefl yes]
+    Fact.of proof
+  let (_, bounded) ← reduce eraseFacts (← mkAppM ``constBounds #[resized, gs, ← mkAppM ``Env.consts #[env]])
+  return [(`consts, consts), (`bounded, bounded)]
+
 /-- What is known about the names: there are some, and they differ. -/
 private def factsOf (some_ free : Lean.Expr) : MetaM (List Fact) := do
   pure [← Fact.of some_, ← Fact.of (← mkAppM ``names_apart #[← mkAppM ``And.left #[← mkAppM ``fresh_names #[free]]])]
@@ -407,6 +511,33 @@ private def both (e : Lean.Expr) : MetaM (Lean.Expr × Lean.Expr) := do
 def evaluated (p : Lean.Expr) : MetaM Lean.Expr := do
   let some (a, _, r) := p.eq? | throwError "not an equation"
   pure (mkApp2 (mkConst ``id [0]) p (mkApp2 (mkConst ``Eq.refl [← getLevel a]) a r))
+
+/-- For diagnostics only. Stop when the compiler actually asks to enumerate
+all subsets of the varying type. A field of this type or a binder in an
+unreached function is not enough. -/
+private def probeDomain (d N : Nat) (env : Env) (t : Ty) : M Core := do
+  if let .set (.data i) := t then
+    if Nat.beq i d then throw (.frame "varying set binder")
+  domain d N env t
+
+/-- On failure, recover the particular equation that `evaluated` left to
+the kernel. Never use the probe to prove an equation or change a verdict. -/
+private def readFailure (proof : Lean.Expr) (T : String) (err : Exception) : MetaM Unit := do
+  let env ← getEnv
+  let .error (.appTypeMismatch _ ctx app ..) := Kernel.check env (← getLCtx) proof | throw err
+  unless app.isAppOfArity ``id 2 do throw err
+  let some (_, lhs, _) := app.appFn!.appArg!.eq? | throw err
+  if lhs.isAppOf ``constants then
+    throwError "reader: cannot establish constant bindings for every fresh list of {T}"
+  let probe := lhs.replace fun e =>
+    if e.isConstOf ``domain then some (mkConst ``probeDomain) else none
+  if probe != lhs then
+    let .ok result := Kernel.whnf env ctx probe | throw err
+    if result.isAppOf ``Load.gap then
+      let .ok why := Kernel.whnf env ctx result.appArg! | throw err
+      if why == mkApp (mkConst ``SourceSem.Gap.frame) (toExpr "varying set binder") then
+        throwError "reader: Set<{T}> binder exceeds the binder budget at larger sizes"
+  throw err
 
 /-- The theorem with these arguments. Each hypothesis that is not among them is left to the kernel. -/
 private def fill (thm : Name) (known : List (Name × Lean.Expr)) : MetaM Lean.Expr := do
@@ -468,6 +599,10 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
   -- Today's reader, on the source and at a size that marks the atoms of `T`.
   let old ← partsOf g m
   let (n, new) ← markedParts g m T
+  -- A mismatch rules out reusing the original bindings. Agreement proves
+  -- nothing by itself: constantProofs still checks every fresh list.
+  if toExpr old.env.consts != toExpr new.env.consts then
+    throwError "constants: bindings change when resizing {T}"
   let d ← ofOption "type" (declAt old.env T)
   let row ← ofOption "type" (nth old.rows d)
   let ks ← ofOption "constraints" (attach new.filters new.more)
@@ -549,8 +684,9 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
       mkAppM ``List.map #[← mkLambdaFVars #[g] (← mkAppM ``Given.name #[g]), gs]
     let bare ← value "names" (← mkAppM ``unreserved #[← mkAppM ``envOf #[now[5]!, gs, ds], names])
     let env ← value "constants" (← mkAppM ``constants #[← mkAppM ``List.length #[gs], bare, gs])
+    let bindings ← constantProofs g T old d row graph ls labels names_ free gs bare env N
     let (P, K) := (mkApp program N, mkApp constraints N)
-    let known : List (Name × Lean.Expr) := [(`g, g'), (`m, mE), (`plan, now[0]!), (`fs, now[1]!),
+    let known := bindings ++ [(`g, g'), (`m, mE), (`plan, now[0]!), (`fs, now[1]!),
       (`x, now[2]!), (`all, now[3]!), (`model, now[4]!), (`ds, ds), (`gs, gs), (`bare, bare), (`env, env), (`planned, planned.proof),
       (`T, tE), (`d, mkRawNatLit d), (`ls, labels), (`N, N),
       (`R, toExpr old.rows), (`row, toExpr row), (`defs, toExpr old.defs), (`p, P), (`init, start), (`more, toExpr new.more), (`vs, vs),
@@ -558,7 +694,10 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
       (`ks, K), (`distinct_, ← mkAppM ``And.left #[named]), (`free, ← mkAppM ``And.right #[named]),
       (`count, ← mkAppM ``count_names #[ls]), (`start, run_), (`some_, some_)]
     mkLambdaFVars xs (← fill ``read_atoms known)
-  declare (ns ++ `reads) readsAs proof true
+  try
+    declare (ns ++ `reads) readsAs proof true
+  catch err =>
+    readFailure proof T err
   -- Today's reader, at the size of the source.
   let [own] := domains g m T | throwError "atoms"
   let size := mkRawNatLit own.length

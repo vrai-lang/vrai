@@ -1,0 +1,23 @@
+type Key;
+
+struct State { flags: Map<Key, Bool> }
+
+impl State {
+    action init() -> State { State { flags: {} } }
+
+    action next(self) -> State {
+        any k: Key {
+            if self.flags.contains_key(k) {
+                self
+            } else {
+                Self { flags: self.flags.update(k, true) }
+            }
+        }
+    }
+}
+
+model pair {
+    type Key = {left, right};
+    init = State::init;
+    next = State::next;
+}

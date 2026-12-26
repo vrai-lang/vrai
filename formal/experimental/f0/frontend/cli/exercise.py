@@ -847,6 +847,7 @@ class Exercise:
         hints = json.loads((job / "slots_1.json").read_text())
         assert hints["slots"][-1] == [0] and hints["slots"][0] != [0], hints
         for name, at, row in [("a step said to be excluded that is not", 0, [0]),
+                              ("a missing successor between two subtrees", 3, []),
                               ("an excluded step sent to a state of the table", -1, hints["slots"][0]),
                               ("another slot within constraints", 0, hints["slots"][1])]:
             rows = list(hints["slots"])
@@ -870,6 +871,29 @@ class Exercise:
         check.prove(self.lean, self.lib, job, inputs)
         self.rejected("whole where slots apply", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
         assert "missing proof dependency F0.V11.FastC.safe" in (job / "Audit.log").read_text()
+
+        # Both ends of a large choice give a step, even though the last
+        # target is outside the table. A prefix alone cannot close the proof.
+        wide = COUNTER.replace("Self {{ ..self, credit: {step} }}", """any i in 0..16 {{
+            require i == 0 || i == 7 || i == 15;
+            Self {{ ..self, credit: if i == 0 {{ self.credit + 1 }} else {{ i + 71 }} }}
+        }}""").replace("<= 8", "<= 70").format(bound="self.credit <= 86")
+        (self.home / "wide.spock").write_text(wide.replace(
+            "deadlock = false;", "constraints = [State::low];deadlock = false;"))
+        job, inputs = self.job("wide-slots", "wide.spock", "counter", self.home)
+        plan = json.loads((job / "plan.json").read_text())
+        assert plan["route"] == "slotsC" and plan["states"] == 64, plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
+        check.prove(self.lean, self.lib, job, inputs)
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full-constrained"
+        path = job / "slots_0.json"
+        hints = json.loads(path.read_text())
+        assert len(hints["slots"][0]) == 3 and hints["slots"][0][1:] == [0, 0]
+        hints["slots"][0].pop()
+        path.write_text(json.dumps(hints))
+        (job / "Part0.olean").unlink()
+        self.rejected("missing final choice", "Part0 failed", check.compile_module, self.lean, self.lib, job, "Part0")
+        assert "(kernel)" in (job / "Part0.log").read_text()
 
     def held_spans(self) -> None:
         """A constrained trace in spans. The constraints must admit every state of it."""

@@ -1476,6 +1476,10 @@ elab "omissions%" : term => return toExpr (← omissions)
 elab "inductiveListing%" : term => do
   let some (_, listed) ← expanded | throwError "no inductive setting"
   return toExpr listed
+/-- Check each constrained state with the same context as the subject. -/
+elab "slicec_each " path:str at_:str : command =>
+  F0.V11.Fast.perState.slice path.getString at_.getString (some context)
+
 elab "contextOf%" : term => return toExpr (← context)
 elab "programOf%" : term => return toExpr (← context).base
 private def normal : Elab.Term.TermElabM F0.V11.Compose.Normal := do

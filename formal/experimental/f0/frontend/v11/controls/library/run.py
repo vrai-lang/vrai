@@ -216,10 +216,34 @@ impl Bool { fn measure(self) -> Int { if self { 7 } else { 0 } } }
      "self.n.dbl() == self.n * 2", SAFE, None),
     ("scalar Nat receiver", "impl Nat { fn small(self) -> Bool { self < 4 } }\n",
      "self.n.to_nat().small()", FALSE, None),
-    ("nested try leaves a short circuit operand conditional", """
+    ("conditional try skips None on true or", """
 fn read() -> Option<Bool> { None }
 fn calc() -> Option<Bool> { Some(true || read()?) }
-""", "calc() == Some(true)", "unread gap: expression at AT", "safe 3"),
+""", "calc() == Some(true)", SAFE, None),
+    ("conditional try propagates None on false or", """
+fn read() -> Option<Bool> { None }
+fn calc(n: Int) -> Option<Bool> { Some(n == 2 || read()?) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("conditional try skips a fault on false and", """
+fn read(n: Int) -> Option<Bool> { Some(8 / (n - 2) > 5) }
+fn calc(n: Int) -> Option<Bool> { let x = n > 2 && read(n)?; Some(!x) }
+""", "calc(self.n) == Some(self.n != 3)", SAFE, None),
+    ("conditional try evaluates a fault on true and", """
+fn read(n: Int) -> Option<Bool> { Some(8 / (n - 2) > 5) }
+fn calc(n: Int) -> Option<Bool> { Some(n == 2 && read(n)?) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("conditional try preserves the implication error", """
+fn read(n: Int) -> Result<Bool, Int> { Err(n + 10) }
+fn calc(n: Int) -> Result<Bool, Int> { Ok(n > 2 ==> read(n)?) }
+""", "calc(self.n) == (if self.n == 2 { Ok(true) } else { Err(self.n + 10) })", SAFE, None),
+    ("conditional try evaluates the guard before None", """
+fn read() -> Option<Bool> { None }
+fn calc(n: Int) -> Option<Bool> { Some(8 / (n - 2) > 0 || read()?) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("conditional try keeps nested guards", """
+fn read() -> Option<Bool> { None }
+fn calc(n: Int) -> Option<Bool> { Some(n > 2 && (n == 3 || read()?)) }
+""", "calc(self.n) == (if self.n == 4 { None } else { Some(self.n == 3) })", SAFE, None),
     ("nested try propagates an error payload", """
 fn read(n: Int) -> Result<Int, Int> { if n == 2 { Err(n) } else { Ok(n) } }
 fn calc(n: Int) -> Result<Int, Int> { Ok(read(n)? + 8 / (n - 2)) }
@@ -232,6 +256,22 @@ fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
 fn read(n: Int) -> Option<Int> { Some(n) }
 fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
 """, "calc(self.n).is_some()", FAULT, None),
+    ("literal try skips a map value on None", HELP + """
+fn calc(n: Int) -> Option<Map<Int, Int>> { Some({half(n)? -> 8 / (n - 3)}) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some({self.n / 2 -> 8 / (self.n - 3)}) })",
+     SAFE, None),
+    ("literal try preserves Err before a tuple component", HELP + """
+fn calc(n: Int) -> Result<(Int, Int), Int> { Ok((low(n)?, 8 / (n - 3))) }
+""", "calc(self.n) == (if self.n == 2 { Ok((2, -8)) } else { Err(self.n) })", SAFE, None),
+    ("literal try evaluates a later sequence element on success", HELP + """
+fn calc(n: Int) -> Option<Seq<Int>> { Some([half(n)?, 8 / (n - 2)]) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("literal try propagates from a set in a binding", HELP + """
+fn calc(n: Int) -> Option<Set<Int>> { let xs = {half(n)?, n}; Some(xs) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("literal try preserves the inclusive range endpoint", HELP + """
+fn calc(n: Int) -> Option<Set<Int>> { Some(half(n)?..=n) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some((self.n / 2)..=self.n) })", SAFE, None),
     ("option propagates inside a generic call", """
 fn read(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
 fn id<T>(x: T) -> T { x }

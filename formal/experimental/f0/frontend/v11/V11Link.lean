@@ -10,7 +10,8 @@ again and also accepts:
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
 - separate parameters on direct imports of the same leaf module;
-- a bare `expect = ok`, `deadlock` or `empty_init`, whose word it keeps.
+- a bare `expect = ok`, `deadlock`, `empty_init` or `property`, whose word it keeps,
+  and `expect = property(f)`, where it links the reference to the property.
 
 Everything else is refused as before, with the pinned text. Most of this file repeats the pinned
 walk, because that walk calls its own pattern reader at every level. What needs no change is used
@@ -590,10 +591,14 @@ def ctorDecl (s : Scope) (c : CtorDecl) : Check CtorDecl := do
 
 def setting (s : Scope) : ModelEntry → Check ModelEntry
   | .set k v pos => do
-    -- What a test run should find is a word and names no declaration.
+    -- The expectation keyword stays as written. Link only its argument.
     if k.text == "expect" then
       if let .mk (.path ⟨[x], _⟩) _ := v then
-        if ["ok", "deadlock", "empty_init"].contains x.text then return .set k v pos
+        if ["ok", "deadlock", "empty_init", "property"].contains x.text then return .set k v pos
+      if let .mk (.call c [.mk none a]) loc := v then
+        if let .mk (.path ⟨[op], _⟩) _ := c then
+          if op.text == "property" then
+            return .set k (.mk (.call c [.mk none (← walk.expr s a)]) loc) pos
     if ["init","next"].contains k.text then
       let .mk (.path p) loc := v | throw "expected action path"
       return .set k (.mk (.path (← path s p [.fn])) loc) pos
