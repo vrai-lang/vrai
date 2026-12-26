@@ -427,6 +427,18 @@ private def checkMapBudget (ns : Name) (g : Graph) (m T : String) (program : Pro
   if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
     throwError "the reader exceeds the set budget at {names.length} atoms of {T}"
 
+/-- An open key domain cannot be split into individual slots. Try a
+single arbitrary list for a map when there are no state clauses to track. -/
+private def partialMap (new : Parts) (T : String) : Bool := Id.run do
+  unless new.program.invariants.isEmpty do return false
+  let some (.ret (.lit (.con 0 [.list []]))) := nth new.program.prog.acts new.init | return false
+  let some d := declAt new.env T | return false
+  let .ok (typed, _, _) := front (link new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs
+    | return false
+  let .data i := typed.state | return false
+  let .ok [[(_, .map (.data k) _)]] := signature new.env i | return false
+  return k == d
+
 /-- See the head of this file. -/
 elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermElabM do
   let (m, T, ns) := (model.getString, T.getString, p.getId)
@@ -436,6 +448,8 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
   unless new.more.isEmpty do throwError "the model has constraints, which are not covered"
   if new.program.bounded then
     Control.prove ns new.program (checkMapBudget ns g m T new.program)
+  else if partialMap new T then
+    Control.prove ns new.program (pure ()) (mapCase := true)
   else
     let layout ← layoutOf new T
     if layout.hasFixedCollection then

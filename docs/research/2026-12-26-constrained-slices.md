@@ -81,3 +81,43 @@ projection consent and default limits, recorded 50 replay processes on
 the constrained fallback and no audit. It exited 15 at the 8,192 MiB run
 limit. One request gets past a reproduced hint-writing timeout. No request
 gains a proof.
+
+## Memory inside a single transition
+
+In the same request and state order, the five rows of slice `11111`
+have 41, 41, 131, 41 and 41 successors. The last row has 40 exclusions.
+The raw step alone is expensive. At the head of [the per-state
+change](https://github.com/vrai-lang/vrai/pull/1028), a kernel reduction
+testing whether this state's clean transition returned fewer than
+9,999,999 states ran out of memory (8,194 MiB). The count forced the
+transition before any checks on its targets.
+
+For a row with an exclusion, the checker now follows calls, bindings and
+successful guards to action choices. It checks wide choices in groups of
+at most seven alternatives and descends into small choices. Each group
+must return its exact list of successors without a fault. The kernel checks
+the expansion against the action at its original fuel and environment,
+then the joins against both ordered lists of alternatives and successors.
+Only a nonempty clean transition can use this proof. The admission,
+predicate and landing checks still have to establish the existing
+`FastC.Stepped` proposition. Rows without exclusions retain the ordinary
+step proof, including the deadlock check.
+
+On Boat the kernel checked equality of the last row's raw transition to
+its full list of 41 successors with a peak of 3,497 MiB and 118.84 CPU
+seconds. This is a separate probe of the same input with a stronger
+obligation than the count. It has little CPU margin. The complete step
+and slices `01111` and `11111` each reached 120 CPU seconds. No finished
+slice or source proof follows from the single transition.
+
+In the CLI's `exercise-some` group `held_slots`, a second 64-state
+counter has 16 alternatives. Only the first, eighth and last produce
+targets. Two targets always lie outside the constraint. The intact proof
+passes the audit. Deleting the last slot leaves an exclusion and forces
+the same proof path. The kernel rejects the shortened row.
+
+With the split transitions, the same default-limit Spock request on Boat
+stopped at 600 seconds during constrained replay, before audit. Boat
+reported a job peak of 6.9 GiB. The run stayed below the 8,192 MiB cap
+until it timed out. This does not bound the memory of unfinished work.
+The request remains unverified.

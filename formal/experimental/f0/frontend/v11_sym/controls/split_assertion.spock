@@ -1,0 +1,50 @@
+// The sequence survives the flag flip. Either part of the assertion can fail.
+struct State {
+    history: Seq<Option<Int>>,
+    flag: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { history: [Some(1)], flag: false }
+    }
+
+    action flip(self) -> State {
+        Self { ..self, flag: !self.flag }
+    }
+
+    action clear(self) -> State {
+        Self { ..self, history: [] }
+    }
+
+    action corrupt(self) -> State {
+        Self { ..self, history: [None] }
+    }
+
+    fn valid(self) -> Bool {
+        self.history.len() > 0
+        && all v in self.history.elements() {
+            match v {
+                Some(n) => n >= 0,
+                None => false,
+            }
+        }
+    }
+}
+
+model retained {
+    init = State::init;
+    next = State::flip;
+    invariants = [State::valid];
+    deadlock = false;
+}
+
+model cleared {
+    ..retained;
+    next = State::clear;
+}
+
+model corrupted {
+    ..retained;
+    next = State::corrupt;
+}

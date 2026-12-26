@@ -64,7 +64,12 @@ distinct and introduces no rival names for visible constructors. If a source qua
 or lists `T` in `symmetry`, admission also checks that `T` has atoms and that their names differ.
 `FamilyEval` evaluates admission with these facts, and `p.admitted` is the result.
 Such settings are not covered by the claim, which names them in its scope.
-Constants are covered if their values do not depend on `T`.
+
+For constants, the original values are candidates. The kernel checks that loading the bindings under
+every fresh list produces those values and passes their bounds. A lookup of a fixed atom scans even
+the varying type for a second match. Fresh names cannot match that atom. A choice that accepts the first
+element can use constructor zero because the domain is nonempty. The rest of the domain stays symbolic.
+A constant that actually counts the elements cannot reuse the original count.
 
 For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with
 that function as a parameter, and the kernel checks that the copy is `readC` again when the parameter is the original. No statement mentions the copy.
@@ -140,6 +145,17 @@ source, and gives up at a fixed number of names or steps. If it fails, it says w
 
 It covers maps from `T` to variants without payload or to Booleans, and fields of such types. A state with a set, a number or a payload,
 a `match` or `choose` in an expression, a comparison of two entries with each other, a count, an order and a quorum are refused.
+
+### Partial maps with a varying key type
+
+For a state consisting of an initially empty map from `T`, with no declared invariants or state bounds,
+`FamilyControls` can check the step on an arbitrary list of entries. This case makes no assumption about
+key presence or the values stored. The kernel checks initialization and every successor against the case.
+An undecided Boolean guard such as `contains_key` requires proofs for both alternatives. An alternative
+that can stop prevents the branch from guaranteeing a move. Reading a missing key can fault.
+
+The CLI's `just prove-scopes` exercises insertion, a blocked full map and an undefined read.
+The state proof leaves step properties out of scope.
 
 ## A constant that varies
 

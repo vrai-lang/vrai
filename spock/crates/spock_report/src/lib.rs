@@ -27,6 +27,12 @@ pub use smt::{
 pub use spock_syntax::{Disk, Files};
 pub use trace::{LogFile, TraceFile, logs, trace, unchecked_names};
 
+/// Ghost carriers admit `covers` at load time. Reject them before dispatching
+/// to any command that won't actually search the history family.
+pub fn cover_refusal(program: &Program) -> Option<&'static str> {
+    (!program.model.covers.is_empty()).then_some("this command does not check covers goals")
+}
+
 /// The spec a report is about, and how to print it.
 pub struct Sources<'a> {
     /// The path of the spec checked, and its text. The files it uses are read through `files`

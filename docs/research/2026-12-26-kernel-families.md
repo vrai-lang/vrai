@@ -76,6 +76,26 @@ failed, the table uses the first symbolic preservation obstacle.
 | An unsupported expression | 1 |
 | Clauses insufficient to rule out deadlock | 1 |
 
+### Partial maps and an open deadlock goal
+
+At `0e23929a9`, the unsupported expression was in
+`seat_reservations::first_booking_wins` with `Seat` varying. The map
+starts empty. The old symbolic rule required a value at every key.
+Checking an arbitrary list of entries establishes fault freedom for
+every positive seat count. The model disables deadlock checking.
+`State::bookings_kept` is a step property, omitted by the state claim,
+so the request remains incomplete.
+
+In `two_phase_btm::three_rms`, consider one resource manager in
+`Aborted` with its program counter at `Done`. Let the primary be in
+`Abort` at `Done` and the backup at `BTS`. The declared consistency
+clause holds. Neither finished process can move, the backup requires
+`Hidden`, and termination requires the backup to be done. Spock reported
+deadlock when initialized in this state in a separate one-manager copy.
+This rules out deriving progress from the clause alone. Reachability
+from the source initializer remains open. Of the two survey requests,
+one advances and neither newly proves.
+
 ## Checked integers and joint requests
 
 The 214 individual integer requests cover 136 models in 80 files. All
@@ -161,6 +181,53 @@ path valid throughout the range. `bakery::two_procs` chooses maps whose
 values range up to `MAX_NAT`. `braf::braf` recursively pads a buffer to
 `BUFF_SZ`, and `majority::three_values` recursively builds the set of
 sequences up to `BOUND`. None reaches the guard check.
+
+### Three preservation failures
+
+All three requests cover `0..=9223372036854775807`. At `b3e614485` the
+number prover still left all three open. The installed driver asks for
+safety throughout the interval or a violation throughout it.
+`NumberClaim` itself takes a function of the number. These examples
+rule out both uniform answers the driver tries.
+
+* For `natural_stock::lost_unit` and `stock_ledger::lost_unit`, Lean
+  checked safety at zero and a violation over the entire positive
+  interval for each model. With no stock, neither action is enabled
+  and deadlock checking is off. With positive stock, reserve a unit
+  and lose it. The states in order are `(n, 0)`, `(n-1, 1)` and
+  `(n-1, 0)`. The last state breaks conservation.
+* For `die_harder::three_and_five`, Lean checked that `GOAL=0` breaks
+  `not_solved` in the initial state. For `GOAL=6` the engine exhausted
+  all 16 states without a failure in a copy with only that binding
+  changed. Fill, empty and pour keep each jug within its capacity
+  (3 or 5). The singleton Lean safety attempt at 6 stayed open.
+
+The five successful Lean checks passed the axiom audit. These narrower
+requests are diagnostic only. None counts as a result for the full range.
+
+### B-tree deadlock obligation
+
+For `btree::mc`, change just the phase of the initial state from
+`Ready` to `GetValue`. The arguments remain `NoArgs`. At both endpoints
+of `MAX_OCCUPANCY=2..=9223372036854775807`, Lean evaluation of
+`readC` and `Program.look` gave 28 successors and no failure at the
+actual start. At the modified state the type check and all five
+invariants still passed, but there were no successors and the reader
+reported deadlock. Only `get_value` accepts that phase and it requires
+`KeyOnly`. The step that enters this phase, `get_req`, supplies it.
+
+This is a counterexample to the deadlock obligation on the declared
+invariant. It says nothing about a reachable failure. An induction
+proof would have to exclude such states. The request stays open.
+
+The original writer was expanding the step before asking whether every
+state in the invariant could make progress. Checking the state duties
+first exposes the missing obligation. The writer also reuses the hint
+and searches concrete successors for a failure before reconstructing
+terms along the candidate path. The same kernel check still has to
+establish that trace for every number. On boat the number writer
+returned open in 256 CPU seconds. The separate count fallback stopped
+at Lean's heartbeat limit. Neither run changes the survey totals.
 
 ### Joint request
 
