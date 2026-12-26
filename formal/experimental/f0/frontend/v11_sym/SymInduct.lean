@@ -319,7 +319,7 @@ theorem source_valid {c : Context} {h : Hint} {ρ} (sat : h.room.Sat ρ)
 theorem transition_var {p : Program} {v} :
     p.transition v = run p.prog budget [v] (.call p.next [.var 0]) := by
   unfold Program.transition
-  rw [show budget = 1022 + 2 from rfl]
+  rw [show budget = budget - 2 + 2 from rfl]
   rfl
 
 /-- The source state has the thing with this number. -/
@@ -378,7 +378,7 @@ theorem runs_each {f : Act → Run} {g : Nat → Act} {v : Nat → V} (h : ∀ i
 
 theorem duties_run {c : Context} {p : Prog} {v} : run p budget [v] (duties c) =
     .done ((List.range (c.base.invariants.length + 2)).map fun i => .con i [v]) false :=
-  runs_each (f := (interp p 1023).rn [v]) (fun _ => rfl) _
+  runs_each (f := (interp p (budget - 1)).rn [v]) (fun _ => rfl) _
 
 /-- Together they are all that a state owes, if the step runs through. -/
 theorem owed_stands {c : Context} {h : Hint} {v ws}
@@ -397,7 +397,7 @@ theorem paired_run {p : Program} {v ws f} (h : p.transition v = .done ws f) :
     run p.prog (budget + 1) [v] (paired p.next) = .done (ws.map fun w => .con 0 [v, w]) f := by
   have one : ∀ w, run p.prog budget [w, v] (.ret (.con 0 [.var 1, .var 0])) = .done [.con 0 [v, w]] false := by
     intro w
-    rw [show budget = 1021 + 3 from rfl]
+    rw [show budget = budget - 3 + 3 from rfl]
     rfl
   rw [transition_var] at h
   change rnBind (run p.prog budget) [v] _ (run p.prog budget [v] (.call p.next [.var 0])) = _

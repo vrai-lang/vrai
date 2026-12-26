@@ -45,18 +45,22 @@ impl State {
         any d in {0, 1} { State { x: (1 - d) / d } }
     }
 
-    // 2^13 subsets, past the budget of 4096. The engine has no such budget.
+    // 2^13 subsets.
     action wide(self) -> State {
         require (0..13).subsets().len() > 0;
         self.up()
     }
 
-    // The binder has more than 4096 values, past the budget of the v1.1 elaborator.
-    action huge(self) -> State {
-        any p: (0..100, 0..100) {
-            require p.0 == p.1 && p.0 == self.x + 1 && self.x < 3;
-            State { x: p.0 }
-        }
+    // More subsets than the engine goes over, or Lean.
+    action many(self) -> State {
+        require (0..55).subsets().len() > 0;
+        self.up()
+    }
+
+    // The v1.1 elaborator does not read an order of strings.
+    action worded(self) -> State {
+        require "a" < "b";
+        self.up()
     }
 }
 
@@ -112,9 +116,14 @@ spec wide {
     next = State::wide;
 }
 
-spec huge {
+spec many {
     init = State::zero;
-    next = State::huge;
+    next = State::many;
+}
+
+spec worded {
+    init = State::zero;
+    next = State::worded;
 }
 
 spec small {

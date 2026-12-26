@@ -295,8 +295,14 @@ over it. They stay, and are not proved again.
 
 ## Limits
 
-- Sets built by a binder may have at most 4096 elements, and evaluation has
-  fuel 1024. Past either, the result is a gap, which supports no claim.
+- No limit here is below the engine's. A range has any length, and a quantifier goes over the subsets of 54 elements and
+  over 2^55 - 1 tables. A binder over a type has at most 2^24 values, and 20 elements of a `Set`. Evaluation has fuel
+  2^40, and an expression may nest 12,000 deep. Past any of them the result is a gap or a refusal, which supports no claim.
+  What ends a proof is its time and memory: the kernel takes 2 to 6 GB for a set of about 8,000 elements.
+- Until December 2026 the limits were 4,096 elements, 12 elements of a `Set` or keys of a `Map`, fuel 1,024,
+  256 nested expressions and 24 nested types.
+  `V11Limits` proves that a claim made under them on the evaluator still holds (`safe_raised`, `violation_raised`).
+  A binder over `Map<K, V>` then left out the maps without some of the keys. Now it has them, as in the engine.
 - Action constraints are refused.
 - Generic functions, binders over tables and `mod`-level declarations of
   simulation models are refused.

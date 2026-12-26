@@ -98,7 +98,7 @@ def checkMaps (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv)
   match n, d with
   | m + 1, .op .maps args => match sEvals (sev (T .model) x.cube m env) args with
     | .ok [k, v] => match values x.cube k, values x.cube v with
-      | some ks, some vs => Nat.ble (vs.length ^ ks.length) budgetSet && (x.closed s env &&
+      | some ks, some vs => Nat.ble (vs.length ^ ks.length) mostMaps && (x.closed s env &&
           rec (x.add (ks.map fun _ => .fin vs)) s n (.list (entries x.cube.doms.length ks) :: env) a kid)
       | _, _ => false
     | _ => false

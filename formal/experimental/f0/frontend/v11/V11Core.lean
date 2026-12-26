@@ -9,9 +9,9 @@ import SemFrame
 are positions, functions are table indices, and a comprehension is `collect`, which
 concatenates the lists its body gives, under `toSet`, `toMap` or nothing.
 
-`eval` and `run` recurse on fuel. Exhausted fuel, a shape the elaborator should have excluded
-and a set past its budget are gaps. A gap is never a fault and never a verdict. Faults are the
-engine's own errors: overflow, division by zero, a negative `Nat`, a missing key or index,
+`eval` and `run` recurse on fuel, which lasts for longer than the engine lets a recursion go (`budget`). Exhausted fuel,
+a shape the elaborator should have excluded and a set past the engine's own limit are gaps. A gap is never a fault and never
+a verdict. Faults are the engine's own errors: overflow, division by zero, a negative `Nat`, a missing key or index,
 `min`, `max`, `head`, `tail` and `choose` with nothing to give, and a repeated literal key.
 -/
 
@@ -180,13 +180,18 @@ def rel (o : Rel) (a b : Int) : Bool :=
   | .gt => ilt b a
   | .ge => ile b a
 
-/-- The most elements one built set may have here. The engine allows more, so this is a gap. -/
-def budgetSet : Nat := 4096
-
+/-- There is no limit here. The engine goes over a range of `2 ^ 55` numbers without building it, and refuses a longer one. It
+builds one of at most `2 ^ 24` (`MAX_ELEMENTS` in `spock_engine/src/rt.rs`), which is a limit of its memory. -/
 def rangeSet (a b : Int) (inclusive : Bool) : Res V :=
-  let n := ((if inclusive then b + 1 else b) - a).toNat
-  if Nat.ble n budgetSet then .ok (.list ((List.range n).map fun k => .int (a + Int.ofNat k)))
-  else bad "set budget"
+  .ok (.list ((List.range ((if inclusive then b + 1 else b) - a).toNat).map fun k => .int (a + Int.ofNat k)))
+
+/-- The most elements of a set whose subsets the engine goes over: `subsets_count` in `spock_engine/src/rt.rs`. It
+builds the set of them for 20 elements at most (`MAX_SUBSETS_OF`), which is a limit of its memory. Past 54 there is a gap. -/
+def mostSubsetsOf : Nat := 54
+
+/-- The most maps that `maps` gives the engine to go over, `2 ^ 55 - 1`: `maps_count` there. It builds the set of them up
+to `MAX_ELEMENTS`, `2 ^ 24`. Past this there is a gap. -/
+def mostMaps : Nat := 36028797018963967
 
 /-! ## Rationals: `con 0 [numerator, denominator]` in lowest terms -/
 
@@ -356,7 +361,7 @@ def opFlatten (xs : List V) : Res V :=
   | none => bad "flatten"
 
 def opSubsets (xs : List V) : Res V :=
-  if Nat.ble (2 ^ xs.length) budgetSet then .ok (.list (subsets xs)) else bad "set budget"
+  if Nat.ble xs.length mostSubsetsOf then .ok (.list (subsets xs)) else bad "set budget"
 
 def opToMap (xs : List V) : Res V := (buildMap xs).bind fun m => .ok (.list m)
 def opReach (xs ys : List V) : Res V := (reach xs ys).bind fun zs => .ok (.list zs)
@@ -372,7 +377,7 @@ def without (m : List V) (k : V) : List V :=
 
 /-- Every table from the keys to the values, in the order of values. -/
 def opMaps (ks vs : List V) : Res V :=
-  if Nat.ble (vs.length ^ ks.length) budgetSet then
+  if Nat.ble (vs.length ^ ks.length) mostMaps then
     .ok (.list ((product (ks.map fun k => vs.map (pairOf k ·))).map V.list))
   else bad "set budget"
 
@@ -474,7 +479,8 @@ def matches_ : Nat → Pat → V → List V → Option (List V)
       | _ => none
     | .or ps => ps.findSome? fun p => matches_ n p v env
 
-def patDepth : Nat := 32
+/-- More than any pattern that the reader takes (`depth`). A deeper one would match nothing here. -/
+def patDepth : Nat := 12032
 
 /-! ## Stored and ranged values -/
 
@@ -517,7 +523,7 @@ def within (defs : Defs) : Nat → Ty → V → Res Bool
   | _ + 1, .char, .int _ | _ + 1, .float _, .int _ | _ + 1, .text, .list _ => .ok true
   | _ + 1, _, _ => bad "value shape"
 
-def typeDepth : Nat := 32
+def typeDepth : Nat := 12032
 
 /-! ## Evaluation -/
 
@@ -702,9 +708,23 @@ def interp (p : Prog) : Nat → Interp
   | 0 => ⟨fun _ _ => .gap .fuel, fun _ _ => .gap .fuel⟩
   | n + 1 => ⟨evalStep p (interp p n), runStep p (interp p n)⟩
 
+/-- `interp` for compiled code, which would build every level of the fuel before the first step. -/
+def interpLazy (p : Prog) : Nat → Interp
+  | 0 => ⟨fun _ _ => .gap .fuel, fun _ _ => .gap .fuel⟩
+  | n + 1 => ⟨fun env e => evalStep p (interpLazy p n) env e, fun env a => runStep p (interpLazy p n) env a⟩
+
+@[csimp] theorem interp_lazy : @interp = @interpLazy := by
+  funext p n
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [interp, interpLazy, ih]
+
 def eval (p : Prog) (n : Nat) : List V → Core → Res V := (interp p n).ev
 def run (p : Prog) (n : Nat) : List V → Act → Run := (interp p n).rn
 
-def budget : Nat := 1024
+/-- Fuel for one evaluation, `2 ^ 40`. It is there for the recursion to end, and it bounds no claim: the engine refuses a
+recursion of more than 100,000 calls (`MAX_DEPTH` in `spock_engine/src/vm.rs`), and this leaves more than ten million steps
+for each of them. The kernel unfolds a step only when it takes it. What it can do within a run's time and memory is far less. -/
+def budget : Nat := 1099511627776
 
 end F0.V11

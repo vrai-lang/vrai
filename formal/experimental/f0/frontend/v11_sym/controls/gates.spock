@@ -34,9 +34,9 @@ impl State {
         next.x != 4
     }
 
-    // 2^13 subsets, past the budget of 4096, so this has a gap on every step.
+    // 2^55 subsets, more than the engine goes over, so this has a gap on every step.
     fn wide(self, next: State) -> Bool {
-        (0..13).subsets().len() > next.x
+        (0..55).subsets().len() > next.x
     }
 }
 

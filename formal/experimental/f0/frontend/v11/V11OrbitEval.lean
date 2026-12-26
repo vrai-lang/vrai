@@ -561,7 +561,8 @@ def runStepO (G : Group) (p : Prog) (I : InterpO) (env : List SV) : Act → RunO
 
 def interpO (G : Group) (p : Prog) : Nat → InterpO
   | 0 => ⟨fun _ _ => .gap .fuel, fun _ _ => .gap .fuel, fun _ _ => .gap .fuel⟩
-  | n + 1 =>
-    ⟨evalStepO G p (interpO G p n), bagStepO G p (interpO G p n), runStepO G p (interpO G p n)⟩
+  -- Written out, so that compiled code makes a level only when it gets there.
+  | n + 1 => ⟨fun env e => evalStepO G p (interpO G p n) env e, fun env e => bagStepO G p (interpO G p n) env e,
+      fun env a => runStepO G p (interpO G p n) env a⟩
 
 end F0.V11

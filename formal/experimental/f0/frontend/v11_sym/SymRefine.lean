@@ -452,11 +452,11 @@ def movedGoal (T : Tables) (r : Refined) (p : Image) (x : Ctx) (s : Sv) (t : Cas
 
 theorem imageOf_env {r : Refined} {v} : r.imageOf v = eval r.table budget [v] (.call r.map [.var 0]) := by
   unfold Refined.imageOf
-  rw [show budget = 1022 + 2 from rfl, call_lit]
+  rw [show budget = budget - 2 + 2 from rfl, call_lit]
 
 theorem after_env {r : Refined} {a} : r.after a = (run r.table budget [a] (.call r.next [.var 0])).whole := by
   unfold Refined.after
-  rw [show budget = 1022 + 2 from rfl]
+  rw [show budget = budget - 2 + 2 from rfl]
   rfl
 
 theorem images_sound {T : Tables} {r : Refined} {x : Ctx} {s t d y a b ρ} (v : x.Valid T ρ)
@@ -641,7 +641,7 @@ theorem MapCheck.looks {c : Context} {h : Hint} {i} {r : Refined} {t v} (ok : Ma
   rw [← same] at admitted preds ⊢
   obtain ⟨ws, ran, each⟩ := filled_sound (seenGoal_sound ok.answers) (source_valid sat admitted preds) ok.seen
   have one : run c.base.prog budget [h.shape.inst ρ] (.ret (.var 0)) = .done [h.shape.inst ρ] false := by
-    rw [show budget = 1022 + 2 from rfl]
+    rw [show budget = budget - 2 + 2 from rfl]
     rfl
   cases one.symm.trans ran
   exact each _ List.mem_cons_self

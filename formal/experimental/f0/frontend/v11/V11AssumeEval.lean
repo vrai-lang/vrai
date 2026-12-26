@@ -1,17 +1,17 @@
 import V11Core
 
 /-!
-# Ranges and tables without a budget
+# Ranges and tables without a limit
 
-`V11Core.eval` lists every set that it meets, and one with more than `budgetSet` elements is a gap. That is so
-here too: nothing in `V11Core` changes. But a gap only says that the evaluator gave up, and what a range or
-`maps` means does not depend on how many elements it has. `evalU` says what they mean:
+`V11Core.eval` has a gap at more than `mostMaps` maps, which is where the engine stops. But a gap only says that the
+evaluator gave up, and what a range or `maps` means does not depend on how many elements it has. `evalU` says what
+they mean:
 
 - `a..b` and `a..=b` are the whole numbers between their ends, ascending (`mem_rangeAll`);
 - `maps(ks, vs)` is every table from `ks` to `vs`, in the order of `opMaps`.
 
-Everything else is `evalStep` as it stands, with its fuel and its other gaps. A set of subsets past the budget is
-still a gap.
+Everything else is `evalStep` as it stands, with its fuel and its other gaps. The subsets of a set
+past `mostSubsetsOf` are still a gap.
 
 **`evalU_eval`: wherever `eval` has a value or a fault, `evalU` has the same one.** So `evalU` can only fill gaps, and
 it can make no false assumption true and no fault a value.
@@ -45,6 +45,17 @@ def evalStepU (p : Prog) (I : Interp) (env : List V) : Core → Res V
 def interpU (p : Prog) : Nat → Interp
   | 0 => ⟨fun _ _ => .gap .fuel, fun _ _ => .gap .fuel⟩
   | n + 1 => ⟨evalStepU p (interpU p n), runStep p (interpU p n)⟩
+
+/-- `interpU` for compiled code, as `interpLazy`. -/
+def interpULazy (p : Prog) : Nat → Interp
+  | 0 => ⟨fun _ _ => .gap .fuel, fun _ _ => .gap .fuel⟩
+  | n + 1 => ⟨fun env e => evalStepU p (interpULazy p n) env e, fun env a => runStep p (interpULazy p n) env a⟩
+
+@[csimp] theorem interpU_lazy : @interpU = @interpULazy := by
+  funext p n
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [interpU, interpULazy, ih]
 
 def evalU (p : Prog) (n : Nat) : List V → Core → Res V := (interpU p n).ev
 
@@ -86,12 +97,7 @@ theorem apply_under {o vs} : Under (apply o vs) (applyU o vs) := by
     simp only [apply, applyU]
     unfold opInts
     split
-    · unfold rangeSet
-      dsimp only
-      generalize Nat.ble _ budgetSet = small
-      cases small
-      · exact .gap
-      · exact .rfl
+    · exact .rfl
     · exact .rfl
   | maps =>
     simp only [apply, applyU]
