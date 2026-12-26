@@ -192,10 +192,12 @@ jobs:
           overwrite: true
           retention-days: 5
 
+  # A skipped schedule or supersede ancestor would fail the implicit success()
+  # of every matrix. Require a successful build explicitly.
   # The certificate and Data of each heavy target.
   prepare:
     needs: [build]
-    if: needs.build.outputs.split != '[]'
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.split != '[]'"
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -224,7 +226,7 @@ jobs:
   # One job for each target that is proved whole and for each control suite.
   prove:
     needs: [build]
-    if: needs.build.outputs.proofs != '[]'
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.proofs != '[]'"
     name: prove (${{ matrix.id }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -281,7 +283,7 @@ jobs:
   # none. It passes if every request has a line in records.tsv, and says there which records hold.
   record:
     needs: [build]
-    if: needs.build.outputs.records != '[]'
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.records != '[]'"
     name: record (${{ matrix.id }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350

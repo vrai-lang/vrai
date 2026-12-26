@@ -27,6 +27,12 @@ class F0Workflows(unittest.TestCase):
         smoke = self.files[".github/workflows/f0-smoke.yml"]
         self.assertEqual(smoke.get("on", smoke.get("true"))["push"]["branches"], ["main"])
 
+    def test_skipped_coordination_does_not_skip_requested_matrices(self):
+        # A skipped ancestor makes the implicit success() false even if build passed.
+        for name in ("record", "prove", "prepare", "pieces", "assemble", "summary"):
+            condition = self.proofs["jobs"][name]["if"]
+            self.assertIn("!cancelled() && needs.build.result == 'success'", condition, name)
+
     def test_cli_exercise_slots(self):
         cli = self.files[".github/workflows/f0-cli.yml"]["jobs"]
         self.assertEqual(cli["exercise"]["strategy"]["max-parallel"], 20)
