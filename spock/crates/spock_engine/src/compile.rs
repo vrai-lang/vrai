@@ -2194,6 +2194,12 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
 
     /// The `Fresh` list of the maps with a slot per key in the fields of the layout `ids`.
     fn held(&mut self, ids: &[u32]) -> u32 {
+        let maps = self.slotted_maps(ids);
+        self.hold(maps)
+    }
+
+    /// The maps with a slot per key in the fields of the layout `ids`, in order.
+    fn slotted_maps(&self, ids: &[u32]) -> Vec<u32> {
         let layout = &self.code.layout;
         let mut maps = Vec::new();
         let mut todo = ids.to_vec();
@@ -2205,10 +2211,15 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
                 (None, None) => {}
             }
         }
+        maps.sort_unstable();
+        maps
+    }
+
+    /// The `Fresh` list of `maps`.
+    fn hold(&mut self, maps: Vec<u32>) -> u32 {
         if maps.is_empty() {
             return NO_FIELDS;
         }
-        maps.sort_unstable();
         self.code.held.push(maps);
         self.code.held.len() as u32 - 1
     }
@@ -2409,7 +2420,10 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
     fn finish_field(&mut self, i: usize, fields: &mut [Write], copied: &mut Vec<u32>) {
         let f = self.code.layout.fields[i];
         match fields[i] {
-            Write::Copy => copied.extend(f.slot..f.slot + f.width),
+            Write::Copy => {
+                copied.extend(f.slot..f.slot + f.width);
+                self.release_placed(i as u32);
+            }
             Write::Reg(src) => self.store_field(i as u32, src),
             Write::MapAt { keys, vals, idx } => {
                 self.emit(Inst::StoreMapAt { field: i as u32, keys, vals, idx });
@@ -2423,6 +2437,22 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             }
         }
         fields[i] = Write::Done;
+    }
+
+    /// Field `i` is copied from the current state, slot by slot: a map of it that a handler
+    /// placed there holds whole, outside its slots, is not the copy's. Every read of the
+    /// handler comes before.
+    fn release_placed(&mut self, i: u32) {
+        if self.copy_from != Src::Cur || !self.overlaps_placed(i) {
+            return;
+        }
+        let placed = self.slotted_maps(&self.placed);
+        let mut stale = self.slotted_maps(&[i]);
+        stale.retain(|map| placed.contains(map));
+        let fields = self.hold(stale);
+        if fields != NO_FIELDS {
+            self.emit(Inst::Fresh { fields, keep: false });
+        }
     }
 
     /// Writes the value in `src` into field `i` of the layout in the next state.
@@ -5862,6 +5892,37 @@ mod tests {
             );
             assert_eq!(report.distinct, 3);
         }
+    }
+
+    #[test]
+    fn a_dropped_placed_struct_leaves_no_map_whole() {
+        use crate::{Options, Outcome, check_on};
+
+        const SOURCE: &str = include_str!("../tests/fixtures/placed_overflow.spock");
+        let options = Options { workers: 1, coi: false, por: false, ..Options::default() };
+        let mut wrong = Vec::new();
+        for backend in [Backend::Vm, Backend::MachineCode] {
+            for model in [
+                "dropped", "guarded", "consumed", "pair", "choice", "part", "child", "sibling",
+                "parent",
+            ] {
+                let program = spock_types::load("test.spock", SOURCE, Some(model)).unwrap();
+                let report = check_on(&program, &options, backend);
+                if (&report.outcome, report.distinct) != (&Outcome::Ok, 2) {
+                    wrong.push(format!("{model} {backend:?}"));
+                }
+            }
+            // A stored handler still takes its key along.
+            for model in ["kept", "kept_part"] {
+                let program = spock_types::load("test.spock", SOURCE, Some(model)).unwrap();
+                let report = check_on(&program, &options, backend);
+                if !matches!(&report.outcome, Outcome::InvariantViolated { name, .. } if name == "State.clock: Counter")
+                {
+                    wrong.push(format!("{model} {backend:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     #[test]

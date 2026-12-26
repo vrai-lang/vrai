@@ -310,7 +310,9 @@ those slots surviving an earlier arm's emission, even when only the later arm
 reads the value. Renames and the handler half of a pair follow the original
 binding. Other struct projections are saved when bound. Within one yield, reads
 of the old receiver (including a pair's result and map reads in later fields)
-must finish before writes to overlapping slots.
+must finish before writes to overlapping slots. A map with a key outside its slots
+is held whole beside them. A step that copies the field from the current state
+discards that map along with the rest of the placed value.
 
 The commit rule's run-time half (rev 9, "each covering what the other cannot"): the engine
 counts the states an operation's continuation yields, per result the operation gives, and
