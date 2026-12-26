@@ -19,5 +19,13 @@ def main (args : List String) : IO Unit := do
   if accepts [a, b, a] || accepts [.con 1 [.int 0, .int 2]] || accepts [.con 0 [.int 0]] ||
       accepts [.con 0 [.int 0, .int 4]] || accepts [.con 0 [.bool true, .int 1]] then
     throw (.userError "an overlong sequence or invalid row fit")
-  if let .ok _ := (skeleton env 2 1 2 0 t (.list []) "s").run {} then
-    throw (.userError "a field exceeded the cell cap")
+  let (wide, cells) ← IO.ofExcept ((skeleton env 2 1 2 0 t (.list []) "s").run {})
+  let fitsRows := fun xs => fits wide cells (.list xs)
+  unless fitsRows [] && fitsRows [a] && fitsRows [b, a] do
+    throw (.userError "a range wider than the cell cap lost an endpoint or an empty slot")
+  if fitsRows [.con 0 [.int 0, .int 0]] || fitsRows [.con 0 [.int 0, .int 4]] ||
+      fitsRows [a, b, a] then
+    throw (.userError "a wide range allowed an invalid sequence")
+  let unlisted := Ty.seq (.tuple [.int, .opt .bool])
+  if let .ok _ := (skeleton env 2 1 2 0 unlisted (.list []) "s").run {} then
+    throw (.userError "a nonnumeric field exceeded the cell cap")
