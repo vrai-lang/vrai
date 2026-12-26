@@ -920,6 +920,100 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     pure (mkOp (.float w o) (← (ts.zip args).mapM fun (t, e) => r.check ls t e), .float w)
   | _, _ => no "call" s
 
+/-! ### Methods of `Option` and `Result`
+
+Each is a match on the receiver, which is read once and first. That is how Rust lowers them (`hofs.rs`). -/
+
+/-- The callback of a library method, applied to a payload of type `u` that is local 0. It is `fn(p) { .. }`, whose
+parameter is bound as a `let` binds, or the name of a function. Any other value of a function type is refused. -/
+def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty) (f : Expr) : M (Core × Ty) := do
+  let s := SourceSem.exprSpan f
+  let finish := fun (want : Option Ty) (c : Core) (t : Ty) => match want with
+    | some w => do pure (← coerce w t c s, w)
+    | none => pure (c, t)
+  let written := fun (p : Pattern) (t ret : Option TypeExpr) (body : Expr) => do
+    -- No source can write the empty name of the payload.
+    let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
+    let own ← ret.mapM (typeOf env depth)
+    let (c, t) ← r.inf (("", u) :: ls) (own.or want) (.mk (.block (.mk [.let_ p t payload s] body s)) s)
+    let (c, t) ← finish own c t
+    finish want c t
+  let named_ := fun (owner x : String) => do
+    let some (i, f) := callable env.funcs owner x | no "callback" s
+    unless f.selfParam.isNone && f.typeParams.isEmpty && !f.isSpec do no "callback" s
+    let [.mk _ t _] := f.params | no "argument count" s
+    let arg ← coerce (← typeOf { env with owner } depth t) u (.var 0) s
+    finish want (.call i [arg]) (← result env owner f)
+  match f with
+  | .mk (.closure [.mk x t a] body) _ => written (.mk (.path ⟨[x], a⟩) a) (some t) none body
+  | .mk (.lambda .fn [.mk p t _] ret body) _ => written p t ret body
+  | .mk (.path p) _ => match p.segments.map (·.text) with
+    | [x] => do
+      if ls.any (·.1 == x) then no "callback" s
+      named_ "" x
+    | [t, x] => do
+      let some (owner, _) := (named env t).bind (nth env.decls) | no "callback" s
+      named_ owner x
+    | _ => no "callback" s
+  | _ => no "callback" s
+
+/-- Evaluating it gives a value and never a fault. So nobody can tell whether it was evaluated. -/
+def faultless : Nat → Core → Bool
+  | 0, _ => false
+  | n + 1, c => match c with
+    | .lit _ | .var _ => true
+    | .op (.proj _) [c] => faultless n c
+    | .con _ cs => cs.all (faultless n)
+    | _ => false
+
+/-- `c` is the receiver, of type `t`. In `unwrap_or(d)` Rust evaluates `d` only if it is needed, and no document
+says so. The two orders differ only if `d` can fault, and such a default is refused. -/
+def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (name : String) (args : List Expr)
+    (s : Span) : M (Core × Ty) := do
+  let decided := fun (t : Ty) => !anyIn (fun | .never => true | _ => false) depth t
+  unless decided t do no "a type that nothing decides" s
+  let cases := fun (first second : Pat × Core) (u : Ty) => do
+    unless decided u do no "a type that nothing decides" s
+    pure (Core.match_ c [(first.1, none, first.2), (second.1, none, second.2)], u)
+  let default_ := fun (u : Ty) (d : Expr) => do
+    let d ← r.check ls u d
+    unless faultless depth d do no "a default that can fault" s
+    pure d
+  let nothing := Core.lit (.con 0 [])
+  let none_ := Pat.con 0 []
+  let some_ := Pat.con 1 [.bind]
+  let ok := Pat.con 0 [.bind]
+  let error := Pat.con 1 [.bind]
+  let truth := fun (b : Bool) => Core.lit (.bool b)
+  let same := fun (i : Nat) => Core.con i [.var 0]
+  match t, name, args with
+  | .opt _, "is_none", [] => cases (none_, truth true) (some_, truth false) .bool
+  | .opt _, "is_some", [] => cases (none_, truth false) (some_, truth true) .bool
+  | .opt u, "unwrap_or", [d] => cases (none_, ← default_ u d) (some_, .var 0) u
+  | .opt u, "map", [f] => do
+    let (y, v) ← r.callback env ls u none f
+    cases (none_, nothing) (some_, .con 1 [y]) (.opt v)
+  | .opt u, "and_then", [f] => do
+    let (y, .opt v) ← r.callback env ls u none f | no "the result of a callback" s
+    cases (none_, nothing) (some_, y) (.opt v)
+  | .opt u, "filter", [f] => do
+    let (y, _) ← r.callback env ls u (some .bool) f
+    cases (none_, nothing) (some_, .ite y (same 1) nothing) t
+  | .res _ _, "is_ok", [] => cases (ok, truth true) (error, truth false) .bool
+  | .res _ _, "is_err", [] => cases (ok, truth false) (error, truth true) .bool
+  | .res u _, "unwrap_or", [d] => cases (ok, .var 0) (.con 1 [.wild], ← default_ u d) u
+  | .res u e, "map", [f] => do
+    let (y, v) ← r.callback env ls u none f
+    cases (ok, .con 0 [y]) (error, same 1) (.res v e)
+  | .res u e, "map_err", [f] => do
+    let (y, v) ← r.callback env ls e none f
+    cases (ok, same 0) (error, .con 1 [y]) (.res u v)
+  | .res u e, "and_then", [f] => do
+    let (y, .res v e') ← r.callback env ls u none f | no "the result of a callback" s
+    unless sameTy depth e e' do no "the error type of a callback" s
+    cases (ok, y) (error, same 1) (.res v e)
+  | _, _, _ => no "method" s
+
 def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
   let (c, t) ← r.inf ls none recv
@@ -930,6 +1024,7 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     let some (i, f) := callable env.funcs owner name | no "method" s
     unless f.selfParam.isSome do no "method receiver" s
     pure (.call i (c :: (← r.arguments env owner ls f args s)), ← result env owner f)
+  | .opt _, name, _ | .res _ _, name, _ => r.payloadMethod env ls c t name args s
   | .set _, "len", [] | .seq _, "len", [] | .map _ _, "len", [] => one .len .int
   | .set _, "is_empty", [] | .seq _, "is_empty", [] | .map _ _, "is_empty", [] => one .isEmpty .bool
   | .text, "len", [] => one .len .int
