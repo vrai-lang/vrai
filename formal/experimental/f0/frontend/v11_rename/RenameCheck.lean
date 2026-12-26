@@ -1,3 +1,4 @@
+import RenameSubset
 import RenameMap
 import RenameTable
 import RenameGuard
@@ -41,6 +42,8 @@ def special (n : Nat) : (o : Op) → (ss : List Shape) → Choices (Operator n o
   | .isEmpty, [.set _] => [⟨.plain, empty⟩]
   | .mem, [s, .set t] =>
     if e : s.same t then [⟨.plain, by cases same_shape e; exact member⟩] else []
+  | .subset, [.set s, .set t] =>
+    if e : s.same t then [⟨.plain, by cases same_shape e; exact subset⟩] else []
   | .diff, [.set s, .set t] =>
     if e : s.same t then [⟨.set s, by cases same_shape e; exact difference⟩] else []
   | .union, [.set s, .set t] =>

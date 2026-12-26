@@ -94,3 +94,6 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
 * `just pattern-controls` takes those same arguments and exercises
   tuple binding and a two-arm action match. A distinguished column in
   the second arm must change the transition graph.
+* `just subset-controls` uses the same arguments and checks a subset
+  guard on a set that can change order under renaming. Naming a slot on
+  either side must fail, with a kernel counterexample for each mutation.

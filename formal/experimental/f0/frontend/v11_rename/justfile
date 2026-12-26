@@ -22,3 +22,6 @@ guard-controls build out lean dump spock: (build build lean)
 
 pattern-controls build out lean dump spock: (build build lean)
     python3 -B controls_patterns.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
+
+subset-controls build out lean dump spock: (build build lean)
+    python3 -B controls_subsets.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
