@@ -4,6 +4,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -114,6 +115,16 @@ class F0Workflows(unittest.TestCase):
                                 ([dict(filename="spock/crates/spock_types/Cargo.toml")], True)]:
             with patch("f0_runs.api", side_effect=[runs, dict(status="ahead", files=files)]):
                 self.assertEqual(f0_runs.scheduled(3, "now"), expected)
+
+    def test_schedule_follows_every_crate_of_the_engine(self):
+        # The reader controls run `spock check --json` and `spock trace`, so any crate in the program can change what they see.
+        crates = Path("spock/crates")
+        linked = tomllib.loads((crates / "spock/Cargo.toml").read_text())["dependencies"]
+        names = {"spock", *(name for name in linked if (crates / name).is_dir())}
+        self.assertLessEqual({"spock", "spock_check", "spock_engine", "spock_report", "spock_trace"}, names)
+        for name in sorted(names):
+            with self.subTest(crate=name):
+                self.assertTrue(f0_runs.relevant(f"spock/crates/{name}/src/lib.rs"))
 
     def test_input_keys_follow_sources_recipes_and_embedded_commit(self):
         script = self.files[".github/actions/f0-build/action.yml"]["runs"]["steps"][0]["run"]
