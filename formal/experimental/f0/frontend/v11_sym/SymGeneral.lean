@@ -38,8 +38,8 @@ structure Place where
   chosen : Bool := false
   /-- This follows the starts, those of a refinement as well. -/
   opening : Bool := false
-  /-- Only for what is proved of a start: does a case leave no more than a few starts? -/
-  reason : Option (Cube → Bool) := none
+  /-- This is about what is proved of a start, and not about how the source picks it. -/
+  reason : Bool := false
   /-- The cases on the way here, by number, each with what takes it back. -/
   asked : List (Nat × Move × (Cube → Cube)) := []
   /-- How many values each number of the arbitrary state has before any case. -/
@@ -221,31 +221,6 @@ def settledBy (T : Tables) (hyps : List Hyp) (c : Cube) : Walk Cube := do
 def leaf : Walk Unit := do
   modify fun t => { t with leaves := t.leaves + 1 }
 
-/-- No more than a few states are left of this one. -/
-def few (c : Cube) (s : Sv) : Bool :=
-  let spans := spansOf c
-  decide (((openCells c s).foldl (fun n i => min (n * sizeOf_ c spans small i) (small + 1)) 1) ≤ small)
-
-/-- The proof that something holds of the start `s`. Its cases are not those of the starts, and `goesThrough` judges them. -/
-def proving {α} (s : Sv) (go : Walk α) : Walk α := withReader (fun p => { p with reason := some (few · s) }) go
-
-/-- What is proved of a start may look at a flag both ways if it asks for the flag. It goes through the starts if it takes
-a number, or a cell with more than two values, value by value, or if a case that it does not ask for leaves only a few. -/
-def goesThrough (x : Ctx) (m : Move) (met : Bool) (ys : List Ctx) : Walk Unit := do
-  let p ← here
-  let some few := p.reason | return
-  if let .split i := m then
-    let before := p.asked.foldl (fun c (_, _, undo) => undo c) x.cube
-    let j := about before i
-    let many := match nth before.doms j with
-      | some (.fin vs) => vs.length > 2 || vs.any (· matches .int _)
-      | _ => true
-    if many then note s!"what is proved of a start goes through the values of cell {j}"
-  let own := match m with
-    | .split _ | .ask _ => !met
-    | _ => false
-  if own && ys.any (few ·.cube) then note "what is proved of a start does not ask for a case that leaves only a few starts"
-
 /-- A form without its constant and its scale, and where the question cuts it: into the numbers up to there and the rest. -/
 def cutOf (a : Atom) : Option (String × Int) :=
   let ts := (a.ts.foldl (init := ([] : List (Nat × Int))) fun ts (b, i) =>
@@ -259,6 +234,26 @@ def cutOf (a : Atom) : Option (String × Int) :=
     some (toString (ts.map fun (i, c) => (i, if up then c / g else -c / g)),
       if up then (-a.k).fdiv g else -((-a.k).fdiv g) - 1)
 
+/-- The proof that something holds of a start. `goesThrough` judges its cases. -/
+def proving {α} (go : Walk α) : Walk α := withReader (fun p => { p with reason := true }) go
+
+/-- What is proved of a start goes through the starts if it takes a number, or a cell with more than two values, value by
+value. It may look at a flag both ways if the rule that it proves asks for the flag there. `met` says whether it does. Only the
+source may ask where a number is, while it picks the start, and then `asks` is true. No other case is allowed. -/
+def goesThrough (asks : Bool) (x : Ctx) (m : Move) (met : Bool) : Walk Unit := do
+  let p ← here
+  match m with
+  | .split i =>
+    let before := p.asked.foldl (fun c (_, _, undo) => undo c) x.cube
+    let j := about before i
+    let many := match nth before.doms j with
+      | some (.fin vs) => vs.length > 2 || vs.any (· matches .int _)
+      | _ => true
+    if many then note s!"what is proved of a start goes through the values of cell {j}"
+    if !met then note "what is proved of a start splits a cell that it does not ask for"
+  | .ask _ => if !asks then note "a start is cut where a number is, and the source does not ask for that there"
+  | _ => return
+
 /-- The cut is at the limit of a number of 64 bits. Every sum asks there whether it overflows. -/
 def atLimit (z : Int) : Bool := z == 2 ^ 63 - 1 || z == -2 ^ 63 - 1
 
@@ -271,7 +266,8 @@ def ended (x : Ctx) : Walk Unit := do
   if empty c spans then return
   let { played, guarded, .. } ← get
   let cuts := p.asked.filterMap fun (id, m, _) => match m with
-    | .ask a => if played.contains id then none else ((cutOf a).filter fun (_, z) => !atLimit z).map (id, ·)
+    -- At a start those of the source count as well. A chain of them can take a number value by value.
+    | .ask a => if played.contains id && !p.opening then none else ((cutOf a).filter fun (_, z) => !atLimit z).map (id, ·)
     | _ => none
   modify fun t => { t with open_ := t.open_ + 1, cuts := cuts.filter (!t.cuts.contains ·) ++ t.cuts }
   -- What a step or a start picks is a number like any other.
@@ -332,7 +328,7 @@ def cases {α} (x : Ctx) (m : Move) (want : Option Want) (source : Bool) (kids :
   if ys.length != kids.length then lost "another number of cases"
   -- No state gets into a branch that contradicts itself.
   if ys.isEmpty then return ← leaf
-  goesThrough x m met ys
+  if p.reason then goesThrough false x m met
   let id := (← get).fresh
   match met, undo with
   | false, some undo => modify fun t => { t with fresh := id + 1, owed := ⟨id, undo⟩ :: t.owed }
@@ -515,9 +511,6 @@ def wants (T : Tables) (c : Cube) (n : Nat) (env : List Sv) (a : Act) : Option W
     | r => wantOf r
   | _ => none
 
-/-- The kind has only one element. -/
-def _root_.F0.V11.Sym.Fam.single (f : Fam) : Bool := (openCells f.cube f.term).isEmpty
-
 /-- The elements of the kind are integers. -/
 def _root_.F0.V11.Sym.Fam.number (f : Fam) : Bool := match f.term with
   | .val (.int _) | .lin .. => true
@@ -541,7 +534,13 @@ partial def action (goal : Ctx → Sv → δ → Walk Unit) (fills : Fill δ) (x
   let T := p.T
   let go := action goal fills
   match t with
-  | .move m kids => cases x m (wants T x.cube n env a) true kids fun y t => go y s n env a t
+  | .move m kids =>
+    let want := wants T x.cube n env a
+    -- The source may ask where a number is while it picks the start. `Tally.cuts` counts that as well.
+    if p.opening then
+      let met := meets x.cube m want
+      goesThrough met x m met
+    cases x m want true kids fun y t => go y s n env a t
   | .hole i => match fills with
     | .none => lost "a hole"
     | .parts ts => match nth ts i with
@@ -565,11 +564,10 @@ partial def action (goal : Ctx → Sv → δ → Walk Unit) (fills : Fill δ) (x
       | (k, env', b) :: s => go x s k (v :: env') b t
     | .require e b => match t with
       | .guard g kid =>
-        -- The state is not there yet, so this is about all that the start has picked so far.
-        let picked := Sv.list ((List.range x.cube.doms.length).map .cell)
+        let y := x.assume ⟨.model, m, env, e, true⟩
         let proof := inner (total .model x m env e g)
-        if p.opening then proving picked proof else proof
-        go (x.assume ⟨.model, m, env, e, true⟩) s m env b kid
+        if p.opening then proving proof else proof
+        go y s m env b kid
       | t =>
         seek true x.cube (truth e) (guard := true)
         match truth e x.cube with
@@ -604,16 +602,17 @@ partial def action (goal : Ctx → Sv → δ → Walk Unit) (fills : Fill δ) (x
       | .cover kids =>
         let some k := cover (T .model) deep x.cube [] m env d | lost "a domain"
         if k.fams.length != kids.length then lost "another number of kinds"
-        -- Kinds that are one value each are elements that are tried one by one, as in `any`.
-        let ones := k.fams.filter Fam.single
-        if ones.length > 2 && ones.any Fam.number then note "the numbers that the source picks from are tried one by one"
+        -- The kinds are tried one by one, as the elements in `any`, whether they have one value each or a few.
+        if k.fams.length > 2 && k.fams.any Fam.number then note "the numbers that the source picks from are tried one by one"
+        if p.opening && k.fams.length > 1 then note "the kinds of element that a start picks from are tried one by one"
         for (f, t) in k.fams.zip kids do
-          branch_ (wide (ones.length > 1 && f.single) (go ⟨f.cube, []⟩ s m (f.term :: env) b t))
+          branch_ (wide (k.fams.length > 1) (go ⟨f.cube, []⟩ s m (f.term :: env) b t))
       | .any kids =>
         seek true x.cube (fun c => sElements c (ev d c)) (guard := true)
         let .ok ss := sElements x.cube (ev d x.cube) | lost "a domain"
         if ss.length != kids.length then lost "another number of elements"
         if ss.length > 2 && ss.any (· matches .val (.int _)) then note "the numbers that the source picks from are tried one by one"
+        if p.opening && ss.length > 1 then note "the values that a start picks from are tried one by one"
         for (e, t) in ss.zip kids do branch_ (wide (ss.length > 1) (go x s m (e :: env) b t))
       | _ => lost "no domain"
     | .arms as => match t with
@@ -778,7 +777,8 @@ def Place.arbitrary (p : Place) (hyps : List Hyp := []) : IO Place := do
 
 /-- One frame. It has cells of its own, unless its pattern is the skeleton. Then it is held against the open cells of the
 skeleton and their widths there, whatever its own cube says of them. A frame may leave out what bounds a number. -/
-def deciding (T : Tables) (h : Hint) (skeleton : Place) (f : Frame) (what : String) : IO (Tally × Bool × Place) := do
+def deciding (T : Tables) (h : Hint) (skeleton : Place) (f : Frame) (what : String) (start : Bool := false) :
+    IO (Tally × Bool × Place) := do
   let src := ofSource f.table
   let ev := fun (c : Cube) => match sev (T f.table) c budget [f.pat] (.call f.f [.var 0]) with
     | .ok s => if (s.known c).isSome then .ok () else (.need .stuck : Sx Unit)
@@ -790,6 +790,8 @@ def deciding (T : Tables) (h : Hint) (skeleton : Place) (f : Frame) (what : Stri
   let same := names.equal f.pat h.shape
   let place ← if same then pure { skeleton with frames := [], root := f.cube, what }
     else ({ T, root := f.cube, cells := openCells f.cube f.pat, what } : Place).arbitrary
+  -- A frame of the starts is a part of what is proved of them.
+  let place := if start then { place with opening := true, reason := true } else place
   let ((), t) ← ((tree ⟨f.cube, []⟩ ev src f.tree fun y _ => do seek src y.cube ev; ended y).run place).run {}
   return (t, same, place)
 
@@ -798,11 +800,16 @@ def skeletonOf (c : Context) (h : Hint) (frames : List Frame) : IO Place :=
   ({ T := tables c.base.prog h, frames, root := h.room, cells := openCells h.room h.shape, what := "the skeleton" }
     : Place).arbitrary (source c h).hyps
 
+/-- No more than a few states are left of this one. -/
+def few (c : Cube) (s : Sv) : Bool :=
+  let spans := spansOf c
+  decide (((openCells c s).foldl (fun n i => min (n * sizeOf_ c spans small i) (small + 1)) 1) ≤ small)
+
 def starting (c : Context) (h : Hint) (i : Nat) (cert : Cert Landing) (subs : Subs Landing) : Walk Unit := do
-  action (fun x s t => tree x (fun _ => (.ok () : Sx Unit)) true t fun y l => do
-      proving s (landing c h none y s l)
+  action (fun x s t => proving (tree x (fun _ => (.ok () : Sx Unit)) true t fun y l => do
+      landing c h none y s l
       let _ ← boundsOf y.cube
-      if (← here).chosen && few y.cube s then modify fun t => { t with starts := t.starts + 1 })
+      if (← here).chosen && few y.cube s then modify fun t => { t with starts := t.starts + 1 }))
     (.groups subs) nothing [] budget [] (.call i []) cert
 
 def stepping (c : Context) (h : Hint) (t : StepCert) : Walk Unit := do
@@ -923,15 +930,15 @@ def seeing (c : Context) (h : Hint) (r : Refined) (t : MapCert) : Walk Unit :=
     (.groups t.seenSubs) (source c h) [] budget [h.shape] (.ret (.var 0)) t.seen
 
 def opening (i : Nat) (r : Refined) (t : MapCert) : Walk Unit :=
-  action (fun x s t' => tree x free true t' fun x d => do
-      let (y, a, _) ← proving s (imaged r x s s d.two)
+  action (fun x s t' => proving (tree x free true t' fun x d => do
+      let (y, a, _) ← imaged r x s s d.two
       look false y.cube fun c => lands_ c d.cells t.image.cube t.image.shape a
-      proving s (inner (tree y free true d.path fun z ps => do
+      inner (tree y free true d.path fun z ps => do
         look true z.cube fun c => reaches r { z with cube := c } [] (.call r.init []) ps a
-        ended z))
+        ended z)
       let _ ← boundsOf y.cube
       if (← here).chosen && few y.cube s then modify fun t => { t with starts := t.starts + 1 }
-      ended y)
+      ended y))
     (.groups t.openedSubs) nothing [] budget [] (.call i []) t.opened
 
 def moving (c : Context) (h : Hint) (r : Refined) (t : MapCert) : Walk Unit :=
@@ -984,7 +991,7 @@ def Tally.sliced (t : Tally) : Nat :=
 
 def Report.add (r : Report) (name : String) (t : Tally) : Report :=
   { r with
-    reasons := r.reasons ++ (if t.sliced > places then t.reasons.push s!"{name}: a form is cut at {t.sliced} places that the source does not ask for"
+    reasons := r.reasons ++ (if t.sliced > places then t.reasons.push s!"{name}: a form is cut at {t.sliced} places"
       else t.reasons).filter (!r.reasons.contains ·)
     leaves := r.leaves.push (name, t.leaves)
     starts := r.starts + t.starts
@@ -1029,6 +1036,13 @@ def enumerates (root : Cube) (slice : List Nat) (r : Rest_) : List String :=
   (if !blocks.isEmpty then ["takes a number a few values at a time"] else []) ++
   (if slice.length == 1 && single.any parts then ["splits the one value that it depends on into its cases"] else [])
 
+/-- Whether a branch that fixes these cells goes through states. With one flag alone it may, or no flag could be split. -/
+def listsAll (root : Cube) (cells : List Nat) : Bool :=
+  let many := fun i => match nth root.doms i with
+    | some (.fin vs) => vs.length > 2
+    | _ => false
+  cells.length ≥ 2 || cells.any many
+
 /-- What the runs over the source state have in common: each cell that is split is one that the source reads, and no
 branch goes through the states of all that one duty depends on. -/
 def together (root : Cube) (duties : Option (List (Name_ × List Nat))) (cells : List Nat) (runs frames : List Tally)
@@ -1058,7 +1072,7 @@ def together (root : Cube) (duties : Option (List (Name_ × List Nat))) (cells :
   for t in runs ++ frames do
     for (_, rest, what) in t.shut.toList do
       for (whole, about) in [(whole, "the claim depends on"), (moved, "the steps depend on")] do
-        if whole.length ≥ 2 && whole.all fun i => rest.fixed &&& (1 <<< i) != 0 then
+        if listsAll root whole && whole.all fun i => rest.fixed &&& (1 <<< i) != 0 then
           r := r.say [s!"{what}: a branch fixes every cell that {about}"]
       -- A branch in the proof of one duty is held against that duty, and one that all share against each.
       let mine := match rest.duty with
@@ -1079,7 +1093,7 @@ def starting' (c : Context) (h : Hint) (i : Nat) (frames : List Frame) (cert : C
   let T := tables c.base.prog h
   let mut r := r
   for (f, i) in frames.zipIdx do
-    let (t, _, place) ← deciding T h (← skeletonOf c h []) f s!"{what} frame {i}"
+    let (t, _, place) ← deciding T h (← skeletonOf c h []) f s!"{what} frame {i}" (start := true)
     r := alone place t (r.add s!"{what} frame {i}" t)
   let t ← run { T, frames, what, opening := true } (starting c h i cert subs)
   r := r.add what t
