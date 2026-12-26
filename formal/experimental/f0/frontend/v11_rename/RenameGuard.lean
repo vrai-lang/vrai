@@ -2,35 +2,61 @@ import RenameAction
 import RenameMatch
 
 /-!
-# Constructor guards in actions
+# Matching actions
 
-The surface reader lowers `require let` to a partial match with one arm.
-A missed pattern disables the action on both sides. A hit binds related
-fields before the rest of the action runs.
+Whether a missed match disables the action or signals a gap comes
+from the actual action. Each constructor test succeeds on both sides
+or skips to the rest of the arms on both sides.
 -/
 
 namespace F0.V11.Rename
 
-theorem requireMatch {n p Γ s t ss pat b e} (x : Expr n p Γ e s)
-    (pattern : Pattern n s pat ss) (body : Action n p (ss.reverse ++ Γ) b t) :
-    Action n p Γ (.match_ true e [(pat, none, b)]) t := by
+abbrev Rows := List (Pat × Option Core × Act)
+
+def selected (p : Prog) (k : Nat) (part : Bool) (x : V) (xs : List V) (rows : Rows) :=
+  Run.after (select (eval p k) x xs rows) fun
+    | some (env, b) => run p k env b
+    | none => if part then .done [] false else .gap (.frame "match")
+
+def Arms (n : Nat) (p : Prog) (Γ : List Shape) (s : Shape) (rows : Rows) (t : Shape) : Prop :=
+  ∀ (k : Nat) (part : Bool) {σ x y xs ys us vs}, Permutation n σ → Pair n σ s x y → Args n σ Γ xs ys →
+    selected p k part x xs rows = .done us false → selected p k part y ys rows = .done vs false →
+    MatchList (Pair n σ t) us vs
+
+section
+variable {n : Nat} {p : Prog} {Γ ss : List Shape} {s t : Shape} {rows : Rows}
+
+theorem noArms : Arms n p Γ s [] t := by
+  intro k part σ x y xs ys us vs _ _ _ l r
+  cases part <;> cases l
+  cases r
+  constructor <;> simp
+
+theorem addArm {pat b} (a : Pattern n s pat ss) (body : Action n p (ss.reverse ++ Γ) b t)
+    (tail : Arms n p Γ s rows t) : Arms n p Γ s ((pat, none, b) :: rows) t := by
+  intro k part σ x y xs ys us vs i pair h l r
+  unfold selected at l r
+  rw [select, show patDepth = (patDepth - 2) + 2 from rfl] at l r
+  rcases a (patDepth - 2) pair h with ⟨m, z⟩ | ⟨_, _, m, z, bound⟩
+  · rw [m] at l
+    rw [z] at r
+    exact tail k part i pair h l r
+  · rw [m] at l
+    rw [z] at r
+    exact body k i bound l r
+
+theorem matchAction {e part} (x : Expr n p Γ e s) (arms : Arms n p Γ s rows t) :
+    Action n p Γ (.match_ part e rows) t := by
   rintro (_ | k) σ xs ys _ _ i h l r
   · cases l
-  · change rnMatch (interp p k) xs true e [(pat, none, b)] = _ at l
-    change rnMatch (interp p k) ys true e [(pat, none, b)] = _ at r
+  · change rnMatch (interp p k) xs part e rows = _ at l
+    change rnMatch (interp p k) ys part e rows = _ at r
     unfold rnMatch at l r
     obtain ⟨_, lu, l⟩ := after_ok l
     obtain ⟨_, rv, r⟩ := after_ok r
-    rw [select, show patDepth = (patDepth - 2) + 2 from rfl] at l r
-    rcases pattern (patDepth - 2) (x k i h lu rv) h with ⟨a, z⟩ | ⟨_, _, a, z, bound⟩
-    · rw [a] at l
-      rw [z] at r
-      cases l; cases r
-      constructor <;> simp
-    · rw [a] at l
-      rw [z] at r
-      exact body k i bound l r
+    exact arms k part i (x k i h lu rv) h l r
 
+end
 end F0.V11.Rename
 /-!
 # Unique constructor witnesses

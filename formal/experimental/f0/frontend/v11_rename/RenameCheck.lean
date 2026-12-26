@@ -154,6 +154,14 @@ def every {α : Type} {P : α → Prop} (f : (x : α) → Proof (P x)) :
   | x :: xs => (f x).bind fun h =>
     (every f xs).map fun t => ⟨List.forall_mem_cons.mpr ⟨h.down, t.down⟩⟩
 
+def checkRows {t : Shape} (action : (Γ : List Shape) → (b : Act) → Proof (Action n p Γ b t))
+    (Γ : List Shape) (s : Shape) : (rows : Rows) → Proof (Arms n p Γ s rows t)
+  | [] => some ⟨noArms⟩
+  | (pat, none, b) :: rest => (patternFor n s pat).bind fun ⟨ss, a⟩ =>
+    (action (ss.reverse ++ Γ) b).bind fun body =>
+      (checkRows action Γ s rest).map fun tail => ⟨addArm a body.down tail.down⟩
+  | _ => none
+
 def checkAction (go : Infer n p) (s : Shape) :
     Nat → (Γ : List Shape) → (a : Act) → Proof (Action n p Γ a s)
   | 0, _, _ => none
@@ -170,10 +178,8 @@ def checkAction (go : Infer n p) (s : Shape) :
   | k+1, Γ, .any c a => (domains (go Γ c)).findSome? fun ⟨t, d⟩ => do
     let body ← checkAction go s k (t :: Γ) a
     return ⟨anyOf d body.down⟩
-  | k+1, Γ, .match_ true e [(pat, none, b)] => (go Γ e).findSome? fun ⟨t, x⟩ =>
-    (patternFor n t pat).bind fun ⟨ss, a⟩ =>
-      (checkAction go s k (ss.reverse ++ Γ) b).map fun body =>
-        ⟨requireMatch x a body.down⟩
+  | k+1, Γ, .match_ part e rows => (go Γ e).findSome? fun ⟨t, x⟩ =>
+    (checkRows (checkAction go s k) Γ t rows).map fun arms => ⟨matchAction (part := part) x arms.down⟩
   | k+1, Γ, .arms as =>
     (every (P := fun a => Action n p Γ a s) (checkAction go s k Γ) as).map fun all =>
       ⟨alternatives all.down⟩
