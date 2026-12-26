@@ -40,7 +40,11 @@ and a proof that needs a hint, a template or a setting of its own does not count
 - `Sym.safe`, `Sym.safeS`, `Sym.safeR` and `Sym.safeSR` are the only ways from here to a claim. Their certificate arguments are untrusted.
 - `tables` binds the table `.model` to the program under proof, `.hint` to the hint's own, and `.steps` to what
   the hint says the step properties run on. `Sym.safeS` asks that this is the table of the source. A
-  hypothesis is reused only for the same table, function and argument, at no more fuel (`Hyp.says`).
+  hypothesis is reused only for the same table and function, at no more fuel (`Hyp.says`).
+  The arguments must be equal or the reader must prove that the predicate evaluates identically on
+  them (`sameInput_sound`). For example, a quantifier over an unchanged sequence can reuse the source
+  hypothesis if the body only reads the element. The reader checks guards and match arms too.
+  It compares the entire result, including faults and gaps, without deciding the predicate on each input.
 - A hypothesis is the invariant or a constraint on the *source* state, or a guard that this branch has
   passed. `init` starts with none. The checker hands them down a branch, never up or across.
 - `Total` proves that a term gives a Boolean, or a given Boolean. `Why.parts` uses the second to prove a
@@ -66,6 +70,11 @@ and a proof that needs a hint, a template or a setting of its own does not count
   For symbolic integers, including remainders, `intOrder_agrees` proves the comparison from the
   same bounds used for set insertion. A missing key faults on lookup and inserts in order on update.
   Replacement keeps the existing key by proved equality. `just symbolic-keys` checks these cases.
+- For a finite cell, `Cube.inDom` first checks the term's listed values. For a symbolic integer,
+  including one wrapped in unary constructors, `slotBounds_sound` proves membership from two bounds.
+  Each constructor keeps only alternatives with its tag and arity. The remaining list must contain
+  the entire integer interval in order. `just controls` tests gaps and `just diagnose` checks a
+  bounded payload and an overflowing expression from source.
 - What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action `duties`.
 - `Why.full` puts the cells of a landing into a `same` that lists none. It is applied before the check, so
   soundness does not depend on it.

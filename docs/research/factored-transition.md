@@ -401,8 +401,8 @@ check unless separately proved.
 
 ## Review sequence
 
-After Josh's review, the parent owns local execution and obtains independent
-review at each milestone. Update ownership here before delegating.
+After Josh's review, the parent owns local execution and follows
+[When to review](../review/review-guide.md#when-to-review). Update ownership here before delegating.
 
 - [ ] **Exactness first (local).** Review the ring controls and differential
   results before accepting the experimental Rust path. Put any future

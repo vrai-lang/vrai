@@ -29,6 +29,11 @@ def main(binary: Path) -> None:
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
+    # A fixed map still uses its original keys after the type is varied.
+    jugs = prove(SPECS / "die_harder.spock", "three_and_five", "Jug", exit_code=15)
+    assert jugs["scope"] == "every" and not jugs["checked"], jugs
+    assert "renaming Jug atom j1 to " in jugs["result"]["reason"], jugs
+
     ledger = EXAMPLES / "stock_ledger.spock"
     commit = SPECS / "tcommit.spock"
     fixed = prove(commit, "three_rms")
@@ -41,6 +46,30 @@ def main(binary: Path) -> None:
         assert wire["scope"] == "every" and wire["method"] == "symbolic-preservation", wire
         assert wire["varying"][0]["domain"] == "1.." and not wire["omissions"], wire
         assert set(wire["checked"]) == {"fault freedom", "deadlock freedom"}, wire
+    pair = Path(__file__).with_name("ranged_pair.spock")
+    swapped = prove(pair, "pair", "Item")
+    assert swapped["scope"] == "every" and swapped["method"] == "symbolic-preservation", swapped
+    assert set(swapped["checked"]) == {"fault freedom", "deadlock freedom"}, swapped
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "pair.spock"
+        # A tuple can carry an independent payload and a control together.
+        source.write_text(pair.read_text().replace("type Item;", "type Item;\ntype Phase = 2..=3;")
+                          .replace("phase: 2..=3,", "phase: Phase, slot: (Item, Phase),")
+                          .replace("phase: 2 }", "phase: 2, slot: (right, 3) }")
+                          .replace("phase: 5", "slot: (self.left, self.phase), phase: 5"))
+        prove(source, "pair", "Item")
+
+        # The first transition leaves the range. Spock gives a concrete witness
+        # at the anchor, while symbolic preservation must refuse the family.
+        source.write_text(pair.read_text().replace("5 - self.phase", "6 - self.phase"))
+        run = subprocess.run([binary, "check", source, "--model", "pair", "--json", "--no-cache"],
+                             capture_output=True, text=True)
+        assert run.returncode != 0, run.stdout
+        report = json.loads(run.stdout)
+        assert report["outcome"] == {"kind": "invariant", "name": "State.phase: 2..=3"}, report
+        assert [step["state"]["phase"] for step in report["trace"]] == [2, 4], report
+        failed = prove(source, "pair", "Item", exit_code=15)
+        assert not failed["checked"] and "outside the declared control cases" in failed["result"]["reason"], failed
     bounded = prove(SPECS / "barrier.spock", "six", "N=1..16777216")
     assert bounded["scope"] == "range" and bounded["varying"][0]["domain"] == "1..=16777216"
     assert bounded["varying"][0]["anchor"] == "6"
@@ -54,6 +83,27 @@ def main(binary: Path) -> None:
     assert {item.split("@")[0] for item in partial["omissions"]} >= {"properties", "fairness"}
     assert {"State::monotonic_decrease", "State::loop_invariant"} <= set(partial["checked"])
     assert "State::eventually_terminates" not in partial["checked"]
+    # At 2^62, two independently legal choices can overflow before init can reject their sum.
+    overflow = prove(SPECS / "coffee_can.spock", "hundred_beans", "MAX_BEAN_COUNT=1..4611686018427387904", exit_code=15)
+    assert not overflow["checked"] and "a guard faults in the start obligation" in overflow["result"]["reason"], overflow
+
+    # A candidate at one value cannot refute a mixed domain. On the last two values 2 + RHO always overflows.
+    clock = SPECS / "real_time_hour_clock.spock"
+    mixed = prove(clock, "mc", "RHO", exit_code=15)
+    assert not mixed["checked"] and "witness" not in mixed["result"], mixed
+    assert "a guard faults in the step obligation" in mixed["result"]["reason"], mixed
+    assert "candidate step fault at RHO = 9223372036854775807" in mixed["result"]["reason"], mixed
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / clock.name
+        for rho in (9223372036854775806, 9223372036854775807):
+            source.write_text(clock.read_text().replace("const RHO = 1;", f"const RHO = {rho};"))
+            run = subprocess.run([binary, "check", source, "--model", "mc", "--json", "--no-cache"],
+                                 capture_output=True, text=True)
+            assert run.returncode == 150, (rho, run.stdout, run.stderr)
+            error = json.loads(run.stdout)["outcome"]
+            assert error["kind"] == "error" and "integer overflow" in error["message"], error
+            assert "SECONDS_PER_HOUR + RHO" in source.read_text().splitlines()[error["location"]["line"] - 1], error
+
     for name, fixed_name in (("DNA", "PRIMER"), ("PRIMER", "DNA")):
         single = prove(SPECS / "pcr_clean.spock", "five", name + "=1..2147483647")
         assert single["fixed"][fixed_name] == "5"
@@ -67,8 +117,37 @@ def main(binary: Path) -> None:
     assert "State::step_monotone" not in inherited["checked"]
     assert inherited["fixed"]["ORACLE_KIND"] == "0"
     prove(SPECS / "two_phase.spock", "three_rms", "RM", exit_code=15)
+    tickets = Path(__file__).with_name("variant_payload.spock")
+    carried = prove(tickets, "two", "User")
+    assert carried["scope"] == "every" and carried["method"] == "symbolic-preservation", carried
+    assert set(carried["checked"]) == {"fault freedom", "deadlock freedom", "State::valid"}, carried
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "tickets.spock"
+        # Held(a) and Held(b) have the same tag but different payloads when a != b.
+        for old, new, failure in (
+            ("{ self.ready }", "{ all a: User, b: User { self.tickets[a] != Held(a) || self.tickets[a] == Held(b) } }", "invariant"),
+            ("paid: true", "paid: 1 / (if self.ready { 0 } else { 1 }) == 0", "error"),
+        ):
+            source.write_text(tickets.read_text().replace(old, new))
+            check = subprocess.run([binary, "check", source, "--model", "two", "--json", "--no-cache"],
+                                   capture_output=True, text=True, timeout=60)
+            outcome = json.loads(check.stdout)["outcome"]
+            assert check.returncode != 0 and outcome["kind"] == failure, outcome
+            if failure == "error":
+                assert "division by zero" in outcome["message"], outcome
+            failed = prove(source, "two", "User", exit_code=15)
+            assert failed["scope"] == "every" and not failed["checked"], failed
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "other.spock"
+        # A source atom may happen to have the same spelling as a reader marker.
+        plain = (Path(__file__).resolve().parents[1] / "v11_family/controls/plain.spock").read_text()
+        source.write_text(plain.replace("type RM;", "type RM;\nconst LEADER: RM;")
+                          .replace("rm -> false", "rm -> rm == LEADER")
+                          .replace("{r1, r2, r3};", "{atom0, r2, r3};\n    const LEADER = atom0;"))
+        dependent = prove(source, "three", "RM", exit_code=15)
+        assert dependent["fixed"]["LEADER"] == "atom0" and not dependent["checked"], dependent
+        assert "renaming RM atom atom0 to " in dependent["result"]["reason"], dependent
+
         handshake = (SPECS / "asynch_interface.spock").read_text()
         for old, new, reason in (
             ("1 - self.rdy", "2 - self.rdy", "outside the declared control cases"),
