@@ -82,7 +82,7 @@ same source with other constants. [check.py](check.py) and the binary refuse a r
 A model with a symmetry, handlers, generic functions or imports leaves them open.
 
 If it decides one about branching time, a Boolean combination of `possibly`, `always_branch`, `inevitably`, `potentially_always` and
-`possibly_next`, one inside another too, with no bound, the result has all of `properties` under `branching` instead, those
+`possibly_next`, one inside another too, the first three also within a bound, the result has all of `properties` under `branching` instead, those
 of the older kinds and of the past too:
 
 ```json
@@ -91,7 +91,7 @@ of the older kinds and of the past too:
 
 **Every such result is finite as well, also a refutation**: the proof lists all states, because no single behavior shows that nothing
 can be reached. `states` is then how many the model has. `failing` is there only if a property fails, and is one of these: a `run` that never
-gets there, for `inevitably`; a `path` to a bad state, for `always_branch`; or else the `start` where the property is false. The model
+gets there, for `inevitably`; a `path` to a bad state, for `always_branch`, or as long as the bound of an `inevitably`; or else the `start` where the property is false. The model
 is safe then, so step properties and requests of `refines` stay decided, and only the other properties are open.
 [`v11_branch`](../v11_branch/README.md) has the meaning, the checker and what stays open.
 
@@ -228,7 +228,10 @@ Its reading of the model must also agree with Lean's on whether there are
 constraints.
 
 Then the engine looks for a counterexample to state safety, to a listed step
-property or to a refinement of a spec without fairness, among at most 131,072 states.
+property or to a refinement of a spec without fairness. Its search budget is the
+larger of 131,072 distinct states and the requested limit plus one, saturating at
+the largest engine count. The extra state lets it distinguish an exact fit from
+an oversized closure. An unfinished search exports no closure.
 It is asked about the temporal properties apart from that, as described [below](#temporal-properties). The front end turns a
 refinement into a property, a step property and a check of each image. The binary finds
 those by the indices that `spock_types` hands over, never by their names. If it finds none and the model has no more states than [a replay may hold](#how-a-job-runs), the same
@@ -282,13 +285,15 @@ the attempt, and it ends with the limit and the option that raises it. A model t
 its handlers, generic functions, imports or step constraint, or the engine did not find it too large. If the proposer
 was tried, its reason follows.
 
-A replayed closure has at most 10,000 states, with or without constraints, and a
-search in Lean stops there too. `--experimental-source-limit` can lower this, or
-raise it to at most 100,000 for someone who is willing to wait. It takes no larger number. The binary, the search and
-`Select.certify`, which every closure passes, each apply the cap. It is a choice
-about cost, not about soundness. The kernel checks every state, at 0.02 to 1.1
-CPU seconds each. A larger model needs a symbolic proof. A trace is no closure,
-and the cap does not apply to it.
+Finite search and replay default to 10,000 distinct states, with or without
+constraints. `--experimental-source-limit` accepts any positive count that fits
+the platform. Rust exports a complete closure up to and including that count.
+Python forwards the count unchanged to Lean. Lean uses it for search and
+allows an already supplied certificate up to the larger of that count and
+10,000. A lower request therefore limits search while keeping the usual
+allowance for supplied evidence. The kernel still checks
+every state. A partial closure cannot prove safety. A counterexample trace
+needs no closure.
 
 What to expect of the replay alone, on a hosted runner with 4 cores and 16 GB:
 
@@ -376,6 +381,9 @@ user's own machine, and more time or cores can give a proof that they do not. Th
   the memory does.
 - The memory is what the processes hold for themselves. Library files that Lean maps into each of them are left out. It is
   measured twice a second, so a short peak can pass.
+- The Rust finite search also checks memory before growing its tables and during exploration. It uses the smaller of
+  the run limit and `SPOCK_MAX_MEMORY` when set, and keeps the engine's reserve for the host. A memory stop ends the
+  run as unverified, including during a recheck of a narrower claim. It cannot trigger another search in Rust or Lean.
 - At most as many Lean processes start at once as have 2 GB each, which is 4 by default.
 - The checker has a process group of its own. At a limit, and on Ctrl-C, the binary ends all of it and removes its files
   ([run_limits.rs](../../../../../spock/crates/spock/src/source_certificate/run_limits.rs)). If the binary itself is killed, `check.py`
@@ -631,17 +639,18 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   another bound, a state that is nearer to the goal than it is, and a behavior without one of its states. The audit rejects another
   bound, an older property that is left out, and the proof for another deadline. The binary withholds a result that is not
   finite, another bound, and credit for a property that a refutation leaves open.
-* **Branching time.** The five models of the corpus that hold and the three that fail have their verdicts from the binary. Each operator
+* **Branching time.** The six models of the corpus that hold and the three that fail have their verdicts from the binary. Each operator
   has a small model where it holds and one where it fails, with the start, path or run that shows it. A way opened or closed and another
-  operator change the verdict. So does the order of two operators, one inside the other. A bound and `possibly_fair` stay open.
+  operator change the verdict. So does the order of two operators, one inside the other, and a bound. `possibly_fair` stays open.
 * **Forged receipts of those.** The kernel rejects missing or surplus numbers, a run that waits, starts elsewhere or passes the goal, and
   a failure in the form of another operator. The audit rejects another question, a count of states that is not the model's, and a missing part of a
   claim with all three kinds. The binary withholds the same, and credit for a property that is open.
 * **Cap.** A model with 10,000 states verifies, with and without a constraint, a step property or a refinement. With
-  10,001 it is not replayed and has no conclusion, unless the option asks for 10,001. The option takes nothing above
-  100,000. A larger set than was asked for is also refused for a request sent
-  to `check.py` directly, for a hint, and for a certificate handed to
-  `Select.certify`, and the last two refuse 100,001 states whatever is asked for.
+  10,001 it is not replayed unless the option asks for at least 10,001. The controls also check that
+  `Select.certify` and the hint reader reject 100,002 states when asked for 100,001.
+  Rust tests export exactly 100,001 and 131,073 states and withhold a set one state too large.
+  The `large_closure` group of `just exercise-some` takes 131,073 states from the binary through Python
+  and Lean selection. It stops before kernel replay.
 * **Limits of a run.** A run stopped at any of several times, at 64 MB, or at 1 GB with a model whose Lean process needs more, is
   unverified and names the limit. So is one whose answer comes at the same moment. No process and no file is left, also after Ctrl-C, and no process if the binary is killed. With
   higher limits the same model is proved.

@@ -13,6 +13,9 @@ is one where the operator reaches its goal, and one without is one where it does
   goes to a smaller number. Without a number the goal is not there, and the state is a dead end or some step goes to
   another state without one.
 
+With a bound the number must also be how many changes the way takes: that of a shortest path, or of the slowest run (`closest`,
+`slowest`). The bound is then compared with it.
+
 So one certificate decides the formula at every state, whether it is true or false there. The kernel checks each entry
 against the steps that it computes itself (`Branch.fits`), and `Branch.value_iff` says that what it then reads is `Branch.At`.
 A property that fails is shown at a start, by a path or by a run, as in `Failing`.
@@ -195,6 +198,291 @@ theorem forces_iff (h : ∀ v, I v → forces (legal.steps p) r Q v = true) {v} 
 
 end Goals
 
+/-! ## Within a bound -/
+
+/-- Is the number at `v` at most `k`? -/
+def soon (r : Map Nat) (k : Nat) (v : V) : Bool := match r.find v with | some n => Nat.ble n k | none => false
+
+/-- A number is not more than it has to be, for a goal that some path reaches: 0 at the goal, and else no step goes to a number
+that is less by more than one. With `nears` it is the length of a shortest path. -/
+def closest (steps : V → List V) (r : Map Nat) (Q : V → Bool) (v : V) : Bool :=
+  match r.find v with
+  | some n => (!Q v || Nat.beq n 0) &&
+    (steps v).all fun w => match r.find w with | some m => Nat.ble n (m + 1) | none => true
+  | none => true
+
+/-- The same for a goal that every run reaches: some step changes the state and goes to a number that is less by one at
+most. With `forces` it is how many changes the slowest run takes. -/
+def slowest (steps : V → List V) (r : Map Nat) (Q : V → Bool) (v : V) : Bool :=
+  match r.find v with
+  | some n => Nat.beq n 0 ||
+    !Q v && (steps v).any fun w => !w.same v && match r.find w with | some m => Nat.ble n (m + 1) | none => false
+  | none => true
+
+theorem changed_shift {σ : Nat → V} {a} : ∀ {j}, changed (fun i => σ (a + i)) 0 j = changed σ a j
+  | 0 => rfl
+  | j + 1 => by simp only [changed, changed_shift (j := j), Nat.zero_add, Nat.add_assoc]
+
+theorem one_change (b : Bool) : (if b then 0 else 1) ≤ 1 := by cases b <;> decide
+
+section Bounds
+variable {p : Program} {r : Map Nat} {Q : V → Bool} {I : V → Prop} (closed : ∀ v, I v → ∀ w ∈ p.edges v, I w)
+include closed
+
+theorem nears_few (h : ∀ v, I v → nears (legal.steps p) r Q v = true) :
+    ∀ b n v, n ≤ b → I v → r.find v = some n → ∃ σ, p.Onward v σ ∧ ∃ i, changed σ 0 i ≤ n ∧ Q (σ i) = true := by
+  intro b
+  have goal_ : ∀ n v, Q v = true → ∃ σ, p.Onward v σ ∧ ∃ i, changed σ 0 i ≤ n ∧ Q (σ i) = true := fun n v goal => by
+    obtain ⟨σ, go⟩ := p.onward v
+    exact ⟨σ, go, 0, Nat.zero_le _, go.from_.symm ▸ goal⟩
+  induction b with
+  | zero =>
+    intro n v le hv found
+    have e := h v hv
+    rw [nears, found] at e
+    rcases Bool.or_eq_true _ _ |>.mp e with goal | step
+    · exact goal_ n v goal
+    · obtain ⟨w, _, less⟩ := List.any_eq_true.mp step
+      unfold under at less
+      split at less
+      · have := Nat.blt_eq.mp less
+        omega
+      · cases less
+  | succ b ih =>
+    intro n v le hv found
+    have e := h v hv
+    rw [nears, found] at e
+    rcases Bool.or_eq_true _ _ |>.mp e with goal | step
+    · exact goal_ n v goal
+    · obtain ⟨w, hw, less⟩ := List.any_eq_true.mp step
+      have step := mem_steps_iff.mp hw
+      unfold under at less
+      split at less
+      · rename_i k found'
+        have := Nat.blt_eq.mp less
+        obtain ⟨σ, go, i, few, goal⟩ := ih k w (by omega) (closed v hv w step) found'
+        refine ⟨_, go.cons step, i + 1, ?_, goal⟩
+        rw [changed_head]
+        change (if v.same (σ 0) then 0 else 1) + changed σ 0 i ≤ n
+        have := one_change (v.same (σ 0))
+        omega
+      · cases less
+
+theorem nears_least (h : ∀ v, I v → nears (legal.steps p) r Q v = true)
+    (least : ∀ v, I v → closest (legal.steps p) r Q v = true) :
+    ∀ i v σ, I v → p.Onward v σ → Q (σ i) = true → ∃ n, r.find v = some n ∧ n ≤ changed σ 0 i := by
+  intro i
+  induction i with
+  | zero =>
+    intro v σ hv go goal
+    rw [go.from_] at goal
+    have e := h v hv
+    have l := least v hv
+    unfold nears at e
+    unfold closest at l
+    split at e
+    · rename_i n found
+      rw [found] at l
+      simp only [goal, Bool.not_true, Bool.false_or, Bool.and_eq_true] at l
+      exact ⟨n, found, Nat.le_of_eq (Nat.eq_of_beq_eq_true l.1)⟩
+    · simp [goal] at e
+  | succ i ih =>
+    intro v σ hv go goal
+    rw [changed_head]
+    rcases go.runs 0 with same | step
+    · obtain ⟨n, found, few⟩ := ih v _ hv (by have := go.tail; rwa [same, go.from_] at this) goal
+      exact ⟨n, found, by omega⟩
+    · rw [go.from_] at step
+      obtain ⟨m, found, few⟩ := ih _ _ (closed v hv _ step) go.tail goal
+      have mem := mem_steps_iff.mpr step
+      have e := h v hv
+      have l := least v hv
+      unfold nears at e
+      unfold closest at l
+      split at e
+      · rename_i n found'
+        refine ⟨n, found', ?_⟩
+        by_cases same : (σ 0).same (σ 1) = true
+        · rw [← same_iff.mp same, go.from_, found'] at found
+          cases found
+          omega
+        · rw [found'] at l
+          have := List.all_eq_true.mp (Bool.and_eq_true _ _ |>.mp l).2 _ mem
+          rw [found] at this
+          have := Nat.ble_eq.mp this
+          rw [ite_eq_right same]
+          omega
+      · have := List.all_eq_true.mp (Bool.and_eq_true _ _ |>.mp e).2 _ mem
+        rw [found] at this
+        cases this
+
+/-- **A number is at most `k` exactly if some run reaches a goal in `k` changes.** -/
+theorem soon_near (h : ∀ v, I v → nears (legal.steps p) r Q v = true)
+    (least : ∀ v, I v → closest (legal.steps p) r Q v = true) {k v} (hv : I v) :
+    soon r k v = true ↔ ∃ σ, p.Onward v σ ∧ ∃ i, changed σ 0 i ≤ k ∧ Q (σ i) = true := by
+  unfold soon
+  constructor
+  · intro le
+    split at le
+    · rename_i n found
+      obtain ⟨σ, go, i, few, goal⟩ := nears_few closed h n n v (Nat.le_refl n) hv found
+      exact ⟨σ, go, i, Nat.le_trans few (Nat.ble_eq.mp le), goal⟩
+    · cases le
+  · rintro ⟨σ, go, i, few, goal⟩
+    obtain ⟨n, found, le⟩ := nears_least closed h least i v σ hv go goal
+    rw [found]
+    exact Nat.ble_eq.mpr (Nat.le_trans le few)
+
+theorem forces_few (h : ∀ v, I v → forces (legal.steps p) r Q v = true) :
+    ∀ b n v σ, n ≤ b → I v → r.find v = some n → p.Onward v σ → ∃ i, changed σ 0 i ≤ n ∧ Q (σ i) = true := by
+  intro b
+  induction b with
+  | zero =>
+    intro n v σ le hv found go
+    obtain ⟨i, goal⟩ := forces_some closed h n n v σ (Nat.le_refl n) hv found go
+    have e := h v hv
+    rw [forces, found] at e
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at e
+    rcases e with goal | ⟨some_, each⟩
+    · exact ⟨0, Nat.zero_le _, go.from_ ▸ goal⟩
+    · refine (Bool.eq_false_iff.mp ((Bool.not_eq_true' _).mp some_) (List.all_eq_true.mpr fun w hw => ?_)).elim
+      rcases Bool.or_eq_true _ _ |>.mp (List.all_eq_true.mp each w hw) with s | s
+      · exact s
+      · unfold under at s
+        split at s
+        · have := Nat.blt_eq.mp s
+          omega
+        · cases s
+  | succ b ih =>
+    intro n v σ le hv found go
+    have e := h v hv
+    rw [forces, found] at e
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at e
+    rcases e with goal | ⟨some_, each⟩
+    · exact ⟨0, Nat.zero_le _, go.from_ ▸ goal⟩
+    · have moves : ¬ ∀ w ∈ p.edges (σ 0), w = σ 0 := fun none =>
+        Bool.eq_false_iff.mp ((Bool.not_eq_true' _).mp some_) (List.all_eq_true.mpr fun w hw =>
+          same_iff.mpr (go.from_ ▸ none w (go.from_.symm ▸ mem_steps_iff.mp hw)))
+      obtain ⟨i, stays, leaves⟩ := go.goes.leaves moves
+      have here := stays i (Nat.le_refl _)
+      have one : changed σ 0 (i + 1) = 1 := by
+        rw [changed_change (fun e => leaves (e.trans here)), changed_still stays]
+      simp only [Nat.zero_add] at here leaves
+      have step : σ (i + 1) ∈ p.edges v := by
+        rcases go.runs i with same | step
+        · exact (leaves (same.trans here)).elim
+        · rw [here, go.from_] at step
+          exact step
+      have s := List.all_eq_true.mp each _ (mem_steps_iff.mpr step)
+      rw [Bool.or_eq_true, same_iff] at s
+      rcases s with s | s
+      · exact (leaves (s.trans go.from_.symm)).elim
+      · unfold under at s
+        split at s
+        · rename_i k found'
+          have := Nat.blt_eq.mp s
+          obtain ⟨j, few, goal⟩ := ih k _ _ (by omega) (closed v hv _ step) found' (go.drop (i + 1))
+          refine ⟨i + 1 + j, ?_, goal⟩
+          rw [changed_shift] at few
+          rw [changed_split, one, Nat.zero_add]
+          omega
+        · cases s
+
+/-- Where a number is more than `k`, or there is none, some run stays away from the goal for `k` changes. -/
+theorem forces_least (h : ∀ v, I v → forces (legal.steps p) r Q v = true)
+    (least : ∀ v, I v → slowest (legal.steps p) r Q v = true) :
+    ∀ k v, I v → soon r k v = false → ∃ σ, p.Onward v σ ∧ ∀ i, changed σ 0 i ≤ k → Q (σ i) = false := by
+  have away : ∀ k v, I v → soon r k v = false → Q v = false := fun k v hv late => by
+    have e := h v hv
+    have l := least v hv
+    unfold forces at e
+    unfold slowest at l
+    unfold soon at late
+    split at e
+    · rename_i n found
+      rw [found] at l late
+      simp only [Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at l
+      rcases l with zero | l
+      · rw [Nat.eq_of_beq_eq_true zero] at late
+        exact (Bool.false_ne_true (late.symm.trans (Nat.ble_eq.mpr (Nat.zero_le k)))).elim
+      · exact l.1
+    · simpa using (Bool.and_eq_true _ _ |>.mp e).1
+  intro k
+  induction k with
+  | zero =>
+    intro v hv late
+    obtain ⟨σ, go⟩ := p.onward v
+    refine ⟨σ, go, fun i few => ?_⟩
+    rw [changed_none (Nat.le_zero.mp few), go.from_]
+    exact away 0 v hv late
+  | succ k ih =>
+    intro v hv late
+    have here := away _ v hv late
+    have next : (∀ w ∈ p.edges v, w = v) ∨ ∃ w ∈ p.edges v, w ≠ v ∧ soon r k w = false := by
+      have e := h v hv
+      have l := least v hv
+      unfold forces at e
+      unfold slowest at l
+      unfold soon at late
+      split at e
+      · rename_i n found
+        rw [found] at l late
+        have late : k + 1 < n := Nat.lt_of_not_le fun le => Bool.false_ne_true (late.symm.trans (Nat.ble_eq.mpr le))
+        simp only [Bool.or_eq_true, Bool.and_eq_true] at l
+        rcases l with zero | ⟨_, l⟩
+        · have := Nat.eq_of_beq_eq_true zero
+          omega
+        · obtain ⟨w, hw, s⟩ := List.any_eq_true.mp l
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at s
+          refine .inr ⟨w, mem_steps_iff.mp hw, fun e => by simp [e, same_self] at s, ?_⟩
+          have s := s.2
+          unfold soon
+          split at s
+          · rename_i m found'
+            have := Nat.ble_eq.mp s
+            exact Bool.eq_false_iff.mpr fun le => by have := Nat.ble_eq.mp le; omega
+          · cases s
+      · simp only [Bool.and_eq_true, Bool.or_eq_true] at e
+        rcases e.2 with dead | next
+        · exact .inl fun w hw => same_iff.mp (List.all_eq_true.mp dead w (mem_steps_iff.mpr hw))
+        · obtain ⟨w, hw, s⟩ := List.any_eq_true.mp next
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at s
+          refine .inr ⟨w, mem_steps_iff.mp hw, fun e => by simp [e, same_self] at s, ?_⟩
+          rw [soon, Option.isNone_iff_eq_none.mp s.2]
+    rcases next with dead | ⟨w, step, ne, later⟩
+    · exact ⟨fun _ => v, ⟨rfl, fun _ => .inl rfl, fun n => ⟨n, Nat.le_refl n, .inr dead⟩⟩, fun _ _ => here⟩
+    · obtain ⟨σ, go, never⟩ := ih w (closed v hv w step) later
+      refine ⟨_, go.cons step, fun i few => ?_⟩
+      cases i with
+      | zero => exact here
+      | succ i =>
+        refine never i ?_
+        rw [changed_head] at few
+        change (if v.same (σ 0) then 0 else 1) + changed σ 0 i ≤ k + 1 at few
+        rw [ite_eq_right fun e => ne (go.from_.symm.trans (same_iff.mp e).symm)] at few
+        omega
+
+/-- **A number is at most `k` exactly if every run reaches a goal in `k` changes.** -/
+theorem soon_forced (h : ∀ v, I v → forces (legal.steps p) r Q v = true)
+    (least : ∀ v, I v → slowest (legal.steps p) r Q v = true) {k v} (hv : I v) :
+    soon r k v = true ↔ ∀ σ, p.Onward v σ → ∃ i, changed σ 0 i ≤ k ∧ Q (σ i) = true := by
+  constructor
+  · intro le σ go
+    unfold soon at le
+    split at le
+    · rename_i n found
+      obtain ⟨i, few, goal⟩ := forces_few closed h n n v σ (Nat.le_refl n) hv found go
+      exact ⟨i, Nat.le_trans few (Nat.ble_eq.mp le), goal⟩
+    · cases le
+  · intro all
+    refine Bool.eq_false_or_eq_true _ |>.resolve_right fun late => ?_
+    obtain ⟨σ, go, never⟩ := forces_least closed h least k v hv late
+    obtain ⟨i, few, goal⟩ := all σ go
+    rw [never i few] at goal
+    cases goal
+
+end Bounds
+
 /-! ## The value of a formula at a state -/
 
 /-- What the certificate says of the formula at `v`. -/
@@ -207,6 +495,8 @@ def Branch.value (steps : V → List V) (A : Nat → V → Bool) : Branch Nat �
   | .possibly _, .ranked r _, v | .inevitably _, .ranked r _, v => (r.find v).isSome
   | .alwaysBranch _, .ranked r _, v | .potentiallyAlways _, .ranked r _, v => !(r.find v).isSome
   | .possiblyNext f, m, v => (steps v).any fun w => !w.same v && f.value steps A m w
+  | .possiblyWithin k _, .ranked r _, v | .inevitablyWithin k _, .ranked r _, v => soon r k v
+  | .alwaysWithin k _, .ranked r _, v => !soon r k v
   | _, _, _ => false
 
 /-- Is the certificate one for the formula, with every number of it right? `always_branch(f)` fails where a state without
@@ -219,6 +509,12 @@ def Branch.fits (steps : V → List V) (A : Nat → V → Bool) (all : Tree) : B
   | .alwaysBranch f, .ranked r m => f.fits steps A all m && all.every (nears steps r fun v => !f.value steps A m v)
   | .inevitably f, .ranked r m => f.fits steps A all m && all.every (forces steps r (f.value steps A m))
   | .potentiallyAlways f, .ranked r m => f.fits steps A all m && all.every (forces steps r fun v => !f.value steps A m v)
+  | .possiblyWithin _ f, .ranked r m => f.fits steps A all m &&
+    all.every (nears steps r (f.value steps A m)) && all.every (closest steps r (f.value steps A m))
+  | .alwaysWithin _ f, .ranked r m => f.fits steps A all m &&
+    all.every (nears steps r fun v => !f.value steps A m v) && all.every (closest steps r fun v => !f.value steps A m v)
+  | .inevitablyWithin _ f, .ranked r m => f.fits steps A all m &&
+    all.every (forces steps r (f.value steps A m)) && all.every (slowest steps r (f.value steps A m))
   | _, _ => false
 
 theorem Reaches.within {p : Program} {I : V → Prop} (closed : ∀ v, I v → ∀ w ∈ p.edges v, I w) {v w}
@@ -278,11 +574,32 @@ theorem Branch.value_iff {p : Program} {A : Nat → V → Bool} {P : Nat → V �
     refine and_congr_right fun step => ?_
     rw [Bool.and_eq_true, value_iff same closed known f m h w (closed v hv w step), Bool.not_eq_true', ← Bool.not_eq_true,
       same_iff]
+  | .possiblyWithin k f, .ranked r m, h, v, hv => by
+    simp only [Branch.fits, Bool.and_eq_true] at h
+    rw [Branch.value, soon_near closed (fun v hv => Tree.every_mem h.1.2 (known v hv))
+      (fun v hv => Tree.every_mem h.2 (known v hv)) hv, Branch.At]
+    exact exists_congr fun σ => and_congr_right fun go => exists_congr fun n => and_congr_right fun _ =>
+      value_iff same closed known f m h.1.1 _ ((go.reaches n).within closed hv)
+  | .alwaysWithin k f, .ranked r m, h, v, hv => by
+    simp only [Branch.fits, Bool.and_eq_true] at h
+    rw [Branch.value, Bool.not_eq_true', ← Bool.not_eq_true, soon_near closed (fun v hv => Tree.every_mem h.1.2 (known v hv))
+      (fun v hv => Tree.every_mem h.2 (known v hv)) hv, Branch.At]
+    simp only [not_exists, not_and]
+    refine forall_congr' fun σ => forall_congr' fun go => forall_congr' fun n => forall_congr' fun _ => ?_
+    rw [← value_iff same closed known f m h.1.1 _ ((go.reaches n).within closed hv), Bool.not_eq_true', Bool.not_eq_false]
+  | .inevitablyWithin k f, .ranked r m, h, v, hv => by
+    simp only [Branch.fits, Bool.and_eq_true] at h
+    rw [Branch.value, soon_forced closed (fun v hv => Tree.every_mem h.1.2 (known v hv))
+      (fun v hv => Tree.every_mem h.2 (known v hv)) hv, Branch.At]
+    exact forall_congr' fun σ => forall_congr' fun go => exists_congr fun n => and_congr_right fun _ =>
+      value_iff same closed known f m h.1.1 _ ((go.reaches n).within closed hv)
   | .and _ _, .leaf, h, _, _ | .and _ _, .ranked _ _, h, _, _ | .or _ _, .leaf, h, _, _ | .or _ _, .ranked _ _, h, _, _
   | .implies _ _, .leaf, h, _, _ | .implies _ _, .ranked _ _, h, _, _ | .possibly _, .leaf, h, _, _
   | .possibly _, .two _ _, h, _, _ | .alwaysBranch _, .leaf, h, _, _ | .alwaysBranch _, .two _ _, h, _, _
   | .inevitably _, .leaf, h, _, _ | .inevitably _, .two _ _, h, _, _ | .potentiallyAlways _, .leaf, h, _, _
-  | .potentiallyAlways _, .two _ _, h, _, _ => by cases h
+  | .potentiallyAlways _, .two _ _, h, _, _ | .possiblyWithin _ _, .leaf, h, _, _ | .possiblyWithin _ _, .two _ _, h, _, _
+  | .alwaysWithin _ _, .leaf, h, _, _ | .alwaysWithin _ _, .two _ _, h, _, _ | .inevitablyWithin _ _, .leaf, h, _, _
+  | .inevitablyWithin _ _, .two _ _, h, _, _ => by cases h
 
 /-! ## A property that holds -/
 
@@ -350,22 +667,42 @@ theorem holdsW {g m scope c ks ps bs k all x} (bound : BoundW g m scope c) (olde
 
 /-! ## A property that fails -/
 
+def changing : List V → Bool
+  | v :: w :: tr => !v.same w && changing (w :: tr)
+  | _ => true
+
+theorem changing_sound : ∀ {tr}, changing tr = true → Changing tr
+  | [], _ | [_], _ => trivial
+  | _ :: _ :: _, h => by
+    simp only [changing, Bool.and_eq_true, Bool.not_eq_true'] at h
+    exact ⟨fun e => by simp [e, same_self] at h, changing_sound h.2⟩
+
 /-- Does this show that the formula fails? What it says of the states is read from the certificate. -/
 def BranchContext.shown (c : BranchContext) (j : JudgedW) (m : Marks) : Failing → Bool
   | .start v => mem v c.base.starts && !j.value c m v
-  | .path tr => match j.form, m, tr with
-    | .alwaysBranch f, .ranked _ m, v :: rest =>
-      legal c.base (v :: rest) && !f.value (legal.steps c.base) j.reads m v
+  | .path tr => legal c.base tr && match j.form, m, tr with
+    | .alwaysBranch f, .ranked _ m, v :: _ => !f.value (legal.steps c.base) j.reads m v
+    | .alwaysWithin k f, .ranked _ m, v :: rest => Nat.ble rest.length k && !f.value (legal.steps c.base) j.reads m v
+    | .inevitablyWithin k f, .ranked _ m, tr =>
+      Nat.blt k tr.length && changing tr && tr.all fun v => !f.value (legal.steps c.base) j.reads m v
     | _, _, _ => false
-  | .run l => match j.form, m with
-    | .inevitably f, .ranked _ m =>
-      mem (l.run 0) c.base.starts && (l.steps.states.all fun e => c.base.goes e.1 e.2) && goesOn c.base l &&
-        l.states.all fun v => !f.value (legal.steps c.base) j.reads m v
+  | .run l => (mem (l.run 0) c.base.starts && (l.steps.states.all fun e => c.base.goes e.1 e.2) && goesOn c.base l) &&
+    match j.form, m with
+    | .inevitably f, .ranked _ m | .inevitablyWithin _ f, .ranked _ m =>
+      l.states.all fun v => !f.value (legal.steps c.base) j.reads m v
     | _, _ => false
 
 theorem Program.path_reached {p : Program} {v tr} (h : p.path (v :: tr)) : Reached p v := by
   obtain ⟨s, start, r⟩ := Program.path_reaches h
   exact r.within (I := Reached p) (fun _ r _ step => .step r step) (.start start)
+
+theorem Program.path_reached_all {p : Program} : ∀ {tr}, p.path tr → ∀ v ∈ tr, Reached p v
+  | [], h, _, _ => by cases h
+  | [_], h, _, mem => (List.mem_singleton.mp mem) ▸ path_reached h
+  | _ :: _ :: _, h, v, mem => by
+    rcases List.mem_cons.mp mem with rfl | mem
+    · exact path_reached h
+    · exact path_reached_all h.1 v mem
 
 theorem BranchContext.shown_sound {c : BranchContext} {j all m e} (reached : ∀ v, Reached c.base v → all.Mem v)
     (fits : j.form.fits (legal.steps c.base) j.reads all m = true) (h : c.shown j m e = true) :
@@ -380,26 +717,42 @@ theorem BranchContext.shown_sound {c : BranchContext} {j all m e} (reached : ∀
     have start := mem_iff.mp h.1
     exact ⟨start, value fits (.start start) h.2⟩
   | path tr =>
-    simp only [BranchContext.shown] at h
+    simp only [BranchContext.shown, Bool.and_eq_true] at h
+    obtain ⟨path, h⟩ := h
+    have path := (legal_sound path).1
+    refine ⟨path, ?_⟩
     split at h
-    · rename_i f r m v rest form
-      rw [form] at fits
+    · rename_i form _
+      rw [form] at fits ⊢
+      simp only [Branch.fits, Bool.and_eq_true] at fits
+      exact ⟨_, rfl, value fits.1 (Program.path_reached path) h⟩
+    · rename_i form _
+      rw [form] at fits ⊢
       simp only [Branch.fits, Bool.and_eq_true] at fits h
-      have path := (legal_sound h.1).1
-      exact ⟨f, form, path, v, rfl, value fits.1 (Program.path_reached path) h.2⟩
+      exact ⟨Nat.succ_le_succ (Nat.ble_eq.mp h.1), _, rfl, value fits.1.1 (Program.path_reached path) h.2⟩
+    · rename_i form _
+      rw [form] at fits ⊢
+      simp only [Branch.fits, Bool.and_eq_true] at fits h
+      exact ⟨Nat.blt_eq.mp h.1.1, changing_sound h.1.2, fun v mem =>
+        value fits.1.1 (Program.path_reached_all path v mem) (List.all_eq_true.mp h.2 v mem)⟩
     · cases h
   | run l =>
-    simp only [BranchContext.shown] at h
+    simp only [BranchContext.shown, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨start, steps⟩, goes⟩, h⟩ := h
+    have b : c.base.Behaves l.run := ⟨mem_iff.mp start, fun n => by
+      have := List.all_eq_true.mp steps _ (l.steps.run_mem n)
+      rw [Loop.run_steps] at this
+      exact Program.goes_iff.mp this⟩
+    refine ⟨b, goesOn_sound goes, ?_⟩
     split at h
-    · rename_i f r m form
-      rw [form] at fits
-      simp only [Branch.fits, Bool.and_eq_true] at fits h
-      obtain ⟨⟨⟨start, steps⟩, goes⟩, never⟩ := h
-      have b : c.base.Behaves l.run := ⟨mem_iff.mp start, fun n => by
-        have := List.all_eq_true.mp steps _ (l.steps.run_mem n)
-        rw [Loop.run_steps] at this
-        exact Program.goes_iff.mp this⟩
-      exact ⟨f, form, b, goesOn_sound goes, fun n => value fits.1 (b.reached n) (List.all_eq_true.mp never _ (l.run_mem n))⟩
+    · rename_i form
+      rw [form] at fits ⊢
+      simp only [Branch.fits, Bool.and_eq_true] at fits
+      exact fun n => value fits.1 (b.reached n) (List.all_eq_true.mp h _ (l.run_mem n))
+    · rename_i form
+      rw [form] at fits ⊢
+      simp only [Branch.fits, Bool.and_eq_true] at fits
+      exact fun n => value fits.1.1 (b.reached n) (List.all_eq_true.mp h _ (l.run_mem n))
     · cases h
 
 def failsW (c : BranchContext) (k : Occurrence) (all : Tree) (m : Marks) (e : Failing) : Bool :=
