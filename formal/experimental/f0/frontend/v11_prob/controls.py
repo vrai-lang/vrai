@@ -86,10 +86,10 @@ RULES = [
     Rule("a way to a trap may pass the goal", "V11ProbCert", "T v || (G v && ", "T v || (true && ", "leadsAt_iff"),
     Rule("almost surely is a chance under every scheduler", "V11ProbCert", "| .almostSurely => (x.leads.find v).isNone",
          "| .almostSurely => (x.draws.find v).isSome", "Odds.sound"),
-    Rule("one start is enough", "V11ProbCert", "c.base.starts.all (x.value · j.ask)", "c.base.starts.any (x.value · j.ask)", "holdsQ"),
+    Rule("one start is enough", "V11ProbCert", "c.base.starts.all (x.value · j.ask)", "c.base.starts.any (x.value · j.ask)", "holdsD"),
     Rule("a failure needs no start", "V11ProbCert", "(mem v c.base.starts && !x.value v j.ask)", "(true && !x.value v j.ask)",
-         "violationQ"),
-    Rule("a goal may have no value", "V11ProbCert", "all.every j.answered && x.fits", "true && x.fits", "holdsQ"),
+         "violationD"),
+    Rule("a goal may have no value", "V11ProbCert", "all.every j.answered && x.fits", "true && x.fits", "holdsD"),
     # The numbers may stay the same
     Rule("a number need not go down", "V11ChanceCert", "| some n => P v ∨ C v ≠ [] ∧ ∀ os ∈ C v, ∃ o ∈ os, ∃ k, r o = some k ∧ k < n",
          "| some n => P v ∨ C v ≠ [] ∧ ∀ os ∈ C v, ∃ o ∈ os, ∃ k, r o = some k ∧ k ≤ n", "draws_chance"),
@@ -102,7 +102,7 @@ RULES = [
     Rule("only the first arm counts", "V11Prob", "| some (.arms as) => as.map (run p.prog armFuel [v])",
          "| some (.arms as) => (as.take 1).map (run p.prog armFuel [v])", "Program.rows_transition"),
     Rule("one start decides", "V11Prob", "sat : ∀ v ∈ c.base.starts, j.ask.Always", "sat : ∃ v ∈ c.base.starts, j.ask.Always",
-         "exclusiveQ"),
+         "exclusiveD"),
     Rule("a question beside an older property", "V11Prob", "f.clauses.isEmpty && as.all (·.asked.unread) &&",
          "f.clauses.isEmpty && as.any (·.asked.unread) &&", "questions_reads"),
     Rule("a question under a fairness", "V11Prob", "if f.clauses.isEmpty && as.all", "if (f.clauses.isEmpty || true) && as.all", "questions_reads"),
@@ -134,28 +134,28 @@ def proof(want: str) -> tuple[str, list[str]]:
     at, *kinds = want.split()
     k = f"⟨{at.replace('.', ', ')}⟩"
     text = """def context : ProbContext := questioned% "graph.json" "{model}"
-theorem same : BoundQ graph model context.base.scope context := ⟨kernel_rfl%, rfl⟩
+theorem same : BoundD graph model context.base.scope context := ⟨kernel_rfl%, rfl⟩
 """
     states = f'def states : Tree := tree% "cert.json"\ndef odds : Odds := odds% "cert.json" "{at}"\n'
     if "holds" in kinds:
-        return text + states + f"""theorem root : SafeQ graph model context.base.scope [{k}] :=
+        return text + states + f"""theorem root : SafeD graph model context.base.scope [{k}] :=
   yes% same states (safe% same states) odds
-""", ["F0.V11.readQ", "F0.V11.provesQ"]
+""", ["F0.V11.readD", "F0.V11.provesD"]
     if "refuted" in kinds:
-        return text + states + f"""theorem root : ViolationQ graph model context.base.scope {k} (start% "cert.json" "{at}") :=
+        return text + states + f"""theorem root : ViolationD graph model context.base.scope {k} (start% "cert.json" "{at}") :=
   no% same states (safe% same states) odds
-""", ["F0.V11.readQ", "F0.V11.failsQ"]
+""", ["F0.V11.readD", "F0.V11.failsD"]
     if "undefined" in kinds:
         return text + f"""theorem root : ∃ j ∈ context.judged, j.at_ = {k} ∧ ¬ context.Holds j ∧ ∀ v, ¬ context.Fails j v :=
-  faultsQ_sound (v := context.base.starts.headD (.list [])) kernel_rfl%
-""", ["F0.V11.faultsQ"]
+  faultsD_sound (v := context.base.starts.headD (.list [])) kernel_rfl%
+""", ["F0.V11.faultsD"]
     return text + f"""theorem root : context.older.older.older.standings.map (·.1) = [{k}] ∧
-    (∀ scope qs, {k} ∈ qs → ¬ SafeQ graph model scope qs) ∧ ∀ scope v, ¬ ViolationQ graph model scope {k} v :=
+    (∀ scope qs, {k} ∈ qs → ¬ SafeD graph model scope qs) ∧ ∀ scope v, ¬ ViolationD graph model scope {k} v :=
   ⟨kernel_rfl%, unquestioned same.1 fun j hj => by
     have none : context.judged = [] := rfl
     rw [none] at hj
     cases hj⟩
-""", ["F0.V11.readQ"]
+""", ["F0.V11.readD"]
 
 
 def changed(lane: Lane, change: Change) -> list[Row]:
@@ -172,7 +172,7 @@ def changed(lane: Lane, change: Change) -> list[Row]:
     if code:
         return [(name, "FAILED", out[:1000])]
     rows = [(name, *row[1:2], said) for row in lane.audit(d, "ControlAudit", ["Control"], {"F0.V11.root": needs})]
-    what = "questions graph model = .ok old.judged" if change.judged_same else "readQ graph model = .ok old"
+    what = "questions graph model = .ok old.judged" if change.judged_same else "readD graph model = .ok old"
     code, out = lane.compile(d, "Old", data(change.model) + f"""def old : ProbContext := questioned% "old.json" "{change.model}"
 theorem root : {what} := kernel_rfl%
 end F0.V11

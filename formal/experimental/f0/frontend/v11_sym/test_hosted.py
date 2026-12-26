@@ -55,7 +55,7 @@ class Plan(unittest.TestCase):
         planned = names(hosted.plan("all suites")["proofs"])
         for suite in ("progress", "progress_controls", "progress_check", "progress_check_controls", "progress_auto",
                       "progress_auto_controls", "progress_proposed", "past", "past_controls", "branch", "branch_controls",
-                      "confined", "confined_controls", "number", "family"):
+                      "prob", "prob_controls", "confined", "confined_controls", "number", "family"):
             self.assertEqual(planned.count(suite), 1, suite)
         for suite in hosted.SUITES:
             self.assertTrue(hosted.script(suite).is_file(), suite)
