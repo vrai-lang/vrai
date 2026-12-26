@@ -1,0 +1,5 @@
+{
+  "script": "v11_progress/check.py",
+  "writer": true,
+  "schedule": "suites"
+}

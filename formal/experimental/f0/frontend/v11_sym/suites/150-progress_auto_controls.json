@@ -1,0 +1,5 @@
+{
+  "script": "v11_progress/auto/controls.py",
+  "writer": true,
+  "schedule": "suites"
+}

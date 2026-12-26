@@ -1,0 +1,5 @@
+{
+  "script": "v11_sym/edges.py",
+  "writer": true,
+  "schedule": "suites"
+}
