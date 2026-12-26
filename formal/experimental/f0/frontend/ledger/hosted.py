@@ -1,6 +1,7 @@
 """The CLI's run of all 294 identities as jobs of a hosted workflow (.github/workflows/f0-baseline.yml), held to coverage.tsv.
 
     python3 -B hosted.py plan                          the shards for the items in the environment variable RUN
+    python3 -B hosted.py times RUN_ID                 refresh scheduling costs from a complete baseline
     python3 -B hosted.py cap DIR                       an `elan` and a `lean` that hold every Lean process to the cap,
                                                        and run those at the cap one at a time
     python3 -B hosted.py library HOME                  build the proof library (and the writer) under HOME
@@ -9,7 +10,7 @@
     python3 -B hosted.py record FOUND                  write cli/corpus.tsv and claims.jsonl from a whole baseline
 
 The rows are run and judged by cli/corpus.py, and their columns of the ledger are computed by merge.py. RUN is
-`baseline`, or `baseline` and some file::model names, which is a trial and no baseline.
+`baseline`, `baseline quick` (partial), or `baseline` and some file::model names for a trial.
 """
 import csv
 import json
@@ -27,6 +28,8 @@ import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
+
+import hosted_times
 
 # cli/corpus.py judges a claim with assertions, and refuses to run without them. Loading it as a module skips that.
 if not __debug__:
@@ -48,7 +51,9 @@ NEAR_DISCOVERY = 90
 # The digest of the proposer's policy in this tree, which every row has.
 POLICY = runpy.run_path(str(HERE.parent / "v11_sym/auto/policy.py"))["DIGEST"]
 SHARDS = 20  # leaves a third of the account's concurrent jobs to Gate
-NEW_MS = 30_000  # the weight of a model that corpus.tsv has no time for
+QUICK = "baseline quick"
+SKIP = 30
+NEW_MS = 35_000  # 30 seconds plus startup when corpus.tsv has no time
 COLUMNS = ("entry model status ledger_cli cli_steps ledger_cli_steps cli_refines ledger_cli_refines states "
            "reason wall_ms added_s cpu_s peak_mb host_mb ordinary differs policy").split()
 
@@ -83,6 +88,10 @@ def chosen(run: str) -> list[Key]:
     if head != "baseline":
         raise SystemExit("use `baseline`, or `baseline` and file::model names")
     keys = list(ledger())
+    if run == QUICK:
+        times = hosted_times.read(keys)
+        slow = set(sorted(keys, key=lambda k: (-times[k], k))[:SKIP])
+        return [k for k in keys if k not in slow]
     unknown = set(items) - {named(k) for k in keys}
     if unknown:
         raise SystemExit(f"not in coverage.tsv: {' '.join(sorted(unknown))}")
@@ -90,8 +99,10 @@ def chosen(run: str) -> list[Key]:
 
 
 def weights() -> dict[Key, int]:
-    """The time of each model in the CLI's last measured run."""
-    return {k: int(r["warm_ms"]) for k, r in merge["table"]("cli/corpus.tsv").items() if r["warm_ms"].isdigit()}
+    """Only bootstrap a new full measurement from warm times when the file is absent."""
+    if hosted_times.TIMES.exists():
+        return hosted_times.read(list(ledger()))
+    return {k: int(r["warm_ms"]) + 5_000 for k, r in merge["table"]("cli/corpus.tsv").items() if r["warm_ms"].isdigit()}
 
 
 def shares(keys: list[Key], n: int) -> list[list[Key]]:
@@ -100,7 +111,7 @@ def shares(keys: list[Key], n: int) -> list[list[Key]]:
     for key in sorted(keys, key=lambda k: (-weight.get(k, NEW_MS), k)):
         at = loads.index(min(loads))
         found[at].append(key)
-        loads[at] += weight.get(key, NEW_MS) + 5_000  # each row also starts and reads the library
+        loads[at] += weight.get(key, NEW_MS)
     return found
 
 
@@ -210,15 +221,19 @@ def shard(binary: Path, home: Path, out: Path, index: int) -> None:
     if built != commit:
         raise SystemExit(f"the build is of {built} and this tree is {commit}")
     out.mkdir(parents=True)
-    keys = shares(chosen(os.environ["RUN"]), SHARDS)[index]
+    run = os.environ["RUN"]
+    keys = shares(chosen(run), SHARDS)[index]
+    prefix = "quick" if run == QUICK else "row"
     for at, key in enumerate(keys):
-        place = out / f"row-{index}-{at}.json"
+        place = out / f"{prefix}-{index}-{at}.json"
         started = time.monotonic()
         code, used = watched([sys.executable, "-B", __file__, "row", binary, out, *key, place])
         if code:
             found = dict(entry=key[0], model=key[1], error=f"the run ended with {code}")
         else:
             found = json.loads(place.read_text())
+        if run == QUICK:
+            found["partial"] = True
         place.write_text(json.dumps(found | dict(commit=commit, policy=POLICY) | ({} if used is None else dict(host_mb=used))))
         print(f"{at + 1}/{len(keys)} {named(key)} {time.monotonic() - started:.0f}s, {used} MB in use", flush=True)
 
@@ -272,13 +287,25 @@ def candidate(run: dict[str, Any], commit: str) -> bool:
             and result.get("receipt", {}).get("invariants") == "proposed")
 
 
+def full_rows(found: Path) -> list[Path]:
+    if any(found.rglob("quick-*.json")):
+        raise SystemExit("partial quick results cannot supply a baseline")
+    return sorted(found.rglob("row-*.json"))
+
+
 def summary(run: str, found: Path, out: Path) -> int:
     module, rows, bad, extra = corpus(Path("-"), out), [], [], []
     want, keys, commit = ledger(), chosen(run), head()
     runs: dict[Key, dict] = {}
-    for path in sorted(found.rglob("row-*.json")):
+    quick = run == QUICK
+    paths = sorted(found.rglob("quick-*.json")) if quick else full_rows(found)
+    for path in paths:
         one = json.loads(path.read_text())
         key = (one["entry"], one["model"])
+        if one.get("partial", False) is not quick:
+            bad.append(f"{named(key)}: wrong run type in {path.name}")
+            extra.append(bad[-1])
+            continue
         if key in runs or key not in keys:
             bad.append(f"{named(key)}: a result that was not asked for, or a second one in {path.name}")
             extra.append(bad[-1])
@@ -296,6 +323,33 @@ def summary(run: str, found: Path, out: Path) -> int:
         if wrong:
             bad.append(named(key))
     out.mkdir(parents=True)
+    if quick:
+        lines = ["## Partial quick run", "",
+                 f"Commit {commit}. Policy of the proposer {POLICY}.", "",
+                 "For feedback only. Ineligible for the full baseline, ledger or proof counts.", "",
+                 f"Skipped the {SKIP} slowest requests by measured wall time", ""]
+        lines += [f"- `{e}::{m}`" for e, m in want if (e, m) not in keys]
+        lines += ["", "Comparison failed." if bad else "All selected results agree with the ledger."]
+    else:
+        lines = baseline_report(out, want, keys, commit, rows, runs)
+    differing = [r for r in rows if r["differs"] != "-"]
+    if differing:
+        lines += ["", "| identity | hosted | ledger | reason | peak MB | differs |", "|---|---|---|---|---:|---|"]
+        # A reason can have several lines, and a row of the table has one.
+        lines += ["| " + " | ".join(" ".join(str(x).replace("|", "/").splitlines())[:200] for x in (
+            named((r["entry"], r["model"])), r["status"], r["ledger_cli"], r["reason"], r["peak_mb"], r["differs"])) + " |"
+            for r in differing]
+    if extra:
+        lines += [""] + [f"- {x}" for x in extra]
+    text = "\n".join(lines) + "\n"
+    (out / "summary.md").write_text(text)
+    print(text)
+    for x in bad:
+        print(f"differs: {x}")
+    return int(bool(bad))
+
+
+def baseline_report(out: Path, want: dict, keys: list[Key], commit: str, rows: list[dict], runs: dict) -> list[str]:
     with (out / "results.tsv").open("w") as f:
         writer = csv.DictWriter(f, COLUMNS, delimiter="\t", lineterminator="\n")
         writer.writeheader()
@@ -333,30 +387,18 @@ def summary(run: str, found: Path, out: Path) -> int:
     lines += ["", f"Candidates, complete proofs by induction from the source alone: {len(candidates)}. They are not counted: "
                   "the form of no proof is checked here. `candidates.txt` has them as items of a `record:` run."]
     lines += [f"- {x}" for x in candidates]
-    differing = [r for r in rows if r["differs"] != "-"]
-    if differing:
-        lines += ["", "| identity | hosted | ledger | reason | peak MB | differs |", "|---|---|---|---|---:|---|"]
-        # A reason can have several lines, and a row of the table has one.
-        lines += ["| " + " | ".join(" ".join(str(x).replace("|", "/").splitlines())[:200] for x in (
-            named((r["entry"], r["model"])), r["status"], r["ledger_cli"], r["reason"], r["peak_mb"], r["differs"])) + " |"
-            for r in differing]
-    if extra:
-        lines += [""] + [f"- {x}" for x in extra]
-    text = "\n".join(lines) + "\n"
-    (out / "summary.md").write_text(text)
-    print(text)
-    for x in bad:
-        print(f"differs: {x}")
-    return int(bool(bad))
+    return lines
 
 
 def record(found: Path) -> None:
     """Write corpus.tsv and claims.jsonl from a whole baseline: every identity once, run, and of one commit."""
     module, keys = corpus(Path("-"), Path("-")), list(ledger())
     runs = {}
-    for path in sorted(found.rglob("row-*.json")):
+    for path in full_rows(found):
         one = json.loads(path.read_text())
         key = (one["entry"], one["model"])
+        if "partial" in one:
+            raise SystemExit("partial quick results cannot update the ledger")
         if key in runs or key not in keys:
             raise SystemExit(f"a result that was not asked for, or a second one: {named(key)}")
         runs[key] = one
@@ -379,8 +421,11 @@ def record(found: Path) -> None:
 
 def main() -> None:
     command, *args = sys.argv[1:]
-    if command == "plan":
+    if command == "times":
+        hosted_times.refresh(int(args[0]), list(ledger()))
+    elif command == "plan":
         keys = chosen(os.environ["RUN"])  # from the workflow's input, so not from a shell line
+        print("artifact=f0-quick" if os.environ["RUN"] == QUICK else "artifact=f0-baseline")
         print(f"shards={json.dumps([i for i, share in enumerate(shares(keys, SHARDS)) if share])}")
     elif command == "cap":
         lean = subprocess.check_output(["elan", "which", "lean"], cwd=CLI.parents[3] / "Surface", text=True).strip()

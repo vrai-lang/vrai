@@ -247,6 +247,36 @@ reaches 8,000 MB. The default limits of a run (10 minutes, 8 GB) are for a user'
 (`HOSTED` in [corpus.py](../cli/corpus.py)). `just hosted <branch> file::model` is a trial on some models. The other lanes' searches are not
 run there, and neither are the cold runs of `cli/corpus.py`.
 
+### Full and quick runs
+
+[The corpus workflow](../../../../../.github/workflows/f0-corpus.yml) calls the full baseline on main daily at
+09:37 UTC and on pushes to main touching its listed CLI, limit, writer or proof search paths. Manual runs use
+`f0-proofs.yml` with `run=baseline` or `run=baseline quick`.
+
+`just hosted <branch> quick` skips the 30 slowest requests and lists all of them in the partial summary. It applies
+the same comparison to every selected request. Missing or changed results fail. The `f0-quick-*` artifacts use
+separate filenames and mark the rows partial. The summary publishes no status totals, results table or candidates.
+Neither recording nor a full summary accepts those rows. Timings only assign work to runners. They never enter a
+proof, change its budget or contribute to automatic coverage.
+
+After a complete full run, fetch its commit locally and run `just hosted-times <run-id>` here with the latest such
+run. Review and commit [hosted-times.json](hosted-times.json). The recipe downloads the shard artifacts and reads
+`ms` from each result row. The attempt logs may contain several stages or none. A failed comparison can still
+supply times if every request returned a result. The refresh rejects older run IDs, mixed commits, policies that
+differ from the measured commit, errors, duplicate rows and partial data.
+
+Planning checks the [census manifest](../../census/files.tsv) digest (sources and imports), exact request set and
+positive integer milliseconds. A stale or malformed file stops planning. After a corpus change, omit the file
+for one full run to bootstrap from the old warm estimates. Quick requires measurements. The measured policy
+can precede a search change, so the times are estimates. Both plans take the longest remaining request first,
+breaking ties by entry and model, and assign it to the least loaded shard.
+
+[Run 51888886724](https://github.com/vrai-lang/vrai/actions/runs/51888886724) had 294 timed rows and 293 attempt
+logs. The rows took 17.36 hours. On 20 runners the predicted longest shard falls from 164.1 to 116.7 minutes
+(two requests each reach the 7,000-second limit). Quick keeps 264 requests, 4.57 hours of work and a longest
+shard of 13.7 minutes. These exclude the build, setup, ordinary checks and queues. The measured jobs used
+about 1,071 runner-minutes including overhead, roughly 18 runner-hours per day plus another 18 per matching push.
+
 ## The cap of 2,000 states
 
 The table was recorded when no closure of more than 2,000 states was replayed. The CLI now defaults to 10,000
