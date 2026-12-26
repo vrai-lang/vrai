@@ -54,10 +54,7 @@ partial def permitted (c : Context) (x : Ctx) (p : Sv) : Make (Case (Option (Lis
     ts := t :: ts
   return .leaf (some ts.reverse)
 
-def filterMain (args : List String) : IO UInt32 := do
-  if let ["request", graph, model, out] := args then
-    request graph model out
-    return 0
+private def filterMain (args : List String) : IO UInt32 := do
   let graph :: model :: out :: rest := args | throw (.userError "usage: graph model out [option=number ...]")
   let opts ← ofE "option" (rest.foldlM Options.read {})
   let g ← graphFile graph
@@ -100,4 +97,10 @@ def filterMain (args : List String) : IO UInt32 := do
       written changeCost opts.piece s!"change{n}" d
   IO.FS.writeFile out ((Json.mkObj (("count", .num js.length) :: parts)).compress ++ "\n")
   return 0
+
+/-- Both writers share the request reader. The kernel rechecks the scope of the chosen claim. -/
+def fairMain : List String → IO UInt32
+  | "response" :: args => filterMain args
+  | args => progressMain args
+
 end F0.V11.Sym.Make

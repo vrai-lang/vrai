@@ -108,11 +108,9 @@ class Auto(Progress):
         return f"{found['phase']}: {found['obligation']}"
 
     def hint(self) -> None:
-        (self.dir / "graph.json").write_bytes(self.request.graph)
         asks = self.read()
         self.record["invariant"] = "missing"
         self.later = [d for d in asks["asked"]["duties"] if d["later"]]
-        self.asks = asks
         try:
             self.safe()
             self.record["invariant"] = "declared"
@@ -152,12 +150,20 @@ class Auto(Progress):
         self.row["options"] = " ".join(options)
         self.base, self.base_model = json.dumps(answer.proposal["hint_graph"]).encode(), answer.proposal["hint"]
 
-    def read(self) -> dict[str, Any]:
+    def describe(self) -> dict[str, Any]:
+        """Read this request once, before choosing the proof to try."""
+        (self.dir / "graph.json").write_bytes(self.request.graph)
+        if self.asks:
+            return self.asks
         done = self.ask(Budget(self.policy.guess, self.policy.memory), "progress_writer", "request", "graph.json", self.request.model,
                         "request.json", most=self.policy.guess)
         if done.code:
             raise Open("reader", f"stopped by {done.killed}" if done.killed else done.said.strip()[-300:])
-        found = json.loads((self.dir / "request.json").read_text())
+        self.asks = json.loads((self.dir / "request.json").read_text())
+        return self.asks
+
+    def read(self) -> dict[str, Any]:
+        found = self.describe()
         if isinstance(found["steps"], str):
             raise Open("reader", f"the step properties are not judged: {found['steps']}")
         for key, what in (("refines", "refinements"), ("constraints", "constraints")):
