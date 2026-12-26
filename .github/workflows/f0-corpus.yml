@@ -1,0 +1,65 @@
+# Full runs only. Manual full, quick and trial runs go through f0-proofs.yml.
+name: Experimental f0 corpus
+
+on:
+  schedule:
+    - cron: '37 9 * * *'
+  push:
+    branches: [main]
+    paths:
+      # CLI budgets, routing and the hosted invocation.
+      - spock/crates/spock/src/main.rs
+      - spock/crates/spock/src/source_certificate.rs
+      - spock/crates/spock/src/source_certificate/**
+      - formal/experimental/f0/frontend/cli/check.py
+      - formal/experimental/f0/frontend/cli/corpus.py
+      - formal/experimental/f0/frontend/cli/induction.py
+      - formal/experimental/f0/frontend/cli/*.lean
+      - formal/experimental/f0/frontend/worker_limit.py
+      # Finite search, certificate writers and the automatic proposer's policy inputs.
+      - formal/experimental/f0/frontend/**/*Limit*.lean
+      - formal/experimental/f0/frontend/**/limits.py
+      - formal/experimental/f0/frontend/**/*Search*.lean
+      - formal/experimental/f0/frontend/v11_cert/*.lean
+      - formal/experimental/f0/frontend/v11/prove.py
+      - formal/experimental/f0/frontend/v11_sym/native.py
+      - formal/experimental/f0/frontend/v11_sym/prove.py
+      - formal/experimental/f0/frontend/v11_sym/receipts.py
+      - formal/experimental/f0/frontend/v11_sym/slots.py
+      - formal/experimental/f0/frontend/v11_sym/*.lean
+      - formal/experimental/f0/frontend/v11_sym/auto/*.py
+      - formal/experimental/f0/frontend/v11_sym/auto/*.lean
+      - formal/experimental/f0/frontend/v11_sym/synthesis/*.py
+      - formal/experimental/f0/frontend/v11_sym/synthesis/*.lean
+      - formal/experimental/f0/frontend/v11_rank/*.py
+      - formal/experimental/f0/frontend/v11_rank/*.lean
+
+concurrency:
+  group: >-
+    f0-corpus-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    uses: ./.github/workflows/f0-baseline.yml
+    with:
+      run: baseline
+      sha: ${{ github.sha }}
+
+  scan-logs:
+    if: always()
+    needs: [baseline]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
