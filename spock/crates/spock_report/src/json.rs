@@ -208,6 +208,45 @@ pub struct Assessment {
     /// Present when the caller opted out of the nonvacuity checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonvacuity_checked: Option<bool>,
+    #[serde(flatten)]
+    pub proof: Option<ProofScope>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    Instance,
+    Range,
+    Every,
+}
+
+impl Scope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Instance => "instance",
+            Self::Range => "range",
+            Self::Every => "every",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ProofInput {
+    pub name: String,
+    pub kind: &'static str,
+    pub domain: String,
+}
+
+/// The domain of a proof attempt, independent of whether the proof succeeded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ProofScope {
+    pub scope: Scope,
+    pub backend: &'static str,
+    pub method: &'static str,
+    pub varying: Vec<ProofInput>,
+    pub fixed: std::collections::BTreeMap<String, String>,
+    pub assumptions: Vec<String>,
+    pub omissions: Vec<String>,
 }
 
 #[derive(Serialize)]

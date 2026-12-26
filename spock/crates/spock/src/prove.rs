@@ -1,5 +1,7 @@
 //! `spock prove`: the shared suite, answered by induction proofs (RFD0009, RFD0021).
 
+pub(crate) mod scope;
+
 use std::{process::ExitCode, time::Duration};
 
 use spock_smt::Solver;

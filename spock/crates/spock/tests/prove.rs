@@ -770,3 +770,67 @@ model no_trigger { ..base; properties = [State::history_only, State::bounded_onl
     assert_eq!(run("base", &[flag]).status.code(), Some(15));
     assert_eq!(run("base", &[flag, "--no-vacuity"]).status.code(), Some(2));
 }
+
+#[test]
+fn proof_scope_tracks_bindings_and_keeps_plain_grading() {
+    if !has_z3() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_spec(
+        &dir,
+        "scope.spock",
+        r#"
+type Agent;
+const START: Int;
+const ENABLE: Bool;
+const DEFINED: Int = 2;
+struct State { x: Int }
+impl State {
+    action init() -> State { State { x: START } }
+    action next(self) -> State { self }
+    fn ok(self) -> Bool { !ENABLE || self.x == START }
+}
+model open { init = State::init; next = State::next; invariants = [State::ok]; deadlock = false; }
+model fixed { ..open; type Agent = {a,b,c}; const START = 4; const ENABLE = true; }
+model inherited { ..fixed; const ENABLE = false; }
+"#,
+    );
+    let run = |model: &str, extra: &[&str]| {
+        let out = spock()
+            .args(["prove", "--local", "--no-cache", &path, "--model", model])
+            .args(extra)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let text = run("inherited", &[]);
+    assert!(
+        text.contains("scope: instance")
+            && text.contains("Agent=3")
+            && text.contains("--vary Agent"),
+        "{text}"
+    );
+    let fixed: Value = serde_json::from_str(&run("inherited", &["--json"])).unwrap();
+    assert_eq!(fixed["scope"], "instance");
+    assert_eq!(fixed["backend"], "smt");
+    assert_eq!(fixed["method"], "induction");
+    assert!(fixed["varying"].as_array().unwrap().is_empty());
+    assert!(fixed["omissions"].as_array().unwrap().is_empty());
+    assert_eq!(fixed["fixed"]["Agent"], "3");
+    assert_eq!(fixed["fixed"]["START"], "4");
+    assert_eq!(fixed["fixed"]["ENABLE"], "false");
+    assert!(fixed["fixed"].get("DEFINED").is_none());
+    let open: Value = serde_json::from_str(&run("open", &["--json"])).unwrap();
+    assert_eq!(open["scope"], "every");
+    assert_eq!(open["varying"].as_array().unwrap().len(), 3);
+    assert!(
+        open["varying"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["name"] == "Agent" && v["domain"] == "1..")
+    );
+    assert!(open["fixed"].as_object().unwrap().is_empty());
+}

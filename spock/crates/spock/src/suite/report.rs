@@ -270,6 +270,21 @@ fn sources<'a>(case: &'a Case, program: &'a spock_ir::Program) -> Sources<'a> {
     }
 }
 
+fn proof_scope(case: &Case, run: &CaseRun) -> Option<json::ProofScope> {
+    let Actual::Answered {
+        program, answer: Answer::Proved { unchecked, checked_vacuity, .. }, ..
+    } = &run.actual
+    else {
+        return None;
+    };
+    let mut proof =
+        crate::prove::scope::describe(program, case.parsed.as_deref()?, &case.source, unchecked);
+    if !checked_vacuity {
+        proof.omissions.push("nonvacuity".into());
+    }
+    Some(proof)
+}
+
 fn actual_text(case: &Case, run: &CaseRun) -> String {
     match &run.actual {
         Actual::NotRun(_) => String::new(),
@@ -282,6 +297,9 @@ fn actual_text(case: &Case, run: &CaseRun) -> String {
                     let mut text = spock_report::prove_with_triage(&sources, report, triage);
                     if let Some(result) = nonvacuity {
                         append_nonvacuity(&mut text, result);
+                    }
+                    if let Some(proof) = proof_scope(case, run) {
+                        text += &crate::prove::scope::summary(&proof);
                     }
                     text
                 }
@@ -333,6 +351,7 @@ fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String
     if vacuity_disabled(run) {
         assessment.nonvacuity_checked = Some(false);
     }
+    assessment.proof = proof_scope(case, run);
     let assessment = Some(&assessment);
     match &run.actual {
         Actual::NotRun(not) => {
