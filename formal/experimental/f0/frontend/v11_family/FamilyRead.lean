@@ -190,8 +190,9 @@ def inductiveOf (g : Graph) (m : String) : MetaM (Option Surface.Expr) := do
 /-- What the reader makes of the graph with some number of atoms that no list in the source has, and that number. -/
 def markedParts (g : Graph) (m T : String) (named : Option Surface.Expr := none) : MetaM (Nat × Parts) := do
   let n := widest g + 1
+  let reserved := taken g T
   let names := (List.range (n * 64)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
-    |>.filter (fun x => !(taken g T).contains x.text) |>.take n
+    |>.filter (fun x => !reserved.contains x.text) |>.take n
   pure (n, ← partsOf (withAtoms g m T names) m named)
 
 /-- The value that `e` returns, by evaluation with the names of the atoms as a variable. -/
@@ -200,6 +201,123 @@ private def value (what : String) (e : Lean.Expr) : MetaM Lean.Expr := do
   match r.getAppFn.constName? with
   | some ``Except.ok | some ``Load.ok | some ``SourceSem.Res.ok => pure r.appArg!
   | _ => throwError "{what}: no value at every size"
+
+private theorem distinct_iff : ∀ {xs : List String}, distinct xs = true ↔ xs.Nodup
+  | [] => by simp [distinct]
+  | x :: xs => by simp [distinct, distinct_iff (xs := xs)]
+
+private theorem insert_distinct {xs ys zs : List String} (outer : distinct (xs ++ zs) = true)
+    (middle : distinct ys = true) (apart : ∀ y ∈ ys, y ∉ xs ++ zs) :
+    distinct (xs ++ ys ++ zs) = true := by
+  rw [distinct_iff] at *
+  obtain ⟨x, z, xz⟩ := List.nodup_append.mp outer
+  refine List.nodup_append.mpr ⟨List.nodup_append.mpr ⟨x, middle, ?_⟩, z, ?_⟩
+  · rintro a ha b hb rfl
+    exact apart a hb (List.mem_append_left _ ha)
+  · rintro a ha b hb rfl
+    rcases List.mem_append.mp ha with h | h
+    · exact xz _ h _ hb rfl
+    · exact apart a h (List.mem_append_right _ hb)
+
+/-- The pinned linker checks all names at once. The fallback runs two checks so
+that a spec and a model can share a name. Neither check drops atoms. -/
+private inductive KeySpace where
+  | all | nonSpec | nonModel
+  deriving Lean.ToExpr
+
+private def KeySpace.select (space : KeySpace) (items : List F0.Modules.Symbol) :=
+  match space with
+  | .all => items
+  | .nonSpec => items.filter (·.kind != F0.Modules.Kind.spec)
+  | .nonModel => items.filter (·.kind != F0.Modules.Kind.model)
+
+private def atomSymbol (x : String) : F0.Modules.Symbol := ⟨x, .const, x, none⟩
+
+private def atomTail (ls : List Surface.Ident) (after : List String) :=
+  ls.map (fun x => atomSymbol x.text) ++ after.map atomSymbol
+
+/-- Keep the linker's map and filter around the variable part, so evaluation
+can match its exact expression without first traversing the unknown list. -/
+private def linkedKeys (space : KeySpace) (pre after aliases : List String) (ls : List Surface.Ident) :=
+  (pre ++ (space.select (atomTail ls after)).map (·.key)) ++ aliases
+
+private theorem link_apart {g : Graph} {T : String} {ls : List Surface.Ident} (space : KeySpace) {xs ys zs : List String}
+    (free : fresh g T ls = true)
+    (fixed : distinct (xs ++ (ys ++ zs)) = true)
+    (known : (xs ++ (ys ++ zs)).all (taken g T).contains = true) :
+    ((linkedKeys space xs ys zs ls).eraseDups.length == (linkedKeys space xs ys zs ls).length) = true := by
+  suffices h : distinct (linkedKeys space xs ys zs ls) = true by rw [eraseDups_distinct h]; simp
+  simp only [fresh, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at free
+  have out : ∀ y ∈ ls.map (·.text), y ∉ xs ++ (ys ++ zs) := by
+    intro y hy h
+    obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy
+    exact Bool.false_ne_true ((free.2 w hw).1.symm.trans (List.all_eq_true.mp known _ h))
+  have := insert_distinct fixed free.1 out
+  have keep (p : F0.Modules.Symbol → Bool)
+      (ok : ∀ x, p (atomSymbol x) = true) : (atomTail ls ys).filter p = atomTail ls ys := by
+    apply List.filter_eq_self.mpr
+    simp only [atomTail, List.mem_append, List.mem_map]
+    rintro a (⟨_, _, rfl⟩ | ⟨_, _, rfl⟩) <;> apply ok
+  cases space <;> simp only [linkedKeys, KeySpace.select]
+  all_goals try rw [keep _ (fun _ => rfl)]
+  all_goals simpa [atomTail, atomSymbol, List.map_map, Function.comp_def, List.append_assoc] using this
+
+/-- A bare constructor must also have no rival constant or function. The linkers
+scan all visible symbols for this, including the new atoms. -/
+private def visible (g : Graph) (pinned : Bool) (before after : List String) (ls : List Surface.Ident) :=
+  let scopes := if pinned then F0.Modules.scopes g else Link.scopes g true
+  let syms := ((scopes.toOption.bind (·.getLast?)).map (·.visible)).getD []
+  syms ++ before.map atomSymbol ++ atomTail ls after
+
+private def rival (key : String) (a : F0.Modules.Symbol) : Bool :=
+  a.key == key && [F0.Modules.Kind.const, .fn].contains a.kind
+
+private theorem no_rival {g : Graph} {T : String} {ls : List Surface.Ident} (pinned : Bool)
+    (before after : List String) (key : String) (free : fresh g T ls = true)
+    (known : (taken g T).contains key = true)
+    (fixed : (visible g pinned before after []).any (rival key) = false) :
+    (visible g pinned before after ls).any (rival key) = false := by
+  have clear : (ls.map fun x => atomSymbol x.text).any (rival key) = false := by
+    simp only [fresh, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at free
+    refine List.any_eq_false.mpr fun a ha => ?_
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha
+    have diff : x.text ≠ key := fun h => by subst key; rw [(free.2 x hx).1] at known; cases known
+    simp [rival, atomSymbol, diff]
+  simpa [visible, atomTail, List.any_append, clear] using fixed
+
+/-- Split the effective domains around the varying type. Evaluation uses a fact
+only when its left side matches the actual linker test. The kernel checks the
+closed premises on the fixed names by reduction. -/
+private def linkFacts (g : Graph) (m T : String) (graph ls free : Lean.Expr) : MetaM (List Fact) := do
+  let some root := (Link.scopes g true).toOption.bind (·.getLast?) | return []
+  let models := root.unit.file.ast.items.filterMap fun | .model x => some x | _ => none
+  let some model := models.find? (·.name.text == m) | return []
+  let .ok entries := F0.Modules.inherited models model models.length | return []
+  let blocks := entries.filterMap fun
+    | .atoms t xs _ => some (t.text, xs.map (·.text))
+    | _ => none
+  let before := (blocks.takeWhile (·.1 != T)).flatMap (·.2)
+  let after := ((blocks.dropWhile (·.1 != T)).drop 1).flatMap (·.2)
+  let pinned := (F0.Modules.scopes g).toOption.bind (·.getLast?)
+  let yes ← mkEqRefl (toExpr true)
+  let no ← mkEqRefl (toExpr false)
+  let mut facts := []
+  for space in [KeySpace.all, .nonSpec, .nonModel] do
+    let some scope := match space with | .all => pinned | _ => some root
+      | continue
+    let pre := (space.select scope.visible).map (·.key) ++ before
+    let aliases := scope.imports.filterMap (·.alias)
+    let proof := mkAppN (mkConst ``link_apart)
+      #[graph, toExpr T, ls, toExpr space, toExpr pre, toExpr after, toExpr aliases, free, yes, yes]
+    facts := (← Fact.of proof) :: facts
+  for (isPinned, scope) in [(true, pinned), (false, some root)] do
+    let some s := scope | continue
+    for sym in s.visible do
+      if sym.kind == F0.Modules.Kind.ctor then
+        let proof := mkAppN (mkConst ``no_rival)
+          #[graph, toExpr T, ls, toExpr isPinned, toExpr before, toExpr after, toExpr sym.key, free, yes, no]
+        facts := (← Fact.of proof) :: facts
+  return facts
 
 /-- What is known about the names: there are some, and they differ. -/
 private def factsOf (some_ free : Lean.Expr) : MetaM (List Fact) := do
@@ -297,7 +415,8 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
         withLocalDeclD `free (← mkEq (← mkAppM ``fresh #[graph, tE, ls]) yes) fun free => do
           mkLambdaFVars #[ls, some_, free] (← k ls some_ free)
   let proof ← underNames fun ls some_ free => do
-    let (v, p) ← reduce (← factsOf some_ free) (← mkAppM ``prepare #[← mkAppM ``withAtoms #[graph, mE, tE, ls], mE])
+    let facts := (← factsOf some_ free) ++ (← linkFacts g m T graph ls free)
+    let (v, p) ← reduce facts (← mkAppM ``prepare #[← mkAppM ``withAtoms #[graph, mE, tE, ls], mE])
     unless v.isAppOf ``Except.ok do throwError "admission: {v}"
     pure p
   declare (ns ++ `admitted) (← inferType proof) proof true
