@@ -2132,7 +2132,7 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let fits = at.parts.is_some()
             && a.locals.first().is_some_and(|l| l.name == "self" && l.ty == at.ty)
             && match from {
-                Src::Cur => !self.placed.contains(&id),
+                Src::Cur => !self.overlaps_placed(id),
                 Src::Next => once && self.placed.contains(&id),
             }
             && yields_once(&a.body);
@@ -2140,6 +2140,17 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         // What it yields is used once at most, so nothing writes the handler's slots in the
         // next state before that use, as a sibling branch storing another would.
         (fits && handle_uses(self.p, then, local, pair) <= 1).then_some(PlaceOut { id, from, pair })
+    }
+
+    /// A flattened parent and each of its children have different field ids but
+    /// share slots. Disjoint siblings can still be placed independently.
+    fn overlaps_placed(&self, id: u32) -> bool {
+        let fields = &self.code.layout.fields;
+        let dst = fields[id as usize];
+        self.placed.iter().any(|&other| {
+            let live = fields[other as usize];
+            dst.slot < live.slot + live.width && live.slot < dst.slot + dst.width
+        })
     }
 
     /// Writes the handler `e` into the next state, as `out` says.
@@ -2329,7 +2340,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
             }
             Yield::Cont { reg, at, place: Some(out) } => {
                 let handler = match (&e.kind, out.pair) {
-                    (ExprKind::Tuple(items), true) => {
+                    // When consuming a placed receiver, the second component can
+                    // still read the old receiver. Evaluate the whole pair first.
+                    (ExprKind::Tuple(items), true) if out.from == Src::Cur => {
                         self.write_place(out, &items[0], scope)?;
                         let v = self.expr(&items[1], scope)?;
                         self.emit(Inst::Move { dst: reg, src: v });
@@ -2528,6 +2541,9 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         let ty = self.code.layout.fields[i].ty;
         if let (Some(_), Some((PathStep::Index(key), rest)), Type::Map(_, vty)) =
             (self.code.layout.fields[i].keys, rest.split_first(), p.ty(ty))
+            // CopyField and PutSlot write immediately. A later initializer can
+            // still read this map through a placed struct. Defer it like a scalar.
+            && !self.overlaps_placed(i as u32)
         {
             self.start_field(i, fields);
             let field = i as u32;
@@ -2758,15 +2774,17 @@ impl<'p, 'h, 's> Compiler<'p, 'h, 's> {
         if let Some((src, id)) = self.place_of(e, scope)
             && self.code.layout.fields[id as usize].parts.is_some()
         {
-            let single = match (src, e.kind.clone()) {
+            // Keep only the aliases that handle_uses follows. A projected
+            // substruct must be read now, even when it is never itself updated.
+            let single = match (src, &e.kind) {
                 (Src::Cur, _) => true,
-                (Src::Next, ExprKind::Component(base, _)) => match base.kind {
+                (Src::Next, ExprKind::Component(base, 0)) => match base.kind {
                     ExprKind::Local(l) => {
                         matches!(scope.locals[l.index()], Some(Bind::PlacePair(.., true)))
                     }
                     _ => false,
                 },
-                (Src::Next, _) => false,
+                (Src::Next, _) => return Ok(Bind::Reg(self.load_field(src, id))),
             };
             return Ok(Bind::Place(src, id, single));
         }
@@ -5808,6 +5826,45 @@ mod tests {
     }
 
     #[test]
+    fn placed_structs_survive_other_next_state_writes() {
+        use crate::{Options, Outcome, check_on};
+
+        const STRUCT: &str = include_str!("../tests/fixtures/placed_struct.spock");
+        const MAP: &str = include_str!("../tests/fixtures/placed_map.spock");
+        let options = Options { workers: 1, coi: false, por: false, ..Options::default() };
+        for (source, model, distinct) in [
+            (STRUCT, "projected_call", 2),
+            (STRUCT, "projected_choice", 2),
+            (STRUCT, "sibling_tick", 3),
+            (STRUCT, "sibling_read", 3),
+            (STRUCT, "parent_first", 2),
+            (STRUCT, "child_first", 2),
+            (STRUCT, "pair", 2),
+            (MAP, "m", 2),
+        ] {
+            let program = spock_types::load("test.spock", source, Some(model)).unwrap();
+            for backend in [Backend::Vm, Backend::MachineCode] {
+                let report = check_on(&program, &options, backend);
+                assert_eq!(
+                    (report.outcome, report.distinct),
+                    (Outcome::Ok, distinct),
+                    "{model} {backend:?}"
+                );
+            }
+        }
+        // The second sibling reaches 1. Losing it would silently certify no_one.
+        let program = spock_types::load("test.spock", STRUCT, Some("false_safe")).unwrap();
+        for backend in [Backend::Vm, Backend::MachineCode] {
+            let report = check_on(&program, &options, backend);
+            assert!(
+                matches!(report.outcome, Outcome::InvariantViolated { ref name, .. } if name == "State::no_one"),
+                "{backend:?}"
+            );
+            assert_eq!(report.distinct, 3);
+        }
+    }
+
+    #[test]
     fn a_single_result_between_ticks_keeps_the_clock_in_place() {
         let source = TWICE.replace("any q: Id { self }", "self");
         let program = spock_types::load("test.spock", &source, Some("m")).unwrap();
@@ -6031,7 +6088,18 @@ fn handle_uses(p: &Program, then: &Step, l: LocalId, pair: bool) -> usize {
             Step::Random { domain, outcome, .. } => {
                 domain.expr().map_or(0, |e| expr(e, l, pair)) + repeated(expr(outcome, l, pair))
             }
-            Step::Any(arms) => arms.iter().map(|a| step(p, a, l, pair)).sum(),
+            // Every arm runs. Even an arm that never reads l can write over
+            // its slots when it emits a state, before a later arm reads l.
+            Step::Any(arms) => match arms.split_first() {
+                None => 0,
+                Some((first, rest)) => {
+                    if rest.iter().any(|arm| step(p, arm, l, pair) != 0) {
+                        2
+                    } else {
+                        step(p, first, l, pair)
+                    }
+                }
+            },
             // One arm runs.
             Step::If { cond, then, otherwise } => {
                 expr(cond, l, pair) + step(p, then, l, pair).max(step(p, otherwise, l, pair))
