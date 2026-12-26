@@ -294,7 +294,7 @@ private partial def literals : Core → List V
   | .op _ es | .con _ es | .list es => es.flatMap literals
   | _ => []
 
-private def layoutOf (new : Parts) (T : String) : MetaM Control.Layout := do
+def layoutOf (new : Parts) (T : String) : MetaM Control.Layout := do
   -- The kind of a state.
   let d ← ofOption "type" (declAt new.env T)
   let (typed, _, _) ← match front (link new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs with
