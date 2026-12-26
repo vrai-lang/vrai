@@ -116,7 +116,8 @@ What costs too much to check is unknown as well.
 
 - Starts are symbolic, and no `Move.pin` is used. Each split and question is about a cell that the source reads, and
   something below it needs the answer.
-- A branch must not fix every cell that the claim depends on. For each duty (a conjunct of a promise, or of a predicate)
+- A branch must not fix every cell that the claim depends on, nor every cell that the steps depend on. This holds for one
+  cell alone too, if it is an enum with more than two values (`round` of `controls/window.spock`). For each duty (a conjunct of a promise, or of a predicate)
   it must also leave more than 16 states of the cells that this duty depends on, and more than one cell if there are
   three or more. Dependence goes backwards over what the steps change, so a counter that has nothing to do with a duty
   does not hide that the rest is enumerated.
@@ -159,6 +160,8 @@ Known limits, which are so by design. Nobody has shown that a certificate cannot
   proof cut `x` at two places. That isolates up to 2 values for each linear form (`can_asked` of `controls/window.spock`).
 - **Questions of the source in a step.** The limit of two places counts only the questions that a certificate adds by itself.
   A step or a promise that asks for each value of a number in its own text may be followed value by value.
+- **One cell of a larger state.** Where the source itself asks for the value of an enum, a proof may go through its values if
+  the claim depends on another cell that stays open, even one that has nothing to do with the enum (`ring_load`).
 - **The start of the spec.** That the `init` of the spec in a refinement has a value (`image start`) is held to the rules for
   steps, not to those for starts.
 - **The author.** Whether a person or a program wrote the hint.

@@ -1127,3 +1127,104 @@ model idle_pairs {
     invariants = [Idle::still];
     deadlock = false;
 }
+
+// The step names each slot but one, so a proof goes through all of them. With `load` a number stays open beside it.
+struct Ring {
+    slot: Slot,
+    load: Int,
+}
+
+impl Ring {
+    action init() -> Ring {
+        Ring { slot: Hall, load: 0 }
+    }
+
+    fn after(slot: Slot) -> Slot {
+        match slot {
+            Hall => Loft,
+            Loft => Shed,
+            Shed => Yard,
+            Yard => Hall,
+            Barn => Barn,
+        }
+    }
+
+    action turn(self) -> Ring {
+        Self { ..self, slot: Ring::after(self.slot) }
+    }
+
+    fn open(self) -> Bool {
+        self.slot != Barn
+    }
+
+    fn light(self) -> Bool {
+        0 <= self.load && self.load <= 99
+    }
+}
+
+model ring_load {
+    const MAX = 0;
+    const LOW = 0;
+    init = Ring::init;
+    next = Ring::turn;
+    invariants = [Ring::open, Ring::light];
+    deadlock = false;
+}
+
+struct Round {
+    slot: Slot,
+}
+
+impl Round {
+    action init() -> Round {
+        Round { slot: Hall }
+    }
+
+    action turn(self) -> Round {
+        Round { slot: Ring::after(self.slot) }
+    }
+
+    fn open(self) -> Bool {
+        self.slot != Barn
+    }
+}
+
+model round {
+    const MAX = 0;
+    const LOW = 0;
+    init = Round::init;
+    next = Round::turn;
+    invariants = [Round::open];
+    deadlock = false;
+}
+
+// One flag is the whole state, and a proof may look at it both ways.
+struct Blink {
+    light: Light,
+}
+
+impl Blink {
+    action init() -> Blink {
+        Blink { light: Red }
+    }
+
+    action turn(self) -> Blink {
+        match self.light {
+            Red => Blink { light: Green },
+            Green => Blink { light: Red },
+        }
+    }
+
+    fn lit(self) -> Bool {
+        self.light == Red || self.light == Green
+    }
+}
+
+model blink {
+    const MAX = 0;
+    const LOW = 0;
+    init = Blink::init;
+    next = Blink::turn;
+    invariants = [Blink::lit];
+    deadlock = false;
+}

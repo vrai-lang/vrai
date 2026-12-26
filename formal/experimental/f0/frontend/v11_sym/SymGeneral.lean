@@ -1036,6 +1036,13 @@ def enumerates (root : Cube) (slice : List Nat) (r : Rest_) : List String :=
   (if !blocks.isEmpty then ["takes a number a few values at a time"] else []) ++
   (if slice.length == 1 && single.any parts then ["splits the one value that it depends on into its cases"] else [])
 
+/-- Whether a branch that fixes these cells goes through states. With one flag alone it may, or no flag could be split. -/
+def listsAll (root : Cube) (cells : List Nat) : Bool :=
+  let many := fun i => match nth root.doms i with
+    | some (.fin vs) => vs.length > 2
+    | _ => false
+  cells.length ≥ 2 || cells.any many
+
 /-- What the runs over the source state have in common: each cell that is split is one that the source reads, and no
 branch goes through the states of all that one duty depends on. -/
 def together (root : Cube) (duties : Option (List (Name_ × List Nat))) (cells : List Nat) (runs frames : List Tally)
@@ -1065,7 +1072,7 @@ def together (root : Cube) (duties : Option (List (Name_ × List Nat))) (cells :
   for t in runs ++ frames do
     for (_, rest, what) in t.shut.toList do
       for (whole, about) in [(whole, "the claim depends on"), (moved, "the steps depend on")] do
-        if whole.length ≥ 2 && whole.all fun i => rest.fixed &&& (1 <<< i) != 0 then
+        if listsAll root whole && whole.all fun i => rest.fixed &&& (1 <<< i) != 0 then
           r := r.say [s!"{what}: a branch fixes every cell that {about}"]
       -- A branch in the proof of one duty is held against that duty, and one that all share against each.
       let mine := match rest.duty with

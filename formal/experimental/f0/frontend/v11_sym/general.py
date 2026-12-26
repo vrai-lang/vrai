@@ -130,6 +130,10 @@ FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS f
          Case("lights", "relation", "enumerated", FIXED), Case("filled", "relation", "enumerated", FIXED, rule="whole"),
          Case("dimmed_small", "relation", "enumerated", FEW, rule="few"),
          Case("paused", "relation", "enumerated", FEW),
+         # One cell is the whole state here. The writer goes through its five values, or looks at a flag both ways.
+         Case("round", "relation", "enumerated", FIXED, rule="lone"), Case("blink", "relation", "general"),
+         # The same five values beside a number that stays open. This is a known limit (README.md).
+         Case("ring_load", "relation", "general"),
          # The writer looks at both lights here as well, and the audit cannot tell that from `nested`.
          Case("signs", "relation", "enumerated", ONE)]
 MADE = [
@@ -215,7 +219,8 @@ REFUSED = {"relation.arms", "relation.gate"}
 # The text of each rule, by its module, and what stands there without it.
 RULES = {
     "numbers": [("SymGeneral", "(if !blocks.isEmpty then", "(if !blocks.isEmpty && false then")],
-    "whole": [("SymGeneral", "if whole.length ≥ 2 && whole.all fun", "if false && whole.all fun")],
+    "whole": [("SymGeneral", "if listsAll root whole && whole.all fun", "if false && whole.all fun")],
+    "lone": [("SymGeneral", "cells.length ≥ 2 || cells.any many", "cells.length ≥ 2 || cells.any many && false")],
     "few": [("SymGeneral", "(if slice.length ≥ 2 && !single.isEmpty &&", "(if false && !single.isEmpty &&")],
     # The promise of `signs` has three parts, one of them a number, so the grammar does not know it either.
     "one": [("SymGeneral", "(if slice.length ≥ 3 && single.length + 1", "(if false && single.length + 1"),
