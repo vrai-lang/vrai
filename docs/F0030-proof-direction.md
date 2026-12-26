@@ -199,3 +199,4 @@ Deliberately deferred work. Each has an open issue labeled `shortcut`.
 
 - [#800](https://github.com/vrai-lang/vrai/issues/800): nothing compares Spock and f0 verdicts past the set and map size limits.
 - [#822](https://github.com/vrai-lang/vrai/issues/822): the CLI and the hosted suites do not run the checks of probability questions.
+- [#837](https://github.com/vrai-lang/vrai/issues/837): the CLI still requires finite replay for past properties. [Experimental history induction](../formal/experimental/f0/frontend/v11_past/README.md#experimental-induction) needs driver selection and a proof form audit before it can contribute to automatic coverage.

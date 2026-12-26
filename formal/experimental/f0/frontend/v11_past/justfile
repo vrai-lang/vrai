@@ -12,3 +12,7 @@ prove build out lean dump:
 # Break certificates, sources and rules in one place each.
 controls build out lean dump:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# Replay symbolic history induction from the requested sources and reject invalid certificates.
+induction build out lean dump:
+    python3 -B induction.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
