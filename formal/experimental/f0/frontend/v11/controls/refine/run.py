@@ -54,9 +54,31 @@ MODELS: dict[str, tuple[str, str | None]] = {
 TARGETS = {("peterson", "two_procs"): "safe", ("increment_locked", "two_threads"): "safe",
            ("increment_racy", "two_threads"): "step 2.0"}
 
+def instances(first: int, second: int, *, swapped: bool = False) -> list[tuple[str, str]]:
+    """Each spec sees the constant of its own import and requires its own result type."""
+    other = "as_first" if swapped else "as_second"
+    return [
+        ("use high;", f"""use high;
+use bounded as alpha {{ const CAP = {first}; }}
+use bounded as beta {{ const CAP = {second}; }}"""),
+        ("impl State {", """impl State {
+    fn as_first(self) -> alpha::Counter { alpha::Counter { x: self.x } }
+    fn as_second(self) -> beta::Counter { beta::Counter { x: self.x } }"""),
+        ("model twice {\n    ..capped;\n    refines = [high::count via State::capped, high::count via State::capped];",
+         "model twice {\n    ..capped;\n    refines = [alpha::count via State::as_first, "
+         f"beta::count via State::{other}];"),
+    ]
+
+
 # Name, file that has the model, model, file to change, text to replace, replacement, and then the reason that
 # the reader gives, or the result that the search then has.
 SOURCES = [
+    ("two instances both allow four steps", "low", "twice", "low", instances(4, 5), "safe"),
+    # The two constant bindings precede the four settings of the linked model.
+    ("two instances only the first blocks", "low", "twice", "low", instances(3, 4), "step 5.0"),
+    ("two instances only the second blocks", "low", "twice", "low", instances(4, 3), "step 5.1"),
+    ("two instances cannot exchange maps", "low", "twice", "low", instances(4, 4, swapped=True),
+     "refused map signature"),
     ("the two maps are swapped", "increment_locked", "two_threads", "increment_locked", [
         ("increment_abstract::main via State::as_abstract", "increment_abstract::main via State::as_racy"),
         ("increment_racy::main via State::as_racy", "increment_racy::main via State::as_abstract")],

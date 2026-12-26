@@ -91,8 +91,7 @@ the engine's report is used.
 ## The second linker
 
 The v1.0 linker refuses some sources that the engine reads. Then `Link.resolve`
-reads the graph again. It accepts four things more, and refuses everything else
-as before, with the same words:
+reads the graph again. It also handles the following forms.
 
 - a tuple pattern. In a `let` or a binder its parts are names, `_` and tuples, as
   in the engine;
@@ -100,6 +99,10 @@ as before, with the same words:
   constructor;
 - one name for a spec and a model of the same file. A refinement and a `spec`
   setting mean the spec, as in the engine;
+- repeated direct imports of a module with no imports of its own. Each use must
+  supply parameters. Its types, methods, constructors and constants belong to
+  that instance. The original file and spans still identify the declarations.
+  The effects flattener requires one instance per file;
 - a bare `expect = ok`, `deadlock` or `empty_init`. It keeps the word, which
   names no declaration.
 

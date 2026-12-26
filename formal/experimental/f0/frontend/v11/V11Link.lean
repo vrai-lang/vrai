@@ -4,11 +4,12 @@ import Integrated
 # The fallback linker
 
 The pinned v1.0 linker decides whenever it can (`link_prior`). When it refuses, `resolve` reads the graph
-again and accepts four things more:
+again and also accepts:
 
 - a tuple pattern;
 - a pattern inside a pattern, under a named or a positional constructor;
 - one name for a spec and a model of one file;
+- separate parameters on direct imports of the same leaf module;
 - a bare `expect = ok`, `deadlock` or `empty_init`, whose word it keeps.
 
 Everything else is refused as before, with the pinned text. Most of this file repeats the pinned
@@ -92,7 +93,35 @@ def scope (units : List UnitInfo) (unit : UnitInfo) : Check Scope := do
   apart visible (·.key) (imports.filterMap (·.alias)) "ambiguous import"
   return { unit, imports, visible, members := units.flatMap (·.members) }
 
-def scopes (g : Graph) : Check (List Scope) := do
+/-- Spock gives each parameterized import its own declarations. Keep the file
+and all spans for provenance, and qualify every target, including constructor
+owners and method owners, by the local import name. -/
+private def separate (entry : String) (ordered : List Scope) (repeated : List String) :
+    Check (List Scope) := do
+  let edges ← (ordered.flatMap (·.imports)).mapM fun e => do
+    if !repeated.contains e.dest.file.path then return e
+    let some a := e.alias | throw "multiple parameterized instances"
+    -- A leaf has no outgoing paths to distinguish by instance. A direct
+    -- import has a unique name in the entry, checked by scope above.
+    require (e.source == entry && e.dest.uses.isEmpty && !e.site.givens.isEmpty &&
+      !a.isEmpty && !hasChar a '#') "multiple parameterized instances"
+    let qualify := fun x => x ++ "#" ++ a
+    let symbols := e.dest.symbols.map fun x =>
+      { x with target := qualify x.target, owner := x.owner.map qualify }
+    let members := e.dest.members.map fun (t, m) => (qualify t, m)
+    return { e with dest := { e.dest with symbols, members } }
+  let all := ordered.flatMap fun s =>
+    if !repeated.contains s.unit.file.path then [s]
+    else edges.filterMap fun e =>
+      if e.dest.file.path == s.unit.file.path then
+        some { s with unit := e.dest, visible := e.dest.symbols }
+      else none
+  apart (all.flatMap (·.unit.symbols)) (·.target) [] "canonical name collision"
+  let members := all.flatMap (·.unit.members)
+  return all.map fun s =>
+    { s with members, links := edges, imports := edges.filter (·.source == s.unit.file.path) }
+
+def scopes (g : Graph) (instances : Bool := false) : Check (List Scope) := do
   let first :: _ := g.files | throw "no entry"
   require (first.path == g.entry) "wrong entry"
   distinct (g.files.map (·.path)) "duplicate file"
@@ -109,11 +138,14 @@ def scopes (g : Graph) : Check (List Scope) := do
   let edges := all.flatMap (·.imports)
   let order ← visit edges [] [] g.entry (units.length + 1)
   require (order.length == units.length) "unreachable file"
-  for e in edges do
-    if !e.site.givens.isEmpty then
-      require ((edges.filter (·.dest.file.path == e.dest.file.path)).length == 1)
-        "multiple parameterized instances"
   let ordered := order.filterMap fun p => all.find? (·.unit.file.path == p)
+  let repeated := edges.filterMap fun e =>
+    if !e.site.givens.isEmpty && (edges.countP (·.dest.file.path == e.dest.file.path)) > 1
+      then some e.dest.file.path else none
+  if !repeated.isEmpty then
+    -- The effects flattener still requires a single unit per file.
+    require instances "multiple parameterized instances"
+    return ← separate g.entry ordered repeated
   return ordered.map fun s => { s with links := edges }
 
 def symbol (s : Scope) (p : Path) : Check (Symbol × Ident × List Ident) := do
@@ -584,7 +616,7 @@ def setting (s : Scope) : ModelEntry → Check ModelEntry
 /-- The v1.1 linker. It returns the pinned result: the flat graph, each spec with its file, and where
 everything came from. -/
 def resolve (g : Graph) (name : String) : Check Result := do
-  let all ← scopes g
+  let all ← scopes g true
   let types ← collectTypes all
   let all := all.map fun s => { s with types }
   let some root := all.getLast? | throw "missing entry"
@@ -607,7 +639,8 @@ def resolve (g : Graph) (name : String) : Check Result := do
   let mut aliases : List (String × String × TypeExpr) := []
   for s in all do
     for e in s.imports do
-      let some dst := all.find? (·.unit.file.path == e.dest.file.path) | throw "unknown import"
+      -- Givens belong to the particular import. A file can have several.
+      let dst := { s with unit := e.dest }
       for arg in e.site.givens do
         match arg with
         | .const x value pos =>
