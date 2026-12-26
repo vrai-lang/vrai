@@ -208,6 +208,8 @@ structure World where
   /-- The struct of the state, and the action that makes the first one. -/
   owner : String
   init : String
+  /-- State fields in declaration order, including data between slots. -/
+  stateFields : List String
   slots : List Slot
   /-- The actions of the state. -/
   actions : List String
@@ -669,8 +671,17 @@ def Walk.finish (w : World) (init : Bool) (s : Walk) (p : Path) (ts : List TypeE
   ensure (match base with
     | none => init
     | some r => !init && s.current r) "a step changes self, and init does not"
+  -- Spock checks plain trait moves on the lowered expression. A full
+  -- literal is positional there, but an update retains written order.
+  -- The effect-only source walk checks the fields as written.
+  let fields ← if base.isNone && w.slots.any (fun slot => (w.plainTrait? slot.effect).isSome) then do
+      ensure (fs.length == w.stateFields.length) "a state literal needs every field"
+      w.stateFields.mapM fun name => do
+        let some field := fs.find? (·.1.text == name) | throw s!"missing field {name}"
+        return field
+    else Pure.pure fs
   let mut s := s
-  for (f, e) in fs do
+  for (f, e) in fields do
     let value := e.getD (.mk (.path ⟨[f], f.span⟩) f.span)
     match w.slot? f.text with
     | some slot =>
@@ -1018,7 +1029,8 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let slots := state.fields.filterMap slotOf
   ensure (slots.all fun s => traits.any fun t =>
     t.name.text == s.effect && (s.key.isNone || t.keyword == .effect)) "a field of no effect"
-  ensure (distinct (state.fields.map (·.name.text))) "a field declared twice"
+  let stateFields := state.fields.map (·.name.text)
+  ensure (distinct stateFields) "a field declared twice"
   let methods := items.flatMap fun
     | .impl i => if i.traitPath.isNone && i.ty.text == owner then i.items else []
     | _ => []
@@ -1032,7 +1044,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
     | _ => []).filter (·.kind == .action)
   let steps := stepsOf owner items
   return {
-    effects, handlers, single, bindings, owner, init, slots, actions, steps
+    effects, handlers, single, bindings, owner, init, stateFields, slots, actions, steps
     paired := methods.filterMap fun f => match f.kind, f.ret with
       | .action, .mk (.tuple [_, _]) _ => some f.name.text
       | _, _ => none
