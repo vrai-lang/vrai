@@ -90,7 +90,8 @@ def layout(shape: dict[str, Any], sample: dict[str, int], p: Policy = POLICY) ->
     `shape` is what `request read` says of the type, and `sample` has the longest sequence and the greatest integer in one. The
     starts are never listed. An integer that an operator without a rule reads is never taken value by value (`Move.pin`): such a
     request stays open."""
-    common = dict(cap=max(p.few, shape["listed"]), span=1, marks=p.marks, guards=p.guards, own=p.own, limit=p.limit, piece=p.piece, sets=1)
+    common = dict(cap=max(p.few, shape["listed"]), span=1, marks=p.marks, guards=p.guards, own=p.own, limit=p.limit, piece=p.piece, sets=1,
+                  pointwise=1)
     if shape["sequences"]:
         common["seq"] = min(p.room, max(1, sample["length"]))
     if shape["integers"]:
@@ -102,7 +103,8 @@ def splits(common: dict[str, int], parts: Parts) -> list[dict[str, int]]:
     """The ways to treat numbers, in the order in which they are tried.
 
     1. No number is split into its values. Each is a term with two bounds, and an integer that a step draws is one too. What a proof
-       asks of them is what the source compares. (An integer from the range of a key is a name, like an element of a sort.)
+       asks of them is what the source compares. A key range is tried without cases first,
+       then by name if the step needs a concrete key.
     2. The values are listed of those numbers whose range is that of a key, or of another part that is listed. Such a part is
        found or stored by its value, and a comparison says nothing about that.
     3. The values of all numbers are listed, if there are few, and drawn integers are taken one by one.

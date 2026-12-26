@@ -371,6 +371,36 @@ def unaudited(b: Bench) -> None:
          f"a ranking without its audit: {r['outcome']}, {r['detail']}")
 
 
+def dispatch(b: Bench) -> None:
+    """A key range used as data, an actual indexed write, and a pointwise property."""
+    audits, plain, made = GENERAL["Audits"](b.paths), propose.prover, []
+
+    def prover(proposal: Proposal, request: Request) -> type:
+        class Kept(plain(proposal, request)):  # type: ignore[misc]
+            def __init__(self, *args: Any, **more: Any) -> None:
+                super().__init__(*args, **more)
+                made.append(self)
+        return Kept
+
+    results = {}
+    for model in ("address", "setting", "panel", "cleared"):
+        with mock.patch.object(propose, "prover", prover):
+            r = attempt(b.request(model, {"panel": source("panel")}, model), b.paths, model)
+        need((r["outcome"], r.get("scope")) == ("safe", "full"), f"{model}: full proof ({r['detail'][:120]})")
+        results[model] = audits.report(made[-1], "General", "Proof", "result")
+        print(model, results[model]["runs"], results[model]["reasons"], flush=True)
+    need("step: " + GENERAL["ONES"] in results["address"]["reasons"],
+         "a concrete map update still discloses the key listing")
+    need(results["setting"]["form_general"], "a setting stays symbolic even when its range matches the keys")
+    # Three independent flag questions add three leaves to one, instead of visiting eight combinations.
+    # The audit still refuses such a small state space.
+    need(results["panel"]["runs"]["edge"] == 4, "each lamp is checked without deciding the others")
+    need(results["cleared"]["runs"]["own"] == 3,
+         "range, deadlock and the preserved source invariant each need one leaf")
+    need(not any(name.startswith("frame ") for name in results["cleared"]["runs"]),
+         "a frame that cannot justify the changed lamp is left out")
+
+
 def dealt(b: Bench) -> None:
     """A start that gives each key a value is one case, with `any` and with `one_of`, and the audit finds no other list in the proof.
     With the 64 ways written out, the starts are the only thing that it refuses."""
@@ -398,7 +428,7 @@ def dealt(b: Bench) -> None:
 
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
-                                                                  kernel, partial, environment, spent, ranking, unaudited, dealt, settles)}
+                                                                  kernel, partial, environment, spent, ranking, unaudited, dispatch, dealt, settles)}
 
 
 def main() -> None:

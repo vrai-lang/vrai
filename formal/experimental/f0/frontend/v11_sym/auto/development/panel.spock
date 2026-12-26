@@ -1,0 +1,56 @@
+// A brightness setting happens to have the same range as a lamp address.
+// A setting can stay unknown. Writing at an address needs the actual key.
+type Slot = 0..5;
+
+struct State {
+    level: Slot,
+    lit: Map<Slot, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { level: 0, lit: { i -> false for i: Slot } }
+    }
+
+    action dim(self) -> State {
+        any n: Slot { Self { ..self, level: n } }
+    }
+
+    action light(self) -> State {
+        any i: Slot {
+            require !self.lit[i];
+            Self { ..self, lit: self.lit.update(i, true) }
+        }
+    }
+
+    action illuminate(self) -> State {
+        Self { ..self, lit: { i -> true for i: Slot } }
+    }
+
+    action clear(self) -> State {
+        Self { ..self, lit: self.lit.update(1, false) }
+    }
+
+    fn compatible(self) -> Bool {
+        self.lit[0] ==> !self.lit[1]
+    }
+
+    fn stays_lit(self, next: State) -> Bool {
+        all i in 0..3 { self.lit[i] ==> next.lit[i] }
+    }
+}
+
+model setting { init = State::init; next = State::dim; deadlock = false; }
+model address { init = State::init; next = State::light; deadlock = false; }
+model panel {
+    init = State::init;
+    next = State::illuminate;
+    deadlock = false;
+    step_properties = [State::stays_lit];
+}
+model cleared {
+    init = State::init;
+    next = State::clear;
+    deadlock = false;
+    invariants = [State::compatible];
+}
