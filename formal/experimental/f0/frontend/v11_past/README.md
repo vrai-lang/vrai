@@ -91,7 +91,7 @@ the same states and differ in one property:
 ## Running it
 
 `just build`, then `just prove` and `just controls`. On GitHub they are the suites `past` and `past_controls` of
-`f0-proofs.yml`. Each push to main that changes the proofs runs them, and
+`f0-proofs.yml`. The four-hour run on main includes them, and
 `just hosted <branch> "past past_controls"` in [`v11_sym`](../v11_sym/README.md) does so by hand.
 
 ## What is missing

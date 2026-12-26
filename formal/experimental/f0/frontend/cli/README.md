@@ -8,6 +8,13 @@ the engine code behind them. From the repository root, select one source and one
 with `spock check spock/specs/lost_update.spock --model one_proc --experimental-source-certificate`.
 This path bypasses suite grading and rejects other explicit check options.
 It emits a single unsigned experimental JSON result and persists no receipt.
+`profile` in it names the language features that the build reads beyond the
+default ones, the same for every request. With `experimental-source-certificate`
+it always has `experimental-ghost-carriers`, so `#field` ghost fields are
+state fields, to the engine and to Lean. That feature also makes the loader take
+`covers`, whose goals neither searches: `spock check` in this build refuses a
+model that sets one (the history family, `experimental-history-goals`, is
+separate and not turned on).
 No installation, signed statement or production issuer is involved.
 
 | Result | Exit | Meaning |
@@ -74,6 +81,20 @@ same source with other constants. [check.py](check.py) and the binary refuse a r
 [`v11_past`](../v11_past/README.md) has the meaning and the checker. The engine refuses them under a fairness or a constraint.
 A model with a symmetry, handlers, generic functions or imports leaves them open.
 
+If it decides one about branching time, a Boolean combination of `possibly`, `always_branch`, `inevitably`, `potentially_always` and
+`possibly_next`, one inside another too, with no bound, the result has all of `properties` under `branching` instead, those
+of the older kinds and of the past too:
+
+```json
+{"request": "7c1f...", "properties": [{"position": 2, "index": 0, "standing": {"unsupported": "temporal operator at 958"}, "asks": "branching", "open": false}], "failing": {"run": {"states": [{"route": "PrimaryDown"}, {"route": "StandbySync"}], "back": 0}}}
+```
+
+**Every such result is finite as well, also a refutation**: the proof lists all states, because no single behavior shows that nothing
+can be reached. `states` is then how many the model has. `failing` is there only if a property fails, and is one of these: a `run` that never
+gets there, for `inevitably`; a `path` to a bad state, for `always_branch`; or else the `start` where the property is false. The model
+is safe then, so step properties and requests of `refines` stay decided, and only the other properties are open.
+[`v11_branch`](../v11_branch/README.md) has the meaning, the checker and what stays open.
+
 If the claim decides a request of `refines` whose spec states a fairness, the result has them all under `fair`:
 
 ```json
@@ -112,7 +133,7 @@ If effects, handlers or generic functions come from other files, the proof is ab
 
 If the model has a `symmetry` over one finite type and no constraints, step properties or requests, the claim covers it. The result
 has `symmetry` with its position, its type and, if the model is safe, the number of states of the unreduced graph. The proof lists one
-state of each orbit, and the kernel checks a renaming for every start and step. The 2,000 state cap is on the unreduced graph.
+state of each orbit, and the kernel checks a renaming for every start and step. The cap on states is on the unreduced graph.
 Without such a proof the job runs again and gives the older claim, which omits the symmetry.
 
 If the model gets a [symbolic proof](#symbolic-proofs) and has `rankings`, the claim is about the first entry that Lean can read
@@ -138,6 +159,7 @@ least one part from each list under "needs", any under "may", and no others:
 | `RefineStatementV11.Claim` | `refinements` | `step_properties` |
 | `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
 | `PastStatementV11.Claim` | `past` | `step_properties`, `refinements` |
+| `BranchStatementV11.Claim` | `branching` | `step_properties`, `refinements` |
 | `FairRefineStatementV11.Claim` | `fair`; `refinements` | `step_properties`, `temporal` |
 | `BehaviorStatementV11.Claim` | `behavior` | `step_properties`, `refinements` |
 | `ComposeStatementV11.Claim` | `handlers` or `generics` | `step_properties`, `refinements` |
@@ -179,6 +201,7 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | [`RefineStatementV11.Claim`](../v11/TASKS_REFINE.md) | Every replay of a model with `refines`. It names each request with its standing |
 | `v1.1` | [`TemporalStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property. It names each entry with its standing |
 | `v1.1` | [`PastStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property of the past or a deadline. Always finite. It names each with what it asks |
+| `v1.1` | [`BranchStatementV11.Claim`](../statement_v11/README.md) | The same for one of branching time, with those of the past and the older ones beside it |
 | `v1.1` | [`FairRefineStatementV11.Claim`](../v11/TASKS_FAIR_REFINE.md) | A claim that decides a request whose spec states a fairness. It names every clause |
 | `v1.1` | [`ComposeStatementV11.Claim`](../v11/TASKS_COMPOSE.md) | A model that binds effects, or a source with generic functions. It names each binding and what is idle |
 | `v1.1` | `ComposeStatementV11.ImportClaim` | The same for effects, handlers or generic functions of other files. It names the origin of each |
@@ -195,7 +218,7 @@ v1.0.1 claims of earlier versions are gone, with the rules that proved them.
 ## No verdict against the engine
 
 Lean accepts a few programs that the Rust engine refuses, such as a struct
-pattern in a `let` (without its feature) or ghost fields (`escrow_ghost`). A
+pattern in a `let` or a match guard in an action, each without its feature. A
 verdict there would certify a model that `spock check` rejects. So the CLI
 first loads the model as the ordinary check does and lets the engine compile
 it, with a budget of one state. If the
@@ -208,7 +231,7 @@ Then the engine looks for a counterexample to state safety, to a listed step
 property or to a refinement of a spec without fairness, among at most 131,072 states.
 It is asked about the temporal properties apart from that, as described [below](#temporal-properties). The front end turns a
 refinement into a property, a step property and a check of each image. The binary finds
-those by the indices that `spock_types` hands over, never by their names. If it finds none and the model has at most 2,000 states, the same
+those by the indices that `spock_types` hands over, never by their names. If it finds none and the model has no more states than [a replay may hold](#how-a-job-runs), the same
 search hands over every reachable state. For that it leaves out the model's
 symmetry and view, which would thin the set. If the budget then runs out, a
 second search with both looks for a counterexample only. For a model with
@@ -254,18 +277,32 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
    does not search.
 5. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
 
-A model with more than 2,000 states and no symbolic proof is unverified. The reason is that of
-the attempt. A model that gets none has `limit: state count, without an attempt by induction: ` and why: there is no rule for
+A model with more states than the limit below and no symbolic proof is unverified. The reason is that of
+the attempt, and it ends with the limit and the option that raises it. A model that gets none has `limit: state count, without an attempt by induction: ` and why: there is no rule for
 its handlers, generic functions, imports or step constraint, or the engine did not find it too large. If the proposer
 was tried, its reason follows.
 
-A replayed closure has at most 2,000 states, with or without constraints, and a
-search in Lean stops there too. `--experimental-source-limit` can lower this but
-not raise it: a larger number has no effect. The binary, the search and
+A replayed closure has at most 10,000 states, with or without constraints, and a
+search in Lean stops there too. `--experimental-source-limit` can lower this, or
+raise it to at most 100,000 for someone who is willing to wait. It takes no larger number. The binary, the search and
 `Select.certify`, which every closure passes, each apply the cap. It is a choice
-about cost, not about soundness. The kernel checks every state, at 0.02 to 0.5
+about cost, not about soundness. The kernel checks every state, at 0.02 to 1.1
 CPU seconds each. A larger model needs a symbolic proof. A trace is no closure,
 and the cap does not apply to it.
+
+What to expect of the replay alone, on a hosted runner with 4 cores and 16 GB:
+
+| States | Measured |
+| --- | --- |
+| 2,243 (`ddmin::ddmin_protocol`) | 2 minutes |
+| 6,376 (`braf::braf`) | 29 minutes |
+| 10,872 (`history_read_index::flat`) | 3 minutes |
+| 43,348 (`stale_shrink::patient_waits_twice`) | 13 minutes |
+| 90,882 (`dijkstra_mutex::three`) | 29 minutes, and 14.3 GB in use on the machine |
+
+The states alone do not tell the time: a state of `braf` costs 1.08 CPU seconds and one of `history_read_index` 0.07.
+A run stops by default at 10 minutes or 8 GB ([Limits of a run](#limits-of-a-run)), so a model like `braf` needs a higher limit as well.
+Stopping the command is safe at any time.
 
 The evidence, the scope, the outcome and the number of states decide how the
 kernel proves an outcome, and the audit requires the theorem that belongs to it:
@@ -284,6 +321,8 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Lasso on which a property fails | `F0.V11.violationT` | [`V11TemporalCert`](../v11/TASKS_TEMPORAL.md): the whole behavior in one piece, in `lasso.json` |
 | Any closure, with properties of the past or deadlines that hold | Also `holdsP_in`, once for each | [`V11PastCert`](../v11_past/README.md): on the same table, every history of each state, or how many changes are left before the goal, in `past.json` |
 | Lasso on which one of those fails | `F0.V11.violationP` | The same file: the behavior and the place, in `miss.json` |
+| Any closure, with properties of branching time that hold | Also `holdsW_in`, once for each | [`V11BranchCert`](../v11_branch/README.md): on the same table, a number for each state from which an operator reaches its goal, in `branch.json` |
+| Closure on which one of those fails | `F0.V11.violationW_in` | The same file: the numbers, and the start, path or run that shows it |
 | Closure on which fair requests hold | `F0.V11.holdsF`, once for each | [`V11FairRefineCert`](../v11/TASKS_FAIR_REFINE.md): always a search tree. Every request is safe on it first, and then no fair run avoids a clause, in `fair.json` |
 | Lasso on which a clause of the spec fails | `F0.V11.violationF` | The same file: the whole behavior and the clause, in `clause.json` |
 | Trace that ends where a fair request fails | `F0.V11.unsafeF` | The same file: the trace in one piece, in `map.json` |
@@ -295,7 +334,8 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 
 All of them end in `SourceStatementV11.Claim`, in `StepStatementV11.Claim` if step properties are covered, or in
 `RefineStatementV11.Claim` if a replayed model has `refines`. If a temporal property is decided it is
-`TemporalStatementV11.Claim`, if one of them is about the past or a deadline `PastStatementV11.Claim`, and if a fair request is,
+`TemporalStatementV11.Claim`, if one of them is about the past or a deadline `PastStatementV11.Claim`, if one is
+about branching time `BranchStatementV11.Claim`, and if a fair request is,
 `FairRefineStatementV11.Claim`. A model that is read by way of a
 normal form ends in `ComposeStatementV11.Claim`, whatever it asks. The threshold of 32 is
 measured. Below it both ways cost the same. At 129 states slots took 22 CPU
@@ -317,6 +357,31 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
   and nonstandard axioms. A symbolic proof must also not depend on finite closure
   or replay. Only a successful audit with matching inputs and packet can
   release a conclusion.
+
+### Limits of a run
+
+A run stops after 10 minutes of elapsed time, or when all its processes together hold 8 GB, whichever comes first. It is then
+unverified, whatever it had found by then, also if a narrower proof had passed:
+
+```text
+not proven: the run reached its limit of 600 seconds (--experimental-source-seconds raises it)
+not proven: the run reached its limit of 8192 MB of memory (--experimental-source-memory raises it)
+```
+
+`--experimental-source-seconds N` and `--experimental-source-memory SIZE` (such as `16G`) change them. These are defaults for a
+user's own machine, and more time or cores can give a proof that they do not. The hosted run of the corpus asks for 7,000 seconds and
+16 GB, as `HOSTED` in [corpus.py](corpus.py) says. Its CPU limits for each process and each attempt are the ones below.
+
+- The first run of a checkout also builds the library and the writers. That took 6 minutes on 4 cores. The time does not count,
+  the memory does.
+- The memory is what the processes hold for themselves. Library files that Lean maps into each of them are left out. It is
+  measured twice a second, so a short peak can pass.
+- At most as many Lean processes start at once as have 2 GB each, which is 4 by default.
+- The checker has a process group of its own. At a limit, and on Ctrl-C, the binary ends all of it and removes its files
+  ([run_limits.rs](../../../../../spock/crates/spock/src/source_certificate/run_limits.rs)). If the binary itself is killed, `check.py`
+  notices within a second, or before it begins, and ends all of it. An empty temporary directory can then stay.
+
+### Limits of a process
 
 Library modules have 45 seconds of CPU time and 4096 MiB each. The proposal,
 the proof modules and the audit have 120 seconds and 8192 MiB. A symbolic proof
@@ -347,6 +412,9 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
 The past and deadlines go the same way, first. The engine's word is about each such property alone, and it sends no lasso: `Select`
 searches the states that the engine lists, at most 512 with at most 4,096 histories, for every model alike. If a property of the older
 kind fails, or a fair refinement is decided, the claim is the older one and leaves these open. A failure of one leaves the others open.
+
+Those of branching time go before both, on the same lists, with the older properties that hold in the same claim. If an older one fails
+or the search finds nothing, the job goes on as if there were none.
 
 ## Symbolic proofs
 
@@ -432,8 +500,8 @@ formats work, for models with and without constraints:
 `failure` is null for a closure, whose states may come in any order. A trace
 lists its last state first. A trace whose last step fails has `"step": ["false", 0]`, or
 `"fault"`, in place of `failure`. One that ends where a refinement fails has `"refinement": ["step", 3, 0]`, or `"start"`,
-with the position and the index of the request. A certificate has at most 2,000 states and is not
-subject to a lower `--experimental-source-limit`. It is never believed: the kernel recomputes
+with the position and the index of the request. A certificate has at most 10,000 states, or as many as a higher
+`--experimental-source-limit` asks for. A lower one does not apply to it. It is never believed: the kernel recomputes
 every successor and predicate. A hint that does not check gives unverified with
 `hint rejected: ...`, and no search replaces it.
 
@@ -500,9 +568,14 @@ It checks the path, not the breadth. `just exercise` is the full attack.
 
 ## Controls
 
-* **Engine.** Both models of `escrow_ghost` return
-  `engine refused`. The same graphs passed to Lean directly do get verdicts,
-  so it is the engine's refusal that withholds them.
+* **Engine.** A model with an action match guard, which this build leaves out,
+  returns `engine refused`. The same graph passed to Lean directly does get a
+  verdict, so it is the engine's refusal that withholds it.
+* **Ghost fields.** `escrow_ghost::conserved_escrow` is
+  `verified-full-constrained` and `leaked_fee` is refuted, with and without its
+  `expect`. A deposit that records no ghost is refuted. With a budget below the
+  closure the engine's states give the verdict, and so does its trace; either
+  with one ghost value changed gives none. A model with `covers` is refused.
 * **Engine traces.** `die_hardest::five_three_three` is past a budget of 300
   states without the engine's trace and refuted with it. A cut, skipped,
   headless, empty or shapeless trace is ignored, and what the report calls the
@@ -558,11 +631,20 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   another bound, a state that is nearer to the goal than it is, and a behavior without one of its states. The audit rejects another
   bound, an older property that is left out, and the proof for another deadline. The binary withholds a result that is not
   finite, another bound, and credit for a property that a refutation leaves open.
-* **Cap.** A model with 2,000 states verifies, with and without a constraint, a step property or a refinement. With
-  2,001 it is not replayed and has no conclusion, whether the limit is left out or is 2,001, 60,000
-  or the largest that the option takes. A replay of more is also refused for a request sent
+* **Branching time.** The five models of the corpus that hold and the three that fail have their verdicts from the binary. Each operator
+  has a small model where it holds and one where it fails, with the start, path or run that shows it. A way opened or closed and another
+  operator change the verdict. So does the order of two operators, one inside the other. A bound and `possibly_fair` stay open.
+* **Forged receipts of those.** The kernel rejects missing or surplus numbers, a run that waits, starts elsewhere or passes the goal, and
+  a failure in the form of another operator. The audit rejects another question, a count of states that is not the model's, and a missing part of a
+  claim with all three kinds. The binary withholds the same, and credit for a property that is open.
+* **Cap.** A model with 10,000 states verifies, with and without a constraint, a step property or a refinement. With
+  10,001 it is not replayed and has no conclusion, unless the option asks for 10,001. The option takes nothing above
+  100,000. A larger set than was asked for is also refused for a request sent
   to `check.py` directly, for a hint, and for a certificate handed to
-  `Select.certify`.
+  `Select.certify`, and the last two refuse 100,001 states whatever is asked for.
+* **Limits of a run.** A run stopped at any of several times, at 64 MB, or at 1 GB with a model whose Lean process needs more, is
+  unverified and names the limit. So is one whose answer comes at the same moment. No process and no file is left, also after Ctrl-C, and no process if the binary is killed. With
+  higher limits the same model is proved.
 * **Slots and slices.** The kernel rejects a slot that names another state, one
   past the table, a missing or extra slot and an empty list. `Verify` does not
   compile without one of its slices, with a slice used twice or with another

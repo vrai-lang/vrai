@@ -1,4 +1,4 @@
-"""Controls of the plain properties of branching time: certificates, sources, the reader and rules, each broken in one place.
+"""Controls of the properties of branching time: certificates, sources, the reader and rules, each broken in one place.
 
     python3 -B controls.py BUILD OUT LEAN DUMP
 
@@ -29,6 +29,7 @@ Change, Rule, HEADER, slug, failing = (past[x] for x in ("Change", "Rule", "HEAD
 STAY = "potentially_always(State::offline)"
 MUST = "inevitably(State::serving)"
 PARK = "possibly(State::parked)"
+WAY = "always_branch(possibly(State::serving))"
 BACK = "StandbySync => any { State { route: PrimaryDown }, State { route: Serving } },"
 SPLIT = "0 => any { self.move_to(1), self.move_to(2) },"
 PARKED = "fn parked(self) -> Bool { self.phase == 1 }"
@@ -64,9 +65,24 @@ SOURCES = [
     # A predicate without a value
     Change("a fault at a start", "fair_recovery", "ordinary", [(PARKED, PARKED.replace("self.phase", "1 / self.phase"))],
            "3.0 branching undefined"),
+    # One operator inside another
+    Change("the other order", "recovery_routes", "every_site_recoverable",
+           [(WAY, "possibly(always_branch(State::serving))")], "2.0 branching holds"),
+    Change("inevitably in place of the inner possibly", "recovery_routes", "every_site_recoverable",
+           [(WAY, f"always_branch({MUST})")], "2.0 branching refuted path 1"),
+    Change("a state without a way", "recovery_routes", "every_site_recoverable", [(BACK, "StandbySync => self,")],
+           "2.0 branching refuted path 2"),
+    Change("one way to close", "reset_cause", "same_open_reader",
+           [("any cause: Cause { self.close(cause) }", "self.close(SourceCompleted)")], "3.0 branching refuted start"),
+    Change("both at the same next state", "reset_cause", "same_open_reader",
+           [("possibly_next(State::completed) && possibly_next(State::withdrew)",
+             "possibly_next(State::completed && State::withdrew)")], "3.0 branching refuted start"),
+    park("always_branch around possibly", f"always_branch({PARK})", "3.0 branching refuted path 2"),
+    park("always around possibly", f"always({PARK})", "3.0 branching refuted path 2"),
     # What stays open
-    park("one operator inside another", f"always_branch({PARK})", OPEN),
-    park("always around possibly", f"always({PARK})", OPEN),
+    park("a bound inside", f"always_branch(within(1) {{ {PARK} }})", OPEN),
+    park("possibly_fair inside", "possibly(possibly_fair(State::parked))", OPEN),
+    park("eventually deep inside", "possibly(possibly(eventually(State::parked)))", OPEN),
     park("a bound", f"within(1) {{ {PARK} }}", OPEN),
     park("possibly_fair", "possibly_fair(State::parked)", OPEN),
     park("eventually inside", "possibly(eventually(State::parked))", OPEN),
@@ -111,10 +127,10 @@ RULES = [
          "all.every (nears steps r (f.value steps A m))", "all.every (fun v => true || nears steps r (f.value steps A m) v)",
          "Branch.value_iff"),
     Rule("one start is enough", "V11BranchCert", "c.base.starts.all (j.value c m)", "c.base.starts.any (j.value c m)",
-         "holdsB_in"),
+         "holdsW_in"),
     Rule("a run that waits shows a failure", "V11BranchCert", "goesOn c.base l &&", "true &&", "BranchContext.shown_sound"),
     Rule("a predicate may have no value", "V11BranchCert", "all.every j.answered && j.form.fits", "true && j.form.fits",
-         "holdsB_in"),
+         "holdsW_in"),
     # The meaning
     Rule("possibly asks for a whole run", "V11Branch", "∃ σ, p.Onward v σ ∧ ∃ n, f.At p P (σ n)",
          "∃ σ, p.Onward v σ ∧ ∀ n, f.At p P (σ n)", "Branch.possibly_iff"),
@@ -123,21 +139,23 @@ RULES = [
     Rule("possibly_next asks for any step", "V11Branch", "∃ w ∈ p.edges v, w ≠ v ∧ f.At p P w",
          "∃ w ∈ p.edges v, w = w ∧ f.At p P w", "Branch.no_next"),
     Rule("a property holds at one start", "V11Branch", "sat : ∀ v ∈ c.base.starts, j.At c.base v",
-         "sat : ∃ v ∈ c.base.starts, j.At c.base v", "exclusiveB"),
+         "sat : ∃ v ∈ c.base.starts, j.At c.base v", "exclusiveW"),
     Rule("a property of the past is read twice", "V11Branch",
          "a.asked.unread && past.all (fun j => !decide (j.at_ = a.query.at_))", "a.asked.unread && past.all (fun _ => true)",
          "further_some"),
 ]
-FLAT = "  unless f.flat do no \"a branching operator inside another one\" s\n"
+ONE = "let (p, extra) ← branchFormula env state n d owner extra e\n      pure (f p, extra)"
 READINGS = [
-    # What the reader does instead, and the first theorem of V11BranchPlain that fails.
+    # What the reader does instead, and the first theorem of V11BranchPlain or V11BranchNested that fails.
     ("possibly as always_branch", '"possibly" then one .possibly e', '"possibly" then one .alwaysBranch e', "road_said"),
     ("possibly_next as possibly", '"possibly_next" then one .possiblyNext e', '"possibly_next" then one .possibly e', "road_said"),
     ("inevitably as possibly", '"inevitably" then one .inevitably e', '"inevitably" then one .possibly e', "road_said"),
     ("potentially_always as always_branch", '"potentially_always" then one .potentiallyAlways e',
      '"potentially_always" then one .alwaysBranch e', "road_said"),
     ("always as possibly", '"always" then one .alwaysBranch e', '"always" then one .possibly e', "road_said"),
-    ("an operator inside another is read", FLAT, "", "part_unread"),
+    ("an operator around possibly is left out", ONE, ONE.replace("f p,", "match p with | .possibly _ => p | _ => f p,"), "all_said"),
+    ("possibly around an operator is left out", ONE,
+     ONE.replace("f p,", "match f p with | .possibly (.alwaysBranch q) => .alwaysBranch q | q => q,"), "all_said"),
 ]
 
 
@@ -154,29 +172,29 @@ def proof(want: str) -> tuple[str, list[str]]:
     at, *kinds = want.split()
     k = f"⟨{at.replace('.', ', ')}⟩"
     text = """def context : BranchContext := branched% "graph.json" "{model}"
-theorem same : BoundB graph model context.base.scope context := ⟨kernel_rfl%, rfl⟩
+theorem same : BoundW graph model context.base.scope context := ⟨kernel_rfl%, rfl⟩
 """
     states = f'def states : Tree := tree% "cert.json"\ndef marks : Marks := marks% "cert.json" "{at}"\n'
     if "holds" in kinds:
-        return text + states + f"""theorem root : SafeB graph model context.base.scope [] [] [{k}] :=
-  and% same states ((safeB_nil same).mpr (states% same states)) marks
-""", ["F0.V11.readB", "F0.V11.provesB"]
+        return text + states + f"""theorem root : SafeW graph model context.base.scope [] [] [{k}] :=
+  and% same states ((safeW_nil same).mpr (states% same states)) marks
+""", ["F0.V11.readW", "F0.V11.provesW"]
     if "refuted" in kinds:
-        return text + states + f"""theorem root : ViolationB graph model context.base.scope {k} (failing% "cert.json" "{at}") :=
+        return text + states + f"""theorem root : ViolationW graph model context.base.scope {k} (failing% "cert.json" "{at}") :=
   fails% same states (states% same states) marks
-""", ["F0.V11.readB", "F0.V11.failsB"]
+""", ["F0.V11.readW", "F0.V11.failsW"]
     if "undefined" in kinds:
         return text + f"""theorem root : ∃ j ∈ context.judged, j.at_ = {k} ∧ ¬ context.Holds j ∧ ∀ e, ¬ context.Fails j e :=
-  faultsB_sound (v := context.base.starts.headD (.list [])) kernel_rfl%
-""", ["F0.V11.faultsB"]
+  faultsW_sound (v := context.base.starts.headD (.list [])) kernel_rfl%
+""", ["F0.V11.faultsW"]
     return text + f"""theorem root : context.older.older.standings.map (·.1) = [{k}] ∧
-    (∀ scope ks ps bs, {k} ∈ bs → ¬ SafeB graph model scope ks ps bs) ∧
-      ∀ scope e, ¬ ViolationB graph model scope {k} e :=
+    (∀ scope ks ps bs, {k} ∈ bs → ¬ SafeW graph model scope ks ps bs) ∧
+      ∀ scope e, ¬ ViolationW graph model scope {k} e :=
   ⟨kernel_rfl%, unbranched same.1 fun j hj => by
     have none : context.judged = [] := rfl
     rw [none] at hj
     cases hj⟩
-""", ["F0.V11.readB"]
+""", ["F0.V11.readW"]
 
 
 def changed(lane: Lane, change: Change) -> list[Row]:
@@ -193,7 +211,7 @@ def changed(lane: Lane, change: Change) -> list[Row]:
     if code:
         return [(name, "FAILED", out[:1000])]
     rows = [(name, *row[1:2], said) for row in lane.audit(d, "ControlAudit", ["Control"], {"F0.V11.root": needs})]
-    what = "branched graph model = .ok old.judged" if change.judged_same else "readB graph model = .ok old"
+    what = "branched graph model = .ok old.judged" if change.judged_same else "readW graph model = .ok old"
     code, out = lane.compile(d, "Old", data(change.model) + f"""def old : BranchContext := branched% "old.json" "{change.model}"
 theorem root : {what} := kernel_rfl%
 end F0.V11
@@ -229,9 +247,10 @@ def reading(lane: Lane, what: str, old: str, new: str, first: str) -> list[Row]:
         code, out = lane.compile(d, module, source)
         if code:
             return [(name, "FAILED", f"{module}: {out[:300]}")]
-    source = (HERE / "V11BranchPlain.lean").read_text()
-    code, out = lane.compile(d, "V11BranchPlain", source)
-    return [verdict(name, "V11BranchPlain", source, code, out, first)]
+    module = "V11BranchNested" if first == "all_said" else "V11BranchPlain"
+    source = (HERE / f"{module}.lean").read_text()
+    code, out = lane.compile(d, module, source)
+    return [verdict(name, module, source, code, out, first)]
 
 
 def rule(lane: Lane, change: Rule) -> list[Row]:

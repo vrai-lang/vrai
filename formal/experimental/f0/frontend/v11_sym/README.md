@@ -126,6 +126,12 @@ What costs too much to check is unknown as well.
   of a number without a bound. However a range is cut into three parts or more, one of them is a block. This goes for the
   numbers that a step or a start picks as well. A form of several cells may be cut at two places, for less, equal and more.
 - Every frame is held to the same rules, those of the starts too.
+- Starts may not be tried one by one: no choice of a start, by cases or by the elements of a domain, may leave 16 states or
+  fewer. Kinds of element (`.cover`) that have one value each are such elements, in a step too, where more than two numbers
+  may not be picked one by one.
+- What is proved of a start, or of a start of a refinement, may look at a flag both ways if the rule that it proves asks for
+  the flag. It may not split a number or a cell with more than two values, nor add a case that the rule does not ask for and
+  that leaves 16 starts or fewer.
 - A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
 
 ### What it costs and what it misses
@@ -144,6 +150,8 @@ Known limits, which are so by design. Nobody has shown that a certificate cannot
   parts, a list of the values of one pair of flags passes, since every relation over two flags is such a list. So does an
   equation between two numbers for each value of a flag.
 - **Two blocks.** A number that is cut once, into two parts of more than a third each, and a form that is cut at two places.
+- **Flags of a start.** Where the promise asks for several flags that a start picks, its proof may look at each of them, so it may go
+  through all their combinations. The start itself must still take them as unknowns.
 - **The author.** Whether a person or a program wrote the hint.
 
 `leaves` and `live` in the report are for a reviewer. No rule reads them.
@@ -390,9 +398,19 @@ An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `cont
 `all` (every target) or `suites` (every suite). A run of `record:PATH.spock::model` takes nothing else and
 [records where each proof comes from](origin/README.md). With a
 SHA the run fails unless that commit is the head of the branch. The workflow is `.github/workflows/f0-proofs.yml`.
-It is not part of Gate and blocks no merge. A push to `main` that changes the proofs or what they build from runs
-`all suites`. Start one large run at a time: a dispatched run holds up to 30 of the account's
-concurrent jobs, and a push run up to 8.
+It is not part of Gate and blocks no merge. Every four hours (00:17 UTC and every four hours after),
+the workflow runs `all suites` for main if the inputs changed since the previous schedule. It checks both
+names of a rename and runs on an inconclusive comparison. The separate [smoke check](../cli/README.md#smoke-on-main)
+still runs on pushes. Start one large run at a time. A dispatch holds up to 30 concurrent jobs, a scheduled run up to 8.
+
+A newer dispatch can cancel an earlier first attempt on the same branch with exactly the same `run` text.
+The optional SHA must match the head before cancellation. Tags, reruns and `record:` runs stay separate.
+
+Feedback jobs verify the Lean release download and can reuse model-independent Rust tools, Lean libraries
+and writers. The cache key binds the build inputs and the SHA-256 of the archive. This detects corruption
+but still trusts the cache writer. Lean does not recheck imported modules. Treat reuse as feedback only.
+The workflow builds every requested proof anew. A `record:` run reads and writes no Actions cache,
+builds its own tools and library, and is the only route to the [general ledger](../ledger/README.md).
 
 The run's summary holds each target to `results.tsv` and fails on a different claim, a missing result or a process
 of 8,000 MB. A run does not change `results.tsv`. Artifacts: `f0-summary` (the table and the joined results) and

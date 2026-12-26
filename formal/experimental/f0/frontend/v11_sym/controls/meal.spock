@@ -1,0 +1,36 @@
+// A dish is served, hot or not, and then eaten. The spec only sees whether it is eaten, so what is proved of a start of the
+// refinement needs neither the dish nor the heat. general.py puts cases on both into that proof.
+
+use meal_spec;
+
+type Dish = | Soup | Salad | Stew
+
+struct State {
+    dish: Dish,
+    hot: Bool,
+    eaten: Bool,
+}
+
+impl State {
+    action init() -> State {
+        let dish = one_of({Soup, Salad, Stew});
+        let hot = one_of({false, true});
+        State { dish, hot, eaten: false }
+    }
+
+    action eat(self) -> State {
+        require !self.eaten;
+        Self { ..self, eaten: true }
+    }
+
+    fn as_spec(self) -> meal_spec::State {
+        meal_spec::State { eaten: self.eaten }
+    }
+}
+
+model meal {
+    init = State::init;
+    next = State::eat;
+    refines = [meal_spec::main via State::as_spec];
+    deadlock = false;
+}

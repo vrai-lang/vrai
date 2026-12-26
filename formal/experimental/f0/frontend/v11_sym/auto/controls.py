@@ -25,7 +25,8 @@ from propose import Auto, Proposal, Request, attempt, final, graph_of  # noqa: E
 MODELS = HERE / "development"
 GENERAL = runpy.run_path(str(propose.SYM / "general.py"))
 # What each model of `development/` has to come to: the outcome, and what the claim leaves out.
-WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
+WANT = {"stock::deliveries": ("safe", "full"),
+        "lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
         "bulletin::three": ("safe", "full"), "kiln::tall": ("safe", "full"), "semaphore::eight": ("safe", "full"),
         "courier::four": ("safe", "full"), "committee::six": ("safe", "full"), "replica::five": ("safe", "full"),
         "replica::told": ("safe", "full"),
@@ -36,6 +37,7 @@ WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt:
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
         "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
         "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
+        "pigments::press": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
@@ -104,6 +106,13 @@ def invariance(b: Bench) -> None:
             ("another layout, without comments", b.request("laid_out", {"lease": laid}, "six")),
             ("other names", b.request("renamed", {"lease": renamed(text, NAMES)}, NAMES["six"]))):
         need(b.proposed(what.replace(" ", "_").replace(",", ""), request) == first, f"{what}: the same strategy")
+
+    paint = source("pigments")
+    names = {"press": "loom", "Ink": "Thread", "Cyan": "Silk", "Gold": "Wool", "blue": "soft", "yellow": "warm"}
+    ink = b.proposed("paint", b.request("paint", {"ink": paint}, "press"))
+    cloth = b.proposed("cloth", b.request("cloth", {"fabric": renamed(paint, names)}, "loom"))
+    need(ink == cloth and any(k == "law" and text.startswith("phases ") for k, text in ink["invariants"]),
+         "two exclusive counts give the same phase law after renaming")
 
 
 def keyed(b: Bench) -> None:

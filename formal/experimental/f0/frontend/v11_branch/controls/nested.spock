@@ -1,0 +1,80 @@
+// One operator inside another. `just engine` asks the Rust engine for the same verdicts, and V11BranchNested.lean says what becomes
+// of each model.
+//
+//   Home -> Road, Home -> Ring, Ring -> Home, Road -> Town, Town -> Town
+type Place = | Home | Ring | Road | Town | Lost
+
+struct State { place: Place }
+
+impl State {
+    action init() -> State { State { place: Home } }
+    action next(self) -> State {
+        match self.place {
+            Home => any { State { place: Road }, State { place: Ring } },
+            Ring => State { place: Home },
+            Road => State { place: Town },
+            Town => self,
+            Lost => self,
+        }
+    }
+
+    fn home(self) -> Bool { self.place == Home }
+    fn ring(self) -> Bool { self.place == Ring }
+    fn road(self) -> Bool { self.place == Road }
+    fn town(self) -> Bool { self.place == Town }
+    fn lost(self) -> Bool { self.place == Lost }
+
+    // Town can be reached from everywhere, although a run can stay away from it.
+    fn always_a_way() -> Temporal { always_branch(possibly(State::town)) }
+    // The other order: some run gets to where no run leaves.
+    fn a_way_to_stay() -> Temporal { possibly(always_branch(State::town)) }
+    // Home comes back on one run, and not from everywhere.
+    fn can_come_back() -> Temporal { possibly_next(possibly_next(State::home)) }
+    fn always_a_way_back() -> Temporal { always_branch(possibly(State::home)) }
+    // The two steps from Home go to different states.
+    fn a_fork() -> Temporal { possibly(possibly_next(State::ring) && possibly_next(State::road)) }
+    // Home and Ring by turns.
+    fn can_go_round() -> Temporal { potentially_always(possibly_next(State::ring) || possibly_next(State::home)) }
+    // `always` around a branching operator is `always_branch`.
+    fn from_road() -> Temporal { always(State::road ==> inevitably(State::town)) }
+    fn never_a_way() -> Temporal { always_branch(!possibly(State::lost)) }
+    // Three deep.
+    fn deep() -> Temporal { always_branch(possibly(always_branch(inevitably(State::town)))) }
+    fn in_the_end() -> Temporal { inevitably(always_branch(State::town)) }
+    fn every_way() -> Temporal { always_branch(inevitably(State::town)) }
+    fn road_after_two() -> Temporal { possibly_next(possibly_next(State::road)) }
+}
+
+model nested {
+    init = State::init;
+    next = State::next;
+    properties = [State::always_a_way, State::a_way_to_stay, State::can_come_back, State::a_fork, State::can_go_round,
+                  State::from_road, State::never_a_way, State::deep];
+}
+
+// Road is on the way to where Home is out of reach.
+model no_way_back {
+    ..nested;
+    properties = [State::always_a_way_back];
+    expect = property(State::always_a_way_back);
+}
+
+// Home and Ring forever.
+model not_in_the_end {
+    ..nested;
+    properties = [State::in_the_end];
+    expect = property(State::in_the_end);
+}
+
+// The start itself is such a state.
+model not_every_way {
+    ..nested;
+    properties = [State::every_way];
+    expect = property(State::every_way);
+}
+
+model not_after_two {
+    ..nested;
+    properties = [State::road_after_two];
+    expect = property(State::road_after_two);
+}

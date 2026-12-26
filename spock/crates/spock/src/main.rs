@@ -195,11 +195,20 @@ struct CheckArgs {
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, requires = "experimental_source_certificate")]
     experimental_allow_projection: bool,
-    /// Maximum states of a replayed closure and of a search in Lean. More than 2000, the default,
-    /// has no effect.
+    /// Maximum states of a replayed closure and of a search in Lean, 10000 by default and 100000 at
+    /// most. The kernel checks every state, so a proof of tens of thousands can take an hour or more.
     #[cfg(feature = "experimental-source-certificate")]
-    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..))]
+    #[arg(long, requires = "experimental_source_certificate", value_parser = clap::value_parser!(u32).range(1..=i64::from(source_certificate::CEILING)))]
     experimental_source_limit: Option<u32>,
+    /// Seconds of elapsed time after which the run stops and proves nothing. Building the checker's
+    /// library, once for every checkout, does not count.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, value_name = "N", requires = "experimental_source_certificate", default_value_t = 600, value_parser = clap::value_parser!(u32).range(1..))]
+    experimental_source_seconds: u32,
+    /// Memory at which the run stops and proves nothing, for all its processes together, such as 16G.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, value_name = "SIZE", requires = "experimental_source_certificate", default_value = "8G", value_parser = spock_engine::memory::parse_size)]
+    experimental_source_memory: u64,
     /// Untrusted v1.1 certificate, or a report of `spock check --json` with a trace, for the
     /// kernel to replay instead of searching.
     #[cfg(feature = "experimental-source-certificate")]
@@ -835,7 +844,7 @@ fn check_one(args: CheckArgs, max_distinct: Option<u64>) -> ExitCode {
         }
     }
     // Unlike IR export and sampled walks, each remaining mode prints a model verdict.
-    if let Some(message) = suite::run::view_refusal(&program) {
+    if let Some(message) = suite::run::setting_refusal(&program) {
         if suite.json {
             println!("{}", json::spec_error(spec, Some(&program.model.name), message, None));
         }

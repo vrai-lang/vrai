@@ -43,7 +43,7 @@ from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
-from laws import laws  # noqa: E402
+from laws import laws, phases  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
 from repeats import repeats  # noqa: E402
@@ -106,7 +106,7 @@ class Proposal:
 
 
 def origins(proposal: Proposal, declared: int) -> str:
-    """How many of the clauses of a proof come from where. The declared invariants are part of every proof."""
+    """How many of the clauses of a proof come from where. Count declared predicates used for induction."""
     found = [f"declared {declared}"] if declared else []
     kinds = [x[0] for x in proposal.strategy["invariants"]]
     return ", ".join(found + [f"{name} {kinds.count(k)}" for k, name in ORIGINS.items() if k in kinds]) or "none"
@@ -231,11 +231,7 @@ class Auto(Synth):
                      observations=len(self.language.observations), skipped=self.language.skipped, mute=self.language.mute)
         if found["failed"]:
             raise Violation(self.sample.path(found["failed"][0]))
-        length, greatest = 0, 0
-        for v in self.sample.states:
-            a, b = extent(self.language, self.language.state, v)
-            length, greatest = max(length, a), max(greatest, b)
-        self.numbers = dict(length=length, greatest=greatest)
+        self.numbers = dict(length=found["length"], greatest=found["greatest"])
 
     # Hints
 
@@ -535,6 +531,34 @@ class Auto(Synth):
         self.random = random.Random(self.policy.seed)
         self.log.say("split", options=self.options)
 
+    def compact(self) -> bool:
+        """Try a small set of laws in place of assuming the assertions as well. The writer still has to derive every
+        assertion of graph.json from these laws. On any failure resume with the declared predicates."""
+        w, policy = self.language, self.policy
+        try:
+            rules = phases(w, self.sample.states, policy.terms, policy.laws)
+        except Unsupported:
+            return False
+        if not rules or len(rules) > policy.clauses:
+            return False
+        self.begin(0)
+        declared, w.invariants = w.invariants, []
+        for name, node in rules:
+            w.trees[name] = node
+            self.suggest(name, ["law", name])
+        self.idle.clear()
+        try:
+            self.turn()
+            found = self.ask_writer(self.awake(), "discovery.json")
+            self.trail.append(["compact", "closed" if found is None else found.kind])
+            if found is None:
+                return True
+        except Open as e:
+            self.trail.append(["compact", e.kind])
+            self.log.say("open", kind=e.kind, detail=e.detail)
+        w.invariants = declared
+        return False
+
     def declared(self) -> tuple[bool, dict[int, Open]]:
         """The declared invariants alone in every way, because most of what else holds only makes a proof longer. A counterexample to
         induction says that the invariant is too weak, and then no other way helps. Gives whether one closes, and those that cannot."""
@@ -713,7 +737,7 @@ class Auto(Synth):
         self.load()
         self.divide()
         self.trail.append(["ways", [words(x) for x in self.ways]])
-        done, never = self.declared()
+        done, never = (True, {}) if self.compact() else self.declared()
         self.stuck: tuple[Any, ...] | None = None
         for way in [] if done else range(len(self.ways)):
             if way in never:
@@ -807,37 +831,6 @@ def treatment(strategy: dict[str, Any]) -> dict[str, str]:
     return dict(numbers=numbers, cases=" ".join(cases) or "-")
 
 
-def extent(w: Written, t: Any, v: Any) -> tuple[int, int]:
-    """The longest sequence in a value of this type, and the greatest integer in one."""
-    length, greatest = 0, 0
-
-    def walk(t: Any, v: Any, within: bool) -> None:
-        nonlocal length, greatest
-        match t[0]:
-            case 2 | 3 | 4:
-                greatest = max(greatest, v) if within else greatest
-            case 10:
-                for (_, u), x in zip(w.decls[t[1]]["args"][v["k"]], v["a"], strict=True):
-                    walk(w.typed(u), x, within)
-            case 11:
-                for x in v["a"]:
-                    walk(w.typed(t[1]), x, within)
-            case 13:
-                for u, x in zip(t[1], v["a"], strict=True):
-                    walk(w.typed(u), x, within)
-            case 14 | 15:
-                if t[0] == 15:
-                    length = max(length, len(v))
-                for x in v:
-                    walk(w.typed(t[1]), x, within or t[0] == 15)
-            case 16:
-                for e in v:
-                    walk(w.typed(t[2]), e["a"][1], within)
-
-    walk(t, v, False)
-    return length, greatest
-
-
 def prover(proposal: Proposal, request: Request) -> type:
     """The model of `prove.py`, or that of `rank.py`, which takes its two graphs from here and not from a file."""
     base = rank["Ranking"] if proposal.claim == "ranking" else prove["Model"]
@@ -897,7 +890,8 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",
                        claim=proposal.claim, covers=" ".join(proposal.covers) or "-", split=" ".join(proposal.options),
                        **treatment(proposal.strategy),
-                       invariants=len(proposal.strategy["invariants"]), origins=origins(proposal, len(auto.named)))
+                       invariants=len(proposal.strategy["invariants"]),
+                       origins=origins(proposal, len(auto.named) if auto.language.invariants else 0))
     except Open as e:
         receipt.update(outcome="open", kind=e.kind, detail=e.detail)
     except Unsupported as e:

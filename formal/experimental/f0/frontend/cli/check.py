@@ -1,6 +1,8 @@
 """Experimental source safety checks. Only model-independent Lean modules are cached."""
-from collections.abc import Callable
+import atexit
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 import fcntl
 from graphlib import TopologicalSorter
 from hashlib import sha256
@@ -15,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from time import monotonic
+from time import monotonic, sleep
 from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
@@ -47,10 +49,11 @@ GROUPS = (
                "V11Orbit V11OrbitLaws V11OrbitEval V11OrbitOps V11OrbitTransport V11OrbitCert V11OrbitQuote "
                "V11OrbitSearch V11Ranking"),
     ("../v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
+    ("../v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
-                         "PastStatementV11"),
+                         "PastStatementV11 BranchStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
@@ -70,6 +73,8 @@ SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
 LIBRARY_SECONDS, JOB_SECONDS = 45, 120
 # The same for a proposal about a model without states, which evaluates the assumptions in the interpreter.
 STATELESS_SECONDS = 1800
+# The most states that a request can ask to replay, as Select.lean has it. Here it only decides what a refusal says.
+CEILING = 100_000
 # A model past the cap gets one attempt at a proof by induction. It has these CPU seconds in all, and at most so many
 # for each program that writes a certificate. A model without a proof usually ends there.
 ATTEMPT_SECONDS, WRITER_SECONDS = 1800, 600
@@ -97,6 +102,8 @@ WORKERS = min(4, os.cpu_count() or 1)
 SMALL = max(1, min(12, (os.cpu_count() or 1) * 3 // 4))
 # A piece of a symbolic proof can need 2 GB.
 HEAVY = max(1, SMALL // 2)
+# This file is there while a checkout is set up (`setup`), if the binary asks for it.
+MARKER: Path | None = None
 # Rough kernel seconds per millisecond of search, and the seconds one part
 # should take. They only divide the kernel's work, into at most 2 ** DEPTH parts.
 KERNEL_RATE = 0.03
@@ -114,7 +121,7 @@ open F0.V11 SourceStatementV11
 """
 
 # How a job ends whose proposal is no closure or no trace.
-UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Keep|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
+UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Keep|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
 
 
 class Refusal(Exception):
@@ -279,12 +286,24 @@ def build(lean: Path, lib: Path) -> None:
     schedule({name: imported(lib, name) for name in SOURCES}, one, WORKERS)
 
 
+@contextmanager
+def setup() -> Iterator[None]:
+    """What a checkout needs once. The binary leaves its time out of the limit of a run while this file is there."""
+    if MARKER:
+        MARKER.touch()
+    try:
+        yield
+    finally:
+        if MARKER:
+            MARKER.unlink(missing_ok=True)
+
+
 def library(lean: Path) -> Path:
     parent = Path.home() / ".cache/spock-source"
     parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     cache = parent / sha256(str(HERE).encode()).hexdigest()
     if not cache.exists():
-        with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        with setup(), tempfile.TemporaryDirectory(dir=parent) as tmp:
             stage = Path(tmp) / "build"
             lib = stage / "lib"
             (lib / "Surface").mkdir(parents=True)
@@ -321,7 +340,7 @@ def writer(lean: Path, lib: Path, named: str = "symhint") -> Path:
                     modules.add(name)
                     todo.extend(imported(lib, name))
             native = runpy.run_path(str(HERE.parent / "v11_sym/native.py"))
-            with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            with setup(), tempfile.TemporaryDirectory(dir=cache) as tmp:
                 stage = Path(tmp) / "writer"
                 stage.mkdir()
                 try:
@@ -527,6 +546,16 @@ PAST_CLAIM = """theorem verified : PastStatementV11.Claim subject model scope% s
     (PastStatementV11.pendingOf subject model ({outcome})) answers% timed% ({outcome}) :=
   PastStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
 """
+# The same for a claim that decides a property of branching time, with the older ones and those of the past. One that fails
+# does so in a safe model, so either claim is about a closure.
+FORKING = "def forking : BranchContext := branchingOf% recalling\n"
+BRANCH_BOUND = """theorem branch_bound : BoundW subject model scope forking := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem past_bound : BoundP subject model scope recalling := boundP_of_boundW branch_bound
+""" + PAST_BOUND.partition("\n")[2]
+BRANCH_CLAIM = """theorem verified : BranchStatementV11.Claim subject model scope% slots% listing% standings%
+    (BranchStatementV11.pendingOf subject model ({outcome})) answers% timed% forked% ({outcome}) :=
+  BranchStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
+"""
 
 
 # The same for a claim about the requests whose specs state a fairness. `fair_bound` is about everything but the
@@ -610,7 +639,7 @@ PLACES = ((FAILED_MAP + "failure", FAILED_MAP + "sourceFailure%"),
 
 def claimed(plan: dict, outcome: str, proof: str) -> str:
     claim = (BEHAVIOR_CLAIM if plan["behavior"] else FAIR_CLAIM if plan["fair"] else JUDGED_CLAIM if plan["temporal"] else
-             PAST_CLAIM if plan["past"] else MAP_CLAIM if plan["maps"] else STEP_CLAIM if plan["steps"] else CLAIM)
+             PAST_CLAIM if plan["past"] else BRANCH_CLAIM if plan["branching"] else MAP_CLAIM if plan["maps"] else STEP_CLAIM if plan["steps"] else CLAIM)
     text = claim.format(outcome=outcome, proof=proof)
     if plan["composed"]:
         placed = outcome
@@ -629,6 +658,8 @@ def bounded(plan: dict, plain: str) -> str:
         return BEHAVIOR_BOUND
     if plan["past"]:
         return PAST_BOUND
+    if plan["branching"]:
+        return BRANCH_BOUND
     if plan["fair"]:
         return JUDGED_BOUND + FAIR_ALONE if plan["safe"] else FAIR_BOUND
     return (JUDGED_BOUND if plan["temporal"] else MAP_BOUND if plan["maps"] else STEP_BOUND if plan["steps"] else
@@ -641,16 +672,21 @@ def step_bound(plan: dict) -> str:
 
 
 def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
-    """For each property that holds, the theorems that its proof passes. The table has every reachable state: `t_` with its
-    slices, or the search tree `t` with its subtrees, down to `depth`."""
+    """For each property that holds, the theorems that its proof passes, and for one of branching time also if it fails. The
+    table has every reachable state: `t_` with its slices, or the search tree `t` with its subtrees, down to `depth`."""
     table = "t_" if sliced else "t"
+    says = ("failsW forking forkFailing% {} marks{} forkShown%" if plan["forked"] else
+            "provesW forking (forkAt% {1}) {0} marks{1}")
     # The theorem about the one reading of the fairness takes a check of the whole product.
     older = {f"Judge{i}": f"""def proof{i} : Proof := proof% "temporal.json" {json.dumps(key)}
 theorem judged{i} : proves judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["holding"])} if plan["behavior"] else statewise(plan, depth, sliced)
-    return older | {f"Recall{i}": f"""def history{i} : Kept := kept% "past.json" {json.dumps(key)}
+    past = {f"Recall{i}": f"""def history{i} : Kept := kept% "past.json" {json.dumps(key)}
 theorem recalled{i} : provesP recalling (recalledAt% {i}) {table} history{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["recalled"])}
+    return older | past | {f"Fork{i}": f"""def marks{i} : Marks := marks% "branch.json" {json.dumps(key)}
+theorem fork{i} : {says.format(table, i)} = true := kernel_rfl%
+""" for i, key in enumerate(plan["forks"])}
 
 
 def statewise(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
@@ -718,17 +754,24 @@ def behaved(plan: dict, older: str) -> str:
 
 def safe(plan: dict, proof: str, reached: str) -> str:
     """The claim about a closure that `proof` says is safe. `reached` says that it has every reachable state."""
-    if not (plan["temporal"] or plan["past"]):
+    if not (plan["temporal"] or plan["past"] or plan["branching"]):
         return claimed(plan, ".safe", proof)
     # The properties go before the proof one by one, the last of the source first.
     proof = f"((safeT_nil judged_bound).mpr ({proof}))"
     for i in reversed(range(len(plan["holding"]))):
         proof = f"(holdsT_each judged_bound {proof} judged{i})"
-    if plan["past"]:
+    if plan["past"] or plan["branching"]:
         proof = f"((safeP_nil past_bound).mpr {proof})"
         for i in reversed(range(len(plan["recalled"]))):
             proof = f"(holdsP_in past_bound {proof} {reached} recalled{i})"
-        return claimed(plan, ".holds holding% recalled%", proof)
+        if plan["past"]:
+            return claimed(plan, ".holds holding% recalled%", proof)
+        if plan["forked"]:
+            return claimed(plan, ".refuted forkFailing% forkShown%", f"violationW_in branch_bound {proof} {reached} fork0")
+        proof = f"((safeW_nil branch_bound).mpr {proof})"
+        for i in reversed(range(len(plan["forks"]))):
+            proof = f"(holdsW_in branch_bound {proof} {reached} fork{i})"
+        return claimed(plan, ".holds holding% recalled% forkHolding%", proof)
     return claimed(plan, ".holds holding%", proof)
 
 
@@ -771,7 +814,7 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
                                    f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
         join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
-    if plan["temporal"] or plan["past"] or plan["behavior"]:
+    if plan["temporal"] or plan["past"] or plan["branching"] or plan["behavior"]:
         judges = judgements(plan, depth, sliced=False)
         join += joined(plan, "(reached_mem starts c)")
         if depth:
@@ -1104,8 +1147,10 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     if plan["steps"]:
         subject = subject.replace(whole, whole + STEPPED + (MAPPED if plan["maps"] else "") +
                                   (BEHAVING if plan["behavior"] else "") +
-                                  (JUDGING if plan["temporal"] or plan["past"] or (plan["fair"] and plan["safe"]) else "") +
-                                  (RECALLING if plan["past"] else "") +
+                                  (JUDGING if plan["temporal"] or plan["past"] or plan["branching"]
+                                   or (plan["fair"] and plan["safe"]) else "") +
+                                  (RECALLING if plan["past"] or plan["branching"] else "") +
+                                  (FORKING if plan["branching"] else "") +
                                   (FAIRLY if plan["fair"] else "") +
                                   (ENTIRE if plan["safe"] and (plan["fair"] or plan["behavior"]) else ""))
     if plan["route"] != "whole":
@@ -1293,6 +1338,13 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         if engine != "finite":
             raise Refusal("strategy mismatch")
         result["past"] = {k: v for k, v in packet["past"].items() if v is not None}
+    if packet["branching"] is not None:
+        # The same if one of branching time is decided. There the proof lists every state also of one that fails.
+        if packet["branching"]["request"] != inputs["request"].decode():
+            raise Refusal("stale temporal receipt")
+        if engine != "finite":
+            raise Refusal("strategy mismatch")
+        result["branching"] = {k: v for k, v in packet["branching"].items() if v is not None}
     if packet["fair"] is not None:
         # The same for the requests whose specs state a fairness, with every clause that each asks for.
         if packet["fair"]["request"] != inputs["request"].decode():
@@ -1418,6 +1470,17 @@ def stopped(error: BaseException) -> str:
     return "checker unavailable or malformed evidence"
 
 
+def hinting(result: dict, request: dict) -> dict:
+    """A refusal of a model past the cap also says that its states were not replayed, and how to ask for more."""
+    found = request.get("engine")
+    if result["status"] != "unverified" or not (isinstance(found, dict) and "large" in found):
+        return result
+    said = f"{result['reason']}; its states were not replayed, since there are more than {request['limit']}"
+    if request["limit"] < CEILING:
+        said += f" (--experimental-source-limit allows up to {CEILING})"
+    return dict(result, reason=said)
+
+
 def check(request: dict, digest: str | None = None) -> dict:
     """One routing for every model: a violation that the search found, else a proof from the proposer, and the finite
     route unless that proof is full. A model with more states than a replay may hold has no finite route but the proof
@@ -1425,7 +1488,7 @@ def check(request: dict, digest: str | None = None) -> dict:
     lean = compiler()
     lib = library(lean)
     if not proposable(request):
-        return searched(lean, lib, request, digest)
+        return hinting(searched(lean, lib, request, digest), request)
     digest = digest or digest_of(request)
     try:
         induction, violated = induced(lean, lib, request, digest)
@@ -1448,7 +1511,7 @@ def check(request: dict, digest: str | None = None) -> dict:
         named = past and not result["reason"].startswith("limit: state count")
         route = "from the declared invariants" if named else "on the finite route"
         result = dict(result, reason=f"{result['reason']} ({route}); by the proposer: {induction['reason']}")
-    return result
+    return hinting(result, request)
 
 
 def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) -> dict:
@@ -1461,11 +1524,11 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
         # An older claim leaves the symmetry out, and may still have a proof.
         result = attempt(lean, lib, request, digest, plain)
     found = request.get("engine")
-    for words in ("past", "fair", "temporal"):
+    for words in ("branching", "past", "fair", "temporal"):
         if (request.get("hint") is None and isinstance(found, dict) and found.get(words) is not None
                 and unproved(result, ("resource timeout", "resource limit"))):
-            # A claim that leaves the past and deadlines open, then every fair request, and then every property, may still
-            # have a proof. It gives no credit for any of them.
+            # A claim that leaves branching time open, then the past and deadlines, then every fair request, and then
+            # every property, may still have a proof. It gives no credit for any of them.
             found = {k: v for k, v in found.items() if k != words}
             request = dict(request, engine=found)
             result = attempt(lean, lib, request, digest, plain)
@@ -1566,7 +1629,52 @@ def costs(job: Path) -> dict[str, dict]:
     return total
 
 
+def orphaned(parent: int) -> None:
+    """The binary stops this process group itself. If it is killed, nobody does, so ask who the parent is."""
+    while os.getppid() == parent:
+        sleep(0.5)
+    os.killpg(os.getpgrp(), signal.SIGTERM)
+    # This process may end sooner, and this thread with it. Then `supervised` has the last word.
+    sleep(3)
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+
+
+def supervised() -> None:
+    """The limits of a run are the binary's (spock/crates/spock/src/source_certificate/run_limits.rs). Here only: the
+    files are removed when it stops the run, no process outlives it, and no more Lean processes start at once than have 2 GB
+    each. How many there are changes no result."""
+    global WORKERS, SMALL, HEAVY, MARKER
+    parent = int(os.environ.pop("SPOCK_SOURCE_PARENT", "0"))
+    # The binary makes this process the head of a group. Another program between the two has to look after this one itself.
+    if parent and os.getpgrp() == os.getpid():
+        stopped_by_signal = False
+
+        def stop(*_: object) -> None:
+            # Once, so that a second signal does not interrupt the removal of the files.
+            nonlocal stopped_by_signal
+            if not stopped_by_signal:
+                stopped_by_signal = True
+                sys.exit(1)
+
+        def last() -> None:
+            """After every other cleanup. What this process started may have ignored the signal, and nobody else may be left
+            to end it. The result is not wanted any more, so neither is the exit code."""
+            if stopped_by_signal or os.getppid() != parent:
+                os.killpg(os.getpgrp(), signal.SIGKILL)
+
+        signal.signal(signal.SIGTERM, stop)
+        atexit.register(last)
+        if os.getppid() != parent:
+            sys.exit("the binary ended before the check began")
+        threading.Thread(target=orphaned, args=(parent,), daemon=True).start()
+    if marker := os.environ.pop("SPOCK_SOURCE_SETUP", None):
+        MARKER = Path(marker)
+    if memory := int(os.environ.pop("SPOCK_SOURCE_MEMORY_MB", "0")):
+        WORKERS, SMALL, HEAVY = (max(1, min(n, memory // 2048)) for n in (WORKERS, SMALL, HEAVY))
+
+
 def main() -> None:
+    supervised()
     try:
         raw = sys.stdin.buffer.read()
         result = check(json.loads(raw), sha256(raw).hexdigest())
