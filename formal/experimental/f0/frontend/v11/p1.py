@@ -13,8 +13,9 @@ FairRefineStatementV11 adds fair refinements to the temporal one, with p1_fair_r
 one fairness for properties and requests, with p1_behavior.json, and PlacedBehaviorStatementV11 the same for a source
 that the passes of ComposeStatementV11 change, with p1_placed_behavior.json. OrbitStatementV11 covers a symmetry, with
 p1_orbit.json, and RankingStatementV11 one entry of `rankings`, with p1_ranking.json. PastStatementV11 adds properties of the
-past and deadlines to the temporal ones, with p1_past.json. OmissionStatementV11 is around any of these and names each
-test expectation that was dropped unjudged, with p1_omission.json. A file is
+past and deadlines to the temporal ones, with p1_past.json, and BranchStatementV11 those of branching time to these, with
+p1_branch.json. OmissionStatementV11 is around any of these and names each test expectation that was dropped unjudged,
+with p1_omission.json. A file is
 `reused-P0` if v1.0.1 pins it and `new` if not. The v1.0.1 inputs outside the closure are listed as `P0`. A packet pins all of them.
 """
 import hashlib
@@ -31,7 +32,8 @@ LISTS = {"SourceStatementV11": "p1.json", "StepStatementV11": "p1_step.json",
          "ComposeStatementV11": "p1_compose.json", "FairRefineStatementV11": "p1_fair_refine.json",
          "BehaviorStatementV11": "p1_behavior.json", "PlacedBehaviorStatementV11": "p1_placed_behavior.json",
          "OrbitStatementV11": "p1_orbit.json", "RankingStatementV11": "p1_ranking.json",
-         "PastStatementV11": "p1_past.json", "OmissionStatementV11": "p1_omission.json"}
+         "PastStatementV11": "p1_past.json", "BranchStatementV11": "p1_branch.json",
+         "OmissionStatementV11": "p1_omission.json"}
 STATEMENTS = Path(__file__).resolve().parent.parent / "statement_v11"
 
 

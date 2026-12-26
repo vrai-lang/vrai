@@ -93,6 +93,20 @@ same source with other constants. [check.py](check.py) and the binary refuse a r
 [`v11_past`](../v11_past/README.md) has the meaning and the checker. The engine refuses them under a fairness or a constraint.
 A model with a symmetry, handlers, generic functions or imports leaves them open.
 
+If it decides one about branching time, a Boolean combination of `possibly`, `always_branch`, `inevitably`, `potentially_always` and
+`possibly_next` with none of these inside another and no bound, the result has all of `properties` under `branching` instead, those
+of the older kinds and of the past too:
+
+```json
+{"request": "7c1f...", "properties": [{"position": 2, "index": 0, "standing": {"unsupported": "temporal operator at 958"}, "asks": "branching", "open": false}], "failing": {"run": {"states": [{"route": "PrimaryDown"}, {"route": "StandbySync"}], "back": 0}}}
+```
+
+**Every such result is finite as well, also a refutation**: the proof lists all states, because no single behavior shows that nothing
+can be reached. `states` is then how many the model has. `failing` is there only if a property fails, and is one of these: a `run` that never
+gets there, for `inevitably`; a `path` to a bad state, for `always_branch`; or else the `start` where the property is false. The model
+is safe then, so step properties and requests of `refines` stay decided, and only the other properties are open.
+[`v11_branch`](../v11_branch/README.md) has the meaning, the checker and what stays open.
+
 If the claim decides a request of `refines` whose spec states a fairness, the result has them all under `fair`:
 
 ```json
@@ -157,6 +171,7 @@ least one part from each list under "needs", any under "may", and no others:
 | `RefineStatementV11.Claim` | `refinements` | `step_properties` |
 | `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
 | `PastStatementV11.Claim` | `past` | `step_properties`, `refinements` |
+| `BranchStatementV11.Claim` | `branching` | `step_properties`, `refinements` |
 | `FairRefineStatementV11.Claim` | `fair`; `refinements` | `step_properties`, `temporal` |
 | `BehaviorStatementV11.Claim` | `behavior` | `step_properties`, `refinements` |
 | `ComposeStatementV11.Claim` | `handlers` or `generics` | `step_properties`, `refinements` |
@@ -198,6 +213,7 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | [`RefineStatementV11.Claim`](../v11/TASKS_REFINE.md) | Every replay of a model with `refines`. It names each request with its standing |
 | `v1.1` | [`TemporalStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property. It names each entry with its standing |
 | `v1.1` | [`PastStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property of the past or a deadline. Always finite. It names each with what it asks |
+| `v1.1` | [`BranchStatementV11.Claim`](../statement_v11/README.md) | The same for one of branching time, with those of the past and the older ones beside it |
 | `v1.1` | [`FairRefineStatementV11.Claim`](../v11/TASKS_FAIR_REFINE.md) | A claim that decides a request whose spec states a fairness. It names every clause |
 | `v1.1` | [`ComposeStatementV11.Claim`](../v11/TASKS_COMPOSE.md) | A model that binds effects, or a source with generic functions. It names each binding and what is idle |
 | `v1.1` | `ComposeStatementV11.ImportClaim` | The same for effects, handlers or generic functions of other files. It names the origin of each |
@@ -317,6 +333,8 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Lasso on which a property fails | `F0.V11.violationT` | [`V11TemporalCert`](../v11/TASKS_TEMPORAL.md): the whole behavior in one piece, in `lasso.json` |
 | Any closure, with properties of the past or deadlines that hold | Also `holdsP_in`, once for each | [`V11PastCert`](../v11_past/README.md): on the same table, every history of each state, or how many changes are left before the goal, in `past.json` |
 | Lasso on which one of those fails | `F0.V11.violationP` | The same file: the behavior and the place, in `miss.json` |
+| Any closure, with properties of branching time that hold | Also `holdsW_in`, once for each | [`V11BranchCert`](../v11_branch/README.md): on the same table, a number for each state from which an operator reaches its goal, in `branch.json` |
+| Closure on which one of those fails | `F0.V11.violationW_in` | The same file: the numbers, and the start, path or run that shows it |
 | Closure on which fair requests hold | `F0.V11.holdsF`, once for each | [`V11FairRefineCert`](../v11/TASKS_FAIR_REFINE.md): always a search tree. Every request is safe on it first, and then no fair run avoids a clause, in `fair.json` |
 | Lasso on which a clause of the spec fails | `F0.V11.violationF` | The same file: the whole behavior and the clause, in `clause.json` |
 | Trace that ends where a fair request fails | `F0.V11.unsafeF` | The same file: the trace in one piece, in `map.json` |
@@ -328,7 +346,8 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 
 All of them end in `SourceStatementV11.Claim`, in `StepStatementV11.Claim` if step properties are covered, or in
 `RefineStatementV11.Claim` if a replayed model has `refines`. If a temporal property is decided it is
-`TemporalStatementV11.Claim`, if one of them is about the past or a deadline `PastStatementV11.Claim`, and if a fair request is,
+`TemporalStatementV11.Claim`, if one of them is about the past or a deadline `PastStatementV11.Claim`, if one is
+about branching time `BranchStatementV11.Claim`, and if a fair request is,
 `FairRefineStatementV11.Claim`. A model that is read by way of a
 normal form ends in `ComposeStatementV11.Claim`, whatever it asks. The threshold of 32 is
 measured. Below it both ways cost the same. At 129 states slots took 22 CPU
@@ -405,6 +424,9 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
 The past and deadlines go the same way, first. The engine's word is about each such property alone, and it sends no lasso: `Select`
 searches the states that the engine lists, at most 512 with at most 4,096 histories, for every model alike. If a property of the older
 kind fails, or a fair refinement is decided, the claim is the older one and leaves these open. A failure of one leaves the others open.
+
+Those of branching time go before both, on the same lists, with the older properties that hold in the same claim. If an older one fails
+or the search finds nothing, the job goes on as if there were none.
 
 ## Symbolic proofs
 
@@ -621,6 +643,12 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   another bound, a state that is nearer to the goal than it is, and a behavior without one of its states. The audit rejects another
   bound, an older property that is left out, and the proof for another deadline. The binary withholds a result that is not
   finite, another bound, and credit for a property that a refutation leaves open.
+* **Branching time.** The two models of the corpus that hold and the two that fail have their verdicts from the binary. Each operator
+  has a small model where it holds and one where it fails, with the start, path or run that shows it. A way opened or closed and another
+  operator change the verdict. An operator inside another, a bound and `possibly_fair` stay open.
+* **Forged receipts of those.** The kernel rejects missing or surplus numbers, a run that waits, starts elsewhere or passes the goal, and
+  a failure in the form of another operator. The audit rejects another question, a count of states that is not the model's, and a missing part of a
+  claim with all three kinds. The binary withholds the same, and credit for a property that is open.
 * **Cap.** A model with 10,000 states verifies, with and without a constraint, a step property or a refinement. With
   10,001 it is not replayed and has no conclusion, unless the option asks for 10,001. The option takes nothing above
   100,000. A larger set than was asked for is also refused for a request sent

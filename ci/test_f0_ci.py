@@ -1,0 +1,171 @@
+"""Contracts outside the proof planners, including the record job allowlist."""
+from hashlib import sha256
+import os
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import f0_runs
+
+from test_workflow_env import workflows
+
+
+class F0Workflows(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.files = workflows()
+        cls.proofs = cls.files[".github/workflows/f0-proofs.yml"]
+
+    def test_full_run_only_by_hand_or_every_four_hours(self):
+        events = self.proofs.get("on", self.proofs.get("true"))
+        self.assertEqual(set(events), {"workflow_dispatch", "schedule"})
+        self.assertEqual(events["schedule"], [{"cron": "17 */4 * * *"}])
+        self.assertIn("all suites", self.proofs["env"]["RUN"])
+        smoke = self.files[".github/workflows/f0-smoke.yml"]
+        self.assertEqual(smoke.get("on", smoke.get("true"))["push"]["branches"], ["main"])
+
+    def test_skipped_coordination_does_not_skip_requested_matrices(self):
+        # A skipped ancestor makes the implicit success() false even if build passed.
+        matrices = {"proofs": ("record", "prove", "prepare", "pieces", "assemble", "summary"),
+                    "baseline": ("shard", "summary"), "cli": ("exercise", "rank")}
+        for workflow, jobs in matrices.items():
+            for name in jobs:
+                with self.subTest(workflow=workflow, job=name):
+                    job = self.files[f".github/workflows/f0-{workflow}.yml"]["jobs"][name]
+                    self.assertIn("!cancelled() && needs.build.result == 'success'", job.get("if", ""))
+
+    def test_cli_exercise_slots(self):
+        cli = self.files[".github/workflows/f0-cli.yml"]["jobs"]
+        self.assertEqual(cli["exercise"]["strategy"]["max-parallel"], 20)
+
+    def test_record_never_restores_or_shares_a_group(self):
+        self.assertNotIn("concurrency", self.proofs)
+        jobs = self.proofs["jobs"]
+        self.assertEqual(jobs["scan-logs"]["if"], "always()")
+        self.assertIn("!contains(inputs.run, 'record:')", jobs["request"]["if"])
+        self.assertEqual(jobs["supersede"]["needs"], ["request"])
+        self.assertEqual(jobs["schedule"]["if"], "github.event_name == 'schedule'")
+        for name in ("record", "build"):
+            steps = jobs[name]["steps"]
+            lean, = [s for s in steps if s.get("uses") == "./.github/actions/f0-lean"]
+            self.assertEqual(lean["with"]["library"], "false")
+            self.assertEqual(lean["with"]["cache"], "false" if name == "record"
+                             else "${{ !contains(inputs.run, 'record:') && inputs.run != 'record' }}")
+            for step in steps:
+                if step.get("uses") == "./.github/actions/f0-build":
+                    self.assertEqual(name, "build")
+                    self.assertEqual(step["if"], "steps.plan.outputs.records == '[]'")
+
+    def test_dispatch_matches_full_case_sensitive_work_and_only_older_attempt_one(self):
+        script = self.proofs["jobs"]["request"]["steps"][0]["run"]
+
+        def marker(run, ref="refs/heads/topic"):
+            with tempfile.TemporaryDirectory() as temp:
+                output = Path(temp) / "key"
+                subprocess.run(["bash", "-eo", "pipefail", "-c", script], check=True,
+                               env=dict(os.environ, RUN=run, GITHUB_REF=ref, GITHUB_OUTPUT=str(output), EXPECTED=""))
+                return "request " + output.read_text().strip().removeprefix("key=")
+
+        key = marker("cli A")
+        names = {1: key, 2: marker("cli a"), 3: marker("cli B"), 4: marker("baseline A"),
+                 5: marker("cli A", "refs/heads/Topic"), 6: key, 7: "record (record-0)", 8: key, 9: key, 10: key, 0: key}
+        runs = [dict(id=i, run_number=i, event="workflow_dispatch", status="in_progress",
+                     head_branch="other" if i == 8 else "topic", run_attempt=2 if i == 6 else 1) for i in names]
+
+        def api(endpoint):
+            if endpoint.startswith("actions/workflows/"):
+                return {"workflow_runs": runs}
+            number = int(endpoint.split("/")[2])
+            if "jobs" in endpoint:
+                jobs = [{"name": names[number], "conclusion": "success"}]
+                if number == 0:  # the scan can still be running on a cancelled dispatch
+                    jobs.append({"name": "build", "conclusion": "cancelled"})
+                return {"jobs": jobs}
+            return next(r for r in runs if r["id"] == number)
+
+        with patch.dict(os.environ, GITHUB_RUN_ID="9", GITHUB_REF_NAME="topic", GITHUB_REPOSITORY="o/r"), \
+                patch("f0_runs.api", api), patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as gh:
+            f0_runs.supersede(9, key)
+            # 10 has already published its marker when 9 starts. Never cancel the newer run.
+            self.assertEqual([c.args[0][3] for c in gh.call_args_list], ["1", "9"])
+
+    def test_schedule_retries_a_transient_github_failure_before_repeating_work(self):
+        with patch.dict(os.environ, GITHUB_REPOSITORY="o/r"), patch("subprocess.check_output", side_effect=[
+                subprocess.TimeoutExpired("gh", 10), b'{"workflow_runs":[{"run_number":1,"head_sha":"old"}]}']):
+            self.assertFalse(f0_runs.scheduled(2, "old"))
+
+    def test_schedule_checks_previous_head_and_both_sides_of_renames(self):
+        runs = {"workflow_runs": [dict(run_number=3, head_sha="now"), dict(run_number=2, head_sha="old")]}
+        with patch("f0_runs.api", return_value=runs):
+            self.assertFalse(f0_runs.scheduled(3, "old"))
+            self.assertTrue(f0_runs.scheduled(2, "old"))
+        front = f0_runs.FRONT
+        unused = [dict(filename=front + path) for path in ["ledger/general.py", "cli/check.py", "v11_sym/origin/README.md"]]
+        for files, expected in [(unused, False), (unused * 100, True),
+                                ([dict(filename="README.md", previous_filename=front + "v11_rank/rank.py")], True),
+                                ([dict(filename=front + "review_v11/README.md")], True),
+                                ([dict(filename="spock/crates/spock_types/Cargo.toml")], True)]:
+            with patch("f0_runs.api", side_effect=[runs, dict(status="ahead", files=files)]):
+                self.assertEqual(f0_runs.scheduled(3, "now"), expected)
+
+    def test_input_keys_follow_sources_recipes_and_embedded_commit(self):
+        script = self.files[".github/actions/f0-build/action.yml"]["runs"]["steps"][0]["run"]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / "output"
+
+            def change(name):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("change")
+                subprocess.run(["git", "add", name], cwd=root, check=True)
+                subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                                "commit", "-qm", "fixture"], cwd=root, check=True)
+
+            def key(product):
+                output.write_text("")
+                subprocess.run(["bash", "-c", script], cwd=root, check=True, env=dict(
+                    os.environ, PRODUCT=product, RUNNER_OS="Linux", RUNNER_ARCH="X64", ImageOS="ubuntu24",
+                    ImageVersion="1", GITHUB_WORKSPACE=temp, GITHUB_OUTPUT=str(output)))
+                return output.read_text().strip()
+
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            change("spock/Cargo.lock")
+            cli, dump, lean = key("spock"), key("dump"), key("proofs")
+            change("README.md")
+            self.assertNotEqual(cli, key("spock"))
+            self.assertEqual(dump, key("dump"))
+            self.assertEqual(lean, key("proofs"))
+            change("spock/.cargo/config.toml")
+            self.assertNotEqual(dump, key("dump"))
+            for name in ["formal/Surface/Surface/Json.lean", f0_runs.FRONT + "v11_rank/RankHint.lean",
+                         "formal/experimental/f0/cache_build.py", ".github/actions/f0-build/build.sh"]:
+                previous = key("proofs")
+                change(name)
+                self.assertNotEqual(previous, key("proofs"), name)
+
+    def test_restore_checks_archive_and_input_key_before_extraction(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, archive = root / "input", root / "dump.tar"
+            source.write_text("program")
+            with tarfile.open(archive, "w") as tar:
+                tar.add(source, arcname="surface_ast_dump")
+            expected = "f0-dump-input-" + sha256(archive.read_bytes()).hexdigest()
+
+            def restore(match):
+                return subprocess.run(["bash", ".github/actions/f0-build/build.sh"], capture_output=True,
+                                      env=dict(os.environ, PRODUCT="dump", F0=temp, PREFIX="f0-dump-input-", MATCH=match))
+
+            binary = root / "surface_ast_dump"
+            self.assertNotEqual(restore(expected.replace("input", "other")).returncode, 0)
+            self.assertFalse(binary.exists())
+            self.assertEqual(restore(expected).returncode, 0)
+            self.assertEqual(binary.read_text(), "program")
+            binary.unlink()
+            archive.write_bytes(archive.read_bytes() + b"damage")
+            self.assertIn(b"Invalid f0 dump", restore(expected).stderr)
+            self.assertFalse(binary.exists())

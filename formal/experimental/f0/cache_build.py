@@ -124,10 +124,11 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                          "V11Orbit V11OrbitLaws V11OrbitEval V11OrbitOps V11OrbitTransport V11OrbitCert V11OrbitRefuse "
                          "V11OrbitQuote V11OrbitSearch V11OrbitAudit V11Ranking"),
         ("frontend/v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
+        ("frontend/v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
         ("frontend/statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                                    "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 "
                                    "FairRefineStatementV11 BehaviorStatementV11 PlacedBehaviorStatementV11 "
-                                   "OrbitStatementV11 RankingStatementV11 PastStatementV11 OmissionStatementV11"),
+                                   "OrbitStatementV11 RankingStatementV11 PastStatementV11 BranchStatementV11 OmissionStatementV11"),
     ),
     "v11-cert": (
         ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "

@@ -1,0 +1,27 @@
+// A late delivery has a larger pack. Only the first deliveries fit in the breadth-first sample.
+struct State {
+    delivery: Int,
+    pack: Seq<Int>,
+}
+
+impl State {
+    action init() -> State {
+        any d in 1..=301 {
+            State { delivery: d, pack: if d > 300 { [1, 2, 3] } else { [1] } }
+        }
+    }
+
+    action next(self) -> State {
+        self
+    }
+
+    fn available(self) -> Bool {
+        !self.pack.is_empty()
+    }
+}
+
+model deliveries {
+    init = State::init;
+    next = State::next;
+    invariants = [State::available];
+}

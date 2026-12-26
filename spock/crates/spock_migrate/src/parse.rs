@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use tree_sitter::{Node, Parser};
 
 use crate::ast::*;
+use crate::rename::{SpockNames, distinct_binders};
 
 /// Standard TLA+ library modules recognized as built-in (not loaded from disk).
 pub const STDLIB_MODULES: &[&str] = &[
@@ -454,15 +455,18 @@ fn expand_primed_arg_calls(
 /// Inline non-recursive parameterized `LET F(x, y) == body IN tail` operator definitions
 /// (e.g. `PaxosCommit`'s `LET Decided(rm, v) == ...`, `CarTalkPuzzle`'s `LET SolutionFor(w, B) == ...`).
 pub fn inline_let_op_defs(module: &mut TlaModule) {
+    // A local operator can close over a caller's name, even when the argument is just an
+    // operator reference. Include the binders introduced by higher-order expansion.
+    let mut names = distinct_binders(module);
     for d in &mut module.defs {
-        d.body = inline_let_ops_in_expr(&d.body, 0);
+        d.body = inline_let_ops_in_expr(&d.body, &mut names, 0);
     }
     for a in &mut module.assumes {
-        a.expr = inline_let_ops_in_expr(&a.expr, 0);
+        a.expr = inline_let_ops_in_expr(&a.expr, &mut names, 0);
     }
 }
 
-fn inline_let_ops_in_expr(expr: &Expr, depth: usize) -> Expr {
+fn inline_let_ops_in_expr(expr: &Expr, names: &mut SpockNames, depth: usize) -> Expr {
     if depth > 12 {
         return expr.clone();
     }
@@ -471,9 +475,9 @@ fn inline_let_ops_in_expr(expr: &Expr, depth: usize) -> Expr {
         let mut remaining = Vec::new();
         let mut local_ops: HashMap<String, OpDef> = HashMap::new();
         for ld in defs {
-            let mut rew_body = inline_let_ops_in_expr(&ld.body, depth + 1);
+            let mut rew_body = inline_let_ops_in_expr(&ld.body, names, depth + 1);
             if !local_ops.is_empty() {
-                rew_body = expand_local_op_calls(&rew_body, &local_ops, depth + 1);
+                rew_body = expand_local_op_calls(&rew_body, &local_ops, names, depth + 1);
             }
             if !ld.params.is_empty() && !expr_mentions_ident(&rew_body, &ld.name) {
                 let mut nd = ld.clone();
@@ -485,19 +489,24 @@ fn inline_let_ops_in_expr(expr: &Expr, depth: usize) -> Expr {
                 remaining.push(nd);
             }
         }
-        let mut new_body = inline_let_ops_in_expr(body, depth + 1);
+        let mut new_body = inline_let_ops_in_expr(body, names, depth + 1);
         if !local_ops.is_empty() {
-            new_body = expand_local_op_calls(&new_body, &local_ops, depth + 1);
+            new_body = expand_local_op_calls(&new_body, &local_ops, names, depth + 1);
         }
         if remaining.is_empty() {
             return new_body;
         }
         return Expr::new(ExprKind::Let { defs: remaining, body: Box::new(new_body) }, sp);
     }
-    map_expr_children(expr, &|c| inline_let_ops_in_expr(c, depth))
+    map_expr_children_mut(expr, &mut |c| inline_let_ops_in_expr(c, names, depth))
 }
 
-fn expand_local_op_calls(expr: &Expr, local_ops: &HashMap<String, OpDef>, depth: usize) -> Expr {
+fn expand_local_op_calls(
+    expr: &Expr,
+    local_ops: &HashMap<String, OpDef>,
+    names: &mut SpockNames,
+    depth: usize,
+) -> Expr {
     if depth > 16 {
         return expr.clone();
     }
@@ -510,7 +519,7 @@ fn expand_local_op_calls(expr: &Expr, local_ops: &HashMap<String, OpDef>, depth:
         return Expr::new(
             ExprKind::Lambda {
                 params: def.params.iter().map(|p| p.name.clone()).collect(),
-                body: Box::new(expand_local_op_calls(&def.body, local_ops, depth + 1)),
+                body: Box::new(expand_local_op_calls(&def.body, local_ops, names, depth + 1)),
             },
             expr.span,
         );
@@ -521,47 +530,44 @@ fn expand_local_op_calls(expr: &Expr, local_ops: &HashMap<String, OpDef>, depth:
         && def.params.len() == args.len()
     {
         let rew_args: Vec<Expr> =
-            args.iter().map(|a| expand_local_op_calls(a, local_ops, depth + 1)).collect();
-        let mut val_map = HashMap::new();
-        let mut fn_map = HashMap::new();
-        for (p, a) in def.params.iter().zip(rew_args) {
-            if p.arity > 0 {
-                fn_map.insert(p.name.clone(), a);
-            } else {
-                val_map.insert(p.name.clone(), a);
-            }
-        }
-        let subst = subst_ho_expr(&def.body, &val_map, &fn_map, depth + 1);
-        return expand_local_op_calls(&subst, local_ops, depth + 1);
+            args.iter().map(|a| expand_local_op_calls(a, local_ops, names, depth + 1)).collect();
+        let subst = inline_call(def, rew_args, names, depth + 1);
+        return expand_local_op_calls(&subst, local_ops, names, depth + 1);
     }
-    map_expr_children(expr, &|c| expand_local_op_calls(c, local_ops, depth))
+    map_expr_children_mut(expr, &mut |c| expand_local_op_calls(c, local_ops, names, depth))
 }
 
 /// Inline calls to operators with higher-order parameters (`P(_)`, `Op(_, _)`) and beta-reduce
 /// `LAMBDA` / operator-reference arguments so Spock doesn't need higher-order function values.
 pub fn inline_higher_order_ops(module: &mut TlaModule) {
+    if !module.defs.iter().any(|d| d.params.iter().any(|p| p.arity > 0)) {
+        return;
+    }
+    let mut names = distinct_binders(module);
     let ho_defs: HashMap<String, OpDef> = module
         .defs
         .iter()
         .filter(|d| d.params.iter().any(|p| p.arity > 0))
         .map(|d| (d.name.clone(), d.clone()))
         .collect();
-    if ho_defs.is_empty() {
-        return;
-    }
     for d in &mut module.defs {
         if ho_defs.contains_key(&d.name) {
             continue;
         }
-        d.body = rewrite_ho_calls(&d.body, &ho_defs, 0);
+        d.body = rewrite_ho_calls(&d.body, &ho_defs, &mut names, 0);
     }
     for a in &mut module.assumes {
-        a.expr = rewrite_ho_calls(&a.expr, &ho_defs, 0);
+        a.expr = rewrite_ho_calls(&a.expr, &ho_defs, &mut names, 0);
     }
     module.defs.retain(|d| !ho_defs.contains_key(&d.name));
 }
 
-fn rewrite_ho_calls(expr: &Expr, ho_defs: &HashMap<String, OpDef>, depth: usize) -> Expr {
+fn rewrite_ho_calls(
+    expr: &Expr,
+    ho_defs: &HashMap<String, OpDef>,
+    names: &mut SpockNames,
+    depth: usize,
+) -> Expr {
     if depth > 8 {
         return expr.clone();
     }
@@ -571,20 +577,27 @@ fn rewrite_ho_calls(expr: &Expr, ho_defs: &HashMap<String, OpDef>, depth: usize)
         && def.params.len() == args.len()
     {
         let rew_args: Vec<Expr> =
-            args.iter().map(|a| rewrite_ho_calls(a, ho_defs, depth + 1)).collect();
-        let mut val_map: HashMap<String, Expr> = HashMap::new();
-        let mut fn_map: HashMap<String, Expr> = HashMap::new();
-        for (p, a) in def.params.iter().zip(rew_args) {
-            if p.arity > 0 {
-                fn_map.insert(p.name.clone(), a);
-            } else {
-                val_map.insert(p.name.clone(), a);
-            }
-        }
-        let body = subst_ho_expr(&def.body, &val_map, &fn_map, depth + 1);
-        return rewrite_ho_calls(&body, ho_defs, depth + 1);
+            args.iter().map(|a| rewrite_ho_calls(a, ho_defs, names, depth + 1)).collect();
+        let body = inline_call(def, rew_args, names, depth + 1);
+        return rewrite_ho_calls(&body, ho_defs, names, depth + 1);
     }
-    map_expr_children(expr, &|c| rewrite_ho_calls(c, ho_defs, depth))
+    map_expr_children_mut(expr, &mut |c| rewrite_ho_calls(c, ho_defs, names, depth))
+}
+
+// Give each copy its own binders *before* substituting. Even if all source binders were
+// distinct, nested calls of the same operator would otherwise share its binders. Reducing
+// the outer lambda could then put an argument under the inner copy of its own binder.
+fn inline_call(def: &OpDef, args: Vec<Expr>, names: &mut SpockNames, depth: usize) -> Expr {
+    let mut val_map = HashMap::new();
+    let mut fn_map = HashMap::new();
+    for (p, a) in def.params.iter().zip(args) {
+        if p.arity > 0 {
+            fn_map.insert(p.name.clone(), a);
+        } else {
+            val_map.insert(p.name.clone(), a);
+        }
+    }
+    subst_ho_expr(&names.freshen(&def.body), &val_map, &fn_map, depth)
 }
 
 fn subst_ho_expr(

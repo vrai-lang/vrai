@@ -1,0 +1,8 @@
+# The methods of the library, beside ../../justfile. Absolute paths: `build` is a library with the modules of
+# ../generic (`just build` there), `out` a directory to create, `lean` stock Lean 4.37.0, `dump` surface_ast_dump, and
+# `spock` the Rust engine with generics on (`just engine` there).
+
+# Which methods are read, and what those of Option and Result mean. With the Rust engine as the last argument, compare
+# each model with it. Observed evidence, never a verdict.
+controls build out lean dump *spock:
+    python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{spock}}
