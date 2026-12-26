@@ -52,7 +52,9 @@ Spock binary and checks rejected evidence in Lean.
 The untrusted proposer enumerates a safety closure up to
 `Select.replayable`. Only a subgraph bounded by `Select.searchable` and
 `Select.arcs` is searched for fair loops. Backward propagation assigns
-distances over the safety closure. There is no property product.
+distances over the safety closure. Before sampling, the proposer also
+checks whether staying at a state is already fair because every raw
+clause is disabled. There is no property product.
 Replay reuses `cli/check.py` process limits, checks the table in slices
 and runs `auditRoot` on the final theorem. The parser/exporter supplies
 the graph. The kernel checks the reading of that graph and all evidence.

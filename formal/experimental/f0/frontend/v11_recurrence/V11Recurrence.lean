@@ -34,7 +34,8 @@ structure Rule.Holds (r : Rule) (c : ConfinedContext) : Prop where
   owed : ∀ σ, c.context.Behaves σ → c.fairness.Fair σ → r.Assumes σ →
     ∀ n, ∃ m, n ≤ m ∧ r.goal.truth r.atom (σ m) = .ok true
 
-private def peel (env : Env) : Nat → Nat → String → Expr → Option (Nat × String × Expr)
+/-- Follow named formulas and empty blocks without losing the owner or nesting depth. -/
+def peel (env : Env) : Nat → Nat → String → Expr → Option (Nat × String × Expr)
   | 0, _, _, _ => none
   | n + 1, d, o, e => do
     guard (d ≤ namedDepth)

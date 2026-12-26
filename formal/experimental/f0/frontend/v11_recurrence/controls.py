@@ -17,9 +17,9 @@ EXPECTED = {
 }
 
 
-def main(build: str, lean: str, dump: str, spock: str) -> None:
-    entry = str(HERE / "controls.spock")
-    for model, (expected, _) in EXPECTED.items():
+def compare(build: str, lean: str, dump: str, spock: str, entry: str,
+            cases: dict[str, tuple[str, str]], response: bool = False) -> None:
+    for model, (expected, _) in cases.items():
         proc = subprocess.run([spock, "check", entry, "--model", model, "--json", "--no-cache"],
                               capture_output=True, timeout=60)
         report = json.loads(proc.stdout)
@@ -30,11 +30,11 @@ def main(build: str, lean: str, dump: str, spock: str) -> None:
         if kind == "ok" and report["unchecked"]:
             raise AssertionError(report)
         print(f"Spock {model} {kind}", flush=True)
-    actual = replay(build, lean, dump, entry, tuple(EXPECTED), controls=True)
-    for model, (_, result) in EXPECTED.items():
+    actual = replay(build, lean, dump, entry, tuple(cases), controls=True, response=response)
+    for model, (_, result) in cases.items():
         if actual[model] != result:
             raise AssertionError((model, result, actual[model]))
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    compare(*sys.argv[1:], str(HERE / "controls.spock"), EXPECTED)
