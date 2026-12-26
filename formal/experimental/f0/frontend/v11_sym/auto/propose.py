@@ -284,17 +284,26 @@ class Auto(Synth):
 
     # Conjectures
 
-    def conjecture(self) -> None:
-        """What the source and the sample suggest. Those that a state of the sample breaks are left out."""
+    def predicates(self, inductive: bool) -> list[tuple[str, Any, Any]]:
+        """The inductive predicates and state constraints, or predicates that might strengthen the assertions."""
         offered: list[tuple[str, Any, Any]] = []
         owner = self.asks["owner"]
         paths = [f"{owner}::{x}" for x in self.asks["predicates"]] if "#" not in owner else []
+        if inductive and not all(x in paths for x in self.asks["inductive"]):
+            return []
         # What the author calls inductive comes first, then the others in the order of the source.
-        named = [x for x in self.asks["inductive"] if x in paths]
-        for x in dict.fromkeys(named + paths):
-            if x not in self.named:
+        names = self.asks["inductive"] + (self.asks["limits"] if inductive else [])
+        named = [x for x in names if x in paths]
+        for x in dict.fromkeys(named if inductive else named + paths):
+            if inductive or x not in self.named:
                 parts = [(f"source {x} {i}", e, ["source", paths.index(x), i]) for i, e in enumerate(self.clausal.of(x))]
                 offered += parts or [(f"source {x}", x, ["source", paths.index(x)])]
+        return offered
+
+    def conjecture(self) -> None:
+        """What the source and the sample suggest. Those that a state of the sample breaks are left out."""
+        offered = self.predicates(inductive=False)
+        owner = self.asks["owner"]
         for init in self.asks["init"] if "#" not in owner else []:
             of, _, name = init.rpartition("::")
             offered += [(f"guard {i}", tree, ["guard", i]) for i, tree in enumerate(projected(self.graph, (of, name)))]
@@ -532,6 +541,35 @@ class Auto(Synth):
         self.random = random.Random(self.policy.seed)
         self.log.say("split", options=self.options)
 
+    def nominated(self) -> bool:
+        """Try the source's induction argument. Keep room for checked arithmetic on unbounded integers.
+        Every assertion remains a goal, including on successors that the state constraints exclude."""
+        if not self.asks["inductive"] or self.asks["inductive"] == self.named:
+            return False
+        predicates = self.predicates(inductive=True)
+        if not predicates:
+            return False
+        # The writer reads left to right. Whole predicates can already bound a field, so let them
+        # subsume loose bounds. Put both before the distributed clauses so a sum can become a fact.
+        candidates = [item for item in predicates if isinstance(item[1], str)]
+        w = self.language
+        looks = [(*w.look(v), *w.sizes(v)) for v in self.sample.states]
+        for b in self.bounded(looks):
+            if " while " not in b.label and "+" not in b.label:
+                wide = b.looser[-1] if b.looser else b
+                candidates.append((f"bound {wide.label}", wide.tree, ["bound", wide.label]))
+        candidates.extend(item for item in predicates if not isinstance(item[1], str))
+        if len(candidates) > self.policy.clauses:
+            return False
+        for way in range(len(self.ways)):
+            last = way == len(self.ways) - 1
+            result = self.try_basis(candidates, way, None if last else self.policy.leash)
+            if result == "closed":
+                return True
+            if result in ("cti", "start"):
+                break
+        return False
+
     def compact(self) -> bool:
         """Try a small set of laws in place of assuming the assertions as well. The writer still has to derive every
         assertion of graph.json from these laws. On any failure resume with the declared predicates."""
@@ -544,23 +582,28 @@ class Auto(Synth):
             return False
         if not rules or len(rules) > min(policy.laws, policy.clauses):
             return False
-        self.begin(0)
+        return self.try_basis([(name, node, ["law", name]) for name, node in rules], 0) == "closed"
+
+    def try_basis(self, candidates: list[tuple[str, Any, Any]], way: int, most: float | None = None) -> str:
+        """The writer checks this set in place of the declared invariants, then derives the declarations from it."""
+        self.begin(way)
+        w = self.language
         declared, w.invariants = w.invariants, []
-        for name, node in rules:
+        for name, node, origin in candidates:
             w.trees[name] = node
-            self.suggest(name, ["law", name])
+            self.suggest(name, origin)
         self.idle.clear()
         try:
             self.turn()
-            found = self.ask_writer(self.awake(), "discovery.json")
-            self.trail.append(["compact", "closed" if found is None else found.kind])
-            if found is None:
-                return True
+            found = self.ask_writer(self.awake(), "discovery.json", most=most)
+            result = "closed" if found is None else found.kind
         except Open as e:
-            self.trail.append(["compact", e.kind])
+            result = e.kind
             self.log.say("open", kind=e.kind, detail=e.detail)
-        w.invariants = declared
-        return False
+        self.trail.append(["compact", result])
+        if result != "closed":
+            w.invariants = declared
+        return result
 
     def declared(self) -> tuple[bool, dict[int, Open]]:
         """The declared invariants alone in every way, because most of what else holds only makes a proof longer. A counterexample to
@@ -745,7 +788,7 @@ class Auto(Synth):
         self.load()
         self.divide()
         self.trail.append(["ways", [words(x) for x in self.ways]])
-        done, never = (True, {}) if self.compact() else self.declared()
+        done, never = (True, {}) if self.nominated() or self.compact() else self.declared()
         self.stuck: tuple[Any, ...] | None = None
         for way in [] if done else range(len(self.ways)):
             if way in never:

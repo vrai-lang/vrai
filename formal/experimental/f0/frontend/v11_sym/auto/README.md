@@ -65,7 +65,8 @@ The other six are open for the reasons above.
 
 1. **Read** (`Request.lean`). What the claim can cover, the shape of the state, and a bounded sample of states that runs reach.
 2. **Split** (`policy.splits`). How numbers are treated, below.
-3. **Strengthen.** The declared invariants alone. If they are not inductive, more candidates:
+3. **Strengthen.** Try a separate induction argument when the source gives one, then the compact laws below.
+   The ordinary search tries the declared invariants alone. If they are not inductive, it adds candidates:
    - what `init` requires of its choices, said of the state (`guards.py`)
    - the predicates that the source has, in parts where a conjunction is below a disjunction (`clausal.py`).
      In `(a && b) || off`, try `off || a` and `off || b` when the shared test uses only values,
@@ -112,13 +113,28 @@ list has a case for each value, so it says nothing about a longer range. These w
    that is listed, such as `Kept(Edition)`. Those are found or stored by value, and a comparison does not help.
 3. **All values are listed**, of the numbers with at most `few` of them. An amount that a step draws is taken value by value only here.
 
-First the declared invariants alone go through all ways, and then more candidates do. A counterexample to induction ends the first
+In the ordinary search the declared invariants alone go through all ways, and then more candidates do. A counterexample to induction ends the first
 round, because it speaks against the invariant and not against the way. Once there is a certificate, each number is made whole
 again, one after the other, and stays listed only if the writer fails without that.
 
 In the receipt, `numbers` says how many are whole and how many are listed, with the phase and the kind of the failure without it.
 `cases` says for each phase whether numbers stayed `whole`, were `compared`, or were split into `values`. `strategy.json` has both for
 each number. Rankings are tried only in the way in which the safety proof was found. A range of two values has nothing between them, so there a comparison leaves single values too.
+
+## An induction argument in the source
+
+When `inductive` differs from `invariants`, try its state predicates together with the state constraints.
+Try the whole predicates first. For each unbounded number, put the widest ordinary bound on each side
+before the clauses split from a predicate. The writer reads them in order. It can drop a loose bound
+when it already has a tighter one. If it can exclude overflow when it reaches a sum, it can keep a
+linear comparison as a fact instead of making a case split for each use.
+Use the existing order of splits, giving the writer its short turn on each before the last. A counterexample
+at a start or step ends this attempt. The ordinary search still has the remaining budget.
+
+For example, a bound on the total in two tanks can imply that one has space whenever the other contains water.
+The total alone can be easier to preserve than both assertions together. The writer must prove the proposed
+clauses at the starts and preserve them on kept steps. It must also derive every original assertion and check
+successors outside the constraints. The `inductive` setting remains listed as excluded in the claim.
 
 ## The rule for bounds
 

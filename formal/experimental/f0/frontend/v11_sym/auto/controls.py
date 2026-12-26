@@ -141,6 +141,36 @@ def invariance(b: Bench) -> None:
          "an unsorted queue gives the same region comparisons after renaming")
 
 
+def inductive(b: Bench) -> None:
+    """A sufficient inductive predicate can prove the assertion without assuming the assertion at each step."""
+    text = source("tanks").replace("impl State {", """impl State {
+    fn space(self) -> Bool { self.left < CAP || self.right == 0 }
+    fn fits(self) -> Bool { self.left + self.right <= CAP }
+    fn empty(self) -> Bool { self.left == 0 && self.right == 0 }""")
+    text = text.replace("model ninety {", """model ninety {
+    invariants = [State::space];
+    inductive = [State::fits];""")
+    r = attempt(b.request("fits", {"tanks": text}, "ninety"), b.paths, "fits")
+    need(r["outcome"] == "safe" and "inductive" in r["scope"] and r["origins"] == "predicate of the source 1",
+         f"the total alone proves space: {r['outcome']}, {r.get('scope')}, {r.get('origins')}, {r['detail'][:80]}")
+    alt = renamed(text, {"fits": "holds", "space": "available", "ninety": "large"})
+    other = b.proposed("within", b.request("within", {"water": alt}, "large"))
+    need(other == json.loads((b.paths["out"] / "fits" / "strategy.json").read_text()),
+         "the induction argument is the same after renaming its predicate")
+    wrong = text.replace("inductive = [State::fits]", "inductive = [State::empty]")
+    r = attempt(b.request("false_induction", {"tanks": wrong}, "ninety"), b.paths, "false_induction")
+    need(r["outcome"] == "safe" and "inductive" in r["scope"] and "declared" in r["origins"],
+         f"a false inductive predicate leaves the ordinary proof available: {r['outcome']}, {r.get('origins')}")
+    filtered = text.replace("impl State {", """impl State {
+    fn shrinks(self, next: State) -> Bool { next.left + next.right <= self.left + self.right }""")
+    filtered = filtered.replace("model ninety {", """model ninety {
+    constraints = [State::space];
+    step_constraints = [State::shrinks];""")
+    b.proposed("filtered", b.request("filtered", {"water": filtered}, "ninety"))
+    request = json.loads((b.paths["out"] / "filtered" / "request_ninety" / "request.json").read_text())
+    need(request["limits"] == ["State::space"], f"only state constraints can be induction predicates: {request['limits']}")
+
+
 def keyed(b: Bench) -> None:
     """A policy that knows a name is caught by the control above."""
     honest = propose.splits
@@ -512,7 +542,7 @@ def dealt(b: Bench) -> None:
     need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, wide, division, floating, broken, forged,
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, keyed, numbers, needless, wide, division, floating, broken, forged,
                                                                   kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, settles)}
 
 
