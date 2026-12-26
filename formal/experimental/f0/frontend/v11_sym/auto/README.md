@@ -256,6 +256,11 @@ When the writer gives a concrete counterexample to induction for the declared in
 the same request and numeric options. It can use the same failure when starting to strengthen the invariants or trying
 to remove the last added clause. Extra assumptions or obligations always require a fresh check.
 
+If the sample covers all starts and their successors, the proposer keeps new clauses in the first frame
+and asks the writer to check them together. A clause can need another that the search has yet to find.
+When a discarded guess comes back as a learned clause, a step that breaks it now asks the search to exclude
+the source of the step or find a run to it. Only the writer can close the whole frame.
+
 A sample can miss a late event altogether, such as a commit that needs every participant. The candidate is then that it never
 happens, and a step refutes that. What the candidate says of the states that do have the event can still be true, so in its place
 come the clauses "where it has happened, that other thing is not so", one for each value that no known state shows together with

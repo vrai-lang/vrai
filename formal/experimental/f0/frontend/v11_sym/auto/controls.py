@@ -44,7 +44,8 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"), "docks::shifts": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
         "dispatch::checked": ("safe", "full"), "dispatch::missing": ("violation", "-"),
-        "relay::five": ("safe", "full"), "relay::lit": ("violation", "-"), "latch::pair": ("safe", "full")}
+        "relay::five": ("safe", "full"), "relay::lit": ("violation", "-"), "latch::pair": ("safe", "full"),
+        "alarm::panel": ("safe", "full")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
@@ -538,6 +539,16 @@ def frames(b: Bench) -> None:
          f"the writer closes the learned clause: {r['outcome']}, {r['detail'][:120]}")
     before = events[:events.index("clause")].count("question")
     need(before == 0, f"induction questions before the first clause (expected zero): {before}")
+
+    # The conjecture that an armed panel has a quiet reading fails induction alone.
+    # The search needs that same clause together with the parity of the inputs.
+    alarm = source("alarm")
+    r = attempt(b.request("armed", {"alarm": alarm}, "panel"), b.paths, "armed")
+    need(r["outcome"] == "safe" and r["scope"] == "full",
+         f"the clauses close together: {r['outcome']}, {r['detail'][:120]}")
+    fault = alarm.replace("!self.reading && ", "")
+    r = attempt(b.request("fault", {"alarm": fault}, "panel"), b.paths, "fault")
+    need(r["outcome"] == "violation", f"arming with a live reading raises the alarm: {r['outcome']}")
 
 
 def extend(b: Bench) -> None:

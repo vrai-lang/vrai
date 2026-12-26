@@ -491,9 +491,11 @@ class Auto(Synth):
         lost = found.breaks if found.breaks is not None else found.lost
         at = None if lost is None else lost - len(self.language.invariants)
         mine = clauses[at] if at is not None and at >= 0 else None
-        whole = [c for c in self.clauses if c.dead is None and c.text in self.conjectures]
+        # A discarded guess can come back as a learned clause. Its text still
+        # records its origin, but a failure now needs a blocking clause.
+        whole = [c for c in self.clauses if c.dead is None and c.level == ALWAYS]
         texts = [c.text for c in whole]
-        if lost is not None and (mine is None or mine.text not in self.conjectures):
+        if lost is not None and (mine is None or mine.level != ALWAYS):
             return super().settle(found, clauses)
         # The writer makes a fact of an equation or a bound, and does not say whose fact was lost.
         false = {mine.text} if mine else set()
@@ -540,8 +542,9 @@ class Auto(Synth):
             self.settle(found, clauses)
             if self.conjectures and len(self.sample.states) > self.looked:
                 self.exclude()  # a state that was learned can be of a kind that the sample did not have
-            # Without a conjecture the frames stay what they were, only wider, so nothing moves on.
-            if not self.shed and self.round > 1:
+            # With the first step covered, keep blocking in frame one. Two clauses
+            # may hold together even when neither is preserved on its own.
+            if not self.first and not self.shed and self.round > 1:
                 self.push()
 
     # Stages
