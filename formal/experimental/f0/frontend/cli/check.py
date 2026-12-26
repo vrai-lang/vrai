@@ -802,9 +802,8 @@ def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
     table = "t_" if sliced else "t"
     says = ("failsW forking forkFailing% {} marks{} forkShown%" if plan["forked"] else
             "provesW forking (forkAt% {1}) {0} marks{1}")
-    # The theorem about the one reading of the fairness takes a check of the whole product.
-    older = {f"Judge{i}": f"""def proof{i} : Proof := proof% "temporal.json" {json.dumps(key)}
-theorem judged{i} : proves judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
+    older = {f"Judge{i}": f"""def proof{i} : BehaviorProof := products% "temporal.json" {json.dumps(key)}
+theorem judged{i} : provesB judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["holding"])} if plan["behavior"] else statewise(plan, depth, sliced)
     older |= {f"Confine{i}": f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
 theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := kernel_rfl%
@@ -1887,16 +1886,40 @@ def progress(lean: Path, lib: Path, request: dict, digest: str, previous: dict) 
         return previous
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
-        inputs = progress_job(lean, lib, job, request, digest)
-        if not (job / "audited.json").exists():
-            return previous
-        result = json.loads((job / "audited.json").read_bytes())
-        attested(result["receipt"], inputs)
-        if (result["receipt"]["statement"] != "ProgressStatementV11.Claim"
-                or result["engine"] != "induction" or result["status"] != "verified-full" or "scope" in result
-                or result["progress"] != dict(request=digest, properties=wanted["properties"], strong=wanted["strong"])):
-            raise Refusal("progress obligation drift")
-        return result
+        begun = monotonic()
+        attempt = dict(status="unverified", reason="progress interrupted before a result")
+        try:
+            inputs = progress_job(lean, lib, job, request, digest)
+            if not (job / "audited.json").exists():
+                attempt = dict(status="unverified")
+                return previous
+            result = json.loads((job / "audited.json").read_bytes())
+            attested(result["receipt"], inputs)
+            if (result["receipt"]["statement"] != "ProgressStatementV11.Claim"
+                    or result["engine"] != "induction" or result["status"] != "verified-full" or "scope" in result
+                    or result["progress"] != dict(request=digest, properties=wanted["properties"], strong=wanted["strong"])):
+                raise Refusal("progress obligation drift")
+            attempt = result
+            return result
+        except STOPPED as error:
+            attempt = dict(status="unverified", reason=stopped(error))
+            raise
+        finally:
+            logged(lambda: progress_line(job, request["model"], digest, attempt, begun))
+
+
+def progress_line(job: Path, model: str, digest: str, attempt: dict, begun: float) -> dict:
+    """A separate attempt even when we return the earlier result. Only read the selector's note for logging."""
+    reason = attempt.get("reason", "-")
+    if attempt["status"] == "unverified" and reason == "-":
+        try:
+            reason = (job / "progress.log").read_text().strip()[:400]
+        except (OSError, ValueError):
+            reason = ""
+        reason = reason or "no fair progress certificate"
+    return dict(model=model, request=digest, route="progress", status=attempt["status"], reason=reason,
+                statement=attempt.get("receipt", {}).get("statement", "-"),
+                wall_s=round(monotonic() - begun, 1), **costs(job, progress=True))
 
 
 def check(request: dict, digest: str | None = None) -> dict:
@@ -1995,6 +2018,21 @@ def logged(line: Callable[[], dict]) -> None:
             print(f"attempt log: {type(error).__name__}: {error}", file=sys.stderr)
 
 
+def selection_note(job: Path, properties: list[dict]) -> tuple[str, list[dict]] | None:
+    """A partial proof may carry a note about precisely the occurrences that are still open."""
+    try:
+        note = json.loads((job / "selection.json").read_bytes())
+        why, entries = note["why"], note["properties"]
+        if not isinstance(why, str) or not isinstance(entries, list):
+            return None
+        places = {(p["position"], p["index"]) for p in entries if "standing" in p}
+        if len(places) != len(entries) or properties and places != {(p["position"], p["index"]) for p in properties}:
+            return None
+        return why, properties or entries
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | None) -> str:
     """The attempt log can explain what a receipt leaves out. The receipt itself stays unchanged."""
     if result["status"] != "verified-projected" or result.get("reason") not in (None, "", "-"):
@@ -2008,8 +2046,7 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
         details.append(f"state count exceeds the finite replay limit of {request['limit']}")
     if rank := result.get("ranking"):
         details.append(f"only rankings@{rank['position']}[{rank['index']}] proved {rank['property']}")
-    # Prefer open occurrences in the checked result. The selector leaves a best-effort
-    # note when it falls back to a statement with no temporal receipt.
+    # Prefer open occurrences in the checked result over the selector's best-effort notes.
     properties = [entry for part in ("behavior", "temporal", "past", "branching", "chances", "confined")
                   for entry in result.get(part, {}).get("properties", []) if entry["open"]]
     if "properties" in names or "fairness" in names:
@@ -2018,18 +2055,16 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
                 details.append("induction covers safety with no property ranking selected")
             elif not rank:
                 details.append("safety induction does not establish fair continuation")
+        elif note := selection_note(job, properties):
+            why, properties = note
+            details.append(why)
         elif not properties:
-            try:
-                selection = json.loads((job / "selection.json").read_bytes())
-                details.append(selection["why"])
-                properties = selection["properties"]
-            except (OSError, ValueError, KeyError, TypeError):
-                if names.isdisjoint({"properties", "refines"}):
-                    details.append("no standalone proof of fair continuation")
-                elif "properties" in names and isinstance(engine, dict) and "temporal" not in engine:
-                    details.append("no temporal answer supplied for replay")
-                else:
-                    details.append("no temporal proof selected for replay")
+            if names.isdisjoint({"properties", "refines"}):
+                details.append("no standalone proof of fair continuation")
+            elif "properties" in names and isinstance(engine, dict) and "temporal" not in engine:
+                details.append("no temporal answer supplied for replay")
+            else:
+                details.append("no temporal proof selected for replay")
     for entry in properties:
         standing = entry["standing"]
         if isinstance(standing, dict):
@@ -2108,17 +2143,34 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 STAGES = {"Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
-def costs(job: Path) -> dict[str, dict]:
+def costs(job: Path, progress: bool = False) -> dict[str, dict]:
     """What the proposal, the replay in the kernel and the audit used, apart from each other. A measurement and no more:
     no result has it, because two runs of one request must agree."""
     total = {name: dict(processes=0, cpu_s=0.0, peak_mb=0.0) for name in ("proposal", "replay", "audit")}
-    log = job / "costs.jsonl"
-    for line in log.read_text().splitlines() if log.exists() else ():
-        cost = json.loads(line)
-        of = total[STAGES.get(cost["process"], "replay")]
+
+    def add(stage: str, cpu: float, peak: float) -> None:
+        of = total[stage]
         of["processes"] += 1
-        of["cpu_s"] = round(of["cpu_s"] + cost["cpu_s"], 2)
-        of["peak_mb"] = round(max(of["peak_mb"], cost["peak_mb"]))
+        of["cpu_s"] = round(of["cpu_s"] + cpu, 2)
+        of["peak_mb"] = round(max(of["peak_mb"], peak))
+
+    if progress:
+        # Auto uses v11_sym's per-process tally. The optional proposer has its own receipt.
+        for log in job.glob("*/stages.tsv"):
+            for line in log.read_text().splitlines():
+                name, seconds, peak = line.split("\t")
+                add("proposal" if name in ("writer", "progress_writer") else "audit" if name.endswith("Audit")
+                    else "replay", float(seconds), float(peak))
+            receipt = log.parent / "proposer/answer/receipt.json"
+            if receipt.exists():
+                row = json.loads(receipt.read_bytes())
+                if row.get("discovery_cpu_s", "-") != "-":
+                    add("proposal", float(row["discovery_cpu_s"]), float(row["peak_mb"]))
+    else:
+        log = job / "costs.jsonl"
+        for line in log.read_text().splitlines() if log.exists() else ():
+            cost = json.loads(line)
+            add(STAGES.get(cost["process"], "replay"), cost["cpu_s"], cost["peak_mb"])
     return total
 
 

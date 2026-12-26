@@ -12,6 +12,15 @@ for a request.
 namespace F0.V11
 open Lean Elab Term
 
+deriving instance ToExpr for BehaviorProof
+
+/-- Keep the single product encoding for existing certificates. -/
+elab "products% " path:str key:str : term => do
+  let ps ← entry path.getString key.getString "proof" fun
+    | .arr items => BehaviorProof.parts <$> items.toList.mapM Proof.ofJson
+    | j => BehaviorProof.whole <$> Proof.ofJson j
+  return toExpr ps
+
 deriving instance ToExpr for Reading
 deriving instance ToExpr for Goal
 deriving instance ToExpr for BehaviorContext

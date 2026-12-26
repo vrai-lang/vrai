@@ -556,17 +556,54 @@ def searchable : Nat := 512
 
 /-- The attempt log can explain a fallback even when the older proof succeeds.
     This note is outside the evidence. Failure to write it must not stop replay. -/
-private def skipped {α : Type} [ToJson α] (why : String) (entries : List (Occurrence × α)) : IO Bool := do
+private def selectionNote {α : Type} [ToJson α] (why : String) (entries : List (Occurrence × α)) : IO Unit := do
   try
     let properties := entries.map fun (k, standing) => Json.mkObj
       [("position", toJson k.position), ("index", toJson k.index), ("standing", toJson standing)]
     write "selection.json" (.mkObj [("why", toJson why), ("properties", toJson properties)])
   catch _ => pure ()
+
+private def skipped {α : Type} [ToJson α] (why : String) (entries : List (Occurrence × α)) : IO Bool := do
+  selectionNote why entries
   return false
 
 private def noSearch (n : Nat) : String :=
   if n == 0 then "no state set available for temporal search"
   else s!"temporal search needs at most {searchable} states, got {n}"
+
+/-- Give the source form behind an unsupported occurrence. This note is never
+    used to select a statement or to decide a property. -/
+private def unread (plan : F0.Loading.Plan) (model why : String) (ks : List Occurrence)
+    (steps := true) : String := Id.run do
+  if ks.isEmpty then return why
+  let .ok qs := F0.V11.queries plan | return why
+  let .ok (env, defs, owner) := F0.V11.scene plan model | return why
+  let some state := F0.V11.declAt env owner | return why
+  let mut notes := [why]
+  for q in qs do
+    unless ks.contains q.at_ do continue
+    let where_ := s!"properties@{q.at_.position}[{q.at_.index}]"
+    let body := match q.written with
+      | .mk (.path p) _ => ((F0.V11.formulaAt env "Temporal" p).map Prod.snd).getD q.written
+      | e => e
+    let body := match body with
+      | .mk (.within _ (.mk [] e _)) _ => e
+      | e => e
+    match body with
+    | .mk (.path p) _ =>
+      if (F0.V11.formulaAt env "Fairness" p).isSome then
+        notes := s!"{where_} names a Fairness where a Temporal is required" :: notes
+    | .mk (.call (.mk (.path ⟨[op], _⟩) _) _) _ =>
+      if F0.V11.otherOperators.contains op.text then
+        notes := s!"{where_} uses {op.text}" :: notes
+    | _ => pure ()
+    if steps then
+      if let .ok (_, atoms) := F0.V11.propertyTwo env defs state q.written then
+        if atoms.any (·.still.isSome) then
+          let bound := atoms.any fun a => a.still.isSome && !a.values.isEmpty
+          let form := if bound then "a binder with a step predicate" else "a step predicate"
+          notes := s!"{where_} uses {form}" :: notes
+  return String.intercalate ", " notes.reverse
 
 /-- A statewise proof may start the body of an outer always at every state instead of
     tracking that operator from the initial states. Both products have the same arc budget.
@@ -653,7 +690,8 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
   let holding := c.judged.filter (word ·.at_ == "holds")
   let keeping := fair.map fun f => (f, f.judged.filter (fairWord ·.refined.at_ == some "holds"))
   if holding.isEmpty && !keeping.any (!·.2.isEmpty) then
-    return ← skipped "no matching temporal verdict" c.standings
+    let ks := (c.standings.filter (·.2 matches .unsupported _)).map (·.1)
+    return ← skipped (unread plan model "no matching temporal verdict" ks) c.standings
   let some ms ← sample s states.toArray | return false
   let mut proofs : List (Occurrence × Json) := []
   let verdict := F0.V11.Search.Linear.verdicts c states
@@ -846,7 +884,8 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
     (found : Json) : IO Bool := do
   let .ok c := F0.V11.readQ g model | return false
   if c.judged.isEmpty then
-    return ← skipped "no property selected by the constrained reader" c.standings
+    let ks := (c.standings.filter (·.2 matches .unsupported _)).map (·.1)
+    return ← skipped (unread plan model "no property selected by the constrained reader" ks) c.standings
   let .ok asked := F0.V11.placed g model .finite | return false
   let answers := ((said found).map (·.answers)).getD []
   let given := (said found).bind (·.lasso)
@@ -934,6 +973,20 @@ private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
     (2 ^ (parts.map (·.plain)).eraseDups.length - 1) * reached.get
   else 0
 
+/-- Try the conjunction as separate products only where the combined recurrence or
+    response product is too large. The arc budget belongs to the source occurrence. -/
+private def separateProducts (verdict : F0.V11.JudgedT → F0.V11.Search.FoundT)
+    (j : F0.V11.JudgedT) : Except String Json := do
+  let mut proofs := #[]
+  let mut used := 0
+  for f in j.form.conjuncts do
+    let .holds p := verdict { j with form := f }
+      | throw s!"no product proof for conjunct {proofs.size}"
+    used := used + p.arcs.length
+    if used > arcs then throw s!"separate products need at least {used} arcs"
+    proofs := proofs.push p.toJson
+  return .arr proofs
+
 /-- The same for a source whose claim goes by the one reading of the fairness. A clause that watches a part of the state
     has no failing behavior in a claim here, so what fails in a model with one stays open. -/
 def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : Json)
@@ -964,7 +1017,8 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
   if states.isEmpty || states.length > searchable then
-    return ← skipped (noSearch states.length) c.asks
+    let ks := (c.asks.filter (·.2 matches .unsupported _)).map (·.1)
+    return ← skipped (unread s.plan s.model (noSearch states.length) ks) c.asks
   if c.goals.any (word ·.refined.at_ == "fails") then
     if let some cert := failingFair s c.fair then
       certifyMap (claim (.violation cert.states cert.failure)) cert
@@ -975,19 +1029,23 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let reached := Thunk.mk fun _ => match F0.V11.Search.exploreR c.refined searchable with
     | .closed vs => vs.length
     | _ => 0
-  let mut needed := 0
+  let mut gaps := []
   let mut proofs : List (Occurrence × Json) := []
   for j in c.judged do
     unless ["holds","fails"].contains (word j.at_) do continue
+    let key := s!"properties@{j.at_.position}[{j.at_.index}]"
     if word j.at_ == "holds" then
       let least := requiredArcs j.form reached
       if least > arcs then
-        needed := max needed least
+        match separateProducts verdict j with
+        | .ok ps => proofs := proofs ++ [(j.at_,ps)]
+        | .error why =>
+          gaps := s!"{key}: product needs at least {least} arcs, {why}, limit {arcs}" :: gaps
         continue
     match verdict j with
     | .holds p =>
       if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
-      else needed := max needed p.arcs.length
+      else gaps := s!"{key}: product needs {p.arcs.length} arcs, limit {arcs}" :: gaps
     | .refuted l =>
       if c.model.views.isEmpty then
         if ← certifyLasso (claim (.refuted j.at_ l)) j.at_ l then return true
@@ -1003,10 +1061,13 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
         if c.model.views.isEmpty && r.views.isEmpty then
           if ← certifyClause (claim (.broken r.refined.at_ i l)) r.refined.at_ i l then return true
       | _ => pure ()
+  let left := c.asks.filter fun (k, _) => !proofs.any (·.1 == k)
+  let ks := (left.filter (·.2 matches .unsupported _)).map (·.1)
+  let why := if gaps.isEmpty then "no product selected for open properties" else String.intercalate ", " gaps.reverse
   if proofs.isEmpty && requests.isEmpty then
-    if needed > arcs then
-      return ← skipped s!"a fair behavior product needs at least {needed} arcs, limit {arcs}" c.asks
-    return ← skipped "no temporal or fair refinement certificate selected" c.asks
+    let why := if gaps.isEmpty then "no temporal or fair refinement certificate selected" else why
+    return ← skipped (unread s.plan s.model why ks) c.asks
+  unless gaps.isEmpty && ks.isEmpty do selectionNote (unread s.plan s.model why ks) left
   if !proofs.isEmpty then
     write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
   if !requests.isEmpty then
@@ -1134,6 +1195,10 @@ def propose : IO Unit := do
     if ← remembered g model plan filters found then return
   if broad.isNone && (words || fair) then
     if ← decided g model plan filters found then return
+  if judging && !rewritten && !words && !fair && broad.isNone then
+    if let .ok (q :: qs) := F0.V11.queries plan then
+      let why := unread plan model "no temporal answer supplied for replay" ((q :: qs).map (·.at_)) false
+      selectionNote why ([] : List (Occurrence × F0.V11.AskedT))
   let c ← match F0.V11.readC g model with
     | .ok c => pure c
     | .error why =>
