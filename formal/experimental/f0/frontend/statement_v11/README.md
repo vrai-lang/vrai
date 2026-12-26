@@ -182,8 +182,7 @@ the answer is no for all weights. Both new ones include that the model is safe.
 | `claim_exclusive` | No property holds in one claim and fails in another |
 | `recover_full` | A claim that omits nothing has decided every property and left no refinement open |
 
-[`v11_prob`](../v11_prob/README.md) has the meaning, the checker and the models. The CLI does not use it yet, and there is no list
-of its files for review.
+[`v11_prob`](../v11_prob/README.md) has the meaning, the checker and the models. The CLI uses it, and `p1_prob.json` is its list.
 
 ## One claim for handlers, generic functions and refinements
 
@@ -217,7 +216,7 @@ that v1.0.1 already pins. The other 4 pinned inputs are listed too. `just p1` in
 inactive. `p1_step.json` is the same list for `StepStatementV11`: these files and
 two more, the statement itself and `../v11/V11Step.lean`. `p1_temporal.json` is the one for `TemporalStatementV11`,
 `p1_compose.json` for `ComposeStatementV11`, `p1_fair_refine.json` for `FairRefineStatementV11`, `p1_past.json` for `PastStatementV11`,
-`p1_branch.json` for `BranchStatementV11` and `p1_confined.json` for `ConfinedStatementV11`.
+`p1_branch.json` for `BranchStatementV11`, `p1_prob.json` for `ProbStatementV11` and `p1_confined.json` for `ConfinedStatementV11`.
 
 Neither statement imports a certificate, state tree or search. What checks those is
 in `../v11/V11Replay.lean`, `../v11/V11ConstrainCert.lean` and

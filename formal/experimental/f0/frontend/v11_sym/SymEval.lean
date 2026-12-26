@@ -544,6 +544,27 @@ def sPlace (c : Cube) (ss : List Sv) (i : Sv) (other : Sr) : Sr :=
     else other
   | none => other
 
+/-- Locate a cut in [lo, lo + n]. Both ends are valid, even on the empty sequence. -/
+def sCut (c : Cube) (a : Atom) (lo : Nat) : Nat → Sx Nat
+  | 0 => .ok lo
+  | n + 1 => (c.le a (.const lo)).bind fun
+    | true => .ok lo
+    | false => sCut c a (lo + 1) n
+
+/-- Check the half-open bounds before locating the cuts. The elements can stay symbolic. -/
+def sSlice (c : Cube) : List Sv → Sr
+  | [s, a, b] => match s.elems c, a.form c, b.form c with
+    | some ss, some x, some y =>
+      (c.lt x (.const 0)).bind fun neg =>
+      (c.lt y x).bind fun backwards =>
+      (c.lt (.const ss.length) y).bind fun past =>
+        if neg || backwards || past then .fault else
+        (sCut c x 0 ss.length).bind fun i =>
+        (sCut c y i (ss.length - i)).bind fun j =>
+          .ok (.list ((ss.take j).drop i))
+    | _, _, _ => gen c .slice [s, a, b]
+  | ss => gen c .slice ss
+
 def sAt (c : Cube) : List Sv → Sr
   | [a, i] => match a.elems c, i.known c with
     | some ss, some (.int i) => if isNeg i then .fault else match nth ss i.toNat with
@@ -633,6 +654,7 @@ def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   | .put => sPut c
   | .keys => sKeys c
   | .at => sAt c
+  | .slice => sSlice c
   | .setAt => sSetAt c
   | .push => sPush c
   | .head => sHead c
@@ -1008,11 +1030,34 @@ def sOver (c : Cube) (all : Bool) (ev : List Sv → Core → Sr) (env : List Sv)
     | some (x, y) => sSpan c all (fun s => ev (s :: env) b) x y w
     | none => .need w
 
+/-- Compare the elements before set construction. Equal elements count once either way.
+The caller has already evaluated the entire comprehension, including any faults. -/
+def sLeast (c : Cube) : List Sv → Sr
+  | [] => .fault
+  | [s] => .ok s
+  | s :: t :: ss => (sLeast c (t :: ss)).bind fun best =>
+    match s.form c, best.form c with
+    | some x, some y => (c.lt x y).bind fun b => .ok (if b then s else best)
+    | _, _ => undecided c [s, best]
+
+/-- When constructing the set is stuck, evaluate its arguments at the same fuel via a tuple,
+as in `sEnds`. Only the minimum needs to be known, not the order of the remaining elements. -/
+def sOperator (c : Cube) (ev : Core → Sr) (o : Op) (args : List Core) : Sr :=
+  match (sEvals ev args).bind (sapply c o) with
+  | .need .stuck => match o, args with
+    | .min, [.op .toSet es] => match ev (.con 0 es) with
+      | .ok (.con _ [s]) => match s.elems c with
+        | some ss => sLeast c ss
+        | none => undecided c [s]
+      | _ => .need .stuck
+    | _, _ => .need .stuck
+  | r => r
+
 /-- `J` evaluates at the same fuel in other cubes, for the cases of a cell. -/
 def sevStep (p : Prog) (c : Cube) (I : Sinterp) (J : Cube → List Sv → Core → Sr) (env : List Sv) : Core → Sr
   | .lit v => .ok (.val v)
   | .var i => sLocal env i
-  | .op o args => (sEvals (I.ev env) args).bind (sapply c o)
+  | .op o args => sOperator c (I.ev env) o args
   | .con i args => (sEvals (I.ev env) args).bind fun ss => .ok (.con i ss)
   | .list args => (sEvals (I.ev env) args).bind fun ss => .ok (.list ss)
   | .ite b t e => sIte c (I.ev env b) (fun _ => I.ev env t) (fun _ => I.ev env e) .fault .need

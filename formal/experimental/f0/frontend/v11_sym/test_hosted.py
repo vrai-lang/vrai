@@ -75,7 +75,7 @@ class Plan(unittest.TestCase):
         expected = []
         for suite in ("progress", "progress_controls", "progress_check", "progress_check_controls", "progress_auto",
                       "progress_auto_controls", "progress_proposed", "past", "past_controls", "branch", "branch_controls",
-                      "confined", "confined_controls", "number", "family"):
+                      "prob", "prob_controls", "confined", "confined_controls", "number", "family"):
             self.assertEqual(planned.count(suite), 1, suite)
             expected.append(suite)
         for suite in additional_suites(EXPECTED, expected):

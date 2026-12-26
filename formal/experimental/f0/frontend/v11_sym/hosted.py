@@ -34,14 +34,15 @@ SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edge
           "progress_check": True, "progress_check_controls": True, "progress_auto": True,
           "progress_auto_controls": True, "progress_proposed": True,
           "past": False, "past_controls": False, "branch": False, "branch_controls": False,
+          "prob": False, "prob_controls": False,
           "confined": False, "confined_controls": False, "number": False, "limits": False, "family": False,
           "auto": True, "origin": False,
           "generic": False, "assume": False, "handle": False, "imports": False, "library": False, "compose": False}
 # The suites that also run for some models, as suite:file::model.
 MODELS = ("mutants", "general")
 # The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines, those of
-# branching time, those within constraints, the controls of each, the proofs for every size of a type, the old limits of the reader
-# put back in turn, the two measurements of the automatic ranks, which pass if they ran, the proposer, and the controls of the
+# branching time, those about chances, those within constraints, the controls of each, the proofs for every size of a type, the
+# old limits of the reader put back in turn, the two measurements of the automatic ranks, which pass if they ran, the proposer, and the controls of the
 # record of where its proofs come from.
 SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_controls": HERE.parent / "v11_progress/controls.py",
@@ -52,6 +53,7 @@ SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
            "progress_proposed": HERE.parent / "v11_progress/auto/proposed.py",
            "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py",
            "branch": HERE.parent / "v11_branch/run.py", "branch_controls": HERE.parent / "v11_branch/controls.py",
+           "prob": HERE.parent / "v11_prob/run.py", "prob_controls": HERE.parent / "v11_prob/controls.py",
            "confined": HERE.parent / "v11_confined/run.py", "confined_controls": HERE.parent / "v11_confined/controls.py",
            "number": HERE.parent / "v11_number/number.py", "limits": HERE.parent / "v11/controls/limits/mutate.py",
            "family": HERE.parent / "v11_family/run.py",
