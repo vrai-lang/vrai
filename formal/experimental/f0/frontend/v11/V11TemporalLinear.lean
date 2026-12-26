@@ -127,21 +127,12 @@ def short : List Nat → List Nat
   | a :: b :: rest => if a == b then short (b :: rest) else a :: short (b :: rest)
   | xs => xs
 
-/-- A way for every state: a fair loop in each component that none leaves, and shortest paths to those. -/
-def waysOf (c : TemporalContext) (s : Space) : Option (Map Way) := do
-  let cs := fairConds 0 c.fairness.clauses
-  let width := 2 * c.fairness.clauses.length
+/-- Give every other state a shortest path to one of the proposed fair loops.
+    If some state has no such path there is no continuation certificate here. -/
+private def towards (s : Space) (seeds : Array (Option Way)) (roots : Array Nat) : Option (Map Way) := do
   let n := s.states.size
-  let mut ways : Array (Option Way) := .replicate n none
-  let mut queue : Array Nat := #[]
-  for (comp, inner, bottom) in parts s.next do
-    unless bottom do continue
-    let (vs, out) ← (solve cs inner).1[0]?
-    let arcs := (out.toList.zipIdx).flatMap fun (row, i) => row.toList.map fun (k, m) => (⟨i, k, bits width m⟩ : Arc)
-    let walk := short ((← tour cs arcs 0).map fun i => comp[vs[i]!]!)
-    let h :: rest := walk | none
-    ways := ways.set! h (some (.loop ⟨[], s.states[h]!, rest.map (s.states[·]!)⟩))
-    queue := queue.push h
+  let mut ways := seeds
+  let mut queue := roots
   let mut back : Array (Array Nat) := .replicate n #[]
   for v in [0:n] do
     for (w, _) in s.next[v]! do back := back.modify w (·.push v)
@@ -157,6 +148,36 @@ def waysOf (c : TemporalContext) (s : Space) : Option (Map Way) := do
         queue := queue.push v
   let found ← (s.states.toList.zip ways.toList).mapM fun (v, y) => y.map (v, ·)
   pure (treeOf found)
+
+/-- A way for every state: a fair loop in each component that none leaves, and shortest paths to those. -/
+def waysOf (c : TemporalContext) (s : Space) : Option (Map Way) := do
+  let cs := fairConds 0 c.fairness.clauses
+  let width := 2 * c.fairness.clauses.length
+  let n := s.states.size
+  let mut ways : Array (Option Way) := .replicate n none
+  let mut queue : Array Nat := #[]
+  for (comp, inner, bottom) in parts s.next do
+    unless bottom do continue
+    let (vs, out) ← (solve cs inner).1[0]?
+    let arcs := (out.toList.zipIdx).flatMap fun (row, i) => row.toList.map fun (k, m) => (⟨i, k, bits width m⟩ : Arc)
+    let walk := short ((← tour cs arcs 0).map fun i => comp[vs[i]!]!)
+    let h :: rest := walk | none
+    ways := ways.set! h (some (.loop ⟨[], s.states[h]!, rest.map (s.states[·]!)⟩))
+    queue := queue.push h
+  towards s ways queue
+
+/-- Try only concrete stutters with all clauses disabled. This needs no
+    search for a fair tour of the large graph. -/
+private def idleWays (c : TemporalContext) (s : Space) : Option (Map Way) := do
+  let mut ways : Array (Option Way) := .replicate s.states.size none
+  let mut roots := #[]
+  let clauses := List.range c.fairness.clauses.length
+  for i in [0:s.states.size] do
+    let mask := s.next[i]![0]!.2
+    if clauses.all (fun k => mask.testBit (2 * k)) then
+      ways := ways.set! i (some (.loop ⟨[], s.states[i]!, []⟩))
+      roots := roots.push i
+  towards s ways roots
 
 /-- A proof for a property that holds, with its arcs in the order in which the kernel computes them. None if there is
     none here, whatever the reason: `Search.judge` says which. -/
@@ -244,10 +265,10 @@ def layers (c : TemporalContext) (s : Space) : Option (Array Nat × Map Way) := 
   let entries ← (s.states.toList.zip ways.toList).mapM fun (v, way) => way.map (v, ·)
   pure (height, treeOf entries)
 
-/-- Group states at a common height that agree on every atom. Include every marked
+/-- Group states with a common label that agree on every atom. Include every marked
     transition from every member, even when two members have different successors.
     The overapproximation can lose proofs. It never supplies a counterexample. -/
-def quotient (s : Space) (height : Array Nat) (j : JudgedT) (limit : Nat) : Option Space := do
+def quotient (s : Space) (labels : Array Nat) (j : JudgedT) (limit : Nat) : Option Space := do
   let mut classes : Std.HashMap (Nat × List Bool) Nat := ∅
   let mut reps : Array V := #[]
   let mut number : Std.TreeMap V Nat V.cmp := ∅
@@ -259,7 +280,7 @@ def quotient (s : Space) (height : Array Nat) (j : JudgedT) (limit : Nat) : Opti
     let values ← j.form.atoms.mapM fun a => do
       let .ok b := j.truth a v | none
       pure b
-    let key := (height[i]!, values)
+    let key := (labels[i]!, values)
     let k := classes.getD key reps.size
     if k == reps.size then
       guard (k < limit)
@@ -285,7 +306,12 @@ def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat)
     (byEnabled : Bool := false) : JudgedT → Option Proof :=
   let setup := do
     let s ← spaceOf c states
-    let (height, ways) ← layers c s
+    let some (height, ways) := layers c s | do
+      guard byEnabled
+      -- Changes can cycle. The response atoms and the stutter marks
+      -- distinguish phases even when there is no decreasing height.
+      let labels := s.next.map fun row => row[0]!.2
+      return (s, labels, ← idleWays c s)
     -- For a family, different instances may be the only fair action enabled
     -- in different states at one height. Combining their stutters can
     -- manufacture a fair loop. The first edge from spaceOf is the stutter.
@@ -294,8 +320,8 @@ def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat)
       else height
     pure (s, labels, ways)
   fun j => do
-    let (s, height, ways) ← setup
-    let q ← quotient s height j limit
+    let (s, labels, ways) ← setup
+    let q ← quotient s labels j limit
     let .holds proof := inSpace c (some (q, ways)) (fun _ => .failed "no quotient proof") j | none
     let rows := s.states.toList.filterMap fun v => do
       let id ← q.number.get? v

@@ -985,10 +985,13 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     | .error _ => []
   if states.isEmpty then return ← skipped (noSearch states.length) c.asks
   if states.length > searchable then
-    -- One state predicate under eventually needs only one temporal bit.
+    -- A response can span several phases. Check the entire occurrence,
+    -- including all its quantified instances, independently of its siblings.
     let holding := c.judged.filter fun j => word j.at_ == "holds" && match j.form with
       | .eventually p => p.still
-      | _ => false
+      | f => f.conjuncts.all (fun
+          | .leadsTo p q => p.still && q.still
+          | _ => false) && requiredArcs f (Thunk.mk fun _ => 1) ≤ arcs
     if holding.isEmpty then return ← skipped (noSearch states.length) c.asks
     let proofs := layered c.temporal states holding (byEnabled := true)
     if proofs.isEmpty then

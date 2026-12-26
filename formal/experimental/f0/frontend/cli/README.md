@@ -552,8 +552,13 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   found only in the smaller graph cannot refute a property. The driver, binary and corpus runner all require
   finite evidence for a temporal replay. With expanded fairness the experimental selector can also use this
   search for `eventually(P)` where `P` reads one state. It separates stutters by the enabled fairness instances
-  so states that enable different actions cannot create an artificial fair loop. It checks each occurrence separately and leaves other
-  obligations open. See the `temporal_quotient` and `layered_behavior` groups of `just exercise-some`.
+  so states that enable different actions cannot create an artificial fair loop.
+* With expanded fairness the selector can also try a conjunction of `leads_to(P, Q)` responses with
+  state predicates. When changes can cycle, it groups states by atom values and stutter marks alone.
+  Each concrete state must have a path to a stutter where every fair action is disabled for this search
+  to supply a continuation. The product checks the entire property, including every quantified instance.
+  Other occurrences can remain open. See the `temporal_quotient`, `layered_behavior` and `cyclic_response`
+  groups of `just exercise-some`.
 * The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
