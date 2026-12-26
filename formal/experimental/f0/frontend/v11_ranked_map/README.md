@@ -40,7 +40,22 @@ in the statement, with all the actual starts and steps.
 
 ## Running the experiment
 
-Use `just build` with a build directory. Then use `just prove` with that
+Use `just build` with a build directory. To choose automatically, run
+`just fair BUILD OUT SPOCK DUMP ENTRY MODEL` with a fresh output directory.
+This opts into `--experimental-fair-refinement`. [FairRoute.lean](FairRoute.lean)
+reads the effective settings, including inherited constraints and rankings.
+
+* Without a constraint, it selects [Spock ranking replay](../v11_fair_rank/README.md).
+* Under a constraint, it selects the symbolic proof here when the spec goals
+  are all weak and the first readable leads-to ranking loads.
+* For other readable constrained requests it selects
+  [finite constrained replay](../v11_within_rank/README.md).
+
+The choice is untrusted. The selected route has to load the source afresh,
+verify its own obligations and pass its own audit. Failure leaves the request
+open. The experiment produces no ledger entry.
+
+To request the symbolic proof explicitly, use `just prove` with the build
 directory, a fresh output directory, the path to `surface_ast_dump`, a
 repository-relative source and a model name. The recipe opts into
 `--experimental-ranked-map`. The source graph exported by the parser is trusted.
@@ -54,7 +69,9 @@ with the existing clause generator. [DeclaredIntervals.lean](DeclaredIntervals.l
 follows comparisons whose other branch immediately fails or returns false.
 For example, if two balances sum to three and each is at most three, the sum
 supplies a lower bound of zero on each balance. The writer proposes missing
-upper or lower bounds this way. The kernel checks the strengthened invariant
+upper or lower bounds this way, then tries the linear comparisons again.
+A previously unsafe sum can now provide both directions of an equality.
+The kernel checks the strengthened invariant
 at every start and on every step. It never assumes the writer's deductions.
 
 `just controls` takes the build directory, a fresh output directory and paths

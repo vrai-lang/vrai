@@ -49,6 +49,11 @@ def prove(lib: Path, job: Path, dump: Path, entry: str, model: str) -> None:
     print(f"experimental constrained refinement, uncounted: {entry}::{model}")
 
 
+def checked(lib: Path, job: Path, spock: Path, dump: Path, entry: str, model: str) -> None:
+    subprocess.run([spock, "check", entry, "--model", model, "--no-cache"], cwd=run.ROOT, check=True)
+    prove(lib, job, dump, entry, model)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--experimental-within-rank", action="store_true", required=True)
@@ -58,9 +63,8 @@ def main() -> None:
     parser.add_argument("model")
     args = parser.parse_args()
     try:
-        subprocess.run([args.spock.resolve(), "check", args.source, "--model", args.model, "--no-cache"],
-                       cwd=run.ROOT, check=True)
-        prove(args.lib.resolve(), args.job.resolve(), args.dump.resolve(), args.source, args.model)
+        checked(args.lib.resolve(), args.job.resolve(), args.spock.resolve(), args.dump.resolve(),
+                args.source, args.model)
     except (run.check.Refusal, subprocess.CalledProcessError) as error:
         sys.exit(f"no proof: {error}")
 

@@ -4,7 +4,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-from ranked import HERE, ROOT, certify, check, declarations, export, propose, prove, replay
+import fair
+from ranked import HERE, ROOT, certify, check, declarations, export, propose, replay
 
 
 def intervals(build: Path, out: Path, spock: Path, dump: Path) -> None:
@@ -51,18 +52,33 @@ def controls(build: Path, out: Path, spock: Path, dump: Path) -> None:
             sys.exit(f"expected a failure of machine closure, got {outcome}")
         print(f"Spock {model}: {expected}")
 
+    # One source, two models with different effective constraints.
+    small = str((HERE.parent / "v11/controls/fair_refine/cases.spock").relative_to(ROOT))
+    for name, route in (("arrives", fair.Route.FINITE), ("constrained", fair.Route.WITHIN)):
+        selected = fair.prove(build, out / name, spock, dump, small, name)
+        if selected is not route:
+            sys.exit(f"{name}: expected {route}, got {selected}")
+
     job = out / "both"
-    prove(build, job, dump, entry, "both")
+    if fair.prove(build, job, spock, dump, entry, "both") is not fair.Route.RANKED:
+        sys.exit("missed the declared ranking")
     (job / "Controls.lean").write_bytes((HERE / "Controls.lean").read_bytes())
     check.compile_module(check.compiler(), build / "lib", job, "Controls")
-    prove(build, out / "returns", dump, entry, "returns")
+    if fair.prove(build, out / "returns", spock, dump, entry, "returns") is not fair.Route.RANKED:
+        sys.exit("missed the inherited ranking")
+    if fair.select(build / "lib", dump, entry, "starvation") is not fair.Route.WITHIN:
+        sys.exit("strong fairness passed to a weak-only proof")
     expected_open = {"extra_start": "a start that is none of the spec",
                      "stuck": "weak fairness does not follow",
                      "starvation": "weak fairness does not follow",
                      "blocked": "may stop a step of the helper"}
     for model, expected in expected_open.items():
         try:
-            propose(build, out / model, entry, model, dump)
+            if model == "starvation":
+                # Even an explicit choice of the symbolic route must refuse a strong goal.
+                propose(build, out / model, entry, model, dump)
+            else:
+                fair.prove(build, out / model, spock, dump, entry, model)
         except check.Refusal as error:
             if expected not in str(error):
                 raise

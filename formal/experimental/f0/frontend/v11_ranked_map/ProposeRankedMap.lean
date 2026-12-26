@@ -17,6 +17,12 @@ partial def connecting (r : Ranked) (f : FairRefined) (x : Ctx) : Make (Case Uni
     more (results.flatMap needs)
   | e => more (needs e)
 
+def firstRanking (p : Loading.Plan) (model : String) : Except String Nat := do
+  let .ok rs := rankingsOf p model | throw "no rankings"
+  let some k := (List.range rs.entries.length).find? (fun i => (rankSource p model rs i).isOk)
+    | throw "no leads-to ranking"
+  return k
+
 def proposeRankedMap (args : List String) : IO UInt32 := do
   let (adjust, args) := match args with
     | "declared" :: rest => (declaredIntervals, rest)
@@ -26,9 +32,7 @@ def proposeRankedMap (args : List String) : IO UInt32 := do
   let g ← graphFile graph
   let some a := RankedMap.candidate g model | throw (.userError "no fair reading")
   let .ok (p, _) := prepare g model | throw (.userError "no plan")
-  let .ok rs := rankingsOf p model | throw (.userError "no rankings")
-  let some k := (List.range rs.entries.length).find? (fun i => (rankSource p model rs i).isOk)
-    | throw (.userError "no leads-to ranking")
+  let k ← IO.ofExcept (firstRanking p model)
   let .ok (_, r) := rankedOf g model k | throw (.userError "ranking does not load")
   writeWith args adjust (fun _ _ _ => pure a.all) fun j => do
     let j := { j with h := { j.h with steps := r.table }, phase := "fairness" }
