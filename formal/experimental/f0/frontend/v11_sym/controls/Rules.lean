@@ -89,6 +89,11 @@ def val (z : Int) : Sv := .val (.int z)
 /-- An integer from 1 to 3. -/
 def oneToThree : List Atom := [⟨1, [(-1, 0)]⟩, ⟨-3, [(1, 0)]⟩]
 
+/-- A constructor whose payload ranges from 1 to 3, shifted by a constant. -/
+def slotFits (vs : List V) (tag : Nat := 1) (shift : Int := 0) : Bool :=
+  let x := if shift == 0 then Sv.cell 0 else Sv.lin shift [(1, 0)]
+  Cube.seats ⟨[.int], oneToThree⟩ [.con tag [x]] ⟨[.fin (.con 0 [] :: vs)], []⟩
+
 /-- A cube of two counts with a fact that ties them. -/
 def tied : Cube := ⟨[.int, .int], [⟨0, [(1, 0), (-1, 1)]⟩, ⟨0, [(-1, 0)]⟩, ⟨-5, [(1, 1)]⟩]⟩
 

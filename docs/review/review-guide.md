@@ -1,6 +1,16 @@
 # Vrai reviewer checklist
 
-Read [Verify and hand off](../../AGENTS.md#verify-and-hand-off), the linked issue, the affected F-numbered designs, and the author's evidence. Apply Evidence to every PR and use every lane that the diff touches.
+Read [Verify and hand off](../../AGENTS.md#verify-and-hand-off), the linked issue, the affected F-numbered designs, and the author's evidence. Apply Evidence to every PR you review and use every lane that the diff touches.
+
+## When to review
+
+The strongest applicable rule governs mixed PRs. Required checks and affected proofs must pass before merge on every route; the full proof set runs on `main` afterward.
+
+- **No independent review:** changes restricted to `theorem`/`lemma` proof bodies (unchanged statements, definitions, trust base and reporting), once the affected modules are imported, build with stock Lean and pass the axiom audit.
+- **Before merge (start on push):** anything that changes what a proof claims or warrants (statements, definitions used in claims, translation, trusted evaluation, audits, controls, CI inputs, reporting scripts), or anything a later fix cannot undo (signed claims, publishing, secrets, or anything that could let a false result pass). Human sign-off follows `REVIEW.md`.
+- **After merge:** other reviewable, reversible changes; fix forward or revert defects.
+
+Verdict first line: `READY <full SHA>` or `NOT READY <full SHA>` (use `BLOCKED ON EVIDENCE` on line two when evidence is missing). A verdict covers only its SHA; on a changed head, recheck open findings and the intervening diff.
 
 ## Evidence (all lanes)
 
@@ -102,8 +112,7 @@ Read [Verify and hand off](../../AGENTS.md#verify-and-hand-off), the linked issu
 
 ## Verdict
 
-- **READY** when you inspected the proposed head and found no material issue or evidence gap.
-- **CHANGES REQUIRED** when you can identify a material defect or a violated repository rule.
-- **BLOCKED ON EVIDENCE** when missing or inconclusive inputs prevent a verdict. Name the missing evidence and how to obtain it.
+- `READY <full SHA>` when you inspected the proposed head and found no material issue or evidence gap.
+- `NOT READY <full SHA>` for a material defect, rule violation or evidence gap. If evidence is missing or inconclusive, put `BLOCKED ON EVIDENCE` on line two and name the missing evidence and how to obtain it.
 
 Record the target SHA, merge base, reviewed head SHA, and evidence inspected. Distinguish what you observed from what the author reported. Each finding names the reviewed SHA, `file:line`, concrete consequence, and smallest reproducer with the expected observation. State what would resolve the finding. Recheck changed heads and escalate unresolved scope or guarantee changes to Josh.
