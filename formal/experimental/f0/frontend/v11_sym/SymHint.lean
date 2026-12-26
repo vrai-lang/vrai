@@ -1716,11 +1716,82 @@ partial def stays (T : Tables) (truth : Cube → Sx Bool) (x : Ctx) : Cert (Case
   | .guard .. => false
   | _ => match truth x.cube with | .ok b => b | _ => false
 
-partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : Make (Cert (Case δ)) := do
+/-- Separate the finite cases of one comprehension row. A later row can read
+different cells, so its splits need not repeat the work of this one. -/
+partial def rowCases (ev : Cube → Sx (List Item)) (c : Cube) : StateT Nat Option (Case (List V)) := do
+  guard ((← get) > 0)
+  modify (· - 1)
+  match ev c with
+  | .ok xs =>
+    let some vs := xs.mapM (fun | (.lit true, s) => s.known c | _ => none) | failure
+    return .leaf vs
+  | .need (.split i) | .need (.mark i _) =>
+    let some ds := c.casesOf i | failure
+    guard (ds.length > 1)
+    return .move (.split i) (← ds.mapM fun d => rowCases ev d.2)
+  | _ => failure
+
+/-- Follow a row in the cases already taken for earlier rows. Only ordinary
+finite cells occur here, so a split fixes exactly one cell in domain order. -/
+partial def followRow (root c : Cube) : Case (List V) → Sx (List V)
+  | .leaf vs => .ok vs
+  | .move (.split i) kids => Id.run do
+    let some v := c.value i | return .need (.split i)
+    let some (.fin vs) := nth root.doms i | return .need .stuck
+    let some child := nth kids (vs.findIdx fun w => w.same v) | return .need .stuck
+    return followRow root c child
+  | _ => .need .stuck
+
+/-- A map or set returned over a fixed sequence of values. Make the cases
+lazily within this return only. Keep row order and use the ordinary operators
+for duplicate keys and set normalization. -/
+def returnRows (p : Prog) (root : Cube) (env : List Sv) (limit fuel : Nat) (e : Core)
+    (wrap : Sv → Sv := id) : Option (Cube → Sr) :=
+  match fuel, e with
+  | n + 1, .con t [a] => returnRows p root env limit n a (fun s => wrap (.con t [s]))
+  | n + 2, .op op [.collect d b] => do
+    let finish ← match op with
+      | .toMap => some sToMap
+      | .toSet => some sToSet
+      | _ => none
+    guard (root.facts.isEmpty && root.doms.all fun | .fin _ => true | _ => false)
+    let .ok ss := sElements root (sev p root n env d) | none
+    guard (ss.all fun | .val _ => true | _ => false)
+    let rows := ss.map fun s => Thunk.mk fun _ =>
+      let args := s :: env
+      let row := fun c => sRow c (fun d => sev p d n args b) ((sinterp p c n).test args b) (.lit true)
+      (rowCases row root).run' limit
+    return fun c => Id.run do
+      let mut rev := []
+      for r in rows do
+        let some tree := r.get | return .need .stuck
+        match followRow root c tree with
+        | .ok vs => rev := vs.reverse ++ rev
+        | .need w => return .need w
+        | .fault => return .fault
+      return (finish c [.val (.list rev.reverse)]).bind fun s => .ok (wrap s)
+  | _, _ => none
+
+partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
+    (saved : Option (Cube → Sr) := none) : Make (Cert (Case δ)) := do
   let j ← job
   let T := j.T
   let k + 1 := n | stop "fuel" x
   let ev := sev (T .model) x.cube k env
+  -- Prepare rows only when the ordinary return needs a split. At a symbolic
+  -- leaf, or if a row could not be decided, ask the original evaluator.
+  let (result, rows) := match a, saved with
+    | .ret e, none =>
+      let r := ev e
+      let rows := match r with
+        | .need (.split _) | .need (.mark ..) => returnRows (T .model) x.cube env j.limit k e
+        | _ => none
+      (r, rows)
+    | .ret e, some f => match f x.cube with
+      | .need (.split i) => (.need (.split i), saved)
+      | .ok v => (if x.cube.doms.all (fun | .fin [_] => true | _ => false) then .ok v else ev e, none)
+      | _ => (ev e, none)
+    | _, _ => (.fault, none)
   let closed : String → Make (Cert (Case δ)) := fun what => do
     match ← close x with
     | some t => pure (Case.cert t)
@@ -1730,7 +1801,7 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
     let kids ← (m.cases T x).mapM fun y => do
       match ← dead y with
       | some d => pure (.move d [])
-      | none => acting y s n env a
+      | none => acting y s n env a rows
     pure (.move m kids)
   let into := fun (what : String) (go : Make (Cert (Case δ))) =>
     withReader (fun j => { j with trail := what :: j.trail }) go
@@ -1741,7 +1812,7 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
     | .fault => closed s!"{what} faults"
     | .need w => branch w what
   match a with
-  | .ret e => on (ev e) "result" fun v => match s with
+  | .ret _ => on result "result" fun v => match s with
     | [] => do lifted g x n env a v (← g.land x v)
     | (m, env', b) :: s => acting x s m (v :: env') b
   | .require e a =>
