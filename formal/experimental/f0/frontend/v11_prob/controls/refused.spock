@@ -1,0 +1,113 @@
+// Models that the Rust engine refuses, and that have no meaning here either: every question stays open.
+// `just engine` checks that the engine refuses each one.
+type Place = | Start | Goal
+
+struct State { place: Place }
+
+impl State {
+    action init() -> State { State { place: Start } }
+    action drawn() -> State { random hit in {false, true} { State { place: if hit { Goal } else { Start } } } }
+
+    action coin(self) -> State {
+        any {
+            { require self.place == Start; random hit in {false, true} { State { place: if hit { Goal } else { Start } } } },
+            { require self.place == Goal; self },
+        }
+    }
+
+    // The states and steps are those of `coin`, and nothing is random.
+    action picked(self) -> State {
+        any {
+            { require self.place == Start; any hit in {false, true} { State { place: if hit { Goal } else { Start } } } },
+            { require self.place == Goal; self },
+        }
+    }
+
+    action plain(self) -> State {
+        any {
+            { require self.place == Start; State { place: Goal } },
+            { require self.place == Goal; self },
+        }
+    }
+
+    // One arm draws, and another has a choice of its own inside.
+    action both(self) -> State {
+        any {
+            { require self.place == Start; random hit in {false, true} { State { place: if hit { Goal } else { Start } } } },
+            { require self.place == Goal; any hit in {true} { self } },
+        }
+    }
+
+    // A draw under a condition.
+    action branches(self) -> State {
+        if self.place == Start {
+            random hit in {false, true} { State { place: if hit { Goal } else { Start } } }
+        } else {
+            self
+        }
+    }
+
+    fn goal(self) -> Bool { self.place == Goal }
+    fn same(self) -> State { self }
+    fn surely() -> Temporal { almost_surely(eventually(State::goal)) }
+    fn stays() -> Temporal { always(State::goal ==> always(State::goal)) }
+    fn not_surely() -> Temporal { !almost_surely(eventually(State::goal)) }
+    fn small(self) -> Bool { true }
+}
+
+model picks {
+    init = State::init;
+    next = State::picked;
+    properties = [State::surely];
+}
+
+model nothing_random {
+    ..picks;
+    next = State::plain;
+}
+
+model picks_beside_a_draw {
+    ..picks;
+    next = State::both;
+}
+
+model draws_under_a_condition {
+    ..picks;
+    next = State::branches;
+}
+
+model draws_at_the_start {
+    ..picks;
+    init = State::drawn;
+    next = State::coin;
+}
+
+model mixed_kinds {
+    ..picks;
+    next = State::coin;
+    properties = [State::surely, State::stays];
+}
+
+model negated {
+    ..picks;
+    next = State::coin;
+    properties = [State::not_surely];
+}
+
+model constrained {
+    ..picks;
+    next = State::coin;
+    constraints = [State::small];
+}
+
+model fair {
+    ..picks;
+    next = State::coin;
+    fairness = [weakly_fair(State::coin)];
+}
+
+model viewed {
+    ..picks;
+    next = State::coin;
+    view = State::same;
+}
