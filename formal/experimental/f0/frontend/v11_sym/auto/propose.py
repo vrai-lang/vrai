@@ -22,6 +22,7 @@ says nothing about the model.
 """
 import csv
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -41,9 +42,10 @@ import synth  # noqa: E402
 from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from guards import projected  # noqa: E402
-from laws import laws  # noqa: E402
+from laws import laws, phases  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
+from repeats import repeats  # noqa: E402
 from policy import DIGEST, POLICY, Parts, Policy, fewer, layout, splits, words  # noqa: E402
 from syntax import Node, Written, extended, fresh, taken  # noqa: E402
 from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation  # noqa: E402
@@ -51,9 +53,9 @@ from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation 
 prove = synth.prove
 rank = runpy.run_path(str(SYM.parent / "v11_rank/rank.py"))
 REPOSITORY = str(prove["ROOT"]) + os.sep
-ORIGINS = {"source": "predicate of the source", "guard": "init rule", "bound": "bounds rule", "law": "law of the sample",
-           "pair": "pair of the sample", "cti": "search"}
-EAGER = ("source", "guard", "pair", "bound", "law")  # which candidate is used first if several exclude the same state
+ORIGINS = {"source": "predicate of the source", "guard": "init rule", "once": "no repeats", "bound": "bounds rule",
+           "law": "law of the sample", "pair": "pair of the sample", "cti": "search"}
+EAGER = ("source", "guard", "once", "pair", "bound", "law")  # which candidate is used first if several exclude the same state
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
 FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "numbers", "cases", "pinned", "sample", "sample_all",
@@ -103,7 +105,7 @@ class Proposal:
 
 
 def origins(proposal: Proposal, declared: int) -> str:
-    """How many of the clauses of a proof come from where. The declared invariants are part of every proof."""
+    """How many of the clauses of a proof come from where. Count declared predicates used for induction."""
     found = [f"declared {declared}"] if declared else []
     kinds = [x[0] for x in proposal.strategy["invariants"]]
     return ", ".join(found + [f"{name} {kinds.count(k)}" for k, name in ORIGINS.items() if k in kinds]) or "none"
@@ -111,6 +113,10 @@ def origins(proposal: Proposal, declared: int) -> str:
 
 def listed(settings: list[tuple[str, int]]) -> str:
     return ",".join(f"{k}@{i}" for k, i in settings) or "-"
+
+
+class Slow(Exception):
+    """The writer needs more time, and nothing is known to fail."""
 
 
 class Auto(Synth):
@@ -152,6 +158,7 @@ class Auto(Synth):
         self.looser: dict[str, tuple[Bound, ...]] = {}  # by text of a bound: what takes its place
         self.idle: set[str] = set()  # conjectures that no failure has asked for yet
         self.frame, self.stopped, self.met, self.looked = 1, False, [], 0
+        self.patient = False  # nothing is known to fail, and there is nothing plain to add: only time is missing
 
     # What the request says
 
@@ -220,11 +227,7 @@ class Auto(Synth):
                      observations=len(self.language.observations), skipped=self.language.skipped, mute=self.language.mute)
         if found["failed"]:
             raise Violation(self.sample.path(found["failed"][0]))
-        length, greatest = 0, 0
-        for v in self.sample.states:
-            a, b = extent(self.language, self.language.state, v)
-            length, greatest = max(length, a), max(greatest, b)
-        self.numbers = dict(length=length, greatest=greatest)
+        self.numbers = dict(length=found["length"], greatest=found["greatest"])
 
     # Hints
 
@@ -295,6 +298,7 @@ class Auto(Synth):
         if "#" not in owner:
             offered += [(f"law {what}", tree, ["law", what]) for what, tree in
                         laws(self.language, looks, self.policy.terms, self.policy.laws)]
+            offered += [(what, tree, ["once", what]) for what, tree in repeats(self.language, self.sample.states, self.policy.marks)]
             for b in self.bounded(looks):
                 offered.append((f"bound {b.label}", b.tree, ["bound", b.label]))
                 self.looser[f"bound {b.label}"] = b.looser
@@ -319,15 +323,19 @@ class Auto(Synth):
         clause that needs one of those has a counterexample without it, which asks for it."""
         return [c for c in self.at(self.frame) if c.text not in self.idle]
 
-    def wake(self, state: Any) -> bool:
-        """Use a conjecture that is false of this state, if there is one. Without a state, use all of the next kind."""
+    def wake(self, state: Any, plain: bool = False) -> bool:
+        """Use a conjecture that is false of this state, if there is one. Without a state, use all of the next kind, or with
+        `plain` all that a proof mostly needs and that are said of every state. A law ties numbers together, which costs more."""
         texts = [c.text for c in self.clauses if c.dead is None and c.text in self.idle]
-        texts.sort(key=lambda t: EAGER.index(self.conjectures[t][0]))
+        # A bound for every state comes before one that holds only while a part has some value.
+        order = {t: (EAGER.index(self.conjectures[t][0]), " while " in str(self.conjectures[t][1])) for t in texts}
+        texts.sort(key=order.__getitem__)
         if state is not None:
             true = self.true_of(texts, [state])
             texts = [t for t in texts if t not in true][:1]
         else:
-            texts = [t for t in texts if self.conjectures[t][0] == self.conjectures[texts[0]][0]]
+            texts = [t for t in texts if order[t] == order[texts[0]]] if not plain else \
+                [c.text for c in self.clauses if c.text in order and self.plain(c) and self.conjectures[c.text][0] != "law"]
         self.idle -= set(texts)
         if texts:
             self.log.say("used", clauses=texts, idle=len(self.idle))
@@ -344,7 +352,7 @@ class Auto(Synth):
             self.log.say("no-numbers", said=done.said.strip()[-300:])
             return []
         numbers = json.loads((self.dir / "numbers.json").read_text())
-        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds)
+        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds, p.far)
 
     def loosen(self, lost: set[str], successor: Any) -> list[str]:
         """The next number for each of these bounds. One that the same step loses too is passed over."""
@@ -359,6 +367,7 @@ class Auto(Synth):
                 text = f"bound {b.label}"
                 if text in kept and text not in self.conjectures:
                     self.suggest(text, ["bound", b.label])
+                    self.idle.discard(text)  # the one whose place it takes was in use
                     self.looser[text] = row[i + 1:]
                     new.append(text)
                     break
@@ -407,12 +416,25 @@ class Auto(Synth):
 
     # The writer
 
-    def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None) -> Failure | None:
+    def quick(self, clauses: list[Clause], more: list[str], name: str = "discovery.json") -> Failure | None:
+        """The writer goes through all branches in order, and a failure may be behind many that close. So it first gets a little
+        time. If that is not enough, single changes of known states are tried. `Slow` says that neither came to an answer."""
+        try:
+            return self.ask_writer(clauses, name, more, self.policy.leash)
+        except Open as e:
+            if e.kind != "timeout":
+                raise
+        self.stopped = False
+        for x in self.nearby(clauses, [])["own"]:
+            return Failure("nearby", x["why"], None, [], {}, x["state"], x["successor"], x["why"], x["breaks"])
+        raise Slow
+
+    def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None, most: float | None = None) -> Failure | None:
         graph = self.hint([c.text for c in clauses])
         for old in (self.dir / name, self.dir / f"{name}.failure"):
             old.unlink(missing_ok=True)
         done = self.budget.run([self.paths["writer"], "graph.json", self.name, graph, self.hint_name, name, *self.options,
-                                *(more or [])], self.dir, min(self.policy.writer, self.left))
+                                *(more or [])], self.dir, min(most or self.policy.writer, self.left))
         self.drop(graph)
         if done.code == 0 and not done.killed:
             if name != "ranked.json":
@@ -475,7 +497,16 @@ class Auto(Synth):
         while True:
             self.turn()
             clauses = self.awake()
-            found = self.ask_writer(clauses, name, more)
+            try:
+                found = self.ask_writer(clauses, name, more) if self.patient else self.quick(clauses, more, name)
+            except Slow:
+                # What is missing is not known, and with too little to go on the writer takes the longest.
+                if self.wake(None, plain=True):
+                    self.rounds += 1
+                    continue
+                self.patient = True
+                found = self.ask_writer(clauses, name, more)
+            self.patient = False
             if found is None:
                 return clauses
             self.settle(found, clauses)
@@ -495,21 +526,55 @@ class Auto(Synth):
         self.random = random.Random(self.policy.seed)
         self.log.say("split", options=self.options)
 
+    def compact(self) -> bool:
+        """Try a small set of laws in place of assuming the assertions as well. The writer still has to derive every
+        assertion of graph.json from these laws. On any failure resume with the declared predicates."""
+        w, policy = self.language, self.policy
+        try:
+            rules = phases(w, self.sample.states, policy.terms, policy.laws)
+        except Unsupported:
+            return False
+        if not rules or len(rules) > policy.clauses:
+            return False
+        self.begin(0)
+        declared, w.invariants = w.invariants, []
+        for name, node in rules:
+            w.trees[name] = node
+            self.suggest(name, ["law", name])
+        self.idle.clear()
+        try:
+            self.turn()
+            found = self.ask_writer(self.awake(), "discovery.json")
+            self.trail.append(["compact", "closed" if found is None else found.kind])
+            if found is None:
+                return True
+        except Open as e:
+            self.trail.append(["compact", e.kind])
+            self.log.say("open", kind=e.kind, detail=e.detail)
+        w.invariants = declared
+        return False
+
     def declared(self) -> tuple[bool, dict[int, Open]]:
         """The declared invariants alone in every way, because most of what else holds only makes a proof longer. A counterexample to
         induction says that the invariant is too weak, and then no other way helps. Gives whether one closes, and those that cannot."""
         never: dict[int, Open] = {}
-        for way in range(len(self.ways)):
+        slow: list[int] = []
+        # The writer gets its whole time only when a little of it has settled no way.
+        for way, patient in itertools.chain(((w, False) for w in range(len(self.ways))), ((w, True) for w in slow)):
             self.begin(way)
             try:
                 self.turn()
-                found = self.ask_writer([], "discovery.json")
-                if found is not None and found.kind in ("start", "unsupported"):
+                found = self.ask_writer([], "discovery.json") if patient else self.quick([], [])
+                if found is not None and (found.kind == "start" or found.kind == "unsupported" and found.phase != "step"):
                     raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
             except Open as e:
                 self.trail.append(["declared", way, e.kind])
                 self.log.say("open", kind=e.kind, detail=e.detail)
                 never[way] = e
+                continue
+            except Slow:
+                self.trail.append(["declared", way, "slow"])
+                slow.append(way)
                 continue
             self.trail.append(["declared", way, "closed" if found is None else found.kind])
             if found is None:
@@ -519,8 +584,13 @@ class Auto(Synth):
         return False, never
 
     def strengthen(self) -> list[Clause]:
-        """More than the declared invariants: conjectures, and then the search alone."""
-        self.conjecture()
+        """More than the declared invariants: conjectures, and then the search alone. If only time was missing in the way before, this
+        one goes on with the same candidates. What a step refuted there it refutes here too."""
+        if self.stuck:
+            self.clauses, self.conjectures, self.looser, self.idle, self.looked = self.stuck
+            self.patient = True
+        else:
+            self.conjecture()
         for conjectures in (True, False):
             if not conjectures:
                 self.reset()
@@ -531,6 +601,8 @@ class Auto(Synth):
             except Open as e:
                 self.trail.append(["strengthen", conjectures, e.kind])
                 self.log.say("gave-up", conjectures=conjectures, kind=e.kind, detail=e.detail)
+                if conjectures:
+                    self.stuck = (self.clauses, self.conjectures, self.looser, self.idle, self.looked) if self.patient else None
                 if not conjectures or e.kind == "budget":
                     raise
             else:
@@ -599,7 +671,7 @@ class Auto(Synth):
     def plain(self, clause: Clause) -> bool:
         """A candidate that is said of every state, and not for one case of another part. What the search finds excludes cases."""
         kind, *what = self.conjectures.get(clause.text, ["cti"])
-        return kind in ("source", "guard", "law") or kind == "bound" and " while " not in what[0]
+        return kind in ("source", "guard", "once", "law") or kind == "bound" and " while " not in what[0]
 
     def without(self, gone: set[str], clauses: list[Clause], more: list[str], chained: bool, until: float) -> list[Clause] | None:
         """What is left without these clauses, if the writer closes it. `chained` also leaves out what a step loses then."""
@@ -660,7 +732,8 @@ class Auto(Synth):
         self.load()
         self.divide()
         self.trail.append(["ways", [words(x) for x in self.ways]])
-        done, never = self.declared()
+        done, never = (True, {}) if self.compact() else self.declared()
+        self.stuck: tuple[Any, ...] | None = None
         for way in [] if done else range(len(self.ways)):
             if way in never:
                 continue
@@ -751,37 +824,6 @@ def treatment(strategy: dict[str, Any]) -> dict[str, str]:
     cases = [f"{phase}=" + ("values" if n["values"] else "compared" if n["compared"] else "whole")
              for phase, n in strategy["cases"].items()]
     return dict(numbers=numbers, cases=" ".join(cases) or "-")
-
-
-def extent(w: Written, t: Any, v: Any) -> tuple[int, int]:
-    """The longest sequence in a value of this type, and the greatest integer in one."""
-    length, greatest = 0, 0
-
-    def walk(t: Any, v: Any, within: bool) -> None:
-        nonlocal length, greatest
-        match t[0]:
-            case 2 | 3 | 4:
-                greatest = max(greatest, v) if within else greatest
-            case 10:
-                for (_, u), x in zip(w.decls[t[1]]["args"][v["k"]], v["a"], strict=True):
-                    walk(w.typed(u), x, within)
-            case 11:
-                for x in v["a"]:
-                    walk(w.typed(t[1]), x, within)
-            case 13:
-                for u, x in zip(t[1], v["a"], strict=True):
-                    walk(w.typed(u), x, within)
-            case 14 | 15:
-                if t[0] == 15:
-                    length = max(length, len(v))
-                for x in v:
-                    walk(w.typed(t[1]), x, within or t[0] == 15)
-            case 16:
-                for e in v:
-                    walk(w.typed(t[2]), e["a"][1], within)
-
-    walk(t, v, False)
-    return length, greatest
 
 
 def prover(proposal: Proposal, request: Request) -> type:
@@ -923,3 +965,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

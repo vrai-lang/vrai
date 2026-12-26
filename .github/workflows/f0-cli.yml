@@ -2,7 +2,7 @@
 # frontend/v11_rank, on GitHub's runners. Only f0-proofs.yml calls this, for `run=cli`, and only by hand:
 #   just hosted <branch> ["<items>"] [sha]     in formal/experimental/f0/frontend/cli
 # Without items it has every group that replays a proof by induction, which is what a change to the checker of
-# frontend/v11_sym can break. It is no gate. Nothing here reads or writes an Actions cache.
+# frontend/v11_sym can break. It is no gate.
 name: Experimental f0 CLI controls
 
 on:
@@ -52,15 +52,29 @@ jobs:
           set -euo pipefail
           just hosted-test
           just hosted-plan "$RUN" | tee -a "$GITHUB_OUTPUT"
-      - name: build the binary and surface_ast_dump
+      - uses: ./.github/actions/f0-build
+        with:
+          product: spock
+      - uses: ./.github/actions/f0-build
+        with:
+          product: dump
+      - uses: ./.github/actions/f0-build
+        if: steps.plan.outputs.ranks != '[]'
+        with:
+          product: rank
+      - name: package the tools
         run: |
-          set -euo pipefail
-          (cd spock && rustup toolchain install)
-          (cd formal/experimental/f0/frontend/cli && just build)
-          (cd spock && cargo build -q --locked --release -p spock_types --example surface_ast_dump)
           mkdir "$F0/tools"
-          cp spock/target/gate/spock spock/target/release/examples/surface_ast_dump "$F0/tools/"
+          mv "$F0/spock" "$F0/surface_ast_dump" "$F0/tools/"
           tar -C "$F0" -cf "$F0/tools.tar" tools
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.plan.outputs.ranks != '[]'
+        with:
+          name: f0-rank
+          path: ${{ runner.temp }}/f0/rank.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 5
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: f0-cli-tools
@@ -72,13 +86,13 @@ jobs:
   # Each group has a runner of its own, since one Lean process may take 8,000 MB.
   exercise:
     needs: [build]
-    if: needs.build.outputs.groups != '[]'
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.groups != '[]'"
     name: exercise (${{ matrix.group }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 20
       matrix:
         group: ${{ fromJSON(needs.build.outputs.groups) }}
     steps:
@@ -114,7 +128,7 @@ jobs:
 
   rank:
     needs: [build]
-    if: needs.build.outputs.ranks != '[]'
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.ranks != '[]'"
     name: rank (${{ matrix.recipe }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -134,16 +148,18 @@ jobs:
         with:
           name: f0-cli-tools
           path: ${{ runner.temp }}/f0-download
-      - name: build the library and both writers, and run the recipe
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: f0-rank
+          path: ${{ runner.temp }}/f0-download
+      - name: run the recipe
         working-directory: formal/experimental/f0/frontend/v11_rank
         env:
           RECIPE: ${{ matrix.recipe }}
         run: |
           set -euo pipefail
           tar -xf "$RUNNER_TEMP/f0-download/tools.tar" -C "$F0"
-          just build "$F0/build" "$LEAN"
-          just native-safety "$F0/build" "$F0/native" "$LEAN"
-          just native "$F0/build" "$F0/native" "$LEAN"
+          tar -xf "$RUNNER_TEMP/f0-download/rank.tar" -C "$F0"
           engine=()
           if [[ $RECIPE == controls ]]; then engine=("$F0/tools/spock"); fi
           mkdir "$F0/log"

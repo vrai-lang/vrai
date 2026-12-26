@@ -1,0 +1,387 @@
+"""The methods of the library: which of them this reader has, and what those of Option and Result mean.
+
+    python3 -B run.py BUILD OUT LEAN DUMP [SPOCK]
+
+BUILD is a build with the modules of ../generic (just build there), and OUT must not exist yet. The run
+
+- searches one model that holds and one that fails for each method that Spock accepts (METHODS), and compares the
+  outcome with library.tsv, which so says what is read. With SPOCK it compares the Rust engine as well. That is
+  observed evidence and never a verdict;
+- searches the two models of two.spock, whose callbacks are in another file;
+- proves each of the CASES about Option and Result in the kernel, and audits the proof: a verdict where there is
+  one, or that there is none. With SPOCK it compares the engine with each. Where the engine does say something, and
+  nothing is read here, the case has what it says.
+
+The helpers are those of ../generic/run.py, which has the same arguments.
+"""
+import csv
+import json
+import os
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+generic = runpy.run_path(str(HERE.parent / "generic/run.py"))
+BUILD, OUT, LEAN, SPOCK = (generic[x] for x in ("BUILD", "OUT", "LEAN", "SPOCK"))
+program, dump, engine, words, small, row, limited = (
+    generic[x] for x in ("program", "dump", "engine", "words", "small", "row", "limited"))
+Row = tuple[str, str, str]
+
+# The state counts from 2 to 4. half is None at 3, and low is Err at 3 and 4.
+HELP = """fn half(x: Int) -> Option<Int> { if x % 2 == 0 { Some(x / 2) } else { None } }
+fn low(x: Int) -> Result<Int, Int> { if x < 3 { Ok(x) } else { Err(x) } }
+fn inc(x: Int) -> Int { x + 1 }
+fn natural(x: Nat) -> Int { x }
+fn big(x: Int) -> Bool { x > 1 }
+fn even(x: Int) -> Result<Int, Int> { if x % 2 == 0 { Ok(x) } else { Err(0) } }
+"""
+F = "let a: f32 = 2.5; "
+# Of each type: the method, an expression with it, its value, and another value.
+METHODS: dict[str, list[tuple[str, str, str, str]]] = {
+    "Option": [
+        ("is_some", "half(self.n).is_some()", "(self.n % 2 == 0)", "true"),
+        ("is_none", "half(self.n).is_none()", "(self.n == 3)", "false"),
+        ("unwrap_or", "half(self.n).unwrap_or(7)", "(if self.n == 3 { 7 } else { self.n / 2 })", "self.n / 2"),
+        ("map", "half(self.n).map(fn(x) { x * 10 })", "(if self.n == 3 { None } else { Some(5 * self.n) })",
+         "Some(5 * self.n)"),
+        ("and_then", "half(self.n).and_then(half)", "(if self.n == 4 { Some(1) } else { None })", "None"),
+        ("filter", "half(self.n).filter(fn(x) { x > 1 })", "(if self.n == 4 { Some(2) } else { None })",
+         "half(self.n)"),
+    ],
+    "Result": [
+        ("is_ok", "low(self.n).is_ok()", "(self.n < 3)", "true"),
+        ("is_err", "low(self.n).is_err()", "(self.n >= 3)", "false"),
+        ("unwrap_or", "low(self.n).unwrap_or(0)", "(if self.n < 3 { self.n } else { 0 })", "self.n"),
+        ("map", "low(self.n).map(fn(x) { x > 1 })", "(if self.n < 3 { Ok(true) } else { Err(self.n) })", "Ok(true)"),
+        ("map_err", "low(self.n).map_err(fn(e) { e > 3 })", "(if self.n < 3 { Ok(2) } else { Err(self.n == 4) })",
+         "(if self.n < 3 { Ok(2) } else { Err(true) })"),
+        ("and_then", "low(self.n + 1).and_then(even)", "Err(self.n + 1)", "Err(0)"),
+    ],
+    "Set": [
+        ("len", "{1, self.n}.len()", "2", "1"), ("is_empty", "{self.n}.is_empty()", "false", "true"),
+        ("subsets", "{1, self.n}.subsets().len()", "4", "3"),
+        ("flatten", "{{1}, {self.n}}.flatten()", "{1, self.n}", "{1}"),
+        ("min", "{1, self.n}.min()", "1", "2"), ("max", "{1, self.n}.max()", "self.n", "1"),
+        ("map", "{1, self.n}.map(fn(x) { x + 1 })", "{2, self.n + 1}", "{2}"),
+        ("filter", "{1, self.n}.filter(fn(x) { x > 1 })", "{self.n}", "{1}"),
+        ("flat_map", "{self.n}.flat_map(fn(x) { {x, x + 1} })", "{self.n, self.n + 1}", "{self.n}"),
+        ("any", "{1, self.n}.any(fn(x) { x > 1 })", "true", "false"),
+        ("all", "{1, self.n}.all(fn(x) { x > 1 })", "false", "true"),
+        ("count", "{1, self.n}.count(fn(x) { x > 1 })", "1", "2"),
+        ("domain", "{(1, self.n)}.domain()", "{1}", "{self.n}"), ("range", "{(1, self.n)}.range()", "{self.n}", "{1}"),
+        ("transpose", "{(1, self.n)}.transpose()", "{(self.n, 1)}", "{(1, self.n)}"),
+        ("join", "{(1, self.n)}.join({(self.n, 5)})", "{(1, 5)}", "{(1, self.n)}"),
+        ("closure", "{(1, self.n), (self.n, 5)}.closure()", "{(1, self.n), (self.n, 5), (1, 5)}", "{(1, 5)}"),
+        ("rclosure", "{(1, self.n)}.rclosure({1, self.n})", "{(1, 1), (1, self.n), (self.n, self.n)}",
+         "{(1, self.n)}"),
+        ("reachable", "{(1, self.n)}.reachable(1)", "{1, self.n}", "{self.n}"),
+    ],
+    "Map": [
+        ("len", "{1 -> self.n}.len()", "1", "0"), ("is_empty", "{1 -> self.n}.is_empty()", "false", "true"),
+        ("keys", "{1 -> self.n}.keys()", "{1}", "{self.n}"),
+        ("contains_key", "{1 -> self.n}.contains_key(1)", "true", "false"),
+        ("remove", "{1 -> self.n}.remove(1).len()", "0", "1"),
+        ("update", "{1 -> self.n}.update(1, 5)[1]", "5", "self.n"),
+        ("map_values", "{1 -> self.n}.map_values(fn(v) { v + 1 })", "{1 -> self.n + 1}", "{1 -> self.n}"),
+        ("filter", "{1 -> self.n}.filter(fn(k, v) { v > k }).len()", "1", "0"),
+        ("any", "{1 -> self.n}.any(fn(k, v) { v > k })", "true", "false"),
+        ("all", "{1 -> self.n}.all(fn(k, v) { v < k })", "false", "true"),
+    ],
+    "Seq": [
+        ("len", "[1, self.n].len()", "2", "1"), ("is_empty", "[self.n].is_empty()", "false", "true"),
+        ("push", "[1].push(self.n)", "[1, self.n]", "[self.n, 1]"), ("head", "[1, self.n].head()", "1", "self.n"),
+        ("tail", "[1, self.n].tail()", "[self.n]", "[1]"),
+        ("update", "[1, self.n].update(0, 5)", "[5, self.n]", "[1, 5]"),
+        ("slice", "[1, self.n, 5].slice(1, 2)", "[self.n]", "[self.n, 5]"),
+        ("elements", "[1, self.n, 1].elements()", "{1, self.n}", "{1}"),
+        ("map", "[1, self.n].map(fn(x) { x + 1 })", "[2, self.n + 1]", "[1, self.n]"),
+        ("fold", "[1, self.n].fold(0, fn(a, x) { a * 10 + x })", "10 + self.n", "self.n"),
+        ("filter", "[1, self.n].filter(fn(x) { x > 1 })", "[self.n]", "[1]"),
+        ("flat_map", "[1, self.n].flat_map(fn(x) { [x, x] })", "[1, 1, self.n, self.n]", "[1, self.n]"),
+        ("find", "[1, self.n].find(fn(x) { x > 1 })", "Some(self.n)", "Some(1)"),
+        ("any", "[1, self.n].any(fn(x) { x > 1 })", "true", "false"),
+        ("all", "[1, self.n].all(fn(x) { x > 1 })", "false", "true"),
+        ("count", "[1, self.n].count(fn(x) { x > 1 })", "1", "2"),
+    ],
+    "String": [
+        ("len", '"ab".len()', "2", "1"), ("is_empty", '"ab".is_empty()', "false", "true"),
+        ("chars", '"ab".chars()', "['a', 'b']", "['a']"), ("byte_len", '"ab".byte_len()', "2", "1"),
+        ("bytes", '"ab".bytes().len()', "2", "1"), ("contains", '"ab".contains("b")', "true", "false"),
+        ("starts_with", '"ab".starts_with("b")', "false", "true"),
+        ("ends_with", '"ab".ends_with("b")', "true", "false"), ("concat", '"a".concat("b")', '"ab"', '"ba"'),
+        ("slice", '"abc".slice(0, 1)', '"a"', '"ab"'), ("::from_chars", "String::from_chars(['a'])", '"a"', '"b"'),
+    ],
+    "Char": [
+        ("code", "'a'.code()", "97", "98"), ("len_utf8", "'a'.len_utf8()", "1", "2"),
+        ("is_ascii", "'a'.is_ascii()", "true", "false"), ("to_string", "'a'.to_string()", '"a"', '"b"'),
+        ("::from_code", "Char::from_code(97)", "Some('a')", "Some('b')"),
+    ],
+    "Int": [
+        ("to_rational", "self.n.to_rational()", "Rational::from_int(self.n)", "Rational::from_int(1)"),
+        ("to_nat", "self.n.to_nat()", "self.n", "1"), ("to_u8", "self.n.to_u8()", "self.n.to_u8() + 0u8", "1u8"),
+    ],
+    "u8": [
+        (f"{mode}_{name}", f"7u8.{mode}_{name}({by})", right, wrong) for mode, name, by, right, wrong in [
+            ("wrapping", "add", "250u8", "1u8", "255u8"), ("wrapping", "sub", "8u8", "255u8", "0u8"),
+            ("wrapping", "mul", "37u8", "3u8", "255u8"), ("wrapping", "shl", "9u8", "14u8", "0u8"),
+            ("wrapping", "shr", "9u8", "3u8", "0u8"), ("saturating", "add", "250u8", "255u8", "1u8"),
+            ("saturating", "sub", "8u8", "0u8", "255u8"), ("saturating", "mul", "37u8", "255u8", "3u8")]
+    ] + [("to_int", "7u8.to_int()", "7", "8"), ("to_u16", "7u8.to_u16()", "7u16", "8u16")],
+    "Rational": [
+        (name, f"Rational::new(0 - 5, 2).{name}()", right, wrong) for name, right, wrong in [
+            ("num", "0 - 5", "5"), ("den", "2", "1"), ("abs", "Rational::new(5, 2)", "Rational::new(1, 2)"),
+            ("floor", "0 - 3", "0 - 2"), ("ceil", "0 - 2", "0 - 3"), ("trunc", "0 - 2", "0 - 3"),
+            ("round", "0 - 3", "0 - 1"), ("is_int", "false", "true")]
+    ] + [("::new", "Rational::new(2, 4)", "Rational::new(1, 2)", "Rational::new(2, 1)"),
+         ("::from_int", "Rational::from_int(2)", "Rational::new(2, 1)", "Rational::new(1, 2)")],
+    "f32": [
+        (name, f"{{ {F}a.{name}({by}) }}", right, wrong) for name, by, right, wrong in [
+            ("abs", "", "2.5f32", "1.0f32"), ("min", "1.0f32", "1.0f32", "2.5f32"), ("max", "1.0f32", "2.5f32", "1.0f32"),
+            ("floor", "", "2.0f32", "3.0f32"), ("ceil", "", "3.0f32", "2.0f32"), ("trunc", "", "2.0f32", "3.0f32"),
+            ("is_nan", "", "false", "true"), ("is_infinite", "", "false", "true"), ("is_finite", "", "true", "false"),
+            ("total_eq", "a", "true", "false"), ("to_f8", "", "2.5f8", "1.0f8"), ("to_f16", "", "2.5f16", "1.0f16"),
+            ("to_f32", "", "2.5f32", "1.0f32"), ("to_f64", "", "2.5f64", "1.0f64")]
+    ] + [
+        ("round", f"{{ {F}(a + 0.25f32).round() }}", "3.0f32", "2.0f32"),
+        ("sqrt", f"{{ {F}(a + 1.5f32).sqrt() }}", "2.0f32", "4.0f32"),
+        ("to_int", f"{{ {F}(a - 0.5f32).to_int() }}", "2", "3"),
+        ("to_bits", "{ let a: f32 = 1.0; a.to_bits() }", "1065353216u32", "0u32"),
+        ("::nan", "f32::nan().is_nan()", "true", "false"), ("::inf", "(f32::inf() > 1.0f32)", "true", "false"),
+        ("::neg_inf", "(f32::neg_inf() > 1.0f32)", "false", "true"),
+        ("::from_bits", "f32::from_bits(1065353216u32)", "1.0f32", "2.5f32"),
+        ("::from_int", "f32::from_int(2)", "2.0f32", "1.0f32")],
+}
+
+SAFE, FALSE, FAULT = "safe 3 -", 'violation ["false",0] -', 'violation ["fault",0] -'
+BAD = "(1 / (self.n - self.n))"
+OK, ERR = "let r: Result<Int, Int> = Ok(", "let r: Result<Int, Int> = Err("
+TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
+MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
+# Name, functions, invariant, result and the engine's if it is not the same.
+CASES: list[tuple[str, str, str, str, str | None]] = [
+    *((f"{of} {x}, {says}", HELP, f"{e} == {v}", SAFE if says == "true" else FALSE, None)
+      for of in ("Option", "Result") for x, e, right, wrong in METHODS[of] for says, v in (("true", right), ("false", wrong))),
+    # The receiver comes first, and its fault stays whatever the method reads of it.
+    ("a fault in the receiver of is_some", "", f"Some({BAD}).is_some()", FAULT, None),
+    ("a fault in the receiver of is_none", "", f"!Some({BAD}).is_none()", FAULT, None),
+    ("a fault in the receiver of is_ok", "", f"{OK}{BAD}); r.is_ok()", FAULT, None),
+    ("a fault in the receiver of is_err", "", f"{ERR}{BAD}); r.is_err()", FAULT, None),
+    ("a fault in the receiver of unwrap_or", "", f"Some({BAD}).unwrap_or(1) == 1", FAULT, None),
+    ("a fault in the receiver of a map that drops it", "", f"Some({BAD}).map(fn(_) {{ 3 }}).is_some()", FAULT, None),
+    # The callback runs for a payload and for nothing else. Its fault stays where nobody asks for its result.
+    ("Option map does not run on None", "", f"let o: Option<Int> = None; o.map(fn(x) {{ {BAD} }}).is_none()", SAFE, None),
+    ("Option map runs on Some", "", f"Some(1).map(fn(x) {{ {BAD} }}).is_some()", FAULT, None),
+    ("Option and_then does not run on None", "",
+     f"let o: Option<Int> = None; o.and_then(fn(x) {{ Some({BAD}) }}).is_none()", SAFE, None),
+    ("Option and_then runs on Some", "", f"Some(1).and_then(fn(x) {{ Some({BAD}) }}).is_some()", FAULT, None),
+    ("filter does not run on None", "", f"let o: Option<Int> = None; o.filter(fn(x) {{ {BAD} == 1 }}).is_none()", SAFE,
+     None),
+    ("filter runs on Some", "", f"Some(1).filter(fn(x) {{ {BAD} == 1 }}).is_none()", FAULT, None),
+    ("Result map does not run on Err", "", f"{ERR}1); r.map(fn(x) {{ {BAD} }}).is_err()", SAFE, None),
+    ("Result map runs on Ok", "", f"{OK}1); r.map(fn(x) {{ {BAD} }}).is_ok()", FAULT, None),
+    ("map_err does not run on Ok", "", f"{OK}1); r.map_err(fn(x) {{ {BAD} }}).is_ok()", SAFE, None),
+    ("map_err runs on Err", "", f"{ERR}1); r.map_err(fn(x) {{ {BAD} }}).is_err()", FAULT, None),
+    ("Result and_then does not run on Err", "",
+     f"{ERR}1); r.and_then(fn(x) -> Result<Int, Int> {{ Ok({BAD}) }}).is_err()", SAFE, None),
+    ("Result and_then runs on Ok", "", f"{OK}1); r.and_then(fn(x) -> Result<Int, Int> {{ Ok({BAD}) }}).is_ok()", FAULT,
+     None),
+    # A type that the callback writes, or that a named function has, checks a value that goes into it.
+    ("a natural parameter", "", "Some(0 - self.n).map(fn(x: Nat) { 1 }) == Some(1)", FAULT, None),
+    ("an integer parameter", "", "Some(0 - self.n).map(fn(x: Int) { 1 }) == Some(1)", SAFE, None),
+    ("a natural result", "", "Some(1).map(fn(x) -> Nat { x - self.n }).is_some()", FAULT, None),
+    ("an integer result", "", "Some(1).map(fn(x) -> Int { x - self.n }).is_some()", SAFE, None),
+    ("a natural parameter of a named function", HELP, "Some(0 - self.n).map(natural).is_some()", FAULT, None),
+    ("a natural parameter on nothing", HELP, "let o: Option<Int> = None; o.map(natural).is_none()", SAFE, None),
+    ("a natural payload that is kept", "", "let o: Option<Nat> = Some(3); o.filter(fn(x) { x > 1 }).unwrap_or(0) == 3",
+     SAFE, None),
+    # Scopes.
+    ("a callback reads the state and a local", "", "let g = 5; Some(1).map(fn(x) { x + g + self.n }) == Some(6 + self.n)",
+     SAFE, None),
+    ("a parameter hides a local", "", "let g = 5; Some(1).map(fn(g) { g + g }) == Some(2)", SAFE, None),
+    ("a parameter hides a local, the other value", "", "let g = 5; Some(1).map(fn(g) { g + g }) == Some(10)", FALSE, None),
+    ("a parameter is gone after the callback", "", "let g = 5; Some(1).map(fn(g) { g }).is_some() && g == 5", SAFE, None),
+    ("a callback in a callback", "",
+     "Some(2).and_then(fn(x) { Some(3).map(fn(y) { 10 * x + y + self.n }) }) == Some(23 + self.n)", SAFE, None),
+    ("the inner parameter hides the outer", "", "Some(2).and_then(fn(x) { Some(3).map(fn(x) { x }) }) == Some(2)", FALSE,
+     None),
+    ("a pair as a parameter", "", "Some((1, self.n)).map(fn((a, b)) { b - a }) == Some(self.n - 1)", SAFE, None),
+    ("a pair as a parameter, turned", "", "Some((1, self.n)).map(fn((a, b)) { a - b }) == Some(self.n - 1)", FALSE, None),
+    ("a parameter without a name", "", "Some(1).map(fn(_) { self.n }) == Some(self.n)", SAFE, None),
+    ("a block with a let", "", "Some(1).map(fn(x) { let y = x + 1; y * y }) == Some(4)", SAFE, None),
+    ("a chain", HELP, "low(self.n).map(fn(x) { x + 1 }).map_err(fn(e) { e * 2 }).unwrap_or(0) == "
+     "(if self.n == 2 { 3 } else { 0 })", SAFE, None),
+    ("an Option in an Option", "", "Some(Some(self.n)).and_then(fn(o) { o }) == Some(self.n)", SAFE, None),
+    # Names of functions.
+    ("the name of a function", HELP, "Some(self.n).map(inc) == Some(self.n + 1)", SAFE, None),
+    ("the name of another function", HELP, "Some(self.n).filter(big) == None", FALSE, None),
+    ("an associated function", "struct T { a: Int }\nimpl T { fn dec(x: Int) -> Int { x - 1 } }\n",
+     "Some(self.n).map(T::dec) == Some(self.n - 1)", SAFE, None),
+    # Beside what ../generic does.
+    ("in a generic function", "fn keep<T>(o: Option<T>, d: T) -> T { o.filter(fn(x) { x != d }).unwrap_or(d) }\n",
+     "keep(Some(self.n), 3) == self.n && keep(None, true)", SAFE, None),
+    ("a type parameter in a callback", "fn twin<T>(o: Option<T>) -> Option<(T, T)> { o.map(fn(x: T) -> (T, T) { (x, x) }) }\n",
+     "twin(Some(self.n)) == Some((self.n, self.n))", SAFE, None),
+    ("in a closure that is a value", MAP, "let g = 1; map_seq([1, 3], fn(x) { Some(x).map(fn(y) { y + g + self.n }).unwrap_or(0) }) "
+     "== [2 + self.n, 4 + self.n]", SAFE, None),
+    ("a closure that is a value, in a callback", MAP,
+     "Some(self.n).map(fn(x) { map_seq([1, 2], fn(y) { x * y }) }) == Some([self.n, 2 * self.n])", SAFE, None),
+    # What is not read. The engine runs a default only if it needs it, and no document says so.
+    ("a default that can fault, where nobody needs it", "", f"Some(1).unwrap_or({BAD}) == 1",
+     "unread gap: a default that can fault at AT", "safe 3"),
+    ("a default that can fault, on Ok", "", f"{OK}1); r.unwrap_or({BAD}) == 1", "unread gap: a default that can fault at AT",
+     "safe 3"),
+    ("a default that can fault, where it is needed", "", f"let o: Option<Int> = None; o.unwrap_or({BAD}) == 1",
+     "unread gap: a default that can fault at AT", "error"),
+    ("a default that becomes a natural", "", "let o: Option<Nat> = Some(1); o.unwrap_or(0 - self.n) == 1",
+     "unread gap: a default that can fault at AT", "safe 3"),
+    ("a default that is a field", "", "let o: Option<Int> = None; o.unwrap_or(self.n) == self.n", SAFE, None),
+    ("a function in a local", "", "let f = fn(x: Int) { x + 1 }; Some(1).map(f) == Some(2)",
+     "unread gap: expression at AT", "safe 3"),
+    ("a parameter that holds a function", "fn use(f: fn(Int) -> Int) -> Bool { Some(1).map(f) == Some(2) }\n".replace("use", "ap"),
+     "ap(fn(x) { x + 1 })", "unread gap: type at AT", "safe 3"),
+    ("a generic function as a callback", "fn id<T>(x: T) -> T { x }\n", "Some(1).map(id) == Some(1)",
+     "refused ok: a generic function as a value", "safe 3"),
+    ("a closure between bars", "", "Some(1).filter(|x| x > 0).is_some()", "unread gap: callback at AT", None),
+    ("a question mark in a callback", HELP,
+     "low(self.n).and_then(fn(x) -> Result<Int, Int> { let y = low(x)?; Ok(y) }).is_ok() == (self.n < 3)",
+     "unread gap: expression at AT", "safe 3"),
+    ("two parameters", "", "Some(1).filter(fn(x, y) { true }).is_some()", "unread gap: callback at AT", None),
+    ("a function of two parameters", "fn two(x: Int, y: Int) -> Bool { true }\n", "Some(1).filter(two).is_some()",
+     "unread gap: argument count at AT", None),
+    ("an argument too many", "", "Some(1).is_some(1)", "unread gap: method at AT", None),
+    ("no argument", "", "Some(1).unwrap_or() == 1", "unread gap: method at AT", None),
+    ("a predicate that is no Bool", "", "Some(1).filter(fn(x) { x }).is_some()", "unread gap: type mismatch at AT", None),
+    ("and_then without an Option", "", "Some(1).and_then(fn(x) { x }) == Some(1)",
+     "unread gap: the result of a callback at AT", None),
+    ("and_then with a Result on an Option", HELP, "Some(1).and_then(low) == Some(1)",
+     "unread gap: the result of a callback at AT", None),
+    ("and_then with another error type", "", f"{OK}1); r.and_then(fn(x) -> Result<Int, Bool> {{ Ok(x) }}).is_ok()",
+     "unread gap: the error type of a callback at AT", None),
+    ("a default of another type", "", "Some(1).unwrap_or(true) == 1", "unread gap: type mismatch at AT", None),
+    ("None, of no type", "", "None.is_none()", "unread gap: a type that nothing decides at AT", None),
+    ("a result of no type", "", "Some(1).map(fn(x) { None }).is_some()", "unread gap: a type that nothing decides at AT", None),
+    ("map_err on an Option", "", "Some(1).map_err(fn(x) { x }).is_some()", "unread gap: method at AT", None),
+    ("filter on a Result", HELP, "low(1).filter(fn(x) { true }).is_ok()", "unread gap: method at AT", None),
+    ("a method of the source with the name of one", "impl<T> Option<T> { fn is_some(self) -> Bool { false } }\n",
+     "Some(1).is_some()", SAFE, None),
+    ("another method of the source", "impl<T> Option<T> { fn first(self) -> Bool { true } }\n", "Some(1).first()",
+     "unread gap: method at AT", "safe 3"),
+]
+
+
+def shown(result: str) -> str:
+    """Without the place of a gap, which the text of HELP moves."""
+    return re.sub(r"\bat \d+$", "at AT", result)
+
+
+READ = """import V11SpecializeSearch
+def main (args : List String) : IO Unit := do
+  for path in args do
+    IO.println s!"file\\t{path}"
+    let _ ← F0.V11.Search.mainG [path, "m", "700", path ++ ".cert"]
+"""
+
+
+def library() -> list[Row]:
+    """Two models for each method. A method counts as read only if both outcomes are the right ones."""
+    d = OUT / "library"
+    d.mkdir()
+    (d / "Read.lean").write_text(READ)
+    listed = [(of, x, says, f"{e} == {v}") for of, rows in METHODS.items() for x, e, right, wrong in rows
+              for says, v in (("true", right), ("false", wrong))]
+
+    def make(i: int) -> str:
+        path = d / f"{i}.spock"
+        path.write_text(program(HELP, listed[i][3]))
+        if not dump(d, path.name, d / f"{i}.json"):
+            raise SystemExit(f"no graph of {listed[i]}")
+        return engine(d, path.name, "m") if SPOCK else ""
+
+    with ThreadPoolExecutor(limited(4)) as pool:
+        engines = list(pool.map(make, range(len(listed))))
+    r = subprocess.run([LEAN, "-j1", "--run", "Read.lean", *(f"{i}.json" for i in range(len(listed)))], cwd=d,
+                       capture_output=True, text=True, timeout=1800, env=dict(os.environ, LEAN_PATH=str(BUILD / "lib")))
+    (d / "read.log").write_text(r.stdout + r.stderr)
+    found: dict[str, str] = {}
+    for line in r.stdout.splitlines():
+        if line.startswith("file\t"):
+            name = line.split("\t")[1]
+        else:
+            found[name] = line.replace("\t", " ")
+    seen: dict[tuple[str, str], dict[str, str]] = {}
+    rows = []
+    for i, (of, x, says, _) in enumerate(listed):
+        want = "safe 3" if says == "true" else "invariant"
+        got = words(found.get(f"{i}.json", "nothing"))
+        seen.setdefault((of, x), {})[says] = "yes" if got == want else "no" if got == "refused" else f"WRONG: {got}"
+        if SPOCK:
+            rows.append(row(f"engine: {of} {x}, {says}", engines[i] == want, engines[i]))
+    table = [(of, x, " and ".join(sorted(set(v.values())))) for (of, x), v in seen.items()]
+    with (OUT / "library.tsv").open("w") as f:
+        csv.writer(f, delimiter="\t", lineterminator="\n").writerows([("type", "method", "read"), *table])
+    with (HERE / "library.tsv").open() as f:
+        committed = {(r["type"], r["method"]): r["read"] for r in csv.DictReader(f, delimiter="\t")}
+    if set(committed) != set(seen):
+        rows.append(row("library.tsv lists the methods", False, str(set(committed) ^ set(seen))))
+    return rows + [row(f"{of} {x}", committed.get((of, x)) == read, f"read: {read}") for of, x, read in table]
+
+
+def case(spec: tuple[str, str, str, str, str | None]) -> list[Row]:
+    name, functions, body, want, other = spec
+    if want.endswith("AT"):
+        # The proof is about the refusal as it is. Only its text is compared here.
+        d = OUT / ("look_" + re.sub(r"\W+", "_", name))
+        d.mkdir()
+        (d / "small.spock").write_text(program(functions, body))
+        if not dump(d, "small.spock", d / "graph.json"):
+            return [(name, "FAILED", "no source")]
+        got = generic["search"](d, "graph.json", "m", "cert.json")
+        if not shown(got).startswith(want.removesuffix("AT")):
+            return [(name, "FAILED", got)]
+        want = got
+    return small((name, functions, body, want, other))
+
+
+def linked() -> list[Row]:
+    """The two models of two.spock, whose callbacks are in another file."""
+    d = OUT / "linked"
+    d.mkdir()
+    # The linker needs a root with a name.
+    (d / "src").mkdir()
+    for name in ("two", "helper"):
+        shutil.copy(HERE / f"{name}.spock", d / "src")
+    if not dump(d, "src/two.spock", d / "graph.json"):
+        return [("two files", "FAILED", "no source")]
+    rows = []
+    for model, want in (("holds", SAFE), ("fails", FALSE)):
+        seen = generic["search"](d, "graph.json", model, f"{model}.cert.json")
+        short = re.sub(r"^violation \d+", "violation", seen)
+        rows.append(row(f"two files, {model}", short == want, seen))
+        if SPOCK:
+            says = engine(d, "src/two.spock", model)
+            rows.append(row(f"engine: two files, {model}", says == words(seen), says))
+    return rows
+
+
+def main() -> None:
+    OUT.mkdir()
+    (OUT / "Run.lean").write_text("import V11SpecializeSearch\ndef main := F0.V11.Search.mainG\n")
+    rows = library() + linked()
+    with ThreadPoolExecutor(limited(6)) as pool:
+        rows += [r for rs in pool.map(case, CASES) for r in rs]
+    with (OUT / "controls.tsv").open("w") as f:
+        csv.writer(f, delimiter="\t", lineterminator="\n").writerows([("control", "result", "observed"), *rows])
+    for r in rows:
+        print(*r, sep="\t")
+    bad = [r for r in rows if r[1] != "ok"]
+    print(f"{len(rows) - len(bad)} of {len(rows)} controls pass")
+    raise SystemExit(bool(bad))
+
+
+if __name__ == "__main__":
+    main()

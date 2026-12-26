@@ -4,7 +4,7 @@ import V11PastQuote
 /-!
 # Quoting properties of branching time and their certificates
 
-As in `V11PastQuote`, this only writes literals. The kernel checks each context against `readB`, and each certificate by
+As in `V11PastQuote`, this only writes literals. The kernel checks each context against `readW`, and each certificate by
 the functions of `V11BranchCert`. A certificate file has, for each property that is judged here, the numbers of the states,
 and for one that fails also what shows it.
 -/
@@ -13,15 +13,15 @@ namespace F0.V11
 open Lean Elab Term
 
 deriving instance ToExpr for Branch
-deriving instance ToExpr for JudgedB
+deriving instance ToExpr for JudgedW
 deriving instance ToExpr for BranchContext
 deriving instance ToExpr for Marks
 deriving instance ToExpr for Failing
 
-/-- What `readB` gives for a model of an exported graph. -/
+/-- What `readW` gives for a model of an exported graph. -/
 elab "branched% " path:str model:str : term => do
   let _ ← temporalContextFile path.getString model.getString
-  match readB (← graphFile path.getString) model.getString with
+  match readW (← graphFile path.getString) model.getString with
   | .ok c => return toExpr c
   | .error _ => throwError "properties: no meaning"
 

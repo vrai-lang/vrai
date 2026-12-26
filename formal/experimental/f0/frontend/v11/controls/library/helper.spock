@@ -1,0 +1,13 @@
+// What two.spock takes from here. Both files have a `small`, and each callback has to mean the one of its own file.
+
+fn small(x: Int) -> Bool {
+    x < 3
+}
+
+fn kept(o: Option<Int>) -> Option<Int> {
+    o.filter(small)
+}
+
+fn moved(o: Option<Int>, small: Int) -> Option<Int> {
+    o.and_then(fn(x: Int) { if x == small { None } else { Some(x + small) } })
+}

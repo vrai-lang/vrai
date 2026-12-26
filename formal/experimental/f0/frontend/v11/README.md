@@ -245,6 +245,14 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - `one_of`, `enabled`, `maps`, and actions that return through a `let`.
 - `Result`, with `let p = e?;` as a statement at the top of a function body.
   `?` anywhere else is refused.
+- The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,
+  `filter`) and `Result` (`is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`,
+  `and_then`), each as a match on the receiver. A callback is `fn(x) { .. }` or the
+  name of a function, and runs only for the payload it is about. The default of
+  `unwrap_or` has to be a value, a local or a field: the engine evaluates it only
+  if it is needed, no document says so, and only a default that can fault shows
+  the difference. [controls/library](controls/library/library.tsv) lists every
+  method of the library with whether it is read.
 - `Char`, and `String` as the list of its characters, with `len`, `is_empty`,
   `chars` and equality.
 - `f16`, `f32` and `f64` by IEEE 754, with literals, `+`, `-`, `*`, negation,
@@ -324,6 +332,7 @@ just prove BUILD OUT LEAN DUMP SPOCK       # all 294 identities, 8 jobs
 just prove-some BUILD OUT LEAN DUMP SPOCK fifo::three_messages lock_hs::two_procs
 just differential v11_coverage.tsv SPOCK   # ledger against the Rust engine
 just edges BUILD OUT LEAN DUMP SPOCK       # small models against the engine
+just -f controls/library/justfile controls BUILD OUT LEAN DUMP SPOCK   # the methods of the library
 just pins                                  # nothing pinned or frozen changed
 just p1 BUILD                              # the files a claim rests on, against p1.json
 just manifest OUT                          # hashes of a run
