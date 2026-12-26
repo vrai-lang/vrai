@@ -813,7 +813,7 @@ class Exercise:
         (job / "Deep.lean").write_text("""import Select
 open F0.V11.Fast in
 run_cmd do
-  for n in List.range' 33 (Select.replayable - 32) do
+  for n in List.range' 33 (Select.ceiling - 32) do
     let depth := Select.depthFor n (10 ^ 12)
     unless depth == 0 || (n + 1) / 2 ^ (depth - 1) - 1 > grain do
       throwError "{n} states do not fill {depth} levels"
@@ -861,59 +861,80 @@ run_cmd do
         assert asked["reason"] == UNTRIED, asked
 
     def cap(self) -> None:
-        """2,000 states are replayed and 2,001 are not, at each way in and whatever the user asks for."""
-        limit = "--experimental-source-limit"
-        for model, status in [("at_cap", "verified-full"), ("held_at_cap", "verified-full-constrained"),
-                              ("steady_at_cap", "verified-full"), ("mapped_at_cap", "verified-full")]:
-            for args in ((), (limit, "60000")):
-                assert self.run(CAPPED, model, status, *args)["engine"] == "finite"
-        for model in ("past_cap", "held_past_cap", "steady_past_cap", "mapped_past_cap"):
-            for args in ((), (limit, "2001"), (limit, "60000"), (limit, str(2 ** 32 - 1))):
-                # One attempt by induction is what is left, and it says why it has no proof.
-                assert self.run(CAPPED, model, "unverified", *args)["reason"].startswith("no symbolic certificate: "), (model, args)
-        nodes = self.exported(CAPPED, "at_cap", limit, "60000")["certificate"]["nodes"]
-        assert len(nodes) == 2000
-        assert self.exported(CAPPED, "past_cap", limit, "60000") == {"large": True}
-        # Past the binary, a request or a file can ask for any number of states.
-        graph = self.graph(CAPPED)
-        extra = json.loads(json.dumps(nodes[0]).replace("0", "2000"))
+        """10,000 states are replayed and 10,001 are not, at each way in, unless the user asks for more. Nobody gets more
+        than 100,000."""
+        limit, home, default, most = "--experimental-source-limit", self.home, 10_000, 100_000
+        text = (ROOT / CAPPED).read_text()
+        assert (text.count("const N = 2000;"), text.count("const N = 2001;")) == (2, 2)
+        self.place("cap.spock", text.replace("N = 2000;", f"N = {default};").replace("N = 2001;", f"N = {default + 1};"))
+        run = lambda *args: self.run("cap.spock", *args, cwd=home)  # noqa: E731
+        kinds = [("", "verified-full"), ("held_", "verified-full-constrained"), ("steady_", "verified-full"),
+                 ("mapped_", "verified-full")]
+        for kind, status in kinds:
+            assert run(f"{kind}at_cap", status)["engine"] == "finite"
+        for kind, _ in kinds:
+            for args in ((), (limit, str(default))):
+                # One attempt by induction is what is left. It says why it has no proof, and how to ask for a replay.
+                why = run(f"{kind}past_cap", "unverified", *args)["reason"]
+                assert why.startswith("no symbolic certificate: "), (kind, args, why)
+                assert why.endswith(f"more than {default} (--experimental-source-limit allows up to {most})"), why
+        # Whoever asks for one more gets it, and a lower limit is one as well.
+        assert run("past_cap", "verified-full", limit, str(default + 1))["engine"] == "finite"
+        why = run("at_cap", "unverified", limit, str(default - 1))["reason"]
+        assert why.startswith("no symbolic certificate: ") and f"more than {default - 1} " in why, why
+        for asked in ("0", str(most + 1), str(2 ** 32 - 1)):
+            refused = subprocess.run([self.binary, "check", "cap.spock", "--model", "at_cap",
+                                      "--experimental-source-certificate", limit, asked], cwd=home, capture_output=True)
+            assert refused.returncode == 2 and not refused.stdout and b"1..=100000" in refused.stderr, refused
+        found = self.exported("cap.spock", "at_cap", cwd=home)
+        nodes = found["certificate"]["nodes"]
+        assert len(nodes) == default
+        assert self.exported("cap.spock", "past_cap", cwd=home) == {"large": True}
+        # Past the binary, a request can hand over more states than it asks for. The set is dropped, and so it is if the
+        # request asks for a few.
+        graph = self.graph("cap.spock", home)
+        extra = json.loads(json.dumps(nodes[0]).replace("0", str(default)))
         assert extra not in nodes
-        for model in ("past_cap", "held_past_cap", "steady_past_cap", "mapped_past_cap"):
-            for engine in (None, dict(certificate=dict(nodes=[*nodes, extra]))):
-                asked = self.finite(dict(graph=graph, model=model, consent=True, limit=60000, engine=engine))
-                assert asked["reason"] == UNTRIED, (model, asked)
-        job, _ = self.job("at-cap", CAPPED, "at_cap")
+        for kind, _ in kinds:
+            asked = self.finite(dict(graph=graph, model=f"{kind}past_cap", consent=True, limit=1,
+                                     engine=dict(certificate=dict(nodes=[*nodes, extra], constrained=kind == "held_"))))
+            assert asked["reason"] == UNTRIED, (kind, asked)
+        # Without the set, Lean would search, and the 4,200 states that a job here asks for are too few.
+        job, _ = self.job("at-cap", "cap.spock", "at_cap", home, engine=found)
         cert = json.loads((job / "cert.json").read_text())
         zero = json.dumps(next(s for s in cert["states"] if s["a"] == [0, 0]))
-        states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(2001)]
-        assert len(cert["states"]) == 2000 and all(s in states for s in cert["states"])
-        for model, count, status in [("at_cap", 2000, "verified-full"), ("past_cap", 2001, "unverified"),
-                                     ("held_at_cap", 2000, "verified-full-constrained"),
-                                     ("held_past_cap", 2001, "unverified"),
-                                     ("steady_at_cap", 2000, "verified-full"),
-                                     ("steady_past_cap", 2001, "unverified"),
-                                     ("mapped_at_cap", 2000, "verified-full"),
-                                     ("mapped_past_cap", 2001, "unverified")]:
-            file = self.home / f"cap-{model}.json"
-            file.write_text(json.dumps(dict(cert, model=model, states=states[:count])))
-            result = self.run(CAPPED, model, status, HINT, str(file), limit, "60000")
-            assert status != "unverified" or result["reason"] == "hint rejected: too many states", result
-        # A certificate of a failing step or request is no closure, but one from outside has the same limit.
-        for model, failure in [("steady_past_cap", dict(step=["false", 0])), ("mapped_past_cap", dict(refinement=["step", 4, 0]))]:
-            file = self.home / f"cap-failing-{model}.json"
-            file.write_text(json.dumps(dict(failure, policy=cert["policy"], model=model, states=states)))
-            result = self.run(CAPPED, model, "unverified", HINT, str(file))
-            assert result["reason"] == "hint rejected: too many states", result
-        # The last gate, which every closure passes on its way to the kernel.
-        job, _ = self.job("over-cap", CAPPED, "past_cap", propose=False)
-        shutil.copyfile(self.home / "cap-past_cap.json", job / "over.json")
-        (job / "Over.lean").write_text("""import Select
+        states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(most + 1)]
+        assert len(cert["states"]) == default
+        assert {json.dumps(s) for s in cert["states"]} == {json.dumps(s) for s in states[:default]}
+
+        def hinted(model: str, data: dict, status: str, *args: str) -> dict:
+            file = home / f"cap-{model}.json"
+            file.write_text(json.dumps(dict(data, model=model)))
+            return run(model, status, HINT, str(file), *args)
+        # A certificate from outside has the same limits, also one of a failing step or request, which is no closure.
+        hinted("at_cap", dict(cert, states=states[:default]), "verified-full", limit, "1")
+        for model, failure in [("past_cap", {}), ("held_past_cap", {}), ("steady_past_cap", dict(step=["false", 0])),
+                               ("mapped_past_cap", dict(refinement=["step", 4, 0]))]:
+            data = dict(failure, policy=cert["policy"]) if failure else cert
+            for count, args in [(default + 1, ()), (most + 1, (limit, str(most)))]:
+                found = hinted(model, dict(data, states=states[:count]), "unverified", *args)
+                # A model past the default also gets the advice.
+                assert found["reason"].split("; ")[0] == "hint rejected: too many states", (model, count, found)
+        # The last gate, which every closure passes on its way to the kernel. The job asks for 4,200 states, and then for
+        # more than there may be.
+        job, _ = self.job("over-cap", "cap.spock", "past_cap", home, propose=False)
+        for name, count, asked in [("Over", default + 1, None), ("Beyond", most + 1, 2 ** 32)]:
+            (job / "over.json").write_text(json.dumps(dict(cert, model="past_cap", states=states[:count])))
+            if asked:
+                (job / "limit").write_text(str(asked))
+            (job / f"{name}.lean").write_text("""import Select
 run_cmd do
   let c ← F0.V11.certificate "over.json"
-  unless c.states.length == 2001 do throwError "length"
-""" + CERTIFY + "0\n")
-        self.rejected("closure over the cap", "Over failed", check.compile_module, self.lean, self.lib, job, "Over")
-        assert (job / "refusal").read_text() == "limit: state count" and not (job / "cert.json").exists()
+  unless c.states.length == COUNT do throwError "length"
+""".replace("COUNT", str(count)) + CERTIFY + "0\n")
+            self.rejected(f"closure of {count} states", f"{name} failed", check.compile_module, self.lean, self.lib, job, name)
+            assert (job / "refusal").read_text() == "limit: state count" and not (job / "cert.json").exists()
+            (job / "refusal").unlink()
 
     def limits(self) -> None:
         """A run that reaches its limit of time or memory proves nothing, wherever it is, and leaves no process and no
@@ -2976,8 +2997,8 @@ theorem verified""").encode()
         sent = self.sent(BAKERY, "two_procs")
         assert sent["engine"] == PAST and "symbolic" not in sent, sorted(sent)
         assert run(BAKERY, "two_procs", "verified-full") == full
-        # 3,864 states within a constraint.
-        assert run(FIFO, "three_messages", "verified-full-constrained") == dict(
+        # 3,864 states within a constraint. Under this limit only the proof by induction is left.
+        assert run(FIFO, "three_messages", "verified-full-constrained", "--experimental-source-limit", "2000") == dict(
             full, status="verified-full-constrained", scope=dict(omitted=[], constraints=[["constraints", 4]], pending=[]))
         # 70,001 states. The invariants alone are not inductive. With the author's own `inductive` they are.
         ledger = self.mutate("seventy.spock", STOCK, SEVENTY)
