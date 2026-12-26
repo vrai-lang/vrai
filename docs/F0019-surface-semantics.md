@@ -633,6 +633,14 @@ bound. In `Some({read(n)? -> value(n)})`, a missing key returns `None`
 without evaluating `value(n)`. A `?` in a later element still gives
 no verdict.
 
+A chain of right operands under `&&`, `||` and `==>` can end in `?`.
+In `a && (b || read()?)`, the reader checks `a` first. A false `a`
+produces a successful false result without evaluating `b`. A true `b`
+produces a successful true result without calling `read`. Only the
+remaining path can propagate a missing value or error from `read`.
+Implication skips its right operand with a true result when its
+antecedent is false. This rule handles one `?` in the expression.
+
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
 fixed widths must preserve the numeric value or fault. Bitwise operations
