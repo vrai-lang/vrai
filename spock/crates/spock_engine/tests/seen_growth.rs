@@ -47,3 +47,42 @@ fn p1t_seen_set_grows_mid_state_1w_and_12w() {
         assert_eq!(rep.depth, 3, "fan ({workers}w)");
     }
 }
+
+#[test]
+fn a_late_parent_in_a_wide_level_keeps_its_trace_and_counts() {
+    use spock_engine::{Backend, Value, check_on};
+
+    // The first expansion is inline. The next one can switch arenas, and
+    // parallel workers can discover its children out of parent order.
+    let program = common::load(
+        r#"
+        struct State { phase: Int, n: Int }
+        impl State {
+            action init() -> State { State { phase: 0, n: 0 } }
+            action next(self) -> State {
+                if self.phase == 0 {
+                    any n in 0..512 { State { phase: 1, n } }
+                } else {
+                    State { ..self, phase: self.phase + 1 }
+                }
+            }
+            fn valid(self) -> Bool { self.phase < 3 || self.n != 399 }
+        }
+        model m { init = State::init; next = State::next; invariants = [State::valid]; }
+        "#,
+        "m",
+    );
+    for backend in [Backend::Vm, Backend::MachineCode] {
+        for workers in [1, 4] {
+            let options = Options { workers, ..Options::exact() };
+            let report = check_on(&program, &options, backend);
+            assert!(matches!(report.outcome, Outcome::InvariantViolated { .. }));
+            assert_eq!((report.distinct, report.generated, report.depth), (1425, 1425, 4));
+            let trace = report.outcome.trace();
+            assert_eq!(trace.len(), 4);
+            for (phase, step) in trace.iter().enumerate().skip(1) {
+                assert_eq!(step.fields, [Value::Int(phase as i64), Value::Int(399)]);
+            }
+        }
+    }
+}

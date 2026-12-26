@@ -1,0 +1,4 @@
+// The caller makes copies for both an integer and a Boolean.
+fn select<T>(test: Bool, yes: T, no: T) -> T {
+    if test { yes } else { no }
+}

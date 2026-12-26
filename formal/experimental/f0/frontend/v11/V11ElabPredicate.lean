@@ -1,4 +1,5 @@
 import V11Specialize
+import V11Temporal
 
 /-!
 # Predicates of formulas as functions
@@ -13,14 +14,11 @@ closure is, as `lift_fn` of the Rust lowering does:
   reader refuses a `let` that does not, and nothing here decides that;
 - the body is unchanged, so what faults in it still does.
 
-No verdict uses this file. It is for a reader of formulas.
+The temporal readers use the same stateParam to bind the states directly.
 -/
 
 namespace F0.V11
 open Surface
-
-/-- The parameter that a pattern reads. No source can write this name. -/
-def stateName (i : Nat) (at_ : Span) : Ident := ⟨"state?" ++ toString i, at_⟩
 
 structure Predicate where
   states : List Param
@@ -32,11 +30,10 @@ structure Predicate where
   span : Span
 
 /-- Parameter `i` of a closure. One without a type has that of the state. -/
-def stateOf (state : TypeExpr) (i : Nat) : ClosureParam → Param × List Stmt
-  | .mk (.mk (.path ⟨[x], _⟩) _) t a => (.mk x (t.getD state) a, [])
-  | .mk p t a =>
-    let x := stateName i a
-    (.mk x (t.getD state) a, [.let_ p none (.mk (.path ⟨[x], a⟩) a) a])
+def stateOf (state : TypeExpr) (i : Nat) (p : ClosureParam) : Param × List Stmt :=
+  let .mk _ _ a := p
+  let (x, t, lets) := stateParam i p
+  (.mk x (t.getD state) a, lets)
 
 def statesOf (state : TypeExpr) : Nat → List ClosureParam → List (Param × List Stmt)
   | _, [] => []

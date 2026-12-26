@@ -50,7 +50,9 @@ use crate::{
         decode_fields, decode_overflowing, decode_state,
     },
     rt::{Error, ErrorKind, Heap},
-    seen::{EntryHash, Inserted, PackedSeen, PlainSeen, Seen, SeenSet, StateId},
+    seen::{
+        EntryHash, Inserted, PackedSeen, PlainSeen, Seen, SeenSet, StateId, frontier::Frontier,
+    },
     split::Splitter,
     store::{FIRST_LOG2, Store},
     symmetry::{Renamer, Symmetry},
@@ -97,7 +99,7 @@ enum Problem {
 struct Level {
     /// The frontier's place in [`Search::frontiers`].
     index: usize,
-    frontier: Arc<[StateId]>,
+    frontier: Frontier,
     /// Each arena's length when the level began: states past it are new in this level.
     watermarks: Vec<usize>,
     claim: AtomicUsize,
@@ -1683,8 +1685,7 @@ fn seed_here<R: Send>(
             if let Some((outcome, depth)) = search.initial(Mode::Check) {
                 return Some(report(search.distinct, search.generated, depth, outcome));
             }
-            let init_ids = search.frontiers.first().map(|f| f.as_ref()).unwrap_or(&[]);
-            if init_ids.is_empty() {
+            if search.frontiers.first().is_none_or(Frontier::is_empty) {
                 return Some(report(0, search.generated, 0, Outcome::Ok));
             }
             None
@@ -1693,14 +1694,14 @@ fn seed_here<R: Send>(
         shared.start.wait();
         match res {
             Ok(None) => {
-                let init_ids = search.frontiers.first().map(|f| f.as_ref()).unwrap_or(&[]);
+                let init_ids = search.frontiers[0].ids();
                 let raw = RawSeed {
                     program,
                     layout: &compiled.code.layout,
                     store: &store,
                     seen: &seen,
                     vars,
-                    init_ids,
+                    init_ids: &init_ids,
                     consts: &consts,
                     init_generated: search.generated,
                     workers,
@@ -2156,7 +2157,7 @@ fn run(
                     && std::env::var_os("VRAI_CAPTURE_NO_COVER").is_none()
                 {
                     for level in &search.frontiers {
-                        for &id in level.iter() {
+                        for id in level.iter() {
                             let state = Value::Struct(program.state, search.values(id).fields);
                             if let Ok(row) = serde_json::to_string(&state) {
                                 eprintln!("#273 row {row}");
@@ -2179,7 +2180,7 @@ fn run(
                         .frontiers
                         .iter()
                         .flat_map(|level| level.iter())
-                        .map(|id| Value::Struct(program.state, search.values(*id).fields))
+                        .map(|id| Value::Struct(program.state, search.values(id).fields))
                         .collect();
                     if nodes.len() == search.distinct
                         && let Ok(mut found) = found.lock()
@@ -2269,7 +2270,7 @@ struct Search<'a, 'm> {
     /// itself (see [`threads`]). `None` when the workers have threads of their own.
     crew: Option<Worker<'a, 'm>>,
     /// Every level's states, in TLC's order.
-    frontiers: Vec<Arc<[StateId]>>,
+    frontiers: Vec<Frontier>,
     /// The in-model steps, when recorded for the temporal checks.
     steps: Vec<(StateId, StateId)>,
     distinct: usize,
@@ -2383,7 +2384,7 @@ impl<'a> Search<'a, '_> {
         // after all initial states or a whole level. A partial level would
         // invalidate coverage depths and make witnesses depend on scheduling.
         self.distinct = new.len();
-        self.frontiers.push(new.into_iter().map(|(_, id)| id).collect());
+        self.frontiers.push(Frontier::list(new.into_iter().map(|(_, id)| id).collect()));
         if let Some(max) = self.options.max_distinct
             && self.distinct as u64 > max
         {
@@ -2616,9 +2617,9 @@ impl<'a> Search<'a, '_> {
             for f in &found {
                 self.steps.extend_from_slice(&f.steps);
             }
-            let next_frontier: Arc<[StateId]> = if found.len() == 1 && !shared.compiled.keyed() {
+            let next_frontier = if found.len() == 1 && !shared.compiled.keyed() {
                 // Single worker without symmetry inserts new states in strictly increasing mark order.
-                std::mem::take(&mut found[0].new).into()
+                Frontier::ordered(std::mem::take(&mut found[0].new))
             } else {
                 let total_new: usize = found.iter().map(|f| f.new.len()).sum();
                 let mut new: Vec<(u64, StateId)> = Vec::with_capacity(total_new);
@@ -2628,7 +2629,7 @@ impl<'a> Search<'a, '_> {
                     }
                 }
                 new.sort_unstable();
-                new.into_iter().map(|(_, id)| id).collect()
+                Frontier::ordered(new.into_iter().map(|(_, id)| id).collect())
             };
             let level_gen: u64 = found.iter().map(|f| f.generated).sum();
             prev_generated = level_gen;
@@ -2678,7 +2679,7 @@ impl<'a> Search<'a, '_> {
     /// it was found at in the level, and checks it in place of the state first stored, whose
     /// result is dropped (RFD0007). `frontier` is the level's, whose states are the parents;
     /// without one, the states are initial.
-    fn keep(&mut self, found: &mut [Found], frontier: Option<&[StateId]>) {
+    fn keep(&mut self, found: &mut [Found], frontier: Option<&Frontier>) {
         let shared = self.shared;
         let seen = shared.seen;
         let mut kept: Vec<(StateId, u64, Vec<Word>)> = found
@@ -2700,7 +2701,7 @@ impl<'a> Search<'a, '_> {
             // SAFETY: the id came from this set, and the workers wait at the start barrier.
             unsafe { keyed.replace(id, as_u32(&state)) };
             let parent = frontier.map(|frontier| {
-                let id = frontier[(pos >> SUCC_BITS) as usize];
+                let id = frontier.at((pos >> SUCC_BITS) as usize);
                 // SAFETY: frontier ids came from this set.
                 as_words(&unsafe { seen.state(id) })[..vars].to_vec()
             });
@@ -2729,7 +2730,7 @@ impl<'a> Search<'a, '_> {
         cert: Option<(&properties::CertPlan, &mut Option<CertificateResult>)>,
         witnesses: &mut Vec<Witness>,
     ) -> (Outcome, Vec<String>) {
-        let ids: Arc<[StateId]> = self.frontiers.iter().flat_map(|f| f.iter().copied()).collect();
+        let ids: Arc<[StateId]> = self.frontiers.iter().flat_map(Frontier::iter).collect();
         if ids.is_empty() {
             return (Outcome::Ok, Vec::new());
         }
@@ -3213,7 +3214,7 @@ impl<'a> Search<'a, '_> {
             at -= self.frontiers[level].len();
             level += 1;
         }
-        let id = self.frontiers[level][at];
+        let id = self.frontiers[level].at(at);
         self.trace(level, id)
     }
 
@@ -3276,7 +3277,7 @@ impl<'a> Search<'a, '_> {
         for level in 0..self.frontiers.len() {
             let mut first_at_depth = true;
             let frontier = self.frontiers[level].clone();
-            for (index, &id) in frontier.iter().enumerate() {
+            for (index, id) in frontier.iter().enumerate() {
                 if index.is_multiple_of(4096) && !shared.check_memory(0) {
                     return Err(crate::memory::OUT_OF_MEMORY.to_string());
                 }
@@ -3395,7 +3396,7 @@ impl<'a> Search<'a, '_> {
             found.retain(|f| wanted.contains(&f.0) || parent_of(f) <= last);
         }
         for (action, level, pos) in found {
-            let parent = self.frontiers[level][(pos >> SUCC_BITS) as usize];
+            let parent = self.frontiers[level].at((pos >> SUCC_BITS) as usize);
             let k = pos & SUCC_MASK;
             let succ = self.successor(parent, k)?;
             first.insert(action, (level, parent, k, succ));
@@ -3410,7 +3411,7 @@ impl<'a> Search<'a, '_> {
                 break;
             }
             let frontier = self.frontiers[level].clone();
-            for &parent in frontier.iter() {
+            for parent in frontier.iter() {
                 // SAFETY: every id here came from this set.
                 let cur = as_words(&unsafe { shared.seen.state(parent) })[..compiled.vars].to_vec();
                 let mut hits: Vec<(u32, u64, Vec<Word>)> = Vec::new();
@@ -3620,13 +3621,13 @@ impl<'a> Search<'a, '_> {
     }
 
     /// Looks for the targets among the states of level `level`, `ids`. Whether all are found.
-    fn look(&mut self, level: usize, ids: &[StateId]) -> Result<bool, String> {
+    fn look(&mut self, level: usize, ids: &Frontier) -> Result<bool, String> {
         let mut t = self.targets.take().expect("targets to look for");
         let shared = self.shared;
         let vars = shared.compiled.vars;
         let reach = t.reach;
         let mut result = Ok(());
-        'ids: for &id in ids {
+        'ids: for id in ids.iter() {
             if t.left == 0 {
                 break;
             }
@@ -3669,7 +3670,7 @@ impl<'a> Search<'a, '_> {
         // Keep all behaviors matching the prefix. Ordinary replay needs one
         // surviving behavior, a whole-action refusal must hold on all of them.
         let mut cur: Vec<Vec<Word>> = Vec::new();
-        for &init in self.frontiers[0].clone().iter() {
+        for init in self.frontiers[0].clone().iter() {
             // SAFETY: every id here came from this set. A packed set unpacks it.
             let got = unsafe { shared.seen.state(init) };
             cur.push(as_words(&got)[..vars].to_vec());
@@ -3785,7 +3786,7 @@ impl<'a> Search<'a, '_> {
         let vars = compiled.vars;
         let mut best: Vec<Vec<Word>> = Vec::new();
         let mut stuck = Refused::NoInitialState;
-        for &init in self.frontiers[0].clone().iter() {
+        for init in self.frontiers[0].clone().iter() {
             // SAFETY: every id here came from this set. A packed set unpacks it.
             let got = unsafe { shared.seen.state(init) };
             let mut cur = as_words(&got)[..vars].to_vec();
@@ -3886,7 +3887,7 @@ impl<'a> Search<'a, '_> {
         if inits.is_empty() {
             return refuse(Refused::NoInitialState);
         }
-        let init = inits[rng.below(inits.len())];
+        let init = inits.at(rng.below(inits.len()));
         let mut trace = vec![self.values(init)];
         let mut ambiguous = Vec::new();
         let mut stopped = Stopped::Limit;
@@ -4256,12 +4257,12 @@ impl<'a> Search<'a, '_> {
     /// match by the reached successor state instead of by successor index.
     fn step_at(
         &mut self,
-        frontier: &[StateId],
+        frontier: &Frontier,
         pos: u64,
         words: Option<&[Word]>,
         fields: Vec<Value>,
     ) -> State {
-        let parent = frontier[(pos >> SUCC_BITS) as usize];
+        let parent = frontier.at((pos >> SUCC_BITS) as usize);
         if self.shared.compiled.por_candidates.is_empty() {
             self.step_of(parent, pos & SUCC_MASK, fields)
         } else if let Some(target) = words {
@@ -4292,7 +4293,7 @@ impl<'a> Search<'a, '_> {
             let words = &as_words(&got)[..self.shared.compiled.vars];
             let fields = self.fields(words);
             trace.push(self.step_at(&frontier, mark, Some(words), fields));
-            id = frontier[(mark >> SUCC_BITS) as usize];
+            id = frontier.at((mark >> SUCC_BITS) as usize);
             level -= 1;
         }
         trace.push(self.values(id));
@@ -4323,7 +4324,7 @@ impl<'a> Search<'a, '_> {
             level.counts[..parent].iter().map(|c| c.load(Ordering::Relaxed)).sum()
         };
         let depth = self.frontiers.len() - 1;
-        let parent_of = |pos: u64| level.frontier[(pos >> SUCC_BITS) as usize];
+        let parent_of = |pos: u64| level.frontier.at((pos >> SUCC_BITS) as usize);
         // An invariant of a new state comes first if it was found before the event, or by the
         // same successor: TLC checks invariants before implied actions.
         if let Some((mark, id, result)) = violation
@@ -4838,7 +4839,7 @@ impl<'s> Look<'_, '_, '_, 's> {
                 Inserted::New(id) => {
                     found.new.push(id);
                     if shared.record {
-                        found.steps.push((level.frontier[p], id));
+                        found.steps.push((level.frontier.at(p), id));
                     }
                     let checked = violated(checks, heap, compiled, succ, Some(cur), get_changed());
                     if !matches!(checked, Ok(None)) {
@@ -4860,7 +4861,7 @@ impl<'s> Look<'_, '_, '_, 's> {
                         found.kept.push((id, pos, succ.to_vec()));
                     }
                     if shared.record {
-                        found.steps.push((level.frontier[p], id));
+                        found.steps.push((level.frontier.at(p), id));
                     }
                 }
             }
@@ -4919,7 +4920,7 @@ fn expand_level<'s>(
                 return;
             }
             // SAFETY: frontier ids came from this set.
-            let id = level.frontier[p];
+            let id = level.frontier.at(p);
             // SAFETY: a Word is a u64, two u32s; frontier ids came from this set.
             let cur: &[Word] = unsafe {
                 let buf = std::slice::from_raw_parts_mut(

@@ -22,18 +22,28 @@ open SourceSem (Res Gap)
 /-- Something came of it: a state, a fault or a gap. The only other run is one that is disabled. -/
 def Progress (r : Run) : Prop := r ≠ .done [] false
 
-/-- The action cannot be disabled, whatever its locals are. It may fault. Nothing with a guard, a partial
-match or a choice from a set passes. -/
-def total (p : Prog) : Nat → Act → Bool
-  | 0, _ => false
-  | n + 1, a => match a with
+/-- Named domains and constant sets compile to lists. A nonconstant set literal
+evaluates its elements and then removes duplicates. -/
+def populated : Core → Bool
+  | .lit (.list (_ :: _)) | .op .toSet [.list (_ :: _)] => true
+  | _ => false
+
+/-- The action cannot be disabled, whatever its locals are. It may fault.
+Only the client continuation gains choices. When it calls another operation,
+retain the old check inside the callee, whose choices are not client binders. -/
+def totalIn (p : Prog) : Nat → Bool → Act → Bool
+  | 0, _, _ => false
+  | n + 1, client, a => match a with
     | .ret _ | .unused => true
-    | .require .. | .any .. => false
-    | .let_ _ a => total p n a
-    | .ite _ a b | .bind a b => total p n a && total p n b
-    | .arms as => !as.isEmpty && as.all (total p n)
-    | .call f _ => (nth p.acts f).all (total p n)
-    | .match_ part _ arms => !part && arms.all fun (_, _, b) => total p n b
+    | .require .. => false
+    | .any d a => client && populated d && totalIn p n client a
+    | .let_ _ a => totalIn p n client a
+    | .ite _ a b | .bind a b => totalIn p n client a && totalIn p n client b
+    | .arms as => !as.isEmpty && as.all (totalIn p n client)
+    | .call f _ => (nth p.acts f).all (totalIn p n false)
+    | .match_ part _ arms => !part && arms.all fun (_, _, b) => totalIn p n client b
+
+def total (p : Prog) (n : Nat) : Act → Bool := totalIn p n true
 
 /-- May the action run one of the operations `ops`? -/
 def operates (p : Prog) (ops : List Nat) : Nat → Act → Bool
@@ -132,28 +142,60 @@ theorem select_arm {β} {ev : List V → Core → Res V} {v env} : ∀ {arms : L
           | (cases h; exact ⟨p, _, List.mem_cons_self⟩)
           | exact later h
 
-/-- **A total action is never disabled**, at any fuel and with any locals. -/
-theorem total_progress {p : Prog} : ∀ {n a}, total p n a = true → ∀ k env, Progress (run p k env a)
-  | 0, _, h, _, _ => by cases h
-  | _ + 1, _, _, 0, _ => progress_gap
-  | n + 1, a, h, k + 1, env => by
-    have ih : ∀ {b}, total p n b = true → ∀ env, Progress ((interp p k).rn env b) :=
-      fun h env => total_progress h k env
+theorem populated_eval {p : Prog} {k env d} (h : populated d = true) {vs}
+    (e : elements ((interp p k).ev env d) = .ok vs) : vs ≠ [] := by
+  unfold populated at h
+  split at h
+  · cases k with
+    | zero => cases e
+    | succ k => cases e; simp
+  · cases k with
+    | zero => cases e
+    | succ k =>
+      cases k with
+      | zero => cases e
+      | succ k =>
+        rename_i x xs
+        change elements ((evals (evalStep p (interp p k) env) [.list (x :: xs)]).bind (apply .toSet)) =
+          .ok vs at e
+        simp only [evals, evalStep] at e
+        cases hx : (interp p k).ev env x <;> rw [hx] at e <;> try cases e
+        cases ht : evals ((interp p k).ev env) xs <;> rw [ht] at e <;> try cases e
+        exact List.ne_nil_of_mem (mem_toSet.mpr List.mem_cons_self)
+  · contradiction
+
+theorem totalIn_progress {p : Prog} : ∀ {n client a}, totalIn p n client a = true →
+    ∀ k env, Progress (run p k env a)
+  | 0, _, _, h, _, _ => by cases h
+  | _ + 1, _, _, _, 0, _ => progress_gap
+  | n + 1, _, a, h, k + 1, env => by
+    have ih : ∀ {client b}, totalIn p n client b = true → ∀ env, Progress ((interp p k).rn env b) :=
+      fun h env => totalIn_progress h k env
     change Progress (runStep p (interp p k) env a)
     cases a with
     | ret e => exact progress_after fun _ => progress_some
     | unused => exact progress_gap
     | require => cases h
-    | any => cases h
+    | any d a =>
+      simp only [totalIn, Bool.and_eq_true] at h
+      change Progress (Run.after (elements ((interp p k).ev env d)) _)
+      cases e : elements ((interp p k).ev env d) with
+      | fault => exact progress_fault
+      | gap => exact progress_gap
+      | ok vs =>
+        cases vs with
+        | nil => exact absurd rfl (populated_eval h.1.2 e)
+        | cons v vs =>
+          exact progress_runs (f := fun v => (interp p k).rn (v :: env) a) (xs := vs) (ih h.2 (v :: env))
     | let_ e a => exact progress_after fun _ => ih h _
     | ite c a b =>
-      simp only [total, Bool.and_eq_true] at h
+      simp only [totalIn, Bool.and_eq_true] at h
       exact progress_onBool (yes := fun _ => _) (no := fun _ => _) (ih h.1 env) (ih h.2 env)
     | bind a b =>
-      simp only [total, Bool.and_eq_true] at h
+      simp only [totalIn, Bool.and_eq_true] at h
       exact progress_bind (ih h.1 _) fun _ => ih h.2 _
     | arms as =>
-      simp only [total, Bool.and_eq_true] at h
+      simp only [totalIn, Bool.and_eq_true] at h
       cases as with
       | nil => cases h.1
       | cons a as => exact progress_runs (ih (List.all_eq_true.mp h.2 a List.mem_cons_self) _)
@@ -161,11 +203,11 @@ theorem total_progress {p : Prog} : ∀ {n a}, total p n a = true → ∀ k env,
       refine progress_after fun vs => ?_
       split
       · rename_i b e
-        simp only [total, e, Option.all_some] at h
+        simp only [totalIn, e, Option.all_some] at h
         exact ih h _
       · exact progress_gap
     | match_ part e arms =>
-      simp only [total, Bool.and_eq_true, Bool.not_eq_true'] at h
+      simp only [totalIn, Bool.and_eq_true, Bool.not_eq_true'] at h
       refine progress_after fun v => ?_
       cases s : select (interp p k).ev v env arms with
       | fault => exact progress_fault
@@ -178,6 +220,10 @@ theorem total_progress {p : Prog} : ∀ {n a}, total p n a = true → ∀ k env,
           obtain ⟨env', b⟩ := r
           obtain ⟨q, g, m⟩ := select_arm s
           exact ih (List.all_eq_true.mp h.2 _ m) _
+
+/-- **A total action is never disabled**, at any fuel and with any locals. -/
+theorem total_progress {p : Prog} : ∀ {n a}, total p n a = true → ∀ k env, Progress (run p k env a) :=
+  fun h => totalIn_progress h
 
 /-! ## What follows an operation -/
 
@@ -414,6 +460,6 @@ theorem pair_bind {p : Prog} {k env t h r b} :
 /-- Something that is no pair is a gap there, never a step that is disabled. -/
 theorem pair_total {p : Prog} {b n} (h : total p n b = true) :
     total p (n + 1) (.match_ false (.var 0) [(.con 0 [.bind, .bind], none, b)]) = true := by
-  simp [total, h]
+  simp [total, totalIn, show totalIn p n true b = true from h]
 
 end F0.V11.Handle

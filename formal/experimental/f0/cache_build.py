@@ -132,7 +132,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                                    "FairRefineStatementV11 BehaviorStatementV11 PlacedBehaviorStatementV11 "
                                    "OrbitStatementV11 RankingStatementV11 PastStatementV11 BranchStatementV11 "
                                    "ProgressStatementV11 "
-                                   "ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11"),
+                                   "ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
     ),
     "v11-cert": (
         ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
@@ -152,7 +152,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
         ("frontend/v11_sym/synthesis", "Probe"),
         ("frontend/v11_sym/auto", "Request"),
-        ("frontend/cli", "Report SymReport KeyRequest KeyEvidence Select Release"),
+        ("frontend/cli", "Report SymReport KeyRequest KeyEvidence Select Release FairPieces"),
     ),
 }
 

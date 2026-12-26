@@ -275,7 +275,8 @@ def attempts_of(key: Key, run: dict, assisted: bool, corpus: dict) -> list[dict]
         if log:
             row |= {name: str(log[name]) for name in ("route", "status", "statement", "reason")}
             row |= {f"{name}_cpu_s": str(log[name]["cpu_s"]) for name in ("proposal", "replay", "audit")}
-            row["engine"] = {"symbolic": "induction", "proposed": "induction", "assumptions": "-", "-": "-"}.get(log["route"], "finite")
+            row["engine"] = {"symbolic": "induction", "proposed": "induction", "progress": "induction",
+                             "assumptions": "-", "-": "-"}.get(log["route"], "finite")
         if at == len(logged):
             row |= {name: said[name] for name in ("status", "reason", "omitted", "constraints", "pending")}
             row |= dict(engine=said["engine"] if said["engine"] != "-" else row["engine"],

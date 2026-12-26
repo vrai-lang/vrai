@@ -1,6 +1,7 @@
 import V11Fast
 import V11FastC
 import V11Cert
+import V11Load
 
 /-!
 # Sliced proofs
@@ -53,6 +54,8 @@ structure Kind where
   sound : Name
   /-- What precedes the table itself in the arguments of all of these. -/
   context : List Expr
+  /-- Maximum states in one reduction, independent of how the files are partitioned. -/
+  batch : Nat := grain
 
 def states : Kind where
   space := `F0.V11.Fast
@@ -86,7 +89,7 @@ def Kind.table (k : Kind) (path : String) : CommandElabM Unit := do
     | .node l v r => do pure (node (← whole l) ((← parts v).map (·.2)) (← whole r))
   let rec go (at_ : String) (t : Tree) : CommandElabM Unit := do
     let value ← match t with
-      | .node l v r => if t.count ≤ grain then whole t else do
+      | .node l v r => if t.count ≤ k.batch then whole t else do
         go (at_ ++ "0") l
         go (at_ ++ "1") r
         for kind in k.names, (type, value) in ← parts v do define kind at_ type value
@@ -98,6 +101,13 @@ def Kind.table (k : Kind) (path : String) : CommandElabM Unit := do
 
 /-- `table "cert.json"` defines `t_`, the whole tree, over pieces of at most `grain` states. -/
 elab "table " path:str : command => states.table path.getString
+
+/-- Constrained steps can check the full invariant on each excluded successor.
+Keep those reductions in separate declarations so the kernel can release its
+cache between states. The same tree and file boundaries still apply. -/
+def perState : Kind := { bounded with batch := 0 }
+
+elab "tablec " path:str : command => perState.table path.getString
 
 /-- Hints for one slice: a list of slots for each state in order, and then, for every slice
 but the last, the slots of the state that separates it from the next. -/
@@ -133,20 +143,197 @@ private def isTrue (e : Expr) : Expr := mkApp3 (mkConst ``Eq [1]) (mkConst ``Boo
 private def reduces (e : Expr) : Expr :=
   mkApp2 (mkConst ``id [0]) (isTrue e) (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true))
 
-def Kind.slice (k : Kind) (path at_ : String) : CommandElabM Unit := do
+/-! A single transition may itself enumerate a large domain. Split runs before
+checking the constraints on their targets. All results below are suggestions:
+the kernel checks the entire transition against the original program. -/
+
+namespace Branch
+
+open SourceSem (isGap firstIndex)
+
+/-- One unevaluated branch, with exactly the environment and fuel of
+the interpreter at the choice. -/
+structure Action where
+  fuel : Nat
+  env : List V
+  body : Act
+  deriving ToExpr
+
+def execute (p : Prog) (x : Action) := F0.V11.run p x.fuel x.env x.body
+
+/-- Only for a nonempty transition. A possibly deadlocked state takes the
+ordinary step check, including its terminal predicate. -/
+def check (c : Context) (all : Tree) (v : V) (ns : List Nat) (ws : List V) : Bool :=
+  let ps := c.base.slots v
+  admitted c none v && (!ws.isEmpty && ((ps.find? isGap).isNone &&
+    ((firstIndex (· == .verdict .faults) 0 ps).isNone &&
+    ((firstIndex (· == .verdict .fails) 0 ps).isNone && FastC.lands c all (some v) ws ns))))
+
+def next (p : Program) (v : V) : Action := ⟨budget, [], .call p.next [.lit v]⟩
+
+theorem checked {c : Context} {all v ns ws}
+    (t : execute c.base.prog (next c.base v) = .done ws false)
+    (h : check c all v ns ws = true) : FastC.Stepped c all v := by
+  simp only [check, Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none] at h
+  obtain ⟨a, ne, gaps, faults, fails, targets⟩ := h
+  refine ⟨admitted_iff.mp a, ws, ?_, FastC.lands_all targets⟩
+  change c.base.transition v = .done ws false at t
+  unfold Program.look
+  rw [t]
+  simp only [gaps, faults, fails, ne, Bool.and_false, Bool.not_false]
+  cases c.base.terminal <;> rfl
+
+/-- Follow the deterministic prefix, stopping before running a choice. -/
+def fork (p : Prog) : Nat → List V → Act → Option (List Action)
+  | 0, _, _ => none
+  | n + 1, env, a =>
+    let I := interp p n
+    match a with
+    | .call f args => match evals (I.ev env) args, nth p.acts f with
+      | .ok vs, some b => fork p n (frame vs []) b
+      | _, _ => none
+    | .let_ e b => match I.ev env e with
+      | .ok v => fork p n (v :: env) b
+      | _ => none
+    | .require e b => match I.ev env e with
+      | .ok (.bool true) => fork p n env b
+      | _ => none
+    | .arms as => some (as.map fun b => ⟨n, env, b⟩)
+    | .any d b => match elements (I.ev env d) with
+      | .ok xs => some (xs.map fun x => ⟨n, x :: env, b⟩)
+      | _ => none
+    | _ => none
+
+theorem mapped {α} (p : Prog) (f : α → Action) (xs : List α) :
+    runs (fun x => execute p (f x)) xs = runs (execute p) (xs.map f) := by
+  induction xs <;> simp_all [runs]
+
+theorem fork_run {p xs} : ∀ {n env a}, fork p n env a = some xs →
+    F0.V11.run p n env a = runs (execute p) xs
+  | 0, _, _, h => by cases h
+  | n + 1, env, a, h => by
+    simp only [fork] at h
+    split at h
+    · split at h <;> try contradiction
+      rename_i e f
+      rw [← fork_run h]
+      simp only [F0.V11.run, interp, runStep, rnCall, e, Run.after, f]
+    · split at h <;> try contradiction
+      rename_i e
+      rw [← fork_run h]
+      simp only [F0.V11.run, interp, runStep, e, Run.after]
+    · split at h <;> try contradiction
+      rename_i e
+      rw [← fork_run h]
+      simp only [F0.V11.run, interp, runStep, e, onBool]
+    · cases h
+      rw [← mapped]
+      rfl
+    · split at h <;> try contradiction
+      rename_i e
+      cases h
+      rw [← mapped]
+      simp only [F0.V11.run, interp, runStep, e, Run.after]
+      rfl
+    · cases h
+
+def group (p : Prog) (xs : List Action) := runs (execute p) xs
+
+theorem split_run {p} {x : Action} {xs ws} (f : fork p x.fuel x.env x.body = some xs)
+    (g : group p xs = .done ws false) : execute p x = .done ws false :=
+  (fork_run f).trans g
+
+theorem append {p xs ys vs ws} (l : group p xs = .done vs false) (r : group p ys = .done ws false) :
+    group p (xs ++ ys) = .done (vs ++ ws) false := by
+  unfold group at *
+  rw [Loads.runs_append, l, r]
+  rfl
+
+theorem cons {p x xs vs ws} (l : execute p x = .done vs false) (r : group p xs = .done ws false) :
+    group p (x :: xs) = .done (vs ++ ws) false := by
+  unfold group at *
+  rw [runs, l, r]
+  rfl
+
+/-- A proof of `action = .done states false`. -/
+structure Result where
+  states : List V
+  proof : Expr
+
+def save (name : Name) (action : Expr) (ws : List V) (proof : Expr) : CommandElabM Result := do
+  let done := mkApp2 (mkConst ``Run.done) (toExpr ws) (toExpr false)
+  let type := mkApp3 (mkConst ``Eq [1]) (mkConst ``Run) action done
+  liftCoreM <| addDecl <| .thmDecl { name, type, value := proof, levelParams := [] }
+  return ⟨ws, mkConst name⟩
+
+def literal (name : Name) (action : Expr) (result : Run) : CommandElabM Result := do
+  let .done ws false := result | throwError "transition does not run cleanly"
+  let done := mkApp2 (mkConst ``Run.done) (toExpr ws) (toExpr false)
+  save name action ws (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Run) done)
+
+def prog : Expr := mkApp (mkConst ``Program.prog) (mkApp (mkConst ``Context.base) (mkConst `context))
+
+/-- A range of alternatives can be checked without running its neighbours.
+The concatenation theorem binds both the input range and the output states. -/
+partial def blocks (name : Name) (p : Prog) (xs : List Action) : CommandElabM Result := do
+  let action := mkApp2 (mkConst ``group) prog (toExpr xs)
+  if xs.length ≤ grain then return ← literal name action (group p xs)
+  let (ys, zs) := xs.splitAt (xs.length / 2)
+  let l ← blocks (name ++ `left) p ys
+  let r ← blocks (name ++ `right) p zs
+  save name action (l.states ++ r.states) <| mkAppN (mkConst ``Branch.append)
+    #[prog, toExpr ys, toExpr zs, toExpr l.states, toExpr r.states, l.proof, r.proof]
+
+partial def branch (name : Name) (p : Prog) (x : Action) : CommandElabM Result := do
+  let action := mkApp2 (mkConst ``execute) prog (toExpr x)
+  let some xs := fork p x.fuel x.env x.body | return ← literal name action (execute p x)
+  let parts ← if xs.length > grain then blocks (name ++ `choices) p xs else do
+    let mut tail : List Action := []
+    let mut r ← literal (name ++ `empty) (mkApp2 (mkConst ``group) prog (toExpr tail)) (.done [] false)
+    for y in xs.reverse, i in [0:xs.length] do
+      let l ← branch ((name ++ `item).num i) p y
+      let proof := mkAppN (mkConst ``Branch.cons)
+        #[prog, toExpr y, toExpr tail, toExpr l.states, toExpr r.states, l.proof, r.proof]
+      tail := y :: tail
+      r ← save ((name ++ `join).num i) (mkApp2 (mkConst ``group) prog (toExpr tail))
+        (l.states ++ r.states) proof
+    pure r
+  let result := toExpr (some xs)
+  let eq := mkApp2 (mkConst ``Eq.refl [1]) (toTypeExpr (Option (List Action))) result
+  save name action parts.states <| mkApp6 (mkConst ``split_run)
+    prog (toExpr x) (toExpr xs) (toExpr parts.states) eq parts.proof
+
+end Branch
+
+def Kind.slice (k : Kind) (path at_ : String) (load : Option (IO Context) := none) : CommandElabM Unit := do
   let hints ← readHints path
   let context := k.context.toArray.push (mkConst (piece "t" ""))
   let prove (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
     liftCoreM <| addDecl <| .thmDecl { name := piece kind at_, levelParams := [], type, value }
+  let source ← match load with
+    | some read => do
+      if (hints.after.toList ++ hints.slots).any (·.contains 0) then
+        pure (some ((← read).base, build (← certificate "cert.json").states))
+      else pure none
+    | none => pure none
   let one (at_ : String) (ns : List Nat) : CommandElabM Unit := do
     let here := context ++ (k.names.map fun x => mkConst (piece x at_)).toArray
+    if let some (p, tree) := source then
+      if ns.contains 0 then
+        let .node _ v _ := tree.sub (at_.toList.map fun b => if b == '0' then 0 else 1)
+          | throwError "no state at {at_}"
+        let r ← Branch.branch (piece "raw" at_) p.prog (Branch.next p v)
+        let args := here ++ #[toExpr ns, toExpr r.states]
+        let good := reduces (mkAppN (mkConst ``Branch.check) args)
+        return ← prove "s" at_ (mkAppN (mkConst k.claim) here)
+          (mkAppN (mkConst ``Branch.checked) (args ++ #[r.proof, good]))
     let args := here.push (toExpr ns)
     prove "s" at_ (mkAppN (mkConst k.claim) here) <|
       mkAppN (mkConst k.sound) (args.push (reduces (mkAppN (mkConst k.check) args)))
   let rec go (at_ : String) (n : Nat) : StateT (List (List Nat)) CommandElabM Unit := do
     let t := mkConst (piece "t" at_)
     let type := mkAppN (mkConst (k.space ++ `Covered)) (context.push t)
-    if n ≤ grain then
+    if n ≤ k.batch then
       match (shape n).run (← get) with
       | .error e => throwError e
       | .ok (s, rest) =>

@@ -119,8 +119,8 @@ def phrase (env : Env) (state : Nat) : Nat → Nat → String → List Callable 
     | .block (.mk [] e _) => one id e
     | .closure [.mk x t _] body => state_ x (some t) none body
     | .closure [.mk x t _, .mk y u _] body => step x y (some t) (some u) none body
-    | .lambda .fn [.mk (.mk (.path ⟨[x], _⟩) _) t _] ret body => state_ x t ret body
-    | .lambda .fn [.mk (.mk (.path ⟨[x], _⟩) _) t _, .mk (.mk (.path ⟨[y], _⟩) _) u _] ret body => step x y t u ret body
+    | .lambda .fn [p] ret body => statePredicate state_ p ret body
+    | .lambda .fn [p, q] ret body => stepPredicate step p q ret body
     | _ => no "temporal formula" s
 
 /-- One entry of `properties`, as `property` reads it. -/

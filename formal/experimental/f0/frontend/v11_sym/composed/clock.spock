@@ -1,0 +1,53 @@
+effect Switch {
+    action new() -> Self;
+    action flip(self) -> (Self, Bool);
+}
+struct Pulse { high: Bool }
+impl Switch for Pulse {
+    action new() -> Self { Pulse { high: false } }
+    action flip(self) -> (Self, Bool) {
+        (Pulse { high: !self.high }, true)
+    }
+}
+struct Stuck { high: Bool }
+impl Switch for Stuck {
+    action new() -> Self { Stuck { high: false } }
+    action flip(self) -> (Self, Bool) { (self, false) }
+}
+
+struct Clock { elapsed: Int, signal: any Switch, ok: Bool }
+impl Clock {
+    action init() -> Clock {
+        let signal = Switch::new();
+        Clock { elapsed: 0, signal, ok: true }
+    }
+    action tick(self) -> Clock {
+        require self.elapsed < 12000;
+        let (signal, ok) = self.signal.flip();
+        Clock { ..self, elapsed: self.elapsed + 1, signal, ok }
+    }
+    fn intact(self) -> Bool {
+        self.ok && self.elapsed >= 0 && self.elapsed <= 12000
+    }
+    fn early(self) -> Bool { self.elapsed <= 11000 }
+    fn later(self, next: Clock) -> Bool { next.elapsed > self.elapsed }
+}
+
+model running {
+    type Switch = Pulse;
+    init = Clock::init;
+    next = Clock::tick;
+    invariants = [Clock::intact];
+    step_properties = [Clock::later];
+    constraints = [Clock::early];
+    deadlock = false;
+}
+model stalled {
+    type Switch = Stuck;
+    init = Clock::init;
+    next = Clock::tick;
+    invariants = [Clock::intact];
+    step_properties = [Clock::later];
+    constraints = [Clock::early];
+    deadlock = false;
+}

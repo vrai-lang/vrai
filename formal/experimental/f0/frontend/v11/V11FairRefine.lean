@@ -1195,9 +1195,9 @@ def phraseTwo (env : Env) (defs : Defs) (state : Nat) : Nat → Nat → String �
       | p :: rest => pure (rest.foldl join p, atoms)
     | .closure [.mk x t _] body => closure [(x, some t)] none body
     | .closure [.mk x t _, .mk y u _] body => closure [(x, some t), (y, some u)] none body
-    | .lambda .fn [.mk (.mk (.path ⟨[x], _⟩) _) t _] ret body => closure [(x, t)] ret body
-    | .lambda .fn [.mk (.mk (.path ⟨[x], _⟩) _) t _, .mk (.mk (.path ⟨[y], _⟩) _) u _] ret body =>
-      closure [(x, t), (y, u)] ret body
+    | .lambda .fn [p] ret body => statePredicate (fun x t => closure [(x, t)]) p ret body
+    | .lambda .fn [p, q] ret body =>
+      stepPredicate (fun x y t u => closure [(x, t), (y, u)]) p q ret body
     | _ => no "temporal formula" s
 
 /-- One entry of `properties`, as `property` reads it. -/

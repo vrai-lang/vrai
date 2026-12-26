@@ -26,17 +26,23 @@ def resize (T : String) (ls : List Ident) : ModelEntry → ModelEntry
   | .atoms t old s => .atoms t (if t.text == T then ls else old) s
   | e => e
 
-/-- The graph in which model `m` gives the atoms `ls` to the type `T`. Nothing else changes. -/
+/-- Count files before looking for a binding. Even an empty second entry is ambiguous. -/
+private def uniqueEntry (g : Graph) : Bool :=
+  (g.files.filter (·.path == g.entry)).length == 1
+
+/-- Change only the entry model. An imported model with the same name is independent. -/
 def withAtoms (g : Graph) (m T : String) (ls : List Ident) : Graph :=
   { g with files := g.files.map fun f =>
+    if uniqueEntry g && f.path == g.entry then
     { f with ast := { items := f.ast.items.map fun
       | .model x => .model (if x.name.text == m then
           { x with entries := x.entries.map (resize T ls) } else x)
-      | x => x } } }
+      | x => x } } else f }
 
-/-- The atoms that the entries of model `m` give to `T`, one list for each such entry. -/
+/-- Only direct bindings in the unique entry file count. Keep duplicates for `varies` to reject. -/
 def domains (g : Graph) (m T : String) : List (List Ident) :=
-  g.files.flatMap fun f => f.ast.items.flatMap fun
+  (g.files.filter fun f => uniqueEntry g && f.path == g.entry).flatMap fun f =>
+    f.ast.items.flatMap fun
     | .model x => if x.name.text == m then
         x.entries.filterMap fun
           | .atoms t xs _ => if t.text == T then some xs else none
@@ -44,16 +50,28 @@ def domains (g : Graph) (m T : String) : List (List Ident) :=
       else []
     | _ => []
 
-/-- The names that a new atom of `T` could be confused with: those of the declarations, of the
-constructors, and of the atoms of other types. -/
-def taken (g : Graph) (T : String) : List String :=
-  g.files.flatMap fun f => f.ast.items.flatMap fun
+/-- The single-file reader can accept declarations outside the module grammar. -/
+private def localNames (items : List Item) : List String :=
+  items.flatMap fun
     | .const c => [c.name.text]
     | .struct s => [s.name.text]
     | .fn f => [f.name.text]
     | .type t => t.name.text :: match t.def_ with
       | .variant cs => cs.map (·.name.text)
       | _ => []
+    | .spec s => [s.name.text]
+    | .model m => [m.name.text]
+    | _ => []
+
+/-- The keys and aliases checked by `Link.apart` at the entry, plus the atoms of other types.
+Compute the scope on the original files, without resolving a model or testing whether a
+renaming loads. An unopened declaration in an import does not reserve its local spelling. -/
+def taken (g : Graph) (T : String) : List String :=
+  let items := ((g.files.find? (·.path == g.entry)).map (·.ast.items)).getD []
+  let keys := match (Link.scopes g true).toOption.bind (·.getLast?) with
+    | some root => root.visible.map (·.key) ++ root.imports.filterMap (·.alias)
+    | none => localNames items
+  keys ++ items.flatMap fun
     | .model x => x.entries.flatMap fun
       | .atoms t xs _ => if t.text == T then [] else xs.map (·.text)
       | _ => []
@@ -61,8 +79,9 @@ def taken (g : Graph) (T : String) : List String :=
 
 /-- The names are distinct, and free in the source. -/
 def fresh (g : Graph) (T : String) (ls : List Ident) : Bool :=
+  let reserved := taken g T
   distinct (ls.map (·.text)) &&
-    ls.all fun x => !(taken g T).contains x.text && !builtinNames.contains x.text
+    ls.all fun x => !reserved.contains x.text && !builtinNames.contains x.text
 
 /-! ## The claim -/
 
@@ -108,6 +127,8 @@ theorem withAtoms_self {g m T old} (h : domains g m T = [old]) : withAtoms g m T
   unfold withAtoms
   congr 1
   refine map_id' fun f hf => ?_
+  split <;> try rfl
+  rename_i selected
   congr 1
   have : f.ast.items.map _ = f.ast.items := map_id' (f := fun
       | .model x => .model (if x.name.text == m then
@@ -129,7 +150,8 @@ theorem withAtoms_self {g m T old} (h : domains g m T = [old]) : withAtoms g m T
     · rw [ite_eq_left eq]
       congr 1
       refine (mine xs ?_).symm
-      refine List.mem_flatMap.mpr ⟨f, hf, List.mem_flatMap.mpr ⟨_, hi, ?_⟩⟩
+      refine List.mem_flatMap.mpr ⟨f, List.mem_filter.mpr ⟨hf, selected⟩,
+        List.mem_flatMap.mpr ⟨_, hi, ?_⟩⟩
       dsimp only
       rw [ite_eq_left named]
       exact List.mem_filterMap.mpr ⟨_, he, by simp only [eq, ite_true]⟩
@@ -141,8 +163,7 @@ theorem at_source {g m T scope ks pending dl old} (h : FamilyClaim g m T scope k
     (is : domains g m T = [old]) : Claim g m scope ks pending .safe := by
   obtain ⟨old', d, some, free⟩ := h.varies
   cases List.cons.inj (d.symm.trans is) |>.1
-  have := at_size h old some free
-  rwa [withAtoms_self is] at this
+  exact withAtoms_self is ▸ at_size h old some free
 
 /-! ## No size is left out -/
 

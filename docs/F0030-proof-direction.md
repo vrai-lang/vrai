@@ -38,6 +38,9 @@ already proves safety for every positive count on Pipeline.
   the 100,000-state ceiling on 25 December 2026. Accept any positive
   `--experimental-source-limit` that fits the platform. A closure exactly
   that large is eligible. Only a complete closure can prove safety by replay.
+  A checked counterexample needs one reachable path to a failure, even if
+  the closure is larger. The experimental trace reader preserves the type
+  and exact value of fixed-width state fields from Spock's report.
   The [trials](research/2026-12-25-finite-cap.md) show how costs vary.
   Time, memory and separate temporal limits still apply.
   The experimental [temporal quotient](https://github.com/vrai-lang/vrai/pull/878)
@@ -96,6 +99,30 @@ spent 80 seconds retrieving the cache and 4 seconds building from it.
 The compiled Mathlib library used about 6.4 GiB on disk.
 Cold build time and the bridge’s own cost remain unmeasured.
 
+## Standalone fairness (approved 26 December 2026)
+
+For a fixed model that declares fairness without a temporal property or a
+fair refinement request, safety alone leaves `fairness` open. The experimental
+[continuation claim](../formal/experimental/f0/frontend/statement_v11/ContinuationStatementV11.lean)
+requires Lean to check every expanded action at every reachable state. From
+each such state, one legal infinite continuation must satisfy **all** weak
+and strong fairness clauses together. A fair path from the initial state
+can miss a reachable branch with no fair future.
+
+Only this evidence removes the fairness occurrence. Every other omission
+remains, and only an empty omission list permits a full result. The finite
+checker reuses the safety closure. A missing witness, a faulty action, an
+empty clause expansion or safety induction alone leaves fairness open.
+The safety verdict stands in each case. The claim establishes consistency
+of the declarations and makes no termination guarantee. The CLI
+`exercise-some` group `continuation` checks the distinction.
+
+The experimental CLI binds the ordered clause instances to the request,
+statement, model and contents of the entry and each import in the checked
+graph. The corpus check recomputes that digest before removing the exact
+fairness occurrence. This catches stale or swapped evidence in saved
+results. Receipts remain unsigned and rely on the audited checker run.
+
 ## Proof scope (approved 26 December 2026)
 
 On both backends, inputs the selected model leaves unset vary together under
@@ -110,9 +137,12 @@ and points to `--vary RM`. Plain SMT keeps its grading and exits. Experimental
 SMT evidence never earns kernel credit.
 
 The checkout build with `experimental-source-certificate` accepts one local
-source and model for an experimental request. A `--vary` request selects the
-kernel unless the user explicitly selects `--backend smt`. SMT can open bare
-names together. The kernel can open one atom type for every positive size or
+source and model for an experimental request. Selecting either backend
+explicitly requires a proof even without `--vary`. For example, an expected
+invariant failure can pass a plain suite run but cannot pass `--backend smt`.
+A `--vary` request selects the kernel unless the user explicitly selects
+`--backend smt`. SMT can open bare names together.
+The kernel can open one atom type for every positive size or
 one integer for an inclusive nonnegative interval. For example, `--vary RM`
 on `tcommit` asks for every positive count. On `barrier`, `--vary N=1..16777216`
 asks for a range. The reader’s upper limit cannot supply a missing bound.
@@ -123,6 +153,31 @@ kernel request builds the family and number modules separately. For an unset
 input, Lean checks that the temporary binding used by the replacement
 theorem is the only change to the decoded graph. The CLI exercise
 `prove-scopes` checks the resulting receipts and refusals.
+
+In the [kernel family survey](research/2026-12-26-kernel-families.md),
+declared state ranges blocked 12 unbounded requests at the proof stage.
+Symbolic preservation follows the range values and container shapes returned
+by initialization and each branch. It handles records, tuples, options,
+results, sets, sequences and maps, including their keys. The cases must
+close under all steps within the proof budget. A container whose length
+depends on the open domain can still block this method.
+Range checking can erase fields that guards still read. Each case retains
+concrete Booleans and nullary constructors in those positions, including
+map entries, so guards can follow a phase change or a flag update.
+It copies the remaining fields independently from an arbitrary state,
+leaving the domain size symbolic. A start or successor must equal the case
+reconstructed from its own fields, so a write outside the range cannot
+match. The kernel checks range membership, invariants and any requested
+deadlock check on each case. The `prove-scopes` controls compare rejected writes
+with Spock’s concrete range violations.
+
+An every-size claim requires the reader to load every positive size. When
+symbolic initialization stalls on a bounded state and the program uses
+`maps`, the prover checks the source with fresh names at the first key
+count for which two values per key exceed the map limit (55). It reports
+a set budget gap only if the kernel confirms the reader’s refusal there.
+The request stays incomplete. This size supplies neither a proof cutoff
+nor a claim about the first failing size of the source.
 
 Text and JSON distinguish the requested and proved domains. Report `scope`
 (`instance`, inclusive `range`, or `every` with no upper bound on the count),
@@ -138,6 +193,38 @@ exits 1. An incomplete proof exits 15 with the blocking obligation, missing
 domain or limit. Failed induction alone proves no violation. Only a complete,
 nonvacuous proof of all requested duties across the requested domain exits 0.
 No silent backend switch, fixed fallback or success from `expect` alone.
+
+### Which atom list varies (approved 26 December 2026)
+
+Exactly one file must have the entry path. The requested model in that
+file must give the type exactly one direct, nonempty list of free atoms.
+An imported or inherited list alone does not qualify. Only the direct list
+changes. The complete graph stays in the claim, including all imported
+models and their original lists. For example, resizing the cache to N
+addresses leaves the imported memory model's three addresses intact.
+Its spec sees N through the cache's `type Adr = Adr` argument.
+
+At every positive size the graph must load and satisfy the same safety
+claim with the same scope, constraints, pending requests and deadlock
+setting. Substituting the original list recovers the exact source graph.
+
+### Free atom names (approved 26 December 2026)
+
+For every positive count, the experimental kernel claim covers **every
+distinct list of free names** of that length. A name must avoid builtins,
+atoms of other types in the entry file, and the names the root linker
+reserves for atoms. These are the visible declaration keys (including
+constructors, specs, models and opened names) and import aliases. For example,
+`main` names a spec in `voucher_life_cycle`, so it cannot name a voucher.
+An unopened spec in another file reserves no name in the entry file.
+
+[`FamilyStatementV11`](../formal/experimental/f0/frontend/v11_family/FamilyStatementV11.lean)
+computes these exclusions from the original source and imports, before
+substituting any atoms. `exists_fresh` supplies names at every size.
+`FamilyClaim` still requires the original list to be free and covers the
+source as written (`at_source`). Every allowed renaming must load and satisfy
+the claim. One failed load under free names blocks the proof. Passing the
+linker's name checks alone earns no proof or corpus credit.
 
 ## Four separate reports
 
@@ -181,6 +268,10 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    only 0, catch a boundary invariant failure and deny progress to 1.
    Next cover library methods absent from the corpus with paired true and false
    `Option` and `Result` examples. Reject a bad refinement map.
+   [Experimental induction after composition](../formal/experimental/f0/frontend/v11_sym/composed/README.md)
+   covers source models that require generic copies or effect handlers.
+   It checks placement against the original graph and imports. This separate
+   replay issues no CLI receipt and adds no coverage points.
 2. **Temporal semantics.** Fair liveness and fair refinement use finite graphs.
    A declared ranking can give a projection. Past properties can use history induction
    above the replay cap. Deadlines still require finite replay.

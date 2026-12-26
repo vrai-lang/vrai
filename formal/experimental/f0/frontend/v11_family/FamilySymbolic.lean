@@ -1,11 +1,13 @@
 import FamilyInduct
 import FamilyProve
+import FamilyControls
 
 /-!
 # The proof from an inductive invariant as one command
 
 `family_symbolic p "graph.json" "model" "T"` comes after `family_read` with the same arguments, and takes nothing else. It declares what
-`family_safe` does, `p.safe`, `p.every` and `p.source`, by the other method: it looks at no state of any size.
+`family_safe` does, `p.safe`, `p.every` and `p.source`, with the size left symbolic.
+For bounded state fields, `Control.prove` splits the finite controls and leaves data symbolic too.
 
 The clauses are the declared invariants and the list that the author calls `inductive` in the source, if there is one. The search for
 certificates is not trusted and nothing in it looks at a name of the source. The kernel compares the text to `p.program` with
@@ -217,7 +219,7 @@ partial def kdOf : Sh → MetaM Kd
   | .table s => return .map (← kdOf s)
   | .data rows => do
     if rows.all (·.isEmpty) then return .enum rows.length
-    let [row] := rows | throwError "the state holds a type with arguments, which has no kind here"
+    let [row] := rows | return .variant
     return .struct (← row.mapM kdOf)
   | .set _ => throwError "the state holds a set, which has no kind here"
 
@@ -280,12 +282,8 @@ structure Asked where
   say : Hyp → String
 
 /-- Read the obligations of a model, or say why there are none. -/
-def taskOf (g : Graph) (m T : String) : MetaM Asked := do
-  let (n, new) ← markedParts g m T
+def taskOf (g : Graph) (m T : String) (n : Nat) (new : Parts) : MetaM Asked := do
   let program := new.program
-  if program.terminal.isSome then throwError "the model has a terminal predicate, which is not covered"
-  if program.bounded then throwError "the state type has bounds, which are not covered"
-  unless new.more.isEmpty do throwError "the model has constraints, which are not covered"
   let no {α} (why : MessageData) : MetaM α := throwError "{m} is not proved for every {T}: {why}"
   let (fs, ts) := (unfills n program.prog.funcs, unfillAs n program.prog.acts)
   -- The kind of a state.
@@ -329,11 +327,7 @@ def Asked.prove (t : Asked) (m T : String) : MetaM (List Cert) := do
 
 /-! ## The command -/
 
-/-- See the head of this file. -/
-elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermElabM do
-  let (m, T, ns) := (model.getString, T.getString, p.getId)
-  let g ← graphAt path.getString
-  let task ← taskOf g m T
+private def proveClauses (ns : Name) (m T : String) (task : Asked) : MetaM Unit := do
   let certs ← task.prove m T
   let { script := t, next, invariants, more, goals, .. } := task
   let textE := ns ++ `text
@@ -382,6 +376,62 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
   let safe := mkAppN (mkConst ``safe_symbolic) #[mkConst ``atomElems, P, K, tE, nextE, initE, invs, uniform, free, settled]
   declare (ns ++ `safe) (← safeGoal P K initE) safe true
   logInfo m!"symbolic-preservation (clauses={t.clauses.length}, inductive={more.length}, goals={goals.length}, moves={(certs.map Cert.size).foldl (· + ·) 0})"
+
+/-- A gap in the reader is enough to prevent an every-size proof. Check
+the actual source with fresh names, including any guards before the choice. -/
+private def setGap (g : Graph) (m T : String) (ls : List Surface.Ident) : Bool :=
+  !ls.isEmpty && fresh g T ls && match readC (withAtoms g m T ls) m with
+    | .error (.gap (.frame "set budget")) => true
+    | _ => false
+
+/-- The obstruction is to loading all sizes. It says nothing about a
+property violation in any successfully loaded model. -/
+private theorem setGap_prevents_family {g m T ls scope ks pending dl}
+    (hit : setGap g m T ls = true) : ¬ FamilyClaim g m T scope ks pending dl := by
+  intro claim
+  simp only [setGap, Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at hit
+  obtain ⟨⟨nonempty, free⟩, gap⟩ := hit
+  obtain ⟨_, _, _, _, ⟨loaded, _⟩, _, _⟩ := claim.every _ (List.length_pos_iff.mpr nonempty) ls rfl free
+  rw [loaded] at gap
+  cases gap
+
+/-- With at least two values per key, this many keys exceed the streaming
+map budget. The presence of `maps` only selects a probe. Only the kernel's
+evaluation of the resized source can establish a gap, never a violation. -/
+private def checkMapBudget (ns : Name) (g : Graph) (m T : String) (program : Program) : MetaM Unit := do
+  unless ((toExpr program.prog.acts).find? (·.isConstOf ``Op.maps)).isSome ||
+      ((toExpr program.prog.funcs).find? (·.isConstOf ``Op.maps)).isSome do return
+  let size := mostMaps.log2 + 1
+  let names := freshNames g T (domains g m T).flatten size
+  let test ← mkAppM ``setGap #[mkConst (ns ++ `graph), toExpr m, toExpr T, toExpr names]
+  if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
+    throwError "the reader exceeds the set budget at {names.length} atoms of {T}"
+
+/-- An open key domain cannot be split into individual slots. Try a
+single arbitrary list for a map when there are no state clauses to track. -/
+private def partialMap (new : Parts) (T : String) : Bool := Id.run do
+  unless new.program.invariants.isEmpty do return false
+  let some (.ret (.lit (.con 0 [.list []]))) := nth new.program.prog.acts new.init | return false
+  let some d := declAt new.env T | return false
+  let .ok (typed, _, _) := front (link new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs
+    | return false
+  let .data i := typed.state | return false
+  let .ok [[(_, .map (.data k) _)]] := signature new.env i | return false
+  return k == d
+
+/-- See the head of this file. -/
+elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermElabM do
+  let (m, T, ns) := (model.getString, T.getString, p.getId)
+  let g ← graphAt path.getString
+  let (n, new) ← markedParts g m T
+  if new.program.terminal.isSome then throwError "the model has a terminal predicate, which is not covered"
+  unless new.more.isEmpty do throwError "the model has constraints, which are not covered"
+  if new.program.bounded then
+    Control.prove ns new.program (checkMapBudget ns g m T new.program)
+  else if partialMap new T then
+    Control.prove ns new.program (pure ()) (mapCase := true)
+  else
+    proveClauses ns m T (← taskOf g m T n new)
   -- The claims.
   let claimed := mkApp (mkConst (ns ++ `claimed)) (mkConst (ns ++ `safe))
   declare (ns ++ `every) (← inferType claimed) claimed true

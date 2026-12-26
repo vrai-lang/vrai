@@ -13,12 +13,14 @@ def build(out: Path, jobs: int) -> None:
     base["ROOTS"][:0] = [HERE, HERE.parent / "v11_within_rank",
                          *(check.HERE / d for d, _ in check.GROUPS)]
     lean = check.compiler()
-    writers = [("ProposeRankedMap", "F0.V11.Sym.Make.proposeRankedMap"), *check.WRITERS.values()]
-    base["build"](out, lean, ["RankedMapInput", "SymRead", "RankAudit", *(m for m, _ in writers)], jobs)
+    writers = {"proposerankedmap": ("ProposeRankedMap", "F0.V11.Sym.Make.proposeRankedMap"), **check.WRITERS}
+    base["build"](out, lean, ["RankedMapInput", "SymRead", "RankAudit", *(m for m, _ in writers.values())], jobs)
     native = runpy.run_path(str(HERE.parent / "v11_sym/native.py"))
-    for module, main in writers:
-        native["link"](out / "src", out / "lib", sorted(base["closure"]([module])),
-                       out / "bin", lean, jobs, (module, main))
+    for name, (module, main) in writers.items():
+        modules = sorted(base["closure"]([module]))
+        program = native["link"](out / "src", out / "lib", modules, out / "bin", lean, jobs, (module, main))
+        # The CLI calls each writer by its registered name, even when its module has a different name.
+        program.rename(out / "bin" / name)
 
 
 if __name__ == "__main__":

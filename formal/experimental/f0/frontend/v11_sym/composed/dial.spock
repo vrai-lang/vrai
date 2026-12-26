@@ -1,0 +1,42 @@
+use dispatch;
+
+struct Dial { n: Int, up: Bool }
+
+impl Dial {
+    action start() -> Dial { Dial { n: 0, up: true } }
+
+    action turn(self) -> Dial {
+        let n = dispatch::select(self.up, self.n + 1, self.n - 1);
+        Dial { n, up: dispatch::select(self.up, n < 6000, n == 0) }
+    }
+
+    fn bounded(self) -> Bool {
+        self.n >= 0 && self.n <= 6000 &&
+        (self.up ==> self.n < 6000) && (!self.up ==> self.n > 0)
+    }
+
+    fn short(self) -> Bool { self.n < 5900 }
+
+    fn adjacent(self, other: Dial) -> Bool {
+        other.n == self.n + 1 || other.n == self.n - 1
+    }
+    fn forward(self, other: Dial) -> Bool { other.n == self.n + 1 }
+}
+
+model roundtrip {
+    init = Dial::start;
+    next = Dial::turn;
+    invariants = [Dial::bounded];
+}
+model checked {
+    ..roundtrip;
+    step_properties = [Dial::adjacent];
+}
+model overshoot {
+    ..roundtrip;
+    invariants = [Dial::bounded, Dial::short];
+}
+model reversal {
+    ..roundtrip;
+    step_properties = [Dial::forward];
+}

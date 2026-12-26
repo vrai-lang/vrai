@@ -1,0 +1,30 @@
+# Gate selects pull requests and merge groups. The scheduled f0 proofs also
+# run this suite on main through v11_sym/suites/250-family.json.
+name: Experimental f0 family controls
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/f0-lean
+        with:
+          library: "false"
+      - uses: ./.github/actions/f0-build
+        with:
+          product: dump
+      - name: Build the library and check the family targets and controls
+        working-directory: formal/experimental/f0/frontend/v11_family
+        run: |
+          set -euo pipefail
+          just build "$F0/build" "$LEAN"
+          just check "$F0/build" "$F0/out" "$LEAN" "$F0/surface_ast_dump"

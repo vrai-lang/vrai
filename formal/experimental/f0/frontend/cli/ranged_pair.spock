@@ -1,0 +1,23 @@
+type Item;
+
+struct State {
+    left: Item,
+    right: Item,
+    phase: 2..=3,
+}
+
+impl State {
+    action init() -> State {
+        any left: Item, right: Item { State { left, right, phase: 2 } }
+    }
+
+    action next(self) -> State {
+        Self { left: self.right, right: self.left, phase: 5 - self.phase }
+    }
+}
+
+model pair {
+    type Item = {a, b};
+    init = State::init;
+    next = State::next;
+}

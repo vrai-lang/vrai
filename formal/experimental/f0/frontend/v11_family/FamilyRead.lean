@@ -135,6 +135,8 @@ def ofOption {α} (what : String) : Option α → MetaM α
   | some a => pure a
   | none => throwError "{what}: none"
 
+private def unresolved := "modules: unresolved name "
+
 /-- What the reader makes of a graph, up to the run of `init`. -/
 structure Parts where
   plan : Loading.Plan
@@ -147,25 +149,32 @@ structure Parts where
   program : Program
   init : Nat
   more : List Nat
+  asms : List Nat
 
 /-- With `named`, that list stands for the declared invariants. -/
-def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none) : MetaM Parts := do
+def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none)
+    (onMissing : Refusal → MetaM Unit := fun _ => pure ()) : MetaM Parts := do
   let (plan, filters) ← match prepare g m with
     | .ok r => pure r
-    | .error e => throwError "admission: {e}"
+    | .error e =>
+      onMissing (.admission e)
+      throwError "admission: {e}"
   let (_, all) ← ofM "items" (ofRes (SourceSem.entryItems plan.view.graph))
   let items := all.filter (!isTest ·)
   let model ← ofM "model" (ofRes (SourceSem.selectModel m items))
   let es := match named with
     | some e => (entriesOf model).filter (fun | .set k _ _ => k.text != "invariants" | _ => true) ++ [.set ⟨"invariants", default⟩ e default]
     | none => entriesOf model
-  let (_, env) ← ofLoad "environment" (environment items es)
+  let loaded := environment items es
+  if let .gap (.name x) := loaded then onMissing (.gap (.name x))
+  let (_, env) ← ofLoad "environment" loaded
   let rows ← ofM "constructors" (rows env)
   let defs ← ofM "constructors" (defsOf env)
-  let (program, init, more) ← ofLoad "functions" <|
-    front (link env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
+  let (program, init, more, asms) ← ofLoad "functions" <|
+    assemble (link env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
       plan (filters.map fun f => (f.kind, f.name)) es env defs
-  pure { plan, filters, all, model, env, rows, defs, program, init, more }
+  let () ← ofLoad "functions" (assumptions program.prog 0 asms)
+  pure { plan, filters, all, model, env, rows, defs, program, init, more, asms }
 
 /-- The longest list of atoms or constructors of the source. -/
 def widest (g : Graph) : Nat := g.files.foldl (init := 0) fun n f => f.ast.items.foldl (init := n) fun n i =>
@@ -187,12 +196,45 @@ def inductiveOf (g : Graph) (m : String) : MetaM (Option Surface.Expr) := do
     | .set k e _ => if k.text == "inductive" then some e else none
     | _ => none
 
+/-- Check a single renaming at the original size with the reader in the claim.
+The larger list used to find the program is not evidence of a name dependency. -/
+private def losesName (g : Graph) (m T x y : String) (atLink : Bool) : Bool :=
+  match domains g m T with
+  | [old] =>
+    let ls := old.map fun a => if a.text == x then { a with text := y } else a
+    old.any (·.text == x) && x != y && fresh g T ls &&
+      match readC (withAtoms g m T ls) m with
+      | .error (.admission e) => atLink && e == unresolved ++ x
+      | .error (.gap (.name z)) => !atLink && z == x
+      | _ => false
+  | _ => false
+
+/-- Pick fresh names without retaining an atom used in a fixed binding. -/
+def freshNames (g : Graph) (T : String) (old : List Surface.Ident) (n : Nat) : List Surface.Ident :=
+  let excluded := taken g T ++ builtinNames ++ old.map (·.text)
+  (List.range (n + excluded.length)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
+    |>.filter (fun x => !excluded.contains x.text) |>.take n
+
 /-- What the reader makes of the graph with some number of atoms that no list in the source has, and that number. -/
 def markedParts (g : Graph) (m T : String) (named : Option Surface.Expr := none) : MetaM (Nat × Parts) := do
   let n := widest g + 1
-  let names := (List.range (n * 64)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
-    |>.filter (fun x => !(taken g T).contains x.text) |>.take n
-  pure (n, ← partsOf (withAtoms g m T names) m named)
+  let old := (domains g m T).flatten
+  let names := freshNames g T old n
+  let explain (failure : Refusal) : MetaM Unit := do
+    -- The marker error only proposes a name. Check the exact failure again
+    -- after changing that one atom at the original size.
+    let candidate := match failure with
+      | .admission e => if e.startsWith unresolved then some ((e.drop unresolved.length).toString, true) else none
+      | .gap (.name x) => some (x, false)
+      | _ => none
+    let some (x, atLink) := candidate | return
+    let some y := names.head? | return
+    let test ← mkAppM ``losesName #[toExpr g, toExpr m, toExpr T, toExpr x, toExpr y.text, toExpr atLink]
+    if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
+      let change := s!"renaming {T} atom {x} to {y.text} at size {old.length}"
+      if atLink then throwError "admission: {change} fails with {unresolved}{x}"
+      throwError "environment: {change} leaves a fixed binding with unknown name {x}"
+  pure (n, ← partsOf (withAtoms g m T names) m named explain)
 
 /-- The value that `e` returns, by evaluation with the names of the atoms as a variable. -/
 private def value (what : String) (e : Lean.Expr) : MetaM Lean.Expr := do
@@ -200,6 +242,275 @@ private def value (what : String) (e : Lean.Expr) : MetaM Lean.Expr := do
   match r.getAppFn.constName? with
   | some ``Except.ok | some ``Load.ok | some ``SourceSem.Res.ok => pure r.appArg!
   | _ => throwError "{what}: no value at every size"
+
+private theorem distinct_iff : ∀ {xs : List String}, distinct xs = true ↔ xs.Nodup
+  | [] => by simp [distinct]
+  | x :: xs => by simp [distinct, distinct_iff (xs := xs)]
+
+private theorem insert_distinct {xs ys zs : List String} (outer : distinct (xs ++ zs) = true)
+    (middle : distinct ys = true) (apart : ∀ y ∈ ys, y ∉ xs ++ zs) :
+    distinct (xs ++ ys ++ zs) = true := by
+  rw [distinct_iff] at *
+  obtain ⟨x, z, xz⟩ := List.nodup_append.mp outer
+  refine List.nodup_append.mpr ⟨List.nodup_append.mpr ⟨x, middle, ?_⟩, z, ?_⟩
+  · rintro a ha b hb rfl
+    exact apart a hb (List.mem_append_left _ ha)
+  · rintro a ha b hb rfl
+    rcases List.mem_append.mp ha with h | h
+    · exact xz _ h _ hb rfl
+    · exact apart a h (List.mem_append_right _ hb)
+
+/-- The pinned linker checks all names at once. The fallback runs two checks so
+that a spec and a model can share a name. Neither check drops atoms. -/
+private inductive KeySpace where
+  | all | nonSpec | nonModel
+  deriving Lean.ToExpr
+
+private def KeySpace.select (space : KeySpace) (items : List F0.Modules.Symbol) :=
+  match space with
+  | .all => items
+  | .nonSpec => items.filter (·.kind != F0.Modules.Kind.spec)
+  | .nonModel => items.filter (·.kind != F0.Modules.Kind.model)
+
+private def atomSymbol (x : String) : F0.Modules.Symbol := ⟨x, .const, x, none⟩
+
+private def atomTail (ls : List Surface.Ident) (after : List String) :=
+  ls.map (fun x => atomSymbol x.text) ++ after.map atomSymbol
+
+/-- Keep the linker's map and filter around the variable part, so evaluation
+can match its exact expression without first traversing the unknown list. -/
+private def linkedKeys (space : KeySpace) (pre after aliases : List String) (ls : List Surface.Ident) :=
+  (pre ++ (space.select (atomTail ls after)).map (·.key)) ++ aliases
+
+private theorem link_apart {g : Graph} {T : String} {ls : List Surface.Ident} (space : KeySpace) {xs ys zs : List String}
+    (free : fresh g T ls = true)
+    (fixed : distinct (xs ++ (ys ++ zs)) = true)
+    (known : (xs ++ (ys ++ zs)).all (taken g T).contains = true) :
+    ((linkedKeys space xs ys zs ls).eraseDups.length == (linkedKeys space xs ys zs ls).length) = true := by
+  suffices h : distinct (linkedKeys space xs ys zs ls) = true by rw [eraseDups_distinct h]; simp
+  simp only [fresh, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at free
+  have out : ∀ y ∈ ls.map (·.text), y ∉ xs ++ (ys ++ zs) := by
+    intro y hy h
+    obtain ⟨w, hw, rfl⟩ := List.mem_map.mp hy
+    exact Bool.false_ne_true ((free.2 w hw).1.symm.trans (List.all_eq_true.mp known _ h))
+  have := insert_distinct fixed free.1 out
+  have keep (p : F0.Modules.Symbol → Bool)
+      (ok : ∀ x, p (atomSymbol x) = true) : (atomTail ls ys).filter p = atomTail ls ys := by
+    apply List.filter_eq_self.mpr
+    simp only [atomTail, List.mem_append, List.mem_map]
+    rintro a (⟨_, _, rfl⟩ | ⟨_, _, rfl⟩) <;> apply ok
+  cases space <;> simp only [linkedKeys, KeySpace.select]
+  all_goals try rw [keep _ (fun _ => rfl)]
+  all_goals simpa [atomTail, atomSymbol, List.map_map, Function.comp_def, List.append_assoc] using this
+
+/-- How the two linkers test for shadowing. A built-in needs the whole
+name free. For a bare constructor the rivals depend on its position. -/
+private inductive Lookup where
+  | builtin | value | type
+  deriving Lean.ToExpr
+
+private def rival (key : String) (lookup : Lookup) (a : F0.Modules.Symbol) : Bool :=
+  match lookup with
+  | .builtin => a.key == key
+  | .value => a.key == key && [F0.Modules.Kind.const, .fn].contains a.kind
+  | .type => a.key == key && [F0.Modules.Kind.ty].contains a.kind
+
+private theorem different_key {g : Graph} {T key : String} {ls : List Surface.Ident}
+    (free : fresh g T ls = true)
+    (known : ((taken g T).contains key || builtinNames.contains key) = true)
+    (x : Surface.Ident) (hx : x ∈ ls) : x.text ≠ key := by
+  simp only [fresh, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at free
+  intro h
+  subst key
+  rw [(free.2 x hx).1, (free.2 x hx).2] at known
+  cases known
+
+/-- Reduction checks the prefix of fixed symbols before it reaches the
+unknown list. Prove the remaining scan, including the fixed suffix. -/
+private theorem no_rival {g : Graph} {T : String} {ls : List Surface.Ident}
+    (after : List String) (key : String) (lookup : Lookup) (free : fresh g T ls = true)
+    (known : ((taken g T).contains key || builtinNames.contains key) = true)
+    (fixed : (after.map atomSymbol).any (rival key lookup) = false) :
+    (atomTail ls after).any (rival key lookup) = false := by
+  have clear : (ls.map fun x => atomSymbol x.text).any (rival key lookup) = false := by
+    refine List.any_eq_false.mpr fun a ha => ?_
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha
+    have diff := different_key free known x hx
+    cases lookup <;> simp [rival, atomSymbol, diff]
+  simp [atomTail, List.any_append, clear, fixed]
+
+/-- The fallback linker searches both namespaces for a built-in. -/
+private theorem builtin_missing {xs : List F0.Modules.Symbol} {key : String}
+    (h : xs.any (rival key .builtin) = false) : Link.find xs key = none := by
+  have absent (sp : Link.Space) : Link.pick xs sp key = none := by
+    apply List.find?_eq_none.mpr
+    intro a ha eq
+    simp only [Bool.and_eq_true] at eq
+    exact List.any_eq_false.mp h a ha eq.2
+  simp [Link.find, absent]
+
+/-- A binding can refer to an atom declared after the varying block. The first
+match is unchanged because the inserted names cannot match that atom. -/
+private theorem fixed_atom {g : Graph} {T : String} {ls : List Surface.Ident}
+    (after : List String) (key : String) (free : fresh g T ls = true)
+    (known : ((taken g T).contains key || builtinNames.contains key) = true)
+    (fixed : (after.map atomSymbol).find? (·.key == key) = some (atomSymbol key)) :
+    (atomTail ls after).find? (·.key == key) = some (atomSymbol key) := by
+  have clear : (ls.map fun x => atomSymbol x.text).find? (·.key == key) = none := by
+    refine List.find?_eq_none.mpr fun a ha => ?_
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha
+    exact fun eq => different_key free known x hx (beq_iff_eq.mp eq)
+  simp [atomTail, List.find?_append, clear, fixed]
+
+private def ambiguousAtom (g : Graph) (m T key : String) : Bool :=
+  let ls : List Surface.Ident := [⟨key, default⟩]
+  fresh g T ls && match readC (withAtoms g m T ls) m with
+    | .error (.admission e) => e == "modules: ambiguous name " ++ key
+    | _ => false
+
+/-- An imported constructor may be referenced bare without reserving its name
+at the entry. Probe all candidate spellings together to avoid a link per name.
+Only refuse if the kernel reproduces the ambiguity on a fresh singleton. -/
+private def checkConstructors (g : Graph) (m T : String) (graph : Lean.Expr)
+    (scopes : List F0.Modules.Scope) : MetaM Unit := do
+  let keys := (scopes.dropLast.flatMap (·.unit.symbols)).filterMap fun s =>
+    if s.kind == .ctor then some s.key else none
+  if keys.isEmpty then return
+  let reserved := taken g T ++ builtinNames
+  let names := (keys.eraseDups.filter (!reserved.contains ·)).map fun key =>
+    (⟨key, default⟩ : Surface.Ident)
+  if names.isEmpty then return
+  let .error e := prepare (withAtoms g m T names) m | return
+  let some x := names.find? (fun x => e == "modules: ambiguous name " ++ x.text) | return
+  let test ← mkAppM ``ambiguousAtom #[graph, toExpr m, toExpr T, toExpr x.text]
+  if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
+    throwError "admission: fresh {T} atom {x.text} at size 1 fails with {e}"
+
+/-- Split the effective domains around the varying type. Evaluation uses a fact
+only when its left side matches the actual linker test. The kernel checks the
+closed premises on the fixed names by reduction. -/
+private def linkFacts (g : Graph) (m T : String) (graph ls free : Lean.Expr) : MetaM (List Fact) := do
+  let .ok scopes := Link.scopes g true | return []
+  let some root := scopes.getLast? | return []
+  checkConstructors g m T graph scopes
+  let models := root.unit.file.ast.items.filterMap fun | .model x => some x | _ => none
+  let some model := models.find? (·.name.text == m) | return []
+  let .ok entries := F0.Modules.inherited models model models.length | return []
+  let blocks := entries.filterMap fun
+    | .atoms t xs _ => some (t.text, xs.map (·.text))
+    | _ => none
+  let before := (blocks.takeWhile (·.1 != T)).flatMap (·.2)
+  let after := ((blocks.dropWhile (·.1 != T)).drop 1).flatMap (·.2)
+  let pinned := (F0.Modules.scopes g).toOption.bind (·.getLast?)
+  let yes ← mkEqRefl (toExpr true)
+  let no ← mkEqRefl (toExpr false)
+  let mut facts := []
+  for space in [KeySpace.all, .nonSpec, .nonModel] do
+    let some scope := match space with | .all => pinned | _ => some root
+      | continue
+    let pre := (space.select scope.visible).map (·.key) ++ before
+    let aliases := scope.imports.filterMap (·.alias)
+    let proof := mkAppN (mkConst ``link_apart)
+      #[graph, toExpr T, ls, toExpr space, toExpr pre, toExpr after, toExpr aliases, free, yes, yes]
+    facts := (← Fact.of proof) :: facts
+  let suffix := toExpr after
+  let tail := mkApp2 (mkConst ``atomTail) ls suffix
+  let fixed := after.map atomSymbol
+  let visible := root.visible ++ (pinned.map (·.visible)).getD []
+  let names := (visible.filter (·.kind == F0.Modules.Kind.ctor)).map (·.key)
+  let ctors := names.eraseDups.flatMap fun key => [(key, Lookup.type), (key, Lookup.value)]
+  for (key, lookup) in ctors ++ builtinNames.map (·, Lookup.builtin) do
+    if fixed.any (rival key lookup) then continue
+    let proof := mkAppN (mkConst ``no_rival)
+      #[graph, toExpr T, ls, suffix, toExpr key, toExpr lookup, free, yes, no]
+    let fact ← Fact.of proof (some key)
+    facts := fact :: facts
+    if let .builtin := lookup then
+      let absent := mkApp3 (mkConst ``builtin_missing) tail (toExpr key) proof
+      facts := (← Fact.of absent) :: facts
+  if pinned.isSome then
+    for key in after do
+      let atom := mkApp (mkConst ``atomSymbol) (toExpr key)
+      let proof := mkAppN (mkConst ``fixed_atom)
+        #[graph, toExpr T, ls, suffix, toExpr key, free, yes, ← mkEqRefl (← mkAppM ``Option.some #[atom])]
+      facts := (← Fact.of proof) :: facts
+  return facts
+
+/-- A reference to a fixed atom scans every atom declaration for ambiguity.
+Fresh labels cannot supply a second match. -/
+private theorem fixed_position {g : Graph} {T : String} {ls : List Surface.Ident}
+    (x : String) (free : fresh g T ls = true) (fixed : (taken g T).contains x = true) :
+    position (· == x) (ls.map (·.text)) = none := by
+  simp only [fresh, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at free
+  have out := free.2
+  clear free
+  induction ls with
+  | nil => rfl
+  | cons y ys ih =>
+    have ne : y.text ≠ x := by
+      intro h
+      subst x
+      rw [(out y (by simp)).1] at fixed
+      cases fixed
+    simp [position, ne, ih (fun z hz => out z (List.mem_cons_of_mem _ hz))]
+
+/-- After the first i successful bindings, including any deferred by an earlier pass. -/
+private def prefixEnv (bare env : Env) (i : Nat) : Env :=
+  let done := env.consts.take i
+  { bare with consts := done, waiting := bare.waiting.filter fun x => !done.any (·.1 == x) }
+
+/-- A positive domain has a known first element. Keep the tail symbolic. -/
+private theorem domain_head {ls : List Surface.Ident} (env : Env) (d : Nat) (T : String)
+    (positive : ls.isEmpty = false)
+    (atD : nth env.decls d = some (T, .atoms (ls.map (·.text)))) :
+    domainOf env (.data d) = .ok (.lit (.list (.con 0 [] :: (atoms ls.length).tail))) := by
+  rw [domainOf_atoms atD, List.length_map]
+  cases ls with
+  | nil => cases positive
+  | cons x xs => simp only [atoms, List.length_cons, List.range_eq_range', List.range'_succ, List.map_cons,
+      List.tail_cons]; rfl
+
+/-- Resizing a row of nullary constructors cannot introduce a range.
+Only erasure uses the old table. The actual bound check uses the resized one. -/
+private theorem erase_resized (defs : Defs) (d N : Nat) (row : List (List Ty)) (t : Ty)
+    (place : nth defs d = some row) (blank : row.all (·.isEmpty) = true) :
+    erase (setRow (List.replicate N []) defs d) depth t = erase defs depth t :=
+  erase_alike (alike_setRow (fun _ h => (List.mem_replicate.mp h).2) place blank) depth t
+
+/-- The original environment proposes the values. Replay the actual loader with
+variable labels and prove both equations required by read_atoms. A prefix is
+used only if it matches the environment at that point in the loader. -/
+private def constantProofs (g : Graph) (T : String) (old : Parts) (d : Nat) (row : List (List Ty))
+    (graph ls labels names_ free gs bare env N : Lean.Expr) : MetaM (List (Name × Lean.Expr)) := do
+  if old.env.consts.isEmpty then return []
+  let tE := toExpr T
+  let yes := mkConst ``Bool.true
+  let blankRow := toExpr ([] : List Ty)
+  let reserved := taken g T
+  let mut facts := []
+  for (owner, decl) in old.env.decls do
+    if owner == T then continue
+    let .atoms fixed := decl | continue
+    for x in fixed do
+      if reserved.contains x then
+        let proof := mkAppN (mkConst ``fixed_position) #[graph, tE, ls, toExpr x, free, ← mkEqRefl yes]
+        facts := (← Fact.of proof) :: facts
+  let givenEnv ← mkAppM ``reenv #[tE, labels, bare]
+  for i in [:old.env.consts.length] do
+    let stage := mkApp3 (mkConst ``prefixEnv) givenEnv env (mkRawNatLit i)
+    let target ← mkAppM ``nth #[← mkAppM ``Env.decls #[stage], mkRawNatLit d]
+    let proof := mkAppN (mkConst ``domain_head) #[ls, stage, mkRawNatLit d, tE, names_, ← mkEqRefl target]
+    facts := (← Fact.of proof) :: facts
+  let (_, consts) ← reduce facts (← mkAppM ``constants #[← mkAppM ``List.length #[gs], givenEnv, gs])
+  let defs := toExpr old.defs
+  let index := mkRawNatLit d
+  let resized ← mkAppM ``setRow #[← mkAppM ``List.replicate #[N, blankRow], defs, index]
+  let eraseFacts ← old.env.consts.mapM fun (_, t, _) => do
+    let proof := mkAppN (mkConst ``erase_resized) #[defs, index, N, toExpr row, toExpr t,
+      ← mkEqRefl (← mkAppM ``nth #[defs, index]), ← mkEqRefl yes]
+    Fact.of proof
+  let (_, bounded) ← reduce eraseFacts (← mkAppM ``constBounds #[resized, gs, ← mkAppM ``Env.consts #[env]])
+  return [(`consts, consts), (`bounded, bounded)]
 
 /-- What is known about the names: there are some, and they differ. -/
 private def factsOf (some_ free : Lean.Expr) : MetaM (List Fact) := do
@@ -215,6 +526,33 @@ def evaluated (p : Lean.Expr) : MetaM Lean.Expr := do
   let some (a, _, r) := p.eq? | throwError "not an equation"
   pure (mkApp2 (mkConst ``id [0]) p (mkApp2 (mkConst ``Eq.refl [← getLevel a]) a r))
 
+/-- For diagnostics only. Stop when the compiler actually asks to enumerate
+all subsets of the varying type. A field of this type or a binder in an
+unreached function is not enough. -/
+private def probeDomain (d N : Nat) (env : Env) (t : Ty) : M Core := do
+  if let .set (.data i) := t then
+    if Nat.beq i d then throw (.frame "varying set binder")
+  domain d N env t
+
+/-- On failure, recover the particular equation that `evaluated` left to
+the kernel. Never use the probe to prove an equation or change a verdict. -/
+private def readFailure (proof : Lean.Expr) (T : String) (err : Exception) : MetaM Unit := do
+  let env ← getEnv
+  let .error (.appTypeMismatch _ ctx app ..) := Kernel.check env (← getLCtx) proof | throw err
+  unless app.isAppOfArity ``id 2 do throw err
+  let some (_, lhs, _) := app.appFn!.appArg!.eq? | throw err
+  if lhs.isAppOf ``constants then
+    throwError "reader: cannot establish constant bindings for every fresh list of {T}"
+  let probe := lhs.replace fun e =>
+    if e.isConstOf ``domain then some (mkConst ``probeDomain) else none
+  if probe != lhs then
+    let .ok result := Kernel.whnf env ctx probe | throw err
+    if result.isAppOf ``Load.gap then
+      let .ok why := Kernel.whnf env ctx result.appArg! | throw err
+      if why == mkApp (mkConst ``SourceSem.Gap.frame) (toExpr "varying set binder") then
+        throwError "reader: Set<{T}> binder exceeds the binder budget at larger sizes"
+  throw err
+
 /-- The theorem with these arguments. Each hypothesis that is not among them is left to the kernel. -/
 private def fill (thm : Name) (known : List (Name × Lean.Expr)) : MetaM Lean.Expr := do
   let mut proof := mkConst thm
@@ -227,6 +565,22 @@ private def fill (thm : Name) (known : List (Name × Lean.Expr)) : MetaM Lean.Ex
     proof := mkApp proof arg
     type := b.instantiate1 arg
   pure proof
+
+/-- Use the positive size only for the exact compiled nonemptiness test. All other
+assumptions still have to evaluate to true with the size as a variable. -/
+private def checkAssumptions (p ls N names : Lean.Expr) : Nat → List Nat → MetaM Lean.Expr
+  | i, [] => mkAppM ``checked_nil #[p, mkRawNatLit i]
+  | i, f :: fs => do
+    let rest ← checkAssumptions p ls N names (i + 1) fs
+    let fn := mkRawNatLit f
+    let body ← mkAppM ``nth #[← mkAppM ``Prog.funcs #[p], fn]
+    let expected ← mkAppM ``some #[mkApp (mkConst ``populated) N]
+    let args := [(`p, p), (`i, mkRawNatLit i), (`f, fn), (`fs, toExpr fs), (`rest, rest)]
+    if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) body expected then
+      let first ← fill ``populated_true [(`p, p), (`f, fn), (`ls, ls), (`names, names)]
+      fill ``checked_cons ((`first, first) :: args)
+    else
+      fill ``checked_cons args
 
 def scopeOfList : List Setting → Lean.Expr
   | [] => mkConst ``Scope.Full
@@ -259,6 +613,10 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
   -- Today's reader, on the source and at a size that marks the atoms of `T`.
   let old ← partsOf g m
   let (n, new) ← markedParts g m T
+  -- A mismatch rules out reusing the original bindings. Agreement proves
+  -- nothing by itself: constantProofs still checks every fresh list.
+  if toExpr old.env.consts != toExpr new.env.consts then
+    throwError "constants: bindings change when resizing {T}"
   let d ← ofOption "type" (declAt old.env T)
   let row ← ofOption "type" (nth old.rows d)
   let ks ← ofOption "constraints" (attach new.filters new.more)
@@ -297,7 +655,8 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
         withLocalDeclD `free (← mkEq (← mkAppM ``fresh #[graph, tE, ls]) yes) fun free => do
           mkLambdaFVars #[ls, some_, free] (← k ls some_ free)
   let proof ← underNames fun ls some_ free => do
-    let (v, p) ← reduce (← factsOf some_ free) (← mkAppM ``prepare #[← mkAppM ``withAtoms #[graph, mE, tE, ls], mE])
+    let facts := (← factsOf some_ free) ++ (← linkFacts g m T graph ls free)
+    let (v, p) ← reduce facts (← mkAppM ``prepare #[← mkAppM ``withAtoms #[graph, mE, tE, ls], mE])
     unless v.isAppOf ``Except.ok do throwError "admission: {v}"
     pure p
   declare (ns ++ `admitted) (← inferType proof) proof true
@@ -339,15 +698,20 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
       mkAppM ``List.map #[← mkLambdaFVars #[g] (← mkAppM ``Given.name #[g]), gs]
     let bare ← value "names" (← mkAppM ``unreserved #[← mkAppM ``envOf #[now[5]!, gs, ds], names])
     let env ← value "constants" (← mkAppM ``constants #[← mkAppM ``List.length #[gs], bare, gs])
+    let bindings ← constantProofs g T old d row graph ls labels names_ free gs bare env N
     let (P, K) := (mkApp program N, mkApp constraints N)
-    let known : List (Name × Lean.Expr) := [(`g, g'), (`m, mE), (`plan, now[0]!), (`fs, now[1]!),
+    let known := bindings ++ [(`g, g'), (`m, mE), (`plan, now[0]!), (`fs, now[1]!),
       (`x, now[2]!), (`all, now[3]!), (`model, now[4]!), (`ds, ds), (`gs, gs), (`bare, bare), (`env, env), (`planned, planned.proof),
       (`T, tE), (`d, mkRawNatLit d), (`ls, labels), (`N, N),
       (`R, toExpr old.rows), (`row, toExpr row), (`defs, toExpr old.defs), (`p, P), (`init, start), (`more, toExpr new.more), (`vs, vs),
+      (`asms, toExpr new.asms), (`checked, ← checkAssumptions (← mkAppM ``Program.prog #[P]) ls N names_ 0 new.asms),
       (`ks, K), (`distinct_, ← mkAppM ``And.left #[named]), (`free, ← mkAppM ``And.right #[named]),
       (`count, ← mkAppM ``count_names #[ls]), (`start, run_), (`some_, some_)]
     mkLambdaFVars xs (← fill ``read_atoms known)
-  declare (ns ++ `reads) readsAs proof true
+  try
+    declare (ns ++ `reads) readsAs proof true
+  catch err =>
+    readFailure proof T err
   -- Today's reader, at the size of the source.
   let [own] := domains g m T | throwError "atoms"
   let size := mkRawNatLit own.length

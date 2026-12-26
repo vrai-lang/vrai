@@ -12,13 +12,16 @@ for a request.
 namespace F0.V11
 open Lean Elab Term
 
+deriving instance ToExpr for Products
 deriving instance ToExpr for Reading
 deriving instance ToExpr for Goal
 deriving instance ToExpr for BehaviorContext
 deriving instance ToExpr for BehaviorProof
 
 def BehaviorProof.ofJson (j : Json) : Except String BehaviorProof := do
-  let .ok parts := j.getObjVal? "suffixes" | return .whole (← Proof.ofJson j)
+  if let .arr items := j then
+    return .products (.parts (← items.toList.mapM Proof.ofJson))
+  let .ok parts := j.getObjVal? "suffixes" | return .products (.whole (← Proof.ofJson j))
   let ways ← Map.ofJson Way.ofJson (← j.getObjVal? "ways")
   let ps ← (← parts.getArr?).toList.mapM fun e => do
     let nodes ← Map.ofJson fromJson? (← e.getObjVal? "nodes")

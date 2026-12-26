@@ -1,0 +1,49 @@
+// One start for zero and a different one for positive sizes.
+const SIZE: Nat;
+
+fn pad(xs: Seq<Int>, n: Int) -> Seq<Int> {
+    if xs.len() >= n { xs } else { pad(xs.push(0), n) }
+}
+
+struct State { value: Int }
+
+impl State {
+    action init() -> State {
+        any x in 0..=1 {
+            require (x == 0 && x == SIZE) || (x == 1 && x <= SIZE);
+            State { value: x }
+        }
+    }
+
+    action missing() -> State {
+        any x in 0..=1 {
+            require (x == 0 && x == SIZE) || (x == 1 && x < SIZE);
+            State { value: x }
+        }
+    }
+
+    action padded() -> State {
+        State { value: pad([], SIZE).len() }
+    }
+
+    action next(self) -> State { self }
+
+    fn unchanged(self, after: State) -> Bool { self.value == after.value }
+}
+
+model selected {
+    const SIZE = 0;
+    init = State::init;
+    next = State::next;
+}
+
+model missing {
+    ..selected;
+    init = State::missing;
+}
+
+model padded {
+    ..selected;
+    init = State::padded;
+    step_properties = [State::unchanged];
+}
