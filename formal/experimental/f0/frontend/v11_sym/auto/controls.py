@@ -37,7 +37,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
         "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
         "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
-        "pigments::press": ("safe", "full"),
+        "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
@@ -113,6 +113,13 @@ def invariance(b: Bench) -> None:
     cloth = b.proposed("cloth", b.request("cloth", {"fabric": renamed(paint, names)}, "loom"))
     need(ink == cloth and any(k == "law" and text.startswith("phases ") for k, text in ink["invariants"]),
          "two exclusive counts give the same phase law after renaming")
+
+    strip = source("inspection")
+    alt = renamed(strip, {"first": "a", "last": "z", "readings": "probe", "strip": "band"})
+    scan = b.proposed("scan", b.request("scan", {"strip": strip}, "readings"))
+    other = b.proposed("other", b.request("other", {"band": alt}, "probe"))
+    need(scan == other and any(k == "law" and text.startswith("window ") for k, text in scan["invariants"]),
+         "a zero-based interval gives the same midpoint laws after renaming")
 
 
 def keyed(b: Bench) -> None:

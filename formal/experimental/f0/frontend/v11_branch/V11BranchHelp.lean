@@ -29,6 +29,9 @@ def named {α β} (f : α → β) : Branch α → Branch β
   | .inevitably p => .inevitably (named f p)
   | .potentiallyAlways p => .potentiallyAlways (named f p)
   | .possiblyNext p => .possiblyNext (named f p)
+  | .possiblyWithin k p => .possiblyWithin k (named f p)
+  | .alwaysWithin k p => .alwaysWithin k (named f p)
+  | .inevitablyWithin k p => .inevitablyWithin k (named f p)
 
 /-- What each judged property asks, with the names of the functions that its atoms run. -/
 def said (g : Surface.Graph) (m : String) : List (Occurrence × Branch String) :=

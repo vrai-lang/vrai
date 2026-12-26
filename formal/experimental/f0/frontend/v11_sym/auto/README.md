@@ -128,6 +128,18 @@ try that too. The rule applies to a press that loads only one ink at a time, or 
 Try the laws alone first. The writer must prove all the original assertions from them, as well as
 induction and the other obligations. If that fails, resume with the declared predicates in the remaining budget.
 
+## Ranges that move at the midpoint
+
+For a pair of fields averaged in the source, try both orders. A candidate interval must initially span
+a sequence in the sampled starts, using zero-based or one-based indexing. The endpoints must stay
+within the sequence, allowing an empty interval. The writer can then use its quotient rule for the
+middle without listing all possible endpoint values. This also works for readings taken halfway to the
+end of an unsorted strip.
+
+If every sampled sequence is non-empty, try a positive length. If every sequence is sorted, try
+ordering each pair of adjacent elements. As for phases, the writer tries these laws independently
+and must derive the original assertions.
+
 ## When a candidate is used
 
 Many candidates are true and most of them are of no use, but each costs the writer time in every branch. So the ordinary search starts with

@@ -43,7 +43,7 @@ from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
-from laws import laws, phases  # noqa: E402
+from laws import laws, phases, windows  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
 from repeats import repeats  # noqa: E402
@@ -537,9 +537,11 @@ class Auto(Synth):
         w, policy = self.language, self.policy
         try:
             rules = phases(w, self.sample.states, policy.terms, policy.laws)
+            if not rules and "seq" in self.ways[0]:
+                rules = windows(w, self.graph, self.sample.states, self.starts, self.ways[0]["seq"])
         except Unsupported:
             return False
-        if not rules or len(rules) > policy.clauses:
+        if not rules or len(rules) > min(policy.laws, policy.clauses):
             return False
         self.begin(0)
         declared, w.invariants = w.invariants, []
