@@ -342,7 +342,9 @@ partial def fitsOf (defs : Defs) (left : Nat) (t : Ty) : Except String Fits := d
     if near z then throw "a type has a bound that is computed from the number" else pure (Bound.const z)
   match t with
   | .never => pure .free
-  | .range a b => pure (.range (← bound a) (← bound b))
+  | .range a b =>
+    if b == marker - 1 then pure (.range (← bound a) .num false)
+    else pure (.range (← bound a) (← bound b) true)
   | t => match elemOf t, armsOf defs t with
     | some t, _ => .list <$> fitsOf defs (left - 1) t
     | none, [] => throw "a type of another form has a bound that varies"
@@ -364,10 +366,11 @@ def Parts.lifted (p : Parts) (x : String) : Except String Lifted := do
     let ds := p.program.prog.defs
     let fits ← fitsOf ds 32 p.program.state
     let at_ := fun (n z : Int) => if z == marker then n else z
-    let open_ := fun (a b : Int) => if a == marker || b == marker then Ty.int else .range a b
+    let upper := fun (n b : Int) => if b == marker - 1 then n - 1 else at_ n b
+    let open_ := fun (a b : Int) => if a == marker || b == marker || b == marker - 1 then Ty.int else .range a b
     pure { whole with
       base := { p.program with prog := { prog with defs := reboundAll open_ ds } }
-      types := some { defs := fun n => reboundAll (fun a b => .range (at_ n a) (at_ n b)) ds, depth := fits.deep, fits } }
+      types := some { defs := fun n => reboundAll (fun a b => .range (at_ n a) (upper n b)) ds, depth := fits.deep, fits } }
   | r => do pure { whole with base := { p.program with prog := ← ofM "lifting" r } }
 
 /-- The program for one number. The last case does not occur, and `p.lifts` says so. -/
@@ -441,7 +444,7 @@ def quoteBound : Bound → Lean.Expr
 
 partial def quoteFits : Fits → Lean.Expr
   | .free => mkConst ``Fits.free
-  | .range a b => mkApp2 (mkConst ``Fits.range) (quoteBound a) (quoteBound b)
+  | .range a b inc => mkApp3 (mkConst ``Fits.range) (quoteBound a) (quoteBound b) (toExpr inc)
   | .list t => mkApp (mkConst ``Fits.list) (quoteFits t)
   | .con arms =>
     let list := fun (α : Lean.Expr) (es : List Lean.Expr) => es.foldr (mkApp3 (mkConst ``List.cons [0]) α) (mkApp (mkConst ``List.nil [0]) α)
