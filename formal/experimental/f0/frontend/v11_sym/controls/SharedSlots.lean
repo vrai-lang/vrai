@@ -18,6 +18,20 @@ partial def edits (p : Sv) (a b : V) : Sv :=
     else .val b
   | _, _, _ => .val b
 
+/-- With n ordered slots there are n+1 lengths. The two searches should be
+able to inspect all lengths with n splits, without skipping a possible fault. -/
+def lengths (cube : Cube) (s : Sv) : Bool := Id.run do
+  let .pick .. := s | return true
+  let n := (lengthCells s).length
+  if n == 0 then return true
+  let nodes := 2 * n + 1
+  let read := fun c => (sElements c (.ok s)).bind fun xs => Sx.ok xs.length
+  let ev := fun c => (read c).bind fun _ => .ok true
+  unless (lacking ev cube (nodes + 1) cube).2 > 0 do return false
+  let fails := fun k c => (read c).bind fun m => if m == k then .fault else .ok (bool true)
+  if (faulty (fails (n + 1)) nodes cube).1 then return false
+  return (List.range (n + 1)).all fun k => (faulty (fails k) nodes cube).1
+
 def checkSteps (dump file model : String) : IO Bool := do
   let json ← IO.Process.run { cmd := dump, args := #[s!"spock/specs/{file}.spock"] }
   let g ← IO.ofExcept (Lean.Json.parse json >>= Surface.decodeGraph)
@@ -47,7 +61,9 @@ def checkSteps (dump file model : String) : IO Bool := do
     let some cells := propose s | continue
     if cube.seats cells cube && cube.fits cells p s then checked := checked + 1
   IO.println s!"{file}::{model} unchanged {unchanged}, updates without splits {checked}/{ws.length}"
-  return unchanged && !ws.isEmpty && checked == ws.length
+  let prefixChecks := p.subterms.all (lengths cube)
+  unless prefixChecks do IO.println s!"{file}::{model} failed the prefix search"
+  return unchanged && !ws.isEmpty && checked == ws.length && prefixChecks
 
 def main (args : List String) : IO Unit := do
   let [dump] := args | throw (.userError "expected surface_ast_dump")
@@ -64,6 +80,10 @@ def main (args : List String) : IO Unit := do
   unless passed do throw (.userError "a symbolic update required a split or did not check")
   let c : Cube := ⟨List.replicate 4 (.fin [.bool false, .bool true]), []⟩
   let p := Sv.pick [.cell 0, .cell 1] [.cell 2, .cell 3]
+  -- No prefix fact links these bits. The second slot alone is possible.
+  let gap := fun c => (sElements c (.ok p)).bind fun xs =>
+    if xs matches [.cell 3] then .fault else .ok (bool true)
+  unless (faulty gap 7 c).1 do throw (.userError "lost an independent membership choice")
   unless c.equal p p do throw (.userError "the same symbolic sequence was undecided")
   for q in [Sv.pick [.cell 1, .cell 0] [.cell 2, .cell 3], .pick [.cell 0, .cell 1] [.cell 3, .cell 2],
       .pick [.cell 0] [.cell 2], .pick [.cell 0, .cell 1] [.cell 2]] do
