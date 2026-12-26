@@ -145,8 +145,7 @@ What it does not do:
 [`v11_sym`](../v11_sym/README.md) makes. Evidence for a merge needs `RECEIPTS=off`, which reuses no cached proof.
 
 On GitHub they are the suites `progress`, `progress_controls`, `progress_check` and `progress_check_controls` of
-`f0-proofs.yml`. Each push to main that changes the
-proofs runs them, and `just hosted <branch> "progress progress_controls"` in `v11_sym` does so by hand.
+`f0-proofs.yml`. The four-hour run on main includes them, and `just hosted <branch> "progress progress_controls"` in `v11_sym` does so by hand.
 
 ## What is missing
 

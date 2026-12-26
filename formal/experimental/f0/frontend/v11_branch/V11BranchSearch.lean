@@ -14,7 +14,7 @@ Nothing here is imported by a proof, and what it writes is checked again.
 namespace F0.V11.Search
 open Lean (Json)
 
-inductive FoundB where
+inductive FoundW where
   | holds (m : Marks)
   | fails (m : Marks) (e : Failing)
   /-- A predicate has no value there. -/
@@ -69,7 +69,7 @@ def showing (p : Program) (A : Nat → V → Bool) (form : Branch Nat) (m : Mark
     | none => .start v
   | _, _ => .start v
 
-def judgeB (c : BranchContext) (states : List V) (j : JudgedB) : FoundB :=
+def judgeW (c : BranchContext) (states : List V) (j : JudgedW) : FoundW :=
   match states.find? (!j.answered ·) with
   | some v => .undefined v
   | none =>
@@ -88,9 +88,9 @@ def Failing.word : Failing → String
 /-- `search <graph> <model> <limit> <certificate>` prints every property with what the oldest reader says of it, then those
 that the reader of the past and this one judge, and one tab-separated line for each that any of them judges. It exits with 0
 only if each has a certificate. -/
-def mainB (args : List String) : IO UInt32 := do
+def mainW (args : List String) : IO UInt32 := do
   let [graph, model, limit, out] := args | throw (.userError "usage: graph model limit certificate")
-  let c ← match readB (← graphFile graph) model with
+  let c ← match readW (← graphFile graph) model with
     | .ok c => pure c
     | .error e => IO.println s!"refused\t{describe e}"; return 1
   let old := c.older.older
@@ -121,7 +121,7 @@ def mainB (args : List String) : IO UInt32 := do
     | .failed _ => IO.println s!"failed\t{key}"; code := 1
   for j in c.judged do
     let key := occurrenceKey j.at_
-    match judgeB c states j with
+    match judgeW c states j with
     | .holds m => entries := entries ++ [(key, .mkObj [("marks", m.toJson)])]; IO.println s!"holds\t{key}"
     | .fails m e =>
       entries := entries ++ [(key, .mkObj [("marks", m.toJson), ("failing", e.toJson)])]

@@ -15,11 +15,12 @@ open Lean F0029.B0.V1.Inventory
 def searchModules : List Name :=
   [`V11Search, `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch,
    `V11TemporalSearch, `V11TemporalLinear, `V11ComposeSearch, `V11FairRefineSearch, `V11LinkImportsSearch,
-   `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11FloatWire, `V11Witness, `FiniteSearch, `ExpandedSearch, `BoundSearch, `Witness, `LimitScan]
+   `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11BranchSearch, `V11FloatWire, `V11Witness, `V11BranchWitness,
+   `FiniteSearch, `ExpandedSearch, `BoundSearch, `Witness, `LimitScan]
 
 def searchNames : List Name :=
   [`SourceSem.reach, `SourceSem.findTrace, `F0.V11.Search, `F0.V11.OrbitSearch, `F0.V11.engineTrace, `F0.V11.decodeValue,
-   `F0.V11.engineLasso, `F0.V11.encodeValue, `F0.V11.lassoReport,
+   `F0.V11.engineLasso, `F0.V11.encodeValue, `F0.V11.lassoReport, `F0.V11.failingReport,
    `SourceSem.search, `SourceSem.explore,
    `Frontend.Finite.propose, `Frontend.Expanded.propose, `Frontend.Expanded.search,
    `Frontend.BoundFinite.bfs, `Frontend.BoundFinite.propose]

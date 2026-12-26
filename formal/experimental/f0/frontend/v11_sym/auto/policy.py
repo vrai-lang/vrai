@@ -15,7 +15,7 @@ SYM = HERE.parent
 # is proved: how the programs are made, and what runs the kernel and the audits. The other Lean modules are not here. They are the
 # library, which other lanes change too, and a receipt has the digest of its sources beside this one (`propose.library`).
 DECIDES = ("auto/policy.py", "auto/propose.py", "auto/syntax.py", "auto/laws.py", "auto/pairs.py", "auto/guards.py", "auto/bounds.py",
-           "auto/Request.lean", "synthesis/synth.py", "synthesis/language.py", "synthesis/limits.py", "synthesis/Probe.lean",
+           "auto/repeats.py", "auto/Request.lean", "synthesis/synth.py", "synthesis/language.py", "synthesis/limits.py", "synthesis/Probe.lean",
            "SymHint.lean", "../v11_rank/RankHint.lean",
            "auto/native.py", "synthesis/native.py", "native.py", "../v11_rank/native.py", "prove.py", "slots.py", "../v11_rank/rank.py")
 
@@ -45,6 +45,7 @@ class Policy:
     laws: int = 48
     bounds: int = 160
     chain: int = 4  # numbers that are tried for one bound, one after the other
+    far: int = 1 << 32  # the last bound that is tried: far from every number of a source, and from the end of an Int
     pairs: int = 6000  # pairs of literals that are looked at
     exclusions: int = 64
     clauses: int = 128
@@ -52,6 +53,7 @@ class Policy:
     # Limits. CPU seconds of this process and all below it, and MB for each process.
     sample: float = 30.0  # only for a sample that costs far more than its counts say. The receipt shows it
     writer: float = 60.0
+    leash: float = 10.0  # for the writer before a cheap search looks for a failure
     discovery: float = 120.0
     proof: float = 600.0
     memory: float = 8000.0

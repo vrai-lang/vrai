@@ -52,7 +52,6 @@ CACHE_VAR = re.compile(r"\b(?:JOG_TOKEN|NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN
 # in between gets no run. Each runs after the merge, gates none, and checks its commit's whole
 # tree, so the newer run covers the one it replaces.
 POST_MERGE = {
-    "f0-proofs": "proves the whole F0 tree at its commit, the longest of the four",
     "f0-smoke": "smoke-tests the F0 tools built from its commit",
     "strict-acceptance": "accepts an installation of its commit, and records only a run that passed",
     "verdicts": "runs the whole corpus at its commit; Gate's call of it keeps its own group",

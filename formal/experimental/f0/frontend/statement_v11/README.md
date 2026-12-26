@@ -123,8 +123,8 @@ Every proof that ends in it lists the states of the model, so each result is fin
 
 ## With properties of branching time
 
-`BranchStatementV11.lean` covers `possibly`, `always_branch`, `inevitably`, `potentially_always` and `possibly_next` over a formula
-about one state, and Boolean combinations of those. It takes `PastStatementV11` as it is and adds `branched`, the places of the
+`BranchStatementV11.lean` covers `possibly`, `always_branch`, `inevitably`, `potentially_always` and `possibly_next` over formulas
+about one state, one inside another too, and Boolean combinations of all of those. It takes `PastStatementV11` as it is and adds `branched`, the places of the
 properties that are judged here. Its outcomes are the older ones, `holds ks ps bs` with the properties of each kind that are
 proved, and `refuted k e` with a start, a path or a run that shows the failure. Both new ones include that the model is safe.
 
@@ -136,7 +136,8 @@ proved, and `refuted k e` with a start, a path or a run that shows the failure. 
 | `claim_exclusive` | No property holds in one claim and fails in another |
 | `recover_full` | A claim that omits nothing has decided every property and left no refinement open |
 
-[`v11_branch`](../v11_branch/README.md) has the checker and the models. The CLI does not use it yet, and it has no list of digests.
+[`v11_branch`](../v11_branch/README.md) has the checker and the models. The CLI uses it, and `p1_branch.json` is its list.
+Every proof that ends in it lists the states of the model, also of one where a property fails.
 
 ## One claim for handlers, generic functions and refinements
 
@@ -169,7 +170,8 @@ that v1.0.1 already pins. The other 4 pinned inputs are listed too. `just p1` in
 `../v11` compares the list with the sources and a build. It is unsigned and
 inactive. `p1_step.json` is the same list for `StepStatementV11`: these files and
 two more, the statement itself and `../v11/V11Step.lean`. `p1_temporal.json` is the one for `TemporalStatementV11`,
-`p1_compose.json` for `ComposeStatementV11`, `p1_fair_refine.json` for `FairRefineStatementV11` and `p1_past.json` for `PastStatementV11`.
+`p1_compose.json` for `ComposeStatementV11`, `p1_fair_refine.json` for `FairRefineStatementV11`, `p1_past.json` for `PastStatementV11` and
+`p1_branch.json` for `BranchStatementV11`.
 
 Neither statement imports a certificate, state tree or search. What checks those is
 in `../v11/V11Replay.lean`, `../v11/V11ConstrainCert.lean` and

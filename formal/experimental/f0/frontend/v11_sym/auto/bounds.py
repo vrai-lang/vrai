@@ -6,7 +6,9 @@ Take the integers of the state whose type gives no bound: each field, each entry
 or three fields. Take the numbers of the source: those that `init`, `next` and the invariants reach, the sizes of the finite types
 that are keys, the values at the starts, and the neighbours of all these, because a guard may be strict. For each integer, alone and
 while a listed control field has a certain value, offer the number that is the closest on each side and that no state of the sample
-contradicts. If a step loses a bound, the next number is offered, and after a few of them none.
+contradicts. If a step loses a bound, the next number is offered. After a few of them comes one number that is far from all of
+these and as far from the end of an `Int`, and then none. The real bound may be a product that the source never writes down, and it
+can follow from another clause. All that the proof then needs of this number is that no sum overflows.
 
 Nothing is assumed. A bound that is offered is an invariant like any other, and the kernel has to find that it holds at the starts
 and that each step keeps it. A step that overflows from a state within the bounds is still a failure of the proof.
@@ -55,7 +57,7 @@ def names(f: Family, i: int) -> dict[Any, str]:
 
 
 def bounds(w: Written, looks: list[tuple[Any, ...]], starts: int, numbers: list[int], few: int, terms: int, chain: int,
-           most: int) -> list[Bound]:
+           most: int, far: int) -> list[Bound]:
     """The first `starts` of `looks` are those of the starts."""
     s, every = w.syntax, families(w)
     whole = [f for f in every if f.seen[0].type[0] in (INT, NAT)][:terms]
@@ -64,14 +66,14 @@ def bounds(w: Written, looks: list[tuple[Any, ...]], starts: int, numbers: list[
     known |= {look[i] for look in looks[:starts] for f in whole for i in f.at}
 
     def offer(label: str, term: Any, xs: list[int], more: set[int], wrap: Any, tight: tuple[int | None, int | None],
-              ) -> tuple[list[Bound], tuple[int | None, int | None], tuple[int | None, int | None]]:
+              widest: tuple[int, ...] = ()) -> tuple[list[Bound], tuple[int | None, int | None], tuple[int | None, int | None]]:
         """Bounds of these values, if they say more than `tight`, and the closest and the loosest of both sides."""
         line = sorted({n + d for n in known | more for d in (-1, 0, 1)})
         up, down = line[bisect_left(line, max(xs)):][:chain], line[:bisect_right(line, min(xs))][::-1][:chain]
         out, ends, last = [], [], []
         for op, side, ns, old in (("Ge", "lower", down, tight[0]), ("Le", "upper", up, tight[1])):
             sign = 1 if op == "Ge" else -1
-            ns = [n for n in ns if old is None or sign * n > sign * old]
+            ns = [n for n in [*ns, *(-sign * n for n in widest)] if old is None or sign * n > sign * old]
             ends.append(ns[0] if ns else old)
             last.append(ns[-1] if ns else old)
             row = [Bound(f"{side} {label} {n}", wrap(s.two(op, term(), s.integer(n)))) for n in ns]
@@ -87,7 +89,7 @@ def bounds(w: Written, looks: list[tuple[Any, ...]], starts: int, numbers: list[
         close = (lambda body, f=f: s.all([s.binder("k", w.domain(f.key))], body)) if f.key else (lambda body: body)
         term = lambda f=f: w.seen(f.seen[0], names(f, 0))
         least = 0 if f.seen[0].type[0] == NAT else None
-        made, ends[a], last[a] = offer(str(a), term, [look[i] for look in looks for i in f.at], set(), close, (least, None))
+        made, ends[a], last[a] = offer(str(a), term, [look[i] for look in looks for i in f.at], set(), close, (least, None), (far,))
         single += made
         for b, c in enumerate(control):
             if c.key not in (None, f.key):
