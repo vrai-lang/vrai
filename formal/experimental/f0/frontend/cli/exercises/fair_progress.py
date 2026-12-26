@@ -1,6 +1,7 @@
 """Source-only fair progress through the experimental command."""
 from __future__ import annotations
 
+import json
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -18,7 +19,14 @@ def fair_progress(exercise: Exercise) -> None:
 
     controls = "formal/experimental/f0/frontend/v11_progress/auto/controls"
     service, signal = f"{controls}/service.spock", f"{controls}/signal.spock"
-    full = exercise.run(service, "holds", "verified-full", room=(), keep_receipt=True)
+    log = exercise.home / "progress-attempts.jsonl"
+    full = exercise.run(service, "holds", "verified-full", room=(), keep_receipt=True,
+                        SPOCK_SOURCE_COSTS=str(log))
+    attempts = [json.loads(line) for line in log.read_text().splitlines()]
+    assert attempts[-1]["statement"] == full["receipt"]["statement"], attempts
+    assert attempts[-1]["route"] == "progress" and attempts[-1]["status"] == full["status"], attempts
+    assert attempts[-1]["request"] == full["receipt"]["request"], attempts
+    assert all(attempts[-1][stage]["processes"] for stage in ("proposal", "replay", "audit")), attempts
     corpus["shaped"](full)
     key = (service, "holds")
     row = dict(outcome="safe", scope="projected", constraints="-", exclusions="properties@3,fairness@4", states="12008")
@@ -31,7 +39,10 @@ def fair_progress(exercise: Exercise) -> None:
     missed = exercise.sent(service, "missed")
     assert "progress" not in missed and "fails" in missed["engine"]["temporal"]["answers"]
 
-    projected = exercise.run(signal, "many", "verified-projected", CONSENT, room=(), keep_receipt=True)
+    skipped = exercise.home / "constrained-attempts.jsonl"
+    projected = exercise.run(signal, "many", "verified-projected", CONSENT, room=(), keep_receipt=True,
+                             SPOCK_SOURCE_COSTS=str(skipped))
+    assert all(json.loads(line)["route"] != "progress" for line in skipped.read_text().splitlines())
     corpus["shaped"](projected)
     corpus["parity"]((signal, "many"), projected, dict(outcome="safe", scope="projected", constraints="constraints@3",
                                                       exclusions="fairness@4,properties@5", states="12002"))
