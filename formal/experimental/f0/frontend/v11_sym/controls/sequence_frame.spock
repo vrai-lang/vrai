@@ -1,0 +1,40 @@
+// Reading the same sequence must preserve the quantifier. Appending None breaks it.
+struct State {
+    history: Seq<Option<Int>>,
+    flag: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { history: [Some(1)], flag: false }
+    }
+
+    action flip(self) -> State {
+        Self { ..self, flag: !self.flag }
+    }
+
+    action corrupt(self) -> State {
+        Self { ..self, history: [Some(1), None] }
+    }
+
+    fn valid(self) -> Bool {
+        all v in self.history.elements() {
+            match v {
+                Some(n) => n >= 0,
+                None => false,
+            }
+        }
+    }
+}
+
+model unchanged {
+    init = State::init;
+    next = State::flip;
+    invariants = [State::valid];
+    deadlock = false;
+}
+
+model changed {
+    ..unchanged;
+    next = State::corrupt;
+}

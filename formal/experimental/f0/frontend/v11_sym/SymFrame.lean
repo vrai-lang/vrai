@@ -520,18 +520,231 @@ inductive Why where
   | case (t : Case Unit)
   /-- Prove it part by part. A tree for the whole predicate would multiply the cases of its conjuncts. -/
   | parts (t : Total)
-  /-- A hypothesis says so of an equal argument, with no more fuel than is asked for. -/
+  /-- A hypothesis says so of an indistinguishable argument, with no more fuel than is asked for. -/
   | hyp (i : Nat)
   /-- A hypothesis says so of a state from which this one differs only at the frame's `any` cells.
   Each pair has what the frame's cell is before and after. -/
   | same (i : Nat) (frame : Nat) (cells : List (Sv × Sv))
 
-/-- The hypothesis is the same function of the same table, applied to an equal value. -/
+/-! ## Predicates of unchanged fields
+
+Compare symbolic reads instead of deciding the predicate on every possible input.
+Under a quantifier the first `d` locals agree. Pattern matching can push more
+equal locals, so use only that lower bound inside its guards and arms. -/
+namespace Projection
+
+def sameRead (p : Prog) (c : Cube) (n : Nat) (as bs : List Sv) (e : Core) : Bool :=
+  match sev p c n as e, sev p c n bs e with
+  | .ok a, .ok b => c.equal a b
+  | _, _ => false
+
+theorem read_sound {p c ρ n as bs e} (sat : Cube.Sat c ρ) (h : sameRead p c n as bs e = true) :
+    eval p n (as.map (Sv.inst ρ)) e = eval p n (bs.map (Sv.inst ρ)) e := by
+  unfold sameRead at h
+  split at h <;> try contradiction
+  rename_i a b ha hb
+  rw [sev_ok sat ha, sev_ok sat hb, equal_sound sat h]
+
+/-- At depth zero the symbolic environments describe every local. Let bindings
+may hold different states whose projections still agree. At positive depth we
+only rely on the shared prefix, without guessing the values bound there. -/
+def unchanged (p : Prog) (c : Cube) : Nat → List Sv → List Sv → Nat → Core → Bool
+  | 0, _, _, _, _ => false
+  | n + 1, as, bs, d, e =>
+    let check := unchanged p c n as bs d
+    match e with
+    | .lit _ => true
+    | .var i => Nat.blt i d || (Nat.beq d 0 && sameRead p c (n + 1) as bs e)
+    | .op _ args => args.all check || (Nat.beq d 0 && sameRead p c (n + 1) as bs e)
+    | .con _ args | .list args | .call _ args => args.all check
+    | .ite g t f => check g && check t && check f
+    | .let_ a b => match d with
+      | 0 => match sev p c n as a, sev p c n bs a with
+        | .ok v, .ok w => unchanged p c n (v :: as) (w :: bs) 0 b
+        | _, _ => false
+      | k + 1 => check a && unchanged p c n as bs (k + 2) b
+    | .all a b | .exists_ a b | .choose a b | .collect a b =>
+      check a && unchanged p c n as bs (d + 1) b
+    | .match_ a arms => Nat.blt 0 d && check a && arms.all fun (_, g, b) => (g.all check && check b)
+    | .store _ a => check a
+    | _ => false
+
+/-- Matching one value extends both environments by the same bindings. -/
+private inductive Paired (a b : List V) (d : Nat) : Option (List V) → Option (List V) → Prop where
+  | miss : Paired a b d none none
+  | hit (xs : List V) (le : d ≤ xs.length) : Paired a b d (some (xs ++ a)) (some (xs ++ b))
+
+private theorem fields_paired {a b : List V} {d n}
+    (ih : ∀ p v xs, d ≤ List.length xs →
+      Paired a b d (matches_ n p v (xs ++ a)) (matches_ n p v (xs ++ b))) :
+    ∀ ps vs xs, d ≤ List.length xs →
+    Paired a b d (fields (matches_ n) ps vs (xs ++ a)) (fields (matches_ n) ps vs (xs ++ b))
+  | [], [], xs, le => .hit xs le
+  | [], _ :: _, _, _ | _ :: _, [], _, _ => .miss
+  | p :: ps, v :: vs, xs, le => by
+    simp only [fields]
+    have paired := ih p v xs le
+    generalize matches_ n p v (xs ++ a) = l, matches_ n p v (xs ++ b) = r at paired ⊢
+    cases paired with
+    | miss => exact .miss
+    | hit ys h => exact fields_paired ih ps vs ys h
+
+private theorem matches_paired {a b : List V} {d} : ∀ n p v xs, d ≤ List.length xs →
+    Paired a b d (matches_ n p v (xs ++ a)) (matches_ n p v (xs ++ b))
+  | 0, _, _, _, _ => .miss
+  | n + 1, p, v, xs, le => by
+    cases p with
+    | wild => exact .hit xs le
+    | bind => exact .hit (v :: xs) (Nat.le.step le)
+    | lit w => simp only [matches_]; split <;> first | exact .hit xs le | exact .miss
+    | con i ps =>
+      cases v <;> simp only [matches_] <;> try exact .miss
+      split
+      · exact fields_paired (matches_paired n) _ _ xs le
+      · exact .miss
+    | or ps =>
+      simp only [matches_]
+      induction ps with
+      | nil => exact .miss
+      | cons p ps ih =>
+        simp only [List.findSome?_cons]
+        have paired := matches_paired (a := a) (b := b) n p v xs le
+        generalize matches_ n p v (xs ++ a) = l, matches_ n p v (xs ++ b) = r at paired ⊢
+        cases paired with
+        | miss => exact ih
+        | hit ys h => exact .hit ys h
+
+private def branch (ev : Eval) : Option (List V × Core) → Res V
+  | some (env, body) => ev env body
+  | none => bad "match"
+
+private theorem arms_same {a b : List V} {d} {ev : Eval} {check : Core → Bool}
+    (ih : ∀ xs, d ≤ List.length xs → ∀ e, check e = true → ev (xs ++ a) e = ev (xs ++ b) e)
+    (xs : List V) (le : d ≤ xs.length) (v : V) :
+    ∀ arms : List (Pat × Option Core × Core), (arms.all fun (_, g, e) => g.all check && check e) = true →
+    (select ev v (xs ++ a) arms).bind (branch ev) = (select ev v (xs ++ b) arms).bind (branch ev)
+  | [], _ => rfl
+  | (p, g, e) :: rest, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    have tail := arms_same ih xs le v rest h.2
+    simp only [select]
+    have paired := matches_paired (a := a) (b := b) patDepth p v xs le
+    generalize matches_ patDepth p v (xs ++ a) = l, matches_ patDepth p v (xs ++ b) = r at paired ⊢
+    cases paired with
+    | miss => exact tail
+    | hit ys more =>
+      have body := ih ys more e h.1.2
+      cases g with
+      | none => exact body
+      | some guard =>
+        have test := ih ys more guard h.1.1
+        simp only [test]
+        split <;> first | exact body | exact tail | rfl
+
+private theorem args_same {l r : Core → Res V} {check : Core → Bool}
+    (ih : ∀ e, check e = true → l e = r e) : ∀ es : List Core, es.all check = true → evals l es = evals r es
+  | [], _ => rfl
+  | e :: es, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    simp only [evals, ih _ h.1, args_same ih es h.2]
+
+private theorem local_same (a b : List V) : ∀ (xs : List V) i, i < xs.length →
+    nth (xs ++ a) i = nth (xs ++ b) i
+  | _ :: _, 0, _ => rfl
+  | _ :: xs, i + 1, lt => local_same a b xs i (Nat.lt_of_succ_lt_succ lt)
+  | [], _, lt => by cases lt
+
+private theorem step {p n env e} : eval p (n + 1) env e = evalStep p (interp p n) env e := rfl
+private theorem ev {p n} : (interp p n).ev = eval p n := rfl
+
+theorem unchanged_sound {p c ρ} (sat : Cube.Sat c ρ) :
+    ∀ n as bs d xs, d ≤ List.length xs → (d = 0 → xs = []) → ∀ e, unchanged p c n as bs d e = true →
+      eval p n (xs ++ as.map (Sv.inst ρ)) e = eval p n (xs ++ bs.map (Sv.inst ρ)) e
+  | 0, _, _, _, _, _, _, _, h => by cases h
+  | n + 1, as, bs, d, xs, le, zero, e, h => by
+    have ih := unchanged_sound (p := p) sat n as bs d xs le zero
+    have under := fun v => unchanged_sound (p := p) sat n as bs (d + 1) (v :: xs) (Nat.succ_le_succ le) (by nofun)
+    have bind := fun e h => funext fun v => under v e h
+    have direct : ∀ e, d = 0 → sameRead p c (n + 1) as bs e = true →
+        eval p (n + 1) (xs ++ as.map (Sv.inst ρ)) e = eval p (n + 1) (xs ++ bs.map (Sv.inst ρ)) e := by
+      intro e z h
+      rw [zero z]
+      exact read_sound sat h
+    cases e with
+    | lit => rfl
+    | var i =>
+      simp only [unchanged, Bool.and_eq_true, Bool.or_eq_true] at h
+      rcases h with h | ⟨z, h⟩
+      · have same := local_same (as.map (Sv.inst ρ)) (bs.map (Sv.inst ρ)) xs i
+          (Nat.lt_of_lt_of_le (Nat.blt_eq.mp h) le)
+        simp only [step, evalStep, evLocal, same]
+      · exact direct _ (Nat.eq_of_beq_eq_true z) h
+    | op o args =>
+      simp only [unchanged, Bool.and_eq_true, Bool.or_eq_true] at h
+      rcases h with h | ⟨z, h⟩
+      · simp only [step, evalStep, ev, args_same ih _ h]
+      · exact direct _ (Nat.eq_of_beq_eq_true z) h
+    | con _ args | list args | call _ args =>
+      simp only [unchanged] at h
+      simp only [step, evalStep, evCall, ev, args_same ih _ h]
+    | ite g t f =>
+      simp only [unchanged, Bool.and_eq_true] at h
+      simp only [step, evalStep, ev, ih _ h.1.1, ih _ h.1.2, ih _ h.2]
+    | let_ a body =>
+      cases d with
+      | zero =>
+        simp only [unchanged] at h
+        split at h <;> try contradiction
+        rename_i v w hv hw
+        rw [zero rfl]
+        simp only [step, evalStep, ev, List.nil_append, sev_ok sat hv, sev_ok sat hw, Res.bind]
+        exact unchanged_sound (p := p) sat n (v :: as) (w :: bs) 0 [] (by decide) (by simp) body h
+      | succ k =>
+        simp only [unchanged, Bool.and_eq_true] at h
+        have bodyEq : (fun v => eval p n (v :: (xs ++ as.map (Sv.inst ρ))) body) =
+            (fun v => eval p n (v :: (xs ++ bs.map (Sv.inst ρ))) body) := bind body h.2
+        simp only [step, evalStep, ev, ih _ h.1, bodyEq]
+    | all a body | exists_ a body | choose a body | collect a body =>
+      simp only [unchanged, Bool.and_eq_true] at h
+      have bodyEq : (fun v => eval p n (v :: (xs ++ as.map (Sv.inst ρ))) body) =
+          (fun v => eval p n (v :: (xs ++ bs.map (Sv.inst ρ))) body) := bind body h.2
+      simp only [step, evalStep, evCollect, ev, ih _ h.1, bodyEq]
+    | match_ s arms =>
+      simp only [unchanged, Bool.and_eq_true] at h
+      have pos := Nat.blt_eq.mp h.1.1
+      have armsEq := fun v => arms_same (fun ys more =>
+        unchanged_sound (p := p) sat n as bs d ys more (by omega)) xs le v arms h.2
+      simp only [step, evalStep, evMatch, ev, ih _ h.1.2]
+      exact congrArg _ (funext armsEq)
+    | store _ v =>
+      simp only [unchanged] at h
+      simp only [step, evalStep, evStore, ev, ih _ h]
+    | enabled | unused => cases h
+
+end Projection
+
+/-- Equal arguments or a body that only reads equal fields. -/
+def Cube.sameInput (c : Cube) (p : Prog) (f : Nat) (a b : Sv) : Bool :=
+  c.equal a b || match nth p.funcs f with
+    | some body => Projection.unchanged p c (budget - 1) [a] [b] 0 body
+    | none => false
+
+theorem sameInput_sound {c ρ p f a b} (sat : Cube.Sat c ρ) (h : c.sameInput p f a b = true) :
+    eval p budget [] (.call f [.lit (a.inst ρ)]) = eval p budget [] (.call f [.lit (b.inst ρ)]) := by
+  simp only [Cube.sameInput, Bool.or_eq_true] at h
+  rcases h with h | h
+  · rw [equal_sound sat h]
+  · split at h <;> try contradiction
+    rename_i body e
+    rw [show budget = budget - 2 + 2 from rfl, call_body, call_body, e]
+    exact Projection.unchanged_sound sat (budget - 1) [a] [b] 0 [] (by decide) (by simp) body h
+
+/-- The hypothesis is the same function of the same table, applied to inputs it cannot distinguish. -/
 def Hyp.says (T : Tables) (c : Cube) (h : Hyp) (tb : Table) (f : Nat) (b : Bool) (s : Sv) : Bool :=
   tb.same h.table && (beqBool h.value b && match h.fuel, h.body with
     | n + 1, .call g args => Nat.beq f g && (Nat.ble (n + 1) budget &&
         match sEvals (sev (T h.table) c n h.env) args with
-        | .ok [a] => c.equal a s
+        | .ok [a] => c.sameInput (T tb) f a s
         | _ => false)
     | _, _ => false)
 
@@ -554,8 +767,9 @@ theorem says_sound {T c ρ} {h : Hyp} {tb f b s} (sat : c.Sat ρ) (e : h.says T 
       rw [vals] at a'
       change (evals (eval (T tb) n _) args).bind _ = _ at holds
       rw [show evals _ _ = _ from a'] at holds
-      simp only [insts, equal_sound sat e] at holds
+      simp only [insts] at holds
       unfold Tests
+      rw [← sameInput_sound sat e]
       rw [show budget = budget - 2 + 2 from rfl, call_body]
       simp only [Res.bind] at holds
       split at holds
