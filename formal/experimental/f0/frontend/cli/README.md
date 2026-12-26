@@ -516,7 +516,8 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   graph. It groups states by the longest remaining path of changes and the values of the property's atoms.
   It keeps the marked transitions of every member. A proof uses the same node numbers for members of a group,
   but the kernel still checks each concrete start, successor, fairness mark and path to a fair loop. A cycle
-  found only in the smaller graph cannot refute a property. See `just exercise-some` group `temporal_quotient`.
+  found only in the smaller graph cannot refute a property. The driver, binary and corpus runner all require
+  finite evidence for a temporal replay. See `just exercise-some` group `temporal_quotient`.
 * The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
