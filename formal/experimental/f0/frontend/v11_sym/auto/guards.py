@@ -147,13 +147,13 @@ def shape(x: Any) -> str:
     return "[" + ",".join(map(shape, x)) + "]" if isinstance(x, list) else repr(x)
 
 
-def midpoints(graph: Node, owner: str) -> Iterator[tuple[str, str]]:
-    """Pairs of state fields whose arithmetic mean the source takes."""
+def intervals(graph: Node, owner: str) -> Iterator[tuple[str, str, bool]]:
+    """Candidate inclusive endpoints and whether the source uses their midpoint."""
     def field(e: Node) -> str | None:
         k, f = kind(e)
         return f["field"]["text"] if k == "Field" and f["base"]["kind"] == "SelfValue" else None
 
-    def walk(x: Any) -> Iterator[tuple[str, str]]:
+    def walk(x: Any) -> Iterator[tuple[str, str, bool]]:
         if isinstance(x, list):
             for e in x:
                 yield from walk(e)
@@ -164,8 +164,13 @@ def midpoints(graph: Node, owner: str) -> Iterator[tuple[str, str]]:
                 if k == "Binary" and v["op"] == "Add":
                     lo, hi = field(v["lhs"]), field(v["rhs"])
                     if lo and hi and lo != hi:
-                        yield lo, hi
-                        yield hi, lo
+                        yield lo, hi, True
+                        yield hi, lo, True
+            elif isinstance(b, dict) and b.get("op") in ("Le", "Ge", "Lt", "Gt"):
+                a, c = field(b["lhs"]), field(b["rhs"])
+                if a and c and a != c:
+                    lo, hi = (a, c) if b["op"] in ("Le", "Gt") else (c, a)
+                    yield lo, hi, False
             for e in x.values():
                 yield from walk(e)
 

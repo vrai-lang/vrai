@@ -1,9 +1,9 @@
 """Linear and conditional laws that every state of a sample satisfies, as candidates.
 
 The numbers of a state are its integers, the sizes of its sets and sequences, its Booleans, and for a map from an index the sum of its integers
-or how many of its entries have a value. A law is an equation between a few of them, from the affine hull of the sample, or an
-order of two. Bounds are not from the sample: see `bounds.py`. That the sample satisfies it proves nothing. A law stays a candidate only as long as the writer
-finds no step that loses it.
+or how many of its entries have a value. Linear laws use the affine hull or an order of two numbers. See bounds.py for the
+ordinary bound search. Sequence comparisons use the range of the compared field in the sampled starts. The writer still
+has to establish every law initially and preserve it on every step.
 """
 import sys
 from dataclasses import dataclass
@@ -11,12 +11,12 @@ from fractions import Fraction
 from itertools import combinations
 from math import lcm
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
 from bounds import families, names  # noqa: E402
-from guards import midpoints  # noqa: E402
-from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Seen  # noqa: E402
+from guards import intervals  # noqa: E402
+from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Literal, Seen  # noqa: E402
 from syntax import Node, Written  # noqa: E402
 
 WIDE = 6  # terms of one equation
@@ -273,22 +273,66 @@ def phases(w: Written, states: list[Any], most_terms: int, most: int) -> list[tu
     return []
 
 
-def windows(w: Written, graph: Node, states: list[Any], starts: int, room: int) -> list[tuple[str, Node]]:
-    """Bound a midpoint interval that initially spans a sequence. Try non-emptiness and ordering when observed."""
+def comparison(pairs: Iterable[tuple[int, int]]) -> str | None:
+    """Strongest order shared by all pairs. An unobserved region says nothing."""
+    signs = {(x > y) - (x < y) for x, y in pairs}
+    if not signs:
+        return None
+    if len(signs) == 1:
+        return "Eq" if 0 in signs else "Lt" if -1 in signs else "Gt"
+    if -1 not in signs or 1 not in signs:
+        return "Le" if -1 in signs else "Ge"
+    return None
+
+
+def saved_positions(rows: list[tuple[Any, tuple[Any, ...]]], fields: list[int], starts: int, base: int) -> dict[int, set[int]]:
+    """A position has one initial value below the base. Every other observed value must index its row's sequence."""
+    positions = {}
+    for i in fields:
+        absent = rows[0][1][i]
+        if absent >= base or any(r[i] != absent for _, r in rows[:starts]):
+            continue
+        present = {n for n, (_, r) in enumerate(rows) if r[i] != absent}
+        if present and all(base <= rows[n][1][i] < len(rows[n][0]) + base for n in present):
+            positions[i] = present
+    return positions
+
+
+def alternatives(w: Written, looks: list[tuple[Any, ...]], facts: list[tuple[Node, set[int]]]) -> list[Node]:
+    """For each control value, look for a pair of facts that cover its rows but neither suffices alone."""
+    s, out = w.syntax, []
+    for i, obs in enumerate(w.observations):
+        if obs.type[0] not in (BOOL, DATA) or len(obs.path) != 1 or obs.member is not None or w.numbered(obs.type):
+            continue
+        for value in w.values(obs.type) or []:
+            here = {j for j, r in enumerate(looks) if r[i] == value}
+            for (a, xs), (b, ys) in combinations(facts, 2):
+                if here <= xs or here <= ys:
+                    continue
+                covered = xs | ys
+                if here <= covered and len(covered) < len(looks):
+                    cond = w.holds(Literal(obs, frozenset([value])), {})
+                    out.append(s.two("Implies", cond, s.two("Or", a, b)))
+    return out
+
+
+def windows(w: Written, graph: Node, states: list[Any], starts: int, room: int, terms: int) -> list[tuple[str, Node]]:
+    """Bound a shrinking interval and compare sequence elements to fields on observed regions."""
     s = w.syntax
     fields = {o.path[0][1]: i for i, o in enumerate(w.observations) if len(o.path) == 1 and o.path[0][0] == "field"
               and o.type[0] in (INT, NAT, RANGE)}
-    for x, y in dict.fromkeys(midpoints(graph, w.owner)):
-        if x not in fields or y not in fields:
-            continue
+    sequences = [(j, o) for j, o in enumerate(getattr(w, "sized", []))
+                 if o.type[0] == SEQ and o.type[1][0] == INT and all(k != "at" for k, _, _ in o.path)]
+    if not sequences or len(fields) < 2 or not starts:
+        return []
+    pairs = dict.fromkeys(p for p in intervals(graph, w.owner) if p[0] in fields and p[1] in fields)
+    looks = [w.look(v) for v in states] if pairs else []
+    for x, y, middle in sorted(pairs, key=lambda p: not p[2]):
         lo, hi = fields[x], fields[y]
-        looks = [w.look(v) for v in states]
         base = looks[0][lo]
         if base not in (0, 1) or any(v[lo] != base for v in looks[:starts]):
             continue
-        for j, o in enumerate(getattr(w, "sized", [])):
-            if o.type[0] != SEQ or o.type[1][0] != INT or any(k == "at" for k, _, _ in o.path):
-                continue
+        for j, o in sequences:
             rows = [(w.at(v, o)[1:], r) for v, r in zip(states, looks, strict=True)]
             if any(r[hi] != len(q) + base - 1 for q, r in rows[:starts]):
                 continue
@@ -320,6 +364,46 @@ def windows(w: Written, graph: Node, states: list[Any], starts: int, room: int) 
             if all(list(q) == sorted(q) for q, _ in rows):
                 rules.append(each(s.two("Le", at(s.two("Sub", s.name("i"), s.integer(1))), at(s.name("i"))), base + 1))
 
+            other = [i for i in fields.values() if i not in (lo, hi)][:terms]
+            positions = saved_positions(rows, other, starts, base)
+
+            # A prefix, suffix or single location can constrain a field independently
+            # of the other regions. Require both endpoints of its range to occur at init.
+            regions, points = [], []
+            for i in other:
+                initial = [r[i] for r in looks[:starts]]
+                low, high = min(initial), max(initial)
+                if low == high or any(not low <= r[i] <= high for r in looks):
+                    continue
+                before = comparison((v, r[i]) for q, r in rows for v in q[:r[lo] - base])
+                after = comparison((v, r[i]) for q, r in rows for v in q[r[hi] + 1 - base:])
+                found = []
+                for k in positions:
+                    op = comparison((q[r[k] - base], r[i]) for q, r in rows if r[k] >= base)
+                    if op:
+                        valid = s.two("Ge", scalar(k), s.integer(base))
+                        found.append(s.two("Implies", valid, s.two(op, at(scalar(k)), scalar(i))))
+                if not (before or after or found):
+                    continue
+                regions.extend([s.two("Ge", scalar(i), s.integer(low)), s.two("Le", scalar(i), s.integer(high))])
+                for edge, side, op in ((lo, "Lt", before), (hi, "Gt", after)):
+                    if op:
+                        within = s.two(side, s.name("i"), scalar(edge))
+                        regions.append(each(s.two("Implies", within, s.two(op, at(s.name("i")), scalar(i))), base))
+                points.extend(found)
+
+            if not middle and not regions:
+                continue
+            rules.extend(regions)
+            for i in positions:
+                rules.extend([s.two("Ge", scalar(i), s.integer(looks[0][i])), s.two("Le", scalar(i), length(base - 1)),
+                              s.two("Le", scalar(i), s.integer(room + base - 1))])
+            rules.extend(points)
+            if positions:
+                empty = {n for n, r in enumerate(looks) if r[lo] > r[hi]}
+                facts = [(s.two("Gt", scalar(lo), scalar(hi)), empty)]
+                facts.extend((s.two("Ge", scalar(i), s.integer(base)), present) for i, present in positions.items())
+                rules.extend(alternatives(w, looks, facts))
             return [(f"window {j} {lo} {hi} {i}", e) for i, e in enumerate(rules)]
     return []
 

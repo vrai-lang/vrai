@@ -37,7 +37,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
         "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
         "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
-        "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"),
+        "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"), "docks::shifts": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
@@ -120,6 +120,14 @@ def invariance(b: Bench) -> None:
     other = b.proposed("other", b.request("other", {"band": alt}, "probe"))
     need(scan == other and any(k == "law" and text.startswith("window ") for k, text in scan["invariants"]),
          "a zero-based interval gives the same midpoint laws after renaming")
+
+    yard = source("docks")
+    alt = renamed(yard, {"Yard": "Depot", "shifts": "dispatch", "loads": "bins", "limit": "capacity",
+                          "front": "left", "back": "right", "alarm": "stop", "closed": "finished"})
+    dock = b.proposed("dock", b.request("dock", {"docks": yard}, "shifts"))
+    depot = b.proposed("depot", b.request("depot", {"depot": alt}, "dispatch"))
+    need(dock == depot and any(k == "law" and text.startswith("window ") for k, text in dock["invariants"]),
+         "an unsorted queue gives the same region comparisons after renaming")
 
 
 def keyed(b: Bench) -> None:
@@ -210,6 +218,10 @@ def withheld(b: Bench) -> None:
 
 def broken(b: Bench) -> None:
     """A part of a request that is false is left out of the claim, and the claim says so."""
+    yard = source("docks").replace("if self.loads[self.front] < self.limit", "if self.loads[self.front] >= self.limit")
+    receipt = attempt(b.request("overload", {"docks": yard}, "shifts"), b.paths, "overload")
+    need(receipt["outcome"] == "violation", "unloading the wrong crates violates the inspection rule")
+
     text, spec = source("bulletin"), source("bulletin_spec")
     for at, old, new, left in (
             ("backward", "self.read[r] <= next.read[r]", "self.read[r] >= next.read[r]", "step_properties"),

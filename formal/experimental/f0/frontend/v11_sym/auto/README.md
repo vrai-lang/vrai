@@ -128,17 +128,30 @@ try that too. The rule applies to a press that loads only one ink at a time, or 
 Try the laws alone first. The writer must prove all the original assertions from them, as well as
 induction and the other obligations. If that fails, resume with the declared predicates in the remaining budget.
 
-## Ranges that move at the midpoint
+## Intervals and comparisons on parts of a sequence
 
-For a pair of fields averaged in the source, try both orders. A candidate interval must initially span
-a sequence in the sampled starts, using zero-based or one-based indexing. The endpoints must stay
-within the sequence, allowing an empty interval. The writer can then use its quotient rule for the
-middle without listing all possible endpoint values. This also works for readings taken halfway to the
-end of an unsorted strip.
+For a pair of fields averaged in the source, try both orders. Also try inclusive endpoints that
+the source compares for an empty or non-empty interval. The interval must span a sequence of integers
+in every sampled start, using zero-based or one-based indexing. The endpoints must stay within the
+sequence, allowing an empty interval. When the source takes the midpoint, the writer can use its
+quotient rule without listing endpoint values. This works even for readings on an unsorted strip.
 
 If every sampled sequence is non-empty, try a positive length. If every sequence is sorted, try
-ordering each pair of adjacent elements. As for phases, the writer tries these laws independently
-and must derive the original assertions.
+ordering each pair of adjacent elements. For each numeric field that varies across the sampled starts,
+try its own minimum and maximum there as bounds, provided they still hold in the sample. Compare it
+separately to every element before the interval, every element after it, and any element at a saved
+position. Keep the strongest common comparison for each region that has observations. A saved position
+starts at a single value below the index base and must sometimes point into the sequence. Without a
+midpoint, require at least one observed comparison before trying the interval laws.
+
+A Boolean or variant value can imply a disjunction of two facts, such as an empty interval or a
+position being set. Both alternatives must be needed for that value, and some other row must satisfy
+neither. The writer must prove the proposed laws on all starts and steps and derive the source assertions.
+
+In `docks::shifts`, two docks remove light crates from the front and heavy ones from the back of an
+unsorted queue. A closed yard has either finished or recorded an overload. There is no midpoint.
+The load limit ranges from 0 to 7 even though crate weights range from 1 to 4. Reversing the unloading
+test produces a violation.
 
 ## When a candidate is used
 

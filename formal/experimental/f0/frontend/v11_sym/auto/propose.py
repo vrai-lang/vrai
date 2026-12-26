@@ -538,7 +538,7 @@ class Auto(Synth):
         try:
             rules = phases(w, self.sample.states, policy.terms, policy.laws)
             if not rules and "seq" in self.ways[0]:
-                rules = windows(w, self.graph, self.sample.states, self.starts, self.ways[0]["seq"])
+                rules = windows(w, self.graph, self.sample.states, self.starts, self.ways[0]["seq"], policy.terms)
         except Unsupported:
             return False
         if not rules or len(rules) > min(policy.laws, policy.clauses):
