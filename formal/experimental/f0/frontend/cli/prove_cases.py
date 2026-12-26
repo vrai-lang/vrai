@@ -1,0 +1,62 @@
+"""End-to-end proof and refusal cases for the experimental command."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[5]
+SPECS = ROOT / "spock/specs"
+EXAMPLES = ROOT / "spock/examples"
+
+
+def main(binary: Path) -> None:
+    def prove(source: Path, model: str, *vary: str, exit_code: int = 0) -> dict:
+        before = source.read_bytes()
+        args = [binary, "prove", source, "--local", "--json", "--model", model, "--backend", "kernel"]
+        for axis in vary:
+            args.extend(["--vary", axis])
+        out = subprocess.run(args, capture_output=True, text=True)
+        assert before == source.read_bytes(), source
+        assert out.returncode == exit_code, (args, out.returncode, out.stdout, out.stderr)
+        row = json.loads(out.stdout)
+        assert row["backend"] == "kernel" and row["model"] == model, row
+        assert row["proved_scope"] == (row["scope"] if exit_code == 0 else None), row
+        if exit_code == 0:
+            assert row["status"] == "proved" and len(row["request"]) == 64, row
+        print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
+        return row
+
+    ledger = EXAMPLES / "stock_ledger.spock"
+    commit = SPECS / "tcommit.spock"
+    fixed = prove(commit, "three_rms")
+    assert fixed["scope"] == "instance" and fixed["fixed"]["RM"] == "3" and not fixed["varying"]
+    all_sizes = prove(commit, "three_rms", "RM")
+    assert all_sizes["scope"] == "every" and all_sizes["varying"][0]["anchor"] == "3"
+    assert all_sizes["method"] == "symbolic-preservation"
+    bounded = prove(SPECS / "barrier.spock", "six", "N=1..16777216")
+    assert bounded["scope"] == "range" and bounded["varying"][0]["domain"] == "1..=16777216"
+    prove(SPECS / "barrier.spock", "six", "N", exit_code=15)
+    stock = prove(ledger, "conserved", "STOCK")
+    assert stock["scope"] == "range" and stock["fixed"]["RETURN_UNIT"] == "true"
+    lost = prove(ledger, "lost_unit", "STOCK=1..9223372036854775807", exit_code=1)
+    assert lost["result"]["witness"]["trace"] and lost["fixed"]["RETURN_UNIT"] == "false"
+    partial = prove(SPECS / "coffee_can.spock", "hundred_beans", "MAX_BEAN_COUNT=1..4611686018427387903", exit_code=15)
+    assert {item.split("@")[0] for item in partial["omissions"]} >= {"properties", "fairness"}
+    prove(SPECS / "pcr_clean.spock", "five", "DNA=1..2147483647", "PRIMER=1..2147483647", exit_code=15)
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "other.spock"
+        source.write_text(commit.read_text().replace("type RM = {r1, r2, r3};", "").replace("RM", "Party"))
+        unset = prove(source, "three_rms")
+        assert unset["scope"] == "every" and unset["varying"][0]["name"] == "Party"
+        assert "anchor" not in unset["varying"][0]
+        source.write_text(source.read_text().replace(" && self.can_commit()", ""))
+        prove(source, "three_rms", exit_code=15)
+        source.write_text(ledger.read_text().replace("const STOCK = 2;", "").replace("STOCK", "AMOUNT"))
+        unset_number = prove(source, "conserved")
+        assert unset_number["varying"][0]["domain"] == "0..=9223372036854775807"
+        assert "anchor" not in unset_number["varying"][0]
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())

@@ -835,3 +835,89 @@ model inherited { ..fixed; const ENABLE = false; }
     );
     assert!(open["fixed"].as_object().unwrap().is_empty());
 }
+
+#[cfg(feature = "experimental-source-certificate")]
+#[test]
+fn a_requested_family_never_falls_back_to_the_anchor() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/stock_ledger.spock");
+    let before = std::fs::read(path).unwrap();
+    let invoke = |args: &[&str], code| {
+        let out = spock()
+            .args(["prove", "--local", path, "--model", "conserved", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{args:?} {out:?}");
+        if code == 2 {
+            return Value::Null;
+        }
+        let row: Value = serde_json::from_slice(&out.stdout).unwrap();
+        if code != 0 {
+            assert!(row["proved_scope"].is_null(), "{row}");
+            assert_eq!(row["status"], "incomplete");
+            assert!(row["result"]["reason"].is_string());
+        }
+        row
+    };
+    let both = invoke(&["--vary", "STOCK", "--vary", "RETURN_UNIT"], 15);
+    assert!(both["result"]["reason"].as_str().unwrap().contains("one varying"), "{both}");
+    assert_eq!(both["backend"], "kernel");
+    assert_eq!(both["varying"].as_array().unwrap().len(), 2);
+    assert_eq!(both["varying"][0]["anchor"], "2");
+    assert_eq!(both["varying"][0]["domain"], "0..=9223372036854775807");
+    assert_eq!(both["method"], "none");
+    let unsupported = invoke(&["--backend", "smt", "--vary", "STOCK=0..10"], 15);
+    assert_eq!(unsupported["backend"], "smt");
+    assert_eq!(unsupported["fixed"]["RETURN_UNIT"], "true");
+    assert_eq!(unsupported["scope"], "range");
+    assert_eq!(unsupported["varying"][0]["domain"], "0..=10");
+    invoke(&["--vary", "STOCK=9..2"], 2);
+    invoke(&["--vary", "STOCK="], 2);
+    invoke(&["--vary", "TYPO"], 15);
+    invoke(&["--vary", "STOCK", "--vary", "STOCK"], 15);
+    invoke(&["--vary", "STOCK", "--no-vacuity"], 15);
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[cfg(feature = "experimental-source-certificate")]
+#[test]
+fn smt_widens_inherited_bindings_without_changing_the_source() {
+    if !has_z3() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let text = r#"
+const NUMBER: Int;
+struct State { n: Int }
+impl State {
+    action init() -> State { State { n: NUMBER } }
+    action next(self) -> State { self }
+    fn nonzero(self) -> Bool { self.n != 0 }
+}
+model base { const NUMBER = 3; init = State::init; next = State::next; invariants = [State::nonzero]; deadlock = false; }
+model child { ..base; }
+"#;
+    let spec = write_spec(&dir, "widen.spock", text);
+    let out = spock()
+        .args([
+            "prove",
+            "--local",
+            &spec,
+            "--model",
+            "child",
+            "--backend",
+            "smt",
+            "--vary",
+            "NUMBER",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(15), "{out:?}");
+    let row: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(row["varying"][0]["anchor"], "3");
+    assert_eq!(row["method"], "induction");
+    assert_eq!(row["backend"], "smt");
+    assert!(row["result"]["failed"].as_u64().unwrap() > 0);
+    assert_eq!(std::fs::read_to_string(&spec).unwrap(), text);
+}

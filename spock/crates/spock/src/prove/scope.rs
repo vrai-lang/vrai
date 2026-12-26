@@ -30,6 +30,7 @@ pub(crate) fn describe(
                 proof.varying.push(ProofInput {
                     name: t.name.clone(),
                     kind: "type",
+                    anchor: None,
                     domain: "1..".into(),
                 });
             }
@@ -68,14 +69,26 @@ pub(crate) fn describe(
                 Some(Type::Bool) => "Bool".into(),
                 _ => "declared type".into(),
             };
-            proof.varying.push(ProofInput { name: c.name.clone(), kind: "const", domain });
+            proof.varying.push(ProofInput {
+                name: c.name.clone(),
+                kind: "const",
+                anchor: None,
+                domain,
+            });
         }
     }
     proof
 }
 
 pub(crate) fn summary(proof: &ProofScope) -> String {
-    let open = proof.varying.iter().map(|v| format!("{}={}", v.name, v.domain)).collect::<Vec<_>>();
+    let open = proof
+        .varying
+        .iter()
+        .map(|v| match &v.anchor {
+            Some(value) => format!("{}={} (was {value})", v.name, v.domain),
+            None => format!("{}={}", v.name, v.domain),
+        })
+        .collect::<Vec<_>>();
     let fixed = proof.fixed.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>();
     let mut line = format!(
         "scope: {}  backend: {}  method: {}",
