@@ -1,0 +1,70 @@
+// Patients wait in a line and are called one by one. Written for the development of the proposer.
+//
+// That the patient inside does not also wait needs that nobody waits twice, which no predicate of the source says. The line has
+// no declared bound either.
+
+type Patient = 1..=4;
+
+struct State {
+    line: Seq<Patient>,
+    inside: Option<Patient>,
+}
+
+impl State {
+    action init() -> State {
+        State { line: [], inside: None }
+    }
+
+    action arrive(self, p: Patient) -> State {
+        require !(p in self.line.elements()) && self.inside != Some(p);
+        Self { ..self, line: self.line.push(p) }
+    }
+
+    // Forgets to look who is inside.
+    action return_early(self, p: Patient) -> State {
+        require !(p in self.line.elements());
+        Self { ..self, line: self.line.push(p) }
+    }
+
+    action call(self) -> State {
+        require !self.line.is_empty() && self.inside == None;
+        Self { line: self.line.tail(), inside: Some(self.line.head()) }
+    }
+
+    action leave(self) -> State {
+        require self.inside != None;
+        Self { ..self, inside: None }
+    }
+
+    action next(self) -> State {
+        any {
+            any p: Patient { self.arrive(p) },
+            self.call(),
+            self.leave(),
+        }
+    }
+
+    action next_early(self) -> State {
+        any {
+            any p: Patient { self.return_early(p) },
+            self.call(),
+            self.leave(),
+        }
+    }
+
+    fn one_place(self) -> Bool {
+        all p: Patient { self.inside != Some(p) || !(p in self.line.elements()) }
+    }
+}
+
+model four {
+    init = State::init;
+    next = State::next;
+    invariants = [State::one_place];
+    deadlock = false;
+}
+
+model early {
+    ..four;
+    next = State::next_early;
+}
