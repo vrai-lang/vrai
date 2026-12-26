@@ -4403,7 +4403,7 @@ struct Worker<'c, 's> {
 impl<'c, 's> Worker<'c, 's> {
     fn new(shared: &'c Shared<'s>, w: usize) -> Self {
         Worker {
-            heap: Heap::new(shared.store.writer(w + 1)),
+            heap: Heap::for_search(shared.store.writer(w + 1)),
             writer: shared.seen.writer(w),
             walk: Vm::new(&shared.compiled.code, shared.compiled.vars),
             checks: Vm::new(&shared.compiled.code, shared.compiled.vars),
