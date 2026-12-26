@@ -1592,6 +1592,8 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         # Every property with what became of it, for this request and no other.
         if packet["temporal"]["request"] != inputs["request"].decode():
             raise Refusal("stale temporal receipt")
+        if engine != "finite":
+            raise Refusal("strategy mismatch")
         result["temporal"] = {k: v for k, v in packet["temporal"].items() if v is not None}
     if packet["past"] is not None:
         # Only a full proof of every past property can dispense with a closure.

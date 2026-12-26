@@ -282,7 +282,7 @@ class Exercise:
         assert self.lib.resolve().is_relative_to(home.resolve())
 
     def run(self, source: str, model: str, status: str, *args: str, cwd: Path = ROOT, room: tuple[str, ...] = ROOM,
-            **env: str) -> dict:
+            keep_receipt: bool = False, **env: str) -> dict:
         start = perf_counter()
         proc = subprocess.run([self.binary, "check", source, "--model", model,
                                "--experimental-source-certificate", *room, *args],
@@ -302,6 +302,8 @@ class Exercise:
         assert proc.returncode == {"refuted": 1, "assumptions-refuted": 1, "unverified": 15}.get(status, 0)
         if status == "unverified":
             assert set(result) == {"status", "reason", "scope"}
+        if keep_receipt and receipt:
+            result["receipt"] = receipt
         return result
 
     def mutate(self, name: str, source: str, *edits: tuple[str, str]) -> str:
