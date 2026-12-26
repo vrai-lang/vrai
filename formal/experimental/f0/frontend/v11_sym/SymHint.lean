@@ -2275,8 +2275,10 @@ def report (j : Job) (places : List (Nat × Nat)) (branch : Json) (x : Ctx) : IO
     | _ => none
   pure (branch.mergeObj (.mkObj [("lost", from_ place), ("cti", cti), ("refutes_model", false)]))
 
-/-- `<graph> <model> <hint graph> <hint model> <out> [option=number ...]` writes the certificate. -/
-def main (args : List String) : IO UInt32 := do
+/-- Reuse the invariant and map writer for other checks. The proof must bind
+the selected requests to the source and check any extra fields independently. -/
+def writeWith (args : List String) (requestsOf : Graph → String → Options → IO (List Refined))
+    (extra : Job → IO (List (String × Json))) : IO UInt32 := do
   let graph :: model :: hintGraph :: hintModel :: out :: rest := args
     | throw (.userError "usage: graph model hintGraph hintModel out [option=number ...]")
   let opts ← match rest.foldlM Options.read {} with
@@ -2314,15 +2316,7 @@ def main (args : List String) : IO UInt32 := do
       IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
     throw e : IO α)
   -- The requests, each with a pattern for its images. The sample is the image of the first start.
-  let placed ← match opts.maps, placedOf g model with
-    | none, _ => pure []
-    | some n, .ok (ss, rs) => do
-      if let some (k, _) := ss.find? fun s => decide (s.2 ≠ .selected) then
-        throw (.userError s!"request {k.position}.{k.index} is not one that the finite route judges")
-      if rs.isEmpty || rs.any (·.at_.position != n) then
-        throw (.userError s!"entry {n} of the model has no request that is judged")
-      pure rs
-    | some _, .error e => throw (.userError e)
+  let placed ← requestsOf g model opts
   let images ← placed.mapM fun r => do
     let .ok a := r.imageOf v | throw (.userError "the first start has no image")
     let (shape, sk) ← match do
@@ -2426,8 +2420,23 @@ def main (args : List String) : IO UInt32 := do
     ("start", enc start), ("startSubs", enc startSubs), ("startParts", enc startParts), ("pick", enc pick),
     ("step", enc step), ("stepParts", enc stepParts), ("ownParts", enc ownParts),
     ("mapParts", enc mapParts), ("requests", enc (placed.map fun r => (r.at_.position, r.at_.index)))]
-  let j := Json.mkObj (parts ++ more ++ mapped)
+  let j := Json.mkObj (parts ++ more ++ mapped ++ (← extra second))
   IO.FS.writeFile out (j.compress ++ "\n")
   return 0
+
+/-- `<graph> <model> <hint graph> <hint model> <out> [option=number ...]` writes the certificate. -/
+def main (args : List String) : IO UInt32 :=
+  writeWith args requestsOf (fun _ => pure [])
+where
+  requestsOf (g : Graph) (model : String) (opts : Options) : IO (List Refined) :=
+    match opts.maps, placedOf g model with
+    | none, _ => pure []
+    | some n, .ok (ss, rs) => do
+      if let some (k, _) := ss.find? fun s => decide (s.2 ≠ .selected) then
+        throw (.userError s!"request {k.position}.{k.index} is not one that the finite route judges")
+      if rs.isEmpty || rs.any (·.at_.position != n) then
+        throw (.userError s!"entry {n} of the model has no request that is judged")
+      pure rs
+    | some _, .error e => throw (.userError e)
 
 end F0.V11.Sym.Make
