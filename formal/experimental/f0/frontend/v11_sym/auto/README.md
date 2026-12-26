@@ -214,6 +214,10 @@ If neither attempt settles the question, all candidates that speak of every stat
 only when none of them is left does the writer get its whole time. If time is all that was missing, the next way to treat
 numbers goes on with the same candidates. A bound that takes the place of a refuted one is used at once.
 
+When trying to extend a closed safety certificate to step properties or refinement with no unused candidates, the
+proposer skips the short attempt. The probe only looks for failures of safety, so it cannot answer the new question.
+The ordinary writer attempt still has to check the extension within the time left.
+
 ## What a certificate keeps
 
 Once the writer closes a certificate, clauses are left out while it still closes: halves first, then one by one, and then each
@@ -283,7 +287,8 @@ overclaimed proposals prove nothing. `kernel` hands the certificate of one model
 `partial` proves models from a sample of 40 states that is known not to have all of them. `environment` sets `SAMPLE` and `JOBS`,
 `spent` checks recovery after a writer timeout, reuse of a concrete failure and a violation without time to replay it.
 `frames` checks that a clause about three fields enters frame one before the first induction check when the sample
-covers the first step. The writer must still close the proof. `unaudited` takes the audit of a ranking away.
+covers the first step. The writer must still close the proof. `extend` checks that a step property and a refinement
+can go to the writer together without a redundant short attempt. `unaudited` takes the audit of a ranking away.
 `ranking` checks that discovery writes one safety certificate for a ranking alone and still proves the ranking after a step property fails.
 `dealt` starts from every way to give each key a value, and the audit must find
 one start and no other list. It also starts from two choices among a few values, and there the proof must have one start. `settles` proves the models of `development/` and finds the violations of its broken ones.

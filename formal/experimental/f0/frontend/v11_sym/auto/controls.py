@@ -421,6 +421,26 @@ def frames(b: Bench) -> None:
     need(before == 0, f"induction questions before the first clause (expected zero): {before}")
 
 
+def extend(b: Bench) -> None:
+    """Safety is already certified. Only a writer attempt can close the step property and refinement."""
+    run = propose.Budget.run
+    attempts = 0
+
+    def slow(budget: propose.Budget, command: list[object], cwd: Path, most: float | None = None) -> Done:
+        nonlocal attempts
+        if command[0] == b.paths["writer"] and command[5] == "discovery.json" and any(str(x).startswith("maps=") for x in command[6:]):
+            attempts += 1
+            if most == propose.POLICY.leash:
+                return Done(-9, "", 0, 0, "cpu")
+        return run(budget, command, cwd, most)
+
+    request = b.request("forward", {"bulletin": source("bulletin"), "bulletin_spec": source("bulletin_spec")}, "three")
+    with mock.patch.object(propose.Budget, "run", slow):
+        r = attempt(request, b.paths, "forward")
+    need(r["outcome"] == "safe" and r["scope"] == "full", f"full extension of safety: {r['outcome']}, {r['detail'][:120]}")
+    need(attempts == 1, f"writer attempts for the extension (expected one): {attempts}")
+
+
 def ranking(b: Bench) -> None:
     """A ranking alone needs only the safety certificate already found in discovery."""
     r = attempt(b.request("one", {"kiln": source("kiln")}, "tall"), b.paths, "one", prove_it=False)
@@ -483,7 +503,7 @@ def dealt(b: Bench) -> None:
 
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
-                                                                  kernel, partial, environment, spent, frames, ranking, unaudited, dealt, buffers, settles)}
+                                                                  kernel, partial, environment, spent, frames, extend, ranking, unaudited, dealt, buffers, settles)}
 
 
 def main() -> None:

@@ -646,6 +646,10 @@ class Auto(Synth):
                 self.use(way)
                 # The numbers of an image are listed only in the last way.
                 image = [f"images={self.ways[way]['cap'] if way == len(self.ways) - 1 else 1}"] if any("maps=" in x for x in more) else []
+                # Nearby tests only the safety frame, which already closed. With no candidate to wake,
+                # a short timeout would just restart the writer on the identical extension.
+                if not self.idle:
+                    self.patient = True
                 try:
                     clauses = self.close(more + image)
                 except Exhausted:
