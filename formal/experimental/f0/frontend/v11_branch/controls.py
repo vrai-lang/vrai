@@ -111,10 +111,10 @@ RULES = [
          "all.every (nears steps r (f.value steps A m))", "all.every (fun v => true || nears steps r (f.value steps A m) v)",
          "Branch.value_iff"),
     Rule("one start is enough", "V11BranchCert", "c.base.starts.all (j.value c m)", "c.base.starts.any (j.value c m)",
-         "holdsB_in"),
+         "holdsW_in"),
     Rule("a run that waits shows a failure", "V11BranchCert", "goesOn c.base l &&", "true &&", "BranchContext.shown_sound"),
     Rule("a predicate may have no value", "V11BranchCert", "all.every j.answered && j.form.fits", "true && j.form.fits",
-         "holdsB_in"),
+         "holdsW_in"),
     # The meaning
     Rule("possibly asks for a whole run", "V11Branch", "∃ σ, p.Onward v σ ∧ ∃ n, f.At p P (σ n)",
          "∃ σ, p.Onward v σ ∧ ∀ n, f.At p P (σ n)", "Branch.possibly_iff"),
@@ -123,7 +123,7 @@ RULES = [
     Rule("possibly_next asks for any step", "V11Branch", "∃ w ∈ p.edges v, w ≠ v ∧ f.At p P w",
          "∃ w ∈ p.edges v, w = w ∧ f.At p P w", "Branch.no_next"),
     Rule("a property holds at one start", "V11Branch", "sat : ∀ v ∈ c.base.starts, j.At c.base v",
-         "sat : ∃ v ∈ c.base.starts, j.At c.base v", "exclusiveB"),
+         "sat : ∃ v ∈ c.base.starts, j.At c.base v", "exclusiveW"),
     Rule("a property of the past is read twice", "V11Branch",
          "a.asked.unread && past.all (fun j => !decide (j.at_ = a.query.at_))", "a.asked.unread && past.all (fun _ => true)",
          "further_some"),
@@ -154,29 +154,29 @@ def proof(want: str) -> tuple[str, list[str]]:
     at, *kinds = want.split()
     k = f"⟨{at.replace('.', ', ')}⟩"
     text = """def context : BranchContext := branched% "graph.json" "{model}"
-theorem same : BoundB graph model context.base.scope context := ⟨kernel_rfl%, rfl⟩
+theorem same : BoundW graph model context.base.scope context := ⟨kernel_rfl%, rfl⟩
 """
     states = f'def states : Tree := tree% "cert.json"\ndef marks : Marks := marks% "cert.json" "{at}"\n'
     if "holds" in kinds:
-        return text + states + f"""theorem root : SafeB graph model context.base.scope [] [] [{k}] :=
-  and% same states ((safeB_nil same).mpr (states% same states)) marks
-""", ["F0.V11.readB", "F0.V11.provesB"]
+        return text + states + f"""theorem root : SafeW graph model context.base.scope [] [] [{k}] :=
+  and% same states ((safeW_nil same).mpr (states% same states)) marks
+""", ["F0.V11.readW", "F0.V11.provesW"]
     if "refuted" in kinds:
-        return text + states + f"""theorem root : ViolationB graph model context.base.scope {k} (failing% "cert.json" "{at}") :=
+        return text + states + f"""theorem root : ViolationW graph model context.base.scope {k} (failing% "cert.json" "{at}") :=
   fails% same states (states% same states) marks
-""", ["F0.V11.readB", "F0.V11.failsB"]
+""", ["F0.V11.readW", "F0.V11.failsW"]
     if "undefined" in kinds:
         return text + f"""theorem root : ∃ j ∈ context.judged, j.at_ = {k} ∧ ¬ context.Holds j ∧ ∀ e, ¬ context.Fails j e :=
-  faultsB_sound (v := context.base.starts.headD (.list [])) kernel_rfl%
-""", ["F0.V11.faultsB"]
+  faultsW_sound (v := context.base.starts.headD (.list [])) kernel_rfl%
+""", ["F0.V11.faultsW"]
     return text + f"""theorem root : context.older.older.standings.map (·.1) = [{k}] ∧
-    (∀ scope ks ps bs, {k} ∈ bs → ¬ SafeB graph model scope ks ps bs) ∧
-      ∀ scope e, ¬ ViolationB graph model scope {k} e :=
+    (∀ scope ks ps bs, {k} ∈ bs → ¬ SafeW graph model scope ks ps bs) ∧
+      ∀ scope e, ¬ ViolationW graph model scope {k} e :=
   ⟨kernel_rfl%, unbranched same.1 fun j hj => by
     have none : context.judged = [] := rfl
     rw [none] at hj
     cases hj⟩
-""", ["F0.V11.readB"]
+""", ["F0.V11.readW"]
 
 
 def changed(lane: Lane, change: Change) -> list[Row]:
@@ -193,7 +193,7 @@ def changed(lane: Lane, change: Change) -> list[Row]:
     if code:
         return [(name, "FAILED", out[:1000])]
     rows = [(name, *row[1:2], said) for row in lane.audit(d, "ControlAudit", ["Control"], {"F0.V11.root": needs})]
-    what = "branched graph model = .ok old.judged" if change.judged_same else "readB graph model = .ok old"
+    what = "branched graph model = .ok old.judged" if change.judged_same else "readW graph model = .ok old"
     code, out = lane.compile(d, "Old", data(change.model) + f"""def old : BranchContext := branched% "old.json" "{change.model}"
 theorem root : {what} := kernel_rfl%
 end F0.V11

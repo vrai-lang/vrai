@@ -43,45 +43,45 @@ def forcing : Marks := marks% "plain_no_ring.cert.json" "5.0"
 
 /-- **A state that is missing makes the certificate wrong**: the states before it have a step to one without a number, or it
 is the goal itself. -/
-theorem missing : provesB road ⟨5, 0⟩ roadStates reach = true ∧
-    ((List.range 4).all fun i => !provesB road ⟨5, 0⟩ roadStates (without i reach)) = true ∧
-    provesB plainly ⟨5, 0⟩ plainlyStates forcing = true ∧
-    ((List.range 3).all fun i => !provesB plainly ⟨5, 0⟩ plainlyStates (without i forcing)) = true :=
+theorem missing : provesW road ⟨5, 0⟩ roadStates reach = true ∧
+    ((List.range 4).all fun i => !provesW road ⟨5, 0⟩ roadStates (without i reach)) = true ∧
+    provesW plainly ⟨5, 0⟩ plainlyStates forcing = true ∧
+    ((List.range 3).all fun i => !provesW plainly ⟨5, 0⟩ plainlyStates (without i forcing)) = true :=
   ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
 
 /-- Numbers that do not go down lead nowhere. A cycle gets no goal that way. -/
-theorem level : provesB road ⟨5, 0⟩ roadStates (renumber (fun _ _ => 1) reach) = false ∧
-    provesB lost ⟨5, 0⟩ lostStates (numbers [(home, 1), (ringed, 1), (road_, 1), (town, 1)]) = false ∧
-    provesB ring ⟨5, 0⟩ ringStates (numbers [(home, 2), (ringed, 2), (road_, 1), (town, 0)]) = false :=
+theorem level : provesW road ⟨5, 0⟩ roadStates (renumber (fun _ _ => 1) reach) = false ∧
+    provesW lost ⟨5, 0⟩ lostStates (numbers [(home, 1), (ringed, 1), (road_, 1), (town, 1)]) = false ∧
+    provesW ring ⟨5, 0⟩ ringStates (numbers [(home, 2), (ringed, 2), (road_, 1), (town, 0)]) = false :=
   ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
 
 /-- **A number at a state from which some run stays away is wrong**, although a goal can be reached from there. -/
-theorem reach_is_not_force : provesB ring ⟨5, 0⟩ ringStates reach = false ∧
+theorem reach_is_not_force : provesW ring ⟨5, 0⟩ ringStates reach = false ∧
     ring.decided (ring.judged.headD ⟨⟨0, 0⟩, ⟨[], [], []⟩, .atom 0⟩) ringStates reach = false := ⟨kernel_rfl%, kernel_rfl%⟩
 
 /-- A dead end gets no number, also with a goal nowhere else. -/
-theorem dead_has_none : provesB dead ⟨5, 0⟩ deadStates (numbers [(home, 1), (road_, 0)]) = false ∧
-    provesB dead ⟨5, 0⟩ deadStates (numbers [(home, 2), (road_, 1)]) = false := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem dead_has_none : provesW dead ⟨5, 0⟩ deadStates (numbers [(home, 1), (road_, 0)]) = false ∧
+    provesW dead ⟨5, 0⟩ deadStates (numbers [(home, 2), (road_, 1)]) = false := ⟨kernel_rfl%, kernel_rfl%⟩
 
 /-- A certificate of another shape, of another request, or for a place without one. -/
-theorem other_request : provesB road ⟨5, 0⟩ roadStates .leaf = false ∧
-    provesB road ⟨5, 0⟩ roadStates (.two reach reach) = false ∧ provesB road ⟨5, 4⟩ roadStates reach = false ∧
-    provesB road ⟨5, 9⟩ roadStates reach = false ∧ provesB road ⟨4, 0⟩ roadStates reach = false :=
+theorem other_request : provesW road ⟨5, 0⟩ roadStates .leaf = false ∧
+    provesW road ⟨5, 0⟩ roadStates (.two reach reach) = false ∧ provesW road ⟨5, 4⟩ roadStates reach = false ∧
+    provesW road ⟨5, 9⟩ roadStates reach = false ∧ provesW road ⟨4, 0⟩ roadStates reach = false :=
   ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
 
 /-- **No certificate proves a property that fails**, whatever its numbers are. -/
-theorem never_proved (x : Marks) : provesB ring ⟨5, 0⟩ ringStates x = false ∧ provesB dead ⟨5, 0⟩ deadStates x = false ∧
-    provesB one ⟨5, 0⟩ oneStates x = false :=
-  ⟨refusesB ring_bound ((safeB_nil ring_bound).mpr (states% ring_bound ringStates)) kernel_rfl%
+theorem never_proved (x : Marks) : provesW ring ⟨5, 0⟩ ringStates x = false ∧ provesW dead ⟨5, 0⟩ deadStates x = false ∧
+    provesW one ⟨5, 0⟩ oneStates x = false :=
+  ⟨refusesW ring_bound ((safeW_nil ring_bound).mpr (states% ring_bound ringStates)) kernel_rfl%
       (show clean _ _ _ = true from kernel_rfl%) ring_fails,
-    refusesB dead_bound ((safeB_nil dead_bound).mpr (states% dead_bound deadStates)) kernel_rfl%
+    refusesW dead_bound ((safeW_nil dead_bound).mpr (states% dead_bound deadStates)) kernel_rfl%
       (show clean _ _ _ = true from kernel_rfl%) dead_fails,
-    refusesB one_bound ((safeB_nil one_bound).mpr (states% one_bound oneStates)) kernel_rfl%
+    refusesW one_bound ((safeW_nil one_bound).mpr (states% one_bound oneStates)) kernel_rfl%
       (show clean _ _ _ = true from kernel_rfl%) one_fails⟩
 
 /-- And nothing shows that one fails which holds. -/
-theorem never_refuted (x : Marks) (e : Failing) : failsB plainly ⟨5, 0⟩ plainlyStates x e = false :=
-  acceptsB plainly_bound (states% plainly_bound plainlyStates) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)
+theorem never_refuted (x : Marks) (e : Failing) : failsW plainly ⟨5, 0⟩ plainlyStates x e = false :=
+  acceptsW plainly_bound (states% plainly_bound plainlyStates) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)
     plainly_holds List.mem_cons_self
 
 /-! ## A step that changes nothing -/
@@ -103,7 +103,7 @@ theorem no_next_town : mem town (legal.steps other.base town) = true ∧
 /-- **One start is not enough.** `possibly(home)` is true at Home, with a right certificate, and false at Town. -/
 theorem each_start : one.base.starts = [home, town] ∧
     ((one.judged.headD ⟨⟨0, 0⟩, ⟨[], [], []⟩, .atom 0⟩).value one (marks% "plain_one_start_fails.cert.json" "5.0") home) = true ∧
-    provesB one ⟨5, 0⟩ oneStates (marks% "plain_one_start_fails.cert.json" "5.0") = false :=
+    provesW one ⟨5, 0⟩ oneStates (marks% "plain_one_start_fails.cert.json" "5.0") = false :=
   ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
 
 /-! ## Failures that show nothing -/
@@ -113,33 +113,33 @@ def neverMarks : Marks := marks% "plain_not_always.cert.json" "5.0"
 def lostMarks : Marks := marks% "plain_not_possible.cert.json" "5.0"
 
 /-- A run must begin at a start, take steps of the model, go on, and never reach the goal. -/
-theorem runs : failsB ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[], home, [ringed]⟩) = true ∧
-    failsB ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[], ringed, [home]⟩) = false ∧
-    failsB ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[], home, []⟩) = false ∧
-    failsB ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[home], road_, []⟩) = false ∧
-    failsB ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[home, road_], town, []⟩) = false ∧
-    failsB ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[], home, [road_]⟩) = false :=
+theorem runs : failsW ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[], home, [ringed]⟩) = true ∧
+    failsW ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[], ringed, [home]⟩) = false ∧
+    failsW ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[], home, []⟩) = false ∧
+    failsW ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[home], road_, []⟩) = false ∧
+    failsW ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[home, road_], town, []⟩) = false ∧
+    failsW ring ⟨5, 0⟩ ringStates ringMarks (.run ⟨[], home, [road_]⟩) = false :=
   ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
 
 /-- A path must begin at a start, take steps of the model, and end where the formula is false. -/
-theorem paths : failsB never ⟨5, 0⟩ neverStates neverMarks (.path [town, road_, home]) = true ∧
-    failsB never ⟨5, 0⟩ neverStates neverMarks (.path [town, road_]) = false ∧
-    failsB never ⟨5, 0⟩ neverStates neverMarks (.path [town, home]) = false ∧
-    failsB never ⟨5, 0⟩ neverStates neverMarks (.path [road_, home]) = false ∧
-    failsB never ⟨5, 0⟩ neverStates neverMarks (.path []) = false :=
+theorem paths : failsW never ⟨5, 0⟩ neverStates neverMarks (.path [town, road_, home]) = true ∧
+    failsW never ⟨5, 0⟩ neverStates neverMarks (.path [town, road_]) = false ∧
+    failsW never ⟨5, 0⟩ neverStates neverMarks (.path [town, home]) = false ∧
+    failsW never ⟨5, 0⟩ neverStates neverMarks (.path [road_, home]) = false ∧
+    failsW never ⟨5, 0⟩ neverStates neverMarks (.path []) = false :=
   ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
 
 /-- A start must be one, and the formula false there. A run shows nothing about `possibly`. -/
-theorem places : failsB lost ⟨5, 0⟩ lostStates lostMarks (.start home) = true ∧
-    failsB lost ⟨5, 0⟩ lostStates lostMarks (.start road_) = false ∧
-    failsB lost ⟨5, 0⟩ lostStates lostMarks (.run ⟨[], home, [ringed]⟩) = false ∧
-    failsB lost ⟨5, 0⟩ lostStates lostMarks (.path [town, road_, home]) = false ∧
-    failsB one ⟨5, 0⟩ oneStates (marks% "plain_one_start_fails.cert.json" "5.0") (.start home) = false :=
+theorem places : failsW lost ⟨5, 0⟩ lostStates lostMarks (.start home) = true ∧
+    failsW lost ⟨5, 0⟩ lostStates lostMarks (.start road_) = false ∧
+    failsW lost ⟨5, 0⟩ lostStates lostMarks (.run ⟨[], home, [ringed]⟩) = false ∧
+    failsW lost ⟨5, 0⟩ lostStates lostMarks (.path [town, road_, home]) = false ∧
+    failsW one ⟨5, 0⟩ oneStates (marks% "plain_one_start_fails.cert.json" "5.0") (.start home) = false :=
   ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
 
 /-- **A failure needs a right certificate too.** A number at Town, which is not Lost, spoils it. -/
-theorem wrong_numbers : failsB lost ⟨5, 0⟩ lostStates (numbers [(town, 0)]) (.start home) = false ∧
-    failsB never ⟨5, 0⟩ neverStates .leaf (.path [town, road_, home]) = false := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem wrong_numbers : failsW lost ⟨5, 0⟩ lostStates (numbers [(town, 0)]) (.start home) = false ∧
+    failsW never ⟨5, 0⟩ neverStates .leaf (.path [town, road_, home]) = false := ⟨kernel_rfl%, kernel_rfl%⟩
 
 /-! ## What stays as it was -/
 
@@ -147,7 +147,7 @@ theorem wrong_numbers : failsB lost ⟨5, 0⟩ lostStates (numbers [(town, 0)]) 
 theorem older_silent : road.older.judged.length = 0 ∧ road.older.older.judged.length = 0 ∧
     (∀ scope ks ps, ⟨5, 0⟩ ∈ ps → ¬ SafeP BranchPlain.plain "open_road" scope ks ps) ∧
     ∀ scope l, ¬ ViolationP BranchPlain.plain "open_road" scope ⟨5, 0⟩ l :=
-  ⟨kernel_rfl%, kernel_rfl%, untimely (boundP_of_boundB road_bound).1 (by decide +kernel)⟩
+  ⟨kernel_rfl%, kernel_rfl%, untimely (boundP_of_boundW road_bound).1 (by decide +kernel)⟩
 
 def listsExpect (g : Surface.Graph) (m : String) (i : Nat) : Bool :=
   match prepare g m with

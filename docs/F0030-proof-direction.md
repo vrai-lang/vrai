@@ -189,3 +189,9 @@ Allow 1,800 CPU seconds at 10,000 states and 10,800 at 100,000 opt-in,
 with 8,000 MB per process and 15,000 MB across the job. Trials peaked at
 9,116 CPU seconds and 14,344 MB on different models. A state count cannot
 guarantee completion.
+
+## Shortcuts
+
+Deliberately deferred work. Each has an open issue labeled `shortcut`.
+
+- [#800](https://github.com/vrai-lang/vrai/issues/800): nothing compares Spock and f0 verdicts past the set and map size limits.
