@@ -18,6 +18,19 @@ build build lean:
 toy build out lean dump:
     python3 -B toy.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
 
+# Exercise a writer control against source graphs and the automatic proposer's shape.
+skeleton-control build lean dump name:
+    #!/usr/bin/env bash
+    set -eu
+    temp=$(mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    export LEAN_PATH="{{build}}/lib:$temp"
+    for source in synthesis/Probe auto/Request controls/CheckSkeleton; do
+        (cd "${source%/*}" && "{{lean}}" -j1 -DwarningAsError=true -o "$temp/${source##*/}.olean" "${source##*/}.lean")
+    done
+    cd ../../../../..
+    "{{lean}}" -j1 -s65536 --run formal/experimental/f0/frontend/v11_sym/controls/{{name}}.lean "{{dump}}"
+
 # Prove the toy model, then break every rule, certificate field, source guard and audit check in turn.
 controls build out lean dump:
     python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"

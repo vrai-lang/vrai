@@ -38,13 +38,13 @@ structure Shape where
 
 /-- Follows `skeleton`: what has a term of its own needs nothing, and the rest is listed. -/
 partial def shape (env : Env) (most : Nat) (t : Ty) : StateM Shape Unit := do
-  let listed := fun (t : Ty) => match valuesOf env most t with
+  let listed := fun (values : Option (List V)) => match values with
     | some vs => modify fun s => { s with listed := max s.listed vs.length }
     | none => modify fun s => { s with wide := true }
   match t with
   | .data d => match signature env d with
     | .ok [fs@(_ :: _)] => for (_, t) in fs do shape env most t
-    | _ => listed t
+    | _ => listed (cellValues env most t)
   | .tuple ts@(_ :: _) => for t in ts do shape env most t
   | .map k v =>
     if let .range .. := k then modify fun s => { s with keyed := true }
@@ -53,13 +53,13 @@ partial def shape (env : Env) (most : Nat) (t : Ty) : StateM Shape Unit := do
   | .range a b => modify fun s => { s with range := max s.range (b - a + 1).toNat }
   | .set e =>
     if let .range .. := e then modify fun s => { s with keyed := true }
-    listed e
+    listed (valuesOf env most e)
   | .seq e =>
     modify fun s => { s with sequences := true }
     match e with
     | .int => modify fun s => { s with integers := true }
-    | e => listed e
-  | t => listed t
+    | e => listed (cellValues env most e)
+  | t => listed (cellValues env most t)
 
 def isBool : TypeExpr → Bool
   | .mk (.path p []) _ => p.segments.map (·.text) == ["Bool"]

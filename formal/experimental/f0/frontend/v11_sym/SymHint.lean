@@ -216,25 +216,39 @@ def choices {α} : List (List α) → List (List α)
   | [] => [[]]
   | xs :: rest => xs.flatMap fun x => (choices rest).map (x :: ·)
 
-/-- All values of a type, if there are at most `cap`. -/
-partial def valuesOf (env : Env) (cap : Nat) (t : Ty) : Option (List V) := do
+/-- All values of a type, or a proposed domain if a constructor payload may use an
+integer interval. A set still needs its exact universe. -/
+partial def valuesOf (env : Env) (cap : Nat) (t : Ty) (payload : Bool := false) : Option (List V) := do
   let some_ := fun (vs : List V) => if vs.length ≤ cap then some vs else none
   let row := fun (i : Nat) (ts : List Ty) => do
-    let xss ← ts.mapM (valuesOf env cap)
+    let xss ← ts.mapM fun u => valuesOf env cap u payload
     if xss.foldl (fun n xs => n * xs.length) 1 ≤ cap then some ((choices xss).map (V.con i)) else none
   match t with
   | .bool => some_ [.bool false, .bool true]
+  | .int => do
+    guard payload
+    -- Guess the interval spanned by zero and the model's integer constants.
+    -- This is a candidate invariant. Every start and kept successor must fit it.
+    let ns := env.consts.filterMap fun
+      | (_, .int, .int n) => some n
+      | _ => none
+    guard (!ns.isEmpty)
+    valuesOf env cap (.range (ns.foldl min 0) (ns.foldl max 0)) false
   | .range a b => if b - a + 1 ≤ cap then
       some ((List.range (b - a + 1).toNat).map fun (k : Nat) => .int (a + k)) else none
-  | .opt t => do some_ (.con 0 [] :: (← valuesOf env cap t).map fun v => .con 1 [v])
+  | .opt t => do some_ (.con 0 [] :: (← valuesOf env cap t payload).map fun v => .con 1 [v])
   | .tuple ts => row 0 ts
   | .data d => do
     let rows ← (typed (signature env d)).toOption
     some_ (← rows.zipIdx.mapM fun (fs, i) => row i (fs.map (·.2))).flatten
   | .set t => do
-    let vs ← valuesOf env cap t
+    let vs ← valuesOf env cap t false
     if 2 ^ vs.length ≤ cap then some ((subsets vs).map id) else none
   | _ => none
+
+/-- Only constructor cells can propose integer payloads. A bare integer stays symbolic. -/
+def cellValues (env : Env) (cap : Nat) (t : Ty) : Option (List V) :=
+  valuesOf env cap t (match t with | .data _ | .opt _ => true | _ => false)
 
 structure Skeleton where
   doms : Array Dom := #[]
@@ -283,7 +297,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     StateT Skeleton (Except String) Sv := do
   let fix := fun (t : Ty) =>
     show StateT Skeleton (Except String) Unit from modify fun s => { s with fixed := s.fixed ++ (rangesIn env 8 t).toArray }
-  let all := fun (_ : Unit) => match valuesOf env cap t with
+  let all := fun (_ : Unit) => match cellValues env cap t with
     | some [v] => pure (.val v)
     | some vs => newCell (.fin vs) name
     | none => throw s!"no skeleton for {name}"
@@ -323,7 +337,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     fix e
     let some_ := match e with
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
-      | _ => valuesOf env cap e
+      | _ => cellValues env cap e
     (match seq, some_ with
     | n + 1, some us => do
       let gs ← (List.range (n + 1)).mapM fun i => bit s!"{name} has {i}"
