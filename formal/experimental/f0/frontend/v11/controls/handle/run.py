@@ -54,10 +54,6 @@ STRICTER = {
     "ok_c_any_literal": "step: a choice after an operation",
     "ok_c_any_type": "step: a choice after an operation",
     "ok_c_one_of_literal": "step: a choice after an operation",
-    "ok_o_invariant_reads": "inv reads a handler, a state or an action",
-    "ok_r_read_action": "effect operation pending is no action",
-    "ok_r_read_fn": "effect operation pending is no action",
-    "ok_r_spec_invariant": "effect operation pending is no action",
     "ok_t_action_pair": "step: a value reads a handler, a state or an action",
     "ok_t_const_set_iface": "C names a handler, an effect or the state",
     "ok_t_fn_param_iface": "g names a handler, an effect or the state",
@@ -66,19 +62,12 @@ STRICTER = {
     "ok_t_variant_payload_carrier": "Box names a handler, an effect or the state",
     "ok_alias_bind": "step: a value reads a handler, a state or an action",
     "ok_bind_then_op": "step: a value reads a handler, a state or an action",
-    "ok_enabled_fair": "live reads a handler, a state or an action",
     "ok_full_literal_noop": "step: a step changes self, and init does not",
     "ok_full_literal": "step: a step changes self, and init does not",
-    "ok_handler_helper_action": "impl Net for Bag: other operations",
-    "ok_helper_ctor": "impl Net for Bag: other operations",
-    "ok_helper_fn_ctor": "impl Net for Bag: other operations",
-    "ok_inv_reads": "small reads a handler, a state or an action",
-    "ok_keyed_whole": "write: logs takes an instance",
     "ok_s_alias": "an effect is not bound",
     "ok_two_ifaces": "a handler bound twice",
     "ok_two_ret": "step: a value reads a handler, a state or an action",
     "q11_any_dup": "step: a choice after an operation",
-    "r_enabled_op_inv": "can reads a handler, a state or an action",
     "s_ok": "an effect is not bound",
 }
 # The counter of this case has no bound, so neither search ends.
@@ -88,6 +77,16 @@ NO_SOURCE = "s_swap"
 
 READS = "reads a handler, a state or an action"
 
+UNUSED_CHOICE = [
+    ("type Id = 0..2;", "type Id = 0..2;\ntype Gap = 0..0;"),
+    ("    action next(self) -> State {", """    action alternate(self) -> State {
+        let (n, to) = self.net.recv();
+        any k: Gap { State { ..self, net: n } }
+    }
+    action via(self) -> State { self.alternate() }
+    action next(self) -> State {"""),
+]
+
 
 def second(setting: str, body: str) -> list[tuple[str, str]]:
     """Give post.spock a function over the two states of a step, and list it in a setting of `slot`."""
@@ -95,9 +94,92 @@ def second(setting: str, body: str) -> list[tuple[str, str]]:
             ("model slot {\n", f"model slot {{\n    {setting} = [State::mono];\n")]
 
 
+# A pinned plain trait beside an explicit effect. Reads borrow, actions move.
+PLAIN_CLOCK = [
+    ("effect Clock {", "trait Clock {\n    fn ready(&self) -> Bool;\n    spec fn reading(&self) -> Int;"),
+    ("impl Clock for Wrap {", "impl Clock for Wrap {\n    fn ready(&self) -> Bool { self.t < 3 }\n"
+     "    spec fn reading(&self) -> Int { self.t }"),
+]
+NOW = "let (c, t) = self.clock.now();"
+PEEK = [
+    ("effect Clock {", "effect Clock {\n    action peek(&self) -> Int;"),
+    ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action peek(&self) -> Int { any { self.t, self.t + 3 } }"),
+]
+WRAPPED_CLOCK = [
+    ("effect Clock {", "trait Clock {\n    action peek(&self) -> Int;"),
+    ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action peek(&self) -> Int { self.t }"),
+    ("struct State {", """struct Outer { inner: Wrap }
+impl Clock for Outer {
+    action new() -> Self { let inner = Wrap::new(); Outer { inner } }
+    action peek(&self) -> Int { self.inner.peek() }
+    action tick(self) -> Self { let inner = self.inner.tick(); Outer { inner } }
+    action now(self) -> (Self, Int) {
+        let (inner, t) = self.inner.now();
+        (Outer { inner }, t)
+    }
+}
+
+struct State {"""),
+    ("model slot {\n    type Net = Slot;\n    type Clock = Wrap;",
+     "model slot {\n    type Net = Slot;\n    type Clock = Outer;"),
+]
+
+
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("borrowed action on a wrapper", "post", "slot", [
+        *WRAPPED_CLOCK, (NOW, f"let k = self.clock.peek(); {NOW}")], "safe 32", None),
+    ("borrowed action and the pair returned by a wrapper disagree", "post", "slot", [
+        *WRAPPED_CLOCK, (NOW, f"let k = self.clock.peek(); {NOW}"),
+        ("(Outer { inner }, t)", "(Outer { inner }, t + 1)"),
+        ("sent: self.sent + 1, net: n, clock: d",
+         "sent: if t == k { self.sent + 1 } else { 3 }, net: n, clock: d")],
+     'violation ["false",1]', None),
+    ("borrowed action explores the second result", "post", "slot", [
+        *PEEK, (NOW, f"let k = self.clock.peek(); {NOW}"),
+        ("sent: self.sent + 1, net: n, clock: d", "sent: k, net: n, clock: d")],
+     'violation ["false",1]', None),
+    ("borrowed total action after an effect operation", "post", "slot", [
+        *PEEK, (NOW, f"{NOW} let k = c.peek();")],
+     "safe 32", None),
+    ("borrowed partial action after an effect operation", "post", "slot", [
+        *PEEK, ("any { self.t, self.t + 3 }", "require self.t < 2; self.t"),
+        (NOW, f"{NOW} let k = c.peek();")],
+     "uncommitted", None),
+    ("borrowed action on a moved field", "post", "slot", [
+        *PEEK, (NOW, f"{NOW} let k = self.clock.peek();")],
+     "refused stamp: the instance of clock is used twice", None),
+    ("borrowed function on the returned instance", "post", "slot", [
+        ("effect Clock {", "effect Clock {\n    fn time(&self) -> Int;"),
+        ("impl Clock for Wrap {", "impl Clock for Wrap {\n    fn time(&self) -> Int { self.t }"),
+        ("let (n, r) = self.net.send(t % 2);", "let (n, r) = self.net.send(c.time() % 2);")],
+     "safe 32", None),
+    ("trait read before a move", "post", "slot", [
+        *PLAIN_CLOCK, (NOW, f"let ready = self.clock.ready(); require ready; {NOW}")], "safe 32", None),
+    ("trait read in a guard", "post", "slot", [
+        *PLAIN_CLOCK, (NOW, f"require self.clock.ready(); {NOW}")], "safe 32", None),
+    ("trait spec in an invariant", "post", "slot", [
+        *PLAIN_CLOCK, ("self.sent <= 2", "self.clock.reading() == 0")], 'violation ["false",1]', None),
+    ("trait spec in a guard", "post", "slot", [
+        *PLAIN_CLOCK, (NOW, f"require self.clock.reading() < 3; {NOW}")], f"refused stamp: a guard {READS}", None),
+    ("trait guard reaches a spec through a borrow", "post", "slot", [
+        *PLAIN_CLOCK, ("self.t < 3", "self.reading() < 3"),
+        (NOW, f"require self.clock.ready(); {NOW}")], "refused Wrap exposes a spec method", None),
+    ("trait instance field", "post", "slot", [
+        *PLAIN_CLOCK, ("self.sent <= 2", "self.clock.t < 3")], f"refused few {READS}", None),
+    ("trait read after move", "post", "slot", [
+        *PLAIN_CLOCK, (NOW, f"{NOW} let ready = self.clock.ready();")],
+     "refused stamp: the instance of clock is used twice", None),
+    ("a handler returns its own Err", "post", "slot_loses", [
+        ("type Sent = | Delivered | Full;", "type Sent = | Delivered | Err;"),
+        ("(self, Sent::Full)", "(self, Sent::Err)"),
+        ("Sent::Full =>", "Sent::Err =>")], 'violation ["false",2]', None),
+    # A single name binds in a let, even when a constructor has that name.
+    *((f"operation result bound as {name}", "post", "slot_loses", [
+        ("let (n, r) = self.net.send(to);", f"let (n, {name}) = self.net.send(to);"),
+        ("match r {", f"match {name} {{")], 'violation ["false",2]', None)
+      for name in ("_sent", "Delivered")),
     # receivers
     ("the second operation runs on the old receiver", "init_order", "m", [
         ("h.add(by)",
@@ -139,6 +221,15 @@ SOURCES = [
          "        State { ..self")],
      "refused stamp: c hides an instance", None),
     # keys
+    ("unchanged handlers keep their original keys", "keyed_log", "mem", [
+        ("let h = self.logs[k].append(self.round + 1);\n"
+         "        State { ..self, round: self.round + 1, logs: self.logs.update(k, h) }",
+         "State { ..self, round: self.round + 1, logs: self.logs }"),
+        ("self.write(k),\n            self.read(k),\n            self.bump(k)", "self.write(k), self.read(k)")],
+     "safe 4", None),
+    ("unchanged handlers cannot replace a moved instance", "keyed_log", "mem", [
+        ("round: self.round + 1, logs: self.logs.update(k, h)", "round: self.round + 1, logs: self.logs")],
+     "refused write: logs keeps a stale instance", None),
     ("the instance goes back at another key", "keyed_log", "mem", [
         ("logs: self.logs.update(k, h) }\n"
          "    }\n"
@@ -253,12 +344,25 @@ SOURCES = [
     ("a handler lacks an operation", "post", "slot", [
         ("    action tick(self) -> Wrap { Wrap { t: (self.t + 1) % 3 } }\n",
          "")],
+     "refused impl Clock for Wrap: no tick", None),
+    ("private action supplies a constructor", "post", "slot", [
+        ("action new() -> Wrap { Wrap { t: 0 } }",
+         "action new() -> Wrap { Wrap::empty() }\n    action empty() -> Wrap { Wrap { t: 0 } }")],
+     "safe 32", None),
+    ("private function changes the initial state", "post", "slot", [
+        ("action new() -> Wrap { Wrap { t: 0 } }",
+         "action new() -> Wrap { Wrap { t: Wrap::start() } }\n    fn start() -> Int { 1 }"),
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { self.sent > 0 || self.clock.t == 1 }")],
+     'violation ["false",1]', None),
+    ("private action is no client operation", "post", "slot", [
+        ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action skip(self) -> Wrap { self }"),
+        ("let d = c.tick();\n        State { clock:", "let d = c.skip();\n        State { clock:")],
+     "refused init: Clock has no skip", None),
+    ("private actions are forbidden on plain traits", "post", "slot", [
+        ("effect Clock {", "trait Clock {"),
+        ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action skip(self) -> Wrap { self }")],
      "refused impl Clock for Wrap: other operations", None),
-    ("a handler has one action more", "post", "slot", [
-        ("    action now(self) -> (Wrap, Int)",
-         "    action skip(self) -> Wrap { self }\n"
-         "    action now(self) -> (Wrap, Int)")],
-     "refused impl Clock for Wrap: other operations", "safe 32"),
     ("a handler takes another type", "post", "slot", [
         ("action send(self, to: Id) -> (Slot, Sent)",
          "action send(self, to: Int) -> (Slot, Sent)")],
@@ -316,6 +420,19 @@ SOURCES = [
          "        require to == 0;\n"
          "        State")],
      "refused take: a guard after an operation", None),
+    ("unused choice after an operation", "post", "slot", UNUSED_CHOICE, "safe 32", None),
+    # Spock skips the walk of an action unused by every model. The reader
+    # still applies the static range check even when no model reaches it.
+    ("unused choice with a directly written range", "post", "slot", [
+        *UNUSED_CHOICE, ("any k: Gap", "any k: 0..0")],
+     "refused alternate: a choice after an operation", "safe 32"),
+    ("unused choice reached through another action", "post", "slot", [
+        *UNUSED_CHOICE, ("self.take(), self.stamp()", "self.via(), self.stamp()")],
+     "refused alternate: a choice after an operation", "error"),
+    ("unused choice probed by an invariant", "post", "slot", [
+        *UNUSED_CHOICE, ("fn few(self) -> Bool { self.sent <= 2 }",
+                         "fn few(self) -> Bool { !enabled(self.via()) }")],
+     "refused alternate: a choice after an operation", "error"),
     ("a choice from the empty set follows an operation", "post", "slot", [
         ("State { ..self, sent: self.sent + 1, net: n, clock: d }",
          "any x in {} { State { ..self, sent: x, net: n, clock: d } }")],
@@ -397,11 +514,43 @@ SOURCES = [
         ("    fn few(self) -> Bool { self.sent <= 2 }",
          "    fn few(self) -> Bool { self.sent <= 2 }\n"
          "    fn peek(self) -> Bool { self.net.full }")],
-     "refused peek reads a handler, a state or an action", "safe 32"),
+     "safe 32", None),
     ("an invariant reads a handler", "post", "slot", [
         ("fn few(self) -> Bool { self.sent <= 2 }",
          "fn few(self) -> Bool { self.net.to <= 2 }")],
-     "refused few reads a handler, a state or an action", "safe 32"),
+     "safe 32", None),
+    ("an invariant fails through an observer", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { !self.occupied() }\n"
+         "    fn occupied(self) -> Bool { self.net.full }")],
+     'violation ["false",1]', None),
+    ("an action reaches an observer through a helper", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { self.occupied() }\n"
+         "    fn occupied(self) -> Bool { self.net.full }"),
+        ("let (n, to) = self.net.recv();", "require self.few();\n        let (n, to) = self.net.recv();")],
+     f"refused occupied {READS}", None),
+    ("a step predicate reaches an observer through its second state", "post", "slot",
+     [*second("step_properties", "next.few()"),
+      ("fn few(self) -> Bool { self.sent <= 2 }", "fn few(self) -> Bool { self.net.to <= 2 }")],
+     f"refused few {READS}", None),
+    ("an invariant compares whole handlers", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }", "fn few(self) -> Bool { self.net == self.net }")],
+     f"refused few {READS}", "safe 32"),
+    # Handle judges the invariant. The temporal reader gets the property unchanged.
+    ("a temporal observer names a state predicate", "post", "slot", [
+        ("    fn few(self)", "    fn valid() -> Temporal { always(State::few) }\n    fn few(self)"),
+        ("model slot {\n", "model slot {\n    properties = [State::valid];\n")],
+     "safe 32", None),
+    ("a temporal observer binds the state", "post", "slot", [
+        ("    fn few(self)", "    fn valid() -> Temporal { always(fn(s: State) { s.sent <= 2 }) }\n    fn few(self)"),
+        ("model slot {\n", "model slot {\n    properties = [State::valid];\n")],
+     "safe 32", None),
+    ("a temporal observer compares instances", "post", "slot", [
+        ("    fn few(self)",
+         "    fn valid() -> Temporal { always(fn(s: State) { s.net == s.net }) }\n    fn few(self)"),
+        ("model slot {\n", "model slot {\n    properties = [State::valid];\n")],
+     f"refused valid {READS}", "safe 32"),
     ("an action reads the instance it got back", "post", "slot", [
         ("State { ..self, got: self.got.update(to, true), net: n }",
          "State { ..self, got: self.got.update(to, n.full), net: n }")],
@@ -418,8 +567,25 @@ SOURCES = [
      "refused a parameter of same reads a handler, a state or an action", "safe 32"),
     ("an invariant asks whether a step is enabled", "post", "slot", [
         ("    fn few(self) -> Bool { self.sent <= 2 }",
-         "    fn few(self) -> Bool { enabled(self.take()) || self.sent <= 2 }")],
-     "refused few reads a handler, a state or an action", "safe 32"),
+         "    fn few(self) -> Bool { enabled(self.take()) == self.net.full }")],
+     "safe 32", None),
+    ("enabled observes the operation without consuming a message", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { enabled(self.net.recv()) == self.net.full }")],
+     "safe 32", None),
+    ("enabled observes a change after a send", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { !enabled(self.net.recv()) }")],
+     'violation ["false",1]', None),
+    ("enabled takes an argument from an observed field", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { enabled(self.net.send(self.net.to)) }")],
+     "safe 32", None),
+    ("enabled in a helper called from a guard", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { enabled(self.net.recv()) }"),
+        ("let (n, to) = self.net.recv();", "require self.few(); let (n, to) = self.net.recv();")],
+     f"refused few {READS}", None),
     # constructors
     ("a constructor runs outside init", "post", "slot", [
         ("let d = c.tick();\n"

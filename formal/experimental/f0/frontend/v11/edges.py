@@ -20,7 +20,7 @@ from worker_limit import limited  # noqa: E402
 FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "bounds", "rationals", "valid",
          "types", "constant", "shared", "runtime", "constrained", "nat", "nat_constant", "ambiguous",
          "texts", "floats", "terminal", "omitted", "own_ok", "own_char", "linked",
-         "stepped", "own_rational", "driven", "queued", "nested", "limits"]
+         "stepped", "own_rational", "driven", "queued", "nested", "limits", "derived"]
 # What the engine must report for controls/step_props.spock: the kind, the property and the trace. The
 # search reads no step property, so V11StepControls.lean has the v1.1 side. The engine's trace of a
 # fault stops at the source of the step.

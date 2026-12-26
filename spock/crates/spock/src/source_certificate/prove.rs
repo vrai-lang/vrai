@@ -573,7 +573,7 @@ fn execute(
     if backend == Backend::Smt {
         return smt(input, ast, vary, receipt);
     }
-    let limits = Limits { seconds: 600, memory: 8 << 30 };
+    let limits = Limits::PROVE;
     let interrupted = receipt.clone();
     let json = suite.json;
     let run = Run::begin(limits, move |why| i32::from(Answer::open(why).emit(&interrupted, json)))?;
