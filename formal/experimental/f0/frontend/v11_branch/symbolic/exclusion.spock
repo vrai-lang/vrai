@@ -1,0 +1,45 @@
+// Reaching a third mode requires a second move. The delayed variant
+// contains that move, the isolated variant only has a self-loop there.
+struct State { mode: Int, offset: Int }
+
+impl State {
+    action init() -> State { State { mode: 0, offset: 0 } }
+    action both() -> State { any { State::init(), State { mode: 2, offset: 0 } } }
+    action advance(self) -> State {
+        if self.offset >= 0 && self.offset < 12000 { Self { ..self, offset: self.offset + 1 } }
+        else { self }
+    }
+    action isolated(self) -> State {
+        if self.mode == 0 { any { self.advance(), Self { ..self, mode: 1 } } }
+        else { self }
+    }
+    action delayed(self) -> State {
+        if self.mode == 1 { Self { ..self, mode: 2 } } else { self.isolated() }
+    }
+    fn first(self) -> Bool { self.mode == 0 }
+    fn final_mode(self) -> Bool { self.mode == 2 }
+    fn reached(self) -> Bool { self.mode == 1 }
+    fn target() -> Temporal { possibly(State::final_mode) }
+    fn before_limit() -> Temporal { within(3) { possibly(State::final_mode) } }
+    fn immediate() -> Temporal { possibly_next(State::final_mode) }
+    fn zero() -> Temporal { within(0) { possibly(State::reached) } }
+    fn start() -> Temporal { within(0) { possibly(State::first) } }
+    fn optional() -> Temporal { possibly(State::final_mode) || possibly(State::reached) }
+    fn same_mode() -> Temporal { possibly_next(State::first) }
+}
+
+model isolated {
+    init = State::init;
+    next = State::isolated;
+    properties = [State::target];
+    deadlock = false;
+}
+model two_moves { ..isolated; next = State::delayed; }
+model late { ..two_moves; properties = [State::before_limit]; }
+model bounded { ..isolated; properties = [State::before_limit]; }
+model first_move { ..two_moves; properties = [State::immediate]; }
+model zero { ..isolated; properties = [State::zero]; }
+model at_start { ..isolated; properties = [State::start]; }
+model second_option { ..isolated; properties = [State::optional]; }
+model mixed { ..isolated; init = State::both; }
+model other_field { ..isolated; properties = [State::same_mode]; }

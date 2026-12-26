@@ -101,7 +101,8 @@ outcome, and the 3 of [`mixed.spock`](controls/mixed.spock). There one claim has
 
 ## What is missing
 
-- `possibly_fair`, also inside another operator or a bound. The reader turns it away.
+- The finite reader turns away `possibly_fair`. A separate [experimental check](symbolic/README.md)
+  handles a single fair reachability question with an optional bound. Nested fair operators remain open.
 - These properties under a constraint or a symmetry, which the engine refuses as well. Under a fairness the engine has
   `possibly_fair` alone.
 - A source with `refines` or an import that names one of these operators, or one of the past. `V11Link` does not know the names and

@@ -29,7 +29,7 @@ refuse more. `controls/generic/shapes.py` compares the two on every shape below,
 | `S { a }`, `C { a }` | `S { a: a }`: that `a` is a pattern, and can be a constructor | the same (was: always binds) |
 | `Self { a }` (read only) | the struct of the `impl` | refused |
 | `(p, q)` | each part is a pattern | the same |
-| `p \| q` | the same names with the same types, in any order | also in the same order |
+| `p \| q` | the same names with the same types, in any order | the same |
 | one name twice | the last one | refused |
 | `require let p`, where `p` always matches | refused | refused |
 

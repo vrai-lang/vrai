@@ -1,0 +1,333 @@
+{
+ "statements": {
+  "AssumeStatementV11.Claim": {
+   "obligations": [
+    "AssumeStatementV11.claimU",
+    "F0.V11.readA",
+    "F0.V11.evalU"
+   ],
+   "parts": {
+    "may": [],
+    "needs": []
+   }
+  },
+  "BehaviorStatementV11.Claim": {
+   "obligations": [
+    "BehaviorStatementV11.claim",
+    "F0.V11.readB",
+    "F0.V11.behaviors",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "behavior"
+     ]
+    ]
+   }
+  },
+  "BranchStatementV11.Claim": {
+   "obligations": [
+    "BranchStatementV11.claim",
+    "F0.V11.readW",
+    "F0.V11.branched",
+    "F0.V11.readP",
+    "F0.V11.timely",
+    "F0.V11.readT",
+    "F0.V11.answers",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "branching"
+     ]
+    ]
+   }
+  },
+  "ComposeStatementV11.Claim": {
+   "obligations": [
+    "ComposeStatementV11.claim",
+    "F0.V11.Compose.compose",
+    "F0.V11.Compose.BoundQ",
+    "RefineStatementV11.claim",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "handlers",
+      "generics"
+     ]
+    ]
+   }
+  },
+  "ComposeStatementV11.ImportClaim": {
+   "obligations": [
+    "ComposeStatementV11.import_flat",
+    "F0.V11.Import.flatten",
+    "ComposeStatementV11.claim",
+    "F0.V11.Compose.compose",
+    "F0.V11.Compose.BoundQ",
+    "RefineStatementV11.claim",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "handlers",
+     "generics",
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "imports"
+     ]
+    ]
+   }
+  },
+  "ConfinedStatementV11.Claim": {
+   "obligations": [
+    "ConfinedStatementV11.claim",
+    "F0.V11.readQ",
+    "F0.V11.confined",
+    "F0.V11.answers",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "confined"
+     ]
+    ]
+   }
+  },
+  "FairRefineStatementV11.Claim": {
+   "obligations": [
+    "FairRefineStatementV11.claim",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "temporal"
+    ],
+    "needs": [
+     [
+      "fair"
+     ],
+     [
+      "refinements"
+     ]
+    ]
+   }
+  },
+  "OrbitStatementV11.Claim": {
+   "obligations": [
+    "OrbitStatementV11.claim",
+    "F0.V11.readO"
+   ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "symmetry"
+     ]
+    ]
+   }
+  },
+  "PastStatementV11.Claim": {
+   "obligations": [
+    "PastStatementV11.claim",
+    "F0.V11.readP",
+    "F0.V11.timely",
+    "F0.V11.readT",
+    "F0.V11.answers",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "past"
+     ]
+    ]
+   }
+  },
+  "PlacedBehaviorStatementV11.Claim": {
+   "obligations": [
+    "PlacedBehaviorStatementV11.claim",
+    "F0.V11.Import.flatten",
+    "F0.V11.Compose.compose",
+    "F0.V11.Compose.BoundQ",
+    "BehaviorStatementV11.claim",
+    "F0.V11.readB",
+    "F0.V11.behaviors",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "behavior"
+     ],
+     [
+      "handlers",
+      "generics",
+      "imports"
+     ]
+    ]
+   }
+  },
+  "ProbStatementV11.Claim": {
+   "obligations": [
+    "ProbStatementV11.claim",
+    "F0.V11.readD",
+    "F0.V11.questions",
+    "F0.V11.readW",
+    "F0.V11.branched",
+    "F0.V11.readP",
+    "F0.V11.timely",
+    "F0.V11.readT",
+    "F0.V11.answers",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "chances"
+     ]
+    ]
+   }
+  },
+  "RankingStatementV11.Claim": {
+   "obligations": [
+    "F0.V11.rankedOf",
+    "F0.V11.Ranked.Owes",
+    "F0.V11.Ranked.Owes.holds",
+    "F0.V11.Ranked.Owes.leads",
+    "F0.V11.Ranked.Owes.closed",
+    "F0.V11.Ranked.Owes.agrees",
+    "F0.V11.Sym.owes",
+    "F0.V11.Sym.restGoal_sound",
+    "F0.V11.Sym.closes_sound",
+    "F0.V11.Sym.lowers_sound",
+    "F0.V11.Sym.offers_sound",
+    "F0.V11.Sym.live",
+    "RankingStatementV11.claim"
+   ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "ranking"
+     ]
+    ]
+   }
+  },
+  "RefineStatementV11.Claim": {
+   "obligations": [
+    "RefineStatementV11.claim",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties"
+    ],
+    "needs": [
+     [
+      "refinements"
+     ]
+    ]
+   }
+  },
+  "SourceStatementV11.Claim": {
+   "obligations": [
+    "SourceStatementV11.claim"
+   ],
+   "parts": {
+    "may": [],
+    "needs": []
+   }
+  },
+  "StepStatementV11.Claim": {
+   "obligations": [
+    "StepStatementV11.claim",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [],
+    "needs": [
+     [
+      "step_properties"
+     ]
+    ]
+   }
+  },
+  "TemporalStatementV11.Claim": {
+   "obligations": [
+    "TemporalStatementV11.claim",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "temporal"
+     ]
+    ]
+   }
+  }
+ }
+}

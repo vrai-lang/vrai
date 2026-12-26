@@ -490,6 +490,8 @@ inductive Pick where
   | term (s : Sv)
   /-- An element of `maps(keys, values)`: for each key a term that has only such values. -/
   | terms (ss : List Sv)
+  /-- An integer of a range, by a term that the cube puts between its ends. So the range is not empty. -/
+  | within (s : Sv)
 
 def choose (vs : List V) : List Nat → Option (List V)
   | [] => some []
@@ -530,6 +532,24 @@ def termMap (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (d : Core) (ss : Lis
       | _, _ => none
     | _ => none
   | _, _ => none
+
+/-- Is this term an integer of the range, whatever the cells hold? -/
+def inRangeOf (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (d : Core) (s : Sv) : Bool :=
+  match rangeOf p c n env d, s.form c with
+  | some (x, y), some z => c.entails (x.sub z) && c.entails (z.sub y)
+  | _, _ => false
+
+theorem inRangeOf_sound {p : Prog} {c : Cube} {n env d s ρ} (sat : c.Sat ρ) (h : inRangeOf p c n env d s = true) :
+    ∃ vs, eval p n (env.map (Sv.inst ρ)) d = .ok (.list vs) ∧ s.inst ρ ∈ vs := by
+  unfold inRangeOf at h
+  split at h <;> try contradiction
+  rename_i x y z found form
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨vs, dom, each⟩ := rangeOf_sound sat found
+  have low := entails_sound sat h.1
+  have high := entails_sound sat h.2
+  simp only [Atom.Holds, sub_eval] at low high
+  exact ⟨vs, dom, (each _).mpr ⟨_, form_sound sat form, by omega, by omega⟩⟩
 
 abbrev Follower := Stack → Nat → List Sv → Act → List Pick → Option Sv
 
@@ -572,6 +592,7 @@ def followAct (p : Prog) (c : Cube) (rec : Follower) (s : Stack) (n : Nat) (env 
     | .terms ts :: ps => match termMap p c n env d ts with
       | some m => rec s n (m :: env) a ps
       | none => none
+    | .within t :: ps => if inRangeOf p c n env d t then rec s n (t :: env) a ps else none
     | [] => none
   | .arms as => match ps with
     | .at i :: ps => match nth as i with
@@ -792,6 +813,12 @@ theorem followAct_sound {p : Prog} {c : Cube} {rec : Follower} (ih : Follows p c
       change Gives (Run.after (elements (eval p n _ d)) _) _
       rw [dom]
       exact gives_maps len all (e ▸ ih (env := m :: env) sat h)
+    · split at h <;> try contradiction
+      rename_i inside
+      obtain ⟨vs, dom, has⟩ := inRangeOf_sound sat inside
+      change Gives (Run.after (elements (eval p n _ d)) _) _
+      rw [dom]
+      exact gives_runs has (ih (env := _ :: env) sat h)
   | arms as =>
     simp only [followAct] at h
     split at h <;> try contradiction

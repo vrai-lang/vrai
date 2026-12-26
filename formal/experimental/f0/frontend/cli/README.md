@@ -42,8 +42,25 @@ statement that the receipt names, and the binary refuses a reason that is not
 what the engine read. It says nothing about whether the expectation holds: a
 model with `expect = empty_init` and a start gets its verdict. A second
 `expect`, `expect = deadlock` beside `deadlock = false` and every other value
-stay refused, as do `view`, `log` and unknown settings. A model without states
+stay refused, as do `view` and unknown settings. A model without states
 already omits `expect` of any form, and has no `omissions`.
+
+The experimental [inductive claim](../statement_v11/InductiveStatementV11.lean)
+reports `inductive` with its position and every method name in source order.
+For a state check, Spock starts with the invariants and appends each predicate
+of `inductive` that is still missing. The claim checks this expansion against
+the source and keeps that order for failures. A proof says the predicates hold
+wherever the state check requires them. Whether those predicates by themselves
+suffice for induction is a separate question. If the checker cannot establish
+the expansion, the setting stays omitted or the check stops.
+
+The experimental [hidden action claim](../statement_v11/HiddenStatementV11.lean)
+checks which actions the model declares unlogged. The result lists their
+position and names under `hidden`. Every call through `next` remains in the
+checked model, even when the action is hidden. This is an ordinary check.
+When the inductive check expands the graph, hidden actions stay omitted.
+The check cannot establish whether a given system log matches a run. A role list
+that cannot be checked stays omitted or the check stops.
 
 If the claim covers the model's `step_properties`, the result has their position and names under that
 key, and `omitted` does not list them. The names can be empty. If the result is `refuted` by a state,
@@ -64,7 +81,13 @@ decides the request that it names and no other. Every open request is in `pendin
 `omitted` lists `refines` and the result needs consent. A result without `refinements` judges none, and all of them are
 pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the corpus.
 
-If the claim decides an entry of `properties`, the result has all of them under `temporal`, in the order of the source:
+The trace checker uses `log` to decode a line into steps. The experimental source
+checker follows `next` and lists `log` in `omitted`, so a result needs projection consent.
+
+A list of `properties` may mix named functions, free functions and inline formulas.
+A function returning `Fairness` there asks whether the behavior is fair. That entry
+stays open and supplies no hypothesis for its neighbors. If the claim decides an
+entry, the result has all of them under `temporal`, in the order of the source:
 
 ```json
 {"request": "e9ca...", "properties": [{"position": 3, "index": 0, "standing": "selected", "open": false}], "lasso": {"states": [["Closed"], ["Open"]], "back": 0}}
@@ -209,11 +232,19 @@ least one part from each list under "needs", any under "may", and no others:
 | `OrbitStatementV11.Claim` | `symmetry` | |
 | `RankingStatementV11.Claim` | `ranking` | |
 
-The table is `Statement.shape` in [Report.lean](Report.lean), which the proposal and the audit ask, and `Statement::shape` in the binary. The
-index has a copy of the first, and a test compares it with the second. Any other set of parts is refused, whatever the receipt names. The [review index](../review_v11/index.json) (#577) lists
-all thirteen with their imports, pins, obligations, exclusions and controls. It is unsigned and inactive, and `just index` in
-[review_v11](../review_v11/justfile) checks it. A result by a statement whose sources differ from the index is withheld. The refusals are
-`parts that no statement has together`, `stale receipt`, `no receipt`, `swapped statement`, `a statement without a review entry` and `stale review index`.
+The proposal and audit use `Statement.shape` in [Report.lean](Report.lean). Rust's `Statement::shape` and the Python corpus judge
+are tested against the [dispatch contract](../review_v11/contract.json). CI compares its shapes and obligations with
+[the compiled gate](../review_v11/Index.lean). The contract carries no file hashes.
+
+A receipt must match the request and name a known statement. The CLI walks that statement's imports and checks their paths,
+module groups and source hashes against its committed [manifest](../statement_v11/). An omitted expectation also requires
+the complete closure of `OmissionStatementV11`. Missing, incomplete or stale pins withhold the result even after a fresh build.
+`just receipt-test` exercises these refusals without Lean.
+
+For review, `just index BUILD` in [review_v11](../review_v11/justfile) checks all manifests against a compiled CLI library and
+generates an unsigned, inactive `index.json`. The [review workflow](../../../../../.github/workflows/review-index.yml)
+publishes the base and head indexes, their commit IDs and `review.diff` in the `unsigned-review-index` artifact.
+It includes routes, exclusions, controls and dispatch hashes. The separate human review packet for #577 stays unchanged.
 
 `f8`, `f16`, `f32` and `f64` have the meaning of IEEE 754 in [`V11Float`](../v11/TASKS_FLOAT.md), computed on whole numbers and with
 no machine float. `==` between two floats is that of the standard. Inside another value it compares bits, so `-0.0` and `0.0`
@@ -318,6 +349,8 @@ templates and Rust parsing. The theorem starts at the decoded source graph.
 The first invocation builds the shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
+If two checks build the library at once, both validate the first published
+copy against that same inventory before using it.
 Remove the affected checkout cache to rebuild after drift. This detects
 stale files assuming a trusted local account and manifest.
 
@@ -334,7 +367,7 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
 
 A model with more states than the limit below and no symbolic proof is unverified. The reason is that of
 the attempt, and it ends with the limit and the option that raises it. A model that gets none has `limit: state count, without an attempt by induction: ` and why: there is no rule for
-its handlers, generic functions, imports or step constraint, or the engine did not find it too large. If the proposer
+its handlers, generic functions or imports, it combines step constraints with refinement or rankings, or the engine did not find it too large. If the proposer
 was tried, its reason follows.
 
 Finite search and replay default to 10,000 distinct states, with or without
@@ -405,7 +438,11 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
 
 * [Subject](Subject.lean) quotes the graph, model, scope and elaborated
   program with its constraints as literals. The kernel checks that they are
-  what v1.1 reads.
+  what v1.1 reads. For a closure split into several slices with an explicit
+  `step_properties` list, `Subject` proves the state reader's result first.
+  `Bound` uses that equality when it checks the table linked with the step
+  predicates. Both reads of the initializer remain kernel checked. See the
+  `step_binding` group of `just exercise-some`.
 * `Verify` holds the final theorem. `check.py` writes it for a replay, and
   divides large jobs into modules that are proved at the same time. A closure
   by slot becomes up to 1,024 slices and a trace up to 12 spans, with at most
@@ -493,6 +530,11 @@ or the search finds nothing, the job goes on as if there were none.
 
 Those about chances go before all of these, and no other kind is ever beside them. The engine's word on each only chooses what to try.
 
+For a model whose fairness binds variables, the experimental selector can replay a failing lasso before
+searching a closure or trying induction. It requires a source property at the reported position, a matching
+`fails` answer and a fair loop that breaks that property. The direct path excludes rewritten sources and fairness
+clauses that watch a view. See the `broad_lasso` group of `just exercise-some`.
+
 The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of
 the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it
 searches with at most 512 states, and the same limit on arcs. Without a claim about them the job goes on as before.
@@ -543,7 +585,7 @@ still runs, and the reason has both.
   says it does, and [Report](Report.lean) derives the rest from the source, for the proposal and again for the audit.
 * **Bounds.** To propose, 120 CPU seconds. For the writers and the kernel together, 600 CPU seconds. 8,000 MB for each
   process. A request without a proposal pays for the attempt and then for the finite route.
-* **Who gets none.** A model with a step constraint, one with a normal form (handlers, generic functions or imports),
+* **Who gets none.** A model combining step constraints with refinement or rankings, one with a normal form (handlers, generic functions or imports),
   and whatever else the proposer does not read.
 
 The hints, templates and settings under [`v11_sym`](../v11_sym/README.md) are fixtures for the tests of the proof
@@ -569,8 +611,9 @@ and the audit works out the claim and the eligibility from the inputs again.
   closure theorem.
 * A step that breaks a property leaves the result unverified, not refuted. The writer
   names the property, and only a trace refutes a model.
-* A step constraint makes a model ineligible here. [`v11_sym`](../v11_sym/TASKS_W15S.md) has a rule for one since Wave 15, which
-  the CLI does not use.
+* For state and step safety the experimental driver uses [the existing induction rule](../v11_sym/TASKS_W15S.md)
+  for step constraints. It checks safety even for an excluded target. State constraints run first,
+  then step constraints on the source and target in order. No step constraint judges a start.
 
 The certificate says where to cut the two checks into pieces. A wrong cut can
 make a proof fail or run out of time, but it hides nothing: `Verify` states the
@@ -835,7 +878,7 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   kernel rejects another clause, a loop that stutters or stops early, and a proof without a way, a station, an image or a
   graph. The binary withholds a stale digest, another clause, a behavior given as a step, and a failure given as a proof.
 * **One dispatch.** A model for each of the statements with a receipt here has the receipt that names it. An edited receipt, one of another request,
-  one that names another statement, no receipt, and a changed or missing entry of the review index withhold the result. So do properties or
+  one that names another statement, no receipt, and changed or missing statement pins withhold the result. So do properties or
   fair requests beside imports, handlers or generics, and a symmetry beside assumptions.
 * **Forged packets.** `verified-full` for a projected claim, and a claim put under the statement of another route, are refused by the
   audit and again by the binary.

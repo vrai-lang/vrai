@@ -116,6 +116,10 @@ and accurate omissions. Exhausting a budget stays inconclusive.
 
 1. **State and step semantics.** Finite replay and fixed-instance induction
    cover safety, faults, deadlock, changing steps and plain refinement.
+   The experimental driver can try the existing induction rule for state and step
+   safety with `step_constraints`. Even the first excluded destination owes
+   safety. Starts see only state constraints. See the `step_constraints` group
+   of `just exercise-some` in the frontend CLI.
    First check [escrow](../spock/examples/escrow_ghost.spock) conservation and refute the leak without `expect`.
    Then check constrained properties. With only 0→1 and a constraint admitting
    only 0, catch a boundary invariant failure and deny progress to 1.
@@ -126,6 +130,9 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    In the [approved order](#approved-on-25-december-2026), test branching
    (13 requests on 11 projected models) by proving recovery is possible and
    refuting inevitability in [recovery routes](../spock/examples/recovery_routes.spock).
+   For [experimental fair reachability](../formal/experimental/f0/frontend/v11_branch/symbolic/README.md),
+   require a fair continuation from the hit itself. Only the prefix consumes
+   the change bound. This separate property claim awaits approval.
    For probability (8 requests on 5 projected models), distinguish the fair
    coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
    Then cover quantified and two-state formulas together in `hour_clock::live`.
@@ -217,6 +224,22 @@ shortcut labels and research notes. The material findings follow.
   a finite rank. Every state allowing fair stutter must satisfy every
   instance. This draft statement and certificate are uncounted.
 
+## Experimental state checks for `inductive` (pending approval)
+
+[The unsigned claim](../formal/experimental/f0/frontend/statement_v11/InductiveStatementV11.lean)
+checks the engine's combined list of state predicates, including predicates
+declared only in `inductive`. This can remove one omission from a request.
+It gives no credit for proving that the list alone is inductive. Keep the
+change out of automatic totals until Josh approves the scope.
+
+## Experimental checks of hidden actions (pending approval)
+
+[The unsigned role declaration](../formal/experimental/f0/frontend/statement_v11/HiddenStatementV11.lean)
+records which actions are hidden from logs and checks that `next` calls them
+directly or indirectly. Ordinary state checks retain all of these transitions.
+A full result here says nothing about a log. Removing the `hidden` omission
+requires Josh's approval before it counts toward coverage.
+
 ## PROPOSED hosted replay budgets
 
 For hosted trials at 10,000 and 100,000 states, allow 1,800 and 10,800 CPU seconds respectively,
@@ -231,3 +254,4 @@ Deliberately deferred work. Each has an open issue labeled `shortcut`.
 - [#800](https://github.com/vrai-lang/vrai/issues/800): nothing compares Spock and f0 verdicts past the set and map size limits.
 - [#822](https://github.com/vrai-lang/vrai/issues/822): when one probability question of a model fails, the CLI leaves those that hold open (2 of the 8 requests).
 - [#837](https://github.com/vrai-lang/vrai/issues/837): the experimental CLI can prove past properties by [history induction](../formal/experimental/f0/frontend/v11_past/README.md#experimental-induction) above the replay cap. The proof form audit does not follow history certificates and the corpus comparison still requires finite evidence.
+- [#888](https://github.com/vrai-lang/vrai/issues/888): `coffee_can` at every bean count omits fairness and both eventualities.

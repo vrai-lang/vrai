@@ -3,6 +3,7 @@ import atexit
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
+import errno
 import fcntl
 from graphlib import TopologicalSorter
 from hashlib import sha256
@@ -21,6 +22,9 @@ from time import monotonic, sleep
 from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parents[1]))
+from cache_build import CacheError, header_imports  # noqa: E402
+
 SURFACE = HERE.parents[3] / "Surface"
 GROUPS = (
     ("../../../../Surface/Surface", "Syntax Json"),
@@ -55,7 +59,7 @@ GROUPS = (
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
-                         "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11"),
+                         "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
@@ -66,8 +70,29 @@ GROUPS = (
     ("../v11_sym/auto", "Request"),
     (".", "Report SymReport Select Release"),
 )
-# What each statement is for a review: unsigned, and without a say in any proof. `review_v11/index.py` makes it.
-REVIEW = HERE.parent / "review_v11/index.json"
+# Only these claims can occur in a receipt. Wrappers are never standalone claims.
+STATEMENTS = HERE.parent / "statement_v11"
+MANIFESTS = {
+    "AssumeStatementV11.Claim": "p1_assume.json",
+    "BehaviorStatementV11.Claim": "p1_behavior.json",
+    "BranchStatementV11.Claim": "p1_branch.json",
+    "ComposeStatementV11.Claim": "p1_compose.json",
+    "ComposeStatementV11.ImportClaim": "p1_compose.json",
+    "ConfinedStatementV11.Claim": "p1_confined.json",
+    "FairRefineStatementV11.Claim": "p1_fair_refine.json",
+    "OrbitStatementV11.Claim": "p1_orbit.json",
+    "PastStatementV11.Claim": "p1_past.json",
+    "PlacedBehaviorStatementV11.Claim": "p1_placed_behavior.json",
+    "ProbStatementV11.Claim": "p1_prob.json",
+    "RankingStatementV11.Claim": "p1_ranking.json",
+    "RefineStatementV11.Claim": "p1_refine.json",
+    "SourceStatementV11.Claim": "p1.json",
+    "StepStatementV11.Claim": "p1_step.json",
+    "TemporalStatementV11.Claim": "p1_temporal.json"
+}
+OMISSION = ("OmissionStatementV11", "p1_omission.json")
+INDUCTIVE = ("InductiveStatementV11", "p1_inductive.json")
+HIDDEN = ("HiddenStatementV11", "p1_hidden.json")
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
            HERE / directory / f"{name}.lean" for directory, names in GROUPS for name in names.split()}
 
@@ -315,7 +340,13 @@ def library(lean: Path) -> Path:
             build(lean, lib)
             seal = inventory(lib, lean)
             (stage / "seal.json").write_text(json.dumps(seal))
-            stage.rename(cache)
+            try:
+                stage.rename(cache)
+            except OSError as error:
+                # Another first check can publish while we build. Discard our
+                # stage and validate the winning directory exactly as on a cache hit.
+                if error.errno not in (errno.EEXIST, errno.ENOTEMPTY):
+                    raise
     lib = cache / "lib"
     if (cache.is_symlink() or not (cache / "seal.json").is_file()
             or json.loads((cache / "seal.json").read_text()) != inventory(lib, lean)):
@@ -386,6 +417,10 @@ def stage(job: Path, request: dict, digest: str | None = None, plain: bool = Fal
         "Propose.lean": (HERE / "Propose.lean").read_bytes(),
         "Audit.lean": (HERE / "Audit.lean").read_bytes(),
     }
+    # Preserve the original bytes. The proposer may also produce an expanded graph, whose
+    # exact equality with the source-derived graph is a separate kernel obligation.
+    if b'"inductive"' in inputs["graph.json"]:
+        inputs["original.json"] = inputs["graph.json"]
     for name, data in inputs.items():
         (job / name).write_bytes(data)
     return inputs
@@ -446,7 +481,8 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
         written(lean, lib, job, "pasthint", ["graph.json", model, "sym.json", *SETTINGS],
                 {"graph.json": inputs["graph.json"]}, "sym.json")
         return
-    hint = fixture or Fixture(*asserted(graph, model))
+    original = json.loads(inputs["original.json"]) if "original.json" in inputs else graph
+    hint = fixture or Fixture(*asserted(original, model))
     settings = [*hint.base, *hint.settings]
     settings += [f"{name}={plan[of]}" for name, of in (("edges", "edges"), ("maps", "requests")) if plan[of] is not None]
     copies = {"graph.json": inputs["graph.json"], "hint_graph.json": json.dumps(hint.graph, ensure_ascii=False).encode()}
@@ -485,6 +521,8 @@ def propose(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], budget: 
             fixture: Fixture | None = None) -> None:
     """Choose a path, and for a symbolic one get the certificate. Nothing here is trusted."""
     compile_module(lean, lib, job, "Propose", budget)
+    if "original.json" in inputs and json.loads((job / "packet.json").read_bytes()).get("inductive_") is not None:
+        inputs["graph.json"] = (job / "graph.json").read_bytes()
     if json.loads((job / "plan.json").read_bytes())["route"] == "symbolic":
         certificate(lean, lib, job, inputs, fixture)
 
@@ -921,6 +959,31 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     return data, parts, join + safe(plan, proof, "(insideC starts c)" if plan["constrained"] else "(reached_mem starts c)")
 
 
+# When a step list is present, readS loads the initializer twice, first in readC,
+# then in the table linked with the step predicates. Check the first equality in
+# Subject. Bound imports it and still checks the second load and the whole scope.
+INITIAL = "theorem initial : readC subject model = .ok context := kernel_rfl%\n"
+
+
+def after_initial(plan: dict, bound: str) -> str:
+    """Rewrite with the reader equations. Unfolding readS instead can force readC again."""
+    readers = ["readS", "initial"]
+    if plan["maps"]:
+        readers.insert(0, "readR")
+    if plan["confined"]:
+        readers.insert(0, "readQ")
+    elif plan["temporal"] or plan["past"] or plan["branching"] or plan["chances"]:
+        readers.insert(0, "readT")
+        if plan["past"] or plan["branching"] or plan["chances"]:
+            readers.insert(0, "readP")
+        if plan["branching"] or plan["chances"]:
+            readers.insert(0, "readW")
+        if plan["chances"]:
+            readers.insert(0, "readD")
+    proof = f"by rewrite [{', '.join(readers)}]; exact kernel_rfl%"
+    return bound.replace("kernel_rfl%", proof, 1)
+
+
 def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A closure whose successors have known slots: modules by name, with what each one needs."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
@@ -950,6 +1013,9 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
                            "".join(judges.values()) + proof)}
     count = min(SMALL, len(paths))
     firsts = [i * len(paths) // count for i in range(count + 1)]
+    if plan["listedSteps"]:
+        table += INITIAL
+        bound = after_initial(plan, bound)
     modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
@@ -1398,18 +1464,61 @@ def assumed(packet: dict, inputs: dict[str, bytes], scope: dict) -> dict:
     return dict(result, status="assumptions-refuted", failure=packet["outcome"])
 
 
-def attested(receipt: dict, inputs: dict[str, bytes], omissions: list | None = None) -> None:
-    """The receipt is for this request and no other, and the statement that it names is the one in the review index. So
-    is the claim around it that names the settings dropped unjudged, if there are any."""
+def pinned(module: str, manifest: str) -> None:
+    """Walk the imports independently of both lists in the manifest. Only SOURCES supplies paths to open.
+    P0 files outside the closure are checked by v11/p1.py against the build, as before."""
+    path = STATEMENTS / manifest
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise Refusal("missing statement pins")
+        listed = json.loads(path.read_bytes())
+        if listed["statement"] != module or listed["status"] != "unsigned, inactive":
+            raise Refusal("wrong statement pins")
+        modules, inputs = listed["modules"], listed["inputs"]
+        seen, files = set(), set()
+        todo = [module]
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            source = SOURCES[name]
+            key = str(source.resolve().relative_to(HERE.parents[4]))
+            group = modules[name.replace("/", ".")]
+            if group not in ("new", "reused-P0") or source.is_symlink() or not source.is_file():
+                raise Refusal("invalid statement closure")
+            data = source.read_bytes()
+            if inputs[key] != {"group": group, "sha256": sha256(data).hexdigest()}:
+                raise Refusal("stale statement pins")
+            seen.add(name)
+            files.add(key)
+            # The statement closures import only repository modules. An unknown dependency must fail closed.
+            todo.extend(dep.replace(".", "/") for dep in header_imports(data.decode()))
+        if (set(modules) != {name.replace("/", ".") for name in seen}
+                or files != {key for key, entry in inputs.items() if entry["group"] != "P0"}):
+            raise Refusal("invalid statement closure")
+    except (CacheError, KeyError, OSError, TypeError, ValueError) as error:
+        raise Refusal("invalid statement closure") from error
+
+
+def attested(receipt: dict, inputs: dict[str, bytes], omissions: list | None = None,
+             inductive: dict | None = None, hidden: dict | None = None) -> None:
+    """Bind the receipt to this request and the pinned sources of its claim and wrappers."""
     if receipt["request"] != inputs["request"].decode():
         raise Refusal("stale receipt")
-    index = json.loads(REVIEW.read_bytes())
-    row = index["statements"].get(receipt["statement"])
-    if row is None:
+    claim = receipt.get("statement")
+    if not isinstance(claim, str) or claim not in MANIFESTS:
         raise Refusal("a statement without a review entry")
-    for entry in [row, index["omission"]] if omissions else [row]:
-        if any(digest(SOURCES[name]) != value for name, value in entry["sources"].items()):
-            raise Refusal("stale review index")
+    pinned(claim.partition(".")[0], MANIFESTS[claim])
+    if omissions:
+        pinned(*OMISSION)
+    if inductive is not None:
+        if "original.json" not in inputs:
+            raise Refusal("missing original graph")
+        pinned(*INDUCTIVE)
+    elif "original.json" in inputs and inputs["graph.json"] != inputs["original.json"]:
+        raise Refusal("expanded graph without a claim")
+    if hidden is not None:
+        pinned(*HIDDEN)
 
 
 def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> dict:
@@ -1419,7 +1528,7 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
             (job / name).read_bytes() != data for name, data in inputs.items()):
         raise Refusal("evidence drift")
     packet = json.loads(raw)
-    attested(packet["receipt"], inputs, packet.get("omissions"))
+    attested(packet["receipt"], inputs, packet.get("omissions"), packet.get("inductive_"), packet.get("hidden"))
     if packet["strategy"] == "assumptions":
         return assumed(packet, inputs, scope_at(job))
     if packet["model"] != inputs["model"].decode() or packet["scope"] != json.loads(
@@ -1443,6 +1552,10 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         proposed = proposing(inputs) or packet["past"] is not None
         receipt = dict(receipt, invariants="proposed" if proposed else "declared")
     result = dict(receipt=receipt, engine=engine, semantics=packet["semantics"], scope=scope)
+    if packet["inductive_"] is not None:
+        result["inductive"] = packet["inductive_"]
+    if packet["hidden"] is not None:
+        result["hidden"] = packet["hidden"]
     if packet["omissions"] is not None:
         # Each setting that was dropped unjudged, and why it is no part of the check. `scope` lists it as omitted.
         if not projected:
