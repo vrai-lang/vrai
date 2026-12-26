@@ -1,4 +1,4 @@
-"""Prove the plain properties of branching time: 4 models of the corpus, and 16 of controls/ for each operator.
+"""Prove the properties of branching time: 8 models of the corpus, and 21 of controls/ for each operator and for nesting.
 
     python3 -B run.py BUILD OUT LEAN DUMP
 
@@ -37,13 +37,18 @@ MODULES = {**{name: (place, "") for name, (place, _) in past["MODULES"].items()}
            "V11BranchQuote": (HERE, ""), "V11BranchHelp": (HERE, ""), "V11BranchSearch": (HERE, "")}
 CONTROLS = "formal/experimental/f0/frontend/v11_branch/controls"
 PLACES = {"recovery_routes": "spock/examples", "fair_recovery": "spock/specs", "recovery_choices": "spock/specs",
-          "plain": CONTROLS, "mixed": CONTROLS}
+          "reset_cause": "spock/examples", "plain": CONTROLS, "mixed": CONTROLS, "nested": CONTROLS}
 # What the search says of each model. A path and a run are given by how many states they have.
 MODELS = {
     ("recovery_routes", "can_wait_forever"): "2.0 branching holds",
     ("recovery_routes", "recovery_not_inevitable"): "2.0 branching refuted run 2",
     ("fair_recovery", "ordinary"): "3.0 branching holds",
     ("recovery_choices", "may_retry_forever"): "3.0 branching refuted run 2",
+    ("recovery_routes", "every_site_recoverable"): "2.0 branching holds",
+    ("reset_cause", "same_open_reader"): "3.0 branching holds",
+    # The other property of these two has a bound.
+    ("recovery_choices", "recoverable"): "3.0 branching holds, 3.1 open",
+    ("recovery_choices", "no_rollback"): "3.0 branching refuted path 1, 3.1 open",
     ("plain", "open_road"): ", ".join(f"5.{i} branching holds" for i in range(9)),
     ("plain", "not_possible"): "5.0 branching refuted start",
     ("plain", "not_always"): "5.0 branching refuted path 3",
@@ -57,13 +62,19 @@ MODELS = {
     ("plain", "two_starts"): "5.0 branching holds, 5.1 branching holds",
     ("plain", "one_start_fails"): "5.0 branching refuted start",
     ("plain", "no_other_town"): "5.0 branching refuted start",
+    ("nested", "nested"): ", ".join(f"2.{i} branching holds" for i in range(8)),
+    ("nested", "no_way_back"): "2.0 branching refuted path 2",
+    ("nested", "not_in_the_end"): "2.0 branching refuted run 2",
+    ("nested", "not_every_way"): "2.0 branching refuted path 1",
+    ("nested", "not_after_two"): "2.0 branching refuted start",
     # The older readers judge some of these.
     ("mixed", "all_three"): "3.0 holds, 3.1 past holds, 3.2 branching holds",
     ("mixed", "last_fails"): "3.0 holds, 3.1 branching refuted run 3",
     ("mixed", "one_open"): "3.0 holds, 3.1 branching holds, 3.2 open",
 }
 # The modules with theorems about models, each compiled beside the graphs and the certificates.
-PROVED = {"V11BranchTargets": "F0.V11.BranchTargets", "V11BranchPlain": "F0.V11.BranchPlain"}
+PROVED = {"V11BranchTargets": "F0.V11.BranchTargets", "V11BranchPlain": "F0.V11.BranchPlain",
+          "V11BranchNested": "F0.V11.BranchNested"}
 # What a theorem of those modules must go through, by the end of its name.
 NEEDS = {"_bound": ["F0.V11.readW"], "_holds": ["F0.V11.readW", "F0.V11.provesW", "F0.V11.closedP"],
          "_fails": ["F0.V11.readW", "F0.V11.failsW", "F0.V11.closedP"],
