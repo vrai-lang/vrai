@@ -119,7 +119,7 @@ If effects, handlers or generic functions come from other files, the proof is ab
 
 If the model has a `symmetry` over one finite type and no constraints, step properties or requests, the claim covers it. The result
 has `symmetry` with its position, its type and, if the model is safe, the number of states of the unreduced graph. The proof lists one
-state of each orbit, and the kernel checks a renaming for every start and step. The 2,000 state cap is on the unreduced graph.
+state of each orbit, and the kernel checks a renaming for every start and step. The cap on states is on the unreduced graph.
 Without such a proof the job runs again and gives the older claim, which omits the symmetry.
 
 If the model gets a [symbolic proof](#symbolic-proofs) and has `rankings`, the claim is about the first entry that Lean can read
@@ -215,7 +215,7 @@ Then the engine looks for a counterexample to state safety, to a listed step
 property or to a refinement of a spec without fairness, among at most 131,072 states.
 It is asked about the temporal properties apart from that, as described [below](#temporal-properties). The front end turns a
 refinement into a property, a step property and a check of each image. The binary finds
-those by the indices that `spock_types` hands over, never by their names. If it finds none and the model has at most 2,000 states, the same
+those by the indices that `spock_types` hands over, never by their names. If it finds none and the model has no more states than [a replay may hold](#how-a-job-runs), the same
 search hands over every reachable state. For that it leaves out the model's
 symmetry and view, which would thin the set. If the budget then runs out, a
 second search with both looks for a counterexample only. For a model with
@@ -261,18 +261,32 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
    does not search.
 5. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
 
-A model with more than 2,000 states and no symbolic proof is unverified. The reason is that of
-the attempt. A model that gets none has `limit: state count, without an attempt by induction: ` and why: there is no rule for
+A model with more states than the limit below and no symbolic proof is unverified. The reason is that of
+the attempt, and it ends with the limit and the option that raises it. A model that gets none has `limit: state count, without an attempt by induction: ` and why: there is no rule for
 its handlers, generic functions, imports or step constraint, or the engine did not find it too large. If the proposer
 was tried, its reason follows.
 
-A replayed closure has at most 2,000 states, with or without constraints, and a
-search in Lean stops there too. `--experimental-source-limit` can lower this but
-not raise it: a larger number has no effect. The binary, the search and
+A replayed closure has at most 10,000 states, with or without constraints, and a
+search in Lean stops there too. `--experimental-source-limit` can lower this, or
+raise it to at most 100,000 for someone who is willing to wait. It takes no larger number. The binary, the search and
 `Select.certify`, which every closure passes, each apply the cap. It is a choice
-about cost, not about soundness. The kernel checks every state, at 0.02 to 0.5
+about cost, not about soundness. The kernel checks every state, at 0.02 to 1.1
 CPU seconds each. A larger model needs a symbolic proof. A trace is no closure,
 and the cap does not apply to it.
+
+What to expect of the replay alone, on a hosted runner with 4 cores and 16 GB:
+
+| States | Measured |
+| --- | --- |
+| 2,243 (`ddmin::ddmin_protocol`) | 2 minutes |
+| 6,376 (`braf::braf`) | 29 minutes |
+| 10,872 (`history_read_index::flat`) | 3 minutes |
+| 43,348 (`stale_shrink::patient_waits_twice`) | 13 minutes |
+| 90,882 (`dijkstra_mutex::three`) | 29 minutes, and 14.3 GB in use on the machine |
+
+The states alone do not tell the time: a state of `braf` costs 1.08 CPU seconds and one of `history_read_index` 0.07.
+A run stops by default at 10 minutes or 8 GB ([Limits of a run](#limits-of-a-run)), so a model like `braf` needs a higher limit as well.
+Stopping the command is safe at any time.
 
 The evidence, the scope, the outcome and the number of states decide how the
 kernel proves an outcome, and the audit requires the theorem that belongs to it:
@@ -464,8 +478,8 @@ formats work, for models with and without constraints:
 `failure` is null for a closure, whose states may come in any order. A trace
 lists its last state first. A trace whose last step fails has `"step": ["false", 0]`, or
 `"fault"`, in place of `failure`. One that ends where a refinement fails has `"refinement": ["step", 3, 0]`, or `"start"`,
-with the position and the index of the request. A certificate has at most 2,000 states and is not
-subject to a lower `--experimental-source-limit`. It is never believed: the kernel recomputes
+with the position and the index of the request. A certificate has at most 10,000 states, or as many as a higher
+`--experimental-source-limit` asks for. A lower one does not apply to it. It is never believed: the kernel recomputes
 every successor and predicate. A hint that does not check gives unverified with
 `hint rejected: ...`, and no search replaces it.
 
@@ -595,11 +609,11 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   another bound, a state that is nearer to the goal than it is, and a behavior without one of its states. The audit rejects another
   bound, an older property that is left out, and the proof for another deadline. The binary withholds a result that is not
   finite, another bound, and credit for a property that a refutation leaves open.
-* **Cap.** A model with 2,000 states verifies, with and without a constraint, a step property or a refinement. With
-  2,001 it is not replayed and has no conclusion, whether the limit is left out or is 2,001, 60,000
-  or the largest that the option takes. A replay of more is also refused for a request sent
+* **Cap.** A model with 10,000 states verifies, with and without a constraint, a step property or a refinement. With
+  10,001 it is not replayed and has no conclusion, unless the option asks for 10,001. The option takes nothing above
+  100,000. A larger set than was asked for is also refused for a request sent
   to `check.py` directly, for a hint, and for a certificate handed to
-  `Select.certify`.
+  `Select.certify`, and the last two refuse 100,001 states whatever is asked for.
 * **Limits of a run.** A run stopped at any of several times, at 64 MB, or at 1 GB with a model whose Lean process needs more, is
   unverified and names the limit. So is one whose answer comes at the same moment. No process and no file is left, also after Ctrl-C, and no process if the binary is killed. With
   higher limits the same model is proved.
