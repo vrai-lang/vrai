@@ -1359,9 +1359,13 @@ def judging : Goal Keep where
 section
 variable {δ : Type} (g : Goal δ)
 
+local instance valueEq : BEq V := ⟨V.same⟩
+deriving instance BEq for Bit
+deriving instance BEq for Sv
+
 /-- A heavy landing with its cases taken before the action returns, so that they can go into pieces. The
 state may then be another term: where a kid does not fit it, the search starts again. -/
-partial def lifted (x : Ctx) (n : Nat) (env : List Sv) (a : Act) (l : Case δ) : Make (Cert (Case δ)) := do
+partial def lifted (x : Ctx) (n : Nat) (env : List Sv) (a : Act) (prior : Sv) (l : Case δ) : Make (Cert (Case δ)) := do
   let j ← job
   if Case.weight g.weight l ≤ j.piece then return .done l
   let (.move m kids, .ret e, k + 1) := (l, a, n) | return .done l
@@ -1370,8 +1374,11 @@ partial def lifted (x : Ctx) (n : Nat) (env : List Sv) (a : Act) (l : Case δ) :
   .move m <$> (ys.zip kids).mapM fun (y, kid) => do
     if let some d ← dead y then return .move d []
     let .ok s := sev (j.T .model) y.cube k env e | stop "result" y
+    -- The child already covers this context for the original term. Only
+    -- recheck its subtree if evaluating the return produced a different term.
+    if s == prior then return ← lifted y n env a s kid
     let kid ← if ← g.holds y s kid then pure kid else g.land y s
-    lifted y n env a kid
+    lifted y n env a s kid
 
 partial def _root_.F0.V11.Sym.Case.splits {α} (i : Nat) : Case α → Bool
   | .leaf _ => false
@@ -1459,7 +1466,7 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
     | .need w => branch w what
   match a with
   | .ret e => on (ev e) "result" fun v => match s with
-    | [] => do lifted g x n env a (← g.land x v)
+    | [] => do lifted g x n env a v (← g.land x v)
     | (m, env', b) :: s => acting x s m (v :: env') b
   | .require e a =>
     let truth := fun (c : Cube) => (sev (T .model) c k env e).bind (Sv.truth c)
