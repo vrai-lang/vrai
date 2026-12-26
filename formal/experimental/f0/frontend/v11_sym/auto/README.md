@@ -130,6 +130,18 @@ try that too. The rule applies to a press that loads only one ink at a time, or 
 Try the laws alone first. The writer must prove all the original assertions from them, as well as
 induction and the other obligations. If that fails, resume with the declared predicates in the remaining budget.
 
+## Sets inside a variant
+
+For a positional constructor with a single set argument, ask whether each possible
+element belongs to that set. Other constructors contribute no members. The generated
+predicate matches on the constructor so it never takes an argument from the wrong
+case. This needs a finite element type without numeric quantities. It does not list
+the possible sets.
+
+In `roster::independent` the coordinator cannot be on the team. A vacant roster
+has no team members. The broken variant `roster::conflict` assigns the coordinator
+and fails inspection.
+
 ## Intervals and comparisons on parts of a sequence
 
 For a pair of fields averaged in the source, try both orders. Also try inclusive endpoints that

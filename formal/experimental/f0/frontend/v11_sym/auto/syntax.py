@@ -75,6 +75,14 @@ class Syntax:
     def set(self, es: list[Node]) -> Node:
         return self.expr({"Set": es})
 
+    def payload(self, value: Node, constructor: str, binder: str) -> Node:
+        """A set in one positional constructor, empty for all other cases."""
+        name = {"kind": {"Path": self.path(binder)}, "span": self.span()}
+        pattern = {"kind": {"Positional": [self.path(constructor), [name]]}, "span": self.span()}
+        arms = [{"pattern": pattern, "guard": None, "body": self.name(binder), "span": self.span()},
+                {"pattern": {"kind": "Wild", "span": self.span()}, "guard": None, "body": self.set([]), "span": self.span()}]
+        return self.expr({"Match": {"scrutinee": value, "arms": arms}})
+
     def size(self, e: Node) -> Node:
         return self.expr({"Method": {"receiver": e, "method": self.ident("len"), "args": []}})
 
@@ -185,6 +193,7 @@ class Written(Language):
         super().__init__(types, sample)
         self.trees: dict[str, Node] = {}
         self.syntax = Syntax()
+        self.items = fresh("items", taken(graph))
 
     def path(self, name: str) -> str:
         """The name in the entry of what another file declares. If the entry does not import that file it has none."""
@@ -201,7 +210,7 @@ class Written(Language):
             d = self.decls[t[1]]
             args = [(n, self.constant(x, self.typed(u), names)) for x, (n, u) in zip(v[2:], d["args"][v[1]], strict=True)]
             if any(n for n, _ in args):
-                return f"{self.path(d['name'])}::{d['labels'][v[1]].rpartition('#')[2]} {{ {', '.join(f'{n}: {x}' for n, x in args)} }}"
+                return f"{self.constructor(t, v[1])} {{ {', '.join(f'{n}: {x}' for n, x in args)} }}"
         return super().constant(v, t, names)
 
     def keys(self, t: Type) -> None:
@@ -227,6 +236,18 @@ class Written(Language):
         if t[0] == RANGE and self.values(t) is None:
             self.offer(Seen(path, None, None, t))
             return
+        if t[0] == DATA and self.decls[t[1]]["kind"] == "variant":
+            # A set need not have an enumerable powerset. Ask about each element of a unary payload.
+            before = len(self.observations)
+            for tag, args in enumerate(self.decls[t[1]]["args"]):
+                if len(args) != 1 or args[0][0] or args[0][1][0] != SET:
+                    continue
+                element = self.typed(args[0][1][1])
+                if not self.numbered(element):
+                    for item in self.values(element) or []:
+                        self.offer(Seen((*path, ("payload", tag, t)), item, element, (BOOL,)))
+            if len(self.observations) > before:
+                return
         if t[0] == SEQ or t[0] == SET and self.values(self.typed(t[1])) is None:
             self.sized = [*getattr(self, "sized", []), Seen(path, None, None, t)]
         super().walk(t, v, path)
@@ -293,7 +314,7 @@ class Written(Language):
                 return s.expr({"Tuple": [self.value(x, self.typed(u), names) for x, u in zip(v[2:], t[1], strict=True)]})
             case 10:
                 d = self.decls[t[1]]
-                name = f"{self.path(d['name'])}::{d['labels'][v[1]].rpartition('#')[2]}"
+                name = self.constructor(t, v[1])
                 args = [(n, self.value(x, self.typed(u), names)) for x, (n, u) in zip(v[2:], d["args"][v[1]], strict=True)]
                 if any(n for n, _ in args):
                     return s.expr({"Struct": {"base": None, "fields": [[s.ident(n), e] for n, e in args], "path": s.path(name),
@@ -305,6 +326,9 @@ class Written(Language):
         """What an observation looks at, without the element of a set."""
         s, e = self.syntax, self.syntax.expr("SelfValue")
         for kind, x, t in o.path:
+            if kind == "payload":
+                e = s.payload(e, self.constructor(t, x), self.items)
+                continue
             e = s.field(e, x) if kind == "field" else s.part(e, x) if kind == "part" else s.index(e, self.value(x, t, names))
         return e
 
