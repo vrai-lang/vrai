@@ -621,7 +621,19 @@ def sameWant : Want → Want → Bool
   | .ask a, .ask b => a.k == b.k && sameTerms a.ts b.ts
   | _, _ => false
 
+deriving instance BEq, Hashable for V
+deriving instance BEq, Hashable for Dom
+deriving instance BEq, Hashable for Atom
+deriving instance BEq, Hashable for Cube
+
+/-- Scoped to a single step search. The last `count` hypotheses are the source invariant.
+The same cube can come up in many predicates of a successor and in different action arms. -/
+structure SourceChecks where
+  count : Nat
+  saved : IO.Ref (Std.HashMap Cube (Option Move))
+
 structure Job where
+  checks : Option SourceChecks := none
   c : Context
   h : Hint
   names : Array String
@@ -721,10 +733,29 @@ def stop {α} (what : String) (x : Ctx) (place : Option Nat := none) : Make α :
   throw (.userError s!"{what}\n  at {← describe x}")
 
 /-- Has this context no assignment, by one hypothesis or by the facts? -/
+def disproved (T : Tables) (c : Cube) (hs : List Hyp) : Option Move :=
+  match hs.findIdx? (Hyp.refuted T c) with
+  | some i => some (.vacuous i)
+  | none => (contradiction c).map .absurd
+
+/-- A guard or a local assumption prepends hypotheses. Check those every time, then
+reuse the source check only on an equal cube, including its ordered facts. A vacuous
+move names a hypothesis by its position in the full context. -/
 def dead (x : Ctx) : Make (Option Move) := do
-  match x.hyps.findIdx? (Hyp.refuted (← job).T x.cube) with
-  | some i => pure (some (.vacuous i))
-  | none => pure ((contradiction x.cube).map .absurd)
+  let j ← job
+  let some checks := j.checks | return disproved j.T x.cube x.hyps
+  let n := x.hyps.length - checks.count
+  if let some i := (x.hyps.take n).findIdx? (Hyp.refuted j.T x.cube) then return some (.vacuous i)
+  let d ← match (← checks.saved.get)[x.cube]? with
+    | some d => pure d
+    | none => do
+      let d := disproved j.T x.cube (x.hyps.drop n)
+      -- Bound storage by the existing case budget. Eviction only repeats work.
+      checks.saved.modify fun old => if old.size ≥ j.limit then {} else old.insert x.cube d
+      pure d
+  match d with
+  | some (.vacuous i) => return some (.vacuous (i + n))
+  | _ => return d
 
 def _root_.F0.V11.Sym.Move.cases (T : Tables) (x : Ctx) (m : Move) : List Ctx := (m.open T x).getD []
 
@@ -2353,7 +2384,9 @@ def main (args : List String) : IO UInt32 := do
     let x := source c h
     if let some m ← (dead x).run second then
       throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
-    let run ← guarded second (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
+    let checks := SourceChecks.mk x.hyps.length (← IO.mkRef {})
+    let run ← guarded { second with checks := some checks }
+      (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
     IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
     let own ← guarded { second with phase := "own" } (owning x)
     let judging_ ← match judged with
