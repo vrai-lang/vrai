@@ -1,0 +1,2 @@
+// A separate imported definition, used by the selector controls.
+fn complete(pending: Bool) -> Bool { !pending }

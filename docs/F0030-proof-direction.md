@@ -126,6 +126,9 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    In the [approved order](#approved-on-25-december-2026), test branching
    (13 requests on 11 projected models) by proving recovery is possible and
    refuting inevitability in [recovery routes](../spock/examples/recovery_routes.spock).
+   For [experimental fair reachability](../formal/experimental/f0/frontend/v11_branch/symbolic/README.md),
+   require a fair continuation from the hit itself. Only the prefix consumes
+   the change bound. This separate property claim awaits approval.
    For probability (8 requests on 5 projected models), distinguish the fair
    coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
    Then cover quantified and two-state formulas together in `hour_clock::live`.

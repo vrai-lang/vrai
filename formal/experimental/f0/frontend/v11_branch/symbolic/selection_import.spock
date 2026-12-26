@@ -1,0 +1,37 @@
+// These cases exercise selection. The same model name also appears with
+// a different question in the recovery examples.
+use selection_logic;
+
+struct State { pending: Bool }
+
+impl State {
+    action start() -> State { State { pending: true } }
+    action finished() -> State { State { pending: false } }
+    action finish(self) -> State { State::finished() }
+    action wait(self) -> State { self }
+    fn no_change(self, later: State) -> Bool { self.pending == later.pending }
+    fn pending_now(self) -> Bool { self.pending }
+    fn done(self) -> Bool { selection_logic::complete(self.pending) }
+    fn can_finish() -> Temporal { possibly(State::done) }
+    fn at_once() -> Temporal { within(1) { within(0) { possibly(State::done) } } }
+    fn after_one() -> Temporal { within(0) { within(1) { possibly(State::done) } } }
+    fn fair_now() -> Temporal { within(0) { possibly_fair(State::pending_now) } }
+    fn must_wait() -> Temporal { inevitably(State::pending_now) }
+    fn can_stay() -> Temporal { potentially_always(State::pending_now) }
+    fn stays() -> Temporal { always(State::pending_now) }
+}
+
+model no_rollback {
+    init = State::start;
+    next = State::wait;
+    properties = [State::can_stay];
+    deadlock = false;
+}
+model imported { ..no_rollback; properties = [State::can_finish]; }
+model no_wait { ..no_rollback; init = State::finished; properties = [State::must_wait]; }
+model fair { ..no_rollback; properties = [State::fair_now]; }
+model already_done { ..imported; init = State::finished; }
+model ordered { ..already_done; step_properties = [State::no_change]; }
+model late { ..no_rollback; next = State::finish; properties = [State::at_once]; }
+model in_time { ..late; properties = [State::after_one]; }
+model mixed { ..no_rollback; properties = [State::can_stay, State::stays]; }
