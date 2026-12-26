@@ -242,6 +242,10 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 
 - Set comprehensions, and binders over finite types, sets, ranges and
   subsets.
+- State patterns in temporal predicates. The reader binds the arguments
+  first, then destructures them as in a `let`. This applies to two-state
+  predicates too. [The experimental controls](controls/predicates/justfile)
+  compare with Spock and include an edge leaving a constraint.
 - `require let`, grouped alternatives, guards, and patterns on named and
   positional payloads.
 - Methods chosen by the receiver's type, on model types and collections.
@@ -256,10 +260,6 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   if it is needed, no document says so, and only a default that can fault shows
   the difference. [controls/library](controls/library/library.tsv) lists every
   method of the library with whether it is read.
-- State patterns in temporal predicates. The reader binds the arguments
-  first, then destructures them as in a `let`. This applies to two-state
-  predicates too. [The experimental controls](controls/predicates/justfile)
-  compare with Spock and include an edge leaving a constraint.
 - `Char`, and `String` as the list of its characters, with `len`, `is_empty`,
   `chars` and equality.
 - `f16`, `f32` and `f64` by IEEE 754, with literals, `+`, `-`, `*`, negation,
