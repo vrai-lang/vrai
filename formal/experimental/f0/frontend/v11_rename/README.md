@@ -46,6 +46,11 @@ and [the symmetry task](https://github.com/vrai-lang/vrai/issues/664).
   successful map construction on both sides, so a key collision cannot
   silently drop a value. `RenameMatch` pairs the fields of an unguarded
   constructor pattern in binder order or skips the arm on both sides.
+* `RenameGuard` applies that same test to a partial action match
+  (`require let`). It also supports `choose` when the condition equates
+  a local to a unary constructor of the witness, in either order. Both
+  successful searches must recover the payload of that local. Merely
+  finding a first match does not justify renaming a choice.
 
 These are statements about the unreduced v1.1 semantics. The result does
 not attest to the Rust binary, the number of representatives, or absence of
@@ -81,3 +86,6 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
   It checks a set filter, a table with renamed keys and values, and
   constructor matches. A sequence comprehension that would expose the
   iteration order must be refused.
+* `just guard-controls` takes those same arguments and tests a partial
+  match, both orientations of the equality, an ambiguous choice and a
+  guard that names an atom.
