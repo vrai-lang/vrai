@@ -34,4 +34,15 @@ def main : IO Unit := do
       | throw (.userError "source clause failed to prune at the exact budget")
     unless Case.check j.T (fun y _ => y.cube.value 0 matches some (.bool true)) deep x tree do
       throw (.userError "the source refutation did not replay with its local guards")
+  -- The call and two bindings leave a symbolic cell, decided only in the
+  -- children. With one less fuel the final variable cannot refute either child.
+  let body := Core.let_ (.lit (.bool false)) (.let_ (.var 1) (.var 0))
+  let j := { j with h := { h with q := { h.q with funcs := [body] } } }
+  for (fuel, live) in [(4, 1), (3, 2)] do
+    let x := both.assume ⟨.hint, fuel, [.cell 0], .call 0 [.var 0], true⟩
+    let checks := SourceChecks.mk 1 (x.hyps.map (sourceTest j.T cube)) (← IO.mkRef {})
+    let some tree ← (casesUpTo 3 decided x (prune := true)).run { j with checks := some checks }
+      | throw (.userError "could not decide the wrapped cell")
+    unless (leavesOf j.T x tree).length == live && Case.check j.T (fun _ _ => true) deep x tree do
+      throw (.userError s!"wrong source refutation at fuel {fuel}")
   IO.println "case budgets and pruned values passed"
