@@ -92,6 +92,16 @@ def settles(b: Bench) -> None:
              f"{name}: {r['outcome']} {r.get('scope', '-')} {r.get('covers', '-')} {r['kind']} {r['detail']}")
 
 
+def records(b: Bench) -> None:
+    """A red visitor badge is never issued. Either field alone occurs on a real badge."""
+    text = source("passes")
+    broken = text.replace("color: Red, visitor: false", "color: Red, visitor: true")
+    for name, model, outcome in (("issued", text, "safe"), ("visitor", broken, "violation")):
+        r = attempt(b.request(name, {"passes": model}, "checked"), b.paths, name)
+        need(r["outcome"] == outcome and (outcome != "safe" or r["scope"] == "full"),
+             f"passes::{name}: {r['outcome']} {r['kind']} {r['detail']}")
+
+
 def removals(b: Bench) -> None:
     """Removing a symbolic key needs no list of its values. Omitting the removal still fails."""
     for model, outcome in (("delivered", "safe"), ("stale", "violation")):
@@ -622,7 +632,7 @@ def dealt(b: Bench) -> None:
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, growing, ratios,
                                                                   division, floating, broken, forged,
-                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, removals, settles)}
+                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, removals, records, settles)}
 
 
 def main() -> None:

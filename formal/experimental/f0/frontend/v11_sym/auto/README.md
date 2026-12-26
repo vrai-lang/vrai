@@ -247,6 +247,15 @@ unsorted queue. A closed yard has either finished or recorded an overload. There
 The load limit ranges from 0 to 7 even though crate weights range from 1 to 4. Reversing the unloading
 test produces a violation.
 
+## Membership in a set of records
+
+When the existing finite observations can list a record type, the proposer can test membership of
+each record. It builds the record with the declared type path and named fields. Fields can use the
+same quantified variables as map keys. A clause still has to hold initially and survive every step.
+
+In `passes::checked`, red badges and visitor badges are issued, but no badge is both. The
+`records` control also checks what happens when a red visitor badge can be issued.
+
 ## Membership in a sequence
 
 For a sequence of finite labels, keys or messages, the proposer can ask whether an element occurs
