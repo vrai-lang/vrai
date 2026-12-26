@@ -851,6 +851,45 @@ impl Posted {
         Posted { a: Red, b: Red, slot: Hall, turn, gate }
     }
 
+    action ends() -> Posted {
+        let turn = one_of({0, 9});
+        let gate = one_of(0..=99);
+        Posted { a: Red, b: Red, slot: Hall, turn, gate }
+    }
+
+    action open() -> Posted {
+        let gate = one_of(0..=99);
+        Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
+    }
+
+    // The condition asks where the turn is cut, and it always holds.
+    action asked() -> Posted {
+        let turn = one_of(0..=9);
+        let gate = one_of(0..=99);
+        require turn <= 4 || turn <= 9;
+        Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
+    }
+
+    action repeated() -> Posted {
+        let turn = one_of(0..=9);
+        let a = one_of({Red, Green});
+        let gate = one_of(0..=99);
+        require turn <= 4 || turn <= 9;
+        Posted { a, b: Red, slot: Hall, turn, gate }
+    }
+
+    action scant() -> Posted {
+        let turn = one_of(0..=9);
+        require turn <= 4 || turn <= 9;
+        Posted { a: Red, b: Red, slot: Hall, turn, gate: 0 }
+    }
+
+    action halves() -> Posted {
+        let turn = one_of({ n for n in {0, 1} } | { n for n in {2, 3} });
+        let gate = one_of(0..=99);
+        Posted { a: Red, b: Red, slot: Hall, turn, gate }
+    }
+
     action guarded() -> Posted {
         let slot = one_of({Hall, Loft, Shed});
         let gate = one_of(0..=99);
@@ -865,6 +904,7 @@ impl Posted {
     fn held(self) -> Bool {
         0 <= self.turn && self.turn <= 9 && 0 <= self.gate && self.gate <= 99 && (self.a == Red || self.gate <= 99)
             && (self.b == Red || self.gate <= 99) && (self.slot == Hall || self.gate <= 99)
+            && (self.turn <= 4 || self.slot == Hall)
     }
 }
 
@@ -895,12 +935,152 @@ model posted_number {
     deadlock = false;
 }
 
+model posted_ends {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::ends;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_open {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::open;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_asked {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::asked;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_repeated {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::repeated;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_scant {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::scant;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_halves {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::halves;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
 model posted_guarded {
     const MAX = 0;
     const LOW = 0;
     init = Posted::guarded;
     next = Posted::rest;
     invariants = [Posted::held];
+    deadlock = false;
+}
+
+// The upper mark starts anywhere, but the source has its values in two halves.
+impl Marks {
+    action halves() -> Marks {
+        let hi = one_of({ n for n in {0, 1} } | { n for n in {2, 3} });
+        Marks { lo: 0, hi }
+    }
+}
+
+model started_pairs {
+    const MAX = 3;
+    const LOW = 0;
+    init = Marks::halves;
+    next = Marks::next;
+    invariants = [Marks::ordered];
+    deadlock = false;
+}
+
+// Two numbers whose sum is in a range. It starts with any two.
+struct Can {
+    black: Int,
+    white: Int,
+}
+
+impl Can {
+    action init() -> Can {
+        let black = one_of(0..=99);
+        let white = one_of(0..=99);
+        require 1 <= black + white && black + white <= 99;
+        Can { black, white }
+    }
+
+    // The condition always holds. It asks where the first number is cut, at two places and at three.
+    action asked() -> Can {
+        let black = one_of(0..=99);
+        let white = one_of(0..=99);
+        require black <= 0 || black <= 1 || white <= 99;
+        Can { black, white }
+    }
+
+    action walked() -> Can {
+        let black = one_of(0..=99);
+        let white = one_of(0..=99);
+        require black <= 0 || black <= 1 || black <= 2 || white <= 99;
+        Can { black, white }
+    }
+
+    action rest(self) -> Can {
+        Self { ..self, black: self.black }
+    }
+
+    fn roomy(self) -> Bool {
+        0 <= self.black && self.black <= 99 && 0 <= self.white && self.white <= 99
+    }
+
+    fn filled(self) -> Bool {
+        0 <= self.black && 0 <= self.white && 1 <= self.black + self.white && self.black + self.white <= 99
+    }
+}
+
+model can {
+    const MAX = 0;
+    const LOW = 0;
+    init = Can::init;
+    next = Can::rest;
+    invariants = [Can::filled];
+    deadlock = false;
+}
+
+model can_asked {
+    const MAX = 0;
+    const LOW = 0;
+    init = Can::asked;
+    next = Can::rest;
+    invariants = [Can::roomy];
+    deadlock = false;
+}
+
+model can_walked {
+    const MAX = 0;
+    const LOW = 0;
+    init = Can::walked;
+    next = Can::rest;
+    invariants = [Can::roomy];
     deadlock = false;
 }
 
@@ -920,6 +1100,11 @@ impl Idle {
         Self { ..self, level: self.level }
     }
 
+    action pairs(self) -> Idle {
+        let turn = one_of({ n for n in {1, 2} } | { n for n in {3, 4} } | { n for n in {5, 6} });
+        Self { ..self, level: self.level }
+    }
+
     fn still(self) -> Bool {
         self.level == 0
     }
@@ -931,5 +1116,115 @@ model idle {
     init = Idle::init;
     next = Idle::spin;
     invariants = [Idle::still];
+    deadlock = false;
+}
+
+model idle_pairs {
+    const MAX = 0;
+    const LOW = 0;
+    init = Idle::init;
+    next = Idle::pairs;
+    invariants = [Idle::still];
+    deadlock = false;
+}
+
+// The step names each slot but one, so a proof goes through all of them. With `load` a number stays open beside it.
+struct Ring {
+    slot: Slot,
+    load: Int,
+}
+
+impl Ring {
+    action init() -> Ring {
+        Ring { slot: Hall, load: 0 }
+    }
+
+    fn after(slot: Slot) -> Slot {
+        match slot {
+            Hall => Loft,
+            Loft => Shed,
+            Shed => Yard,
+            Yard => Hall,
+            Barn => Barn,
+        }
+    }
+
+    action turn(self) -> Ring {
+        Self { ..self, slot: Ring::after(self.slot) }
+    }
+
+    fn open(self) -> Bool {
+        self.slot != Barn
+    }
+
+    fn light(self) -> Bool {
+        0 <= self.load && self.load <= 99
+    }
+}
+
+model ring_load {
+    const MAX = 0;
+    const LOW = 0;
+    init = Ring::init;
+    next = Ring::turn;
+    invariants = [Ring::open, Ring::light];
+    deadlock = false;
+}
+
+struct Round {
+    slot: Slot,
+}
+
+impl Round {
+    action init() -> Round {
+        Round { slot: Hall }
+    }
+
+    action turn(self) -> Round {
+        Round { slot: Ring::after(self.slot) }
+    }
+
+    fn open(self) -> Bool {
+        self.slot != Barn
+    }
+}
+
+model round {
+    const MAX = 0;
+    const LOW = 0;
+    init = Round::init;
+    next = Round::turn;
+    invariants = [Round::open];
+    deadlock = false;
+}
+
+// One flag is the whole state, and a proof may look at it both ways.
+struct Blink {
+    light: Light,
+}
+
+impl Blink {
+    action init() -> Blink {
+        Blink { light: Red }
+    }
+
+    action turn(self) -> Blink {
+        match self.light {
+            Red => Blink { light: Green },
+            Green => Blink { light: Red },
+        }
+    }
+
+    fn lit(self) -> Bool {
+        self.light == Red || self.light == Green
+    }
+}
+
+model blink {
+    const MAX = 0;
+    const LOW = 0;
+    init = Blink::init;
+    next = Blink::turn;
+    invariants = [Blink::lit];
     deadlock = false;
 }
