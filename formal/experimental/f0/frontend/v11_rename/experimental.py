@@ -38,8 +38,8 @@ class Tools:
             raise RuntimeError(f"{name} exited {result.returncode} {result.stdout[:900]} {result.stderr[:300]}")
         return result.stdout.strip()
 
-    def audit(self, d: Path, module: str, theorem: str, *names: str) -> None:
-        needs = ", ".join(f"``F0.V11.{n}" for n in ["Rename.read", "readC", *names])
+    def audit(self, d: Path, module: str, theorem: str, *names: str, reader: str = "Rename.read") -> None:
+        needs = ", ".join(f"``F0.V11.{n}" for n in [reader, "readC", *names])
         (d / "Audit.lean").write_text(f"""import {module}
 import V11OrbitAudit
 #eval auditOrbit ``{theorem} [{needs}] "{theorem}"
@@ -49,7 +49,7 @@ import V11OrbitAudit
             raise RuntimeError(f"missing audit {log[:300]}")
 
 
-def prove(tools: Tools, d: Path, spec: str, join: bool) -> str:
+def export(tools: Tools, d: Path, spec: str) -> str:
     path, model = spec.rsplit("::", 1)
     if not re.fullmatch(r"\w+", model):
         raise ValueError(spec)
@@ -58,6 +58,11 @@ def prove(tools: Tools, d: Path, spec: str, join: bool) -> str:
     graph = subprocess.check_output([tools.dump, f"{src.parent.name}/{src.name}"],
                                     cwd=src.parent.parent, timeout=90)
     (d / "graph.json").write_bytes(graph)
+    return model
+
+
+def prove(tools: Tools, d: Path, spec: str, join: bool) -> str:
+    model = export(tools, d, spec)
     (d / "Probe.lean").write_bytes((HERE / "Probe.lean").read_bytes())
     probe = tools.run(d, "Probe", "graph.json", model)
     preamble = f"""import RenameQuote
