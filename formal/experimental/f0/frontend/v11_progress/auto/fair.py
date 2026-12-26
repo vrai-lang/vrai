@@ -34,10 +34,11 @@ def check(paths: dict[str, Path], proposer: Proposer, slot: int, source: str) ->
             return Result("Filter.Claim", f"{response.row['constraints']}, safety omissions {response.row['exclusions']}")
         row = ordinary.run_it()
         if row["outcome"] == "won":
-            return Result("Full", f"{row['guesses']} guesses, safety proposer {row['proposer']}")
+            return Result("Full", f"guesses={row['guesses']}, safety proposer={row['proposer']}")
         return Result("open", f"{row['blame']}: {row['detail']}")
     except (filtered.Open, auto["Exhausted"], subprocess.TimeoutExpired, ValueError, OSError) as error:
-        return Result("open", " ".join(str(error).split())[-400:])
+        # A writer may append a whole symbolic state after the reason.
+        return Result("open", " ".join(str(error).split())[:400])
 
 
 def setup(args: list[str]) -> tuple[dict[str, Path], Proposer]:

@@ -232,6 +232,28 @@ Spock checked `readers_writers::three` on 21,527 states. Its four recurring duti
 fairness of each actor's requests use binders. The existing progress claim requires `answers` to read them all.
 The safety proposal alone cannot supply those duties.
 
+### Selecting both claims from the source
+
+At `692061df5`, [`just fair`](../README.md#checking-a-request-from-source) ran on the same 51
+requests in two batches, with policy `d27a47167fadf920` and safety proposer `38fe1f269bf1f7fd`.
+It recovered the five `Full` proofs above and separately checked [`Filter.Claim`](FILTERED.md)
+for `async_termination_detection::four` under its state constraint. The latter covers the
+properties and fair continuation even though the safety claim omits fairness and properties.
+These are development results. Neither claim earns credit here.
+
+The other 45 stayed open. These are the first failures in this run.
+
+| Requests | Reason |
+| ---: | --- |
+| 15 | On unconstrained requests the reader could not judge a property or the fairness. |
+| 15 | Of the constrained requests, 12 had unreadable obligations, one lacked a state shape, one lacked a single fairness clause and one failed to prove that the constraint admits every fair change. |
+| 5 | The request includes a refinement. |
+| 3 | No rule for eventual permanence or a premise about a behavior. |
+| 1 | The property could not be loaded. |
+| 2 | No state shape for a collection. |
+| 3 | Safety lost a predicate or exhausted the writer budget. |
+| 1 | `bcast_byz::four` reached descent this time. The zero rank failed enabledness and the search found no other rank. |
+
 ## Controls
 
 `controls.py` has two models that the policy must win, and breaks each in three places: no fairness, fairness only of an action that
