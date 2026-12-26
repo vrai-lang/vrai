@@ -1,6 +1,7 @@
 # Binders and predicates of a step in temporal properties
 
-Experimental. The CLI does not know this directory, and no claim of it is signed.
+Experimental and unsigned. The command can [review omitted properties](../cli/README.md#experimental-review-of-omitted-properties)
+without changing its receipt.
 
 `TemporalStatementV11` calls two forms of `properties` unsupported that `V11Two` reads: `all` and `exists` over a finite
 domain, and a predicate of a step, written in place or as a path to a function of two states. The first target is
@@ -40,7 +41,7 @@ The controls:
 - Only conjuncts at the root are split. A conjunction under a temporal operator, or `exists` over a large domain, has one
   product with two guesses for each temporal operator at each state. The search tries at most 12 operators in one
   conjunct, and leaves the property open beyond that. An exhausted budget is no verdict.
-- `TwoStatementV11` is not in `review_v11/index.json`, and neither the CLI nor `f0-proofs` runs this directory.
+- `TwoStatementV11` is not registered for a receipt in `review_v11/index.json`.
 
 ## Quantified properties under family fairness
 
@@ -84,5 +85,5 @@ models with no unchecked properties. The other 20 requests exceeded the
 300-state exploration budget. The unrelated `coffee_can::three_thousand_beans`
 search timed out before selection.
 
-These are individual property results for a future experimental CLI route.
-They leave the installed checker, existing claims, form audit and counts unchanged.
+These are individual property results. Even when checked through the experimental
+command they leave the receipt, form audit and counts unchanged.

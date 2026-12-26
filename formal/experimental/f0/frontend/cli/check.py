@@ -1960,13 +1960,50 @@ def supervised() -> None:
         WORKERS, SMALL, HEAVY = (max(1, min(n, memory // 2048)) for n in (WORKERS, SMALL, HEAVY))
 
 
+def review_omitted(request: dict, digest: str, result: dict, path: Path) -> None:
+    """Review only. No extra claim is registered, and this cannot change the issued receipt."""
+    if (result["status"] != "verified-projected" or request.get("hint") is not None
+            or not any(name == "properties" for name, _ in result["scope"]["omitted"])):
+        return
+    if result["receipt"]["request"] != digest:
+        raise Refusal("review request drift")
+    phase = "setup"
+    try:
+        lean = compiler()
+        lib = library(lean)
+        with tempfile.TemporaryDirectory() as directory:
+            job = Path(directory)
+            inputs = stage(job, request, digest)
+            review = runpy.run_path(str(HERE / "two_review.py"))["review"]
+
+            def compile_one(name: str) -> None:
+                nonlocal phase
+                phase = name
+                compile_module(lean, lib, job, name)
+
+            answers = review(job, compile_one)
+            if any((job / name).read_bytes() != data for name, data in inputs.items()):
+                raise Refusal("review inputs changed")
+    except STOPPED as error:
+        answers = dict(checked={}, phase=phase, reason=stopped(error))
+    with path.open("x") as log:
+        json.dump(dict(request=digest, model=request["model"], **answers), log)
+
+
 def main() -> None:
     supervised()
     try:
         raw = sys.stdin.buffer.read()
-        result = check(json.loads(raw), sha256(raw).hexdigest())
+        request = json.loads(raw)
+        digest = sha256(raw).hexdigest()
+        result = check(request, digest)
     except STOPPED as error:
         result = dict(status="unverified", reason=stopped(error))
+    if (review := os.getenv("SPOCK_SOURCE_TWO_REVIEW")) and result["status"] == "verified-projected":
+        try:
+            review_omitted(request, digest, result, Path(review))
+        except STOPPED as error:
+            print(f"two-state review: {stopped(error)}", file=sys.stderr)
     print(json.dumps(result))
 
 

@@ -140,7 +140,11 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    Reject a skipped time and a history proof missing a stutter.
    The [family fairness experiment](../formal/experimental/f0/frontend/v11_twostate/README.md#quantified-properties-under-family-fairness)
    checks each quantified property under every instance of the model's fairness.
-   It gives individual property results outside the CLI.
+   The [experimental command review](../formal/experimental/f0/frontend/cli/README.md#experimental-review-of-omitted-properties)
+   checks the unsigned two-state claim or individual properties under family
+   fairness. Neither changes a receipt. Integrating an induction proof of one
+   such property requires an approved claim with the same expanded fairness
+   and separate evidence for the remaining duties on the original graph.
 
 ## Order for proofs across sizes (accepted 25 December 2026)
 
