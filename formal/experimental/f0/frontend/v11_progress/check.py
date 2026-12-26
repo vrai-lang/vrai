@@ -173,7 +173,7 @@ def rule : Hint := {{ hint with quots := sym% "progress.json" "quots" }}
         clauses, before = self.clauses(), self.cpu
         served = ".nil"
         for k in reversed(range(len(clauses))):
-            served = f"(.cons serve{k} rfl {self.done(f'serve{k}', f'serveTask context rule fairness {clauses[k]}')} {served})"
+            served = f"(.cons serve{k} {self.done(f'serve{k}', f'serveTask context rule fairness {clauses[k]}')} {served})"
         body, each = "", "(List.forall_mem_nil _)"
         for n, p in enumerate(self.found["properties"]):
             duties = "(List.forall_mem_nil _)"

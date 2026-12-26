@@ -564,10 +564,10 @@ def fallTask (goal : Form Nat) (r : Measure) (k : Nat) (l : Clause) : Task Reaso
   ⟨T, source c h, budget + 1, [h.shape], paired l.act, pairGoal T (reasons T goal (fallCore r k))⟩
 end
 
-/-- Each clause is weak, and each change that its action makes is a step of the model. -/
+/-- Each clause runs through, and each change that its action makes is a step of the model. -/
 inductive Serves (c : Context) (h : Hint) (f : Fairness) : List Clause → Prop where
   | nil : Serves c h f []
-  | cons {l ls} (t : Track Serve) (weak : l.strong = false) (run : Done (serveTask c h f l) t)
+  | cons {l ls} (t : Track Serve) (run : Done (serveTask c h f l) t)
       (rest : Serves c h f ls) : Serves c h f (l :: ls)
 
 /-- The clauses from place `k` on: where one helps, its action reaches the goal or lowers the rank. -/
@@ -662,13 +662,13 @@ theorem one_sound {α} {m s : Prog} {ok : Sv → Ctx → α → Bool} {P : V →
   exact all _ List.mem_cons_self
 
 theorem serves_sound (hint : hinted c h = true) {v} (inv : Inside c h v) : ∀ {ls}, Serves c h f ls → ∀ l ∈ ls,
-    l.strong = false ∧ ∃ ws, run f.table budget [v] (.call l.act [.var 0]) = .done ws false ∧
+    ∃ ws, run f.table budget [v] (.call l.act [.var 0]) = .done ws false ∧
       ∀ w ∈ ws, v = w ∨ Gives (run c.base.prog budget [v] (.call c.base.next [.var 0])) (· = w)
   | _, .nil, _, m => by cases m
-  | _, .cons _ weak run rest, l, m => by
+  | _, .cons _ run rest, l, m => by
     rcases List.mem_cons.mp m with rfl | m
-    · exact ⟨weak, pair_sound hint inv (P := fun v w => v = w ∨ Gives (F0.V11.run c.base.prog budget [v]
-        (.call c.base.next [.var 0])) (· = w)) served_sound run⟩
+    · exact pair_sound hint inv (P := fun v w => v = w ∨ Gives (F0.V11.run c.base.prog budget [v]
+        (.call c.base.next [.var 0])) (· = w)) served_sound run
     · exact serves_sound hint inv rest l m
 
 theorem falls_sound {goal r} (hint : hinted c h = true) {v} (inv : Inside c h v) : ∀ {ls k},
@@ -804,13 +804,13 @@ theorem holds_of {raw} {ts : Track (List Total)} (hint : hinted c h = true)
   have reached : ∀ v, Reached (Loads.startAt c raw).base v → Inside c h v := fun v r =>
     inside v (within_reached (c := Loads.startAt c raw) free r)
   have fair : ∀ v, Inside c h v → ∀ l ∈ f.clauses, ∃ ws, f.changes l v = .ok ws := fun v inv l m =>
-    let ⟨_, _, ran, _⟩ := serves_sound hint inv serve l m
+    let ⟨_, ran, _⟩ := serves_sound hint inv serve l m
     ⟨_, changes_of ran⟩
   refine ⟨fun v r => one_sound hint (reached v r) (P := fun v => ∀ i ∈ j.form.atoms, ∃ b, j.truth i v = .ok b)
     (answered_sound rfl) answer, fun v r => fair v (reached v r), fun v r => ?_, fun σ behaves fairly => ?_⟩
-  · refine serves (I := Inside c h) (fun l m => (serves_sound hint (reached v r) serve l m).1) fair
+  · refine serves (I := Inside c h) fair
       (fun v inv l m w takes => ?_) (fun v inv => steps.closed inv) (reached v r)
-    obtain ⟨_, ws, ran, each⟩ := serves_sound hint inv serve l m
+    obtain ⟨ws, ran, each⟩ := serves_sound hint inv serve l m
     obtain ⟨m', other⟩ := (takes_of ran).mp takes
     have path := (each w m').resolve_left other
     obtain ⟨us, look, _⟩ := steps v inv

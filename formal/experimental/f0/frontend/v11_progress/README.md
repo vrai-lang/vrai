@@ -89,8 +89,10 @@ source on states with unknown parts, and checks for any state of the invariant:
 | `near` | each step from there is at the goal, or stays in the region and does not raise the rank |
 | `fall` | a step of the helpful clause is at the goal or lowers the rank |
 
-- `ProgressRule.lean`: `Helped.eventually` is the rule of `Ranked` with a clause that may depend on the state. `serves` gives a
-  fair behavior from every state of the invariant by taking the clauses in turn. It needs no rank. It is for weak clauses only.
+- `ProgressRule.lean`: `Helped.eventually` is the rule of `Ranked` with a clause that may depend on the state.
+- `ProgressSchedule.lean`: `serves` gives a fair behavior from every state of the invariant. It takes the first enabled
+  clause and moves it to the back of the queue. Whenever a clause is enabled but skipped, it moves closer to the front.
+  So a clause that is enabled infinitely often is taken infinitely often, enough for weak and strong fairness.
 - `ProgressSym.lean`: what the kernel evaluates, and `holds_of`, by which passing certificates give `Holds`.
 - `ProgressProve.lean`: `proved` gives `SafeT` for the source. The claim is that of `ProgressStatementV11`, unchanged.
 
@@ -121,9 +123,17 @@ must not pass for another rank, helper, clause, entry, property or fairness. `qu
 step from a start. The same steps with only the step property that they keep are proved. No claim passes with a list of step properties
 that is not the source's, and the certificate for the one that holds does not pass for the one that is broken.
 
+`just auto-controls` also checks mixed weak and strong fairness from source alone. The clock in
+[`mixed.spock`](auto/controls/mixed.spock) must eventually finish, including after every state where it is running.
+Spock reports 12,002 states. Fairness for the whole step instead lets the light blink forever. The kernel checks a
+counterexample for that change. Removing the tick from `next` while still requiring it to be fair leaves no fair
+continuation at the start, so the writer must refuse the proof. These are controls and earn no coverage.
+
 What it does not do:
 
-- strong fairness, constraints and refinements. `proved` takes the last if `SafeR` is proved, but `check.py` has no route for them;
+- a helper that is only intermittently enabled. Even under strong fairness the rank rule needs the helper to stay
+  enabled until the rank falls or the goal holds. The continuation proof alone gives no progress on arbitrary fair runs;
+- constraints and refinements. `proved` takes the last if `SafeR` is proved, but `check.py` has no route for them;
 - `eventually(always(p))`, `p ==> always(q)`, a rank with several levels, or one that needs the past;
 - fairness of an action with arguments or of a named list, which `answers` refuses.
 

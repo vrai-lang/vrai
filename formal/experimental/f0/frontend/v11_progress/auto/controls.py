@@ -82,6 +82,21 @@ def renamed(paths: dict[str, Path], file: str) -> str:
     return f"same\t{file}::holds with other names, {runs[0].guesses} guesses"
 
 
+def mixed(paths: dict[str, Path]) -> str:
+    """Exercise fair continuation with a strong clause, including a clause outside next."""
+    entry = f"{PLACE}/mixed.spock"
+    run, record = attempt(paths, entry, "mixed", "mixed")
+    need(record["outcome"] == "won", f"mixed: {record}")
+    audit = (run.dir / "SettledAudit.log").read_text().strip()
+    run, record = attempt(paths, entry, "starvation", "mixed")
+    need(record["outcome"] == "open" and record["blame"] == "descent", f"starvation: {record}")
+    counterexample = fixed["disproved"](run, "starvation")
+    _, record = attempt(paths, entry, "missing", "mixed")
+    need(record["outcome"] == "open" and record["blame"] == "safety" and "serve1" in record["detail"],
+         f"missing: {record}")
+    return f"won\tmixed\n{audit}\nno proof\tstarvation, {counterexample}\nno proof\tmissing, {record['detail']}"
+
+
 def documented() -> str:
     """Each row of the table in terms.py has a model that names it."""
     text = (HERE / "controls/rules.spock").read_text().lower()
@@ -152,7 +167,7 @@ def main() -> None:
     check = auto["check"]
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
-    jobs = [lambda f=f: won(paths, f) for f in FAMILIES] + [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
+    jobs = [lambda: mixed(paths)] + [lambda f=f: won(paths, f) for f in FAMILIES] + [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
         [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + \
         [documented] + [lambda m=m: fires(paths, m) for m in RULES + PAIRS] + [lambda: unread(paths), lambda: faults(paths)]
     with ThreadPoolExecutor(1) as pool:  # a budget counts the whole of this process

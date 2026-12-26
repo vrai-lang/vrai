@@ -280,7 +280,6 @@ def progressMain (args : List String) : IO UInt32 := do
     let pair := fun {α : Type} (g : Goal α) (n : Nat) => acting g x [] (budget + 1) [h.shape] (paired n)
     let mut parts : List (String × Json) := []
     for (l, k) in f.clauses.zipIdx do
-      if l.strong then throw (.userError s!"serve{k}: a strong clause has no certificate that a fair behavior goes on")
       let t ← guarded s!"serve{k}" (views f.table f.table)
         (pair (pairs₁ serveWeight (serving₁ c) fun _ => served c) l.act)
       parts := parts ++ written serveWeight opts.piece s!"serve{k}" t
