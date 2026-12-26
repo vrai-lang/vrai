@@ -16,7 +16,7 @@ from typing import Any, Iterable
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
 from bounds import families, names  # noqa: E402
 from guards import intervals  # noqa: E402
-from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Literal, Seen, Unsupported  # noqa: E402
+from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Literal, Seen, Unsupported, frozen  # noqa: E402
 from syntax import Node, Written  # noqa: E402
 
 WIDE = 6  # terms of one equation
@@ -150,6 +150,52 @@ def laws(w: Written, looks: list[tuple[Any, ...]], most_terms: int, most: int) -
             if i != j and max(xs) > min(ys) and all(x <= y for x, y in zip(xs, ys, strict=True)):
                 found.append((f"order {i} {j}", s.two("Le", said(w, ts[i]), said(w, ts[j]))))
     return found[:most]
+
+
+def queue_laws(w: Written, looks: list[tuple[Any, ...]], groups: list[Any], terms: int) -> Iterable[tuple[str, Node]]:
+    """A queued key can determine a numeric map entry, possibly within a source-defined group."""
+    s = w.syntax
+    for j, seq in enumerate(getattr(w, "sized", [])[:terms]):
+        if seq.path not in w.sequence_paths or any(k == "at" for k, _, _ in seq.path):
+            continue
+        key = w.typed(seq.type[1])
+        members = {o.member: i for i, o in enumerate(w.observations) if o.path == seq.path and o.member is not None}
+        if not members or key not in w.indices:
+            continue
+        try:
+            domains = [(w.domain(key), set(members))]
+        except Unsupported:
+            continue
+        for name, of, vs in groups[:terms]:
+            if w.typed(of) != key:
+                continue
+            try:
+                domains.append(({"In": s.name(w.path(name))}, {frozen(v) for v in vs}))
+            except Unsupported:
+                continue
+        for k, f in enumerate(families(w)[:terms]):
+            if f.key != key or f.seen[0].type[0] not in (INT, NAT, RANGE):
+                continue
+            entries = {next(x for kind, x, _ in o.path if kind == "at"): i for o, i in zip(f.seen, f.at, strict=True)}
+            if entries.keys() != members.keys():
+                continue
+            queued = {x: {r[i] for r in looks if r[members[x]] == TRUE} for x, i in entries.items()}
+            absent = {x: {r[i] for r in looks if r[members[x]] != TRUE} for x, i in entries.items()}
+            for g, (domain, keys) in enumerate(domains):
+                if not keys or not all(len(queued.get(x, ())) == 1 for x in keys):
+                    continue
+                values = set().union(*(queued[x] for x in keys))
+                if len(values) != 1:
+                    continue
+                value = values.pop()
+                iff = all(value not in absent[x] for x in keys)
+                x, i = next(iter(members.items()))
+                member = w.seen(w.observations[i], {(key, x): "k"})
+                matches = s.two("Eq", w.seen(f.seen[0], names(f, 0)), s.integer(value))
+                body = s.two("Eq" if iff else "Implies", member, matches)
+                yield f"queue {j} {k} {g}", s.all([s.binder("k", domain)], body)
+                if g == 0:
+                    break
 
 
 def sequence_laws(w: Written, states: list[Any], looks: list[tuple[Any, ...]], terms: int, room: int) -> Iterable[tuple[str, Node]]:

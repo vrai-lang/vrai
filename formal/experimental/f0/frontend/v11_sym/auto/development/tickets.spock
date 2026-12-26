@@ -1,0 +1,60 @@
+// A ticket in line has already been sent to its assigned entrance.
+type Ticket;
+
+const FRONT: Set<Ticket>;
+const BACK: Set<Ticket>;
+
+struct State {
+    entrance: Map<Ticket, Int>,
+    line: Seq<Ticket>,
+    admitted: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { entrance: {t -> 0 for t: Ticket}, line: [], admitted: true }
+    }
+
+    action direct(self) -> State {
+        any t: Ticket {
+            require self.entrance[t] == 0;
+            Self {
+                ..self,
+                entrance: self.entrance.update(t, if t in FRONT { 1 } else { 2 }),
+                line: self.line.push(t),
+            }
+        }
+    }
+
+    action scan(self) -> State {
+        require !self.line.is_empty();
+        let t = self.line.head();
+        Self {
+            entrance: self.entrance.update(t, 0),
+            line: self.line.tail(),
+            admitted: self.entrance[t] == if t in BACK { 2 } else { 1 },
+        }
+    }
+
+    action next(self) -> State {
+        any { self.direct(), self.scan() }
+    }
+
+    fn correct_entrance(self) -> Bool {
+        self.admitted
+    }
+}
+
+model assigned {
+    type Ticket = {adult, student, guest};
+    const FRONT = {student, guest};
+    const BACK = {adult};
+    init = State::init;
+    next = State::next;
+    invariants = [State::correct_entrance];
+}
+
+model overlap {
+    ..assigned;
+    const BACK = {adult, student};
+}

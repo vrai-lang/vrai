@@ -244,6 +244,16 @@ sequence length still counts repeated entries.
 In `dispatch::checked` this gives the clause that every item in the queue has a label. A step that
 clears the labels without emptying the queue breaks the check in `dispatch::missing`.
 
+When a partial sample suggests that every key occurs at most once, the writer can reserve
+one place per possible key if they fit in the existing sequence limit. A short sample
+may never fill a queue. The checker still requires every start and kept step to fit.
+
+For a numeric map indexed by the same keys, look for a single value that holds whenever
+a key occurs in the queue. Try all keys first, then each named subset from the source.
+Every key in the group must have been seen in the queue. If the value never occurs outside
+the queue, try both directions. In `tickets::assigned`, tickets go to different entrances
+according to their group. Overlapping groups can send a ticket to the wrong entrance.
+
 ## When a candidate is used
 
 Many candidates are true and most of them are of no use, but each costs the writer time in every branch. So the ordinary search starts with

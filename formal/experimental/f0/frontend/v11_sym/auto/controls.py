@@ -43,6 +43,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"), "docks::shifts": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
         "dispatch::checked": ("safe", "full"), "dispatch::missing": ("violation", "-"),
+        "tickets::assigned": ("safe", "full"), "tickets::overlap": ("violation", "-"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
@@ -141,6 +142,14 @@ def invariance(b: Bench) -> None:
     depot = b.proposed("depot", b.request("depot", {"depot": alt}, "dispatch"))
     need(dock == depot and any(k == "law" and text.startswith("window ") for k, text in dock["invariants"]),
          "an unsorted queue gives the same region comparisons after renaming")
+
+    tickets = source("tickets")
+    alt = renamed(tickets, {"Ticket": "Visitor", "FRONT": "SOUTH", "BACK": "NORTH", "assigned": "directed",
+                            "entrance": "gate", "line": "pending", "adult": "grey", "student": "lime", "guest": "amber"})
+    queue = b.proposed("tickets", b.request("tickets", {"tickets": tickets}, "assigned"))
+    other = b.proposed("visitors", b.request("visitors", {"visitors": alt}, "directed"))
+    need(queue == other and any(k == "law" and text.startswith("queue ") for k, text in queue["invariants"]),
+         "renaming the keys, groups and fields preserves the queue laws")
 
 
 def inductive(b: Bench) -> None:

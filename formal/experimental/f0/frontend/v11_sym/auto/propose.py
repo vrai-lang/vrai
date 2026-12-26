@@ -44,7 +44,7 @@ from language import DATA, MAP, RANGE, SEQ, SET, TUPLE, Cube, Literal, Sample, T
 from bounds import Bound, bounds  # noqa: E402
 from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
-from laws import laws, phases, sequence_laws, windows  # noqa: E402
+from laws import laws, phases, queue_laws, sequence_laws, windows  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
 from repeats import repeats  # noqa: E402
@@ -312,8 +312,10 @@ class Auto(Synth):
             rules = laws(self.language, looks, self.policy.terms, self.policy.laws)
             sequences = sequence_laws(self.language, self.sample.states, looks, self.policy.terms, self.policy.room)
             rules.extend(itertools.islice(sequences, self.policy.laws - len(rules)))
+            queues = queue_laws(self.language, looks, self.asks["groups"], self.policy.terms)
+            rules.extend(itertools.islice(queues, self.policy.laws - len(rules)))
             offered += [(f"law {what}", tree, ["law", what]) for what, tree in rules]
-            offered += [(what, tree, ["once", what]) for what, tree in repeats(self.language, self.sample.states, self.policy.marks)]
+            offered += [(what, tree, ["once", what]) for what, tree, _ in self.distinct]
             for b in self.bounded(looks):
                 offered.append((f"bound {b.label}", b.tree, ["bound", b.label]))
                 self.looser[f"bound {b.label}"] = b.looser
@@ -855,6 +857,12 @@ class Auto(Synth):
         """What the state has of numbers, and the ways to treat them."""
         self.observed = self.domains()
         common = layout(self.asks, self.numbers, self.policy)
+        self.distinct = repeats(self.language, self.sample.states, self.policy.marks) if "#" not in self.asks["owner"] else []
+        if "seq" in common and not self.closed:
+            # A partial sample can miss the state where all distinct keys are queued.
+            for _, _, size in self.distinct:
+                if size <= self.policy.room:
+                    common["seq"] = max(common["seq"], size)
         done = self.budget.run([self.paths["native"] / "request", "parts", "graph.json", self.name, "parts.json", *words(common), *self.observed],
                                self.dir, QUESTION)
         if done.killed:

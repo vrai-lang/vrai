@@ -209,6 +209,12 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
   let limits := filters.filterMap fun f => match f.kind with
     | .state => some s!"{owner}::{f.name}"
     | .step => none
+  -- A named subset of a key type can restrict a quantified queue law.
+  let groups := if !s.sequences then [] else env.consts.filterMap fun
+    | (name, .set t@(.data _), .list vs) =>
+      if vs.isEmpty || vs.length > most then none
+      else some (Json.arr #[.str name, encTy t, enc vs])
+    | _ => none
   -- A claim that leaves a request open says what it asks for, as `coverageOf` does.
   let text (p : Path) : Json := .str ("::".intercalate (p.segments.map (·.text)))
   let pending := plan.pending.map fun r => Json.arr #[.num r.position, text r.request.spec, text r.request.map]
@@ -216,7 +222,7 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
     ("steps", steps), ("steps_refused", .str why), ("maps", maps), ("ranks", .arr ranks.toArray), ("owner", owner),
     ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_), ("limits", toJson limits),
     ("init", toJson init), ("listed", .num s.listed), ("wide", toJson s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
-    ("sequences", .bool s.sequences), ("integers", .bool s.integers)])
+    ("sequences", .bool s.sequences), ("integers", .bool s.integers), ("groups", .arr groups.toArray)])
 
 /-- Breadth first up to `broad` states, then `walks` random walks from starts, up to `limit` states. -/
 def reach (c : Context) (limit broad walks seed : Nat) : Probe.Found × Bool := Id.run do
