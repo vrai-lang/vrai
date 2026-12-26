@@ -534,14 +534,15 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
                  *(("floats", m) for m in ("zeros", "tenths", "tenths_single", "eights", "works")),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling")),
                  *(("limits", m) for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial",
-                                           "some_keys", "deep", "near"))]
+                                           "some_keys", "deep", "wrapped", "boxed", "near"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
 # `runaway` never ends. The search stops for want of a stack.
 RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "gap", "set budget"),
         ("limits", "many_subsets", "gap", "set budget"),
         *(("limits", f"{m}_bad", "violation", ["false", 0])
-          for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial", "some_keys", "deep", "near")),
+          for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial", "some_keys", "deep", "wrapped",
+                    "boxed", "near")),
         *(("runtime", m, "violation", ["step"])
           for m in ("overflow", "divides", "past_end", "no_key", "guard_fault")),
         ("runtime", "leaves_range", "violation", ["false", 0]),

@@ -1,5 +1,5 @@
 // Sizes just past what the evaluator and the reader once took: 4,096 elements of a set, 12 values under a set or map
-// binder and 1,024 nested steps. Each has a true property and one that is false only because of the last elements.
+// binder, 1,024 nested steps, 256 nested expressions and 24 nested types. Each has a true property and one that is false only because of the last elements.
 // The engine says the same of each (edges.py). The last model is past a limit
 // that the engine has too.
 
@@ -60,6 +60,12 @@ impl State {
     fn deep(self) -> Bool { down(self.n - 3500) == 1500 }
     fn deep_bad(self) -> Bool { down(self.n - 3500) == 1499 }
 
+    // 300 nested expressions, and a type that nests 30 deep.
+    fn wrapped(self) -> Bool { !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!(self.n == 5000) }
+    fn wrapped_bad(self) -> Bool { !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!(self.n == 4999) }
+    fn boxed(self) -> Bool { all x: Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Bool>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> { x == x } }
+    fn boxed_bad(self) -> Bool { all x: Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Bool>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> { x == None } }
+
     fn near(self) -> Bool { self.n <= 5000 }
     fn near_bad(self) -> Bool { self.n != 4096 }
 
@@ -84,6 +90,10 @@ model some_keys { init = State::init; next = State::flip; invariants = [State::s
 model some_keys_bad { init = State::init; next = State::flip; invariants = [State::some_keys_bad]; }
 model deep { init = State::init; next = State::flip; invariants = [State::deep]; }
 model deep_bad { init = State::init; next = State::flip; invariants = [State::deep_bad]; }
+model wrapped { init = State::init; next = State::flip; invariants = [State::wrapped]; }
+model wrapped_bad { init = State::init; next = State::flip; invariants = [State::wrapped_bad]; }
+model boxed { init = State::init; next = State::flip; invariants = [State::boxed]; }
+model boxed_bad { init = State::init; next = State::flip; invariants = [State::boxed_bad]; }
 model near { init = State::init; next = State::far; invariants = [State::near]; }
 model near_bad { init = State::init; next = State::far; invariants = [State::near_bad]; }
 

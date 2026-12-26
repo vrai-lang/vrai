@@ -4,7 +4,7 @@ import V11Load
 /-!
 # Assumptions in pieces, for any model
 
-An assumption can take the kernel longer than one proof may, or list more elements than `budgetSet`. A `Plan` takes its
+An assumption can take the kernel longer than one proof may, or list more elements than there is memory for. A `Plan` takes its
 evaluation apart along the program: calls, branches, operands, the values of a domain and the entries of a table. Its
 leaves are equations that the kernel evaluates, each a theorem of its own, so that several files can hold them. The rules
 of `Piece` join them. All of them are about `evalU`, which has every value and every fault of the evaluator.

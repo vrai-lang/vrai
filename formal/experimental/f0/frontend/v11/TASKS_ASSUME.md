@@ -165,7 +165,7 @@ those of the search and the engine.
 5. Prove with `assumeA (ev := lines) read kernel_rfl%`. A `Line` is `⟨⟨position, index⟩, name, verdict⟩` with
    `.holds`, `.fails` or `.faults`, one for each entry up to the first failure. The kernel refuses lines in
    another order, at another place or with another verdict.
-   Where the evaluator stops at `budgetSet`, combine entries with `checkedU`, `failsU` or `faultsU`, each by
+   Where one proof would take too long, combine entries with `checkedU`, `failsU` or `faultsU`, each by
    `AssumeContext.atU_of` from the rules above. `sums_checked` is the pattern for a range.
 6. The claim is `AssumeStatementV11.claim read (kernel_rfl% : describes context assumptions omitted = true) proof`,
    or `claimU` for a proof of `AssumeU`.
@@ -177,7 +177,7 @@ At integration, add `AssumeStatementV11` and `p1_assume.json` to `LISTS` in `p1.
 
 ## Where the engine differs
 
-- It has no budget for sets. Here a range and `maps` have none either, and another set past `budgetSet` is a gap.
+- It has no budget for sets. Here a range and `maps` have none either, and the subsets of more than 54 elements are a gap.
 - It accepts `refines = []` in such a model. Here every `refines` refuses it.
 - It accepts a handler `type` entry there. Here it refuses the model: `no states for a handler`.
 - It accepts an entry like `State::holds`. Here an entry is a bare name, as in the state loader.
