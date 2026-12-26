@@ -12,6 +12,8 @@ import SymRefine
 import V11BehaviorCert
 import V11OrbitCert
 import V11PastCert
+import V11BranchCert
+import V11BranchWitness
 import V11ConfinedFast
 import RankAudit
 import B0V1Inventory
@@ -29,12 +31,12 @@ def banned : List Name := [``SourceSem.load, ``SourceSem.readFrame, ``F0.Loading
   `SourceSem.search, `SourceSem.explore, `Frontend.Finite.propose, `Frontend.Expanded.propose,
   `Frontend.Expanded.search, `Frontend.BoundFinite.bfs, `Frontend.BoundFinite.propose,
   `F0.V11.Search, `F0.V11.OrbitSearch, `F0.V11.Ieee.readFloat, `F0.V11.engineTrace, `F0.V11.decodeValue,
-  `F0.V11.engineLasso, `F0.V11.encodeValue, `F0.V11.lassoReport, `F0.V11.Hint, `F0.V11.Sym.Make, `Select]
+  `F0.V11.engineLasso, `F0.V11.encodeValue, `F0.V11.lassoReport, `F0.V11.failingReport, `F0.V11.Hint, `F0.V11.Sym.Make, `Select]
 
 def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11Search,
   `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch, `V11TemporalSearch, `V11TemporalLinear, `V11ComposeSearch,
-  `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11ConfinedSearch, `V11FloatWire, `V11Witness, `V11Hint,
-  `SymHint, `RankHint, `LimitScan, `Witness, `Select]
+  `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11BranchSearch, `V11ConfinedSearch, `V11FloatWire, `V11Witness,
+  `V11BranchWitness, `V11Hint, `SymHint, `RankHint, `LimitScan, `Witness, `Select]
 
 def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
   let env ← getEnv
@@ -129,6 +131,17 @@ def recallingNeeds : PastStatementV11.Outcome → List Name
       (if ks.isEmpty then [] else holdingNeeds)
   | _ => []
 
+/-- What a claim about branching time goes through: the model is safe with the older properties that hold, and then a proof
+    of each here over a list of states. That one fails needs the list too, and has a theorem of its own. -/
+def forkingNeeds : BranchStatementV11.Outcome → List Name
+  | .holds ks ps _ => [``F0.V11.safeW_nil, ``F0.V11.safeP_nil, ``F0.V11.safeT_nil, ``F0.V11.holdsW_in, ``F0.V11.provesW,
+      ``F0.V11.Branch.value_iff] ++
+      (if ks.isEmpty then [] else holdingNeeds) ++
+      (if ps.isEmpty then [] else [``F0.V11.holdsP_in, ``F0.V11.provesP, ``F0.V11.holdsP_of])
+  | .refuted .. => [``F0.V11.safeP_nil, ``F0.V11.safeT_nil, ``F0.V11.violationW_in, ``F0.V11.failsW,
+      ``F0.V11.BranchContext.shown_sound, ``F0.V11.Branch.value_iff]
+  | .older _ => []
+
 /-- What a claim about properties within constraints goes through: for those that hold, that the list has every state within
     the constraints, that a fair behavior goes on from each, and the proof of every part. -/
 def confiningNeeds : ConfinedStatementV11.Outcome → List Name
@@ -167,7 +180,8 @@ def roots : Report.Statement → List Name
   | .step => [``StepStatementV11.claim, ``F0.V11.readS]
   | .refine => ``RefineStatementV11.claim :: requests
   | .temporal => ``TemporalStatementV11.claim :: requests
-  | .past => [``PastStatementV11.claim, ``F0.V11.readP, ``F0.V11.timely, ``F0.V11.readT, ``F0.V11.answers] ++ requests
+  | .past => ``PastStatementV11.claim :: past
+  | .branch => [``BranchStatementV11.claim, ``F0.V11.readW, ``F0.V11.branched] ++ past
   | .confined => [``ConfinedStatementV11.claim, ``F0.V11.readQ, ``F0.V11.confined, ``F0.V11.answers] ++ requests
   | .fairRefine => ``FairRefineStatementV11.claim :: requests
   | .behavior => behavior
@@ -180,6 +194,7 @@ def roots : Report.Statement → List Name
   | .ranking => rankNeeds
 where
   requests : List Name := [``F0.V11.placed, ``F0.V11.readR, ``F0.V11.readS]
+  past : List Name := [``F0.V11.readP, ``F0.V11.timely, ``F0.V11.readT, ``F0.V11.answers] ++ requests
   behavior : List Name := [``BehaviorStatementV11.claim, ``F0.V11.readB, ``F0.V11.behaviors] ++ requests
   composed : List Name := [``ComposeStatementV11.claim, ``F0.V11.Compose.compose, ``F0.V11.Compose.BoundQ]
 
@@ -258,6 +273,10 @@ elab "claim%" : term => do
       let out ← if failure.isNone then `(.holds holding% recalled%) else `(.refuted missedAt% missedOn%)
       `(PastStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
         standings% (PastStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% timed% $out)
+    | .branch => do
+      let out ← if failure.isNone then `(.holds holding% recalled% forkHolding%) else `(.refuted forkFailing% forkShown%)
+      `(BranchStatementV11.Claim (inputGraph% "graph.json") modelName% scope% slots% listing%
+        standings% (BranchStatementV11.pendingOf (inputGraph% "graph.json") modelName% $out) answers% timed% forked% $out)
     | .confined => do
       let out ← match ← Report.evidence with
         | .exit => `(.broken exitAt% exitOn%)
@@ -287,14 +306,14 @@ def assumeNeeds : F0.V11.AssumeOutcome → List Name
 /-- Whatever is about states. No claim about assumptions has any of it under it. -/
 def stateful : List Name := [``F0.V11.readC, ``F0.V11.Context, ``F0.V11.SafeC, ``F0.V11.ViolationC,
   ``SourceDraft.Scope.Full, ``SourceStatementV11.claim, ``StepStatementV11.claim, ``RefineStatementV11.claim,
-  ``LanguageStatementV11.Claim, ``TemporalStatementV11.claim, ``PastStatementV11.claim, ``ConfinedStatementV11.claim, ``ComposeStatementV11.claim,
-  ``FairRefineStatementV11.claim,
+  ``LanguageStatementV11.Claim, ``TemporalStatementV11.claim, ``PastStatementV11.claim, ``BranchStatementV11.claim,
+  ``ConfinedStatementV11.claim, ``ComposeStatementV11.claim, ``FairRefineStatementV11.claim,
   ``BehaviorStatementV11.claim, ``PlacedBehaviorStatementV11.claim, ``OrbitStatementV11.claim, ``RankingStatementV11.claim]
 
 /-- The same for a model without states. It has no certificate of states. -/
 def releaseAssumptions (root : Name) : Inspect Unit := do
   for name in ["cert.json", "edge.json", "map.json", "lasso.json", "temporal.json", "miss.json", "past.json",
-      "exit.json", "round.json", "confined.json", "clause.json", "fair.json", "orbit.json", "sym.json", "rank.json"] do
+      "branch.json", "exit.json", "round.json", "confined.json", "clause.json", "fair.json", "orbit.json", "sym.json", "rank.json"] do
     if ← System.FilePath.pathExists name then throwError "states of a model without any"
   let out ← Report.assumeOutcome
   let actual := (toJson (← Report.assumePacket out)).compress
@@ -329,6 +348,12 @@ def release (root : Name) : Inspect Unit := do
       | .refuted _ l => some <$> IO.ofExcept (F0.V11.lassoReport (← Report.input) model l)
       | _ => pure none
     Report.past r named
+  let forking ← Report.forking
+  let branching ← forking.mapM fun f => do
+    let named ← match f.out with
+      | .refuted _ e => some <$> IO.ofExcept (F0.V11.failingReport (← Report.input) model e)
+      | _ => pure none
+    Report.branching f named
   let confining ← Report.confining
   let confined ← confining.mapM fun r => do
     Report.confinement r (← IO.ofExcept (Report.shownBy (F0.V11.lassoReport (← Report.input) model) r.out))
@@ -357,20 +382,23 @@ def release (root : Name) : Inspect Unit := do
       pure "symbolic"
     | _ => pure "replay"
   let decided := (fairly.map (·.out)).or (behaving.map (·.out.below))
-  let route := Report.route evidence scope stepped failure.isSome states decided.isSome
+  -- A property of branching time fails in a safe model, so the evidence is a closure as for one that holds.
+  let failed := failure.isSome && forking.isNone
+  let route := Report.route evidence scope stepped failed states decided.isSome
   let needs := if let some b := behaving then behaviorNeeds b.out else
     if let some f := fairly then fairNeeds f.out ++ (judged.map (judgedNeeds ·.out)).getD [] else
-    needs judging (!filters.isEmpty) failure.isSome route ++
-    (if asked.isSome && failure.isNone then mapNeeds route else []) ++
+    needs judging (!filters.isEmpty) failed route ++
+    (if asked.isSome && !failed then mapNeeds route else []) ++
     (match evidence, asked, steps with
       | .symbolic, none, _ => if ranking.isSome then [``F0.V11.Sym.live] else [``F0.V11.Sym.safe]
       | .symbolic, some _, none => [``F0.V11.Sym.safeR]
       | .symbolic, some _, some _ => [``F0.V11.Sym.safeSR]
       | _, _, _ => []) ++ (judged.map (judgedNeeds ·.out)).getD [] ++ (recalling.map (recallingNeeds ·.out)).getD [] ++
-      (confining.map (confiningNeeds ·.out)).getD []
+      (forking.map (forkingNeeds ·.out)).getD [] ++ (confining.map (confiningNeeds ·.out)).getD []
   let packet ← Report.sourced
     { receipt := ← Report.receipt statement, model, semantics := "v1.1", strategy, scope, handlers, generics, steps,
-      refinements := Report.refinements asked failure decided, temporal, past, confined, fair, imports := ← Report.imports, behavior,
+      refinements := Report.refinements asked (if failed then failure else none) decided, temporal, past, branching, confined, fair,
+      imports := ← Report.imports, behavior,
       symmetry := ← Report.symmetry, ranking, failure, states }
   packet.fits statement
   let actual := (toJson packet).compress

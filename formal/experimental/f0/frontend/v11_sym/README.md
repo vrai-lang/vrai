@@ -399,9 +399,19 @@ An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `cont
 `all` (every target) or `suites` (every suite). A run of `record:PATH.spock::model` takes nothing else and
 [records where each proof comes from](origin/README.md). With a
 SHA the run fails unless that commit is the head of the branch. The workflow is `.github/workflows/f0-proofs.yml`.
-It is not part of Gate and blocks no merge. A push to `main` that changes the proofs or what they build from runs
-`all suites`. Start one large run at a time: a dispatched run holds up to 30 of the account's
-concurrent jobs, and a push run up to 8.
+It is not part of Gate and blocks no merge. Every four hours (00:17 UTC and every four hours after),
+the workflow runs `all suites` for main if the inputs changed since the previous schedule. It checks both
+names of a rename and runs on an inconclusive comparison. The separate [smoke check](../cli/README.md#smoke-on-main)
+still runs on pushes. Start one large run at a time. A dispatch holds up to 30 concurrent jobs, a scheduled run up to 8.
+
+A newer dispatch can cancel an earlier first attempt on the same branch with exactly the same `run` text.
+The optional SHA must match the head before cancellation. Tags, reruns and `record:` runs stay separate.
+
+Feedback jobs verify the Lean release download and can reuse model-independent Rust tools, Lean libraries
+and writers. The cache key binds the build inputs and the SHA-256 of the archive. This detects corruption
+but still trusts the cache writer. Lean does not recheck imported modules. Treat reuse as feedback only.
+The workflow builds every requested proof anew. A `record:` run reads and writes no Actions cache,
+builds its own tools and library, and is the only route to the [general ledger](../ledger/README.md).
 
 The run's summary holds each target to `results.tsv` and fails on a different claim, a missing result or a process
 of 8,000 MB. A run does not change `results.tsv`. Artifacts: `f0-summary` (the table and the joined results) and

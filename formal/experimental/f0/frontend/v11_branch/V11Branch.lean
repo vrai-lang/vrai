@@ -145,27 +145,27 @@ def branchProperty (env : Env) (state : Nat) (e : Expr) : M (Branch Nat × List 
   pure (f, extra)
 
 /-- A property that is judged here, with a table of its own as in `JudgedT`. -/
-structure JudgedB where
+structure JudgedW where
   at_ : Occurrence
   table : Prog
   form : Branch Nat
 
-def judgedOfB (env : Env) (defs : Defs) (state : Nat) (q : Query) : M JudgedB := do
+def judgedOfW (env : Env) (defs : Defs) (state : Nat) (q : Query) : M JudgedW := do
   let (f, extra) ← branchProperty env state q.written
   let t ← link { env with funcs := env.funcs ++ extra } (f.atoms.map (false, ·))
   pure ⟨q.at_, { t with defs }, f⟩
 
 /-- What both older readers leave open is read again. Everything else keeps its answer. -/
-def further (env : Env) (defs : Defs) (state : Nat) (past : List JudgedP) (a : Answer) : Option JudgedB :=
+def further (env : Env) (defs : Defs) (state : Nat) (past : List JudgedP) (a : Answer) : Option JudgedW :=
   if a.asked.unread && past.all (fun j => !decide (j.at_ = a.query.at_)) then
-    match judgedOfB env defs state a.query with
+    match judgedOfW env defs state a.query with
     | .ok j => some j
     | .error _ => none
   else none
 
 /-- The properties that are judged here, in source order. As in `timely`, there are none under a constraint, a symmetry
 or a clause of fairness. -/
-def branched (g : Graph) (m : String) : Except Refusal (List JudgedB) :=
+def branched (g : Graph) (m : String) : Except Refusal (List JudgedW) :=
   match answers g m, prepare g m, timely g m with
   | .error e, _, _ | _, _, .error e => .error e
   | _, .error e, _ => .error (.admission e)
@@ -183,10 +183,10 @@ structure BranchContext where
   /-- What `readP` gives. It alone decides the states, the steps, the refinements and every property that it reads. -/
   older : PastContext
   /-- The properties that are judged here, in source order. -/
-  judged : List JudgedB
+  judged : List JudgedW
 
 /-- The entry point for a model whose properties of branching time are judged. -/
-def readB (g : Graph) (m : String) : Except Refusal BranchContext :=
+def readW (g : Graph) (m : String) : Except Refusal BranchContext :=
   match readP g m with
   | .error e => .error e
   | .ok c => match branched g m with
@@ -196,20 +196,20 @@ def readB (g : Graph) (m : String) : Except Refusal BranchContext :=
 /-! ## What holds, and what fails -/
 
 /-- The value of an atom, by the evaluator of `JudgedT`. -/
-def JudgedB.truth (j : JudgedB) (i : Nat) (v : V) : Res Bool := JudgedT.truth ⟨j.at_, j.table, .atom i⟩ i v
+def JudgedW.truth (j : JudgedW) (i : Nat) (v : V) : Res Bool := JudgedT.truth ⟨j.at_, j.table, .atom i⟩ i v
 
 /-- Is the predicate of this number true? -/
-def JudgedB.Says (j : JudgedB) (i : Nat) (v : V) : Prop := j.truth i v = .ok true
+def JudgedW.Says (j : JudgedW) (i : Nat) (v : V) : Prop := j.truth i v = .ok true
 
-def JudgedB.At (j : JudgedB) (p : Program) (v : V) : Prop := j.form.At p j.Says v
+def JudgedW.At (j : JudgedW) (p : Program) (v : V) : Prop := j.form.At p j.Says v
 
 /-- Every predicate of the property has a meaning at `v`, without a fault. None is skipped, whatever another one says. -/
-def JudgedB.Answers (j : JudgedB) (v : V) : Prop := ∀ i ∈ j.form.atoms, ∃ b, j.truth i v = .ok b
+def JudgedW.Answers (j : JudgedW) (v : V) : Prop := ∀ i ∈ j.form.atoms, ∃ b, j.truth i v = .ok b
 
 abbrev BranchContext.base (c : BranchContext) : Program := c.older.base
 
 /-- The property holds: at every start, and every predicate in it has a value at every reachable state. -/
-structure BranchContext.Holds (c : BranchContext) (j : JudgedB) : Prop where
+structure BranchContext.Holds (c : BranchContext) (j : JudgedW) : Prop where
   answers : ∀ v, Reached c.base v → j.Answers v
   sat : ∀ v ∈ c.base.starts, j.At c.base v
 
@@ -230,25 +230,25 @@ def Failing.Shows (p : Program) (P : Nat → V → Prop) (form : Branch Nat) : F
 
 /-- The property fails, as this shows. The predicates have a value at every reachable state here too: the engine asks for
 the values before it judges. -/
-structure BranchContext.Fails (c : BranchContext) (j : JudgedB) (e : Failing) : Prop where
+structure BranchContext.Fails (c : BranchContext) (j : JudgedW) (e : Failing) : Prop where
   answers : ∀ v, Reached c.base v → j.Answers v
   shows_ : e.Shows c.base j.Says j.form
 
-def BoundB (g : Graph) (m : String) (scope : Coverage) (c : BranchContext) : Prop :=
-  readB g m = .ok c ∧ c.base.scope = scope
+def BoundW (g : Graph) (m : String) (scope : Coverage) (c : BranchContext) : Prop :=
+  readW g m = .ok c ∧ c.base.scope = scope
 
 /-- `SafeP` with the properties `ks` and `ps` that the older readers judge, and each property in `bs` holds. -/
-def SafeB (g : Graph) (m : String) (scope : Coverage) (ks ps bs : List Occurrence) : Prop :=
-  ∃ c, BoundB g m scope c ∧ SafeP g m scope ks ps ∧ ∀ k ∈ bs, ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j
+def SafeW (g : Graph) (m : String) (scope : Coverage) (ks ps bs : List Occurrence) : Prop :=
+  ∃ c, BoundW g m scope c ∧ SafeP g m scope ks ps ∧ ∀ k ∈ bs, ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j
 
 /-- The model is safe, and the property at `k` fails. -/
-def ViolationB (g : Graph) (m : String) (scope : Coverage) (k : Occurrence) (e : Failing) : Prop :=
-  ∃ c, BoundB g m scope c ∧ SafeP g m scope [] [] ∧ ∃ j ∈ c.judged, j.at_ = k ∧ c.Fails j e
+def ViolationW (g : Graph) (m : String) (scope : Coverage) (k : Occurrence) (e : Failing) : Prop :=
+  ∃ c, BoundW g m scope c ∧ SafeP g m scope [] [] ∧ ∃ j ∈ c.judged, j.at_ = k ∧ c.Fails j e
 
 /-! ## The older semantics is unchanged -/
 
-theorem readB_parts {g m c} (h : readB g m = .ok c) : readP g m = .ok c.older ∧ branched g m = .ok c.judged := by
-  unfold readB at h
+theorem readW_parts {g m c} (h : readW g m = .ok c) : readP g m = .ok c.older ∧ branched g m = .ok c.judged := by
+  unfold readW at h
   split at h <;> try contradiction
   rename_i t read
   split at h <;> try contradiction
@@ -256,32 +256,32 @@ theorem readB_parts {g m c} (h : readB g m = .ok c) : readP g m = .ok c.older �
   cases h
   exact ⟨read, all⟩
 
-theorem boundP_of_boundB {g m scope c} (h : BoundB g m scope c) : BoundP g m scope c.older :=
-  ⟨(readB_parts h.1).1, h.2⟩
+theorem boundP_of_boundW {g m scope c} (h : BoundW g m scope c) : BoundP g m scope c.older :=
+  ⟨(readW_parts h.1).1, h.2⟩
 
 /-- **Projection.** Judging more properties never makes a model safe that was not, or an older property true. -/
-theorem safeP_of_safeB {g m scope ks ps bs} : SafeB g m scope ks ps bs → SafeP g m scope ks ps
+theorem safeP_of_safeW {g m scope ks ps bs} : SafeW g m scope ks ps bs → SafeP g m scope ks ps
   | ⟨_, _, safe, _⟩ => safe
 
-theorem safeP_of_violationB {g m scope k e} : ViolationB g m scope k e → SafeP g m scope [] []
+theorem safeP_of_violationW {g m scope k e} : ViolationW g m scope k e → SafeP g m scope [] []
   | ⟨_, _, safe, _⟩ => safe
 
 /-- With no property judged here it says what `SafeP` says. -/
-theorem safeB_nil {g m scope c ks ps} (bound : BoundB g m scope c) : SafeB g m scope ks ps [] ↔ SafeP g m scope ks ps :=
-  ⟨safeP_of_safeB, fun s => ⟨c, bound, s, by simp⟩⟩
+theorem safeW_nil {g m scope c ks ps} (bound : BoundW g m scope c) : SafeW g m scope ks ps [] ↔ SafeP g m scope ks ps :=
+  ⟨safeP_of_safeW, fun s => ⟨c, bound, s, by simp⟩⟩
 
 /-! ## Each property is the one that the source writes -/
 
 /-- `j` runs what `q` says, read against `env`. -/
-structure JudgedB.Reads (j : JudgedB) (env : Env) (state : Nat) (q : Query) : Prop where
+structure JudgedW.Reads (j : JudgedW) (env : Env) (state : Nat) (q : Query) : Prop where
   place : j.at_ = q.at_
   form : ∃ extra, branchProperty env state q.written = .ok (j.form, extra) ∧ ∃ defs linked, defsOf env = .ok defs ∧
     link { env with funcs := env.funcs ++ extra } (j.form.atoms.map (false, ·)) = .ok linked ∧
     j.table = { linked with defs }
 
-theorem judgedOfB_reads {env defs state q j} (types : defsOf env = .ok defs)
-    (h : judgedOfB env defs state q = .ok j) : j.Reads env state q := by
-  simp only [judgedOfB, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
+theorem judgedOfW_reads {env defs state q j} (types : defsOf env = .ok defs)
+    (h : judgedOfW env defs state q = .ok j) : j.Reads env state q := by
+  simp only [judgedOfW, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
   split at h <;> try contradiction
   rename_i x read
   obtain ⟨f, extra⟩ := x
@@ -292,7 +292,7 @@ theorem judgedOfB_reads {env defs state q j} (types : defsOf env = .ok defs)
   exact ⟨rfl, extra, read, defs, t, types, linked, rfl⟩
 
 theorem further_some {env defs state past a j} (h : further env defs state past a = some j) :
-    a.asked.unread = true ∧ (∀ i ∈ past, i.at_ ≠ a.query.at_) ∧ judgedOfB env defs state a.query = .ok j := by
+    a.asked.unread = true ∧ (∀ i ∈ past, i.at_ ≠ a.query.at_) ∧ judgedOfW env defs state a.query = .ok j := by
   unfold further at h
   split at h
   · rename_i open_
@@ -321,21 +321,21 @@ theorem branched_reads {g m plan fs f as past js} (p : prepare g m = .ok (plan, 
     refine ⟨fun _ => List.isEmpty_iff.mp (Bool.and_eq_true _ _ |>.mp free).1, fun j hj => ?_⟩
     obtain ⟨a, ha, e⟩ := List.mem_filterMap.mp hj
     obtain ⟨open_, new, read⟩ := further_some e
-    exact ⟨a, ha, open_, new, env, owner, state, reads, place, judgedOfB_reads types read⟩
+    exact ⟨a, ha, open_, new, env, owner, state, reads, place, judgedOfW_reads types read⟩
   · cases h
     simp
 
-theorem filterMapB_places {f : Answer → Option JudgedB} (h : ∀ a j, f a = some j → j.at_ = a.query.at_) :
+theorem filterMapW_places {f : Answer → Option JudgedW} (h : ∀ a j, f a = some j → j.at_ = a.query.at_) :
     ∀ as : List Answer, ((as.filterMap f).map (·.at_)).Sublist (as.map (·.query.at_))
   | [] => .slnil
   | a :: as => by
     cases e : f a with
     | none =>
       rw [List.filterMap_cons_none e]
-      exact .cons _ (filterMapB_places h as)
+      exact .cons _ (filterMapW_places h as)
     | some j =>
       rw [List.filterMap_cons_some e, List.map_cons, List.map_cons, h a j e]
-      exact .cons_cons _ (filterMapB_places h as)
+      exact .cons_cons _ (filterMapW_places h as)
 
 /-- No two of them have the same place. -/
 theorem branched_distinct {g m js} (h : branched g m = .ok js) : (js.map (·.at_)).Nodup := by
@@ -347,15 +347,15 @@ theorem branched_distinct {g m js} (h : branched g m = .ok js) : (js.map (·.at_
     rename_i env defs owner s
     split at h <;> try contradiction
     cases h
-    refine List.Nodup.sublist (filterMapB_places (fun a j e =>
-      (judgedOfB_reads (scene_reads s).2 (further_some e).2.2).place) as) ?_
+    refine List.Nodup.sublist (filterMapW_places (fun a j e =>
+      (judgedOfW_reads (scene_reads s).2 (further_some e).2.2).place) as) ?_
     have := queries_distinct (answers_fits p asks).1
     rwa [List.map_map] at this
   · cases h
     simp
 
 /-- So a place names one of them. -/
-theorem branched_unique {js : List JudgedB} (h : (js.map (·.at_)).Nodup) {i j} (hi : i ∈ js) (hj : j ∈ js)
+theorem branched_unique {js : List JudgedW} (h : (js.map (·.at_)).Nodup) {i j} (hi : i ∈ js) (hj : j ∈ js)
     (same : i.at_ = j.at_) : i = j := by
   induction js with
   | nil => cases hi
@@ -525,19 +525,19 @@ theorem Failing.Shows.start {p : Program} {P form} {e : Failing} (h : e.Shows p 
 /-! ## Never both -/
 
 /-- No property holds and fails. -/
-theorem exclusiveB {g m scope scope' ks ps bs k e} (safe : SafeB g m scope ks ps bs) (mem : k ∈ bs) :
-    ¬ ViolationB g m scope' k e := by
+theorem exclusiveW {g m scope scope' ks ps bs k e} (safe : SafeW g m scope ks ps bs) (mem : k ∈ bs) :
+    ¬ ViolationW g m scope' k e := by
   rintro ⟨d, hd, _, i, hi, place, bad⟩
   obtain ⟨c, hc, _, holds⟩ := safe
   cases Except.ok.inj (hc.1.symm.trans hd.1)
   obtain ⟨j, hj, place', h⟩ := holds k mem
-  cases branched_unique (branched_distinct (readB_parts hc.1).2) hi hj (place.trans place'.symm)
+  cases branched_unique (branched_distinct (readW_parts hc.1).2) hi hj (place.trans place'.symm)
   obtain ⟨v, start, no⟩ := bad.shows_.start
   exact no (h.sat v start)
 
 /-- A property that is not judged here neither holds nor fails here. -/
-theorem unbranched {g m c k} (h : readB g m = .ok c) (none : ∀ j ∈ c.judged, j.at_ ≠ k) :
-    (∀ scope ks ps bs, k ∈ bs → ¬ SafeB g m scope ks ps bs) ∧ ∀ scope e, ¬ ViolationB g m scope k e := by
+theorem unbranched {g m c k} (h : readW g m = .ok c) (none : ∀ j ∈ c.judged, j.at_ ≠ k) :
+    (∀ scope ks ps bs, k ∈ bs → ¬ SafeW g m scope ks ps bs) ∧ ∀ scope e, ¬ ViolationW g m scope k e := by
   constructor
   · rintro scope ks ps bs mem ⟨d, hd, _, holds⟩
     cases Except.ok.inj (h.symm.trans hd.1)

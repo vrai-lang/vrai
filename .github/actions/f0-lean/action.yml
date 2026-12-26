@@ -4,6 +4,9 @@
 name: f0-lean
 description: stock Lean 4.37.0 and the f0 proof library of this run
 inputs:
+  cache:
+    description: Reuse the verified release download for feedback jobs
+    default: "true"
   library:
     description: "'false' for the build job, which makes the library"
     default: "true"
@@ -11,17 +14,52 @@ runs:
   using: composite
   steps:
     - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
-    # elan alone: no Actions cache is read or written, so no proof starts from an earlier run.
     - uses: ./.github/actions/lean
       with:
         key: f0
         save: "off"
+    # Only the compressed Linux release asset. Check against GitHub's release digest
+    # before unpacking. Leave elan's own installation path intact for records.
+    - id: release
+      if: inputs.cache == 'true'
+      shell: bash
+      run: |
+        grep -Fx 'leanprover/lean4:v4.37.0' formal/Surface/lean-toolchain
+        echo "sha=7b808df6098591a7f3ce1d473e7a6d55043683fc9fb35242db744ce871f25a43" >> "$GITHUB_OUTPUT"
+    - id: download
+      if: inputs.cache == 'true'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        key: f0-lean-4.37.0-linux-x64-${{ steps.release.outputs.sha }}
+        path: ${{ runner.temp }}/lean.tar.zst
+    - if: inputs.cache == 'true'
+      shell: bash
+      env:
+        SHA: ${{ steps.release.outputs.sha }}
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/lean.tar.zst"
+        if [[ ! -f $archive ]]; then
+          curl -fsSL --retry 5 -o "$archive" https://github.com/leanprover/lean4/releases/download/v4.37.0/lean-4.37.0-linux.tar.zst
+        fi
+        echo "$SHA  $archive" | sha256sum -c -
+        root="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0"
+        mkdir -p "$root"
+        tar --zstd -xf "$archive" -C "$root" --strip-components=1
+    - if: inputs.cache == 'true' && inputs.library == 'false' && steps.download.outputs.cache-hit != 'true'
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        key: ${{ steps.download.outputs.cache-primary-key }}
+        path: ${{ runner.temp }}/lean.tar.zst
+    - if: inputs.cache != 'true'
+      shell: bash
+      run: '"$HOME/.elan/bin/elan" toolchain install leanprover/lean4:v4.37.0'
     - shell: bash
       run: |
         set -euo pipefail
-        "$HOME/.elan/bin/elan" toolchain install leanprover/lean4:v4.37.0
         lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
         "$lean" --version | grep -F 'Lean (version 4.37.0,'
+        sha256sum "$lean"
         mkdir -p "$RUNNER_TEMP/f0"
         echo "LEAN=$lean" >> "$GITHUB_ENV"
         echo "F0=$RUNNER_TEMP/f0" >> "$GITHUB_ENV"
