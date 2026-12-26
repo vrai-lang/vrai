@@ -537,6 +537,12 @@ class Auto(Synth):
 
     # Stages
 
+    def set_ways(self, ways: list[dict[str, int]]) -> None:
+        """Keep split indices in the trail relative to the order in effect."""
+        if ways != self.ways:
+            self.ways = ways
+            self.trail.append(["ways", [words(x) for x in ways]])
+
     def begin(self, way: int) -> None:
         """A way to treat numbers, from nothing, with its share of the time that is left."""
         self.reset()
@@ -565,6 +571,11 @@ class Auto(Synth):
         candidates.extend(item for item in predicates if not isinstance(item[1], str))
         if len(candidates) > self.policy.clauses:
             return False
+        # A key or a value stored by name often needs the same case split in
+        # several predicates. Try the existing name split once, up front.
+        ordinary = self.ways
+        if len(ordinary) > 1 and any(fixed and 1 < size <= ordinary[0]["cap"] for size, fixed in self.parts.numbers):
+            self.set_ways([ordinary[1], ordinary[0], *ordinary[2:]])
         for way in range(len(self.ways)):
             last = way == len(self.ways) - 1
             result = self.try_basis(candidates, way, None if last else self.policy.leash)
@@ -572,6 +583,7 @@ class Auto(Synth):
                 return True
             if result in ("cti", "start"):
                 break
+        self.set_ways(ordinary)
         return False
 
     def compact(self) -> bool:
@@ -793,7 +805,6 @@ class Auto(Synth):
     def propose(self) -> Proposal:
         self.load()
         self.divide()
-        self.trail.append(["ways", [words(x) for x in self.ways]])
         done, never = (True, {}) if self.nominated() or self.compact() else self.declared()
         self.stuck: tuple[Any, ...] | None = None
         for way in [] if done else range(len(self.ways)):
@@ -898,7 +909,7 @@ class Auto(Synth):
             raise Open("unsupported", done.said.strip()[-300:])
         found = json.loads((self.dir / "parts.json").read_text())
         self.parts = Parts(tuple((size, fixed) for size, fixed in found["numbers"]), found["drawn"])
-        self.ways = splits(common, self.parts)
+        self.set_ways(splits(common, self.parts))
 
     def treated(self) -> dict[str, Any]:
         """For the receipt: how each number with a range is treated, and what fails if its values are not listed."""
