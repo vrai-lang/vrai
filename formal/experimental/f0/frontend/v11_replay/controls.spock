@@ -1,0 +1,70 @@
+// An excluded edge can witness raw enabledness, never a fair continuation.
+// Predicates at a transient state must still return an answer.
+struct State { value: Int }
+
+impl State {
+    action init() -> State { State { value: 0 } }
+    action progress(self) -> State {
+        require self.value == 0;
+        State { value: self.value + 1 }
+    }
+    action boundary(self) -> State {
+        require self.value == 1;
+        State { value: self.value + 1 }
+    }
+    action next(self) -> State {
+        any { self, self.progress(), self.boundary() }
+    }
+    fn rises(self, other: State) -> Bool { self.value < other.value }
+    fn accepted(self) -> Bool { self.value <= 1 }
+    fn live() -> Temporal {
+        all i in 0..2 {
+            leads_to(fn(s: State) { s.value == i }, fn(s: State) { s.value == 1 })
+        }
+    }
+    fn steady() -> Temporal {
+        all i in 0..2 { eventually(always(fn(s: State) { s.value >= i })) }
+    }
+    action walk(self) -> State {
+        let n = self.value + 1;
+        require n <= 36;
+        State { value: n }
+    }
+    fn within(self) -> Bool { self.value <= 36 }
+    fn partial_test() -> Temporal {
+        all i in 0..2 { eventually(always(fn(s: State) { i / s.value == i })) }
+    }
+}
+
+model pair_filter {
+    init = State::init;
+    next = State::next;
+    constraints = [State::accepted];
+    step_constraints = [State::rises];
+    fairness = [strongly_fair(State::progress)];
+    properties = [State::live, State::steady];
+}
+
+model unfair_end {
+    ..pair_filter;
+    fairness = [strongly_fair(State::progress), weakly_fair(State::boundary)];
+}
+
+model bad_boundary {
+    ..pair_filter;
+    invariants = [State::accepted];
+}
+
+model undefined_before_stability {
+    ..pair_filter;
+    properties = [State::partial_test];
+}
+
+model sliced {
+    init = State::init;
+    next = State::walk;
+    constraints = [State::within];
+    fairness = [weakly_fair(State::walk)];
+    properties = [State::steady];
+    deadlock = false;
+}
