@@ -21,6 +21,7 @@ An outcome is `safe` with a proof and its audit, `violation` with a run that the
 says nothing about the model.
 """
 import csv
+import errno
 import hashlib
 import itertools
 import json
@@ -775,34 +776,34 @@ class Auto(Synth):
         """Try the observed values only where the type has no small enumeration. A missing
         value at a start or step must still fail the ordinary domain obligation."""
         w = self.language
-        found: dict[Type, dict[object, Value]] = {w.typed(t): {} for t in self.asks["wide"]}
+        found: dict[tuple[int, ...], dict[object, Value]] = {tuple(path): {} for path in self.asks["wide"]}
         if not found:
             return []
 
-        def visit(t: Type, v: Value) -> None:
-            if t in found:
-                found[t][frozen(v)] = v
-                if len(found[t]) > self.policy.most:
-                    raise Open("unsupported", f"a part of the state has more than {self.policy.most} observed values")
-            elif t[0] == DATA:
-                for (_, u), x in zip(w.decls[t[1]]["args"][v["k"]], v["a"], strict=True):
-                    visit(w.typed(u), x)
-            elif t[0] == TUPLE:
-                for u, x in zip(t[1], v["a"], strict=True):
-                    visit(u, x)
-            elif t[0] == MAP:
+        def visit(t: Type, v: Value, path: tuple[int, ...]) -> None:
+            if t[0] == MAP:
                 for entry in v:
-                    visit(t[2], entry["a"][1])
-            elif t[0] in (SET, SEQ):
-                for x in v:
-                    visit(t[1], x)
+                    visit(t[2], entry["a"][1], path)
+            elif path in found:
+                values = found[path]
+                for x in v if t[0] in (SET, SEQ) else [v]:
+                    values[frozen(x)] = x
+                    if len(values) > self.policy.most:
+                        raise Open("unsupported", f"a part of the state has more than {self.policy.most} observed values")
+            elif t[0] == DATA:
+                fields = w.decls[t[1]]["args"][v["k"]]
+                for i, ((_, u), x) in enumerate(zip(fields, v["a"], strict=True)):
+                    visit(w.typed(u), x, (*path, i))
+            elif t[0] == TUPLE:
+                for i, (u, x) in enumerate(zip(t[1], v["a"], strict=True)):
+                    visit(u, x, (*path, i))
 
         for state in self.sample.states:
-            visit(w.state, state)
+            visit(w.state, state, ())
         if not all(found.values()):
             raise Open("unsupported", "no observed values for a part of the state")
         self.asks["listed"] = max(self.asks["listed"], *map(len, found.values()))
-        domains = [(t, list(vs.values())) for t, vs in found.items()]
+        domains = [(path, list(vs.values())) for path, vs in found.items()]
         return ["observed=" + json.dumps(domains, separators=(",", ":"))]
 
     def divide(self) -> None:
@@ -934,6 +935,10 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
                        origins=origins(proposal, len(auto.named) if auto.language.invariants else 0))
     except Open as e:
         receipt.update(outcome="open", kind=e.kind, detail=e.detail)
+    except OSError as e:
+        if e.errno != errno.E2BIG:
+            raise
+        receipt.update(outcome="open", kind="unsupported", detail="writer arguments exceed the system size limit")
     except Unsupported as e:
         receipt.update(outcome="open", kind="language", detail=str(e))
     except Exhausted as e:

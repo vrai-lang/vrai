@@ -25,8 +25,8 @@ open Lean Surface SourceSem
 structure Shape where
   /-- The most values of a part that has to be listed. -/
   listed : Nat := 1
-  /-- Types that need a candidate domain from the sample. -/
-  wide : List Json := []
+  /-- Field positions that need a candidate domain from the sample. Map keys share the same field layout. -/
+  wide : List (List Nat) := []
   /-- The widest range, whether one is the key of a map or the element of a set, and whether the state has integers without
   a bound. -/
   range : Nat := 0
@@ -37,18 +37,18 @@ structure Shape where
   integers : Bool := false
 
 /-- Follows `skeleton`: what has a term of its own needs nothing, and the rest is listed. -/
-partial def shape (env : Env) (most : Nat) (t : Ty) : StateM Shape Unit := do
+partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : StateM Shape Unit := do
   let listed := fun (t : Ty) => match valuesOf env most t with
     | some vs => modify fun s => { s with listed := max s.listed vs.length }
-    | none => modify fun s => { s with wide := (encTy t :: s.wide).eraseDups }
+    | none => modify fun s => { s with wide := path :: s.wide }
   match t with
   | .data d => match signature env d with
-    | .ok [fs@(_ :: _)] => for (_, t) in fs do shape env most t
+    | .ok [fs@(_ :: _)] => for ((_, t), i) in fs.zipIdx do shape env most t (path ++ [i])
     | _ => listed t
-  | .tuple ts@(_ :: _) => for t in ts do shape env most t
+  | .tuple ts@(_ :: _) => for (t, i) in ts.zipIdx do shape env most t (path ++ [i])
   | .map k v =>
     if let .range .. := k then modify fun s => { s with keyed := true }
-    shape env most v
+    shape env most v path
   | .int | .nat => modify fun s => { s with unbounded := true }
   | .range a b => modify fun s => { s with range := max s.range (b - a + 1).toNat }
   | .set e =>
@@ -190,7 +190,7 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
   pure (.mkObj [("omitted", places (SourceDraft.omitted plan)), ("pending", .arr pending.toArray), ("constraints", places (filters.map (·.setting))),
     ("steps", steps), ("steps_refused", .str why), ("maps", maps), ("ranks", .arr ranks.toArray), ("owner", owner),
     ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_),
-    ("init", toJson init), ("listed", .num s.listed), ("wide", .arr s.wide.toArray), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
+    ("init", toJson init), ("listed", .num s.listed), ("wide", toJson s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
     ("sequences", .bool s.sequences), ("integers", .bool s.integers)])
 
 /-- Breadth first up to `broad` states, then `walks` random walks from starts, up to `limit` states. -/

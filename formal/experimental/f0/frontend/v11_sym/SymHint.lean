@@ -145,6 +145,10 @@ partial def encPat : Pat → Json
   | .or ps => at_ 4 [.arr (ps.map encPat).toArray]
 instance : Enc Pat := ⟨encPat⟩
 
+instance : Enc Ieee.Op := ⟨fun o => at_ o.ctorIdx (match o with
+  | .cast w => [at_ w.ctorIdx []]
+  | _ => [])⟩
+
 instance : Enc Op := ⟨fun o => at_ o.ctorIdx (match o with
   | .arith a s w | .wrapping a s w | .saturating a s w => [enc a, enc s, enc w]
   | .neg s w | .cast s w => [enc s, enc w]
@@ -152,6 +156,7 @@ instance : Enc Op := ⟨fun o => at_ o.ctorIdx (match o with
   | .range b => [enc b]
   | .proj i => [enc i]
   | .floatArith a | .ratArith a => [enc a]
+  | .float w op => [enc w, enc op]
   | _ => [])⟩
 
 mutual
@@ -211,14 +216,14 @@ def stateType (g : Graph) (m : String) : Except String (Env × Ty) := do
   let some d := declAt env owner.text | throw "state"
   pure (env, .data d)
 
+/-- Candidate values by field position for types that cannot be listed.
+The shape is still an invariant to prove at every start and successor. -/
+abbrev Domains := List (List Nat × List V)
+
 /-- Every choice of one element from each list. -/
 def choices {α} : List (List α) → List (List α)
   | [] => [[]]
   | xs :: rest => xs.flatMap fun x => (choices rest).map (x :: ·)
-
-/-- Candidate values of types that cannot be listed, from the proposer's sample.
-The shape is still an invariant to prove at every start and successor. -/
-abbrev Domains := List (Json × List V)
 
 /-- All values of a type, if there are at most `cap`. -/
 partial def valuesOf (env : Env) (cap : Nat) (t : Ty) : Option (List V) := do
@@ -284,24 +289,28 @@ def newCell (d : Dom) (name : String) (facts : Nat → List Atom := fun _ => [])
 more than `cap` values has a bit for each possible element, and a sequence has room for `seq` elements. Integers in
 a sequence are from 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
-partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String) :
-    StateT Skeleton (Except String) Sv := do
-  let fix := fun (t : Ty) =>
-    show StateT Skeleton (Except String) Unit from modify fun s => { s with fixed := s.fixed ++ (rangesIn env 8 t).toArray }
+partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String)
+    (path : List Nat := []) : StateT Skeleton (Except String) Sv := do
   let observed := (← get).observed
-  let candidate : Ty → Option (List V) := fun u => do
-    let (_, vs) ← observed.find? (·.1 == encTy u)
+  let candidate : Option (List V) := do
+    let (_, vs) ← observed.find? (·.1 == path)
     guard (!vs.isEmpty && vs.length ≤ cap)
     return vs
-  let all := fun (_ : Unit) => match valuesOf env cap t <|> candidate t with
+  let fix := fun (t : Ty) =>
+    show StateT Skeleton (Except String) Unit from modify fun s => { s with fixed := s.fixed ++ (rangesIn env 8 t).toArray }
+  let all := fun (_ : Unit) => match valuesOf env cap t with
     | some [v] => pure (.val v)
     | some vs => newCell (.fin vs) name
-    | none => throw s!"no skeleton for {name}"
+    | none => match candidate with
+      | some [v] => pure (.val v)
+      | some vs => newCell (.fin vs) name
+      | none => throw s!"no skeleton for {name}"
   let flat := fun (_ : Unit) => do
     fix t
     all ()
   let row := fun (ts : List (String × Ty)) (vs : List V) => do
-    pure (.con 0 (← (ts.zip vs).mapM fun ((x, t), v) => skeleton env cap span seq ints t v s!"{name}.{x}"))
+    pure (.con 0 (← (ts.zip vs).zipIdx.mapM fun (((x, t), v), i) =>
+      skeleton env cap span seq ints t v s!"{name}.{x}" (path ++ [i])))
   let bit := fun (what : String) => do
     let .cell i ← newCell (.fin [.bool false, .bool true]) what | throw "bit"
     pure (Bit.cell i)
@@ -316,7 +325,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
   | .map k v, .list ps => do
     fix k
     pure (.list (← ps.zipIdx.mapM fun (p, i) => match p with
-      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq ints v w s!"{name}[{i}]"])
+      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq ints v w s!"{name}[{i}]" path])
       | _ => throw "map entry"))
   | .int, _ => newCell .int name
   | .nat, _ => newCell .int name fun i => [⟨0, [(-1, i)]⟩]
@@ -330,7 +339,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     match valuesOf env cap t, valuesOf env cap e with
     | none, some us => do
       membership us
-    | none, none => match candidate e with
+    | none, none => match candidate with
       | some us => membership us
       | none => flat ()
     | some _, _ => flat ()
@@ -338,9 +347,10 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     fix e
     let some_ := match e with
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
-      | _ => valuesOf env cap e <|> candidate e
+      | _ => valuesOf env cap e
     (match seq, some_ with
-    | n + 1, some us => do
+    | n + 1, vs => do
+      let some us := vs <|> candidate | flat ()
       let gs ← (List.range (n + 1)).mapM fun i => bit s!"{name} has {i}"
       -- The elements that are there come first.
       for (g, h) in gs.zip (gs.drop 1) do
@@ -2160,9 +2170,9 @@ def Options.read (o : Options) (text : String) : Except String Options := do
   let [key, value] := text.splitOn "=" | throw text
   if key == "observed" then
     let .arr rows ← Json.parse value | throw "domains"
-    let observed ← rows.toList.mapM fun row => do
-      let .arr #[ty, .arr vs] := row | throw "domain"
-      pure (ty, ← vs.toList.mapM V.ofJson)
+    let observed : Domains ← rows.toList.mapM fun row => do
+      let .arr #[path, .arr vs] := row | throw "domain"
+      pure (← fromJson? path, ← vs.toList.mapM V.ofJson)
     return { o with observed }
   let some n := value.toNat? | throw text
   match key with

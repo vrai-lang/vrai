@@ -86,8 +86,9 @@ The other six are open for the reasons above.
 A type such as `Option<Int>` has too many values to list, even when the source uses only a few tags.
 When the writer needs a list and the type alone cannot give one, the experimental
 proposer collects distinct values from the same bounded sample. For a set or sequence it collects the
-elements. All occurrences of a type share a candidate domain. Empty domains and domains larger than
-`most` leave the request open.
+elements. Each field or tuple component has its own domain, shared across map keys. This prevents
+unrelated fields of the same type from exhausting the cap together. Empty domains and domains larger
+than `most` leave the request open.
 
 The writer tries these values only if the ordinary enumeration fails. It still has to prove that every
 admitted start fits the resulting shape and every kept successor stays in it. A missing case can prevent

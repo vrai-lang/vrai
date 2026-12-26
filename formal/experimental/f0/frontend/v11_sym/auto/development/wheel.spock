@@ -1,0 +1,12 @@
+struct State { reading: 0..=1000 }
+impl State {
+    action init() -> State { State { reading: 0 } }
+    action next(self) -> State { State { reading: self.reading % 7 + 1 } }
+    fn fits(self) -> Bool { self.reading <= 28 }
+    fn too_small(self) -> Bool { self.reading <= 2 }
+}
+model rotate {
+    init = State::init;
+    next = State::next;
+    invariants = [State::fits, State::too_small];
+}
