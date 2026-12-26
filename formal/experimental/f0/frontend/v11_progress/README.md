@@ -30,7 +30,10 @@ strong. `Ranked.of_changes` is the case where each step that changes the state l
 
 `Holds p f j` is `TemporalContext.Holds` for parts that nothing binds together, and `holds_iff` says they are the same.
 
-## `coffee_can`
+## Earlier hand proof for `coffee_can`
+
+The [automatic search](auto/README.md#beyond-the-temporal-search-limit) also proves these three requests.
+It reads the source independently of the proof below.
 
 `run.py` first lets `v11_sym/prove.py` prove the invariant and the step properties. `CoffeeCan.lean` adds:
 
@@ -75,7 +78,7 @@ The proposal is small, and an automatic proposer has to give nothing else:
 
     {"measures": [{"property": 0, "part": 0, "region": "State::f", "rank": "State::g", "helper": "State::h"}]}
 
-There is one measure for each part of a property that comes true later. `region` is a Boolean function of a state, `rank` an
+For a ranked proof there is one measure for each part of a property that comes true later. `region` is a Boolean function of a state, `rank` an
 integer one, and `helper` says which clause of the fairness helps there. A number in the place of a name is the same
 everywhere. `progresshint` (`ProgressHint.lean`, untrusted) finds the case analysis for it. The kernel then evaluates the
 source on states with unknown parts, and checks for any state of the invariant:
@@ -89,8 +92,10 @@ source on states with unknown parts, and checks for any state of the invariant:
 | `near` | each step from there is at the goal, or stays in the region and does not raise the rank |
 | `fall` | a step of the helpful clause is at the goal or lowers the rank |
 
-- `ProgressRule.lean`: `Helped.eventually` is the rule of `Ranked` with a clause that may depend on the state. `serves` gives a
-  fair behavior from every state of the invariant by taking the clauses in turn. It needs no rank. It is for weak clauses only.
+- `ProgressRule.lean`: `Helped.eventually` is the rule of `Ranked` with a clause that may depend on the state.
+- `ProgressSchedule.lean`: `serves` gives a fair behavior from every state of the invariant. It takes the first enabled
+  clause and moves it to the back of the queue. Whenever a clause is enabled but skipped, it moves closer to the front.
+  So a clause that is enabled infinitely often is taken infinitely often, enough for weak and strong fairness.
 - `ProgressSym.lean`: what the kernel evaluates, and `holds_of`, by which passing certificates give `Holds`.
 - `ProgressProve.lean`: `proved` gives `SafeT` for the source. The claim is that of `ProgressStatementV11`, unchanged.
 
@@ -129,10 +134,45 @@ must not pass for another rank, helper, clause, entry, property or fairness. `qu
 step from a start. The same steps with only the step property that they keep are proved. No claim passes with a list of step properties
 that is not the source's, and the certificate for the one that holds does not pass for the one that is broken.
 
+`just auto-controls` also checks mixed weak and strong fairness from source alone. The clock in
+[`mixed.spock`](auto/controls/mixed.spock) must eventually finish, including after every state where it is running.
+Spock reports 12,002 states. Fairness for the whole step instead lets the light blink forever. The kernel checks a
+counterexample for that change. Removing the tick from `next` while still requiring it to be fair leaves no fair
+continuation at the start, so the writer must refuse the proof. These are controls and earn no coverage.
+
+### Intermittent enablement
+
+The experimental automatic search can also prove progress when an opportunity comes and goes.
+After trying rank zero it tries each strong clause with each other fair clause in source order.
+For such a duty the proposal supplies a `windows` entry with the property, conjunct and two clause indices.
+The kernel still checks `answer` and `serve`. [ProgressWindowSym.lean](ProgressWindowSym.lean) checks
+the indices against the source, the strength of the first clause and three obligations on the invariant.
+
+| Check | Required before the goal |
+| --- | --- |
+| `ready` | At least one of the two actions has a path to a different state. |
+| `open` | Each change by the second action reaches the goal or enables the first action at one end of the step. |
+| `finish` | Each change by the first action reaches the goal. |
+
+If a fair run avoids the goal forever, the first action is never taken. Strong fairness would then disable
+it permanently from some point on. That leaves the second action continuously enabled. Even weak fairness
+forces it to run, contradicting `open`. [ProgressWindow.lean](ProgressWindow.lean) proves this from any point
+on a fair run, which suffices for both `eventually` and `leads_to`.
+
+In `just auto`, `tide_ferry::recurring_windows` now passes in three guesses. Its weak variant
+`windows_missed` still has a counterexample. These three-state cases already have finite results.
+The default historical cohort in `requests.tsv` is unchanged. `just auto-controls` exercises the same rule
+on [a printer reservation](auto/controls/windows.spock) with 12,004 states in Spock. Weakening fairness, keeping the printer busy,
+offering only an unchanged state, or allowing the strong action to bypass the reservation each has to
+give a checked fair counterexample. Two additional tests substitute the wrong action in the proof of
+`ready` or `finish`. The control models earn no coverage.
+
 What it does not do:
 
-- strong fairness, constraints and refinements. `proved` takes the last if `SafeR` is proved, but `check.py` has no route for them;
-- `eventually(always(p))`, `p ==> always(q)`, a rank with several levels, or one that needs the past;
+- a strong action that needs several intermittent opportunities to reach the goal. The window rule needs
+  one change to suffice, and the ranked rule needs the helper enabled until the rank falls or the goal holds;
+- constraints and refinements. `proved` takes the last if `SafeR` is proved, but `check.py` has no route for them;
+- `eventually(always(p))`, a rank with several levels, or one that needs the past;
 - fairness of an action with arguments or of a named list, which `answers` refuses.
 
 `requests.tsv` has the 84 of the 294 requests of `cli/corpus.tsv` that ask for a linear-time progress property:
@@ -159,6 +199,7 @@ On GitHub they are the suites `progress`, `progress_controls`, `progress_check` 
 
 - The CLI. It needs an entry for the claim in its dispatch, its audit and the review index, and the list of files that
   give the claim its meaning (`p1_progress.json`).
-- A search that finds more. [`auto/`](auto/README.md) finds ranks from the source alone for 1 of the 14 requests that it could win, and for one more after a repair that its failure showed.
+- A search that finds more. [`auto/`](auto/README.md#beyond-the-temporal-search-limit) records the requests above the finite
+  search limit, including those that stop before a rank is tried.
 - `CoffeeCan.lean` is for up to 3,000 beans, so that no sum overflows, and for the numbers that the loader gives the
   functions of this source today.

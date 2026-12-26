@@ -1,0 +1,79 @@
+// A reservation must be served, even if other jobs can reclaim the printer.
+const CAP: Int;
+
+struct Printer {
+    busy: Bool,
+    waiting: Bool,
+    jobs: 0..=CAP,
+}
+
+impl Printer {
+    action init() -> Printer {
+        Printer { busy: true, waiting: true, jobs: 0 }
+    }
+
+    action toggle(self) -> Printer {
+        Self { ..self, busy: !self.busy }
+    }
+
+    action reserve(self) -> Printer {
+        require !self.busy && self.waiting;
+        Self { ..self, waiting: false, busy: true }
+    }
+
+    action count(self) -> Printer {
+        Self { ..self, jobs: if self.jobs == CAP { 0 } else { self.jobs + 1 } }
+    }
+
+    action idle(self) -> Printer {
+        self
+    }
+
+    action work(self) -> Printer {
+        any { self.reserve(), self.count() }
+    }
+
+    action step(self) -> Printer {
+        any { self.toggle(), self.work() }
+    }
+
+    fn pending(self) -> Bool { self.waiting }
+    fn served(self) -> Bool { !self.waiting }
+
+    fn progress() -> Temporal {
+        eventually(Printer::served) && leads_to(Printer::pending, Printer::served)
+    }
+}
+
+model holds {
+    const CAP = 3000;
+    init = Printer::init;
+    next = Printer::step;
+    fairness = [strongly_fair(Printer::reserve), weakly_fair(Printer::toggle)];
+    properties = [Printer::progress];
+}
+
+// An opening can be missed every time.
+model weak {
+    ..holds;
+    const CAP = 2;
+    fairness = [weakly_fair(Printer::reserve), weakly_fair(Printer::toggle)];
+}
+
+// The second clause is enabled but never frees the printer.
+model stuck {
+    ..weak;
+    fairness = [strongly_fair(Printer::reserve), weakly_fair(Printer::count)];
+}
+
+// A path back to the very same state does not enable an action.
+model still {
+    ..weak;
+    fairness = [strongly_fair(Printer::reserve), weakly_fair(Printer::idle)];
+}
+
+// The strong action can run forever without serving the reservation.
+model bypass {
+    ..weak;
+    fairness = [strongly_fair(Printer::work), weakly_fair(Printer::toggle)];
+}
