@@ -791,7 +791,6 @@ class Auto(Synth):
         return found
 
     def propose(self) -> Proposal:
-        self.read()
         self.load()
         self.divide()
         self.trail.append(["ways", [words(x) for x in self.ways]])
@@ -1011,6 +1010,14 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
     _proposing.out = str(out) + os.sep
     try:
         auto = Auto(request, {**paths, "out": out}, policy)
+        auto.read()
+        if not prove_it and "keyReplay" in auto.asks:
+            # The command's request reader recognizes a deferred map proof.
+            # It needs no sample, conjectured predicates or writer options.
+            (out / "proposal.json").write_text(json.dumps({"keyReplay": auto.asks["keyReplay"]}))
+            receipt.update(outcome="proposed", scope="full", claim="safety",
+                           discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
+            return receipt
         proposal = auto.propose()
         (out / "proposal.json").write_text(json.dumps(asdict(proposal)))
         receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",

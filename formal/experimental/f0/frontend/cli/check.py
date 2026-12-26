@@ -19,7 +19,7 @@ import sys
 import tempfile
 import threading
 from time import monotonic, sleep
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.append(str(HERE.parents[1]))
@@ -63,12 +63,12 @@ GROUPS = (
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
-                   "SymEdge SymRefine SymRead SymAudit SymHint"),
+                   "SymEdge SymRefine SymRead SymAudit SymHint SymKeys KeyReplay KeyCycles"),
     ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ("../v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
-    (".", "Report SymReport Select Release"),
+    (".", "Report SymReport KeyRequest KeyEvidence Select Release"),
 )
 # Only these claims can occur in a receipt. Wrappers are never standalone claims.
 STATEMENTS = HERE.parent / "statement_v11"
@@ -357,7 +357,7 @@ def library(lean: Path) -> Path:
 # The programs that propose symbolic certificates, by the module that each has its `main` from.
 # The ordinary proposer uses these four. History induction has its own writer.
 DISCOVERY = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain"),
-             "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("Request", "F0.V11.Sym.Make.Request.main")}
+             "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("KeyRequest", "F0.V11.Sym.Make.KeyRequest.main")}
 WRITERS = DISCOVERY | {"pasthint": ("V11PastPropose", "F0.V11.PastInduct.Propose.run")}
 
 
@@ -462,6 +462,7 @@ class Fixture(NamedTuple):
     settings: tuple[str, ...] = ()
     # What comes before them. A proposal brings all of its own.
     base: tuple[str, ...] = SETTINGS
+    key_replay: int | Literal["cycle"] | None = None
 
 
 class Proposed(NamedTuple):
@@ -480,6 +481,15 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
     another writer makes a second certificate from that one."""
     graph, model = json.loads(inputs["graph.json"]), inputs["model"].decode()
     plan = json.loads((job / "plan.json").read_bytes())
+    if fixture is not None and fixture.key_replay is not None:
+        if (not proposing(inputs) or inputs["hint.json"] != b"null" or plan["constrained"]
+                or plan["steps"] != (fixture.key_replay == "cycle")
+                or plan["maps"] or plan["past"] or plan["ranking"] or plan["composed"]):
+            raise Refusal("key proof for wrong statement")
+        evidence = dict(request=inputs["request"].decode(), proof=fixture.key_replay)
+        inputs["key.json"] = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode()
+        (job / "key.json").write_bytes(inputs["key.json"])
+        return
     if plan["past"]:
         written(lean, lib, job, "pasthint", ["graph.json", model, "sym.json", *SETTINGS],
                 {"graph.json": inputs["graph.json"]}, "sym.json")
@@ -1342,7 +1352,7 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     whole = "def context : Context := contextOf%\n"
     if subject.count(whole) != 1:
         raise Refusal("subject template")
-    if plan["steps"]:
+    if plan["steps"] and "key.json" not in inputs:
         subject = subject.replace(whole, whole + STEPPED + (MAPPED if plan["maps"] else "") +
                                   (BEHAVING if plan["behavior"] else "") +
                                   (JUDGING if plan["temporal"] or plan["past"] or plan["branching"] or plan["chances"]
@@ -1355,7 +1365,18 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
                                   (ENTIRE if plan["safe"] and (plan["fair"] or plan["behavior"]) else ""))
     if plan["route"] != "whole":
         opened, workers = "", SMALL
-        if plan["route"] == "symbolic":
+        if plan["route"] == "symbolic" and "key.json" in inputs:
+            subject = "import KeyCycles\n" + subject.replace(whole, "")
+            evidence = json.loads(inputs["key.json"])["proof"]
+            if evidence == "cycle":
+                proof = "F0.V11.Sym.Cycles.automatic_safe (g := subject) (model := model) (scope := scope) kernel_rfl%"
+            elif type(evidence) is int and evidence >= 0:
+                proof = f"F0.V11.Sym.Keys.source_safe (g := subject) (model := model) (cert := ⟨{evidence}⟩) kernel_rfl%"
+            else:
+                raise Refusal("invalid key evidence")
+            modules = {"Subject": (set(), ""), "Verify": ({"Subject"}, claimed(plan, ".safe", proof))}
+            workers = HEAVY
+        elif plan["route"] == "symbolic":
             cert = json.loads((job / "sym.json").read_bytes())
             rank = json.loads((job / "rank.json").read_bytes()) if plan["ranking"] else None
             modules = symbolic(plan, cert, rank)
@@ -1692,6 +1713,13 @@ def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Propos
                 return (None, receipt["outcome"],
                         f"{receipt.get('kind', '-')}: {receipt.get('detail', '-')}"[:600], cost)
             found = json.loads((job / "proposal/proposal.json").read_bytes())
+            if "keyReplay" in found:
+                proof = found["keyReplay"]
+                if len(found) != 1 or not (proof == "cycle" or type(proof) is int and proof >= 0):
+                    raise Refusal("invalid key proposal")
+                fixture = Fixture(request["graph"], request["model"], key_replay=proof)
+                covers = dict(steps=proof == "cycle", requests=False, ranking=None)
+                return Proposed(fixture, covers, cost, begun), "proposed", "-", cost
             # The plan of the job says where the steps and the requests are.
             options = tuple(x for x in found["options"] if not x.startswith(("edges=", "maps=")))
             covers = dict(steps="step_properties" in found["covers"], requests="refines" in found["covers"],
@@ -1834,7 +1862,7 @@ def ended(job: Path, reason: str) -> str:
     """The reason of a job that has a symbolic certificate and no proof from it says so. That also keeps `check` from
     asking again: there is one attempt by induction and no more."""
     lost = UNPROVED.fullmatch(reason) or reason in ("resource timeout", "resource limit", OVERSPENT, PROPOSAL_OVERSPENT)
-    return f"no symbolic proof: {reason}" if (job / "sym.json").exists() and lost else reason
+    return f"no symbolic proof: {reason}" if lost and any((job / name).exists() for name in ("sym.json", "key.json")) else reason
 
 
 def logged(line: Callable[[], dict]) -> None:
