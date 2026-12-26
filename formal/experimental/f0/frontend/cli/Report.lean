@@ -13,6 +13,7 @@ import OrbitStatementV11
 import RankingStatementV11
 import OmissionStatementV11
 import InductiveStatementV11
+import HiddenStatementV11
 import V11LinkImportsQuote
 import V11BehaviorQuote
 import V11OrbitQuote
@@ -540,6 +541,7 @@ structure Packet where
   ranking : Option Ranks := none
   omissions : Option (List OmissionStatementV11.Omission) := none
   inductive_ : Option F0.V11.Listing := none
+  hidden : Option F0.V11.Listing := none
   failure : Option Fault
   states : Nat
   deriving ToJson
@@ -547,7 +549,7 @@ structure Packet where
 /-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
 def Packet.parts : Packet → List Part
   | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, branching, chances,
-      confined, fair, imports, behavior, symmetry, ranking, _omissions, _inductive, _failure, _states⟩ =>
+      confined, fair, imports, behavior, symmetry, ranking, _omissions, _inductive, _hidden, _failure, _states⟩ =>
     ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.past,past.isSome),
       (.branching,branching.isSome), (.chances,chances.isSome), (.confined,confined.isSome), (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
       (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
@@ -845,10 +847,18 @@ private def placed {α} (what : String) : Option α → IO α
   | some x => return x
   | none => throw (IO.userError s!"{what} has no place in the source")
 
+/-- A role declaration on the same source graph. A rewritten graph needs its own placement. -/
+def hiddenRoles (scope : Scope) : IO (Option F0.V11.Listing) := do
+  unless scope.omitted.any (·.1 == "hidden") do return none
+  let .ordinary ← form | return none
+  return HiddenStatementV11.listing (← source) (← model)
+
 /-- The same scope with everything at its place in the source, as `ComposeStatementV11.Placed` has it. -/
 def settled (s : Scope) : IO Scope := do
   if let some (_, listed) ← expanded then
     return { s with omitted := ← placed "inductive" (InductiveStatementV11.remaining listed s.omitted) }
+  if let some roles ← hiddenRoles s then
+    return { s with omitted := ← placed "hidden" (HiddenStatementV11.remaining roles s.omitted) }
   let some n ← composed | return s
   return ⟨← placed "an omitted setting" (s.omitted.mapM (ComposeStatementV11.omissionAt n)),
     ← placed "a constraint" (s.constraints.mapM n.setting),
@@ -870,6 +880,8 @@ def sourced (p : Packet) : IO Packet := do
   let p := { p with omissions := if dropped.isEmpty then none else some dropped }
   if let some (_, listed) ← expanded then
     return { p with inductive_ := some listed, scope := ← settled p.scope }
+  if let some roles ← hiddenRoles p.scope then
+    return { p with hidden := some roles, scope := ← settled p.scope }
   let some n ← composed | return p
   let refinements ← p.refinements.mapM (·.mapM fun e => return { e with at_ := ← placed "a request" (n.request e.at_) })
   let failure ← match p.failure with
@@ -1653,6 +1665,9 @@ elab "standings%" : term => do
 private def scopeExpr : List Setting → Expr
   | [] => mkConst ``SourceDraft.Scope.Full
   | x :: xs => mkApp2 (mkConst ``SourceDraft.Scope.Projected) (toExpr x) (toExpr xs)
+elab "hiddenRoles%" : term => do
+  let some roles ← hiddenRoles (← claimed) | throwError "no hidden roles"
+  return toExpr roles
 elab "scope%" : term => return scopeExpr (← claimed).omitted
 /-- The scope and the constraints at their places in the source. -/
 elab "sourceScope%" : term => return scopeExpr (← settled (← claimed)).omitted

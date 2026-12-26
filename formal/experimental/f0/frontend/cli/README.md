@@ -54,6 +54,14 @@ wherever the state check requires them. Whether those predicates by themselves
 suffice for induction is a separate question. If the checker cannot establish
 the expansion, the setting stays omitted or the check stops.
 
+The experimental [hidden action claim](../statement_v11/HiddenStatementV11.lean)
+checks which actions the model declares unlogged. The result lists their
+position and names under `hidden`. Every call through `next` remains in the
+checked model, even when the action is hidden. This is an ordinary check.
+When the inductive check expands the graph, hidden actions stay omitted.
+The check cannot establish whether a given system log matches a run. A role list
+that cannot be checked stays omitted or the check stops.
+
 If the claim covers the model's `step_properties`, the result has their position and names under that
 key, and `omitted` does not list them. The names can be empty. If the result is `refuted` by a state,
 nothing is said about whether the properties hold. If Lean cannot judge one of them, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the

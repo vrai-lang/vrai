@@ -474,6 +474,15 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
     for ax in ← collectAxioms `Job.checkedInductive do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
     audit ``InductiveStatementV11.claim [``InductiveStatementV11.expand, ``InductiveStatementV11.remaining] []
+  if packet.hidden.isSome then
+    let some (.thmInfo info) := (← getEnv).find? `Job.hidden | throwError "no hidden roles"
+    let expected := if around.isSome then ``OmissionStatementV11.Claim else statement.claim
+    unless info.type.getAppFn.constName? == some ``HiddenStatementV11.Claim &&
+        info.type.getAppArgs.back?.bind (·.getAppFn.constName?) == some expected &&
+        info.value.getUsedConstants.contains (around.getD root) do throwError "swapped hidden claim"
+    for ax in ← collectAxioms `Job.hidden do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
+    audit ``HiddenStatementV11.claim [``HiddenStatementV11.listing, ``HiddenStatementV11.remaining] []
   audit root (roots statement ++ [``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
     (match evidence with | .symbolic => closures | _ => [])
   IO.FS.writeFile "audited.json" actual
@@ -495,6 +504,14 @@ elab "rebind% " job:ident : command => do
           inductiveListing% sourceScope% (fun g s => claimFor% g s) :=
         InductiveStatementV11.claim (read := inputGraph% "graph.json") (inner := scope%)
           kernel_rfl% kernel_rfl% $inner))
+  else
+    unless (← Report.form) matches .assumptions _ do
+      if (← Report.hiddenRoles (← Report.claimed)).isSome then
+        let name := mkIdent `Job.hidden
+        Command.elabCommand (← `(command|
+          theorem $name:ident : HiddenStatementV11.Claim (inputGraph% "graph.json") modelName%
+              hiddenRoles% sourceScope% scope% claim% :=
+            HiddenStatementV11.claim kernel_rfl% kernel_rfl% $inner))
   release job.getId (if inner.getId == job.getId then none else some inner.getId)
 
 end Release

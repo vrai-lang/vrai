@@ -150,6 +150,8 @@ def index(found: dict[str, dict[str, object]]) -> dict[str, object]:
                             "Only `expect = ok`, `deadlock` and `empty_init`. It says nothing of what a test run finds."),
         "inductive": wrapper("InductiveStatementV11", "p1_inductive.json", "cli/exercises/inductive.py",
                              "Checks state predicates. It does not say that the supplied list alone is inductive."),
+        "hidden": wrapper("HiddenStatementV11", "p1_hidden.json", "cli/exercises/hidden.py",
+                          "An ordinary check includes all hidden actions. No log is checked."),
         "routes": found["routes"], "outcomes": found["outcomes"], "excluded": found["excluded"],
     }
 

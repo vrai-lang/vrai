@@ -35,7 +35,8 @@ LISTS = {"SourceStatementV11": "p1.json", "StepStatementV11": "p1_step.json",
          "PastStatementV11": "p1_past.json", "BranchStatementV11": "p1_branch.json",
          "ProbStatementV11": "p1_prob.json",
          "ConfinedStatementV11": "p1_confined.json", "OmissionStatementV11": "p1_omission.json",
-         "InductiveStatementV11": "p1_inductive.json"}
+         "InductiveStatementV11": "p1_inductive.json",
+         "HiddenStatementV11": "p1_hidden.json"}
 STATEMENTS = Path(__file__).resolve().parent.parent / "statement_v11"
 
 

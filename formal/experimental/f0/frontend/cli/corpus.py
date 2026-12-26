@@ -125,6 +125,9 @@ PARTS = {
     "inductive": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
     and count(v["position"]) and isinstance(v["names"], list) and bool(v["names"])
     and all(isinstance(name, str) and name for name in v["names"]),
+    "hidden": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
+    and count(v["position"]) and isinstance(v["names"], list) and bool(v["names"])
+    and all(isinstance(name, str) and name for name in v["names"]) and len(set(v["names"])) == len(v["names"]),
     "step_properties": lambda v: isinstance(v, dict) and set(v) == {"position", "names"}
     and count(v["position"]) and isinstance(v["names"], list),
     "refinements": lambda v: isinstance(v, list) and bool(v),
@@ -178,6 +181,10 @@ def parts(result: dict) -> None:
         assert not ({"imports", "handlers", "generics"} & present), result
         assert all(name != "inductive" for name, _ in result.get("scope", {}).get("omitted", [])), result
         others = [*others, "inductive"]
+    if "hidden" in present:
+        assert not ({"imports", "handlers", "generics"} & present), result
+        assert all(name != "hidden" for name, _ in result.get("scope", {}).get("omitted", [])), result
+        others = [*others, "hidden"]
     assert present <= {*others, *(part for group in groups for part in group)}, ("a part that it cannot have", result)
     assert all(PARTS[name](result[name]) for name in present), ("a part that says nothing", result)
     for name in present & {"temporal", "past", "branching", "chances", "confined", "fair", "behavior"}:
@@ -552,10 +559,10 @@ def widened(want: dict, result: dict) -> dict:
     `refines`, decides properties or proves a ranking, which its proofs omit. What is covered is then no omission, and a
     step, a request or a property may fail although every state is safe. Nothing else changes."""
     steps = result.get("step_properties")
-    if steps is None and not {"inductive", "refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
+    if steps is None and not {"inductive", "hidden", "refinements", "temporal", "past", "branching", "chances", "confined", "behavior", "symmetry",
                               "ranking"} & result.keys():
         return want
-    for key in ("inductive", "step_properties"):
+    for key in ("inductive", "hidden", "step_properties"):
         if key not in result:
             continue
         setting = [key, result[key]["position"]]

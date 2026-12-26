@@ -19,8 +19,7 @@ enum Engine {
     Finite,
 }
 
-/// A list of predicates (`step_properties` or `inductive`) as the source has it: its position in the model, and the functions that
-/// it lists.
+/// The position and names of step properties, inductive predicates or hidden actions.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Steps {
@@ -514,11 +513,13 @@ struct Attested {
     omissions: Option<Vec<Omission>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inductive: Option<Steps>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hidden: Option<Steps>,
 }
 
 impl Attested {
-    const FIELDS: [&str; 6] =
-        ["receipt", "imports", "symmetry", "ranking", "omissions", "inductive"];
+    const FIELDS: [&str; 7] =
+        ["receipt", "imports", "symmetry", "ranking", "omissions", "inductive", "hidden"];
 
     fn is_empty(&self) -> bool {
         self.receipt.is_none()
@@ -527,6 +528,7 @@ impl Attested {
             && self.ranking.is_none()
             && self.omissions.is_none()
             && self.inductive.is_none()
+            && self.hidden.is_none()
     }
 }
 
@@ -726,7 +728,7 @@ impl Reply {
 
     /// Every part that this conclusion has. Both patterns are complete, so a new field has to be placed here.
     fn parts(&self) -> Vec<Part> {
-        let Attested { receipt: _, imports, symmetry, ranking, omissions: _, inductive: _ } =
+        let Attested { receipt: _, imports, symmetry, ranking, omissions: _, inductive: _, hidden: _ } =
             &self.attested;
         let mut there = vec![
             (Part::Imports, imports.is_some()),
@@ -1840,6 +1842,7 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         // A claim about assumptions lists every setting that it drops as omitted, and gives no reasons.
         anyhow::ensure!(reply.attested.omissions.is_none(), "omission drift");
         anyhow::ensure!(reply.attested.inductive.is_none(), "inductive scope drift");
+        anyhow::ensure!(reply.attested.hidden.is_none(), "hidden scope drift");
         reply.attests()?;
         return Ok(reply);
     }
@@ -2017,6 +2020,19 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
         }
     };
     anyhow::ensure!(covered, "inductive scope drift");
+    // The declaration selects unlogged actions. It never prunes the state search.
+    let accounted = match &attested.hidden {
+        None => m.hidden.is_empty() || left("hidden"),
+        Some(roles) => {
+            !left("hidden")
+                && !roles.names.is_empty()
+                && roles.names.len() == m.hidden.len()
+                && roles.names.iter().zip(&m.hidden).all(|(name, id)| {
+                    model.program.actions.get(id.index()).is_some_and(|a| name == last(&a.name))
+                })
+        }
+    };
+    anyhow::ensure!(accounted, "hidden scope drift");
     let judged = claimed.temporal.is_some()
         || claimed.past.is_some()
         || claimed.branching.is_some()
@@ -5178,6 +5194,18 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             assert!(complete(&proof.result, &proof.attested, &stock).is_err());
         }
         assert_eq!(incomplete(&bare, &stock).as_deref(), Some("inductive scope drift"));
+    }
+
+    #[test]
+    fn full_state_check_accounts_for_the_hidden_action() {
+        let sensor = at("spock/examples/sensor_trace", "hidden_samples");
+        let bare = attested("verified-full", &[], "SourceStatementV11.Claim");
+        assert_eq!(incomplete(&bare, &sensor).as_deref(), Some("hidden scope drift"));
+        let mut proof = reply(&bare);
+        for (name, accepted) in [("sample", true), ("publish", false), ("next", false)] {
+            proof.attested.hidden = Some(Steps { position: 3, names: vec![name.into()] });
+            assert_eq!(complete(&proof.result, &proof.attested, &sensor).is_ok(), accepted);
+        }
     }
 
     #[test]
