@@ -126,6 +126,19 @@ try that too. The rule applies to a press that loads only one ink at a time, or 
 Try the laws alone first. The writer must prove all the original assertions from them, as well as
 induction and the other obligations. If that fails, resume with the declared predicates in the remaining budget.
 
+## Ranges that move at the midpoint
+
+For a pair of fields averaged in the source, try both orders. A candidate interval must initially span
+a sequence in the sampled starts, using zero-based or one-based indexing. The endpoints must stay
+within the sequence, allowing an empty interval. The writer can then use its quotient rule for the
+middle without listing all possible endpoint values. This also works for readings taken halfway to the
+end of an unsorted strip.
+
+Look for ordering, a pivot separating the part before the interval from the part after it, and a cursor
+that is either just before the first position or points to an occurrence of the pivot. A control value
+can require that the interval is empty or that the cursor is set. As for phases, the writer tries these
+laws independently and must derive the original assertions.
+
 ## When a candidate is used
 
 Many candidates are true and most of them are of no use, but each costs the writer time in every branch. So the ordinary search starts with

@@ -15,7 +15,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
 from bounds import families, names  # noqa: E402
-from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Seen  # noqa: E402
+from guards import midpoints  # noqa: E402
+from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Literal, Seen  # noqa: E402
 from syntax import Node, Written  # noqa: E402
 
 WIDE = 6  # terms of one equation
@@ -272,4 +273,85 @@ def phases(w: Written, states: list[Any], most_terms: int, most: int) -> list[tu
     return []
 
 
-__all__ = ["Seen", "Term", "hull", "laws", "number", "phases", "terms"]
+def windows(w: Written, graph: Node, states: list[Any], starts: int, room: int, greatest: int) -> list[tuple[str, Node]]:
+    """A range whose midpoint is read and whose initial extent is a sequence. Look for the ordering of the
+    sequence and for a pivot separating the parts which have been left behind."""
+    s = w.syntax
+    fields = {o.path[0][1]: i for i, o in enumerate(w.observations) if len(o.path) == 1 and o.path[0][0] == "field"
+              and o.type[0] in (INT, NAT, RANGE)}
+    for x, y in dict.fromkeys(midpoints(graph, w.owner)):
+        if x not in fields or y not in fields:
+            continue
+        lo, hi = fields[x], fields[y]
+        looks = [w.look(v) for v in states]
+        base = looks[0][lo]
+        if base not in (0, 1) or any(v[lo] != base for v in looks[:starts]):
+            continue
+        for j, o in enumerate(getattr(w, "sized", [])):
+            if o.type[0] != SEQ or o.type[1][0] != INT or any(k == "at" for k, _, _ in o.path):
+                continue
+            rows = [(w.at(v, o)[1:], r) for v, r in zip(states, looks, strict=True)]
+            if any(r[hi] != len(q) + base - 1 for q, r in rows[:starts]):
+                continue
+            if any(not (base <= r[lo] <= r[hi] + 1 <= len(q) + base and len(q) <= room) for q, r in rows):
+                continue
+
+            def scalar(i: int) -> Node:
+                return w.seen(w.observations[i], {})
+
+            def length(d: int) -> Node:
+                size = s.size(w.seen(o, {}))
+                return s.two("Add", size, s.integer(d)) if d else size
+
+            def at(index: Node) -> Node:
+                return s.index(w.seen(o, {}), s.two("Sub", index, s.integer(base)) if base else index)
+
+            def each(body: Node, start: int = base) -> Node:
+                in_range = s.two("Lt", s.name("i"), length(base))
+                return s.all([s.binder("i", {"In": s.range(start, room + base - 1)})], s.two("Implies", in_range, body))
+
+            # Give both the relative and the static bounds. The evaluator needs the latter when a
+            # quantifier or sequence index uses a symbolic integer before the length is known.
+            rules = [s.two("Ge", scalar(lo), s.integer(base)), s.two("Le", scalar(lo), length(base)),
+                     s.two("Ge", scalar(hi), s.integer(base - 1)), s.two("Le", scalar(hi), length(base - 1)),
+                     s.two("Le", scalar(lo), s.integer(room + base)), s.two("Le", scalar(hi), s.integer(room + base - 1)),
+                     s.two("Le", scalar(lo), s.two("Add", scalar(hi), s.integer(1)))]
+            if all(q for q, _ in rows):
+                rules.append(s.two("Gt", length(0), s.integer(0)))
+            if all(list(q) == sorted(q) for q, _ in rows):
+                rules.append(each(s.two("Le", at(s.two("Sub", s.name("i"), s.integer(1))), at(s.name("i"))), base + 1))
+
+            # Look for a pivot separating the discarded prefix and suffix.
+            for pivot in fields.values():
+                if pivot in (lo, hi) or not all(1 <= r[pivot] <= greatest for _, r in rows):
+                    continue
+                if not all(all((i >= r[lo] or v < r[pivot]) and (i <= r[hi] or v > r[pivot]) for i, v in enumerate(q, base)) for q, r in rows):
+                    continue
+                rules.extend([s.two("Ge", scalar(pivot), s.integer(1)), s.two("Le", scalar(pivot), s.integer(greatest))])
+                for edge, op in ((lo, "Lt"), (hi, "Gt")):
+                    rules.append(each(s.two("Implies", s.two(op, s.name("i"), scalar(edge)), s.two(op, at(s.name("i")), scalar(pivot)))))
+
+                # A cursor can be one before the first index or point to an occurrence of that pivot.
+                # Some control values require an empty interval or a populated cursor.
+                for cursor in fields.values():
+                    if cursor in (lo, hi, pivot) or not any(r[cursor] >= base for _, r in rows):
+                        continue
+                    if not all(r[cursor] == base - 1 or base <= r[cursor] < len(q) + base and q[r[cursor] - base] == r[pivot] for q, r in rows):
+                        continue
+                    rules.extend([s.two("Ge", scalar(cursor), s.integer(base - 1)), s.two("Le", scalar(cursor), length(base - 1)),
+                                  s.two("Le", scalar(cursor), s.integer(room + base - 1)),
+                                  s.two("Implies", s.two("Ge", scalar(cursor), s.integer(base)), s.two("Eq", at(scalar(cursor)), scalar(pivot)))])
+                    for i, obs in enumerate(w.observations):
+                        if obs.type[0] not in (BOOL, DATA) or len(obs.path) != 1 or obs.member is not None or w.numbered(obs.type):
+                            continue
+                        for value in w.values(obs.type) or []:
+                            here = [r for _, r in rows if r[i] == value]
+                            if here and all(r[lo] > r[hi] or r[cursor] >= base for r in here):
+                                cond = w.holds(Literal(obs, frozenset([value])), {})
+                                rules.append(s.two("Implies", cond, s.two("Or", s.two("Gt", scalar(lo), scalar(hi)),
+                                                                           s.two("Ge", scalar(cursor), s.integer(base)))))
+            return [(f"window {j} {lo} {hi} {i}", e) for i, e in enumerate(rules)]
+    return []
+
+
+__all__ = ["Seen", "Term", "hull", "laws", "number", "phases", "terms", "windows"]
