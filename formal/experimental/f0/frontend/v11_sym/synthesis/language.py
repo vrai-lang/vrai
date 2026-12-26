@@ -178,6 +178,8 @@ class Language:
                 if v is None:
                     raise Unsupported("a map key observed at the start is missing")
                 t = self.typed(t[2])
+            elif kind == "payload_keys":
+                return frozen([e["a"][0] for e in v if e["a"][0]["k"] not in x])
             elif kind == "count":
                 # A missing constructor contributes zero. No lookup of a missing key.
                 return next((e["a"][1] for e in v if e["a"][0]["k"] == x), 0)
@@ -239,6 +241,9 @@ class Language:
         for kind, x, t in o.path:
             if kind == "payload":
                 said = f"match {said} {{ {self.constructor(t, x)}(items) => items, _ => {{}} }}"
+            elif kind == "payload_keys":
+                plain = ", ".join(self.constructor(t, tag) for tag in x)
+                said = f"({said}.keys() - {{{plain}}})"
             elif kind == "count":
                 key = self.constructor(t, x)
                 said = f"(if {said}.contains_key({key}) {{ {said}[{key}] }} else {{ 0 }})"

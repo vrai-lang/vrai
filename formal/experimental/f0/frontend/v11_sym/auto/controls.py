@@ -49,6 +49,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "parcels::counted": ("safe", "full"), "parcels::lost": ("violation", "-"),
         "sorting::working": ("safe", "full"), "sorting::broken": ("violation", "-"),
         "sorting::divided": ("safe", "full"),
+        "sorting::handoff": ("safe", "full"), "sorting::copied": ("violation", "-"),
         "crates::checked": ("safe", "full"), "crates::short": ("violation", "-"), "crates::closing": ("safe", "full"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
@@ -182,6 +183,9 @@ def invariance(b: Bench) -> None:
     floor = b.proposed("floor", b.request("floor", {"sorting": sorting}, "divided"))
     other = b.proposed("hall", b.request("hall", {"places": alt}, "divided"))
     need(floor == other, "renaming preserves the distinct key domains at each position")
+    handoff = b.proposed("handoff", b.request("handoff", {"sorting": sorting}, "handoff"))
+    other = b.proposed("transfer", b.request("transfer", {"places": alt}, "handoff"))
+    need(handoff == other, "renaming preserves the total number of keys with payloads")
 
     crates = source("crates")
     alt = renamed(crates, {"Size": "Grade", "Small": "Low", "Large": "High", "stacks": "heaps", "checked": "tested"})

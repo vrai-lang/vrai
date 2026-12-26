@@ -79,3 +79,44 @@ model divided {
     next = Floor::next;
     invariants = [Floor::separate];
 }
+
+// One batch moves between the sorters. Each can take deliveries independently.
+impl Floor {
+    action start() -> Floor {
+        let empty: Map<Label, Int> = {};
+        Floor { bins: {0 -> {Bay(0) -> 1}, 1 -> empty}, ok: true }
+    }
+
+    action exchange(self) -> Floor {
+        any s: Sorter {
+            let other = 1 - s;
+            any {
+                {
+                    require self.bins[s].contains_key(Bay(s));
+                    let empty: Map<Label, Int> = {};
+                    Self { ..self, bins: self.bins.update(s, empty).update(other, {Bay(other) -> 1}) }
+                },
+                Self { ..self, bins: self.bins.update(s, self.bins[s].update(Incoming, 1)) },
+                Self { ..self, ok: !(self.bins[s].contains_key(Bay(s)) && self.bins[other].contains_key(Bay(other))) },
+            }
+        }
+    }
+
+    action duplicate(self) -> Floor {
+        any {
+            self.exchange(),
+            Self { ..self, bins: self.bins.update(1, {Bay(1) -> 1}) },
+        }
+    }
+}
+
+model handoff {
+    init = Floor::start;
+    next = Floor::exchange;
+    invariants = [Floor::separate];
+}
+
+model copied {
+    ..handoff;
+    next = Floor::duplicate;
+}

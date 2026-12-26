@@ -191,6 +191,12 @@ the sorter uses numbered bays, leaving bay zero free. Sending a batch there in
 may be constant at one position even though it varies across the map. In
 `sorting::divided` the two sorters always use separate bays.
 
+The proposer can also count keys with arguments without listing all possible
+arguments. It takes the size of the key set after removing the constructors
+without arguments. In `sorting::handoff` one numbered batch moves between
+sorters while deliveries come and go. In `sorting::copied` a second batch
+breaks the check.
+
 In `badges::staffed` the inferred rule excludes revoked badges at all staffed desks.
 Removing entries in `badges::closing` changes the map's shape and leaves the request
 open. Issuing a revoked badge in `badges::revoked` leads to a failed inspection.

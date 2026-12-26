@@ -270,10 +270,16 @@ class Written(Language):
             # arguments still names a single key, even in a sum with infinite keys.
             key = self.typed(t[1])
             if t[2][0] == INT and key[0] == DATA and self.decls[key[1]]["kind"] == "variant":
-                tags = [i for i, args in enumerate(self.decls[key[1]]["args"]) if not args]
+                variants = self.decls[key[1]]["args"]
+                tags = tuple(i for i, args in enumerate(variants) if not args)
                 if tags and len(tags) <= CAP:
+                    before = len(self.observations)
                     for tag in tags:
                         self.offer(Seen((*path, ("count", tag, key)), None, None, (INT,)))
+                    # Count the remaining keys together without naming their payloads.
+                    if len(tags) < len(variants) and len(self.observations) == before + len(tags):
+                        keys = Seen((*path, ("payload_keys", tags, key)), None, None, (SET, key))
+                        self.sized = [*getattr(self, "sized", []), keys]
                     return
             # A map is represented by its list of (key, value) entries. Observe membership so that
             # a missing key, including one reached by renaming, never requires a lookup in the sample.
@@ -390,6 +396,9 @@ class Written(Language):
             if kind == "payload":
                 e = s.payload(e, self.constructor(t, x), self.items)
                 continue
+            if kind == "payload_keys":
+                keys = s.expr({"Method": {"receiver": e, "method": s.ident("keys"), "args": []}})
+                return s.two("Sub", keys, s.set([s.name(self.constructor(t, tag)) for tag in x]))
             if kind == "count":
                 key = s.name(self.constructor(t, x))
                 present = s.expr({"Method": {"receiver": e, "method": s.ident("contains_key"),
