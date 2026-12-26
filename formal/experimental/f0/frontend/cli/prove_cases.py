@@ -67,6 +67,26 @@ def main(binary: Path) -> None:
     assert "State::step_monotone" not in inherited["checked"]
     assert inherited["fixed"]["ORACLE_KIND"] == "0"
     prove(SPECS / "two_phase.spock", "three_rms", "RM", exit_code=15)
+    tickets = Path(__file__).with_name("variant_payload.spock")
+    carried = prove(tickets, "two", "User")
+    assert carried["scope"] == "every" and carried["method"] == "symbolic-preservation", carried
+    assert set(carried["checked"]) == {"fault freedom", "deadlock freedom", "State::valid"}, carried
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "tickets.spock"
+        # Held(a) and Held(b) have the same tag but different payloads when a != b.
+        for old, new, failure in (
+            ("{ self.ready }", "{ all a: User, b: User { self.tickets[a] != Held(a) || self.tickets[a] == Held(b) } }", "invariant"),
+            ("paid: true", "paid: 1 / (if self.ready { 0 } else { 1 }) == 0", "error"),
+        ):
+            source.write_text(tickets.read_text().replace(old, new))
+            check = subprocess.run([binary, "check", source, "--model", "two", "--json", "--no-cache"],
+                                   capture_output=True, text=True, timeout=60)
+            outcome = json.loads(check.stdout)["outcome"]
+            assert check.returncode != 0 and outcome["kind"] == failure, outcome
+            if failure == "error":
+                assert "division by zero" in outcome["message"], outcome
+            failed = prove(source, "two", "User", exit_code=15)
+            assert failed["scope"] == "every" and not failed["checked"], failed
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "other.spock"
         handshake = (SPECS / "asynch_interface.spock").read_text()

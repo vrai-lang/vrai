@@ -219,7 +219,7 @@ partial def kdOf : Sh → MetaM Kd
   | .table s => return .map (← kdOf s)
   | .data rows => do
     if rows.all (·.isEmpty) then return .enum rows.length
-    let [row] := rows | throwError "the state holds a type with arguments, which has no kind here"
+    let [row] := rows | return .variant
     return .struct (← row.mapM kdOf)
   | .set _ => throwError "the state holds a set, which has no kind here"
 

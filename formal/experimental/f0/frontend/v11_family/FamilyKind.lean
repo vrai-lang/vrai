@@ -4,7 +4,7 @@ import FamilyWindow
 # Kinds: what an expression can be, for any number of atoms
 
 For a proof with `N` as a variable, nothing is listed. Every expression has a kind instead: a Boolean, one of so many constructors
-without arguments, an atom, a map from all atoms, or a record of those. `kd` finds the kind of an expression from its text, and
+without arguments, an atom, a map from all atoms, a record, or a variant with opaque fields. `kd` finds the kind of an expression from its text, and
 refuses all that has none. An expression with a kind has a value of that kind for every `N`. It has no fault and no gap
 (`kd_sound`).
 
@@ -25,6 +25,8 @@ inductive Kd where
   | name
   | map (k : Kd)
   | struct (ks : List Kd)
+  /-- Any constructor. No assumption about the tag, arity or field values. -/
+  | variant
 
 mutual
 def Is (N : Nat) : Kd → V → Prop
@@ -33,6 +35,7 @@ def Is (N : Nat) : Kd → V → Prop
   | .name, v => ∃ i, i < N ∧ v = atomV i
   | .map k, v => ∃ g, v = .list (tab N g) ∧ ∀ i, i < N → Is N k (g i)
   | .struct ks, v => ∃ vs, v = .con 0 vs ∧ IsAll N ks vs
+  | .variant, v => ∃ t vs, v = .con t vs
 def IsAll (N : Nat) : List Kd → List V → Prop
   | [], vs => vs = []
   | k :: ks, vs => ∃ v ws, vs = v :: ws ∧ Is N k v ∧ IsAll N ks ws
@@ -46,6 +49,9 @@ def Kd.join : Kd → Kd → Option Kd
   | .name, .name => some .name
   | .map a, .map b => (a.join b).map .map
   | .struct a, .struct b => (Kd.joins a b).map .struct
+  | .variant, .variant | .variant, .enum _ | .variant, .struct _
+  | .enum _, .variant | .struct _, .variant
+  | .enum _, .struct _ | .struct _, .enum _ => some .variant
   | _, _ => none
 def Kd.joins : List Kd → List Kd → Option (List Kd)
   | [], [] => some []
@@ -62,6 +68,7 @@ def Kd.le : Kd → Kd → Bool
   | .enum a, .enum b => Nat.ble a b
   | .map a, .map b => a.le b
   | .struct a, .struct b => Kd.les a b
+  | .enum _, .variant | .struct _, .variant | .variant, .variant => true
   | _, _ => false
 def Kd.les : List Kd → List Kd → Bool
   | [], [] => true
@@ -69,12 +76,21 @@ def Kd.les : List Kd → List Kd → Bool
   | _, _ => false
 end
 
+theorem enum_variant {N c v} : Is N (.enum c) v → Is N .variant v := by
+  rintro ⟨t, _, rfl⟩
+  exact ⟨t, [], rfl⟩
+
+theorem struct_variant {N ks v} : Is N (.struct ks) v → Is N .variant v := by
+  rintro ⟨vs, rfl, _⟩
+  exact ⟨0, vs, rfl⟩
+
 mutual
 theorem is_le {N} : ∀ {a b : Kd} {v}, a.le b = true → Is N a v → Is N b v
   | .bool, b, _, h, i => by cases b <;> first | exact i | cases h
   | .name, b, _, h, i => by cases b <;> first | exact i | cases h
   | .enum a, b, _, h, i => by
     cases b <;> try cases h
+    case variant => exact enum_variant i
     obtain ⟨t, l, rfl⟩ := i
     exact ⟨t, Nat.lt_of_lt_of_le l (Nat.ble_eq.mp h), rfl⟩
   | .map a, b, _, h, i => by
@@ -83,8 +99,10 @@ theorem is_le {N} : ∀ {a b : Kd} {v}, a.le b = true → Is N a v → Is N b v
     exact ⟨g, rfl, fun j l => is_le (a := a) h (i j l)⟩
   | .struct a, b, _, h, i => by
     cases b <;> try cases h
+    case variant => exact struct_variant i
     obtain ⟨vs, rfl, i⟩ := i
     exact ⟨vs, rfl, isAll_le (xs := a) h i⟩
+  | .variant, b, _, h, i => by cases b <;> first | exact i | cases h
 theorem isAll_le {N} : ∀ {xs ys : List Kd} {vs}, Kd.les xs ys = true → IsAll N xs vs → IsAll N ys vs
   | [], ys, _, h, i => by cases ys <;> first | exact i | cases h
   | a :: xs, ys, _, h, i => by
@@ -100,6 +118,8 @@ theorem is_join {N} : ∀ {a b c : Kd} {v}, a.join b = some c → (Is N a v → 
   | .name, b, _, _, h => by cases b <;> cases h; exact ⟨id, id⟩
   | .enum a, b, _, _, h => by
     cases b <;> cases h
+    case struct => exact ⟨enum_variant, struct_variant⟩
+    case variant => exact ⟨enum_variant, id⟩
     constructor
     · rintro ⟨t, l, rfl⟩; exact ⟨t, by omega, rfl⟩
     · rintro ⟨t, l, rfl⟩; exact ⟨t, by omega, rfl⟩
@@ -111,10 +131,17 @@ theorem is_join {N} : ∀ {a b c : Kd} {v}, a.join b = some c → (Is N a v → 
     · rintro ⟨g, rfl, i⟩; exact ⟨g, rfl, fun j l => (is_join (a := a) k).2 (i j l)⟩
   | .struct a, b, _, _, h => by
     cases b <;> try cases h
+    case enum => exact ⟨struct_variant, enum_variant⟩
+    case variant => exact ⟨struct_variant, id⟩
     obtain ⟨c, k, rfl⟩ := Option.map_eq_some_iff.mp h
     constructor
     · rintro ⟨vs, rfl, i⟩; exact ⟨vs, rfl, (isAll_join (xs := a) k).1 i⟩
     · rintro ⟨vs, rfl, i⟩; exact ⟨vs, rfl, (isAll_join (xs := a) k).2 i⟩
+  | .variant, b, _, _, h => by
+    cases b <;> cases h
+    · exact ⟨id, enum_variant⟩
+    · exact ⟨id, struct_variant⟩
+    · exact ⟨id, id⟩
 theorem isAll_join {N} : ∀ {xs ys cs : List Kd} {vs}, Kd.joins xs ys = some cs →
     (IsAll N xs vs → IsAll N cs vs) ∧ (IsAll N ys vs → IsAll N cs vs)
   | [], ys, _, _, h => by cases ys <;> cases h; exact ⟨id, id⟩
@@ -187,6 +214,8 @@ def kd (fs : List Core) : Nat → List Kd → Core → Option Kd
     | .lit (.con t []) | .con t [] => some (.enum (t + 1))
     | .var i => nth Γ i
     | .con 0 (e :: es) => (kds (kd fs n Γ) (e :: es)).map .struct
+    | .lit (.con _ (_ :: _)) => some .variant
+    | .con _ (e :: es) => (kds (kd fs n Γ) (e :: es)).map fun _ => .variant
     | .ite c a b => match kd fs n Γ c, kd fs n Γ a, kd fs n Γ b with
       | some .bool, some a, some b => a.join b
       | _, _, _ => none
@@ -343,6 +372,10 @@ theorem kd_sound (T : p.funcs = fills N fs) : ∀ n {Γ e K}, kd fs n Γ e = som
     · obtain ⟨ks, h', rfl⟩ := Option.map_eq_some_iff.mp h
       simp only [fill, evalAt, evalStep]
       exact (kds_gives (f := eval p k env) (fun e K h => see h) h').bind id fun vs i => ⟨vs, rfl, i⟩
+    · cases h; exact ⟨_, _, rfl⟩
+    · obtain ⟨ks, h', rfl⟩ := Option.map_eq_some_iff.mp h
+      simp only [fill, evalAt, evalStep]
+      exact (kds_gives (f := eval p k env) (fun e K h => see h) h').bind id fun vs _ => ⟨_, vs, rfl⟩
     · split at h <;> try cases h
       rename_i e1 e2 e3
       simp only [fill, evalAt, evalStep]
