@@ -829,6 +829,7 @@ def pins (x : Ctx) (most : Nat) : List Move :=
 /-- The cell whose value lets the evaluation go on. -/
 def pinFor (ev : Cube → Sx Bool) (x : Ctx) : Make (Option Move) := do
   let j ← job
+  if j.pin == 0 then return none
   let ms := pins x j.pin
   let helps := fun (m : Move) => match (m.cases j.T x).head? with
     | some y => match ev y.cube with
@@ -856,7 +857,11 @@ partial def cases (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) (learn :
   left.modify (· - 1)
   match ev x.cube with
   | .ok true => return some (.leaf ())
-  | .need w => match (← if learn then lesson x else pure none).or ((← moveFor w).or (← pinFor ev x)) with
+  | .need w =>
+    -- moveFor can request a quotient even when a lesson takes priority.
+    -- Only the fallback needs to enumerate and try bounded integer values.
+    let first := (← if learn then lesson x else pure none).or (← moveFor w)
+    match ← if first.isSome then pure first else pinFor ev x with
     | none => return (← close x).map Case.into
     | some m =>
       let mut out := []
