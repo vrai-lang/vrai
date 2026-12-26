@@ -25,7 +25,8 @@ from propose import Auto, Proposal, Request, attempt, final, graph_of  # noqa: E
 MODELS = HERE / "development"
 GENERAL = runpy.run_path(str(propose.SYM / "general.py"))
 # What each model of `development/` has to come to: the outcome, and what the claim leaves out.
-WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
+WANT = {"stock::deliveries": ("safe", "full"),
+        "lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
         "bulletin::three": ("safe", "full"), "kiln::tall": ("safe", "full"), "semaphore::eight": ("safe", "full"),
         "courier::four": ("safe", "full"), "committee::six": ("safe", "full"), "replica::five": ("safe", "full"),
         "replica::told": ("safe", "full"),
