@@ -1,4 +1,4 @@
-"""Linear laws that every state of a sample satisfies, as candidates.
+"""Linear and conditional laws that every state of a sample satisfies, as candidates.
 
 The numbers of a state are its integers, the sizes of its sets and sequences, its Booleans, and for a map from an index the sum of its integers
 or how many of its entries have a value. A law is an equation between a few of them, from the affine hull of the sample, or an
@@ -8,12 +8,14 @@ finds no step that loses it.
 import sys
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import combinations
 from math import lcm
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
-from language import BOOL, INT, NAT, RANGE, SEQ, SET, TRUE, Seen  # noqa: E402
+from bounds import families, names  # noqa: E402
+from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Seen  # noqa: E402
 from syntax import Node, Written  # noqa: E402
 
 WIDE = 6  # terms of one equation
@@ -149,4 +151,125 @@ def laws(w: Written, looks: list[tuple[Any, ...]], most_terms: int, most: int) -
     return found[:most]
 
 
-__all__ = ["Seen", "Term", "hull", "laws", "number", "terms"]
+def counts(rows: list[tuple[int, ...]], field: int, width: int) -> tuple[set[int], int] | None:
+    """A field equal to a count of labels, or a constant minus such a count.
+
+    One column is redundant since all counts sum to the size of the map. Use only labels present in these rows, so a
+    conditional count does not guess which side a missing label belongs to.
+    """
+    seen = [i for i in range(width) if any(r[i] for r in rows)]
+    if not seen or len({r[field] for r in rows}) < 2:
+        return None
+    size = sum(rows[0][:width])
+    for *cs, a, k in hull([[*(r[i] for i in seen[:-1]), r[field]] for r in rows]):
+        if a != 1 or not any(cs):
+            continue
+        group = {i for i, c in zip(seen[:-1], cs, strict=True) if c}
+        if set(cs) <= {-1, 0} and k == 0:
+            return group, 0
+        if set(cs) <= {0, 1} and k > 0:
+            return (set(seen) - group, 0) if k == size else (group, k)
+    return None
+
+
+def phases(w: Written, states: list[Any], most_terms: int, most: int) -> list[tuple[str, Node]]:
+    """Try two mutually exclusive counts over a map of labels. A count is exact while positive. When both are zero,
+    a label counted by one side implies the other phase. Learn the allowed labels of each phase from these witnesses.
+    """
+    s, fs = w.syntax, families(w)
+    fields = [f.at[0] for f in fs if f.key is None and f.seen[0].type[0] in (INT, NAT, RANGE)]
+    if len(fields) < 2:
+        return []
+    for f in fs:
+        o = f.seen[0]
+        if not f.key or o.type[0] != DATA or any(w.decls[o.type[1]]["args"]):
+            continue
+        vs = w.values(o.type) or []
+        n, size = len(vs), len(f.at)
+        if not vs or n - 1 + len(fields) > most_terms:
+            continue
+        looks = [w.look(v) for v in states]
+        rows = list(dict.fromkeys((*(sum(x[i] == v for i in f.at) for v in vs), *(x[i] for i in fields))
+                                  for x in looks))
+        labels = set(range(n))
+        columns = range(n, n + len(fields))
+        active = {i: [r for r in rows if r[i] > 0] for i in columns if min(r[i] for r in rows) == 0}
+        for a, b in combinations(active, 2):
+            if not active[a] or not active[b] or any(r[b] for r in active[a]):
+                continue
+
+            def side(i: int) -> set[int]:
+                rule = counts(active[i], i, n)
+                return rule[0] if rule and not rule[1] else set()
+
+            left, right = side(a), side(b)
+            if not left or not right or left & right:
+                continue
+
+            # With both counters zero a row containing a counted label can only belong to the opposite phase.
+            zero = [r for r in rows if not (r[a] or r[b])]
+
+            def support(i: int, other: set[int]) -> set[int]:
+                forced = [r for r in zero if any(r[k] for k in other)]
+                return {j for r in active[i] + forced for j in labels if r[j]}
+
+            u, v = support(a, right), support(b, left)
+            if u | v != labels:
+                continue
+            if any(not any(all(not r[j] for j in absent) for absent in (labels - u | left, labels - v | right))
+                   for r in zero):
+                continue
+
+            def count(group: set[int]) -> Node:
+                val = w.seen(o, names(f, 0))
+                chosen = s.set([w.value(vs[j], o.type, {}) for j in sorted(group)])
+                return s.size(s.chosen("k", w.domain(f.key), s.two("In", val, chosen)))
+
+            def scalar(i: int) -> Node:
+                return w.seen(w.observations[fields[i - n]], {})
+
+            def phase(i: int, j: int, group: set[int], allowed: set[int]) -> Node:
+                parts = [s.two("Eq", scalar(j), s.integer(0)), s.two("Eq", scalar(i), count(group))]
+                if labels - allowed:
+                    parts.append(s.two("Eq", count(labels - allowed), s.integer(0)))
+                return s.join("And", parts)
+
+            out = []
+            # Can a whole population wait in a group when its counter is zero?
+            for i, group in ((a, left), (b, right)):
+                if all(r[i] or sum(r[k] for k in group) < size for r in rows):
+                    off = s.two("Eq", scalar(i), s.integer(0))
+                    out.append((f"below {i}", s.two("Implies", off, s.two("Lt", count(group), s.integer(size)))))
+                bounds = s.two("And", s.two("Ge", scalar(i), s.integer(0)), s.two("Le", scalar(i), s.integer(size)))
+                out.append((f"range {i}", bounds))
+
+            # Keep the unconditional count laws. A label can force a count to an extreme, and sometimes
+            # also force every other entry to have one label. The latter gives the writer a singleton count.
+            for i in columns:
+                rule = counts(rows, i, n)
+                if rule is None:
+                    continue
+                group, k = rule
+                body = s.two("Eq", s.two("Add", scalar(i), count(group)), s.integer(k)) if k else s.two("Eq", scalar(i), count(group))
+                out.append((f"count {i} {sorted(group)} {k}", body))
+                if k:
+                    continue
+                for edge in (0, size):
+                    triggers = {j for j in labels if all(r[i] == edge for r in rows if r[j])}
+                    if not triggers:
+                        continue
+                    present = s.two("Gt", count(triggers), s.integer(0))
+                    equal = s.two("Eq", scalar(i), s.integer(edge))
+                    out.append((f"edge {i} {edge} {sorted(triggers)}", s.two("Implies", present, equal)))
+                    for j in sorted(labels - triggers):
+                        if all(r[j] == size - 1 for r in rows if any(r[t] for t in triggers)):
+                            body = s.two("Eq", count({j}), s.integer(size - 1))
+                            out.append((f"others {i} {edge} {j}", s.two("Implies", present, body)))
+            # Keep the disjunction as one predicate when the writer takes conjunctions apart.
+            neither = s.two("And", s.no(phase(a, b, left, u)), s.no(phase(b, a, right, v)))
+            out.append((f"phases {f.at[0]} {a} {b}", s.no(neither)))
+            return out if len(out) <= most else []
+    return []
+
+
+__all__ = ["Seen", "Term", "hull", "laws", "number", "phases", "terms"]
