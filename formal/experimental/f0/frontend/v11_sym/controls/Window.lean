@@ -326,6 +326,9 @@ def startsListed (his : List Nat) : Cert Landing := .any (his.map fun n => start
 /-- The same by kinds of element, each of which has one number. -/
 def startsCovered (his : List Nat) : Cert Landing := .cover (his.map fun n => startsLand (num n))
 
+/-- One case for each half of the numbers, which is one unknown. -/
+def startsPairs : Cert Landing := .cover [startsLand (.cell 0), startsLand (.cell 0)]
+
 /-- One unknown, which is then split into its `n` values. -/
 def startsSplit (n : Nat) : Cert Landing :=
   .fresh (.move (.split 0) ((List.range n).map fun _ => startsLand (.cell 0)))
@@ -400,10 +403,45 @@ def postedSlot : Cert Landing :=
   .fresh (.fresh (postedLand [.val red, .val red, .cell 0, num 0, .cell 1]
     (.move (.split 0) ((List.range 3).map fun _ => .leaf ()))))
 
-/-- The number, which is one of ten. The setting stays open. -/
-def postedNumber : Cert Landing :=
-  .fresh (.fresh (postedLand [.val red, .val red, .val red, .cell 0, .cell 1]
-    (.move (.split 0) ((List.range 10).map fun _ => .leaf ()))))
+/-- The number, which is one of `n`. The setting stays open. -/
+def postedNumber (n : Nat) : Cert Landing :=
+  .fresh (.fresh (postedLand [.val red, .val red, .val (.con 0 []), .cell 0, .cell 1]
+    (.move (.split 0) ((List.range n).map fun _ => .leaf ()))))
+
+/-- The number is at most `n`, or it is not. -/
+def turnAsk (n : Nat) : Move := .ask ⟨-n, [(1, 0)]⟩
+
+/-- The promise asks where the number is, and the source does not. -/
+def postedAsk : Cert Landing :=
+  .fresh (.fresh (postedLand [.val red, .val red, .val (.con 0 []), .cell 0, .cell 1] (.move (turnAsk 4) [.leaf (), .leaf ()])))
+
+/-- Is the setting 0, is it 1, and so on up to `n`? The guard asks for each. -/
+def postedWalk (n : Nat) : Cert Landing :=
+  .fresh (.fresh (.guard ((List.range (n + 1)).foldr (fun k (t : Total) => .move (.ask ⟨-k, [(1, 1)]⟩) [.leaf, t]) .leaf)
+    (postedLand [.val red, .val red, .val (.con 0 []), num 0, .cell 1] (.leaf ()))))
+
+/-- The start needs no case at all. -/
+def postedOpen : Cert Landing :=
+  .fresh (postedLand [.val red, .val red, .val (.con 0 []), num 0, .cell 0] (.leaf ()))
+
+/-- The cases for the place, in a frame of the starts for the promise `f`. -/
+def postedFrame (f : Nat) : Frame where
+  table := .model
+  f
+  doms := [.fin (shelves.take 3), .int]
+  pat := .con 0 [.val red, .val red, .cell 0, num 5, .cell 1]
+  tree := .move (.split 0) ((List.range 3).map fun _ => .leaf ())
+  facts := [⟨0, [(-1, 1)]⟩, ⟨-99, [(1, 1)]⟩]
+
+/-- One end for each place. -/
+def postedPlaced : Cert Landing :=
+  .fresh (.fresh (.done (.move (.split 0) ((shelves.take 3).map fun v =>
+    .leaf (.keep [] [.val red, .val red, .val v, num 0, .cell 1] [.case (.leaf ())])))))
+
+/-- One end for each place, before the guard that reads it. -/
+def postedMoved : Cert Landing :=
+  .fresh (.fresh (.move (.split 0) ((List.range 3).map fun _ =>
+    postedLand [.val red, .val red, .val (.con 0 []), num 0, .cell 1] (.leaf ()))))
 
 /-- The place is only read by a guard. The cases are in the reason that the guard has a value. -/
 def postedGuard : Cert Landing :=
@@ -414,6 +452,26 @@ def postedStep : StepCert where
   frames := []
   run := .done (.leaf (.keep [] [.cell 0, .cell 1, .cell 2, .cell 3, .cell 4] [.hyp 0]))
   own := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))), .done (.leaf (.inv (.hyp 0)))]
+
+/-! ### A can with a bean at least
+
+The source asks whether the sum is in its range before it has the start, as `coffee_can` does. -/
+
+def canHint : Hint where
+  shape := .con 0 [.cell 0, .cell 1]
+  cube := ⟨[.int, .int], [⟨0, [(-1, 0)]⟩, ⟨0, [(-1, 1)]⟩, ⟨1, [(-1, 0), (-1, 1)]⟩, ⟨-99, [(1, 0), (1, 1)]⟩]⟩
+  q := ⟨[], [], []⟩
+  preds := []
+
+def canLand : Cert Landing := .done (.leaf (.keep [] [.cell 0, .cell 1] []))
+
+def canStart : Cert Landing :=
+  .fresh (.fresh (.move (.ask ⟨1, [(-1, 0), (-1, 1)]⟩) [.move (.ask ⟨-99, [(1, 0), (1, 1)]⟩) [canLand, .off], .off]))
+
+def canStep : StepCert where
+  frames := []
+  run := canLand
+  own := .arms [.done (.leaf (.range (.leaf ()))), .done (.leaf (.live (.leaf (.pick [])))), .done (.leaf (.inv (.case (.leaf ()))))]
 
 /-! ### A step that picks by kinds
 

@@ -55,7 +55,8 @@ PICKED = "a number that the source picks is taken a few values at a time"
 ONES = "the numbers that the source picks from are tried one by one"
 UNREAD = "no branch or guard of the source reads the cells"
 THROUGH = "what is proved of a start goes through the values of cell 0"
-UNASKED = "what is proved of a start does not ask for a case that leaves only a few starts"
+UNASKED = "what is proved of a start splits a cell that it does not ask for"
+FOREIGN = "what is proved of a start asks for a number where the source does not"
 WAYS = dict(nested=COUNTED, points=LISTED, excluded=OTHER, table=LISTED, bits=LONG, codes=LISTED)
 
 
@@ -158,16 +159,29 @@ MADE = [
     changed("started_ends", "listed", "2 starts are tried one by one", "starts", start="(Window.startsListed [0, 3])"),
     changed("started_ends", "split", "2 starts are tried one by one", start="(Window.startsSplit 2)"),
     changed("dimmed_lit", "listed", "2 starts are tried one by one", start="Window.dimmedListed"),
-    # Kinds of element that have one value each, at a start and in a step.
+    # Kinds of element that have one value each, or two, at a start and in a step.
     changed("started", "covered", "4 starts are tried one by one", start="(Window.startsCovered [0, 1, 2, 3])"),
     changed("started_ends", "covered", "2 starts are tried one by one", "kinds", start="(Window.startsCovered [0, 3])"),
+    changed("started_pairs", "covered", "2 starts are tried one by one", "kinds", start="Window.startsPairs"),
+    changed("idle_pairs", "covered", ONES, "kinds_picked", hint="Window.idleHint", start="Window.idleLand", step="Window.idleStep"),
     changed("idle", "covered", ONES, "kinds_picked", hint="Window.idleHint", start="Window.idleLand", step="Window.idleStep"),
     # Cases in what is proved of a start. The promise asks for the first light and then for the second, which is no list.
     posted("lights", "(Window.postedLights 0 1)")._replace(name="asked", verdict="general"),
     posted("lights", "(Window.postedLights 1 0)", UNASKED, "unasked"),
-    posted("place", "Window.postedSlot", THROUGH, "through"), posted("number", "Window.postedNumber", THROUGH),
+    posted("place", "Window.postedSlot", THROUGH, "through"), posted("number", "(Window.postedNumber 10)", THROUGH),
+    posted("ends", "(Window.postedNumber 2)", THROUGH),
     # The same in the reason that a guard of the start has a value.
     posted("guarded", "Window.postedGuard", THROUGH, "guards"),
+    # One end of the start for each place.
+    posted("place", "Window.postedPlaced", THROUGH, "landed")._replace(name="placed"),
+    posted("guarded", "Window.postedMoved", THROUGH, "moved")._replace(name="moved"),
+    # The same in a frame of the starts, which need no case themselves.
+    posted("open", "Window.postedOpen", THROUGH, "start_frames")._replace(name="framed", frames=f"[Window.postedFrame {PROMISE}]"),
+    changed("can", "asks", "", hint="Window.canHint", start="Window.canStart", step="Window.canStep")._replace(verdict="general"),
+    # Questions about a number. The source may ask for them in a guard of the start, at no more than two places.
+    posted("number", "Window.postedAsk", FOREIGN, "foreign")._replace(name="asks"),
+    posted("asked", "(Window.postedWalk 1)")._replace(verdict="general"),
+    posted("walked", "(Window.postedWalk 2)", PLACES, "walk"),
     # Cells that no promise reads, numbers that a step picks, and a split that only the hint asks for.
     changed("wheels", "nested", COUNTED, "duties", hint="Window.wheelsHint", start="Window.wheelsStart", step="Window.wheelsStep"),
     changed("drawn", "one", ONES, "picked", hint="Window.drawnHint", start="Window.drawnStart", step="Window.drawnOne"),
@@ -198,12 +212,17 @@ RULES = {
             ("SymGrammar", "if !paired.isEmpty then", "if false then")],
     "idle": [("SymGeneral", "    | _ => note \"a question that nothing below it needs\"", "    | _ => pure ()")],
     "starts": [("SymGeneral", "if t.starts > 0 then r := { r with", "if false then r := { r with")],
-    # Kinds with one value each, and the cases in what is proved of a start.
-    "kinds": [("SymGeneral", "(wide (ones.length > 1 && f.single)", "(wide (false && f.single)")],
-    "kinds_picked": [("SymGeneral", "if ones.length > 2 && ones.any", "if false && ones.any")],
+    # Kinds of element, and the cases in what is proved of a start.
+    "kinds": [("SymGeneral", "(wide (k.fams.length > 1)", "(wide false")],
+    "kinds_picked": [("SymGeneral", "if k.fams.length > 2 && k.fams.any", "if false && k.fams.any")],
     "through": [("SymGeneral", "if many then note", "if many && false then note")],
-    "unasked": [("SymGeneral", "if own && ys.any", "if own && false && ys.any")],
-    "guards": [("SymGeneral", "if p.opening then proving picked proof", "if false then proving picked proof")],
+    "unasked": [("SymGeneral", "if !met then note", "if !met && false then note")],
+    "guards": [("SymGeneral", "if p.opening then proving y proof", "if false then proving y proof")],
+    "landed": [("SymGeneral", "fun x s t => proving x (tree", "fun x s t => id (tree")],
+    "moved": [("SymGeneral", "if p.opening then\n      let met", "if false then\n      let met")],
+    "start_frames": [("SymGeneral", "let place := if start then", "let place := if start && false then")],
+    "foreign": [("SymGeneral", "unless allowed.any fun b => cutOf a == cutOf b do", "unless true || allowed.any (cutOf a == cutOf ·) do")],
+    "walk": [("SymGeneral", "played.contains id && !p.opening then none", "played.contains id then none")],
     # The rules of the grammar. `Disguise.single` and `Disguise.singleOf` have a form for each, under its name. The one
     # about parts with a single value in all states (PINNED) is not alone: the branches of such a proof fix them as well.
     "paired": [("SymGrammar", "if !paired.isEmpty then", "if false then")],
@@ -220,7 +239,9 @@ RULES = {
     "duties": [("SymGeneral", "let duties := duties ++ [(⟨\"steps\", none⟩, read)]", "let duties := duties"),
                ("SymGeneral", "if c.base.bounded then\n    for i in", "if false then\n    for i in"),
                ("SymGeneral", "else read.map (fun i => (⟨\"claim\", none⟩, [i])) ++ duties", "else duties")],
-    "frames": [("SymGeneral", "r := alone place t (r.add", "r := (fun (_ : Place) (_ : Tally) r => r) place t (r.add")],
+    # What is proved of a start refuses the cases of that frame as well.
+    "frames": [("SymGeneral", "r := alone place t (r.add", "r := (fun (_ : Place) (_ : Tally) r => r) place t (r.add"),
+               ("SymGeneral", "let place := if start then", "let place := if start && false then")],
     "unread": [("SymGeneral", "unless unread.isEmpty do", "unless unread.isEmpty || true do")],
 }
 PINNED = "have single values in some case"

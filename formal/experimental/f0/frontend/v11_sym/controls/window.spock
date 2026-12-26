@@ -851,6 +851,32 @@ impl Posted {
         Posted { a: Red, b: Red, slot: Hall, turn, gate }
     }
 
+    action ends() -> Posted {
+        let turn = one_of({0, 9});
+        let gate = one_of(0..=99);
+        Posted { a: Red, b: Red, slot: Hall, turn, gate }
+    }
+
+    action open() -> Posted {
+        let gate = one_of(0..=99);
+        Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
+    }
+
+    // The condition asks where the gate is cut, at two places and at three.
+    action asked() -> Posted {
+        let turn = one_of(0..=9);
+        let gate = one_of(0..=99);
+        require gate == 0 || gate == 1 || turn <= 9;
+        Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
+    }
+
+    action walked() -> Posted {
+        let turn = one_of(0..=9);
+        let gate = one_of(0..=99);
+        require gate == 0 || gate == 1 || gate == 2 || turn <= 9;
+        Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
+    }
+
     action guarded() -> Posted {
         let slot = one_of({Hall, Loft, Shed});
         let gate = one_of(0..=99);
@@ -865,6 +891,7 @@ impl Posted {
     fn held(self) -> Bool {
         0 <= self.turn && self.turn <= 9 && 0 <= self.gate && self.gate <= 99 && (self.a == Red || self.gate <= 99)
             && (self.b == Red || self.gate <= 99) && (self.slot == Hall || self.gate <= 99)
+            && (self.turn <= 4 || self.slot == Hall)
     }
 }
 
@@ -895,12 +922,97 @@ model posted_number {
     deadlock = false;
 }
 
+model posted_ends {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::ends;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_open {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::open;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_asked {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::asked;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_walked {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::walked;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
 model posted_guarded {
     const MAX = 0;
     const LOW = 0;
     init = Posted::guarded;
     next = Posted::rest;
     invariants = [Posted::held];
+    deadlock = false;
+}
+
+// The upper mark starts anywhere, but the source has its values in two halves.
+impl Marks {
+    action halves() -> Marks {
+        let hi = one_of({ n for n in {0, 1} } | { n for n in {2, 3} });
+        Marks { lo: 0, hi }
+    }
+}
+
+model started_pairs {
+    const MAX = 3;
+    const LOW = 0;
+    init = Marks::halves;
+    next = Marks::next;
+    invariants = [Marks::ordered];
+    deadlock = false;
+}
+
+// Two numbers whose sum is in a range. It starts with any two.
+struct Can {
+    black: Int,
+    white: Int,
+}
+
+impl Can {
+    action init() -> Can {
+        let black = one_of(0..=99);
+        let white = one_of(0..=99);
+        require 1 <= black + white && black + white <= 99;
+        Can { black, white }
+    }
+
+    action rest(self) -> Can {
+        Self { ..self, black: self.black }
+    }
+
+    fn filled(self) -> Bool {
+        0 <= self.black && 0 <= self.white && 1 <= self.black + self.white && self.black + self.white <= 99
+    }
+}
+
+model can {
+    const MAX = 0;
+    const LOW = 0;
+    init = Can::init;
+    next = Can::rest;
+    invariants = [Can::filled];
     deadlock = false;
 }
 
@@ -920,6 +1032,11 @@ impl Idle {
         Self { ..self, level: self.level }
     }
 
+    action pairs(self) -> Idle {
+        let turn = one_of({ n for n in {1, 2} } | { n for n in {3, 4} } | { n for n in {5, 6} });
+        Self { ..self, level: self.level }
+    }
+
     fn still(self) -> Bool {
         self.level == 0
     }
@@ -930,6 +1047,15 @@ model idle {
     const LOW = 0;
     init = Idle::init;
     next = Idle::spin;
+    invariants = [Idle::still];
+    deadlock = false;
+}
+
+model idle_pairs {
+    const MAX = 0;
+    const LOW = 0;
+    init = Idle::init;
+    next = Idle::pairs;
     invariants = [Idle::still];
     deadlock = false;
 }
