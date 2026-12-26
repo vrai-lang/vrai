@@ -187,7 +187,9 @@ For each such argument the proposer tries its observed values if they fit the
 current enumeration width. Missing or larger domains leave an integer cell.
 Every start and kept successor must fit the proposed domain. In `sorting::working`
 the sorter uses numbered bays, leaving bay zero free. Sending a batch there in
-`sorting::broken` violates the assertion.
+`sorting::broken` violates the assertion. In a map of bags, a key argument
+may be constant at one position even though it varies across the map. In
+`sorting::divided` the two sorters always use separate bays.
 
 In `badges::staffed` the inferred rule excludes revoked badges at all staffed desks.
 Removing entries in `badges::closing` changes the map's shape and leaves the request

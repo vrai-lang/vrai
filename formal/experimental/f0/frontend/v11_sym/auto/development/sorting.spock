@@ -46,3 +46,36 @@ model broken {
     ..working;
     next = State::misroute;
 }
+
+// The two sorters use separate numbered bays.
+type Sorter = 0..2;
+
+struct Floor {
+    bins: Map<Sorter, Map<Label, Int>>,
+    ok: Bool,
+}
+
+impl Floor {
+    action init() -> Floor {
+        Floor { bins: {s -> {Incoming -> 1} for s: Sorter}, ok: true }
+    }
+
+    action next(self) -> Floor {
+        any s: Sorter {
+            any {
+                Self { ..self, bins: self.bins.update(s, {Bay(s) -> 1}) },
+                Self { ..self, ok: !self.bins[s].contains_key(Bay(1 - s)) },
+            }
+        }
+    }
+
+    fn separate(self) -> Bool {
+        self.ok
+    }
+}
+
+model divided {
+    init = Floor::init;
+    next = Floor::next;
+    invariants = [Floor::separate];
+}

@@ -833,15 +833,16 @@ class Auto(Synth):
         if not found and not cells:
             return []
         totals: dict[tuple[int, ...], int] = {}
+        fixed: dict[tuple[int, ...], int | None] = {}
 
         def observe(path: tuple[int, ...], n: int) -> None:
             seen = cells.get(path)
             if seen is not None and len(seen) <= self.policy.most:
                 seen.add(n)
 
-        def visit(t: Type, v: Value, path: tuple[int, ...]) -> None:
+        def visit(t: Type, v: Value, path: tuple[int, ...], outer: int | None = None) -> None:
             if t[0] == MAP:
-                for entry in v:
+                for j, entry in enumerate(v):
                     key, value = entry["a"]
                     if cells and t[2][0] == INT and isinstance(key, dict):
                         row = (*path, key["k"])
@@ -849,8 +850,13 @@ class Auto(Synth):
                         if not self.closed and row in cells:
                             totals[row] = totals.get(row, 0) + value
                         for i, arg in enumerate(key["a"]):
-                            observe((*row, i), arg)
-                    visit(t[2], value, path)
+                            field = (*row, i)
+                            observe(field, arg)
+                            if outer is not None and field in cells:
+                                at = (*field, outer)
+                                if fixed.setdefault(at, arg) != arg:
+                                    fixed[at] = None
+                    visit(t[2], value, path, j if len(v) <= self.policy.most else None)
             elif path in found:
                 values = found[path]
                 for x in v if t[0] in (SET, SEQ) else [v]:
@@ -881,6 +887,9 @@ class Auto(Synth):
         # enumeration width to list them.
         cap = max(self.policy.few, self.asks["listed"])
         domains.extend((path, sorted(vs)) for path, vs in cells.items() if 0 < len(vs) <= cap)
+        # For a map of bags, a key argument that varies globally can be
+        # constant at one outer position. Other positions keep the shared domain.
+        domains.extend((path, [n]) for path, n in fixed.items() if n is not None and len(cells[path[:-1]]) > 1)
         return domains
 
     def divide(self) -> None:

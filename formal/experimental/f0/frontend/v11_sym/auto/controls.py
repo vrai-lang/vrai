@@ -48,6 +48,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "orders::checked": ("safe", "full"), "orders::missing": ("violation", "-"),
         "parcels::counted": ("safe", "full"), "parcels::lost": ("violation", "-"),
         "sorting::working": ("safe", "full"), "sorting::broken": ("violation", "-"),
+        "sorting::divided": ("safe", "full"),
         "crates::checked": ("safe", "full"), "crates::short": ("violation", "-"), "crates::closing": ("safe", "full"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
@@ -178,6 +179,9 @@ def invariance(b: Bench) -> None:
     other = b.proposed("places", b.request("places", {"places": alt}, "ready"))
     need(bins == other and any(option.startswith("observed=") for option in bins["options"]),
          "the same integer key domains are used after renaming")
+    floor = b.proposed("floor", b.request("floor", {"sorting": sorting}, "divided"))
+    other = b.proposed("hall", b.request("hall", {"places": alt}, "divided"))
+    need(floor == other, "renaming preserves the distinct key domains at each position")
 
     crates = source("crates")
     alt = renamed(crates, {"Size": "Grade", "Small": "Low", "Large": "High", "stacks": "heaps", "checked": "tested"})

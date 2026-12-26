@@ -464,7 +464,7 @@ integer map can use key-value rows. Sets use membership bits or up to `cap` rows
 hold up to `seq` elements. Bare integer sequences use 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
 partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String)
-    (path : List Nat := []) : StateT Skeleton (Except String) Sv := do
+    (path : List Nat := []) (outer : Option Nat := none) : StateT Skeleton (Except String) Sv := do
   let observed := (← get).observed
   let valuesAt := fun (atPath : List Nat) => show Option (List V) from do
     let (_, vs) ← observed.find? (·.1 == atPath)
@@ -519,8 +519,12 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
             let atKey := s!"{name}[{tag}]"
             let g ← bit s!"{atKey} present"
             -- Lookups can require concrete keys, removals the entire entry.
-            let args ← ds.zipIdx.mapM fun (d, i) =>
-              newCell (domain d [tag, i]) s!"{atKey}.key.{i}"
+            let args ← ds.zipIdx.mapM fun (d, i) => do
+              -- A fixed outer row can further constrain a key argument.
+              let localDom := match outer with
+                | some j => domain d [tag, i, j]
+                | none => d
+              newCell (domain localDom [tag, i]) s!"{atKey}.key.{i}"
             let count ← newCell (domain .int [tag]) s!"{atKey}.value"
             return (g, Sv.con 0 [.con tag args, count])
           return .pick (rows.map Prod.fst) (rows.map Prod.snd)
@@ -534,7 +538,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
           let fields := [RowField.mk "key" none (.fin ks), RowField.mk "value" none .int]
           return ← slots ks.length (rowSlot fields)
     pure (.list (← ps.zipIdx.mapM fun (p, i) => match p with
-      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq ints v w s!"{name}[{i}]" path])
+      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq ints v w s!"{name}[{i}]" path (some i)])
       | _ => throw "map entry"))
   | .int, _ => newCell .int name
   | .nat, _ => newCell .int name fun i => [⟨0, [(-1, i)]⟩]
