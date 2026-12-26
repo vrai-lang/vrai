@@ -239,6 +239,14 @@ element: terms over cells of their own, with domains and linear facts. The 1,286
   refused. It works only where there are no cells yet, which is so in `init`.
 - `Pick.member` names one of the elements in `has`. That is how the path to a start goes through such a set.
 
+## Choices from a range with unknown ends
+
+- `Cert.range` follows `any x in lo..=hi` where an end is a term. It adds one cell for an integer, with the facts `lo <= x` and `x <= hi`.
+  The ends are evaluated with one unit of fuel less, as the source does, and one that may fault, is unknown or is no integer is refused.
+- `Pick.within` names one value of such a range on the path to a start. The kernel checks that the facts so far put it between the ends, so a
+  range that may be empty is no start and hides no deadlock.
+- `auditGeneral` does not know the rule yet, so a proof with it is `unclassified`.
+
 ## Step properties
 
 A row with the option `edges=N` claims the `step_properties` at entry N of the model, by

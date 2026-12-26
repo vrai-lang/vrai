@@ -201,9 +201,13 @@ def main (args : List String) : IO UInt32 := do
         if let some m ← (dead y).run second then throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
         let run ← (acting entering y [] (stepFuel c) [h.shape] (stepAct c)).run second
         let own ← (owning y).run { second with phase := "own" }
-        let edges ← if steps then
-            some <$> (acting judging y [] (budget + 1) [h.shape] (paired c.base.next)).run { second with phase := "edges" }
-          else pure none
+        let edges ← if !steps then pure none else
+          try some <$> (acting judging y [] (budget + 1) [h.shape] (paired c.base.next)).run { second with phase := "edges" }
+          catch e =>
+            -- The claim for a type that ends at the number has the step properties in it. Any other can leave them out.
+            if l.types.isSome then throw e
+            IO.println s!"the step properties are left out: {e}"
+            pure none
         result := some (second, run, own, edges)
       catch e =>
         let some q ← divided.get | throw e

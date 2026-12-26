@@ -21,8 +21,14 @@ source's own `inductive` list, or its checked invariants if it has no such list.
 | `museum_capacity::open_door` | `CAPACITY` | 2 | fails when the third one enters |
 | `ddmin::ddmin_protocol_singleton` | `BUDGET` | 96 to 9223372036854775807 | its three invariants hold; its step property is not in the claim |
 | `history_idioms::naive_prev_distinct` | `MAXREV` | 2 to 9223372036854775807 | fails, with one trace of three states |
+| `coffee_can::hundred_beans`, `thousand_beans`, `three_thousand_beans` | `MAX_BEAN_COUNT` | 1 to 4611686018427387903 | partial: states, steps and deadlock are safe; `fairness` and its two eventualities are not in the claim |
+| `pcr_clean::five` | `DNA` | 1 to 2147483647 | safe, with its step property |
+| `pcr_clean::five` | `PRIMER` | 1 to 2147483647 | safe, with its step property |
 
-9223372036854775807 is the greatest literal that the language has. `ticketed_entry` with no place at all is a deadlock, so 0 is refused there.
+The domain is part of every claim, and none is unbounded. 9223372036854775807 is the greatest literal that the language has. For `coffee_can` the
+domain ends at 2^62 - 1, since at 2^62 the guard of `init` adds two numbers whose sum is no `Int`. The Rust engine lists a range only up to
+2^55 - 1 values, and past that a type with at most 16,777,216, so nothing here says that it can run these models at large numbers. It is listed
+beside `barrier` in [`v11_family`](../v11_family/README.md). The domains of `pcr_clean` were chosen, and are not the greatest that hold. `ticketed_entry` with no place at all is a deadlock, so 0 is refused there.
 
 The first two results were known: [`parametric`](../../parametric/README.md) proves them with seven modules made for this model, in the
 v1.0 semantics. The others are new, and nothing was written for them.
@@ -38,6 +44,10 @@ model `o` gives the number `n` to `x`. `o` is `m` or the model from which `m` ge
 - Numbers below 0 are left out, since the parser has no such literal.
 - What today's `Claim` does not check is named in `scope` here too: `inductive`, `expect`, `symmetry` and `step_properties` in the models above.
 
+For a model with step properties, or with the number in a type, the claim is `CountStatementV11.CountClaim` of `v11_family` instead. It says
+`StepStatementV11.Claim` for each number, so the step properties are in it. `targets.tsv` names what each result leaves out.
+`ddmin_protocol_singleton` leaves them out because its source does not get through `count_read` at default heartbeats.
+
 ## How it is proved
 
 1. `number_read` finds one *lifted* program, which takes the number as an argument, and the kernel checks that today's reader gives this
@@ -47,16 +57,28 @@ model `o` gives the number `n` to `x`. `o` is `m` or the model from which `m` ge
 3. `NumberSafe` gets safety for each number from one inductive invariant. `NumberLoss` follows one trace of terms.
 4. `NumberHint` looks for both with the search of `v11_sym`. It is not trusted.
 
+For a `CountClaim`, `count_read` gives the program of each number, `count_lift` matches it with one lifted program (`NumberCount`), and `NumberStep`
+judges each step by `SymEdge` on pairs with one number. A range in the state type is one more invariant (`NumberType`), proved with the
+others. A choice from a range that ends at the number is followed by the rule `.range` of `v11_sym`.
+
+### Invariants derived from `init`
+
+If the declared invariants and the types are not enough, the search also tries what `init` requires of its choices, found by `guards.py` of
+[`v11_sym/auto`](../v11_sym/auto/README.md). For `coffee_can` that is `1 <= black + white` and `black + white <= MAX_BEAN_COUNT`. Such a predicate is a suggestion: the
+kernel checks that every start has it and every step keeps it, no declared invariant is replaced, and the claim does not mention it. The
+column `from_init` of the results counts them, and the certificate names them under `derived`.
+
 ## What it does not cover
 
 Each of these ends as `open` or as an error, and nothing is proved:
 
-- a model that computes with the constant alone, such as `3 * T` or `N - 1`: the reader folds it, so the program changes its shape;
-- a type or a range of a binder with the constant as a bound, such as `0..=N` or `any i in 1..=N`;
+- a model without step properties that computes with the constant alone, such as `3 * T` or `N - 1`: the reader folds it, so the program changes its shape;
+- a type with a bound that is computed from the constant, such as `0..=N - 1` (`token_ring`), and a loss of a model with the constant in a type;
+- a binder of a formula with the constant as a bound, such as `all i in 1..=N`. Only a choice of an action may have one;
 - state and step constraints, temporal properties and refinement;
 - a model whose name, or that of a model it extends, is also the name of a model in an imported file;
 - a constant with a value outside the model, more than one constant that varies, numbers below 0;
-- an invariant that is not inductive for all of the numbers. None is searched for;
+- an invariant that is not inductive for all of the numbers. None is searched for but what `init` requires;
 - failures whose trace has another length for other numbers, such as those of `open_door` for 1 and 2 together. Ask for them one by one.
 
 ## Run it
@@ -66,7 +88,11 @@ no other, and then has these refused:
 
 - by the search: domains with a value that fails, that deadlocks or that no literal has; a false invariant, one that is not inductive,
   sources without a guard, and a model name that an imported file has too;
-- by the kernel: a good certificate for another source, another model or a wider domain.
+- by the search, for changed copies of `coffee_can`: a last bean or two black beans that block, a start with no bean or too many, a second way to
+  start that breaks what the first requires, a step that loses it, a step that takes no bean out, a false step property, and a type that a state leaves;
+- by the kernel: a good certificate for another source, another model or a wider domain, and that of `coffee_can` for five of those copies.
+
+A copy of `coffee_can` whose last step builds an equal state has to stay safe.
 
 `just replay BUILD OUT LEAN DUMP SPOCK` also has the engine check the failing models at several of the numbers, and compares its trace with that of the
 claim. On GitHub, `just hosted <branch> number` in `v11_sym` runs `check`.
