@@ -983,6 +983,40 @@ theorem itemsSv_inst {xs : List Item} : (itemsSv xs).inst ρ = .list (there ρ x
     congr 1
     exact zip_unzip
 
+theorem withoutItems_agrees {ys} (sat : c.Sat ρ) : ∀ {xs},
+    Agrees (there ρ) (.ok ((there ρ xs).filter fun v => !mem v (insts ρ ys))) (withoutItems c ys xs)
+  | [] => rfl
+  | x :: xs => by
+    have h := anySame_tells (x := x.2.inst ρ) (ss := ys)
+      fun s => same_tells (n := sameDepth) (a := x.2) (b := s) sat
+    unfold withoutItems
+    cases k : anySame (c.same sameDepth x.2) ys with
+    | need => trivial
+    | fault => rw [k] at h; exact h.elim
+    | ok remove =>
+      rw [k] at h
+      have m : mem (x.2.inst ρ) (insts ρ ys) = remove := bool_ext h.symm
+      have rest := withoutItems_agrees (ys := ys) (xs := xs) sat
+      cases e : withoutItems c ys xs with
+      | need => trivial
+      | fault => rw [e] at rest; cases rest
+      | ok zs =>
+        rw [e] at rest
+        have r := Res.ok.inj rest
+        cases remove <;> cases g : x.1.inst ρ <;>
+          simp only [Sx.bind, Agrees, there, g, Bool.false_eq_true, ↓reduceIte, List.filter_cons, m, r] <;> rfl
+
+theorem sDiff_agrees {ss} (sat : c.Sat ρ) :
+    Agrees (Sv.inst ρ) (apply .diff (insts ρ ss)) (sDiff c ss) := by
+  unfold sDiff
+  split
+  · split
+    · rename_i hy hx
+      simp only [insts, items_sound sat hx, elems_sound sat hy, apply, opLists]
+      exact Agrees.map (k := V.list) (withoutItems_agrees sat) fun _ => itemsSv_inst.symm
+    · exact diff_agrees sat
+  · exact diff_agrees sat
+
 theorem range_sound {s vs} (sat : c.Sat ρ) (h : Sv.range c s = some vs) : s.inst ρ ∈ vs := by
   unfold Sv.range at h
   split at h
@@ -1123,7 +1157,10 @@ theorem toSet_agrees {ss} (sat : c.Sat ρ) :
           exact ⟨fun m => ⟨ranges_sound sat r v m, m⟩, fun m => m.2⟩
         | fault => exact absurd k (bitsBy_fault fun _ => someIs_total)
         | need => trivial
-      · exact gen_agrees sat
+      · split
+        · rename_i he
+          simp only [insts, elems_sound sat he, Agrees, apply, opList, toSet, insert, Sv.inst]
+        · exact gen_agrees sat
     · exact gen_agrees sat
   · exact gen_agrees sat
 
@@ -1485,7 +1522,7 @@ theorem apply_agrees {o ss} (sat : c.Sat ρ) :
   · exact isEmpty_agrees sat
   · exact mem_agrees sat
   · exact union_agrees sat
-  · exact diff_agrees sat
+  · exact sDiff_agrees sat
   · exact get_agrees sat
   · exact hasKey_agrees sat
   · exact put_agrees sat
