@@ -102,13 +102,20 @@ theorem running_ticks : provesTwo running ⟨3, 3⟩ three (proofs% "steps_runni
 theorem running_leaves_one : provesTwo running ⟨3, 4⟩ three (proofs% "steps_running.cert.json" "3.4") = true :=
   kernel_rfl%
 
-/-! `leads_to` takes both of its sides as `eventually` does, and `==>` under `always` leaves the premise to `always`. -/
+/-! `leads_to` takes both of its sides as `eventually` does. A negation between an operator and a predicate of a step,
+such as the left of `==>`, turns the answer of a stutter around. -/
 
 theorem stopped_answered : brokenTwo stopped ⟨2, 5⟩ (lasso% "steps_stopped.cert.json" "2.5") = true := kernel_rfl%
 theorem stopped_vacuous : provesTwo stopped ⟨2, 6⟩ three (proofs% "steps_stopped.cert.json" "2.6") = true :=
   kernel_rfl%
 theorem stopped_keeps_reaching : brokenTwo stopped ⟨2, 7⟩ (lasso% "steps_stopped.cert.json" "2.7") = true :=
   kernel_rfl%
+
+def hour (h : Int) : V := .con 0 [.int h]
+
+/-- The clock that never moves satisfies it, and the one that stops at 2 does not. -/
+theorem stopped_keeps_reaching_still : brokenTwo stopped ⟨2, 7⟩ ⟨[], hour 1, []⟩ = false := kernel_rfl%
+theorem stopped_keeps_reaching_moved : brokenTwo stopped ⟨2, 7⟩ ⟨[hour 1], hour 2, []⟩ = true := kernel_rfl%
 theorem stopped_never_stays : provesTwo stopped ⟨2, 8⟩ three (proofs% "steps_stopped.cert.json" "2.8") = true :=
   kernel_rfl%
 theorem running_answered : provesTwo running ⟨3, 5⟩ three (proofs% "steps_running.cert.json" "3.5") = true :=
@@ -124,8 +131,21 @@ theorem running_never_stays : provesTwo running ⟨3, 8⟩ three (proofs% "steps
 theorem running_other_proof : provesTwo running ⟨3, 1⟩ three (proofs% "steps_running.cert.json" "3.0") = false :=
   kernel_rfl%
 
-/-- `!` over a predicate of a step, and a binder over no value, stay open. -/
+/-! ### Under `!` and on the left of `==>` -/
+
+def negated : TwoContext := two% "steps.json" "negated"
+
+theorem negated_premise_false : brokenTwo negated ⟨2, 0⟩ (lasso% "steps_negated.cert.json" "2.0") = true :=
+  kernel_rfl%
+theorem negated_not_both : brokenTwo negated ⟨2, 1⟩ (lasso% "steps_negated.cert.json" "2.1") = true := kernel_rfl%
+theorem negated_premise_stays : provesTwo negated ⟨2, 2⟩ three (proofs% "steps_negated.cert.json" "2.2") = true :=
+  kernel_rfl%
+theorem negated_leads_premise : brokenTwo negated ⟨2, 3⟩ (lasso% "steps_negated.cert.json" "2.3") = true :=
+  kernel_rfl%
+theorem negated_leads_still : brokenTwo negated ⟨2, 3⟩ ⟨[], hour 1, []⟩ = false := kernel_rfl%
+
+/-- `!` over a predicate of a step, named or not, a disjunction with one, and a binder over no value stay open. -/
 theorem unread_none : unread.judged.map (·.at_) = [] := kernel_rfl%
-theorem unread_two : unread.temporal.standings.map (·.2.judged) = [false, false] := kernel_rfl%
+theorem unread_four : unread.temporal.standings.map (·.2.judged) = [false, false, false, false] := kernel_rfl%
 
 end F0.V11.TwoControls

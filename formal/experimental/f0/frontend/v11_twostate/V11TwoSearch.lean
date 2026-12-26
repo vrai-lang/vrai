@@ -111,9 +111,26 @@ def unreadWhy (g : Surface.Graph) (m : String) : List (Occurrence × String) :=
     | _ => []
   | _, _ => []
 
+/-- `search replay <graph> <model> <lassos>`: is each lasso one that breaks its property? The file is a list of objects
+with a `key` and a `lasso`. It is for comparing with the engine, and prints `replayed`, the key and the answer. -/
+def replayTwo (graph model file : String) : IO UInt32 := do
+  let c ← match readTwo (← graphFile graph) model with
+    | .ok c => pure c
+    | .error e => IO.println s!"refused\t{describe e}"; return 1
+  let j ← IO.ofExcept (Json.parse (← IO.FS.readFile file))
+  let .arr items := j | throw (.userError "lassos")
+  for item in items do
+    let key ← IO.ofExcept (item.getObjValAs? String "key")
+    let l ← IO.ofExcept (item.getObjVal? "lasso" >>= Loop.ofJson)
+    match c.judged.find? fun q => occurrenceKey q.at_ == key with
+    | some q => IO.println s!"replayed\t{key}\t{c.refutes q l}"
+    | none => IO.println s!"replayed\t{key}\tunread"
+  return 0
+
 /-- `search <graph> <model> <limit> <certificate> [nostutter]`, as `mainT`. It prints a line `paired` for each property
 that is judged here, and one for what it finds of it. -/
 def mainTwo (args : List String) : IO UInt32 := do
+  if let ["replay", graph, model, file] := args then return ← replayTwo graph model file
   let (args, stutters) := match args with
     | [a, b, c, d, "nostutter"] => ([a, b, c, d], false)
     | _ => (args, true)

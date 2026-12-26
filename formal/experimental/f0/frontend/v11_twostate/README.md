@@ -15,10 +15,11 @@ domain, and a predicate of a step, written in place or as a path to a function o
 | `V11TwoTargets.lean` | the claim about the hour clock |
 | `V11TwoControls.lean`, `controls/steps.spock` | controls |
 | `run.py` | `just prove`, and `just sweep` for the corpus |
-| `engine.py` | `just engine`: each property of the controls, one at a time, by the Rust engine |
+| `engine.py` | `just engine`: verdicts and lassos against the Rust engine, on the controls and on 600 generated formulas |
 
-A predicate of a step is judged on the pair of a state and the next one. A step that changes nothing satisfies it under
-`always` and does not under `eventually` or `leads_to`, as in the Rust engine. A property is proved conjunct by
+A predicate of a step is judged on the pair of a state and the next one. On a step that changes nothing, as in the Rust
+engine, it holds under `always` and not under `eventually` or `leads_to`, and each `!` and each left of `==>` between that
+operator and the predicate turns this around. A property is proved conjunct by
 conjunct, each with its own product, so twelve hours are twelve products and no one product of all of them.
 
 The controls:
@@ -26,7 +27,7 @@ The controls:
 - a clock that skips from 5 to 7 fails `all_times`, and the proof of the real clock does not pass for it;
 - a proof without its arcs from a state to itself is refused, and so is one from a search that leaves stutters out;
 - eleven of the twelve hour proofs are not enough, nor is one of them twice;
-- `steps.spock` has what a stutter satisfies under each operator, and two forms that stay open.
+- `steps.spock` has what a stutter satisfies under each operator and under a negation, and four forms that stay open.
 
 ## Omissions
 

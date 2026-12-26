@@ -53,7 +53,8 @@ impl State {
         leads_to(fn(s: State, t: State) { s.hr == t.hr }, fn(s: State) { s.hr == 2 && s.hr == 3 })
     }
 
-    // The premise is [hr changes]_state: the nearest operator is always, so a stutter satisfies it.
+    // The premise is negated, so a stutter does not satisfy it although the nearest operator is always: the engine
+    // pushes negations to the predicates first. A clock has to move to break this.
     fn keeps_reaching() -> Temporal {
         always(fn(s: State, t: State) { s.hr != t.hr } ==> eventually(fn(s: State) { s.hr == 3 }))
     }
@@ -61,6 +62,43 @@ impl State {
     // <<hr stays>>_state is true of no step, so it never happens.
     fn never_stays() -> Temporal {
         !eventually(fn(s: State, t: State) { s.hr == t.hr })
+    }
+
+    // A step predicate under `!` or on the left of `==>` takes the other answer on a stutter.
+    fn premise_false() -> Temporal {
+        eventually(fn(s: State, t: State) { false } ==> always(fn(s: State) { s.hr == 2 }))
+    }
+
+    fn not_both() -> Temporal {
+        eventually(!(fn(s: State, t: State) { false } && always(fn(s: State) { s.hr == 1 })))
+    }
+
+    fn premise_stays() -> Temporal {
+        always(fn(s: State, t: State) { s.hr == t.hr } ==> eventually(fn(s: State) { s.hr == 3 }))
+    }
+
+    fn leads_premise() -> Temporal {
+        leads_to(
+            fn(s: State, t: State) { false } ==> eventually(fn(s: State) { s.hr == 2 }),
+            fn(s: State) { s.hr == 3 },
+        )
+    }
+
+    // Named formulas with no temporal operator in them: the engine makes one predicate of the step of each whole.
+    fn false_step() -> Temporal {
+        fn(s: State, t: State) { false }
+    }
+
+    fn at_one() -> Temporal {
+        fn(s: State) { s.hr == 1 }
+    }
+
+    fn not_named() -> Temporal {
+        eventually(!State::false_step)
+    }
+
+    fn either_named() -> Temporal {
+        eventually(State::at_one || State::false_step)
     }
 
     // The engine makes one predicate of the step of this; the reader here refuses it.
@@ -109,11 +147,24 @@ model running {
     ];
 }
 
+model negated {
+    init = State::init;
+    next = State::next;
+    properties = [
+        State::premise_false,
+        State::not_both,
+        State::premise_stays,
+        State::leads_premise,
+    ];
+}
+
 model unread {
     init = State::init;
     next = State::next;
     properties = [
         State::never_still,
         State::no_hour,
+        State::not_named,
+        State::either_named,
     ];
 }

@@ -11,8 +11,10 @@ As in the Rust lowering and engine (`lower.rs`, `validate.rs`, `properties.rs`, 
 
 - a binder is the conjunction, or disjunction, of its body for every value of its domain, in the order of the values;
 - a predicate of a step needs `always`, `eventually` or `leads_to` around it. It is judged on a step that changes the
-  state. A step that changes nothing satisfies it if the nearest such operator is `always` (`[A]_state`), and does not
-  if it is `eventually` or `leads_to` (`<<A>>_state`). This holds through `!`, `==>`, `&&`, `||` and binders;
+  state. On a step that changes nothing, the engine first pushes every negation to the predicates, and then the
+  predicate or its negation holds if the nearest operator is `always` and does not if it is `eventually`. So the
+  predicate itself holds there under `always` (`[A]_state`) and not under `eventually` or `leads_to`
+  (`<<A>>_state`), and each `!` and each left of `==>` between the operator and the predicate turns that around;
 - the fairness and the behaviors are those of `V11Temporal`.
 
 A formula about a step is judged on the history of a behavior: at each place, the state and the one that comes next
@@ -36,18 +38,6 @@ structure AtomTwo where
   values : List V
   /-- `none`: of one state. `some b`: of a step, and `b` on a step that changes nothing. -/
   still : Option Bool
-
-/-- Is there a temporal operator, or a path or a call that stands for a formula? -/
-def timedExpr (env : Env) : Nat → Expr → Bool
-  | 0, _ => true
-  | n + 1, .mk k _ => match k with
-    | .path p => (formulaAt env "Temporal" p).isSome
-    | .call (.mk (.path _) _) _ => true
-    | .unary .not e => timedExpr env n e
-    | .binary .and a b | .binary .or a b | .binary .implies a b => timedExpr env n a || timedExpr env n b
-    | .block (.mk [] e _) => timedExpr env n e
-    | .quant _ _ (.mk [] e _) => timedExpr env n e
-    | _ => false
 
 /-- A predicate that a path names, of the state or of the step, and whether it is of the step. -/
 def namedTwo (env : Env) (state : Nat) (p : Path) (s : Span) : M (Core × Bool) := do
@@ -86,7 +76,8 @@ def addAtom (atoms : List AtomTwo) (values : List V) (under : Option Bool) (s : 
     | none => no "a predicate of a step outside a temporal operator" s
 
 /-- A formula as the source writes it. `ls` are the locals of the binders around it and `values` their values, and
-`under` is the answer of a predicate of a step on a stutter, by the nearest temporal operator. -/
+`under` is the answer of a predicate of a step on a stutter here: by the nearest temporal operator, turned around by
+each negation since. -/
 def phraseTwo (env : Env) (defs : Defs) (state : Nat) : Nat → Nat → String → Locals → List V → Option Bool →
     List AtomTwo → Expr → M (Form Nat × List AtomTwo)
   | 0, _, _, _, _, _, _, _ => .error .fuel
@@ -95,9 +86,10 @@ def phraseTwo (env : Env) (defs : Defs) (state : Nat) : Nat → Nat → String �
     let read := fun (under : Option Bool) (atoms : List AtomTwo) (e : Expr) =>
       phraseTwo env defs state n d owner ls values under atoms e
     -- Without a temporal operator in it the engine makes one predicate of the whole, and `!` or `==>` of a predicate
-    -- of a step is then another predicate than that of its parts.
+    -- of a step is then another predicate than that of its parts. The formula that was read says whether it has one,
+    -- after every name in it was looked up.
     let joined := fun (r : Form Nat × List AtomTwo) =>
-      if !timedExpr env elabFuel (.mk k s) && (r.2.drop atoms.length).any (·.still.isSome) then
+      if r.1.still && (r.2.drop atoms.length).any (·.still.isSome) then
         no "a Boolean operator over a predicate of a step" s
       else pure r
     let one := fun (f : Form Nat → Form Nat) (under : Option Bool) (e : Expr) => do
@@ -126,10 +118,13 @@ def phraseTwo (env : Env) (defs : Defs) (state : Nat) : Nat → Nat → String �
         | some (o, e) => phraseTwo env defs state n (d + 1) o (hidden ls) values under atoms e
         | none => no "temporal formula" s
       | _, _ => no "temporal operator" s
-    | .unary .not e => do joined (← one .not under e)
+    | .unary .not e => do joined (← one .not (under.map (!·)) e)
     | .binary .and a b => do joined (← two .and under a b)
     | .binary .or a b => do joined (← two .or under a b)
-    | .binary .implies a b => do joined (← two .implies under a b)
+    | .binary .implies a b => do
+      let (p, atoms) ← read (under.map (!·)) atoms a
+      let (q, atoms) ← read under atoms b
+      joined (.implies p q, atoms)
     | .block (.mk [] e _) => read under atoms e
     | .quant q bs (.mk [] body _) => do
       let join ← match q with
