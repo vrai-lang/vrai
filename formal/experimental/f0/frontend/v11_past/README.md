@@ -46,7 +46,9 @@ An older outcome is exactly the older claim (`claim_older`).
 
 `just induction` exercises an alternative proof of the same `SafeP` for fixed constants.
 It uses the source and its imports alone. No corpus source, claim, limit or coverage rule changes.
-The CLI still selects only finite replay for these requests ([#837](https://github.com/vrai-lang/vrai/issues/837)).
+Above its state replay cap, the [experimental CLI](../cli/README.md#symbolic-proofs) can prove a full claim
+when all properties are about the past and Spock concurs. The proof form audit remains open
+([#837](https://github.com/vrai-lang/vrai/issues/837)).
 
 - [V11PastInduct](V11PastInduct.lean) proves `PastContext.Holds` from an invariant on a state and its history.
   Each atom must answer on every reachable state. The invariant must imply the root bit and survive both

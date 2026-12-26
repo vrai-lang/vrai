@@ -144,6 +144,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ),
     "cli": (
+        ("frontend/v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
         ("frontend/cli", "Report SymReport Select Release"),
     ),
 }

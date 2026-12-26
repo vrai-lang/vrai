@@ -94,7 +94,7 @@ enum Judging {
 }
 
 /// What a claim says of `properties` if it decides one about the past or a deadline: every entry, the older kinds too.
-/// It is there instead of [`Temporal`], and the result is always finite: the proof lists the states of the model.
+/// It takes the place of [`Temporal`]. Deadlines and refutations still require finite evidence.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Past {
@@ -1295,7 +1295,7 @@ struct Heard {
 }
 
 impl Heard {
-    /// What Lean gets. A failure can be shown without the states, but nothing else can.
+    /// What Lean gets for finite replay. A failure can be shown without a closure.
     fn proposal(&self, closed: bool) -> Option<serde_json::Value> {
         let worth = |word: &Word| match word {
             Word::Holds => closed,
@@ -1310,6 +1310,23 @@ impl Heard {
             said
         })
     }
+}
+
+/// Suggest history induction only when the engine independently confirmed every property.
+/// No states, predicates or monitor values from the search go into the symbolic proof.
+fn history(answer: &Answer, model: &Model, heard: Option<&Heard>) -> bool {
+    let Some(heard) = heard else { return false };
+    matches!(answer, Answer::Large { safe: true })
+        && !model.constrained()
+        && !model.reduced()
+        && model.program.model.fairness.is_empty()
+        && model.requests.is_empty()
+        && model.listed().is_empty()
+        && heard.lasso.is_none()
+        && !heard.words.is_empty()
+        && heard.words.len() == model.program.model.properties.len()
+        && heard.words.iter().all(|w| *w == Word::Holds)
+        && model.properties().into_iter().all(|p| model.asks(p) == Some(Asks::Past))
 }
 
 /// Asks the engine about each property alone, so one that fails hides no other. Constraints stay in force. None if the
@@ -1811,6 +1828,10 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         Answer::Safe | Answer::Unknown => serde_json::Value::Null,
     };
     let closed = matches!(answer, Answer::Closed(_));
+    let history = history(&answer, &read, heard.as_ref());
+    if history {
+        found["history"] = json!(true);
+    }
     if let Some(said) = heard.as_ref().and_then(|heard| heard.proposal(closed)) {
         found["temporal"] = said;
         // Lean needs the states for these, and it looks for a behavior itself.
@@ -1858,6 +1879,12 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
     if reply.attested.ranking.is_none() {
         judged(result, &read, heard.as_ref(), sent)?;
         recalled(result, &read, heard.as_ref(), sent)?;
+        if let Disposition::VerifiedFull { engine, past: Some(_), .. } = result {
+            anyhow::ensure!(
+                history == matches!(engine, Engine::Induction),
+                "history strategy drift"
+            );
+        }
         forked(result, &read, heard.as_ref(), sent)?;
         chanced(result, &read, heard.as_ref(), sent)?;
         confines(result, &read, heard.as_ref(), sent)?;
@@ -2240,7 +2267,7 @@ fn judged(
 }
 
 /// The same as [`judged`] for a conclusion that decides a property of a newer reader. What each entry asks is read from the
-/// engine's own model, and the result has to be one by a list of states. It decides one that `reader` judges, and
+/// engine's own model. Only a full proof of past properties may use induction. It decides one that `reader` judges, and
 /// none that is for a later one. Gives the entry that fails, if the conclusion is a refutation.
 fn newer<'a>(
     result: &Disposition,
@@ -2255,7 +2282,10 @@ fn newer<'a>(
             | Disposition::VerifiedProjected { engine: Engine::Finite, .. }
             | Disposition::Refuted { engine: Engine::Finite, .. }
     );
-    anyhow::ensure!(finite, "a claim about {} that is not finite", reader.about());
+    let induction = reader == Reader::Past
+        && matches!(result, Disposition::VerifiedFull { engine: Engine::Induction, .. })
+        && entries.iter().all(|entry| !entry.open && entry.asks == Some(Asks::Past));
+    anyhow::ensure!(finite || induction, "a claim about {} that is not finite", reader.about());
     let (Some(claimed), Some(heard)) = (result.claimed(), heard) else {
         anyhow::bail!("property drift")
     };
@@ -4031,6 +4061,31 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             .and_then(|()| recalled(&result, read, Some(heard), "sent"))
             .err()
             .map(|error| error.to_string())
+    }
+
+    #[test]
+    fn history_induction_needs_agreement_on_every_past_property_above_the_cap() {
+        let read = at("spock/specs/history_idioms", "clean_native");
+        let heard = hear(&read).unwrap();
+        assert_eq!(heard.words, [Word::Holds; 4]);
+        let large = search(&read, 1);
+        assert!(history(&large, &read, Some(&heard)));
+        assert!(!history(&search(&read, LIMIT), &read, Some(&heard)));
+        assert!(!history(&Answer::Large { safe: false }, &read, Some(&heard)));
+        assert!(!history(&large, &read, None));
+        for word in [Word::Fails, Word::Unknown, Word::Unclosed] {
+            let mut missing = Heard { words: heard.words.clone(), lasso: None };
+            missing.words[2] = word;
+            assert!(!history(&large, &read, Some(&missing)));
+        }
+        for (source, model) in [
+            ("spock/examples/lease_deadline", "two_changes"),
+            ("formal/experimental/f0/frontend/v11_past/controls/mixed", "kept"),
+            ("spock/specs/history_idioms", "skip_native"),
+        ] {
+            let read = at(source, model);
+            assert!(!history(&large, &read, hear(&read).as_ref()), "{model}");
+        }
     }
 
     #[test]

@@ -61,6 +61,7 @@ GROUPS = (
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
                    "SymEdge SymRefine SymRead SymAudit SymHint"),
     ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
+    ("../v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
     (".", "Report SymReport Select Release"),
@@ -323,9 +324,10 @@ def library(lean: Path) -> Path:
 
 
 # The programs that propose symbolic certificates, by the module that each has its `main` from.
-# The last two only answer the proposer's questions about the source.
-WRITERS = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain"),
-           "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("Request", "F0.V11.Sym.Make.Request.main")}
+# The ordinary proposer uses these four. History induction has its own writer.
+DISCOVERY = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain"),
+             "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("Request", "F0.V11.Sym.Make.Request.main")}
+WRITERS = DISCOVERY | {"pasthint": ("V11PastPropose", "F0.V11.PastInduct.Propose.run")}
 
 
 def writer(lean: Path, lib: Path, named: str = "symhint") -> Path:
@@ -439,8 +441,12 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
     """Run the writer on copies of the inputs in a directory of its own, and take one file from there. For a ranking
     another writer makes a second certificate from that one."""
     graph, model = json.loads(inputs["graph.json"]), inputs["model"].decode()
-    hint = fixture or Fixture(*asserted(graph, model))
     plan = json.loads((job / "plan.json").read_bytes())
+    if plan["past"]:
+        written(lean, lib, job, "pasthint", ["graph.json", model, "sym.json", *SETTINGS],
+                {"graph.json": inputs["graph.json"]}, "sym.json")
+        return
+    hint = fixture or Fixture(*asserted(graph, model))
     settings = [*hint.base, *hint.settings]
     settings += [f"{name}={plan[of]}" for name, of in (("edges", "edges"), ("maps", "requests")) if plan[of] is not None]
     copies = {"graph.json": inputs["graph.json"], "hint_graph.json": json.dumps(hint.graph, ensure_ascii=False).encode()}
@@ -539,7 +545,7 @@ JUDGED = """theorem judged{i} : ∃ j ∈ judging.judged, j.at_ = holdingAt% {i}
   judged_each placed{i} {reached} w_ j{i}_ begins{i}
 """
 # The same for a claim that decides a property of the past or a deadline. It has the older properties too, so `judging`
-# is part of it. What holds is proved over the list of all states, so every such result is finite.
+# is part of the finite proof. Induction uses the same claim with no older properties.
 RECALLING = "def recalling : PastContext := recallingOf% judging\n"
 PAST_BOUND = """theorem past_bound : BoundP subject model scope recalling := ⟨kernel_rfl%, kernel_rfl%⟩
 theorem judged_bound : BoundT subject model scope judging := boundT_of_boundP past_bound
@@ -1008,14 +1014,15 @@ def symbolic(plan: dict, cert: dict, rank: dict | None = None) -> dict[str, tupl
     """A proof that lists no state: the source around its starts, then the pieces of the two checks, of two
     more if the claim covers step properties, and of five for each request if it covers `refines`. `cert`
     says where to cut. The joins hold only if the pieces cover everything."""
-    stepping, count = "edges" in cert, len(cert["mapParts"]) if plan["maps"] else 0
+    mapping = plan["maps"] and not plan["past"]
+    stepping, count = "edges" in cert, len(cert["mapParts"]) if mapping else 0
     named = ", ".join(f"refined{i}" for i in range(count))
     asking = f"theorem requests : AroundR subject model .finite requested [{named}] := aroundR kernel_rfl%\n"
     modules = {"Subject": (set(), ""), "Bound": ({"Subject"}, """theorem around : AroundC subject model context place :=
   aroundC asked kernel_rfl% fun _ => kernel_rfl%
 theorem same_scope : context.base.scope = scope := kernel_rfl%
 theorem first_start : startRest context place pick = true := kernel_rfl%
-""" + (SYM_BOUND if stepping else "") + (asking if plan["maps"] else ""))}
+""" + (SYM_BOUND if stepping else "") + (asking if mapping else ""))}
 
     def theorems(name: str, claims: list[str]) -> list[str]:
         texts = [f"theorem {name}{i} : {claim} = true := kernel_rfl%\n" for i, claim in enumerate(claims)]
@@ -1060,7 +1067,16 @@ theorem kept : edgeCheck context hint judged.properties edges = true := edgeChec
         mapped += f"theorem mapped{i} : MapCheck context hint place {r} {t} where\n{fields}"
     for i in reversed(range(count)):
         maps = f"(.cons map{i} mapped{i} {maps})"
-    if plan["maps"]:
+    outcome = ".safe"
+    if plan["past"]:
+        outcome = ".holds [] recalled%"
+        proof = """by
+    have places : pastJobs.map (·.at_) = recalled% := kernel_rfl%
+    have proved := PastInduct.safeP (js := pastJobs) (proofs := histories) hint around kernel_rfl%
+      starts steps kernel_rfl% (refineFree_sound kernel_rfl%) kernel_rfl% kernel_rfl%
+    rw [same_scope, places] at proved
+    exact proved"""
+    elif mapping:
         proof = (proof.replace("Sym.safeS ", "Sym.safeSR ") if stepping else
                  "Sym.safeR hint (stepFree_sound (g := subject) (m := model) kernel_rfl%) around same_scope starts steps"
                  ) + f" requests {maps}"
@@ -1074,7 +1090,7 @@ theorem starts : startCheck context hint place startFrames start pick startSubs 
   startCheck_of first_start (k := {len(cert["startFrames"])}) {" ".join(begun)} kernel_rfl%
 theorem steps : stepCheck context hint step = true :=
   stepCheck_of (k := {len(cert["step"][1])}) {" ".join(done)} kernel_rfl%
-""" + stepped + mapped + (claimed(plan, ".safe", proof) if rank is None else ranking))
+""" + stepped + mapped + (claimed(plan, outcome, proof) if rank is None else ranking))
     return modules
 
 
@@ -1233,7 +1249,12 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
             if subject.count(SYM_HINT) != 1:
                 raise Refusal("subject template")
             hint = SYM_RANKED if plan["ranking"] else SYM_STEPPED if "edges" in cert else SYM_HINT
-            if plan["maps"]:
+            if plan["past"]:
+                hint += """
+def pastJobs : List JudgedP := (timely subject model).toOption.getD []
+def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
+"""
+            elif plan["maps"]:
                 hint += SYM_MAPPED + "".join(SYM_REQUEST.format(i=i) for i in range(len(cert["mapParts"])))
             subject = subject.replace(SYM_HINT, hint)
             opened, workers = "open F0.V11.Sym F0.V11.Loads\n", HEAVY
@@ -1266,8 +1287,10 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
 
         def compiled(name: str) -> None:
             # Only a proof by induction has no other bound on its pieces.
-            if spent and sum(spent) > (PROOF_SECONDS if proposing(inputs) else ATTEMPT_SECONDS):
-                raise Refusal(PROPOSAL_OVERSPENT if proposing(inputs) else OVERSPENT)
+            if spent:
+                proposed = proposing(inputs) or plan["past"]
+                if sum(spent) > (PROOF_SECONDS if proposed else ATTEMPT_SECONDS):
+                    raise Refusal(PROPOSAL_OVERSPENT if proposed else OVERSPENT)
             seconds = compile_module(lean, lib, job, name)
             if spent:
                 spent.append(seconds)
@@ -1372,7 +1395,8 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         raise Refusal("strategy mismatch")
     receipt = packet["receipt"]
     if engine == "induction":
-        receipt = dict(receipt, invariants="proposed" if proposing(inputs) else "declared")
+        proposed = proposing(inputs) or packet["past"] is not None
+        receipt = dict(receipt, invariants="proposed" if proposed else "declared")
     result = dict(receipt=receipt, engine=engine, semantics=packet["semantics"], scope=scope)
     if packet["omissions"] is not None:
         # Each setting that was dropped unjudged, and why it is no part of the check. `scope` lists it as omitted.
@@ -1412,11 +1436,15 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
             raise Refusal("stale temporal receipt")
         result["temporal"] = {k: v for k, v in packet["temporal"].items() if v is not None}
     if packet["past"] is not None:
-        # The same if one of the past or a deadline is decided. The proof lists every state, so it is finite.
+        # Only a full proof of every past property can dispense with a closure.
         if packet["past"]["request"] != inputs["request"].decode():
             raise Refusal("stale temporal receipt")
         if engine != "finite":
-            raise Refusal("strategy mismatch")
+            entries = packet["past"]["properties"]
+            if (json.loads(inputs["engine.json"]) != {"large": True, "history": True}
+                    or json.loads(inputs["hint.json"]) is not None or projected or constrained
+                    or not entries or any(p["open"] or p["asks"] != "past" for p in entries)):
+                raise Refusal("strategy mismatch")
         result["past"] = {k: v for k, v in packet["past"].items() if v is not None}
     if packet["branching"] is not None:
         # The same if one of branching time is decided. There the proof lists every state also of one that fails.
@@ -1467,6 +1495,9 @@ def proposable(request: dict) -> bool:
     found = request.get("engine")
     if request.get("hint") is not None or request.get("stateless"):
         return False
+    if found == {"large": True, "history": True} and not request.get("consent"):
+        # Ordinary induction omits the properties. Without projection consent only history can succeed.
+        return False
     if not isinstance(found, dict):
         return True
     words = found.get("temporal")
@@ -1481,7 +1512,7 @@ def proposal(lean: Path, lib: Path, request: dict, begun: float) -> tuple[Propos
         with tempfile.TemporaryDirectory() as directory:
             job = Path(directory)
             (job / "native").mkdir()
-            for named in WRITERS:
+            for named in DISCOVERY:
                 (job / "native" / named).symlink_to(writer(lean, lib, named))
             (job / "graph.json").write_text(json.dumps(request["graph"], ensure_ascii=False))
             env = {k: v for k, v in os.environ.items() if k not in ("SAMPLE", "JOBS")}
@@ -1590,7 +1621,7 @@ def check(request: dict, digest: str | None = None) -> dict:
         induction, violated = dict(status="unverified", reason=f"no symbolic proof: {stopped(error)}", scope=None), False
     found = request.get("engine")
     past = isinstance(found, dict) and "large" in found
-    if induction["status"] == "verified-full" or past and induction["status"] in STRENGTH:
+    if induction["status"] == "verified-full" or (past and "history" not in found and induction["status"] in STRENGTH):
         return induction
     try:
         other = searched(lean, lib, request, digest)
@@ -1602,7 +1633,9 @@ def check(request: dict, digest: str | None = None) -> dict:
     if result["status"] == "unverified" and induction["status"] == "unverified":
         # Without an attempt, a model past the cap has only the limit.
         named = past and not result["reason"].startswith("limit: state count")
-        route = "from the declared invariants" if named else "on the finite route"
+        route = "on the finite route"
+        if named:
+            route = "by history induction" if "history" in found else "from the declared invariants"
         result = dict(result, reason=f"{result['reason']} ({route}); by the proposer: {induction['reason']}")
     return hinting(result, request)
 
@@ -1625,6 +1658,9 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
             found = {k: v for k, v in found.items() if k != words}
             request = dict(request, engine=found)
             result = attempt(lean, lib, request, digest, plain)
+    # The engine already established that a history job has too many states for finite replay.
+    if found == {"large": True, "history": True}:
+        return result
     # What the engine proposed is only a shortcut. Without a proof Lean searches as if there were none.
     if request.get("hint") is None and request.get("engine") is not None and unproved(result):
         return attempt(lean, lib, dict(request, engine=None), digest, plain)
@@ -1705,7 +1741,7 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 
 
 # The processes of a job by what they are for. All others replay the proof.
-STAGES = {"Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "Audit": "audit"}
+STAGES = {"Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
 def costs(job: Path) -> dict[str, dict]:
