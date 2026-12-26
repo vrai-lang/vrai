@@ -831,7 +831,11 @@ def contradictionBy (c : Cube) : Option (List Nat) := do
 /-- Weights that show the facts to have no solution. -/
 def contradiction (c : Cube) : Option (List Nat) :=
   if c.facts.isEmpty then none else
-  if c.doms.any (fun | .mark .. => true | _ => false) then (contradictionBy c).filter c.refutes else
+  -- weigh stops at the end of the weights. Keep every position through the last
+  -- used fact and check the shorter witness before handing it to the writer.
+  let checked := fun (found : Option (List Nat)) =>
+    (found.map fun ws => (ws.reverse.dropWhile (· == 0)).reverse).filter c.refutes
+  if c.doms.any (fun | .mark .. => true | _ => false) then checked (contradictionBy c) else
   let n := c.facts.length
   -- A singleton contributes a constant. Keep the original column of weights because refutes checks
   -- the combination against the original facts, including the finite domains.
@@ -848,7 +852,7 @@ def contradiction (c : Cube) : Option (List Nat) :=
     | some (.fin vs) => [(overDomain 1 vs).map fun h => Row.mk (-h) [(1, i)] zero,
         (overDomain (-1) vs).map fun h => Row.mk (-h) [(-1, i)] zero].filterMap id
     | _ => []
-  (eliminate (rows ++ finite)).filter c.refutes
+  checked (eliminate (rows ++ finite))
 
 /-! ## Case analysis -/
 
