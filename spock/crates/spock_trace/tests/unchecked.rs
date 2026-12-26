@@ -45,3 +45,15 @@ fn a_match_lists_the_liveness_property_it_does_not_decide() {
     assert_eq!(suite.unchecked, matched.unchecked, "recorded once");
     assert!(suite.check_coverage(&Coverage::new().require_all_properties()).is_err());
 }
+
+#[test]
+fn check_model_refuses_unsearched_covers() {
+    let path =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../spock_engine/tests/fixtures/history_fork.spock");
+    let err = spock_trace::check_model(path, Some("m")).err().expect("unsearched covers");
+    let message = err.to_string();
+    assert!(
+        message.contains("unsupported ghost fields") || message.contains("covers goals"),
+        "{err}"
+    );
+}

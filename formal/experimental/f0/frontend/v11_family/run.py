@@ -499,6 +499,8 @@ example : readC (withAtoms needsTwo "three" "RM" [⟨"free", default⟩]) "three
 def linker_controls(family: Family) -> None:
     """Check the boundary of the entry scope and both linkers on real source graphs."""
     family.graph("cache", ROOT / "spock/specs/write_through_cache.spock")
+    family.refused("CacheCollision", family.read("cache", "two_procs", "Adr"),
+                   "fresh Adr atom Rd at size 1 fails with modules: ambiguous name Rd")
     family.graph("entry", HERE / "controls/entry.spock")
     entry = family.compile("Entry", (HERE / "controls/Entry.lean").read_text())
     need(entry.code == 0, entry.log[:4000])
@@ -557,6 +559,20 @@ example : ReadsAs replicated.graph "mc" "Node" (fun _ => replicated.program 3)
             edits += [("    fn known", "    fn identity(self) -> State { self }\n    fn known"),
                       ("    deadlock", "    refines = [main via State::identity];\n    deadlock")]
         family.edited(name, text, edits)
+    # The same binding stays fixed when RM varies and loses its referent when Site varies.
+    family.edited("fixed", text, [
+        ("type RM;", "type RM;\ntype Site;\nconst HOME: Site;"),
+        ("type RM = {r1, r2, r3};", "type RM = {r1, r2, r3};\n    type Site = {east, west};\n    const HOME = west;"),
+        ("rm -> false", "rm -> HOME != HOME"),
+    ])
+    family.edited("chosen", text, [
+        ("type RM;", "type RM;\nconst FIRST: RM = choose p: RM { true };"),
+        ("rm -> false", "rm -> FIRST != FIRST"),
+    ])
+    family.edited("sized", text, [
+        ("type RM;", "type RM;\nconst SIZE: Int = { p for p: RM }.len();"),
+        ("rm -> false", "rm -> SIZE == 3"),
+    ])
     family.proved("RefinedRead", family.read("refined", "three", "RM"), [f"refined.{p}" for p in READ])
     checks = family.compile("Free", HEADER + """
 open Surface FamilyStatementV11
@@ -580,10 +596,15 @@ example : fresh dependent "RM" [⟨"free", default⟩] = true := rfl
 example : (readC (withAtoms dependent "three" "RM" [⟨"free", default⟩]) "three").toOption = none := rfl
 """)
     need(checks.code == 0, checks.log[:2000])
-    for name in ("linked", "shared"):
+    family.refused("Moving", family.read("fixed", "three", "Site"), "environment: renaming Site atom west to")
+    family.refused("Sized", family.read("sized", "three", "RM"), "constants: bindings change when resizing RM")
+    for name in ("linked", "shared", "fixed", "chosen"):
         family.proved(name.capitalize(), family.safe(name, "three", "RM") + stated(name, "three", "RM"),
                       [f"{name}.every", f"{name}.source"])
-    family.refused("Dependent", family.read("dependent", "three", "RM"), "modules: unresolved name r1")
+    family.refused("Dependent", family.read("dependent", "three", "RM"), "renaming RM atom r1 to ")
+    # An unresolved name in the original graph is not caused by varying the domain.
+    family.changed("unbound", (family.out / "dependent.spock").read_text(), "const LEADER = r1;", "const LEADER = typo;")
+    family.refused("Unbound", family.read("unbound", "three", "RM"), "admission: modules: unresolved name typo")
 
 
 def main() -> None:
@@ -672,7 +693,7 @@ def main() -> None:
     print("safe     controls/symmetric.spock", flush=True)
     family.refused("Named", family.read("named", "three", kind), "unknown name r1")
     family.refused("Inner", family.read("inner", "three", kind), "(kernel) application type mismatch")
-    family.refused("Sized", family.read("sized", "three", kind), "cannot establish constant bindings")
+    family.refused("Sized", family.read("sized", "three", kind), "constants: bindings change when resizing RM")
     family.refused("Late", family.safe("late", "three", kind), "the invariants are not preserved by a step that involves 3 atoms")
     family.refused("Some", family.safe("some", "three", kind), "no fixed number of atoms decides a step")
     family.refused("Stuck", family.safe("stuck", "three", kind), "the invariants allow a state without a step, seen on 1 atom")

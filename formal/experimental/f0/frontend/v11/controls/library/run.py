@@ -236,10 +236,34 @@ fn calc(n: Int) -> Option<Int> { let x = read(n)?.1; Some(x) }
 fn read(n: Int) -> Option<S> { if n == 3 { None } else { Some(S { n: n + 1 }) } }
 fn calc(n: Int) -> Option<Int> { Some(read(n)?.n) }
 """, "calc(self.n) == (if self.n == 3 { None } else { Some(self.n + 1) })", SAFE, None),
-    ("nested try leaves a short circuit operand conditional", """
+    ("conditional try skips None on true or", """
 fn read() -> Option<Bool> { None }
 fn calc() -> Option<Bool> { Some(true || read()?) }
-""", "calc() == Some(true)", "unread gap: expression at AT", "safe 3"),
+""", "calc() == Some(true)", SAFE, None),
+    ("conditional try propagates None on false or", """
+fn read() -> Option<Bool> { None }
+fn calc(n: Int) -> Option<Bool> { Some(n == 2 || read()?) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("conditional try skips a fault on false and", """
+fn read(n: Int) -> Option<Bool> { Some(8 / (n - 2) > 5) }
+fn calc(n: Int) -> Option<Bool> { let x = n > 2 && read(n)?; Some(!x) }
+""", "calc(self.n) == Some(self.n != 3)", SAFE, None),
+    ("conditional try evaluates a fault on true and", """
+fn read(n: Int) -> Option<Bool> { Some(8 / (n - 2) > 5) }
+fn calc(n: Int) -> Option<Bool> { Some(n == 2 && read(n)?) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("conditional try preserves the implication error", """
+fn read(n: Int) -> Result<Bool, Int> { Err(n + 10) }
+fn calc(n: Int) -> Result<Bool, Int> { Ok(n > 2 ==> read(n)?) }
+""", "calc(self.n) == (if self.n == 2 { Ok(true) } else { Err(self.n + 10) })", SAFE, None),
+    ("conditional try evaluates the guard before None", """
+fn read() -> Option<Bool> { None }
+fn calc(n: Int) -> Option<Bool> { Some(8 / (n - 2) > 0 || read()?) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("conditional try keeps nested guards", """
+fn read() -> Option<Bool> { None }
+fn calc(n: Int) -> Option<Bool> { Some(n > 2 && (n == 3 || read()?)) }
+""", "calc(self.n) == (if self.n == 4 { None } else { Some(self.n == 3) })", SAFE, None),
     ("nested try propagates an error payload", """
 fn read(n: Int) -> Result<Int, Int> { if n == 2 { Err(n) } else { Ok(n) } }
 fn calc(n: Int) -> Result<Int, Int> { Ok(read(n)? + 8 / (n - 2)) }

@@ -551,6 +551,14 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   but the kernel still checks each concrete start, successor, fairness mark and path to a fair loop. A cycle
   found only in the smaller graph cannot refute a property. The driver, binary and corpus runner all require
   finite evidence for a temporal replay. See `just exercise-some` group `temporal_quotient`.
+* For a larger closure with a fair refinement, the experimental selector looks
+  for a path from every state to a fair stutter. For each target clause it
+  groups states on steps that can avoid the clause. If the smaller graph
+  still admits a fair cycle, it splits groups by the fairness marks reachable
+  within that component. The kernel checks the map and paths, reconstructs
+  each concrete marked edge in pieces and checks the proposed order under
+  the existing fair refinement or behavior claim. A cycle in the smaller
+  graph cannot refute the request. See `just exercise-some` group `fair_quotient`.
 * The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
@@ -580,12 +588,18 @@ searching a closure or trying induction. It requires a source property at the re
 `fails` answer and a fair loop that breaks that property. The direct path excludes rewritten sources and fairness
 clauses that watch a view. See the `broad_lasso` group of `just exercise-some`.
 
-The experimental behavior reader can also expand a finite `all` or `exists` around temporal operators when the
-older temporal reader judges no property of the request. The constrained reader tries the same expansion on
-each unsupported property. The source fixes every domain and each predicate's captured values. For example,
+The experimental behavior reader keeps every occurrence in `properties`, including repeated names. One expression
+without brackets occupies index zero. A one-state function literal tests the initial state. Both the behavior
+and constrained readers can expand a finite `all` or `exists` around temporal operators for each property the
+older reader leaves open. The source fixes every domain and each predicate's captured values. For example,
 `all i in 0..2 { eventually(fn(s: State) { s.n == i }) }` allows the two visits to happen at different times.
 Empty expansions, failed domain evaluations and bound predicates of two states stay open. The original property
 keeps one source position and needs evidence for the whole formula. See `bound_properties` in `just exercise-some`.
+
+A weak fairness request in `properties` can be checked on the unconstrained behavior route if each changing
+result disables the same action instance. The reader checks this at each state used for the proof or lasso.
+A second consecutive change blocks that answer. Strong fairness requests and requests with a view stay open.
+Only the model's `fairness` setting supplies assumptions. See `property_forms` in `just exercise-some`.
 
 The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of
 the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it

@@ -318,19 +318,19 @@ theorem missed_older : ViolationT tide "windows_missed" missed.program.scope ⟨
       nofun fun v r =>
     Fairness.settled_iff.mp (Tree.every_mem settled_all.1 (reached_mem kernel_rfl%
       (show clean _ ferry ferry = true from kernel_rfl%) v r))
-  ((same _).2 _ _).mp missed_fails
+  ((same _).2 ⟨3, 0⟩ _ (by decide)).mp missed_fails
 
 theorem recurring_older : SafeT tide "recurring_windows" recurring.program.scope [⟨3, 0⟩] :=
   have ⟨_, _, _, _, _, _, _, same⟩ := agreeT (c := recurringT) (g := tide) (m := "recurring_windows") kernel_rfl% nofun
     fun v r => Fairness.settled_iff.mp (Tree.every_mem settled_all.2.1 (reached_mem kernel_rfl%
       (show clean _ ferry ferry = true from kernel_rfl%) v r))
-  ((same _).1 _).mp recurring_holds
+  ((same _).1 [⟨3, 0⟩] (by intro k hk; rw [List.mem_singleton.mp hk]; decide)).mp recurring_holds
 
 theorem live_older : SafeT consensus "live" live.program.scope [⟨5, 0⟩] :=
   have ⟨_, _, _, _, _, _, _, same⟩ := agreeT (c := liveT) (g := consensus) (m := "live") kernel_rfl% nofun fun v r =>
     Fairness.settled_iff.mp (Tree.every_mem settled_all.2.2 (reached_mem kernel_rfl%
       (show clean _ liveStates liveStates = true from kernel_rfl%) v r))
-  ((same _).1 _).mp live_holds
+  ((same _).1 [⟨5, 0⟩] (by intro k hk; rw [List.mem_singleton.mp hk]; decide)).mp live_holds
 
 /-! ## What the reader of the fair requests judged -/
 

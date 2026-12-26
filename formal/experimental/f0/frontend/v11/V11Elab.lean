@@ -1129,6 +1129,12 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       let hit := Core.op .eq [.var 0, .var 1]
       return (.let_ value (.enabled (.bind a (.require hit (.ret (.var 0))))), .bool)
     | _, _ => no "call" s
+  -- A skipped Boolean operand completes successfully in the evaluated arm's type.
+  -- The internal qualifier cannot be shadowed by a source binding.
+  | ["?", "success"], [.mk (.bool b) _] => match hint with
+    | some (.opt .bool) => pure (mkCon 1 [.lit (.bool b)], .opt .bool)
+    | some (.res .bool u) => pure (mkCon 0 [.lit (.bool b)], .res .bool u)
+    | _ => no "Boolean try operand" s
   | ["?", "Err"], [e] => failure e
   | ["Option", "Some"], [e] => do
     -- Spock infers this qualified form from the payload only.
@@ -1813,8 +1819,26 @@ def parameters (env : Env) (c : Callable) : M Locals := do
   unless distinct (ps.map (·.1)) do throw (.frame "repeated parameter")
   pure (bindAll (self ++ ps) [])
 
-/- Follow only the operand that runs first. A later operand might never
-run, or an earlier one might fault. Leave those cases for refusal. -/
+/-- Keep each guard inside the scrutinee of the generated match. For example,
+`a && b?` matches on `if a { b } else { success(false) }`. The evaluated arm
+comes first so the skipped arm learns the wrapper and error type from it. -/
+private def guardedTry : Nat → Expr → Option Expr
+  | 0, _ => none
+  | _ + 1, .mk (.try_ e) _ => some e
+  | n + 1, .mk (.binary op a b) s => do
+    let (test, skipped) ← match op with
+      | .and => some (a, false)
+      | .or => some (Expr.mk (.unary .not a) s, true)
+      | .implies => some (a, true)
+      | _ => none
+    let rhs ← guardedTry n b
+    let wrap := Expr.mk (.path ⟨[⟨"?", s⟩, ⟨"success", s⟩], s⟩) s
+    let done := Expr.mk (.call wrap [.mk none (.mk (.bool skipped) s)]) s
+    return .mk (.if_ test (.mk [] rhs s) (some done)) s
+  | _, _ => none
+
+/- Follow the first operand. Only descend on the right when guardedTry
+can preserve every preceding test and its short-circuit result. -/
 private def leadingTry : Nat → Expr → Option (Expr × Expr)
   | 0, _ => none
   | n + 1, .mk k s => do
@@ -1836,8 +1860,10 @@ private def leadingTry : Nat → Expr → Option (Expr × Expr)
       let (e, lo) ← leadingTry n lo
       return (e, .mk (.range lo hi inclusive) s)
     | .binary op a b =>
-      let (e, a) ← leadingTry n a
-      return (e, .mk (.binary op a b) s)
+      if let some (e, lhs) := leadingTry n a then
+        return (e, .mk (.binary op lhs b) s)
+      let e ← guardedTry (n + 1) (.mk k s)
+      return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
     | .unary op a =>
       let (e, a) ← leadingTry n a
       return (e, .mk (.unary op a) s)
