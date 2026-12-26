@@ -168,6 +168,20 @@ def numbers(b: Bench) -> None:
     ways = json.loads((b.paths["out"] / "in_order/strategy.json").read_text())["trail"]
     need(["declared", 1, "closed"] in ways, "the edition alone is listed before all numbers are")
 
+    # An arithmetic contradiction pairs weights with facts in order. Only the unused suffix can go.
+    def weights(term: Any) -> list[list[int]]:
+        match term:
+            case [0 | 1, [3, list() as ws], []]:  # Cert.move or Case.move with Move.absurd
+                return [ws]
+            case list():
+                return [ws for child in term for ws in weights(child)]
+        return []
+
+    cert = json.loads((b.paths["out"] / "in_order/request_five/discovery.json").read_text())
+    rows = weights(cert["step"])
+    need(any(row and row[0] and row[-1] and 0 in row[1:-1] for row in rows), "the proof skips a fact between two used facts")
+    need(all(not row or row[-1] for row in rows), f"no trailing zero weights in the step proof: {rows}")
+
 
 def needless(b: Bench) -> None:
     """A proof keeps no clause that it does not need, and says of every state what is true of every state. The audit for general
