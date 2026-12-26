@@ -146,8 +146,10 @@ Try the whole predicates first. For each unbounded number, put the widest ordina
 before the clauses split from a predicate. The writer reads them in order. It can drop a loose bound
 when it already has a tighter one. If it can exclude overflow when it reaches a sum, it can keep a
 linear comparison as a fact instead of making a case split for each use.
-Use the existing order of splits, giving the writer its short turn on each before the last. A counterexample
-at a start or step ends this attempt. The ordinary search still has the remaining budget.
+When a small range is also used for keys or other values stored by name, try the split that lists just
+those names before trying whole numbers. This avoids repeating comparisons for the same name across the
+induction predicates. The writer still gets its short turn on each split before the last. A counterexample
+at a start or step ends this attempt. The ordinary search resumes in its original order with the remaining budget.
 
 For example, a bound on the total in two tanks can imply that one has space whenever the other contains water.
 The total alone can be easier to preserve than both assertions together. The writer must prove the proposed
