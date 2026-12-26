@@ -1,0 +1,26 @@
+# Absolute paths: `build` and `out` are directories to create, `lean` is stock Lean 4.37.0, `dump` is surface_ast_dump,
+# and `spock` is the release binary.
+
+# Compile what the modules here import, through the shared cache.
+build build lean:
+    python3 -B ../v11_sym/build.py "{{build}}" "{{lean}}"
+
+# Prove, claim and audit the 5 models of the corpus and those of controls/.
+prove build out lean dump:
+    python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# Break sources, the reader and the rules in one place each.
+controls build out lean dump:
+    python3 -B controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# Ask the Rust engine for the verdicts of the same models. Each states what it expects, and it must refuse all of refused.spock.
+engine spock:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    "{{spock}}" check --no-cache --quiet controls/chances.spock ../../../../../spock/examples/retry_delivery.spock ../../../../../spock/specs/retrying_delivery.spock
+    for model in $(sed -n 's/^model \([a-z_]*\) .*/\1/p' controls/refused.spock); do
+        if out=$("{{spock}}" check --no-cache --quiet --model "$model" controls/refused.spock 2>&1); then
+            echo "the engine accepts $model"; exit 1
+        fi
+        grep -m 1 '^error: ' <<<"$out" | sed "s/^/$model: /"
+    done

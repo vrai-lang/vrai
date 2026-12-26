@@ -1,0 +1,173 @@
+// Questions about chances, each model for one thing that decides them. `just engine` asks the Rust engine for the same verdicts,
+// and V11ProbControls.lean says what becomes of each model.
+type Place = | Start | Middle | Goal | Trap
+
+struct State { place: Place }
+
+impl State {
+    action init() -> State { State { place: Start } }
+    action any_start() -> State { any place in {Start, Trap} { State { place } } }
+    action at_goal() -> State { State { place: Goal } }
+
+    // One choice with two outcomes, one of which goes nowhere.
+    action coin(self) -> State {
+        any {
+            { require self.place == Start; random hit in {false, true} { State { place: if hit { Goal } else { Start } } } },
+            { require self.place != Start; self },
+        }
+    }
+
+    // The same steps, from two choices with one outcome each. The draws draw nothing.
+    action two_choices(self) -> State {
+        any {
+            { require self.place == Start; random hit in {true} { State { place: Goal } } },
+            { require self.place == Start; random hit in {false} { State { place: Start } } },
+            { require self.place != Start; self },
+        }
+    }
+
+    // Two of three outcomes are the same state.
+    action die(self) -> State {
+        any {
+            { require self.place == Start; random n in {1, 2, 3} { State { place: if n == 1 { Goal } else { Start } } } },
+            { require self.place != Start; self },
+        }
+    }
+
+    // The coin is taken only every second step.
+    action by_turns(self) -> State {
+        any {
+            { require self.place == Start; State { place: Middle } },
+            { require self.place == Middle; random hit in {false, true} { State { place: if hit { Goal } else { Start } } } },
+            { require self.place == Goal; self },
+        }
+    }
+
+    // Nothing leaves Trap, not even a step to itself.
+    action trap(self) -> State {
+        any {
+            { require self.place == Start; random hit in {false, true} { State { place: if hit { Goal } else { Trap } } } },
+            { require self.place == Goal; self },
+        }
+    }
+
+    // The only way to Trap passes Goal.
+    action goal_first(self) -> State {
+        any {
+            { require self.place == Start; random hit in {false, true} { State { place: if hit { Goal } else { Start } } } },
+            { require self.place == Goal; State { place: Trap } },
+        }
+    }
+
+    // A draw from nothing is no choice, so the scheduler cannot take the second arm.
+    action empty_draw(self) -> State {
+        any {
+            { require self.place == Start; random hit in {false, true} { State { place: if hit { Goal } else { Start } } } },
+            { require self.place == Start; random n in 1..=0 { State { place: Trap } } },
+            { require self.place != Start; self },
+        }
+    }
+
+    // Each outcome is a place that the coin leaves alone.
+    action aside(self) -> State {
+        any {
+            { require self.place == Start; random back in {false, true} { State { place: if back { Start } else { Middle } } } },
+            { require self.place != Start; self },
+        }
+    }
+
+    fn goal(self) -> Bool { self.place == Goal }
+    fn surely() -> Temporal { almost_surely(eventually(State::goal)) }
+    fn every_way() -> Temporal { positively_all(eventually(State::goal)) }
+    fn some_way() -> Temporal { positively_exists(eventually(State::goal)) }
+    fn surely_named() -> Temporal { State::surely() }
+    fn surely_inline() -> Temporal { almost_surely(eventually(fn(s) { s.place == Goal })) }
+}
+
+model one_draw {
+    init = State::init;
+    next = State::coin;
+    properties = [State::surely, State::every_way, State::some_way];
+    deadlock = false;
+}
+
+model other_forms {
+    ..one_draw;
+    properties = [State::surely_named, State::surely_inline];
+}
+
+// The scheduler can take the second choice forever.
+model two_arms_surely {
+    ..one_draw;
+    next = State::two_choices;
+    properties = [State::surely];
+    expect = property(State::surely);
+}
+
+model two_arms_all {
+    ..one_draw;
+    next = State::two_choices;
+    properties = [State::every_way];
+    expect = property(State::every_way);
+}
+
+model two_arms_some {
+    ..one_draw;
+    next = State::two_choices;
+    properties = [State::some_way];
+}
+
+model same_outcome_twice {
+    ..one_draw;
+    next = State::die;
+}
+
+model turns {
+    ..one_draw;
+    next = State::by_turns;
+}
+
+model may_trap {
+    ..one_draw;
+    next = State::trap;
+    properties = [State::every_way, State::some_way];
+}
+
+model may_trap_surely {
+    ..one_draw;
+    next = State::trap;
+    properties = [State::surely];
+    expect = property(State::surely);
+}
+
+model goal_before_trap {
+    ..one_draw;
+    next = State::goal_first;
+}
+
+model nothing_to_draw {
+    ..one_draw;
+    next = State::empty_draw;
+}
+
+// The goal holds at the start, and then never again.
+model already_there {
+    ..one_draw;
+    init = State::at_goal;
+    next = State::goal_first;
+}
+
+// The coin is fine from Start, and Trap is a start too.
+model one_bad_start {
+    ..one_draw;
+    init = State::any_start;
+    properties = [State::some_way];
+    expect = property(State::some_way);
+}
+
+model never_there {
+    ..one_draw;
+    next = State::aside;
+    properties = [State::some_way];
+    expect = property(State::some_way);
+}

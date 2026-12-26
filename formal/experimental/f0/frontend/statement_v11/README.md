@@ -167,6 +167,24 @@ proved, and `refuted k e` with a start, a path or a run that shows the failure. 
 [`v11_branch`](../v11_branch/README.md) has the checker and the models. The CLI uses it, and `p1_branch.json` is its list.
 Every proof that ends in it lists the states of the model, also of one where a property fails.
 
+## With questions about chances
+
+`ProbStatementV11.lean` covers `almost_surely`, `positively_all` and `positively_exists` over `eventually(P)` with a predicate `P` of one
+state, for all positive weights. It takes `BranchStatementV11` as it is and adds `questioned`, the places of the properties that
+are judged here: all of the model or none. Its outcomes are the older ones, `holds qs`, and `refuted k v` with the start where
+the answer is no for all weights. Both new ones include that the model is safe.
+
+| Theorem | Says |
+|---|---|
+| `claim_older`, `claim_below` | An older outcome is the older claim with the same scope, and each claim gives an older one with these properties open |
+| `questioned_unread` | If one is judged here, each property of the model is, and all are unsupported in the older list |
+| `expect_retained` | `expect` is an omission of every claim |
+| `claim_exclusive` | No property holds in one claim and fails in another |
+| `recover_full` | A claim that omits nothing has decided every property and left no refinement open |
+
+[`v11_prob`](../v11_prob/README.md) has the meaning, the checker and the models. The CLI does not use it yet, and there is no list
+of its files for review.
+
 ## One claim for handlers, generic functions and refinements
 
 `ComposeStatementV11.lean` is the claim about a source that has to be rewritten before it is read. `Claim graph model route

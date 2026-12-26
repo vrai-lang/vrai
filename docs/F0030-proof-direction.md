@@ -198,3 +198,4 @@ guarantee completion.
 Deliberately deferred work. Each has an open issue labeled `shortcut`.
 
 - [#800](https://github.com/vrai-lang/vrai/issues/800): nothing compares Spock and f0 verdicts past the set and map size limits.
+- [#822](https://github.com/vrai-lang/vrai/issues/822): the CLI and the hosted suites do not run the checks of probability questions.
