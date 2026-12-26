@@ -1,0 +1,523 @@
+import FamilyShape
+
+/-!
+# Expressions on a view
+
+`fill N` turns the text of a program into the one with `N` atoms: `everyAtom` stands for the list of all atoms.
+`chk n Γ e s` accepts an expression that reads and writes only at atoms it holds, and none that looks at all of them.
+Such an expression gives the same on a state and on its view, up to `Rel` (`chk_rel`). So it faults on both or on neither.
+
+`n` is fuel for the check. The evaluator must have at least as much, so its own fuel never runs out here.
+-/
+
+namespace F0.V11.Family
+open SourceSem (Gap Res)
+
+/-! ## The text of a program -/
+
+/-- A mark that no compiled program holds. If one did, its text could not be written, and nothing would be proved. -/
+@[match_pattern] abbrev everyAtom : Core := .enabled .unused
+
+mutual
+def fill (N : Nat) : Core → Core
+  | everyAtom => .lit (.list (atoms N))
+  | .op o es => .op o (fills N es)
+  | .con t es => .con t (fills N es)
+  | .list es => .list (fills N es)
+  | .ite c a b => .ite (fill N c) (fill N a) (fill N b)
+  | .let_ a b => .let_ (fill N a) (fill N b)
+  | .call f es => .call f (fills N es)
+  | .all d b => .all (fill N d) (fill N b)
+  | .exists_ d b => .exists_ (fill N d) (fill N b)
+  | .collect d b => .collect (fill N d) (fill N b)
+  | e => e
+def fills (N : Nat) : List Core → List Core
+  | [] => []
+  | e :: es => fill N e :: fills N es
+end
+
+/-! ## Results on both sides -/
+
+def SameR {α β} (P : α → β → Prop) : Res α → Res β → Prop
+  | .ok a, .ok b => P a b
+  | .fault, .fault => True
+  | .gap _, .gap _ => True
+  | _, _ => False
+
+theorem SameR.bind {α β γ δ} {P : α → β → Prop} {Q : γ → δ → Prop} {r r'} {f : α → Res γ} {g : β → Res δ}
+    (h : SameR P r r') (k : ∀ a b, P a b → SameR Q (f a) (g b)) : SameR Q (r.bind f) (r'.bind g) := by
+  cases r <;> cases r' <;> first | exact h.elim | exact trivial | exact k _ _ h
+
+theorem SameR.mono {α β} {P Q : α → β → Prop} {r r'} (h : SameR P r r') (k : ∀ a b, P a b → Q a b) : SameR Q r r' := by
+  cases r <;> cases r' <;> first | exact h.elim | exact trivial | exact k _ _ h
+
+theorem evals_fills {N} {f : Core → Res V} : ∀ es, evals f (fills N es) = evals (fun e => f (fill N e)) es
+  | [] => rfl
+  | e :: es => by simp only [fills, evals, evals_fills es]
+
+/-- Each expression against its shape. -/
+def chks (f : Core → Sh → Bool) : List Core → List Sh → Bool
+  | [], [] => true
+  | e :: es, s :: ss => f e s && chks f es ss
+  | _, _ => false
+
+theorem evals_cons {f : Core → Res V} {e es} : evals f (e :: es) =
+    (f e).bind fun v => (evals f es).bind fun vs => .ok (v :: vs) := by
+  simp only [evals]
+  cases f e <;> try rfl
+  cases evals f es <;> rfl
+
+theorem evals_rel {N is} {c : Core → Sh → Bool} {f g : Core → Res V} : ∀ {es ss},
+    (∀ e ∈ es, ∀ s, c e s = true → SameR (Rel N is s) (f e) (g e)) → chks c es ss = true →
+    SameR (RelAll N is ss) (evals f es) (evals g es)
+  | [], [], _, _ => ⟨rfl, rfl⟩
+  | [], _ :: _, _, h => by cases h
+  | _ :: _, [], _, h => by cases h
+  | e :: es, s :: ss, k, h => by
+    have h := Bool.and_eq_true_iff.mp h
+    rw [evals_cons, evals_cons]
+    refine (k e (by simp) s h.1).bind fun v w r => ?_
+    refine (evals_rel (fun e he => k e (List.mem_cons_of_mem _ he)) h.2).bind fun vs ws rs => ?_
+    exact ⟨v, w, vs, ws, rfl, rfl, r, rs⟩
+
+/-- The same for expressions of one shape. -/
+theorem evals_each {N is s} {f g : Core → Res V} : ∀ {es : List Core},
+    (∀ e ∈ es, SameR (Rel N is s) (f e) (g e)) →
+    SameR (RelAll N is (es.map fun _ => s)) (evals f es) (evals g es)
+  | [], _ => ⟨rfl, rfl⟩
+  | e :: es, k => by
+    rw [evals_cons, evals_cons]
+    refine (k e (by simp)).bind fun v w r => ?_
+    refine (evals_each fun e he => k e (List.mem_cons_of_mem _ he)).bind fun vs ws rs => ?_
+    exact ⟨v, w, vs, ws, rfl, rfl, r, rs⟩
+
+theorem relAll_mem {N is s} (W : Win N is) (f : s.flat = true) : ∀ {es : List Core} {vs ws},
+    RelAll N is (es.map fun _ => s) vs ws → ∀ x y, Rel N is s x y → (x ∈ vs ↔ y ∈ ws)
+  | [], _, _, h, x, y, _ => by
+    obtain ⟨rfl, rfl⟩ := h
+    simp
+  | _ :: es, _, _, h, x, y, r => by
+    obtain ⟨v, w, vs, ws, rfl, rfl, a, b⟩ := h
+    simp only [List.mem_cons, rel_eq W f r a, relAll_mem W f b x y r]
+
+theorem relAll_nth {N is} : ∀ {ss : List Sh} {vs ws i s}, RelAll N is ss vs ws → nth ss i = some s →
+    ∃ v w, nth vs i = some v ∧ nth ws i = some w ∧ Rel N is s v w
+  | [], _, _, _, _, _, h => by cases h
+  | s :: ss, _, _, 0, _, h, e => by
+    obtain ⟨v, w, vs, ws, rfl, rfl, a, _⟩ := h
+    cases e
+    exact ⟨v, w, rfl, rfl, a⟩
+  | s :: ss, _, _, i + 1, _, h, e => by
+    obtain ⟨v, w, vs, ws, rfl, rfl, _, b⟩ := h
+    exact relAll_nth (ss := ss) (i := i) b e
+
+theorem relAll_append {N is} : ∀ {ss tt : List Sh} {vs ws vs' ws'}, RelAll N is ss vs ws → RelAll N is tt vs' ws' →
+    RelAll N is (ss ++ tt) (vs ++ vs') (ws ++ ws')
+  | [], _, _, _, _, _, h, k => by
+    obtain ⟨rfl, rfl⟩ := h
+    exact k
+  | s :: ss, _, _, _, _, _, h, k => by
+    obtain ⟨v, w, vs, ws, rfl, rfl, a, b⟩ := h
+    exact ⟨v, w, _, _, rfl, rfl, a, relAll_append (ss := ss) b k⟩
+
+theorem relAll_reverse {N is} : ∀ {ss : List Sh} {vs ws}, RelAll N is ss vs ws → RelAll N is ss.reverse vs.reverse ws.reverse
+  | [], _, _, h => by
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, rfl⟩
+  | s :: ss, _, _, h => by
+    obtain ⟨v, w, vs, ws, rfl, rfl, a, b⟩ := h
+    simp only [List.reverse_cons]
+    exact relAll_append (relAll_reverse (ss := ss) b) ⟨v, w, [], [], rfl, rfl, a, rfl, rfl⟩
+
+theorem frame_eq : ∀ vs env, frame vs env = vs.reverse ++ env
+  | [], _ => rfl
+  | v :: vs, env => by simp [frame, frame_eq vs]
+
+/-! ## Maps of all atoms -/
+
+theorem cmp_atom {i j : Nat} : V.cmp (atomV i) (atomV j) = ncmp i j := by
+  simp only [atomV, V.cmp, cmpAll]
+  cases ncmp i j <;> rfl
+
+def tabFrom (a n : Nat) (f : Nat → V) : List V := (List.range' a n).map fun i => pairOf (atomV i) (f i)
+
+theorem tab_from {n f} : tab n f = tabFrom 0 n f := by rw [tab, tabFrom, List.range_eq_range']
+
+theorem find_tab {f : Nat → V} {i} : ∀ {n a}, a ≤ i → i < a + n → find (atomV i) (tabFrom a n f) = some (f i)
+  | 0, a, h, k => by omega
+  | n + 1, a, h, k => by
+    simp only [tabFrom, List.range'_succ, List.map_cons, find_cons, atomV_inj]
+    split
+    · rename_i e; rw [e]
+    · rename_i ne; exact find_tab (by omega) (by omega)
+
+theorem find_none {f : Nat → V} {i} : ∀ {n a}, i < a → find (atomV i) (tabFrom a n f) = none
+  | 0, a, h => by rfl
+  | n + 1, a, h => by
+    simp only [tabFrom, List.range'_succ, List.map_cons, find_cons, atomV_inj]
+    rw [ite_eq_right (by omega)]
+    exact find_none (by omega)
+
+def upd (f : Nat → V) (i : Nat) (v : V) (j : Nat) : V := if j = i then v else f j
+
+theorem tabFrom_congr {f g : Nat → V} {n a} (h : ∀ i, a ≤ i → f i = g i) : tabFrom a n f = tabFrom a n g :=
+  List.map_congr_left fun i hi => by rw [h i (List.mem_range'_1.mp hi).1]
+
+theorem put_tab {f : Nat → V} {i v} : ∀ {n a}, a ≤ i → i < a + n → put (atomV i) v (tabFrom a n f) = tabFrom a n (upd f i v)
+  | 0, a, h, k => by omega
+  | n + 1, a, h, k => by
+    simp only [tabFrom, List.range'_succ, List.map_cons, put_cons, cmp_atom]
+    rcases Nat.lt_or_eq_of_le h with lt | rfl
+    · have : ncmp i a = .gt := by
+        rw [← ncmp_swap, ncmp_lt.mpr lt]; rfl
+      simp only [this]
+      congr 1
+      · rw [upd, ite_eq_right (by omega)]
+      · exact put_tab (by omega) (by omega)
+    · simp only [ncmp_eq.mpr rfl]
+      congr 1
+      · rw [upd, ite_eq_left rfl]
+      · exact tabFrom_congr fun j hj => (ite_eq_right (by omega)).symm
+
+theorem put_first {f : Nat → V} {a n v} : put (atomV a) v (tabFrom (a + 1) n f) = pairOf (atomV a) v :: tabFrom (a + 1) n f := by
+  cases n with
+  | zero => rfl
+  | succ n =>
+    simp only [tabFrom, List.range'_succ, List.map_cons, put_cons, cmp_atom]
+    rw [ncmp_lt.mpr (by omega)]
+
+theorem buildMap_tab {f : Nat → V} : ∀ {n a}, buildMap (tabFrom a n f) = .ok (tabFrom a n f)
+  | 0, _ => rfl
+  | n + 1, a => by
+    have ih := buildMap_tab (f := f) (n := n) (a := a + 1)
+    have absent := find_none (f := f) (i := a) (n := n) (a := a + 1) (by omega)
+    have first := put_first (f := f) (a := a) (n := n) (v := f a)
+    change buildMap (pairOf (atomV a) (f a) :: tabFrom (a + 1) n f) = .ok (pairOf (atomV a) (f a) :: tabFrom (a + 1) n f)
+    simp only [pairOf, buildMap, ih]
+    change (match find (atomV a) (tabFrom (a + 1) n f) with
+      | some _ => Res.fault
+      | .none => Res.ok (put (atomV a) (f a) (tabFrom (a + 1) n f))) = _
+    rw [absent]
+    exact congrArg Res.ok first
+
+theorem gather_tab {f : V → Res V} {g : Nat → V} : ∀ {n a}, (∀ i, f (atomV i) = .ok (.list [pairOf (atomV i) (g i)])) →
+    gather f ((List.range' a n).map atomV) = .ok (tabFrom a n g)
+  | 0, _, _ => rfl
+  | n + 1, a, h => by
+    simp only [List.range'_succ, List.map_cons, gather, h, gather_tab (n := n) (a := a + 1) h]
+    rfl
+
+theorem atoms_range {N} : atoms N = (List.range' 0 N).map atomV := by rw [atoms, List.range_eq_range']; rfl
+
+/-! ## The check -/
+
+/-- The shape of an expression that says it by itself. -/
+def inf : Nat → List Sh → Core → Option Sh
+  | 0, _, _ => none
+  | n + 1, Γ, e => match e with
+    | .var i => nth Γ i
+    | .op (.proj i) [e] => match inf n Γ e with
+      | some (.data [row]) => nth row i
+      | _ => none
+    | .op .get [m, k] => match inf n Γ m, inf n Γ k with
+      | some (.table s), some .atom => some s
+      | _, _ => none
+    | _ => none
+
+/-- Two flat values of one shape. -/
+def chkEq (c : Core → Sh → Bool) (i : Core → Option Sh) (a b : Core) : Bool :=
+  match i a with
+  | some s => s.flat && c b s
+  | none => match i b with
+    | some s => s.flat && c a s
+    | none => c a .bool && c b .bool
+
+def chkMem (c : Core → Sh → Bool) (i : Core → Option Sh) (a b : Core) : Bool :=
+  match i a with
+  | some s => c b (.set s)
+  | none => match i b with
+    | some (.set s) => c a s
+    | _ => false
+
+def chkOp (c : Core → Sh → Bool) (i : Core → Option Sh) (deep : Bool) (o : Op) (es : List Core) (S : Sh) : Bool :=
+  match o, es, S with
+  | .put, [m, k, x], .table s => c m (.table s) && (c k .atom && c x s)
+  | .union, [a, b], .set s => c a (.set s) && c b (.set s)
+  | .toSet, [a], .set s => c a (.set s)
+  | .not, [a], .bool => c a .bool
+  | .eq, [a, b], .bool | .ne, [a, b], .bool => chkEq c i a b
+  | .mem, [a, b], .bool => chkMem c i a b
+  -- A map that gives each atom the same value.
+  | .toMap, [.collect everyAtom (.list [.con 0 [.var 0, .lit v]])], .table s => deep && s.still v
+  | _, _, _ => false
+
+def chk : Nat → List Sh → Core → Sh → Bool
+  | 0, _, _, _ => false
+  | n + 1, Γ, e, S => (match inf (n + 1) Γ e with | some s => s.same S | none => false) || match e with
+    | .lit v => S.still v
+    | .con t es => match S with
+      | .data rows => match nth rows t with
+        | some row => chks (chk n Γ) es row
+        | none => false
+      | _ => false
+    | .list es => match S with
+      | .set s => s.flat && es.all (chk n Γ · s)
+      | _ => false
+    | .ite c a b => chk n Γ c .bool && (chk n Γ a S && chk n Γ b S)
+    | .op o es => chkOp (chk n Γ) (inf n Γ) (Nat.ble 4 n) o es S
+    | _ => false
+
+/-! ## It is sound -/
+
+section
+variable {N : Nat} {is : List Nat} {p q : Prog}
+
+/-- What the check of `e` against `s` means. -/
+def Agree (N : Nat) (is : List Nat) (p q : Prog) (Γ : List Sh) (n : Nat) (e : Core) (s : Sh) : Prop :=
+  ∀ k, n ≤ k → ∀ env env', RelAll N is Γ env env' →
+    SameR (Rel N is s) (eval p k env (fill N e)) (eval q k env' (fill is.length e))
+
+theorem evalAt {p : Prog} {n env e} : eval p (n + 1) env e = evalStep p (interp p n) env e := rfl
+
+theorem relAt_one {row t vs ws} (h : RelAt N is [row] t vs ws) : RelAll N is row vs ws := by
+  cases t with
+  | zero => exact h
+  | succ => exact h.elim
+
+theorem relAt_nth : ∀ {rows t row vs ws}, nth rows t = some row → RelAll N is row vs ws → RelAt N is rows t vs ws
+  | [], _, _, _, _, e, _ => by cases e
+  | _ :: _, 0, _, _, _, e, h => by cases e; exact h
+  | _ :: rs, t + 1, _, _, _, e, h => relAt_nth (rows := rs) (t := t) e h
+
+theorem inf_rel (W : Win N is) : ∀ {n Γ e s}, inf n Γ e = some s → Agree N is p q Γ n e s
+  | 0, _, _, _, h => by cases h
+  | n + 1, Γ, e, s, h => by
+    intro k le env env' R
+    obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+    have le : n ≤ k := by omega
+    unfold inf at h
+    split at h
+    · obtain ⟨v, w, a, b, r⟩ := relAll_nth R h
+      simp only [fill, evalAt, evalStep, evLocal, a, b]
+      exact r
+    · rename_i i e
+      split at h <;> try cases h
+      rename_i row e1
+      have a := inf_rel W e1 k le env env' R
+      simp only [fill, fills, evalAt, evalStep, evals_cons]
+      refine SameR.bind (P := RelAll N is [.data [row]]) (a.bind fun v w r => ⟨v, w, [], [], rfl, rfl, r, rfl, rfl⟩) ?_
+      rintro _ _ ⟨v, w, _, _, rfl, rfl, r, rfl, rfl⟩
+      obtain ⟨t, vs, ws, rfl, rfl, r⟩ := r
+      obtain ⟨x, y, a, b, r⟩ := relAll_nth (relAt_one r) h
+      simp only [apply, opProj, a, b]
+      exact r
+    · rename_i m x
+      split at h <;> try cases h
+      rename_i e2 e1
+      have a := inf_rel W e1 k le env env' R
+      have b := inf_rel W e2 k le env env' R
+      simp only [fill, fills, evalAt, evalStep, evals_cons]
+      refine SameR.bind (P := RelAll N is [.table s, .atom]) (a.bind fun v w r => ?_) ?_
+      · refine SameR.bind (P := RelAll N is [.atom]) (b.bind fun v' w' r' => ⟨v', w', [], [], rfl, rfl, r', rfl, rfl⟩) ?_
+        exact fun vs ws rs => ⟨v, w, vs, ws, rfl, rfl, r, rs⟩
+      · rintro _ _ ⟨v, w, _, _, rfl, rfl, r, v', w', _, _, rfl, rfl, r', rfl, rfl⟩
+        obtain ⟨f, g, rfl, rfl, r⟩ := r
+        obtain ⟨j, i, at_, rfl, rfl⟩ := r'
+        have hi := W.small i (List.mem_of_getElem? at_)
+        have hj := (List.getElem?_eq_some_iff.mp at_).1
+        simp only [apply, opListWith, tab_from, find_tab (Nat.zero_le i) (by omega : i < 0 + N),
+          find_tab (Nat.zero_le j) (by omega : j < 0 + is.length)]
+        exact r j i at_
+    · cases h
+
+theorem two (a b : Core) (s t : Sh) {k env env'} (h : SameR (Rel N is s) (eval p k env (fill N a)) (eval q k env' (fill is.length a)))
+    (h' : SameR (Rel N is t) (eval p k env (fill N b)) (eval q k env' (fill is.length b))) {Q : V → V → Prop} {o : Op}
+    (ok : ∀ v w v' w', Rel N is s v w → Rel N is t v' w' → SameR Q (apply o [v, v']) (apply o [w, w'])) :
+    SameR Q (eval p (k + 1) env (fill N (.op o [a, b]))) (eval q (k + 1) env' (fill is.length (.op o [a, b]))) := by
+  simp only [fill, fills, evalAt, evalStep, evals_cons]
+  refine SameR.bind (P := RelAll N is [s, t]) (h.bind fun v w r => ?_) ?_
+  · refine SameR.bind (P := RelAll N is [t]) (h'.bind fun v' w' r' => ⟨v', w', [], [], rfl, rfl, r', rfl, rfl⟩) ?_
+    exact fun vs ws rs => ⟨v, w, vs, ws, rfl, rfl, r, rs⟩
+  · rintro _ _ ⟨v, w, _, _, rfl, rfl, r, v', w', _, _, rfl, rfl, r', rfl, rfl⟩
+    exact ok _ _ _ _ r r'
+
+theorem one (a : Core) (s : Sh) {k env env'} (h : SameR (Rel N is s) (eval p k env (fill N a)) (eval q k env' (fill is.length a)))
+    {Q : V → V → Prop} {o : Op} (ok : ∀ v w, Rel N is s v w → SameR Q (apply o [v]) (apply o [w])) :
+    SameR Q (eval p (k + 1) env (fill N (.op o [a]))) (eval q (k + 1) env' (fill is.length (.op o [a]))) := by
+  simp only [fill, fills, evalAt, evalStep, evals_cons]
+  refine SameR.bind (P := RelAll N is [s]) (h.bind fun v w r => ⟨v, w, [], [], rfl, rfl, r, rfl, rfl⟩) ?_
+  rintro _ _ ⟨v, w, _, _, rfl, rfl, r, rfl, rfl⟩
+  exact ok _ _ r
+
+theorem same_eq {v w v' w' : V} (h : v = v' ↔ w = w') : v.same v' = w.same w' := by
+  rw [Bool.eq_iff_iff, same_iff, same_iff]
+  exact h
+
+theorem mem_same {v w : V} {xs ys} (h : v ∈ xs ↔ w ∈ ys) : mem v xs = mem w ys := by
+  rw [Bool.eq_iff_iff, mem_iff, mem_iff]
+  exact h
+
+/-- The map that gives each atom `v`. -/
+theorem const_map {p : Prog} {M k env v} (h : 5 ≤ k) :
+    eval p k env (.op .toMap [.collect (.lit (.list (atoms M))) (.list [.con 0 [.var 0, .lit v]])]) =
+      .ok (.list (tab M fun _ => v)) := by
+  obtain ⟨k, rfl⟩ : ∃ m, k = m + 5 := ⟨k - 5, by omega⟩
+  have body : ∀ i, eval p (k + 3) (atomV i :: env) (.list [.con 0 [.var 0, .lit v]]) =
+      .ok (.list [pairOf (atomV i) v]) := fun _ => rfl
+  have inner : eval p (k + 4) env (.collect (.lit (.list (atoms M))) (.list [.con 0 [.var 0, .lit v]])) =
+      .ok (.list (tab M fun _ => v)) := by
+    change (gather (fun x => eval p (k + 3) (x :: env) (.list [.con 0 [.var 0, .lit v]])) (atoms M)).bind _ = _
+    rw [atoms_range, gather_tab body, tab_from]
+    rfl
+  change (evals (eval p (k + 4) env) [_]).bind (apply .toMap) = _
+  rw [evals_cons, inner]
+  change (buildMap _).bind _ = _
+  rw [tab_from, buildMap_tab]
+  rfl
+
+theorem chkOp_rel (W : Win N is) {n Γ o es S} (h : chkOp (chk n Γ) (inf n Γ) (Nat.ble 4 n) o es S = true)
+    (ih : ∀ {e s}, chk n Γ e s = true → Agree N is p q Γ n e s) : Agree N is p q Γ (n + 1) (.op o es) S := by
+  intro k le env env' R
+  obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+  have le : n ≤ k := by omega
+  have see : ∀ {e s}, chk n Γ e s = true → _ := fun h => ih h k le env env' R
+  have say : ∀ {e s}, inf n Γ e = some s → SameR (Rel N is s) (eval p k env (fill N e)) (eval q k env' (fill is.length e)) :=
+    fun h => inf_rel W h k le env env' R
+  have equal : ∀ {a b}, chkEq (chk n Γ) (inf n Γ) a b = true → ∃ s : Sh, s.flat = true ∧
+      SameR (Rel N is s) (eval p k env (fill N a)) (eval q k env' (fill is.length a)) ∧
+      SameR (Rel N is s) (eval p k env (fill N b)) (eval q k env' (fill is.length b)) := by
+    intro a b h
+    unfold chkEq at h
+    split at h
+    · rename_i s e
+      have h := Bool.and_eq_true_iff.mp h
+      exact ⟨s, h.1, say e, see h.2⟩
+    · split at h
+      · rename_i s e
+        have h := Bool.and_eq_true_iff.mp h
+        exact ⟨s, h.1, see h.2, say e⟩
+      · have h := Bool.and_eq_true_iff.mp h
+        exact ⟨.bool, rfl, see h.1, see h.2⟩
+  unfold chkOp at h
+  split at h
+  · rename_i m x y s
+    simp only [Bool.and_eq_true] at h
+    simp only [fill, fills, evalAt, evalStep, evals_cons]
+    refine SameR.bind (P := RelAll N is [.table s, .atom, s]) ((see h.1).bind fun v w r => ?_) ?_
+    · refine SameR.bind (P := RelAll N is [.atom, s]) ((see h.2.1).bind fun v w r => ?_) ?_
+      · refine SameR.bind (P := RelAll N is [s]) ((see h.2.2).bind fun v w r => ⟨v, w, [], [], rfl, rfl, r, rfl, rfl⟩) ?_
+        exact fun vs ws rs => ⟨v, w, vs, ws, rfl, rfl, r, rs⟩
+      · exact fun vs ws rs => ⟨v, w, vs, ws, rfl, rfl, r, rs⟩
+    · rintro _ _ ⟨_, _, _, _, rfl, rfl, r, _, _, _, _, rfl, rfl, r', v, w, _, _, rfl, rfl, r'', rfl, rfl⟩
+      obtain ⟨f, g, rfl, rfl, r⟩ := r
+      obtain ⟨j, i, at_, rfl, rfl⟩ := r'
+      have hi := W.small i (List.mem_of_getElem? at_)
+      have hj := (List.getElem?_eq_some_iff.mp at_).1
+      simp only [apply, opPut, tab_from, put_tab (Nat.zero_le i) (by omega : i < 0 + N),
+        put_tab (Nat.zero_le j) (by omega : j < 0 + is.length)]
+      refine ⟨upd f i v, upd g j w, by rw [tab_from], by rw [tab_from], fun j' i' e => ?_⟩
+      unfold upd
+      by_cases c : i' = i
+      · subst c
+        have := W.unique e at_
+        subst this
+        rw [ite_eq_left rfl, ite_eq_left rfl]
+        exact r''
+      · have : j' ≠ j := fun c' => c (by subst c'; exact Option.some.inj (e.symm.trans at_))
+        rw [ite_eq_right c, ite_eq_right this]
+        exact r j' i' e
+  · rename_i a b s
+    have h := Bool.and_eq_true_iff.mp h
+    refine two a b _ _ (see h.1) (see h.2) ?_
+    rintro _ _ _ _ ⟨xs, ys, rfl, rfl, r⟩ ⟨xs', ys', rfl, rfl, r'⟩
+    refine ⟨_, _, rfl, rfl, fun x y e => ?_⟩
+    rw [mem_toSet, mem_toSet, List.mem_append, List.mem_append, r x y e, r' x y e]
+  · rename_i a s
+    refine one a _ (see h) ?_
+    rintro _ _ ⟨xs, ys, rfl, rfl, r⟩
+    exact ⟨_, _, rfl, rfl, fun x y e => by rw [mem_toSet, mem_toSet, r x y e]⟩
+  · rename_i a
+    refine one a _ (see h) ?_
+    rintro _ _ ⟨b, rfl, rfl⟩
+    exact ⟨!b, rfl, rfl⟩
+  · rename_i a b
+    obtain ⟨s, f, x, y⟩ := equal h
+    exact two a b _ _ x y fun v w v' w' r r' => ⟨v.same v', rfl, by rw [same_eq (rel_eq W f r r')]⟩
+  · rename_i a b
+    obtain ⟨s, f, x, y⟩ := equal h
+    exact two a b _ _ x y fun v w v' w' r r' => ⟨!v.same v', rfl, by rw [same_eq (rel_eq W f r r')]⟩
+  · rename_i a b
+    have done : ∀ s, SameR (Rel N is s) (eval p k env (fill N a)) (eval q k env' (fill is.length a)) →
+        SameR (Rel N is (.set s)) (eval p k env (fill N b)) (eval q k env' (fill is.length b)) →
+        SameR (Rel N is .bool) (eval p (k + 1) env (fill N (.op .mem [a, b])))
+          (eval q (k + 1) env' (fill is.length (.op .mem [a, b]))) := fun s x y => by
+      refine two a b _ _ x y ?_
+      rintro v w _ _ r ⟨xs, ys, rfl, rfl, r'⟩
+      exact ⟨mem v xs, rfl, by rw [mem_same (r' v w r)]⟩
+    unfold chkMem at h
+    split at h
+    · rename_i s e
+      exact done s (say e) (see h)
+    · split at h
+      · rename_i s e
+        exact done s (see h) (say e)
+      · cases h
+  · rename_i v s
+    have h := Bool.and_eq_true_iff.mp h
+    have deep := Nat.ble_eq.mp h.1
+    simp only [fill, fills]
+    rw [const_map (by omega), const_map (by omega)]
+    exact ⟨_, _, rfl, rfl, fun _ _ _ => still_rel W h.2⟩
+  · cases h
+
+theorem ite_rel {c a b : Core} {S k env env'}
+    (rc : SameR (Rel N is .bool) (eval p k env (fill N c)) (eval q k env' (fill is.length c)))
+    (ra : SameR (Rel N is S) (eval p k env (fill N a)) (eval q k env' (fill is.length a)))
+    (rb : SameR (Rel N is S) (eval p k env (fill N b)) (eval q k env' (fill is.length b))) :
+    SameR (Rel N is S) (eval p (k + 1) env (fill N (.ite c a b))) (eval q (k + 1) env' (fill is.length (.ite c a b))) := by
+  simp only [fill, evalAt, evalStep]
+  change SameR _ (onBool (eval p k env (fill N c)) _ _ _ _) (onBool (eval q k env' (fill is.length c)) _ _ _ _)
+  generalize eval p k env (fill N c) = r at rc ⊢
+  generalize eval q k env' (fill is.length c) = r' at rc ⊢
+  cases r <;> cases r' <;> try exact rc.elim
+  · obtain ⟨b, rfl, rfl⟩ := rc
+    cases b
+    · exact rb
+    · exact ra
+  · trivial
+  · trivial
+
+theorem chk_rel (W : Win N is) : ∀ {n Γ e S}, chk n Γ e S = true → Agree N is p q Γ n e S
+  | 0, _, _, _, h => by cases h
+  | n + 1, Γ, e, S, h => by
+    unfold chk at h
+    rcases Bool.or_eq_true_iff.mp h with h | h
+    · split at h
+      · rename_i s e1
+        exact same_sh h ▸ inf_rel W e1
+      · cases h
+    have ih : ∀ {e s}, chk n Γ e s = true → Agree N is p q Γ n e s := chk_rel W
+    split at h
+    case h_5 o es => exact chkOp_rel W h ih
+    all_goals
+      intro k le env env' R
+      obtain ⟨k, rfl⟩ : ∃ m, k = m + 1 := ⟨k - 1, by omega⟩
+      have see : ∀ {e s}, chk n Γ e s = true → _ := fun h => ih h k (Nat.le_of_succ_le_succ le) env env' R
+    · exact still_rel W h
+    · split at h <;> try cases h
+      split at h <;> try cases h
+      simp only [fill, evalAt, evalStep, evals_fills]
+      refine (evals_rel (fun e _ s h => see h) h).bind fun vs ws r => ?_
+      exact ⟨_, vs, ws, rfl, rfl, relAt_nth (by assumption) r⟩
+    · split at h <;> try cases h
+      rename_i es _ s
+      have h := Bool.and_eq_true_iff.mp h
+      simp only [fill, evalAt, evalStep, evals_fills]
+      refine (evals_each fun e he => see (List.all_eq_true.mp h.2 e he)).bind fun vs ws r => ?_
+      exact ⟨vs, ws, rfl, rfl, relAll_mem W h.1 r⟩
+    · simp only [Bool.and_eq_true] at h
+      exact ite_rel (see h.1) (see h.2.1) (see h.2.2)
+    · cases h
+end
+
+end F0.V11.Family

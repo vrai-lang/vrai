@@ -17,6 +17,7 @@
 # found from the source alone, with controls in `progress_auto_controls`. `past` and `past_controls` are those of frontend/v11_past: properties of the past and deadlines, and their controls.
 # `branch` and `branch_controls` are those of frontend/v11_branch: the plain properties of branching time, and their controls.
 # `confined` and `confined_controls` are those of frontend/v11_confined: temporal properties of models with constraints.
+# `family` is frontend/v11_family: proofs for every number of elements of a type, with their controls.
 # `number` is that of frontend/v11_number: proofs for every value of a constant, and their controls. `limits` puts each old
 # limit of the reader back (frontend/v11/controls/limits).
 #

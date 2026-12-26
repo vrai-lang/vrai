@@ -1,0 +1,28 @@
+// A binder ranges over pairs of the type that varies. Only a binder over the type itself is covered.
+type RM;
+
+struct State {
+    on: Map<RM, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { on: { rm -> false for rm: RM } }
+    }
+
+    action next(self) -> State {
+        any p: (RM, RM) { Self { ..self, on: self.on.update(p.0, true) } }
+    }
+
+    fn known(self) -> Bool {
+        all rm: RM { self.on[rm] || !self.on[rm] }
+    }
+}
+
+model three {
+    type RM = {r1, r2, r3};
+    init = State::init;
+    next = State::next;
+    invariants = [State::known];
+    deadlock = false;
+}
