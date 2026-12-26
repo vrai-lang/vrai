@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 def history_induction(exercise: Exercise) -> None:
     import check
+    from test_corpus import corpus
 
     # Two independent choices give 16,384 starts, already above the state replay cap.
     source = exercise.mutate(
@@ -22,7 +23,10 @@ def history_induction(exercise: Exercise) -> None:
     model = "switch_history"
     engine = exercise.exported(source, model, cwd=exercise.home)
     assert engine and "large" in engine and engine.get("history") is True, engine
-    full = exercise.run(source, model, "verified-full", cwd=exercise.home, room=())
+    full = exercise.run(source, model, "verified-full", cwd=exercise.home, room=(), keep_receipt=True)
+    corpus["shaped"](full)
+    corpus["parity"]((source, model), full, dict(outcome="safe", scope="projected", constraints="-",
+                                               exclusions="step_properties@0,properties@3", states="32768"))
     assert exercise.stated[source, model] == "PastStatementV11.Claim"
     assert full["engine"] == "induction" and full["step_properties"]["names"] == [], full
     assert [(p["index"], p["asks"], p["open"]) for p in full["past"]["properties"]] == [
@@ -30,6 +34,11 @@ def history_induction(exercise: Exercise) -> None:
     broken = exercise.exported(source, "stutter_breaks", cwd=exercise.home)
     assert broken == {"large": True}, broken
     exercise.run(source, "stutter_breaks", "unverified", cwd=exercise.home, room=())
+
+    # Even with matching provenance, a relabelled small finite proof disagrees with Spock's search.
+    exercise.tampered("forged history induction",
+                      "result['engine'] = 'induction'; result['receipt']['invariants'] = 'proposed'",
+                      "history strategy drift", "spock/specs/history_idioms.spock", "clean_native")
 
     # Even if the engine proposed the right scope, the writer cannot drop a monitor.
     job, inputs = exercise.job("missing-history", source, model, cwd=exercise.home, engine=engine)
