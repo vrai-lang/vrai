@@ -1,0 +1,94 @@
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State { State { x: 0 } }
+    action finish(self) -> State {
+        require self.x == 0;
+        State { x: 1 }
+    }
+    action next(self) -> State { self.finish() }
+    action reset(self) -> State {
+        require self.x == 1;
+        State { x: 0 }
+    }
+    action again(self) -> State { any { self.finish(), self.reset() } }
+    action offer(self) -> State {
+        require self.x == 0;
+        State { x: 2 }
+    }
+    action options(self) -> State { any { self.again(), self.offer() } }
+    // At x = 1 this action has an answer but cannot change the image.
+    action mark(self) -> State { State { x: 1 } }
+    fn same(self) -> State { self }
+    fn forget(self) -> State { State { x: 0 } }
+    fn before(self) -> Bool { self.x == 0 }
+    fn after(self) -> Bool { self.x == 1 }
+    fn legal(self) -> Bool { 0 <= self.x && self.x <= 1 }
+    fn distance(self) -> Int { 1 - self.x }
+    fn progress() -> Temporal { leads_to(State::before, State::after) }
+}
+
+spec rises {
+    init = State::zero;
+    next = State::finish;
+    fairness = [weakly_fair(State::finish)];
+}
+
+spec marked {
+    init = State::zero;
+    next = State::mark;
+    fairness = [weakly_fair(State::mark)];
+}
+
+model both {
+    init = State::zero;
+    next = State::next;
+    fairness = [weakly_fair(State::finish)];
+    invariants = [State::legal];
+    inductive = [State::legal];
+    constraints = [State::legal];
+    properties = [State::progress];
+    rankings = [ranking(State::progress, [(State::distance, State::finish)])];
+    refines = [rises via State::same, marked via State::same];
+    deadlock = false;
+}
+
+// Every step projects to an allowed stutter for the second request. Its
+// weakly fair action can still change the image, forever.
+model stuck {
+    ..both;
+    refines = [rises via State::same, marked via State::forget];
+}
+
+// There is no admitted fair continuation from zero.
+model blocked {
+    ..both;
+    constraints = [State::before];
+}
+
+// On the cycle 0 -> 1 -> 0 the offer becomes disabled again and again,
+// but it is also enabled infinitely often and never taken.
+spec occasional {
+    init = State::zero;
+    next = State::options;
+    fairness = [weakly_fair(State::offer)];
+}
+
+spec required {
+    init = State::zero;
+    next = State::options;
+    fairness = [strongly_fair(State::offer)];
+}
+
+model returns {
+    ..both;
+    next = State::again;
+    refines = [occasional via State::same];
+}
+
+model starvation {
+    ..returns;
+    refines = [required via State::same];
+}

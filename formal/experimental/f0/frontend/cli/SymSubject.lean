@@ -22,6 +22,13 @@ def startFrames : List Frame := sym% "sym.json" "startFrames"
 def start : Cert Landing := sym% "sym.json" "start"
 def startSubs : Subs Landing := sym% "sym.json" "startSubs"
 def pick : List Pick := sym% "sym.json" "pick"
-def step : StepCert := sym% "sym.json" "step"
+
+-- Only the kernel needs this value. Compiling a broad tree to executable code
+-- can exhaust the compiler's recursion depth even when every branch is short.
+run_elab do
+  let type := Lean.mkConst ``StepCert
+  let value ← Lean.Elab.Term.elabTermEnsuringType (← `(sym% "sym.json" "step")) type
+  let hints := Lean.ReducibilityHints.regular (Lean.getMaxHeight (← Lean.getEnv) value + 1)
+  Lean.addDecl <| .defnDecl { name := `Job.step, levelParams := [], type, value, hints, safety := .safe }
 
 end Job

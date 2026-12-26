@@ -1,0 +1,85 @@
+// The dispatch label is lost in transit. An initially intact parcel must
+// remain intact even after the label disappears.
+const DAYS: Int;
+
+struct Parcel {
+    labelled: Bool,
+    torn: Bool,
+    days: 0..=DAYS,
+}
+
+impl Parcel {
+    action dispatch() -> Parcel {
+        any labelled: Bool {
+            Parcel { labelled, torn: !labelled, days: DAYS }
+        }
+    }
+
+    action mislabel() -> Parcel {
+        Parcel { labelled: true, torn: true, days: 0 }
+    }
+
+    action travel(self) -> Parcel {
+        require self.days > 0;
+        Self { ..self, days: self.days - 1, labelled: false }
+    }
+
+    action rough(self) -> Parcel {
+        any {
+            self.travel(),
+            {
+                require !self.labelled;
+                Self { ..self, torn: true }
+            },
+        }
+    }
+
+    fn sent(self) -> Bool {
+        self.labelled
+    }
+
+    fn protected() -> Temporal {
+        Parcel::sent ==> always(fn(p: Parcel) { !p.torn })
+    }
+
+    fn intact() -> Temporal {
+        Parcel::sent ==> eventually(fn(p: Parcel) { !p.torn })
+    }
+
+    fn damaged() -> Temporal {
+        Parcel::sent ==> eventually(fn(p: Parcel) { p.torn })
+    }
+
+    fn arrives() -> Temporal {
+        eventually(fn(p: Parcel) { p.days == 0 })
+    }
+}
+
+model holds {
+    const DAYS = 6000;
+    init = Parcel::dispatch;
+    next = Parcel::travel;
+    fairness = [weakly_fair(Parcel::travel)];
+    properties = [Parcel::protected, Parcel::intact, Parcel::arrives];
+    deadlock = false;
+}
+
+model lost {
+    ..holds;
+    const DAYS = 2;
+    next = Parcel::rough;
+    properties = [Parcel::protected];
+}
+
+model initial {
+    ..holds;
+    const DAYS = 2;
+    init = Parcel::mislabel;
+    properties = [Parcel::protected];
+}
+
+model never {
+    ..holds;
+    const DAYS = 2;
+    properties = [Parcel::damaged];
+}

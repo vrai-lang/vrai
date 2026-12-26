@@ -765,13 +765,34 @@ theorem check_meet {h₁ h₂ h₃ : Holes}
         exact act_meet (r₁ := check T goal h₁ k) (r₂ := check T goal h₂ k) (r₃ := check T goal h₃ k)
           (check_meet m (k := k)) l r
 
-/-- Hole `i` is filled by the certificate at that place, whose own holes `inner` fills. Those from `a` up
-to `b` are checked, and any other is only looked up. -/
+/-- Only fetch a certificate for the piece that checks it. The kernel can share the length
+across all the other holes instead of walking a different prefix for each one. -/
 def fill {α} (T : Tables) (goal : Ctx → Sv → δ → Bool) (inner : α → Cert δ × Holes) (subs : List α) (a b : Nat) :
     Holes :=
-  fun x s n env act i => match nth subs i with
-    | some u => !(Nat.ble a i && Nat.ble (i + 1) b) || check T goal (inner u).2 deep x s n env act (inner u).1
-    | none => false
+  fun x s n env act i =>
+    if Nat.ble a i && Nat.ble (i + 1) b then
+      match nth subs i with
+      | some u => check T goal (inner u).2 deep x s n env act (inner u).1
+      | none => false
+    else Nat.ble (i + 1) subs.length
+
+/-- The same as looking up every hole, including those outside the piece. -/
+private theorem fill_eq {α} {inner : α → Cert δ × Holes} {subs : List α} {a b x s n env act i} :
+    fill T goal inner subs a b x s n env act i =
+      match nth subs i with
+      | some u => !(Nat.ble a i && Nat.ble (i + 1) b) || check T goal (inner u).2 deep x s n env act (inner u).1
+      | none => false := by
+  unfold fill
+  cases e : nth subs i with
+  | some u =>
+    rw [nth_get] at e
+    have lt : i + 1 ≤ subs.length := (List.getElem?_eq_some_iff.mp e).1
+    rw [Nat.ble_eq_true_of_le lt]
+    cases (Nat.ble a i && Nat.ble (i + 1) b) <;> rfl
+  | none =>
+    rw [nth_get, List.getElem?_eq_none_iff] at e
+    have bad : Nat.ble (i + 1) subs.length = false := by rw [← Bool.not_eq_true, Nat.ble_eq]; omega
+    simp [bad]
 
 /-- The certificates for the holes of a certificate, each with those for its own holes. -/
 abbrev Subs (δ : Type) := List (Cert δ × List (Cert δ))
@@ -785,7 +806,7 @@ theorem fill_join {α} {inner : α → Cert δ × Holes} {subs : List α} {a b c
     (h₁ : fill T goal inner subs a b x s n env act i = true)
     (h₂ : fill T goal inner subs b c x s n env act i = true) :
     fill T goal inner subs a c x s n env act i = true := by
-  unfold fill at *
+  rw [fill_eq] at h₁ h₂ ⊢
   split at h₁ <;> try contradiction
   rename_i e
   simp only [e, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff] at h₂ ⊢
@@ -810,7 +831,7 @@ theorem parts_join {subs : Subs δ} {a b p q r x s n env act i}
     (h₂ : filled T goal subs a b q r x s n env act i = true) :
     filled T goal subs a b p r x s n env act i = true := by
   unfold filled at *
-  rw [fill] at h₁ h₂ ⊢
+  rw [fill_eq] at h₁ h₂ ⊢
   split at h₁ <;> try contradiction
   rename_i e
   simp only [e, Bool.or_eq_true] at h₁ h₂ ⊢
@@ -831,7 +852,7 @@ theorem fill_sound (sound : GoalSound T goal Q) {α} {inner : α → Cert δ × 
     ∀ {x s n env a i ρ}, x.Valid T ρ → fill T goal inner subs 0 b x s n env a i = true →
       Good (run (T .model) n (env.map (Sv.inst ρ)) a) (Post T ρ Q s) := by
   intro x s n env act i ρ v h
-  unfold fill at h
+  rw [fill_eq] at h
   split at h
   · rename_i u e
     rw [nth_get] at e

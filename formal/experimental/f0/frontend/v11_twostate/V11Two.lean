@@ -174,22 +174,26 @@ def Answer.unread (a : Answer) : Bool := match a.asked with
   | .unsupported _ => true
   | _ => false
 
+/-- Read only properties left unsupported by the supplied temporal reading. An unread fairness,
+a constraint or a symmetry is a different standing and never qualifies. -/
+def pairingFrom (g : Graph) (m : String) (as : List Answer) : Except Refusal (List JudgedTwo) :=
+  let open_ := as.filter (·.unread)
+  if open_.isEmpty then .ok [] else
+  match prepare g m with
+  | .error e => .error (.admission e)
+  | .ok (plan, _) => match scene plan m with
+    | .gap w => .error (.gap w)
+    | .stop w => .error (.stop w)
+    | .ok (env, defs, owner) => match declAt env owner with
+      | .none => .error (.gap (.name owner))
+      | some state => .ok (open_.filterMap fun a => (judgedOfTwo env defs state a.query).toOption)
+
 /-- The properties that are read here, in source order: those of the ones that `answers` calls unsupported that have a
 meaning here. So a model with constraints, a symmetry or a fairness without a meaning has none. -/
 def pairing (g : Graph) (m : String) : Except Refusal (List JudgedTwo) :=
   match answers g m with
   | .error e => .error e
-  | .ok (_, as) =>
-    let open_ := as.filter (·.unread)
-    if open_.isEmpty then .ok [] else
-    match prepare g m with
-    | .error e => .error (.admission e)
-    | .ok (plan, _) => match scene plan m with
-      | .gap w => .error (.gap w)
-      | .stop w => .error (.stop w)
-      | .ok (env, defs, owner) => match declAt env owner with
-        | .none => .error (.gap (.name owner))
-        | some state => .ok (open_.filterMap fun a => (judgedOfTwo env defs state a.query).toOption)
+  | .ok (_, as) => pairingFrom g m as
 
 structure TwoContext where
   /-- What `readT` gives. It alone decides the states, the steps, the refinements, the fairness and the other
@@ -284,12 +288,9 @@ theorem readTwo_parts {g m c} (h : readTwo g m = .ok c) :
   cases h
   exact ⟨read, all⟩
 
-/-- **What is judged here had no meaning before**, and each is read from its own entry of `properties`. -/
-theorem pairing_reads {g m js as f} (all : answers g m = .ok (f, as)) (h : pairing g m = .ok js) :
+theorem pairingFrom_reads {g m js as} (h : pairingFrom g m as = .ok js) :
     ∀ j ∈ js, ∃ a ∈ as, a.unread = true ∧ ∃ env defs state, judgedOfTwo env defs state a.query = .ok j := by
-  unfold pairing at h
-  rw [all] at h
-  dsimp only at h
+  dsimp only [pairingFrom] at h
   split at h
   · cases h
     intro j hj
@@ -308,5 +309,11 @@ theorem pairing_reads {g m js as f} (all : answers g m = .ok (f, as)) (h : pairi
     cases r : judgedOfTwo env defs state a.query with
     | error w => rw [r] at e; cases e
     | ok x => rw [r] at e; cases e; rfl
+
+/-- **What is judged here had no meaning before**, and each is read from its own entry of `properties`. -/
+theorem pairing_reads {g m js as f} (all : answers g m = .ok (f, as)) (h : pairing g m = .ok js) :
+    ∀ j ∈ js, ∃ a ∈ as, a.unread = true ∧ ∃ env defs state, judgedOfTwo env defs state a.query = .ok j := by
+  apply pairingFrom_reads (g := g) (m := m)
+  simpa only [pairing, all] using h
 
 end F0.V11

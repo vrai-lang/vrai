@@ -1,5 +1,6 @@
 import Report
 import SymReport
+import KeyEvidence
 import V11Slice
 import V11Span
 import V11FastC
@@ -38,7 +39,7 @@ def searches : List Name := [`FiniteSearch, `ExpandedSearch, `BoundSearch, `V11S
   `V11RefineSearch, `V11HandleSearch, `V11AssumeSearch, `V11AssumeHint, `V11SpecializeSearch, `V11TemporalSearch, `V11TemporalLinear, `V11ComposeSearch,
   `V11FairRefineSearch, `V11LinkImportsSearch, `V11BehaviorSearch, `V11OrbitSearch, `V11PastSearch, `V11BranchSearch, `V11ProbSearch, `V11ConfinedSearch,
   `V11FloatWire, `V11Witness, `V11PastPropose,
-  `V11BranchWitness, `V11Hint, `SymHint, `RankHint, `LimitScan, `Witness, `Select]
+  `V11BranchWitness, `V11Hint, `SymHint, `KeyRequest, `RankHint, `LimitScan, `Witness, `Select]
 
 def audit (root : Name) (expected excluded : List Name) : Inspect Unit := do
   let env ← getEnv
@@ -446,7 +447,14 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
   -- A property of branching time or about chances fails in a safe model, so the evidence is a closure as for one that holds.
   let failed := failure.isSome && forking.isNone && chancing.isNone
   let route := Report.route evidence scope stepped failed states decided.isSome
-  let needs := if (evidence matches .symbolic) && recalling.isSome then historyNeeds else
+  let keys ← System.FilePath.pathExists "key.json"
+  if keys then
+    unless (evidence matches .symbolic) && ((statement matches .source) || (statement matches .step)) &&
+        filters.isEmpty && scope.omitted.isEmpty do
+      throwError "key proof for wrong statement"
+    KeyEvidence.check steps.isSome
+  let needs := if keys then KeyEvidence.dependencies steps.isSome else
+    if (evidence matches .symbolic) && recalling.isSome then historyNeeds else
     if let some b := behaving then behaviorNeeds b.out else
     if let some f := fairly then fairNeeds f.out ++ (judged.map (judgedNeeds ·.out)).getD [] else
     needs judging (!filters.isEmpty) failed route ++

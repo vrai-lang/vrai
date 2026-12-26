@@ -1,0 +1,42 @@
+type Slot;
+type Stage = | Draft | Active | Done;
+struct Ticket {
+    slot: Slot,
+    stage: Stage,
+}
+struct State {
+    tickets: Set<Ticket>,
+}
+impl State {
+    action init() -> State {
+        State { tickets: {} }
+    }
+
+    action publish(self) -> State {
+        any s: Slot, p: Stage {
+            require p != Draft;
+            State { tickets: self.tickets | {Ticket { slot: s, stage: p }} }
+        }
+    }
+
+    action leak(self) -> State {
+        any s: Slot {
+            State { tickets: self.tickets | {Ticket { slot: s, stage: Draft }} }
+        }
+    }
+
+    fn published(self) -> Bool {
+        all t in self.tickets { t.stage != Draft }
+    }
+}
+model board {
+    type Slot = {a, b, c, d, e, f, g, h};
+    init = State::init;
+    next = State::publish;
+    invariants = [State::published];
+}
+
+model broken {
+    ..board;
+    next = State::leak;
+}

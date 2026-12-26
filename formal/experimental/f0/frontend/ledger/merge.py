@@ -256,8 +256,11 @@ def attempts_of(key: Key, run: dict, assisted: bool, corpus: dict) -> list[dict]
     result = run["result"]
     said = dict(zip(corpus["COLUMNS"], map(str, corpus["cells"](key, run, "-"))))
     logged = list(run.get("attempts") or [{}])
-    told = (result["status"], result.get("reason", "-"), result.get("receipt", {}).get("statement", "-"))
-    gave = [i for i, log in enumerate(logged) if log and (log["status"], log["reason"], log["statement"]) == told]
+    # Projected attempts explain their omissions in the log only. Match the public result
+    # without that diagnostic so the winning route and costs stay together.
+    told = result["status"], result.get("receipt", {}).get("statement", "-")
+    gave = [i for i, log in enumerate(logged) if log and (log["status"], log["statement"]) == told
+            and (log["status"] == "verified-projected" or log["reason"] == result.get("reason", "-"))]
     if gave:
         logged.append(logged.pop(gave[-1]))
     rows = []

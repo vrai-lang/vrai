@@ -1,0 +1,6 @@
+# Experimental. Same resource limits and replay as constrained recurrence.
+prove build lean dump entry +models:
+    python3 -B ../v11_recurrence/run.py --response {{quote(build)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{models}}
+
+controls build lean dump spock:
+    python3 -B check_response.py {{quote(build)}} {{quote(lean)}} {{quote(dump)}} {{quote(spock)}}

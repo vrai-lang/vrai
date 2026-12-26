@@ -192,7 +192,7 @@ class Auto(Synth):
         p = self.policy
         for part in (1, 10):
             done = self.budget.run([self.paths["native"] / "request", "sample", graph, model, out, int(str(limit)) // part, p.broad // part,
-                                    p.walks // part, seed, p.steps // part], self.dir, p.sample)
+                                    p.walks // part, seed, p.steps // part, p.most], self.dir, p.sample)
             if not done.killed:
                 break
             self.cut = True
@@ -231,6 +231,7 @@ class Auto(Synth):
                      observations=len(self.language.observations), skipped=self.language.skipped, mute=self.language.mute)
         if found["failed"]:
             raise Violation(self.sample.path(found["failed"][0]))
+        self.initial_maps = {tuple(path): (shortest, entries) for path, shortest, entries in found["initialMaps"]}
         self.numbers = dict(length=found["length"], greatest=found["greatest"])
 
     # Hints
@@ -794,7 +795,6 @@ class Auto(Synth):
         return found
 
     def propose(self) -> Proposal:
-        self.read()
         self.load()
         self.divide()
         self.trail.append(["ways", [words(x) for x in self.ways]])
@@ -852,7 +852,14 @@ class Auto(Synth):
                         if len(keys) <= most:
                             keys.setdefault(frozen(key), entry)
                         values.append(value)
-                if len(keys) <= most and any(len(row) != len(keys) for row in samples):
+                # A later start can supply a new key or omit a key shared by the sampled starts.
+                shortest, initial = self.initial_maps.get(path, (len(keys), []))
+                for entry in initial:
+                    key, value = entry["a"]
+                    if frozen(key) not in keys:
+                        keys[frozen(key)] = entry
+                        values.append(value)
+                if len(keys) <= most and (shortest < len(keys) or any(len(row) != len(keys) for row in samples)):
                     offer(path, list(keys.values()), len(keys))
                 visit(t[2], values, (*path, 0))
                 return
@@ -1007,6 +1014,14 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
     _proposing.out = str(out) + os.sep
     try:
         auto = Auto(request, {**paths, "out": out}, policy)
+        auto.read()
+        if not prove_it and "keyReplay" in auto.asks:
+            # The command's request reader recognizes a deferred map proof.
+            # It needs no sample, conjectured predicates or writer options.
+            (out / "proposal.json").write_text(json.dumps({"keyReplay": auto.asks["keyReplay"]}))
+            receipt.update(outcome="proposed", scope="full", claim="safety",
+                           discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
+            return receipt
         proposal = auto.propose()
         (out / "proposal.json").write_text(json.dumps(asdict(proposal)))
         receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",

@@ -1,6 +1,8 @@
-import ProgressSym
+import ProgressWindowSym
+import ProgressGuardHint
 import ProgressRead
 import RankHint
+import ProgressSplit
 
 /-!
 # A writer for the certificates of `ProgressSym`
@@ -15,7 +17,9 @@ automatic proposer has to give, and nothing else is asked of it:
 There is one entry for each duty that something comes true later. `property` counts the properties of the model from 0, and
 `part` the parts of that property (`Form.conjuncts`). The names are functions of one state in the hint's source: `region`
 gives a Boolean, `rank` an integer and `helper` the place of a clause in the fairness of the model, counted from 0. A number
-in the place of a name is a function that gives it everywhere, and without `region` every state is in it.
+in the place of a name is a function that gives it everywhere. Without `region` every state is in it, unless
+`usePremise` asks to try the duty's own premise as the region. Entry and preservation still have to pass.
+An alternative entry [property, part, finish, open] in `windows` gives the indices of two clauses.
 
 From this the writer finds the case analysis with the search of `SymHint`. Nothing here is trusted and no proof may import it.
 -/
@@ -23,7 +27,7 @@ From this the writer finds the case analysis with the search of `SymHint`. Nothi
 namespace F0.V11.Sym.Make
 open Lean Surface
 open F0.V11.Progress (Reason Opening Serve Measure Duty coreAt on readyCore fallCore dutyOf tells reasons enters
-  served answered oneGoal differ)
+  served answered oneGoal differ Opportunity opportunity)
 abbrev PRest := F0.V11.Progress.Rest
 
 instance : Enc Reason := ⟨fun
@@ -33,6 +37,14 @@ instance : Enc PRest := ⟨fun
 instance : Enc Opening := ⟨fun | .vacuous t => at_ 0 [enc t] | .now t => at_ 1 [enc t] | .inside t => at_ 2 [enc t]⟩
 instance : Enc Serve := ⟨fun | .same => at_ 0 [] | .path ps => at_ 1 [enc ps]⟩
 instance : Enc Measure := ⟨fun r => at_ 0 [enc r.region, enc r.rank, enc r.helper]⟩
+instance : Enc Opportunity := ⟨fun
+  | .same => at_ 0 [] | .past t => at_ 1 [enc t] | .goal t => at_ 2 [enc t]
+  | .first ps => at_ 3 [enc ps] | .second ps => at_ 4 [enc ps]⟩
+
+def opportunityWeight : Opportunity → Nat
+  | .same => 3
+  | .past t | .goal t => 3 + Total.weight t
+  | .first ps | .second ps => 10 + ps.length
 
 def reasonWeight : Reason → Nat
   | .same => 3
@@ -78,9 +90,9 @@ def oneOf {α} (what : String) (x : Ctx) (ways : List (Way α)) (more : List Wan
     | none => again y
   | none =>
     for w in left.drop 1 do if let some a ← w.go x then return .leaf a
-    match ← close x with
-    | some t => pure t.into
-    | none => stop what x
+    if let some t ← close x then return t.into
+    if let some t ← integerSplit x then return t.into
+    stop what x
 
 /-- Why a step is in order: `e` is what the measure owes for it. -/
 partial def reasoning (what : Ctx → Sv → Make String) (goal : Form Nat) (e : Core) (x : Ctx) (p : Sv) : Make (Case Reason) := do
@@ -109,6 +121,25 @@ partial def resting₁ (f : Fairness) (goal : Form Nat) (r : Measure) (x : Ctx) 
     if let some ps ← path f.table x.cube wants (← IO.mkRef 100000) other [] budget [s] (.call l.act [.var 0]) then
       ways := ⟨.hint, [s], readyCore r k.toNat, true, fun t => .ready k.toNat t ps⟩ :: ways
   oneOf what x ways (← wants.get) fun y => resting₁ f goal r y s
+
+/-- Try to change the state with either action. For the check on steps, try the finishing
+action at either end instead. Keep questions from both searches for the case split. -/
+partial def offering (f : Fairness) (k l : Clause) (goal : Form Nat) (step : Bool) (x : Ctx) (p : Sv) :
+    Make (Case Opportunity) := do
+  let (a, s) ← if step then do
+      let some (_, [a, s]) := p.fields x.cube | stop "a step is no pair" x
+      pure (a, s)
+    else pure (p, p)
+  let same := if step then x.cube.same sameDepth a s else .ok false
+  if let .ok true := same then return .leaf .same
+  let wants ← IO.mkRef (needs same)
+  let fuel ← IO.mkRef 100000
+  for (action, v, leaf) in [(k, a, Opportunity.first), (l, s, Opportunity.second)] do
+    let other := fun w => (x.cube.same sameDepth v w).bind fun b => .ok !b
+    if let some ps ← path f.table x.cube wants fuel other [] budget [v] (.call action.act [.var 0]) then
+      return .leaf (leaf ps)
+  oneOf "window: the action may stay disabled" x [⟨.steps, [a], coreAt 0 goal, true, .past⟩,
+    ⟨.steps, [s], coreAt 0 goal, true, .goal⟩] (← wants.get) (offering f k l goal step · p)
 
 partial def entering₁ (d : Duty) (region : Option Nat) (x : Ctx) (s : Sv) : Make (Case Opening) := do
   let given := d.given.toList.map fun p => (⟨.steps, [s], coreAt 0 p, false, .vacuous⟩ : Way Opening)
@@ -143,10 +174,10 @@ def ones₁ {α} (weight : α → Nat) (land : Ctx → Sv → Make (Case α)) (o
 
 /-! ## The proposal -/
 
-/-- A function by name, or the same number or Boolean everywhere. -/
+/-- A function by name, or its body in the hint program. -/
 inductive Given where
   | named (path : String)
-  | always (e : Core)
+  | body (e : Core)
 
 structure Proposed where
   property : Nat
@@ -154,24 +185,49 @@ structure Proposed where
   region : Given
   rank : Given
   helper : Given
+  immediate : Bool
 
 def givenOf (j : Json) (key : String) (default : Option Core := none) : Except String Given :=
   match j.getObjVal? key, default with
   | .ok (.str s), _ => .ok (.named s)
-  | .ok (.num ⟨z, 0⟩), _ => .ok (.always (.lit (.int z)))
-  | .error _, some e => .ok (.always e)
+  | .ok (.num ⟨z, 0⟩), _ => .ok (.body (.lit (.int z)))
+  | .error _, some e => .ok (.body e)
   | _, _ => .error s!"the proposal has no {key}"
 
-def proposalOf (text : String) : Except String (List Proposed) := do
+/-- Inline predicates occupy property-local slots. Only named predicates have places in the source program. -/
+def premiseOf (env : Env) (p : Form Nat) : Option (Form Nat) := do
+  let given ← (← dutyOf p).given
+  guard (given.atoms.all (· < env.funcs.length))
+  return given
+
+def proposalOf (env : Env) (js : List JudgedT) (text : String) : Except String (List Proposed) := do
   let ms ← (← (← Json.parse text).getObjVal? "measures").getArr?
   ms.toList.mapM fun m => do
-    pure ⟨← (← m.getObjVal? "property").getNat?, ← (← m.getObjVal? "part").getNat?,
-      ← givenOf m "region" (some (.lit (.bool true))), ← givenOf m "rank", ← givenOf m "helper"⟩
+    let n ← (← m.getObjVal? "property").getNat?
+    let k ← (← m.getObjVal? "part").getNat?
+    let region ← match m.getObjVal? "usePremise" with
+      | .ok (.bool true) => do
+        let some j := nth js n | throw "unknown property"
+        let some p := nth j.form.conjuncts k | throw "unknown part"
+        let some given := premiseOf env p | throw "no named premise"
+        pure (Given.body (coreAt 0 given))
+      | _ => givenOf m "region" (some (.lit (.bool true)))
+    pure ⟨n, k, region, ← givenOf m "rank", ← givenOf m "helper",
+      (m.getObjVal? "immediate" >>= Json.getBool?).toOption.getD false⟩
 
 /-- The program of the hint's model with the named functions linked as well. Every function keeps its place. -/
-def relinked (g : Graph) (m : String) (q : Prog) (names : List String) : IO (Prog × List (String × Nat)) := do
+def relinked (g : Graph) (m : String) (q : Prog) (source : Env) (proposed : List Proposed) :
+    IO (Prog × List (String × Nat)) := do
   let .ok (plan, _) := F0.V11.prepare g m | throw (.userError "the hint does not load")
   let .ok (env, defs, _) := scene plan m | throw (.userError "the hint has no scene")
+  let terms := proposed.flatMap fun p => [p.region, p.rank, p.helper]
+  let names := terms.filterMap fun | .named s => some s | _ => none
+  let calls := terms.flatMap fun | .body e => coreCalls budget e | _ => []
+  for (_, n) in calls do
+    let some a := nth source.funcs n | throw (.userError "unknown source predicate")
+    let some b := nth env.funcs n | throw (.userError "missing predicate in the hint")
+    unless a.owner == b.owner && a.item.name.text == b.item.name.text do
+      throw (.userError "a premise predicate moved in the hint")
   let places ← names.mapM fun s => do
     let (o, f) := match s.splitOn "::" with | [o, f] => (o, f) | _ => ("", s)
     match callable env.funcs o f with
@@ -180,13 +236,16 @@ def relinked (g : Graph) (m : String) (q : Prog) (names : List String) : IO (Pro
   let used := fun {α : Type} (xs : List α) (unused : α → Bool) => (xs.zipIdx.filter (!unused ·.1)).map (·.2)
   let roots := (used q.acts (fun | .unused => true | _ => false)).map (true, ·) ++
     (used q.funcs (fun | .unused => true | _ => false)).map (false, ·) ++ places.map fun p => (false, p.2)
-  match link env roots with
+  match link env (roots ++ calls) with
   | .ok p => pure ({ p with defs }, places)
   | .error _ => throw (.userError "a function of the proposal does not compile")
 
 /-- A certificate with the pieces that prove it, under its name. -/
 def written {α} [Enc α] (weight : α → Nat) (piece : Nat) (name : String) (t : Cert (Case α)) : List (String × Json) :=
   let (run, subs, parts) := inPieces weight piece t
+  -- A heavy but indivisible root can exceed the piece weight without producing
+  -- any groups. Check that whole root just as for an unsplit small certificate.
+  let parts := if subs.isEmpty then [(0, 0, [(0, 0)])] else parts
   [(name, enc (⟨run, subs⟩ : Track α)), (name ++ "Parts", enc parts)]
 
 def ofE {α} (what : String) : Except String α → IO α
@@ -202,6 +261,7 @@ def request (graph model out : String) : IO Unit := do
   let .ok m := SourceSem.selectModel model items | throw (.userError "load: selection")
   let some (e, _) := SourceSem.setting (entriesOf m) "next" | throw (.userError "load: no next")
   let some (owner, next) := SourceSem.pair e | throw (.userError "load: next is no action of a type")
+  let (env, _) ← ofE "source" (stateType g model)
   let places := fun (xs : List (String × Nat)) => Json.arr (xs.map fun (k, i) => Json.arr #[.str k, .num i]).toArray
   let left := plan.view.metadata.excluded.map fun
     | (.set k .., i) => (k.text, i)
@@ -210,7 +270,8 @@ def request (graph model out : String) : IO Unit := do
     | none => Json.null
     | some (f, js) => .mkObj [("clauses", .arr (f.clauses.map fun l => Json.bool l.strong).toArray),
         ("duties", .arr (js.zipIdx.flatMap fun (j, n) => j.form.conjuncts.zipIdx.map fun (p, k) =>
-          Json.mkObj [("property", .num n), ("part", .num k), ("later", match dutyOf p with
+          Json.mkObj [("property", .num n), ("part", .num k), ("premise", .bool (premiseOf env p).isSome),
+            ("later", match dutyOf p with
             | some d => .bool d.later
             | none => .null)]).toArray)]
   -- The place of the step properties. A text says why they have no meaning here, and `null` that there are none.
@@ -234,14 +295,17 @@ def progressMain (args : List String) : IO UInt32 := do
   let q ← stubOf hg hintModel
   let some init := Loads.initOf g model | throw (.userError "no init")
   let some (f, js) := F0.V11.Progress.asks g model | throw (.userError "asks: a property of the model is not judged")
-  let proposed ← ofE "proposal" (proposalOf (← IO.FS.readFile proposal))
+  let (env, t) ← ofE "source" (stateType g model)
+  let text ← IO.FS.readFile proposal
+  let proposed ← ofE "proposal" (proposalOf env js text)
+  let windows : List (List Nat) ← ofE "windows" do
+    let .ok w := (← Json.parse text).getObjVal? "windows" | pure []
+    fromJson? w
   let begin_ ← IO.monoMsNow
   let (_, v) ← firstStart c init (opts.sets > 0)
   let (shape, sk) ← ofE "skeleton" do
-    let (env, t) ← stateType g model
     (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {}
-  let names := proposed.flatMap fun p => [p.region, p.rank, p.helper].filterMap fun | .named s => some s | _ => none
-  let (prog, places) ← relinked hg hintModel q.base.prog names
+  let (prog, places) ← relinked hg hintModel q.base.prog env proposed
   let (h, labels, _) := hintOf c.base { q.base with prog } shape sk opts.marks
   let wrote ← ofE "hint" (Json.parse (← IO.FS.readFile cert) >>= (·.getObjVal? "hint"))
   let plain := fun (j : Json) => match j with
@@ -256,7 +320,7 @@ def progressMain (args : List String) : IO UInt32 := do
     for x in [p.region, p.rank, p.helper] do
       match x with
       | .named s => ns := ns ++ [((places.find? (·.1 == s)).map (·.2)).getD 0]
-      | .always e => ns := ns ++ [funcs.length]; funcs := funcs ++ [e]
+      | .body e => ns := ns ++ [funcs.length]; funcs := funcs ++ [e]
     let [region, rank, helper] := ns | throw (.userError "a measure has three parts")
     measures := measures ++ [(p, ⟨region, rank, helper⟩)]
   let h := { h with q := { h.q with funcs }, quots := [] }
@@ -280,7 +344,6 @@ def progressMain (args : List String) : IO UInt32 := do
     let pair := fun {α : Type} (g : Goal α) (n : Nat) => acting g x [] (budget + 1) [h.shape] (paired n)
     let mut parts : List (String × Json) := []
     for (l, k) in f.clauses.zipIdx do
-      if l.strong then throw (.userError s!"serve{k}: a strong clause has no certificate that a fair behavior goes on")
       let t ← guarded s!"serve{k}" (views f.table f.table)
         (pair (pairs₁ serveWeight (serving₁ c) fun _ => served c) l.act)
       parts := parts ++ written serveWeight opts.piece s!"serve{k}" t
@@ -294,14 +357,48 @@ def progressMain (args : List String) : IO UInt32 := do
       for (p, m) in j.form.conjuncts.zipIdx do
         let at_ := s!"{n}x{m}"
         let some d := dutyOf p | throw (.userError s!"duty{at_}: this part of the property has no rule")
-        let measure := (measures.find? fun (p, _) => p.property == n && p.part == m).map (·.2)
-        if d.later && measure.isNone then throw (.userError s!"duty{at_}: the proposal has no measure for it")
-        let region := if d.later then measure.map (·.region) else none
+        if d.persistent then
+          let cube ← guarded s!"guard{at_}" here (guardCube init d)
+          let a : Job := { here with
+            h := { here.h with cube }
+            frames := ← IO.mkRef #[]
+            known := ← IO.mkRef (Array.replicate h.preds.length none) }
+          let x := source c a.h
+          let t ← guarded s!"guard{at_}" a (acting (admitting d) nothing [] budget [] (.call init []))
+          let u ← guarded s!"stay{at_}" a (acting entering x [] budget [a.h.shape] (.call c.base.next [.var 0]))
+          let all := F0.V11.Progress.throughout d
+          let g := ones₁ entryWeight (entering₁ all none) fun T => enters T all none
+          let w ← guarded s!"goal{at_}" a (acting g x [] budget [a.h.shape] (.ret (.var 0)))
+          parts := parts ++ [(s!"cube{at_}", enc cube), (s!"frames{at_}", enc (← a.frames.get).toList)] ++
+            written admitWeight opts.piece s!"guard{at_}" t ++ written Land.weight opts.piece s!"stay{at_}" u ++
+            written entryWeight opts.piece s!"goal{at_}" w
+          duties := duties ++ [Json.mkObj [("later", .bool false), ("persistent", .bool true)]]
+          continue
+        if let some [_, _, u, v] := windows.find? (fun w => w[0]? == some n && w[1]? == some m) then
+          let some k := nth f.clauses u | throw (.userError "missing finishing clause")
+          let some l := nth f.clauses v | throw (.userError "missing opening clause")
+          unless d.later && k.strong do throw (.userError "a window needs a later goal and strong fairness")
+          let t ← guarded s!"ready{at_}" here (one (ones₁ opportunityWeight (offering f k l d.goal false)
+            fun T s => opportunity T f k l d.goal false s s))
+          parts := parts ++ written opportunityWeight opts.piece s!"ready{at_}" t
+          let t ← guarded s!"open{at_}" (views f.table j.table) (pair (pairs₁ opportunityWeight
+            (offering f k k d.goal true) (fun T => opportunity T f k k d.goal true)) l.act)
+          parts := parts ++ written opportunityWeight opts.piece s!"open{at_}" t
+          let t ← guarded s!"finish{at_}" (views f.table j.table) (pair (pairs₁ reasonWeight
+            (reasoning (fun _ _ => pure "window: a change misses the goal") d.goal F0.V11.Progress.no)
+            fun T => reasons T d.goal F0.V11.Progress.no) k.act)
+          parts := parts ++ written reasonWeight opts.piece s!"finish{at_}" t
+          duties := duties ++ [Json.mkObj [("later", .bool true), ("window", .arr #[.num u, .num v])]]
+          continue
+        let choice := measures.find? fun (p, _) => p.property == n && p.part == m
+        if d.later && choice.isNone then throw (.userError s!"duty{at_}: the proposal has no measure for it")
+        let measure := choice.bind fun (p, r) => if d.later && !p.immediate then some r else none
+        let region := measure.map (·.region)
         let goal := ones₁ entryWeight (entering₁ d region) fun T => enters T d region
         let t ← guarded s!"entry{at_}" here
           (if d.every then one goal else acting goal nothing [] budget [] (.call init []))
         parts := parts ++ written entryWeight opts.piece s!"entry{at_}" t
-        if let (true, some r) := (d.later, measure) then
+        if let some r := measure then
           let t ← guarded s!"rest{at_}" here (one (ones₁ restWeight (resting₁ f d.goal r)
             fun T => F0.V11.Progress.rests T f d.goal r))
           parts := parts ++ written restWeight opts.piece s!"rest{at_}" t
@@ -314,9 +411,7 @@ def progressMain (args : List String) : IO UInt32 := do
             (reasoning (leaves r) d.goal (F0.V11.Progress.nearCore r))
             fun T => reasons T d.goal (F0.V11.Progress.nearCore r)) c.base.next)
           parts := parts ++ written reasonWeight opts.piece s!"near{at_}" t
-        duties := duties ++ [Json.mkObj [("later", .bool d.later), ("measure", match measure with
-          | some r => if d.later then enc r else .null
-          | none => .null)]]
+        duties := duties ++ [Json.mkObj [("later", .bool d.later), ("measure", (measure.map enc).getD .null)]]
       shapes := shapes ++ [Json.mkObj [("position", j.at_.position), ("index", j.at_.index),
         ("parts", .arr (j.form.parts.map fun p => Json.str (match p with
           | .initial => "initial" | .invariant => "invariant" | .live => "live")).toArray), ("duties", .arr duties.toArray)]]

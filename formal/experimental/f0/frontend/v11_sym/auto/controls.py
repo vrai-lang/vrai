@@ -324,20 +324,21 @@ def needless(b: Bench) -> None:
                 made.append(self)
         return Kept
 
-    def judged(at: str) -> tuple[list[Any], str]:
+    def judged(at: str) -> tuple[list[Any], str, list[str]]:
         receipt = attempt(b.request(at, {"parcel": source("parcel")}, "three"), b.paths, at)
         need((receipt["outcome"], receipt.get("scope")) == ("safe", "full"), f"{at}: a proof ({receipt['detail'][:120]})")
         clauses = json.loads((b.paths["out"] / at / "strategy.json").read_text())["invariants"]
-        return clauses, audits.report(made[-1], "General", "Proof", "result")["verdict"]
+        said = audits.report(made[-1], "General", "Proof", "result")
+        return clauses, said["verdict"], said["reasons"]
 
     with mock.patch.object(propose, "prover", prover):
-        clauses, verdict = judged("needed")
+        clauses, verdict, reasons = judged("needed")
         need([(kind, "while" in what) for kind, what in clauses] == [("bound", False)], f"one plain bound is left: {clauses}")
-        need(verdict == "general", f"the proof is general: {verdict}")
+        need(verdict == "general", f"the proof is general: {verdict} {reasons}")
         # Every candidate goes to the writer at once, and what is not needed stays.
         with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses), \
                 mock.patch.object(Auto, "awake", lambda auto: auto.at(auto.frame)):
-            clauses, verdict = judged("all_kept")
+            clauses, verdict, _ = judged("all_kept")
         need(len(clauses) > 1 and verdict == "enumerated", f"with all {len(clauses)} clauses it is not: {verdict}")
 
 
@@ -368,6 +369,23 @@ def wide(b: Bench) -> None:
     fields = b.request("fields", {"fields": separate}, "stamped")
     result = attempt(fields, b.paths, "distinct", policy=replace(propose.POLICY, most=2, few=2))
     need(result["outcome"] == "safe", f"two independent tag domains: {result['kind']} {result['detail']}")
+
+
+def initial_keys(b: Bench) -> None:
+    """The sample can miss a key of a later start even when the reader saw the whole initial domain."""
+    text = source("permits")
+    broken = attempt(b.request("broken", {"permits": text}, "broken"), b.paths, "broken")
+    need(broken["outcome"] == "violation", f"issuing a restricted permit: {broken['outcome']} {broken['detail']}")
+    valid = attempt(b.request("valid", {"permits": text}, "valid"), b.paths, "valid")
+    need((valid["outcome"], valid.get("scope"), valid.get("origins")) == ("safe", "full", "declared 1"),
+         f"key first seen at a late start: {valid['outcome']} {valid['detail']}")
+
+    # The union of keys alone would miss a later start that has fewer entries.
+    missing = text.replace("{2 -> false}", "{}")
+    request = b.request("missing", {"permits": missing}, "valid")
+    result = attempt(request, b.paths, "missing", prove_it=False)
+    need((result["outcome"], result.get("origins")) == ("proposed", "declared 1"),
+         f"key absent at a late start: {result['outcome']} {result['detail']}")
 
 
 def growing(b: Bench) -> None:
@@ -662,7 +680,7 @@ def dealt(b: Bench) -> None:
     need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, growing, ratios,
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, initial_keys, growing, ratios,
                                                                   division, floating, broken, forged,
                                                                   kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, removals, records, guarded, resume, settles)}
 

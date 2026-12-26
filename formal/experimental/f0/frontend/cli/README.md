@@ -512,7 +512,12 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   `p ⇒ eventually(q)`. The kernel checks the starts at every state, including triggers that arise only
   later, and checks the original fairness and fair continuation obligations. The smaller product must
   fit the same limit. The `temporal_suffixes` group of `just exercise-some` exercises this path.
-* No proof is searched for with more than 512 states, and none with more than 1,250 arcs goes to the kernel. If there is
+* For a larger closure whose only cycles are stutters, the experimental linear-time search can use a smaller
+  graph. It groups states by the longest remaining path of changes and the values of the property's atoms.
+  It keeps the marked transitions of every member. A proof uses the same node numbers for members of a group,
+  but the kernel still checks each concrete start, successor, fairness mark and path to a fair loop. A cycle
+  found only in the smaller graph cannot refute a property. See `just exercise-some` group `temporal_quotient`.
+* The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
 
@@ -546,6 +551,26 @@ searches with at most 512 states, and the same limit on arcs. Without a claim ab
    `invariants` and `inductive` that the source declares. It runs only if the proposer proves nothing,
    except for the history case below.
 
+**Experimental symbolic map keys.** Before sampling, [KeyRequest](KeyRequest.lean) tries a direct action
+that chooses a key, tests its map entry for equality and returns an updated record. Each enabled write must
+disable its chosen key permanently. The proof covers one fixed domain with a direct initial return, full
+scope, no state invariants or constraints, and deadlock checking disabled. The checker still checks faults
+and declared ranges. Starting from the loaded initial state, [KeyReplay](../v11_sym/KeyReplay.lean) keeps
+writes symbolic and proves by induction that each enabled pick is fresh. Once the number of distinct picks
+reaches the domain size, the guard must be false for every pick.
+
+For a single map with local transitions and a collective reset, [KeyCycles](../v11_sym/KeyCycles.lean)
+instead checks an invariant about an arbitrary key. It proves that a move or reset is enabled and checks
+the source step predicates on every changing edge. The command tries this rule with a step setting,
+a direct initial return, no state invariants or constraints and no other omitted settings.
+
+The writer emits the request digest and either a round count or the cycle tag in `key.json`. The kernel
+checks `Keys.source_safe` or `Cycles.automatic_safe` against the quoted graph. The release audit reconstructs
+the evidence, requires the corresponding induction and transition theorems and excludes finite closure.
+The receipt names `SourceStatementV11.Claim` or `StepStatementV11.Claim` with proposed invariants.
+The `key_replay` group of `just exercise-some` exercises the binary, including a changed import, a truncated
+certificate, a false step property and a deadlock. This path has no effect on Form records.
+
 **Experimental history induction.** When Spock reports more states than a replay may hold and independently
 confirms safety and every past property, the driver can try a full proof without a state list. It requires only
 past properties, no constraints, step obligations, refinement requests, hints or omitted settings. It skips
@@ -555,9 +580,9 @@ With consent a projected proof can still stand if the history proof fails.
 The writer takes only the requested source graph. Lean rechecks safety and each history invariant at starts,
 on stutters and on raw transitions. The receipt identifies `PastStatementV11.Claim` and proposed invariants.
 Spock's bounded search still explores concrete states. Only the Lean proof dispenses with the state list.
-`just exercise-some` group `history_induction` checks the driver. The [proof form audit](../v11_sym/SymGeneral.lean)
-does not classify these certificates and the corpus comparison still requires finite evidence for past properties
-([#837](https://github.com/vrai-lang/vrai/issues/837)).
+`just exercise-some` group `history_induction` checks the driver and the corpus runner on the same receipt.
+The [proof form audit](../v11_sym/SymGeneral.lean) still leaves these certificates unclassified, so they
+earn no automatic coverage credit ([#837](https://github.com/vrai-lang/vrai/issues/837)).
 
 The result is the proof by induction only if it says more than the finite one: `verified-full` before
 `verified-full-constrained` before `verified-projected`, and of two with the same word the one that omits strictly less.
@@ -594,12 +619,12 @@ and the audit works out the claim and the eligibility from the inputs again.
 * The writer `SymHint` is compiled, from the C code that Lean makes of the sealed library. The first job that needs it links it with
   `cc`, beside the library in the cache, which takes minutes. It runs in a directory of its own with copies of its inputs. Only a regular file
   comes back, and nothing trusts it: a corrupted one is refused by the kernel. `RankHint` writes the ranking the same way.
-* The proposal leaves `sym.json`, and `rank.json` for a ranking, and there is no `cert.json`. The packet has the
+* Ordinary symbolic induction leaves `sym.json`, and `rank.json` for a ranking, and there is no `cert.json`. The packet has the
   strategy `symbolic` and no states. If a job has both files, or a replay has
   none, the audit refuses it.
 * [SymSubject](SymSubject.lean) has the program without its starts. The kernel
   checks it against the graph (`AroundC`).
-* The audit requires `Sym.safe` and the theorems that it stands on. If the claim
+* For ordinary symbolic induction the audit requires `Sym.safe` and the theorems that it stands on. If the claim
   covers step properties it also requires `Sym.safeS`, the binding of the second
   load and the reading of a step, and if it covers refinements `Sym.safeR` or `Sym.safeSR` with the check of every map.
   It refuses the certificate writer, and every
@@ -1003,7 +1028,14 @@ The rules for `binary_search::five_values` made the certificate of `ewd998::five
 seconds, 975 of them for the writer, at a load near 100.
 
 With the compiled writer `barriers::six` is verified-full within the limits that were there before. Each stage is measured apart
-if `SPOCK_SOURCE_COSTS` names a file, one line for each attempt, with its route and how it ended. One run, on a host with a load near 90, took 1,670 seconds from the binary to the release:
+if `SPOCK_SOURCE_COSTS` names a file, one line for each attempt, with its route and how it ended.
+For a projected proof the log's `reason` names the omitted settings and any open properties the reader reported.
+For example, `properties@3[0]` means the first property of the fourth setting, using the receipt's zero-based positions.
+The selector can also explain why it fell back to a narrower proof. This diagnostic is outside the evidence.
+If an attempt is interrupted before it can return a result, the log records the interruption.
+The CLI result still gives the scope of a projection and reserves refusal reasons for failures.
+
+One run, on a host with a load near 90, took 1,670 seconds from the binary to the release:
 
 | Stage | Processes | CPU seconds | Peak MB |
 | --- | ---: | ---: | ---: |

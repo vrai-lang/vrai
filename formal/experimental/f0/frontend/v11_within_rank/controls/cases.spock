@@ -1,0 +1,85 @@
+// A raw exit is legal for the map but cannot occur in an admitted behavior.
+struct State {
+    x: Int,
+}
+
+impl State {
+    action zero() -> State { State { x: 0 } }
+    action both() -> State { any { State { x: 0 }, State { x: 2 } } }
+    action finish(self) -> State {
+        require self.x == 0;
+        State { x: 1 }
+    }
+    action next(self) -> State {
+        require self.x == 0;
+        any { self.finish(), State { x: 2 } }
+    }
+    action toggle(self) -> State {
+        require self.x < 2;
+        any { State { x: 1 - self.x }, State { x: 2 } }
+    }
+    fn forward(self, next: State) -> Bool { next.x > self.x }
+    fn either(self, next: State) -> Bool { next.x <= 2 && self.x <= 2 }
+    fn low(self) -> State { State { x: if self.x == 2 { 1 } else { 0 } } }
+    fn visible(self) -> State { State { x: if self.x == 0 { 0 } else { 1 } } }
+    fn same(self) -> State { self }
+    fn small(self) -> Bool { self.x < 2 }
+    fn initial(self) -> Bool { self.x == 0 }
+}
+
+spec rises {
+    init = State::zero;
+    next = State::finish;
+    fairness = [weakly_fair(State::finish)];
+}
+
+model admitted {
+    init = State::zero;
+    next = State::next;
+    deadlock = false;
+    constraints = [State::small];
+    fairness = [weakly_fair(State::finish)];
+    refines = [rises via State::visible];
+}
+
+// The only fair step exits. A stutter is admitted but unfair.
+model blocked {
+    ..admitted;
+    constraints = [State::initial];
+}
+
+// A stutter forever is fair for the model alone.
+model idle {
+    init = State::zero;
+    next = State::next;
+    deadlock = false;
+    constraints = [State::small];
+    refines = [rises via State::visible];
+}
+
+// Even excluded successors and excluded starts must respect the spec.
+model wrong_exit {
+    ..admitted;
+    refines = [rises via State::same];
+}
+
+model wrong_start {
+    ..admitted;
+    init = State::both;
+}
+
+// All three states are reachable either way. The constraint removes the
+// closing edge 1 -> 0 of a fair concrete cycle with constant image.
+model forward {
+    init = State::zero;
+    next = State::toggle;
+    deadlock = false;
+    step_constraints = [State::forward];
+    fairness = [weakly_fair(State::toggle)];
+    refines = [rises via State::low];
+}
+
+model cycle {
+    ..forward;
+    step_constraints = [State::either];
+}

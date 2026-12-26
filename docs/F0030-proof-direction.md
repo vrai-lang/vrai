@@ -120,13 +120,20 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    safety with `step_constraints`. Even the first excluded destination owes
    safety. Starts see only state constraints. See the `step_constraints` group
    of `just exercise-some` in the frontend CLI.
+   For a guarded map update that disables the selected key, the experimental
+   [source command](../formal/experimental/f0/frontend/cli/README.md#symbolic-proofs)
+   can keep the writes symbolic across transitions. With local moves and a collective
+   reset it can also check a step property by induction. Both rules use the
+   declared finite domain. The CLI group `key_replay` checks the source claim
+   and the rejection of altered evidence. This adds no proof form to the ledger.
    First check [escrow](../spock/examples/escrow_ghost.spock) conservation and refute the leak without `expect`.
    Then check constrained properties. With only 0→1 and a constraint admitting
    only 0, catch a boundary invariant failure and deny progress to 1.
    Next cover library methods absent from the corpus with paired true and false
    `Option` and `Result` examples. Reject a bad refinement map.
 2. **Temporal semantics.** Fair liveness and fair refinement use finite graphs.
-   A declared ranking can give a projection. Past and deadline checks use finite histories.
+   A declared ranking can give a projection. Past properties can use history induction
+   above the replay cap. Deadlines still require finite replay.
    In the [approved order](#approved-on-25-december-2026), test branching
    (13 requests on 11 projected models) by proving recovery is possible and
    refuting inevitability in [recovery routes](../spock/examples/recovery_routes.spock).
@@ -137,6 +144,9 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.
+   The [family fairness experiment](../formal/experimental/f0/frontend/v11_twostate/README.md#quantified-properties-under-family-fairness)
+   checks each quantified property under every instance of the model's fairness.
+   It gives individual property results outside the CLI.
 
 ## Order for proofs across sizes (accepted 25 December 2026)
 
@@ -198,6 +208,28 @@ shortcut labels and research notes. The material findings follow.
   and [Veil](https://github.com/vrai-lang/vrai/issues/600) for executable correspondence.
   Recover [past](https://github.com/vrai-lang/vrai/pull/407) and [symmetry](https://github.com/vrai-lang/vrai/pull/397)
   controls when extending those features.
+* [Experimental conditional recurrence](../formal/experimental/f0/frontend/v11_recurrence)
+  uses a local check over a finite safety closure when every change on a suffix
+  must satisfy a family of action predicates. It requires a fair extension from
+  each reachable state. The implication can hold with an impossible antecedent.
+  This draft statement is outside the certification driver and the ledger.
+* [Experimental quantified response](../formal/experimental/f0/frontend/v11_response)
+  keeps each reply pending even after the trigger stops holding. The kernel
+  checks emptiness on all moves that keep it pending, including stutters.
+  It shares the constrained fair extension check. This draft statement is
+  also outside the driver and the ledger.
+* [Experimental local progress](../formal/experimental/f0/frontend/v11_local_progress)
+  proves the existing `SafeQ` statement for persistence and replies forced by
+  the first change. It checks every judged duty on the same safety table.
+  The certificate is outside the driver and uncounted pending approval.
+* [Experimental direct response](../formal/experimental/f0/frontend/v11_direct_response)
+  uses a fixed fairness clause for each quantified reply. If the goal is
+  false, the action must be enabled and all its changes must answer. This
+  alternative certificate for quantified response is also uncounted.
+* [Experimental stabilization](../formal/experimental/f0/frontend/v11_stabilization)
+  checks quantified eventual stability when all admitted changes lower
+  a finite rank. Every state allowing fair stutter must satisfy every
+  instance. This draft statement and certificate are uncounted.
 
 ## Experimental state checks for `inductive` (pending approval)
 
@@ -228,5 +260,5 @@ Deliberately deferred work. Each has an open issue labeled `shortcut`.
 
 - [#800](https://github.com/vrai-lang/vrai/issues/800): nothing compares Spock and f0 verdicts past the set and map size limits.
 - [#822](https://github.com/vrai-lang/vrai/issues/822): when one probability question of a model fails, the CLI leaves those that hold open (2 of the 8 requests).
-- [#837](https://github.com/vrai-lang/vrai/issues/837): the experimental CLI can prove past properties by [history induction](../formal/experimental/f0/frontend/v11_past/README.md#experimental-induction) above the replay cap. The proof form audit does not follow history certificates and the corpus comparison still requires finite evidence.
+- [#837](https://github.com/vrai-lang/vrai/issues/837): the experimental CLI and corpus runner accept [history induction](../formal/experimental/f0/frontend/v11_past/README.md#experimental-induction) above the replay cap only for full proofs of past properties. The proof form audit does not follow history certificates, so these proofs earn no automatic coverage credit.
 - [#888](https://github.com/vrai-lang/vrai/issues/888): `coffee_can` at every bean count omits fairness and both eventualities.

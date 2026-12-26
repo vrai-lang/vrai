@@ -254,14 +254,16 @@ class CacheBuildIntegrationTests(unittest.TestCase):
 
 
 class TestSelectAndAuditCache(unittest.TestCase):
-    def test_leaf_edit_selects_only_leaf_and_dependents(self):
-        # SymHint is a leaf in cli layer; editing it should not pull in base/v11.
+    def test_writer_edit_selects_request_but_not_release(self):
+        # The request reader depends on SymHint via Probe. The release gate must stay independent.
         sel = cb.select_affected(
             layer="cli",
             changed_paths=["formal/experimental/f0/frontend/v11_sym/SymHint.lean"],
         )
         self.assertFalse(sel["all"])
         self.assertIn("SymHint", sel["modules"])
+        self.assertIn("KeyRequest", sel["modules"])
+        self.assertNotIn("Release", sel["modules"])
         self.assertNotIn("Surface/Syntax", sel["modules"])
         self.assertNotIn("V11Float", sel["modules"])
         self.assertLess(len(sel["modules"]), sel["total"])

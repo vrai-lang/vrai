@@ -1,0 +1,29 @@
+struct State {
+    links: Set<(0..=5, 0..=5)>,
+}
+impl State {
+    action init() -> State {
+        State { links: {} }
+    }
+
+    action add(self) -> State {
+        any a in 0..=5, b in 0..=5 {
+            require a < b;
+            State { links: self.links | {(a, b)} }
+        }
+    }
+
+    fn no_loops(self) -> Bool {
+        all edge in self.links { edge.0 != edge.1 }
+    }
+
+    fn ascending(self) -> Bool {
+        all edge in self.links { edge.0 < edge.1 }
+    }
+}
+model network {
+    init = State::init;
+    next = State::add;
+    invariants = [State::no_loops];
+    inductive = [State::ascending];
+}

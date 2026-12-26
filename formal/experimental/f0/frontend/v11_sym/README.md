@@ -94,7 +94,9 @@ them. So every such proof is `unclassified`, and so is any claim that is added l
 - The root must be one of the `Sym.safe` theorems. Its certificates are read from the term by the kernel (`SymTerm`), and no
   code of the proof runs. An attribute that replaces code (`csimp`, `implemented_by`, `extern`) changes nothing here.
 - Outside the library that the audit itself imports, a module may only have theorems and definitions of the types of a
-  certificate. A function, an instance, an attribute, a notation or a macro refuses the proof.
+  certificate. A function, an instance, an attribute, a notation or a macro refuses the proof. A definition may be marked
+  `noncomputable`. The mark holds only its name and says that Lean made no code for it. The kernel reads the value as before,
+  so a list of states with the mark is still found.
 - `auditGeneralOf` loads the module of a proof without its extensions and never imports it, so no syntax of the proof is in
   force where the audit runs.
 

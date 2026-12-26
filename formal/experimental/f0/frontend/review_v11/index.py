@@ -35,9 +35,11 @@ ROWS = {
                                  ["v11/controls/refine"], "A request whose spec states a fairness stays pending."),
     "TemporalStatementV11.Claim": ("temporal", "p1_temporal.json", ["whole", "lasso"], ["v11/controls/temporal"],
                                    "A property without a proof stays open, and so does the fairness."),
-    "PastStatementV11.Claim": ("past", "p1_past.json", ["whole", "slots", "miss"], ["v11_past/controls.py"],
-                               "Every result is finite: a proof lists the states of the model. Only without a fairness, a constraint "
-                               "and a symmetry."),
+    "PastStatementV11.Claim": ("past", "p1_past.json", ["whole", "slots", "miss", "symbolic"],
+                               ["v11_past/controls.py", "cli/exercises/history_induction.py"],
+                               "No fairness, constraint or symmetry. History induction requires a full proof of every "
+                               "property, all about the past, with no step obligations or refinement requests. "
+                               "Deadlines, mixed claims and refutations require finite replay."),
     "BranchStatementV11.Claim": ("branch", "p1_branch.json", ["whole", "slots"], ["v11_branch/controls.py"],
                                  "Every result is finite, and so is one that a property fails: it lists the states of the "
                                  "model. Only without a fairness, a constraint and a symmetry. No "
@@ -69,7 +71,8 @@ ROWS = {
                                   "Always projected. `cli/check.py` and the binary refuse a full one."),
 }
 # The files that decide which statement a job proves, and that check it.
-DISPATCH = ["cli/Report.lean", "cli/SymReport.lean", "cli/Select.lean", "cli/Release.lean", "cli/check.py"]
+DISPATCH_MODULES = ("Report", "SymReport", "KeyRequest", "KeyEvidence", "Select", "Release")
+DISPATCH = [f"cli/{name}.lean" for name in DISPATCH_MODULES] + ["cli/check.py"]
 GATE = "`cli/exercise.py` attacks the dispatch, the receipts and the gate for every statement."
 
 
@@ -80,7 +83,7 @@ def digest(path: Path) -> str:
 def facts(build: Path) -> dict[str, dict[str, object]]:
     """What the gate in this build asks for, printed by the gate's own definitions."""
     lean = subprocess.check_output(["elan", "which", "lean"], cwd=ROOT / "formal/Surface", text=True).strip()
-    for name in ("Report", "SymReport", "Select", "Release"):
+    for name in DISPATCH_MODULES:
         if digest(build / f"src/{name}.lean") != digest(FRONTEND / f"cli/{name}.lean"):
             raise SystemExit(f"{build} was not built from the present {name}")
     with tempfile.TemporaryDirectory() as tmp:

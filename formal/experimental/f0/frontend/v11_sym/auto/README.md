@@ -99,7 +99,13 @@ unrelated fields of the same type from exhausting the cap together. Empty domain
 than `most` leave the request open.
 
 If the set of keys in a map changes, the writer can give each observed key a presence bit and
-a separate value. Only keys present throughout the sample can supply unconditional projections
+a separate value. The reader can enumerate more starts than the breadth-first sample retains.
+For each map it keeps an example entry for each key across those admitted starts, within
+`most`, and the shortest map size. The writer can then account for a key that first appears
+or disappears at a later start. This summary supplies no extra states to invariant discovery.
+The `initial_keys` control checks a declared invariant and a step that breaks it.
+
+Only keys present throughout the sample can supply unconditional projections
 such as `m[k]` in a conjecture. When a sequence outgrows the available slots and every sample
 is a prefix of one word, one finite cell can instead range over all prefixes of that word,
 including the empty one. Both the keys and the prefix family must fit within `most`.
@@ -358,6 +364,10 @@ just controls BUILD OUT LEAN DUMP TOOLS
 
 Hosted, from `..`: `just hosted <branch> "auto"` runs the controls, and `just hosted <branch> "auto:PATH.spock::model ..."` takes
 requests, one job for each. PATH is from the root of the repository. An open request fails its job.
+
+A pull request that changes the proposer, a certificate writer or an audit runs `needless` by itself
+(`.github/workflows/general-form.yml`). It fails if the audit for general proofs does not call a fresh proof general. It is
+no gate and counts nothing.
 
 ## Controls
 

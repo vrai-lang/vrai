@@ -369,9 +369,12 @@ theorem decide_agrees {c : Cube} {a ρ} (sat : c.Sat ρ) :
 
 /-! ## Refutation -/
 
-/-- The sum of the facts, each times its weight. -/
+/-- The sum of the facts, each times its weight. Most entries of a sparse
+witness are zero. Skip them before building a scaled form and an addition. -/
 def weigh : List Atom → List Nat → Atom
-  | a :: as, w :: ws => (a.scale (Int.ofNat w)).add (weigh as ws)
+  | _ :: as, 0 :: ws => weigh as ws
+  | a :: as, 1 :: ws => a.add (weigh as ws)
+  | a :: as, (w + 2) :: ws => (a.scale (Int.ofNat (w + 2))).add (weigh as ws)
   | _, _ => .const 0
 
 theorem weigh_le {ρ} : ∀ {fs ws}, (∀ a ∈ fs, Atom.Holds ρ a) → (weigh fs ws).eval ρ ≤ 0
@@ -379,10 +382,13 @@ theorem weigh_le {ρ} : ∀ {fs ws}, (∀ a ∈ fs, Atom.Holds ρ a) → (weigh 
   | _ :: _, [], _ => by simp [weigh, const_eval]
   | a :: as, w :: ws, h => by
     have rest := weigh_le (ws := ws) fun b m => h b (List.mem_cons_of_mem _ m)
-    have one := Int.mul_le_mul_of_nonneg_left (h a List.mem_cons_self) (Int.natCast_nonneg w)
-    rw [Int.mul_zero] at one
-    simp only [weigh, add_eval, scale_eval, Int.ofNat_eq_natCast]
-    omega
+    have one := h a List.mem_cons_self
+    match w with
+    | 0 => exact rest
+    | 1 => rw [weigh, add_eval]; exact Int.add_nonpos one rest
+    | n + 2 =>
+      rw [weigh, add_eval, scale_eval]
+      exact Int.add_nonpos (Int.mul_nonpos_of_nonneg_of_nonpos (Int.natCast_nonneg (n + 2)) one) rest
 
 /-- The weighted sum of the facts is at least 1 on every cell in its domain. In the plain case the
 terms cancel and a positive constant is left. -/

@@ -1,0 +1,52 @@
+struct Account {
+    sent: Int,
+    left: Int,
+}
+
+impl Account {
+    action start() -> Account { Account { sent: 0, left: 3 } }
+
+    action transfer(self) -> Account {
+        require self.sent < 3;
+        Self { sent: self.sent + 1, left: self.left - 1 }
+    }
+
+    action lose(self) -> Account {
+        require self.sent == 0;
+        Self { sent: 1, left: 1 }
+    }
+
+    action faulty(self) -> Account { any { self.transfer(), self.lose() } }
+
+    fn bounded(self) -> Bool { self.sent <= 3 && self.left <= 3 }
+    fn balanced(self) -> Bool { self.sent + self.left == 3 }
+    fn image(self) -> Account { self }
+    fn pending(self) -> Bool { self.sent < 3 }
+    fn done(self) -> Bool { self.sent == 3 }
+    fn rank(self) -> Int { self.left }
+    fn progress() -> Temporal { leads_to(Account::pending, Account::done) }
+}
+
+spec payment {
+    init = Account::start;
+    next = Account::transfer;
+    fairness = [weakly_fair(Account::transfer)];
+}
+
+model complete {
+    init = Account::start;
+    next = Account::transfer;
+    fairness = [weakly_fair(Account::transfer)];
+    invariants = [Account::bounded, Account::balanced];
+    inductive = [Account::bounded, Account::balanced];
+    constraints = [Account::bounded];
+    properties = [Account::progress];
+    rankings = [ranking(Account::progress, [(Account::rank, Account::transfer)])];
+    refines = [payment via Account::image];
+    deadlock = false;
+}
+
+model lost {
+    ..complete;
+    next = Account::faulty;
+}
