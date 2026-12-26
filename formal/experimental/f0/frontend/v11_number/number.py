@@ -94,6 +94,7 @@ class Result:
     derived: int = 0  # how many predicates of the invariant come from `init`, and not from the author
     cpu: float = 0.0
     peak: float = 0.0
+    binder_gap: bool = False  # writer exit 4: readC refused a number in this interval
 
 
 class Lab:
@@ -138,7 +139,7 @@ class Lab:
         wrote = self.process(["-s65536", "--run", self.out / "write.lean", "graph.json", request.model, request.constant,
                               str(request.lo), str(request.hi), "cert.json", *required(work, request.model)], work, work / "write.log")
         if wrote.code:
-            return Result("open", wrote.log.strip(), cpu=wrote.cpu, peak=wrote.peak)
+            return Result("open", wrote.log.strip(), cpu=wrote.cpu, peak=wrote.peak, binder_gap=wrote.code == 4)
         cert = json.loads((work / "cert.json").read_text())
         counted, spent = "edges" in cert, 0.0
         proof = self.compile("Proof", proof_of(request, cert["outcome"], counted), work, work / "Proof.olean")
@@ -332,8 +333,20 @@ def changed(lab: Lab, name: str, request: Request, old: str, new: str) -> Reques
     return Request(path, request.model, request.constant, request.lo, request.hi)
 
 
+def binder_controls(lab: Lab) -> None:
+    """The same oversized probe can rule out a full interval but not a smaller one."""
+    source = Path("spock/specs/barrier.spock")
+    wide = lab.attempt("wideBinder", Request(source, "six", "N", 1, TOP))
+    need(wide.outcome == "open" and "binder budget at N=" in wide.said and wide.binder_gap,
+         f"missing in-domain reader refusal: {wide.said}")
+    small = lab.attempt("smallBinder", Request(source, "six", "N", 1, 16777216))
+    need(small.outcome == "open" and not small.binder_gap,
+         f"an out-of-domain probe blocked the count proof: {small.said}")
+
+
 def controls(lab: Lab) -> None:
     """What must not be proved. First by the search, and then by the kernel, which is given a good certificate for something else."""
+    binder_controls(lab)
     wide = {"a loss from 0": Request(STOCK, "lost_unit", "STOCK", 0, TOP),
             "no place at all": Request(MUSEUM, "ticketed_entry", "CAPACITY", 0, TOP),
             "an open door for two": Request(MUSEUM, "open_door", "CAPACITY", 2, TOP),

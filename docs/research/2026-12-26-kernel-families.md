@@ -100,6 +100,21 @@ a range failure on the same input.
 | 600 second timeout (`btree`, `MAX_OCCUPANCY`) | 1 |
 | Proved by induction | 2 |
 
+The binder budget limits the values of a single source binder. The
+number prover substitutes 7,130,582,946,013,377 to recognize uses of
+the varying constant. All nine intervals include that value. At that
+instance, `readC` returns a binder gap in `bakery`, `braf`, both `cat`
+requests, `chang_roberts`, `game_of_life`, both `multi_paxos` requests
+and `nbacc_ray97`. Each claim requires a successful read at every
+instance, directly for `NumberClaim` and through `readS` for `CountClaim`.
+
+Confirming the gap at an in-range value saves a second proof attempt
+for the four requests starting at 2. The five starting at 0 already
+stopped after the first attempt. All nine remain open. An out-of-range
+probe cannot justify skipping the count proof. For example, the same
+probe fails for `barrier::six` even though the count proof succeeds
+for `N=1..16777216`.
+
 The two proofs vary `STOCK` over `0..=9223372036854775807`. Both check
 fault freedom, conservation and `within_stock`. Both use author-supplied
 `inductive` declarations, reported separately from checked duties.
