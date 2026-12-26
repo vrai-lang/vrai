@@ -1,0 +1,27 @@
+// More admitted states than the default replay can hold. Safety also checks
+// the first excluded successor, which is exactly one past the admitted range.
+struct State { n: Int }
+
+impl State {
+    action init() -> State { State { n: 0 } }
+    action next(self) -> State {
+        require self.n < 12001;
+        State { n: self.n + 1 }
+    }
+
+    fn bounded(self) -> Bool { self.n <= 12001 }
+    fn short(self) -> Bool { self.n <= 12000 }
+    fn within(self, next: State) -> Bool { self.n < next.n && next.n <= 12000 }
+    fn partial(self, next: State) -> Bool { 1 / (12001 - next.n) <= 1 }
+}
+
+model count {
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounded];
+    step_constraints = [State::within];
+    deadlock = false;
+}
+
+model hidden_failure { ..count; invariants = [State::short]; }
+model undefined_filter { ..count; step_constraints = [State::partial]; }

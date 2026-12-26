@@ -116,6 +116,10 @@ and accurate omissions. Exhausting a budget stays inconclusive.
 
 1. **State and step semantics.** Finite replay and fixed-instance induction
    cover safety, faults, deadlock, changing steps and plain refinement.
+   The experimental driver can try the existing induction rule for state and step
+   safety with `step_constraints`. Even the first excluded destination owes
+   safety. Starts see only state constraints. See the `step_constraints` group
+   of `just exercise-some` in the frontend CLI.
    First check [escrow](../spock/examples/escrow_ghost.spock) conservation and refute the leak without `expect`.
    Then check constrained properties. With only 0→1 and a constraint admitting
    only 0, catch a boundary invariant failure and deny progress to 1.
@@ -194,6 +198,22 @@ shortcut labels and research notes. The material findings follow.
   and [Veil](https://github.com/vrai-lang/vrai/issues/600) for executable correspondence.
   Recover [past](https://github.com/vrai-lang/vrai/pull/407) and [symmetry](https://github.com/vrai-lang/vrai/pull/397)
   controls when extending those features.
+
+## Experimental state checks for `inductive` (pending approval)
+
+[The unsigned claim](../formal/experimental/f0/frontend/statement_v11/InductiveStatementV11.lean)
+checks the engine's combined list of state predicates, including predicates
+declared only in `inductive`. This can remove one omission from a request.
+It gives no credit for proving that the list alone is inductive. Keep the
+change out of automatic totals until Josh approves the scope.
+
+## Experimental checks of hidden actions (pending approval)
+
+[The unsigned role declaration](../formal/experimental/f0/frontend/statement_v11/HiddenStatementV11.lean)
+records which actions are hidden from logs and checks that `next` calls them
+directly or indirectly. Ordinary state checks retain all of these transitions.
+A full result here says nothing about a log. Removing the `hidden` omission
+requires Josh's approval before it counts toward coverage.
 
 ## PROPOSED hosted replay budgets
 

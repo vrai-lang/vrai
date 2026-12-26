@@ -19,8 +19,7 @@ enum Engine {
     Finite,
 }
 
-/// The setting `step_properties` as the source has it: its position in the model, and the functions that
-/// it lists.
+/// The position and names of step properties, inductive predicates or hidden actions.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Steps {
@@ -512,10 +511,15 @@ struct Attested {
     ranking: Option<Ranked>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     omissions: Option<Vec<Omission>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inductive: Option<Steps>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hidden: Option<Steps>,
 }
 
 impl Attested {
-    const FIELDS: [&str; 5] = ["receipt", "imports", "symmetry", "ranking", "omissions"];
+    const FIELDS: [&str; 7] =
+        ["receipt", "imports", "symmetry", "ranking", "omissions", "inductive", "hidden"];
 
     fn is_empty(&self) -> bool {
         self.receipt.is_none()
@@ -523,6 +527,8 @@ impl Attested {
             && self.symmetry.is_none()
             && self.ranking.is_none()
             && self.omissions.is_none()
+            && self.inductive.is_none()
+            && self.hidden.is_none()
     }
 }
 
@@ -623,7 +629,7 @@ impl Statement {
         }
     }
 
-    /// What a conclusion by it has. This is `Report.Statement.shape`, and the review index has a copy that a test
+    /// What a conclusion by it has. This is `Report.Statement.shape`, and the dispatch contract has a copy that a test
     /// compares. No two statements about states have a set of parts in common. A part that is not listed is refused:
     /// the statement does not prove what it says.
     fn shape(self) -> Shape {
@@ -722,7 +728,15 @@ impl Reply {
 
     /// Every part that this conclusion has. Both patterns are complete, so a new field has to be placed here.
     fn parts(&self) -> Vec<Part> {
-        let Attested { receipt: _, imports, symmetry, ranking, omissions: _ } = &self.attested;
+        let Attested {
+            receipt: _,
+            imports,
+            symmetry,
+            ranking,
+            omissions: _,
+            inductive: _,
+            hidden: _,
+        } = &self.attested;
         let mut there = vec![
             (Part::Imports, imports.is_some()),
             (Part::Symmetry, symmetry.is_some()),
@@ -1834,6 +1848,8 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         agreed(&reply.result, &expected, unmet, consent)?;
         // A claim about assumptions lists every setting that it drops as omitted, and gives no reasons.
         anyhow::ensure!(reply.attested.omissions.is_none(), "omission drift");
+        anyhow::ensure!(reply.attested.inductive.is_none(), "inductive scope drift");
+        anyhow::ensure!(reply.attested.hidden.is_none(), "hidden scope drift");
         reply.attests()?;
         return Ok(reply);
     }
@@ -1995,7 +2011,35 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
     let Some(claimed) = result.claimed() else { return Ok(()) };
     let m = &model.program.model;
     let left = |setting: &str| claimed.omits(setting);
-    anyhow::ensure!(m.inductive.is_empty() || left("inductive"), "inductive scope drift");
+    // A wrapped proof lists every declared predicate, even ones also in invariants.
+    // The kernel checks its linked position and the combined invariant slots.
+    let covered = match &attested.inductive {
+        None => m.inductive.is_empty() || left("inductive"),
+        Some(list) => {
+            !left("inductive")
+                && !list.names.is_empty()
+                && list.names.len() == m.inductive.len()
+                && list
+                    .names
+                    .iter()
+                    .zip(&m.inductive)
+                    .all(|(name, id)| name == last(model.name(*id)))
+        }
+    };
+    anyhow::ensure!(covered, "inductive scope drift");
+    // The declaration selects unlogged actions. It never prunes the state search.
+    let accounted = match &attested.hidden {
+        None => m.hidden.is_empty() || left("hidden"),
+        Some(roles) => {
+            !left("hidden")
+                && !roles.names.is_empty()
+                && roles.names.len() == m.hidden.len()
+                && roles.names.iter().zip(&m.hidden).all(|(name, id)| {
+                    model.program.actions.get(id.index()).is_some_and(|a| name == last(&a.name))
+                })
+        }
+    };
+    anyhow::ensure!(accounted, "hidden scope drift");
     let judged = claimed.temporal.is_some()
         || claimed.past.is_some()
         || claimed.branching.is_some()
@@ -5094,11 +5138,11 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         }
     }
 
-    /// Lean writes its table to the review index, and this is the same one.
+    /// CI compares the same contract with the compiled Lean gate.
     #[test]
-    fn the_review_index_has_the_same_parts_for_every_statement() {
-        let index: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../formal/experimental/f0/frontend/review_v11/index.json"
+    fn the_contract_has_the_same_parts_for_every_statement() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../formal/experimental/f0/frontend/review_v11/contract.json"
         ))
         .unwrap();
         let named = |parts: &[Part]| -> Vec<&str> {
@@ -5122,7 +5166,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 })
                 .collect()
         };
-        let listed = index["statements"].as_object().unwrap();
+        let listed = contract["statements"].as_object().unwrap();
         assert_eq!(listed.len(), Statement::ALL.len());
         for statement in Statement::ALL {
             let Shape { needs, may } = statement.shape();
@@ -5139,6 +5183,39 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     fn incomplete(said: &serde_json::Value, read: &Model) -> Option<String> {
         let reply = reply(said);
         complete(&reply.result, &reply.attested, read).err().map(|error| error.to_string())
+    }
+
+    #[test]
+    fn checked_inductive_names_match_the_engine_in_source_order() {
+        let stock = at("spock/examples/stock_ledger", "conserved");
+        let bare = attested("verified-full", &[], "SourceStatementV11.Claim");
+        let mut proof = reply(&bare);
+        proof.attested.inductive =
+            Some(Steps { position: 6, names: vec!["conservation".into(), "nonnegative".into()] });
+        complete(&proof.result, &proof.attested, &stock).unwrap();
+        for names in [
+            vec![],
+            vec!["conservation"],
+            vec!["nonnegative", "conservation"],
+            vec!["conservation", "within_stock"],
+        ] {
+            proof.attested.inductive =
+                Some(Steps { position: 6, names: names.into_iter().map(String::from).collect() });
+            assert!(complete(&proof.result, &proof.attested, &stock).is_err());
+        }
+        assert_eq!(incomplete(&bare, &stock).as_deref(), Some("inductive scope drift"));
+    }
+
+    #[test]
+    fn full_state_check_accounts_for_the_hidden_action() {
+        let sensor = at("spock/examples/sensor_trace", "hidden_samples");
+        let bare = attested("verified-full", &[], "SourceStatementV11.Claim");
+        assert_eq!(incomplete(&bare, &sensor).as_deref(), Some("hidden scope drift"));
+        let mut proof = reply(&bare);
+        for (name, accepted) in [("sample", true), ("publish", false), ("next", false)] {
+            proof.attested.hidden = Some(Steps { position: 3, names: vec![name.into()] });
+            assert_eq!(complete(&proof.result, &proof.attested, &sensor).is_ok(), accepted);
+        }
     }
 
     #[test]
@@ -5164,7 +5241,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         // A fairness that no part of the claim is about.
         let fair = control("v11/controls/fair_refine/cases", "arrives");
         assert_eq!(incomplete(&bare, &fair).as_deref(), Some("fairness scope drift"));
-        // Neither the inductive invariant nor the rankings are part of any claim about the states.
+        // A bare claim has no evidence for the inductive setting.
         let ring = at("spock/specs/ewd998", "small_live");
         assert_eq!(incomplete(&bare, &ring).as_deref(), Some("inductive scope drift"));
     }

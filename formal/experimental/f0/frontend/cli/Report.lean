@@ -12,6 +12,8 @@ import PlacedBehaviorStatementV11
 import OrbitStatementV11
 import RankingStatementV11
 import OmissionStatementV11
+import InductiveStatementV11
+import HiddenStatementV11
 import V11LinkImportsQuote
 import V11BehaviorQuote
 import V11OrbitQuote
@@ -538,6 +540,8 @@ structure Packet where
   symmetry : Option Symmetry := none
   ranking : Option Ranks := none
   omissions : Option (List OmissionStatementV11.Omission) := none
+  inductive_ : Option F0.V11.Listing := none
+  hidden : Option F0.V11.Listing := none
   failure : Option Fault
   states : Nat
   deriving ToJson
@@ -545,7 +549,7 @@ structure Packet where
 /-- Every part that this packet has. The pattern is complete, so a new field does not compile until it is placed here. -/
 def Packet.parts : Packet → List Part
   | ⟨_receipt, _model, _semantics, _strategy, _scope, handlers, generics, steps, refinements, temporal, past, branching, chances,
-      confined, fair, imports, behavior, symmetry, ranking, _omissions, _failure, _states⟩ =>
+      confined, fair, imports, behavior, symmetry, ranking, _omissions, _inductive, _hidden, _failure, _states⟩ =>
     ([(.steps,steps.isSome), (.refinements,refinements.isSome), (.temporal,temporal.isSome), (.past,past.isSome),
       (.branching,branching.isSome), (.chances,chances.isSome), (.confined,confined.isSome), (.fair,fair.isSome), (.behavior,behavior.isSome), (.handlers,handlers.isSome), (.generics,generics.isSome), (.imports,imports.isSome),
       (.symmetry,symmetry.isSome), (.ranking,ranking.isSome)] : List (Part × Bool)).filterMap
@@ -803,6 +807,17 @@ def form : IO Form := do
   | .ok f => return f
   | .error _ => throw (IO.userError "a source without a claim")
 
+/-- The original request stays separate from the graph read by the inner proof. Only ordinary
+    stateful models have a claim here. Composed forms have their own source positions. -/
+def expanded : IO (Option (Surface.Graph × F0.V11.Listing)) := do
+  unless ← System.FilePath.pathExists "original.json" do return none
+  let g ← F0.V11.graphFile "original.json"
+  let m ← model
+  let some found := InductiveStatementV11.expand g m | return none
+  let .ok .ordinary := formOf g m | return none
+  let .ok .ordinary := formOf found.1 m | return none
+  return some found
+
 /-- The normal form, if the claim is about the source by way of one. -/
 def composed : IO (Option F0.V11.Compose.Normal) := do
   match ← form with
@@ -832,8 +847,18 @@ private def placed {α} (what : String) : Option α → IO α
   | some x => return x
   | none => throw (IO.userError s!"{what} has no place in the source")
 
+/-- A role declaration on the same source graph. A rewritten graph needs its own placement. -/
+def hiddenRoles (scope : Scope) : IO (Option F0.V11.Listing) := do
+  unless scope.omitted.any (·.1 == "hidden") do return none
+  let .ordinary ← form | return none
+  return HiddenStatementV11.listing (← source) (← model)
+
 /-- The same scope with everything at its place in the source, as `ComposeStatementV11.Placed` has it. -/
 def settled (s : Scope) : IO Scope := do
+  if let some (_, listed) ← expanded then
+    return { s with omitted := ← placed "inductive" (InductiveStatementV11.remaining listed s.omitted) }
+  if let some roles ← hiddenRoles s then
+    return { s with omitted := ← placed "hidden" (HiddenStatementV11.remaining roles s.omitted) }
   let some n ← composed | return s
   return ⟨← placed "an omitted setting" (s.omitted.mapM (ComposeStatementV11.omissionAt n)),
     ← placed "a constraint" (s.constraints.mapM n.setting),
@@ -853,6 +878,10 @@ def omissions : IO (List OmissionStatementV11.Omission) := do
 def sourced (p : Packet) : IO Packet := do
   let dropped ← omissions
   let p := { p with omissions := if dropped.isEmpty then none else some dropped }
+  if let some (_, listed) ← expanded then
+    return { p with inductive_ := some listed, scope := ← settled p.scope }
+  if let some roles ← hiddenRoles p.scope then
+    return { p with hidden := some roles, scope := ← settled p.scope }
   let some n ← composed | return p
   let refinements ← p.refinements.mapM (·.mapM fun e => return { e with at_ := ← placed "a request" (n.request e.at_) })
   let failure ← match p.failure with
@@ -1413,14 +1442,19 @@ def receipt (s : Statement) : IO Receipt := return ⟨← IO.FS.readFile "reques
 def refinements (asked : Option (List Obligation)) (failure : Option Fault)
     (fair : Option FairRefineStatementV11.Outcome := none) : Option (List Entry) := (asked.filter (!·.isEmpty)).map (entries · failure fair)
 
-/-- Whether a job may rest on a symbolic proof: the model has no step constraint, for which there is no rule. Nothing
-    else about a model matters, and no list of models has a say. -/
-def eligible (filters : List F0.V11.Filter) : Bool := filters.all (·.kind matches .state)
+/-- The step-constraint rule in SymStart and SymInduct applies to state and step safety.
+Keep requests for refinement or rankings on their existing routes. -/
+def eligible (p : F0.Loading.Plan) (filters : List F0.V11.Filter) : Bool :=
+  filters.all (·.kind matches .state) ||
+    (p.pending.isEmpty && (F0.V11.leftOut p "rankings" matches .ok none))
 
 /-! Literals for the statement, each read from the inputs of the job. -/
 
 elab "modelName%" : term => return toExpr (← model)
 elab "omissions%" : term => return toExpr (← omissions)
+elab "inductiveListing%" : term => do
+  let some (_, listed) ← expanded | throwError "no inductive setting"
+  return toExpr listed
 elab "contextOf%" : term => return toExpr (← context)
 elab "programOf%" : term => return toExpr (← context).base
 private def normal : Elab.Term.TermElabM F0.V11.Compose.Normal := do
@@ -1633,6 +1667,9 @@ elab "standings%" : term => do
 private def scopeExpr : List Setting → Expr
   | [] => mkConst ``SourceDraft.Scope.Full
   | x :: xs => mkApp2 (mkConst ``SourceDraft.Scope.Projected) (toExpr x) (toExpr xs)
+elab "hiddenRoles%" : term => do
+  let some roles ← hiddenRoles (← claimed) | throwError "no hidden roles"
+  return toExpr roles
 elab "scope%" : term => return scopeExpr (← claimed).omitted
 /-- The scope and the constraints at their places in the source. -/
 elab "sourceScope%" : term => return scopeExpr (← settled (← claimed)).omitted
