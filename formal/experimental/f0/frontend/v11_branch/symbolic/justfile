@@ -1,0 +1,11 @@
+# Experimental. Use the shared v11_sym build. Output goes into a fresh directory.
+prove build out lean dump entry model:
+    python3 -B run.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+controls build out lean dump spock: (proofs build out lean dump) (engine spock)
+
+proofs build out lean dump:
+    python3 -B controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+engine spock:
+    python3 -B controls.py engine {{quote(spock)}}

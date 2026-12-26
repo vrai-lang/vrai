@@ -1,0 +1,81 @@
+"""Cross-check the kernel results against the ordinary engine. No verdict is an input to search."""
+from pathlib import Path
+import json
+import subprocess
+import sys
+
+from run import HERE, ROOT, lane
+
+CORPUS = "spock/specs/fair_recovery.spock"
+LARGE = str((HERE / "controls.spock").relative_to(ROOT))
+CASES = (
+    (CORPUS, "fair", "true", "ok"),
+    (CORPUS, "unfair_parking", "false", "property"),
+    (CORPUS, "ordinary", "unsupported", "ok"),
+    (LARGE, "timely", "true", "ok"),
+    (LARGE, "unfair", "false", "property"),
+    (LARGE, "released", "true", "ok"),
+    (LARGE, "detour", "open", "property"),
+    (LARGE, "zero", "open", "property"),
+    (LARGE, "start_goal", "true", "ok"),
+    (LARGE, "partial", "open", "property"),
+    (LARGE, "broken", "open", "error"),
+)
+
+
+def engine(spock: Path) -> None:
+    for entry, model, expected, stock in CASES:
+        result = subprocess.run([spock, "check", entry, "--model", model, "--json", "--no-cache"],
+                                cwd=ROOT, capture_output=True, timeout=60)
+        if not result.stdout:
+            raise SystemExit(f"{model}: engine gave no report. {result.stderr.decode()}")
+        report = json.loads(result.stdout)
+        kind = report["outcome"]["kind"]
+        count = report["distinct"]
+        print(f"{model}: Spock {kind}, {count} distinct", flush=True)
+        if kind != stock or report.get("unchecked") and stock != "error":
+            raise SystemExit(f"{model}: expected {stock}, saw {report}")
+        if expected in {"true", "false"} and kind != ("ok" if expected == "true" else "property"):
+            raise SystemExit(f"{model}: engine disagrees with proof {expected}")
+        if entry == LARGE and stock != "error" and count <= 10_000:
+            raise SystemExit(f"{model}: no longer exercises a model beyond the default closure cap")
+
+
+def proofs() -> None:
+    runner = lane()
+    for entry, model, expected, _ in CASES:
+        got = runner.prove(runner.out / model, entry, model)
+        print(f"{model}: proof {got}", flush=True)
+        if got != expected:
+            raise SystemExit(f"{model}: expected {expected}, got {got}")
+
+    # Transfer one real positive certificate to other questions in the same graph.
+    # Change the bound, goal, transition, available starts and fairness separately.
+    runner.compile(runner.out / "timely", "Breaks", """import Result
+open F0.V11 FairReach
+set_option Elab.async false
+set_option maxRecDepth 65536
+def short : Question := question% "source.json" "zero"
+def detour : Question := question% "source.json" "detour"
+def more : Question := question% "source.json" "partial"
+def bad : Question := question% "source.json" "broken"
+def owed : Question := question% "source.json" "unfair"
+def free : Question := question% "source.json" "released"
+def released : Evidence := proposal% "source.json" "released"
+theorem late : accepts short evidence = false := kernel_rfl%
+theorem illegal_step : accepts detour evidence = false := kernel_rfl%
+theorem missing_start : accepts more evidence = false := kernel_rfl%
+theorem fault_off_path : accepts bad evidence = false := kernel_rfl%
+theorem other_goal : accepts owed evidence = false := kernel_rfl%
+theorem wrong_fairness : accepts owed released = false := kernel_rfl%
+theorem not_a_trap : accepts free .traps = false := kernel_rfl%
+theorem empty_paths : accepts question (.paths []) = false := kernel_rfl%
+""")
+    print("8 invalid certificates rejected")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "engine":
+        engine(Path(sys.argv[2]).resolve())
+    else:
+        proofs()

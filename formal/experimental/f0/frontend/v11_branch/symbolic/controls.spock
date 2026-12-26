@@ -1,0 +1,49 @@
+// Either finish in two changes, or enter a service queue. The queue can grow to
+// 12000 before stopping. Changing the bound on the prefix cannot bound the suffix.
+struct State { mode: Int, delay: Int }
+
+impl State {
+    action start() -> State { State { mode: 0, delay: 0 } }
+    action mixed() -> State { any { State::start(), State { mode: 1, delay: 0 } } }
+    action go(self, mode: Int) -> State { Self { ..self, mode: mode } }
+    action release(self) -> State { require self.mode == 1; self.go(3) }
+    action next(self) -> State {
+        match self.mode {
+            0 => any { self.go(1), self.go(2), self.go(4) },
+            2 => self.go(3),
+            4 => if self.delay >= 0 && self.delay < 12000 {
+                Self { ..self, delay: self.delay + 1 }
+            } else { self },
+            _ => self,
+        }
+    }
+
+    action diverted(self) -> State {
+        if self.mode == 0 { self.go(4) } else { self.next() }
+    }
+
+    fn arrived(self) -> Bool { self.mode == 2 }
+    fn queued(self) -> Bool { self.mode == 1 }
+    fn broken(self) -> Bool { self.mode == 2 || 10 / (self.mode - 1) > 0 }
+
+    fn in_time() -> Temporal { within(1) { possibly_fair(State::arrived) } }
+    fn forbidden() -> Temporal { possibly_fair(State::queued) }
+    fn too_soon() -> Temporal { within(0) { possibly_fair(State::arrived) } }
+    fn bad_test() -> Temporal { possibly_fair(State::broken) }
+    fn here() -> Temporal { within(0) { possibly_fair(fn(s: State) { s.mode == 0 }) } }
+}
+
+model timely {
+    init = State::start;
+    next = State::next;
+    fairness = [weakly_fair(State::next), strongly_fair(State::release)];
+    properties = [State::in_time];
+    deadlock = false;
+}
+model unfair { ..timely; properties = [State::forbidden]; }
+model released { ..unfair; fairness = [weakly_fair(State::next)]; }
+model detour { ..timely; next = State::diverted; }
+model zero { ..timely; properties = [State::too_soon]; }
+model start_goal { ..timely; properties = [State::here]; }
+model partial { ..timely; init = State::mixed; }
+model broken { ..timely; properties = [State::bad_test]; }
