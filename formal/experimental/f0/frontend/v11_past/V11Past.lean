@@ -146,7 +146,7 @@ def pastFormula (env : Env) (state : Nat) : Nat → Nat → String → List Call
     | .binary .implies a b => two .implies a b
     | .block (.mk [] e _) => one id e
     | .closure [.mk x t _] body => inline x (some t) none body
-    | .lambda .fn [.mk (.mk (.path ⟨[x], _⟩) _) t _] ret body => inline x t ret body
+    | .lambda .fn [p] ret body => statePredicate inline p ret body
     | _ => no "temporal formula" s
 
 /-- A whole property. `k` is the bound of the nearest `within` around it. -/

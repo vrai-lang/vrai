@@ -3029,6 +3029,7 @@ fn profile() -> Vec<&'static str> {
         ("experimental-ghost-carriers", true),
         ("experimental-generic-functions", cfg!(feature = "experimental-generic-functions")),
         ("experimental-struct-lets", cfg!(feature = "experimental-struct-lets")),
+        ("experimental-predicate-patterns", cfg!(feature = "experimental-predicate-patterns")),
     ]
     .into_iter()
     .filter_map(|(name, on)| on.then_some(name))

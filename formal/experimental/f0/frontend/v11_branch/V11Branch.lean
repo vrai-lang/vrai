@@ -138,7 +138,7 @@ def branchFormula (env : Env) (state : Nat) :
     | .binary .implies a b => two .implies a b
     | .block (.mk [] e _) => one id e
     | .closure [.mk x t _] body => inline x (some t) none body
-    | .lambda .fn [.mk (.mk (.path ⟨[x], _⟩) _) t _] ret body => inline x t ret body
+    | .lambda .fn [p] ret body => statePredicate inline p ret body
     | _ => no "temporal formula" s
 
 /-- One entry of `properties`, as in `property`. -/
