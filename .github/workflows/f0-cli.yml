@@ -86,7 +86,7 @@ jobs:
   # Each group has a runner of its own, since one Lean process may take 8,000 MB.
   exercise:
     needs: [build]
-    if: needs.build.outputs.groups != '[]'
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.groups != '[]'"
     name: exercise (${{ matrix.group }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -128,7 +128,7 @@ jobs:
 
   rank:
     needs: [build]
-    if: needs.build.outputs.ranks != '[]'
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.ranks != '[]'"
     name: rank (${{ matrix.recipe }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350

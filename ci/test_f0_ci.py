@@ -29,9 +29,13 @@ class F0Workflows(unittest.TestCase):
 
     def test_skipped_coordination_does_not_skip_requested_matrices(self):
         # A skipped ancestor makes the implicit success() false even if build passed.
-        for name in ("record", "prove", "prepare", "pieces", "assemble", "summary"):
-            condition = self.proofs["jobs"][name]["if"]
-            self.assertIn("!cancelled() && needs.build.result == 'success'", condition, name)
+        matrices = {"proofs": ("record", "prove", "prepare", "pieces", "assemble", "summary"),
+                    "baseline": ("shard", "summary"), "cli": ("exercise", "rank")}
+        for workflow, jobs in matrices.items():
+            for name in jobs:
+                with self.subTest(workflow=workflow, job=name):
+                    job = self.files[f".github/workflows/f0-{workflow}.yml"]["jobs"][name]
+                    self.assertIn("!cancelled() && needs.build.result == 'success'", job.get("if", ""))
 
     def test_cli_exercise_slots(self):
         cli = self.files[".github/workflows/f0-cli.yml"]["jobs"]

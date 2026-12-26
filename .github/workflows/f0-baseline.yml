@@ -82,6 +82,7 @@ jobs:
 
   shard:
     needs: [build]
+    if: "!cancelled() && needs.build.result == 'success'"
     name: shard (${{ matrix.shard }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
