@@ -44,7 +44,7 @@ def place : Nat := initPlace% "graph.json" "MODEL"
 def asked : List Filter := asked% "graph.json" "MODEL"
 def js : List JudgedP := (timely graph model).toOption.getD []
 def hint : Hint := sym% "safety.json" "hint"
-def proofs : List Proof := sym% "bits.json" "proofs"
+def proofs : List PastInduct.Proof := sym% "bits.json" "proofs"
 """
 
 RESULT = """
@@ -72,7 +72,7 @@ import SymAudit
 
 REFUSAL = """
 theorem count : js.length = 1 := kernel_rfl%
-theorem refused : zipAll (verify context hint place) js proofs = false := kernel_rfl%
+theorem refused : zipAll (PastInduct.verify context hint place) js proofs = false := kernel_rfl%
 """
 
 
