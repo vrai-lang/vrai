@@ -149,6 +149,20 @@ domain or limit. Failed induction alone proves no violation. Only a complete,
 nonvacuous proof of all requested duties across the requested domain exits 0.
 No silent backend switch, fixed fallback or success from `expect` alone.
 
+### Which atom list varies (approved 26 December 2026)
+
+Exactly one file must have the entry path. The requested model in that
+file must give the type exactly one direct, nonempty list of free atoms.
+An imported or inherited list alone does not qualify. Only the direct list
+changes. The complete graph stays in the claim, including all imported
+models and their original lists. For example, resizing the cache to N
+addresses leaves the imported memory model's three addresses intact.
+Its spec sees N through the cache's `type Adr = Adr` argument.
+
+At every positive size the graph must load and satisfy the same safety
+claim with the same scope, constraints, pending requests and deadlock
+setting. Substituting the original list recovers the exact source graph.
+
 ### Free atom names (approved 26 December 2026)
 
 For every positive count, the experimental kernel claim covers **every

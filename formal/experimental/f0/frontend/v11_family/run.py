@@ -476,6 +476,10 @@ def asked(family: Family, request: Request) -> None:
 
 def linker_controls(family: Family) -> None:
     """Check the boundary of the entry scope and both linkers on real source graphs."""
+    family.graph("cache", ROOT / "spock/specs/write_through_cache.spock")
+    family.graph("entry", HERE / "controls/entry.spock")
+    entry = family.compile("Entry", (HERE / "controls/Entry.lean").read_text())
+    need(entry.code == 0, entry.log[:4000])
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
     family.graph("aliased", ROOT / "spock/specs/braf.spock")
     text = (HERE / "controls/plain.spock").read_text()
