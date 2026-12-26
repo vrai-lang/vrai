@@ -381,6 +381,9 @@ user's own machine, and more time or cores can give a proof that they do not. Th
   the memory does.
 - The memory is what the processes hold for themselves. Library files that Lean maps into each of them are left out. It is
   measured twice a second, so a short peak can pass.
+- The Rust finite search also checks memory before growing its tables and during exploration. It uses the smaller of
+  the run limit and `SPOCK_MAX_MEMORY` when set, and keeps the engine's reserve for the host. A memory stop ends the
+  run as unverified, including during a recheck of a narrower claim. It cannot trigger another search in Rust or Lean.
 - At most as many Lean processes start at once as have 2 GB each, which is 4 by default.
 - The checker has a process group of its own. At a limit, and on Ctrl-C, the binary ends all of it and removes its files
   ([run_limits.rs](../../../../../spock/crates/spock/src/source_certificate/run_limits.rs)). If the binary itself is killed, `check.py`

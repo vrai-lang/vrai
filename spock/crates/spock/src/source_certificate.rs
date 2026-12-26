@@ -1323,15 +1323,42 @@ fn lasso(
     (!states.is_empty()).then_some(Lasso { states, back })
 }
 
+/// The initial search, its reduced retry and any recheck of a narrower claim share these limits.
+#[derive(Clone, Copy)]
+struct FiniteBudget {
+    limit: usize,
+    memory: u64,
+}
+
+impl FiniteBudget {
+    fn new(limit: usize, memory: u64) -> Self {
+        // An explicit engine budget overrides SPOCK_MAX_MEMORY. Preserve a tighter setting.
+        let memory = spock_engine::memory::env_max_memory().map_or(memory, |max| max.min(memory));
+        Self { limit, memory }
+    }
+
+    /// Memory exhaustion ends the run. It cannot authorize a retry or a fresh search in Lean.
+    fn check_memory(self, outcome: &Outcome) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !outcome.is_out_of_memory(),
+            "not proven: insufficient memory for finite search ({} MB of memory allowed)",
+            self.memory.div_ceil(1 << 20)
+        );
+        Ok(())
+    }
+}
+
 /// Asks the engine for a counterexample to the invariants, the listed step properties or the
 /// `covered` refinements, and for the states it kept if there is none. One search answers both, unless
 /// a reduction is needed to finish it.
-fn hunt(model: &Model, covered: &[usize], limit: usize) -> Answer {
+fn hunt(model: &Model, covered: &[usize], budget: FiniteBudget) -> anyhow::Result<Answer> {
+    let FiniteBudget { limit, memory } = budget;
     let program = model.asking(covered);
     let options = Options {
         workers: 4,
         progress: false,
         max_distinct: Some(hunt_budget(limit)),
+        max_memory_bytes: Some(memory),
         ..Options::default()
     };
     // Lean replays every state, so the engine may not skip those that a symmetry or a view
@@ -1340,7 +1367,8 @@ fn hunt(model: &Model, covered: &[usize], limit: usize) -> Answer {
     whole.model.symmetry.clear();
     whole.model.view = None;
     let (report, states) = spock_engine::check_states(&whole, &options, limit);
-    match verdict(&whole, &report.outcome) {
+    budget.check_memory(&report.outcome)?;
+    Ok(match verdict(&whole, &report.outcome) {
         Answer::Safe => match states {
             Some(set) => Answer::Closed(json!({"constrained":set.constrained,
                 "nodes":set.nodes.iter().map(tagged).collect::<Vec<_>>()})),
@@ -1350,18 +1378,20 @@ fn hunt(model: &Model, covered: &[usize], limit: usize) -> Answer {
         Answer::Unknown => {
             let large = matches!(report.outcome, Outcome::Error { kind: ErrorKind::Budget, .. });
             if large && whole.model == program.model {
-                return Answer::Large { safe: false };
+                return Ok(Answer::Large { safe: false });
             }
             // A symmetry or a view may finish the search. So may the ordinary check, which
             // flattens fields, where this one stopped for another reason.
-            match verdict(&program, &spock_engine::check(&program, &options).outcome) {
+            let retry = spock_engine::check(&program, &options);
+            budget.check_memory(&retry.outcome)?;
+            match verdict(&program, &retry.outcome) {
                 Answer::Safe if large => Answer::Large { safe: true },
                 Answer::Unknown if large => Answer::Large { safe: false },
                 other => other,
             }
         }
         other => other,
-    }
+    })
 }
 
 /// What an outcome says about a program that asks only for what a claim covers ([`Model::asking`]). A
@@ -1422,10 +1452,17 @@ fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
 
 /// Compiles the model and finds what the engine doesn't support. One state is enough for that,
 /// but `init` runs in full. Any answer about the model itself is ignored here.
-fn admit(program: &spock_ir::Program) -> anyhow::Result<()> {
-    let options =
-        Options { workers: 1, progress: false, max_distinct: Some(1), ..Options::default() };
-    if let Outcome::Error { message, kind, .. } = spock_engine::check(program, &options).outcome
+fn admit(program: &spock_ir::Program, budget: FiniteBudget) -> anyhow::Result<()> {
+    let options = Options {
+        workers: 1,
+        progress: false,
+        max_distinct: Some(1),
+        max_memory_bytes: Some(budget.memory),
+        ..Options::default()
+    };
+    let outcome = spock_engine::check(program, &options).outcome;
+    budget.check_memory(&outcome)?;
+    if let Outcome::Error { message, kind, .. } = outcome
         && matches!(kind, ErrorKind::Internal | ErrorKind::Limit | ErrorKind::EmptyInit)
     {
         anyhow::bail!("engine refused: {message}");
@@ -1560,8 +1597,10 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
     let stateless = read.program.model.assumptions_only;
     anyhow::ensure!(!stateless || hint.is_null(), "hint rejected: a model without states");
     let unmet = if stateless { assume(&read.program)? } else { None };
+    let limit = args.experimental_source_limit.map_or(LIMIT, std::num::NonZeroUsize::get);
+    let budget = FiniteBudget::new(limit, args.experimental_source_memory);
     if !stateless {
-        admit(&read.program)?;
+        admit(&read.program, budget)?;
     }
     let ast = spock_syntax::parse(&source).map_err(|e| anyhow::anyhow!("{}", e.message))?;
     let used = spock_types::used_files(&ast, entry, &root, &Disk)
@@ -1593,9 +1632,8 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         reply.attests()?;
         return Ok(reply);
     }
-    let limit = args.experimental_source_limit.map_or(LIMIT, std::num::NonZeroUsize::get);
     // Without a violation from this search, the checker attempts a proof by induction from this source alone.
-    let answer = hunt(&read, &read.coverable(), limit);
+    let answer = hunt(&read, &read.coverable(), budget)?;
     // A property is judged only where nothing else fails, and so is a fairness. A hint proposes a claim about
     // something else.
     let (heard, attended) = match &answer {
@@ -1686,7 +1724,7 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         }
         Disposition::Unverified { .. } => {}
     }
-    if let Some(why) = contradiction(result, &same_scope(result, answer, &read, limit)) {
+    if let Some(why) = contradiction(result, &same_scope(result, answer, &read, budget)?) {
         anyhow::bail!("engine disagrees: {why}");
     }
     Ok(reply)
@@ -1792,10 +1830,15 @@ fn sourced(result: &Disposition, imports: &Imports, files: &[&str]) -> bool {
 /// The engine's answer about the refinements that the proof judges. Lean may have no meaning for one that
 /// the engine checked first, and then the engine is asked again without it. A claim that says nothing about
 /// the refinements gets the first answer, so a failure of one still withholds it.
-fn same_scope(result: &Disposition, answer: Answer, model: &Model, limit: usize) -> Answer {
+fn same_scope(
+    result: &Disposition,
+    answer: Answer,
+    model: &Model,
+    budget: FiniteBudget,
+) -> anyhow::Result<Answer> {
     match result.selected() {
-        Some(judged) if judged != model.coverable() => hunt(model, &judged, limit),
-        _ => answer,
+        Some(judged) if judged != model.coverable() => hunt(model, &judged, budget),
+        _ => Ok(answer),
     }
 }
 
@@ -2460,13 +2503,17 @@ mod tests {
 
     fn ready(entry: Entry<'_>, model: &str) -> Model {
         let program = load(entry, model).unwrap();
-        admit(&program.program).unwrap();
+        admit(&program.program, FiniteBudget::new(LIMIT, u64::MAX)).unwrap();
         program
     }
 
     /// Everything that a proof may cover, as `check` asks for it.
     fn search(model: &Model, limit: usize) -> Answer {
-        hunt(model, &model.coverable(), limit)
+        hunt(model, &model.coverable(), FiniteBudget::new(limit, u64::MAX)).unwrap()
+    }
+
+    fn search_subset(model: &Model, covered: &[usize]) -> Answer {
+        hunt(model, covered, FiniteBudget::new(usize::MAX, u64::MAX)).unwrap()
     }
 
     /// One field of every state of a counterexample.
@@ -2666,8 +2713,7 @@ mod tests {
         }
         for model in ["capped", "stutters", "twice", "renamed", "no_fairness", "property_holds"] {
             let read = refining(model);
-            let answer =
-                hunt(&read, if model == "property_holds" { &[] } else { &[0] }, usize::MAX);
+            let answer = search_subset(&read, if model == "property_holds" { &[] } else { &[0] });
             assert_eq!(states(answer), 5, "{model}");
         }
     }
@@ -2677,7 +2723,7 @@ mod tests {
         assert_eq!(trace(search(&refining("bad_start"), usize::MAX), "x"), [1]);
         // A constraint excludes this one, which the spec says nothing about.
         assert_eq!(trace(search(&refining("excluded_start"), usize::MAX), "x"), [9]);
-        assert_eq!(states(hunt(&refining("bad_start"), &[], usize::MAX)), 4);
+        assert_eq!(states(search_subset(&refining("bad_start"), &[])), 4);
     }
 
     #[test]
@@ -2703,7 +2749,7 @@ mod tests {
         for model in ["undefined", "undefined_outside", "faulting_outside", "faulting_start"] {
             let read = refining(model);
             assert!(matches!(search(&read, usize::MAX), Answer::Unsafe(_)), "{model}");
-            assert!(matches!(hunt(&read, &[], usize::MAX), Answer::Closed(_)), "{model}");
+            assert!(matches!(search_subset(&read, &[]), Answer::Closed(_)), "{model}");
         }
     }
 
@@ -2717,25 +2763,25 @@ mod tests {
         assert_eq!(trace(search(&broken, usize::MAX), "x"), [0, 1, 2, 3, 4]);
         // The fair one holds on every step. Asked for by mistake, it brings no fairness with it.
         assert!(broken.asking(&[0]).model.refinements[0].fairness.is_empty());
-        assert_eq!(states(hunt(&broken, &[0], usize::MAX)), 5);
+        assert_eq!(states(search_subset(&broken, &[0])), 5);
     }
 
     #[test]
     fn only_the_refinements_of_a_claim_are_compared_with_it() {
         let read = refining("second");
-        assert_eq!(states(hunt(&read, &[0], usize::MAX)), 5);
-        assert_eq!(trace(hunt(&read, &[1], usize::MAX), "x"), [0, 1, 2, 3, 4]);
+        assert_eq!(states(search_subset(&read, &[0])), 5);
+        assert_eq!(trace(search_subset(&read, &[1]), "x"), [0, 1, 2, 3, 4]);
         // The refinement and the listed property fail on one step, or only the refinement does.
         for (model, covered) in
             [("both", &[][..]), ("both", &[0]), ("unlisted", &[0]), ("unrefined", &[0])]
         {
             let read = control("cli/refining", model);
-            assert_eq!(trace(hunt(&read, covered, usize::MAX), "n"), [0, 1, 2, 0], "{model}");
+            assert_eq!(trace(search_subset(&read, covered), "n"), [0, 1, 2, 0], "{model}");
         }
         for (model, listed) in [("unrefined", vec!["State::turns"]), ("unlisted", vec![])] {
             let read = control("cli/refining", model);
             assert_eq!(read.names(), listed, "{model}");
-            assert_eq!(states(hunt(&read, &[], usize::MAX)), 3, "{model}");
+            assert_eq!(states(search_subset(&read, &[])), 3, "{model}");
         }
     }
 
@@ -2769,12 +2815,18 @@ mod tests {
         };
         let withheld = |claim: &Disposition| {
             let answer = search(&read, usize::MAX);
-            contradiction(claim, &same_scope(claim, answer, &read, usize::MAX)).is_some()
+            let budget = FiniteBudget::new(usize::MAX, u64::MAX);
+            contradiction(claim, &same_scope(claim, answer, &read, budget).unwrap()).is_some()
         };
         let unsupported = || Standing::Unsupported("binder budget".into());
         assert!(withheld(&claim(Some([Standing::Selected, Standing::Selected]))));
         assert!(withheld(&claim(Some([unsupported(), Standing::Selected]))));
-        assert!(!withheld(&claim(Some([Standing::Selected, unsupported()]))));
+        let narrower = claim(Some([Standing::Selected, unsupported()]));
+        assert!(!withheld(&narrower));
+        // A claim cannot survive an exhausted recheck, even with a prior safe answer.
+        let exhausted =
+            same_scope(&narrower, Answer::Safe, &read, FiniteBudget::new(usize::MAX, 1));
+        assert!(exhausted.is_err_and(|e| e.to_string().contains("memory")));
         // This one does not say why it leaves them out.
         assert!(withheld(&claim(None)));
     }
