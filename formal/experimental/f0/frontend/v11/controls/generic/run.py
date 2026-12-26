@@ -630,7 +630,7 @@ def main() -> None:
         sources = [pool.submit(changed, s) for s in SOURCES] + [pool.submit(small, s) for s in PROGRAMS]
         rows += [r for f in sources + proved for r in f.result()]
     if SPOCK:
-        rows += shapes.compare(OUT / "shapes", limited(6), LEAN, BUILD / "lib", dump, engine)
+        rows += shapes.compare(OUT / "shapes", LEAN, BUILD / "lib", dump, engine)
     with (OUT / "controls.tsv").open("w") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["control", "result", "observed"])

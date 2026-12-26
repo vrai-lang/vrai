@@ -13,11 +13,15 @@ import json
 import os
 import re
 import subprocess
+import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 from pathlib import Path
 from typing import Callable, NamedTuple
+
+sys.path.append(str(Path(__file__).resolve().parents[3]))
+from worker_limit import limited  # noqa: E402
 
 TYPES = """type E = | A | B;
 type EE = E;
@@ -224,7 +228,7 @@ def verdicts(d: Path, graphs: list[Path], lean: Path, library: Path) -> dict[str
     return {Path(lines[0]).stem: lines[-1].replace("\t", " ") for lines in said}
 
 
-def compare(out: Path, workers: int, lean: Path, library: Path, dump: Callable[[Path, str, Path], bool],
+def compare(out: Path, lean: Path, library: Path, dump: Callable[[Path, str, Path], bool],
             engine: Callable[[Path, str, str], str]) -> list[tuple[str, str, str]]:
     out.mkdir()
     (out / "Shapes.lean").write_text(RUN)
@@ -233,10 +237,10 @@ def compare(out: Path, workers: int, lean: Path, library: Path, dump: Callable[[
         (out / f"s{i}.spock").write_text(source(SHAPE[i]))
         return dump(out, f"s{i}.spock", out / f"s{i}.json"), engine(out, f"s{i}.spock", "m")
 
-    with ThreadPoolExecutor(workers) as pool:
+    with ThreadPoolExecutor(limited(6)) as pool:
         says = list(pool.map(rust, range(len(SHAPE))))
         read = [out / f"s{i}.json" for i, (parsed, _) in enumerate(says) if parsed]
-        parts = [read[k::workers] for k in range(workers)]
+        parts = [read[k::6] for k in range(6)]
         found = {k: v for part in pool.map(lambda gs: verdicts(out, gs, lean, library), parts) for k, v in part.items()}
     rows, stricter, both = [], Counter(), Counter()
     for i, (parsed, rust_says) in enumerate(says):
