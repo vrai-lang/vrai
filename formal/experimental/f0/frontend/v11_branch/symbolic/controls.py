@@ -23,8 +23,9 @@ CASES = (
 )
 
 
-def engine(spock: Path) -> None:
-    for entry, model, expected, stock in CASES:
+def engine(spock: Path, cases: tuple[tuple[str, str, str, str], ...] = CASES,
+           large: str = LARGE) -> None:
+    for entry, model, expected, stock in cases:
         result = subprocess.run([spock, "check", entry, "--model", model, "--json", "--no-cache"],
                                 cwd=ROOT, capture_output=True, timeout=60)
         if not result.stdout:
@@ -37,7 +38,7 @@ def engine(spock: Path) -> None:
             raise SystemExit(f"{model}: expected {stock}, saw {report}")
         if expected in {"true", "false"} and kind != ("ok" if expected == "true" else "property"):
             raise SystemExit(f"{model}: engine disagrees with proof {expected}")
-        if entry == LARGE and stock != "error" and count <= 10_000:
+        if entry == large and stock != "error" and count <= 10_000:
             raise SystemExit(f"{model}: no longer exercises a model beyond the default closure cap")
 
 
