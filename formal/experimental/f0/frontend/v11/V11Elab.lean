@@ -434,8 +434,68 @@ def distinct : List String → Bool
 def bare (x : String) : String :=
   match x.toList with | '#' :: cs => String.ofList cs | _ => x
 
+/-- Exhaustiveness sees the original pattern. If an alternative binds out of order,
+match the adapted value instead, so that the same local slots work for every branch. -/
+structure MatchPat where
+  shape : Pat
+  test : Pat
+  adapt : Option (Core → Core) := none
+
+def MatchPat.plain (p : Pat) : MatchPat := { shape := p, test := p }
+
+def MatchPat.input (p : MatchPat) (e : Core) : Core :=
+  match p.adapt with
+  | none => e
+  | some f => f e
+
+/-- Adapt only the fields of a matching constructor. The last field bound is local zero. -/
+def MatchPat.con (tag : Nat) (ps : List MatchPat) : MatchPat :=
+  let shape := Pat.con tag (ps.map (·.shape))
+  if ps.all (·.adapt.isNone) then .plain shape else
+  let fields := ps.reverse.zipIdx.reverse.map fun (p, i) => p.input (.var i)
+  { shape, test := .con tag (ps.map (·.test))
+    adapt := some fun e => .match_ e [
+      (.con tag (ps.map fun _ => .bind), none, .con tag fields),
+      (.bind, none, .var 0)] }
+
+/-- Evaluate the scrutinee once. Each adapted arm tests its own field of the tuple.
+Only pattern matching and repacking happen here, never guards or arm bodies. -/
+def prepareArms {α} (e : Core) (rows : List (MatchPat × α)) : Core × List (Pat × α) := Id.run do
+  if rows.all (·.1.adapt.isNone) then
+    return (e, rows.map fun (p, a) => (p.test, a))
+  let inputs := Core.var 0 :: rows.filterMap fun (p, _) => p.adapt.map (· (.var 0))
+  let mut next := 1
+  let mut arms := []
+  for (p, a) in rows do
+    let i := if p.adapt.isSome then next else 0
+    if p.adapt.isSome then next := next + 1
+    let pats := (List.replicate inputs.length Pat.wild).set i p.test
+    arms := (Pat.con 0 pats, a) :: arms
+  return (.let_ e (.con 0 inputs), arms.reverse)
+
+/-- The first successful alternative supplies the values in the first alternative's
+name order. A failed guard then proceeds to the next arm, never another alternative. -/
+def alternatives (rs : List (MatchPat × Locals)) (s : Span) : M (MatchPat × Locals) := do
+  let (_, bs) :: rest := rs | no "empty alternative" s
+  let shape := Pat.or (rs.map (·.1.shape))
+  if rest.all (sameNames bs ·.2) && rs.all (·.1.adapt.isNone) then
+    return (.plain shape, bs)
+  unless distinct (bs.map (·.1)) do no "repeated name" s
+  let rows : List (MatchPat × Option Core × Core) ← rs.mapM fun (p, xs) => do
+    unless xs.length == bs.length do no "alternatives bind different names" s
+    let slots := xs.reverse.zipIdx
+    let values ← bs.mapM fun (x, t) => do
+      let some ((_, u), i) := slots.find? (·.1.1 == x) | no "alternatives bind different names" s
+      unless sameTy depth t u do no "alternatives bind different names" s
+      pure (Core.var i)
+    pure (p, none, Core.con 1 values)
+  let adapt := fun e =>
+    let (input, arms) := prepareArms e rows
+    Core.match_ input (arms ++ [(.wild, none, .con 0 [])])
+  return ({ shape, test := .con 1 (bs.map fun _ => .bind), adapt := some adapt }, bs)
+
 /-- A pattern against a type, with the names it binds in the order the matcher pushes them. -/
-def pattern (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
+def pattern (env : Env) : Nat → Ty → Pattern → M (MatchPat × Locals)
   | 0, _, _ => .error .fuel
   | n + 1, t, .mk k s => do
     let row := fun (ts : List Ty) (ps : List Pattern) => do
@@ -443,31 +503,25 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
       let rs ← (ts.zip ps).mapM fun (t, p) => pattern env n t p
       pure (rs.map (·.1), rs.flatMap (·.2))
     match k with
-    | .wild => pure (.wild, [])
-    | .bool b => match t with | .bool => pure (.lit (.bool b), []) | _ => no "pattern type" s
-    | .int z => if t.integral then pure (.lit (.int z), []) else no "pattern type" s
+    | .wild => pure (.plain .wild, [])
+    | .bool b => match t with | .bool => pure (.plain (.lit (.bool b)), []) | _ => no "pattern type" s
+    | .int z => if t.integral then pure (.plain (.lit (.int z)), []) else no "pattern type" s
     | .tuple ps => match t with
       | .tuple ts => do let (ps, bs) ← row ts ps; pure (.con 0 ps, bs)
       | _ => no "pattern type" s
-    | .or ps => do
-      let rs ← ps.mapM (pattern env n t)
-      match rs with
-      | [] => no "empty alternative" s
-      | (_, bs) :: rest =>
-        unless rest.all (sameNames bs ·.2) do no "alternatives bind different names" s
-        pure (.or (rs.map (·.1)), bs)
+    | .or ps => alternatives (← ps.mapM (pattern env n t)) s
     | .path p => match t, p.segments with
       | .opt _, [x] =>
         if x.text == "None" then pure (.con 0 [], []) else
         if x.text.toList.head?.any Char.isUpper then no "unknown constructor" s else
         if (ctorPath env none p).isSome then no "constructor of another type" s else
-        pure (.bind, [(x.text, t)])
+        pure (.plain .bind, [(x.text, t)])
       | _, _ => match ctorPath env (some t) p, t, p.segments with
         | some (i, j, .none), .data d, _ =>
           if i == d then pure (.con j [], []) else no "constructor of another type" s
         | some _, _, _ => no "constructor pattern" s
         | none, _, [x] =>
-          if x.text.toList.head?.any (fun c => c.isLower || c == '?') then pure (.bind, [(x.text, t)])
+          if x.text.toList.head?.any (fun c => c.isLower || c == '?') then pure (.plain .bind, [(x.text, t)])
           else no "unknown constructor" s
         | none, _, _ => no "unknown constructor" s
     | .positional p ps => match t with
@@ -507,7 +561,7 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
         | some (_, some p) => pattern env n t p
         -- `C { A }` is `C { A: A }`, and that `A` is read as any other: it can be a constructor.
         | some (f, none) => pattern env n t (.mk (.path ⟨[⟨bare x, f.span⟩], f.span⟩) f.span)
-        | none => if rest then pure (.wild, []) else no "missing payload field" s
+        | none => if rest then pure (.plain .wild, []) else no "missing payload field" s
       pure (.con j (rs.map (·.1)), rs.flatMap (·.2))
     | .bitVec _ => no "pattern" s
 
@@ -1188,15 +1242,15 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | _, _, _ => no "method" s
 
 /-- Arms against a scrutinee's type. Only unguarded arms count toward exhaustiveness. -/
-def Rec.arms {α} (env : Env) (ls : Locals) (t : Ty) (arms : List (Arm × Option Expr))
-    (r : Rec) (body : Locals → Expr → M α) (s : Span) : M (List (Pat × Option Core × α)) := do
+def Rec.arms {α} (env : Env) (ls : Locals) (c : Core) (t : Ty) (arms : List (Arm × Option Expr))
+    (r : Rec) (body : Locals → Expr → M α) (s : Span) : M (Core × List (Pat × Option Core × α)) := do
   let rows ← arms.mapM fun (.mk p b ps, g) => do
     let (q, bs) ← pattern env depth t p
     unless distinct (bs.map (·.1)) do no "repeated name" ps
     let ls := bindAll bs ls
     pure (q, ← g.mapM (r.check ls .bool), ← body ls b)
-  exhaustive env t (rows.filterMap fun (q, g, _) => if g.isNone then some q else none) s
-  pure rows
+  exhaustive env t (rows.filterMap fun (q, g, _) => if g.isNone then some q.shape else none) s
+  pure (prepareArms c rows)
 
 def Rec.block (r : Rec) (env : Env) (hint : Option Ty) : Locals → List Stmt → Expr → M (Core × Ty)
   | ls, [], tail => r.inf ls hint tail
@@ -1236,7 +1290,8 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
           let (_, bs) ← pattern env depth t p
           pure (some (sibling depth (← r.inf (bindAll bs ls) none b).2))
         | h, _ => pure h
-      let (rows, u) ← joinArms (← r.arms env ls t arms (fun ls b => r.inf ls seed b) s) s
+      let (c, rows) ← r.arms env ls c t arms (fun ls b => r.inf ls seed b) s
+      let (rows, u) ← joinArms rows s
       pure (Core.match_ c rows, u)
     match k with
     | .bool b => pure (.lit (.bool b), .bool)
@@ -1397,8 +1452,8 @@ def Rec.actionBlock (r : Rec) (env : Env) (state : Ty) : Locals → List Stmt �
     let (c, t) ← r.inf ls none e
     let (q, bs) ← pattern env depth t p
     unless distinct (bs.map (·.1)) do no "repeated name" s
-    if ← covers env budget [t] [[q]] then no "this pattern guards nothing" s
-    pure (.match_ true c [(q, none, ← r.actionBlock env state (bindAll bs ls) rest tail)])
+    if ← covers env budget [t] [[q.shape]] then no "this pattern guards nothing" s
+    pure (.match_ true (q.input c) [(q.test, none, ← r.actionBlock env state (bindAll bs ls) rest tail)])
   | ls, .let_ p ann e s :: rest, tail => do
     let ann ← ann.mapM (typeOf env depth)
     -- `one_of` and an action call bind once for each choice.
@@ -1429,7 +1484,8 @@ def Rec.action (r : Rec) (env : Env) (ls : Locals) (state : Ty) : Expr → M Act
   | e@(.mk k s) => do
     let branches := fun (e : Expr) (arms : List (Arm × Option Expr)) => do
       let (c, t) ← r.inf ls none e
-      pure (Act.match_ false c (← r.arms env ls t arms (fun ls b => r.act ls state b) s))
+      let (c, rows) ← r.arms env ls c t arms (fun ls b => r.act ls state b) s
+      pure (Act.match_ false c rows)
     match k with
     | .block (.mk ss t _) => r.actionBlock env state ls ss t
     | .if_ c (.mk ss t _) (some o) => do
