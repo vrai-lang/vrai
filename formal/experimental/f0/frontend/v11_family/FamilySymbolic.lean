@@ -282,6 +282,15 @@ structure Asked where
   about : List String
   say : Hyp → String
 
+/-- Recover the state shape and type for symbolic dispatch and clause checking. -/
+def stateShape (new : Parts) (T : String) : MetaM (Sh × Ty) := do
+  let d ← ofOption "type" (declAt new.env T)
+  let (typed, _, _) ← match front (link new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs with
+    | .ok r => pure r
+    | _ => throwError "state type"
+  let shape ← shapeOf new.env d 32 typed.state
+  return (shape, typed.state)
+
 /-- Read the obligations of a model, or say why there are none. -/
 def taskOf (g : Graph) (m T : String) (n : Nat) (new : Parts) (shape : Sh) (state : Ty) : MetaM Asked := do
   let program := new.program
@@ -383,14 +392,10 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
   if new.program.bounded then
     Control.prove ns new.program
   else
-    let d ← ofOption "type" (declAt new.env T)
-    let (typed, _, _) ← match front (link new.env) (fun d => (.data d, false)) new.plan [] (entriesOf new.model) new.env new.defs with
-      | .ok r => pure r
-      | _ => throwError "state type"
-    let shape ← shapeOf new.env d 32 typed.state
+    let (shape, state) ← stateShape new T
     match shape with
     | .data [[.set .atom]] => Sets.prove ns new.program
-    | _ => proveClauses ns m T (← taskOf g m T n new shape typed.state)
+    | _ => proveClauses ns m T (← taskOf g m T n new shape state)
   -- The claims.
   let claimed := mkApp (mkConst (ns ++ `claimed)) (mkConst (ns ++ `safe))
   declare (ns ++ `every) (← inferType claimed) claimed true
