@@ -64,7 +64,7 @@ model recalled {
     const RECALL = true;
 }
 
-// One of each kind holds, and the last stays open.
+// One of each kind holds, and the last is for the reader of branching time.
 model partly {
     ..kept;
     properties = [State::soon, State::stays_published, State::from_the_start];

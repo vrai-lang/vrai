@@ -76,7 +76,7 @@ theorem breaks_exact {xs} (h : xs ≠ partitions) : evalU carContext.prog (budge
 theorem printed_exact {xs} (h : xs ≠ sequences) :
     evalU carContext.prog (budget - 1) [] (.op .eq [operand% "car_talk_puzzle.json" "model_2" 9 0, .lit (.list xs)]) =
       .ok (.bool false) := by
-  rw [evalU_op2 printed rfl]
+  refine (evalU_op2 (n := budget - 2) printed rfl).trans ?_
   change SourceSem.Res.ok (V.bool ((V.list sequences).same (.list xs))) = _
   cases e : (V.list sequences).same (.list xs)
   · rfl

@@ -46,8 +46,8 @@ MODELS: dict[tuple[str, str], tuple[str, str | None]] = {
     ("assume", "fault_second"): ("fault 1", None), ("assume", "fault_overflow"): ("fault 0", None),
     ("assume", "fault_choose"): ("fault 2", None), ("assume", "fault_key"): ("fault 0", None),
     ("assume", "past_budget"): ("false 2", None), ("assume", "past_range"): ("checked", None),
-    # Past the engine's own limit it has an error.
-    ("assume", "past_limit"): ("gap 1", "fault"),
+    # The engine refuses at its own limit.
+    ("assume", "past_limit"): ("gap 1", "refused"),
     ("assume", "false_before_limit"): ("false 0", None), ("assume", "derived"): ("false 0", None),
     ("assume", "derived_list"): ("false 0", None), ("assume", "single"): ("checked", None),
     ("assume", "quantified"): ("checked", None), ("assume", "expects_ok"): ("checked", None),

@@ -29,6 +29,9 @@ def named {α β} (f : α → β) : Branch α → Branch β
   | .inevitably p => .inevitably (named f p)
   | .potentiallyAlways p => .potentiallyAlways (named f p)
   | .possiblyNext p => .possiblyNext (named f p)
+  | .possiblyWithin k p => .possiblyWithin k (named f p)
+  | .alwaysWithin k p => .alwaysWithin k (named f p)
+  | .inevitablyWithin k p => .inevitablyWithin k (named f p)
 
 /-- What each judged property asks, with the names of the functions that its atoms run. -/
 def said (g : Surface.Graph) (m : String) : List (Occurrence × Branch String) :=
@@ -42,16 +45,16 @@ def said (g : Surface.Graph) (m : String) : List (Occurrence × Branch String) :
 
 /-- The states, the starts and the steps are safe, by the check of the older lanes. -/
 macro "states% " bound:term:max all:term:max : term =>
-  `(closedP (all := $all) (boundP_of_boundB $bound) ⟨rfl, rfl⟩ kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)
+  `(closedP (all := $all) (boundP_of_boundW $bound) ⟨rfl, rfl⟩ kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)
     kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%))
 
 /-- And then one more property by its certificate. -/
 macro "and% " bound:term:max all:term:max older:term:max x:term:max : term =>
-  `(holdsB (all := $all) (x := $x) $bound $older kernel_rfl% (show clean _ _ _ = true from kernel_rfl%) kernel_rfl%)
+  `(holdsW (all := $all) (x := $x) $bound $older kernel_rfl% (show clean _ _ _ = true from kernel_rfl%) kernel_rfl%)
 
 /-- Or one property fails. -/
 macro "fails% " bound:term:max all:term:max safe:term:max x:term:max : term =>
-  `(violationB (all := $all) (x := $x) $bound $safe kernel_rfl% (show clean _ _ _ = true from kernel_rfl%) kernel_rfl%)
+  `(violationW (all := $all) (x := $x) $bound $safe kernel_rfl% (show clean _ _ _ = true from kernel_rfl%) kernel_rfl%)
 
 /-- A value of an enumeration in a state with one field. -/
 def phase (k : Nat) : V := .con 0 [.con k []]

@@ -2,8 +2,7 @@
 # lanes and reviewers need not run them on a developer machine. Not a gate: gate.yml does not call
 # it, the main ruleset does not require it, so it never blocks a merge.
 #
-# A push to main that changes the proofs or what they build from runs every target and every control
-# suite (`all suites`). A later push does not cancel a running one (see `concurrency` below).
+# Every four hours check main at its current head if the suites' inputs changed.
 # Run it by hand for the head of a pushed branch:
 #   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages controls"
 # `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml). Or `cli`, alone or with
@@ -17,6 +16,7 @@
 # `progress_check_controls` are the general checker there and its controls, and `progress_auto` measures the ranks that are
 # found from the source alone, with controls in `progress_auto_controls`. `past` and `past_controls` are those of frontend/v11_past: properties of the past and deadlines, and their controls.
 # `branch` and `branch_controls` are those of frontend/v11_branch: the plain properties of branching time, and their controls.
+# `confined` and `confined_controls` are those of frontend/v11_confined: temporal properties of models with constraints.
 # `family` is frontend/v11_family: proofs for every number of elements of a type, with their controls.
 # `number` is that of frontend/v11_number: proofs for every value of a constant, and their controls. `limits` puts each old
 # limit of the reader back (frontend/v11/controls/limits).
@@ -25,34 +25,13 @@
 # target or runs each suite. A target whose kernel work in results.tsv is heavy is cut into jobs
 # (hosted.py): the certificate, the shares of its pieces, and the assembly with its audit. At most 30
 # jobs of a run are active at once, which leaves half of the account's concurrent jobs to Gate, so
-# start one large run at a time. A push run holds at most 8 (6 targets or suites and 2 stages of the
-# heavy targets), so that it does not starve Gate. Nothing here reads or writes an Actions cache: every run compiles
-# every proof from source. Each job's logs, stage times and audit output are in its artifact, and the
-# run's summary holds every result to results.tsv.
+# start one large run at a time. A scheduled run holds at most 8.
+# Only feedback runs reuse tools and model-independent libraries. Every record builds from source.
 name: Experimental f0 proofs
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/f0-proofs.yml
-      - .github/actions/f0-lean/**
-      - .github/actions/lean/**
-      # The Lean sources: the roots of frontend/v11/build.py.
-      - formal/experimental/f0/**
-      - formal/experimental/semantics/**
-      - formal/experimental/scope/**
-      - formal/experimental/f0029/**
-      - formal/Surface/**
-      # surface_ast_dump and the models that it reads.
-      - spock/.cargo/**
-      - spock/Cargo.toml
-      - spock/Cargo.lock
-      - spock/crates/spock_ir/**
-      - spock/crates/spock_syntax/**
-      - spock/crates/spock_types/**
-      - spock/examples/**
-      - spock/specs/**
+  schedule:
+    - cron: '17 */4 * * *'
   workflow_dispatch:
     inputs:
       run:
@@ -64,31 +43,72 @@ on:
         type: string
         default: ""
 
-# Pushes to main share one group: one run at a time, and only the newest one waits. A commit
-# replaced there gets no run of its own.
-concurrency:
-  group: >-
-    f0-proofs-${{ github.workflow }}-${{ github.ref }}-${{
-    github.run_attempt == '1' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' ||
-    github.run_attempt == '1' &&
-    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
-    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
-    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: >-
-    ${{ github.run_attempt == '1' &&
-    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
-    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
-
 permissions:
   contents: read
 
 env:
-  RUN: ${{ github.event_name == 'push' && 'all suites' || inputs.run }}
+  RUN: ${{ github.event_name == 'schedule' && 'all suites' || inputs.run }}
 
 jobs:
+  schedule:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      prove: ${{ steps.check.outputs.prove }}
+    steps:
+      - &checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: ci/f0_runs.py
+          sparse-checkout-cone-mode: false
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ci/f0_runs.py schedule
+
+  # A dispatch's sha is a precondition, not a selector. Do not supersede anything
+  # until it holds. Skip both jobs entirely for the ledger's record-only job list.
+  request:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' &&
+      github.run_attempt == '1' && !contains(inputs.run, 'record:') && inputs.run != 'record'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      key: ${{ steps.work.outputs.key }}
+    steps:
+      - id: work
+        env:
+          EXPECTED: ${{ inputs.sha }}
+        run: |
+          [[ -z $EXPECTED || $EXPECTED == "$GITHUB_SHA" ]] || exit 1
+          printf 'key=%s\n' "$(printf '%s\0%s' "$GITHUB_REF" "$RUN" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  supersede:
+    needs: [request]
+    name: request ${{ needs.request.outputs.key }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - *checkout
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          WORK_KEY: ${{ needs.request.outputs.key }}
+        run: python3 -B ci/f0_runs.py supersede
+
   # `baseline`, or `baseline file::model ...` for a trial. None of the jobs of the proofs runs then.
   baseline:
-    if: inputs.run == 'baseline' || startsWith(inputs.run, 'baseline ')
+    needs: [supersede]
+    if: >-
+      !cancelled() && !failure() && (inputs.run == 'baseline' || startsWith(inputs.run, 'baseline '))
     permissions:
       contents: read
     uses: ./.github/workflows/f0-baseline.yml
@@ -98,7 +118,9 @@ jobs:
 
   # `cli`, or `cli <items>`. None of the jobs of the proofs runs then.
   cli:
-    if: inputs.run == 'cli' || startsWith(inputs.run, 'cli ')
+    needs: [supersede]
+    if: >-
+      !cancelled() && !failure() && (inputs.run == 'cli' || startsWith(inputs.run, 'cli '))
     permissions:
       contents: read
     uses: ./.github/workflows/f0-cli.yml
@@ -107,7 +129,9 @@ jobs:
       sha: ${{ inputs.sha }}
 
   build:
+    needs: [schedule, supersede]
     if: >-
+      !cancelled() && !failure() && needs.schedule.outputs.prove != 'false' &&
       inputs.run != 'baseline' && !startsWith(inputs.run, 'baseline ') && inputs.run != 'cli' && !startsWith(inputs.run, 'cli ')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -129,9 +153,11 @@ jobs:
             echo "the branch head is not $EXPECTED" >&2
             exit 1
           fi
+      # The jobs of `record:` take nothing from another job.
       - uses: ./.github/actions/f0-lean
         with:
           library: "false"
+          cache: ${{ !contains(inputs.run, 'record:') && inputs.run != 'record' }}
       - name: plan the jobs
         id: plan
         working-directory: formal/experimental/f0/frontend/v11_sym
@@ -139,23 +165,14 @@ jobs:
           just hosted-test
           just -f origin/justfile test
           just hosted-plan | tee -a "$GITHUB_OUTPUT"
-      # The jobs of `record:` take nothing from another job.
-      - name: build surface_ast_dump
+      - uses: ./.github/actions/f0-build
         if: steps.plan.outputs.records == '[]'
-        working-directory: spock
-        run: |
-          rustup toolchain install 1.100.1 --profile minimal
-          # pipeline.yml builds this example from the checked-in ast_dump.rs.
-          cmp crates/spock_types/examples/{ast_dump,surface_ast_dump}.rs
-          cargo +1.100.1 build -q --locked --release -p spock_types --example surface_ast_dump
-          cp target/release/examples/surface_ast_dump "$F0/"
-      - name: build the proof library and the certificate writer, once
+        with:
+          product: dump
+      - uses: ./.github/actions/f0-build
         if: steps.plan.outputs.records == '[]'
-        working-directory: formal/experimental/f0/frontend/v11_sym
-        run: |
-          just build "$F0/build" "$LEAN"
-          just native "$F0/build" "$F0/native" "$LEAN"
-          cp "$F0/native/symhint" "$F0/"
+        with:
+          product: proofs
       - name: record the commit, the tools and the library
         if: steps.plan.outputs.records == '[]'
         run: |
@@ -178,15 +195,17 @@ jobs:
           overwrite: true
           retention-days: 5
 
+  # A skipped schedule or supersede ancestor would fail the implicit success()
+  # of every matrix. Require a successful build explicitly.
   # The certificate and Data of each heavy target.
   prepare:
     needs: [build]
-    if: needs.build.outputs.split != '[]'
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.split != '[]'"
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'push' && 2 || 7 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 2 || 7 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.split) }}
     steps:
@@ -210,13 +229,13 @@ jobs:
   # One job for each target that is proved whole and for each control suite.
   prove:
     needs: [build]
-    if: needs.build.outputs.proofs != '[]'
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.proofs != '[]'"
     name: prove (${{ matrix.id }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'push' && 6 || 23 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 6 || 23 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.proofs) }}
     steps:
@@ -267,7 +286,7 @@ jobs:
   # none. It passes if every request has a line in records.tsv, and says there which records hold.
   record:
     needs: [build]
-    if: needs.build.outputs.records != '[]'
+    if: "!cancelled() && needs.build.result == 'success' && needs.build.outputs.records != '[]'"
     name: record (${{ matrix.id }})
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -283,6 +302,7 @@ jobs:
       - uses: ./.github/actions/f0-lean
         with:
           library: "false"
+          cache: "false"
       - name: take the requests and verify their records
         env:
           REQUESTS: ${{ matrix.requests }}
@@ -310,7 +330,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'push' && 2 || 7 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 2 || 7 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.pieces) }}
     steps:
@@ -347,7 +367,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'push' && 2 || 7 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 2 || 7 }}
       matrix:
         include: ${{ fromJSON(needs.build.outputs.split) }}
     steps:
@@ -412,7 +432,7 @@ jobs:
 
   scan-logs:
     if: always()
-    needs: [baseline, cli, build, prepare, prove, record, pieces, assemble, summary]
+    needs: [schedule, request, supersede, baseline, cli, build, prepare, prove, record, pieces, assemble, summary]
     permissions:
       actions: read
       contents: read

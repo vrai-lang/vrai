@@ -7,7 +7,7 @@ import V11Behavior
   request that it judges holds there exactly if it holds here (`agreeF`).
 - What `V11Temporal` reads is read here as the same clauses, on a longer table and with a few calls more around each
   action. The evaluator is monotone in its table and its fuel (`interp_below`), so both give the same as long as the
-  action needs none of the last three of the 1024 steps (`Fairness.Settled`). With that at every reachable state, a
+  action needs none of the last three of its steps (`Fairness.Settled`). With that at every reachable state, a
   property holds there exactly if it holds here, and fails there exactly if it fails here (`agreeT`).
 
 No claim depends on this file.

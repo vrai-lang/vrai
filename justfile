@@ -1,6 +1,11 @@
 review-render:
     python3 tools/review/review.py render
 
+f0-ci-check: ci-concurrency
+    actionlint -shellcheck='' .github/workflows/f0-*.yml
+    python3 -B -m unittest discover -s ci -p 'test_cache_keys.py'
+    python3 -B -m unittest discover -s ci -p 'test_f0_ci.py'
+
 ci-concurrency:
     python3 -B -m unittest discover -s ci -p 'test_workflow_env.py'
 

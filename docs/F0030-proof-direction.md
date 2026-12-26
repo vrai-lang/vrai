@@ -34,12 +34,22 @@ already proves safety for every positive count on Pipeline.
   raw enabledness and actual admitted pairs. Require an admitted start and
   fair extensions from every reachable state for a positive. Retain constrained scope.
 * Enable `experimental-ghost-carriers` only in the experimental build.
-  After full measurement and review, raise replay from 2,000 states to
-  10,000, with 100,000 opt-in. [Trials](research/2026-12-25-finite-cap.md)
-  are incomplete. Temporal limits remain separate.
+* **Finite source replay** defaults to 10,000 distinct states. Josh removed
+  the 100,000-state ceiling on 25 December 2026. Accept any positive
+  `--experimental-source-limit` that fits the platform. A closure exactly
+  that large is eligible. Only a complete closure can prove safety by replay.
+  The [trials](research/2026-12-25-finite-cap.md) show how costs vary.
+  Time, memory and separate temporal limits still apply.
 * Name what varies and its allowed values on the command line. Record both
   in the claim so the model file runs unchanged. An every-size proof must
   cover the stated domain with **no upper bound on the count**.
+* **What counts as an every-size proof.** The theorem quantifies over the whole
+  requested domain, with no upper bound. It may go through finitely many cases
+  if Lean proves that they suffice for every size and a generic rule derives
+  the bound from the source. A supplied cutoff or model-specific Lean does not
+  count. Label such a proof **cutoff-enumeration (bound=k)** and report its bound
+  and cost. Keep it apart from **symbolic-preservation**, which lists no cases by
+  size. Both count in the family report and never in the 294.
 * Prove safety on two or three families before widening the rules.
   [#517](https://github.com/vrai-lang/vrai/issues/517) still requires safety
   and fair liveness on the same family.
@@ -86,7 +96,7 @@ Cold build time and the bridge’s own cost remain unmeasured.
 | Language | [Reader study](research/2026-12-25-language-gaps.md) read 287/294 models and interpreted 80/155 temporal requests. | Track checked verdicts on Rust-accepted features and combinations. Reading alone earns none. |
 | Fixed requests | [Hosted run](https://github.com/vrai-lang/vrai/actions/runs/51806873653) reported 81 Full, 3 Full constrained, 58 projected, 58 refuted, 7 assumptions checked and 87 unverified. | One Full result failed a ledger check. Projection leaves duties open. Assumptions prove no state safety. |
 | Automatic discovery | 29 Full induction outputs, 28 exported candidates. [Separate record count](../formal/experimental/f0/frontend/ledger/general_history.tsv) **provisional 7/294** Full with origin and form checks. | [The control suite failed on main](https://github.com/vrai-lang/vrai/actions/runs/51829658254/job/160244674795) after [#764](https://github.com/vrai-lang/vrai/pull/764) changed start handling. Investigation open. Recheck symbolic and listed starts. Report inferred clauses separately. |
-| Families | Count once per checked source family, parameter domain and claim. Zero such routes in the measured f0 CLI. | Hand proofs and parked drivers show feasibility separately. |
+| Families | Count once per checked source family, parameter domain and claim, with its label. Zero such routes in the measured f0 CLI. | Hand proofs and parked drivers show feasibility separately. |
 
 [Automatic coverage](../AGENTS.md#count-automatic-coverage) uses source and imports under one policy.
 Declared invariants are inputs. External hints, identity-based tuning and custom Lean earn no automatic credit.
@@ -143,8 +153,9 @@ Of these, 94 need at least three extra rule groups. These estimates cannot predi
    Reject weakened topology or threshold assumptions.
 
 Authors supply `inductive` and `rankings` in source. Require each hosted pilot proof
-within **600 CPU seconds and 8,000 MB** without increasing heartbeat limits,
-enumerating sizes or adding model-specific Lean. Apply the [installed driver gates](../AGENTS.md#graduate-proof-capabilities-through-the-driver)
+within **600 CPU seconds and 8,000 MB** without increasing heartbeat limits
+or adding model-specific Lean. Enumeration inside a proof follows
+[the rule above](#approved-on-25-december-2026). Apply the [installed driver gates](../AGENTS.md#graduate-proof-capabilities-through-the-driver)
 before graduation, including automatic selection and independent reuse.
 
 ## Prior work and restart conditions
@@ -177,7 +188,13 @@ shortcut labels and research notes. The material findings follow.
 
 ## PROPOSED hosted replay budgets
 
-Allow 1,800 CPU seconds at 10,000 states and 10,800 at 100,000 opt-in,
+For hosted trials at 10,000 and 100,000 states, allow 1,800 and 10,800 CPU seconds respectively,
 with 8,000 MB per process and 15,000 MB across the job. Trials peaked at
 9,116 CPU seconds and 14,344 MB on different models. A state count cannot
 guarantee completion.
+
+## Shortcuts
+
+Deliberately deferred work. Each has an open issue labeled `shortcut`.
+
+- [#800](https://github.com/vrai-lang/vrai/issues/800): nothing compares Spock and f0 verdicts past the set and map size limits.

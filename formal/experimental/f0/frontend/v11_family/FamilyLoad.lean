@@ -89,7 +89,6 @@ theorem Load.branch {α β} {c : Prop} [Decidable c] {a b : Load β} {x y : Load
 theorem Load.congr {α β} {x : Load α} {f g : α → Load β} (h : ∀ a, f a = g a) : (x >>= f) = x >>= g := by
   rw [funext h]
 
-set_option maxHeartbeats 1600000 in
 theorem load_parts {dom plan m extra x all model gs env defs}
     (h1 : SourceSem.entryItems plan.view.graph = .ok (x, all))
     (h2 : SourceSem.itemsRead (all.filter (!isTest ·)) = .ok ())

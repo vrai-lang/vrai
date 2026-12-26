@@ -13,6 +13,7 @@ GOALS = ["SymInduct", "SymEdge", "SymRefine", "StepStatementV11", "RefineStateme
          "SymRead", "SymHint", "V11Search", "V11RefineSearch", "CanonicalQuote", "SourceStatementV11",
          "SymGeneral",
          "V11TemporalQuote",  # for ../v11_progress
+         "V11FastC", "V11BehaviorQuote", "V11TemporalSearch", "TemporalStatementV11",  # for ../v11_confined
          "RankHint", "RankAudit", "RankingStatementV11"]  # for auto/, which also proposes rankings
 
 if __name__ == "__main__":
