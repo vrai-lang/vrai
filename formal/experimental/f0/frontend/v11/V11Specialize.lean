@@ -589,7 +589,8 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
       pure t
     | none, some t => pure t
     | none, none => throw "a closure parameter needs a type"
-  let own := ps.flatMap fun (p, _) => allNames deep (.pattern p)
+  -- Not `allNames`: the type in front of a pattern hides no local of that name.
+  let own := ps.flatMap fun (p, _) => patternNames deep p
   let held := (ls.map (·.1)).eraseDups.filterMap fun x =>
     if (used.contains x || (x == selfName && used.contains "self")) && !own.contains x then
       (lookup x ls).map (x, ·) else none

@@ -43,7 +43,7 @@ def statesOf (state : TypeExpr) : Nat → List ClosureParam → List (Param × L
   | i, p :: ps => stateOf state i p :: statesOf state (i + 1) ps
 
 def boundBy : ClosureParam → List String
-  | .mk p _ _ => Specialize.allNames Specialize.deep (.pattern p)
+  | .mk p _ _ => patternNames Specialize.deep p
 
 /-- The parameters of a closure that a formula takes as a predicate, and its body. -/
 def lambdaOf : ExprKind → Except String (List ClosureParam × Expr)

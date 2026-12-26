@@ -494,6 +494,27 @@ def pattern (env : Env) : Nat → Ty → Pattern → M (Pat × Locals)
 /-- Bring a pattern's names into scope. The last one bound is local 0. -/
 def bindAll (bs : Locals) (ls : Locals) : Locals := bs.foldl (fun ls b => b :: ls) ls
 
+/-- The names that a pattern binds where every name in it binds. The type or the constructor in front of a pattern
+binds nothing, and neither does a field with a pattern of its own. -/
+def patternNames : Nat → Pattern → List String
+  | 0, _ => []
+  | n + 1, .mk k _ => match k with
+    | .path ⟨[x], _⟩ => [x.text]
+    | .positional _ ps | .tuple ps | .or ps => ps.flatMap (patternNames n)
+    | .named _ fs _ => fs.flatMap fun (x, p) => match p with
+      | some p => patternNames n p
+      | none => [bare x.text]
+    | .path _ | .wild | .int _ | .bitVec _ | .bool _ => []
+
+/-- The pattern of a `let`, a binder or a parameter. It matches every value, and every name in it binds. `pattern`
+reads the name of a constructor as that constructor, as an arm does. The engine binds it here, so it is refused. -/
+def letPattern (env : Env) (t : Ty) (p : Pattern) (s : Span) : M (Pat × Locals) := do
+  let (q, bs) ← pattern env depth t p
+  unless distinct (bs.map (·.1)) do no "repeated name" s
+  exhaustive env t [q] s
+  unless (patternNames depth p).all fun x => bs.any (·.1 == x) do no "a constructor where a name binds" s
+  pure (q, bs)
+
 /-! ## Expressions -/
 
 def literals : List Core → Option (List V)
@@ -693,9 +714,7 @@ def Rec.bindersOf (r : Rec) (env : Env) (sequences acts : Bool) :
     let (step, ls) ← match p with
       | .mk (.path ⟨[x], _⟩) _ => pure ((dom, none), (x.text, t) :: ls)
       | p => do
-        let (q, bs) ← pattern env depth t p
-        unless distinct (bs.map (·.1)) do no "repeated name" s
-        exhaustive env t [q] s
+        let (q, bs) ← letPattern env t p s
         pure ((dom, some q), bindAll bs (("", t) :: ls))
     let (steps, ls) ← r.bindersOf env sequences acts ls rest
     pure (step :: steps, ls)
@@ -1123,9 +1142,7 @@ def Rec.block (r : Rec) (env : Env) (hint : Option Ty) : Locals → List Stmt �
       let (b, u) ← r.block env hint ((x.text, t) :: ls) rest tail
       pure (.let_ c b, u)
     | p => do
-      let (q, bs) ← pattern env depth t p
-      unless distinct (bs.map (·.1)) do no "repeated name" s
-      exhaustive env t [q] s
+      let (q, bs) ← letPattern env t p s
       let (b, u) ← r.block env hint (bindAll bs ls) rest tail
       pure (.match_ c [(q, none, b)], u)
   | _, .require _ s :: _, _ => no "require in a pure block" s
@@ -1336,9 +1353,7 @@ def Rec.actionBlock (r : Rec) (env : Env) (state : Ty) : Locals → List Stmt �
     | .mk (.path ⟨[x], _⟩) _ =>
       return .let_ c (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
     | p => do
-      let (q, bs) ← pattern env depth t p
-      unless distinct (bs.map (·.1)) do no "repeated name" s
-      exhaustive env t [q] s
+      let (q, bs) ← letPattern env t p s
       return .match_ false c [(q, none, ← r.actionBlock env state (bindAll bs ls) rest tail)]
 
 def Rec.action (r : Rec) (env : Env) (ls : Locals) (state : Ty) : Expr → M Act

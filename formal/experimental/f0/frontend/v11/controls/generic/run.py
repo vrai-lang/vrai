@@ -193,6 +193,12 @@ SIZE2 = "fn size2<A, B>() -> Int { 1 }\n"
 ID = "fn id<T>(x: T) -> T { x }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 LONG = "L" * 16
+# A constant has the name of a type, and the invariants below give it to a local as well.
+P = "struct P { a: Int }\nconst P: Int = 0;\n"
+# Two types whose method says which one a name stands for. `Un` is the only value of the first.
+UN = ("type U = | Un;\nstruct Z { a: Int }\nstruct W { u: U }\nimpl U { fn low(self) -> Bool { false } }\n"
+      "impl Z { fn low(self) -> Bool { true } }\n")
+BINDS = "unread gap: a constructor where a name binds at "
 MANY, OVER = "safe 3 -", "refused ok: monomorphization limit exceeded for size"
 # Name, functions, invariant, result and the engine's if it is not the same.
 PROGRAMS = [
@@ -236,6 +242,47 @@ PROGRAMS = [
      .replace("use", "ap"), "ap(fn(x) { x + 1 }, 1) == 2", "unread gap: type at 9", "safe 3"),
     ("a generic function as a value", ID + MAP, "map_seq([1], id) == [1]", "refused ok: a generic function as a value",
      "safe 3"),
+    # what the parameters of a closure bind: the type or the constructor in front of a pattern is no name of theirs
+    ("all: a local has the name of the type of a pattern", P,
+     "let P = self.n; [P { a: 9 }].all(fn(P { a: q }: P) { P < 3 })", FALSE, None),
+    ("map: a local has the name of the type of a pattern", P,
+     "let P = self.n; [P { a: 9 }].map(fn(P { a: q }: P) { P + q }) == [9]", FALSE, None),
+    ("fold: a local has the name of the type of a pattern", P,
+     "let P = self.n; [P { a: 9 }].fold(0, fn(t, P { a: q }: P) { t + P }) == 0", FALSE, None),
+    ("a generic function: a local has the name of the type of a pattern", P + MAP,
+     "let P = self.n; map_seq([P { a: 9 }], fn(P { a: q }: P) { P }) == [0]", FALSE, None),
+    ("the same local, and the claim about it is true", P,
+     "let P = self.n; [P { a: 9 }].all(fn(P { a: q }: P) { P + q == self.n + 9 })", MANY, None),
+    ("a pattern in a tuple", P, "let P = self.n; [(P { a: 9 }, 1)].all(fn((P { a: q }, r): (P, Int)) { P < 3 })",
+     FALSE, None),
+    ("a pattern in a pattern", P + "struct Q { p: P }\n",
+     "let P = self.n; [Q { p: P { a: 9 } }].all(fn(Q { p: P { a: q } }: Q) { P < 3 })", FALSE, None),
+    ("a closure in a closure", P,
+     "let P = self.n; [P { a: 9 }].all(fn(P { a: q }: P) { [P { a: q }].all(fn(P { a: r }: P) { P < 3 }) })",
+     FALSE, None),
+    ("a let with a pattern in a closure", P,
+     "let P = self.n; [P { a: 9 }].all(fn(x: P) { let P { a: q } = x; P < 3 })", FALSE, None),
+    ("a pattern binds the name of its type", P,
+     "let P = self.n; [P { a: 9 }].all(fn(P { a: P }: P) { P == 9 })",
+     "refused ok: pattern: unknown constructor", "safe 3"),
+    ("a pattern binds the name of its type, in lower case", "struct p { a: Int }\n",
+     "let p = self.n; [p { a: 9 }].all(fn(p { a: p }: p) { p == 9 })", MANY, None),
+    ("a field without a pattern hides a local", P,
+     "let a = self.n; [P { a: 9 }].all(fn(P { a }: P) { a == 9 })", MANY, None),
+    ("a local has the name of the constructor of a pattern", "type T = Un(Int);\n",
+     "let xs = [Un(1)]; let Un = self.n; xs.all(fn(Un(q): T) { Un < 3 })", FALSE, "refused"),
+    # a constructor in a place where every name binds: read as an arm reads it, the name would still be the outer local
+    ("a let binds the name of a constructor", UN,
+     "let p = (Un, 1); let Un = Z { a: 1 }; let (Un, y) = p; Un.low()", BINDS + "339", "invariant"),
+    ("a binder binds the name of a constructor", UN,
+     "let s = {(Un, 1)}; let Un = Z { a: 1 }; all (Un, y) in s { Un.low() }", BINDS + "345", "invariant"),
+    ("a closure binds the name of a constructor", UN,
+     "let xs = [W { u: Un }]; let Un = Z { a: 1 }; xs.all(fn(W { u: Un }: W) { Un.low() })", BINDS + "353",
+     "invariant"),
+    ("a callback of an option binds the name of a constructor", UN,
+     "let o = Some((Un, 1)); let Un = Z { a: 1 }; o.map(fn((Un, y)) { Un.low() }) == Some(true)", BINDS + "351",
+     "invariant"),
+    ("an arm names a constructor", UN, "let u = Un; let Un = Z { a: 1 }; match u { Un => Un.low() }", MANY, None),
     ("the body of a copy has a type error", "fn inc<T>(x: T) -> T { x + 1 }\n", "inc(true)",
      "unread gap: operand types at 23", None),
 ]
