@@ -497,6 +497,10 @@ example : readC (withAtoms needsTwo "three" "RM" [⟨"free", default⟩]) "three
 
 def linker_controls(family: Family) -> None:
     """Check the boundary of the entry scope and both linkers on real source graphs."""
+    family.graph("cache", ROOT / "spock/specs/write_through_cache.spock")
+    family.graph("entry", HERE / "controls/entry.spock")
+    entry = family.compile("Entry", (HERE / "controls/Entry.lean").read_text())
+    need(entry.code == 0, entry.log[:4000])
     # Repeated constructor lookups used to exhaust Lean's default heartbeats during admission.
     # Check the reader's conditional result, leaving safety as a hypothesis.
     family.graph("voucher", Path("spock/specs/voucher_life_cycle.spock"))

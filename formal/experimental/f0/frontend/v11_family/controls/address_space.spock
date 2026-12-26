@@ -1,0 +1,30 @@
+type Adr;
+
+struct State {
+    count: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { count: { a for a: Adr }.len() }
+    }
+
+    action next(self) -> State { self }
+
+    fn allowed(self) -> Bool { self.count != 2 }
+}
+
+spec main {
+    init = State::init;
+    next = State::next;
+}
+
+model sample {
+    type Adr = {a, b, c};
+    spec = main;
+}
+
+model imported {
+    ..sample;
+    type Adr = {d};
+}
