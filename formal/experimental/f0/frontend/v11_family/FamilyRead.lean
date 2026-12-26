@@ -147,9 +147,11 @@ structure Parts where
   program : Program
   init : Nat
   more : List Nat
+  asms : List Nat
 
 /-- With `named`, that list stands for the declared invariants. -/
-def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none) : MetaM Parts := do
+def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none)
+    (onMissing : String → MetaM Unit := fun _ => pure ()) : MetaM Parts := do
   let (plan, filters) ← match prepare g m with
     | .ok r => pure r
     | .error e => throwError "admission: {e}"
@@ -159,13 +161,16 @@ def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none) : Met
   let es := match named with
     | some e => (entriesOf model).filter (fun | .set k _ _ => k.text != "invariants" | _ => true) ++ [.set ⟨"invariants", default⟩ e default]
     | none => entriesOf model
-  let (_, env) ← ofLoad "environment" (environment items es)
+  let loaded := environment items es
+  if let .gap (.name x) := loaded then onMissing x
+  let (_, env) ← ofLoad "environment" loaded
   let rows ← ofM "constructors" (rows env)
   let defs ← ofM "constructors" (defsOf env)
-  let (program, init, more) ← ofLoad "functions" <|
-    front (link env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
+  let (program, init, more, asms) ← ofLoad "functions" <|
+    assemble (link env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
       plan (filters.map fun f => (f.kind, f.name)) es env defs
-  pure { plan, filters, all, model, env, rows, defs, program, init, more }
+  let () ← ofLoad "functions" (assumptions program.prog 0 asms)
+  pure { plan, filters, all, model, env, rows, defs, program, init, more, asms }
 
 /-- The longest list of atoms or constructors of the source. -/
 def widest (g : Graph) : Nat := g.files.foldl (init := 0) fun n f => f.ast.items.foldl (init := n) fun n i =>
@@ -187,13 +192,33 @@ def inductiveOf (g : Graph) (m : String) : MetaM (Option Surface.Expr) := do
     | .set k e _ => if k.text == "inductive" then some e else none
     | _ => none
 
+/-- Check a single renaming at the original size with the reader in the claim.
+The larger list used to find the program is not evidence of a name dependency. -/
+private def losesName (g : Graph) (m T x y : String) : Bool :=
+  match domains g m T with
+  | [old] =>
+    let ls := old.map fun a => if a.text == x then { a with text := y } else a
+    old.any (·.text == x) && x != y && fresh g T ls &&
+      match readC (withAtoms g m T ls) m with
+      | .error (.gap (.name z)) => z == x
+      | _ => false
+  | _ => false
+
 /-- What the reader makes of the graph with some number of atoms that no list in the source has, and that number. -/
 def markedParts (g : Graph) (m T : String) (named : Option Surface.Expr := none) : MetaM (Nat × Parts) := do
   let n := widest g + 1
-  let reserved := taken g T
-  let names := (List.range (n * 64)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
-    |>.filter (fun x => !reserved.contains x.text) |>.take n
-  pure (n, ← partsOf (withAtoms g m T names) m named)
+  -- Markers must not accidentally keep an atom used in a fixed binding.
+  -- Each excluded spelling can remove at most one candidate.
+  let old := (domains g m T).flatten
+  let excluded := taken g T ++ builtinNames ++ old.map (·.text)
+  let names := (List.range (n + excluded.length)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
+    |>.filter (fun x => !excluded.contains x.text) |>.take n
+  let explain (x : String) : MetaM Unit := do
+    let some y := names.head? | return
+    let test ← mkAppM ``losesName #[toExpr g, toExpr m, toExpr T, toExpr x, toExpr y.text]
+    if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
+      throwError "environment: renaming {T} atom {x} to {y.text} at size {old.length} leaves a fixed binding with unknown name {x}"
+  pure (n, ← partsOf (withAtoms g m T names) m named explain)
 
 /-- The value that `e` returns, by evaluation with the names of the atoms as a variable. -/
 private def value (what : String) (e : Lean.Expr) : MetaM Lean.Expr := do
@@ -346,6 +371,22 @@ private def fill (thm : Name) (known : List (Name × Lean.Expr)) : MetaM Lean.Ex
     type := b.instantiate1 arg
   pure proof
 
+/-- Use the positive size only for the exact compiled nonemptiness test. All other
+assumptions still have to evaluate to true with the size as a variable. -/
+private def checkAssumptions (p ls N names : Lean.Expr) : Nat → List Nat → MetaM Lean.Expr
+  | i, [] => mkAppM ``checked_nil #[p, mkRawNatLit i]
+  | i, f :: fs => do
+    let rest ← checkAssumptions p ls N names (i + 1) fs
+    let fn := mkRawNatLit f
+    let body ← mkAppM ``nth #[← mkAppM ``Prog.funcs #[p], fn]
+    let expected ← mkAppM ``some #[mkApp (mkConst ``populated) N]
+    let args := [(`p, p), (`i, mkRawNatLit i), (`f, fn), (`fs, toExpr fs), (`rest, rest)]
+    if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) body expected then
+      let first ← fill ``populated_true [(`p, p), (`f, fn), (`ls, ls), (`names, names)]
+      fill ``checked_cons ((`first, first) :: args)
+    else
+      fill ``checked_cons args
+
 def scopeOfList : List Setting → Lean.Expr
   | [] => mkConst ``Scope.Full
   | x :: xs => mkApp2 (mkConst ``Scope.Projected) (toExpr x) (toExpr xs)
@@ -463,6 +504,7 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
       (`x, now[2]!), (`all, now[3]!), (`model, now[4]!), (`ds, ds), (`gs, gs), (`bare, bare), (`env, env), (`planned, planned.proof),
       (`T, tE), (`d, mkRawNatLit d), (`ls, labels), (`N, N),
       (`R, toExpr old.rows), (`row, toExpr row), (`defs, toExpr old.defs), (`p, P), (`init, start), (`more, toExpr new.more), (`vs, vs),
+      (`asms, toExpr new.asms), (`checked, ← checkAssumptions (← mkAppM ``Program.prog #[P]) ls N names_ 0 new.asms),
       (`ks, K), (`distinct_, ← mkAppM ``And.left #[named]), (`free, ← mkAppM ``And.right #[named]),
       (`count, ← mkAppM ``count_names #[ls]), (`start, run_), (`some_, some_)]
     mkLambdaFVars xs (← fill ``read_atoms known)

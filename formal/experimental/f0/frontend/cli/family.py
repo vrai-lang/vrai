@@ -205,7 +205,8 @@ def prove(request: dict) -> dict:
                 return dict(outcome=result.outcome, method="induction", detail=result.said.splitlines()[-1],
                             cpu=result.cpu, peak=result.peak, omissions=left,
                             **({"witness": witness} if witness else {"steps": steps}))
-            if lo == 0:
+            # readS starts with readC. A confirmed in-domain binder gap blocks both.
+            if lo == 0 or result.binder_gap:
                 raise check.Refusal(result.said)
         try:
             return symbolic(lab, family.Request(source, model, name, lo, hi), data, binding)

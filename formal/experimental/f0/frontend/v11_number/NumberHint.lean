@@ -155,7 +155,16 @@ def main (args : List String) : IO UInt32 := do
   let some o := ownerOf g model x | throw (.userError s!"model {model} gives {x} no value, or its name is in two files")
   let [.mk _ place] := values g o x | throw (.userError s!"model {o} gives {x} more than one value")
   let g := withNumber g o x marker
-  let (l, t, properties) ← ofExcept (liftedOf g model x)
+  let proposal := liftedOf g model x
+  -- A marker outside the requested interval says nothing about the count reader.
+  -- Inside it, both routes require readC to load this exact graph. Confirm the
+  -- gap on readC itself before advising the driver against a second attempt.
+  if let .error reason := proposal then
+    if lo ≤ marker && marker ≤ hi && reason.endsWith ": binder budget" then
+      if let .error (.gap (.frame "binder budget")) := readC g model then
+        IO.eprintln s!"reader: binder budget at {x}={marker} within {lo}..{hi}"
+        return 4
+  let (l, t, properties) ← ofExcept proposal
   let named ← ofExcept (inductiveOf g model)
   let q := ← ofExcept (do (← partsOf g model named).lifted x)
   let steps := !properties.isEmpty || l.types.isSome

@@ -100,6 +100,21 @@ a range failure on the same input.
 | 600 second timeout (`btree`, `MAX_OCCUPANCY`) | 1 |
 | Proved by induction | 2 |
 
+The binder budget limits the values of a single source binder. The
+number prover substitutes 7,130,582,946,013,377 to recognize uses of
+the varying constant. All nine intervals include that value. At that
+instance, `readC` returns a binder gap in `bakery`, `braf`, both `cat`
+requests, `chang_roberts`, `game_of_life`, both `multi_paxos` requests
+and `nbacc_ray97`. Each claim requires a successful read at every
+instance, directly for `NumberClaim` and through `readS` for `CountClaim`.
+
+Confirming the gap at an in-range value saves a second proof attempt
+for the four requests starting at 2. The five starting at 0 already
+stopped after the first attempt. All nine remain open. An out-of-range
+probe cannot justify skipping the count proof. For example, the same
+probe fails for `barrier::six` even though the count proof succeeds
+for `N=1..16777216`.
+
 The two proofs vary `STOCK` over `0..=9223372036854775807`. Both check
 fault freedom, conservation and `within_stock`. Both use author-supplied
 `inductive` declarations, reported separately from checked duties.
@@ -137,3 +152,24 @@ The other ten still exit 15. The eight `elevator` requests and one
 `fifo::three_messages` has a state constraint. The comparison covers
 only the 12 affected requests. Neither the baseline nor this rerun
 changes the fixed corpus ledger.
+
+## Fixed bindings that name atoms
+
+At `294e59d17`, after the [free name rule](../F0030-proof-direction.md#free-atom-names-approved-26-december-2026)
+changed, all 21 environment failures reproduced with the same request hashes.
+They cover 17 models in 16 files. Each has a fixed binding that names an
+atom of the type being varied. For example, `die_harder::three_and_five`
+gives `Jug` the atoms `{j1, j2}` and binds `CAPACITY` to `{j1 -> 3, j2 -> 5}`.
+Replacing just `j1` with `atom0` leaves the map looking for `j1`.
+
+For each request, Lean checked that replacing the missing atom alone with
+`atom0` preserves the original size, passes `fresh` and makes `readC` fail
+on the original name. This contradicts the load required by
+`FamilyClaim.every` before safety is considered. Renaming the fixed
+bindings too would change the requested family.
+
+The reader now checks a single free renaming before reporting this cause.
+Its temporary names avoid even the original atoms, so an atom named
+`atom0` cannot hide the dependency. No request in this group can advance
+to a safety method under the current claim. A failed load earns no proof
+and supplies no reachable violation.
