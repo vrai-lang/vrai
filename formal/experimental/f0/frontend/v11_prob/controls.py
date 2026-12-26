@@ -86,10 +86,10 @@ RULES = [
     Rule("a way to a trap may pass the goal", "V11ProbCert", "T v || (G v && ", "T v || (true && ", "leadsAt_iff"),
     Rule("almost surely is a chance under every scheduler", "V11ProbCert", "| .almostSurely => (x.leads.find v).isNone",
          "| .almostSurely => (x.draws.find v).isSome", "Odds.sound"),
-    Rule("one start is enough", "V11ProbCert", "c.base.starts.all (x.value · j.ask)", "c.base.starts.any (x.value · j.ask)", "holdsD"),
+    Rule("one start is enough", "V11ProbCert", "c.base.starts.all (x.value · j.ask)", "c.base.starts.any (x.value · j.ask)", "holdsD_in"),
     Rule("a failure needs no start", "V11ProbCert", "(mem v c.base.starts && !x.value v j.ask)", "(true && !x.value v j.ask)",
-         "violationD"),
-    Rule("a goal may have no value", "V11ProbCert", "all.every j.answered && x.fits", "true && x.fits", "holdsD"),
+         "violationD_in"),
+    Rule("a goal may have no value", "V11ProbCert", "all.every j.answered && x.fits", "true && x.fits", "holdsD_in"),
     # The numbers may stay the same
     Rule("a number need not go down", "V11ChanceCert", "| some n => P v ∨ C v ≠ [] ∧ ∀ os ∈ C v, ∃ o ∈ os, ∃ k, r o = some k ∧ k < n",
          "| some n => P v ∨ C v ≠ [] ∧ ∀ os ∈ C v, ∃ o ∈ os, ∃ k, r o = some k ∧ k ≤ n", "draws_chance"),
