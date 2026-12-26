@@ -58,7 +58,13 @@ partial def shape (env : Env) (most : Nat) (t : Ty) : StateM Shape Unit := do
     modify fun s => { s with sequences := true }
     match e with
     | .int => modify fun s => { s with integers := true }
-    | e => listed e
+    | e =>
+      if let some fields := sequenceFields env most e then
+        for (_, d) in fields do
+          match d with
+          | .fin vs => modify fun s => { s with listed := max s.listed vs.length }
+          | _ => modify fun s => { s with unbounded := true }
+      else listed e
   | t => listed t
 
 def isBool : TypeExpr → Bool

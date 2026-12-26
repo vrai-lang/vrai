@@ -74,11 +74,15 @@ theorem allSome_map {α β γ} {f : α → Option β} {g : β → γ} {h : α �
     rename_i k k'
     simp only [List.map_cons, one _ _ k, allSome_map one k']
 
-/-- What `σ` has for an element of a `pick`, which is a value or a cell. -/
-def Sv.seated (σ : List Sv) : Sv → Option Sv
+private def seatField (σ : List Sv) : Sv → Option Sv
   | .val v => some (.val v)
   | .cell i => nth σ i
   | _ => none
+
+/-- Substitute a picked element, including a row whose fields are values or cells. -/
+def Sv.seated (σ : List Sv) : Sv → Option Sv
+  | .con t xs => (allSome (seatField σ) xs).map (.con t)
+  | x => seatField σ x
 
 def Bit.seated (c : Cube) (σ : List Sv) : Bit → Option Bit
   | .lit b => some (.lit b)
@@ -91,11 +95,18 @@ def Bit.seated (c : Cube) (σ : List Sv) : Bit → Option Bit
   | .any _ => none
 
 theorem seated_sound {ρ σ} {p s : Sv} (h : p.seated σ = some s) : s.inst ρ = p.inst (assign σ ρ) := by
+  have field : ∀ a b, seatField σ a = some b → Sv.inst ρ b = Sv.inst (assign σ ρ) a := by
+    intro a b e
+    unfold seatField at e
+    split at e
+    · cases e; rfl
+    · simp only [Sv.inst, assign, e]
+    · cases e
   unfold Sv.seated at h
   split at h
-  · cases h; rfl
-  · simp only [Sv.inst, assign, h]
-  · cases h
+  · obtain ⟨ys, e, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [Sv.inst, Sv.inst, insts_map, insts_map, allSome_map field e]
+  · exact field _ _ h
 
 theorem bitSeated_sound {c : Cube} {ρ σ} (sat : c.Sat ρ) {g b : Bit} (h : g.seated c σ = some b) :
     b.inst ρ = g.inst (assign σ ρ) := by

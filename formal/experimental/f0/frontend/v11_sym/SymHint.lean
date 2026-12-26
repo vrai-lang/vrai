@@ -275,9 +275,25 @@ def newCell (d : Dom) (name : String) (facts : Nat → List Atom := fun _ => [])
   modify fun s => { s with doms := s.doms.push d, facts := s.facts ++ (facts i).toArray, names := s.names.push name }
   pure (.cell i)
 
+/-- A sequence may start empty. For a product too wide to list, derive its fields
+from the type alone. Each unused slot also needs a legal assignment. -/
+def sequenceFields (env : Env) (cap : Nat) (e : Ty) : Option (List (String × Dom)) := do
+  let fields ← match e with
+    | .tuple ts => some (ts.zipIdx.map fun (t, i) => (toString i, t))
+    | .data d => do
+      let [fs] ← (typed (signature env d)).toOption | none
+      some fs
+    | _ => none
+  guard (!fields.isEmpty)
+  fields.mapM fun (name, t) => do
+    if let .int := t then return (name, .int)
+    let vs ← valuesOf env cap t
+    guard (!vs.isEmpty)
+    return (name, .fin vs)
+
 /-- A term with one cell for each part that can change. Maps keep the keys that the sample has. A set with
-more than `cap` values has a bit for each possible element, and a sequence has room for `seq` elements. Integers in
-a sequence are from 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
+more than `cap` values has a bit for each possible element, and a sequence has room for `seq` elements. A sequence of
+bare integers uses 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
 partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String) :
     StateT Skeleton (Except String) Sv := do
@@ -324,15 +340,21 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     let some_ := match e with
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
       | _ => valuesOf env cap e
-    (match seq, some_ with
-    | n + 1, some us => do
+    let slot : String → StateT Skeleton (Except String) Sv := match some_ with
+      | some us => fun at_ => newCell (.fin us) at_
+      | none => match sequenceFields env cap e with
+        | some fs => fun at_ => do
+          return .con 0 (← fs.mapM fun (field, d) => newCell d s!"{at_}.{field}")
+        | none => fun _ => throw s!"no skeleton for {name}"
+    (match seq with
+    | n + 1 => do
       let gs ← (List.range (n + 1)).mapM fun i => bit s!"{name} has {i}"
       -- The elements that are there come first.
       for (g, h) in gs.zip (gs.drop 1) do
         if let (.cell i, .cell j) := (g, h) then
           modify fun s => { s with facts := s.facts.push ⟨0, [(-1, i), (1, j)]⟩ }
-      pure (.pick gs (← (List.range (n + 1)).mapM fun i => newCell (.fin us) s!"{name}[{i}]"))
-    | _, _ => flat ())
+      pure (.pick gs (← (List.range (n + 1)).mapM fun i => slot s!"{name}[{i}]"))
+    | 0 => flat ())
   | _, _ => flat ()
 
 /-! ## Conjuncts -/
@@ -1105,9 +1127,7 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
     else match s.elems c with
       | some ss => if ss.length > xs.length then .fault else
         let σ := gs.zipIdx.foldl (init := σ) fun σ (g, i) => put σ g (bool (decide (i < ss.length)))
-        .ok ((xs.zip ss).foldl (init := σ) fun σ (x, s) => match x with
-          | .cell i => σ.set! i (some s)
-          | _ => σ)
+        (xs.zip ss).foldl (init := .ok σ) fun r (x, s) => r.bind fun σ => fitting c x s σ
       | none => undecided c [s]
 
 /-- A term for each cell of the skeleton. An element that is not there may be any, and a mark says what the term
@@ -1115,6 +1135,7 @@ for its cell says. `none` if there is no term for that. -/
 def seating (c : Cube) (doms : List Dom) (σ : Array (Option Sv)) : List (Option Sv) :=
   let own := (σ.toList.zip doms).map fun (s, d) => s.getD (match d with
     | .fin (v :: _) => .val v
+    | .int => .val (.int 0)
     | _ => .val (.bool false))
   (own.zip doms).map fun (s, d) => match d with
     | .mark i vs => (own[i]?).bind (c.marks · vs)
@@ -1658,9 +1679,9 @@ def Own.weight : Own → Nat
   | .live t => Case.weight Live.weight t
   | .inv w => Why.weight w
 
-/-- Sequence presence bits in the skeleton. Sets pick from a list of values, sequences from cells. -/
+/-- Sets pick values. Sequences pick cells or rows of cells. -/
 partial def lengthCells : Sv → List Nat
-  | .pick gs (.cell _ :: _) => gs.filterMap fun | .cell i => some i | _ => none
+  | .pick gs (.cell _ :: _) | .pick gs (.con _ _ :: _) => gs.filterMap fun | .cell i => some i | _ => none
   | .con _ xs | .list xs => xs.flatMap lengthCells
   | _ => []
 
