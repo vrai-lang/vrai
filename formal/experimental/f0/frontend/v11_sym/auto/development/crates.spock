@@ -1,0 +1,72 @@
+// Empty stacks have no entry. A picker never takes a box from an empty stack.
+type Size =
+    | Small
+    | Large
+
+struct State {
+    stacks: Map<Size, Int>,
+    ok: Bool,
+}
+
+impl State {
+    action init() -> State {
+        let empty: Map<Size, Int> = {};
+        State { stacks: empty, ok: true }
+    }
+
+    action stock(self) -> State {
+        any size: Size {
+            let n = if self.stacks.contains_key(size) { self.stacks[size] } else { 0 };
+            require n < 3;
+            Self { ..self, stacks: self.stacks.update(size, n + 1) }
+        }
+    }
+
+    action pick(self) -> State {
+        any size in self.stacks.keys() {
+            let n = self.stacks[size];
+            Self {
+                stacks: if n == 1 { self.stacks.remove(size) } else { self.stacks.update(size, n - 1) },
+                ok: n > 0,
+            }
+        }
+    }
+
+    action next(self) -> State {
+        any { self.stock(), self.pick() }
+    }
+
+    // The last pickup of the day clears the whole inventory.
+    action clear(self) -> State {
+        any {
+            self.stock(),
+            any size in self.stacks.keys() {
+                Self { stacks: {}, ok: self.stacks[size] > 0 }
+            },
+        }
+    }
+
+    action miscount(self) -> State {
+        any { self.next(), Self { ..self, stacks: self.stacks.update(Small, 0) } }
+    }
+
+    fn available(self) -> Bool {
+        self.ok
+    }
+}
+
+model checked {
+    init = State::init;
+    next = State::next;
+    invariants = [State::available];
+}
+
+model short {
+    ..checked;
+    next = State::miscount;
+}
+
+model closing {
+    ..checked;
+    next = State::clear;
+}

@@ -48,6 +48,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "orders::checked": ("safe", "full"), "orders::missing": ("violation", "-"),
         "parcels::counted": ("safe", "full"), "parcels::lost": ("violation", "-"),
         "sorting::working": ("safe", "full"), "sorting::broken": ("violation", "-"),
+        "crates::checked": ("safe", "full"), "crates::short": ("violation", "-"), "crates::closing": ("safe", "full"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
@@ -177,6 +178,16 @@ def invariance(b: Bench) -> None:
     other = b.proposed("places", b.request("places", {"places": alt}, "ready"))
     need(bins == other and any(option.startswith("observed=") for option in bins["options"]),
          "the same integer key domains are used after renaming")
+
+    crates = source("crates")
+    alt = renamed(crates, {"Size": "Grade", "Small": "Low", "Large": "High", "stacks": "heaps", "checked": "tested"})
+    first = b.proposed("crates", b.request("crates", {"crates": crates}, "checked"))
+    other = b.proposed("heaps", b.request("heaps", {"heaps": alt}, "tested"))
+    need(first == other, "removing a key uses the same count domains after renaming")
+    clear = b.proposed("clearing", b.request("clearing", {"inventory": crates}, "closing"))
+    need(any(k == "bound" and text.startswith("positive ") for k, text in clear["invariants"])
+         and not any(option.startswith("observed=") for option in clear["options"]),
+         "clearing the inventory uses a bound on stored counts and leaves them symbolic")
 
 
 def inductive(b: Bench) -> None:

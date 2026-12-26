@@ -169,6 +169,16 @@ in `parcels::counted`. Losing a receipt breaks the check in `parcels::lost`.
 Other pairs that cannot be listed or include numeric quantities are skipped.
 The proof still has to check the entire state and every step.
 
+A missing key contributes zero to a total, but picking a key can still
+distinguish a missing key from a stored zero. In `crates::closing` the
+proposer finds that every stored count is positive. In `crates::short`
+a stored zero allows a pickup from an empty stack.
+
+When a step can remove a map key, evaluation can require the values of
+all its entries. For each constructor the proposer tries the observed
+counts that fit the current width. In `crates::checked` this lets it check
+removal of the last box from one stack while leaving the other intact.
+
 An integer argument in a key can prevent even a lookup of a different key.
 For each such argument the proposer tries its observed values if they fit the
 current enumeration width. Missing or larger domains leave an integer cell.

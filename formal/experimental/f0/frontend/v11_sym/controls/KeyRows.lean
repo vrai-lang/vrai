@@ -22,6 +22,12 @@ def main (args : List String) : IO Unit := do
   unless fits bounded bs (.list []) && fits bounded bs (.list [plain, numbered 2]) &&
       fits bounded bs (.list [numbered 7]) && !fits bounded bs (.list [numbered 3]) do
     throw (.userError "the proposed payload domain was ignored or applied to another constructor")
+  let (counts, cs) ← IO.ofExcept ((skeleton env 2 1 0 0 t (.list []) "s").run
+    { observed := [([0], [.int 2, .int 3]), ([1], [.int 1])] })
+  unless fits counts cs (.list [plain, numbered 9]) &&
+      !fits counts cs (.list [pairOf (.con 0 []) (.int 1)]) &&
+      !fits counts cs (.list [pairOf (.con 1 [.int 9]) (.int 2)]) do
+    throw (.userError "a count was admitted for the wrong constructor")
   let shared := V.list [numbered 1, numbered 2]
   let (fixed, keys) ← IO.ofExcept ((skeleton env 2 1 0 0 t shared "s").run {})
   unless fits fixed keys shared do

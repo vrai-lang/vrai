@@ -824,24 +824,28 @@ class Auto(Synth):
             self.log.say("stopped", by=str(e), clauses=len(clauses), parts=more, ranks=len(ranks))
         return self.result(clauses, more, ranks)
 
-    def domains(self) -> list[str]:
+    def domains(self) -> list[tuple[tuple[int, ...], list[Value]]]:
         """Try the observed values only where the type has no small enumeration. A missing
         value at a start or step must still fail the ordinary domain obligation."""
         w = self.language
         found: dict[tuple[int, ...], dict[object, Value]] = {tuple(path): {} for path in self.asks["wide"]}
-        keys: dict[tuple[int, ...], set[int]] = {tuple(path): set() for path in self.asks["key_args"]}
-        if not found and not keys:
+        cells: dict[tuple[int, ...], set[int]] = {tuple(path): set() for path in self.asks["key_args"] + self.asks["counts"]}
+        if not found and not cells:
             return []
+
+        def observe(path: tuple[int, ...], n: int) -> None:
+            seen = cells.get(path)
+            if seen is not None and len(seen) <= self.policy.most:
+                seen.add(n)
 
         def visit(t: Type, v: Value, path: tuple[int, ...]) -> None:
             if t[0] == MAP:
                 for entry in v:
                     key, value = entry["a"]
-                    if keys and t[2][0] == INT and isinstance(key, dict):
+                    if cells and t[2][0] == INT and isinstance(key, dict):
+                        observe((*path, key["k"]), value)
                         for i, arg in enumerate(key["a"]):
-                            observed = keys.get((*path, key["k"], i))
-                            if observed is not None and len(observed) <= self.policy.most:
-                                observed.add(arg)
+                            observe((*path, key["k"], i), arg)
                     visit(t[2], value, path)
             elif path in found:
                 values = found[path]
@@ -864,15 +868,23 @@ class Auto(Synth):
         if found:
             self.asks["listed"] = max(self.asks["listed"], *map(len, found.values()))
         domains = [(path, list(vs.values())) for path, vs in found.items()]
-        # Keys can fall back to an integer cell. Never increase the current
-        # enumeration width to list a sampled argument.
+        # Keys and counts can fall back to integer cells. Never increase the
+        # enumeration width to list them.
         cap = max(self.policy.few, self.asks["listed"])
-        domains.extend((path, sorted(vs)) for path, vs in keys.items() if 0 < len(vs) <= cap)
-        return ["observed=" + json.dumps(domains, separators=(",", ":"))] if domains else []
+        domains.extend((path, sorted(vs)) for path, vs in cells.items() if 0 < len(vs) <= cap)
+        return domains
 
     def divide(self) -> None:
         """What the state has of numbers, and the ways to treat them."""
-        self.observed = self.domains()
+        domains = self.domains()
+        counts = {tuple(path) for path in self.asks["counts"]}
+
+        def observed(removes: bool) -> list[str]:
+            # A removal can require the values of *all* entries in a map.
+            used = domains if removes else [(p, vs) for p, vs in domains if p not in counts]
+            return ["observed=" + json.dumps(used, separators=(",", ":"))] if used else []
+
+        self.observed = observed(False)
         common = layout(self.asks, self.numbers, self.policy)
         self.distinct = repeats(self.language, self.sample.states, self.policy.marks) if "#" not in self.asks["owner"] else []
         if "seq" in common and not self.closed:
@@ -887,6 +899,8 @@ class Auto(Synth):
         if done.code:
             raise Open("unsupported", done.said.strip()[-300:])
         found = json.loads((self.dir / "parts.json").read_text())
+        if counts and found["removes"]:
+            self.observed = observed(True)
         self.parts = Parts(tuple((size, fixed) for size, fixed in found["numbers"]), found["drawn"])
         self.ways = splits(common, self.parts)
 

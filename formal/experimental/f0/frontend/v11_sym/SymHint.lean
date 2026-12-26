@@ -512,17 +512,16 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
         -- Leave a total map on a finite enumeration in its fixed-key layout.
         if ps.length ≤ variants.length && (ps.length < variants.length || variants.any (fun ds => !ds.isEmpty)) &&
             tags.eraseDups.length == ps.length then
+          let domain := fun (d : Dom) (suffix : List Nat) => match d, valuesAt (path ++ suffix) with
+            | .int, some vs => if vs.all (· matches .int _) then Dom.fin vs else d
+            | _, _ => d
           let rows ← variants.zipIdx.mapM fun (ds, tag) => do
             let atKey := s!"{name}[{tag}]"
             let g ← bit s!"{atKey} present"
-            let args ← ds.zipIdx.mapM fun (d, i) => do
-              -- Looking up even a different key can require the whole key to be
-              -- known. Only an integer argument needs a proposed enumeration.
-              let domain := match d, valuesAt (path ++ [tag, i]) with
-                | .int, some vs => if vs.all (· matches .int _) then Dom.fin vs else d
-                | _, _ => d
-              newCell domain s!"{atKey}.key.{i}"
-            let count ← newCell .int s!"{atKey}.value"
+            -- Lookups can require concrete keys, removals the entire entry.
+            let args ← ds.zipIdx.mapM fun (d, i) =>
+              newCell (domain d [tag, i]) s!"{atKey}.key.{i}"
+            let count ← newCell (domain .int [tag]) s!"{atKey}.value"
             return (g, Sv.con 0 [.con tag args, count])
           return .pick (rows.map Prod.fst) (rows.map Prod.snd)
     if !ps.isEmpty then
