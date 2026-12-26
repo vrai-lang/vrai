@@ -1,0 +1,41 @@
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+    action flip(self) -> State { require self.x < 2; State { x: 1 - self.x } }
+    action answer(self) -> State { require self.x < 2; State { x: 2 } }
+    action one(self) -> State { require self.x == 0; self.answer() }
+    action two(self) -> State { require self.x == 1; self.answer() }
+    action either(self) -> State { any { self.answer(), self.flip() } }
+    action next(self) -> State { any { self.either(), self } }
+    fn active(self) -> Bool { self.x < 2 }
+    fn bound(self) -> Bool { self.x <= 2 }
+    fn responds() -> Temporal {
+        all i in 0..2 {
+            leads_to(fn(s: State) { s.x == i }, fn(s: State) { s.x == 2 })
+        }
+    }
+}
+
+model always_enabled {
+    init = State::init;
+    next = State::next;
+    constraints = [State::bound];
+    fairness = [weakly_fair(State::answer)];
+    properties = [State::responds];
+}
+
+model alternating {
+    ..always_enabled;
+    fairness = [weakly_fair(State::one), weakly_fair(State::two)];
+}
+
+model nondeterministic {
+    ..always_enabled;
+    fairness = [weakly_fair(State::either)];
+}
+
+model blocked {
+    ..always_enabled;
+    constraints = [State::active];
+}
