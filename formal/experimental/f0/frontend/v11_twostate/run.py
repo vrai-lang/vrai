@@ -182,7 +182,9 @@ def models(lane: Lane, d: Path) -> list[Row]:
 
     def one(job: tuple[tuple[str, str, str, bool], str]) -> Row:
         (graph, model, cert, stutterless), want = job
+        started = time.monotonic()
         said, lines = lane.search(d, f"{graph}.json", model, f"{cert}.cert.json", stutterless)
+        print(f"searched\t{cert}\t{time.monotonic() - started:.1f} s", flush=True)
         observed = ", ".join(f"{k} {v}" for k, v in said.items()) or " / ".join(lines)[:300]
         ok = as_wanted({k: v for k, v in said.items() if k in want}, want) if stutterless else as_wanted(said, want)
         return f"search: {cert}", "ok" if ok else "FAILED", observed
