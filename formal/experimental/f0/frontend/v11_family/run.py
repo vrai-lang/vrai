@@ -4,12 +4,13 @@
 
 BUILD holds the library that `just build` makes, and OUT must not exist yet. A request names a source, a model, the type that varies
 and the numbers of its elements. These are all numbers from 1 up, and no other domain is accepted: an upper bound would be another
-claim. Nothing else about a model is given to Lean, and the source is not changed. A request ends as `safe`, with the method and its
-bound, or as `open`, with the reason.
+claim. Nothing else about a model is given to Lean, and the source is not changed. The two methods are tried in turn. A request ends
+as `safe`, with the method and its size, or as `open`, with the reason of each.
 
-Without a request, every row of targets.tsv runs, and then the controls. Its other columns say what must come out: `safe`, or `read`
-if only the reader's part is proved, and whether the claim covers deadlock. The source is the pinned one of the census. If it has
-a `base`, then an author wrote more invariants into a copy of that pinned source, and such a proof is no automatic one.
+Without a request, every row of targets.tsv runs, and then the controls. Its other columns say what must come out: the method that
+proves the model, or `read` if only the reader's part is proved, and whether the claim covers deadlock, and the settings that the
+claim names as not covered, with their places. The source is the pinned one of the census. If it has
+a `base`, then an author wrote more clauses into a copy of that pinned source, and such a proof is no automatic one.
 
 OUT/cost.tsv has the CPU seconds and the peak memory of each Lean process. A target over LIMIT fails.
 """
@@ -24,16 +25,42 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
-MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyBridge FamilyRead FamilyShape FamilyExpr "
-           "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak").split()
+MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
+           "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
+           "FamilySymbolic").split()
+METHODS = {"symbolic-preservation": "family_symbolic", "cutoff-enumeration": "family_safe"}
 AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 READ, SAFE = "varies described reads today claimed".split(), "safe every source".split()
 # The heartbeat limit is Lean's default.
-HEADER = "import FamilyProve\nimport FamilyBreak\nset_option maxRecDepth 65536\nopen F0.V11 F0.V11.Family\n"
+HEADER = "import FamilySymbolic\nimport FamilyBreak\nset_option maxRecDepth 65536\nopen F0.V11 F0.V11.Family\n"
 LIMIT = (600, 8000)  # CPU seconds and MB for a target
 COMMIT = ("spock/specs/tcommit.spock", "three_rms", "RM")
 GUARD = " && self.can_commit()"
 VOTES = " && all rm: RM { rm in self.tm_prepared }"
+CHECKED = "                    require self.tm_state == Commit;\n"
+STOP = "            self.terminating(),\n"
+# The clauses that an author wrote for two_phase_btm, and what is no longer proved without each.
+STUCK = "a state without a step"
+CLAUSES = {
+    "committing": "consistency does not hold after a step", "committed": "committing does not hold after a step",
+    "aborting": "consistency does not hold after a step", "undecided": "taken_over does not hold after a step",
+    "taken_over": "undecided does not hold after a step", "finished": STUCK, "waits": STUCK,
+}
+# A certificate closes its own goal and no other, and the one for the changed action does not close the goal of the changed source.
+CERTIFICATES = '''open Lean Meta in
+run_meta do
+  let load (path : String) : MetaM Asked := do taskOf (← graphAt path) "three_rms" "RM"
+  let (whole, broken) := (← load "tcommit.json", ← load "broken.json")
+  let certs ← whole.prove "three_rms" "RM"
+  let closes (t : Asked) (g : Goal) (c : Cert) : MetaM Bool := do
+    match Kernel.whnf (← getEnv) {} (← mkAppM ``Goal.closes #[toExpr t.script.S, toExpr g, toExpr c]) with
+    | .ok e => if e.isConstOf ``true then pure true else if e.isConstOf ``false then pure false else throwError "no value"
+    | .error _ => throwError "no value"
+  for (g, i) in whole.goals.zipIdx do for (c, j) in certs.zipIdx do
+    unless (← closes whole g c) == (i == j) do throwError "certificate {j} for goal {i}"
+  let left ← (broken.goals.zip certs).mapM fun (g, c) => closes broken g c
+  unless broken.goals.length == certs.length && left.count false == 1 do throwError "the certificates of another source: {left}"
+'''
 
 
 def need(ok: bool, what: str) -> None:
@@ -97,8 +124,17 @@ class Family:
     def read(self, name: str, model: str, kind: str) -> str:
         return f'family_read {name} "{name}.json" "{model}" "{kind}"\n'
 
-    def safe(self, name: str, model: str, kind: str) -> str:
-        return self.read(name, model, kind) + f'family_safe {name} "{name}.json" "{model}" "{kind}"\n'
+    def safe(self, name: str, model: str, kind: str, method: str = "cutoff-enumeration") -> str:
+        return self.read(name, model, kind) + f'{METHODS[method]} {name} "{name}.json" "{model}" "{kind}"\n'
+
+    def symbolic(self, name: str, model: str, kind: str) -> str:
+        return self.safe(name, model, kind, "symbolic-preservation")
+
+    def changed(self, name: str, text: str, old: str, new: str = "") -> None:
+        """The graph of a source with one place changed."""
+        need(text.count(old) == 1, f"{name}: the text to change has moved")
+        (self.out / f"{name}.spock").write_text(text.replace(old, new))
+        self.graph(name, self.out / f"{name}.spock")
 
     def refused(self, name: str, text: str, why: str) -> None:
         ran = self.compile(name, HEADER + text)
@@ -121,16 +157,30 @@ class Family:
         return ran
 
 
-def stated(name: str, model: str, kind: str, deadlock: str = "false") -> str:
+def described(name: str, model: str, scope: str) -> str:
+    """What a claim says beside the outcome. SCOPE is `-`, or the settings that are not covered, as `fairness@6`."""
+    left = [f'("{key}", {place})' for key, _, place in (s.partition("@") for s in scope.split() if s != "-")]
+    covers = f"(.Projected {left[0]} [{', '.join(left[1:])}])" if left else ".Full"
+    return f'{covers} [] (SourceStatementV11.pendingOf {name}.graph "{model}")'
+
+
+def stated(name: str, model: str, kind: str, deadlock: str = "false", scope: str = "-") -> str:
     """The claims, written here and not by the command. `deadlock` says whether they cover it."""
-    rest = f'.Full [] (SourceStatementV11.pendingOf {name}.graph "{model}")'
+    rest = described(name, model, scope)
     return (f'example : FamilyStatementV11.FamilyClaim {name}.graph "{model}" "{kind}" {rest} {deadlock} := {name}.every\n'
             f'example : SourceStatementV11.Claim {name}.graph "{model}" {rest} .safe := {name}.source\n')
 
 
+def reduced(name: str, model: str, kind: str, deadlock: str, scope: str) -> str:
+    """The claim, if the program is safe at every size."""
+    return (f"example (safe : ∀ N, 0 < N → SafeAt {name}.program {name}.constraints {name}.start N) :\n"
+            f'    FamilyStatementV11.FamilyClaim {name}.graph "{model}" "{kind}" {described(name, model, scope)} {deadlock} :=\n'
+            f"  {name}.claimed safe\n")
+
+
 def method(ran: Ran) -> str:
-    """The method that Lean reports for the one proof in this file, with its bound."""
-    found = re.findall(r"cutoff-enumeration \(bound=\d+\)", ran.log)
+    """The method that Lean reports for the one proof in this file, with its size. `inductive` counts clauses that an author added."""
+    found = re.findall(r"cutoff-enumeration \(bound=\d+\)|symbolic-preservation \([^)]*\)", ran.log)
     need(len(found) == 1, f"no method\n{ran.log[:2000]}")
     return found[0]
 
@@ -163,10 +213,21 @@ def asked(family: Family, request: Request) -> None:
     ran = done(family.compile("Read", HEADER + family.read(name, model, kind) + f"#check @{name}.claimed\n"))
     deadlock = re.search(r"(true|false)\s*$", ran.log)
     need(deadlock is not None, f"{label}: another claim\n{ran.log}")
-    text = family.safe(name, model, kind) + stated(name, model, kind, deadlock[1])
-    ran = family.audited("Request", done(family.compile("Request", family.whole(text, roots))), roots)
+    scope = " ".join(f"{key}@{place}" for key, place in re.findall(r'\("(\w+)", (\d+)\)', ran.log)) or "-"
+    reasons = []
+    for by in METHODS:
+        text = family.safe(name, model, kind, by) + stated(name, model, kind, deadlock[1], scope)
+        ran = family.compile(f"Request_{by.partition('-')[0]}", family.whole(text, roots))
+        if ran.code == 0:
+            break
+        why = re.search(r"error[^:]*: (.*)", ran.log)
+        reasons.append(f"  {by}: {why[1].removesuffix(' What is left:') if why else ran.log[:2000]}")
+    else:
+        raise SystemExit("\n".join([f"open     {label}", *reasons]))
+    family.audited(name, ran, roots)
     need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"open     {label}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
     covers = "deadlock included" if deadlock[1] == "true" else "deadlock is not checked"
+    covers += "" if scope == "-" else f", without {scope}"
     print(f"safe     {label}, {method(ran)}, {covers}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
 
@@ -188,7 +249,7 @@ def main() -> None:
         entry, proof, base = row["entry"], row["proof"], row["base"]
         request = Request.read(f"{entry}::{row['model']}", row["domain"])
         model, kind = request.model, request.kind
-        need(proof in ("safe", "read") and row["deadlock"] in ("true", "false"), f"{entry}: {row}")
+        need(proof in (*METHODS, "read") and row["deadlock"] in ("true", "false"), f"{entry}: {row}")
         name, origin = Path(entry).stem, entry if base == "-" else base
         path = family.graph(name, Path(entry))  # the graph holds the path as given
         need(hashlib.sha256((ROOT / origin).read_bytes()).hexdigest() == pinned[origin]["source_sha256"], f"{origin}: source drift")
@@ -196,15 +257,19 @@ def main() -> None:
             need(hashlib.sha256(path.read_bytes().rstrip(b"\n")).hexdigest() == pinned[entry]["graph_sha256"], f"{entry}: graph drift")
         else:
             need(strengthened((ROOT / base).read_text(), (ROOT / entry).read_text()), f"{entry} is not {base} with more invariants")
-        if proof == "safe":
-            text, parts = family.safe(name, model, kind) + stated(name, model, kind, row["deadlock"]), READ + SAFE
+        if proof in METHODS:
+            text, parts = family.safe(name, model, kind, proof) + stated(name, model, kind, row["deadlock"], row["scope"]), READ + SAFE
         else:
-            text, parts = family.read(name, model, kind), READ
-        ran = family.proved(f"Target_{name}", text, [f"{name}.{p}" for p in parts])
+            text = family.read(name, model, kind) + reduced(name, model, kind, row["deadlock"], row["scope"])
+            parts = READ
+        ran = family.proved(f"Target_{name}_{proof.partition('-')[0]}", text, [f"{name}.{p}" for p in parts])
         need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"{name}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
-        by = "" if base == "-" else ", with the author's invariants"
-        by += f", {method(ran)}" if proof == "safe" else ""
-        print(f"{proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
+        by = "" if base == "-" else ", with the author's clauses"
+        if proof in METHODS:
+            found = method(ran)
+            need(found.startswith(proof), f"{name}: proved by {found}")
+            by += f", {found}"
+        print(f"{'safe' if proof in METHODS else proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
     for domain in ("RM=1..4096", "RM=0..", "RM=3..", "RM"):
         try:
@@ -216,9 +281,7 @@ def main() -> None:
     # Without the guard, two atoms are enough to break the invariant. The trace is replayed on the three of the source.
     entry, model, kind = COMMIT
     text = (ROOT / entry).read_text()
-    need(text.count(GUARD) == 1, "the guard of commit has moved")
-    (out / "broken.spock").write_text(text.replace(GUARD, ""))
-    family.graph("broken", out / "broken.spock")
+    family.changed("broken", text, GUARD)
     family.refused("Broken", family.safe("broken", model, kind), "the invariants are not preserved by a step that involves 2 atoms")
     breaks = family.read("broken", model, kind) + f'family_breaks broken "broken.json" "{model}"\n'
     ran = family.proved("BrokenTrace", breaks + "#check @broken.broken\n", ["broken.broken"])
@@ -231,12 +294,17 @@ def main() -> None:
                    f'example : ReadsAs broken.graph "{model}" "{kind}" tcommit.program tcommit.constraints '
                    "tcommit.start := broken.reads\n", "Type mismatch")
     family.refused("Fixed", family.read("tcommit", model, "RMState"), "does not give RMState its atoms once")
-    for name in ("plain", "named", "inner", "late", "some", "stuck"):
+    for name in ("plain", "named", "inner", "late", "some", "stuck", "sized", "symmetric"):
         family.graph(name, HERE / f"controls/{name}.spock")
     family.proved("Plain", family.safe("plain", "three", kind) + stated("plain", "three", kind), ["plain.every", "plain.source"])
     print("safe     controls/plain.spock", flush=True)
+    # Admission looks at the names of the atoms here, and the claim says that symmetry is not covered.
+    family.proved("Symmetric", family.safe("symmetric", "three", kind) + stated("symmetric", "three", kind, scope="symmetry@4"),
+                  ["symmetric.every", "symmetric.source"])
+    print("safe     controls/symmetric.spock", flush=True)
     family.refused("Named", family.read("named", "three", kind), "unknown name r1")
     family.refused("Inner", family.read("inner", "three", kind), "(kernel) application type mismatch")
+    family.refused("Sized", family.read("sized", "three", kind), "(kernel) application type mismatch")
     family.refused("Late", family.safe("late", "three", kind), "the invariants are not preserved by a step that involves 3 atoms")
     family.refused("Some", family.safe("some", "three", kind), "no fixed number of atoms decides a step")
     family.refused("Stuck", family.safe("stuck", "three", kind), "the invariants allow a state without a step, seen on 1 atom")
@@ -246,10 +314,32 @@ def main() -> None:
     # As published, the invariant of two_phase is true but not inductive. With the author's invariants, a commit without all votes fails.
     family.refused("Published", family.safe("two_phase", model, kind), "the invariants allow a state without a step, seen on 1 atom")
     text = (HERE / "models/two_phase_inductive.spock").read_text()
-    need(text.count(VOTES) == 1, "the guard of tm_commit has moved")
-    (out / "unvoted.spock").write_text(text.replace(VOTES, ""))
-    family.graph("unvoted", out / "unvoted.spock")
+    family.changed("unvoted", text, VOTES)
     family.refused("Unvoted", family.safe("unvoted", model, kind), "the invariants are not preserved by a step that involves 1 atom")
+    # The other method, which looks at no state. A clause that holds because of one atom among all is no obstacle to it.
+    family.refused("BrokenSymbolic", family.symbolic("broken", model, kind), "consistent does not hold after a step")
+    ran = family.compile("Certificates", HEADER + CERTIFICATES)
+    need(ran.code == 0, f"certificates\n{ran.log[:2000]}")
+    print("refused  every certificate of tcommit for another goal, and that of commit for broken.spock", flush=True)
+    family.proved("SomeSymbolic", family.symbolic("some", "three", kind) + stated("some", "three", kind), ["some.every", "some.source"])
+    print("safe     controls/some.spock, symbolic-preservation", flush=True)
+    family.refused("StuckSymbolic", family.symbolic("stuck", "three", kind), STUCK)
+    family.refused("SetsSymbolic", family.symbolic("two_phase_inductive", model, kind), "which has no kind here")
+    # two_phase_btm is refused as published, without any one clause of the author, and with a broken action.
+    family.refused("BtmPublished", family.symbolic("two_phase_btm", model, kind), STUCK)
+    text = (HERE / "models/two_phase_btm_inductive.spock").read_text()
+    for clause, why in CLAUSES.items():
+        family.changed(f"without_{clause}", text, f"        State::{clause},\n")
+        family.refused(f"Without_{clause}", family.symbolic(f"without_{clause}", model, kind), why)
+    family.changed("endless", text, STOP)
+    family.refused("Endless", family.symbolic("endless", model, kind), STUCK)
+    # Here the invariant itself is false. The search blames `consistency`, and a real trace to two decisions is replayed.
+    family.changed("unchecked", text, CHECKED)
+    family.refused("Unchecked", family.symbolic("unchecked", model, kind), "consistency does not hold after a step")
+    ran = family.proved("UncheckedTrace", family.read("unchecked", model, kind) + f'family_breaks unchecked "unchecked.json" "{model}"\n'
+                        "#check @unchecked.broken\n", ["unchecked.broken"])
+    need("Outcome.violation" in ran.log and "Failure.predicateFalse 0" in ran.log, f"unchecked: another outcome\n{ran.log[:2000]}")
+    print("replayed a trace of unchecked.spock that ends where consistency is false", flush=True)
     # The reader has no limit on the number of atoms. This runs it past the 4,096 that it once had.
     ran = family.compile("Many", HEADER + f'''open Lean in
 run_meta do

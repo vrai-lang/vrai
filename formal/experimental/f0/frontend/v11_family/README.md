@@ -1,16 +1,20 @@
 # One proof for every size (experimental)
 
 A proof that a model is safe for **every positive number** of elements of one of its types, taken from the source alone.
-`tcommit::three_rms` has one, for the model and its invariant as they are published. `two_phase` has one too, but only for a copy in
-which an author wrote three more invariants (`models/two_phase_inductive.spock`), so it is no automatic proof. These claims are
-counted apart from the results for single models.
+`tcommit::three_rms` has one, for the model and its invariant as they are published. `two_phase` and `two_phase_btm` have one too, but
+only for a copy in which an author wrote more clauses (`models/`), three and seven of them, so those are no automatic proofs. These
+claims are counted apart from the results for single models.
 
     just prove BUILD OUT LEAN DUMP spock/specs/tcommit.spock::three_rms RM=1..
 
 names what varies and its domain, and the model file is not changed. The domain is always every number from 1 up. One with an upper
-bound, or that starts elsewhere, is refused. The claim records both, as `T` and `0 < N`. A request ends as `safe`, with the method, its bound and
-the cost, or as `open` with the reason. The method here is `cutoff-enumeration (bound=k)` of docs/F0030-proof-direction.md: Lean proves that the states of up to
-`k` elements suffice for every size, and computes `k` from the source.
+bound, or that starts elsewhere, is refused. The claim records both, as `T` and `0 < N`. A request ends as `safe`, with the method,
+its size and the cost, or as `open` with the reason. The two methods are those of docs/F0030-proof-direction.md:
+
+- `symbolic-preservation`: every step preserves an inductive invariant, shown on a state that stays unknown. There is no small
+  state anywhere. `just prove` tries it first.
+- `cutoff-enumeration (bound=k)`: Lean proves that the states of up to `k` elements suffice for every size, computes `k` from the
+  source, and goes through them.
 
 ## The claim
 
@@ -34,6 +38,7 @@ gives the program `p.program N` with `N` as a variable, and these theorems:
 | --- | --- |
 | `p.varies` | the source gives `T` its atoms once, under free names |
 | `p.described` | scope, constraints and open requests are the same at every size |
+| `p.admitted` | admission passes for all free names, with the same plan |
 | `p.reads` | for all names, `readC` gives `p.program N` with the states that `init` returns |
 | `p.today` | `readC` gives `p.program` at the size of the source, on the graph as it is |
 | `p.claimed` | `FamilyClaim` holds if `p.program N` starts and is safe for all `N > 0` (`SafeAt`) |
@@ -42,10 +47,15 @@ The command gets a graph, a model and a type, and has no other input. `FamilyRea
 source, the parts of the reader that look at the names: that they are distinct and not reserved, the table of constructors, and
 the domain of a binder. The kernel evaluates the rest with the names as a variable.
 
+There is one more place. If a source quantifies over `T` in `fairness`, or lists `T` in `symmetry`, admission checks that `T` has atoms and that their
+names differ. For a variable list of names these are facts and no computation. `FamilyEval` evaluates admission with those two facts, and
+`p.admitted` is the result. Such settings are not covered by the claim, which names them in its scope.
+Constants are covered if their values do not depend on `T`.
+
 For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with
 that function as a parameter, and the kernel checks that the copy is `readC` again when the parameter is the original. No statement mentions the copy.
 
-## The proof
+## The proof by cutoff
 
     family_safe p "graph.json" "model" "T"
 
@@ -77,21 +87,57 @@ All of this is proved once, for any program. The command only writes down the pr
 kernel checks both. If there is no proof, it says why: with how many atoms the invariants are not preserved, or that no fixed number is enough. A
 refusal is no counterexample, since the small state may be unreachable. `family_breaks` replays a real trace, if today's search finds one.
 
+## The proof by an inductive invariant
+
+    family_symbolic p "graph.json" "model" "T"
+
+gives the same three theorems. The clauses of the invariant are the declared `invariants` and, if the source has one, the list that
+its author calls `inductive`. The claim is about `invariants` alone. It names `inductive` as a setting that it does not cover, and the
+clauses there serve only as the witness of the induction. The report says how many there are.
+
+`obligations` turns the model into goals: `init` gives a state, each clause holds there, each clause holds after each path of a step, and,
+where deadlock is checked, some step is possible. A goal is a list of formulas that must contradict each other. They speak of two
+things: that a field of the state, or an entry of one of its maps at a *named* element, is one of some constructors, and that two
+names are the same element. A certificate closes a goal by five moves:
+
+| Move | It does |
+| --- | --- |
+| `take` | names an element that a "some" promises |
+| `use` | applies an "all" to a name at hand |
+| `same` | splits on whether two names are the same element |
+| `split` | splits on an "or" that stands in a guard or a clause |
+| `absurd` | ends a branch: a name differs from itself, or no constructor is left for one entry |
+
+No move goes through the values of an entry, so a certificate cannot list the states of an element. The kernel computes the
+obligations and checks each certificate in a theorem of its own. The search for certificates is not trusted. It knows no name of a
+source, and gives up at a fixed number of names or steps. If it fails, it says which clause and what facts are left.
+
+| File | What it proves |
+| --- | --- |
+| `FamilyKind` | the kind of an expression: it has a value of that kind, without fault or gap |
+| `FamilyForm` | the formula of a Boolean expression says what the expression evaluates to |
+| `FamilyPath` | each result of a step comes from a path of the action, without fault or gap, and "no step" implies its formula |
+| `FamilyClose` | a certificate that checks leaves no state of any size on which the goal's formulas hold |
+| `FamilyInduct` | `safe_symbolic`: goals that all close give `SafeAt` for every `N > 0` |
+
+It covers maps from `T` to variants without payload or to Booleans, and fields of such types. A state with a set, a number or a payload,
+a `match` or `choose` in an expression, a comparison of two entries with each other, a count, an order and a quorum are refused.
+
 ## What it does not cover
 
 Each of these is refused, and none is read wrongly:
 
 - a source that names an atom of `T` (`controls/named.spock`);
 - a binder over a type that contains `T`, such as `(T, T)` or `Set<T>` (`controls/inner.spock`). `all a: T, b: T` is two binders, and is covered;
-- a model with constants;
+- a constant whose value depends on the atoms of `T` (`controls/sized.spock`);
 - more than one type that varies;
 - a model that has constraints or a `terminal` predicate, or bounds its state type;
-- deadlock, if it takes a guard over all atoms to see that an action under `any a: T` is not enabled;
-- an invariant or a guard that is true only because of some atom among all, such as `exists a: T` as an invariant or `all` under
-  `exists` (`controls/some.spock`);
+- by cutoff, deadlock if it takes a guard over all atoms to see that an action under `any a: T` is not enabled, and an invariant or a
+  guard that is true only because of some atom among all, such as `exists a: T` as an invariant or `all` under `exists`
+  (`controls/some.spock`). The other method covers both;
 - a state that holds something other than Booleans, structs, variants, sets of those, and maps from `T`;
-- an invariant that is true but not inductive, as in `two_phase` as published. The author has to
-  strengthen it in `invariants`: the source's `inductive` list is not read yet, as `v11_number` reads it.
+- an invariant that is true but not inductive, as in `two_phase` and `two_phase_btm` as published. No clause is found here: the author
+  writes them, in `inductive` or, for the cutoff, in `invariants`.
 
 The evaluator keeps its limits on the subsets of a set, the maps between two sets and an integer range.
 
@@ -99,7 +145,7 @@ The evaluator keeps its limits on the subsets of a set, the maps between two set
 
 `just build BUILD LEAN`, then `just check BUILD OUT LEAN DUMP`. On GitHub's runners it is the suite `family` of
 `../v11_sym` (`just hosted <branch> family`). It takes the models of `targets.tsv`, whose sources are the pinned ones of the
-census or such a source with more invariants, holds each to 600 CPU seconds and 8,000 MB, and allows Lean's three standard axioms and
+census or such a source with more clauses, holds each to 600 CPU seconds and 8,000 MB, and allows Lean's three standard axioms and
 no other. The controls:
 
 - without `can_commit()` in `commit`, the invariants are not preserved with two atoms, and a failing trace of that source is replayed;
@@ -108,4 +154,8 @@ no other. The controls:
 - `controls/late.spock` fails with three atoms and with no fewer, and is refused at three;
 - `controls/stuck.spock` ends without a step, is refused for that, and its trace to the deadlock is replayed;
 - each source named above is refused for its own reason;
+- `two_phase_btm` is refused as published, without any one of the author's seven clauses, and without `terminating` (a state without a step);
+- without `require self.tm_state == Commit` in `rs` it is refused, and a trace to two different decisions is replayed;
+- a certificate of `tcommit` closes no other goal of it, and the one for `commit` does not close that goal without `can_commit()`;
+- `controls/some.spock` is refused by cutoff and proved by the other method;
 - the reader takes 4,097 atoms, one more than it once did. This is observed by running it. That it takes any number is `p.reads`.
