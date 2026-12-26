@@ -44,7 +44,11 @@ partial def draws : Act → Bool
 
 /-- A bound that is the marker is the number, which cell 0 is. -/
 def atNumber (a : Atom) : Atom :=
-  if a.k == marker then ⟨0, (1, 0) :: a.ts⟩ else if a.k == -marker then ⟨0, (-1, 0) :: a.ts⟩ else a
+  if a.k == marker then ⟨0, (1, 0) :: a.ts⟩
+  else if a.k == -marker then ⟨0, (-1, 0) :: a.ts⟩
+  -- A half-open upper bound gives the fact x + 1 - n ≤ 0.
+  else if a.k == 1 - marker then ⟨1, (-1, 0) :: a.ts⟩
+  else a
 
 /-- The elements of a list of the source. -/
 def elementsOf_ : Surface.Expr → List Surface.Expr
