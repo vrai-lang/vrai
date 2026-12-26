@@ -148,11 +148,31 @@ def faults(paths: dict[str, Path]) -> str:
     return "fault\tgap::both: a file that was left, an earlier duty, and a writer that says nothing"
 
 
+def conditional(paths: dict[str, Path]) -> str:
+    """Recheck the start, the step and the end of a guarded invariant independently."""
+    entry = f"{PLACE}/parcel.spock"
+    run, row = attempt(paths, entry, "holds", "parcel")
+    need(row["outcome"] == "won", f"parcel::holds: {row}")
+    said = [f"won\tparcel::holds after {row['guesses']} guesses"]
+    # On the unrestricted cube some parcels were already torn at dispatch.
+    goal = (run.dir / "Goal0x0p0.lean").read_text()
+    need("local0x0" in goal, "missing the invariant of the qualifying starts")
+    said.append(fixed["rejected"](run, 0, "the conditional guarantee need not hold globally",
+                                  goal.replace("local0x0", "rule")))
+    for model in ("lost", "initial", "never"):
+        other, row = attempt(paths, entry, model, "parcel")
+        label = f"parcel::{model}"
+        need(row["outcome"] == "open" and row["blame"] in ("safety", "descent", "enabledness"), f"{label}: {row}")
+        said.append(f"no proof\t{label}, {row['blame']}, {fixed['disproved'](other, label)}")
+    return "\n".join(said)
+
+
 def main() -> None:
     check = auto["check"]
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
-    jobs = [lambda f=f: won(paths, f) for f in FAMILIES] + [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
+    jobs = [lambda: conditional(paths)] + [lambda f=f: won(paths, f) for f in FAMILIES] + \
+        [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
         [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + \
         [documented] + [lambda m=m: fires(paths, m) for m in RULES + PAIRS] + [lambda: unread(paths), lambda: faults(paths)]
     with ThreadPoolExecutor(1) as pool:  # a budget counts the whole of this process

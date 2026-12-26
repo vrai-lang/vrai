@@ -174,22 +174,25 @@ structure Duty where
   given : Option (Form Nat)
   goal : Form Nat
   later : Bool
+  persistent : Bool
 
 /-- The duty of a part of a formula. Other shapes have none, and a property with such a part is not proved here. -/
 def dutyOf : Form Nat → Option Duty
-  | .leadsTo p q => if p.still && q.still then some ⟨true, some p, q, true⟩ else none
-  | .eventually q => if q.still then some ⟨false, none, q, true⟩ else none
-  | .implies p (.eventually q) => if p.still && q.still then some ⟨false, some p, q, true⟩ else none
-  | .always (.eventually q) => if q.still then some ⟨true, none, q, true⟩ else none
-  | .always (.implies p (.eventually q)) => if p.still && q.still then some ⟨true, some p, q, true⟩ else none
-  | .always p => if p.still then some ⟨true, none, p, false⟩ else none
-  | p => if p.still then some ⟨false, none, p, false⟩ else none
+  | .leadsTo p q => if p.still && q.still then some ⟨true, some p, q, true, false⟩ else none
+  | .eventually q => if q.still then some ⟨false, none, q, true, false⟩ else none
+  | .implies p (.eventually q) => if p.still && q.still then some ⟨false, some p, q, true, false⟩ else none
+  | .implies p (.always q) => if p.still && q.still then some ⟨false, some p, q, false, true⟩ else none
+  | .always (.eventually q) => if q.still then some ⟨true, none, q, true, false⟩ else none
+  | .always (.implies p (.eventually q)) => if p.still && q.still then some ⟨true, some p, q, true, false⟩ else none
+  | .always p => if p.still then some ⟨true, none, p, false, false⟩ else none
+  | p => if p.still then some ⟨false, none, p, false, false⟩ else none
 
 def Duty.Given (j : JudgedT) (d : Duty) (v : V) : Prop := ∀ p, d.given = some p → At j p v
 
 def Duty.Met (j : JudgedT) (d : Duty) (σ : Nat → V) : Prop :=
   ∀ n, (d.every = true ∨ n = 0) → d.Given j (σ n) →
-    (d.later = false ∧ At j d.goal (σ n)) ∨ (d.later = true ∧ ∃ m, n ≤ m ∧ At j d.goal (σ m))
+    (d.later = false ∧ At j d.goal (σ n) ∧ (d.persistent = true → ∀ m, n ≤ m → At j d.goal (σ m))) ∨
+    (d.later = true ∧ ∃ m, n ≤ m ∧ At j d.goal (σ m))
 
 /-- **The translation is right.** Who meets the duty of a part satisfies the part. -/
 theorem duty_sat {j : JudgedT} {p : Form Nat} {d σ} (h : dutyOf p = some d) (met : d.Met j σ) :
@@ -208,6 +211,10 @@ theorem duty_sat {j : JudgedT} {p : Form Nat} {d σ} (h : dutyOf p = some d) (me
     rcases met 0 (.inr rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨no, _⟩ | ⟨_, k, le, goal⟩
     · cases no
     · exact ⟨k, le, (at_run still.2).mp goal⟩
+  · intro given m le
+    rcases met 0 (.inr rfl) (by rintro _ ⟨⟩; exact (at_run still.1).mpr given) with ⟨_, _, all⟩ | ⟨no, _⟩
+    · exact (at_run still.2).mp (all rfl m le)
+    · cases no
   · intro m _
     rcases met m (.inl rfl) (by rintro _ ⟨⟩) with ⟨no, _⟩ | ⟨_, k, le, goal⟩
     · cases no
@@ -217,10 +224,10 @@ theorem duty_sat {j : JudgedT} {p : Form Nat} {d σ} (h : dutyOf p = some d) (me
     · cases no
     · exact ⟨k, le, (at_run still.2).mp goal⟩
   · intro m _
-    rcases met m (.inl rfl) (by rintro _ ⟨⟩) with ⟨_, goal⟩ | ⟨no, _⟩
+    rcases met m (.inl rfl) (by rintro _ ⟨⟩) with ⟨_, goal, _⟩ | ⟨no, _⟩
     · exact (at_run still).mp goal
     · cases no
-  · rcases met 0 (.inr rfl) (by rintro _ ⟨⟩) with ⟨_, goal⟩ | ⟨no, _⟩
+  · rcases met 0 (.inr rfl) (by rintro _ ⟨⟩) with ⟨_, goal, _⟩ | ⟨no, _⟩
     · exact (at_run still).mp goal
     · cases no
 
@@ -577,12 +584,6 @@ inductive Falls (c : Context) (h : Hint) (f : Fairness) (j : JudgedT) (goal : Fo
   | cons {k l ls} (t : Track Reason) (run : Done (fallTask c h f j goal r k l) t)
       (rest : Falls c h f j goal r (k + 1) ls) : Falls c h f j goal r k (l :: ls)
 
-inductive DutyCheck (c : Context) (h : Hint) (i : Nat) (f : Fairness) (j : JudgedT) (d : Duty) : Prop where
-  | now (later : d.later = false) (t : Track Opening) (entry : Done (entryTask c h i j d none) t)
-  | later (later : d.later = true) (r : Measure) (t : Track Opening) (u : Track Rest) (n : Track Reason)
-      (entry : Done (entryTask c h i j d (some r.region)) t) (rest : Done (restTask c h f j d.goal r) u)
-      (near : Done (nearTask c h j d.goal r) n) (falls : Falls c h f j d.goal r 0 f.clauses)
-
 /-- The duties of a property, one for each part. A part without one leaves the property without a proof. -/
 def dutiesOf (p : Form Nat) : Option (List Duty) := allSome dutyOf p.conjuncts
 
@@ -789,6 +790,16 @@ theorem entry_sound {d : Duty} {region t raw} (hint : hinted c h = true)
     cases ran.symm.trans ran'
     exact all v m
 
+inductive DutyCheck (c : Context) (h : Hint) (i : Nat) (f : Fairness) (j : JudgedT) (d : Duty) : Prop where
+  | now (once : d.persistent = false) (t : Track Opening) (entry : Done (entryTask c h i j d none) t)
+  | later (later : d.later = true) (r : Measure) (t : Track Opening) (u : Track Rest) (n : Track Reason)
+      (entry : Done (entryTask c h i j d (some r.region)) t) (rest : Done (restTask c h f j d.goal r) u)
+      (near : Done (nearTask c h j d.goal r) n) (falls : Falls c h f j d.goal r 0 f.clauses)
+  | kept (first : d.every = false) (now : d.later = false) (R : V → Prop)
+      (start : ∀ raw, Loads.initial c.base.prog i = .done raw false → ∀ v ∈ raw, d.Given j v → R v)
+      (stay : Steps c h → ∀ v, Inside c h v → R v → ∀ w ∈ c.base.edges v, R w)
+      (goal : ∀ v, R v → At j d.goal v)
+
 /-- **Soundness of the check.** The property holds of the model with the starts that `init` gives, in the sense of
 `TemporalContext.Holds`: no atom and no action faults, a fair behavior goes on from every reachable state, and every
 fair behavior satisfies the formula. -/
@@ -828,10 +839,24 @@ theorem holds_of {raw} {ts : Track (List Total)} (hint : hinted c h = true)
       subst zero
       exact mem_compact.mp behaves.1
     cases check with
-    | now later t entry =>
+    | now once t entry =>
       rcases entry_sound hint ran entry inv from_ given with goal | ⟨_, none_, _⟩
-      · exact .inl ⟨later, goal⟩
+      · by_cases later : d.later = true
+        · exact .inr ⟨later, n, Nat.le_refl _, goal⟩
+        · exact .inl ⟨by simpa using later, goal, fun h => by cases once.symm.trans h⟩
       · cases none_
+    | kept first now R start stay goal =>
+      have zero := begins.resolve_left (by simp [first])
+      subst n
+      have all : ∀ m, R (σ m) := by
+        intro m
+        induction m with
+        | zero => exact start raw ran _ (mem_compact.mp behaves.1) given
+        | succ m ih =>
+          rcases behaves.2 m with same | edge
+          · rw [same]; exact ih
+          · exact stay steps _ (reached _ (at_ m)) ih _ edge
+      exact .inl ⟨now, goal _ (all 0), fun _ m _ => goal _ (all m)⟩
     | later later r t u near entry rest near' falls =>
       refine .inr ⟨later, ?_⟩
       rcases entry_sound hint ran entry inv from_ given with goal | ⟨_, some_, region⟩

@@ -99,8 +99,16 @@ claim then names every one of them, in the order of the source. It cannot leave 
 (`claim_fixed`), and without the option the kernel refuses the proof, since the source does not pass for one without step properties.
 
 A stutter changes nothing, so it keeps the region and the rank, and fairness is what ends it. The forms with a rule are
-`eventually(q)`, `p ==> eventually(q)`, `always(eventually(q))`, `always(p ==> eventually(q))`, `leads_to(p, q)`, and `p` and
-`always(p)` without progress, where `p` and `q` have no temporal operator, and conjunctions of these.
+`eventually(q)`, `p ==> eventually(q)`, `always(eventually(q))`, `always(p ==> eventually(q))`, `leads_to(p, q)`, and
+`p`, `always(p)` and `p ==> always(q)` without progress, where `p` and `q` have no temporal operator, and conjunctions of these.
+
+The experimental checker can also discharge an eventuality at entry. In that case `immediate` in the proposal asks
+for a proof that the goal holds wherever the duty begins. No fallback region is allowed in this check.
+
+For `p ==> always(q)`, [ProgressGuard.lean](ProgressGuard.lean) checks a second invariant. Every start must either
+falsify `p` or enter that invariant. Every successor must stay in the invariant even if `p` no longer holds. Every
+state of the invariant must satisfy `q`. Stuttering preserves the invariant by equality. The proof still requires
+the original global safety, totality and fair continuation checks, including on starts where `p` is false.
 
 | Proved | States | Claim |
 | --- | --- | --- |

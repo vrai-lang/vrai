@@ -61,12 +61,20 @@ region, the rank and the helper are guessed. No other request changed.
 Every number is in `policy.py`, the same for each request, and `DIGEST` binds the files that decide.
 
 1. The declared invariants, as they are.
-2. The region is the whole invariant.
+2. Try an immediate proof first. Every start, or every triggering state for a recurring obligation, must
+   already be at the goal if its premise holds. Otherwise try ranks over the whole invariant.
 3. The rank is zero, then each quantity that the guards and updates suggest, then sums of two of them (`terms.py` has the rules). With the
    weight 16 the sum is an ordered pair: the second quantity may rise by up to 15 when the first one falls.
 4. For each rank, the helper is each clause of the fairness.
 
-No state is listed or sampled. `propose.py` says what each `blame` means.
+No state is listed or sampled by the rank search. `propose.py` says what each `blame` means.
+
+For a companion `p ==> always(q)`, [ProgressGuardHint.lean](../ProgressGuardHint.lean) looks for a separate
+invariant. It follows `init` symbolically, splits on `p`, and records possible values of each state component
+independently on the qualifying branches. It follows `next` on this product, widening each component until they
+stop changing. A finite component can gain values. An integer can keep a single constant or widen to the original
+domain. This forgets correlations and can lose a proof. Only a fresh check of the start, step and goal certificates
+can establish the result.
 
 ## With invariants from the proposer
 
@@ -112,6 +120,19 @@ proposer `9582f23a355bab72`):
 A [later run](https://github.com/vrai-lang/vrai/actions/runs/51791636185) (`023408983`, policy `82298557c6833c8a`, proposer `0938fe185646d687`) gave the same for all ten. Main's faster
 writer and a repair of the driver had changed both digests. No rule and no number changed.
 
+## Conditional properties beyond the search limit
+
+On `a3505ae60`, four large requests that combine eventualities with other temporal obligations stopped at the
+progress reader. In a separate safety probe, the automatic proposer (`38fe1f269bf1f7fd`) supplied an invariant
+for only `cf1s_folklore::four_procs`. The writer could check the action and the atoms but had no rule for the
+first conditional invariant.
+
+With the same safety proposer, `just proposed` now proves the full request in one guess (policy
+`a2d1cacf97aee0cd`). On the starts satisfying the first premise the second invariant preserves the allowed
+statuses. On the starts satisfying the other premise the eventuality holds immediately. This proof does not
+require a rank. Fair continuation and absence of faults are still checked. Spock agreed after visiting 2,057,174
+states. No property, invariant or proof was supplied by hand. This is development evidence only.
+
 ## Controls
 
 `controls.py` has two models that the policy must win, and breaks each in three places: no fairness, fairness only of an action that
@@ -129,8 +150,13 @@ attempt left says nothing about the next one. A duty that had its measure and fa
 ```
 just auto BUILD OUT LEAN DUMP WRITER [PATH.spock::model ...]
 just auto-controls BUILD OUT LEAN DUMP WRITER
-just proposed BUILD OUT LEAN DUMP WRITER
+just proposed BUILD OUT LEAN DUMP WRITER [PATH.spock::model ...]
 ```
+
+`just auto-controls` includes a dispatch label that disappears in transit. An intact parcel with the label at dispatch
+must stay intact, and the delivery itself needs weak fairness. Losing the guarantee after the label disappears, a
+wrong label at dispatch, or asking for damage that never comes must give fair counterexamples. Replaying the
+conditional goal on the whole invariant must fail in the kernel.
 
 `proposed.py` starts with controls of its own on `controls/short.spock`, whose declared invariants are not enough. It is open without the
 proposer and won with it. Without fairness it is not, and the kernel proves that the source has no claim. A proposal with a bound that a
