@@ -24,3 +24,5 @@ model bad_init { ..nested; hidden = [State::init]; }
 model not_called { ..nested; hidden = [State::unused]; }
 model duplicate { ..nested; hidden = [State::change, State::change]; }
 model predicate { ..nested; hidden = [State::clean]; }
+
+model combined { ..nested; inductive = [State::clean]; }

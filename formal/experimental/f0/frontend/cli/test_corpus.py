@@ -766,13 +766,12 @@ class Evidence(unittest.TestCase):
 
 
 class Shapes(unittest.TestCase):
-    """corpus.SHAPES is a copy of `Statement.shape` in Report.lean, as review_v11/index.json is. That one is held to the
-    binary, so this one is held to it."""
+    """Rust and Python use the same contract, checked against compiled Report.Statement.shape in CI."""
 
-    def test_the_parts_of_each_statement_are_those_of_the_review_index(self) -> None:
-        index = json.loads((HERE.parent / "review_v11/index.json").read_text())["statements"]
+    def test_the_parts_of_each_statement_match_the_contract(self) -> None:
+        contract = json.loads((HERE.parent / "review_v11/contract.json").read_text())["statements"]
         listed = {name: ([sorted(group) for group in row["parts"]["needs"]], sorted(row["parts"]["may"]))
-                  for name, row in index.items()}
+                  for name, row in contract.items()}
         # A claim about assumptions has no states and no parts, and `shaped` judges it apart.
         here = {name: ([sorted(group) for group in needs], sorted(may))
                 for name, (needs, may) in (corpus["SHAPES"] | {"AssumeStatementV11.Claim": ([], [])}).items()}

@@ -18,6 +18,12 @@ def hidden(exercise: Exercise) -> None:
     failed = exercise.run(source, "dirty", "refuted")
     assert failed["hidden"] == roles and failed["scope"]["omitted"] == [], failed
     assert failed["states"] == 2 and failed["failure"] == {"predicateFalse": {"slot": 0}}, failed
+    # Expanding the invariant list changes the graph. Its hidden steps still count,
+    # but only the inductive declaration has a wrapper on this route.
+    combined = exercise.run(source, "combined", "refuted", CONSENT)
+    assert combined["scope"]["omitted"] == [["hidden", 2]] and "hidden" not in combined, combined
+    assert combined["inductive"] == dict(position=4, names=["clean"]), combined
+    assert combined["states"] == 2 and combined["failure"] == {"predicateFalse": {"slot": 0}}, combined
     for model in ("bad_init", "bad_next", "not_called", "duplicate", "predicate"):
         refused = exercise.run(source, model, "unverified", CONSENT)
         assert refused["reason"].startswith("engine refused: "), refused

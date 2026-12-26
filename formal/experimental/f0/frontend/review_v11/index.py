@@ -1,16 +1,13 @@
-"""The one review index for #577: every statement that a v1.1 result can make, with what a reviewer needs for it.
+"""Generate the unsigned, inactive review index from a compiled CLI library.
 
-    python3 -B index.py                    index.json is that of this tree, as far as the sources say
-    python3 -B index.py BUILD              the same, and the gate in BUILD asks for what the index lists
-    python3 -B index.py BUILD --write      write index.json
+    python3 -B index.py BUILD
 
-BUILD is a library with the CLI in it, made by `cache_build.py build --layer cli`. Unsigned and inactive: the index gives
-no statement any standing, and no script here can sign. `cli/check.py` reads the digests, and gives no result by a
-statement whose sources are others than the ones listed here.
+Only a human can sign. The CLI reads committed statement pins directly, never this output.
 """
 import hashlib
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -21,6 +18,7 @@ FRONTEND = HERE.parent
 STATEMENTS = FRONTEND / "statement_v11"
 ROOT = HERE.parents[4]
 INDEX = HERE / "index.json"
+CONTRACT = HERE / "contract.json"
 PINS = "formal/experimental/f0/frontend/review/pins.json"
 CLOSED = ["whole", "slots", "slotsC"]
 TRACES = ["whole", "spans", "spansC"]
@@ -82,7 +80,7 @@ def digest(path: Path) -> str:
 def facts(build: Path) -> dict[str, dict[str, object]]:
     """What the gate in this build asks for, printed by the gate's own definitions."""
     lean = subprocess.check_output(["elan", "which", "lean"], cwd=ROOT / "formal/Surface", text=True).strip()
-    for name in ("Report", "Release"):
+    for name in ("Report", "SymReport", "Select", "Release"):
         if digest(build / f"src/{name}.lean") != digest(FRONTEND / f"cli/{name}.lean"):
             raise SystemExit(f"{build} was not built from the present {name}")
     with tempfile.TemporaryDirectory() as tmp:
@@ -119,21 +117,21 @@ def row(name: str, obligations: object, parts: object) -> dict[str, object]:
             "controls": controls, "limits": limits}
 
 
-def wrapper(module: str, file: str, controls: str, limits: str) -> dict[str, object]:
-    """A claim around a dispatched statement. Its sources have their own unsigned inventory."""
-    manifest = STATEMENTS / file
-    listed = json.loads(manifest.read_text())
-    if listed["statement"] != module or listed["status"] != "unsigned, inactive":
-        raise SystemExit(f"{file} is not the list of {module}")
+def omission() -> dict[str, object]:
+    """The claim around a statement's claim for a source whose test expectation is dropped unjudged. It is no statement
+    of the dispatch, so the gate's facts say nothing of it."""
+    listed, manifest = json.loads((STATEMENTS / "p1_omission.json").read_text()), STATEMENTS / "p1_omission.json"
+    if listed["statement"] != "OmissionStatementV11" or listed["status"] != "unsigned, inactive":
+        raise SystemExit("p1_omission.json is not the list of OmissionStatementV11")
     files = {path: entry["sha256"] for path, entry in listed["inputs"].items()}
     if drift := sorted(path for path, want in files.items() if digest(ROOT / path) != want):
-        raise SystemExit(f"{file} is stale: {drift}")
+        raise SystemExit(f"p1_omission.json is stale: {drift}")
     named = {Path(path).stem if "/Surface/Surface/" not in path else f"Surface/{Path(path).stem}": sha
              for path, sha in files.items() if listed["inputs"][path]["group"] != "P0"}
-    return {"claim": f"{module}.Claim", "file": f"statement_v11/{module}.lean",
-            "manifest": {"file": f"statement_v11/{file}", "sha256": digest(manifest)},
-            "sources": dict(sorted(named.items())),
-            "controls": [controls], "limits": limits}
+    return {"claim": "OmissionStatementV11.Claim", "file": "statement_v11/OmissionStatementV11.lean",
+            "manifest": {"file": "statement_v11/p1_omission.json", "sha256": digest(manifest)},
+            "sources": dict(sorted(named.items())), "controls": ["cli/exercise.py"],
+            "limits": "Only `expect = ok`, `deadlock` and `empty_init`. It says nothing of what a test run finds."}
 
 
 def index(found: dict[str, dict[str, object]]) -> dict[str, object]:
@@ -146,36 +144,34 @@ def index(found: dict[str, dict[str, object]]) -> dict[str, object]:
         "pins": {"file": PINS, "sha256": digest(ROOT / PINS)},
         "dispatch": {path: digest(FRONTEND / path) for path in DISPATCH}, "gate": GATE,
         "statements": {name: row(name, found["statements"][name], found["parts"][name]) for name in sorted(ROWS)},
-        "omission": wrapper("OmissionStatementV11", "p1_omission.json", "cli/exercise.py",
-                            "Only `expect = ok`, `deadlock` and `empty_init`. It says nothing of what a test run finds."),
-        "inductive": wrapper("InductiveStatementV11", "p1_inductive.json", "cli/exercises/inductive.py",
-                             "Checks state predicates. It does not say that the supplied list alone is inductive."),
-        "hidden": wrapper("HiddenStatementV11", "p1_hidden.json", "cli/exercises/hidden.py",
-                          "An ordinary check includes all hidden actions. No log is checked."),
+        "omission": omission(),
         "routes": found["routes"], "outcomes": found["outcomes"], "excluded": found["excluded"],
     }
 
 
+def check_contract(found: dict[str, dict[str, object]]) -> None:
+    names = found["statements"].keys()
+    if names != found["parts"].keys():
+        raise SystemExit("gate statements and result shapes differ")
+    expected = {"statements": {name: {"parts": found["parts"][name], "obligations": found["statements"][name]}
+                               for name in names}}
+    if json.loads(CONTRACT.read_text()) != expected:
+        raise SystemExit("contract.json differs from the compiled shapes or obligations")
+    checker = runpy.run_path(str(FRONTEND / "cli/check.py"))
+    if (checker["MANIFESTS"] != {name: row[1] for name, row in ROWS.items()}
+            or checker["OMISSION"] != ("OmissionStatementV11", "p1_omission.json")):
+        raise SystemExit("CLI statement pins differ from the review rows")
+
+
 def main() -> None:
-    args = sys.argv[1:]
-    if len(args) > 2 or args[1:] not in ([], ["--write"]) or args[:1] == ["--write"]:
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
         raise SystemExit(__doc__)
-    if args:
-        found = facts(Path(args[0]).resolve())
-    else:
-        # What only the gate can say is taken as it is listed.
-        old = json.loads(INDEX.read_text())
-        found = {"statements": {name: entry["obligations"] for name, entry in old["statements"].items()},
-                 "parts": {name: entry["parts"] for name, entry in old["statements"].items()},
-                 **{name: old[name] for name in ("routes", "outcomes", "excluded")}}
-    now = json.dumps(index(found), indent=1, sort_keys=True, ensure_ascii=False) + "\n"
-    if args[1:]:
-        INDEX.write_text(now)
-    if INDEX.read_text() != now:
-        old = json.loads(INDEX.read_text())
-        new = json.loads(now)
-        differ = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
-        raise SystemExit(f"index.json is not the index of this tree: {differ or 'format'}")
+    build = Path(sys.argv[1]).resolve(strict=True)
+    # Check every P1 closure against source, build copies, compiled modules and P0, including the omission wrapper.
+    subprocess.run([sys.executable, "-B", str(FRONTEND / "v11/p1.py"), str(build)], check=True)
+    found = facts(build)
+    check_contract(found)
+    INDEX.write_text(json.dumps(index(found), indent=1, sort_keys=True, ensure_ascii=False) + "\n")
     print(f"{len(ROWS)} statements, unsigned and inactive\n{digest(INDEX)}  {INDEX.name}")
 
 

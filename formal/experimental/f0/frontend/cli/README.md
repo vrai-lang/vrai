@@ -232,11 +232,19 @@ least one part from each list under "needs", any under "may", and no others:
 | `OrbitStatementV11.Claim` | `symmetry` | |
 | `RankingStatementV11.Claim` | `ranking` | |
 
-The table is `Statement.shape` in [Report.lean](Report.lean), which the proposal and the audit ask, and `Statement::shape` in the binary. The
-index has a copy of the first, and a test compares it with the second. Any other set of parts is refused, whatever the receipt names. The [review index](../review_v11/index.json) (#577) lists
-all thirteen with their imports, pins, obligations, exclusions and controls. It is unsigned and inactive, and `just index` in
-[review_v11](../review_v11/justfile) checks it. A result by a statement whose sources differ from the index is withheld. The refusals are
-`parts that no statement has together`, `stale receipt`, `no receipt`, `swapped statement`, `a statement without a review entry` and `stale review index`.
+The proposal and audit use `Statement.shape` in [Report.lean](Report.lean). Rust's `Statement::shape` and the Python corpus judge
+are tested against the [dispatch contract](../review_v11/contract.json). CI compares its shapes and obligations with
+[the compiled gate](../review_v11/Index.lean). The contract carries no file hashes.
+
+A receipt must match the request and name a known statement. The CLI walks that statement's imports and checks their paths,
+module groups and source hashes against its committed [manifest](../statement_v11/). An omitted expectation also requires
+the complete closure of `OmissionStatementV11`. Missing, incomplete or stale pins withhold the result even after a fresh build.
+`just receipt-test` exercises these refusals without Lean.
+
+For review, `just index BUILD` in [review_v11](../review_v11/justfile) checks all manifests against a compiled CLI library and
+generates an unsigned, inactive `index.json`. The [review workflow](../../../../../.github/workflows/review-index.yml)
+publishes the base and head indexes, their commit IDs and `review.diff` in the `unsigned-review-index` artifact.
+It includes routes, exclusions, controls and dispatch hashes. The separate human review packet for #577 stays unchanged.
 
 `f8`, `f16`, `f32` and `f64` have the meaning of IEEE 754 in [`V11Float`](../v11/TASKS_FLOAT.md), computed on whole numbers and with
 no machine float. `==` between two floats is that of the standard. Inside another value it compares bits, so `-0.0` and `0.0`
@@ -865,7 +873,7 @@ It checks the path, not the breadth. `just exercise` is the full attack.
   kernel rejects another clause, a loop that stutters or stops early, and a proof without a way, a station, an image or a
   graph. The binary withholds a stale digest, another clause, a behavior given as a step, and a failure given as a proof.
 * **One dispatch.** A model for each of the statements with a receipt here has the receipt that names it. An edited receipt, one of another request,
-  one that names another statement, no receipt, and a changed or missing entry of the review index withhold the result. So do properties or
+  one that names another statement, no receipt, and changed or missing statement pins withhold the result. So do properties or
   fair requests beside imports, handlers or generics, and a symmetry beside assumptions.
 * **Forged packets.** `verified-full` for a projected claim, and a claim put under the statement of another route, are refused by the
   audit and again by the binary.

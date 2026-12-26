@@ -629,7 +629,7 @@ impl Statement {
         }
     }
 
-    /// What a conclusion by it has. This is `Report.Statement.shape`, and the review index has a copy that a test
+    /// What a conclusion by it has. This is `Report.Statement.shape`, and the dispatch contract has a copy that a test
     /// compares. No two statements about states have a set of parts in common. A part that is not listed is refused:
     /// the statement does not prove what it says.
     fn shape(self) -> Shape {
@@ -728,8 +728,15 @@ impl Reply {
 
     /// Every part that this conclusion has. Both patterns are complete, so a new field has to be placed here.
     fn parts(&self) -> Vec<Part> {
-        let Attested { receipt: _, imports, symmetry, ranking, omissions: _, inductive: _, hidden: _ } =
-            &self.attested;
+        let Attested {
+            receipt: _,
+            imports,
+            symmetry,
+            ranking,
+            omissions: _,
+            inductive: _,
+            hidden: _,
+        } = &self.attested;
         let mut there = vec![
             (Part::Imports, imports.is_some()),
             (Part::Symmetry, symmetry.is_some()),
@@ -5131,11 +5138,11 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         }
     }
 
-    /// Lean writes its table to the review index, and this is the same one.
+    /// CI compares the same contract with the compiled Lean gate.
     #[test]
-    fn the_review_index_has_the_same_parts_for_every_statement() {
-        let index: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../formal/experimental/f0/frontend/review_v11/index.json"
+    fn the_contract_has_the_same_parts_for_every_statement() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../formal/experimental/f0/frontend/review_v11/contract.json"
         ))
         .unwrap();
         let named = |parts: &[Part]| -> Vec<&str> {
@@ -5159,7 +5166,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                 })
                 .collect()
         };
-        let listed = index["statements"].as_object().unwrap();
+        let listed = contract["statements"].as_object().unwrap();
         assert_eq!(listed.len(), Statement::ALL.len());
         for statement in Statement::ALL {
             let Shape { needs, may } = statement.shape();

@@ -15,7 +15,7 @@ review index (#577). The compiled writer of certificates landed before it (#695)
 
 `Report.statement` picks the statement from the source and the evidence. [Select](Select.lean) puts its name in the receipt, and
 [Release](Release.lean) picks it again, restates the claim and requires that the theorem is of that statement. Then
-[check.py](check.py) compares the receipt with the request and with [index.json](../review_v11/index.json), and `attests()` in
+[check.py](check.py) compares the receipt with the request and with the [statement pins](../statement_v11/), and `attests()` in
 `source_certificate.rs` works out from the parts of the result which statement it must be. The other checks there compare it with the model. None of the three believes another.
 
 Which parts a result by each statement needs and may have is a closed table, in Lean and in Rust ([README.md](README.md) shows it). No two statements
@@ -25,8 +25,8 @@ The order is: assumptions, symmetry, ranking, one reading of the fairness, impor
 requests, steps, states. The older statements keep their files, and each has its own `p1_*.json`.
 
 [index.py](../review_v11/index.py) makes the index from a build of the library: twelve statements, each with its file, P1 manifest, import
-closure, obligations, evidence, exclusions and controls, and the 33 pinned files. `just index BUILD` in `review_v11` compares it, and
-`--write` replaces it. A change of any source of a statement withholds its results until that is done.
+closure, obligations, evidence, exclusions and controls, and the 33 pinned files. Since this wave, the index has moved to a CI
+artifact. See the [current receipt checks](README.md) for the committed contract and source pins.
 
 ## The writer of symbolic certificates is compiled
 
