@@ -67,7 +67,7 @@ selection-engine spock:
 
 # Test oracle only. Never used for proof search or certification.
 comparison-build:
-    cd ../../../../../../spock && cargo +1.100.1 build --locked --release -p spock_engine --example branch_comparison
+    cd ../../../../../../spock && cargo +1.100.1 build ${JOBS:+--jobs "$JOBS"} --locked --release -p spock_engine --example branch_comparison
 
 comparison build out lean dump oracle:
     python3 -B compare.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(oracle)}}

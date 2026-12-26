@@ -474,13 +474,40 @@ def asked(family: Family, request: Request) -> None:
     print(f"safe     {label}, {method(ran)}, {how}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
 
+def assumption_controls(family: Family) -> None:
+    """Both tests pass at the source and marker sizes. Only one holds for a singleton."""
+    text = (HERE / "controls/plain.spock").read_text()
+    for name, condition in (("populatedDomain", "!{x for x: RM}.is_empty()"), ("needsTwo", "{x for x: RM}.len() >= 2")):
+        family.edited(name, text, [
+            ("struct State", f"fn enough() -> Bool {{ {condition} }}\n\nstruct State"),
+            ("    init =", "    assumptions = [enough];\n    init ="),
+        ])
+    family.proved("Populated", family.read("populatedDomain", "three", "RM"), ["populatedDomain.reads"])
+    witness = family.compile("Singleton", HEADER + """
+open Surface FamilyStatementV11
+def needsTwo : Graph := inputGraph% "needsTwo.json"
+example : (readC needsTwo "three").toOption.isSome = true := rfl
+example : fresh needsTwo "RM" [⟨"free", default⟩] = true := rfl
+example : readC (withAtoms needsTwo "three" "RM" [⟨"free", default⟩]) "three" =
+    .error (.stop (.assumptionFalse 0)) := rfl
+""")
+    need(witness.code == 0, witness.log[:2000])
+    family.refused("NeedsTwo", family.read("needsTwo", "three", "RM"), "(kernel) application type mismatch")
+
+
 def linker_controls(family: Family) -> None:
     """Check the boundary of the entry scope and both linkers on real source graphs."""
+    # Repeated constructor lookups used to exhaust Lean's default heartbeats during admission.
+    # Check the reader's conditional result, leaving safety as a hypothesis.
+    family.graph("voucher", Path("spock/specs/voucher_life_cycle.spock"))
+    text = family.read("voucher", "three_vouchers", "Voucher")
+    family.proved("VoucherRead", text + reduced("voucher", "three_vouchers", "Voucher", "false", "-"),
+                  [f"voucher.{p}" for p in READ])
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
     family.graph("aliased", ROOT / "spock/specs/braf.spock")
     text = (HERE / "controls/plain.spock").read_text()
     actions = "    init = State::init;\n    next = State::next;"
-    for name, spec in (("linked", "main"), ("shared", "three"), ("dependent", "main")):
+    for name, spec in (("linked", "main"), ("shared", "three"), ("dependent", "main"), ("refined", "main")):
         edits = [(actions, f"    spec = {spec};"), ("model three", f"spec {spec} {{\n{actions}\n}}\nmodel three")]
         if name == "linked":
             edits += [("type RM;", "type RM;\ntype Flag = | Off | On"), ("rm -> false", "rm -> Off == On")]
@@ -488,7 +515,12 @@ def linker_controls(family: Family) -> None:
             # The original loads. A fresh list without r1 leaves the model's binding unresolved.
             edits += [("type RM;", "type RM;\nconst LEADER: RM;"), ("rm -> false", "rm -> rm == LEADER"),
                       ("type RM = {r1, r2, r3};", "type RM = {r1, r2, r3};\n    const LEADER = r1;")]
+        if name == "refined":
+            # Loading a refinement matches the linker result again with a dependent failure branch.
+            edits += [("    fn known", "    fn identity(self) -> State { self }\n    fn known"),
+                      ("    deadlock", "    refines = [main via State::identity];\n    deadlock")]
         family.edited(name, text, edits)
+    family.proved("RefinedRead", family.read("refined", "three", "RM"), [f"refined.{p}" for p in READ])
     checks = family.compile("Free", HEADER + """
 open Surface FamilyStatementV11
 def linked : Graph := inputGraph% "linked.json"
@@ -566,6 +598,7 @@ def main() -> None:
             by += f", {found}"
         print(f"{'safe' if proof in METHODS else proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
+    assumption_controls(family)
     linker_controls(family)
     counted(family)
     for domain in ("RM=0..", "RM=3..", "RM", "N=0..16777216", "N=9..2"):

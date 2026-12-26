@@ -494,6 +494,18 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
     for ax in ← collectAxioms `Job.hidden do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
     audit ``HiddenStatementV11.claim [``HiddenStatementV11.listing, ``HiddenStatementV11.remaining] []
+  if packet.continuation.isSome then
+    let some (.thmInfo info) := (← getEnv).find? `Job.closedFairly | throwError "no fair continuation"
+    let expected := if around.isSome then ``OmissionStatementV11.Claim else statement.claim
+    unless info.type.getAppFn.constName? == some ``ContinuationStatementV11.Claim &&
+        info.type.getAppArgs.back?.bind (·.getAppFn.constName?) == some expected &&
+        info.value.getUsedConstants.contains (around.getD root) &&
+        info.value.getUsedConstants.contains `Job.continues do throwError "swapped continuation claim"
+    for ax in ← collectAxioms `Job.closedFairly do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
+    audit ``ContinuationStatementV11.claim
+      [``ContinuationStatementV11.read, ``ContinuationStatementV11.remaining] []
+    audit `Job.continues [``F0.V11.Fairness.answered_iff, ``F0.V11.goes_on_sound] []
   audit root (roots statement ++ [``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
     (match evidence with | .symbolic => closures | _ => [])
   IO.FS.writeFile "audited.json" actual
@@ -523,6 +535,14 @@ elab "rebind% " job:ident : command => do
           theorem $name:ident : HiddenStatementV11.Claim (inputGraph% "graph.json") modelName%
               hiddenRoles% sourceScope% scope% claim% :=
             HiddenStatementV11.claim kernel_rfl% kernel_rfl% $inner))
+      else if (← Report.continuation (← Report.claimed)).isSome then
+        let name := mkIdent `Job.closedFairly
+        let proof := mkIdent `Job.continues
+        let context := mkIdent `Job.continuing
+        Command.elabCommand (← `(command|
+          theorem $name:ident : ContinuationStatementV11.Claim (inputGraph% "graph.json") modelName%
+              fairInstances% sourceScope% scope% claim% :=
+            ContinuationStatementV11.claim (c := $context) kernel_rfl% kernel_rfl% $proof $inner))
   release job.getId (if inner.getId == job.getId then none else some inner.getId)
 
 end Release

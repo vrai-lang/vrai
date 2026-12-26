@@ -23,7 +23,7 @@ class Attestation(unittest.TestCase):
         shutil.copy(here.parent / "worker_limit.py", self.frontend)
         script = shutil.copy(here / "check.py", self.frontend / "cli")
         for manifest in ("p1.json", "p1_omission.json", "p1_inductive.json", "p1_hidden.json",
-                         "p1_progress.json"):
+                         "p1_progress.json", "p1_continuation.json"):
             shutil.copy(here.parent / "statement_v11" / manifest, self.statements)
         for source in check.SOURCES.values():
             target = root / source.resolve().relative_to(here.parents[4])
@@ -38,12 +38,14 @@ class Attestation(unittest.TestCase):
 
     def test_wrapper_and_non_dispatched_statement_cannot_be_receipts(self) -> None:
         for claim in ("OmissionStatementV11.Claim", "InductiveStatementV11.Claim", "HiddenStatementV11.Claim",
+                      "ContinuationStatementV11.Claim",
                       "LanguageStatementV11.Claim", "SourceStatementV11.ImportClaim"):
             with self.subTest(claim=claim), self.assertRaisesRegex(self.refusal, "without a review entry"):
                 self.attested(dict(self.receipt, statement=claim), self.inputs)
 
     def test_each_state_wrapper_requires_its_own_pins(self) -> None:
-        for field, module in (("inductive", "InductiveStatementV11"), ("hidden", "HiddenStatementV11")):
+        for field, module in (("inductive", "InductiveStatementV11"), ("hidden", "HiddenStatementV11"),
+                              ("continuation", "ContinuationStatementV11")):
             with self.subTest(field=field):
                 inputs = self.inputs | {"original.json": b"{}", "graph.json": b"{}"}
                 wrapper = {field: dict(position=2, names=["check"])}

@@ -1135,40 +1135,45 @@ theorem someIs_total {u} : ∀ {xs}, someIs c u xs ≠ .fault
 theorem toSet_same {xs} (h : Ascending xs) : toSet xs = xs :=
   ascending_ext (toSet_ascending _) h fun _ => mem_toSet
 
+theorem Agrees.decided {α} {s : Sx α} {a : α} (h : Agrees id (.ok a) s) :
+    s = .ok a ∨ ∃ w, s = .need w := by
+  cases s with
+  | need w => exact .inr ⟨w, rfl⟩
+  | fault => cases h
+  | ok b => exact .inl (congrArg Sx.ok (Res.ok.inj h).symm)
+
+theorem intOrder_agrees {s t} (sat : c.Sat ρ) :
+    Agrees id (.ok (V.cmp (s.inst ρ) (t.inst ρ))) (intOrder c s t) := by
+  unfold intOrder
+  split
+  · rename_i x y hx hy
+    have lt := lt_agrees (a := x) (b := y) sat
+    have le := le_agrees (a := x) (b := y) sat
+    have compare : V.cmp (s.inst ρ) (t.inst ρ) = icmp (x.eval ρ) (y.eval ρ) := by
+      rw [form_sound sat hx, form_sound sat hy]; rfl
+    rcases lt.decided with h | ⟨_, h⟩ <;> rw [h] <;> try trivial
+    simp only [compare, Sx.bind, ilt]
+    cases cmp : icmp (x.eval ρ) (y.eval ρ)
+    · rfl
+    all_goals
+      rcases le.decided with k | ⟨_, k⟩ <;> rw [k] <;> try trivial
+      simp only [ile, cmp]
+      rfl
+  · exact undecided_agrees
+
 theorem sInsert_agrees {s} (sat : c.Sat ρ) : ∀ {ts},
     Agrees (insts ρ) (.ok (insert (s.inst ρ) (insts ρ ts))) (sInsert c s ts)
   | [] => rfl
   | t :: ts => by
     unfold sInsert
-    split
-    · rename_i x y hx hy
-      have lt := lt_agrees (a := x) (b := y) sat
-      cases h : c.lt x y with
-      | need => trivial
-      | fault => rw [h] at lt; cases lt
-      | ok b =>
-        rw [h] at lt
-        have hb : ilt (x.eval ρ) (y.eval ρ) = b := Res.ok.inj lt
-        have compare : V.cmp (s.inst ρ) (t.inst ρ) = icmp (x.eval ρ) (y.eval ρ) := by
-          rw [form_sound sat hx, form_sound sat hy]; rfl
-        have rest : Agrees (insts ρ) (.ok (t.inst ρ :: insert (s.inst ρ) (insts ρ ts)))
-            ((sInsert c s ts).bind fun vs => .ok (t :: vs)) :=
-          Agrees.bind (k := fun vs => .ok (t.inst ρ :: vs))
-            (sInsert_agrees (s := s) (ts := ts) sat) fun _ => rfl
-        simp only [insts, insert, compare, Sx.bind, ← hb]
-        cases cmp : icmp (x.eval ρ) (y.eval ρ) <;> simp only [ilt, cmp]
-        · rfl
-        all_goals
-          have le := le_agrees (a := x) (b := y) sat
-          cases k : c.le x y with
-          | need => trivial
-          | fault => rw [k] at le; cases le
-          | ok d =>
-            rw [k] at le
-            have hd : ile (x.eval ρ) (y.eval ρ) = d := Res.ok.inj le
-            simp only [← hd, ile, cmp]
-            first | rfl | exact rest
-    · exact undecided_agrees
+    have ok := intOrder_agrees (s := s) (t := t) sat
+    rcases ok.decided with h | ⟨_, h⟩ <;> rw [h] <;> try trivial
+    simp only [insts, insert, Sx.bind]
+    cases V.cmp (s.inst ρ) (t.inst ρ) with
+    | lt | eq => rfl
+    | gt =>
+      exact Agrees.bind (k := fun vs => .ok (t.inst ρ :: vs))
+        (sInsert_agrees (s := s) (ts := ts) sat) fun _ => rfl
 
 theorem ordered_agrees (sat : c.Sat ρ) : ∀ {ss},
     Agrees (insts ρ) (.ok (toSet (insts ρ ss))) (sOrdered c ss)
@@ -1230,22 +1235,30 @@ theorem entry_sound {s k v} (sat : c.Sat ρ) (h : entry c s = some (k, v)) :
     simp only [insts, known_sound sat k]
   · cases h
 
+theorem keyOrder_agrees {k u} (sat : c.Sat ρ) :
+    Agrees id (.ok (V.cmp (k.inst ρ) (u.inst ρ))) (keyOrder c k u) := by
+  unfold keyOrder
+  split
+  · rename_i hk hu
+    rw [known_sound sat hk, known_sound sat hu]
+    rfl
+  · split
+    · exact undecided_agrees
+    · exact intOrder_agrees sat
+
 theorem find_agrees {k} (sat : c.Sat ρ) : ∀ {ss},
-    Agrees (Option.map (Sv.inst ρ)) (.ok (find k (insts ρ ss))) (sFind c k ss)
+    Agrees (Option.map (Sv.inst ρ)) (.ok (find (k.inst ρ) (insts ρ ss))) (sFind c k ss)
   | [] => rfl
   | s :: ss => by
     unfold sFind
     split
-    · rename_i e
-      obtain ⟨t, e⟩ := entry_sound sat e
-      simp only [insts, e, find]
-      split
-      · rename_i h; rw [h]; rfl
-      · rename_i h
-        have := find_agrees (k := k) sat (ss := ss)
-        split
-        · rename_i h'; exact absurd h' h
-        · exact this
+    · rename_i t u v e
+      have ok := keyOrder_agrees (k := k) (u := u) sat
+      rcases ok.decided with h | ⟨_, h⟩ <;> rw [h] <;> try trivial
+      simp only [insts, fields_sound sat e, find, Sx.bind]
+      cases cmp : V.cmp (k.inst ρ) (u.inst ρ) with
+      | eq => rfl
+      | lt | gt => exact find_agrees sat (ss := ss)
     · exact undecided_agrees
 
 theorem get_agrees {ss} (sat : c.Sat ρ) :
@@ -1253,8 +1266,8 @@ theorem get_agrees {ss} (sat : c.Sat ρ) :
   unfold sGet
   split
   · split
-    · rename_i ha hk
-      simp only [insts, elems_sound sat ha, known_sound sat hk, apply, opListWith]
+    · rename_i ha
+      simp only [insts, elems_sound sat ha, apply, opListWith]
       refine Agrees.bind (r := .ok (find _ _)) (k := orFault) (find_agrees sat) fun a => ?_
       cases a <;> exact rfl
     · exact gen_agrees sat
@@ -1265,28 +1278,29 @@ theorem hasKey_agrees {ss} (sat : c.Sat ρ) :
   unfold sHasKey
   split
   · split
-    · rename_i ha hk
-      simp only [insts, elems_sound sat ha, known_sound sat hk, apply, opListWith]
+    · rename_i ha
+      simp only [insts, elems_sound sat ha, apply, opListWith]
       refine (find_agrees sat).map (k := fun r => V.bool r.isSome) fun a => ?_
       cases a <;> rfl
     · exact gen_agrees sat
   · exact gen_agrees sat
 
 theorem putIn_agrees {k v} (sat : c.Sat ρ) : ∀ {ss},
-    Agrees (insts ρ) (.ok (put k (v.inst ρ) (insts ρ ss))) (sPutIn c k v ss)
+    Agrees (insts ρ) (.ok (put (k.inst ρ) (v.inst ρ) (insts ρ ss))) (sPutIn c k v ss)
   | [] => rfl
   | s :: ss => by
     unfold sPutIn
     split
-    · rename_i e
-      obtain ⟨t, e⟩ := entry_sound sat e
-      simp only [insts, e, put]
-      cases V.cmp k _ with
-      | lt => simp only [Agrees, insts, e]; rfl
-      | eq => exact rfl
+    · rename_i t u v e
+      have ok := keyOrder_agrees (k := k) (u := u) sat
+      rcases ok.decided with h | ⟨_, h⟩ <;> rw [h] <;> try trivial
+      simp only [insts, fields_sound sat e, put, Sx.bind]
+      cases cmp : V.cmp (k.inst ρ) (u.inst ρ) with
+      | lt => simp only [Agrees, insts, fields_sound sat e]; rfl
+      | eq => rw [cmp_eq.mp cmp]; rfl
       | gt =>
         exact Agrees.bind (r := .ok _) (k := fun ys => .ok (_ :: ys)) (putIn_agrees sat (ss := ss))
-          fun a => by simp only [Agrees, insts, e]
+          fun a => by simp only [Agrees, insts, fields_sound sat e]
     · exact undecided_agrees
 
 theorem put_agrees {ss} (sat : c.Sat ρ) :
@@ -1294,8 +1308,8 @@ theorem put_agrees {ss} (sat : c.Sat ρ) :
   unfold sPut
   split
   · split
-    · rename_i ha hk
-      simp only [insts, elems_sound sat ha, known_sound sat hk, apply, opPut]
+    · rename_i ha
+      simp only [insts, elems_sound sat ha, apply, opPut]
       exact (putIn_agrees sat).map (k := V.list) fun _ => rfl
     · exact gen_agrees sat
   · exact gen_agrees sat
@@ -1412,13 +1426,6 @@ theorem cut_agrees (sat : c.Sat ρ) {a : Atom} : ∀ {n lo : Nat},
       | false =>
         have : ¬ a.eval ρ ≤ lo := fun he => by rw [ile_iff.mpr he] at hb; cases hb
         exact cut_agrees sat (a := a) (lo := lo + 1) (n := n) (by omega) (by omega)
-
-theorem Agrees.decided {α} {s : Sx α} {a : α} (h : Agrees id (.ok a) s) :
-    s = .ok a ∨ ∃ w, s = .need w := by
-  cases s with
-  | need w => exact .inr ⟨w, rfl⟩
-  | fault => cases h
-  | ok b => exact .inl (congrArg Sx.ok (Res.ok.inj h).symm)
 
 theorem slice_agrees {ss} (sat : c.Sat ρ) :
     Agrees (Sv.inst ρ) (apply .slice (insts ρ ss)) (sSlice c ss) := by
@@ -1541,7 +1548,7 @@ theorem build_agrees (sat : c.Sat ρ) : ∀ {ss}, Agrees (insts ρ) (buildMap (i
       refine (build_agrees sat (ss := ss)).bind fun m => ?_
       refine Agrees.bind (r := .ok (find k (insts ρ m))) (k := fun r => match r with
         | some _ => .fault
-        | none => .ok (put k (v.inst ρ) (insts ρ m))) (find_agrees sat) fun a => ?_
+        | none => .ok (put k (v.inst ρ) (insts ρ m))) (find_agrees (k := .val k) sat) fun a => ?_
       cases a with
       | some => exact rfl
       | none => exact putIn_agrees sat
