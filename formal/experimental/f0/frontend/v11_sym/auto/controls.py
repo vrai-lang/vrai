@@ -31,12 +31,14 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "courier::four": ("safe", "full"), "committee::six": ("safe", "full"), "replica::five": ("safe", "full"),
         "replica::told": ("safe", "full"),
         "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-"),
+        "roster::independent": ("safe", "full"), "roster::conflict": ("violation", "-"),
         "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
         "gauge::five": ("safe", "full"), "sensor::calibrate": ("safe", "full"),
         "porters::three": ("safe", "full"), "parcel::three": ("safe", "full"),
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
         "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
+        "badges::staffed": ("safe", "full"), "badges::closing": ("open", "-"), "badges::revoked": ("violation", "-"),
         "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
         "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"), "docks::shifts": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
@@ -141,6 +143,47 @@ def invariance(b: Bench) -> None:
          "an unsorted queue gives the same region comparisons after renaming")
 
 
+def inductive(b: Bench) -> None:
+    """A sufficient inductive predicate can prove the assertion without assuming the assertion at each step."""
+    text = source("tanks").replace("impl State {", """impl State {
+    fn space(self) -> Bool { self.left < CAP || self.right == 0 }
+    fn fits(self) -> Bool { self.left + self.right <= CAP }
+    fn empty(self) -> Bool { self.left == 0 && self.right == 0 }""")
+    text = text.replace("model ninety {", """model ninety {
+    invariants = [State::space];
+    inductive = [State::fits];""")
+    r = attempt(b.request("fits", {"tanks": text}, "ninety"), b.paths, "fits")
+    need(r["outcome"] == "safe" and "inductive" in r["scope"] and r["origins"] == "predicate of the source 1",
+         f"the total alone proves space: {r['outcome']}, {r.get('scope')}, {r.get('origins')}, {r['detail'][:80]}")
+    alt = renamed(text, {"fits": "holds", "space": "available", "ninety": "large"})
+    other = b.proposed("within", b.request("within", {"water": alt}, "large"))
+    need(other == json.loads((b.paths["out"] / "fits" / "strategy.json").read_text()),
+         "the induction argument is the same after renaming its predicate")
+    wrong = text.replace("inductive = [State::fits]", "inductive = [State::empty]")
+    r = attempt(b.request("false_induction", {"tanks": wrong}, "ninety"), b.paths, "false_induction")
+    need(r["outcome"] == "safe" and "inductive" in r["scope"] and "declared" in r["origins"],
+         f"a false inductive predicate leaves the ordinary proof available: {r['outcome']}, {r.get('origins')}")
+    filtered = text.replace("impl State {", """impl State {
+    fn shrinks(self, next: State) -> Bool { next.left + next.right <= self.left + self.right }""")
+    filtered = filtered.replace("model ninety {", """model ninety {
+    constraints = [State::space];
+    step_constraints = [State::shrinks];""")
+    b.proposed("filtered", b.request("filtered", {"water": filtered}, "ninety"))
+    request = json.loads((b.paths["out"] / "filtered" / "request_ninety" / "request.json").read_text())
+    need(request["limits"] == ["State::space"], f"only state constraints can be induction predicates: {request['limits']}")
+
+
+def forwarded(b: Bench) -> None:
+    """The lease proof needs the stage of each client, even when a second module declares the stages."""
+    local = source("lease")
+    stage = next(line for line in local.splitlines() if line.startswith("type Stage ="))
+    files = {"desk": local.replace(stage, "use protocol as api;\ntype Stage = api::Stage;"),
+             "protocol": "use states as detail;\ntype Stage = detail::Stage;", "states": stage}
+    r = attempt(b.request("through_aliases", files, "six"), b.paths, "forwarded")
+    need((r["outcome"], r.get("scope")) == ("safe", "full"),
+         f"lease through two module aliases: {r['outcome']} {r['kind']} {r['detail']}")
+
+
 def keyed(b: Bench) -> None:
     """A policy that knows a name is caught by the control above."""
     honest = propose.splits
@@ -159,6 +202,21 @@ def keyed(b: Bench) -> None:
 
 def numbers(b: Bench) -> None:
     """A number has its values listed only where a proof needs that, and the receipt says what fails without."""
+    text = source("thermostat")
+    r = attempt(b.request("stations", {"thermostat": text}, "display"), b.paths, "stations")
+    need((r["outcome"], r.get("scope")) == ("safe", "full"), f"all temperature differences fit: {r['outcome']} {r['detail'][:120]}")
+    plan = json.loads((b.paths["out"] / "stations/strategy.json").read_text())
+    # Two comparisons per update and one per station on shutdown.
+    step = plan["cases"]["step"]
+    need(step["compared"] <= 3 * 6 and not step["values"], f"compare the six stations independently: {step}")
+    smaller = text.replace("<= 60", "<= (if self.online { 60 } else { 59 })")
+    r = attempt(b.request("shutdown", {"thermostat": smaller}, "display"), b.paths, "shutdown")
+    outside = r["outcome"] == "open" and "outside the constraints" in r.get("last_failed", "")
+    need(outside or r["outcome"] == "violation", f"shutdown still owes the display assertion: {r['outcome']} {r.get('last_failed')}")
+    visible = smaller.replace("constraints = [State::working];", "")
+    r = attempt(b.request("visible", {"thermostat": visible}, "display"), b.paths, "visible")
+    need(r["outcome"] == "violation", f"the same fault on an admitted step has a replayed run: {r['outcome']}")
+
     honest, request = propose.splits, b.request("gauge", {"gauge": source("gauge")}, "five")
 
     def treated(at: str, ways: Callable[[list[dict[str, int]]], list[dict[str, int]]]) -> dict[str, Any]:
@@ -177,6 +235,20 @@ def numbers(b: Bench) -> None:
     need((r["outcome"], r["kind"]) == ("open", "no-witness"), f"with no number listed the model stays open: {r['outcome']} {r['kind']}")
     ways = json.loads((b.paths["out"] / "in_order/strategy.json").read_text())["trail"]
     need(["declared", 1, "closed"] in ways, "the edition alone is listed before all numbers are")
+
+    # An arithmetic contradiction pairs weights with facts in order. Only the unused suffix can go.
+    def weights(term: Any) -> list[list[int]]:
+        match term:
+            case [0 | 1, [3, list() as ws], []]:  # Cert.move or Case.move with Move.absurd
+                return [ws]
+            case list():
+                return [ws for child in term for ws in weights(child)]
+        return []
+
+    cert = json.loads((b.paths["out"] / "in_order/request_five/discovery.json").read_text())
+    rows = weights(cert["step"])
+    need(any(row and row[0] and row[-1] and 0 in row[1:-1] for row in rows), "the proof skips a fact between two used facts")
+    need(all(not row or row[-1] for row in rows), f"no trailing zero weights in the step proof: {rows}")
 
     meter = source("sensor")
     plan = b.proposed("meter", b.request("meter", {"sensor": meter}, "calibrate"))
@@ -214,6 +286,93 @@ def needless(b: Bench) -> None:
                 mock.patch.object(Auto, "awake", lambda auto: auto.at(auto.frame)):
             clauses, verdict = judged("all_kept")
         need(len(clauses) > 1 and verdict == "enumerated", f"with all {len(clauses)} clauses it is not: {verdict}")
+
+
+def wide(b: Bench) -> None:
+    """A finite sample proposes values, and every successor must still fit."""
+    text = source("parcel_tag")
+    request = b.request("tags", {"tags": text}, "stamped")
+    result = attempt(request, b.paths, "both")
+    need((result["outcome"], result.get("scope")) == ("safe", "full"),
+         f"option and set of integers: {result['kind']} {result['detail']}")
+
+    # A start shows only None and a single set member. The first step can introduce both a
+    # new tag and a new member. Neither missing value may be assumed away.
+    partial = b.request("partial", {"tags": text.replace("seen: {}", "seen: {-2}")}, "stamped")
+    short = replace(propose.POLICY, states=1, broad=1, walks=0)
+    missed = attempt(partial, b.paths, "missed", policy=short)
+    need(missed["sample"] == 1 and missed["outcome"] == "open" and missed["first_failed"] != "-",
+         f"successor outside the sample: {missed['outcome']} {missed['detail']}")
+
+    over = attempt(request, b.paths, "limit", policy=replace(propose.POLICY, most=2, few=2))
+    need(over["kind"] == "unsupported" and "more than 2 observed values" in over["detail"],
+         f"the third tag exceeds the same cap: {over['detail']}")
+
+    # The two fields share their type, but each takes just two values.
+    separate = text.replace("tag: Option<Int>,", "tag: Option<Int>, last: Option<Int>,")
+    separate = separate.replace("tag: None,", "tag: None, last: None,").replace(
+        "tag: Some(i),", "tag: Some(17), last: Some(-2),").replace("self.seen | {i}", "self.seen | {17, i}")
+    fields = b.request("fields", {"fields": separate}, "stamped")
+    result = attempt(fields, b.paths, "distinct", policy=replace(propose.POLICY, most=2, few=2))
+    need(result["outcome"] == "safe", f"two independent tag domains: {result['kind']} {result['detail']}")
+
+
+def growing(b: Bench) -> None:
+    """The sample may suggest keys or prefixes but cannot exclude a later insertion."""
+    for file, model, size in (("registry", "reserved", 2), ("append", "ordered", 10)):
+        request = b.request(file, {file: source(file)}, model)
+        complete = attempt(request, b.paths, f"{file}_full")
+        need((complete["outcome"], complete.get("scope")) == ("safe", "full"),
+             f"{file}: {complete['outcome']} {complete['detail']}")
+        partial = replace(propose.POLICY, states=size, broad=size, walks=0)
+        missed = attempt(request, b.paths, f"{file}_short", policy=partial)
+        need(missed["sample"] == size and missed["outcome"] == "open" and missed["first_failed"] != "-",
+             f"{file}: successor beyond the sample: {missed['outcome']} {missed['detail']}")
+
+    cleared = b.request("cleared", {"registry": source("registry")}, "cleared")
+    result = attempt(cleared, b.paths, "reset")
+    need((result["outcome"], result.get("scope")) == ("safe", "full"),
+         f"removing an initial key: {result['outcome']} {result['detail']}")
+
+
+def ratios(b: Bench) -> None:
+    """Prove a relation through the step, and replay a change that breaks the bound."""
+    text = source("meters")
+    request = b.request("meters", {"meters": text}, "below")
+    result = attempt(request, b.paths, "scaled")
+    need((result["outcome"], result.get("scope")) == ("safe", "full"),
+         f"proportional meters: {result['outcome']} {result['detail']}")
+    drift = text.replace("right + 1.5", "right + 2.0")
+    changed = attempt(b.request("drift", {"drift": drift}, "below"), b.paths, "different")
+    need(changed["outcome"] == "violation", f"faster meter: {changed['outcome']} {changed['detail']}")
+
+    pulses = source("dose")
+    dose = b.request("dose", {"dose": pulses}, "pump")
+    pump = attempt(dose, b.paths, "pulses")
+    need((pump["outcome"], pump.get("scope")) == ("safe", "full"),
+         f"variable amount per pulse: {pump['outcome']} {pump['detail']}")
+    uniform = pulses.replace("{2, 5}", "{2}").replace("self.total <= 3.0", "self.pulses != 3 || self.total == 1.2")
+    fixed = attempt(b.request("fixed", {"fixed": uniform}, "pump"), b.paths, "uniform")
+    need((fixed["outcome"], fixed.get("scope")) == ("safe", "full"),
+         f"constant amount per pulse: {fixed['outcome']} {fixed['detail']}")
+
+
+def division(b: Bench) -> None:
+    """A step with a remainder preserves its range but can escape a smaller one."""
+    request = b.request("remainder", {"wheel": source("wheel")}, "rotate")
+    auto = Auto(request, b.paths)
+    done = auto.probe("relative", "graph.json", request.model, "graph.json", request.model, "-")
+    answers = [json.loads(line) for line in done.said.splitlines() if line.startswith("{")]
+    need(done.code == 0 and [a["status"] for a in answers] == ["preserved", "lost"],
+         f"reason about the remainder in both directions: {done.said.strip()}")
+
+
+def floating(b: Bench) -> None:
+    """Replay a proof whose predicates and updates contain IEEE operations and a cast."""
+    request = b.request("gain", {"gain": source("gain")}, "amplify")
+    result = attempt(request, b.paths, "replay")
+    need((result["outcome"], result.get("scope")) == ("safe", "full"),
+         f"floating point certificate: {result['kind']} {result['detail']}")
 
 
 def withheld(b: Bench) -> None:
@@ -374,6 +533,21 @@ def spent(b: Bench) -> None:
     need((r["outcome"], r["kind"]) == ("open", "budget"), f"a replay without time left: {r['outcome']}, {r['detail']}")
 
 
+def panels(b: Bench) -> None:
+    """Each bank fits in one piece. Testing a lamp before choosing a bank duplicates the other bank's proof."""
+    text = source("panels")
+    for model in ("display", "meter"):
+        r = attempt(b.request(model, {"panels": text}, model), b.paths, model)
+        need((r["outcome"], r.get("scope")) == ("safe", "full"), f"{model} fits: {r['outcome']} {r['detail'][:120]}")
+        cert = json.loads((b.paths["out"] / model / f"request_{model}" / "discovery.json").read_text())
+        pieces = sum(len(parts) for _, (_, parts) in cert["stepParts"])
+        need(pieces <= 2, f"{model} needs at most one step piece per bank, got {pieces}")
+
+    smaller = text.replace("self.lit() <= 7", "self.lit() <= 6")
+    r = attempt(b.request("short", {"panels": smaller}, "display"), b.paths, "short")
+    need(r["outcome"] == "violation", f"the full bank overflows the smaller display: {r['outcome']}")
+
+
 def ranking(b: Bench) -> None:
     """A ranking alone needs only the safety certificate already found in discovery."""
     r = attempt(b.request("one", {"kiln": source("kiln")}, "tall"), b.paths, "one", prove_it=False)
@@ -435,8 +609,9 @@ def dealt(b: Bench) -> None:
     need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
-                                                                  kernel, partial, environment, spent, ranking, unaudited, dealt, buffers, settles)}
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, growing, ratios,
+                                                                  division, floating, broken, forged,
+                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, settles)}
 
 
 def main() -> None:

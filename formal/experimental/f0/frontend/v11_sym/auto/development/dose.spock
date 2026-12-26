@@ -1,0 +1,25 @@
+// Each pulse dispenses one of two amounts. The counter bounds the total.
+struct State {
+    total: Rational,
+    pulses: Int,
+}
+
+impl State {
+    action init() -> State { State { total: 0.0, pulses: 0 } }
+
+    action next(self) -> State {
+        require self.pulses < 3;
+        any n in {2, 5} {
+            State { total: self.total + Rational::new(n, 5), pulses: self.pulses + 1 }
+        }
+    }
+
+    fn bounded(self) -> Bool { self.total <= 3.0 }
+}
+
+model pump {
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounded];
+    deadlock = false;
+}

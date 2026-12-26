@@ -125,9 +125,10 @@ literal, the left side of `==` or `in`, and anything under a local that hides th
 constructor. `controls/nested.spock` and its edits in `controls.py` hold these
 cases.
 
-Of the 13 models that this linker, step constraints and `Rational` were meant to
-bring in, two still do not load: `ewd998_chan::trace` sets `log`, and the
-`properties` of `internal_memory::live` have a form that is not read.
+Two models also need the v1.1 admission rules. `ewd998_chan::trace` gives a
+log decoder for trace checking. `internal_memory::live` asks for fairness in
+its property list. Admission preserves both property positions even when the
+temporal reader leaves them open.
 
 One decision gives the program and the refinement targets, so both come from the
 same linker. `just links` runs the two linkers on the corpus. On the 156 models
@@ -229,8 +230,8 @@ refused.
 v1.0 validates the shape of a setting even when no claim covers it. v1.1 does
 not read these at all, and lists each in the scope:
 
-- `fairness` and `rankings`, which only liveness uses, and `hidden`, which only
-  trace checking uses;
+- `fairness` and `rankings`, which only liveness uses, and `hidden` and the
+  path in `log`, which only trace checking uses;
 - an empty list for any setting that the scope excludes, as in
   `step_properties = []`.
 

@@ -1,0 +1,19 @@
+// These cases exercise selection. The same model name also appears with
+// a different question in the recovery examples.
+struct State { pending: Bool }
+
+impl State {
+    action start() -> State { State { pending: true } }
+    action wait(self) -> State { self }
+    fn pending_now(self) -> Bool { self.pending }
+    fn can_stay() -> Temporal { potentially_always(State::pending_now) }
+    fn stays() -> Temporal { always(State::pending_now) }
+}
+
+model no_rollback {
+    init = State::start;
+    next = State::wait;
+    properties = [State::can_stay];
+    deadlock = false;
+}
+model mixed { ..no_rollback; properties = [State::can_stay, State::stays]; }

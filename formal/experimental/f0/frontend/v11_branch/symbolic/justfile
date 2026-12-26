@@ -1,0 +1,73 @@
+# Experimental. Use the shared v11_sym build. Output goes into a fresh directory.
+prove build out lean dump entry model:
+    python3 -B run.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+controls build out lean dump spock: (proofs build out lean dump) (engine spock)
+
+proofs build out lean dump:
+    python3 -B controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+engine spock:
+    python3 -B controls.py engine {{quote(spock)}}
+
+progress build out lean dump entry model:
+    python3 -B progress.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+progress-proofs build out lean dump:
+    python3 -B progress_controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+progress-engine spock:
+    python3 -B progress_controls.py engine {{quote(spock)}}
+
+choices build out lean dump entry model:
+    python3 -B choices.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+choice-proofs build out lean dump:
+    python3 -B choice_controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+choice-engine spock:
+    python3 -B choice_controls.py engine {{quote(spock)}}
+
+exclusion build out lean dump entry model:
+    python3 -B exclusion.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+exclusion-proofs build out lean dump:
+    python3 -B exclusion_controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+exclusion-engine spock:
+    python3 -B exclusion_controls.py engine {{quote(spock)}}
+
+boundary build out lean dump entry model:
+    python3 -B boundary.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+boundary-proofs build out lean dump:
+    python3 -B boundary_controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+boundary-engine spock:
+    python3 -B boundary_controls.py engine {{quote(spock)}}
+
+orders build out lean dump entry model:
+    python3 -B orders.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+orders-proofs build out lean dump:
+    python3 -B orders_controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+orders-engine spock:
+    python3 -B orders_controls.py engine {{quote(spock)}}
+
+# Experimental. All branching routes take the same unmodified request.
+automatic build out lean dump entry model:
+    python3 -B automatic.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+selection-proofs build out lean dump:
+    python3 -B selection_controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+selection-engine spock:
+    python3 -B selection_controls.py engine {{quote(spock)}}
+
+# Test oracle only. Never used for proof search or certification.
+comparison-build:
+    cd ../../../../../../spock && cargo +1.100.1 build --locked --release -p spock_engine --example branch_comparison
+
+comparison build out lean dump oracle:
+    python3 -B compare.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(oracle)}}

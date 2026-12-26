@@ -16,6 +16,7 @@ on:
 concurrency:
   group: >-
     props-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' && github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' ||
     github.run_attempt == '1' &&
     (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
     (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
@@ -30,6 +31,9 @@ permissions:
 
 jobs:
   inventory:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -72,10 +76,27 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: check headline coverage against the target before the change
+      - name: Find the last passing inventory on main
+        id: passed
+        if: github.event_name == 'push'
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^1' }}
-        run: python3 ci/elabdiff.py props-inventory --base "$BASE"
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci/memo.py passed --suite props
+      - name: Check headline coverage across all pending changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event_name == 'workflow_dispatch' && 'HEAD^1' || steps.passed.outputs.passed }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && -z "$BASE" ]]; then
+            # First run, expired marker or API failure. Check every previous main
+            # snapshot: the previous tip may already contain an unexplained loss.
+            bases=$(git log --first-parent --format=%H HEAD^1 -- ci/props_inventory.txt ci/props_explanations.txt)
+            test -n "$bases"
+            while read -r base; do
+              python3 ci/elabdiff.py props-inventory --base "$base"
+            done <<< "$bases"
+          else
+            python3 ci/elabdiff.py props-inventory --base "$BASE"
+          fi
 
       - uses: extractions/setup-just@v3
       - uses: ./.github/actions/spock-bins
@@ -88,6 +109,14 @@ jobs:
           name: temporal-inventory
           path: ci/temporal_inventory.txt
           if-no-files-found: error
+
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: passed-props
+          path: ci/props_inventory.txt
+          if-no-files-found: error
+          overwrite: true
 
   search:
     if: github.event_name == 'workflow_dispatch' && inputs.temporal_search

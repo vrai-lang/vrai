@@ -335,18 +335,17 @@ impl<'a> Lowerer<'a> {
             param_lets.extend(self.let_pattern(&mut inner, &p.pattern, val, p.span)?);
         }
 
-        let explicit_ret = match ret {
-            Some(r) => Some(self.ty(r)?),
-            None => None,
-        };
-        let want_ret = match (explicit_ret, ret_hint) {
-            (Some(exp), Some(expected)) => {
-                self.expect_ty(exp, expected, ret.unwrap().span)?;
-                Some(expected)
+        // Check the body at its declared type before adapting it to the caller's
+        // signature. An Int accumulator must not erase a Nat check on each fold step.
+        let want_ret = match ret {
+            Some(r) => {
+                let declared = self.ty(r)?;
+                if let Some(expected) = ret_hint {
+                    self.expect_ty(declared, expected, r.span)?;
+                }
+                Some(declared)
             }
-            (Some(exp), None) => Some(exp),
-            (None, Some(expected)) => Some(expected),
-            (None, None) => None,
+            None => ret_hint,
         };
         let lowered_body = if super::try_op::expr_has_try(body) {
             let Some(rt) = want_ret else {
@@ -365,9 +364,10 @@ impl<'a> Lowerer<'a> {
             None => opacity_hint.map(|s| s.ret.clone()).unwrap_or(Opaque::None),
         };
         self.check_binding(&inner, &lowered_body, &ret_shape, "closure return value")?;
-        let ret_ty = match want_ret {
+        let ret_ty = match ret_hint.or(want_ret) {
             Some(expected) => {
                 self.expect_ty(lowered_body.ty, expected, body.span)?;
+                lowered_body = self.coerce_expr(&mut inner, lowered_body, expected);
                 expected
             }
             None => lowered_body.ty,

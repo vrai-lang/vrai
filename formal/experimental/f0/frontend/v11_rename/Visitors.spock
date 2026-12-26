@@ -1,0 +1,23 @@
+// For the first x the first y settles the inner quantifier.
+// Visiting a different y still has to be safe.
+type Visitor;
+
+struct State { divisor: Int }
+
+impl State {
+    action init() -> State { State { divisor: 0 } }
+    action next(self) -> State { self }
+    fn checked(self) -> Bool {
+        !(all x: Visitor { all y: Visitor {
+            x != y && 1 / self.divisor == 0
+        } })
+    }
+}
+
+model visitors {
+    type Visitor = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::checked];
+    symmetry = [Visitor];
+}

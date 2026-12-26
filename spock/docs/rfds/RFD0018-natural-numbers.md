@@ -119,6 +119,10 @@ annotated lets, constants, struct and variant fields, tuple members, collection
 literal elements, and insertion/update operations. Discarding a checked result
 does not discard its evaluation failure.
 
+A closure checks its declared result before conversion to the caller's expected
+type. In a fold with an Int accumulator, a closure declared `-> Nat` therefore
+fails on the first negative step, even if a later step would return zero.
+
 `Builtin::ToNat` takes one Int/range-typed expression and returns Nat. The IR
 validator checks its input arity/type and result type. Visible nonnegative
 literals can be retyped without a check. Visible negative literals fail lowering.

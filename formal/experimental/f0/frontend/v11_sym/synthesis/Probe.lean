@@ -253,7 +253,7 @@ def broken (j : Job) (goals : List (Table × Nat)) (v : V) : Option V :=
   | _ => none
 
 /-- Does every step from the frame keep these goals, if they hold of its source? -/
-def relative (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (tries : Nat) (assumed goals : List (Table × Nat))
+partial def relative (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (tries : Nat) (assumed goals : List (Table × Nat))
     (state : Option V := none) : IO Json := do
   let h := { h with preds := assumed ++ goals }
   let failed ← IO.mkRef none
@@ -272,6 +272,10 @@ def relative (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (tries : Nat
     let _ ← (acting goal x [] (stepFuel c) [h.shape] (stepAct c)).run j
     return .mkObj [("status", "preserved")]
   catch e =>
+    -- As in the writer, a question about division can require a new source cell.
+    -- Rebuild the context and all its frames with that quotient before trying again.
+    if let some q ← j.divided.get then
+      return ← relative c { h with quots := h.quots ++ [q] } sk o tries assumed goals state
     let some (branch, y) ← failed.get | return .mkObj [("status", "unknown"), ("why", (toString e).take 300 |>.toString)]
     let found ← IO.mkRef none
     let _ ← (assignments (← IO.mkRef tries) y fun value => do
@@ -365,7 +369,7 @@ def nearby (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (from_ : List 
     ("lost", .arr (lost.reverse.map (·.2)).toArray)]
 
 /-- Can some state of the frame be stuck? -/
-def alive (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (tries : Nat) : IO Json := do
+partial def alive (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (tries : Nat) : IO Json := do
   let j ← jobOf c h sk o "own"
   let x := source c h
   if !c.base.deadlock then return .mkObj [("status", "preserved")]
@@ -373,6 +377,8 @@ def alive (c : Context) (h : Hint) (sk : Skeleton) (o : Options) (tries : Nat) :
     let _ ← (living x).run j
     return .mkObj [("status", "preserved")]
   catch e =>
+    if let some q ← j.divided.get then
+      return ← alive c { h with quots := h.quots ++ [q] } sk o tries
     let some (branch, y) ← j.failed.get | return .mkObj [("status", "unknown"), ("why", .str ((toString e).take 300 |>.toString))]
     let found ← IO.mkRef none
     let _ ← (assignments (← IO.mkRef tries) y fun value => do
@@ -441,7 +447,7 @@ def relatives (what graph model hintGraph hintModel states : String) (a : Asked)
   let (_, v) ← firstStart c init (o.sets > 0)
   let (shape, sk) ← orThrow <| do
     let (env, t) ← stateType g model
-    (skeleton env o.cap o.span o.seq o.ints t v "s").run { single := o.single }
+    (skeleton env o.cap o.span o.seq o.ints t v "s").run { single := o.single, observed := o.observed }
   let (h, from_) := hintFor q.base shape sk a.assumed
   let parts := h.preds.zip from_
   let assumed := (parts.filter (·.2 < a.assumed)).map (·.1)

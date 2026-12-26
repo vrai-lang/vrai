@@ -574,6 +574,12 @@ and `Nat` coercions, which are structural over tuples, sets and maps and placed 
 boundaries (`lower/nat.rs:1-8`, `lower.rs:1543-1560`), so their position decides when an error is
 raised.
 
+The experimental f0 linker for [imports and effects](../formal/experimental/f0/frontend/v11/TASKS_IMPORTS.md)
+uses the declared type for a bare value in a model constant binding. As in Spock's
+`define_consts` and `path_expr`, an in-scope constant takes precedence. An otherwise
+unbound name can denote a constructor of the declared type, even through an alias
+to an imported type. This gives no other expression access to that constructor.
+
 ## TT+
 
 ### Constants
@@ -705,6 +711,13 @@ exercises that difference.
 spec sets it" is stale) need `Model` and `Safe` extensions (F0018 cost table: 50–100 lines each).
 Temporal properties and weak/strong fairness, including `changes:` views, map to
 `TypedTLA.Temporal`, with RFD0001's `[P]`/`<<P>>` rule for step predicates.
+
+The experimental f0 v1.1 reader keeps each entry of `properties` at its source
+position. A function returning `Fairness` in that list asks for a proof. Only
+the model's `fairness` setting can restrict the behaviors under consideration.
+Spock checks the request as a temporal formula. f0 leaves it open and can
+still check neighboring formulas. A `log` path selects a decoder for trace
+checking. Source safety uses `next` and records the decoder as an omission.
 
 Refinement (`refines s via f`, 28 models) is defined as Spock checks it, on reachable steps: the
 mapped initial states are initial states of `s`; for every reachable step `u → v`, `f v = f u` or

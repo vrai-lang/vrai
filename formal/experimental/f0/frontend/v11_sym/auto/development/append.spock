@@ -1,0 +1,22 @@
+// Each packet carries its position. A stale position must fail.
+struct State { packets: Seq<Int> }
+
+impl State {
+    action init() -> State { State { packets: [] } }
+
+    action next(self) -> State {
+        require self.packets.len() < 12;
+        State { packets: self.packets.push(self.packets.len() + 1) }
+    }
+
+    fn ordered(self) -> Bool {
+        all i in 0..self.packets.len() { self.packets[i] == i + 1 }
+    }
+}
+
+model ordered {
+    init = State::init;
+    next = State::next;
+    invariants = [State::ordered];
+    deadlock = false;
+}

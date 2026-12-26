@@ -414,9 +414,9 @@ def counted(family: Family) -> None:
     family.refused("CountAtoms", 'count_read tcommit "tcommit.json" "three_rms" "RM" 1 4096\n', "model three_rms gives RM no value", COUNT)
     family.changed("twice", text, "const N = 6;", "const N = 6; const N = 7;")
     family.refused("CountTwice", read("twice"), "gives N more than one value", COUNT)
-    # The evaluator has no proof for this sum, and the kernel lets nothing else through.
+    # The reader folds this sum, and the program has it as a term in N.
     family.changed("sum", text, ARRIVES, "require self.pc[p] == B0 && p < N + 1;")
-    family.refused("CountSum", read("sum"), "(kernel) application type mismatch", COUNT)
+    family.proved("CountSum", read("sum"), ["sum.reads"], COUNT)
     # What the reader makes of this copy is of another form up to 3, so one text covers only the numbers above.
     family.changed("forms", text, ARRIVES, "require self.pc[p] == B0 && N > 3;")
     family.refused("CountForms", read("forms"), "the reader compares 3 with n", COUNT)

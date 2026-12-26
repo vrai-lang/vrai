@@ -148,6 +148,20 @@ class Guard(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(guard.forbidden([*lines, line], allowed), [f"{guard.FRONTEND}/{name}"])
 
+    def test_only_dispatched_manifests_and_wrappers_are_scanned_and_allowed(self) -> None:
+        checker = observe.load(guard.ROOT / guard.CHECKER)
+        directory = f"{guard.FRONTEND}/statement_v11/"
+        pins = {directory + name for name in (*checker.MANIFESTS.values(), checker.OMISSION[1],
+                                              checker.INDUCTIVE[1], checker.HIDDEN[1])}
+        code = guard.route(guard.READS | guard.library())
+        self.assertEqual({path for path in code if path.startswith(directory) and path.endswith(".json")}, pins)
+        trace = [f'1 open("{guard.ROOT / path}", O_RDONLY) = 3' for path in pins]
+        self.assertEqual(guard.opened(trace), pins)
+        self.assertEqual(guard.forbidden(trace, guard.READS), [])
+        for path in (directory + "p1_language.json", f"{guard.FRONTEND}/review_v11/contract.json"):
+            line = f'1 open("{guard.ROOT / path}", O_RDONLY) = 3'
+            self.assertEqual(guard.forbidden([line], guard.READS), [path])
+
     def test_a_table_is_found_under_any_name(self) -> None:
         with tempfile.TemporaryDirectory() as place:
             root = Path(place).resolve()
@@ -182,10 +196,11 @@ class Guard(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertRegex(guard.known({guard.CHECKER: table}, specs)[0], "the models six, two_procs")
 
-    def test_a_table_in_the_automatic_proposer_is_found(self) -> None:
+    def test_a_table_in_the_proposer_or_statement_pins_is_found(self) -> None:
         auto = f"{guard.FRONTEND}/v11_sym/auto"
         code = guard.route(guard.READS | guard.library())
-        for name in (f"{auto}/propose.py", f"{auto}/policy.py", f"{auto}/Request.lean", f"{guard.FRONTEND}/cli/induction.py"):
+        for name in (f"{auto}/propose.py", f"{auto}/policy.py", f"{auto}/Request.lean",
+                     f"{guard.FRONTEND}/cli/induction.py", f"{guard.FRONTEND}/statement_v11/p1_omission.json"):
             with self.subTest(name):
                 self.assertEqual(guard.known({name: code[name]}, guard.specs()), [])
                 planted = code[name] + '\nBUDGETS = {"six": 1, "two_procs": 2}\n'

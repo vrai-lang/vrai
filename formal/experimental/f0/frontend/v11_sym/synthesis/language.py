@@ -16,7 +16,7 @@ from typing import Any
 
 Value = Any  # as `V.toJson` writes it: a Boolean, an integer, a list, or {"k": tag, "a": arguments}
 Type = tuple[Any, ...]
-BOOL, INT, NAT, RANGE, DATA, OPT, TUPLE, SET, SEQ, MAP = 1, 2, 3, 4, 10, 11, 13, 14, 15, 16
+BOOL, INT, NAT, RANGE, RAT, DATA, OPT, TUPLE, SET, SEQ, MAP = 1, 2, 3, 4, 6, 10, 11, 13, 14, 15, 16
 CAP = 64  # values of a finite observation
 RENAMINGS = 5000  # of the elements of index types
 
@@ -49,7 +49,7 @@ class Var:
 @dataclass(frozen=True)
 class Seen:
     """An observation: the fields and keys on the way to it, and the element if it is about a set."""
-    path: tuple[tuple[str, Any, Type | None], ...]  # ("field", name, None), ("part", i, None) of a tuple or ("at", key, type)
+    path: tuple[tuple[str, Any, Type | None], ...]  # field, tuple part, map key ("at") or unary set payload
     member: Any
     of: Type | None  # the type of the element
     type: Type
@@ -170,17 +170,28 @@ class Language:
         """What a state shows, in the order of the observations."""
         return tuple(self.at(v, o) for o in self.observations)
 
-    def at(self, v: Value, o: Seen) -> Any:
+    def locate(self, v: Value, path: tuple[Any, ...]) -> Value:
+        """Follow a projection shared by the sample. A later state can still lack a key."""
         t = self.state
-        for kind, x, _ in o.path:
+        for kind, x, _ in path:
             if kind == "at":
-                v = next(e["a"][1] for e in v if frozen(e["a"][0]) == x)
+                v = next((e["a"][1] for e in v if frozen(e["a"][0]) == x), None)
+                if v is None:
+                    raise Unsupported("a map key observed at the start is missing")
                 t = self.typed(t[2])
+            elif kind == "payload":
+                # A different constructor contributes no members.
+                v = v["a"][0] if v["k"] == x else []
+                t = self.typed(self.decls[t[1]]["args"][x][0][1])
             elif t[0] == TUPLE:
                 v, t = v["a"][x], self.typed(t[1][x])
             else:
                 i = [n for n, _ in self.fields(t[1])].index(x)
                 v, t = v["a"][i], self.fields(t[1])[i][1]
+        return v
+
+    def at(self, v: Value, o: Seen) -> Any:
+        v = self.locate(v, o.path)
         if o.member is not None:
             return ("b", any(frozen(e) == o.member for e in v))
         return frozen(v)
@@ -221,15 +232,22 @@ class Language:
                 args = [self.constant(x, self.typed(u), names) for x, (_, u) in zip(v[2:], d["args"][v[1]], strict=True)]
                 if any(n for n, _ in d["args"][v[1]]):
                     raise Unsupported(f"named arguments in {d['name']}")
-                name = f"{self.path(d['name'])}::{d['labels'][v[1]].rpartition('#')[2]}"
+                name = self.constructor(t, v[1])
                 return f"{name}({', '.join(args)})" if args else name
         raise Unsupported(f"type {t}")
 
     def text(self, o: Seen, names: dict[tuple[Type, Any], str]) -> str:
         said = "self"
         for kind, x, t in o.path:
-            said += f"[{self.constant(x, t, names)}]" if kind == "at" else f".{x}"
+            if kind == "payload":
+                said = f"match {said} {{ {self.constructor(t, x)}(items) => items, _ => {{}} }}"
+            else:
+                said += f"[{self.constant(x, t, names)}]" if kind == "at" else f".{x}"
         return said if o.member is None else f"{self.constant(o.member, o.of, names)} in {said}"
+
+    def constructor(self, t: Type, tag: int) -> str:
+        d = self.decls[t[1]]
+        return f"{self.path(d['name'])}::{d['labels'][tag].rpartition('#')[2]}"
 
     # Elements of index types
 

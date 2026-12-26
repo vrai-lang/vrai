@@ -89,8 +89,26 @@ WAIT = [(RING, "    action deliver(self) -> State {\n",
 # engine's if it is not the same.
 Edit = tuple[str, str, str]
 Change = tuple[str, str, str, list[Edit], str, str | None]
+
+
+def receipt(value: str, extra: str = "") -> list[Edit]:
+    """Only the type of the model constant makes the imported constructor available."""
+    return [
+        (BOX, "const SIZE: Int;", "const SIZE: Int;\ntype Receipt = wire::Sent;\nconst RESULT: Receipt;\n" + extra),
+        (BOX, "const SIZE = 2;", f"const SIZE = 2;\n    const RESULT = {value};"),
+        (BOX, "fn few(self) -> Bool {", "fn few(self) -> Bool { RESULT == wire::Sent::Delivered &&"),
+    ]
+
+
 SOURCES: list[Change] = [
     # inherited bindings and substituted constants
+    ("the declared type supplies the constructor", BOX, "slot", receipt("Delivered"), "safe 17", None),
+    ("another constructor of the same type", BOX, "slot", receipt("Full"), 'state ["false",1]', None),
+    ("a local constant shadows the constructor", BOX, "slot",
+     receipt("Delivered", "const Delivered: Receipt = wire::Sent::Full;"), 'state ["false",1]', None),
+    ("a constructor of an unrelated type", BOX, "slot",
+     receipt("Absent") + [("wire", "type Sent =", "type Other = | Absent;\ntype Sent =")],
+     "refused imports: constructor out of sight Absent", "refused"),
     ("fifo keeps the inherited handler", RING, "fifo", [(RING, "    ..bag;\n    type Net = Fifo;", "    ..bag;")],
      "safe 6", None),
     ("the import gives no N", RING, "lossy", [(RING, USE, "use ring_spec;")],

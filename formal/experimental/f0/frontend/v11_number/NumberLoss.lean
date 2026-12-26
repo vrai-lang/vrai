@@ -185,7 +185,7 @@ theorem pair_inj {u v} (h : pair n u = pair n v) : u = v := by
   injection h with _ h
   injection h
 
-theorem shows_sound {s f to} (d : l.at n = some p) (shaped : l.shaped = true) (sat : c.Sat fun _ => .int n)
+theorem shows_sound {s f to} (d : l.at n = some p) (shaped : l.shaped = true) (ty : l.typed n) (sat : c.Sat fun _ => .int n)
     (h : shows l.wrapped.base c s f to = true) : ∃ us, p.look (s.inst fun _ => .int n) = .ok (us, f) ∧
       ∀ t, to = some t → t.inst (fun _ => .int n) ∈ us := by
   unfold shows at h
@@ -193,7 +193,7 @@ theorem shows_sound {s f to} (d : l.at n = some p) (shaped : l.shaped = true) (s
   rename_i ss g look
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨rfl, next⟩ := h
-  obtain ⟨us, look', same⟩ := look_drops (v := s.inst fun _ => .int n) d shaped (sLook_sound sat look)
+  obtain ⟨us, look', same⟩ := look_drops (v := s.inst fun _ => .int n) d shaped ty (sLook_sound sat look)
   refine ⟨us, look', fun t e => ?_⟩
   subst e
   have m := among_sound sat next
@@ -201,7 +201,7 @@ theorem shows_sound {s f to} (d : l.at n = some p) (shaped : l.shaped = true) (s
   obtain ⟨u, m, e⟩ := List.mem_map.mp m
   exact pair_inj (n := n) e ▸ m
 
-theorem leadsTo_sound {vs} (d : l.at n = some p) (shaped : l.shaped = true) (sat : c.Sat fun _ => .int n)
+theorem leadsTo_sound {vs} (d : l.at n = some p) (shaped : l.shaped = true) (ty : l.typed n) (sat : c.Sat fun _ => .int n)
     (starts : ∀ s, leadsTo l c s [] = true → s.inst (fun _ => .int n) ∈ vs) : ∀ {ts s}, leadsTo l c s ts = true →
       let q : Program := { p with starts := compact vs }
       q.path (statesAt (s :: ts) n) ∧ (∀ v ∈ statesAt ts n, q.diagnostic v = .ok none) ∧
@@ -209,8 +209,8 @@ theorem leadsTo_sound {vs} (d : l.at n = some p) (shaped : l.shaped = true) (sat
   | [], s, h => ⟨mem_compact.mpr (starts s h), (fun _ m => nomatch m), rfl⟩
   | t :: ts, s, h => by
     simp only [leadsTo, Bool.and_eq_true] at h
-    obtain ⟨path, clean, passes⟩ := leadsTo_sound d shaped sat starts h.2
-    obtain ⟨us, look, next⟩ := shows_sound d shaped sat h.1
+    obtain ⟨path, clean, passes⟩ := leadsTo_sound d shaped ty sat starts h.2
+    obtain ⟨us, look, next⟩ := shows_sound d shaped ty sat h.1
     have look : ({ p with starts := compact vs } : Program).look (t.inst fun _ => .int n) = .ok (us, none) := look
     refine ⟨⟨path, ?_⟩, fun v m => ?_, ?_⟩
     · simp only [Program.edges, look, mem_dedup]; exact next s rfl
@@ -223,13 +223,13 @@ theorem leadsTo_sound {vs} (d : l.at n = some p) (shaped : l.shaped = true) (sat
 
 /-- The run of the start, at a fuel that the kernel does not unfold here. -/
 theorem begins_agrees {c : Cube} (sat : c.Sat fun _ => .int n) (k : Nat) : AgreesRun (fun _ => .int n)
-    (run (pairedProg l.base.prog l.base.next l.init) k [.int n] (.call (l.base.prog.acts.length + 1) [.var 0]))
+    (run (pairedProg l.base.prog l.base.next l.init l.more) k [.int n] (.call (l.base.prog.acts.length + 1) [.var 0]))
     ((sinterp l.wrapped.base.prog c k).rn [.cell 0] (.call l.start [.var 0])) :=
   (mirror (p := l.wrapped.base.prog) sat k).rn [.cell 0] (.call l.start [.var 0])
 
 /-- A trace that is followed on the whole domain is a failure at each of its numbers. -/
 theorem fails_at {lo hi tr f t} (shaped : l.shaped = true) (h : lossCheck l lo hi tr f t = true) (low : lo ≤ n)
-    (high : n ≤ hi) (d : l.at n = some p) : FailsFrom p l.init (statesAt tr n) f := by
+    (high : n ≤ hi) (d : l.at n = some p) (ty : l.typed n) : FailsFrom p l.init (statesAt tr n) f := by
   refine case_sound (T := fun _ => l.wrapped.base.prog) (ρ := fun _ => .int n) (P := FailsFrom p l.init (statesAt tr n) f)
     (fun x _ valid ok => ?_) (domain_valid low high) h
   obtain ⟨q, e, drops⟩ := at_drops d
@@ -262,8 +262,8 @@ theorem fails_at {lo hi tr f t} (shaped : l.shaped = true) (h : lossCheck l lo h
       obtain ⟨u, m, e⟩ := List.mem_map.mp m
       exact pair_inj (n := n) e ▸ m
     have start : run p.prog budget [] (.call l.init []) = .done vs false := by rw [e]; exact start
-    obtain ⟨path, clean, passes⟩ := leadsTo_sound d shaped valid.sat starts before
-    obtain ⟨us, look, _⟩ := shows_sound d shaped valid.sat last
+    obtain ⟨path, clean, passes⟩ := leadsTo_sound d shaped ty valid.sat starts before
+    obtain ⟨us, look, _⟩ := shows_sound d shaped ty valid.sat last
     have look : ({ p with starts := compact vs } : Program).look (s.inst fun _ => .int n) = .ok (us, some f) := look
     refine ⟨vs, start, List.ne_nil_of_mem (starts r (by unfold leadsTo; rw [ran]; exact begun)), ⟨path, clean, ?_⟩, passes⟩
     simp only [Program.diagnostic, look]

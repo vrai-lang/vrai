@@ -46,6 +46,10 @@ native build out lean:
 # Fit the first start and its successors to the writer's skeleton on real sets of products.
 set-skeletons build lean dump: (skeleton-control build lean dump "SetSkeletons")
 
+# Check the writer's case budget with the tools from synthesis/native or auto/native.
+case-budget build lean tools:
+    LEAN_PATH="{{build}}/lib:{{tools}}" "{{lean}}" -j1 -s65536 -DwarningAsError=true --run controls/CaseBudget.lean
+
 # Give two models a true invariant that is not inductive. The writer and the kernel must both refuse.
 weak build out lean dump writer:
     python3 -B weak.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
@@ -53,6 +57,10 @@ weak build out lean dump writer:
 # Weaken or break invariants, and check what the writer says of the first branch that it cannot close.
 diagnose build out lean dump writer:
     python3 -B diagnose.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Check which states a failed branch offers to the diagnostic evaluator, in order.
+assignments build lean tools:
+    LEAN_PATH="{{build}}/lib:{{tools}}" "{{lean}}" -j1 -s65536 -DwarningAsError=true --run controls/Assignments.lean
 
 # Prove the over-cap model with step properties, then break its properties and a step. No certificate may pass.
 edges build out lean dump writer:
@@ -121,3 +129,22 @@ hosted-assemble build out lean dump writer name prepared *shares:
 # Compare the artifacts of a run, one directory each under `found`, with results.tsv.
 hosted-summary found out:
     python3 -B hosted.py summary "{{found}}" "{{out}}"
+
+# Experimental checked map terms, guarded returns, and complete source replay.
+symbolic-keys build lean dump:
+    #!/usr/bin/env bash
+    set -eu
+    temp=$(mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    export LEAN_PATH="$temp:{{build}}/lib"
+    for source in ../v11/V11Orbit ../v11/V11OrbitLaws ../v11/V11OrbitEval ../v11/V11OrbitOps controls/SymKeys controls/KeyReplay; do
+        (cd "${source%/*}" && "{{lean}}" -j1 -DwarningAsError=true -o "$temp/${source##*/}.olean" "${source##*/}.lean")
+    done
+    "{{lean}}" -j1 -DwarningAsError=true controls/KeyControls.lean
+    cd ../../../../..
+    for test in SourceKeys KeyReplayControls; do
+        "{{lean}}" -j1 -DwarningAsError=true -s65536 --run "formal/experimental/f0/frontend/v11_sym/controls/$test.lean" "{{dump}}"
+    done
+    "{{dump}}" spock/specs/increment_abstract.spock > "$temp/graph.json"
+    proof="$PWD/formal/experimental/f0/frontend/v11_sym/controls/KeySourceProof.lean"
+    (cd "$temp" && "{{lean}}" -j1 -DwarningAsError=true "$proof")

@@ -1,0 +1,47 @@
+// Both options stay available even after a long delay. Each question can take
+// a different exit. No single run needs to take both.
+struct State { mode: Int, delay: Int }
+
+impl State {
+    action init() -> State { State { mode: 0, delay: 0 } }
+    action delay_step(self) -> State {
+        if self.delay >= 0 && self.delay < 12000 { Self { ..self, delay: self.delay + 1 } }
+        else { self }
+    }
+
+    action next(self) -> State {
+        if self.mode == 0 {
+            any { self.delay_step(), Self { ..self, mode: 1 }, Self { ..self, mode: 2 } }
+        } else { self }
+    }
+    action one_exit(self) -> State {
+        if self.mode == 0 { any { self.delay_step(), Self { ..self, mode: 1 } } }
+        else { self }
+    }
+
+    fn initial(self) -> Bool { self.mode == 0 }
+    fn left(self) -> Bool { self.mode == 1 }
+    fn right(self) -> Bool { self.mode == 2 }
+    fn choices() -> Temporal {
+        always_branch(State::initial ==> (possibly(State::left) && possibly(State::right)))
+    }
+    fn immediate() -> Temporal { possibly_next(State::left) }
+    fn nested() -> Temporal {
+        possibly(State::initial && possibly_next(State::left) && possibly_next(State::right))
+    }
+    fn within_one() -> Temporal { within(1) { possibly(State::right) } }
+    fn too_soon() -> Temporal { within(0) { possibly(State::right) } }
+    fn here() -> Temporal { within(0) { possibly(State::initial) } }
+    fn next_left() -> Temporal { possibly(possibly_next(State::left) && State::left) }
+    fn everywhere() -> Temporal { always_branch(possibly(State::right)) }
+}
+model exits {
+    init = State::init;
+    next = State::next;
+    properties = [State::choices, State::immediate, State::nested, State::within_one, State::here];
+    deadlock = false;
+}
+model missing { ..exits; next = State::one_exit; }
+model short { ..exits; properties = [State::too_soon]; }
+model too_wide { ..exits; properties = [State::everywhere]; }
+model stutter { ..exits; properties = [State::next_left]; }

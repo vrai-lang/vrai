@@ -172,6 +172,18 @@ def is5 : Core := .op .eq [.var 0, int 5]
 def upTo (z : Int) : Core := .op (.rel .le) [.var 0, int z]
 def tenOver : Core := .op (.rel .gt) [.op (.arith .div true 64) [int 10, .var 0], int 0]
 
+/-- Whatever integer is picked from the range between cells 0 and 1, the body is true of it, by this certificate. In the body
+variable 0 is the pick, and 1 and 2 are the ends. -/
+def picked (facts : List Atom) (body : Core) (t : Cert Unit) (inclusive : Bool := true) (fuel : Nat := 64)
+    (ds : List Dom := [.int, .int]) (env : List Sv := [.cell 0, .cell 1]) (d : Core := span inclusive) : Bool :=
+  check T (fun x s _ => known x.cube (.ok s)) noHoles 64 (ctx ds facts) [] fuel env (.any d (.ret body)) t
+def rel (o : Rel) (a b : Core) : Core := .op (.rel o) [a, b]
+/-- This pick is an integer of the range between cells 0 and 1. -/
+def takes (facts : List Atom) (p : Pick) (inclusive : Bool := true) : Bool :=
+  (follow model ⟨[.int, .int], facts⟩ 64 [] 64 [.cell 0, .cell 1] (.any (span inclusive) (.ret (.var 0))) [p]).isSome
+/-- Cell 0 is at most cell 1, with this many integers between them at least. -/
+def apart (k : Int) : List Atom := [⟨k, [(1, 0), (-1, 1)]⟩]
+
 /-- 0: the sorted sequences of 1, 2 and 3 up to this length. 1: a sequence is sorted. 2: it rises everywhere. -/
 def growing : Prog := ⟨[
   .ite (.op .eq [.var 0, int 1]) (.op .toSet [.collect (.lit (.list (many 4).tail)) (.list [.list [.var 0]])])

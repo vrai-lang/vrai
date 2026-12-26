@@ -57,7 +57,6 @@ MIXED = "formal/experimental/f0/frontend/v11_past/controls/mixed.spock"
 PREVIOUS = "formal/experimental/f0/frontend/v11_past/controls/previous.spock"
 CONFINED = "formal/experimental/f0/frontend/v11_confined/controls/confined.spock"
 STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
-STEPPED = "formal/experimental/f0/frontend/v11/controls/stepped.spock"
 REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
 ROUTES = "spock/examples/recovery_routes.spock"
 CHOICES = "spock/specs/recovery_choices.spock"
@@ -277,7 +276,6 @@ model counter {{
 class Exercise:
     def __init__(self, binary: Path, dump: Path, home: Path) -> None:
         self.binary, self.dump, self.home = binary, dump, home
-        self.index = json.loads(check.REVIEW.read_text())
         self.stated: dict[tuple[str, str], str] = {}
         self.lean = check.compiler()
         self.lib = check.library(self.lean)
@@ -296,7 +294,7 @@ class Exercise:
         receipt = result.pop("receipt", None)
         assert (receipt is None) == (status == "unverified"), (result, receipt)
         if receipt:
-            assert receipt["statement"] in self.index["statements"] and len(receipt["request"]) == 64, receipt
+            assert receipt["statement"] in check.MANIFESTS and len(receipt["request"]) == 64, receipt
             self.stated[source, model] = receipt["statement"]
         print(f"{source} {model} {perf_counter() - start:.3f}s", result, flush=True)
         assert record == dict(model=model, experimental=True, unsigned=True, profile=PROFILE)
@@ -378,7 +376,8 @@ class Exercise:
             check.propose(self.lean, self.lib, job, inputs, fixture=fixture)
         return job, inputs
 
-    def rejected(self, name: str, reason: str, step, *args) -> str:
+    @staticmethod
+    def rejected(name: str, reason: str, step, *args) -> str:
         """Require the refusal itself, not merely a failing process."""
         try:
             step(*args)
@@ -455,9 +454,11 @@ class Exercise:
             behind = self.finite(dict(graph=self.graph(source, home), model="m", consent=True, limit=4200))
             assert behind["status"] == "unverified", (name, behind)
             print("expectation,", name, "refused:", behind["reason"], flush=True)
-        behind = self.finite(dict(graph=self.graph("spock/specs/ewd998_chan.spock"), model="trace", consent=True,
+        # A log decoder is a named omission. Even the finite route needs consent before exploring.
+        behind = self.finite(dict(graph=self.graph("spock/specs/ewd998_chan.spock"), model="trace", consent=False,
                                   limit=4200))
-        assert behind["status"] == "unverified" and "log" in behind["reason"], behind
+        assert behind["status"] == "unverified" and behind["reason"].startswith(CONSENT_REQUIRED), behind
+        assert behind["scope"]["omitted"] == [["log", 6]], behind
 
         # The kernel checks what the claim says of the omission, and the audit binds the packet to it.
         job, inputs = self.job("omission", "expect-kept.spock", "m", cwd=home)
@@ -499,8 +500,18 @@ class Exercise:
         demo = run(str(check.HERE.relative_to(ROOT) / "projected.spock"), "demo", "verified-full")
         assert "scope" not in demo and said_of(demo) == ["fair"], demo
         assert run(MEANING, "divided", "assumptions-checked")["omitted"] == []
-        assert run("spock/specs/ewd998_chan.spock", "trace", "unverified",
-                   CONSENT)["reason"].startswith("unsupported source: unknown: log")
+        logged = "formal/experimental/f0/frontend/v11/controls/omitted.spock"
+        assert run(logged, "logged", "unverified")["reason"].startswith(CONSENT_REQUIRED)
+        for model, status in [("logged", "verified-projected"), ("logged_bad", "refuted")]:
+            checked = run(logged, model, status, CONSENT)
+            assert checked["scope"] == dict(omitted=[["log", 4]], constraints=[], pending=[]), checked
+        # A fairness request stays open, even when its neighbors can be decided.
+        asked = run(FAIRNESS, "asked_fairness", "refuted", CONSENT)
+        assert asked["failure"] == broken(3) and asked["scope"]["omitted"] == OPEN, asked
+        assert [p["open"] for p in asked["temporal"]["properties"]] == [False, True, True], asked
+        missing = run(FAIRNESS, "missing_fairness", "verified-projected", CONSENT)
+        assert missing["scope"]["omitted"] == OPEN, missing
+        assert [p["open"] for p in missing["temporal"]["properties"]] == [True, False], missing
         # Under a lower limit what the model states of its states is not inductive. The proposer finds its own.
         assert run("spock/specs/lock.spock", "two_procs", "verified-full",
                    "--experimental-source-limit", "1")["engine"] == "induction"
@@ -524,7 +535,8 @@ class Exercise:
         ledger = (ROOT / "spock/examples/stock_ledger.spock").read_text()
         (home / "credit.spock").write_text(ledger.replace("expect = invariant(State::conservation);", ""))
         lost = run("credit.spock", "lost_unit", "refuted", CONSENT, cwd=home)
-        assert lost["scope"] == dict(omitted=[["inductive", 6]], constraints=[], pending=[])
+        assert lost["scope"] == dict(omitted=[], constraints=[], pending=[])
+        assert lost["inductive"] == dict(position=6, names=["conservation", "nonnegative"])
         assert lost["failure"] == SLOT and lost["states"] == 3
 
     def engine_refusals(self) -> None:
@@ -1976,25 +1988,28 @@ print(json.dumps(result))
         self.lend(self.full_job("lender", LOST, "two_procs")[0], job)
         self.rejected("the proof of another job", "Audit failed", audit)
 
-    def forged_receipts(self) -> None:
-        """What `check.py` itself refuses: a receipt that the inputs of the job do not have, or that the review index does
-        not know by its present sources."""
+    @classmethod
+    def forged_receipts(cls) -> None:
+        """Attack the receipt and its pins without relying on the library seal."""
         inputs, name = {"request": b"1" * 64}, "SourceStatementV11.Claim"
         good = dict(request="1" * 64, statement=name)
         check.attested(good, inputs)
-        self.rejected("a stale receipt", "stale receipt", check.attested, dict(good, request="2" * 64), inputs)
-        self.rejected("an unknown statement", "a statement without a review entry", check.attested,
-                      dict(good, statement="SourceDraft.Claim"), inputs)
-        for entry in self.index["statements"]:
+        cls.rejected("a stale receipt", "stale receipt", check.attested, dict(good, request="2" * 64), inputs)
+        cls.rejected("an unknown statement", "a statement without a review entry", check.attested,
+                     dict(good, statement="SourceDraft.Claim"), inputs)
+        for entry in check.MANIFESTS:
             check.attested(dict(good, statement=entry), inputs)
-        kept, altered = check.REVIEW, json.loads(check.REVIEW.read_text())
-        altered["statements"][name]["sources"]["V11System"] = "0" * 64
-        try:
-            check.REVIEW = self.home / "index.json"
-            check.REVIEW.write_text(json.dumps(altered))
-            self.rejected("a statement that changed since it was listed", "stale review index", check.attested, good, inputs)
-        finally:
-            check.REVIEW = kept
+        kept = check.STATEMENTS
+        altered = json.loads((kept / "p1.json").read_text())
+        altered["inputs"][str(check.SOURCES["V11System"].resolve().relative_to(ROOT))]["sha256"] = "0" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                check.STATEMENTS = Path(tmp)
+                (check.STATEMENTS / "p1.json").write_text(json.dumps(altered))
+                cls.rejected("a statement that changed since it was listed", "stale statement pins",
+                             check.attested, good, inputs)
+            finally:
+                check.STATEMENTS = kept
 
     def writers(self) -> None:
         """The compiled writer proposes, and the kernel decides. Whatever it leaves or does, no proof comes of it unless
@@ -2179,7 +2194,8 @@ print(json.dumps(result))
         found = self.run(RINGS, "small_live", "verified-projected", CONSENT)
         assert found["engine"] == "induction" and found["ranking"]["property"] == "liveness", found
         assert found["ranking"]["index"] == 1, found
-        assert [x for x, _ in found["scope"]["omitted"]] == ["inductive", "refines", "rankings"], found
+        assert [x for x, _ in found["scope"]["omitted"]] == ["refines", "rankings"], found
+        assert found["inductive"] == dict(position=8, names=["type_ok", "inv", "qb"]), found
         assert len(found["scope"]["pending"]) == 1, found
         denied = self.run(RINGS, "small_live", "unverified")
         assert denied["reason"].startswith(CONSENT_REQUIRED), denied
@@ -3628,8 +3644,8 @@ theorem verified""").encode()
             full, status="verified-full-constrained", scope=dict(omitted=[], constraints=[["constraints", 4]], pending=[]))
         # 70,001 states. The invariants alone are not inductive. With the author's own `inductive` they are.
         ledger = self.mutate("seventy.spock", STOCK, SEVENTY)
-        assert run(ledger, "conserved", "verified-projected", CONSENT, cwd=home) == dict(
-            full, status="verified-projected", scope=dict(omitted=[["inductive", 6]], constraints=[], pending=[]))
+        assert run(ledger, "conserved", "verified-full", cwd=home) == dict(
+            full, inductive=dict(position=6, names=["conservation", "nonnegative"]))
         # No fixture is known to the checker: from what these sources declare there is no certificate, although
         # `symbolic_boundary` proves the first with a fixture.
         stock = self.added(STOCK)
@@ -3845,11 +3861,6 @@ theorem verified""").encode()
             self.rejected(name, "strategy mismatch", inspect)
         (job / "engine.json").write_bytes(staged)
         inputs["engine.json"] = staged
-        (job / "Step.lean").write_text("""import Report
-example : Report.eligible [⟨.state,3,"p"⟩] = true := by decide
-example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by decide
-""")
-        check.compile_module(self.lean, self.lib, job, "Step")
         assert inspect()["status"] == "verified-full"
 
     def symbolic_steps(self) -> None:
@@ -4526,16 +4537,15 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
                 status="verified-full", engine="induction", semantics="v1.1")
 
         # A model that gets no attempt is told why.
-        for source, model, why in [(STEPPED, "rising", "there is no rule for a step constraint"),
-                                   (LOGS, "tail", "there is no rule for handlers, generic functions or imports")]:
-            found = run(source, model, "unverified", CONSENT, "--experimental-source-limit", "1")
-            assert found["reason"].startswith(SKIPPED + why), found
+        found = run(LOGS, "tail", "unverified", CONSENT, "--experimental-source-limit", "1")
+        assert found["reason"].startswith(SKIPPED + "there is no rule for handlers, generic functions or imports"), found
 
         # Past the cap a proof by induction says so.
         eight = self.mutate("eight.spock", SIMPLE, EIGHT)
         assert run(eight, "five", "verified-full", cwd=home)["engine"] == "induction"
-        small = run(STOCK, "conserved", "verified-projected", CONSENT)
-        assert small["engine"] == "finite" and small["semantics"] == "v1.1"
+        small = run(STOCK, "conserved", "verified-full")
+        assert small == dict(status="verified-full", engine="induction", semantics="v1.1",
+                             inductive=dict(position=6, names=["conservation", "nonnegative"])), small
 
         # Non-vacuity. A mutant never keeps the conclusion of the original.
         weak = self.mutate("weak.spock", SIMPLE, WEAK)
@@ -4677,7 +4687,7 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
                   exercise.past_boundary, exercise.confined, exercise.confined_receipts, exercise.confined_boundary,
                   exercise.limits, exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings,
                   exercise.omissions, exercise.ghosts]
-        # Groups share only the sealed library, the review index and the budgets. The last ones change those.
+        # Groups share only the sealed library, the statement pins and the budgets. The last ones change those.
         last = [exercise.forged_receipts, exercise.writers, exercise.cpu_budget, exercise.cache]
         for path in files(EXERCISES, ".py"):
             name = path.stem

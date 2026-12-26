@@ -1258,10 +1258,12 @@ partial def applied (lib : NameSet) (wanted : List Name) (e : Expr) (fuel : Nat 
   let some v := (← getConstInfo n).value? (allowOpaque := true) | throwError "{n} has no proof"
   applied lib wanted ((v.instantiateLevelParams (← getConstInfo n).levelParams us).beta args) (fuel - 1)
 
-/-- What a module of a proof may leave behind besides its declarations: places, comments, axioms, and code that nothing
-runs. An attribute, an instance, a notation, a macro or an initializer has an entry in another extension. -/
+/-- What a module of a proof may leave behind besides its declarations: places, comments, axioms, code that nothing
+runs, and the names of the definitions that Lean made no code for (`noncomputable`). An attribute, an instance, a
+notation, a macro or an initializer has an entry in another extension. -/
 def bookkeeping : List Name :=
-  [`Lean.declRangeExt, `Lean.docStringExt, `Lean.exportedAxiomsExt, `Lean.modPkgExt, `Lean.extraModUses, `Lean.deprecatedModuleExt,
+  [`Lean.noncomputableExt, `Lean.declRangeExt, `Lean.docStringExt, `Lean.exportedAxiomsExt, `Lean.modPkgExt,
+   `Lean.extraModUses, `Lean.deprecatedModuleExt,
    `Lean.IR.declMapExt, `Lean.Compiler.LCNF.baseExt, `Lean.Compiler.LCNF.monoExt, `Lean.Compiler.LCNF.impureSigExt,
    `Lean.Compiler.LCNF.UnreachableBranches.functionSummariesExt]
 

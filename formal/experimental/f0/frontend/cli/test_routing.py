@@ -1,5 +1,6 @@
 """How check.py chooses between the proof by induction and the finite route. Lean and the proposer are replaced by
 stubs that end as they can. `just judge-test`."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -283,6 +285,38 @@ class Proposer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             line = check["attempt_line"](Path(tmp), REQUEST, inputs, dict(status="unverified"), proposed)
         self.assertEqual((line["proof_cpu_s"], line["discovery_cpu_s"], line["proposal"]["cpu_s"]), (407.0, 100.0, 107.0))
+
+
+class Library(unittest.TestCase):
+    def test_concurrent_first_checks_use_only_a_matching_library(self) -> None:
+        for same in (True, False):
+            with (self.subTest(same_compiler=same), tempfile.TemporaryDirectory() as tmp,
+                  mock.patch.dict(os.environ, HOME=tmp)):
+                check = runpy.run_path(str(HERE / "check.py"))
+                library = check["library"]
+                source = Path(tmp) / "Example.lean"
+                source.write_text("def exampleValue := 1\n")
+                lean, other = Path(tmp) / "lean", Path(tmp) / "other"
+                lean.write_text("first compiler")
+                other.write_text("different compiler")
+                ready = threading.Barrier(2, timeout=10)
+
+                def build(compiler: Path, lib: Path) -> None:
+                    # Stand in for compilation only. Both jobs saw a cold cache before either publishes.
+                    (lib / source.name).write_bytes(source.read_bytes())
+                    (lib / "Example.olean").write_bytes(compiler.read_bytes())
+                    ready.wait()
+
+                library.__globals__.update(SOURCES={"Example": source}, build=build)
+                with ThreadPoolExecutor(2) as pool:
+                    jobs = [pool.submit(library, compiler) for compiler in (lean, lean if same else other)]
+                if same:
+                    self.assertEqual(jobs[0].result(), jobs[1].result())
+                else:
+                    winner, loser = sorted(jobs, key=lambda job: job.exception() is not None)
+                    self.assertTrue(winner.result().is_dir())
+                    with self.assertRaisesRegex(check["Refusal"], "stale cache"):
+                        loser.result()
 
 
 class Imports(unittest.TestCase):

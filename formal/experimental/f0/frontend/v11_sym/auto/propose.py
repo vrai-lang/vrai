@@ -21,6 +21,7 @@ An outcome is `safe` with a proof and its audit, `violation` with a run that the
 says nothing about the model.
 """
 import csv
+import errno
 import hashlib
 import itertools
 import json
@@ -39,11 +40,11 @@ HERE = Path(__file__).resolve().parent
 SYM = HERE.parent
 sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
 import synth  # noqa: E402
-from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
+from language import DATA, MAP, RANGE, RAT, SEQ, SET, TUPLE, Cube, Literal, Sample, Type, Unsupported, Value, frozen  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
-from laws import laws, phases, sequence_laws, windows  # noqa: E402
+from laws import laws, phases, rational_grid, rational_laws, sequence_laws, windows  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
 from repeats import repeats  # noqa: E402
@@ -171,8 +172,6 @@ class Auto(Synth):
         self.asks = json.loads((self.dir / "request.json").read_text())
         self.omitted = [(k, i) for k, i in self.asks["omitted"]]
         self.row.update(exclusions=self.excluded(self.omitted), constraints=listed(self.asks["constraints"]))
-        if self.asks["wide"]:
-            raise Open("unsupported", f"a part of the state has more than {self.policy.most} values and no other term")
 
     def excluded(self, left: list[tuple[str, int]]) -> str:
         """These settings as a row of `prove.py` has them. A refinement has the spec and the map that it asks for."""
@@ -216,7 +215,8 @@ class Auto(Synth):
         found = json.loads((self.dir / "reach.json").read_text())
         if not found["states"]:
             raise Open("unsupported", "no admitted start is known")
-        self.language = Written(json.loads((self.dir / "types.json").read_text()), found["states"][0], self.graph)
+        samples = found["states"] if self.asks["hasMaps"] else found["states"][:1]
+        self.language = Written(json.loads((self.dir / "types.json").read_text()), samples, self.graph)
         self.clausal = Clausal(self.graph, self.asks["owner"], self.policy.parts)
         self.named = self.language.invariants
         self.language.invariants = [x for path in self.named for x in self.clausal.of(path) or [path]]
@@ -285,23 +285,34 @@ class Auto(Synth):
 
     # Conjectures
 
-    def conjecture(self) -> None:
-        """What the source and the sample suggest. Those that a state of the sample breaks are left out."""
+    def predicates(self, inductive: bool) -> list[tuple[str, Any, Any]]:
+        """The inductive predicates and state constraints, or predicates that might strengthen the assertions."""
         offered: list[tuple[str, Any, Any]] = []
         owner = self.asks["owner"]
         paths = [f"{owner}::{x}" for x in self.asks["predicates"]] if "#" not in owner else []
+        if inductive and not all(x in paths for x in self.asks["inductive"]):
+            return []
         # What the author calls inductive comes first, then the others in the order of the source.
-        named = [x for x in self.asks["inductive"] if x in paths]
-        for x in dict.fromkeys(named + paths):
-            if x not in self.named:
+        names = self.asks["inductive"] + (self.asks["limits"] if inductive else [])
+        named = [x for x in names if x in paths]
+        for x in dict.fromkeys(named if inductive else named + paths):
+            if inductive or x not in self.named:
                 parts = [(f"source {x} {i}", e, ["source", paths.index(x), i]) for i, e in enumerate(self.clausal.of(x))]
                 offered += parts or [(f"source {x}", x, ["source", paths.index(x)])]
+        return offered
+
+    def conjecture(self) -> None:
+        """What the source and the sample suggest. Those that a state of the sample breaks are left out."""
+        offered = self.predicates(inductive=False)
+        owner = self.asks["owner"]
         for init in self.asks["init"] if "#" not in owner else []:
             of, _, name = init.rpartition("::")
             offered += [(f"guard {i}", tree, ["guard", i]) for i, tree in enumerate(projected(self.graph, (of, name)))]
         looks = [(*self.language.look(v), *self.language.sizes(v)) for v in self.sample.states]
         if "#" not in owner:
             rules = laws(self.language, looks, self.policy.terms, self.policy.laws)
+            ratios = rational_laws(self.language, self.sample.states, self.policy.terms)
+            rules.extend(itertools.islice(ratios, self.policy.laws - len(rules)))
             sequences = sequence_laws(self.language, self.sample.states, looks, self.policy.terms, self.policy.room)
             rules.extend(itertools.islice(sequences, self.policy.laws - len(rules)))
             offered += [(f"law {what}", tree, ["law", what]) for what, tree in rules]
@@ -533,6 +544,35 @@ class Auto(Synth):
         self.random = random.Random(self.policy.seed)
         self.log.say("split", options=self.options)
 
+    def nominated(self) -> bool:
+        """Try the source's induction argument. Keep room for checked arithmetic on unbounded integers.
+        Every assertion remains a goal, including on successors that the state constraints exclude."""
+        if not self.asks["inductive"] or self.asks["inductive"] == self.named:
+            return False
+        predicates = self.predicates(inductive=True)
+        if not predicates:
+            return False
+        # The writer reads left to right. Whole predicates can already bound a field, so let them
+        # subsume loose bounds. Put both before the distributed clauses so a sum can become a fact.
+        candidates = [item for item in predicates if isinstance(item[1], str)]
+        w = self.language
+        looks = [(*w.look(v), *w.sizes(v)) for v in self.sample.states]
+        for b in self.bounded(looks):
+            if " while " not in b.label and "+" not in b.label:
+                wide = b.looser[-1] if b.looser else b
+                candidates.append((f"bound {wide.label}", wide.tree, ["bound", wide.label]))
+        candidates.extend(item for item in predicates if not isinstance(item[1], str))
+        if len(candidates) > self.policy.clauses:
+            return False
+        for way in range(len(self.ways)):
+            last = way == len(self.ways) - 1
+            result = self.try_basis(candidates, way, None if last else self.policy.leash)
+            if result == "closed":
+                return True
+            if result in ("cti", "start"):
+                break
+        return False
+
     def compact(self) -> bool:
         """Try a small set of laws in place of assuming the assertions as well. The writer still has to derive every
         assertion of graph.json from these laws. On any failure resume with the declared predicates."""
@@ -541,27 +581,35 @@ class Auto(Synth):
             rules = phases(w, self.sample.states, policy.terms, policy.laws)
             if not rules and "seq" in self.ways[0]:
                 rules = windows(w, self.graph, self.sample.states, self.starts, self.ways[0]["seq"], policy.terms)
+            if not rules and len(w.rationals) > 1 and "#" not in w.owner:
+                ratios = rational_laws(w, self.sample.states, policy.terms)
+                rules = list(itertools.islice(ratios, policy.laws))
         except Unsupported:
             return False
         if not rules or len(rules) > min(policy.laws, policy.clauses):
             return False
-        self.begin(0)
+        return self.try_basis([(name, node, ["law", name]) for name, node in rules], 0) == "closed"
+
+    def try_basis(self, candidates: list[tuple[str, Any, Any]], way: int, most: float | None = None) -> str:
+        """The writer checks this set in place of the declared invariants, then derives the declarations from it."""
+        self.begin(way)
+        w = self.language
         declared, w.invariants = w.invariants, []
-        for name, node in rules:
+        for name, node, origin in candidates:
             w.trees[name] = node
-            self.suggest(name, ["law", name])
+            self.suggest(name, origin)
         self.idle.clear()
         try:
             self.turn()
-            found = self.ask_writer(self.awake(), "discovery.json")
-            self.trail.append(["compact", "closed" if found is None else found.kind])
-            if found is None:
-                return True
+            found = self.ask_writer(self.awake(), "discovery.json", most=most)
+            result = "closed" if found is None else found.kind
         except Open as e:
-            self.trail.append(["compact", e.kind])
+            result = e.kind
             self.log.say("open", kind=e.kind, detail=e.detail)
-        w.invariants = declared
-        return False
+        self.trail.append(["compact", result])
+        if result != "closed":
+            w.invariants = declared
+        return result
 
     def declared(self) -> tuple[bool, dict[int, Open]]:
         """The declared invariants alone in every way, because most of what else holds only makes a proof longer. A counterexample to
@@ -649,7 +697,7 @@ class Auto(Synth):
         return self.awake(), []
 
     def use(self, way: int) -> None:
-        self.way, self.options = way, words(self.ways[way])
+        self.way, self.options = way, words(self.ways[way]) + self.observed
 
     def unlisted(self, clauses: list[Clause], more: list[str], ranks: list[dict[str, Any]]) -> None:
         """Take back what is listed of the numbers, one after the other, unless the certificate needs it. What fails without it
@@ -661,7 +709,7 @@ class Auto(Synth):
             changed = False
             for what in dict(fewer(now, self.parts)):
                 less = dict(fewer(now, self.parts))[what]
-                kept, self.options = self.options, words(less)
+                kept, self.options = self.options, words(less) + self.observed
                 try:
                     found = self.ask_writer(clauses, "smaller.json", more)
                     why = None if found is None else [found.phase, found.kind]
@@ -746,7 +794,7 @@ class Auto(Synth):
         self.load()
         self.divide()
         self.trail.append(["ways", [words(x) for x in self.ways]])
-        done, never = (True, {}) if self.compact() else self.declared()
+        done, never = (True, {}) if self.nominated() or self.compact() else self.declared()
         self.stuck: tuple[Any, ...] | None = None
         for way in [] if done else range(len(self.ways)):
             if way in never:
@@ -775,10 +823,67 @@ class Auto(Synth):
             self.log.say("stopped", by=str(e), clauses=len(clauses), parts=more, ranks=len(ranks))
         return self.result(clauses, more, ranks)
 
+    def domains(self) -> list[str]:
+        """Suggest domains for wide fields, changing map keys and sequences that outgrow the slots.
+        A missing value at a start or step must still fail the ordinary domain obligation."""
+        w = self.language
+        wide = {tuple(path) for path in self.asks["wide"]}
+        if not wide and not self.asks["hasMaps"] and self.numbers["length"] <= self.policy.room:
+            return []
+        domains: list[tuple[tuple[int, ...], list[Value]]] = []
+        most = self.policy.most
+
+        def offer(path: tuple[int, ...], values: list[Value], width: int) -> None:
+            self.asks["listed"] = max(self.asks["listed"], width)
+            domains.append((path, values))
+
+        def visit(t: Type, samples: list[Value], path: tuple[int, ...]) -> None:
+            # Map values share one layout, below the optional entries at the map itself.
+            if t[0] == MAP:
+                keys: dict[object, Value] = {}
+                values = []
+                for row in samples:
+                    for entry in row:
+                        key, value = entry["a"]
+                        if len(keys) <= most:
+                            keys.setdefault(frozen(key), entry)
+                        values.append(value)
+                if len(keys) <= most and any(len(row) != len(keys) for row in samples):
+                    offer(path, list(keys.values()), len(keys))
+                visit(t[2], values, (*path, 0))
+                return
+            if t[0] == SEQ and samples:
+                word = max(samples, key=len)
+                if self.policy.room < len(word) < most and all(row == word[:len(row)] for row in samples):
+                    # The element domain stays at path. Its child describes a whole prefix family.
+                    offer((*path, 0), [word], len(word) + 1)
+                    return
+            if path in wide:
+                seen: dict[object, Value] = {}
+                for v in samples:
+                    for x in v if t[0] in (SET, SEQ) else [v]:
+                        seen[frozen(x)] = x
+                        if len(seen) > most:
+                            raise Open("unsupported", f"a part of the state has more than {most} observed values")
+                if not seen:
+                    raise Open("unsupported", "no observed values for a part of the state")
+                domain = list(seen.values())
+                if t[0] == RAT:
+                    domain = rational_grid(domain, most)
+                offer(path, domain, len(domain))
+            elif t[0] == TUPLE or t[0] == DATA and w.decls[t[1]]["kind"] == "struct":
+                fields = t[1] if t[0] == TUPLE else [u for _, u in w.fields(t[1])]
+                for i, u in enumerate(fields):
+                    visit(u, [v["a"][i] for v in samples], (*path, i))
+
+        visit(w.state, self.sample.states, ())
+        return ["observed=" + json.dumps(domains, separators=(",", ":"))] if domains else []
+
     def divide(self) -> None:
         """What the state has of numbers, and the ways to treat them."""
+        self.observed = self.domains()
         common = layout(self.asks, self.numbers, self.policy)
-        done = self.budget.run([self.paths["native"] / "request", "parts", "graph.json", self.name, "parts.json", *words(common)],
+        done = self.budget.run([self.paths["native"] / "request", "parts", "graph.json", self.name, "parts.json", *words(common), *self.observed],
                                self.dir, QUESTION)
         if done.killed:
             raise Open("timeout", f"the numbers of the state were stopped by a limit of {done.killed}")
@@ -907,6 +1012,10 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
                        origins=origins(proposal, len(auto.named) if auto.language.invariants else 0))
     except Open as e:
         receipt.update(outcome="open", kind=e.kind, detail=e.detail)
+    except OSError as e:
+        if e.errno != errno.E2BIG:
+            raise
+        receipt.update(outcome="open", kind="unsupported", detail="writer arguments exceed the system size limit")
     except Unsupported as e:
         receipt.update(outcome="open", kind="language", detail=str(e))
     except Exhausted as e:

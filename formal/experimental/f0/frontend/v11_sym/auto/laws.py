@@ -16,8 +16,8 @@ from typing import Any, Iterable
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
 from bounds import families, names  # noqa: E402
 from guards import intervals  # noqa: E402
-from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Literal, Seen, Unsupported  # noqa: E402
-from syntax import Node, Written  # noqa: E402
+from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Literal, Seen, Unsupported, Value  # noqa: E402
+from syntax import Node, Written, within  # noqa: E402
 
 WIDE = 6  # terms of one equation
 STEEP = 8  # the greatest factor in one
@@ -150,6 +150,82 @@ def laws(w: Written, looks: list[tuple[Any, ...]], most_terms: int, most: int) -
             if i != j and max(xs) > min(ys) and all(x <= y for x, y in zip(xs, ys, strict=True)):
                 found.append((f"order {i} {j}", s.two("Le", said(w, ts[i]), said(w, ts[j]))))
     return found[:most]
+
+
+def rational_grid(values: list[Value], most: int) -> list[Value]:
+    """Complete the smallest arithmetic progression through the observed values.
+    A successor of a value at another counter position may fall into a gap."""
+    if len(values) < 3:
+        return values
+    qs = sorted(Fraction(*v["a"]) for v in values)
+    span = qs[-1] - qs[0]
+    step = span
+    for q in qs[1:-1]:
+        step /= ((q - qs[0]) / step).denominator
+        if span / step >= most:
+            return values
+    width = int(span / step) + 1
+    if width == len(values):
+        return values
+    points = (qs[0] + i * step for i in range(width))
+    return [{"k": 0, "a": [q.numerator, q.denominator]} for q in points]
+
+
+def rational_constant(w: Written, q: Fraction) -> Node:
+    s = w.syntax
+    return s.call("Rational::new", [s.integer(within(q.numerator)), s.integer(within(q.denominator))])
+
+
+def rational_laws(w: Written, states: list[Value], most: int) -> Iterable[tuple[str, Node]]:
+    """Exact ratios, and the highest amount per unit of a nonnegative counter.
+    Rounding the quotient up leaves the counter as an integer term."""
+    s = w.syntax
+    fields = w.rationals[:most]
+    if not fields:
+        return
+
+    columns = [[Fraction(*w.locate(v, field.path)["a"]) for v in states] for field in fields]
+    counters = [o for o in w.observations if o.type[0] in (INT, NAT, RANGE) and
+                all(kind != "at" for kind, _, _ in o.path)][:most]
+    rates: list[tuple[str, Node]] = []
+    for j, ys in enumerate(columns):
+        if len(set(ys)) < 2:
+            continue
+        y = w.seen(fields[j], {})
+        for i, xs in enumerate(columns[:j]):
+            ratio = next((b / a for a, b in zip(xs, ys, strict=True) if a), None)
+            if ratio is None or not all(b == a * ratio for a, b in zip(xs, ys, strict=True)):
+                continue
+            x = w.seen(fields[i], {})
+            try:
+                lhs = x if ratio == 1 else s.two("Mul", x, rational_constant(w, ratio))
+            except Unsupported:
+                continue
+            yield f"ratio {i} {j} {ratio}", s.two("Eq", lhs, y)
+            break
+        else:
+            # One rate suffices for proportional fields. Compare the fields
+            # first so an inconsistent pair needs no case split on the rest.
+            if min(ys) == 0:
+                rates.extend(counter_rates(w, states, counters, j, y, ys))
+    yield from rates
+
+
+def counter_rates(w: Written, states: list[Value], counters: list[Seen], j: int, y: Node,
+                  ys: list[Fraction]) -> Iterable[tuple[str, Node]]:
+    s = w.syntax
+    for i, counter in enumerate(counters):
+        ns = [w.at(v, counter) for v in states]
+        if min(ns) != 0 or any(q and not n for q, n in zip(ys, ns, strict=True)):
+            continue
+        rates = {q / n for q, n in zip(ys, ns, strict=True) if n}
+        try:
+            units = s.two("Div", y, rational_constant(w, max(rates)))
+        except Unsupported:
+            continue
+        needed = s.expr({"Method": {"receiver": units, "method": s.ident("ceil"), "args": []}})
+        rates_equal = len(rates) == 1
+        yield f"rate {j} {i} {max(rates)}", s.two("Eq" if rates_equal else "Le", needed, w.seen(counter, {}))
 
 
 def sequence_laws(w: Written, states: list[Any], looks: list[tuple[Any, ...]], terms: int, room: int) -> Iterable[tuple[str, Node]]:
