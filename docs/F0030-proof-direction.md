@@ -129,10 +129,13 @@ theorem is the only change to the decoded graph. The CLI exercise
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
-Symbolic preservation can now split finite control fields while keeping
-the data and its domain size symbolic. The kernel checks that initialization
-enters the cases and that every branch preserves them, including the
-declared ranges, invariants and requested deadlock check.
+Symbolic preservation splits finite control fields in records and tuples.
+Each case copies the other fields independently from an arbitrary state,
+leaving the domain size symbolic. A start or successor must equal the case
+reconstructed from its own fields, so a write outside the range cannot
+match. The kernel checks range membership, invariants and any requested
+deadlock check on each case. The `prove-scopes` control compares a rejected
+write with Spock’s concrete range violation.
 
 Text and JSON distinguish the requested and proved domains. Report `scope`
 (`instance`, inclusive `range`, or `every` with no upper bound on the count),
