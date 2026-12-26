@@ -340,8 +340,9 @@ def settings(text: str) -> tuple[list[list], list[list]]:
 def expected(key: Key, row: dict[str, str] | None = None) -> dict | None:
     """What the proof ledger concludes: status, omitted settings, constraints, failure, states. `row` is the one of
     a ledger that is being written, in place of the one that is there."""
-    row = row or CURRENT[key]
-    if row["outcome"] not in ("safe", "violation"):
+    if row is None:
+        row = CURRENT.get(key)
+    if row is None or row["outcome"] not in ("safe", "violation"):
         return None
     failure = None
     if row["outcome"] == "violation":
@@ -741,8 +742,7 @@ def stock(key: Key, result: dict) -> str:
     if property_failure(result):
         return stock_property(key, result)
     want = expected(key)
-    if result["engine"] == "induction":
-        assert want, (key, "a symbolic proof that no ledger has")
+    if result["engine"] == "induction" and want:
         if want["states"] is None or want["states"] > SEARCHABLE:
             return "symbolic, too large for the ordinary check"
     omitted = result.get("scope", {"omitted": []})["omitted"]
@@ -760,6 +760,9 @@ def stock(key: Key, result: dict) -> str:
         row["states"] = str(result.get("states") or json.loads(proc.stdout)["distinct"])
     verdict, note = judge(row, BINARY)
     assert verdict.startswith("agrees"), (key, verdict, note)
+    if not want and result["engine"] == "induction":
+        # Agreement with the ordinary check supplies no evidence for the general proof count.
+        return f"{verdict}, no ledger verdict (not counted)"
     return verdict if want else f"{verdict}, in no proof ledger"
 
 
