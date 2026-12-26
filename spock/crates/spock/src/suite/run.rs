@@ -255,6 +255,10 @@ fn run_case(
         });
         eprintln!("#273 input {input}");
     }
+    // Includes explicit checks that automatically prove an abstract model.
+    if let Some(message) = spock_report::cover_refusal(&loaded.program) {
+        return refused(&loaded.program, message);
+    }
     match &config.engine {
         Engine::Proof(settings) => prove(loaded, workers, settings, &config.cache, context),
         Engine::Symbolic(settings) => symbolic(loaded, settings),
@@ -293,18 +297,23 @@ fn unbound_problem(case: &Case) -> FileProblem {
     FileProblem { detail: format!("{}: {message}\n", case.spec), message, location: None }
 }
 
-/// The loader admits `covers` with ghost fields. Only history builds search those goals.
+fn refused(program: &Program, message: &str) -> CaseRun {
+    let problem = FileProblem {
+        message: message.to_owned(),
+        detail: format!("{}: {message}\n", program.model.name),
+        location: None,
+    };
+    CaseRun::not_run(problem, NotRunCause::Source)
+}
+
 pub(crate) fn setting_refusal(program: &Program) -> Option<&'static str> {
-    if !cfg!(feature = "experimental-history-goals") && !program.model.covers.is_empty() {
-        return Some("spock check doesn't check covers goals in this build");
-    }
-    view_refusal(program)
+    spock_report::cover_refusal(program).or_else(|| view_refusal(program))
 }
 
 // Ordinary local checks promise a full-state result. The engine can also search
 // a view quotient, which need not preserve the model's properties. Pure-past
 // safety already refuses views with a more specific error before search.
-fn view_refusal(program: &Program) -> Option<&'static str> {
+pub(crate) fn view_refusal(program: &Program) -> Option<&'static str> {
     let model = &program.model;
     model.view.as_ref()?;
     if model.properties.iter().any(|p| p.formula.past_safety().is_some()) {
@@ -333,13 +342,8 @@ fn explicit(
     } else {
         loaded
     };
-    if let Some(message) = setting_refusal(&loaded.program) {
-        let problem = FileProblem {
-            message: message.to_owned(),
-            detail: format!("{}: {message}\n", loaded.program.model.name),
-            location: None,
-        };
-        return CaseRun::not_run(problem, NotRunCause::Source);
+    if let Some(message) = view_refusal(&loaded.program) {
+        return refused(&loaded.program, message);
     }
     let mut notes = Vec::new();
     let gpu_report = if gpu { check_on_gpu(&loaded.program, options, &mut notes) } else { None };

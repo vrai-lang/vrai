@@ -114,10 +114,64 @@ fn compatible_examples_reach_search_and_report_real_violations() {
     }
 }
 
-#[cfg(not(feature = "experimental-history-goals"))]
+fn assert_covers_refused(args: &[&str], abstract_model: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = dir.path().join("goals.spock");
+    let fork = include_str!("../../spock_engine/tests/fixtures/history_fork.spock");
+    let source = fork
+        .replace("action next(self)", "fn valid(self) -> Bool { self.n >= 0 } action next(self)")
+        .replace("deadlock = false;", "deadlock = false; invariants = [State::valid];");
+    let parameter = if abstract_model { "const BOUND: Int;" } else { "" };
+    std::fs::write(&spec, format!("{parameter}\n{source}")).unwrap();
+    let mut command = args.to_vec();
+    command.extend(["--json", "--model", "m", spec.to_str().unwrap()]);
+    let output = run(&command);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let report: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|_| panic!("{command:?}: {stdout} {stderr}"));
+    assert_eq!(report["outcome"]["kind"], "error", "{command:?}: {report}");
+    assert!(report["outcome"]["message"].as_str().unwrap().contains("covers goals"), "{report}");
+    assert_eq!(output.status.code(), Some(150), "{command:?}: {stdout} {stderr}");
+}
+
 #[test]
-fn ghost_support_does_not_silently_skip_cover_goals() {
-    let outcome = check("crates/spock_engine/tests/fixtures/history_fork.spock", "m", 150);
-    assert_eq!(outcome["kind"], "error");
-    assert_eq!(outcome["message"], "spock check doesn't check covers goals in this build");
+fn explicit_check_refuses_unsearched_covers() {
+    assert_covers_refused(&["check"], false);
+}
+
+#[test]
+fn symbolic_check_refuses_covers_before_invoking_a_solver() {
+    assert_covers_refused(&["check", "--symbolic"], false);
+}
+
+#[test]
+fn prove_refuses_covers_before_invoking_a_solver() {
+    assert_covers_refused(&["prove"], false);
+}
+
+#[test]
+fn abstract_check_refuses_covers_before_automatic_proof() {
+    assert_covers_refused(&["check"], true);
+}
+
+#[test]
+fn single_model_checks_refuse_unsearched_covers() {
+    assert_covers_refused(&["check", "--arms"], false);
+    assert_covers_refused(&["check", "--cover", "guards"], false);
+    assert_covers_refused(&["check", "--cover", "guards", "--walk-seed", "1"], false);
+}
+
+#[test]
+fn contract_feasibility_refuses_unsearched_covers() {
+    let output = run(&[
+        "check",
+        "--contract-feasibility",
+        "--model",
+        "m",
+        "crates/spock_engine/tests/fixtures/history_fork.spock",
+    ]);
+    assert_eq!(output.status.code(), Some(150));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("covers goals"), "{stderr}");
 }

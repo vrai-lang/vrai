@@ -832,7 +832,8 @@ admission-test:
     cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers,experimental-upstream --test admission
     cd spock && cargo +1.100.1 test --locked -p spock_engine --test admission
     cd spock && cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --test admission
-    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-compat-profile --test compat_profile
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-compat-profile --lib --test compat_profile
+    cd spock && cargo +1.100.1 test --locked -p spock_wasm -p spock_trace --features spock_types/experimental-ghost-carriers --lib --test unchecked unsearched_covers
 
 # F0027 M2. Resolve ghost reads and pin legacy program serialization.
 history-goals-test:
