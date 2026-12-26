@@ -10,9 +10,23 @@ def testAtom (j : JudgedW) (s : Sv) (i : Nat) (c : Cube) : Sx Bool :=
 def everywhere (p : Program) (j : JudgedW) (f : Fam) (a : Branch Nat) : Bool :=
   BranchInduct.check p.prog (fun c => supports p j c a f.term) deep ⟨f.cube, []⟩
 
+def total (p : Program) (f : Fam) (j : JudgedW) : Bool :=
+  j.form.atoms.all fun i =>
+    BranchInduct.check p.prog (testAtom j f.term i) deep ⟨f.cube, []⟩
+
+theorem total_sound {p f j} (cover : BranchInduct.covers p f = true)
+    (atoms : total p f j = true) : ∀ v, Reached p v → j.Answers v := by
+  intro v r i mem
+  obtain ⟨ρ, cube, rfl, sat, good⟩ := on_shape (List.all_eq_true.mp atoms i mem)
+    ((BranchInduct.covers_sound cover).2 v r)
+  unfold testAtom Sx.bind at good
+  split at good <;> try contradiction
+  rename_i b eq
+  obtain ⟨a, truth, _⟩ := isValue_sound sat eq
+  exact ⟨a, truth⟩
+
 def holds (p : Program) (f : Fam) (j : JudgedW) : Bool :=
-  (j.form.atoms.all fun i =>
-    BranchInduct.check p.prog (testAtom j f.term i) deep ⟨f.cube, []⟩) &&
+  total p f j &&
   match j.form with
   | .alwaysBranch a | .alwaysWithin _ a => everywhere p j f a
   | a => p.starts.all fun v => isTrue (supports p j nothing.cube a (.val v))
@@ -23,13 +37,7 @@ theorem holds_sound {c : BranchContext} {f j} (cover : BranchInduct.covers c.bas
   unfold holds at ok
   obtain ⟨atoms, h⟩ := (Bool.and_eq_true _ _).mp ok
   constructor
-  · intro v r i mem
-    obtain ⟨ρ, cube, rfl, sat, good⟩ := on_shape (List.all_eq_true.mp atoms i mem) (shape v r)
-    unfold testAtom Sx.bind at good
-    split at good <;> try contradiction
-    rename_i b eq
-    obtain ⟨a, truth, _⟩ := isValue_sound sat eq
-    exact ⟨a, truth⟩
+  · exact total_sound cover atoms
   · intro v start
     have all {a : Branch Nat} (yes : everywhere c.base j f a = true)
         (σ : Nat → V) (go : c.base.Onward v σ) (n : Nat) : a.At c.base j.Says (σ n) := by
