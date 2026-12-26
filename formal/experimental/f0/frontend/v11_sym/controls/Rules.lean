@@ -86,6 +86,25 @@ def keeps (fs : List Nat) (a b : Sv) (k : Keep) (ds : List Dom := []) : Bool :=
   edgeGoal T (fs.map fun f => ⟨f, "p", f⟩) (ctx ds) (pair a b) (.leaf k)
 def val (z : Int) : Sv := .val (.int z)
 
+/-- The first field is a sequence. Check a local payload or compare it with the second field. -/
+def history (bound : Core) : Tables := fun _ => ⟨[
+  .let_ (int 0) (.all (.op .toSet [.op (.proj 0) [.var 1]])
+    (.match_ (.var 0) [(.con 1 [.bind], none, .op (.rel .ge) [.var 0, bound]),
+                       (.con 0 [], none, bool false)]))], [], []⟩
+
+def preserved (bound : Core) (next : Sv) : Bool :=
+  let seq := Sv.list [.con 1 [val 1]]
+  Why.check (history bound) [] (ctx [] [] [says .model 0 (pair seq (val 0))])
+    .model 0 true next (.hyp 0)
+
+/-- Membership and payload both vary. A single hypothesis must cover every sequence. -/
+def maskedHistory : Bool :=
+  let slots := List.range 8
+  let seq := Sv.pick (slots.map Bit.cell) (slots.map fun i => .con 1 [.cell (8 + i)])
+  let ds := List.replicate 8 bools ++ List.replicate 8 Dom.int
+  Why.check (history (int 0)) [] (ctx ds [] [says .model 0 (pair seq (val 0))])
+    .model 0 true (pair seq (val 2)) (.hyp 0)
+
 /-- An integer from 1 to 3. -/
 def oneToThree : List Atom := [⟨1, [(-1, 0)]⟩, ⟨-3, [(1, 0)]⟩]
 

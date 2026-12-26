@@ -100,6 +100,34 @@ a range failure on the same input.
 | 600 second timeout (`btree`, `MAX_OCCUPANCY`) | 1 |
 | Proved by induction | 2 |
 
+The binder budget limits the values of a single source binder. The
+number prover substitutes 7,130,582,946,013,377 to recognize uses of
+the varying constant. All nine intervals include that value. At that
+instance, `readC` returns a binder gap in `bakery`, `braf`, both `cat`
+requests, `chang_roberts`, `game_of_life`, both `multi_paxos` requests
+and `nbacc_ray97`. Each claim requires a successful read at every
+instance, directly for `NumberClaim` and through `readS` for `CountClaim`.
+
+Confirming the gap at an in-range value saves a second proof attempt
+for the four requests starting at 2. The five starting at 0 already
+stopped after the first attempt. All nine remain open. An out-of-range
+probe cannot justify skipping the count proof. For example, the same
+probe fails for `barrier::six` even though the count proof succeeds
+for `N=1..16777216`.
+
+After the half-open type bounds in `token_ring::six` are handled, the
+two requests still fail the declared assumption `N <= M + 1`. Varying
+`N` with `M = 6` includes 8. Varying `M` with `N = 6` includes 1.
+Both witnesses use ordinary in-range arithmetic.
+
+The two integer recursion failures are `binary_search::five_values`
+and `quicksort::three_values`. Both allow `MAX_SEQ_LEN = 0`. To sample
+the initial state at that endpoint, the writer calls a sequence
+generator that stops at 1 and otherwise recurs on its argument minus
+one. From zero every successful subtraction takes it farther from 1.
+The writer can reject this sample before unfolding the recursion.
+Both requests stay open. The diagnostic establishes no model violation.
+
 The two proofs vary `STOCK` over `0..=9223372036854775807`. Both check
 fault freedom, conservation and `within_stock`. Both use author-supplied
 `inductive` declarations, reported separately from checked duties.
@@ -107,6 +135,34 @@ fault freedom, conservation and `within_stock`. Both use author-supplied
 `stock_ledger::conserved` adds nonnegativity (`inductive@6`) and fixes
 `RETURN_UNIT=true`. Trimming a signed request to a nonnegative interval
 would prove a different claim.
+
+### Guard faults and initial paths
+
+At `76a2731f9` all seven original requests still stopped. All four
+guard failures have a reachable checked addition that overflows.
+
+* In `coffee_can`, the three models vary `MAX_BEAN_COUNT` from 1 to
+  `2^63 - 1`. At `2^62`, `init` may choose that many black beans and
+  that many white beans independently. The first comparison evaluates
+  `black + white` before the guard can reject the pair. This is a source
+  calculation. The engine cannot list that range.
+* In `real_time_hour_clock::mc`, start at hour 1 with `now = t = 0`
+  and advance to 0. The guard evaluates `2 + RHO`. The engine reports
+  overflow there at both `2^63 - 2` and `2^63 - 1`. At `2^63 - 3`
+  it reaches the model's temporal violation instead.
+
+The CLI exercise `just prove-scopes` checks the boundary in the can and
+the two engine errors in the clock. A failed induction obligation alone
+does not establish reachability. A candidate trace at one number cannot
+refute the range unless the kernel checks it at every number.
+
+The other three requests stop earlier, while looking for one initial
+path valid throughout the range. `bakery::two_procs` chooses maps whose
+values range up to `MAX_NAT`. `braf::braf` recursively pads a buffer to
+`BUFF_SZ`, and `majority::three_values` recursively builds the set of
+sequences up to `BOUND`. None reaches the guard check.
+
+### Joint request
 
 The sole joint request was `ddmin::ddmin_unbounded`. It leaves
 `MAX_ATTEMPTS`, `ORACLE_KIND`, `INITIAL_LEN` and `BUDGET` unset.
@@ -137,6 +193,29 @@ The other ten still exit 15. The eight `elevator` requests and one
 `fifo::three_messages` has a state constraint. The comparison covers
 only the 12 affected requests. Neither the baseline nor this rerun
 changes the fixed corpus ledger.
+
+## Optional state fields
+
+Of the nine requests that stopped at a missing shape, six first encountered
+`Option`, two `Int` and one `Seq`. I reran the nine on Linux with the
+option change based on `c2db710d0`. All nine request digests matched the
+survey. Six advanced past the original refusal and **none newly proved**.
+
+| Source and varying type | Requests | Next obstacle |
+| --- | ---: | --- |
+| `acp_nb_wrong` (Participant), `flash_with_mutex` (Node), `kvstore` (Key) | 3 | Symbolic preservation lacks a kind for constructors with arguments. Cutoff enumeration could not establish a bound for a step. |
+| `key_value_store` (Key, small and medium), `kvstore` (Val) | 3 | A map keyed by a different type |
+| `lost_update` (Proc, one and two processes) | 2 | Still missing an integer shape |
+| `majority` (Value) | 1 | Still missing a sequence shape |
+
+The family reader follows the source type through `Option<T>` using V11's
+constructor order, an empty row for `None` and a single field of shape
+`T` for `Some`. The existing cutoff proof can use these rows directly.
+In the separate [reply map control](../../formal/experimental/f0/frontend/v11_family/controls/optional.spock),
+Lean established a cutoff of two and proved fault freedom and the invariant
+for every positive client count. With a write of `Some(false)`, Spock
+found a violation in two states and the family proof failed preservation.
+The CLI recipe `prove-scopes` exercises both cases.
 
 ## Fixed bindings that name atoms
 
