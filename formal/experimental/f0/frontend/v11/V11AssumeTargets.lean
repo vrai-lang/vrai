@@ -8,9 +8,7 @@ import AssumeStatementV11
 
 - `car_talk_puzzle.spock::model_1` has one assumption and `simple_math.spock::seven_values` has eight. All are
   true.
-- `car_talk_puzzle.spock::model_2` and `sums_even.spock::mc` have a set that is larger than `budgetSet`, so the
-  evaluator has no result for them (`carWide_silent`, `sums_silent`).
-- `sums_claim` has the result of `sums_even.spock::mc` all the same, by the rule for ranges. `even(x + x)` is evaluated
+- `sums_claim` has the result of `sums_even.spock::mc` by the rule for ranges. `even(x + x)` is evaluated
   once for all the numbers from 0 to 1000000, and the range is not listed.
 
 `V11AssumeWide` has the other three models, and `car_talk_puzzle.spock::model_2` by the rule for tables. `controls/assume/run.py` compiles this beside the exported graphs.
@@ -26,12 +24,10 @@ def math : Surface.Graph := inputGraph% "simple_math.json"
 def sums : Surface.Graph := inputGraph% "sums_even.json"
 
 def carContext : AssumeContext := assume% "car_talk_puzzle.json" "model_1"
-def carWideContext : AssumeContext := assume% "car_talk_puzzle.json" "model_2"
 def mathContext : AssumeContext := assume% "simple_math.json" "seven_values"
 def sumsContext : AssumeContext := assume% "sums_even.json" "mc"
 
 theorem carBound : readA car "model_1" = .ok carContext := kernel_rfl%
-theorem carWideBound : readA car "model_2" = .ok carWideContext := kernel_rfl%
 theorem mathBound : readA math "seven_values" = .ok mathContext := kernel_rfl%
 theorem sumsBound : readA sums "mc" = .ok sumsContext := kernel_rfl%
 
@@ -55,21 +51,9 @@ theorem math_claim : Claim math "seven_values"
       (⟨8, 5⟩, "difference"), (⟨8, 6⟩, "membership"), (⟨8, 7⟩, "subset_is_intersection")] []
     .assumptionsChecked := claim mathBound kernel_rfl% math_checked
 
-/-! ## Past the budget: the evaluator has no result -/
-
-/-- `maps` of four keys and fifteen values asks for 15^4 = 50625 maps, and the budget is 4096. -/
-theorem carWide_blocked : carWideContext.blocked 0 "set budget" = true := kernel_rfl%
-
-theorem carWide_silent : SilentA car "model_2" := silent_of_blocked carWideBound carWide_blocked
-
-/-- The first assumption is true, and the domain of the second has 1000001 numbers. -/
-theorem sums_blocked : sumsContext.blocked 1 "set budget" = true := kernel_rfl%
-
-theorem sums_silent : SilentA sums "mc" := silent_of_blocked sumsBound sums_blocked
+/-! ## The rule for ranges -/
 
 theorem sums_first : sumsContext.At 0 .holds := AssumeContext.at_of rfl (r := .ok (.bool true)) kernel_rfl% rfl
-
-/-! ## Past the budget: the rule for ranges -/
 
 /-- `all x in 0..=1_000_000 { even(x + x) }`. The sum is `2 * x + 0`, from 0 to 2000000, so it does not overflow, and its
 remainder by 2 is 0 for every `x`. -/

@@ -145,3 +145,32 @@ def shape(x: Any) -> str:
     if isinstance(x, dict):
         return "{" + ",".join(f"{k}:{shape(v)}" for k, v in sorted(x.items()) if k != "span") + "}"
     return "[" + ",".join(map(shape, x)) + "]" if isinstance(x, list) else repr(x)
+
+
+def midpoints(graph: Node, owner: str) -> Iterator[tuple[str, str]]:
+    """Pairs of state fields whose arithmetic mean the source takes."""
+    def field(e: Node) -> str | None:
+        k, f = kind(e)
+        return f["field"]["text"] if k == "Field" and f["base"]["kind"] == "SelfValue" else None
+
+    def walk(x: Any) -> Iterator[tuple[str, str]]:
+        if isinstance(x, list):
+            for e in x:
+                yield from walk(e)
+        elif isinstance(x, dict):
+            b = x.get("Binary")
+            if isinstance(b, dict) and b.get("op") == "Div" and b["rhs"]["kind"] == {"Int": 2}:
+                k, v = kind(b["lhs"])
+                if k == "Binary" and v["op"] == "Add":
+                    lo, hi = field(v["lhs"]), field(v["rhs"])
+                    if lo and hi and lo != hi:
+                        yield lo, hi
+                        yield hi, lo
+            for e in x.values():
+                yield from walk(e)
+
+    entry = next(f for f in graph["files"] if f["path"] == graph["entry"])
+    for item in entry["ast"]["items"]:
+        impl = item.get("Impl")
+        if impl and impl["ty"]["text"] == owner:
+            yield from walk(impl["items"])

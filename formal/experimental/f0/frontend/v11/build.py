@@ -20,7 +20,8 @@ ROOTS = [HERE, F0 / "frontend/finite", F0 / "frontend/canonical", F0 / "frontend
          F0 / "frontend/semantics", F0 / "frontend/admission", F0 / "frontend/models",
          F0 / "frontend/modules", F0 / "frontend/census/integrated", F0, SEM,
          FORMAL / "experimental/scope", FORMAL / "experimental/f0029", FORMAL / "Surface",
-         F0 / "frontend/statement_v11", F0 / "frontend/contract-design", F0 / "frontend/v11_past"]
+         F0 / "frontend/statement_v11", F0 / "frontend/contract-design", F0 / "frontend/v11_past",
+         F0 / "frontend/v11_branch", F0 / "frontend/v11_confined"]
 IMPORT = re.compile(r"^import ([\w.]+)$", re.M)
 
 

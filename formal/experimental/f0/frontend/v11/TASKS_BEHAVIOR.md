@@ -88,7 +88,7 @@ sees the state and no binder. For a spec it reads the image.
   a request, its `SafeF` and `SafeB` with no property are the same.
 - `reading_older`: what 14T reads is read here as the same clauses. The table is longer and the actions have three steps
   of fuel less. `interp_below`: more fuel and a longer table change no answer. `agreeT`: if the actions of the fairness need
-  none of the last three of 1024 steps at the reachable states (`Fairness.settled`, which the kernel evaluates), `SafeT`
+  none of the last three of its steps at the reachable states (`Fairness.settled`, which the kernel evaluates), `SafeT`
   and `ViolationT` are `SafeB` and `ViolationB`.
 - `V11BehaviorTargets` gets the older theorems of the three retained sources back from the new ones by these two.
 
@@ -132,7 +132,7 @@ structure Lists where
 
 - A view that faults only at a result after one that differs is not seen there (`view_faults_after`): the engine says `ok`.
   Here it is no verdict.
-- It has no budget (`view_gaps`, `goal_gaps`), and ignores the result type of a view.
+- It ignores the result type of a view.
 - A clause without an instance holds for it (`nothing_model`, `nothing_goal`).
 - It asks for no fair behavior if every property is an invariant (`trapped`), and judges constrained models.
 - It reports the first failure. Here each property and each request has its own outcome.

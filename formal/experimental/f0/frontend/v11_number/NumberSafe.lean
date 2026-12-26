@@ -54,7 +54,7 @@ theorem assumed_sound {l : Lifted} {lo hi n p} (ok : l.assumed lo hi = true) (sh
   have holds := truth_cases sat
     (sev_agrees (p := l.wrapped.base.prog) (n := budget) (env := [.cell 0]) (e := .call f [.var 0]) sat)
   rw [isTrue_iff.mp one] at holds
-  exact call_drops (m := 1022) (vs := []) h (takes_iff (none_ f m)) ((call_number (m := 1022)).symm.trans holds) nofun
+  exact call_drops (m := budget - 2) (vs := []) h (takes_iff (none_ f m)) ((call_number (m := budget - 2)).symm.trans holds) nofun
 
 /-! ## The starts -/
 

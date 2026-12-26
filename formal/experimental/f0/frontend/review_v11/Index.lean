@@ -11,7 +11,7 @@ private def named (ns : List Name) : Json := toJson (ns.map toString)
 
 /-- Every way to replay evidence. A route without a line here would be missing in the match of `Route.name` as well. -/
 private def ways : List Route :=
-  [.whole, .slots, .slotsC, .spans, .spansC, .edge, .map, .lasso, .miss, .clause, .orbit, .symbolic]
+  [.whole, .slots, .slotsC, .spans, .spansC, .edge, .map, .lasso, .miss, .exit, .round, .clause, .orbit, .symbolic]
 
 /-- Every choice of some of these. -/
 private def choices : List Part → List (List Part)
@@ -37,6 +37,10 @@ private def someone : F0.V11.Occurrence := ⟨0, 0⟩
     ("properties hold", named (Release.judgedNeeds (.holds [someone]))),
     ("the past or a deadline holds", named (Release.recallingNeeds (.holds [] [someone]))),
     ("an older property holds beside one", named (Release.recallingNeeds (.holds [someone] [someone]))),
+    ("a property of branching time holds", named (Release.forkingNeeds (.holds [] [] [someone]))),
+    ("older properties hold beside one", named (Release.forkingNeeds (.holds [someone] [someone] [someone]))),
+    ("a property of branching time fails", named (Release.forkingNeeds (.refuted someone (.path [])))),
+    ("a property holds within constraints", named (Release.confiningNeeds (.holds [someone]))),
     ("fair requests hold", named (Release.fairNeeds (.holds [] [someone]))),
     ("behavior: properties hold", named (Release.behaviorNeeds (.holds [someone] []))),
     ("behavior: fair requests hold", named (Release.behaviorNeeds (.holds [] [someone])))]

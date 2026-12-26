@@ -1,0 +1,11 @@
+# What the reader and the evaluator say without their old limits, beside ../../justfile. Absolute paths: `old` and `new`
+# are builds that have the modules imported by Readers.lean, `out` is a directory to create, `lean` is stock
+# Lean 4.37.0, `dump` is surface_ast_dump.
+
+# Compare what two builds of the reader make of every model of the corpus and of the controls. Observed evidence.
+readers old new out lean dump:
+    python3 -B readers.py "{{old}}" "{{new}}" "{{out}}" "{{lean}}" "{{dump}}"
+
+# Put each old limit back in turn, and require that the models of ../limits.spock notice. `build` has V11Search.
+mutations build out lean dump:
+    python3 -B mutate.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"

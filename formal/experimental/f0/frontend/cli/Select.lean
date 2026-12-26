@@ -5,6 +5,9 @@ import V11TemporalLinear
 import V11FairRefineSearch
 import V11BehaviorSearch
 import V11PastSearch
+import V11BranchSearch
+import V11BranchWitness
+import V11ConfinedSearch
 import V11OrbitSearch
 import V11Hint
 import V11AssumeHint
@@ -14,9 +17,18 @@ namespace Select
 open Lean
 open F0.V11 (Certificate StepCertificate RefineCertificate StepContext StepFailure RefineContext RefineFailure TemporalContext Obligation Occurrence Loop V)
 
-/-- The states that a replayed closure may hold, and that a search in Lean may visit. No request
-    raises it. A larger model needs a proof that does not list its states. -/
-def replayable : Nat := 2000
+/-- The states that a replayed closure may hold, and that a search in Lean may visit, unless the request asks
+    for more. -/
+def replayable : Nat := 10000
+
+/-- The states that a replayed closure may hold when the request asks for `limit`. A lower limit is one of the
+    searches only: a set that is there already is no more work than usual. -/
+def allowed (limit : Nat) : Nat := max replayable limit
+
+/-- What the request asks for. -/
+def budget : IO Nat := do
+  let some limit := (← IO.FS.readFile "limit").toNat? | throw (IO.userError "missing budget")
+  return limit
 
 /-- Rough kernel seconds per millisecond of the interpreter. It only divides work. -/
 def rate : Float := 0.03
@@ -47,7 +59,7 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
   -- way of a normal form.
   let fair := p.fair.isSome
   let behavior := p.behavior.isSome
-  let judged := p.temporal.isSome || p.past.isSome || fair || behavior
+  let judged := p.temporal.isSome || p.past.isSome || p.branching.isSome || p.confined.isSome || fair || behavior
   let composed := (← Report.composed).isSome
   let holding := if p.failure.isSome then [] else
     (((p.temporal.map (·.properties)).or (p.behavior.map (·.properties))).getD []).filterMap fun e => if e.left then none else some (F0.V11.occurrenceKey e.at_)
@@ -56,13 +68,26 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
   let places := fun (es : List Report.Recalled) => es.map (F0.V11.occurrenceKey ·.entry.at_)
   let holding := holding ++ places (said.filter (·.asks.isNone))
   let recalled := places (said.filter (·.asks.isSome))
+  -- So has one about branching time, with three. Only there may one be decided because it fails.
+  let decided := ((p.branching.map (·.properties)).getD []).filter (!·.entry.left)
+  let ones := fun (kind : Option Report.Asks → Bool) =>
+    (decided.filter fun e => kind e.asks).map (F0.V11.occurrenceKey ·.entry.at_)
+  let holding := holding ++ ones (·.isNone)
+  let recalled := recalled ++ ones (· matches some (.timed _))
+  let forks := ones (· matches some .branching)
+  let within := if p.failure.isSome then [] else
+    ((p.confined.map (·.properties)).getD []).filterMap fun e => if e.left then none else some (F0.V11.occurrenceKey e.at_)
   let keeping := if p.failure.isSome then [] else
     (((p.fair.map (·.owed)).or (p.behavior.map (·.owed))).getD []).filterMap fun (k, o, left) =>
       if left || !o.judged then none else some (F0.V11.occurrenceKey k)
-  let plan : List (String × Json) := [("semantics",p.semantics), ("safe",p.failure.isNone),
+  let plan : List (String × Json) := [("semantics",p.semantics),
+    -- Whether the evidence is a closure. It is one too if a property of branching time fails.
+    ("safe",p.failure.isNone || p.branching.isSome),
     ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome || judged || composed),
     ("maps",p.refinements.isSome || judged || composed), ("temporal",p.temporal.isSome), ("holding",toJson holding),
     ("past",p.past.isSome), ("recalled",toJson recalled),
+    ("branching",p.branching.isSome), ("forks",toJson forks), ("forked",p.branching.isSome && p.failure.isSome),
+    ("confined",p.confined.isSome), ("within",toJson within),
     ("fair",fair), ("behavior",behavior), ("keeping",toJson keeping),
     ("composed",composed), ("imported",p.imports.isSome), ("ranking",p.ranking.isSome), ("states",p.states), ("ms",ms)]
   write "plan.json" (.mkObj (plan ++ more))
@@ -98,18 +123,24 @@ structure Subject where
   judged : Option Report.Judged := none
   /-- The same if it decides one about the past or a deadline. Then `judged` is none. -/
   recalling : Option Report.Recalling := none
+  /-- The same if it decides one of branching time. Then the two before are none. -/
+  forking : Option Report.Forking := none
+  /-- The same if it decides one within constraints. Then the two before are none. -/
+  confining : Option Report.Confining := none
   /-- The same of the requests whose specs state a fairness. Then `steps` and `maps` are there too. -/
   fair : Option Report.Fairly := none
   /-- The same by the one reading of the fairness, for a source whose claim goes by that. Then the two before are none. -/
   behaving : Option Report.Behaving := none
-  /-- The behavior on which one of them fails, by name. -/
+  /-- The behavior on which one of them fails, or what else shows it, by name. -/
   lasso : Option Json := none
 
 def Subject.listing (s : Subject) : Option F0.V11.Listing := s.steps.bind (·.setting)
 
 /-- What a claim with this outcome covers. -/
 def Subject.scope (s : Subject) (failure : Option Report.Fault) : Report.Scope :=
+  if let (some (_, asked), some f) := (s.maps, s.forking) then Report.scopeW s.plan s.filters asked f else
   if let (some (_, asked), some r) := (s.maps, s.recalling) then Report.scopeP s.plan s.filters asked r else
+  if let (some (_, asked), some r) := (s.maps, s.confining) then Report.scopeC s.plan s.filters asked r else
   match s.maps, s.behaving, s.fair, s.judged with
   | none, _, _, _ => Report.scope s.plan s.filters s.steps.isSome
   | some (_, asked), some b, _, _ => Report.scopeB s.plan s.filters asked b
@@ -120,14 +151,17 @@ def Subject.scope (s : Subject) (failure : Option Report.Fault) : Report.Scope :
 def Subject.packet (s : Subject) (failure : Option Report.Fault) (states : Nat) : IO Report.Packet := do
   let temporal ← s.judged.mapM (Report.temporal · s.lasso)
   let past ← s.recalling.mapM (Report.past · s.lasso)
+  let branching ← s.forking.mapM (Report.branching · s.lasso)
+  let confined ← s.confining.mapM (Report.confinement · s.lasso)
   let asked := s.maps.map (·.2)
   let fair ← s.fair.mapM (Report.fair · (asked.getD []) s.lasso)
   let behavior ← s.behaving.mapM (Report.behavior · (asked.getD []) s.lasso)
   let decided := (s.fair.map (·.out)).or (s.behaving.map (·.out.below))
   return { receipt := ⟨"",""⟩, model := s.model, semantics := "v1.1", strategy := "replay", scope := s.scope failure,
            handlers := s.handlers, generics := s.generics, steps := s.listing,
-           refinements := Report.refinements asked failure decided, temporal, past, fair, imports := ← Report.imports, behavior,
-           failure, states }
+           -- Every request holds beside a property of branching time that fails.
+           refinements := Report.refinements asked (if s.forking.isSome then none else failure) decided,
+           temporal, past, branching, confined, fair, imports := ← Report.imports, behavior, failure, states }
 
 /-- Milliseconds to look at `all` states, going by some of them. None if one of those is not
     clean, or has a step that is not. A target may be any state, so every one is looked at. -/
@@ -150,13 +184,13 @@ def slots (depth first count : Nat) : IO Unit := do
     state. A trace is no closure and has no cap. -/
 def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
   let n := cert.states.length
-  if cert.failure.isNone && n > replayable then refuse "limit: state count"
+  if cert.failure.isNone && n > allowed (← budget) then refuse "limit: state count"
   write "cert.json" cert.toJson
-  let packet ← s.packet (cert.failure.map .state) n
+  let packet ← s.packet ((s.forking.bind (·.failure)).or (cert.failure.map .state)) n
   let route := Report.route .replay packet.scope s.steps.isSome cert.failure.isSome n (s.fair.isSome || s.behaving.isSome)
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
-  | .whole | .spans | .spansC | .edge | .map | .lasso | .miss | .clause | .orbit | .symbolic => finish []
+  | .whole | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
   | .slots | .slotsC =>
     let depth := depthFor n ms
     -- One slice needs no process of its own for its hints.
@@ -193,6 +227,20 @@ def certifyMiss (s : Subject) (k : Occurrence) (l : Loop V) (x : F0.V11.Miss) : 
   write "miss.json" (forPlaces s "properties" [(k,[("broken",F0.V11.missJson l x)])])
   finish (← { s with lasso := some named }.packet (some (.property k)) l.states.length) 0 [("route",toJson Report.Route.miss.name)]
   return true
+
+/-- A property that fails within constraints or on the way out of them. `s` has the claim about it. False if what it fails on
+    cannot be reported by name. -/
+def certifyWithin (s : Subject) : IO Bool := do
+  let some r := s.confining | return false
+  let .ok named := Report.shownBy (F0.V11.lassoReport s.graph s.model) r.out | return false
+  let finish := fun (k : Occurrence) (name : String) (kind : String × Json) (states : Nat) (route : Report.Route) => do
+    write name (forPlaces s "properties" [(k,[kind])])
+    finish (← { s with lasso := named }.packet (some (.property k)) states) 0 [("route",toJson route.name)]
+    return true
+  match r.out with
+  | .broken k tr => finish k "exit.json" ("trace",F0.V11.traceJson tr) tr.length .exit
+  | .refuted k l => finish k "round.json" ("lasso",l.toJson) l.states.length .round
+  | _ => return false
 
 /-- The same for a clause of the fairness that a request asks for. -/
 def certifyClause (s : Subject) (k : Occurrence) (i : Nat) (l : Loop V) : IO Bool := do
@@ -275,7 +323,7 @@ def reached (s : Subject) (j : Json) : IO (Option Proposal) := do
   let .ok states := F0.V11.Hint.engineStates s.graph s.model j | return none
   let held := (j.getObjVal? "certificate" >>= (·.getObjValAs? Bool "constrained")).toOption.getD false
   if held == s.context.constraints.isEmpty then return none
-  if states.isEmpty || states.length > replayable then return none
+  if states.isEmpty || states.length > allowed (← budget) then return none
   let states := if Report.route .replay (s.scope none) s.steps.isSome false states.length == .whole
     then states.toArray.qsort fun v w => v.cmp w == .lt else states.toArray
   return (← sample s states).map (.states ⟨s.model,none,states.toList⟩ ·)
@@ -375,20 +423,21 @@ def searchMaps (s : Subject) (maps : RefineContext) (limit : Nat) : IO (Found �
 /-- A replay of what was supplied or found, or else a search. `narrower` is the same without the step
     properties, for a model on which one of them has no verdict. -/
 def replay (s : Subject) (limit : Nat) (hint found : Json) (untried : String) (narrower : String → IO Unit) : IO Unit := do
+  let most := allowed limit
   if !hint.isNull then
     let read ← if (hint.getObjVal? "trace").isOk then engine s "hint.json"
       else if (hint.getObjVal? "step").isOk then pure do
         let cert ← StepCertificate.ofJson hint
         unless cert.model == s.model do throw "another model"
-        if cert.states.length > replayable then throw "too many states"
+        if cert.states.length > most then throw "too many states"
         return .step cert
       else if (hint.getObjVal? "refinement").isOk then pure do
         let cert ← RefineCertificate.ofJson hint
         unless cert.model == s.model do throw "another model"
-        if cert.states.length > replayable then throw "too many states"
+        if cert.states.length > most then throw "too many states"
         return .map cert
       -- Without a search there is no time to go by. Two milliseconds a state is typical.
-      else pure ((certificate s.model replayable hint).map fun cert => .states cert (2 * cert.states.length))
+      else pure ((certificate s.model most hint).map fun cert => .states cert (2 * cert.states.length))
     match read with
     | .ok proposal => return ← try proposal.certify s
         catch _ => refuse "hint rejected: no proof"
@@ -402,7 +451,6 @@ def replay (s : Subject) (limit : Nat) (hint found : Json) (untried : String) (n
   -- The engine passed the budget, so a search would pass it as well.
   if (found.getObjVal? "large").isOk then refuse untried
   let start ← IO.monoMsNow
-  let limit := min limit replayable
   let ended ← match s.maps with
     | none => pure (.inl (explore s limit))
     | some (maps, _) => searchMaps s maps limit
@@ -552,6 +600,20 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
   certify s ⟨model,none,states⟩ ms
   return true
 
+/-- The proofs of the older properties that hold, for a claim that decides a newer one. -/
+def holdingOlder (c : TemporalContext) (states : List V) (word : Occurrence → String) : List (Occurrence × Json) :=
+  let verdict := F0.V11.Search.Linear.verdicts c states
+  c.judged.filterMap fun j =>
+    if word j.at_ != "holds" then none else
+    match verdict j with
+    | .holds p => if p.arcs.length ≤ arcs then some (j.at_,p.toJson) else none
+    | _ => none
+
+/-- The states of a closure in the order that its proof takes. A search tree must be in order. Slots work in any. -/
+def ordered (s : Subject) (states : List V) : List V :=
+  if Report.route .replay (s.scope none) true false states.length == .whole
+    then (states.toArray.qsort fun v w => v.cmp w == .lt).toList else states
+
 /-- The most histories that a proof about the past is searched for. Each is compared with those before it. -/
 def histories : Nat := 4096
 
@@ -592,20 +654,117 @@ def remembered (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
     | _ => pure ()
   if kept.isEmpty then return false
   let some ms ← sample s states.toArray | return false
-  let mut proofs : List (Occurrence × Json) := []
-  let verdict := F0.V11.Search.Linear.verdicts c.older states
-  for j in c.older.judged do
-    unless word j.at_ == "holds" do continue
-    if let .holds p := verdict j then
-      if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
+  let proofs := holdingOlder c.older states word
   if !proofs.isEmpty then
     write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
   write "past.json" (forPlaces s "properties" (kept.map fun (k, x) => (k,[("kept",x)])))
   let s := claim (.holds (proofs.map (·.1)) (kept.map (·.1)))
-  -- A search tree must be in order. Slots work in any order.
-  let states := if Report.route .replay (s.scope none) true false states.length == .whole
-    then (states.toArray.qsort fun v w => v.cmp w == .lt).toList else states
-  certify s ⟨model,none,states⟩ ms
+  certify s ⟨model,none,ordered s states⟩ ms
+  return true
+
+/-- A claim that decides a property of branching time, if there is one to be had: the first of them that fails, or a proof
+    for each that holds, with the older properties that hold as well. The rest is as in `remembered`. Here a failure needs
+    the states too: for most of these properties no single behavior shows one. -/
+def forked (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
+    (found : Json) : IO Bool := do
+  let .ok c := F0.V11.readW g model | return false
+  if c.judged.isEmpty then return false
+  let .ok asked := F0.V11.placed g model .finite | return false
+  let old := c.older.older
+  let answers := ((said found).map (·.answers)).getD []
+  unless answers.length == old.standings.length do return false
+  let places := (old.standings.map (·.1)).zip answers
+  let word := fun (k : Occurrence) => ((places.find? fun x => decide (x.1 = k)).map (·.2)).getD ""
+  -- An older one that fails has a claim of its own.
+  if (old.judged.map (·.at_) ++ c.older.judged.map (·.at_)).any (word · == "fails") then return false
+  let steps := old.refined.steps
+  let s : Subject := { graph := g, model, plan, filters, context := steps.context, steps := some steps,
+                       maps := some (old.refined,asked.map (·.1)) }
+  let claim := fun (out : BranchStatementV11.Outcome) =>
+    { s with forking := some ⟨old.standings,c.older.judged.map (·.brief),c.judged.map (·.at_),out⟩ : Subject }
+  let states := match F0.V11.Hint.engineStates g model found with
+    | .ok vs => if vs.length > replayable then [] else vs
+    | .error _ => []
+  if states.isEmpty || states.length > searchable then return false
+  let some ms ← sample s states.toArray | return false
+  let mut marked : List (Occurrence × Json) := []
+  -- One that fails goes first. One that fails against the engine's word goes out too, and then the binary withholds it.
+  for j in c.judged.filter (word ·.at_ == "fails") ++ c.judged.filter (word ·.at_ == "holds") do
+    match F0.V11.Search.judgeW c states j with
+    | .holds m => if word j.at_ == "holds" then marked := marked ++ [(j.at_,m.toJson)]
+    | .fails m e =>
+      let .ok named := F0.V11.failingReport g model e | continue
+      write "branch.json" (forPlaces s "properties" [(j.at_,[("marks",m.toJson), ("failing",e.toJson)])])
+      let s := { claim (.refuted j.at_ e) with lasso := some named }
+      certify s ⟨model,none,ordered s states⟩ ms
+      return true
+    | _ => pure ()
+  if marked.isEmpty then return false
+  let mut kept : List (Occurrence × Json) := []
+  for j in c.older.judged do
+    unless word j.at_ == "holds" do continue
+    if let .kept x := F0.V11.Search.judgeP c.older states histories j then kept := kept ++ [(j.at_,x.toJson)]
+  let proofs := holdingOlder old states word
+  if !proofs.isEmpty then
+    write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
+  if !kept.isEmpty then write "past.json" (forPlaces s "properties" (kept.map fun (k, x) => (k,[("kept",x)])))
+  write "branch.json" (forPlaces s "properties" (marked.map fun (k, m) => (k,[("marks",m)])))
+  let s := claim (.holds (proofs.map (·.1)) (kept.map (·.1)) (marked.map (·.1)))
+  certify s ⟨model,none,ordered s states⟩ ms
+  return true
+
+/-- A claim that decides a property of a model with constraints, if there is one to be had: a trace or a fair behavior on which
+    the first of them fails, or a proof for each that holds. As in `decided` only one that the engine has the same word for
+    is attempted. False leaves the job to the older claims, which leave all of them open. -/
+def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filters : List F0.V11.Filter)
+    (found : Json) : IO Bool := do
+  let .ok c := F0.V11.readQ g model | return false
+  if c.judged.isEmpty then return false
+  let .ok asked := F0.V11.placed g model .finite | return false
+  let answers := ((said found).map (·.answers)).getD []
+  let given := (said found).bind (·.lasso)
+  unless answers.length == c.standings.length do return false
+  let places := (c.standings.map (·.1)).zip answers
+  let word := fun (k : Occurrence) => ((places.find? fun x => decide (x.1 = k)).map (·.2)).getD ""
+  let steps := c.refined.steps
+  let s : Subject := { graph := g, model, plan, filters, context := steps.context, steps := some steps,
+                       maps := some (c.refined,asked.map (·.1)) }
+  let older ← Report.answers
+  let claim := fun (out : ConfinedStatementV11.Outcome) => { s with confining := some ⟨older,c.standings,out⟩ : Subject }
+  let failing := c.judged.filter (word ·.at_ == "fails")
+  -- The behavior of the engine needs no list of states.
+  for j in failing do
+    let shown := do
+      let (i, l) ← given
+      let (k, _) ← c.standings[i]?
+      guard (decide (k = j.at_))
+      (F0.V11.engineLasso g model l).toOption.filter (c.refutes j)
+    if let some l := shown then
+      if ← certifyWithin (claim (.refuted j.at_ l)) then return true
+  let states := match F0.V11.Hint.engineStates g model found with
+    | .ok vs => if vs.length > replayable then [] else vs
+    | .error _ => []
+  -- The way to a state or a step is found here, from all of the states, and so is a proof from few of them.
+  if states.isEmpty || failing.isEmpty && states.length > searchable then return false
+  let trails := F0.V11.Search.trails c.context
+  for j in failing do
+    if let some tr := F0.V11.Search.exitOf c trails j then
+      if ← certifyWithin (claim (.broken j.at_ tr)) then return true
+  if states.length > searchable then return false
+  let some ms ← sample s states.toArray | return false
+  let ways := F0.V11.Search.waysQ c states
+  let mut kept : List (Occurrence × Json) := []
+  for j in c.judged do
+    unless ["holds","fails"].contains (word j.at_) do continue
+    match F0.V11.Search.judgeQ c trails states ways j with
+    | .holds p => if (p.dead.map (·.arcs.length)).sum ≤ arcs then kept := kept ++ [(j.at_,p.toJson)]
+    | .broken tr => return ← certifyWithin (claim (.broken j.at_ tr))
+    | .refuted l => return ← certifyWithin (claim (.refuted j.at_ l))
+    | _ => pure ()
+  if kept.isEmpty then return false
+  write "confined.json" (forPlaces s "properties" (kept.map fun (k, x) => (k,[("kept",x)])))
+  let s := claim (.holds (kept.map (·.1)))
+  certify s ⟨model,none,ordered s states⟩ ms
   return true
 
 /-- A model with what the claim is about beside its states. -/
@@ -683,7 +842,6 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     are bounded like those of any other claim. False leaves the job to the older claims, which leave the symmetry
     out. -/
 def reduced (model : String) (plan : F0.Loading.Plan) (o : F0.V11.OrbitContext) (limit : Nat) : IO Bool := do
-  let limit := min limit replayable
   unless (← F0.V11.OrbitSearch.main ["graph.json",model,toString limit]) == 0 do return false
   let c ← F0.V11.orbitCertificate "orbit.json"
   if c.failure.isNone && c.count > limit then
@@ -730,19 +888,21 @@ def propose : IO Unit := do
   let (plan,filters) ← match F0.V11.prepare g model with
     | .ok r => pure r
     | .error why => refuse s!"unsupported source: {why}"
-  let some limit := (← IO.FS.readFile "limit").toNat? | throw (IO.userError "missing budget")
+  let limit ← budget
   let hint ← IO.ofExcept (Json.parse (← IO.FS.readFile "hint.json"))
   let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
   let listing := (F0.V11.listing plan model).toOption.join
   let sets := listing.isSome
   -- A claim has to be about the steps if the model sets step properties or `refines`.
   let stepped := sets || rewritten || !plan.pending.isEmpty
-  -- A claim about a property or a fair request comes from the engine's word alone. A model with constraints has none.
+  -- A claim about a property or a fair request comes from the engine's word alone. A model with constraints has a reader
+  -- of its own for the properties, and none for the fair requests.
   let judging := hint.isNull && filters.isEmpty
   let some' := fun (ws : List String) => ws.any (["holds","fails"].contains ·)
   let broad ← if judging then Report.broadly else pure none
   let words := judging && !rewritten && (said found).isSome
   let fair := judging && !rewritten && some' (saidFairly found)
+  let bounded := hint.isNull && !filters.isEmpty && !rewritten && (said found).isSome
   -- A symmetry comes first: no other claim covers it, and this one leaves out nothing else that they cover.
   if hint.isNull && !rewritten && (← IO.FS.readFile "plain") != "yes" then
     -- If this takes too long, `check.py` asks again without it.
@@ -757,9 +917,11 @@ def propose : IO Unit := do
   | some lists, .ok xs =>
     settle (Report.scopeB plan filters (xs.map (·.1)) ⟨lists,.holds
       ((lists.asked.filter (·.2.judged)).map (·.1)) ((lists.owed.filter (·.2.judged)).map (·.1))⟩)
-  | _, _ => settle (← least g model plan filters sets words fair)
+  | _, _ => settle (← least g model plan filters sets (words || bounded) fair)
   -- A job that ends without an outcome still says what it was about. It has decided no request.
   write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
+  if bounded then
+    if ← confinedly g model plan filters found then return
   -- Past the cap there is one attempt at a proof by induction, by the same rule and with the same settings for every
   -- model. `readS` and `readC` list every start, which it must not need. Only a behavior on which a property fails
   -- goes before it, as everywhere. By the one reading of the fairness there is none without a state set.
@@ -774,7 +936,10 @@ def propose : IO Unit := do
     if rewritten then "there is no rule for handlers, generic functions or imports"
     else if !Report.eligible filters then "there is no rule for a step constraint"
     else "the engine did not find the model too large"
-  -- The engine says if it has a word on the past or a deadline. A claim about fair requests has no place for those.
+  -- The engine says if it has a word on branching time, on the past or on a deadline. A claim about fair requests has no
+  -- place for those. Branching time goes first, because its claim has the older properties too.
+  if words && !fair && broad.isNone && (found.getObjVal? "branching").isOk then
+    if ← forked g model plan filters found then return
   if words && !fair && broad.isNone && (found.getObjVal? "past").isOk then
     if ← remembered g model plan filters found then return
   if let some lists := broad then

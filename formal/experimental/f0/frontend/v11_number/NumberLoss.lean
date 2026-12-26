@@ -71,7 +71,7 @@ theorem sPreds_sound {p : Program} {c : Cube} {ρ s} (sat : c.Sat ρ) : ∀ {fs 
     obtain ⟨same, clean⟩ := sPreds_sound sat b
     have one := sPred_sound sat (sev_agrees (p := p.prog) (n := budget) (env := [.val (.list []), s])
       (e := .call f [.var 1]) sat) a
-    rw [show budget = 1022 + 2 from rfl, show List.map (Sv.inst ρ) [.val (.list []), s] = [.list [], s.inst ρ] from rfl,
+    rw [show budget = budget - 2 + 2 from rfl, show List.map (Sv.inst ρ) [.val (.list []), s] = [.list [], s.inst ρ] from rfl,
       call_second] at one
     refine ⟨by rw [List.map_cons, same]; exact congrArg (· :: _) one, fun q m => ?_⟩
     rcases List.mem_cons.mp m with rfl | m
@@ -221,6 +221,12 @@ theorem leadsTo_sound {vs} (d : l.at n = some p) (shaped : l.shaped = true) (sat
       rw [Bool.and_eq_true]
       exact ⟨rfl, passes⟩
 
+/-- The run of the start, at a fuel that the kernel does not unfold here. -/
+theorem begins_agrees {c : Cube} (sat : c.Sat fun _ => .int n) (k : Nat) : AgreesRun (fun _ => .int n)
+    (run (pairedProg l.base.prog l.base.next l.init) k [.int n] (.call (l.base.prog.acts.length + 1) [.var 0]))
+    ((sinterp l.wrapped.base.prog c k).rn [.cell 0] (.call l.start [.var 0])) :=
+  (mirror (p := l.wrapped.base.prog) sat k).rn [.cell 0] (.call l.start [.var 0])
+
 /-- A trace that is followed on the whole domain is a failure at each of its numbers. -/
 theorem fails_at {lo hi tr f t} (shaped : l.shaped = true) (h : lossCheck l lo hi tr f t = true) (low : lo ≤ n)
     (high : n ≤ hi) (d : l.at n = some p) : FailsFrom p l.init (statesAt tr n) f := by
@@ -245,7 +251,7 @@ theorem fails_at {lo hi tr f t} (shaped : l.shaped = true) (h : lossCheck l lo h
     unfold leadsTo at begun
     split at begun <;> try contradiction
     rename_i ss ran
-    have run_ := (mirror (p := l.wrapped.base.prog) valid.sat budget).rn [.cell 0] (.call l.start [.var 0])
+    have run_ := begins_agrees (l := l) (n := n) valid.sat budget
     rw [ran] at run_
     obtain ⟨vs, start, same⟩ := begins_drops (n := n) drops none_ run_
     have starts : ∀ s, leadsTo l x.cube s [] = true → s.inst (fun _ => .int n) ∈ vs := by

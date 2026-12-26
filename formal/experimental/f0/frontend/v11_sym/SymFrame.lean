@@ -443,7 +443,7 @@ theorem call_lit {p n f w} : eval p (n + 2) [] (.call f [.lit w]) = eval p (n + 
 theorem tests_iff {T tb f b w} :
     Tests T tb f b w ↔ eval (T tb) budget [w] (.call f [.var 0]) = .ok (.bool b) := by
   unfold Tests
-  rw [show budget = 1022 + 2 from rfl, call_lit]
+  rw [show budget = budget - 2 + 2 from rfl, call_lit]
 
 /-- What a predicate of a state looks like as a hypothesis. -/
 def testHyp (tb : Table) (f : Nat) (b : Bool) (s : Sv) : Hyp := ⟨tb, budget, [s], .call f [.var 0], b⟩
@@ -493,7 +493,7 @@ theorem says_sound {T c ρ} {h : Hyp} {tb f b s} (sat : c.Sat ρ) (e : h.says T 
       rw [show evals _ _ = _ from a'] at holds
       simp only [insts, equal_sound sat e] at holds
       unfold Tests
-      rw [show budget = 1022 + 2 from rfl, call_body]
+      rw [show budget = budget - 2 + 2 from rfl, call_body]
       simp only [Res.bind] at holds
       split at holds
       · rename_i b' e

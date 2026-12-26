@@ -243,13 +243,15 @@ the 294, so they do not count here.
 ([f0-baseline.yml](../../../../../.github/workflows/f0-baseline.yml), in 20 shards), with every Lean process held to
 8,000 MB as in `v11_sym` (one at a time at that cap, which is what 16 GB holds), and compares `cli`, `cli_steps` and `cli_refines` with `coverage.tsv`. The run fails for a model without a
 result, one that differs, one whose claim contradicts the ledger or the ordinary check, and a process that
-reaches 8,000 MB. `just hosted <branch> file::model` is a trial on some models. The other lanes' searches are not
+reaches 8,000 MB. The default limits of a run (10 minutes, 8 GB) are for a user's machine, so this run asks for 7,000 seconds and 16 GB
+(`HOSTED` in [corpus.py](../cli/corpus.py)). `just hosted <branch> file::model` is a trial on some models. The other lanes' searches are not
 run there, and neither are the cold runs of `cli/corpus.py`.
 
 ## The cap of 2,000 states
 
-No closure of more than 2,000 states is replayed any more. The column `over_cap` says what that means
-for a row:
+The table was recorded when no closure of more than 2,000 states was replayed. The CLI now defaults to 10,000
+and accepts larger requests ([how a job runs](../cli/README.md#how-a-job-runs)). The other lanes still stop at 2,000. The column
+`over_cap` says what 2,000 means for a row:
 
 - `kept`, 38 rows: a closure over the cap that was finished before there was one. It counts, and is
   not run again. In the recorded run the CLI concluded the 7 that have a symbolic proof too, hand-assisted.

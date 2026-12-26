@@ -22,6 +22,7 @@ says nothing about the model.
 """
 import csv
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -40,10 +41,12 @@ sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
 import synth  # noqa: E402
 from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
+from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
-from laws import laws  # noqa: E402
-from pairs import exclusions  # noqa: E402
+from laws import laws, phases, windows  # noqa: E402
+from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
+from repeats import repeats  # noqa: E402
 from policy import DIGEST, POLICY, Parts, Policy, fewer, layout, splits, words  # noqa: E402
 from syntax import Node, Written, extended, fresh, taken  # noqa: E402
 from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation  # noqa: E402
@@ -51,8 +54,9 @@ from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation 
 prove = synth.prove
 rank = runpy.run_path(str(SYM.parent / "v11_rank/rank.py"))
 REPOSITORY = str(prove["ROOT"]) + os.sep
-ORIGINS = {"source": "predicate of the source", "guard": "init rule", "bound": "bounds rule", "law": "law of the sample",
-           "pair": "pair of the sample", "cti": "search"}
+ORIGINS = {"source": "predicate of the source", "guard": "init rule", "once": "no repeats", "bound": "bounds rule",
+           "law": "law of the sample", "pair": "pair of the sample", "cti": "search"}
+EAGER = ("source", "guard", "once", "pair", "bound", "law")  # which candidate is used first if several exclude the same state
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
 FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "numbers", "cases", "pinned", "sample", "sample_all",
@@ -102,7 +106,7 @@ class Proposal:
 
 
 def origins(proposal: Proposal, declared: int) -> str:
-    """How many of the clauses of a proof come from where. The declared invariants are part of every proof."""
+    """How many of the clauses of a proof come from where. Count declared predicates used for induction."""
     found = [f"declared {declared}"] if declared else []
     kinds = [x[0] for x in proposal.strategy["invariants"]]
     return ", ".join(found + [f"{name} {kinds.count(k)}" for k, name in ORIGINS.items() if k in kinds]) or "none"
@@ -110,6 +114,10 @@ def origins(proposal: Proposal, declared: int) -> str:
 
 def listed(settings: list[tuple[str, int]]) -> str:
     return ",".join(f"{k}@{i}" for k, i in settings) or "-"
+
+
+class Slow(Exception):
+    """The writer needs more time, and nothing is known to fail."""
 
 
 class Auto(Synth):
@@ -149,7 +157,9 @@ class Auto(Synth):
         self.clauses: list[Clause] = []
         self.conjectures: dict[str, Any] = {}  # by text: where it is from
         self.looser: dict[str, tuple[Bound, ...]] = {}  # by text of a bound: what takes its place
+        self.idle: set[str] = set()  # conjectures that no failure has asked for yet
         self.frame, self.stopped, self.met, self.looked = 1, False, [], 0
+        self.patient = False  # nothing is known to fail, and there is nothing plain to add: only time is missing
 
     # What the request says
 
@@ -207,6 +217,9 @@ class Auto(Synth):
         if not found["states"]:
             raise Open("unsupported", "no admitted start is known")
         self.language = Written(json.loads((self.dir / "types.json").read_text()), found["states"][0], self.graph)
+        self.clausal = Clausal(self.graph, self.asks["owner"], self.policy.parts)
+        self.named = self.language.invariants
+        self.language.invariants = [x for path in self.named for x in self.clausal.of(path) or [path]]
         self.sample = Sample(self.language)
         for v, parent in zip(found["states"], found["parents"], strict=True):
             self.sample.add(v, parent)
@@ -218,11 +231,7 @@ class Auto(Synth):
                      observations=len(self.language.observations), skipped=self.language.skipped, mute=self.language.mute)
         if found["failed"]:
             raise Violation(self.sample.path(found["failed"][0]))
-        length, greatest = 0, 0
-        for v in self.sample.states:
-            a, b = extent(self.language, self.language.state, v)
-            length, greatest = max(length, a), max(greatest, b)
-        self.numbers = dict(length=length, greatest=greatest)
+        self.numbers = dict(length=found["length"], greatest=found["greatest"])
 
     # Hints
 
@@ -284,8 +293,9 @@ class Auto(Synth):
         # What the author calls inductive comes first, then the others in the order of the source.
         named = [x for x in self.asks["inductive"] if x in paths]
         for x in dict.fromkeys(named + paths):
-            if x not in self.language.invariants:
-                offered.append((f"source {x}", x, ["source", paths.index(x)]))
+            if x not in self.named:
+                parts = [(f"source {x} {i}", e, ["source", paths.index(x), i]) for i, e in enumerate(self.clausal.of(x))]
+                offered += parts or [(f"source {x}", x, ["source", paths.index(x)])]
         for init in self.asks["init"] if "#" not in owner else []:
             of, _, name = init.rpartition("::")
             offered += [(f"guard {i}", tree, ["guard", i]) for i, tree in enumerate(projected(self.graph, (of, name)))]
@@ -293,6 +303,7 @@ class Auto(Synth):
         if "#" not in owner:
             offered += [(f"law {what}", tree, ["law", what]) for what, tree in
                         laws(self.language, looks, self.policy.terms, self.policy.laws)]
+            offered += [(what, tree, ["once", what]) for what, tree in repeats(self.language, self.sample.states, self.policy.marks)]
             for b in self.bounded(looks):
                 offered.append((f"bound {b.label}", b.tree, ["bound", b.label]))
                 self.looser[f"bound {b.label}"] = b.looser
@@ -301,10 +312,43 @@ class Auto(Synth):
         kept = self.true_of([text for text, _, _ in offered], self.sample.states)
         for text, _, source in offered:
             if text in kept:
-                self.conjectures[text] = source
-                self.clauses.append(Clause(Cube(()), text, ALWAYS, self.round, []))
+                self.suggest(text, source)
         self.log.say("conjectures", offered=len(offered), kept=len(self.conjectures))
         self.exclude()
+
+    def suggest(self, text: str, source: Any, cube: Cube | None = None) -> None:
+        """One more conjecture. It waits until a failure asks for it, because each clause of a certificate costs the writer time
+        in every branch, and one that a proof does not need may have cells of its own."""
+        self.conjectures[text] = source
+        self.idle.add(text)
+        self.clauses.append(Clause(cube or Cube(()), text, ALWAYS, self.round, self.language.instances(cube) if cube else []))
+
+    def awake(self) -> list[Clause]:
+        """The clauses that the writer gets. The questions of the search are about single steps, and they assume the others too: a
+        clause that needs one of those has a counterexample without it, which asks for it."""
+        return [c for c in self.at(self.frame) if c.text not in self.idle]
+
+    def wake(self, state: Any, plain: bool = False) -> bool:
+        """Use a conjecture that is false of this state, if there is one. Without a state, use all of the next kind, or with
+        `plain` all that a proof mostly needs and that are said of every state. A law ties numbers together, which costs more."""
+        texts = [c.text for c in self.clauses if c.dead is None and c.text in self.idle]
+        # A bound for every state comes before one that holds only while a part has some value.
+        order = {t: (EAGER.index(self.conjectures[t][0]), " while " in str(self.conjectures[t][1])) for t in texts}
+        texts.sort(key=order.__getitem__)
+        if state is not None:
+            true = self.true_of(texts, [state])
+            texts = [t for t in texts if t not in true][:1]
+        else:
+            texts = [t for t in texts if order[t] == order[texts[0]]] if not plain else \
+                [c.text for c in self.clauses if c.text in order and self.plain(c) and self.conjectures[c.text][0] != "law"]
+        self.idle -= set(texts)
+        if texts:
+            self.log.say("used", clauses=texts, idle=len(self.idle))
+        return bool(texts)
+
+    def block(self, state: Any, level: int, depth: int = 0) -> int | None:
+        """A conjecture is in every frame, so one that is false of the state shows that no run gets there."""
+        return None if self.wake(state) else super().block(state, level, depth)
 
     def bounded(self, looks: list[tuple[Any, ...]]) -> list[Bound]:
         p = self.policy
@@ -313,7 +357,7 @@ class Auto(Synth):
             self.log.say("no-numbers", said=done.said.strip()[-300:])
             return []
         numbers = json.loads((self.dir / "numbers.json").read_text())
-        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds)
+        return bounds(self.language, looks, self.starts, numbers, p.few, p.terms, p.chain, p.bounds, p.far)
 
     def loosen(self, lost: set[str], successor: Any) -> list[str]:
         """The next number for each of these bounds. One that the same step loses too is passed over."""
@@ -327,10 +371,27 @@ class Auto(Synth):
             for i, b in enumerate(row):
                 text = f"bound {b.label}"
                 if text in kept and text not in self.conjectures:
-                    self.conjectures[text], self.looser[text] = ["bound", b.label], row[i + 1:]
-                    self.clauses.append(Clause(Cube(()), text, ALWAYS, self.round, []))
+                    self.suggest(text, ["bound", b.label])
+                    self.idle.discard(text)  # the one whose place it takes was in use
+                    self.looser[text] = row[i + 1:]
                     new.append(text)
                     break
+        return new
+
+    def narrow(self, lost: list[Clause], successor: Any) -> list[str]:
+        """For each of these that says that something never is: what it says of the states in which that is. Only what holds of the
+        successor that has it is offered."""
+        new = []
+        for c in lost:
+            if self.conjectures[c.text][0] != "pair" or len(c.cube.literals) != 1:
+                continue
+            cubes = {self.language.clause(x): x for x in given(self.language, self.sample, c.cube.literals[0], self.policy.exclusions)}
+            texts = [t for t in cubes if t not in self.conjectures and all(o.text != t for o in self.clauses)]
+            kept = set(texts) if successor is None else self.true_of(texts, [successor])
+            for text in texts:
+                if text in kept:
+                    self.suggest(text, ["pair", self.shape_of(cubes[text])], cubes[text])
+                    new.append(text)
         return new
 
     def exclude(self) -> None:
@@ -340,8 +401,7 @@ class Auto(Synth):
                  exclusions(self.language, self.sample, self.policy.pairs, self.policy.exclusions)]
         new = [(text, cube) for text, cube in found if text not in self.conjectures and all(c.text != text for c in self.clauses)]
         for text, cube in new:
-            self.conjectures[text] = ["pair", self.shape_of(cube)]
-            self.clauses.append(Clause(cube, text, ALWAYS, self.round, self.language.instances(cube)))
+            self.suggest(text, ["pair", self.shape_of(cube)], cube)
         self.log.say("exclusions", found=len(found), new=len(new))
 
     def true_of(self, texts: list[str], states: list[Any]) -> set[str]:
@@ -361,12 +421,25 @@ class Auto(Synth):
 
     # The writer
 
-    def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None) -> Failure | None:
+    def quick(self, clauses: list[Clause], more: list[str], name: str = "discovery.json") -> Failure | None:
+        """The writer goes through all branches in order, and a failure may be behind many that close. So it first gets a little
+        time. If that is not enough, single changes of known states are tried. `Slow` says that neither came to an answer."""
+        try:
+            return self.ask_writer(clauses, name, more, self.policy.leash)
+        except Open as e:
+            if e.kind != "timeout":
+                raise
+        self.stopped = False
+        for x in self.nearby(clauses, [])["own"]:
+            return Failure("nearby", x["why"], None, [], {}, x["state"], x["successor"], x["why"], x["breaks"])
+        raise Slow
+
+    def ask_writer(self, clauses: list[Clause], name: str, more: list[str] | None = None, most: float | None = None) -> Failure | None:
         graph = self.hint([c.text for c in clauses])
         for old in (self.dir / name, self.dir / f"{name}.failure"):
             old.unlink(missing_ok=True)
         done = self.budget.run([self.paths["writer"], "graph.json", self.name, graph, self.hint_name, name, *self.options,
-                                *(more or [])], self.dir, min(self.policy.writer, self.left))
+                                *(more or [])], self.dir, min(most or self.policy.writer, self.left))
         self.drop(graph)
         if done.code == 0 and not done.killed:
             if name != "ranked.json":
@@ -385,13 +458,18 @@ class Auto(Synth):
         return found
 
     def settle(self, found: Failure, clauses: list[Clause]) -> None:
-        """A conjecture that a step loses is dropped, with every other that is false of the same successor. Without a successor
-        each bound is loosened, because they are the boldest. Anything else has to be strengthened."""
-        self.shed = False
+        """First a conjecture is used that is false of the source state. If there is none, the source has all of them. Then one that
+        the step loses is dropped, with every other that is false of the same successor, because no more of them would keep it.
+        Without a successor each bound is loosened, because they are the boldest. Anything else has to be strengthened."""
+        self.shed = self.idle != set() and found.kind != "start" and self.wake(found.state)
+        if self.shed:
+            self.rounds += 1
+            return
         lost = found.breaks if found.breaks is not None else found.lost
         at = None if lost is None else lost - len(self.language.invariants)
         mine = clauses[at] if at is not None and at >= 0 else None
-        texts = [c.text for c in clauses if c.text in self.conjectures]
+        whole = [c for c in self.clauses if c.dead is None and c.text in self.conjectures]
+        texts = [c.text for c in whole]
         if lost is not None and (mine is None or mine.text not in self.conjectures):
             return super().settle(found, clauses)
         # The writer makes a fact of an equation or a bound, and does not say whose fact was lost.
@@ -403,12 +481,13 @@ class Auto(Synth):
                      and not self.conjectures[t][1].startswith("equation")}
         if not false:
             return super().settle(found, clauses)
-        for c in clauses:
-            if c.text in false:
-                c.dead = "lost"
+        gone = [c for c in whole if c.text in false]
+        for c in gone:
+            c.dead = "lost"
         self.shed = True
         self.rounds += 1  # there are only so many conjectures, so this ends. Rounds are for what has to be found
-        self.log.say("dropped", clauses=sorted(false), looser=self.loosen(false, found.successor), phase=found.phase, why=found.why)
+        self.log.say("dropped", clauses=sorted(false), looser=self.loosen(false, found.successor), narrower=self.narrow(gone, found.successor),
+                     phase=found.phase, why=found.why)
 
     def turn(self) -> None:
         self.round += 1
@@ -422,8 +501,17 @@ class Auto(Synth):
         """Clauses with which the writer makes a certificate with these options."""
         while True:
             self.turn()
-            clauses = self.at(self.frame)
-            found = self.ask_writer(clauses, name, more)
+            clauses = self.awake()
+            try:
+                found = self.ask_writer(clauses, name, more) if self.patient else self.quick(clauses, more, name)
+            except Slow:
+                # What is missing is not known, and with too little to go on the writer takes the longest.
+                if self.wake(None, plain=True):
+                    self.rounds += 1
+                    continue
+                self.patient = True
+                found = self.ask_writer(clauses, name, more)
+            self.patient = False
             if found is None:
                 return clauses
             self.settle(found, clauses)
@@ -443,21 +531,57 @@ class Auto(Synth):
         self.random = random.Random(self.policy.seed)
         self.log.say("split", options=self.options)
 
+    def compact(self) -> bool:
+        """Try a small set of laws in place of assuming the assertions as well. The writer still has to derive every
+        assertion of graph.json from these laws. On any failure resume with the declared predicates."""
+        w, policy = self.language, self.policy
+        try:
+            rules = phases(w, self.sample.states, policy.terms, policy.laws)
+            if not rules and "seq" in self.ways[0]:
+                rules = windows(w, self.graph, self.sample.states, self.starts, self.ways[0]["seq"])
+        except Unsupported:
+            return False
+        if not rules or len(rules) > min(policy.laws, policy.clauses):
+            return False
+        self.begin(0)
+        declared, w.invariants = w.invariants, []
+        for name, node in rules:
+            w.trees[name] = node
+            self.suggest(name, ["law", name])
+        self.idle.clear()
+        try:
+            self.turn()
+            found = self.ask_writer(self.awake(), "discovery.json")
+            self.trail.append(["compact", "closed" if found is None else found.kind])
+            if found is None:
+                return True
+        except Open as e:
+            self.trail.append(["compact", e.kind])
+            self.log.say("open", kind=e.kind, detail=e.detail)
+        w.invariants = declared
+        return False
+
     def declared(self) -> tuple[bool, dict[int, Open]]:
         """The declared invariants alone in every way, because most of what else holds only makes a proof longer. A counterexample to
         induction says that the invariant is too weak, and then no other way helps. Gives whether one closes, and those that cannot."""
         never: dict[int, Open] = {}
-        for way in range(len(self.ways)):
+        slow: list[int] = []
+        # The writer gets its whole time only when a little of it has settled no way.
+        for way, patient in itertools.chain(((w, False) for w in range(len(self.ways))), ((w, True) for w in slow)):
             self.begin(way)
             try:
                 self.turn()
-                found = self.ask_writer([], "discovery.json")
-                if found is not None and found.kind in ("start", "unsupported"):
+                found = self.ask_writer([], "discovery.json") if patient else self.quick([], [])
+                if found is not None and (found.kind == "start" or found.kind == "unsupported" and found.phase != "step"):
                     raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
             except Open as e:
                 self.trail.append(["declared", way, e.kind])
                 self.log.say("open", kind=e.kind, detail=e.detail)
                 never[way] = e
+                continue
+            except Slow:
+                self.trail.append(["declared", way, "slow"])
+                slow.append(way)
                 continue
             self.trail.append(["declared", way, "closed" if found is None else found.kind])
             if found is None:
@@ -467,8 +591,13 @@ class Auto(Synth):
         return False, never
 
     def strengthen(self) -> list[Clause]:
-        """More than the declared invariants: conjectures, and then the search alone."""
-        self.conjecture()
+        """More than the declared invariants: conjectures, and then the search alone. If only time was missing in the way before, this
+        one goes on with the same candidates. What a step refuted there it refutes here too."""
+        if self.stuck:
+            self.clauses, self.conjectures, self.looser, self.idle, self.looked = self.stuck
+            self.patient = True
+        else:
+            self.conjecture()
         for conjectures in (True, False):
             if not conjectures:
                 self.reset()
@@ -479,6 +608,8 @@ class Auto(Synth):
             except Open as e:
                 self.trail.append(["strengthen", conjectures, e.kind])
                 self.log.say("gave-up", conjectures=conjectures, kind=e.kind, detail=e.detail)
+                if conjectures:
+                    self.stuck = (self.clauses, self.conjectures, self.looser, self.idle, self.looked) if self.patient else None
                 if not conjectures or e.kind == "budget":
                     raise
             else:
@@ -494,7 +625,7 @@ class Auto(Synth):
         alone = [x for x in parts if x.startswith("edges=") or all(k != "step_properties" for k, _ in self.omitted)]
         for more in ([parts] if len(parts) == 2 else []) + [[x] for x in alone]:
             for way in range(self.way, len(self.ways)):
-                before, at = [(c, c.dead) for c in self.clauses], self.way
+                before, idle, at = [(c, c.dead) for c in self.clauses], set(self.idle), self.way
                 self.use(way)
                 # The numbers of an image are listed only in the last way.
                 image = [f"images={self.ways[way]['cap'] if way == len(self.ways) - 1 else 1}"] if any("maps=" in x for x in more) else []
@@ -507,13 +638,13 @@ class Auto(Synth):
                     self.use(at)
                     self.trail.append(["cover", [x.split("=")[0] for x in more], way, e.kind])
                     self.log.say("uncovered", parts=more, way=way, kind=e.kind, detail=e.detail)
-                    self.clauses, self.stopped = [c for c, _ in before], False
+                    self.clauses, self.idle, self.stopped = [c for c, _ in before], idle, False
                     for c, dead in before:
                         c.dead = dead
                 else:
                     self.trail.append(["cover", [x.split("=")[0] for x in more], way, "closed"])
                     return clauses, more + image
-        return self.at(self.frame), []
+        return self.awake(), []
 
     def use(self, way: int) -> None:
         self.way, self.options = way, words(self.ways[way])
@@ -547,7 +678,7 @@ class Auto(Synth):
     def plain(self, clause: Clause) -> bool:
         """A candidate that is said of every state, and not for one case of another part. What the search finds excludes cases."""
         kind, *what = self.conjectures.get(clause.text, ["cti"])
-        return kind in ("source", "guard", "law") or kind == "bound" and " while " not in what[0]
+        return kind in ("source", "guard", "once", "law") or kind == "bound" and " while " not in what[0]
 
     def without(self, gone: set[str], clauses: list[Clause], more: list[str], chained: bool, until: float) -> list[Clause] | None:
         """What is left without these clauses, if the writer closes it. `chained` also leaves out what a step loses then."""
@@ -608,7 +739,8 @@ class Auto(Synth):
         self.load()
         self.divide()
         self.trail.append(["ways", [words(x) for x in self.ways]])
-        done, never = self.declared()
+        done, never = (True, {}) if self.compact() else self.declared()
+        self.stuck: tuple[Any, ...] | None = None
         for way in [] if done else range(len(self.ways)):
             if way in never:
                 continue
@@ -625,7 +757,7 @@ class Auto(Synth):
             raise never[min(never)]
         self.until = self.policy.discovery
         # From here on there is a certificate. What follows can only make it say more or cost less.
-        clauses, more, ranks = self.at(self.frame), [], []
+        clauses, more, ranks = self.awake(), [], []
         try:
             clauses, more = self.cover()
             ranks = self.ranks(clauses)
@@ -701,37 +833,6 @@ def treatment(strategy: dict[str, Any]) -> dict[str, str]:
     return dict(numbers=numbers, cases=" ".join(cases) or "-")
 
 
-def extent(w: Written, t: Any, v: Any) -> tuple[int, int]:
-    """The longest sequence in a value of this type, and the greatest integer in one."""
-    length, greatest = 0, 0
-
-    def walk(t: Any, v: Any, within: bool) -> None:
-        nonlocal length, greatest
-        match t[0]:
-            case 2 | 3 | 4:
-                greatest = max(greatest, v) if within else greatest
-            case 10:
-                for (_, u), x in zip(w.decls[t[1]]["args"][v["k"]], v["a"], strict=True):
-                    walk(w.typed(u), x, within)
-            case 11:
-                for x in v["a"]:
-                    walk(w.typed(t[1]), x, within)
-            case 13:
-                for u, x in zip(t[1], v["a"], strict=True):
-                    walk(w.typed(u), x, within)
-            case 14 | 15:
-                if t[0] == 15:
-                    length = max(length, len(v))
-                for x in v:
-                    walk(w.typed(t[1]), x, within or t[0] == 15)
-            case 16:
-                for e in v:
-                    walk(w.typed(t[2]), e["a"][1], within)
-
-    walk(t, v, False)
-    return length, greatest
-
-
 def prover(proposal: Proposal, request: Request) -> type:
     """The model of `prove.py`, or that of `rank.py`, which takes its two graphs from here and not from a file."""
     base = rank["Ranking"] if proposal.claim == "ranking" else prove["Model"]
@@ -791,7 +892,8 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",
                        claim=proposal.claim, covers=" ".join(proposal.covers) or "-", split=" ".join(proposal.options),
                        **treatment(proposal.strategy),
-                       invariants=len(proposal.strategy["invariants"]), origins=origins(proposal, len(auto.language.invariants)))
+                       invariants=len(proposal.strategy["invariants"]),
+                       origins=origins(proposal, len(auto.named) if auto.language.invariants else 0))
     except Open as e:
         receipt.update(outcome="open", kind=e.kind, detail=e.detail)
     except Unsupported as e:

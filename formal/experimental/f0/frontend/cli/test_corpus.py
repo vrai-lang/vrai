@@ -390,6 +390,153 @@ class Remembered(Judging):
         self.refused(UNSIGNED, MISSED, scope=dict(omitted=[], constraints=[], pending=[]))
 
 
+ROUTES = "spock/examples/recovery_routes.spock"
+WAITS, STUCK = (ROUTES, "can_wait_forever"), (ROUTES, "recovery_not_inevitable")
+FORK = dict(position=2, index=0, standing=dict(unsupported="temporal operator at 885"), asks="branching", open=False)
+# One of branching time that holds, and one that fails in a model of three states, with a run of two.
+FORKED = dict(engine="finite", semantics="v1.1", status="verified-full",
+              branching=dict(request="4d" * 32, properties=[FORK]))
+RUN = dict(run=dict(states=[dict(route="PrimaryDown"), dict(route="StandbySync")], back=0))
+AVOIDED = dict(engine="finite", semantics="v1.1", status="refuted", states=3, failure=dict(propertyFalse=dict(position=2, index=0)),
+               scope=dict(omitted=[["expect", 3]], constraints=[], pending=[]),
+               branching=dict(request="4d" * 32, failing=RUN, properties=[FORK]))
+
+
+class Forked(Judging):
+    """A claim about branching time. The proof lists every state, also for a property that fails."""
+
+    def refused(self, key: tuple[str, str], result: dict, **changed: object) -> None:
+        with self.assertRaises(AssertionError):
+            self.judge(key, result, **changed)
+
+    def says(self, **changed: object) -> dict:
+        return AVOIDED["branching"] | changed
+
+    def test_it_closes_the_properties(self) -> None:
+        self.judge(WAITS, FORKED)
+        self.judge(STUCK, AVOIDED)
+
+    def test_it_is_finite(self) -> None:
+        self.refused(WAITS, FORKED, engine="induction")
+        self.refused(STUCK, AVOIDED, engine="induction")
+
+    def test_a_full_claim_without_it_is_rejected(self) -> None:
+        self.refused(WAITS, FORKED, branching=None)
+
+    def test_each_property_has_the_standing_of_its_reader(self) -> None:
+        for entry in (dict(open=True), dict(asks=None), dict(asks="past"), dict(asks=dict(within=2)), dict(asks="fair"),
+                      dict(standing="selected"), dict(asks=None, standing="selected")):
+            with self.subTest(entry=entry):
+                self.refused(WAITS, FORKED, branching=FORKED["branching"] | dict(properties=[FORK | entry]))
+
+    def test_the_claim_about_the_past_has_none(self) -> None:
+        self.refused(WAITS, FORKED, branching=None, past=FORKED["branching"])
+
+    def test_an_open_one_beside_it_is_not_full(self) -> None:
+        both = FORKED["branching"] | dict(properties=[FORK, FORK | dict(index=1, asks=None, open=True)])
+        self.refused(WAITS, FORKED, branching=both)
+        self.judge(WAITS, FORKED, branching=both, status="verified-projected",
+                   scope=dict(omitted=[["properties", 2]], constraints=[], pending=[]))
+
+    def test_a_failure_comes_with_what_shows_it(self) -> None:
+        start = RUN["run"]["states"][0]
+        for failing in (dict(start=start), dict(path=[start])):
+            self.judge(STUCK, AVOIDED, branching=self.says(failing=failing))
+        for failing in (None, {}, dict(path=[]), dict(lasso=RUN["run"]), dict(start=start, path=[start]),
+                        dict(run=dict(states=[], back=None)), dict(run=RUN["run"] | dict(back=2)), dict(run=[start])):
+            with self.subTest(failing=failing):
+                self.refused(STUCK, AVOIDED, branching=self.says(failing=failing))
+        self.refused(STUCK, AVOIDED, branching=self.says(lasso=RUN["run"]))
+        self.refused(WAITS, FORKED, branching=FORKED["branching"] | dict(failing=RUN))
+
+    def test_every_request_holds_beside_a_failure(self) -> None:
+        # Elsewhere a failure leaves the other requests open. This one is in a model whose every state the proof has.
+        request = dict(position=1, index=0, spec=["main"], map=["State", "as_main"], standing="selected", open=False)
+        corpus["requests"](AVOIDED | dict(refinements=[request]))
+        with self.assertRaises(AssertionError):
+            corpus["requests"](AVOIDED | dict(refinements=[request | dict(open=True)]))
+
+    def test_a_failure_counts_the_states_of_the_model(self) -> None:
+        self.refused(STUCK, AVOIDED, states=2)
+        self.refused(STUCK, AVOIDED, scope=dict(omitted=[], constraints=[], pending=[]))
+        self.refused(STUCK, AVOIDED, failure=dict(propertyFalse=dict(position=2, index=1)))
+
+    def test_it_has_the_receipt_and_the_parts_of_its_statement(self) -> None:
+        receipt = dict(request="4d" * 32, statement="BranchStatementV11.Claim")
+        for claim in (FORKED, AVOIDED):
+            corpus["shaped"](claim | dict(receipt=receipt))
+            for edit in (dict(receipt=dict(receipt, statement="PastStatementV11.Claim")),
+                         dict(receipt=dict(receipt, request="0" * 64)), dict(past=claim["branching"]),
+                         dict(temporal=claim["branching"]), dict(engine="symbolic")):
+                with self.subTest(edit=edit), self.assertRaises(AssertionError):
+                    corpus["shaped"](claim | dict(receipt=receipt) | edit)
+
+
+STUTTERING = ("spock/specs/replicated_log.spock", "stuttering")
+WITHIN = dict(position=6, index=0, standing=dict(selected=["live"]), open=False)
+# replicated_log::stuttering, which fails on a behavior within its constraint, and what it would be if it held.
+LIMITS = dict(omitted=[], constraints=[["constraints", 5]], pending=[])
+CONFINED = dict(engine="finite", semantics="v1.1", status="refuted", states=2, scope=LIMITS,
+                failure=dict(propertyFalse=dict(position=6, index=0)),
+                confined=dict(request="4d" * 32, properties=[WITHIN], lasso=dict(states=[0, 1], back=None)))
+KEPT = dict(engine="finite", semantics="v1.1", status="verified-full-constrained", scope=LIMITS,
+            confined=dict(request="4d" * 32, properties=[WITHIN]))
+
+
+class Confined(Judging):
+    """A claim that decides a property of a model with constraints. It lists the states that they admit."""
+
+    def refused(self, result: dict, **changed: object) -> None:
+        with self.assertRaises(AssertionError):
+            self.judge(STUTTERING, result, **changed)
+
+    def said(self, claim: dict, **changed: object) -> dict:
+        return {k: v for k, v in (claim["confined"] | changed).items() if v is not None}
+
+    def test_it_closes_the_properties(self) -> None:
+        self.judge(STUTTERING, CONFINED)
+        self.judge(STUTTERING, KEPT)
+
+    def test_it_is_finite_and_never_full_without_that_word(self) -> None:
+        for claim in (CONFINED, KEPT):
+            self.refused(claim, engine="induction")
+            self.refused(claim, scope=dict(LIMITS, constraints=[]))
+        self.refused(KEPT, status="verified-full")
+        self.refused(KEPT, confined=None)
+
+    def test_an_open_one_beside_it_is_projected(self) -> None:
+        both = self.said(KEPT, properties=[WITHIN, WITHIN | dict(index=1, open=True)])
+        self.refused(KEPT, confined=both)
+        self.judge(STUTTERING, KEPT, confined=both, status="verified-projected",
+                   scope=dict(LIMITS, omitted=[["properties", 6]]))
+
+    def test_each_property_says_what_its_parts_are_about(self) -> None:
+        for standing in ("selected", dict(selected=[]), dict(selected=["past"]), dict(unsupported="temporal formula"), "free"):
+            with self.subTest(standing=standing):
+                self.refused(KEPT, confined=self.said(KEPT, properties=[WITHIN | dict(standing=standing)]))
+
+    def test_a_failure_has_a_behavior_or_a_trace(self) -> None:
+        left = WITHIN | dict(standing=dict(selected=["invariant"]))
+        self.judge(STUTTERING, CONFINED, confined=self.said(CONFINED, properties=[left], lasso=None, trace=[0, 1]))
+        self.refused(CONFINED, confined=self.said(CONFINED, lasso=None))
+        self.refused(CONFINED, confined=self.said(CONFINED, lasso=None, trace=[0, 1]))
+        self.refused(CONFINED, confined=self.said(CONFINED, properties=[left], trace=[0, 1]))
+        self.refused(CONFINED, confined=self.said(CONFINED, properties=[left], lasso=None, trace=[0]))
+        self.refused(CONFINED, states=3)
+        self.refused(KEPT, confined=self.said(KEPT, trace=[0, 1]))
+        self.refused(KEPT, confined=self.said(KEPT, lasso=dict(states=[0], back=None)))
+
+    def test_it_has_the_receipt_and_the_parts_of_its_statement(self) -> None:
+        receipt = dict(request="4d" * 32, statement="ConfinedStatementV11.Claim")
+        for claim in (CONFINED, KEPT):
+            corpus["shaped"](claim | dict(receipt=receipt))
+            for edit in (dict(receipt=dict(receipt, statement="TemporalStatementV11.Claim")),
+                         dict(receipt=dict(receipt, request="0" * 64)), dict(temporal=claim["confined"]),
+                         dict(past=claim["confined"])):
+                with self.subTest(edit=edit), self.assertRaises(AssertionError):
+                    corpus["shaped"](claim | dict(receipt=receipt) | edit)
+
+
 class Symmetry(Judging):
     def refused(self, key: tuple[str, str], result: dict, **changed: object) -> None:
         with self.assertRaises(AssertionError):
@@ -439,7 +586,8 @@ class Assumptions(unittest.TestCase):
         """What `invoke` makes of a binary that prints this result."""
         result = {k: v for k, v in (self.CLAIM | changed).items() if v is not None}
         with tempfile.TemporaryDirectory() as tmp:
-            printed = json.dumps(dict(experimental=True, unsigned=True, model="divided", result=result))
+            printed = json.dumps(dict(experimental=True, unsigned=True, profile=corpus["PROFILE"], model="divided",
+                                      result=result))
             binary = Path(tmp) / "spock"
             binary.write_text(f"#!{sys.executable}\nprint({printed!r})\n")
             binary.chmod(0o755)

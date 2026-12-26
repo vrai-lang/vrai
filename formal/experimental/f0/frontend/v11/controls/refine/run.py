@@ -48,8 +48,7 @@ MODELS: dict[str, tuple[str, str | None]] = {
     "undefined_second": (GAP, None), "property_first": ("property", None), "property_holds": (STEP, None),
     "invariant_first": ("state", None), "early": (STEP, None), "early_start": (START, None),
     "early_property": ("property", None), "early_state": ("state", None), "early_outside": ("safe", None),
-    # The engine has no such budget.
-    "too_wide": (GAP, "safe"),
+    "too_wide": ("safe", None), "too_many": (GAP, None),
     "unsupported": ("safe", None), "ranged": ("safe", None), "none": ("safe", None),
 }
 TARGETS = {("peterson", "two_procs"): "safe", ("increment_locked", "two_threads"): "safe",

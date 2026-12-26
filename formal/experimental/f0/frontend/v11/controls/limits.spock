@@ -1,0 +1,100 @@
+// Sizes just past what the evaluator and the reader once took: 4,096 elements of a set, 12 values under a set or map
+// binder, 1,024 nested steps, 256 nested expressions and 24 nested types. Each has a true property and one that is false only because of the last elements.
+// The engine says the same of each (edges.py). The last model is past a limit
+// that the engine has too.
+
+struct State {
+    n: Int,
+    on: Bool,
+}
+
+fn down(n: Int) -> Int {
+    if n == 0 { 0 } else { 1 + down(n - 1) }
+}
+
+impl State {
+    action init() -> State {
+        State { n: 5000, on: false }
+    }
+
+    action flip(self) -> State {
+        Self { ..self, on: !self.on }
+    }
+
+    action far(self) -> State {
+        let k = one_of(0..=4096);
+        require k == 0 || k == 4096;
+        Self { ..self, n: k }
+    }
+
+    fn ranged(self) -> Bool { all x in 0..self.n { x < 5000 } }
+    fn ranged_bad(self) -> Bool { all x in 0..self.n { x < 4999 } }
+
+    // 2^13 subsets.
+    fn subsets(self) -> Bool { all s in (0..self.n - 4987).subsets() { s.len() <= 13 } }
+    fn subsets_bad(self) -> Bool { all s in (0..self.n - 4987).subsets() { s.len() < 13 } }
+
+    // 2^13 maps.
+    fn tables(self) -> Bool { all m in maps(0..self.n - 4987, {false, true}) { m.len() == 13 } }
+    fn tables_bad(self) -> Bool { all m in maps(0..self.n - 4987, {false, true}) { !m[0] || !m[12] || exists k in 0..13 { !m[k] } } }
+
+    fn numbers(self) -> Bool { all x: 0..=4999 { x < self.n } }
+    fn numbers_bad(self) -> Bool { all x: 0..=4999 { x + 1 < self.n } }
+
+    // 70 * 70 pairs.
+    fn pairs(self) -> Bool { all p: (0..=69, 0..=69) { p.0 + p.1 <= 138 } }
+    fn pairs_bad(self) -> Bool { all p: (0..=69, 0..=69) { p.0 + p.1 < 138 } }
+
+    // 2^13 sets.
+    fn sets(self) -> Bool { all s: Set<0..=12> { s.len() <= 13 } }
+    fn sets_bad(self) -> Bool { all s: Set<0..=12> { s.len() < 13 } }
+
+    // 3^8 maps, since a map of this type need not have every key.
+    fn partial(self) -> Bool { all m: Map<0..=7, Bool> { m.len() <= 8 } }
+    fn partial_bad(self) -> Bool { all m: Map<0..=7, Bool> { m.len() < 8 } }
+
+    // Small enough for the old reader, which took only the maps with every key.
+    fn some_keys(self) -> Bool { { m for m: Map<Bool, Bool> }.len() == 9 && exists m: Map<Bool, Bool> { m.is_empty() } }
+    fn some_keys_bad(self) -> Bool { all m: Map<Bool, Bool> { m.len() == 2 } }
+
+    fn deep(self) -> Bool { down(self.n - 3500) == 1500 }
+    fn deep_bad(self) -> Bool { down(self.n - 3500) == 1499 }
+
+    // 300 nested expressions, and a type that nests 30 deep.
+    fn wrapped(self) -> Bool { !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!(self.n == 5000) }
+    fn wrapped_bad(self) -> Bool { !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!(self.n == 4999) }
+    fn boxed(self) -> Bool { all x: Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Bool>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> { x == x } }
+    fn boxed_bad(self) -> Bool { all x: Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Option<Bool>>>>>>>>>>>>>>>>>>>>>>>>>>>>>> { x == None } }
+
+    fn near(self) -> Bool { self.n <= 5000 }
+    fn near_bad(self) -> Bool { self.n != 4096 }
+
+    fn many_subsets(self) -> Bool { all s in (0..self.n - 4945).subsets() { s.len() <= 55 } }
+}
+
+model ranged { init = State::init; next = State::flip; invariants = [State::ranged]; }
+model ranged_bad { init = State::init; next = State::flip; invariants = [State::ranged_bad]; }
+model subsets { init = State::init; next = State::flip; invariants = [State::subsets]; }
+model subsets_bad { init = State::init; next = State::flip; invariants = [State::subsets_bad]; }
+model tables { init = State::init; next = State::flip; invariants = [State::tables]; }
+model tables_bad { init = State::init; next = State::flip; invariants = [State::tables_bad]; }
+model numbers { init = State::init; next = State::flip; invariants = [State::numbers]; }
+model numbers_bad { init = State::init; next = State::flip; invariants = [State::numbers_bad]; }
+model pairs { init = State::init; next = State::flip; invariants = [State::pairs]; }
+model pairs_bad { init = State::init; next = State::flip; invariants = [State::pairs_bad]; }
+model sets { init = State::init; next = State::flip; invariants = [State::sets]; }
+model sets_bad { init = State::init; next = State::flip; invariants = [State::sets_bad]; }
+model partial { init = State::init; next = State::flip; invariants = [State::partial]; }
+model partial_bad { init = State::init; next = State::flip; invariants = [State::partial_bad]; }
+model some_keys { init = State::init; next = State::flip; invariants = [State::some_keys]; }
+model some_keys_bad { init = State::init; next = State::flip; invariants = [State::some_keys_bad]; }
+model deep { init = State::init; next = State::flip; invariants = [State::deep]; }
+model deep_bad { init = State::init; next = State::flip; invariants = [State::deep_bad]; }
+model wrapped { init = State::init; next = State::flip; invariants = [State::wrapped]; }
+model wrapped_bad { init = State::init; next = State::flip; invariants = [State::wrapped_bad]; }
+model boxed { init = State::init; next = State::flip; invariants = [State::boxed]; }
+model boxed_bad { init = State::init; next = State::flip; invariants = [State::boxed_bad]; }
+model near { init = State::init; next = State::far; invariants = [State::near]; }
+model near_bad { init = State::init; next = State::far; invariants = [State::near_bad]; }
+
+model many_subsets { init = State::init; next = State::flip; invariants = [State::many_subsets]; }

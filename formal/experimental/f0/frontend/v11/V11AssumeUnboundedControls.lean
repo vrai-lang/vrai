@@ -4,7 +4,7 @@ import CanonicalQuote
 import AssumeStatementV11
 
 /-!
-# Ways a value or a table past the budget could be missed
+# Ways a value or a table could be missed by a rule that does not list them
 
 The models are those of `controls/assume/unbounded.spock`. In most, one number of 1000001 or one table of 4913 decides,
 and it is the last one, so a rule that leaves out an end or a table would prove the wrong result. Each has the result
@@ -49,20 +49,6 @@ theorem tablesBound : readA subject "tables" = .ok tables := kernel_rfl%
 theorem tablesShortBound : readA subject "tables_short" = .ok tablesShort := kernel_rfl%
 theorem tablesLastBound : readA subject "tables_last" = .ok tablesLast := kernel_rfl%
 theorem tablesFirstBound : readA subject "tables_first" = .ok tablesFirst := kernel_rfl%
-
-/-! ## The evaluator has no result for them -/
-
-theorem doubles_silent : SilentA subject "doubles" :=
-  silent_of_blocked (i := 1) (why := "set budget") doublesBound kernel_rfl%
-
-theorem last_false_silent : SilentA subject "last_false" :=
-  silent_of_blocked (i := 1) (why := "set budget") lastFalseBound kernel_rfl%
-
-theorem far_silent : SilentA subject "far" :=
-  silent_of_blocked (i := 0) (why := "set budget") farBound kernel_rfl%
-
-theorem tables_silent : SilentA subject "tables" :=
-  silent_of_blocked (i := 0) (why := "set budget") tablesBound kernel_rfl%
 
 /-! ## Ranges -/
 
@@ -109,8 +95,8 @@ theorem last_false_claim : Claim subject "last_false"
 
 /-- With the last number left out, the check passes. With it, it does not, so `all_range` proves nothing here. -/
 theorem no_true_past_last :
-    affineTrue lastFalse.prog 0 999999 1022 [] (.op (.rel .lt) [.var 0, .lit (.int 1000000)]) = true ∧
-    affineTrue lastFalse.prog 0 1000000 1022 [] (.op (.rel .lt) [.var 0, .lit (.int 1000000)]) = false :=
+    affineTrue lastFalse.prog 0 999999 (budget - 2) [] (.op (.rel .lt) [.var 0, .lit (.int 1000000)]) = true ∧
+    affineTrue lastFalse.prog 0 1000000 (budget - 2) [] (.op (.rel .lt) [.var 0, .lit (.int 1000000)]) = false :=
   ⟨kernel_rfl%, kernel_rfl%⟩
 
 theorem open_end : AssumeU subject "open_end" .assumptionsChecked :=
@@ -160,12 +146,12 @@ theorem far_overflows : AssumeU subject "far_overflows" (.assumptionFault 0) :=
 
 /-- The check sees the overflow at the end of the range, and that a remainder depends on `x`. -/
 theorem no_missed_dependence :
-    affineTrue farOverflows.prog 0 4611686018427387904 1022 []
+    affineTrue farOverflows.prog 0 4611686018427387904 (budget - 2) []
       (.call 0 [.op (.arith .add true 64) [.var 0, .var 0]]) = false ∧
-    affineTrue doubles.prog 0 1000000 1022 [] (.call 0 [.var 0]) = false := ⟨kernel_rfl%, kernel_rfl%⟩
+    affineTrue doubles.prog 0 1000000 (budget - 2) [] (.call 0 [.var 0]) = false := ⟨kernel_rfl%, kernel_rfl%⟩
 
 /-- A remainder of negative numbers has no rule, so there is no answer. -/
-theorem no_negative_remainder : affine doubles.prog (-4) 4 1022 [.line 1 0]
+theorem no_negative_remainder : affine doubles.prog (-4) 4 (budget - 2) [.line 1 0]
     (.op (.arith .intRem true 64) [.op (.arith .add true 64) [.var 0, .var 0], .lit (.int 2)]) = none := kernel_rfl%
 
 /-! ## Tables -/
@@ -180,44 +166,44 @@ def lightTable (a b c : Int) : V := .list [pairOf (.int 1) (.int a), pairOf (.in
 def lightTables : List V := [lightTable 1 1 1, lightTable 1 1 2, lightTable 1 2 1, lightTable 2 1 1]
 
 /-- The filter of `light`, which `light_short` has as well. -/
-def shortKeep (t : V) : SourceSem.Res V := evalU tablesShort.prog 1019 [t] (keep% "unbounded.json" "tables_short" 11)
-def lastKeep (t : V) : SourceSem.Res V := evalU tablesLast.prog 1019 [t] (keep% "unbounded.json" "tables_last" 13)
-def firstKeep (t : V) : SourceSem.Res V := evalU tablesFirst.prog 1019 [t] (keep% "unbounded.json" "tables_first" 14)
+def shortKeep (t : V) : SourceSem.Res V := evalU tablesShort.prog (budget - 5) [t] (keep% "unbounded.json" "tables_short" 11)
+def lastKeep (t : V) : SourceSem.Res V := evalU tablesLast.prog (budget - 5) [t] (keep% "unbounded.json" "tables_last" 13)
+def firstKeep (t : V) : SourceSem.Res V := evalU tablesFirst.prog (budget - 5) [t] (keep% "unbounded.json" "tables_first" 14)
 
 theorem short_0 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 0]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [0]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 0]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [0]) := kernel_rfl%
 theorem short_1 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 1]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [1]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 1]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [1]) := kernel_rfl%
 theorem short_2 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 2]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [2]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 2]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [2]) := kernel_rfl%
 theorem short_3 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 3]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [3]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 3]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [3]) := kernel_rfl%
 theorem short_4 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 4]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [4]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 4]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [4]) := kernel_rfl%
 theorem short_5 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 5]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [5]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 5]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [5]) := kernel_rfl%
 theorem short_6 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 6]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [6]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 6]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [6]) := kernel_rfl%
 theorem short_7 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 7]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [7]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 7]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [7]) := kernel_rfl%
 theorem short_8 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 8]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [8]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 8]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [8]) := kernel_rfl%
 theorem short_9 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 9]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [9]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 9]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [9]) := kernel_rfl%
 theorem short_10 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 10]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [10]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 10]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [10]) := kernel_rfl%
 theorem short_11 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 11]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [11]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 11]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [11]) := kernel_rfl%
 theorem short_12 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 12]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [12]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 12]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [12]) := kernel_rfl%
 theorem short_13 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 13]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [13]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 13]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [13]) := kernel_rfl%
 theorem short_14 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 14]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [14]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 14]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [14]) := kernel_rfl%
 theorem short_15 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 15]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [15]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 15]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [15]) := kernel_rfl%
 theorem short_16 : sift shortKeep [column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2]
-    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 16]) = .ok (kept% "unbounded.json" "tables_short" 11 1023 [16]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_short" 11 0 16]) = .ok (kept% "unbounded.json" "tables_short" 11 1 [16]) := kernel_rfl%
 
 /-- Each piece has the tables that start with one entry. All 4913 are there, one at a time. -/
 theorem short_kept : sift shortKeep [column% "unbounded.json" "tables_short" 11 0, column% "unbounded.json" "tables_short" 11 1, column% "unbounded.json" "tables_short" 11 2] [] = .ok lightTables :=
@@ -237,12 +223,12 @@ theorem no_dropped_table (i : Nat) (h : i < 4) :
   rw [List.length_eraseIdx_of_lt (by exact h)] at this
   exact absurd this (by decide)
 
-theorem short_set : evalU tablesShort.prog 1021 [] (.op .toSet [.collect (comprehended% "unbounded.json" "tables_short" 11)
+theorem short_set : evalU tablesShort.prog (budget - 3) [] (.op .toSet [.collect (comprehended% "unbounded.json" "tables_short" 11)
     (keep% "unbounded.json" "tables_short" 11)]) = .ok (.list lightTables) :=
   (evalU_op (collect_maps (keys := [.int 1, .int 2, .int 3]) (vals := seventeen) kernel_rfl% kernel_rfl% kernel_rfl% short_kept)).trans
     kernel_rfl%
 
-theorem short_size : evalU tablesShort.prog 1022 [] (.op .len [.op .toSet [.collect
+theorem short_size : evalU tablesShort.prog (budget - 2) [] (.op .len [.op .toSet [.collect
     (comprehended% "unbounded.json" "tables_short" 11) (keep% "unbounded.json" "tables_short" 11)]]) = .ok (.int 4) :=
   (evalU_op short_set).trans kernel_rfl%
 
@@ -255,37 +241,37 @@ theorem tables_short : AssumeU subject "tables_short" (.assumptionFalse 1) :=
       ((evalU_op2 (w := .int 3) short_size kernel_rfl%).trans kernel_rfl%)) rfl)
 
 theorem last_0 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 0]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [0]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 0]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [0]) := kernel_rfl%
 theorem last_1 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 1]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [1]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 1]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [1]) := kernel_rfl%
 theorem last_2 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 2]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [2]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 2]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [2]) := kernel_rfl%
 theorem last_3 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 3]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [3]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 3]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [3]) := kernel_rfl%
 theorem last_4 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 4]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [4]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 4]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [4]) := kernel_rfl%
 theorem last_5 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 5]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [5]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 5]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [5]) := kernel_rfl%
 theorem last_6 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 6]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [6]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 6]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [6]) := kernel_rfl%
 theorem last_7 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 7]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [7]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 7]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [7]) := kernel_rfl%
 theorem last_8 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 8]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [8]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 8]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [8]) := kernel_rfl%
 theorem last_9 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 9]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [9]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 9]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [9]) := kernel_rfl%
 theorem last_10 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 10]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [10]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 10]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [10]) := kernel_rfl%
 theorem last_11 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 11]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [11]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 11]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [11]) := kernel_rfl%
 theorem last_12 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 12]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [12]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 12]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [12]) := kernel_rfl%
 theorem last_13 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 13]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [13]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 13]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [13]) := kernel_rfl%
 theorem last_14 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 14]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [14]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 14]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [14]) := kernel_rfl%
 theorem last_15 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
-    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 15]) = .ok (kept% "unbounded.json" "tables_last" 13 1023 [15]) := kernel_rfl%
+    ([] ++ [entry% "unbounded.json" "tables_last" 13 0 15]) = .ok (kept% "unbounded.json" "tables_last" 13 1 [15]) := kernel_rfl%
 
 theorem last_16 : sift lastKeep [column% "unbounded.json" "tables_last" 13 1, column% "unbounded.json" "tables_last" 13 2]
     ([] ++ [entry% "unbounded.json" "tables_last" 13 0 16]) = .fault := kernel_rfl%

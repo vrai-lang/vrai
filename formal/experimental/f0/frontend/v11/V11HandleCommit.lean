@@ -59,7 +59,7 @@ def careful (p : Prog) (ops : List Nat) : Nat → Act → Bool
 
 /-- Every action of the table but the operations themselves. -/
 def committed (p : Prog) (ops : List Nat) : Bool :=
-  p.acts.zipIdx.all fun (a, i) => ops.contains i || careful p ops 256 a
+  p.acts.zipIdx.all fun (a, i) => ops.contains i || careful p ops budget a
 
 /-! ## A total action makes progress -/
 
@@ -258,7 +258,7 @@ theorem nth_zipIdx {α} : ∀ {xs : List α} {i a} (n : Nat), nth xs i = some a 
     exact List.mem_cons_of_mem _ (by rwa [show n + (i + 1) = n + 1 + i by omega])
 
 theorem committed_at {p : Prog} {ops f a} (h : committed p ops = true) (e : nth p.acts f = some a)
-    (no : f ∉ ops) : careful p ops 256 a = true := by
+    (no : f ∉ ops) : careful p ops budget a = true := by
   have := List.all_eq_true.mp h _ (nth_zipIdx 0 e)
   simpa [List.contains_iff_mem, no] using this
 

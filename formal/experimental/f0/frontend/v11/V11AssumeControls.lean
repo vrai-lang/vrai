@@ -29,8 +29,9 @@ def faultOverflow : AssumeContext := assume% "assume.json" "fault_overflow"
 def faultChoose : AssumeContext := assume% "assume.json" "fault_choose"
 def faultKey : AssumeContext := assume% "assume.json" "fault_key"
 def pastBudget : AssumeContext := assume% "assume.json" "past_budget"
+def pastLimit : AssumeContext := assume% "assume.json" "past_limit"
 def pastRange : AssumeContext := assume% "assume.json" "past_range"
-def beforeBudget : AssumeContext := assume% "assume.json" "false_before_budget"
+def beforeLimit : AssumeContext := assume% "assume.json" "false_before_limit"
 def derived : AssumeContext := assume% "assume.json" "derived"
 def derivedList : AssumeContext := assume% "assume.json" "derived_list"
 def single : AssumeContext := assume% "assume.json" "single"
@@ -51,8 +52,9 @@ theorem faultOverflowBound : readA subject "fault_overflow" = .ok faultOverflow 
 theorem faultChooseBound : readA subject "fault_choose" = .ok faultChoose := kernel_rfl%
 theorem faultKeyBound : readA subject "fault_key" = .ok faultKey := kernel_rfl%
 theorem pastBudgetBound : readA subject "past_budget" = .ok pastBudget := kernel_rfl%
+theorem pastLimitBound : readA subject "past_limit" = .ok pastLimit := kernel_rfl%
 theorem pastRangeBound : readA subject "past_range" = .ok pastRange := kernel_rfl%
-theorem beforeBudgetBound : readA subject "false_before_budget" = .ok beforeBudget := kernel_rfl%
+theorem beforeLimitBound : readA subject "false_before_limit" = .ok beforeLimit := kernel_rfl%
 theorem derivedBound : readA subject "derived" = .ok derived := kernel_rfl%
 theorem derivedListBound : readA subject "derived_list" = .ok derivedList := kernel_rfl%
 theorem singleBound : readA subject "single" = .ok single := kernel_rfl%
@@ -203,26 +205,26 @@ theorem no_empty : checked.supports [] .assumptionsChecked = false := kernel_rfl
 theorem no_vacuous : ({ checked with assumptions := [] } : AssumeContext).supports [] .assumptionsChecked =
     false := kernel_rfl%
 
-/-- A set past the budget is called true, since the engine finds it so. -/
-theorem no_past_budget : pastRange.supports [⟨⟨3, 0⟩, "long", .holds⟩] .assumptionsChecked = false :=
-  kernel_rfl%
+/-- A set past the limit is called true. -/
+theorem no_past_limit : pastLimit.supports [⟨⟨3, 0⟩, "yes", .holds⟩, ⟨⟨3, 1⟩, "many", .holds⟩,
+    ⟨⟨3, 2⟩, "no", .fails⟩] (.assumptionFalse 2) = false := kernel_rfl%
 
 /-! ## Quantifiers in pieces -/
 
 /-- The values are 0 to 3, and `N` is 4. -/
 abbrev Piece (xs : List V) : Prop :=
-  Every quantified.prog 1022 [] (body% "assume.json" "quantified" 0 []) xs
+  Every quantified.prog (budget - 2) [] (body% "assume.json" "quantified" 0 []) xs
 
 theorem every_low : Piece [.int 0, .int 1] := .of kernel_rfl%
 theorem every_high : Piece [.int 2, .int 3] := .of kernel_rfl%
 
-theorem every_domain : eval quantified.prog 1022 [] (domain% "assume.json" "quantified" 0 []) =
+theorem every_domain : eval quantified.prog (budget - 2) [] (domain% "assume.json" "quantified" 0 []) =
     .ok (.list ([.int 0, .int 1] ++ [.int 2, .int 3])) := kernel_rfl%
 
-theorem some_domain : eval quantified.prog 1022 [] (domain% "assume.json" "quantified" 1 []) =
+theorem some_domain : eval quantified.prog (budget - 2) [] (domain% "assume.json" "quantified" 1 []) =
     .ok (.list ([.int 0, .int 1, .int 2] ++ .int 3 :: [])) := kernel_rfl%
 
-theorem some_before : Never quantified.prog 1022 [] (body% "assume.json" "quantified" 1 [])
+theorem some_before : Never quantified.prog (budget - 2) [] (body% "assume.json" "quantified" 1 [])
     [.int 0, .int 1, .int 2] := .of kernel_rfl%
 
 theorem runs_every : eval quantified.prog budget [] (.call (pred% "assume.json" "quantified" 0) []) =
@@ -237,19 +239,19 @@ theorem quantified_checked : AssumeA subject "quantified" .assumptionsChecked :=
 
 /-- No piece has a value at which the body is false. -/
 theorem no_false_piece : ¬ Piece [.int 2, .int 3, .int 4] := by
-  have false_there : quant true (fun v => eval quantified.prog 1022 (v :: [])
+  have false_there : quant true (fun v => eval quantified.prog (budget - 2) (v :: [])
       (body% "assume.json" "quantified" 0 [])) [.int 2, .int 3, .int 4] = .ok (.bool false) := kernel_rfl%
   intro h
   cases false_there.symm.trans h
 
 /-- The first piece alone is not the domain. -/
-theorem no_missing_piece : eval quantified.prog 1022 [] (domain% "assume.json" "quantified" 0 []) ≠
+theorem no_missing_piece : eval quantified.prog (budget - 2) [] (domain% "assume.json" "quantified" 0 []) ≠
     .ok (.list [.int 0, .int 1]) := by
   intro h
   cases every_domain.symm.trans h
 
 /-- The pieces in the other order are not the domain. -/
-theorem no_swapped_pieces : eval quantified.prog 1022 [] (domain% "assume.json" "quantified" 0 []) ≠
+theorem no_swapped_pieces : eval quantified.prog (budget - 2) [] (domain% "assume.json" "quantified" 0 []) ≠
     .ok (.list ([.int 2, .int 3] ++ [.int 0, .int 1])) := by
   intro h
   cases every_domain.symm.trans h
@@ -257,29 +259,32 @@ theorem no_swapped_pieces : eval quantified.prog 1022 [] (domain% "assume.json" 
 /-! ## No result -/
 
 /-- The third is false, and the second, which has no value here, comes before it. -/
-theorem past_budget_silent : SilentA subject "past_budget" :=
-  silent_of_blocked (i := 1) (why := "set budget") pastBudgetBound kernel_rfl%
+theorem past_limit_silent : SilentA subject "past_limit" :=
+  silent_of_blocked (i := 1) (why := "set budget") pastLimitBound kernel_rfl%
 
-/-- One number more than the budget. `checked` has the assumption with as many as the budget. -/
-theorem past_range_silent : SilentA subject "past_range" :=
-  silent_of_blocked (i := 0) (why := "set budget") pastRangeBound kernel_rfl%
+/-- The evaluator once had no result past 4,096 elements. It lists the subsets of 13 numbers, and the third is false. -/
+theorem past_budget_false : AssumeA subject "past_budget" (.assumptionFalse 2) :=
+  assumeA (ev := [⟨⟨3, 0⟩, "yes", .holds⟩, ⟨⟨3, 1⟩, "wide", .holds⟩, ⟨⟨3, 2⟩, "no", .fails⟩]) pastBudgetBound kernel_rfl%
 
-/-- The source means something by that range all the same. The kernel can list 4097 numbers. -/
+theorem past_range_checked : AssumeA subject "past_range" .assumptionsChecked :=
+  assumeA (ev := [⟨⟨3, 0⟩, "long", .holds⟩]) pastRangeBound kernel_rfl%
+
+/-- The source means the same by that range. -/
 theorem past_range_meant : AssumeU subject "past_range" .assumptionsChecked :=
   checkedU pastRangeBound rfl (AssumeContext.BeforeU.none.next
     (AssumeContext.atU_of rfl (r := .ok (.bool true)) kernel_rfl% rfl))
 
-/-- Only ranges and `maps` have no budget. The subsets of 13 numbers are a gap still, and there is no claim. -/
-theorem past_budget_unmeant : SilentU subject "past_budget" :=
-  silentU_of (i := 1) (why := .frame "set budget") pastBudgetBound (AssumeContext.BeforeU.none.next
+/-- Only ranges and `maps` have no limit there. The subsets of 55 numbers are a gap still, and there is no claim. -/
+theorem past_limit_unmeant : SilentU subject "past_limit" :=
+  silentU_of (i := 1) (why := .frame "set budget") pastLimitBound (AssumeContext.BeforeU.none.next
     (AssumeContext.atU_of rfl (r := .ok (.bool true)) kernel_rfl% rfl)) rfl kernel_rfl%
 
-theorem past_budget_no_claim {as xs out} : ¬ Claim subject "past_budget" as xs out :=
-  fun h => past_budget_unmeant out (claim_iff.mpr ⟨as, xs, h⟩)
+theorem past_limit_no_claim {as xs out} : ¬ Claim subject "past_limit" as xs out :=
+  fun h => past_limit_unmeant out (claim_iff.mpr ⟨as, xs, h⟩)
 
 /-- What comes after a failure is not evaluated, as in the engine. -/
-theorem before_budget : AssumeA subject "false_before_budget" (.assumptionFalse 0) :=
-  assumeA (ev := [⟨⟨3, 0⟩, "no", .fails⟩]) beforeBudgetBound kernel_rfl%
+theorem before_limit : AssumeA subject "false_before_limit" (.assumptionFalse 0) :=
+  assumeA (ev := [⟨⟨3, 0⟩, "no", .fails⟩]) beforeLimitBound kernel_rfl%
 
 /-! ## What a claim must say -/
 

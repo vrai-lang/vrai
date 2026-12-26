@@ -146,7 +146,7 @@ type that holds atoms and itself has no finite shape. -/
 def shapeOf (env : Env) (d : Nat) : Nat → List Nat → Ty → M Shape
   | 0, _, _ => .error .fuel
   | n + 1, seen, t => do
-    if !(← holdsAtom env d 64 [] t) then return .plain
+    if !(← holdsAtom env d typeDepth [] t) then return .plain
     let go := shapeOf env d n
     match t with
     | .data i =>

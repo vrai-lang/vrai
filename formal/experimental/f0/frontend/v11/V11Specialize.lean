@@ -3,15 +3,16 @@ import V11Constrain
 /-!
 # Generic functions and closures
 
-The reader has no meaning for a function with type parameters, nor for a closure. This file gives both one, for
-the declarations of one file. `specialize` gives an ordinary graph, and `readC` reads it as it reads any other. It
+The reader has no meaning for a function with type parameters, nor for a closure that is a value. This file gives both
+one, for the declarations of one file. `specialize` gives an ordinary graph, and `readC` reads it as it reads any other. It
 follows the Rust front end (`generics.rs`, `defunc.rs` and `hofs.rs`), or is stricter:
 
 - a call of a generic function gets a function of its own for each list of concrete types. The types are written
   at the call, or come from the wanted result and the arguments, closures last;
 - a closure becomes a constructor that holds the locals it reads. For each type of function there is one variant
   and one function that applies it, with an arm for each closure of the source;
-- `map`, `all` and `fold` on a sequence read the sequence once and apply that function, in order.
+- `map`, `all` and `fold` on a sequence read the sequence once and apply that function, in order;
+- a callback of a method of `Option` or `Result` stays where it is. The reader applies it in place.
 
 No source can write the names that this file makes: each has a `?` or a `<`. What has no reading here is refused,
 with a reason. A refusal is no verdict.
@@ -121,7 +122,7 @@ def allNames : Nat → Node → List String
   | 0, _ => []
   | n + 1, x => names x ++ (parts x).flatMap (allNames n)
 
-def deep : Nat := 256
+def deep : Nat := depth
 
 /-- What a source can write. -/
 def written (x : String) : Bool := x.toList.all fun c => c != '?' && c != '<'
@@ -147,7 +148,8 @@ def Free.unnamed (w : Free) : Node → Bool
   | _ => true
 
 /-- This file has nothing to do at the node: it is no generic call, and no function on a sequence with a callback.
-Any other closure is for the reader. It has a meaning for those in temporal formulas, and refuses the rest. -/
+Any other closure is for the reader. It has a meaning for those in temporal formulas and for the callbacks of `Option` and
+`Result`, and refuses the rest. -/
 def Free.first (w : Free) (x : Node) : Bool := w.unnamed x && match x with
   | .expr (.mk (.method _ m xs) _) => !hofs.contains m.text || !xs.any fun
     | .mk _ (.mk (.closure ..) _) | .mk _ (.mk (.lambda ..) _) => true
@@ -901,11 +903,27 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
   | .mk (.path p) _ => return .mk (.call f (← c.args go ls (← c.wants p) args)) s
   | f => return .mk (.call (← go c ls none f) (← c.args go ls [] args)) s
 
+/-- A closure that the reader applies in place: the callback of a method of `Option` or `Result`, whose payload has
+type `u`. Only its body is walked. Any other argument is an ordinary one. -/
+def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (u : Ty) : Arg → T Arg
+  | .mk x (.mk (.closure [.mk y t a] body) s) => do
+    let body ← go c ((y.text, ← c.known t) :: ls) none body
+    return .mk x (.mk (.closure [.mk y (c.type t) a] body) s)
+  | .mk x (.mk (.lambda .fn [.mk p t a] ret body) s) => do
+    let ls ← c.pattern ls p ((← t.mapM c.known).getD u)
+    let body ← go c ls (← ret.mapM c.known) body
+    return .mk x (.mk (.lambda .fn [.mk p (t.map c.type) a] (ret.map c.type) body) s)
+  | .mk x e => do return .mk x (← go c ls none e)
+
 def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : List Arg) (s : Span) : T Expr := do
   let r ← go c ls none r
-  if hofs.contains m.text then
-    if let .seq t ← c.infer ls none r then
-      return ← c.sequence go ls r t m.text (← positional m.text args) s
+  if hofs.contains m.text || args.any (fun | .mk _ e => literal e) then
+    match ← c.infer ls none r with
+    | .seq t => if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
+    | .opt u => return .mk (.method r m (← args.mapM (c.applied go ls u))) s
+    | .res u e =>
+      return .mk (.method r m (← args.mapM (c.applied go ls (if m.text == "map_err" then e else u)))) s
+    | _ => pure ()
   return .mk (.method r m (← c.args go ls [] args)) s
 
 def Ctx.arms (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (e : Expr) (arms : List (Arm × Option Expr)) :

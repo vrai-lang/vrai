@@ -7,7 +7,7 @@ import V11Behavior
   request that it judges holds there exactly if it holds here (`agreeF`).
 - What `V11Temporal` reads is read here as the same clauses, on a longer table and with a few calls more around each
   action. The evaluator is monotone in its table and its fuel (`interp_below`), so both give the same as long as the
-  action needs none of the last three of the 1024 steps (`Fairness.Settled`). With that at every reachable state, a
+  action needs none of the last three of its steps (`Fairness.Settled`). With that at every reachable state, a
   property holds there exactly if it holds here, and fails there exactly if it fails here (`agreeT`).
 
 No claim depends on this file.
@@ -583,8 +583,8 @@ theorem changes_settled {f : Fairness} {k v position fs is} (s : ∀ g, f.early 
         (show budget - 3 ≤ budget - 1 by decide)).rn [v] b
     unfold Family.changes Fairness.changes
     rw [show run X (budget - 2) [v] k.family.body = run X (budget - 3) [v] b from
-        call_var (n := 1020) (longer.acts at_),
-      show run f.table budget [] (.call k.act [.lit v]) = run f.table (budget - 1) [v] b from call_lit (n := 1022) at_]
+        call_var (n := budget - 4) (longer.acts at_),
+      show run f.table budget [] (.call k.act [.lit v]) = run f.table (budget - 1) [v] b from call_lit (n := budget - 2) at_]
     have there : ∀ g, run f.table (budget - 3) [v] b ≠ .gap g := fun g e => s g (by rw [e]; rfl)
     have one : run f.table (budget - 3) [v] b = run X (budget - 3) [v] b := one.resolve_left fun ⟨g, e⟩ => there g e
     have two : run f.table (budget - 3) [v] b = run f.table (budget - 1) [v] b :=

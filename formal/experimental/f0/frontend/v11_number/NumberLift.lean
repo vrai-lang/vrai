@@ -321,6 +321,8 @@ theorem op_folds {p k env o es} : More (eval p (k + 1) env (.op o es)) (eval p (
   split
   · rename_i vs l
     split
+    · exact .inr rfl
+    split
     · rename_i v a
       change More ((evals (eval p k env) es).bind (apply o)) (.ok v)
       rcases literals_more (p := p) (k := k) (env := env) l with ⟨g, e⟩ | e
@@ -361,7 +363,7 @@ theorem store_folds {p k env t e} : More (eval p (k + 1) env (.store t e)) (eval
       | succ k =>
         change More ((natural p.defs typeDepth .nat (.int z)).bind _) _
         have : natural p.defs typeDepth .nat (.int z) = .ok true := by
-          rw [show typeDepth = 31 + 1 from rfl]
+          rw [show typeDepth = 12031 + 1 from rfl]
           simp only [natural, pos]
           rfl
         rw [this]

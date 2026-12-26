@@ -90,7 +90,9 @@ def unify : Nat → Ty → Ty → Option Ty
       else none
     | a, b => if a.integral && b.integral then some .int else none
 
-def depth : Nat := 24
+/-- How deep a type or a pattern may nest: as deep as the engine lets an expression (`MAX_EXPR_DEPTH` in
+`spock_syntax/src/parser.rs`). Past it the source is refused. `patDepth` and `typeDepth` are more than this. -/
+def depth : Nat := 12000
 
 /-- One type, with no conversion between the integer types. -/
 def sameTy : Nat → Ty → Ty → Bool
@@ -165,7 +167,7 @@ def disordered (env : Env) : Nat → List String → TypeExpr → Bool
 
 def disorderedDecls (env : Env) : List Nat :=
   env.decls.zipIdx.filterMap fun ((x, _), i) =>
-    if disordered env 256 [] (.mk (.path ⟨[⟨x, default⟩], default⟩ []) default) then some i
+    if disordered env depth [] (.mk (.path ⟨[⟨x, default⟩], default⟩ []) default) then some i
     else none
 
 /-- Nothing that holds a rational or a string can be a key or an element: `choose` and a fault
@@ -288,27 +290,38 @@ def signature (env : Env) (i : Nat) : M (List (List (String × Ty))) := do
 
 /-! ## The elements of a type -/
 
-/-- Cardinality, stopping past the budget so that nothing large is ever built. -/
+/-- The most values of a type that the engine lists: `MAX_ELEMENTS` in `spock_engine/src/rt.rs`. -/
+def mostValues : Nat := 16777216
+
+/-- The number of values of a type, or a gap where the engine refuses to list them (`values_of` and `product` in
+`spock_engine/src/compile.rs`): a range, a product or the maps past `mostValues`, and the sets of more than 20 values. -/
 def size (env : Env) : Nat → Ty → M Nat
   | 0, _ => .error .fuel
   | n + 1, t => do
-    let cap := fun k => if Nat.ble k budgetSet then pure k else throw (.frame "binder budget")
-    let many := fun (ts : List Ty) => ts.foldlM (fun acc t => do cap (acc * (← size env n t))) 1
+    let cap := fun k => if Nat.ble k mostValues then pure k else throw (.frame "binder budget")
+    let many := fun (ts : List Ty) => do cap ((← ts.mapM (size env n)).foldl (· * ·) 1)
     match t with
     | .bool => pure 2
     | .range a b => cap (b + 1 - a).toNat
-    | .opt t => cap (1 + (← size env n t))
+    | .opt t => do pure (1 + (← size env n t))
     | .tuple ts => many ts
-    | .data i => (← signature env i).foldlM (fun acc ts => do cap (acc + (← many (ts.map (·.2))))) 0
+    | .data i => (← signature env i).foldlM (fun acc ts => do pure (acc + (← many (ts.map (·.2))))) 0
     | .set t => do
       let k ← size env n t
-      if Nat.ble k 12 then cap (2 ^ k) else throw (.frame "binder budget")
+      if Nat.ble k 20 then pure (2 ^ k) else throw (.frame "binder budget")
     | .map k v => do
       let k ← size env n k
       let v ← size env n v
-      if Nat.ble v 1 then pure (v ^ k) else
-      if Nat.ble k 12 then cap (v ^ k) else throw (.frame "binder budget")
+      -- Two choices for a key or more, so that no large power is ever taken.
+      if Nat.beq v 0 then pure 1 else
+      if Nat.ble k 24 then cap ((v + 1) ^ k) else throw (.frame "binder budget")
     | _ => throw (.frame "binder type")
+
+/-- The maps with `n` of the keys, each with one of the values, in the order of map values. -/
+def someMaps (vs : List V) : Nat → List V → List (List V)
+  | 0, _ => [[]]
+  | _ + 1, [] => []
+  | n + 1, k :: ks => (vs.flatMap fun v => (someMaps vs n ks).map (pairOf k v :: ·)) ++ someMaps vs (n + 1) ks
 
 /-- Every element, in the order of values. -/
 def elementsOf (env : Env) : Nat → Ty → M (List V)
@@ -325,10 +338,11 @@ def elementsOf (env : Env) : Nat → Ty → M (List V)
         pure ((← many (ts.map (·.2))).map (V.con i))
       pure rows.flatten
     | .set t => do pure (subsets (← elementsOf env n t))
+    -- A map of this type need not have every key.
     | .map k v => do
       let ks ← elementsOf env n k
       let vs ← elementsOf env n v
-      pure ((product (ks.map fun k => vs.map (pairOf k ·))).map V.list)
+      pure ((List.range (ks.length + 1)).flatMap fun n => (someMaps vs n ks).map V.list)
     | _ => throw (.frame "binder type")
 
 def domainOf (env : Env) (t : Ty) : M Core := do
@@ -375,7 +389,7 @@ def covers (env : Env) : Nat → List Ty → List (List Pat) → M Bool
         | _ => none)
 
 def exhaustive (env : Env) (t : Ty) (ps : List Pat) (s : Span) : M Unit := do
-  unless ← covers env 256 [t] (ps.map ([·])) do no "match is not exhaustive" s
+  unless ← covers env budget [t] (ps.map ([·])) do no "match is not exhaustive" s
 
 /-- A constructor by name: the expected type's own, else the only one of that name. -/
 def ctorNamed (env : Env) (hint : Option Ty) (x : String) : Option (Nat × Nat × Payload) :=
@@ -501,10 +515,20 @@ def literals : List Core → Option (List V)
   | .lit v :: es => (literals es).map (v :: ·)
   | _ => none
 
+/-- Whether an operator would write a set of more than 4,096 elements into the program. It then stays an operator, which has
+the same value. So this bounds the text of the program and nothing that a claim says. -/
+def tooLong (o : Op) (vs : List V) : Bool :=
+  let over := fun k => !Nat.ble k 4096
+  match o, vs with
+  | .range inc, [.int a, .int b] => over ((if inc then b + 1 else b) - a).toNat
+  | .subsets, [.list xs] => over (2 ^ xs.length)
+  | .maps, [.list ks, .list vs] => over (vs.length ^ ks.length)
+  | _, _ => false
+
 /-- An operator on literals is its result, if it has one. A fault stays where it is written. -/
 def mkOp (o : Op) (args : List Core) : Core :=
   match literals args with
-  | some vs => match apply o vs with
+  | some vs => if tooLong o vs then .op o args else match apply o vs with
     | .ok v => .lit v
     | _ => .op o args
   | none => .op o args
@@ -920,6 +944,100 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     pure (mkOp (.float w o) (← (ts.zip args).mapM fun (t, e) => r.check ls t e), .float w)
   | _, _ => no "call" s
 
+/-! ### Methods of `Option` and `Result`
+
+Each is a match on the receiver, which is read once and first. That is how Rust lowers them (`hofs.rs`). -/
+
+/-- The callback of a library method, applied to a payload of type `u` that is local 0. It is `fn(p) { .. }`, whose
+parameter is bound as a `let` binds, or the name of a function. Any other value of a function type is refused. -/
+def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty) (f : Expr) : M (Core × Ty) := do
+  let s := SourceSem.exprSpan f
+  let finish := fun (want : Option Ty) (c : Core) (t : Ty) => match want with
+    | some w => do pure (← coerce w t c s, w)
+    | none => pure (c, t)
+  let written := fun (p : Pattern) (t ret : Option TypeExpr) (body : Expr) => do
+    -- No source can write the empty name of the payload.
+    let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
+    let own ← ret.mapM (typeOf env depth)
+    let (c, t) ← r.inf (("", u) :: ls) (own.or want) (.mk (.block (.mk [.let_ p t payload s] body s)) s)
+    let (c, t) ← finish own c t
+    finish want c t
+  let named_ := fun (owner x : String) => do
+    let some (i, f) := callable env.funcs owner x | no "callback" s
+    unless f.selfParam.isNone && f.typeParams.isEmpty && !f.isSpec do no "callback" s
+    let [.mk _ t _] := f.params | no "argument count" s
+    let arg ← coerce (← typeOf { env with owner } depth t) u (.var 0) s
+    finish want (.call i [arg]) (← result env owner f)
+  match f with
+  | .mk (.closure [.mk x t a] body) _ => written (.mk (.path ⟨[x], a⟩) a) (some t) none body
+  | .mk (.lambda .fn [.mk p t _] ret body) _ => written p t ret body
+  | .mk (.path p) _ => match p.segments.map (·.text) with
+    | [x] => do
+      if ls.any (·.1 == x) then no "callback" s
+      named_ "" x
+    | [t, x] => do
+      let some (owner, _) := (named env t).bind (nth env.decls) | no "callback" s
+      named_ owner x
+    | _ => no "callback" s
+  | _ => no "callback" s
+
+/-- Evaluating it gives a value and never a fault. So nobody can tell whether it was evaluated. -/
+def faultless : Nat → Core → Bool
+  | 0, _ => false
+  | n + 1, c => match c with
+    | .lit _ | .var _ => true
+    | .op (.proj _) [c] => faultless n c
+    | .con _ cs => cs.all (faultless n)
+    | _ => false
+
+/-- `c` is the receiver, of type `t`. In `unwrap_or(d)` Rust evaluates `d` only if it is needed, and no document
+says so. The two orders differ only if `d` can fault, and such a default is refused. -/
+def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (name : String) (args : List Expr)
+    (s : Span) : M (Core × Ty) := do
+  let decided := fun (t : Ty) => !anyIn (fun | .never => true | _ => false) depth t
+  unless decided t do no "a type that nothing decides" s
+  let cases := fun (first second : Pat × Core) (u : Ty) => do
+    unless decided u do no "a type that nothing decides" s
+    pure (Core.match_ c [(first.1, none, first.2), (second.1, none, second.2)], u)
+  let default_ := fun (u : Ty) (d : Expr) => do
+    let d ← r.check ls u d
+    unless faultless depth d do no "a default that can fault" s
+    pure d
+  let nothing := Core.lit (.con 0 [])
+  let none_ := Pat.con 0 []
+  let some_ := Pat.con 1 [.bind]
+  let ok := Pat.con 0 [.bind]
+  let error := Pat.con 1 [.bind]
+  let truth := fun (b : Bool) => Core.lit (.bool b)
+  let same := fun (i : Nat) => Core.con i [.var 0]
+  match t, name, args with
+  | .opt _, "is_none", [] => cases (none_, truth true) (some_, truth false) .bool
+  | .opt _, "is_some", [] => cases (none_, truth false) (some_, truth true) .bool
+  | .opt u, "unwrap_or", [d] => cases (none_, ← default_ u d) (some_, .var 0) u
+  | .opt u, "map", [f] => do
+    let (y, v) ← r.callback env ls u none f
+    cases (none_, nothing) (some_, .con 1 [y]) (.opt v)
+  | .opt u, "and_then", [f] => do
+    let (y, .opt v) ← r.callback env ls u none f | no "the result of a callback" s
+    cases (none_, nothing) (some_, y) (.opt v)
+  | .opt u, "filter", [f] => do
+    let (y, _) ← r.callback env ls u (some .bool) f
+    cases (none_, nothing) (some_, .ite y (same 1) nothing) t
+  | .res _ _, "is_ok", [] => cases (ok, truth true) (error, truth false) .bool
+  | .res _ _, "is_err", [] => cases (ok, truth false) (error, truth true) .bool
+  | .res u _, "unwrap_or", [d] => cases (ok, .var 0) (.con 1 [.wild], ← default_ u d) u
+  | .res u e, "map", [f] => do
+    let (y, v) ← r.callback env ls u none f
+    cases (ok, .con 0 [y]) (error, same 1) (.res v e)
+  | .res u e, "map_err", [f] => do
+    let (y, v) ← r.callback env ls e none f
+    cases (ok, same 0) (error, .con 1 [y]) (.res u v)
+  | .res u e, "and_then", [f] => do
+    let (y, .res v e') ← r.callback env ls u none f | no "the result of a callback" s
+    unless sameTy depth e e' do no "the error type of a callback" s
+    cases (ok, y) (error, same 1) (.res v e)
+  | _, _, _ => no "method" s
+
 def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
   let (c, t) ← r.inf ls none recv
@@ -930,6 +1048,7 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     let some (i, f) := callable env.funcs owner name | no "method" s
     unless f.selfParam.isSome do no "method receiver" s
     pure (.call i (c :: (← r.arguments env owner ls f args s)), ← result env owner f)
+  | .opt _, name, _ | .res _ _, name, _ => r.payloadMethod env ls c t name args s
   | .set _, "len", [] | .seq _, "len", [] | .map _ _, "len", [] => one .len .int
   | .set _, "is_empty", [] | .seq _, "is_empty", [] | .map _ _, "is_empty", [] => one .isEmpty .bool
   | .text, "len", [] => one .len .int
@@ -1216,7 +1335,7 @@ def Rec.actionBlock (r : Rec) (env : Env) (state : Ty) : Locals → List Stmt �
     let (c, t) ← r.inf ls none e
     let (q, bs) ← pattern env depth t p
     unless distinct (bs.map (·.1)) do no "repeated name" s
-    if ← covers env 256 [t] [[q]] then no "this pattern guards nothing" s
+    if ← covers env budget [t] [[q]] then no "this pattern guards nothing" s
     pure (.match_ true c [(q, none, ← r.actionBlock env state (bindAll bs ls) rest tail)])
   | ls, .let_ p ann e s :: rest, tail => do
     let ann ← ann.mapM (typeOf env depth)
@@ -1281,7 +1400,20 @@ def elaborator : Nat → Env → Rec
     let r := elaborator n env
     ⟨fun ls hint e => r.expr env ls hint e, fun ls state e => r.action env ls state e⟩
 
-def elabFuel : Nat := 256
+/-- `elaborator` for compiled code, which would build every level of the fuel before the first step. -/
+def elaboratorLazy : Nat → Env → Rec
+  | 0, _ => ⟨fun _ _ _ => .error .fuel, fun _ _ _ => .error .fuel⟩
+  | n + 1, env => ⟨fun ls hint e => (elaboratorLazy n env).expr env ls hint e,
+      fun ls state e => (elaboratorLazy n env).action env ls state e⟩
+
+@[csimp] theorem elaborator_lazy : @elaborator = @elaboratorLazy := by
+  funext n
+  induction n with
+  | zero => rfl
+  | succ n ih => funext env; rw [elaborator, elaboratorLazy, ih]
+
+/-- How deep an expression may nest: as deep as the engine's parser takes. -/
+def elabFuel : Nat := 12000
 
 /-! ## Names that source may not take -/
 
@@ -1408,14 +1540,14 @@ def reached (env : Env) : Nat → List Entry → List (Entry × (Core ⊕ Act)) 
     if e.1 then
       let some c := nth env.acts e.2 | throw (.frame "action")
       let a ← compileAct env c
-      reached env n (actCalls 256 a ++ rest) ((e, .inr a) :: done)
+      reached env n (actCalls budget a ++ rest) ((e, .inr a) :: done)
     else
       let some c := nth env.funcs e.2 | throw (.frame "function")
       let b ← compileFn env c
-      reached env n (coreCalls 256 b ++ rest) ((e, .inl b) :: done)
+      reached env n (coreCalls budget b ++ rest) ((e, .inl b) :: done)
 
 def link (env : Env) (roots : List Entry) : M Prog := do
-  let done ← reached env 4096 roots []
+  let done ← reached env budget roots []
   let find := fun (e : Entry) => (show Option (Core ⊕ Act) from (done.find? (sameEntry e ·.1)).map (·.2))
   pure {
     funcs := (List.range env.funcs.length).map fun i => match find (false, i) with

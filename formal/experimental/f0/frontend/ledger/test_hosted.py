@@ -197,7 +197,8 @@ class Summary(unittest.TestCase):
 class Row(unittest.TestCase):
     def test_a_checker_that_reports_a_lost_log_fails_its_row(self) -> None:
         """`check.py` says on stderr that a line of its log is lost, and `spock` passes that on."""
-        said = dict(experimental=True, unsigned=True, model=SAFE[1],
+        profile = hosted.corpus(Path("-"), Path("-"))["PROFILE"]
+        said = dict(experimental=True, unsigned=True, profile=profile, model=SAFE[1],
                     result=dict(status="unverified", reason="x", scope=None))
         exit_code = hosted.corpus(Path("-"), Path("-"))["EXIT"]["unverified"]
         with tempfile.TemporaryDirectory() as tmp:

@@ -25,15 +25,21 @@ from propose import Auto, Proposal, Request, attempt, final, graph_of  # noqa: E
 MODELS = HERE / "development"
 GENERAL = runpy.run_path(str(propose.SYM / "general.py"))
 # What each model of `development/` has to come to: the outcome, and what the claim leaves out.
-WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
+WANT = {"stock::deliveries": ("safe", "full"),
+        "lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
         "bulletin::three": ("safe", "full"), "kiln::tall": ("safe", "full"), "semaphore::eight": ("safe", "full"),
         "courier::four": ("safe", "full"), "committee::six": ("safe", "full"), "replica::five": ("safe", "full"),
+        "replica::told": ("safe", "full"),
         "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-"),
         "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
         "gauge::five": ("safe", "full"), "porters::three": ("safe", "full"), "parcel::three": ("safe", "full"),
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
-        "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full")}
+        "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
+        "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
+        "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"),
+        "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
+        "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
@@ -101,6 +107,20 @@ def invariance(b: Bench) -> None:
             ("other names", b.request("renamed", {"lease": renamed(text, NAMES)}, NAMES["six"]))):
         need(b.proposed(what.replace(" ", "_").replace(",", ""), request) == first, f"{what}: the same strategy")
 
+    paint = source("pigments")
+    names = {"press": "loom", "Ink": "Thread", "Cyan": "Silk", "Gold": "Wool", "blue": "soft", "yellow": "warm"}
+    ink = b.proposed("paint", b.request("paint", {"ink": paint}, "press"))
+    cloth = b.proposed("cloth", b.request("cloth", {"fabric": renamed(paint, names)}, "loom"))
+    need(ink == cloth and any(k == "law" and text.startswith("phases ") for k, text in ink["invariants"]),
+         "two exclusive counts give the same phase law after renaming")
+
+    strip = source("inspection")
+    alt = renamed(strip, {"first": "a", "last": "z", "readings": "probe", "strip": "band"})
+    scan = b.proposed("scan", b.request("scan", {"strip": strip}, "readings"))
+    other = b.proposed("other", b.request("other", {"band": alt}, "probe"))
+    need(scan == other and any(k == "law" and text.startswith("window ") for k, text in scan["invariants"]),
+         "a zero-based interval gives the same midpoint laws after renaming")
+
 
 def keyed(b: Bench) -> None:
     """A policy that knows a name is caught by the control above."""
@@ -162,7 +182,9 @@ def needless(b: Bench) -> None:
         clauses, verdict = judged("needed")
         need([(kind, "while" in what) for kind, what in clauses] == [("bound", False)], f"one plain bound is left: {clauses}")
         need(verdict == "general", f"the proof is general: {verdict}")
-        with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses):
+        # Every candidate goes to the writer at once, and what is not needed stays.
+        with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses), \
+                mock.patch.object(Auto, "awake", lambda auto: auto.at(auto.frame)):
             clauses, verdict = judged("all_kept")
         need(len(clauses) > 1 and verdict == "enumerated", f"with all {len(clauses)} clauses it is not: {verdict}")
 
@@ -230,9 +252,11 @@ def forged(b: Bench) -> None:
 
 
 def partial(b: Bench) -> None:
-    """A proof does not need a sample that has every state. These get at most 40 and some that the search learns."""
+    """A proof does not need a sample that has every state. These get at most 40 and some that the search learns. In the 40 of `launch`
+    nothing has lifted off, so what holds after that has to come from the clause that nothing ever does."""
     corpus = Path(propose.REPOSITORY) / "spock/specs"
-    for file, model in ((MODELS / "brewery.spock", "small"), (MODELS / "library.spock", "two"), (corpus / "bakery.spock", "two_procs")):
+    for file, model in ((MODELS / "brewery.spock", "small"), (MODELS / "library.spock", "two"), (MODELS / "launch.spock", "five"),
+                        (corpus / "bakery.spock", "two_procs")):
         r = attempt(Request(graph_of(b.paths["dump"], file), model), b.paths, f"{file.stem}_{model}", policy=SMALL)
         need((r["outcome"], r.get("scope"), r["sample_all"]) == ("safe", "full", "no"),
              f"{file.stem}::{model}: {r['outcome']} from {r['sample']} states, all of them: {r['sample_all']} ({r.get('origins')}, {r['detail'][:80]})")

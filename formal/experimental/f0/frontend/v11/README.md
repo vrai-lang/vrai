@@ -245,6 +245,14 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - `one_of`, `enabled`, `maps`, and actions that return through a `let`.
 - `Result`, with `let p = e?;` as a statement at the top of a function body.
   `?` anywhere else is refused.
+- The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,
+  `filter`) and `Result` (`is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`,
+  `and_then`), each as a match on the receiver. A callback is `fn(x) { .. }` or the
+  name of a function, and runs only for the payload it is about. The default of
+  `unwrap_or` has to be a value, a local or a field: the engine evaluates it only
+  if it is needed, no document says so, and only a default that can fault shows
+  the difference. [controls/library](controls/library/library.tsv) lists every
+  method of the library with whether it is read.
 - `Char`, and `String` as the list of its characters, with `len`, `is_empty`,
   `chars` and equality.
 - `f16`, `f32` and `f64` by IEEE 754, with literals, `+`, `-`, `*`, negation,
@@ -287,8 +295,14 @@ over it. They stay, and are not proved again.
 
 ## Limits
 
-- Sets built by a binder may have at most 4096 elements, and evaluation has
-  fuel 1024. Past either, the result is a gap, which supports no claim.
+- No limit here is below the engine's. A range has any length, and a quantifier goes over the subsets of 54 elements and
+  over 2^55 - 1 tables. A binder over a type has at most 2^24 values, and 20 elements of a `Set`. Evaluation has fuel
+  2^40, and an expression may nest 12,000 deep. Past any of them the result is a gap or a refusal, which supports no claim.
+  What ends a proof is its time and memory: the kernel takes 2 to 6 GB for a set of about 8,000 elements.
+- Until December 2026 the limits were 4,096 elements, 12 elements of a `Set` or keys of a `Map`, fuel 1,024,
+  256 nested expressions and 24 nested types.
+  `V11Limits` proves that a claim made under them on the evaluator still holds (`safe_raised`, `violation_raised`).
+  A binder over `Map<K, V>` then left out the maps without some of the keys. Now it has them, as in the engine.
 - Action constraints are refused.
 - Generic functions, binders over tables and `mod`-level declarations of
   simulation models are refused.
@@ -319,6 +333,7 @@ just prove BUILD OUT LEAN DUMP SPOCK       # all 294 identities, 8 jobs
 just prove-some BUILD OUT LEAN DUMP SPOCK fifo::three_messages lock_hs::two_procs
 just differential v11_coverage.tsv SPOCK   # ledger against the Rust engine
 just edges BUILD OUT LEAN DUMP SPOCK       # small models against the engine
+just -f controls/library/justfile controls BUILD OUT LEAN DUMP SPOCK   # the methods of the library
 just pins                                  # nothing pinned or frozen changed
 just p1 BUILD                              # the files a claim rests on, against p1.json
 just manifest OUT                          # hashes of a run
