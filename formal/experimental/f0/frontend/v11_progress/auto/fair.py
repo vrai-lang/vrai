@@ -16,27 +16,6 @@ class Result:
     detail: str
 
 
-def prove(paths: dict[str, Path], proposer: Proposer, slot: int, request: auto["Request"],
-          constrained: bool | None = None) -> auto["Auto"]:
-    """Read one graph and select once. A caller's constraint reading can veto this choice, never override it."""
-    ordinary = auto["Auto"](request, f"request{slot}", paths, proposer=proposer)
-    description = ordinary.describe()
-    if description["refines"]:
-        raise filtered.Open("reader", "no route for refinements")
-    held = bool(description["constraints"])
-    if constrained is not None and held != constrained:
-        raise filtered.Open("reader", "constraint drift")
-    if held:
-        response = filtered.Filtered(request, f"response{slot}", paths)
-        response.asks = description
-        response.verify()
-        return response
-    row = ordinary.run_it()
-    if row["outcome"] != "won":
-        raise filtered.Open(row["blame"], row["detail"])
-    return ordinary
-
-
 def check(paths: dict[str, Path], proposer: Proposer, slot: int, source: str) -> Result:
     """The slot keeps outputs apart even when two sources have the same file and model names."""
     entry, sep, model = source.rpartition("::")
@@ -44,10 +23,19 @@ def check(paths: dict[str, Path], proposer: Proposer, slot: int, source: str) ->
         return Result("open", "reader: expected PATH.spock::MODEL")
     try:
         request = auto["Request"](auto["graph_of"](entry, paths["dump"]), model)
-        proof = prove(paths, proposer, slot, request)
-        if isinstance(proof, filtered.Filtered):
-            return Result("Filter.Claim", f"{proof.row['constraints']}, safety omissions {proof.row['exclusions']}")
-        return Result("Full", f"guesses={proof.guesses}, safety proposer={proof.record.get('proposer', '-')}")
+        ordinary = auto["Auto"](request, f"request{slot}", paths, proposer=proposer)
+        description = ordinary.describe()
+        if description["refines"]:
+            return Result("open", "reader: no route for refinements")
+        if description["constraints"]:
+            response = filtered.Filtered(request, f"response{slot}", paths)
+            response.asks = description
+            response.verify()
+            return Result("Filter.Claim", f"{response.row['constraints']}, safety omissions {response.row['exclusions']}")
+        row = ordinary.run_it()
+        if row["outcome"] == "won":
+            return Result("Full", f"guesses={row['guesses']}, safety proposer={row['proposer']}")
+        return Result("open", f"{row['blame']}: {row['detail']}")
     except (filtered.Open, auto["Exhausted"], subprocess.TimeoutExpired, ValueError, OSError) as error:
         # A writer may append a whole symbolic state after the reason.
         return Result("open", " ".join(str(error).split())[:400])

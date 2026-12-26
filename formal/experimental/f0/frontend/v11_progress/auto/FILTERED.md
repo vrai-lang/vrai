@@ -7,15 +7,10 @@ Both run from `v11_progress`.
 
 This is an unsigned experiment for the certification driver. It earns **no coverage**.
 The usual temporal claim leaves constraints open. The separate
-[`Filter.Claim`](../../statement_v11/FilterStatementV11.lean) binds the constrained safety scope and reads every
+[`Filter.Claim`](../FilterResponse.lean) binds the constrained safety scope and reads every
 property and the fairness from the same source. The driver declines step properties,
 refinements, step constraints and symmetry. There must be a single weak or strong fairness
 clause. An open result says nothing about truth.
-
-With projection consent the experimental command can report this proof as
-`FilterStatementV11.Claim`. The `response` field accompanies a projected safety result.
-Its scope still names the constraints and omits properties and fairness. The selector
-never retries an open constrained request as an unconstrained progress proof.
 
 ## Why a response must happen
 

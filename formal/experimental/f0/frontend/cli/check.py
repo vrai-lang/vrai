@@ -57,7 +57,7 @@ GROUPS = (
     ("../v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
     ("../v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch V11ConfinedFast"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
-                         "ProgressStatementV11 FilterStatementV11 "
+                         "ProgressStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
                          "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11"),
@@ -67,7 +67,7 @@ GROUPS = (
                    "SymEdge SymRefine SymRead SymAudit SymHint SymSpan"),
     ("../v11_progress", "Progress ProgressSchedule ProgressRule ProgressWindow ProgressSym ProgressRead "
                         "ProgressGuard ProgressGuardHint ProgressBind ProgressProve ProgressSplit ProgressHint ProgressWindowSym "
-                        "FilterResponse FilterTasks FilterCheck FilterQuote FilterHint ProgressAudit"),
+                        "ProgressAudit"),
     ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ("../v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
     ("../v11_sym/synthesis", "Probe"),
@@ -84,7 +84,6 @@ MANIFESTS = {
     "ComposeStatementV11.ImportClaim": "p1_compose.json",
     "ConfinedStatementV11.Claim": "p1_confined.json",
     "FairRefineStatementV11.Claim": "p1_fair_refine.json",
-    "FilterStatementV11.Claim": "p1_filter.json",
     "ProgressStatementV11.Claim": "p1_progress.json",
     "OrbitStatementV11.Claim": "p1_orbit.json",
     "PastStatementV11.Claim": "p1_past.json",
@@ -365,7 +364,7 @@ def library(lean: Path) -> Path:
 DISCOVERY = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain"),
              "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("Request", "F0.V11.Sym.Make.Request.main")}
 WRITERS = DISCOVERY | {"pasthint": ("V11PastPropose", "F0.V11.PastInduct.Propose.run"),
-                       "progresshint": ("FilterHint", "F0.V11.Sym.Make.fairMain")}
+                       "progresshint": ("ProgressHint", "F0.V11.Sym.Make.progressMain")}
 
 
 def writer(lean: Path, lib: Path, named: str = "symhint") -> Path:
@@ -1772,11 +1771,9 @@ def hinting(result: dict, request: dict) -> dict:
     return dict(result, reason=said)
 
 
-def progress_job(lean: Path, lib: Path, job: Path, request: dict, digest: str, constrained: bool) -> dict[str, bytes]:
+def progress_job(lean: Path, lib: Path, job: Path, request: dict, digest: str) -> dict[str, bytes]:
     """Run the fair selector on the same inputs as the other proofs. Only an audited success writes a result."""
     inputs = stage(job, request, digest)
-    inputs["constrained"] = json.dumps(constrained).encode()
-    (job / "constrained").write_bytes(inputs["constrained"])
     native = job / "native"
     native.mkdir()
     for name in (*DISCOVERY, "progresshint"):
@@ -1798,11 +1795,10 @@ def progress(lean: Path, lib: Path, request: dict, digest: str, previous: dict) 
     wanted = request.get("progress")
     if not wanted or previous["status"] not in ("verified-projected", "unverified"):
         return previous
-    held = wanted["constrained"]
-    if held and not request["consent"]:
+    if wanted["constrained"] is not False:
         return previous
     scope = previous.get("scope")
-    if scope and (scope["pending"] or bool(scope["constraints"]) != held
+    if scope and (scope["pending"] or scope["constraints"]
                   or not {"properties", "fairness"} <= {key for key, _ in scope["omitted"]}):
         return previous
     if previous["status"] == "unverified" and not previous["reason"].startswith(
@@ -1810,22 +1806,15 @@ def progress(lean: Path, lib: Path, request: dict, digest: str, previous: dict) 
         return previous
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
-        inputs = progress_job(lean, lib, job, request, digest, held)
+        inputs = progress_job(lean, lib, job, request, digest)
         if not (job / "audited.json").exists():
             return previous
         result = json.loads((job / "audited.json").read_bytes())
         attested(result["receipt"], inputs)
-        part, claim = ("response", "FilterStatementV11.Claim") if held else ("progress", "ProgressStatementV11.Claim")
-        if (result["receipt"]["statement"] != claim or result["engine"] != "induction"
-                or result["status"] != ("verified-projected" if held else "verified-full")
-                or result[part] != dict(request=digest, properties=wanted["properties"], strong=wanted["strong"])):
+        if (result["receipt"]["statement"] != "ProgressStatementV11.Claim"
+                or result["engine"] != "induction" or result["status"] != "verified-full" or "scope" in result
+                or result["progress"] != dict(request=digest, properties=wanted["properties"], strong=wanted["strong"])):
             raise Refusal("progress obligation drift")
-        if held:
-            safety = result["scope"]
-            if (not safety["constraints"] or safety["pending"]
-                    or sorted(k for k, _ in safety["omitted"]) != ["fairness", "properties"]
-                    or scope and safety != scope):
-                raise Refusal("response scope drift")
         return result
 
 

@@ -792,22 +792,6 @@ class Progress(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 corpus["parity"](key, full, other)
 
-    def test_response_keeps_the_safety_omissions_and_constraints(self) -> None:
-        receipt = dict(statement="FilterStatementV11.Claim", request="fe" * 32, invariants="declared")
-        response = dict(request=receipt["request"], properties=3, strong=[False])
-        scope = dict(omitted=[["fairness", 2], ["properties", 3]], constraints=[["constraints", 4]], pending=[])
-        safe = dict(status="verified-projected", engine="induction", semantics="v1.1", receipt=receipt,
-                    scope=scope, response=response)
-        corpus["shaped"](safe)
-        corpus["parity"](("signal.spock", "station"), safe, dict(outcome="safe", scope="projected", states="15",
-                          exclusions="fairness@2,properties@3", constraints="constraints@4"))
-        for edit in [dict(scope=dict(scope, omitted=[])), dict(scope=dict(scope, constraints=[])),
-                     dict(status="verified-full-constrained"), dict(response=dict(response, strong=[False, True])),
-                     dict(response=dict(response, request="ff" * 32)), dict(progress=response),
-                     dict(receipt=dict(receipt, statement="ProgressStatementV11.Claim"))]:
-            with self.assertRaises(AssertionError):
-                corpus["shaped"](dict(safe, **edit))
-
 
 class Shapes(unittest.TestCase):
     """Rust and Python use the same contract, checked against compiled Report.Statement.shape in CI."""
