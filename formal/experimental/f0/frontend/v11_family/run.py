@@ -496,6 +496,14 @@ attribute [local irreducible] ReadsAs in
 example : ReadsAs replicated.graph "mc" "Node" (fun _ => replicated.program 3)
     replicated.constraints replicated.start := replicated.reads
 """, "Type mismatch")
+    # The walk through nested expressions must finish within the default
+    # heartbeat budget and preserve the omission of the spec's fairness.
+    family.graph("broadcast", Path("spock/specs/acp_sb.spock"))
+    text = family.read("broadcast", "three_participants", "Participant")
+    family.proved("BroadcastRead", text + reduced("broadcast", "three_participants", "Participant", "false", "fairness@3"),
+                  [f"broadcast.{p}" for p in READ])
+    family.refused("BroadcastFull", text + reduced("broadcast", "three_participants", "Participant", "false", "-"),
+                   "Type mismatch")
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
     family.graph("aliased", ROOT / "spock/specs/braf.spock")
     text = (HERE / "controls/plain.spock").read_text()

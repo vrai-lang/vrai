@@ -74,6 +74,14 @@ theorem describes_of {g m scope constraints coverage} (d : describes g m scope c
 
 theorem count_names (ls : List Ident) : (ls.map Ident.text).length = ls.length := List.length_map _
 
+/-- Specialize admission at the original names so checking the pending
+obligations does not have to run the linker again on the source. -/
+private theorem pending_original {g m T old plan fs} (is : domains g m T = [old])
+    (planned : prepare (withAtoms g m T old) m = .ok (plan, fs)) :
+    pendingOf g m = plan.pending := by
+  rw [withAtoms_self is] at planned
+  simp only [pendingOf, planned]
+
 /-- The program starts and is safe with `N` atoms. -/
 def SafeAt (P : Nat → Program) (K : Nat → List Constraint) (init N : Nat) : Prop :=
   ∃ vs, run (P N).prog budget [] (.call init []) = .done vs false ∧ vs.isEmpty = false ∧
@@ -473,14 +481,22 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
   let admitted (ls some_ free : Lean.Expr) : MetaM Fact := do
     let p := mkApp3 (mkConst (ns ++ `admitted)) ls some_ free
     Fact.of (← mkExpectedTypeHint p (← instantiateMVars (← inferType p)).headBeta)
+  -- Use the same checked equation for the original model and for arbitrary names.
+  let [own] := domains g m T | throwError "atoms"
+  let original ← admitted (toExpr own) (← mkEqRefl (toExpr false)) (← mkEqRefl yes)
+  let (origPlan, origFilters) ← both (← value "admission" original.right)
+  let origPending ← fill ``pending_original [(`g, graph), (`m, mE), (`T, tE), (`old, toExpr own),
+    (`plan, origPlan), (`fs, origFilters), (`planned, original.proof)]
   let proof ← underNames fun ls some_ free => do
     let g' ← mkAppM ``withAtoms #[graph, mE, tE, ls]
     let plan ← admitted ls some_ free
     let holds (e v : Lean.Expr) : MetaM Lean.Expr := do
-      let (_, p) ← reduce [plan] e
+      -- Both descriptions first match on the admission we just proved.
+      let (_, p) ← reduce [plan] e (stuck := true)
       mkExpectedTypeHint p (← mkEq e v)
+    let same ← holds (← mkAppM ``pendingOf #[g', mE]) (← mkAppM ``Loading.Plan.pending #[origPlan])
     mkAppM ``And.intro #[← holds (← mkAppM ``describes #[g', mE, scope, settings, coverage]) yes,
-      ← holds (← mkAppM ``pendingOf #[g', mE]) pending]
+      ← mkEqTrans same (← mkEqSymm origPending)]
   declare (ns ++ `described) described proof true
   -- The reader.
   let readsAs := mkAppN (mkConst ``ReadsAs) #[graph, mE, tE, program, constraints, start]
@@ -500,7 +516,7 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
         mkAppM ``List.filter #[← mkLambdaFVars #[i] (← mkAppM ``not #[← mkAppM ``isTest #[i]]), all]
       let model ← value "model" (← mkAppM ``SourceSem.selectModel #[mE, items])
       pure #[plan, fs, x, all, model, items, ← mkAppM ``entriesOf #[model]]
-    let was ← stages (← mkAppM ``prepare #[graph, mE])
+    let was ← stages original.right
     let now ← stages planned.right
     let ds ← value "declarations" (← mkAppM ``declsOf #[was[5]!, was[6]!])
     let gs ← value "constants" (← mkAppM ``givens #[now[5]!, now[6]!])
@@ -518,7 +534,6 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
     mkLambdaFVars xs (← fill ``read_atoms known)
   declare (ns ++ `reads) readsAs proof true
   -- Today's reader, at the size of the source.
-  let [own] := domains g m T | throwError "atoms"
   let size := mkRawNatLit own.length
   let vs ← match run old.program.prog budget [] (.call old.init []) with
     | .done vs false => pure vs
