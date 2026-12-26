@@ -67,13 +67,15 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
   constraints (`Fast.inside`, `FastC.inside`), so `Held` of `v11/V11StepCert` over the same table gives `SafeS`.
   `heldslice` proves it slice by slice, and only `Held.node` joins them. It also has the certificate of a
   failing step, which the older format cannot hold. The [CLI](../cli/TASKS_W11C.md) uses it. `prove.py` does not.
-- `V11RefineFast`: refinement maps beside these closures, in the same way. `mapslice` proves every state and every
-  raw step out of a slice, and the starts are a check of their own. It also has the certificate of a request that
-  fails. The [CLI](../cli/TASKS_W12C.md) uses it. `prove.py` does not.
+- `V11RefineFast`: the [CLI](../cli/TASKS_W12C.md) uses `refineslice` to share a single evaluation of
+  `Program.look` per state between the closure, step properties and refinement maps. `Fast.Joint.covered` proves
+  all three premises of the existing `safeR` rule. A constraint can exclude a successor from the table.
+  The step properties and every map still have to hold on that raw step. Starts are checked separately.
 - `V11TemporalFast`: temporal properties beside these closures. A table checked by slot has every reachable state
-  (`Fast.reached`), and `eachslice` proves the checks of `v11/V11TemporalSplit` slice by slice. `holdsT_of` does the same
-  as `holdsT_each` there, from one check of the whole product. The
-  [CLI](../cli/TASKS_W14C.md) uses it. `prove.py` does not.
+  (`Fast.reached`), and `eachslice` proves the checks of `v11/V11TemporalSplit` slice by slice. On an unconstrained
+  slot table the [CLI](../cli/TASKS_W14C.md) checks the transitions without repeating range and invariant checks.
+  `Fast.each_steps` uses the closure proof on that same table to recover the checks with `legal.steps`.
+  A loop witness may leave the table, so it still gets the full check.
 - `V11Hint`: untrusted. Sorts the engine's states, finds slots and places, and cuts starts. It
   reads traces with `decodeValue` of `v11/V11Witness.lean`, and explores nothing.
 - `V11FastAudit`: the audit of `v11/`, and in addition no dependence on `V11Hint` or `V11Search`.

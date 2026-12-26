@@ -152,7 +152,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
         ("frontend/v11_sym/synthesis", "Probe"),
         ("frontend/v11_sym/auto", "Request"),
-        ("frontend/cli", "Report SymReport KeyRequest KeyEvidence Select Release"),
+        ("frontend/cli", "Report SymReport KeyRequest KeyEvidence Select Release FairPieces"),
     ),
 }
 

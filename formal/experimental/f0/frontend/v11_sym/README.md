@@ -77,9 +77,12 @@ and a proof that needs a hint, a template or a setting of its own does not count
   bounded payload and an overflowing expression from source.
 - What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action `duties`.
   When splitting a declaration leaves its body intact and the compiled programs agree, the writer
-  uses the original model predicate for induction. The kernel checks it at starts and landings, then
-  `owns` can reuse that same hypothesis before splitting sequence lengths. A weaker predicate in
-  another program still has to imply the original assertion (`just diagnose`).
+  uses the original model predicate for induction. If the writer proves
+  preservation of split clauses but cannot derive their source assertion, it can try induction
+  again with the original declarations alongside their clauses. The kernel checks those declarations
+  at starts and successors before `owns` can use them as hypotheses. The ranking writer reconstructs
+  the same predicates. A weaker predicate in another program still has to imply the original
+  assertion (`just diagnose`).
 - `Why.full` puts the cells of a landing into a `same` that lists none. It is applied before the check, so
   soundness does not depend on it.
 - `begun` is the result about the starts alone: they are those of the source, there is one, and each
