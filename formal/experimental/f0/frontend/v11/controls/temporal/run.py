@@ -119,14 +119,17 @@ SOURCES: list[Change] = [
      [("        require self.phase == Open;\n", "        require self.phase == Closed;\n")], HOLDS, "ok"),
     ("consensus loses its fairness", "consensus", "live",
      [("    fairness = [weakly_fair(State::next)];\n", "")], "5.0 refuted 1 back 0", "property 1 back 0"),
-    # The plan of v1.0 takes a list of distinct functions to Temporal or of formulas, and refuses these three.
+    # A bare predicate is still invalid. A singleton or a repeated formula retains every position.
     ("a property is a predicate", "cases", "arrives", arrives("[State::eventually_done]", "[State::done]"),
      "refused invalid or unsupported: properties", "error"),
     ("a property is listed twice", "cases", "arrives",
      arrives("[State::eventually_done]", "[State::eventually_done, State::eventually_done]"),
-     "refused invalid or unsupported: properties", "ok"),
-    ("the properties are no list", "cases", "arrives",
-     arrives("[State::eventually_done]", "State::eventually_done"), "refused invalid or unsupported: properties", "ok"),
+     "3.0 holds, 3.1 holds", "ok"),
+    ("one unbracketed property", "cases", "arrives",
+     arrives("[State::eventually_done]", "State::always_small"), HOLDS, "ok"),
+    ("the expectation names another property", "cases", "arrives",
+     arrives("deadlock = false;", "deadlock = false; expect = property(State::always_small);"),
+     "refused invalid or unsupported: expect", "error"),
     ("the list is empty", "cases", "arrives", arrives("[State::eventually_done]", "[]"), "nothing asked", "ok"),
     ("the setting is there twice", "cases", "arrives",
      arrives("    deadlock", "    properties = [State::eventually_done];\n    deadlock"),
@@ -321,14 +324,22 @@ theorem same : BoundT graph model context.base.scope context := ⟨kernel_rfl%, 
     if said == "nothing asked":
         return text + "theorem root : BoundT graph model context.base.scope context ∧ context.standings = [] := " \
                       "⟨same, kernel_rfl%⟩\n"
+    parts = said.split(", ")
+    if all(part.endswith(" holds") for part in parts):
+        # Read a separate proof for each occurrence, even if the formulas are identical.
+        places = [part.split()[0] for part in parts]
+        keys = ", ".join(f"⟨{at.replace('.', ', ')}⟩" for at in places)
+        body = f"""closedT (all := states) (p := proof% "cert.json" "{places[-1]}") same ⟨rfl, rfl⟩ kernel_rfl%
+    (show clean _ _ _ = true from kernel_rfl%) kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%) kernel_rfl%"""
+        for at in reversed(places[:-1]):
+            body = f"""holdsT (all := states) (p := proof% "cert.json" "{at}") same ({body})
+    kernel_rfl% (show clean _ _ _ = true from kernel_rfl%) kernel_rfl%"""
+        return text + f"""def states : Tree := tree% "cert.json"
+theorem root : SafeT graph model context.base.scope [{keys}] :=
+  {body}
+"""
     at, kind, *_ = said.split()
     k = f"⟨{at.replace('.', ', ')}⟩"
-    if kind == "holds":
-        return text + f"""def states : Tree := tree% "cert.json"
-theorem root : SafeT graph model context.base.scope [{k}] :=
-  closedT (all := states) (p := proof% "cert.json" "{at}") same ⟨rfl, rfl⟩ kernel_rfl%
-    (show clean _ _ _ = true from kernel_rfl%) kernel_rfl% (show Tree.every _ _ = true from kernel_rfl%) kernel_rfl%
-"""
     if kind == "refuted":
         return text + f"""theorem root : ViolationT graph model context.base.scope {k} (lasso% "cert.json" "{at}") :=
   violationT same kernel_rfl%

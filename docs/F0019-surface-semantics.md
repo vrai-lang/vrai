@@ -802,11 +802,24 @@ Temporal properties and weak/strong fairness, including `changes:` views, map to
 `TypedTLA.Temporal`, with RFD0001's `[P]`/`<<P>>` rule for step predicates.
 
 The experimental f0 v1.1 reader keeps each entry of `properties` at its source
-position. A function returning `Fairness` in that list asks for a proof. Only
-the model's `fairness` setting can restrict the behaviors under consideration.
-Spock checks the request as a temporal formula. f0 leaves it open and can
-still check neighboring formulas. A `log` path selects a decoder for trace
-checking. Source safety uses `next` and records the decoder as an omission.
+position, including repeated names. A single expression has index zero and
+a one-state function literal tests the initial state. The behavior reader
+tries finite quantifier expansion independently for each open formula.
+
+A function returning `Fairness` in that list asks for a proof. Only the
+model's `fairness` setting can restrict the behaviors under consideration.
+Spock's weak fairness formula asks for infinitely many disabled states or
+infinitely many changing steps of the action. If each changing result
+disables that same action instance, every such step gives a disabled state
+one step later. The experimental behavior reader checks the first alternative
+with this premise guarded at every state used in a proof or lasso
+(`V11BehaviorAgree.weakAtom_keeps`). Two consecutive changes, a strong clause,
+an empty family or a view in the request prevent this reading from answering.
+The [property controls](../formal/experimental/f0/frontend/cli/exercises/property_forms.py)
+compare the answers with Spock.
+
+A `log` path selects a decoder for trace checking. Source safety uses `next`
+and records the decoder as an omission.
 
 Refinement (`refines s via f`, 28 models) is defined as Spock checks it, on reachable steps: the
 mapped initial states are initial states of `s`; for every reachable step `u → v`, `f v = f u` or

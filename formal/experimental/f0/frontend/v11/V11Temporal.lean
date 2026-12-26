@@ -279,8 +279,7 @@ def queries (p : Plan) : Except String (List Query) :=
   match leftOut p "properties" with
   | .error e => .error e
   | .ok none => .ok []
-  | .ok (some (i, .mk (.seq es) _)) => .ok (queriesFrom i 0 es)
-  | .ok (some _) => .error "properties setting"
+  | .ok (some (i, e)) => .ok (queriesFrom i 0 (listOf e))
 
 /-! ## Which properties are judged -/
 
@@ -547,16 +546,18 @@ theorem queriesFrom_places {i} : ∀ {k es},
 /-- The properties are the entries of the setting, all of them and in its order, and their places count
 from 0. -/
 theorem queries_ok {p qs} (h : queries p = .ok qs) : qs = [] ∧ leftOut p "properties" = .ok none ∨
-    ∃ i es s, leftOut p "properties" = .ok (some (i, .mk (.seq es) s)) ∧ qs.map (·.written) = es ∧
-      qs.map (·.at_) = (List.range es.length).map (⟨i, ·⟩) := by
+    ∃ i k s, leftOut p "properties" = .ok (some (i, .mk k s)) ∧ qs.map (·.written) = listOf (.mk k s) ∧
+      qs.map (·.at_) = (List.range (listOf (.mk k s)).length).map (⟨i, ·⟩) := by
   unfold queries at h
   split at h <;> try contradiction
   · rename_i e
     cases h
     exact .inl ⟨rfl, e⟩
-  · rename_i i es s e
-    cases h
-    exact .inr ⟨i, es, s, e, queriesFrom_places.2, by rw [queriesFrom_places.1, List.range_eq_range']⟩
+  · rename_i i x e
+    cases x with
+    | mk k s =>
+      cases h
+      exact .inr ⟨i, k, s, e, queriesFrom_places.2, by rw [queriesFrom_places.1, List.range_eq_range']⟩
 
 theorem queries_distinct {p qs} (h : queries p = .ok qs) : (qs.map (·.at_)).Nodup := by
   rcases queries_ok h with ⟨rfl, _⟩ | ⟨i, es, _, _, _, places⟩
