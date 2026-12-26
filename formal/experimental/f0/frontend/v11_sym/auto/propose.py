@@ -845,6 +845,10 @@ def prover(proposal: Proposal, request: Request) -> type:
     base = rank["Ranking"] if proposal.claim == "ranking" else prove["Model"]
 
     class Proof(base):  # type: ignore[misc, valid-type]
+        # Only the kernel needs the value. Compiling a broad tree to executable code can
+        # exhaust the compiler's recursion depth even when every branch is short.
+        step_decl = "noncomputable " + base.step_decl
+
         def graph(self, name: str, *adds: str, more: str = "") -> None:
             if name == "graph.json":
                 (self.dir / name).write_bytes(request.graph)

@@ -83,7 +83,10 @@ The other six are open for the reasons above.
    refinement needs the step properties too, so a claim that leaves those out leaves out the refinement as well.
    When there is no step property or refinement to try, the ranking writer reads the safety certificate just found.
    Otherwise it needs a fresh one because even a failed attempt can remove the original.
-5. **Prove.** The kernel checks the certificate, and the audits decide.
+5. **Prove.** The kernel checks the certificate, and the audits decide. Automatic safety and ranking proofs load
+   the step certificate as a `noncomputable def`. The kernel still checks the entire value. This skips executable
+   code generation, which can exhaust Lean's recursion depth even for a shallow tree with many branches.
+   The `kernel` controls load such a tree and check that an out-of-range hole still fails.
 
 ## The rule for numbers
 

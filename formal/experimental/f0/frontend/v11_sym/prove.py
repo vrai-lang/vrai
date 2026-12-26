@@ -166,6 +166,9 @@ def joined(lemma: str, names: list[str]) -> str:
 class Model:
     """One row of targets.tsv in a directory of its own."""
 
+    # Some controls run the step certificate with #eval to build a second, altered certificate.
+    step_decl = 'def step : StepCert := sym% "cert.json" "step"'
+
     def __init__(self, row: dict[str, str], paths: dict[str, Path]) -> None:
         if not re.fullmatch(r"\w+", row["model"]):
             raise ValueError(row["model"])
@@ -448,7 +451,7 @@ def startFrames : List Frame := sym% "cert.json" "startFrames"
 def start : Cert Landing := sym% "cert.json" "start"
 def startSubs : Subs Landing := sym% "cert.json" "startSubs"
 def pick : List Pick := sym% "cert.json" "pick"
-def step : StepCert := sym% "cert.json" "step"
+{self.step_decl}
 """ + ("""
 def edges : EdgeCert := sym% "cert.json" "edges"
 def table : Cert Landing := sym% "cert.json" "table"
