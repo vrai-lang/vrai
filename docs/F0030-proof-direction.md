@@ -34,9 +34,12 @@ already proves safety for every positive count on Pipeline.
   raw enabledness and actual admitted pairs. Require an admitted start and
   fair extensions from every reachable state for a positive. Retain constrained scope.
 * Enable `experimental-ghost-carriers` only in the experimental build.
-  After full measurement and review, raise replay from 2,000 states to
-  10,000, with 100,000 opt-in. [Trials](research/2026-12-25-finite-cap.md)
-  are incomplete. Temporal limits remain separate.
+* **Finite source replay** defaults to 10,000 distinct states. Josh removed
+  the 100,000-state ceiling on 25 December 2026. Accept any positive
+  `--experimental-source-limit` that fits the platform. A closure exactly
+  that large is eligible. Only a complete closure can prove safety by replay.
+  The [trials](research/2026-12-25-finite-cap.md) show how costs vary.
+  Time, memory and separate temporal limits still apply.
 * Name what varies and its allowed values on the command line. Record both
   in the claim so the model file runs unchanged. An every-size proof must
   cover the stated domain with **no upper bound on the count**.
@@ -185,7 +188,7 @@ shortcut labels and research notes. The material findings follow.
 
 ## PROPOSED hosted replay budgets
 
-Allow 1,800 CPU seconds at 10,000 states and 10,800 at 100,000 opt-in,
+For hosted trials at 10,000 and 100,000 states, allow 1,800 and 10,800 CPU seconds respectively,
 with 8,000 MB per process and 15,000 MB across the job. Trials peaked at
 9,116 CPU seconds and 14,344 MB on different models. A state count cannot
 guarantee completion.
