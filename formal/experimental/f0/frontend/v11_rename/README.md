@@ -41,6 +41,11 @@ and [the symmetry task](https://github.com/vrai-lang/vrai/issues/664).
   have read every element and the other a decisive witness. Unsupported
   expressions have no rule. Only the derivation for the declared output
   shape can be used. A refusal by itself proves no violation.
+* `RenameCollect` pairs each iteration of a comprehension in both directions.
+  It forgets order only inside a set or map conversion. `RenameTable` uses
+  successful map construction on both sides, so a key collision cannot
+  silently drop a value. `RenameMatch` pairs the fields of an unguarded
+  constructor pattern in binder order or skips the arm on both sides.
 
 These are statements about the unreduced v1.1 semantics. The result does
 not attest to the Rust binary, the number of representatives, or absence of
@@ -72,3 +77,7 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
   edges and predicate, and an ambiguous choice. It also asks the kernel
   to refute the changed transition law at a start. The controls alone
   compare with Spock. No model names or outside hints guide proof search.
+* `just collection-controls` uses the same arguments as `just controls`.
+  It checks a set filter, a table with renamed keys and values, and
+  constructor matches. A sequence comprehension that would expose the
+  iteration order must be refused.
