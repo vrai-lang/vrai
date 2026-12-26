@@ -62,6 +62,10 @@ and a proof that needs a hint, a template or a setting of its own does not count
   can still be computed without sorting the larger keys. When the right side of a difference
   has symbolic elements, `sDiff_agrees` proves that filtering the left side by equality preserves its order and
   the membership bits of surviving elements. An unresolved equality still needs a case split.
+- Once a map's entries are exposed, lookup, membership and update use `keyOrder` to compare keys.
+  For symbolic integers, including remainders, `intOrder_agrees` proves the comparison from the
+  same bounds used for set insertion. A missing key faults on lookup and inserts in order on update.
+  Replacement keeps the existing key by proved equality. `just symbolic-keys` checks these cases.
 - What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action `duties`.
 - `Why.full` puts the cells of a landing into a `same` that lists none. It is applied before the check, so
   soundness does not depend on it.
