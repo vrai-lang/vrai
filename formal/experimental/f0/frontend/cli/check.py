@@ -55,7 +55,7 @@ GROUPS = (
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
                          "PastStatementV11 BranchStatementV11 ConfinedStatementV11 OmissionStatementV11"),
-    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
+    ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11MapSlice V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
                    "SymEdge SymRefine SymRead SymAudit SymHint"),
@@ -860,29 +860,48 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     return data, parts, join + safe(plan, proof, "(insideC starts c)" if plan["constrained"] else "(reached_mem starts c)")
 
 
+# Images are scratch terms derived from the same source and state table.
+# The kernel checks the projection here and each image in its own row.
+MAP_ROWS = """run_cmd do
+  let .ok c := F0.V11.readR (← Report.input) (← Report.model) .finite
+    | throwError "no refinement table"
+  (FastR.kind c.refined).table "cert.json" "rows"
+theorem row_states : rows_.states = t_ := kernel_rfl%
+"""
+
+
 def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A closure whose successors have known slots: modules by name, with what each one needs."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
     verb, space, of = ("slicec", "FastC", "context") if held else ("slice", "Fast", "program")
-    joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
+    combined = plan["maps"] and not held
+    if combined:
+        verb, space, of = "slicem", "FastR", "mapped"
+    root = "rows_" if combined else "t_"
+    joins = "".join(f"theorem c_{at} : {space}.Covered {of} {root} {root}{at} := "
                     f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
                     for d in reversed(range(depth)) for at in turns(d))
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
     table, bound, steady = 'table "cert.json"\n', bounded(plan, FAST), lambda at: ""
-    if plan["steps"]:
+    reached = "(FastC.inside starts c_)" if held else "(Fast.reached starts c_)"
+    if combined:
+        table += MAP_ROWS
+        joins += OPENS
+        whole = "FastR.safe bound rfl starts c_ row_states opens"
+        reached = "(Fast.reached starts (FastR.Covered.projected c_ row_states))"
+    elif plan["steps"]:
         joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d))
         whole = "FastC.safeS bound starts c_ h_" if held else "Fast.safeS bound rfl starts c_ h_"
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
-    if plan["maps"]:
+    if plan["maps"] and held:
         joins += "".join(f"theorem m_{at} : Refines mapped t_ t_{at} := Refines.node m_{at}0 n_{at} m_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d)) + OPENS
-        whole = "FastC.safeR bound starts c_ h_ opens m_" if held else "Fast.safeR bound rfl starts c_ h_ opens m_"
+        whole = "FastC.safeR bound starts c_ h_ opens m_"
         steady = lambda at: f'heldslice "{at}"\nmapslice "{at}"\n'  # noqa: E731
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
-             joined(plan, "(Fast.reached starts c_)") +
-             safe(plan, whole, f"({space}.inside starts c_)" if held else "(Fast.reached starts c_)"))
+             joined(plan, reached) + safe(plan, whole, reached))
     judges = judgements(plan, depth, sliced=True)
     if depth == 0:
         return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + steady("") +

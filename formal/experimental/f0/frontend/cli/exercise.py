@@ -1739,15 +1739,17 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         check.prove(self.lean, self.lib, job, inputs)
         assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full"
         part = (job / "Part01.lean").read_text()
-        assert part.count('mapslice "01"\n') == 1
-        # A slice that says nothing about its requests, and one that says it of other states.
-        for name, text in [("without its requests", ""), ("with those of another", 'mapslice "00"\n')]:
-            (job / "Part01.lean").write_text(part.replace('mapslice "01"\n', text))
+        piece = 'slicem "slots_01.json" "01"\n'
+        assert part.count(piece) == 1
+        # A state-only proof and a proof of the wrong states must both fail to join.
+        for name, text in [("without its requests", 'slice "slots_01.json" "01"\n'),
+                           ("with those of another", 'slicem "slots_00.json" "00"\n')]:
+            (job / "Part01.lean").write_text(part.replace(piece, text))
             for module in ("Part01", "Verify"):
                 (job / f"{module}.olean").unlink(missing_ok=True)
             check.compile_module(self.lean, self.lib, job, "Part01")
             self.rejected(f"a slice {name}", "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
-            assert "m_01" in (job / "Verify.log").read_text() or "m_00" in (job / "Verify.log").read_text()
+            assert "c_01" in (job / "Verify.log").read_text() or "c_00" in (job / "Verify.log").read_text()
         (job / "Part01.lean").write_text(part)
         for module in ("Part01", "Verify"):
             (job / f"{module}.olean").unlink(missing_ok=True)
@@ -1793,6 +1795,51 @@ model huge_illegal { ..capped; refines = [high::worded via State::same, high::co
         assert [e["open"] for e in held["refinements"]] == [False], held
         barred = self.run("barred.spock", "counter", "refuted", cwd=self.home)
         assert (barred["failure"], barred["states"]) == (failing("Step", 4), 65), barred
+
+        self.joint_steps()
+
+    def joint_steps(self) -> None:
+        """Keep the same 64 states and edges. Change only an obligation on the last edge."""
+        text = COUNTER.format(step="if self.credit < 70 { self.credit + 1 } else { 70 }", bound="self.credit <= 70")
+        text = text.replace("    fn low", """    fn same(self) -> State { self }
+    fn within(self, next: State) -> Bool { next.credit <= 70 }
+    action climb(self) -> State { require self.credit < 70; self.next() }
+    fn low""").replace("model counter", """spec first { init = State::init; next = State::next; }
+spec second { init = State::init; next = State::climb; }
+model counter""").replace("deadlock = false;", """step_properties = [State::within];
+    refines = [first via State::same, second via State::same];
+    deadlock = false;""")
+        self.place("joint.spock", text)
+        assert self.engine_outcome("joint.spock", "counter")["kind"] == "ok"
+        job, inputs = self.job("joint", "joint.spock", "counter", self.home)
+        plan = json.loads((job / "plan.json").read_text())
+        assert plan["route"] == "slots" and plan["states"] == 64 and plan["maps"], plan
+        (job / "plan.json").write_text(json.dumps(dict(plan, depth=1)))
+        check.prove(self.lean, self.lib, job, inputs)
+        result = check.inspect_job(self.lean, self.lib, job, inputs)
+        assert result["status"] == "verified-full" and len(result["refinements"]) == 2, result
+        assert result["step_properties"]["names"] == ["within"], result
+        for name, bad in [("second-map", text.replace("require self.credit < 70", "require self.credit < 69")),
+                          ("step-only", text.replace("next.credit <= 70", "next.credit <= 69"))]:
+            source = name + ".spock"
+            self.place(source, bad)
+            assert self.engine_outcome(source, "counter")["kind"] == "step_property"
+            target, staged = self.job(name, source, "counter", self.home, propose=False)
+            for path in ("plan.json", "cert.json"):
+                shutil.copyfile(job / path, target / path)
+            self.rejected(name, "Part1 failed", check.prove, self.lean, self.lib, target, staged)
+            log = (target / "Part1.log").read_text()
+            assert "(kernel)" in log, log
+
+        # Supply only the first proposed image. The kernel still sees both requests.
+        subject = job / "Subject.lean"
+        assert check.MAP_ROWS in subject.read_text()
+        subject.write_text(subject.read_text().replace("FastR.kind c.refined", "FastR.kind c.refined.dropLast"))
+        for module in ("Subject", "Part1"):
+            (job / f"{module}.olean").unlink()
+        check.compile_module(self.lean, self.lib, job, "Subject")
+        self.rejected("missing second image", "Part1 failed", check.compile_module, self.lean, self.lib, job, "Part1")
+        assert "(kernel)" in (job / "Part1.log").read_text()
 
     def step_slices(self) -> None:
         """The steps of a large closure are proved in the slices of its states. None may be left out."""
@@ -3326,8 +3373,8 @@ print(json.dumps(result))
         self.recompiled("a property without its ways", job, "Verify", "import Ways\n", "", "w_")
         self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ j0_0 begins0", "mismatch")
         # The table has to have every reachable state, or a proof about it says nothing of the others.
-        self.recompiled("a property without its slices", job, "Verify", "(Fast.reached starts c_)", "(Fast.reached starts c_0)",
-                        "mismatch")
+        self.recompiled("a property without its slices", job, "Verify", "(FastR.Covered.projected c_ row_states)",
+                        "(FastR.Covered.projected c_0 row_states)", "mismatch")
         verify = (job / "Verify.lean").read_text()
         inputs["Verify.lean"] = verify.replace("(holdsT_each judged_bound", "(Job.copied judged_bound").replace(
             "theorem verified", """theorem copied {g m scope c ks k} (bound : BoundT g m scope c) (older : SafeT g m scope ks)

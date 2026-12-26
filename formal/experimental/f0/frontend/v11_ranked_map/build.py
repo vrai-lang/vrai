@@ -14,7 +14,8 @@ def build(out: Path, jobs: int) -> None:
                          *(check.HERE / d for d, _ in check.GROUPS)]
     lean = check.compiler()
     writers = [("ProposeRankedMap", "F0.V11.Sym.Make.proposeRankedMap"), *check.WRITERS.values()]
-    base["build"](out, lean, ["RankedMapInput", "SymRead", "RankAudit", *(m for m, _ in writers)], jobs)
+    base["build"](out, lean, ["RankedMapInput", "SymRead", "RankAudit", "Select", "V11FairRefineQuote",
+                              "V11TemporalSplit", "V11StepFast", *(m for m, _ in writers)], jobs)
     native = runpy.run_path(str(HERE.parent / "v11_sym/native.py"))
     for module, main in writers:
         native["link"](out / "src", out / "lib", sorted(base["closure"]([module])),

@@ -2,6 +2,10 @@
 build out jobs="2":
     python3 -B build.py {{quote(out)}} {{quote(jobs)}}
 
+# Choose one experimental fair refinement route from the source settings.
+fair build out spock dump source model:
+    python3 -B fair.py --experimental-fair-refinement {{quote(build)}} {{quote(out)}} {{quote(spock)}} {{quote(dump)}} {{quote(source)}} {{quote(model)}}
+
 prove build out dump source model:
     python3 -B ranked.py --experimental-ranked-map {{quote(build)}} {{quote(out)}} {{quote(dump)}} {{quote(source)}} {{quote(model)}}
 

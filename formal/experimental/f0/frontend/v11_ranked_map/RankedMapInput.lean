@@ -7,7 +7,7 @@ namespace F0.V11.RankedMap
 open Lean Elab Term
 
 private def fair : TermElabM FairContext := do
-  let some c := WithinRank.read (← Report.source) (← Report.model)
+  let some c := Sym.RankedMap.candidate (← Report.source) (← Report.model)
     | throwError "no fair reading"
   return c
 

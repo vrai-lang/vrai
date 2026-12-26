@@ -72,7 +72,7 @@ def bounded : Kind := { states with
   sound := ``FastC.step_sound
   context := [mkConst `context] }
 
-def Kind.table (k : Kind) (path : String) : CommandElabM Unit := do
+def Kind.table (k : Kind) (path : String) (stem : String := "t") : CommandElabM Unit := do
   let define (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
     liftCoreM <| addDecl <| .defnDecl { name := piece kind at_, levelParams := [], type, value,
                                         hints := .abbrev, safety := .safe }
@@ -90,10 +90,10 @@ def Kind.table (k : Kind) (path : String) : CommandElabM Unit := do
         go (at_ ++ "0") l
         go (at_ ++ "1") r
         for kind in k.names, (type, value) in ← parts v do define kind at_ type value
-        pure (node (mkConst (piece "t" (at_ ++ "0"))) (k.names.map fun x => mkConst (piece x at_))
-          (mkConst (piece "t" (at_ ++ "1"))))
+        pure (node (mkConst (piece stem (at_ ++ "0"))) (k.names.map fun x => mkConst (piece x at_))
+          (mkConst (piece stem (at_ ++ "1"))))
       | .leaf => whole t
-    define "t" at_ (mkConst k.tree) value
+    define stem at_ (mkConst k.tree) value
   go "" (build (← certificate path).states)
 
 /-- `table "cert.json"` defines `t_`, the whole tree, over pieces of at most `grain` states. -/
@@ -133,9 +133,9 @@ private def isTrue (e : Expr) : Expr := mkApp3 (mkConst ``Eq [1]) (mkConst ``Boo
 private def reduces (e : Expr) : Expr :=
   mkApp2 (mkConst ``id [0]) (isTrue e) (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``true))
 
-def Kind.slice (k : Kind) (path at_ : String) : CommandElabM Unit := do
+def Kind.slice (k : Kind) (path at_ : String) (stem : String := "t") : CommandElabM Unit := do
   let hints ← readHints path
-  let context := k.context.toArray.push (mkConst (piece "t" ""))
+  let context := k.context.toArray.push (mkConst (piece stem ""))
   let prove (kind at_ : String) (type value : Expr) : CommandElabM Unit :=
     liftCoreM <| addDecl <| .thmDecl { name := piece kind at_, levelParams := [], type, value }
   let one (at_ : String) (ns : List Nat) : CommandElabM Unit := do
@@ -144,7 +144,7 @@ def Kind.slice (k : Kind) (path at_ : String) : CommandElabM Unit := do
     prove "s" at_ (mkAppN (mkConst k.claim) here) <|
       mkAppN (mkConst k.sound) (args.push (reduces (mkAppN (mkConst k.check) args)))
   let rec go (at_ : String) (n : Nat) : StateT (List (List Nat)) CommandElabM Unit := do
-    let t := mkConst (piece "t" at_)
+    let t := mkConst (piece stem at_)
     let type := mkAppN (mkConst (k.space ++ `Covered)) (context.push t)
     if n ≤ grain then
       match (shape n).run (← get) with
@@ -161,8 +161,8 @@ def Kind.slice (k : Kind) (path at_ : String) : CommandElabM Unit := do
       one at_ ns
       go (at_ ++ "1") (n - n / 2 - 1)
       prove "c" at_ type <| mkAppN (mkConst (k.space ++ `Covered.node)) <| context ++
-        #[mkConst (piece "t" (at_ ++ "0"))] ++ (k.names.map fun x => mkConst (piece x at_)).toArray ++
-        #[mkConst (piece "t" (at_ ++ "1")), mkConst (piece "c" (at_ ++ "0")),
+        #[mkConst (piece stem (at_ ++ "0"))] ++ (k.names.map fun x => mkConst (piece x at_)).toArray ++
+        #[mkConst (piece stem (at_ ++ "1")), mkConst (piece "c" (at_ ++ "0")),
           mkConst (piece "s" at_), mkConst (piece "c" (at_ ++ "1"))]
   let ((), rest) ← (go at_ hints.count).run hints.slots
   unless rest.isEmpty do throwError "{rest.length} slots left over"

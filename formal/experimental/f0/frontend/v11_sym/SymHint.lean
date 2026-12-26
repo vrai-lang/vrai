@@ -2277,7 +2277,7 @@ def report (j : Job) (places : List (Nat × Nat)) (branch : Json) (x : Ctx) : IO
 
 /-- Reuse the invariant and map writer for other checks. The proof must bind
 the selected requests to the source and check any extra fields independently. -/
-def writeWith (args : List String) (requestsOf : Graph → String → Options → IO (List Refined))
+def writeWith (args : List String) (adjust : Hint → Hint) (requestsOf : Graph → String → Options → IO (List Refined))
     (extra : Job → IO (List (String × Json))) : IO UInt32 := do
   let graph :: model :: hintGraph :: hintModel :: out :: rest := args
     | throw (.userError "usage: graph model hintGraph hintModel out [option=number ...]")
@@ -2294,6 +2294,7 @@ def writeWith (args : List String) (requestsOf : Graph → String → Options �
     | .ok r => pure r
     | .error e => throw (.userError e)
   let (h, labels, places) := hintOf c.base q.base shape sk opts.marks
+  let h := adjust h
   let judged ← match opts.edges, judgedOf g model with
     | none, _ => pure none
     | some n, .ok e => if e.setting.position == n then pure (some e) else
@@ -2426,7 +2427,7 @@ def writeWith (args : List String) (requestsOf : Graph → String → Options �
 
 /-- `<graph> <model> <hint graph> <hint model> <out> [option=number ...]` writes the certificate. -/
 def main (args : List String) : IO UInt32 :=
-  writeWith args requestsOf (fun _ => pure [])
+  writeWith args id requestsOf (fun _ => pure [])
 where
   requestsOf (g : Graph) (model : String) (opts : Options) : IO (List Refined) :=
     match opts.maps, placedOf g model with

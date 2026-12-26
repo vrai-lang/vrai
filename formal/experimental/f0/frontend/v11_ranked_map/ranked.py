@@ -6,6 +6,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
+
+import declared
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
@@ -18,16 +21,17 @@ def links : List (Case Unit) := sym% "sym.json" "links"
 REQUEST = """def refined{i} : Refined := fairMap% {i}
 def map{i} : MapCert := sym% "sym.json" "map{i}"
 """
-BOUND = """theorem reading : WithinRank.read subject model = some fair := kernel_rfl%
-theorem underlying : readC subject model = .ok fair.base.steps.context := kernel_rfl%
-theorem free : fair.base.steps.properties = [] := kernel_rfl%
+BOUND = """theorem reading : Sym.RankedMap.Reading subject model fair where
+  free := stepFree_sound kernel_rfl%
+  placed := aroundR kernel_rfl%
+  clauses := fun _ => kernel_rfl%
 """
 RESULT = """
 theorem connected : Sym.RankedMap.links context hint ranked fair.judged links = true := kernel_rfl%
 theorem result : F0.V11.RankedMap.Claim subject model rankPlace% (fair.all.map (·.at_)) :=
   Sym.RankedMap.claim hint around same_scope starts steps from_source
     (Sym.live hint quots around same_scope starts steps from_source rfl ranks)
-    reading rfl underlying free mapped connected
+    reading rfl mapped connected
 """
 AUDIT = """import Verify
 import RankAudit
@@ -38,11 +42,19 @@ example : Job.fair.judged.isEmpty = false := kernel_rfl%
 #eval auditRank `Job.verified [] "ranking"
 #eval auditSym `Job.result [``RankedMap.holds, ``Sym.RankedMap.check_sound, ``Sym.RankedMap.goal_sound,
   ``Sym.MapCheck.holds, ``Sym.live, ``rankedOf, ``Ranked.Owes.closed, ``Ranked.Owes.leads,
-  ``Ranked.Owes.agrees, ``WithinRank.read] "result"
+  ``Ranked.Owes.agrees, ``Sym.RankedMap.Reading.load, ``WithinRank.read] "result"
 """
 
 
-def selection(build: Path, job: Path, graph: bytes, model: str) -> tuple[dict, str, tuple[str, ...], int]:
+class Candidate(NamedTuple):
+    graph: dict
+    name: str
+    options: tuple[str, ...]
+    budget: int
+    declared: bool
+
+
+def selection(build: Path, job: Path, graph: bytes, model: str) -> Candidate:
     """Use the CLI's automatic invariant, if available. Only the graph and name enter discovery."""
     with tempfile.TemporaryDirectory() as work:
         place = Path(work)
@@ -60,10 +72,16 @@ def selection(build: Path, job: Path, graph: bytes, model: str) -> tuple[dict, s
         if status == "proposed":
             found = json.loads((place / "proposal/proposal.json").read_bytes())
             options = tuple(x for x in found["options"] if not x.startswith(("edges=", "maps=")))
-            return found["hint_graph"], found["hint"], options, check.PROOF_SECONDS
+            return Candidate(found["hint_graph"], found["hint"], options, check.PROOF_SECONDS, False)
         if status == "violation":
             raise check.Refusal("the proposer found a violation")
-    return (*check.asserted(json.loads(graph), model), check.SETTINGS, check.ATTEMPT_SECONDS)
+    return declarations(graph, model)
+
+
+def declarations(graph: bytes, model: str) -> Candidate:
+    source = json.loads(graph)
+    clauses, name = declared.split(source, model, *check.asserted(source, model))
+    return Candidate(clauses, name, check.SETTINGS, check.ATTEMPT_SECONDS, True)
 
 
 def write(program: Path, job: Path, args: list[str], name: str, output: str,
@@ -82,20 +100,30 @@ def write(program: Path, job: Path, args: list[str], name: str, output: str,
     return cost["cpu_s"]
 
 
-def propose(build: Path, job: Path, entry: str, model: str, dump: Path) -> tuple[float, int]:
+def export(job: Path, entry: str, model: str, dump: Path) -> bytes:
     job.mkdir(parents=True)
     graph = subprocess.check_output([dump, entry], cwd=ROOT)
     (job / "graph.json").write_bytes(graph)
     (job / "model").write_text(model)
     (job / "engine.json").write_text("null")
-    invariant, other, options, budget = selection(build, job, graph, model)
+    return graph
+
+
+def propose(build: Path, job: Path, entry: str, model: str, dump: Path) -> tuple[float, int]:
+    graph = export(job, entry, model, dump)
+    return certify(build, job, graph, model, selection(build, job, graph, model))
+
+
+def certify(build: Path, job: Path, graph: bytes, model: str, candidate: Candidate) -> tuple[float, int]:
+    invariant, other, options, budget, fallback = candidate
+    prefix = ["declared"] if fallback else []
     inputs = {"graph.json": graph, "asserted.json": json.dumps(invariant).encode()}
     args = ["graph.json", model, "asserted.json", other, "sym.json"]
     program = build / "bin/proposerankedmap"
-    spent = write(program, job, [*args, *options], "symhint", "sym.json", inputs)
+    spent = write(program, job, [*prefix, *args, *options], "symhint", "sym.json", inputs)
     inputs["sym.json"] = (job / "sym.json").read_bytes()
     index = json.loads(inputs["sym.json"])["index"]
-    cmd = ["rank", *args, str(index), "rank.json", *options]
+    cmd = [*prefix, "rank", *args, str(index), "rank.json", *options]
     return spent + write(program, job, cmd, "rankhint", "rank.json", inputs), budget
 
 
@@ -136,7 +164,7 @@ def replay(lib: Path, job: Path, seconds: float, budget: int) -> None:
         spent.append(check.compile_module(lean, lib, job, name))
 
     print(f"kernel checking {len(sources)} modules", flush=True)
-    check.schedule({name: needs for name, (needs, _) in sources.items()}, compile_one, min(2, check.HEAVY))
+    check.schedule({name: needs for name, (needs, _) in sources.items()}, compile_one, 1)
     if sum(spent) > budget:
         raise check.Refusal(check.overspent(budget))
     print((job / "Audit.log").read_text().strip())

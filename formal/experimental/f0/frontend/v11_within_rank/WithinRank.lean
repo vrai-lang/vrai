@@ -10,9 +10,9 @@ of both the model and spec is still tested on the raw actions. No property claim
 namespace F0.V11.WithinRank
 open Surface SourceSem Frontend Loading
 
-/-- Read every requested map and every fairness clause. Refuse if even one is unsupported. -/
-def read (g : Graph) (m : String) : Option FairContext := do
-  let c ← (readR g m .finite).toOption
+/-- Read the clauses around a supplied refinement table. Only `read` binds that
+table to this graph. The symbolic reader proves this part for any step table. -/
+def readFrom (g : Graph) (m : String) (c : RefineContext) : Option FairContext := do
   let xs ← (placed g m .finite).toOption
   let (plan, fs) ← (prepare g m).toOption
   guard (!fs.isEmpty && (← (leftOut plan "symmetry").toOption).isNone)
@@ -26,6 +26,11 @@ def read (g : Graph) (m : String) : Option FairContext := do
   guard (all.map (·.at_) == xs.map (·.1.request.at_) && !judged.isEmpty &&
     judged.all fun f => !f.goals.instances.isEmpty)
   return ⟨c, x, rs.map (·.brief), all, judged⟩
+
+/-- Read every requested map and every fairness clause. Refuse if even one is unsupported. -/
+def read (g : Graph) (m : String) : Option FairContext := do
+  let c ← (readR g m .finite).toOption
+  readFrom g m c
 
 def confined (c : FairContext) : ConfinedContext := ⟨c.base, ⟨c.model, []⟩, [], []⟩
 

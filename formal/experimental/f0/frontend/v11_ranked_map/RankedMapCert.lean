@@ -1,6 +1,5 @@
-import RankedMap
+import RankedMapLoad
 import RankSym
-import SymRefine
 
 namespace F0.V11.Sym.RankedMap
 open SourceSem
@@ -130,25 +129,21 @@ theorem claim {g m k scope i rs r} {c : Context} (h : Hint) {frames cert pick su
     (around : Loads.AroundC g m c i) (same : c.base.scope = scope)
     (starts : startCheck c h i frames cert pick subs = true) (body : stepCheck c h t = true)
     (read : rankedOf g m k = .ok (rs, r)) (rank : LiveK g m k scope)
-    (source : WithinRank.read g m = some a)
-    (asked : a.all.map (·.at_) = requests)
-    (base : readC g m = .ok a.base.steps.context) (free : a.base.steps.properties = [])
+    (source : Reading g m a) (asked : a.all.map (·.at_) = requests)
     (maps : Mapped c h i a.all) (goals : links c h r a.judged ts = true) :
     V11.RankedMap.Claim g m k requests := by
   obtain ⟨raw, ran, _, bound, _, inside⟩ := covers h around same starts body
-  have agree := Except.ok.inj (base.symm.trans bound.1)
-  obtain ⟨safe, ranked⟩ := (liveK_iff ⟨base, agree.symm ▸ bound.2⟩ read).mp rank
-  refine ⟨a, rs, r, source, asked, read, ⟨⟨safe, ?_⟩, ?_⟩, ranked, ?_⟩
+  obtain ⟨safe, ranked⟩ := (liveK_iff bound read).mp rank
+  refine ⟨_, rs, r, source.load bound, asked, read, ⟨⟨safe, ?_⟩, ?_⟩, ranked, ?_⟩
   · intro e _
-    change a.base.steps.judge e = _
-    simp [StepContext.judge, free, Program.scan]
+    unfold StepContext.judge
+    split <;> rfl
   · intro q m
     obtain ⟨_, ok⟩ := maps.each q m
-    exact ok.holds agree ran inside
+    exact ok.holds rfl ran inside
   · intro f m
     obtain ⟨_, ok⟩ := links_sound goals f m
     refine V11.RankedMap.holds ranked fun v w => ?_
-    rw [agree] at w
     exact check_sound ok (lets_starts.symm.trans (within_lets w)) (inside v w)
 
 end F0.V11.Sym.RankedMap
