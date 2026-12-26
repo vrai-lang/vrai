@@ -1,0 +1,82 @@
+struct State { x: Int }
+
+impl State {
+    action starts() -> State { any x in 4..517 { State { x } } }
+    fn high(self) -> Bool { self.x >= 4 }
+    fn immediate() -> Temporal {
+        all i in 0..1 {
+            leads_to(fn(s: State) { s.x >= i }, fn(s: State) { s.x > i })
+        }
+    }
+    action init() -> State { State { x: 0 } }
+    action flip(self) -> State { require self.x < 2; State { x: 1 - self.x } }
+    action finish(self) -> State { require self.x == 0; State { x: 2 } }
+    action leave(self) -> State { State { x: 3 } }
+    action first(self) -> State { require self.x == 0; self.flip() }
+    action next(self) -> State { any { self.flip(), self.finish(), self.leave() } }
+    fn inside(self) -> Bool { self.x <= 2 }
+    fn changes(self, next: State) -> Bool { self != next }
+    fn all_finish() -> Temporal {
+        all i in 0..2 {
+            leads_to(fn(s: State) { s.x == i }, fn(s: State) { s.x == 2 })
+        }
+    }
+    fn from_zero() -> Temporal {
+        all i in 0..1 {
+            leads_to(fn(s: State) { s.x == i }, fn(s: State) { s.x == 2 })
+        }
+    }
+    fn both() -> Temporal {
+        State::from_zero() && State::all_finish()
+    }
+    fn last_fails() -> Temporal {
+        State::from_zero() && all j in 0..2 {
+            leads_to(fn(s: State) { s.x == j }, fn(s: State) { s.x == j + 2 })
+        }
+    }
+}
+
+// The move to 2 is enabled intermittently. Strong fairness forces it.
+model strong {
+    init = State::init;
+    next = State::next;
+    constraints = [State::inside];
+    step_constraints = [State::changes];
+    fairness = [weakly_fair(State::flip), strongly_fair(State::finish)];
+    properties = [State::both];
+}
+
+// Forever alternating 0 and 1 meets both weak fairness clauses.
+model weak {
+    ..strong;
+    fairness = [weakly_fair(State::flip), weakly_fair(State::finish)];
+}
+
+// Stutter at 1. The trigger at 0 is still owed when it becomes false.
+model forgotten {
+    ..strong;
+    fairness = [weakly_fair(State::first)];
+    properties = [State::from_zero];
+}
+
+// Only the second instance of the second conjunct is false.
+model last {
+    ..strong;
+    properties = [State::last_fails];
+}
+
+// An empty fair language cannot establish a response.
+model exit_only {
+    ..strong;
+    fairness = [weakly_fair(State::leave)];
+}
+
+// More independent starts than the temporal search can sample. The
+// only raw step exits, and flip is disabled at each of these states.
+model separate_starts {
+    init = State::starts;
+    next = State::leave;
+    constraints = [State::high];
+    fairness = [weakly_fair(State::flip)];
+    properties = [State::immediate];
+}
