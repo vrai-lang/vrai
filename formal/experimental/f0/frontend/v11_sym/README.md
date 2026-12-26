@@ -17,7 +17,7 @@ and a proof that needs a hint, a template or a setting of its own does not count
 |---|---|
 | `SymValue` | Terms over cells, cubes (a domain for each cell, and linear facts), new cells |
 | `SymLinear` | Linear forms, bounds with overflow, `entails_sound`, `farkas` |
-| `SymEval` | `sev`, which follows `interp` on terms and says which cell or bound it needs. Operators on sets of known elements |
+| `SymEval` | `sev`, which follows `interp` on terms and says which cell or bound it needs. Set operations, including removal of symbolic elements |
 | `SymSound` | `sev_ok`, `sev_fault`, and `eval_mono`, `run_mono` for more fuel |
 | `SymTotal` | The three tables, hypotheses, case splits (`open_sound`), `Total` (`total_sound`) |
 | `SymFrame` | `frame_sound`, and why a predicate holds of a term (`why_sound`) |
@@ -55,7 +55,10 @@ and a proof that needs a hint, a template or a setting of its own does not count
   kernel's memory grows with the certificate that one theorem checks.
 - `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
   elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
-  `diff_agrees`, `mem_agrees` and `sameSet_tells` are the rules, against the canonical operators.
+  `diff_agrees`, `mem_agrees` and `sameSet_tells` check those operations against the canonical evaluator.
+  A singleton already has canonical order even if its element is symbolic. When the right side of a difference
+  has symbolic elements, `sDiff_agrees` proves that filtering the left side by equality preserves its order and
+  the membership bits of surviving elements. An unresolved equality still needs a case split.
 - What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action `duties`.
 - `Why.full` puts the cells of a landing into a `same` that lists none. It is applied before the check, so
   soundness does not depend on it.
