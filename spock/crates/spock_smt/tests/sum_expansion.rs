@@ -1,5 +1,4 @@
-//! `sum` over finite types expands to a finite sum in the SMT encoder (F0012, F0017 M1); a
-//! `sum` over a set and a sequence comprehension are still declined.
+//! SMT expansion of finite type and bounded set sums (F0012, F0017).
 
 use spock_smt::{ProveOptions, ProveOutcome, prove};
 
@@ -83,9 +82,75 @@ fn a_wrong_invariant_over_a_sum_is_not_proved() {
 }
 
 #[test]
-fn a_sum_over_a_set_is_declined() {
-    let src = spec("sum n in self.c.keys() { self.c[n] }", "self.s() == self.total");
-    assert!(
-        matches!(outcome(&src), ProveOutcome::Error { message, .. } if message.contains("sum"))
+fn a_sum_over_bounded_map_keys_proves_the_total() {
+    let src = spec(
+        "sum n in self.c.keys() { self.c[n] }",
+        "self.c.keys() == { n for n: Node } && self.s() == self.total",
     );
+    let result = outcome(&src);
+    assert!(matches!(result, ProveOutcome::Proved), "{result:?}");
+}
+
+#[test]
+fn unbounded_map_keys_are_still_declined() {
+    let src = spec("sum n in self.c.keys() { self.c[n] }", "self.s() == self.total")
+        .replace("Map<Node, Int>", "Map<Int, Int>");
+    let result = outcome(&src);
+    assert!(
+        matches!(&result, ProveOutcome::Error { message, .. } if message.contains("sum")),
+        "{result:?}"
+    );
+}
+
+fn checksum(predicate: &str) -> ProveOutcome {
+    outcome(&format!(
+        r#"
+        struct State {{ flags: Set<Bool> }}
+        impl State {{
+            action init() -> State {{ State {{ flags: {{}} }} }}
+            action next(self) -> State {{ State {{ flags: {{true}} }} }}
+            fn valid(self) -> Bool {{ {predicate} }}
+        }}
+        model m {{
+            init = State::init;
+            next = State::next;
+            invariants = [State::valid];
+        }}
+        "#
+    ))
+}
+
+#[test]
+fn a_set_sum_skips_absent_members_and_checks_present_ones() {
+    let result =
+        checksum("(sum b in self.flags { if b { 7 } else { 1 / 0 } }) == 7 * self.flags.len()");
+    assert!(matches!(result, ProveOutcome::Proved), "{result:?}");
+    let wrong = checksum("(sum b in self.flags { if b { 7 } else { 1 } }) == 0");
+    assert!(matches!(wrong, ProveOutcome::Failed { .. }), "{wrong:?}");
+}
+
+#[test]
+fn integer_set_sums_respect_endpoints_and_gaps() {
+    let result = checksum("(sum i in (1..5) - {2} { i * i }) == 26 && (sum j in 2..=4 { j }) == 9");
+    assert!(matches!(result, ProveOutcome::Proved), "{result:?}");
+}
+
+#[test]
+fn cancellation_does_not_hide_partial_overflow() {
+    let result = checksum(
+        "(sum i in 1..=3 { if i == 1 { 9223372036854775807 } else if i == 2 { 1 } else { -1 } }) == 9223372036854775807",
+    );
+    let ProveOutcome::Failed { failures } = result else { panic!("{result:?}") };
+    assert!(failures.iter().any(|f| f.label.contains("integer overflow")), "{failures:?}");
+}
+
+#[test]
+fn sequences_and_sets_past_the_expansion_budget_are_declined() {
+    for predicate in ["(sum i in [1,1] { i }) == 2", "(sum i in 0..=4096 { i }) >= 0"] {
+        let result = checksum(predicate);
+        assert!(
+            matches!(&result, ProveOutcome::Error { message, .. } if message.contains("sum")),
+            "{result:?}"
+        );
+    }
 }
