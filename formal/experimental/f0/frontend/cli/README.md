@@ -541,6 +541,13 @@ searching a closure or trying induction. It requires a source property at the re
 `fails` answer and a fair loop that breaks that property. The direct path excludes rewritten sources and fairness
 clauses that watch a view. See the `broad_lasso` group of `just exercise-some`.
 
+The experimental behavior reader can also expand a finite `all` or `exists` around temporal operators when the
+older temporal reader judges no property of the request. The constrained reader tries the same expansion on
+each unsupported property. The source fixes every domain and each predicate's captured values. For example,
+`all i in 0..2 { eventually(fn(s: State) { s.n == i }) }` allows the two visits to happen at different times.
+Empty expansions, failed domain evaluations and bound predicates of two states stay open. The original property
+keeps one source position and needs evidence for the whole formula. See `bound_properties` in `just exercise-some`.
+
 The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of
 the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it
 searches with at most 512 states, and the same limit on arcs. Without a claim about them the job goes on as before.
@@ -550,12 +557,21 @@ searches with at most 512 states, and the same limit on arcs. Without a claim ab
 [check.py](check.py) applies the same rules to every source.
 
 1. A violation that the engine's bounded search found is replayed. Nothing else is tried.
-2. Else the [automatic proposer](../v11_sym/auto/) looks for an inductive invariant over symbolic states
+2. When the engine reports only that the state count exceeds the cap and the selected model
+   has a nonempty `inductive` list, try the declared proof first. This includes a list inherited
+   in the entry file. A checked result covering the list can end the check. Any remaining omissions
+   still require projection consent. A failed attempt leaves the proposer its turn.
+3. Otherwise the [automatic proposer](../v11_sym/auto/) looks for an inductive invariant over symbolic states
    ([induction.py](induction.py), a process of its own). A proposal is proved and audited as any certificate is.
-3. Unless that proof is `verified-full`, the finite route runs as well, exactly as it would without a proposer. For a
-   model with more states than a replay may hold, that route is one proof by induction from the `constraints`,
-   `invariants` and `inductive` that the source declares. It runs only if the proposer proves nothing,
-   except for the history case below.
+4. Unless that proof is `verified-full`, the finite route runs as well. Past the cap this route checks
+   the source declarations once, if still untried and the proposer proved nothing. History is a separate case below.
+
+The declared proof starts with the effective `constraints`, `invariants` and `inductive` predicates.
+For an expanded `inductive` list it can split nested conjunctions in local methods and derive missing
+bounds on integers. For example, if two balances sum to two and neither exceeds two, each must be at
+least zero. Both certificate writers use the same bounds. The kernel still checks initialization,
+preservation and the original assertions, including checked arithmetic. The `declared_bounds` group
+of `just exercise-some` checks a transfer, a lost credit and a false assertion.
 
 **Experimental symbolic map keys.** Before sampling, [KeyRequest](KeyRequest.lean) tries a direct action
 that chooses a key, tests its map entry for equality and returns an updated record. Each enabled write must
@@ -598,9 +614,8 @@ not tried: a proof by induction leaves the properties out, and must not end a ch
 A refutation wins over every proof. A violation that only the proposer's sample finds concludes nothing by itself, but
 a finite proof beside it is withheld as conflicting evidence. A crash, a timeout or an open end of the proposer leaves
 the finite result as it is. `engine` in the result says if the claim is proved by induction or on a finite closure, and for induction
-`receipt.invariants` says whose invariants it stands on: `proposed` or `declared`. The log of attempts has both routes,
-each with its cost. A request that ends `unverified` after both has one reason: that of the finite route, then
-which route that was,
+`receipt.invariants` says whose invariants it stands on: `proposed` or `declared`. The log records each attempted
+route and its cost. A request that ends `unverified` after both has one reason: that of the finite route, then which route that was,
 `; by the proposer: ` and why it has no proof. A route that stops with an error does not end the check: the other one
 still runs, and the reason has both.
 
@@ -1038,6 +1053,8 @@ if `SPOCK_SOURCE_COSTS` names a file, one line for each attempt, with its route 
 For a projected proof the log's `reason` names the omitted settings and any open properties the reader reported.
 For example, `properties@3[0]` means the first property of the fourth setting, using the receipt's zero-based positions.
 The selector can also explain why it fell back to a narrower proof. This diagnostic is outside the evidence.
+The log records the omitted settings separately so that the hosted summary can match the selected
+proof even when two attempts prove the same statement with different omissions.
 If an attempt is interrupted before it can return a result, the log records the interruption.
 The CLI result still gives the scope of a projection and reserves refusal reasons for failures.
 

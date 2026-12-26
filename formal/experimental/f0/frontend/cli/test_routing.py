@@ -85,7 +85,7 @@ class Routing(unittest.TestCase):
         for finite in (said("verified-full"), said("verified-projected", "finite", "fairness"), said("refuted")):
             self.assertIs(self.route(said("unverified"), finite), finite)
 
-    def test_past_the_cap_the_declared_invariants_are_tried_only_if_the_proposer_proves_nothing(self) -> None:
+    def test_past_the_cap_without_inductive_the_proposer_still_goes_first(self) -> None:
         large, declared = {"large": True}, said("verified-full", "induction")
         self.assertIs(self.route(said("unverified"), declared, engine=large), declared)
         self.assertEqual(self.asked, ["induction", "finite"])
@@ -94,6 +94,25 @@ class Routing(unittest.TestCase):
             proposed = said(status, "induction")
             self.assertIs(self.route(proposed, declared, engine=large), proposed)
             self.assertEqual(self.asked, ["induction"])
+
+    def test_past_the_cap_a_declared_proof_can_finish_before_discovery(self) -> None:
+        args = dict(engine={"large": True}, graph={"files": [{"ast": {"items": [
+            {"Model": {"name": {"text": "base"}, "base": None, "entries": [
+                {"Set": {"key": {"text": "inductive"}, "value": {"kind": {"Seq": [1]}}}}]}},
+            {"Model": {"name": {"text": "bag"}, "base": {"text": "base"}, "entries": []}}
+        ]}}]})
+        full = said("verified-full", "induction")
+        declared = dict(full, inductive=dict(position=0, names=["holds"]))
+        self.assertIs(self.route(said("unverified"), declared, **args), declared)
+        self.assertEqual(self.asked, ["finite"])
+        self.asked.clear()
+        self.assertIs(self.route(full, said("unverified"), **args), full)
+        self.assertEqual(self.asked, ["finite", "induction"])
+        self.asked.clear()
+        args["graph"]["files"][0]["ast"]["items"][1]["Model"]["entries"] = [
+            {"Set": {"key": {"text": "inductive"}, "value": {"kind": {"Seq": []}}}}]
+        self.assertIs(self.route(full, declared, **args), full)
+        self.assertEqual(self.asked, ["induction"])
 
     def test_a_refusal_names_every_route_that_was_tried(self) -> None:
         finite, induction = said("unverified"), dict(said("unverified"), reason="no symbolic proof: language")
@@ -214,6 +233,13 @@ class AttemptReasons(unittest.TestCase):
     def test_an_incomplete_selection_note_keeps_the_attempt_and_its_omissions(self) -> None:
         result = said("verified-projected", "finite", "properties")
         self.assertIn("properties@0", self.line(result, "{")["reason"])
+
+    def test_a_finite_attempt_without_a_temporal_answer_identifies_the_missing_input(self) -> None:
+        result = said("verified-projected", "finite", "properties", "fairness")
+        line = self.line(result, engine={"certificate": {}})
+        self.assertEqual(line["omitted"], result["scope"]["omitted"])
+        self.assertIn("no temporal answer supplied", line["reason"])
+        self.assertNotIn("no temporal answer supplied", self.line(result, engine={"temporal": {}})["reason"])
 
     def test_an_interruption_leaves_a_reason_and_still_ends_the_attempt(self) -> None:
         check = runpy.run_path(str(HERE / "check.py"))

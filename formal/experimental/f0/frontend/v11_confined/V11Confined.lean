@@ -22,7 +22,8 @@ within the constraints, whatever the property is about, and for an admitted star
 
 What stays open, and says so: a property of a model without constraints (the older files judge it), a symmetry, a clause of the
 fairness with a view (`changes:`) or without an instance, a predicate of a step anywhere but in an `always` of the third kind,
-and all that `V11Temporal` has no meaning for: a binder in a formula, the past, branching time.
+the past and branching time. Finite property binders use the same expansion as `V11Behavior` for predicates of one
+state. Binders around predicates of a step stay open.
 
 This file is a part of the statement. What checks a certificate is in `V11ConfinedCert`, and nothing here may import it.
 -/
@@ -182,10 +183,14 @@ structure JudgedQ where
   duties : List Duty
 
 def judgedOfQ (env : Env) (defs : Defs) (state : Nat) (q : Query) : M JudgedQ := do
-  let (f, extra) ← phraseOf env state q.written
-  match dutiesOf f.conjuncts with
-  | none => throw (.frame "a predicate of a step outside of always")
-  | some ds =>
+  match phraseOf env state q.written with
+  | .error w =>
+    let some (t, p) := boundFormula env defs state q.written | throw w
+    let f := p.mapAtoms AtomQ.state
+    let some ds := dutiesOf f.conjuncts | throw w
+    pure ⟨q.at_, t, f, ds⟩
+  | .ok (f, extra) =>
+    let some ds := dutiesOf f.conjuncts | throw (.frame "a predicate of a step outside of always")
     let t ← link { env with funcs := env.funcs ++ extra } (f.atoms.map (false, ·.fn))
     pure ⟨q.at_, { t with defs }, f, ds⟩
 
@@ -431,9 +436,11 @@ theorem safeQ_nil {g m scope c} (bound : BoundQ g m scope c) : SafeQ g m scope [
 structure JudgedQ.Reads (j : JudgedQ) (env : Env) (state : Nat) (q : Query) : Prop where
   place : j.at_ = q.at_
   duties : dutiesOf j.form.conjuncts = some j.duties
-  form : ∃ extra, phraseOf env state q.written = .ok (j.form, extra) ∧ ∃ defs linked, defsOf env = .ok defs ∧
+  form : (∃ extra, phraseOf env state q.written = .ok (j.form, extra) ∧ ∃ defs linked, defsOf env = .ok defs ∧
     link { env with funcs := env.funcs ++ extra } (j.form.atoms.map (false, ·.fn)) = .ok linked ∧
-    j.table = { linked with defs }
+    j.table = { linked with defs }) ∨
+    ∃ defs p, defsOf env = .ok defs ∧ boundFormula env defs state q.written = some (j.table, p) ∧
+      j.form = p.mapAtoms AtomQ.state
 
 /-- A property is judged exactly if it is selected, and then as it is written, under the fairness that the model sets, every
 clause of which has an instance and none a view. -/
@@ -446,16 +453,20 @@ def AnswerQ.Fits (a : AnswerQ) (plan : Plan) (m : String) (x : Reading) : Prop :
 theorem judgedOfQ_reads {env defs state q j} (types : defsOf env = .ok defs) (h : judgedOfQ env defs state q = .ok j) :
     j.Reads env state q := by
   simp only [judgedOfQ, Bind.bind, Except.bind, Pure.pure, Except.pure] at h
-  split at h <;> try contradiction
-  rename_i x read
-  obtain ⟨f, extra⟩ := x
-  dsimp only at h
-  split at h <;> try contradiction
-  rename_i ds parts
-  split at h <;> try contradiction
-  rename_i t linked
-  cases h
-  exact ⟨rfl, parts, extra, read, defs, t, types, linked, rfl⟩
+  split at h
+  · split at h <;> try contradiction
+    rename_i t p bound
+    split at h <;> try contradiction
+    rename_i ds parts
+    cases h
+    exact ⟨rfl, parts, Or.inr ⟨defs, p, types, bound, rfl⟩⟩
+  · rename_i f extra read
+    split at h <;> try contradiction
+    rename_i ds parts
+    split at h <;> try contradiction
+    rename_i t linked
+    cases h
+    exact ⟨rfl, parts, Or.inl ⟨extra, read, defs, t, types, linked, rfl⟩⟩
 
 theorem confined_fits {g m plan fs x as} (p : prepare g m = .ok (plan, fs)) (h : confined g m = .ok (x, as)) :
     queries plan = .ok (as.map (·.query)) ∧ (∀ a ∈ as, a.Fits plan m x) ∧ ((∃ a ∈ as, a.judged.isSome) → fs ≠ []) := by

@@ -1,6 +1,5 @@
 import RankedMapCert
 import RankHint
-import DeclaredIntervals
 
 /-! Untrusted. Make a case tree for each fair request on the same invariant as
 the map and the ranking. The first readable ranking is the CLI's choice. -/

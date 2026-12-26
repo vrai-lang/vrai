@@ -189,7 +189,7 @@ theorem behaviors_plain {g m plan fs qs x rs} (p : prepare g m = .ok (plan, fs))
     exact (shutOff rfl).elim
   rename_i x' model
   cases all
-  refine ⟨⟨⟨x, []⟩, qs.map (answerTo env defs state), xs.map (dueWith (judgedDue env defs owner))⟩, ?_, rfl, ?_⟩
+  refine ⟨⟨⟨x, []⟩, qs.map (answerB env defs state (expandQueries env defs state fair qs)), xs.map (dueWith (judgedDue env defs owner))⟩, ?_, rfl, ?_⟩
   · unfold behaviors
     simp only [placed, p, asks, fairly, symmetric, s, place, reading_plain model]
     rw [ite_eq_right (by simp only [needs]; simp), ite_eq_right free, ite_eq_right whole]
@@ -705,8 +705,18 @@ theorem behaviors_older {g m plan fs xs f as} (p : prepare g m = .ok (plan, fs))
   cases all
   obtain ⟨x, reads, full, same⟩ := reading_older model
   refine ⟨x, xs.map (dueWith (judgedDue env defs owner)), ?_, full, same⟩
+  have older : answerB env defs state (expandQueries env defs state fair qs) = answerTo env defs state := by
+    have any_ : (qs.map (answerTo env defs state)).any (·.judged.isSome) = true := List.any_eq_true.mpr some_
+    have noMore : expandQueries env defs state fair qs = false := by
+      unfold expandQueries
+      rw [model, any_]
+      rfl
+    rw [noMore]
+    funext q
+    unfold answerB answerTo
+    cases judgedOfT env defs state q <;> rfl
   unfold behaviors
-  simp only [placed, p, asks, fairly, symmetric, s, place, reads]
+  simp only [placed, p, asks, fairly, symmetric, s, place, reads, older]
   have needs : qs.isEmpty = false := by
     cases qs with
     | nil => exact (nonempty rfl).elim

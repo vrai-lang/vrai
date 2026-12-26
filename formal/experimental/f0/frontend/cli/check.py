@@ -426,28 +426,40 @@ def stage(job: Path, request: dict, digest: str | None = None, plain: bool = Fal
     return inputs
 
 
-def asserted(graph: dict, model: str) -> tuple[dict, str]:
-    """Where the writers take their candidates for an invariant: the source with one more model, whose invariants are
-    what the author states of the states of this one. Those are its `constraints`, `invariants` and `inductive`. There is
-    no other place to take one from. Nothing trusts the choice, because the claim is about `graph` alone."""
-    entry, *others = graph["files"]
+def declarations(graph: dict, model: str) -> dict[str, list]:
+    """Effective state predicates in the entry file, with the nearest override of each setting."""
+    if not graph["files"]:
+        return {}
+    entry = graph["files"][0]
     models = {item["Model"]["name"]["text"]: item["Model"] for item in entry["ast"]["items"] if "Model" in item}
     stated: dict[str, list] = {}
-    at = models[model]
+    at = models.pop(model, None)
     while at is not None:
         for key, value in ((x["Set"]["key"]["text"], x["Set"]["value"]) for x in at["entries"] if "Set" in x):
             if key in ("constraints", "invariants", "inductive") and "Seq" in value["kind"]:
                 stated.setdefault(key, value["kind"]["Seq"])
-        if at["base"] is not None and at["base"]["text"] not in models:
-            return graph, model  # The rest is in another file. The invariants that the model has are all it gets.
-        at = models[at["base"]["text"]] if at["base"] is not None else None
+        if at["base"] is None:
+            break
+        at = models.pop(at["base"]["text"], None)
+        if at is None:
+            return {}  # An external base or a cycle. Leave resolution to the reader.
+    return stated
+
+
+def asserted(graph: dict, model: str) -> tuple[dict, str]:
+    """Where the writers take their candidates for an invariant: the source with one more model, whose invariants are
+    what the author states of the states of this one. Those are its `constraints`, `invariants` and `inductive`. There is
+    no other place to take one from. Nothing trusts the choice, because the claim is about `graph` alone."""
+    stated = declarations(graph, model)
     if not (stated.get("constraints") or stated.get("inductive")):
         return graph, model
-    name, span = "asserted", models[model]["span"]
+    every = [x for key in ("constraints", "invariants", "inductive") for x in stated.get(key, [])]
+    entry, *others = graph["files"]
+    selected = next(x["Model"] for x in entry["ast"]["items"] if "Model" in x and x["Model"]["name"]["text"] == model)
+    name, span = "asserted", selected["span"]
     while name in graph["models"]:
         name += "_"
     word = lambda text: dict(text=text, span=span)  # noqa: E731
-    every = [x for key in ("constraints", "invariants", "inductive") for x in stated.get(key, [])]
     setting = dict(key=word("invariants"), span=span, value=dict(kind=dict(Seq=every), span=span))
     added = dict(name=word(name), base=word(model), span=span, entries=[dict(Set=setting)])
     ast = dict(entry["ast"], items=[*entry["ast"]["items"], dict(Model=added)])
@@ -496,10 +508,17 @@ def certificate(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes], fixt
         return
     original = json.loads(inputs["original.json"]) if "original.json" in inputs else graph
     hint = fixture or Fixture(*asserted(original, model))
+    declared = fixture is None and json.loads((job / "packet.json").read_bytes()).get("inductive_") is not None
+    if declared:
+        # Only split the candidates. Every assertion on the original graph remains a goal.
+        split = runpy.run_path(str(HERE.parent / "v11_ranked_map/declared.py"))["split"]
+        hint = Fixture(*split(original, model, hint.graph, hint.model))
     settings = [*hint.base, *hint.settings]
     settings += [f"{name}={plan[of]}" for name, of in (("edges", "edges"), ("maps", "requests")) if plan[of] is not None]
     copies = {"graph.json": inputs["graph.json"], "hint_graph.json": json.dumps(hint.graph, ensure_ascii=False).encode()}
     source = ["graph.json", model, "hint_graph.json", hint.model]
+    if declared:
+        source.insert(0, "declared")
     written(lean, lib, job, "symhint", [*source, "sym.json", *settings], copies, "sym.json")
     if plan["rank"] is not None:
         copies["sym.json"] = (job / "sym.json").read_bytes()
@@ -1797,28 +1816,39 @@ def hinting(result: dict, request: dict) -> dict:
 
 
 def check(request: dict, digest: str | None = None) -> dict:
-    """One routing for every model: a violation that the search found, else a proof from the proposer, and the finite
-    route unless that proof is full. A model with more states than a replay may hold has no finite route but the proof
-    by induction from the invariants that its source declares, which is tried if the proposer proves nothing."""
+    """Replay violations first. Past the finite cap, check an explicit induction argument
+    before asking for a proposal. Otherwise keep the proposer and finite replay in order."""
     lean = compiler()
     lib = library(lean)
     if not proposable(request):
         return hinting(searched(lean, lib, request, digest), request)
     digest = digest or digest_of(request)
+    found = request.get("engine")
+    past = isinstance(found, dict) and "large" in found
+
+    def ordinary() -> dict:
+        try:
+            return searched(lean, lib, request, digest)
+        except STOPPED as error:
+            return dict(status="unverified", reason=stopped(error), scope=None)
+
+    # Here the engine exceeded the state cap with no other evidence to replay.
+    # Give the author's induction argument its existing attempt before discovery
+    # can spend the whole run on a different proof. Never retry a failed attempt.
+    other = None
+    if found == {"large": True} and declarations(request["graph"], request["model"]).get("inductive"):
+        other = ordinary()
+        if other["status"] == "refuted" or (other["status"] in STRENGTH and "inductive" in other):
+            return other
     try:
         induction, violated = induced(lean, lib, request, digest)
     except STOPPED as error:
         # The other route still runs.
         induction, violated = dict(status="unverified", reason=f"no symbolic proof: {stopped(error)}", scope=None), False
-    found = request.get("engine")
-    past = isinstance(found, dict) and "large" in found
     if induction["status"] == "verified-full" or (past and "history" not in found and induction["status"] in STRENGTH):
         return induction
-    try:
-        other = searched(lean, lib, request, digest)
-    except STOPPED as error:
-        # The result still says what the proposer did.
-        other = dict(status="unverified", reason=stopped(error), scope=None)
+    if other is None:
+        other = ordinary()
     result = stronger(induction, other, violated)
     # A refusal names both routes. It starts as the other one does, which the ledgers sort by.
     if result["status"] == "unverified" and induction["status"] == "unverified":
@@ -1908,6 +1938,8 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
             except (OSError, ValueError, KeyError, TypeError):
                 if names.isdisjoint({"properties", "refines"}):
                     details.append("no standalone proof of fair continuation")
+                elif "properties" in names and isinstance(engine, dict) and "temporal" not in engine:
+                    details.append("no temporal answer supplied for replay")
                 else:
                     details.append("no temporal proof selected for replay")
     for entry in properties:
@@ -1934,6 +1966,8 @@ def attempt_line(job: Path, request: dict, inputs: dict[str, bytes], result: dic
                 route=json.loads(plan.read_bytes())["route"] if plan.exists() else "-",
                 status=result["status"], reason=attempt_reason(job, request, result, proposed),
                 statement=result.get("receipt", {}).get("statement", "-"))
+    if result["status"] == "verified-projected" and result.get("scope"):
+        line["omitted"] = result["scope"]["omitted"]
     if proposed is not None:
         # The proposer is part of this attempt, and the route says so.
         line["route"] = "proposed"

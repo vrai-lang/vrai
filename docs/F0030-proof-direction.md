@@ -188,6 +188,12 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    the change bound. This separate property claim awaits approval.
    For probability (8 requests on 5 projected models), distinguish the fair
    coin from scheduler refusal in [retry delivery](../spock/examples/retry_delivery.spock).
+   For finite property binders, expand the source domains and retain the
+   original property position. A positive claim needs every conjunct. A
+   counterexample must replay the loop under the same expanded fairness.
+   The experimental CLI exercises both in the `bound_properties` group of
+   `just exercise-some`. [The corpus breakdown](research/2026-12-26-projected-proofs.md)
+   separates reader gaps from missing certificates.
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.
    The [family fairness experiment](../formal/experimental/f0/frontend/v11_twostate/README.md#quantified-properties-under-family-fairness)
@@ -284,6 +290,13 @@ checks the engine's combined list of state predicates, including predicates
 declared only in `inductive`. This can remove one omission from a request.
 It gives no credit for proving that the list alone is inductive. Keep the
 change out of automatic totals until Josh approves the scope.
+
+When bounded search reports only that it exceeded the state cap, the
+[experimental checker](../formal/experimental/f0/frontend/cli/README.md#symbolic-proofs)
+tries an explicit induction argument before discovery. Bounds that follow
+from the declared predicates can help the proof. The kernel still checks
+those bounds at starts and steps and checks the original assertions.
+An unresolved refinement or ranking remains open.
 
 ## Experimental checks of hidden actions (pending approval)
 

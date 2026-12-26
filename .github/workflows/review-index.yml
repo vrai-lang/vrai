@@ -42,9 +42,32 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - uses: ./.github/actions/f0-lean
+      # Keep the download fallback local to this job. The ledger pins the shared f0-lean action.
+      - id: just_binary
+        uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3
+        continue-on-error: true
+      - name: Build just from crates.io if the release download fails
+        if: steps.just_binary.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest=$(mktemp -d "$RUNNER_TEMP/just.XXXXXXXX")
+          cargo install --locked --version 1.50.0 --root "$dest" just
+          "$dest/bin/just" --version
+          echo "$dest/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/lean
         with:
-          library: "false"
+          key: f0
+          save: "off"
+      - name: Install stock Lean for the uncached index builds
+        run: |
+          set -euo pipefail
+          grep -Fx 'leanprover/lean4:v4.37.0' formal/Surface/lean-toolchain
+          "$HOME/.elan/bin/elan" toolchain install leanprover/lean4:v4.37.0
+          lean="$HOME/.elan/toolchains/leanprover--lean4---v4.37.0/bin/lean"
+          "$lean" --version | grep -F 'Lean (version 4.37.0,'
+          sha256sum "$lean"
+          echo "LEAN=$lean" >> "$GITHUB_ENV"
       - name: Check consumers before any index exists
         run: |
           test ! -e formal/experimental/f0/frontend/review_v11/index.json

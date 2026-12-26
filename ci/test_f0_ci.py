@@ -24,8 +24,10 @@ class F0Workflows(unittest.TestCase):
         cls.proofs = cls.files[".github/workflows/f0-proofs.yml"]
 
     def test_just_download_failure_requires_a_working_install(self):
-        steps = self.files[".github/actions/f0-lean/action.yml"]["runs"]["steps"]
-        download, = [s for s in steps if s.get("uses", "").startswith("extractions/setup-just@")]
+        steps = self.files[".github/workflows/review-index.yml"]["jobs"]["index"]["steps"]
+        downloads = [s for s in steps if s.get("uses", "").startswith("extractions/setup-just@")]
+        self.assertEqual(len(downloads), 1, "the index needs its own just setup to recover from a download failure")
+        download, = downloads
         self.assertTrue(download.get("continue-on-error"), "a release download failure stops the index before setup")
         fallback, = [s for s in steps if s.get("if") == f"steps.{download['id']}.outcome == 'failure'"]
         self.assertFalse(fallback.get("continue-on-error"))
