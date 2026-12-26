@@ -51,23 +51,18 @@ MODELS: dict[tuple[str, str], str] = {
 
 # Cases that Rust accepts and this lane refuses, with the reason.
 STRICTER = {
-    "ok_t_action_pair": "step: a value reads a handler, a state or an action",
     "ok_t_const_set_iface": "C names a handler, an effect or the state",
     "ok_t_fn_param_iface": "g names a handler, an effect or the state",
-    "ok_t_fn_ret_carrier": "me reads a handler, a state or an action",
     "ok_t_other_action_returns_carrier": "Other names a handler, an effect or the state",
     "ok_t_variant_payload_carrier": "Box names a handler, an effect or the state",
-    "ok_alias_bind": "step: a value reads a handler, a state or an action",
-    "ok_bind_then_op": "step: a value reads a handler, a state or an action",
     "ok_full_literal_noop": "step: a step changes self, and init does not",
     "ok_full_literal": "step: a step changes self, and init does not",
     "ok_s_alias": "an effect is not bound",
     "ok_two_ifaces": "a handler bound twice",
-    "ok_two_ret": "step: a value reads a handler, a state or an action",
     "s_ok": "an effect is not bound",
 }
-# The counter of this case has no bound, so neither search ends.
-ENDLESS = "ok_block"
+# These fixtures increment an unbounded counter. Expect the search cutoff.
+ENDLESS = {"ok_block", "ok_bind_then_op"}
 # This case is no source: the parser stops at it.
 NO_SOURCE = "s_swap"
 
@@ -401,6 +396,15 @@ SOURCES = [
          "struct Clock { x: Int }\n"
          "effect Clock {")],
      "refused a type declared twice", "safe 32"),
+    ("return the latest state through two names", "post", "slot", [
+        ("self.take(), self.stamp()", "self.take(), { let a = self.stamp(); let b = a; b }")],
+     "safe 32", None),
+    ("a moved state cannot be returned", "post", "slot", [
+        ("self.take(), self.stamp()", "self.take(), { let a = self.stamp(); let b = a; a }")],
+     "refused next: a step gives a state", None),
+    ("a moved state cannot supply an update base", "post", "slot", [
+        ("self.take(), self.stamp()", "self.take(), { let a = self.stamp(); State { ..self, sent: a.sent } }")],
+     "refused next: a step changes self, and init does not", None),
     # after an operation
     ("a guard follows an operation", "post", "slot", [
         ("let d = c.tick();\n"
@@ -850,7 +854,7 @@ def cases() -> list[Row]:
             return row(title, words(seen) == "refused", seen)
         if name in STRICTER:
             return row(title, seen == f"refused {STRICTER[name]}", f"stricter: {seen}")
-        if name == ENDLESS:
+        if name in ENDLESS:
             return row(title, seen.startswith("large"), seen)
         says = engine(d, f"{name}.spock", "m") if SPOCK else words(seen)
         return row(title, words(seen) == says and words(seen) != "refused", f"{seen}, engine {says}")

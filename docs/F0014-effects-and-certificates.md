@@ -75,6 +75,15 @@ For both effects and plain traits, a declared `&self` read borrows the current i
 After a move, that is the returned local. A read action retains all of its choices.
 After an effect operation, the compiled commit check still requires that it make progress.
 
+A client action in experimental f0 can bind the state returned by another
+action, alone or paired with data. Binding the whole state moves every
+instance to the new name. Earlier names can still supply data fields. Only
+the current name can supply an instance, serve as an update base or return
+the state. A move requires all instances back in place. The reader treats
+each bound action as a possible commit and still checks compiled progress.
+A parameterless function returning `self` directly can remain in the file
+if no state method or selected model setting references it.
+
 In experimental f0, an observer can use `enabled` to test a state action or
 an operation on one unkeyed instance. The probe leaves the instance in place.
 An action or step predicate cannot reach this probe through a helper.
