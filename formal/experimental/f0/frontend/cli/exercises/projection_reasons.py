@@ -32,6 +32,7 @@ model cycle {
     assert "reason" not in result and result["scope"]["omitted"] == [["fairness", 2], ["properties", 3]], result
     rows = [json.loads(line) for line in log.read_text().splitlines()]
     projected = [row for row in rows if row["status"] == "verified-projected"]
-    assert any("513" in row["reason"] and "512" in row["reason"] for row in projected), rows
+    assert any("513" in row["reason"] and "512" in row["reason"] and "no layered proof" in row["reason"]
+               for row in projected), rows
     for row in projected:
         assert "fairness@2" in row["reason"] and "properties@3" in row["reason"], row

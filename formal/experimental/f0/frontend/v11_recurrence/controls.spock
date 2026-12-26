@@ -1,0 +1,101 @@
+// In the admitted graph, only flip changes the state. The two choices of
+// direction can never describe the same changing pair.
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+    action flip(self) -> State { State { x: 1 - self.x } }
+    action leave(self) -> State { State { x: 2 } }
+    action next(self) -> State { any { self.flip(), self.leave() } }
+    action direction(self, i: Int) -> State { require self.x == i; self.flip() }
+    action either(self, i: Int) -> State { require i >= 0; self.flip() }
+    action rise(self) -> State { require self.x == 0; self.flip() }
+    action settle(self) -> State { any { self.rise(), self.leave() } }
+    action exit_late(self) -> State { require self.x == 1; self.leave() }
+    fn waiting(self) -> Bool { self.x == 0 }
+    fn done(self) -> Bool { self.x == 1 }
+    fn changed(self, next: State) -> Bool { self != next }
+    fn inside(self) -> Bool { self.x < 2 }
+    fn idle(self, next: State) -> Bool { self == next }
+    fn outside(self) -> Bool { self.x == 2 }
+
+    fn restricted() -> Temporal {
+        all i in 0..2 {
+            eventually(always(fn(s: State, t: State) { t == s || steps_to(s.direction(i), t) }))
+        }
+    }
+    fn conditional() -> Temporal {
+        State::restricted() ==> always(eventually(State::outside))
+    }
+    fn progress() -> Temporal {
+        State::restricted() ==> always(eventually(State::done))
+    }
+    fn wait_forever() -> Temporal {
+        State::restricted() ==> always(eventually(State::waiting))
+    }
+    fn wrong_target() -> Temporal {
+        (all i in 0..2 {
+            eventually(always(fn(s: State, t: State) { t == t || steps_to(s.direction(i), s) }))
+        }) ==> always(eventually(State::outside))
+    }
+    fn overlap() -> Temporal {
+        (all i in 0..2 {
+            eventually(always(fn(s: State, t: State) { steps_to(s.either(i), t) }))
+        }) ==> always(eventually(State::outside))
+    }
+}
+
+model separate {
+    init = State::init;
+    next = State::next;
+    constraints = [State::inside];
+    fairness = [weakly_fair(State::flip)];
+    properties = [State::conditional];
+}
+
+// Stutter forever. No edge satisfies both directions, but a stutter needs neither.
+model stutter {
+    ..separate;
+    fairness = [];
+}
+
+// Flip forever. The two actions do allow a common change.
+model common {
+    ..separate;
+    properties = [State::overlap];
+}
+
+// The action is enabled, but every step taking it is outside.
+model raw {
+    ..separate;
+    fairness = [strongly_fair(State::leave)];
+}
+
+// Even the changing steps between admitted states are barred.
+model blocked {
+    ..separate;
+    step_constraints = [State::idle];
+}
+
+// A fair behavior satisfies the antecedent. After reaching 1 it can
+// stutter even though the step constraint would bar an explicit self edge.
+model finished {
+    ..separate;
+    next = State::settle;
+    fairness = [strongly_fair(State::rise)];
+    step_constraints = [State::changed];
+    properties = [State::progress];
+}
+
+// A fair stuttering behavior exists from the start. At the other
+// reachable state the only fair action exits, so closure must fail.
+model trapped {
+    ..finished;
+    fairness = [weakly_fair(State::exit_late)];
+    properties = [State::wait_forever];
+}
+
+model malformed_guard {
+    ..separate;
+    properties = [State::wrong_target];
+}

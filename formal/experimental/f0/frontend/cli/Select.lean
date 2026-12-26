@@ -584,8 +584,24 @@ def decided (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
         | _ => none
     if let some l := lasso then
       if ← certifyLasso (refuted j.at_ l) j.at_ l then return true
-  if states.isEmpty || states.length > searchable then
-    return ← skipped (noSearch states.length) c.standings
+  if states.isEmpty then return ← skipped (noSearch states.length) c.standings
+  if states.length > searchable then
+    let holding := c.judged.filter (word ·.at_ == "holds")
+    if holding.isEmpty then
+      return ← skipped s!"{noSearch states.length}, no matching property to prove by layers" c.standings
+    let proof := F0.V11.Search.Linear.layeredProofs c states searchable
+    let proofs := holding.filterMap fun j => do
+      let p ← proof j
+      guard (p.arcs.length ≤ arcs)
+      pure (j.at_, p.toJson)
+    if proofs.isEmpty then
+      return ← skipped s!"{noSearch states.length}, no layered proof selected" c.standings
+    let some ms ← sample s states.toArray
+      | return ← skipped "state sample failed before layered replay" c.standings
+    write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))
+    let s := { s with judged := some ⟨c.standings,.holds (proofs.map (·.1))⟩ }
+    certify s ⟨model,none,states⟩ ms
+    return true
   -- The engine has a word on each request whose spec states a fairness, in the order of the source.
   let heard := saidFairly found
   let owing := asked.filter (·.1.standing matches .fair)

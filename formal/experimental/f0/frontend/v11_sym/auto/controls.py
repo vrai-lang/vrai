@@ -92,6 +92,17 @@ def settles(b: Bench) -> None:
              f"{name}: {r['outcome']} {r.get('scope', '-')} {r.get('covers', '-')} {r['kind']} {r['detail']}")
 
 
+def removals(b: Bench) -> None:
+    """Removing a symbolic key needs no list of its values. Omitting the removal still fails."""
+    for model, outcome in (("delivered", "safe"), ("stale", "violation")):
+        request = b.request(model, {"ports": source("ports")}, model)
+        r = attempt(request, b.paths, model)
+        need(r["outcome"] == outcome and (outcome != "safe" or r["scope"] == "full"),
+             f"ports::{model}: {r['outcome']} {r['kind']} {r['detail']}")
+    numbers = json.loads((b.paths["out"] / "delivered/strategy.json").read_text())["numbers"]
+    need([n["listed"] for n in numbers] == [False], f"the port stays symbolic: {numbers}")
+
+
 def buffers(b: Bench) -> None:
     """Replay the two sequence laws and check that a stale counter still fails."""
     for file, model, outcome in (("batch", "recorded", "safe"), ("batch", "forgotten", "violation"), ("tray", "packed", "safe")):
@@ -271,20 +282,21 @@ def needless(b: Bench) -> None:
                 made.append(self)
         return Kept
 
-    def judged(at: str) -> tuple[list[Any], str]:
+    def judged(at: str) -> tuple[list[Any], str, list[str]]:
         receipt = attempt(b.request(at, {"parcel": source("parcel")}, "three"), b.paths, at)
         need((receipt["outcome"], receipt.get("scope")) == ("safe", "full"), f"{at}: a proof ({receipt['detail'][:120]})")
         clauses = json.loads((b.paths["out"] / at / "strategy.json").read_text())["invariants"]
-        return clauses, audits.report(made[-1], "General", "Proof", "result")["verdict"]
+        said = audits.report(made[-1], "General", "Proof", "result")
+        return clauses, said["verdict"], said["reasons"]
 
     with mock.patch.object(propose, "prover", prover):
-        clauses, verdict = judged("needed")
+        clauses, verdict, reasons = judged("needed")
         need([(kind, "while" in what) for kind, what in clauses] == [("bound", False)], f"one plain bound is left: {clauses}")
-        need(verdict == "general", f"the proof is general: {verdict}")
+        need(verdict == "general", f"the proof is general: {verdict} {reasons}")
         # Every candidate goes to the writer at once, and what is not needed stays.
         with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses), \
                 mock.patch.object(Auto, "awake", lambda auto: auto.at(auto.frame)):
-            clauses, verdict = judged("all_kept")
+            clauses, verdict, _ = judged("all_kept")
         need(len(clauses) > 1 and verdict == "enumerated", f"with all {len(clauses)} clauses it is not: {verdict}")
 
 
@@ -611,7 +623,7 @@ def dealt(b: Bench) -> None:
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, growing, ratios,
                                                                   division, floating, broken, forged,
-                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, settles)}
+                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, removals, settles)}
 
 
 def main() -> None:

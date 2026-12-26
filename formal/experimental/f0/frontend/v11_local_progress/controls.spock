@@ -1,0 +1,77 @@
+struct State { x: Int }
+
+impl State {
+    action init() -> State { State { x: 0 } }
+    action finish(self) -> State { require self.x == 0; State { x: 1 } }
+    action escape(self) -> State { State { x: 2 } }
+    action back(self) -> State { require self.x == 1; State { x: 0 } }
+    action next(self) -> State { any { self.finish(), self.escape() } }
+    action reset(self) -> State { any { self.next(), self.back() } }
+    fn inside(self) -> Bool { self.x < 2 }
+    fn changes(self, next: State) -> Bool { self.x != next.x }
+    fn bars_finish(self, next: State) -> Bool { next.x != 1 }
+    fn done(self) -> Bool { self.x == 1 }
+    fn waiting(self) -> Bool { self.x == 0 }
+    fn stable() -> Temporal { always(State::done ==> always(State::done)) }
+    fn response() -> Temporal { leads_to(State::waiting, State::done) }
+    fn immediate() -> Temporal { leads_to(State::done, State::done) }
+    fn premature() -> Temporal { always(State::waiting ==> always(State::done)) }
+    fn quantified() -> Temporal {
+        all i in 0..1 {
+            leads_to(fn(s: State) { s.x == i }, fn(s: State) { s.x == 1 })
+        }
+    }
+    fn state_only() -> Temporal { always(State::inside) }
+}
+
+model progress {
+    init = State::init;
+    next = State::next;
+    constraints = [State::inside];
+    step_constraints = [State::changes];
+    fairness = [weakly_fair(State::finish)];
+    properties = [State::stable, State::response, State::immediate];
+}
+
+// The existing SafeQ reader cannot cover the quantified second
+// property. Success on the first one would leave the request incomplete.
+model partial_request {
+    ..progress;
+    properties = [State::stable, State::quantified];
+}
+
+// A step outside the constraint can break an invariant, even though
+// the identical step is irrelevant to the persistence duty above.
+model boundary {
+    ..progress;
+    properties = [State::state_only];
+}
+
+// Without fairness, a stutter at the trigger is a fair counterexample.
+model stalled {
+    ..progress;
+    fairness = [];
+}
+
+model unstable {
+    ..progress;
+    next = State::reset;
+    properties = [State::stable];
+}
+
+// The consequent of always includes the triggering state itself.
+model early {
+    ..progress;
+    properties = [State::premature];
+}
+
+// Raw finish is enabled at the start, but its pair is forbidden.
+model barred {
+    ..progress;
+    step_constraints = [State::bars_finish];
+}
+
+model outside {
+    ..progress;
+    fairness = [strongly_fair(State::escape)];
+}

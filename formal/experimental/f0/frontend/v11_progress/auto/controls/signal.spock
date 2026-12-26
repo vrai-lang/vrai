@@ -1,0 +1,125 @@
+// Each station must light its signal. A faulty branch may bypass the signal,
+// break a persistent latch, or put the signal outside the admitted system.
+const MAX: Int;
+
+struct Signal {
+    station: 0..=MAX,
+    armed: Bool,
+    lit: Bool,
+}
+
+impl Signal {
+    action start() -> Signal {
+        any station in 0..=MAX {
+            Signal { station, armed: true, lit: false }
+        }
+    }
+
+    action light(self) -> Signal {
+        require !self.lit;
+        Self { ..self, lit: true }
+    }
+
+    action origin() -> Signal {
+        Signal { station: 0, armed: true, lit: false }
+    }
+
+    action advance(self) -> Signal {
+        require self.lit && self.station < MAX;
+        Self { ..self, station: self.station + 1 }
+    }
+
+    action move(self) -> Signal {
+        any { self.light(), self.advance() }
+    }
+
+    action lose(self) -> Signal {
+        any {
+            self.light(),
+            Self { ..self, armed: false },
+        }
+    }
+
+    action delay(self) -> Signal {
+        any {
+            self.light(),
+            Self { ..self, station: (self.station + 1) % (MAX + 1) },
+        }
+    }
+
+    action idle(self) -> Signal {
+        self
+    }
+
+    fn admitted(self) -> Bool {
+        self.station <= MAX
+    }
+
+    fn dark(self) -> Bool {
+        !self.lit
+    }
+
+    fn request(self) -> Bool {
+        self.armed
+    }
+
+    fn stays() -> Temporal {
+        always(Signal::request ==> always(Signal::request))
+    }
+
+    fn shines() -> Temporal {
+        eventually(fn(s: Signal) { s.lit })
+    }
+
+    fn answers() -> Temporal {
+        leads_to(Signal::request, fn(s: Signal) { s.lit })
+    }
+}
+
+model weak {
+    const MAX = 2;
+    init = Signal::start;
+    next = Signal::light;
+    constraints = [Signal::admitted];
+    fairness = [weakly_fair(Signal::light)];
+    properties = [Signal::stays, Signal::shines, Signal::answers];
+    deadlock = false;
+}
+
+model strong {
+    ..weak;
+    fairness = [strongly_fair(Signal::light)];
+}
+
+model many {
+    ..strong;
+    const MAX = 12000;
+    init = Signal::origin;
+    next = Signal::move;
+}
+
+model blocked {
+    ..weak;
+    constraints = [Signal::dark];
+}
+
+model outside {
+    ..weak;
+    next = Signal::idle;
+}
+
+model broken {
+    ..weak;
+    next = Signal::lose;
+}
+
+model deferred {
+    ..weak;
+    next = Signal::delay;
+    fairness = [weakly_fair(Signal::delay)];
+}
+
+model stutter {
+    ..weak;
+    fairness = [strongly_fair(Signal::idle)];
+}

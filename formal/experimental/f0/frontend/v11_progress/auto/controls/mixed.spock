@@ -1,0 +1,60 @@
+// A countdown with unrelated work that can always run.
+const START: Int;
+
+struct Clock {
+    left: 0..=START,
+    light: Bool,
+}
+
+impl Clock {
+    action init() -> Clock {
+        Clock { left: START, light: false }
+    }
+
+    action tick(self) -> Clock {
+        require self.left > 0;
+        Self { ..self, left: self.left - 1 }
+    }
+
+    action blink(self) -> Clock {
+        Self { ..self, light: !self.light }
+    }
+
+    action step(self) -> Clock {
+        any { self.tick(), self.blink() }
+    }
+
+    fn running(self) -> Bool {
+        self.left > 0
+    }
+
+    fn done(self) -> Bool {
+        self.left == 0
+    }
+
+    fn finishes() -> Temporal {
+        eventually(Clock::done) && leads_to(Clock::running, Clock::done)
+    }
+}
+
+model mixed {
+    const START = 6000;
+    init = Clock::init;
+    next = Clock::step;
+    fairness = [weakly_fair(Clock::blink), strongly_fair(Clock::tick)];
+    properties = [Clock::finishes];
+}
+
+// Taking the union infinitely often does not require taking each arm.
+model starvation {
+    ..mixed;
+    const START = 3;
+    fairness = [weakly_fair(Clock::blink), strongly_fair(Clock::step)];
+}
+
+// An enabled obligation outside next leaves the initial state without a fair continuation.
+model missing {
+    ..mixed;
+    const START = 3;
+    next = Clock::blink;
+}

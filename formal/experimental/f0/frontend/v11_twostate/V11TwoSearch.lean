@@ -1,3 +1,4 @@
+import V11TwoFamily
 import V11TwoCert
 import V11TemporalSearch
 
@@ -113,8 +114,8 @@ def unreadWhy (g : Surface.Graph) (m : String) : List (Occurrence × String) :=
 
 /-- `search replay <graph> <model> <lassos>`: is each lasso one that breaks its property? The file is a list of objects
 with a `key` and a `lasso`. It is for comparing with the engine, and prints `replayed`, the key and the answer. -/
-def replayTwo (graph model file : String) : IO UInt32 := do
-  let c ← match readTwo (← graphFile graph) model with
+def replayTwo (read : Surface.Graph → String → Except Refusal TwoContext) (graph model file : String) : IO UInt32 := do
+  let c ← match read (← graphFile graph) model with
     | .ok c => pure c
     | .error e => IO.println s!"refused\t{describe e}"; return 1
   let j ← IO.ofExcept (Json.parse (← IO.FS.readFile file))
@@ -129,18 +130,20 @@ def replayTwo (graph model file : String) : IO UInt32 := do
 
 /-- `search <graph> <model> <limit> <certificate> [nostutter]`, as `mainT`. It prints a line `paired` for each property
 that is judged here, and one for what it finds of it. -/
-def mainTwo (args : List String) : IO UInt32 := do
-  if let ["replay", graph, model, file] := args then return ← replayTwo graph model file
+def searchTwo (family : Bool) (args : List String) : IO UInt32 := do
+  let read := if family then readFamilyTwo else readTwo
+  if let ["replay", graph, model, file] := args then return ← replayTwo read graph model file
   let (args, stutters) := match args with
     | [a, b, c, d, "nostutter"] => ([a, b, c, d], false)
     | _ => (args, true)
   let [graph, model, limit, out] := args | throw (.userError "usage: graph model limit certificate [nostutter]")
   let g ← graphFile graph
-  let c ← match readTwo g model with
+  let c ← match read g model with
     | .ok c => pure c
     | .error e => IO.println s!"refused\t{describe e}"; return 1
   for (k, s) in c.temporal.standings do IO.println s!"property\t{occurrenceKey k}\t{askedText s}"
-  for (k, why) in unreadWhy g model do IO.println s!"unread\t{occurrenceKey k}\t{why}"
+  unless family do
+    for (k, why) in unreadWhy g model do IO.println s!"unread\t{occurrenceKey k}\t{why}"
   for j in c.judged do IO.println s!"paired\t{occurrenceKey j.at_}\t{j.atoms.length}"
   if c.judged.isEmpty then return 0
   let states ← match exploreR c.temporal.refined limit.toNat! with
@@ -175,5 +178,7 @@ def mainTwo (args : List String) : IO UInt32 := do
     ("states", .arr (states.map V.toJson).toArray), ("paths", .arr paths.toArray),
     ("properties", .mkObj entries)]).compress ++ "\n")
   return code
+
+def mainTwo := searchTwo false
 
 end F0.V11.Search

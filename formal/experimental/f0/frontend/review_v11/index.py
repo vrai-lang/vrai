@@ -35,9 +35,11 @@ ROWS = {
                                  ["v11/controls/refine"], "A request whose spec states a fairness stays pending."),
     "TemporalStatementV11.Claim": ("temporal", "p1_temporal.json", ["whole", "lasso"], ["v11/controls/temporal"],
                                    "A property without a proof stays open, and so does the fairness."),
-    "PastStatementV11.Claim": ("past", "p1_past.json", ["whole", "slots", "miss"], ["v11_past/controls.py"],
-                               "Every result is finite: a proof lists the states of the model. Only without a fairness, a constraint "
-                               "and a symmetry."),
+    "PastStatementV11.Claim": ("past", "p1_past.json", ["whole", "slots", "miss", "symbolic"],
+                               ["v11_past/controls.py", "cli/exercises/history_induction.py"],
+                               "No fairness, constraint or symmetry. History induction requires a full proof of every "
+                               "property, all about the past, with no step obligations or refinement requests. "
+                               "Deadlines, mixed claims and refutations require finite replay."),
     "BranchStatementV11.Claim": ("branch", "p1_branch.json", ["whole", "slots"], ["v11_branch/controls.py"],
                                  "Every result is finite, and so is one that a property fails: it lists the states of the "
                                  "model. Only without a fairness, a constraint and a symmetry. No "

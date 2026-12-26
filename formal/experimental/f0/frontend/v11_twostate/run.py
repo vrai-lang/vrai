@@ -1,6 +1,6 @@
 """Prove hour_clock::live, its two temporal properties, and run the controls.
 
-    python3 -B run.py BUILD OUT LEAN DUMP [sweep]
+    python3 -B run.py BUILD OUT LEAN DUMP [sweep|family-sweep]
 
 BUILD holds the library that ../v11_sym/build.py makes, and OUT must not exist yet. The run
 
@@ -13,7 +13,8 @@ BUILD holds the library that ../v11_sym/build.py makes, and OUT must not exist y
 
 With `sweep` it does something else: it reads every model of spock/specs and spock/examples that has properties, by one
 rule and with no list of models, and has the kernel check each lasso and proof that the search proposes. It writes
-sweep.tsv. It is a report and no check of the lane.
+sweep.tsv. With `family-sweep` it runs the same checks under the expanded fairness of V11Behavior.
+Both are reports, with a row for each open question or checked result.
 
 Nothing here is a claim of the CLI, which does not know this directory.
 """
@@ -40,7 +41,8 @@ prove = runpy.run_path(str(FRONTEND / "v11_sym/prove.py"))
 ROOT, PINS = prove["ROOT"], prove["PINS"]
 STATEMENTS = FRONTEND / "statement_v11"
 # In the order of their imports, with the namespace of their theorems. The library has the rest.
-MODULES = {"V11Two": (HERE, "F0.V11"), "V11TwoCert": (HERE, "F0.V11"),
+MODULES = {"V11Two": (HERE, "F0.V11"), "V11TwoFamily": (HERE, "F0.V11"),
+           "V11TwoCert": (HERE, "F0.V11"),
            "TwoStatementV11": (STATEMENTS, "TwoStatementV11"), "V11TwoQuote": (HERE, ""), "V11TwoSearch": (HERE, "")}
 CLOCK = "spock/specs/hour_clock.spock"
 STEPS = "formal/experimental/f0/frontend/v11_twostate/controls/steps.spock"
@@ -55,6 +57,7 @@ GRAPHS: dict[str, tuple[str, list[tuple[str, str]]]] = {
     "double": (CLOCK, [(NEXT, "State { hr: (self.hr + 1) % 12 + 1 }\n")]),
     "unfair": (CLOCK, [("    fairness = [weakly_fair(State::next)];\n", "")]),
     "steps": (STEPS, []),
+    "families": (str((HERE / "controls/families.spock").relative_to(ROOT)), []),
 }
 # What the search says of each: the graph, the model, the certificate file, and whether it leaves the stutters out. A
 # lasso is given by the number of its states and how it goes on.
@@ -73,10 +76,17 @@ MODELS = {
     ("steps", "running", "steps_running", False):
         "3.0 holds, 3.1 holds, 3.2 refuted, 3.3 holds, 3.4 holds, 3.5 holds, 3.6 holds, 3.7 holds, 3.8 holds",
 }
+FAMILY_MODELS = {
+    ("families", "recurrent", "recurrent", False): "3.0 holds, 3.1 holds",
+    ("families", "intermittent", "intermittent", False): "3.0 refuted, 3.1 holds",
+    ("families", "missing", "missing", False): "3.0 refuted, 3.1 refuted",
+}
 # The modules with theorems about models, each compiled beside the graphs and the certificates.
 PROVED = {"V11TwoTargets": "F0.V11.TwoTargets", "V11TwoControls": "F0.V11.TwoControls"}
 # What a theorem must go through.
-NEEDS = {"F0.V11.TwoTargets.live_holds": ["F0.V11.readTwo", "F0.V11.provesTwo", "F0.V11.holdsTwo"],
+NEEDS = {"F0.V11.FamilyControls.recurrent": ["F0.V11.readFamilyTwo", "F0.V11.provesTwo_sound"],
+         "F0.V11.FamilyControls.intermittent": ["F0.V11.readFamilyTwo", "F0.V11.brokenTwo_sound"],
+         "F0.V11.TwoTargets.live_holds": ["F0.V11.readTwo", "F0.V11.provesTwo", "F0.V11.holdsTwo"],
          "F0.V11.TwoTargets.live_claim": ["F0.V11.readTwo", "F0.V11.pairing", "TwoStatementV11.describes"],
          "F0.V11.TwoControls.skip_times_fails": ["F0.V11.readTwo", "F0.V11.brokenTwo"],
          "F0.V11.TwoControls.stutterless_proof_refused": ["F0.V11.provesTwo"]}
@@ -91,7 +101,9 @@ Row = tuple[str, str, str]
 class Lane:
     """The paths of one run, and the modules that every part of it shares."""
 
-    def __init__(self, args: list[str]) -> None:
+    def __init__(self, args: list[str], *, families: bool = False) -> None:
+        self.families = families
+        self.cases = FAMILY_MODELS if families else MODELS
         self.build, self.out, self.lean, self.dump = (Path(x).resolve() for x in args)
         self.lib = self.out / "lib"
         self.lib.mkdir(parents=True)
@@ -116,7 +128,8 @@ class Lane:
             if code:
                 raise SystemExit(f"{name} does not compile\n{out}")
             print(f"built\t{name}\t{time.monotonic() - started:.1f} s", flush=True)
-        (self.lib / "Run.lean").write_text("import V11TwoSearch\ndef main := F0.V11.Search.mainTwo\n")
+        search = "searchTwo true" if self.families else "mainTwo"
+        (self.lib / "Run.lean").write_text(f"import V11TwoSearch\ndef main := F0.V11.Search.{search}\n")
 
     def export(self, d: Path, entry: str, out: str, edits: list[tuple[str, str]]) -> None:
         """The graph of a source, held to its pin if it is one of the corpus, or of the source with these changes."""
@@ -181,7 +194,8 @@ def as_wanted(said: dict[str, str], want: str) -> bool:
 def models(lane: Lane, d: Path) -> list[Row]:
     """The graphs and the certificates, in this directory."""
     d.mkdir()
-    for name, (entry, edits) in GRAPHS.items():
+    for name in sorted({case[0] for case in lane.cases}):
+        entry, edits = GRAPHS[name]
         lane.export(d, entry, f"{name}.json", edits)
 
     def one(job: tuple[tuple[str, str, str, bool], str]) -> Row:
@@ -194,7 +208,7 @@ def models(lane: Lane, d: Path) -> list[Row]:
         return f"search: {cert}", "ok" if ok else "FAILED", observed
 
     with ThreadPoolExecutor(limited(4)) as pool:
-        return list(pool.map(one, MODELS.items()))
+        return list(pool.map(one, lane.cases.items()))
 
 
 def proofs(lane: Lane, d: Path, module: str, space: str) -> list[Row]:
@@ -257,6 +271,38 @@ set_option maxRecDepth 65536
 """
 
 
+def family_proof(source: str, at: str, proof: str, count: int) -> str:
+    """Bound the memory of one reduction by checking one conjunct at a time in the same module.
+    The count controls where to split. The kernel checks the remaining suffix too.
+    """
+    lines = [
+        f"def place : Occurrence := {at}",
+        "theorem found : (c.at_ place).isSome = true := kernel_rfl%",
+        "def question : JudgedTwo := (c.at_ place).get found",
+        f"def ps : List Proof := {proof}",
+        "theorem answers : all.every (c.answered question) = true := kernel_rfl%",
+        "theorem closed : closes c.temporal all (waysFirst ps) = true := kernel_rfl%",
+    ]
+    for i in range(count):
+        lines.append(f"theorem part{i} : c.parts question ((question.form.conjuncts.drop {i}).take 1) "
+                     f"((ps.drop {i}).take 1) = true := kernel_rfl%")
+    lines.append(f"theorem remainder : c.parts question (question.form.conjuncts.drop {count}) "
+                 f"(ps.drop {count}) = true := kernel_rfl%")
+    # Give the lists and offsets explicitly. Inferring them can force the elaborator
+    # to normalize the entire concrete certificate before the kernel sees the proof.
+    step = "@TwoContext.parts_step c question question.form.conjuncts ps"
+    assembled = "".join(f"{step} {i} part{i} (" for i in range(count)) + "remainder" + ")" * count
+    lines += [
+        "theorem parts : c.parts question question.form.conjuncts ps = true :=",
+        f"  @TwoContext.parts_zero c question question.form.conjuncts ps ({assembled})",
+        "theorem checked : provesTwo c place all ps = true :=",
+        "  @provesTwo_of_parts c place all ps question kernel_rfl% answers closed parts",
+        f"theorem result : FamilyTwoHolds {source} place :=",
+        "  ⟨c, bound, provesTwo_sound (reached_mem starts body) checked⟩",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:
     """One model of the corpus, by the same steps for each: read, search, and let the kernel check."""
     d = top / re.sub(r"\W", "_", f"{entry}_{model}")
@@ -286,17 +332,31 @@ def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:
             rows.append([name, k, f"open: the search says {found}"])
             continue
         at = "⟨" + k.replace(".", ", ") + "⟩"
-        head = SWEEP_HEADER + f'def c : TwoContext := two% "g.json" "{model}"\n'
-        head += f'theorem bound : BoundTwo (inputGraph% "g.json") "{model}" c.base.scope c := ⟨kernel_rfl%, rfl⟩\n'
+        source = f'(inputGraph% "g.json") "{model}"'
+        proof = f'proofs% "c.cert.json" "{k}"'
+        lasso = f'lasso% "c.cert.json" "{k}"'
+        reader = "familyTwo" if lane.families else "two"
+        head = SWEEP_HEADER + f'def c : TwoContext := {reader}% "g.json" "{model}"\n'
+        if lane.families:
+            head += f'theorem bound : readFamilyTwo {source} = .ok c := kernel_rfl%\n'
+        else:
+            head += f'theorem bound : BoundTwo {source} c.base.scope c := ⟨kernel_rfl%, rfl⟩\n'
         if word == "refuted":
-            body = (f'theorem result : ViolationTwo (inputGraph% "g.json") "{model}" c.base.scope {at} '
-                    f'(lasso% "c.cert.json" "{k}") := violationTwo bound kernel_rfl%\n')
+            if lane.families:
+                body = (f'theorem result : FamilyTwoRefuted {source} {at} ({lasso}) := '
+                        '⟨c, bound, brokenTwo_sound kernel_rfl%⟩\n')
+            else:
+                body = f'theorem result : ViolationTwo {source} c.base.scope {at} ({lasso}) := violationTwo bound kernel_rfl%\n'
         else:
             body = ('def all : Tree := tree% "c.cert.json"\n'
                     'theorem starts : c.base.starts.all all.has = true := kernel_rfl%\n'
-                    'theorem body : clean c.base all all = true := kernel_rfl%\n'
-                    f'theorem result : ∃ j ∈ c.judged, j.at_ = {at} ∧ c.Holds j :=\n'
-                    f'  provesTwo_sound (ps := proofs% "c.cert.json" "{k}") (reached_mem starts body) kernel_rfl%\n')
+                    'theorem body : clean c.base all all = true := kernel_rfl%\n')
+            if lane.families:
+                count = len(json.loads((d / "c.cert.json").read_text())["properties"][k]["proofs"])
+                body += family_proof(source, at, proof, count)
+            else:
+                body += (f'theorem result : ∃ j ∈ c.judged, j.at_ = {at} ∧ c.Holds j :=\n'
+                         f'  provesTwo_sound (ps := {proof}) (reached_mem starts body) kernel_rfl%\n')
         module = "Check" + k.replace(".", "_")
         try:
             code, out = lane.compile(d, module, head + body + "end F0.V11.Sweep\n", seconds=240)
@@ -306,7 +366,8 @@ def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:
         if code:
             rows.append([name, k, f"open: the kernel check does not pass, the search says {found}: {out[:300]}"])
             continue
-        audit = lane.audit(d, f"{module}Audit", [module], {"F0.V11.Sweep.result": []})[0]
+        needs = ["F0.V11.readFamilyTwo", "F0.V11.provesTwo_sound" if word == "holds" else "F0.V11.brokenTwo_sound"]
+        audit = lane.audit(d, f"{module}Audit", [module], {"F0.V11.Sweep.result": needs if lane.families else []})[0]
         rows.append([name, k, (f"{found}, checked" if audit[1] == "ok" else f"FAILED audit of {found}")])
     return [[*r[:2], r[2].replace("\n", " ")] for r in rows]
 
@@ -348,9 +409,9 @@ def report(lane: Lane, rows: list[Row]) -> None:
 
 
 def main() -> None:
-    lane = Lane(sys.argv[1:5])
+    lane = Lane(sys.argv[1:5], families=sys.argv[5:] == ["family-sweep"])
     lane.library()
-    if sys.argv[5:] == ["sweep"]:
+    if lane.families or sys.argv[5:] == ["sweep"]:
         sweep(lane)
         return
     d = lane.out / "models"

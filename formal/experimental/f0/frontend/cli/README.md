@@ -512,7 +512,12 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   `p ⇒ eventually(q)`. The kernel checks the starts at every state, including triggers that arise only
   later, and checks the original fairness and fair continuation obligations. The smaller product must
   fit the same limit. The `temporal_suffixes` group of `just exercise-some` exercises this path.
-* No proof is searched for with more than 512 states, and none with more than 1,250 arcs goes to the kernel. If there is
+* For a larger closure whose only cycles are stutters, the experimental linear-time search can use a smaller
+  graph. It groups states by the longest remaining path of changes and the values of the property's atoms.
+  It keeps the marked transitions of every member. A proof uses the same node numbers for members of a group,
+  but the kernel still checks each concrete start, successor, fairness mark and path to a fair loop. A cycle
+  found only in the smaller graph cannot refute a property. See `just exercise-some` group `temporal_quotient`.
+* The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
 
@@ -555,9 +560,9 @@ With consent a projected proof can still stand if the history proof fails.
 The writer takes only the requested source graph. Lean rechecks safety and each history invariant at starts,
 on stutters and on raw transitions. The receipt identifies `PastStatementV11.Claim` and proposed invariants.
 Spock's bounded search still explores concrete states. Only the Lean proof dispenses with the state list.
-`just exercise-some` group `history_induction` checks the driver. The [proof form audit](../v11_sym/SymGeneral.lean)
-does not classify these certificates and the corpus comparison still requires finite evidence for past properties
-([#837](https://github.com/vrai-lang/vrai/issues/837)).
+`just exercise-some` group `history_induction` checks the driver and the corpus runner on the same receipt.
+The [proof form audit](../v11_sym/SymGeneral.lean) still leaves these certificates unclassified, so they
+earn no automatic coverage credit ([#837](https://github.com/vrai-lang/vrai/issues/837)).
 
 The result is the proof by induction only if it says more than the finite one: `verified-full` before
 `verified-full-constrained` before `verified-projected`, and of two with the same word the one that omits strictly less.

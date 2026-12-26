@@ -576,11 +576,21 @@ JUDGED_CLAIM = """theorem verified : TemporalStatementV11.Claim subject model sc
 WAYS = """waytable "temporal.json" {key}
 noncomputable def goes : V → Bool := judging.goesOn ways_
 """
+# The starts can fill the closure. Give each half a separate kernel declaration
+# so reduction of the first half need not stay in memory for the second.
 PRODUCT = """nodetable {i} "temporal.json" {key}
 def asked{i} : JudgedT := askedOf% {i}
 noncomputable def passes{i} : V → Bool := judging.passes asked{i} nodes{i}_ empty{i}_ suffix{i}_
 theorem placed{i} : judging.at_ (holdingAt% {i}) = some asked{i} := kernel_rfl%
-theorem begins{i} : judging.startsFor asked{i} nodes{i}_ suffix{i}_ = true := kernel_rfl%
+theorem begins{i} : judging.startsFor asked{i} nodes{i}_ suffix{i}_ = true := by
+  first
+  | rewrite [show suffix{i}_ = true from rfl]
+    exact kernel_rfl%
+  | change (judging.product asked{i}).begins nodes{i}_ asked{i}.form.plain = true
+    rewrite [Product.begins, ← List.take_append_drop (judging.base.starts.length / 2)
+      (judging.product asked{i}).context.base.starts, List.all_append, Bool.and_eq_true]
+    constructor
+    all_goals as_aux_lemma => exact kernel_rfl%
 """
 JUDGED = """theorem judged{i} : ∃ j ∈ judging.judged, j.at_ = holdingAt% {i} ∧ judging.Holds j :=
   judged_each suffix{i}_ placed{i} {reached} w_ j{i}_ begins{i}
@@ -776,26 +786,44 @@ theorem fork{i} : {says.format(table, i)} = true := kernel_rfl%
 """ for i, key in enumerate(plan["forks"])}
 
 
+class StateCheck(NamedTuple):
+    declarations: str
+    each: str
+    middle: str
+    predicate: str
+
+    def leaf(self, at: str) -> str:
+        return f'eachslice {self.each} {self.middle} {self.predicate} "{at}"\n'
+
+
+def state_checks(plan: dict) -> dict[str, StateCheck]:
+    if plan["behavior"] or not plan["holding"]:
+        return {}
+    keys = [json.dumps(key) for key in plan["holding"]]
+    return {"Ways": StateCheck(WAYS.format(key=keys[0]), "w", "x", "goes")} | {
+        f"Product{i}": StateCheck(PRODUCT.format(i=i, key=key), f"j{i}", f"k{i}", f"passes{i}")
+        for i, key in enumerate(keys)}
+
+
 def statewise(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
     """The checks of each state for the properties that hold, along the slices or the subtrees, joined to the whole table."""
-    def along(h: str, r: str, good: str) -> str:
+    def along(check: StateCheck) -> str:
         """`h_` for the table and `r_` for a state between two parts of it, from `good` at every state."""
+        declarations, h, r, good = check
         if sliced:
-            parts = "".join(f'eachslice {h} {r} {good} "{at}"\n' for at in turns(depth))
+            # With several slices the declarations and leaves come from imported modules.
+            parts = "" if depth else declarations + check.leaf("")
         else:
-            parts = "".join(f"theorem {h}_{at} : EachState {good} t{at} := (kernel_rfl% : t{at}.every {good} = true)\n"
-                            for at in turns(depth))
+            parts = declarations + "".join(
+                f"theorem {h}_{at} : EachState {good} t{at} := (kernel_rfl% : t{at}.every {good} = true)\n"
+                for at in turns(depth))
         table = "t_" if sliced else "t"
         return parts + "".join(
             f"theorem {h}_{at} : EachState {good} {table}{at} := EachState.node {h}_{at}0 "
             + (f"{r}_{at}" if sliced else f"(kernel_rfl% : {good} v{at} = true)") + f" {h}_{at}1\n"
             for d in reversed(range(depth)) for at in turns(d))
 
-    if not plan["holding"]:
-        return {}
-    keys = [json.dumps(key) for key in plan["holding"]]
-    return {"Ways": WAYS.format(key=keys[0]) + along("w", "x", "goes")} | {
-        f"Product{i}": PRODUCT.format(i=i, key=key) + along(f"j{i}", f"k{i}", f"passes{i}") for i, key in enumerate(keys)}
+    return {name: along(check) for name, check in state_checks(plan).items()}
 
 
 def joined(plan: dict, reached: str) -> str:
@@ -996,7 +1024,18 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")
         for at in paths[a:b]:
             modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n' + steady(at))
-    modules |= {name: ({"Subject"}, body) for name, body in judges.items()}
+    # Keep each temporal check on the same slices as the closure. Joining the leaves
+    # still requires every slice, including the state between each pair of subtrees.
+    separate = state_checks(plan)
+    for name, body in judges.items():
+        if name in separate:
+            check = separate[name]
+            modules[name + "Data"] = ({"Subject"}, check.declarations)
+            checks = {f"{name}At{at}": ({name + "Data"}, check.leaf(at)) for at in paths}
+            modules.update(checks)
+            modules[name] = (set(checks), body)
+        else:
+            modules[name] = ({"Subject"}, body)
     modules["Verify"] = ({"Bound", *judges} | {f"Part{at}" for at in paths}, proof)
     return modules
 
@@ -1083,10 +1122,16 @@ def symbolic(plan: dict, cert: dict, rank: dict | None = None) -> dict[str, tupl
     """A proof that lists no state: the source around its starts, then the pieces of the two checks, of two
     more if the claim covers step properties, and of five for each request if it covers `refines`. `cert`
     says where to cut. The joins hold only if the pieces cover everything."""
-    mapping = plan["maps"] and not plan["past"]
-    stepping, count = "edges" in cert, len(cert["mapParts"]) if mapping else 0
+    count = len(cert["mapParts"]) if plan["maps"] and not plan["past"] else 0
     named = ", ".join(f"refined{i}" for i in range(count))
     asking = f"theorem requests : AroundR subject model .finite requested [{named}] := aroundR kernel_rfl%\n"
+    return symbolic_parts(plan, cert, rank, asking)
+
+
+def symbolic_parts(plan: dict, cert: dict, rank: dict | None, asking: str) -> dict[str, tuple[set[str], str]]:
+    """Generate the proof pieces. The surrounding proof binds the requests to its source reading."""
+    mapping = plan["maps"] and not plan["past"]
+    stepping, count = "edges" in cert, len(cert["mapParts"]) if mapping else 0
     modules = {"Subject": (set(), ""), "Bound": ({"Subject"}, """theorem around : AroundC subject model context place :=
   aroundC asked kernel_rfl% fun _ => kernel_rfl%
 theorem same_scope : context.base.scope = scope := kernel_rfl%

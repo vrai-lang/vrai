@@ -1,4 +1,4 @@
-import ProgressSym
+import ProgressGuard
 import ProgressBind
 
 /-!
@@ -73,7 +73,7 @@ private def part {α} (path model : String) (n : Nat) (go : JudgedT → Option �
   | none => throwError "the property has no such part"
 
 private def dutyExpr (d : Duty) : Lean.Expr :=
-  mkApp4 (mkConst ``Duty.mk) (toExpr d.every) (toExpr d.given) (toExpr d.goal) (toExpr d.later)
+  mkApp5 (mkConst ``Duty.mk) (toExpr d.every) (toExpr d.given) (toExpr d.goal) (toExpr d.later) (toExpr d.persistent)
 
 elab "property% " path:str model:str n:num : term => do
   return toExpr (← part path.getString model.getString n.getNat some)

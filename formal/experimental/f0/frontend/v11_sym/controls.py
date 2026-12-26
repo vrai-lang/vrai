@@ -120,8 +120,23 @@ MORE = "[⟨1, [(-1, 0), (1, 1)]⟩]"
 SLICE = "(.op .slice [.list [.var 1, int 8, .var 0], .var 0, int 3])"
 AT_ONE = "[⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩]"
 
+REMOVE = "(.op .diff [.list [int 1, int 2], .op .toSet [.list [.var 0]]])"
+REMOVE_PAIR = ("(.op .diff [.list [.con 0 [int 1, bool true], .con 0 [int 1, bool false]], "
+               ".op .toSet [.list [.con 0 [.var 0, bool true]]]])")
+
 # Label, check, value.
 CHECKS = [
+    ("a singleton needs no order", "yields [] (.op .toSet [.list [.var 0]]) (.list [.cell 0])", True),
+    ("remove a symbolic integer", f"yields {AT_ONE} {REMOVE} (.list [val 2])", True),
+    ("do not keep the removed integer", f"yields {AT_ONE} {REMOVE} (.list [val 1, val 2])", False),
+    ("a missing integer leaves the set unchanged", f"yields [⟨3, [(-1, 0)]⟩] {REMOVE} (.list [val 1, val 2])", True),
+    ("an unknown integer cannot be assumed absent", f"yields [] {REMOVE} (.list [val 1, val 2])", False),
+    ("remove the matching record only", f"yields {AT_ONE} {REMOVE_PAIR} (.list [.con 0 [val 1, .val (.bool false)]])", True),
+    ("removing a symbolic key preserves the membership bit of the other key",
+     "turns ⟨[.int, bools], " + AT_ONE + "⟩ .diff "
+     "[.pick [.cell 1, .cell 1] (items [1, 2]), .list [.cell 0]] (.pick [.cell 1] (items [2]))", True),
+    ("an empty set still evaluates the removed element",
+     "faults [] (.op .diff [.list [], .op .toSet [.list [.var 0, half (int 1) 0]]])", True),
     ("slice from the minimum of a comprehension",
      "yields [⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩, ⟨2, [(-1, 1)]⟩] "
      "(.op .slice [.list [int 7, int 8, int 9], .op .min [.op .toSet [.collect (.list [.var 1, .var 0]) (.list [.var 0])]], int 2]) "
