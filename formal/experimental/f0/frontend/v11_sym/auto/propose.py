@@ -53,6 +53,7 @@ rank = runpy.run_path(str(SYM.parent / "v11_rank/rank.py"))
 REPOSITORY = str(prove["ROOT"]) + os.sep
 ORIGINS = {"source": "predicate of the source", "guard": "init rule", "bound": "bounds rule", "law": "law of the sample",
            "pair": "pair of the sample", "cti": "search"}
+EAGER = ("source", "guard", "pair", "bound", "law")  # which candidate is used first if several exclude the same state
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
 FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "numbers", "cases", "pinned", "sample", "sample_all",
@@ -149,6 +150,7 @@ class Auto(Synth):
         self.clauses: list[Clause] = []
         self.conjectures: dict[str, Any] = {}  # by text: where it is from
         self.looser: dict[str, tuple[Bound, ...]] = {}  # by text of a bound: what takes its place
+        self.idle: set[str] = set()  # conjectures that no failure has asked for yet
         self.frame, self.stopped, self.met, self.looked = 1, False, [], 0
 
     # What the request says
@@ -301,10 +303,39 @@ class Auto(Synth):
         kept = self.true_of([text for text, _, _ in offered], self.sample.states)
         for text, _, source in offered:
             if text in kept:
-                self.conjectures[text] = source
-                self.clauses.append(Clause(Cube(()), text, ALWAYS, self.round, []))
+                self.suggest(text, source)
         self.log.say("conjectures", offered=len(offered), kept=len(self.conjectures))
         self.exclude()
+
+    def suggest(self, text: str, source: Any, cube: Cube | None = None) -> None:
+        """One more conjecture. It waits until a failure asks for it, because each clause of a certificate costs the writer time
+        in every branch, and one that a proof does not need may have cells of its own."""
+        self.conjectures[text] = source
+        self.idle.add(text)
+        self.clauses.append(Clause(cube or Cube(()), text, ALWAYS, self.round, self.language.instances(cube) if cube else []))
+
+    def awake(self) -> list[Clause]:
+        """The clauses that the writer gets. The questions of the search are about single steps, and they assume the others too: a
+        clause that needs one of those has a counterexample without it, which asks for it."""
+        return [c for c in self.at(self.frame) if c.text not in self.idle]
+
+    def wake(self, state: Any) -> bool:
+        """Use a conjecture that is false of this state, if there is one. Without a state, use all of the next kind."""
+        texts = [c.text for c in self.clauses if c.dead is None and c.text in self.idle]
+        texts.sort(key=lambda t: EAGER.index(self.conjectures[t][0]))
+        if state is not None:
+            true = self.true_of(texts, [state])
+            texts = [t for t in texts if t not in true][:1]
+        else:
+            texts = [t for t in texts if self.conjectures[t][0] == self.conjectures[texts[0]][0]]
+        self.idle -= set(texts)
+        if texts:
+            self.log.say("used", clauses=texts, idle=len(self.idle))
+        return bool(texts)
+
+    def block(self, state: Any, level: int, depth: int = 0) -> int | None:
+        """A conjecture is in every frame, so one that is false of the state shows that no run gets there."""
+        return None if self.wake(state) else super().block(state, level, depth)
 
     def bounded(self, looks: list[tuple[Any, ...]]) -> list[Bound]:
         p = self.policy
@@ -327,8 +358,8 @@ class Auto(Synth):
             for i, b in enumerate(row):
                 text = f"bound {b.label}"
                 if text in kept and text not in self.conjectures:
-                    self.conjectures[text], self.looser[text] = ["bound", b.label], row[i + 1:]
-                    self.clauses.append(Clause(Cube(()), text, ALWAYS, self.round, []))
+                    self.suggest(text, ["bound", b.label])
+                    self.looser[text] = row[i + 1:]
                     new.append(text)
                     break
         return new
@@ -340,8 +371,7 @@ class Auto(Synth):
                  exclusions(self.language, self.sample, self.policy.pairs, self.policy.exclusions)]
         new = [(text, cube) for text, cube in found if text not in self.conjectures and all(c.text != text for c in self.clauses)]
         for text, cube in new:
-            self.conjectures[text] = ["pair", self.shape_of(cube)]
-            self.clauses.append(Clause(cube, text, ALWAYS, self.round, self.language.instances(cube)))
+            self.suggest(text, ["pair", self.shape_of(cube)], cube)
         self.log.say("exclusions", found=len(found), new=len(new))
 
     def true_of(self, texts: list[str], states: list[Any]) -> set[str]:
@@ -385,13 +415,18 @@ class Auto(Synth):
         return found
 
     def settle(self, found: Failure, clauses: list[Clause]) -> None:
-        """A conjecture that a step loses is dropped, with every other that is false of the same successor. Without a successor
-        each bound is loosened, because they are the boldest. Anything else has to be strengthened."""
-        self.shed = False
+        """First a conjecture is used that is false of the source state. If there is none, the source has all of them. Then one that
+        the step loses is dropped, with every other that is false of the same successor, because no more of them would keep it.
+        Without a successor each bound is loosened, because they are the boldest. Anything else has to be strengthened."""
+        self.shed = self.idle != set() and found.kind != "start" and self.wake(found.state)
+        if self.shed:
+            self.rounds += 1
+            return
         lost = found.breaks if found.breaks is not None else found.lost
         at = None if lost is None else lost - len(self.language.invariants)
         mine = clauses[at] if at is not None and at >= 0 else None
-        texts = [c.text for c in clauses if c.text in self.conjectures]
+        whole = [c for c in self.clauses if c.dead is None and c.text in self.conjectures]
+        texts = [c.text for c in whole]
         if lost is not None and (mine is None or mine.text not in self.conjectures):
             return super().settle(found, clauses)
         # The writer makes a fact of an equation or a bound, and does not say whose fact was lost.
@@ -403,7 +438,7 @@ class Auto(Synth):
                      and not self.conjectures[t][1].startswith("equation")}
         if not false:
             return super().settle(found, clauses)
-        for c in clauses:
+        for c in whole:
             if c.text in false:
                 c.dead = "lost"
         self.shed = True
@@ -422,7 +457,7 @@ class Auto(Synth):
         """Clauses with which the writer makes a certificate with these options."""
         while True:
             self.turn()
-            clauses = self.at(self.frame)
+            clauses = self.awake()
             found = self.ask_writer(clauses, name, more)
             if found is None:
                 return clauses
@@ -494,7 +529,7 @@ class Auto(Synth):
         alone = [x for x in parts if x.startswith("edges=") or all(k != "step_properties" for k, _ in self.omitted)]
         for more in ([parts] if len(parts) == 2 else []) + [[x] for x in alone]:
             for way in range(self.way, len(self.ways)):
-                before, at = [(c, c.dead) for c in self.clauses], self.way
+                before, idle, at = [(c, c.dead) for c in self.clauses], set(self.idle), self.way
                 self.use(way)
                 # The numbers of an image are listed only in the last way.
                 image = [f"images={self.ways[way]['cap'] if way == len(self.ways) - 1 else 1}"] if any("maps=" in x for x in more) else []
@@ -507,13 +542,13 @@ class Auto(Synth):
                     self.use(at)
                     self.trail.append(["cover", [x.split("=")[0] for x in more], way, e.kind])
                     self.log.say("uncovered", parts=more, way=way, kind=e.kind, detail=e.detail)
-                    self.clauses, self.stopped = [c for c, _ in before], False
+                    self.clauses, self.idle, self.stopped = [c for c, _ in before], idle, False
                     for c, dead in before:
                         c.dead = dead
                 else:
                     self.trail.append(["cover", [x.split("=")[0] for x in more], way, "closed"])
                     return clauses, more + image
-        return self.at(self.frame), []
+        return self.awake(), []
 
     def use(self, way: int) -> None:
         self.way, self.options = way, words(self.ways[way])
@@ -625,7 +660,7 @@ class Auto(Synth):
             raise never[min(never)]
         self.until = self.policy.discovery
         # From here on there is a certificate. What follows can only make it say more or cost less.
-        clauses, more, ranks = self.at(self.frame), [], []
+        clauses, more, ranks = self.awake(), [], []
         try:
             clauses, more = self.cover()
             ranks = self.ranks(clauses)

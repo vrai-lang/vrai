@@ -15,6 +15,7 @@ import tempfile
 from time import perf_counter_ns
 
 import check
+from smoke import PROFILE
 
 # Every check of a claim here is an assertion, also for a caller that loads this as a module.
 if not __debug__:
@@ -50,10 +51,15 @@ EXIT = {"verified-full": 0, "verified-full-constrained": 0, "verified-projected"
         "refuted": 1, "unverified": 15, "assumptions-checked": 0, "assumptions-refuted": 1}
 
 
+# A run stops by default at 10 minutes or 8 GB, which is for a user's own machine. On a hosted runner each has the whole
+# machine, and a little less time than `invoke` waits.
+HOSTED = ("--experimental-source-seconds", "7000", "--experimental-source-memory", "16G")
+
+
 def invoke(key: Key, home: Path, mode: str) -> dict:
     entry, model = key
     cmd = [BINARY, "check", entry, "--model", model,
-           "--experimental-source-certificate", "--experimental-allow-projection"]
+           "--experimental-source-certificate", "--experimental-allow-projection", *(HOSTED if mode == "hosted" else ())]
     start = perf_counter_ns()
     proc = subprocess.run(cmd, cwd=ROOT, env=dict(os.environ, HOME=str(home)),
                           capture_output=True, timeout=7200)
@@ -61,7 +67,7 @@ def invoke(key: Key, home: Path, mode: str) -> dict:
     assert not proc.stderr, (key, proc.stderr[:500])
     record = json.loads(proc.stdout)
     result = record.pop("result")
-    assert record == dict(experimental=True, unsigned=True, model=model)
+    assert record == dict(experimental=True, unsigned=True, model=model, profile=PROFILE)
     status = result["status"]
     assert proc.returncode == EXIT[status]
     shaped(result)

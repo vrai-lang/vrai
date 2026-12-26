@@ -7,8 +7,10 @@ use sha2::{Digest as _, Sha256};
 use spock_engine::{Ending, ErrorKind, Options, Outcome};
 use spock_ir::{BranchFormula, BranchOp, TypeDefKind, Value, positional};
 use spock_types::{Constants, Disk, Entry, RefinementRequest, SourceRoot};
-use std::io::Write;
 use std::process::{Command, ExitCode, Stdio};
+
+mod run_limits;
+use run_limits::{Limits, Run};
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1385,7 +1387,7 @@ fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
         let why = all.first().map_or("the model didn't load", |d| d.message.as_str());
         anyhow::anyhow!("engine refused: {why}")
     })?;
-    if let Some(why) = crate::suite::run::view_refusal(&loaded.program) {
+    if let Some(why) = crate::suite::run::setting_refusal(&loaded.program) {
         anyhow::bail!("engine refused: {why}");
     }
     let (program, requests) = (loaded.program, loaded.refinement_requests);
@@ -1487,23 +1489,19 @@ fn agreed(
 }
 
 /// Lean's answer to a request, with the digest of what was sent. A receipt has to name it.
-fn ask(request: &serde_json::Value) -> anyhow::Result<Reply> {
+fn ask(run: &Run, request: &serde_json::Value) -> anyhow::Result<Reply> {
     let request = serde_json::to_vec(request)?;
-    let mut child = Command::new("python3")
+    let mut checker = Command::new("python3");
+    checker
         .args(["-I", "-B", &format!("{FRONTEND}/cli/check.py")])
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let mut input = child.stdin.take().ok_or_else(|| anyhow::anyhow!("checker input"))?;
-    let sent = input.write_all(&request);
-    drop(input);
-    let output = child.wait_with_output()?;
-    sent?;
+        .stdout(Stdio::piped());
+    let output = run.output(&mut checker, &request)?;
     anyhow::ensure!(output.status.success(), "checker failed");
     Reply::read(&output.stdout, format!("{:x}", Sha256::digest(&request)))
 }
 
-fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
+fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
     // Reject any other explicitly requested behavior, including future CLI options.
     let mut schema = Cli::command();
     let parsed = schema.try_get_matches_from_mut(std::env::args_os())?;
@@ -1520,6 +1518,8 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
                     | "experimental_source_certificate"
                     | "experimental_allow_projection"
                     | "experimental_source_limit"
+                    | "experimental_source_seconds"
+                    | "experimental_source_memory"
                     | "experimental_source_hint"
             )
         {
@@ -1569,8 +1569,11 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
             Some(Unmet::Undefined(index)) => json!({"assumptions":"undefined","index":index}),
         };
         let consent = args.experimental_allow_projection;
-        let reply = ask(&json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
-            "hint":null,"engine":said,"stateless":true}))?;
+        let reply = ask(
+            run,
+            &json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
+            "hint":null,"engine":said,"stateless":true}),
+        )?;
         let expected: Vec<&str> =
             read.program.model.assumptions.iter().map(|f| read.name(*f)).collect();
         agreed(&reply.result, &expected, unmet, consent)?;
@@ -1616,7 +1619,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
     }
     let request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
         "limit":limit,"hint":hint,"engine":found});
-    let reply = ask(&request)?;
+    let reply = ask(run, &request)?;
     let (result, sent) = (&reply.result, &reply.sent);
     reply.attests()?;
     // The engine's own reading of the model says whether it is constrained.
@@ -2371,19 +2374,47 @@ fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> 
     }
 }
 
-pub(super) fn run(args: &CheckArgs) -> ExitCode {
-    let reply = check(args).unwrap_or_else(|err| Reply {
-        result: Disposition::Unverified { reason: err.to_string(), scope: None },
+/// The exit code of a run without a conclusion.
+const UNVERIFIED: u8 = 15;
+
+fn unverified(reason: String) -> Reply {
+    Reply {
+        result: Disposition::Unverified { reason, scope: None },
         attested: Attested::default(),
         sent: String::new(),
-    });
+    }
+}
+
+pub(super) fn run(args: &CheckArgs) -> ExitCode {
+    let limits = Limits {
+        seconds: args.experimental_source_seconds,
+        memory: args.experimental_source_memory,
+    };
+    let model = args.suite.model.clone();
+    let refuse = move |why| {
+        report(model.as_deref(), &unverified(why));
+        i32::from(UNVERIFIED)
+    };
+    let reply = match Run::begin(limits, refuse) {
+        Ok(run) => {
+            let reply = check(args, &run).unwrap_or_else(|err| unverified(err.to_string()));
+            // Past a limit nothing is proved, also if the answer came at the same moment.
+            run.finish().map_or_else(unverified, |()| reply)
+        }
+        Err(err) => unverified(err.to_string()),
+    };
+    ExitCode::from(report(args.suite.model.as_deref(), &reply))
+}
+
+/// Prints the result, and says with which code the process should end.
+fn report(model: Option<&str>, reply: &Reply) -> u8 {
     let code = match &reply.result {
         Disposition::VerifiedFull { .. }
         | Disposition::VerifiedFullConstrained { .. }
         | Disposition::VerifiedProjected { .. }
         | Disposition::AssumptionsChecked { .. } => 0,
         Disposition::Refuted { .. } | Disposition::AssumptionsRefuted { .. } => 1,
-        Disposition::Unverified { .. } => 15,
+        Disposition::Unverified { .. } => UNVERIFIED,
     };
     let mut result = json!(reply.result);
     if let (Some(result), serde_json::Value::Object(beside)) =
@@ -2393,9 +2424,21 @@ pub(super) fn run(args: &CheckArgs) -> ExitCode {
     }
     println!(
         "{}",
-        json!({"experimental":true,"unsigned":true,"model":args.suite.model,"result":result})
+        json!({"experimental":true,"unsigned":true,"profile":profile(),"model":model,"result":result})
     );
-    ExitCode::from(code)
+    code
+}
+
+/// The language features that this build reads beyond the default ones. They are the same for every request.
+fn profile() -> Vec<&'static str> {
+    [
+        ("experimental-ghost-carriers", true),
+        ("experimental-generic-functions", cfg!(feature = "experimental-generic-functions")),
+        ("experimental-struct-lets", cfg!(feature = "experimental-struct-lets")),
+    ]
+    .into_iter()
+    .filter_map(|(name, on)| on.then_some(name))
+    .collect()
 }
 
 #[cfg(test)]
@@ -2456,6 +2499,62 @@ mod tests {
             Answer::Closed(set) => set["constrained"].as_bool().unwrap(),
             _ => panic!("expected every state"),
         }
+    }
+
+    /// The example destructures its state, which the CLI build admits by `experimental-struct-lets`.
+    #[cfg(feature = "experimental-struct-lets")]
+    #[test]
+    fn ghost_fields_are_in_the_states_and_traces_that_lean_is_given() {
+        let safe = at("spock/examples/escrow_ghost", "conserved_escrow");
+        let options = Options { workers: 1, progress: false, ..Options::default() };
+        let distinct = spock_engine::check(&safe.program, &options).distinct;
+        let Answer::Closed(set) = search(&safe, LIMIT as usize) else {
+            panic!("expected every state")
+        };
+        let nodes = set["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len() as u64, distinct);
+        // `held` and the two ghost totals.
+        assert!(nodes.iter().all(|node| node["Struct"][1].as_array().unwrap().len() == 3));
+
+        let leak = at("spock/examples/escrow_ghost", "leaked_fee");
+        for (field, values) in
+            [("held", [0, 1, -1]), ("#total_deposited", [0, 1, 1]), ("#total_released", [0, 0, 1])]
+        {
+            assert_eq!(trace(search(&leak, LIMIT as usize), field), values.map(|v| json!(v)));
+        }
+    }
+
+    /// The ghost carriers of this build also make the loader take `covers`, whose goals nothing here searches.
+    #[cfg(not(feature = "experimental-history-goals"))]
+    #[test]
+    fn covers_goals_are_refused() {
+        let source = "effect Reads { action new() -> Self; spec fn pending(&self) -> Bool; }
+            struct Book { #count: Int }
+            impl Reads for Book {
+                action new() -> Book { Book { #count: 0 } }
+                spec fn pending(&self) -> Bool { self.#count > 0 }
+            }
+            struct State { n: 0..=1, #reads: any Reads }
+            impl State {
+                action init() -> State {
+                    let h = Reads::new();
+                    State { n: 0, #reads: h }
+                }
+                action step(self) -> State { State { ..self, n: 1 } }
+            }
+            model m {
+                type Reads = Book;
+                init = State::init;
+                next = State::step;
+                covers = [Reads::pending];
+            }";
+        let file = tempfile::Builder::new().suffix(".spock").tempfile().unwrap();
+        std::fs::write(file.path(), source).unwrap();
+        let path = file.path().to_str().unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let entry = Entry { path, source, root: &root, files: &Disk };
+        let why = load(entry, "m").err().unwrap().to_string();
+        assert_eq!(why, "engine refused: spock check doesn't check covers goals in this build");
     }
 
     #[test]

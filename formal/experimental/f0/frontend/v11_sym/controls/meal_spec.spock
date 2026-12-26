@@ -1,0 +1,21 @@
+// Something that is eaten once. meal.spock refines it.
+
+struct State {
+    eaten: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { eaten: false }
+    }
+
+    action eat(self) -> State {
+        require !self.eaten;
+        State { eaten: true }
+    }
+}
+
+spec main {
+    init = State::init;
+    next = State::eat;
+}
