@@ -21,6 +21,9 @@ from time import monotonic, sleep
 from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
+sys.path.append(str(HERE.parents[1]))
+from cache_build import CacheError, header_imports  # noqa: E402
+
 SURFACE = HERE.parents[3] / "Surface"
 GROUPS = (
     ("../../../../Surface/Surface", "Syntax Json"),
@@ -64,8 +67,26 @@ GROUPS = (
     ("../v11_sym/auto", "Request"),
     (".", "Report SymReport Select Release"),
 )
-# What each statement is for a review: unsigned, and without a say in any proof. `review_v11/index.py` makes it.
-REVIEW = HERE.parent / "review_v11/index.json"
+# Only these claims can occur in a receipt. The omission wrapper is never a standalone claim.
+STATEMENTS = HERE.parent / "statement_v11"
+MANIFESTS = {
+    "AssumeStatementV11.Claim": "p1_assume.json",
+    "BehaviorStatementV11.Claim": "p1_behavior.json",
+    "BranchStatementV11.Claim": "p1_branch.json",
+    "ComposeStatementV11.Claim": "p1_compose.json",
+    "ComposeStatementV11.ImportClaim": "p1_compose.json",
+    "ConfinedStatementV11.Claim": "p1_confined.json",
+    "FairRefineStatementV11.Claim": "p1_fair_refine.json",
+    "OrbitStatementV11.Claim": "p1_orbit.json",
+    "PastStatementV11.Claim": "p1_past.json",
+    "PlacedBehaviorStatementV11.Claim": "p1_placed_behavior.json",
+    "RankingStatementV11.Claim": "p1_ranking.json",
+    "RefineStatementV11.Claim": "p1_refine.json",
+    "SourceStatementV11.Claim": "p1.json",
+    "StepStatementV11.Claim": "p1_step.json",
+    "TemporalStatementV11.Claim": "p1_temporal.json"
+}
+OMISSION = ("OmissionStatementV11", "p1_omission.json")
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
            HERE / directory / f"{name}.lean" for directory, names in GROUPS for name in names.split()}
 
@@ -1302,18 +1323,52 @@ def assumed(packet: dict, inputs: dict[str, bytes], scope: dict) -> dict:
     return dict(result, status="assumptions-refuted", failure=packet["outcome"])
 
 
+def pinned(module: str, manifest: str) -> None:
+    """Walk the imports independently of both lists in the manifest. Only SOURCES supplies paths to open.
+    P0 files outside the closure are checked by v11/p1.py against the build, as before."""
+    path = STATEMENTS / manifest
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise Refusal("missing statement pins")
+        listed = json.loads(path.read_bytes())
+        if listed["statement"] != module or listed["status"] != "unsigned, inactive":
+            raise Refusal("wrong statement pins")
+        modules, inputs = listed["modules"], listed["inputs"]
+        seen, files = set(), set()
+        todo = [module]
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            source = SOURCES[name]
+            key = str(source.resolve().relative_to(HERE.parents[4]))
+            group = modules[name.replace("/", ".")]
+            if group not in ("new", "reused-P0") or source.is_symlink() or not source.is_file():
+                raise Refusal("invalid statement closure")
+            data = source.read_bytes()
+            if inputs[key] != {"group": group, "sha256": sha256(data).hexdigest()}:
+                raise Refusal("stale statement pins")
+            seen.add(name)
+            files.add(key)
+            # The statement closures import only repository modules. An unknown dependency must fail closed.
+            todo.extend(dep.replace(".", "/") for dep in header_imports(data.decode()))
+        if (set(modules) != {name.replace("/", ".") for name in seen}
+                or files != {key for key, entry in inputs.items() if entry["group"] != "P0"}):
+            raise Refusal("invalid statement closure")
+    except (CacheError, KeyError, OSError, TypeError, ValueError) as error:
+        raise Refusal("invalid statement closure") from error
+
+
 def attested(receipt: dict, inputs: dict[str, bytes], omissions: list | None = None) -> None:
-    """The receipt is for this request and no other, and the statement that it names is the one in the review index. So
-    is the claim around it that names the settings dropped unjudged, if there are any."""
+    """Bind the receipt to this request and the pinned sources of its claim and any omission wrapper."""
     if receipt["request"] != inputs["request"].decode():
         raise Refusal("stale receipt")
-    index = json.loads(REVIEW.read_bytes())
-    row = index["statements"].get(receipt["statement"])
-    if row is None:
+    claim = receipt.get("statement")
+    if not isinstance(claim, str) or claim not in MANIFESTS:
         raise Refusal("a statement without a review entry")
-    for entry in [row, index["omission"]] if omissions else [row]:
-        if any(digest(SOURCES[name]) != value for name, value in entry["sources"].items()):
-            raise Refusal("stale review index")
+    pinned(claim.partition(".")[0], MANIFESTS[claim])
+    if omissions:
+        pinned(*OMISSION)
 
 
 def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> dict:

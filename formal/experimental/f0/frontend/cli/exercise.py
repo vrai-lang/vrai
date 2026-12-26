@@ -247,7 +247,6 @@ model counter {{
 class Exercise:
     def __init__(self, binary: Path, dump: Path, home: Path) -> None:
         self.binary, self.dump, self.home = binary, dump, home
-        self.index = json.loads(check.REVIEW.read_text())
         self.stated: dict[tuple[str, str], str] = {}
         self.lean = check.compiler()
         self.lib = check.library(self.lean)
@@ -266,7 +265,7 @@ class Exercise:
         receipt = result.pop("receipt", None)
         assert (receipt is None) == (status == "unverified"), (result, receipt)
         if receipt:
-            assert receipt["statement"] in self.index["statements"] and len(receipt["request"]) == 64, receipt
+            assert receipt["statement"] in check.MANIFESTS and len(receipt["request"]) == 64, receipt
             self.stated[source, model] = receipt["statement"]
         print(f"{source} {model} {perf_counter() - start:.3f}s", result, flush=True)
         assert record == dict(model=model, experimental=True, unsigned=True, profile=PROFILE)
@@ -348,7 +347,8 @@ class Exercise:
             check.propose(self.lean, self.lib, job, inputs, fixture=fixture)
         return job, inputs
 
-    def rejected(self, name: str, reason: str, step, *args) -> str:
+    @staticmethod
+    def rejected(name: str, reason: str, step, *args) -> str:
         """Require the refusal itself, not merely a failing process."""
         try:
             step(*args)
@@ -1944,25 +1944,28 @@ print(json.dumps(result))
         self.lend(self.full_job("lender", LOST, "two_procs")[0], job)
         self.rejected("the proof of another job", "Audit failed", audit)
 
-    def forged_receipts(self) -> None:
-        """What `check.py` itself refuses: a receipt that the inputs of the job do not have, or that the review index does
-        not know by its present sources."""
+    @classmethod
+    def forged_receipts(cls) -> None:
+        """Attack the receipt and its pins without relying on the library seal."""
         inputs, name = {"request": b"1" * 64}, "SourceStatementV11.Claim"
         good = dict(request="1" * 64, statement=name)
         check.attested(good, inputs)
-        self.rejected("a stale receipt", "stale receipt", check.attested, dict(good, request="2" * 64), inputs)
-        self.rejected("an unknown statement", "a statement without a review entry", check.attested,
-                      dict(good, statement="SourceDraft.Claim"), inputs)
-        for entry in self.index["statements"]:
+        cls.rejected("a stale receipt", "stale receipt", check.attested, dict(good, request="2" * 64), inputs)
+        cls.rejected("an unknown statement", "a statement without a review entry", check.attested,
+                     dict(good, statement="SourceDraft.Claim"), inputs)
+        for entry in check.MANIFESTS:
             check.attested(dict(good, statement=entry), inputs)
-        kept, altered = check.REVIEW, json.loads(check.REVIEW.read_text())
-        altered["statements"][name]["sources"]["V11System"] = "0" * 64
-        try:
-            check.REVIEW = self.home / "index.json"
-            check.REVIEW.write_text(json.dumps(altered))
-            self.rejected("a statement that changed since it was listed", "stale review index", check.attested, good, inputs)
-        finally:
-            check.REVIEW = kept
+        kept = check.STATEMENTS
+        altered = json.loads((kept / "p1.json").read_text())
+        altered["inputs"][str(check.SOURCES["V11System"].resolve().relative_to(ROOT))]["sha256"] = "0" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                check.STATEMENTS = Path(tmp)
+                (check.STATEMENTS / "p1.json").write_text(json.dumps(altered))
+                cls.rejected("a statement that changed since it was listed", "stale statement pins",
+                             check.attested, good, inputs)
+            finally:
+                check.STATEMENTS = kept
 
     def writers(self) -> None:
         """The compiled writer proposes, and the kernel decides. Whatever it leaves or does, no proof comes of it unless
@@ -4421,7 +4424,7 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.past_boundary, exercise.confined, exercise.confined_receipts, exercise.confined_boundary,
                   exercise.limits, exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings,
                   exercise.omissions, exercise.ghosts]
-        # Groups share only the sealed library, the review index and the budgets. The last ones change those.
+        # Groups share only the sealed library, the statement pins and the budgets. The last ones change those.
         last = [exercise.forged_receipts, exercise.writers, exercise.cpu_budget, exercise.cache]
         if names:
             known = {g.__name__: g for g in [*groups, *last]}
