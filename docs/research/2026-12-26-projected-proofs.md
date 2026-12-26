@@ -77,3 +77,43 @@ ran out of its 600 CPU seconds and the declared-invariant fallback reported that
 Another replay completed the proposed safety proof in 502 CPU seconds. For `ewd998::four` the proposed
 ranking proof took 468 CPU seconds in one run. Two other runs reached both the proposal and fallback
 budgets. A timeout establishes neither safety nor a violation. Neither variation earns a new proof here.
+
+## Update after run 51970964382
+
+Of 294 requests at `603c8e3bb`, 47 had projected proofs in
+[run 51970964382](https://github.com/vrai-lang/vrai/actions/runs/51970964382).
+Exactly 28 omitted only `properties` and `fairness`. This groups whole requests by the
+source declarations, including inherited settings. “Family” means the source quantifies
+over the fair actions. Some families also have individual actions.
+
+| Requests | Property | Fairness | Models |
+| ---: | --- | --- | --- |
+| 3 | Recurrence per actor | Strong family on the first, weak families on the others | `dining_philosophers::five`, `dining_philosophers_pcal::five`, `readers_writers::three` |
+| 3 | Response per actor or message | Mixed weak and strong families on the first, weak families on the others | `elevator::liveness_medium`, `flash_with_mutex::live`, `single_lane_bridge::two_each_way` |
+| 2 | Response and recurrence | Weak family on the first, mixed families on the second | `scheduling_allocator::three_clients`, `simple_allocator::three_clients` |
+| 1 | Response and a fairness-valued property | Weak family | `internal_memory::live` |
+| 3 | Eventual decisions | Weak participant family and coordinator | `acp_nb::all_abort`, `acp_nb::all_commit`, `acp_nb::two_participants` |
+| 4 | Eventuality, including conditional goals and a conditional invariant in CF1S | One weak action | `binary_search::five_values`, `cf1s_folklore::four_procs`, `coffee_can::thousand_beans`, `coffee_can::three_thousand_beans` |
+| 1 | Stabilization | One weak action | `token_ring::six` |
+| 3 | Constrained response, also preservation on the first | Individual weak actions, a weak family on the second | `async_termination_detection::four`, `inner_sequential::mc`, `tcp::two_peers` |
+| 1 | Constrained stabilization | Weak families | `disruptor_spmc::spmc` |
+| 5 | Constrained recurrence conditional on stabilization of a step predicate | Weak families | `crdt::mc`, `replicated_log::effectively_false_a`, `replicated_log::effectively_false_b`, `replicated_log::exec_fair`, `replicated_log::mc` |
+| 1 | Bounded branching | Two weak actions | `fair_recovery::fair` |
+| 1 | Recurrence of a step predicate and of state predicates | One weak action | `hour_clock::live` |
+
+The first eight requests share a proof rule. Every conjunct has an outer `always`
+after expanding `leads_to`. Its body must hold on every suffix of every fair behavior.
+Checking a separate product from every reachable state for each body avoids the
+exponential product of independent obligations. The source still determines the
+entire list, the predicates and the fairness. The products share one arc budget per
+property. Only the two dining requests (58 and 67 states) and the simple allocator
+(400 states) fit the 512-state search bound. The other five have 1,690 to 21,527 states.
+
+The experimental command (`just corpus-compare` on these three requests) returned
+`BehaviorStatementV11.Claim` for each. The ordinary check agreed on all three.
+
+| Request | Change from the run |
+| --- | --- |
+| `dining_philosophers::five` | Full. In addition to `no_livelock`, the checker proves `no_starvation` for all five philosophers under strong fairness. |
+| `dining_philosophers_pcal::five` | Full. The checker proves `nobody_starves` for all five under weak fairness. Repeated actions with the same destination and fairness marks share a search arc. Replay checks every step. |
+| `simple_allocator::three_clients` | Still projected. The checker proves `clients_will_return`. The products for `clients_will_obtain` and `inf_often_satisfied` exceed the arc budget. The result retains both `fairness@4` and `properties@6` as omissions. |

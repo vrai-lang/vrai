@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import check
+
 if TYPE_CHECKING:
     from exercise import Exercise
 
@@ -33,6 +35,13 @@ impl State {
     fn often() -> Temporal {
         all i in 0..10 { always(eventually(fn(s: State) { s.n == 0 || s.n == i })) }
     }
+    action tick(self) -> State { State { n: (self.n + 1) % 80 } }
+    fn responds() -> Temporal {
+        all k in 0..10 { leads_to(fn(s: State) { s.n == 1 }, fn(s: State) { s.n == 0 && k < 10 }) }
+    }
+    fn missed() -> Temporal {
+        all k in 0..10 { leads_to(fn(s: State) { s.n == 1 }, fn(s: State) { s.n == 0 && k < 9 }) }
+    }
     fn moves() -> Temporal {
         all i in 0..2 { always(eventually(fn(s: State, t: State) { s.n == i && t.n != i })) }
     }
@@ -60,6 +69,19 @@ model wide {
     ..plain;
     properties = [State::often];
 }
+model replies {
+    ..both;
+    properties = [State::responds];
+}
+model late {
+    ..both;
+    properties = [State::missed];
+}
+model large {
+    ..wide;
+    next = State::tick;
+    fairness = [weakly_fair(State::tick)];
+}
 model moving {
     ..plain;
     properties = [State::moves];
@@ -73,13 +95,43 @@ model moving {
     full = exercise.run(source, "both", "verified-full", cwd=exercise.home, room=())
     assert [e["open"] for e in full["behavior"]["properties"]] == [False], full
     exercise.run(source, "plain", "verified-full", cwd=exercise.home, room=())
-    # Ten independent outer guesses on two states already need 2 * (2^10 - 1) stutter arcs.
+    # A single product needs at least 2 * (2^10 - 1) stutter arcs. The suffix
+    # products together fit, and one source occurrence still needs all ten.
+    wide = exercise.run(source, "wide", "verified-full", cwd=exercise.home, room=(), keep_receipt=True)
+    assert wide["receipt"]["statement"] == "BehaviorStatementV11.Claim", wide
+    assert [e["open"] for e in wide["behavior"]["properties"]] == [False], wide
+    exercise.run(source, "replies", "verified-full", cwd=exercise.home, room=())
+    missed = exercise.run(source, "late", "refuted", cwd=exercise.home, room=())
+    assert missed["failure"] == broken(3) and missed["behavior"]["lasso"]["states"], missed
+
+    # A false word from the engine must not turn the late trigger into a proof.
+    engine = exercise.exported(source, "late", cwd=exercise.home)
+    assert engine is not None
+    job, _ = exercise.job("late-reply", source, "late", exercise.home,
+                          engine=dict(engine, temporal=dict(answers=["holds"])))
+    assert not json.loads((job / "plan.json").read_bytes())["holding"]
+
+    engine = exercise.exported(source, "wide", cwd=exercise.home)
+    job, inputs = exercise.job("incomplete-recurrence", source, "wide", exercise.home, engine=engine)
+    path = job / "temporal.json"
+    data = json.loads(path.read_bytes())
+    [entry] = data["properties"].values()
+    parts = entry["proof"]["suffixes"]
+    assert len(parts) == 10
+    parts.pop()
+    path.write_text(json.dumps(data))
+    exercise.rejected("missing last conjunct", "Verify failed", check.prove, exercise.lean, exercise.lib, job, inputs)
+    assert "(kernel)" in (job / "Verify.log").read_text()
+
+    # Ten products each fit individually on the longer cycle. Their sum
+    # exceeds the bound, so both settings must remain open.
     costs = exercise.home / "wide.jsonl"
-    wide = exercise.run(source, "wide", "verified-projected", CONSENT, cwd=exercise.home, room=(),
-                        SPOCK_SOURCE_COSTS=str(costs))
+    large = exercise.run(source, "large", "verified-projected", CONSENT, cwd=exercise.home, room=(),
+                         SPOCK_SOURCE_COSTS=str(costs))
+    assert sorted(k for k, _ in large["scope"]["omitted"]) == ["fairness", "properties"], large
     logs = [json.loads(line) for line in costs.read_text().splitlines()]
-    assert any(a["status"] == wide["status"] and a["omitted"] == wide["scope"]["omitted"]
-               and "at least 2046 arcs" in a["reason"] for a in logs), logs
+    assert any(a["status"] == large["status"] and a["omitted"] == large["scope"]["omitted"]
+               and "at least 81840 arcs" in a["reason"] for a in logs), logs
     # A predicate that reads a second state still needs the history reader.
     moving = exercise.run(source, "moving", "verified-projected", CONSENT, cwd=exercise.home, room=())
     assert ["properties", 3] in moving["scope"]["omitted"] and "behavior" not in moving, moving
