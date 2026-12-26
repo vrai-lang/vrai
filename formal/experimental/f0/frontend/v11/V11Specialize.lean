@@ -807,7 +807,7 @@ def Ctx.sequence (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m 
 def Ctx.given (c : Ctx) (ls : Locals) (e : Expr) : T Ty := do
   match e with
   | .mk (.try_ e) _ => match ← c.infer ls none e with
-    | .res t _ => return t
+    | .res t _ | .opt t => return t
     | _ => throw "? on no result"
   | .mk (.call (.mk (.path ⟨[f], _⟩) _) [.mk _ x]) _ =>
     if f.text == "one_of" then match ← c.infer ls none x with

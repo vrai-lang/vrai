@@ -164,6 +164,27 @@ TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 # Name, functions, invariant, result and the engine's if it is not the same.
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("nested try leaves a short circuit operand conditional", """
+fn read() -> Option<Bool> { None }
+fn calc() -> Option<Bool> { Some(true || read()?) }
+""", "calc() == Some(true)", "unread gap: expression at AT", "safe 3"),
+    ("nested try propagates an error payload", """
+fn read(n: Int) -> Result<Int, Int> { if n == 2 { Err(n) } else { Ok(n) } }
+fn calc(n: Int) -> Result<Int, Int> { Ok(read(n)? + 8 / (n - 2)) }
+""", "calc(self.n).is_err() == (self.n == 2)", SAFE, None),
+    ("nested try skips the other operand", """
+fn read(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
+fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("nested try still evaluates the other operand on success", """
+fn read(n: Int) -> Option<Int> { Some(n) }
+fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("option propagates inside a generic call", """
+fn read(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
+fn id<T>(x: T) -> T { x }
+fn calc(n: Int) -> Option<Int> { let x = read(n)?; Some(id(x)) }
+""", "calc(self.n).is_none() == (self.n == 2)", SAFE, None),
     ("free actions preserve arguments", "action bump(s: S, n: Int) -> S { S { n: s.n + n } }\n", """
         steps_to(bump(self, 2), S { n: self.n + 2 })""", SAFE, None),
     ("free action respects a guard", "action allowed(s: S) -> S { require s.n < 4; s }\n", """

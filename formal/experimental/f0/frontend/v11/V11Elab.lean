@@ -1805,23 +1805,49 @@ def parameters (env : Env) (c : Callable) : M Locals := do
   unless distinct (ps.map (·.1)) do throw (.frame "repeated parameter")
   pure (bindAll (self ++ ps) [])
 
+/- Follow only the operand that runs first. A later operand might never
+run, or an earlier one might fault. Leave those cases for refusal. -/
+private def leadingTry : Nat → Expr → Option (Expr × Expr)
+  | 0, _ => none
+  | n + 1, .mk k s => do
+    match k with
+    | .try_ e => return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+    | .binary op a b =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.binary op a b) s)
+    | .unary op a =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.unary op a) s)
+    | .call (.mk (.path p) u) (.mk none a :: args) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.call (.mk (.path p) u) (.mk none a :: args)) s)
+    | _ => none
+
 /-- Only the success arm runs the remaining statements after `let p = e?;`.
 The payload name cannot be written in source. -/
 private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
-  | [], tail => ([], tail)
-  | .let_ p ann (.mk (.try_ e) s) u :: rest, tail =>
+  | [], tail => match leadingTry depth tail with
+    | none => ([], tail)
+    | some (e, body) => ([], tryMatch opt e body (SourceSem.exprSpan tail))
+  | .let_ p ann value u :: rest, tail =>
     let (rest, tail) := early opt rest tail
+    match leadingTry depth value with
+    | none => (.let_ p ann value u :: rest, tail)
+    | some (e, value) =>
+      let body := Expr.mk (.block (.mk (.let_ p ann value u :: rest) tail u)) u
+      ([], tryMatch opt e body u)
+  | st :: rest, tail => let (rest, tail) := early opt rest tail; (st :: rest, tail)
+where
+  tryMatch (opt : Bool) (e body : Expr) (s : Span) : Expr :=
     let name : Expr := .mk (.path ⟨[⟨"?", s⟩], s⟩) s
     let arm := fun (c : String) (body : Expr) =>
       Arm.mk (.mk (.positional ⟨[⟨c, s⟩], s⟩ [.mk (.path ⟨[⟨"?", s⟩], s⟩) s]) s) body s
-    let body := Expr.mk (.block (.mk (.let_ p ann name u :: rest) tail s)) s
     if opt then
       let absent : Path := ⟨[⟨"None", s⟩], s⟩
-      ([], .mk (.match_ e [arm "Some" body, .mk (.mk (.path absent) s) (.mk (.path absent) s) s]) s)
+      .mk (.match_ e [arm "Some" body, .mk (.mk (.path absent) s) (.mk (.path absent) s) s]) s
     else
-      ([], .mk (.match_ e [arm "Ok" body,
-        arm "Err" (.mk (.call (.mk (.path ⟨[⟨"Err", s⟩], s⟩) s) [.mk none name]) s)]) s)
-  | st :: rest, tail => let (rest, tail) := early opt rest tail; (st :: rest, tail)
+      .mk (.match_ e [arm "Ok" body,
+        arm "Err" (.mk (.call (.mk (.path ⟨[⟨"Err", s⟩], s⟩) s) [.mk none name]) s)]) s
 
 def functionBody (env : Env) (ls : Locals) (ret : Ty) (f : FnItem) : Expr :=
   let .mk ss tail s := f.body

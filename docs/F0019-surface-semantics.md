@@ -608,6 +608,10 @@ all choices and guards. A faulting branch under `enabled` still gives
 no verdict. In a function returning `Option`, a top-level `let p = e?;`
 runs the remaining statements only for `Some` and returns `None` otherwise.
 The qualified constructor `Option::Some(x)` can infer its type from `x`.
+In a function returning `Option` or `Result`, the reader can also propagate
+`?` from the first operand of a call, unary or binary expression in a
+top-level binding or return. It never moves a later operand ahead of an
+earlier one or out of a short-circuit branch.
 
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
