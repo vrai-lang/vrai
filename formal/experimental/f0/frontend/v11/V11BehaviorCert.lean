@@ -113,7 +113,7 @@ def TemporalContext.suffixChecks (c : TemporalContext) (j : JudgedT) (v : V) :
     match f.plain with
     | .always body =>
       let x := c.forFormula j body
-      x.beginsAt ns body v && x.tight ns p v && c.suffixChecks j v fs ps
+      x.beginsAt ns body v && x.tightWith c ns p v && c.suffixChecks j v fs ps
     | _ => false
   | _, _ => false
 
@@ -136,7 +136,9 @@ theorem sat_suffixes {c : TemporalContext} {j : JudgedT} {fs ps σ}
           ((c.forFormula j body).beginsAt ns body v = true ∧ (c.forFormula j body).tight ns p v = true) ∧
           c.suffixChecks j v fs ps = true := by
         intro v r
-        simpa only [TemporalContext.suffixChecks, eq, Bool.and_eq_true] using checks v r
+        have h := checks v r
+        simp only [TemporalContext.suffixChecks, eq, Bool.and_eq_true] at h
+        exact h
       intro part mem
       rcases List.mem_cons.mp mem with rfl | mem
       · apply Form.plain_sat.mp
@@ -152,6 +154,20 @@ def BehaviorProof.checkAt (c : TemporalContext) (k : Occurrence) (p : BehaviorPr
 def provesBehavior (c : TemporalContext) (k : Occurrence) (all : Tree) : BehaviorProof → Bool
   | .whole p => proves c k all p
   | .suffixes ways ps => (c.at_ k).isSome && all.every (BehaviorProof.checkAt c k (.suffixes ways ps))
+
+/-- A single walk can check closure, steps, refinements and the suffix
+products together. Recover all four obligations on the very same tree. -/
+theorem separateChecks {s : StepContext} {r : RefineContext} {all t : Tree} {f : V → Bool}
+    (each : EachState (fun v => good s.context.base all v && s.heldAt v && goodR r all v && f v) t) :
+    Clean s.context.base all t ∧ Held s t ∧ Refines r all t ∧ EachState f t := by
+  induction t with
+  | leaf => exact ⟨rfl, rfl, rfl, rfl⟩
+  | node l v r left right =>
+    simp only [EachState, Tree.every, Bool.and_eq_true] at each
+    obtain ⟨hl, ⟨⟨⟨safe, step⟩, maps⟩, passes⟩, hr⟩ := each
+    obtain ⟨cl, sl, ml, pl⟩ := left hl
+    obtain ⟨cr, sr, mr, pr⟩ := right hr
+    exact ⟨Clean.node cl safe cr, Held.node sl step sr, Refines.node ml maps mr, EachState.node pl passes pr⟩
 
 /-- Check the properties together so the kernel can reuse reductions of
 the steps and fairness clauses. Extract one property's check by its index. -/

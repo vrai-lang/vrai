@@ -455,9 +455,14 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
   divides large jobs into modules that are proved at the same time. A closure
   by slot becomes up to 1,024 slices and a trace up to 12 spans, with at most
   12 processes at once. A search tree becomes up to 64 subtrees, four at a
-  time, because each needs more memory. `Slots` modules write the hints for the
-  slices and are not imported. No proof imports a search, the module that
-  writes hints or the reader of engine traces.
+  time, because each needs more memory. With suffix proofs each subtree
+  checks closure, step properties, refinement maps and temporal products
+  together. Products take the shared temporal context directly so the kernel
+  can reuse the successors and fairness marks for the same state and step.
+  `separateChecks` recovers each obligation for the original tree.
+  `Slots` modules write the hints for the slices and are not imported.
+  No proof imports a search, the module that writes hints or the reader of
+  engine traces.
 * [Audit](Audit.lean) uses [Release](Release.lean) to re-read the inputs,
   restate the claim from them and check the theorem against it. It rebuilds
   the result packet, and excludes legacy imports, search and hint dependencies

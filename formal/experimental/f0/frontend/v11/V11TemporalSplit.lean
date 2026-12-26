@@ -89,20 +89,25 @@ theorem Empty.fine_sound {cs} {e : Nat → Arc} (joined : ∀ n, (e n).dst = (e 
 
 /-- Every arc from the node `bs` at `v`, whose number is `i`, to a node at `w` leads to a node and is one that the
 proof lets be there. `there` has the nodes at `w`. -/
-def Product.onward (x : Product) (p : Empty) (v w : V) (there : List (List Bool × Nat)) (bs : List Bool) (i : Nat) :
-    Bool :=
+def Product.onward (x : Product) (f : Fairness) (p : Empty) (v w : V)
+    (there : List (List Bool × Nat)) (bs : List Bool) (i : Nat) : Bool :=
   (vectors x.bodies.length).all fun cs =>
     !(carries (x.values · v) x.bodies bs cs && viable (x.values · w) x.bodies cs) ||
     match numberOf cs there with
-    | .some k => p.fine x.conds ⟨i, k, x.marks v bs w⟩
+    | .some k => p.fine x.conds ⟨i, k, x.marksFor f v bs w⟩
     | .none => false
+
+/-- Pass the common context directly so that steps and fairness marks reduce
+once across products. For every suffix product of `c`, its context is `c` by definition. -/
+def Product.tightWith (x : Product) (c : TemporalContext) (ns : Nodes) (p : Empty) (v : V) : Bool :=
+  match ns.find v with
+  | .none => true
+  | .some rows => (v :: legal.steps c.base v).all fun w =>
+    rows.all fun r => x.onward c.fairness p v w ((ns.find w).getD []) r.1 r.2
 
 /-- The same for every node at `v` and every state that may come next. -/
 def Product.tight (x : Product) (ns : Nodes) (p : Empty) (v : V) : Bool :=
-  match ns.find v with
-  | .none => true
-  | .some rows => (v :: legal.steps x.context.base v).all fun w =>
-    rows.all fun r => x.onward p v w ((ns.find w).getD []) r.1 r.2
+  x.tightWith x.context ns p v
 
 /-- **No fair run goes through the product**, by what each of its states passes. -/
 theorem Product.none_each {x : Product} {ns p} {P : Nat → V → Prop} {σ : Nat → V}
@@ -120,7 +125,7 @@ theorem Product.none_each {x : Product} {ns p} {P : Nat → V → Prop} {σ : Na
       · exact stays ▸ List.mem_cons_self
       · exact List.mem_cons_of_mem _ (mem_steps_iff.mpr goes)
     have all := tight n
-    simp only [Product.tight, found] at all
+    simp only [Product.tight, Product.tightWith, found] at all
     have one := List.all_eq_true.mp (List.all_eq_true.mp all _ next) _ (numberOf_mem row)
     have guess : truths P σ x.bodies (n + 1) ∈ vectors x.bodies.length := by
       have := @mem_vectors (truths P σ x.bodies (n + 1))

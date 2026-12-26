@@ -27,6 +27,7 @@ impl State {
         Self { ..self, n: (self.n + 1) % 260 }
     }
     action next(self) -> State { any { self.flip(0), self.flip(1), self.drift() } }
+    fn in_range(self, next: State) -> Bool { next.n >= 0 }
     fn answers() -> Temporal {
         all k in 0..2 {
             leads_to(fn(s: State) { s.phase == k }, fn(s: State) { s.phase != k })
@@ -41,19 +42,34 @@ model cycling {
     next = State::next;
     fairness = [all k in 0..2 { weakly_fair(fn(s: State) { s.flip(k) }) }];
     properties = [State::returns, State::answers];
+    step_properties = [State::in_range];
 }
 """
     exercise.place(source, text)
     full = exercise.run(source, "cycling", "verified-full", cwd=exercise.home, room=(), keep_receipt=True)
     corpus["shaped"](full)
     corpus["parity"]((source, "cycling"), full, dict(outcome="safe", scope="projected", constraints="-",
-                                                    exclusions="fairness@2,properties@3", states="520"))
+                                                    exclusions="fairness@2,properties@3,step_properties@4", states="520"))
+    assert full["step_properties"] == dict(position=4, names=["in_range"]), full
     assert full["receipt"]["statement"] == "BehaviorStatementV11.Claim", full
     assert [p["open"] for p in full["behavior"]["properties"]] == [False, False], full
     assert len(full["behavior"]["fairness"]) == 2
 
     engine = exercise.exported(source, "cycling", cwd=exercise.home)
     assert engine is not None
+
+    # Only the wrap from the last state breaks this step property.
+    # Keep the positive engine answer and both valid temporal products.
+    broken_step = "cycling_step.spock"
+    exercise.place(broken_step, text.replace("next.n >= 0", "self.phase == 0 || next.n >= self.n"))
+    job, inputs = exercise.job("response-step", broken_step, "cycling", exercise.home, engine=engine)
+    plan = json.loads((job / "plan.json").read_bytes())
+    if not plan["steps"] or not plan["behavior"] or len(plan["holding"]) != 2:
+        raise AssertionError(plan)
+    exercise.rejected("broken step in last part", "Part111111 failed", check.prove,
+                      exercise.lean, exercise.lib, job, inputs)
+    if "(kernel)" not in (job / "Part111111.log").read_text():
+        raise AssertionError("expected the kernel to reject the last step")
 
     # Keep the size and every tree boundary, but replace the initial
     # state with its neighbour. Subject must still check the starts.
