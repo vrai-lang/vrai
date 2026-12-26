@@ -122,6 +122,24 @@ fairness stays on the list even when there is no liveness property.
 only. It does not give the old orbit count, change a ledger verdict,
 or cover evaluation order inside refinement maps and step predicates.
 
+## Evaluating the selected requests
+
+A refinement map can have a hidden quantifier error even when the model's
+start and transition checks both pass. Each selected request uses a
+separate program for the map, the initial states of its specification
+and the steps of that specification. `RenameRequests.lean` applies the
+same whole-domain transformation to all three. `Mapped` requires the
+previous draft and the additional `Refined.Holds` proof for each selected
+request. Other requests stay pending. No property of an unselected
+request follows.
+
+This stronger experimental check needs the finite closure. It covers
+every raw start and edge, including steps that leave the image unchanged.
+A failed check at an initial state rules out the stronger theorem. A
+failure elsewhere on a proposed closure is a refusal, since the state
+might be unreachable. The extra check concerns the verdict on each
+request. It does not compare individual outputs of the two maps.
+
 ## Replaying the experiment
 
 The opt-in recipes in this directory take absolute paths to a build directory,
@@ -197,3 +215,8 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
   with an extra fairness setting against Spock. Lean proves that the
   setting cannot disappear, and neither a truncated nor a reversed
   symmetry list can be certified.
+* Add `--requests` to `just eager` to include the draft statement and
+  replay the selected requests under whole-domain evaluation.
+  `just request-controls` takes the arguments of `just controls`. It
+  tests an error in the map, specification initializer and specification
+  transition independently, and checks a safe map with the same loop.
