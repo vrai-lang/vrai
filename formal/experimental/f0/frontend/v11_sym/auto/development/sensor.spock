@@ -1,0 +1,27 @@
+// During calibration the meter can display anything. It is offline then.
+struct Meter {
+    reading: 0..=100,
+    offline: Bool,
+}
+
+impl Meter {
+    action init() -> Meter {
+        Meter { reading: 50, offline: false }
+    }
+
+    action next(self) -> Meter {
+        any n in 0..=100 {
+            Self { reading: n, offline: true }
+        }
+    }
+
+    fn in_band(self) -> Bool {
+        (self.reading >= 10 && self.reading <= 90) || self.offline
+    }
+}
+
+model calibrate {
+    init = Meter::init;
+    next = Meter::next;
+    invariants = [Meter::in_band];
+}

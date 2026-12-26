@@ -33,7 +33,8 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-"),
         "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
-        "gauge::five": ("safe", "full"), "porters::three": ("safe", "full"), "parcel::three": ("safe", "full"),
+        "gauge::five": ("safe", "full"), "sensor::calibrate": ("safe", "full"),
+        "porters::three": ("safe", "full"), "parcel::three": ("safe", "full"),
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
         "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
         "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
@@ -167,6 +168,14 @@ def numbers(b: Bench) -> None:
     need((r["outcome"], r["kind"]) == ("open", "no-witness"), f"with no number listed the model stays open: {r['outcome']} {r['kind']}")
     ways = json.loads((b.paths["out"] / "in_order/strategy.json").read_text())["trail"]
     need(["declared", 1, "closed"] in ways, "the edition alone is listed before all numbers are")
+
+    meter = source("sensor")
+    plan = b.proposed("meter", b.request("meter", {"sensor": meter}, "calibrate"))
+    step = plan["cases"]["step"]
+    need(not step["compared"] and not step["values"], f"an offline reading needs no comparison or split: {step}")
+    live = meter.replace("offline: true", "offline: false")
+    r = attempt(b.request("live", {"sensor": live}, "calibrate"), b.paths, "live")
+    need(r["outcome"] == "violation", f"an out-of-band reading while online breaks the assertion: {r['outcome']}")
 
 
 def needless(b: Bench) -> None:
