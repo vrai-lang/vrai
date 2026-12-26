@@ -6,14 +6,17 @@ import io
 import json
 import os
 import runpy
+import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 from unittest import mock
 
+import general
 import hosted
 import slots
 import toy
@@ -278,6 +281,90 @@ class Slots(unittest.TestCase):
                 small = [pool.submit(checker.module, root, f"Toy{i}", "") for i in range(2)]
             self.assertEqual([job.result() for job in piece], ["", ""])
             self.assertEqual([job.result() for job in small], [(0, ""), (0, "")])
+
+
+class GeneralControls(unittest.TestCase):
+    def run_forms(self, jobs: int, compiler: Callable[[str, int, float], subprocess.CompletedProcess]) -> list[str]:
+        # Use the real generation and pool. Only the external Lean process is replaced.
+        with tempfile.TemporaryDirectory() as holder, mock.patch.dict(os.environ, GITHUB_ACTIONS="true", JOBS=str(jobs)):
+            root = Path(holder)
+            model = hosted.Model(general.row("resting", "window.spock"), dict(out=root))
+            audits = general.Audits(dict(out=root, build=root, lean=root / "lean"))
+            hints = " ".join(f"hint{i}" for i in range(4 * general.EACH))
+            slot = threading.BoundedSemaphore(1)
+
+            def lean(command: list, **options: object) -> subprocess.CompletedProcess:
+                name = command[-1]
+                cap = int(next(arg[2:] for arg in command if str(arg).startswith("-M")))
+                self.assertFalse(slot.acquire(blocking=False), "control escaped the proof memory limit")
+                if name == "FormsWritten.lean":
+                    return subprocess.CompletedProcess(command, 0, f"NAMES {hints}")
+                return compiler(name, cap, options["timeout"])
+
+            with mock.patch.object(slots, "LEAN", slot), mock.patch.object(subprocess, "run", lean):
+                try:
+                    return general.many(audits, model, "Forms", *general.FORMS[1:])[1]
+                finally:
+                    self.assertTrue(slot.acquire(blocking=False), "control leaked the Lean slot")
+
+    def test_hosted_forms_share_one_slot_and_keep_every_module(self) -> None:
+        pair = threading.Barrier(2, timeout=5)
+        lock = threading.Lock()
+        active, peak, checked = 0, 0, []
+        together = threading.Event()
+
+        def compile_one(name: str, cap: int, timeout: float) -> subprocess.CompletedProcess:
+            nonlocal active, peak
+            with lock:
+                active += cap
+                peak = max(peak, active)
+                checked.append(name)
+            try:
+                self.assertLessEqual(active, slots.MEMORY)
+                if cap < slots.MEMORY:
+                    pair.wait()
+                    together.set()
+                return subprocess.CompletedProcess([], 0, "")
+            finally:
+                with lock:
+                    active -= cap
+
+        modules = self.run_forms(4, compile_one)
+        self.assertCountEqual(checked, [f"Forms{i}.lean" for i in range(4)])
+        self.assertEqual(modules, [f"Forms{i}" for i in range(4)])
+        self.assertEqual(peak, slots.MEMORY)
+        self.assertTrue(together.is_set(), "the four controls still ran serially")
+
+    def test_only_memory_exhaustion_retries_with_the_remaining_time(self) -> None:
+        attempts = []
+
+        def compile_one(name: str, cap: int, timeout: float) -> subprocess.CompletedProcess:
+            if name == "Forms0.lean":
+                attempts.append((cap, timeout))
+                if cap < slots.MEMORY:
+                    return subprocess.CompletedProcess([], 1, "excessive memory consumption")
+            return subprocess.CompletedProcess([], 0, "")
+
+        with mock.patch.object(general, "monotonic", side_effect=range(30)):
+            self.run_forms(2, compile_one)
+        self.assertEqual([m for m, _ in attempts], [slots.MEMORY // 2, slots.MEMORY])
+        self.assertLess(attempts[1][1], attempts[0][1])
+        attempts.clear()
+        self.run_forms(1, compile_one)
+        self.assertEqual(attempts, [(slots.MEMORY, 1800)])
+
+    def test_failed_control_still_fails_and_releases_the_slot(self) -> None:
+        failed = []
+
+        def refuse(name: str, cap: int, timeout: float) -> subprocess.CompletedProcess:
+            if name == "Forms0.lean":
+                failed.append(name)
+                return subprocess.CompletedProcess([], 1, "bad theorem")
+            return subprocess.CompletedProcess([], 0, "")
+
+        with self.assertRaisesRegex(SystemExit, "bad theorem"):
+            self.run_forms(4, refuse)
+        self.assertEqual(failed, ["Forms0.lean"])
 
 
 class Assembly(unittest.TestCase):

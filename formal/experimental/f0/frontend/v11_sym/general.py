@@ -25,16 +25,20 @@ import re
 import runpy
 import subprocess
 import sys
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
+from time import monotonic
 from typing import Any, NamedTuple
 
 import slots
 
 HERE = Path(__file__).resolve().parent
 prove = runpy.run_path(str(HERE / "prove.py"))
+limited = prove["limited"]
 SOURCE = HERE / "controls/window.spock"
 WORKERS = max(1, min(4, prove["JOBS"]))  # certificates that are proved or audited at a time
 MARKS = ("marks", "padded", "promised", "joined", "fueled", "gated", "bolted")  # the structs with two marks that move
@@ -280,14 +284,51 @@ class Audits:
 
     def __init__(self, paths: dict[str, Path]) -> None:
         self.paths = paths
+        self.pair = os.environ.get("GITHUB_ACTIONS") == "true" and limited(WORKERS) > 1
+        self.room = threading.Condition()
+        self.active = 0
+
+    @contextmanager
+    def half_slot(self) -> Iterator[None]:
+        """Two control workers can share one Lean reservation. The last one returns it."""
+        with self.room:
+            self.room.wait_for(lambda: self.active < 2)
+            if not self.active:
+                slots.LEAN.acquire()
+            self.active += 1
+        try:
+            yield
+        finally:
+            with self.room:
+                self.active -= 1
+                if not self.active:
+                    slots.LEAN.release()
+                self.room.notify()
 
     def lean(self, cwd: Path, name: str, text: str, *first: Path) -> str:
         (cwd / f"{name}.lean").write_text(text)
         path = ":".join(map(str, (*first, cwd, self.paths["out"], self.paths["build"] / "lib")))
-        with slots.LEAN:
-            done = subprocess.run([self.paths["lean"], "-j1", f"-M{slots.MEMORY}", "-s262144", "-DwarningAsError=true",
-                                   "-o", f"{name}.olean", f"{name}.lean"], cwd=cwd, text=True, timeout=1800,
-                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, LEAN_PATH=path))
+
+        def compile_at(memory: int, seconds: float) -> subprocess.CompletedProcess[str]:
+            command = [self.paths["lean"], "-j1", f"-M{memory}", "-s262144", "-DwarningAsError=true",
+                       "-o", f"{name}.olean", f"{name}.lean"]
+            return subprocess.run(command, cwd=cwd, text=True, timeout=seconds, stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, env=dict(os.environ, LEAN_PATH=path))
+
+        seconds = 1800.0
+        if self.pair and threading.current_thread() is not threading.main_thread():
+            with self.half_slot():
+                started = monotonic()
+                done = compile_at(slots.MEMORY // 2, seconds)
+                seconds -= monotonic() - started
+            # Give a larger module the original reservation, after returning our half.
+            if done.returncode and "excessive memory consumption" in done.stdout and seconds > 0:
+                print(f"{cwd.name}/{name} exhausted its half slot, retrying alone with {seconds:.1f}s left", flush=True)
+                with slots.LEAN:
+                    done = compile_at(slots.MEMORY, seconds)
+        else:
+            with slots.LEAN:
+                done = compile_at(slots.MEMORY, seconds)
         (cwd / f"{name}.log").write_text(done.stdout)
         need(done.returncode == 0, f"{cwd.name}/{name} must compile:\n{done.stdout[:3000]}")
         return done.stdout
@@ -401,7 +442,7 @@ def next : StepCert := sym% "{name}.json" "step"
 """ + "".join(f'def hint{i} : Hint := sym% "{name}.json" "hint{i}"\n' + theorems(model, str(i), f"hint{i}", "[]", "one", "[]", "next")
               for i in range(first, min(first + EACH, len(names)))))
 
-    with ThreadPoolExecutor(WORKERS) as pool:
+    with ThreadPoolExecutor(limited(WORKERS)) as pool:
         list(pool.map(prove_some, modules, firsts))
     return names, modules
 
@@ -412,7 +453,7 @@ def forms(audits: Audits, models: dict[str, Any], libraries: dict[str, Path]) ->
     names, modules = many(audits, model, "Forms", *FORMS[1:])
     verdicts: dict[str, dict[str, Any]] = {}
     parts = [range(first, min(first + EACH, len(names))) for first in range(0, len(names), EACH)]
-    with ThreadPoolExecutor(WORKERS) as pool:
+    with ThreadPoolExecutor(limited(WORKERS)) as pool:
         for mine, said in zip(parts, pool.map(lambda module, mine: audits.reports(
                 model, f"{module}General", module, [f"result{i}" for i in mine]), modules, parts)):
             verdicts.update(zip((names[i] for i in mine), said))
@@ -648,7 +689,7 @@ def controls(paths: dict[str, Path]) -> None:
     for name in ("Window", "Disguise"):
         audits.lean(paths["out"], name, (HERE / f"controls/{name}.lean").read_text())
     entry = str(SOURCE.relative_to(prove["ROOT"]))
-    with ThreadPoolExecutor(WORKERS) as pool:
+    with ThreadPoolExecutor(limited(WORKERS)) as pool:
         names = list(dict.fromkeys(c.model for c in FOUND + MADE))
         models = dict(zip(names, pool.map(lambda m: proved(paths, row(m, entry)), names)))
         libraries = dict(zip(RULES, pool.map(lambda rule: audits.without(rule, RULES[rule]), RULES)))
