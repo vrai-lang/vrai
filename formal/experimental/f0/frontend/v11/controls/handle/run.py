@@ -93,9 +93,42 @@ def second(setting: str, body: str) -> list[tuple[str, str]]:
             ("model slot {\n", f"model slot {{\n    {setting} = [State::mono];\n")]
 
 
+# A pinned plain trait beside an explicit effect. Reads borrow, actions move.
+PLAIN_CLOCK = [
+    ("effect Clock {", "trait Clock {\n    fn ready(&self) -> Bool;\n    spec fn reading(&self) -> Int;"),
+    ("impl Clock for Wrap {", "impl Clock for Wrap {\n    fn ready(&self) -> Bool { self.t < 3 }\n"
+     "    spec fn reading(&self) -> Int { self.t }"),
+]
+NOW = "let (c, t) = self.clock.now();"
+
+
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("trait read before a move", "post", "slot", [
+        *PLAIN_CLOCK, (NOW, f"let ready = self.clock.ready(); require ready; {NOW}")], "safe 32", None),
+    ("trait read in a guard", "post", "slot", [
+        *PLAIN_CLOCK, (NOW, f"require self.clock.ready(); {NOW}")], "safe 32", None),
+    ("trait spec in an invariant", "post", "slot", [
+        *PLAIN_CLOCK, ("self.sent <= 2", "self.clock.reading() == 0")], 'violation ["false",1]', None),
+    ("trait spec in a guard", "post", "slot", [
+        *PLAIN_CLOCK, (NOW, f"require self.clock.reading() < 3; {NOW}")], f"refused stamp: a guard {READS}", None),
+    ("trait guard reaches a spec through a borrow", "post", "slot", [
+        *PLAIN_CLOCK, ("self.t < 3", "self.reading() < 3"),
+        (NOW, f"require self.clock.ready(); {NOW}")], "refused Wrap exposes a spec method", None),
+    ("trait instance field", "post", "slot", [
+        *PLAIN_CLOCK, ("self.sent <= 2", "self.clock.t < 3")], f"refused few {READS}", None),
+    ("trait read after move", "post", "slot", [
+        *PLAIN_CLOCK, (NOW, f"{NOW} let ready = self.clock.ready();")], f"refused stamp: a value {READS}", None),
+    ("a handler returns its own Err", "post", "slot_loses", [
+        ("type Sent = | Delivered | Full;", "type Sent = | Delivered | Err;"),
+        ("(self, Sent::Full)", "(self, Sent::Err)"),
+        ("Sent::Full =>", "Sent::Err =>")], 'violation ["false",2]', None),
+    # A single name binds in a let, even when a constructor has that name.
+    *((f"operation result bound as {name}", "post", "slot_loses", [
+        ("let (n, r) = self.net.send(to);", f"let (n, {name}) = self.net.send(to);"),
+        ("match r {", f"match {name} {{")], 'violation ["false",2]', None)
+      for name in ("_sent", "Delivered")),
     # receivers
     ("the second operation runs on the old receiver", "init_order", "m", [
         ("h.add(by)",

@@ -39,7 +39,7 @@ structure Env where
   owner : String := ""
   /-- Declarations whose values `cmp` does not order as the engine does. See `disordered`. -/
   disordered : List Nat := []
-  /-- The source has its own constructor `Ok`. Then there is no `Result`. See `unreserved`. -/
+  /-- The source declares `Ok` or `Err`. Then there is no built-in `Result`. See `unreserved`. -/
   ownOk : Bool := false
   /-- The source has its own type `Char`. Then there are no characters or strings. -/
   ownChar : Bool := false
@@ -1484,7 +1484,7 @@ def builtinNames : List String :=
 /-- Built-in names always win in Rust, or cannot be declared at all. Refusing them here means
 that no lookup has to decide between the two.
 
-A source may have its own constructor `Ok`, its own alias `Char` or its own struct `Rational`. In Rust
+A source may have its own constructor `Ok` or `Err`, its own alias `Char` or its own struct `Rational`. In Rust
 both meanings then live side by side: the expected type decides, and `Rational::new` is always the
 built-in one. Here the built-in one goes away: a source that also reaches a `Result`, a character, a
 string or a built-in rational is refused where it does. -/
@@ -1493,7 +1493,8 @@ def unreserved (env : Env) (consts : List String) : M Env := do
     | .variant cs => cs.map (·.name.text)
     | _ => []
   let atoms := env.decls.flatMap fun (_, d) => match d with | .atoms ls => ls | _ => []
-  let ctors := variants.filter (· != "Ok") ++ atoms
+  let resultCtor := fun (name : String) => name == "Ok" || name == "Err"
+  let ctors := variants.filter (!resultCtor ·) ++ atoms
   let free := (env.funcs ++ env.acts).filterMap fun c =>
     if c.owner == "" then some c.item.name.text else none
   let ownRational := match lookup "Rational" env.decls with
@@ -1504,7 +1505,7 @@ def unreserved (env : Env) (consts : List String) : M Env := do
       || (ctors ++ free ++ consts).any builtinNames.contains then
     throw (.frame "reserved name")
   pure { env with
-    ownOk := variants.contains "Ok", ownChar := (env.aliases.map (·.1)).contains "Char"
+    ownOk := variants.any resultCtor, ownChar := (env.aliases.map (·.1)).contains "Char"
     ownRational }
 
 /-! ## Linking the reached functions -/

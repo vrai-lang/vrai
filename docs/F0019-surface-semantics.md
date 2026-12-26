@@ -585,6 +585,10 @@ evaluates a collection once before applying its predicate. Following Spock's `lo
 `all` and `any` quantify over set elements or sequence indices. A fault in a predicate
 matters only when evaluation reaches that element.
 
+The experimental f0 elaborator accepts a source variant named `Err` on the same
+terms as `Ok`. With either name in use, it refuses the built-in `Result` type.
+Spock can also resolve mixed uses by their expected types.
+
 ## TT+
 
 ### Constants

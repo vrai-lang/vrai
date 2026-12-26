@@ -275,7 +275,10 @@ SOURCES += [
     own_ok("a question mark beside an own Ok", "answered", REPLY,
            "fn first(s: Seq<Int>) -> Option<Int> {\n    let x = Some(s[0])?;\n    Some(x)\n}\n\n"
            f"{REPLY}\n    let y = first([1]);", "expression"),
-    own_ok("an own Err", "known", "| Missing | Failed(Int)", "| Missing | Err | Failed(Int)", "reserved name"),
+    own_ok("a match without the own Err", "answered", "| Missing | Failed(Int)", "| Missing | Err | Failed(Int)",
+           "match is not exhaustive"),
+    ("a Result beside an own Err", CONTROLS / "reading.spock", "r0", "fn half(",
+     "type Status = | Err | Done;\nfn half(", "reserved name"),
     own_ok("a function named Ok", "known", REPLY, f"fn Ok(x: Int) -> Int {{ x }}\n\n{REPLY}", "reserved name"),
     own_ok("a constant named Ok", "known", "model known {", "const Ok: Int;\nmodel known { const Ok = 3;",
            "reserved name"),

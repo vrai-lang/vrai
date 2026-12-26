@@ -67,13 +67,24 @@ In a parameterless temporal formula, a reference to an observer or a closure ove
 predicate. The closure gets the same restrictions as a step's second state. The formula passes unchanged
 to the temporal reader and gives no extra premise to the safety check.
 
+A plain trait with actions must have a local binding and a single instance per field. The reader checks
+the signatures of its methods before substituting the implementation. A declared `fn` with `&self`
+can read the field before a move. A declared `spec fn` is available only to observers. Neither kind of
+read moves the field, and neither gives access to its internals. The binding table records the plain
+trait with an empty list of F0014 operations. The implementation must keep specification
+methods out of the call graph of every ordinary method and action.
+
+In a `let` pattern, an unqualified name binds even if it starts with an underscore or names
+a constructor. This applies to both parts of an operation result. Match arms keep their own
+constructor rules.
+
 What `normalizes_iff` gives for a normal form:
 
 - `settings`, `accounted`, `binding_source`: an entry of the model is an entry of the normal model at a known
   place, or a binding that was used. It is never both, and nothing else appears.
 - `bound_once`: each effect has one binding, and no two share a handler.
 - `identity`, `declared`, `handler_kept`, `body_kept`, `elsewhere`: the same file, entry and list of models. Only
-  declarations of effects go. Handlers and pure functions keep their bodies.
+  declarations of effects and bound traits go. Handlers and pure functions keep their bodies.
 - `operations_named`, `compiled_act`: the actions that `commits` takes for operations are those that the source
   declares, and the table has their bodies.
 - `recover_full`: under `Full`, every entry of the source has been read.

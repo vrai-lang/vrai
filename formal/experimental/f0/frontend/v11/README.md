@@ -264,9 +264,9 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - Tables whose key is a tuple of all binders, as in
   `{ (a, b) -> v for a: A, b: B }`.
 - `saturating_add`, `saturating_sub` and `saturating_mul` on fixed widths.
-- A source's own constructor `Ok`, its own type alias `Char` or its own struct
-  `Rational`. The built-in meaning then goes away: a `Result` or `?` beside an
-  own `Ok`, a character or string beside an own `Char`, or a decimal,
+- A source's own constructor `Ok` or `Err`, its own type alias `Char` or its own struct
+  `Rational`. The built-in meaning then goes away: a `Result` or `?` beside a
+  declared `Ok` or `Err`, a character or string beside an own `Char`, or a decimal,
   `Rational::new`, `Rational::from_int` or `to_rational` beside an own
   `Rational`, is refused where the model reaches it. Rust would decide by the
   expected type. An own `Rational` is a plain struct: `2/4` is not `1/2`, it has

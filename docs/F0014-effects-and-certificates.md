@@ -64,6 +64,12 @@ expand across their in-scope implementations. They contribute no handler identit
 operation marks or reads to the extra checks. Lean Discipline consumes exported marks
 and does not infer effects from the shape of a plain field.
 
+The experimental f0 reader can substitute an explicitly bound local implementation of a
+plain trait with actions. It checks direct borrows of a field before it moves, reserves
+`spec fn` reads for observers and keeps the implementation's fields opaque. Plain traits
+contribute no F0014 operations. The reader still requires each moved instance back in
+its original field and refuses unpinned expansion and borrowed actions.
+
 The same name cannot bind both kinds in one scope, including through imports. Distinct
 qualified names may coexist. Laws belong to pure `trait` declarations.
 The loader checks local, glob and aliased bindings before pure desugaring and lifting.
