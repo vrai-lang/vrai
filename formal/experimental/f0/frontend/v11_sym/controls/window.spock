@@ -862,19 +862,32 @@ impl Posted {
         Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
     }
 
-    // The condition asks where the gate is cut, at two places and at three.
+    // The condition asks where the turn is cut, and it always holds.
     action asked() -> Posted {
         let turn = one_of(0..=9);
         let gate = one_of(0..=99);
-        require gate <= 0 || gate <= 1 || turn <= 9;
+        require turn <= 4 || turn <= 9;
         Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
     }
 
-    action walked() -> Posted {
+    action repeated() -> Posted {
         let turn = one_of(0..=9);
+        let a = one_of({Red, Green});
         let gate = one_of(0..=99);
-        require gate <= 0 || gate <= 1 || gate <= 2 || turn <= 9;
-        Posted { a: Red, b: Red, slot: Hall, turn: 0, gate }
+        require turn <= 4 || turn <= 9;
+        Posted { a, b: Red, slot: Hall, turn, gate }
+    }
+
+    action scant() -> Posted {
+        let turn = one_of(0..=9);
+        require turn <= 4 || turn <= 9;
+        Posted { a: Red, b: Red, slot: Hall, turn, gate: 0 }
+    }
+
+    action halves() -> Posted {
+        let turn = one_of({ n for n in {0, 1} } | { n for n in {2, 3} });
+        let gate = one_of(0..=99);
+        Posted { a: Red, b: Red, slot: Hall, turn, gate }
     }
 
     action guarded() -> Posted {
@@ -949,10 +962,28 @@ model posted_asked {
     deadlock = false;
 }
 
-model posted_walked {
+model posted_repeated {
     const MAX = 0;
     const LOW = 0;
-    init = Posted::walked;
+    init = Posted::repeated;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_scant {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::scant;
+    next = Posted::rest;
+    invariants = [Posted::held];
+    deadlock = false;
+}
+
+model posted_halves {
+    const MAX = 0;
+    const LOW = 0;
+    init = Posted::halves;
     next = Posted::rest;
     invariants = [Posted::held];
     deadlock = false;
@@ -998,8 +1029,27 @@ impl Can {
         Can { black, white }
     }
 
+    // The condition always holds. It asks where the first number is cut, at two places and at three.
+    action asked() -> Can {
+        let black = one_of(0..=99);
+        let white = one_of(0..=99);
+        require black <= 0 || black <= 1 || white <= 99;
+        Can { black, white }
+    }
+
+    action walked() -> Can {
+        let black = one_of(0..=99);
+        let white = one_of(0..=99);
+        require black <= 0 || black <= 1 || black <= 2 || white <= 99;
+        Can { black, white }
+    }
+
     action rest(self) -> Can {
         Self { ..self, black: self.black }
+    }
+
+    fn roomy(self) -> Bool {
+        0 <= self.black && self.black <= 99 && 0 <= self.white && self.white <= 99
     }
 
     fn filled(self) -> Bool {
@@ -1013,6 +1063,24 @@ model can {
     init = Can::init;
     next = Can::rest;
     invariants = [Can::filled];
+    deadlock = false;
+}
+
+model can_asked {
+    const MAX = 0;
+    const LOW = 0;
+    init = Can::asked;
+    next = Can::rest;
+    invariants = [Can::roomy];
+    deadlock = false;
+}
+
+model can_walked {
+    const MAX = 0;
+    const LOW = 0;
+    init = Can::walked;
+    next = Can::rest;
+    invariants = [Can::roomy];
     deadlock = false;
 }
 

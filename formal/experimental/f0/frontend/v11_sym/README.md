@@ -126,15 +126,15 @@ What costs too much to check is unknown as well.
   of a number without a bound. However a range is cut into three parts or more, one of them is a block. This goes for the
   numbers that a step or a start picks as well. A form of several cells may be cut at two places, for less, equal and more.
 - Every frame is held to the same rules, those of the starts too.
-- Starts may not be tried one by one: no choice of a start, by cases or by the elements of a domain, may leave 16 states or
-  fewer. Several kinds of element (`.cover`) are such elements, whether a kind has one value or a few, and in a step too, where
-  more than two kinds of number may not be tried one by one.
+- Starts may not be tried one by one: no case for each value that a start picks from (`.any`), nor for each kind of element
+  (`.cover`), however many starts each case has. Any other case at a start may not leave 16 starts or fewer. In a step, more
+  than two numbers or kinds of number may not be tried one by one.
 - What is proved of a start, of a start of a refinement, or in a frame of the starts may look at a flag both ways if the rule
   that it proves asks for the flag. It may not split a number or a cell with more than two values, nor split anything that
   the rule does not ask for, however many starts that leaves.
-- It may ask where a number is only if the source asks the same in a `require` before it has the start (`conditions`).
-  Such questions may cut a form at two places, as elsewhere, but here those that the source asks for count too. Otherwise
-  `x <= 0 || x <= 1 || ...` in the source would let a proof take `x` value by value. A frame of the starts may ask nothing.
+- It may not ask where a number is, not even if a condition of the source asks the same. Only the source itself may ask that,
+  while it picks the start, as `coffee_can` does in a `require`. Those questions count towards the two places where a form may
+  be cut. Otherwise `x <= 0 || x <= 1 || ...` in the source would let a proof take `x` value by value.
 - A split that a guard of the source asks for in the same branch does not count, except for the rule on every cell.
 
 ### What it costs and what it misses
@@ -155,6 +155,8 @@ Known limits, which are so by design. Nobody has shown that a certificate cannot
 - **Two blocks.** A number that is cut once, into two parts of more than a third each, and a form that is cut at two places.
 - **Flags of a start.** Where the promise asks for several flags that a start picks, its proof may look at each of them, so it may go
   through all their combinations. The start itself must still take them as unknowns.
+- **Two questions of the source at a start.** A `require` that always holds, such as `x <= 0 || x <= 1 || true`, still lets a
+  proof cut `x` at two places. That isolates up to 2 values for each linear form (`can_asked` of `controls/window.spock`).
 - **Questions of the source in a step.** The limit of two places counts only the questions that a certificate adds by itself.
   A step or a promise that asks for each value of a number in its own text may be followed value by value.
 - **The start of the spec.** That the `init` of the spec in a refinement has a value (`image start`) is held to the rules for

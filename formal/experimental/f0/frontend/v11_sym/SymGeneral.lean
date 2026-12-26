@@ -38,8 +38,8 @@ structure Place where
   chosen : Bool := false
   /-- This follows the starts, those of a refinement as well. -/
   opening : Bool := false
-  /-- Only for what is proved of a start: the questions that the source asks for before it has the start. -/
-  reason : Option (List Atom) := none
+  /-- This is about what is proved of a start, and not about how the source picks it. -/
+  reason : Bool := false
   /-- The cases on the way here, by number, each with what takes it back. -/
   asked : List (Nat × Move × (Cube → Cube)) := []
   /-- How many values each number of the arbitrary state has before any case. -/
@@ -234,33 +234,13 @@ def cutOf (a : Atom) : Option (String × Int) :=
     some (toString (ts.map fun (i, c) => (i, if up then c / g else -c / g)),
       if up then (-a.k).fdiv g else -((-a.k).fdiv g) - 1)
 
-/-- The questions that the evaluator asks for over all cases, or none if there are too many of them. -/
-partial def questions (ev : Cube → Sx Bool) (c : Cube) (seen : List Atom × Nat) : Option (List Atom × Nat) :=
-  let (as, left) := seen
-  if left == 0 then none else
-  let over := fun (as : List Atom) (cs : List Cube) =>
-    (cs.filter fun c => !empty c (spansOf c)).foldlM (fun s c => questions ev c s) (as, left - 1)
-  match ev c with
-  | .need (.split i) | .need (.mark i _) => (c.casesOf i).bind fun ds => over as (ds.map (·.2))
-  | .need (.ask a) => over (a :: as) [c.know a, c.know a.neg]
-  | .need _ => none
-  | _ => some (as, left - 1)
-
-/-- The questions in the conditions that the source puts on a start before it has it. What is proved of the start may ask them
-again. To take that away, let this be empty: nothing else depends on it. -/
-def conditions (T : Tables) (x : Ctx) : List Atom :=
-  (x.hyps.filter (ofSource ·.table)).flatMap fun h =>
-    ((questions (fun c => (sev (T h.table) c h.fuel h.env h.body).bind (Sv.truth c)) x.cube ([], 4000)).map (·.1)).getD []
-
-/-- The proof that something holds of a start, of which the source knows `x`. `goesThrough` judges its cases. -/
-def proving {α} (x : Ctx) (go : Walk α) : Walk α := do
-  let T := (← here).T
-  withReader (fun p => { p with reason := some (conditions T x) }) go
+/-- The proof that something holds of a start. `goesThrough` judges its cases. -/
+def proving {α} (go : Walk α) : Walk α := withReader (fun p => { p with reason := true }) go
 
 /-- What is proved of a start goes through the starts if it takes a number, or a cell with more than two values, value by
-value. It may look at a flag both ways if the rule that it proves asks for the flag there, and it may ask again what the
-source asks for before it has the start, which is `allowed`. No other case is. `met` says whether the rule asks for this one. -/
-def goesThrough (allowed : List Atom) (x : Ctx) (m : Move) (met : Bool) : Walk Unit := do
+value. It may look at a flag both ways if the rule that it proves asks for the flag there. `met` says whether it does. Only the
+source may ask where a number is, while it picks the start, and then `asks` is true. No other case is allowed. -/
+def goesThrough (asks : Bool) (x : Ctx) (m : Move) (met : Bool) : Walk Unit := do
   let p ← here
   match m with
   | .split i =>
@@ -271,9 +251,7 @@ def goesThrough (allowed : List Atom) (x : Ctx) (m : Move) (met : Bool) : Walk U
       | _ => true
     if many then note s!"what is proved of a start goes through the values of cell {j}"
     if !met then note "what is proved of a start splits a cell that it does not ask for"
-  | .ask a =>
-    unless allowed.any fun b => cutOf a == cutOf b do
-      note "what is proved of a start asks for a number where the source does not"
+  | .ask _ => if !asks then note "a start is cut where a number is, and the source does not ask for that there"
   | _ => return
 
 /-- The cut is at the limit of a number of 64 bits. Every sum asks there whether it overflows. -/
@@ -350,7 +328,7 @@ def cases {α} (x : Ctx) (m : Move) (want : Option Want) (source : Bool) (kids :
   if ys.length != kids.length then lost "another number of cases"
   -- No state gets into a branch that contradicts itself.
   if ys.isEmpty then return ← leaf
-  if let some allowed := p.reason then goesThrough allowed x m met
+  if p.reason then goesThrough false x m met
   let id := (← get).fresh
   match met, undo with
   | false, some undo => modify fun t => { t with fresh := id + 1, owed := ⟨id, undo⟩ :: t.owed }
@@ -558,13 +536,10 @@ partial def action (goal : Ctx → Sv → δ → Walk Unit) (fills : Fill δ) (x
   match t with
   | .move m kids =>
     let want := wants T x.cube n env a
-    -- The source may ask for a number while it picks the start. It lists nothing by that.
+    -- The source may ask where a number is while it picks the start. `Tally.cuts` counts that as well.
     if p.opening then
       let met := meets x.cube m want
-      let allowed := match m with
-        | .ask a => if met then [a] else conditions T x
-        | _ => []
-      goesThrough allowed x m met
+      goesThrough met x m met
     cases x m want true kids fun y t => go y s n env a t
   | .hole i => match fills with
     | .none => lost "a hole"
@@ -591,7 +566,7 @@ partial def action (goal : Ctx → Sv → δ → Walk Unit) (fills : Fill δ) (x
       | .guard g kid =>
         let y := x.assume ⟨.model, m, env, e, true⟩
         let proof := inner (total .model x m env e g)
-        if p.opening then proving y proof else proof
+        if p.opening then proving proof else proof
         go y s m env b kid
       | t =>
         seek true x.cube (truth e) (guard := true)
@@ -629,6 +604,7 @@ partial def action (goal : Ctx → Sv → δ → Walk Unit) (fills : Fill δ) (x
         if k.fams.length != kids.length then lost "another number of kinds"
         -- The kinds are tried one by one, as the elements in `any`, whether they have one value each or a few.
         if k.fams.length > 2 && k.fams.any Fam.number then note "the numbers that the source picks from are tried one by one"
+        if p.opening && k.fams.length > 1 then note "the kinds of element that a start picks from are tried one by one"
         for (f, t) in k.fams.zip kids do
           branch_ (wide (k.fams.length > 1) (go ⟨f.cube, []⟩ s m (f.term :: env) b t))
       | .any kids =>
@@ -636,6 +612,7 @@ partial def action (goal : Ctx → Sv → δ → Walk Unit) (fills : Fill δ) (x
         let .ok ss := sElements x.cube (ev d x.cube) | lost "a domain"
         if ss.length != kids.length then lost "another number of elements"
         if ss.length > 2 && ss.any (· matches .val (.int _)) then note "the numbers that the source picks from are tried one by one"
+        if p.opening && ss.length > 1 then note "the values that a start picks from are tried one by one"
         for (e, t) in ss.zip kids do branch_ (wide (ss.length > 1) (go x s m (e :: env) b t))
       | _ => lost "no domain"
     | .arms as => match t with
@@ -813,8 +790,8 @@ def deciding (T : Tables) (h : Hint) (skeleton : Place) (f : Frame) (what : Stri
   let same := names.equal f.pat h.shape
   let place ← if same then pure { skeleton with frames := [], root := f.cube, what }
     else ({ T, root := f.cube, cells := openCells f.cube f.pat, what } : Place).arbitrary
-  -- A frame of the starts is a part of what is proved of them. The source puts no condition on its cells.
-  let place := if start then { place with opening := true, reason := some [] } else place
+  -- A frame of the starts is a part of what is proved of them.
+  let place := if start then { place with opening := true, reason := true } else place
   let ((), t) ← ((tree ⟨f.cube, []⟩ ev src f.tree fun y _ => do seek src y.cube ev; ended y).run place).run {}
   return (t, same, place)
 
@@ -829,7 +806,7 @@ def few (c : Cube) (s : Sv) : Bool :=
   decide (((openCells c s).foldl (fun n i => min (n * sizeOf_ c spans small i) (small + 1)) 1) ≤ small)
 
 def starting (c : Context) (h : Hint) (i : Nat) (cert : Cert Landing) (subs : Subs Landing) : Walk Unit := do
-  action (fun x s t => proving x (tree x (fun _ => (.ok () : Sx Unit)) true t fun y l => do
+  action (fun x s t => proving (tree x (fun _ => (.ok () : Sx Unit)) true t fun y l => do
       landing c h none y s l
       let _ ← boundsOf y.cube
       if (← here).chosen && few y.cube s then modify fun t => { t with starts := t.starts + 1 }))
@@ -953,7 +930,7 @@ def seeing (c : Context) (h : Hint) (r : Refined) (t : MapCert) : Walk Unit :=
     (.groups t.seenSubs) (source c h) [] budget [h.shape] (.ret (.var 0)) t.seen
 
 def opening (i : Nat) (r : Refined) (t : MapCert) : Walk Unit :=
-  action (fun x s t' => proving x (tree x free true t' fun x d => do
+  action (fun x s t' => proving (tree x free true t' fun x d => do
       let (y, a, _) ← imaged r x s s d.two
       look false y.cube fun c => lands_ c d.cells t.image.cube t.image.shape a
       inner (tree y free true d.path fun z ps => do

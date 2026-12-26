@@ -415,10 +415,30 @@ def turnAsk (n : Nat) : Move := .ask ⟨-n, [(1, 0)]⟩
 def postedAsk : Cert Landing :=
   .fresh (.fresh (postedLand [.val red, .val red, .val (.con 0 []), .cell 0, .cell 1] (.move (turnAsk 4) [.leaf (), .leaf ()])))
 
-/-- Is the setting at most 0, at most 1, and so on up to `n`? That takes it value by value. The guard asks for each. -/
-def postedWalk (n : Nat) : Cert Landing :=
-  .fresh (.fresh (.guard ((List.range (n + 1)).foldr (fun (k : Nat) (t : Total) => .move (.ask ⟨-k, [(1, 1)]⟩) [.leaf, t]) .leaf)
+/-- The reason that the condition has a value asks what the condition asks. -/
+def postedAsked : Cert Landing :=
+  .fresh (.fresh (.guard (.move (turnAsk 4) [.leaf, .leaf])
     (postedLand [.val red, .val red, .val (.con 0 []), num 0, .cell 1] (.leaf ()))))
+
+/-- The reason that the promise holds asks what the condition asks, before the promise asks for the light. -/
+def postedRepeated : Cert Landing :=
+  let light := .move (.split 1) [.leaf (), .leaf ()]
+  .fresh (.fresh (.fresh (.guard (.move (turnAsk 4) [.leaf, .leaf]) (postedLand [.cell 1, .val red, .val (.con 0 []), .cell 0, .cell 2]
+    (.move (turnAsk 4) [light, light])))))
+
+/-- One case for each value of the place, or else of the number. The setting stays open, so each case has many starts. -/
+def postedEach (place : Bool) (vs : List V) : List (Cert Landing) := vs.map fun v =>
+  .fresh (postedLand [.val red, .val red, if place then .val v else .val (.con 0 []), if place then num 0 else .val v, .cell 0] (.leaf ()))
+
+/-- One case for each half of the numbers. -/
+def postedHalves : Cert Landing :=
+  let half := .fresh (postedLand [.val red, .val red, .val (.con 0 []), .cell 0, .cell 1] (.leaf ()))
+  .cover [half, half]
+
+/-- The source asks where the number is, and each answer leaves a few starts. -/
+def postedScant : Cert Landing :=
+  let land := postedLand [.val red, .val red, .val (.con 0 []), .cell 0, num 0] (.leaf ())
+  .fresh (.move (turnAsk 4) [land, land])
 
 /-- The start needs no case at all. -/
 def postedOpen : Cert Landing :=
@@ -467,6 +487,17 @@ def canLand : Cert Landing := .done (.leaf (.keep [] [.cell 0, .cell 1] []))
 
 def canStart : Cert Landing :=
   .fresh (.fresh (.move (.ask ⟨1, [(-1, 0), (-1, 1)]⟩) [.move (.ask ⟨-99, [(1, 0), (1, 1)]⟩) [canLand, .off], .off]))
+
+/-- The can may be empty or hold more. -/
+def roomyHint : Hint where
+  shape := .con 0 [.cell 0, .cell 1]
+  cube := ⟨[.int, .int], [⟨0, [(-1, 0)]⟩, ⟨-99, [(1, 0)]⟩, ⟨0, [(-1, 1)]⟩, ⟨-99, [(1, 1)]⟩]⟩
+  q := ⟨[], [], []⟩
+  preds := []
+
+/-- Is the first number at most 0, at most 1, and so on up to `n`? That takes it value by value, as the source asks. -/
+def roomyWalk (n : Nat) : Cert Landing :=
+  .fresh (.fresh ((List.range (n + 1)).foldr (fun (k : Nat) (t : Cert Landing) => .move (.ask ⟨-k, [(1, 0)]⟩) [canLand, t]) canLand))
 
 def canStep : StepCert where
   frames := []
