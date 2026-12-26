@@ -1646,11 +1646,15 @@ inside a tuple or struct. For example, `let (Wrap, _) = pair;` binds the
 first component even if `Wrap` is also a constructor. Match arms and
 `require let` still test constructors.
 
-Spock gates struct `let` patterns on `experimental-struct-lets` (the CLI's
-`experimental-compat-profile` feature; `experimental-upstream` implies it). The profile prints a warning
-that execution under it is unverified, and the default build is unchanged. Both default
-checkers refuse the whole `order_pipeline` file because one action uses
-that feature. The experimental `pipeline verdict --experimental-struct-lets`
+Spock gates struct `let` patterns on `experimental-struct-lets`. The CLI's
+`experimental-compat-profile` combines that flag with generic functions and
+ghost fields so a standalone VM can run the order, generic and escrow examples.
+It warns that execution is unverified. Admitting ghost fields also lets the
+loader read `covers`. Without history search, `check` refuses nonempty cover
+goals before giving a verdict. The default build is unchanged.
+
+Both default checkers refuse the whole `order_pipeline` file because one action uses
+a struct `let`. The experimental `pipeline verdict --experimental-struct-lets`
 enables the same binding form for a safety comparison. `just result-patterns-test`
 compares both `order_pipeline` models with the opted-in VM and checks ordinary match
 patterns, error propagation and refusals against the default build.

@@ -8,6 +8,12 @@ spock check examples/museum_capacity.spock --model ticketed_entry
 spock check examples/museum_capacity.spock --model open_door
 ```
 
+The default Vrai build refuses three files in that directory. To run
+`escrow_ghost`, `generic_pipeline` and `order_pipeline`, use
+`just experimental-compat-build` from the repository root. From `spock/`,
+use `target/result-patterns/release/spock` in place of `spock` above.
+This experimental binary reports unverified execution results.
+
 In 0.14.0, `check` (which bare `spock` runs) and `prove` grade each model's
 `expect`. Both museum commands above pass their regression expectations; `open_door` still prints its
 actual violating behavior. Add `--ignore-expect` when you want raw engine exits (for

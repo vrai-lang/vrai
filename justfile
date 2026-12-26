@@ -31,9 +31,11 @@ review-check testbed=(home_directory() / "github/conformance-testbed"):
 match-guards-test:
     python3 -B -OO ci/match_guards_test.py
 
-# Keep the opt-in VM separate from the default release binary used by the census.
-result-patterns-test:
+# Experimental, unverified VM for upstream examples. Leave the census binary alone.
+experimental-compat-build:
     cd spock && cargo +1.100.1 build --release --locked -p spock-cli --features experimental-compat-profile --target-dir target/result-patterns
+
+result-patterns-test: experimental-compat-build
     python3 -B -OO ci/result_patterns_test.py
 
 # Occurrence-level refusal ledger (#536): reconcile both snapshots, then run the dropped, duplicated and filtered controls.
