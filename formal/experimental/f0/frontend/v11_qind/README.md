@@ -37,10 +37,13 @@ model, 240 per proof, 8000 MB per Lean process). An open request is inconclusive
 
 ## Evidence
 
-* `spock/specs/simple_allocator.spock`, `three_clients`, occurrence 6.0
-  (`clients_will_return`). Spock reports success with 400 distinct states and
-  nothing unchecked. The response proof uses six cells, 36 next jobs and 15
-  fairness jobs, without listing reachable states.
+* `spock/specs/simple_allocator.spock`, `three_clients`. The direct rule checks
+  6.0 (`clients_will_return`). Intermittent enablement checks 6.1
+  (`clients_will_obtain`) and 6.2 (`inf_often_satisfied`). The decreasing
+  measures are the sizes of the clients' outstanding sets. A resource held
+  by any client blocks allocation until released. Spock reports success with
+  400 distinct states and nothing unchecked. Each proof uses six cells, 36
+  next jobs and 15 fairness jobs, without listing reachable states.
 * [Two independent signals](controls/pair.spock) exercise weak and strong
   fairness. Spock finds a violation and the kernel refuses the proof with no
   fairness, fairness for only one signal, or a disabled helper. A fair change
@@ -49,3 +52,31 @@ model, 240 per proof, 8000 MB per Lean process). An open request is inconclusive
 The intended consumer is the experimental f0 temporal driver. Integration
 requires accepting the source binding and proof form independently, with
 the other model obligations discharged separately.
+
+## Intermittently enabled actions
+
+An action that requires an available resource can remain disabled for long
+intervals. A rank alone cannot prove it will run. [QDrain](QDrain.lean)
+proves the following rule for a finite list of outstanding items.
+
+1. While the list is nonempty, each next step leaves it identical or shortens
+   it. Every result of a particular strongly fair action shortens it.
+2. For each item there is a group of blockers. Each blocker clears repeatedly
+   by a fair action. No new blocker may join a nonempty group. Consequently the
+   group must clear together repeatedly. If it never cleared after some point,
+   each blocker would eventually disappear for good.
+3. While the item is outstanding and the group is clear, an actual branch of
+   the strongly fair action has a changing result. If the list stopped shrinking
+   before reaching empty, strong fairness would force another decrease.
+
+[QWindows](QWindows.lean) checks positions in the state and action witnesses
+inferred by [QWriter](QWriter.lean). Every membership and rank comparison uses
+the symbolic state and its real successor. The checker also verifies the
+proposed item domain. [QPlan](QPlan.lean) uses recurrence of the empty list to
+prove either a repeatedly true goal or a response whose premise cannot be lost
+before its goal. The action may have many branches. A single enabling branch
+suffices, but the decrease is required of them all.
+
+[The shutter control](controls/window.spock) separates strong from weak
+fairness. Its second negative control leaves the outstanding list unchanged.
+The kernel tries the original proposal against both changed inputs.

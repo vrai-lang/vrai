@@ -109,10 +109,14 @@ structure Valid (b : Box) (p : Program) (f : Fairness) : Prop where
       (∀ w ∈ ws, b.Inside w) ∧ p.edges (b.shape.inst ρ) = dedup ws
   acts : ∀ v, b.Inside v → ∀ k ∈ f.clauses, ∃ ws, f.changes k v = .ok ws ∧ ∀ w ∈ ws, w ∈ p.edges v
 
-theorem ready_sound (ok : b.check p f j = true) : Valid b p f := by
-  simp only [Box.check, Box.setup, Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none,
+theorem ready_sound {e : Extra} (ok : b.basic p j = true)
+    (post : (b.next p).all (b.kept p j e) = true)
+    (actions : (b.fairJobs f).all (b.legal p f e) = true) : Valid b p f := by
+  have kept := List.all_eq_true.mp post
+  have legal := List.all_eq_true.mp actions
+  simp only [Box.basic, Bool.and_eq_true, Bool.not_eq_true', Option.isNone_iff_eq_none,
     List.all_eq_true] at ok
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨bound, term⟩, _⟩, init⟩, slots⟩, _⟩, _⟩, kept⟩, legal⟩ := ok
+  obtain ⟨⟨⟨⟨⟨bound, term⟩, _⟩, init⟩, slots⟩, _⟩ := ok
   have step : ∀ ρ, b.dom.Sat ρ → ∃ ws, runs (Job.exec p.prog ρ) (b.next p) = .done ws false ∧
       (∀ w ∈ ws, b.Inside w) ∧ p.edges (b.shape.inst ρ) = dedup ws := by
     intro ρ sat
@@ -120,7 +124,7 @@ theorem ready_sound (ok : b.check p f j = true) : Valid b p f := by
       apply good_runs
       intro t mem
       obtain ⟨c, sc, pass⟩ := verified sat (kept _ mem)
-      exact after_sound sc pass fun w h => Box.accepts_sound sc (Bool.and_eq_true_iff.mp (Sx.ok.inj h)).1
+      exact after_sound sc pass fun w h => Box.accepts_sound sc (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Sx.ok.inj h)).1).1
     obtain ⟨ws, ran, each⟩ := good
     refine ⟨ws, ran, each, ?_⟩
     rw [Box.next, jobs_eq] at ran
@@ -134,10 +138,10 @@ theorem ready_sound (ok : b.check p f j = true) : Valid b p f := by
     have good : Good (runs (Job.exec f.table ρ) (b.fair f k)) (fun w => b.shape.inst ρ = w ∨ w ∈ ws) := by
       apply good_runs
       intro t mem
-      obtain ⟨c, sc, pass⟩ := verified sat (legal _ (List.mem_flatMap.mpr ⟨k,m,mem⟩))
+      obtain ⟨c, sc, pass⟩ := verified sat (legal (k,t) (List.mem_flatMap.mpr ⟨k,m,List.mem_map_of_mem mem⟩))
       apply after_sound sc pass
       intro w h
-      rcases Bool.or_eq_true_iff.mp (Sx.ok.inj h) with same | found
+      rcases Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp (Sx.ok.inj h)).1 with same | found
       · exact .inl (equal_sound sc same)
       · exact .inr (finds_sound sc ran found)
     obtain ⟨us, action, each⟩ := good
@@ -196,24 +200,16 @@ theorem pending {ρ r c test} (sat : Cube.Sat c ρ) (a : TrueAt j r.src (b.shape
     | _ => rw [u] at ok; cases ok
   | _ => rw [e] at ok; cases ok
 
-theorem finish_sound {r : Response} {k v}
-    (ok : b.finish f j r k = true) (inside : b.Inside v)
-    (a : TrueAt j r.src v) (z : ¬ TrueAt j r.dst v) :
-    Progress.Enabled f k v ∧ ∀ w, f.Takes k v w → TrueAt j r.dst w := by
-  obtain ⟨ρ, sat, rfl⟩ := inside
-  obtain ⟨c, sc, pass⟩ := verified sat ok
-  have done_ := pending sc a z pass
-  split at done_ <;> try contradiction
-  case h_3 => cases done_
-  rename_i w ws act
+theorem achieves {c ρ w ws} {k : Clause} {Q : V → Prop} (sc : Cube.Sat c ρ)
+    (act : (sinterp f.table c budget).rn [b.shape] (.call k.act [.var 0]) = .done (w :: ws) false)
+    (z : ¬ Q (b.shape.inst ρ)) (goal : ∀ u ∈ w :: ws, Q (u.inst ρ)) :
+    Progress.Enabled f k (b.shape.inst ρ) ∧ ∀ v, f.Takes k (b.shape.inst ρ) v → Q v := by
   have ran := (mirror (p := f.table) sc budget).rn [b.shape] (.call k.act [.var 0])
   rw [act] at ran
   have eq : run f.table budget [] (.call k.act [.lit (b.shape.inst ρ)]) = .done (insts ρ (w :: ws)) false := by
     change run f.table budget [b.shape.inst ρ] (.call k.act [.var 0]) = _ at ran
     rw [show budget = budget - 2 + 2 from rfl] at ran ⊢
     exact ran
-  have goal : ∀ u ∈ w :: ws, TrueAt j r.dst (u.inst ρ) :=
-    fun u m => atom_sound sc (every_mem done_ u m)
   have changed : (b.shape.inst ρ).same (w.inst ρ) = false := by
     cases h : (b.shape.inst ρ).same (w.inst ρ) with
     | false => rfl
@@ -231,9 +227,21 @@ theorem finish_sound {r : Response} {k v}
     obtain ⟨_, hu, rfl⟩ := List.mem_map.mp mem
     exact goal _ hu
 
-theorem preserve_sound {r : Response} {v} (valid : Valid b p f)
+theorem finish_sound {r : Response} {k v}
+    (ok : b.finish f j r k = true) (inside : b.Inside v)
+    (a : TrueAt j r.src v) (z : ¬ TrueAt j r.dst v) :
+    Progress.Enabled f k v ∧ ∀ w, f.Takes k v w → TrueAt j r.dst w := by
+  obtain ⟨ρ, sat, rfl⟩ := inside
+  obtain ⟨c, sc, pass⟩ := verified sat ok
+  have done_ := pending sc a z pass
+  split at done_ <;> try contradiction
+  case h_3 => cases done_
+  rename_i w ws act
+  exact achieves sc act z fun u m => atom_sound sc (every_mem done_ u m)
+
+theorem preserve_sound {e : Extra} {r : Response} {v} (valid : Valid b p f)
     (part : Form.leadsTo (.atom r.src) (.atom r.dst) ∈ j.form.conjuncts)
-    (ok : ∀ t ∈ b.next p, b.kept p j t = true)
+    (ok : ∀ t ∈ b.next p, b.kept p j e t = true)
     (inside : b.Inside v) (a : TrueAt j r.src v) (z : ¬ TrueAt j r.dst v) :
     ∀ w ∈ p.edges v, TrueAt j r.src w ∨ TrueAt j r.dst w := by
   obtain ⟨ρ, sat, rfl⟩ := inside
@@ -261,7 +269,7 @@ theorem preserve_sound {r : Response} {v} (valid : Valid b p f)
   exact fun w m => each w (mem_dedup.mp m)
 
 theorem response_sound {r : Response} (valid : Valid b p f) (part : Form.leadsTo (.atom r.src) (.atom r.dst) ∈ j.form.conjuncts)
-    (all : (b.next p).all (b.kept p j) = true) (some_ : f.clauses.any (b.finish f j r) = true)
+    (all : (b.next p).all (b.kept p j direct) = true) (some_ : f.clauses.any (b.finish f j r) = true)
     {σ} (beh : p.Behaves σ) (fair : f.Fair σ) {n} (a : TrueAt j r.src (σ n)) :
     ∃ m, n ≤ m ∧ TrueAt j r.dst (σ m) := by
   obtain ⟨k, mem, finish⟩ := List.any_eq_true.mp some_
@@ -288,11 +296,12 @@ theorem mem_atom {x y : Nat} : ∀ {q : Form Nat},
     cases List.mem_singleton.mp h
     simp [Form.atoms]
 
-theorem holds {t : TemporalContext} (ok : b.check t.base t.fairness j = true) : (TwoContext.mk t [j]).Holds j := by
-  have valid := ready_sound ok
-  obtain ⟨left, _⟩ := Bool.and_eq_true_iff.mp ok
-  obtain ⟨pre, all⟩ := Bool.and_eq_true_iff.mp left
-  obtain ⟨head, forms⟩ := Bool.and_eq_true_iff.mp pre
+theorem from_parts {t : TemporalContext} (head : b.basic t.base j = true)
+    (valid : Valid b t.base t.fairness)
+    (sat : ∀ σ, t.base.Behaves σ → t.fairness.Fair σ →
+      (∀ v, Reached t.base v → ∀ i ∈ j.form.atoms, ∃ x, ∀ w, j.truth i (.list [v,w]) = .ok x) →
+      ∀ part ∈ j.form.conjuncts, part.Sat (fun i h => j.truth i h = .ok true) (history σ) 0) :
+    (TwoContext.mk t [j]).Holds j := by
   obtain ⟨_, atoms⟩ := Bool.and_eq_true_iff.mp head
   have answers : ∀ v, Reached t.base v → ∀ i ∈ j.form.atoms, ∃ x, ∀ w, j.truth i (.list [v,w]) = .ok x := by
     intro v reach i mi
@@ -313,16 +322,25 @@ theorem holds {t : TemporalContext} (ok : b.check t.base t.fairness j = true) : 
   · intro σ beh fair
     apply Form.sat_conjuncts.mpr
     intro part mem
-    have pass := List.all_eq_true.mp forms part mem
-    split at pass <;> try contradiction
-    rename_i x y
-    intro n _ a
-    have mx := mem_atom (x := x) (y := y) mem
-    obtain ⟨_, value⟩ := answers _ (Progress.behaves_reached beh n) x mx
-    have same := (value (σ (n+1))).symm.trans a
-    cases same
-    obtain ⟨m, le, goal⟩ := response_sound (r := ⟨x,y⟩) valid mem all pass beh fair (n := n) value
-    exact ⟨m, le, goal _⟩
+    exact sat σ beh fair answers part mem
+
+theorem holds {t : TemporalContext} (ok : b.check t.base t.fairness j = true) : (TwoContext.mk t [j]).Holds j := by
+  obtain ⟨left, legal⟩ := Bool.and_eq_true_iff.mp ok
+  obtain ⟨pre, all⟩ := Bool.and_eq_true_iff.mp left
+  obtain ⟨head, forms⟩ := Bool.and_eq_true_iff.mp pre
+  have valid := ready_sound head all legal
+  apply from_parts head valid
+  intro σ beh fair answers part mem
+  have pass := List.all_eq_true.mp forms part mem
+  split at pass <;> try contradiction
+  rename_i x y
+  intro n _ a
+  have mx := mem_atom (x := x) (y := y) mem
+  obtain ⟨_, value⟩ := answers _ (Progress.behaves_reached beh n) x mx
+  have same := (value (σ (n+1))).symm.trans a
+  cases same
+  obtain ⟨m, le, goal⟩ := response_sound (r := ⟨x,y⟩) valid mem all pass beh fair (n := n) value
+  exact ⟨m, le, goal _⟩
 
 end
 end F0.V11.QInd

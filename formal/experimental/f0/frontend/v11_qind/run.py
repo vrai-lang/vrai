@@ -16,9 +16,10 @@ ROOT = two["ROOT"]
 MODULES = {
     TWO: ["V11Two", "V11TwoCert", "V11TwoQuote"],
     PROGRESS: ["Progress", "ProgressSchedule"],
-    HERE: ["QActions", "QRead", "QCheck", "QProof", "QQuote", "QWriter"],
+    HERE: ["QActions", "QRead", "QCheck", "QProof", "QQuote",
+           "QDrain", "QWindows", "QFall", "QRecur", "QPlan", "QWriter"],
 }
-NEEDS = ["F0.V11.QInd.read", "F0.V11.readB", "F0.V11.judgedOfTwo", "F0.V11.QInd.holds",
+NEEDS = ["F0.V11.QInd.read", "F0.V11.readB", "F0.V11.judgedOfTwo",
          "F0.V11.Progress.serves", "F0.V11.Progress.Ranked.eventually"]
 ROOT_NAME = "F0.V11.QInd.Result.result"
 
@@ -42,10 +43,21 @@ def parts(name: str, test: str, count: int) -> str:
     return "\n".join(lines)
 
 
-def proof(model: str, pos: int, index: int, steps: int, actions: int) -> str:
+def proof(model: str, pos: int, index: int, steps: int, actions: int, ranks: int | None) -> str:
     literal = json.dumps(model, ensure_ascii=False)
     request = f'(inputGraph% "input.json") {literal} ⟨{pos},{index}⟩'
-    return f"""import QProof
+    if ranks is None:
+        setup = "def e := direct"
+        lemma, proved = "holds", "setup"
+    else:
+        setup = f'''def plan : Plan := sym% "box.json" "plan"
+def e := plan.extra b
+def ranks := plan.measures
+def supportAll := support b f plan.holders
+{parts("ranks", "supportAll", ranks)}'''
+        lemma = "Plan.holds"
+        proved = "Bool.and_eq_true_iff.mpr ⟨setup,ranks_all⟩"
+    return f"""import QPlan
 import QQuote
 namespace F0.V11.QInd.Result
 set_option Elab.async false
@@ -56,17 +68,18 @@ theorem bound : QInd.read {request} = some pair := kernel_rfl%
 def p := pair.1.base
 def f := pair.1.fairness
 def j := pair.2
-theorem setup : b.setup p f j = true := kernel_rfl%
+{setup}
+theorem setup : {"b.setup" if ranks is None else "plan.setup b"} p f j = true := kernel_rfl%
 def next := b.next p
 def fair := b.fairJobs f
-def kept := b.kept p j
-def legal := b.legal p f
+def kept := b.kept p j e
+def legal := b.legal p f e
 {parts("next", "kept", steps)}
 {parts("fair", "legal", actions)}
-theorem check : b.check p f j = true :=
-  Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨setup,next_all⟩,fair_all⟩
+theorem check : {"b.check" if ranks is None else "plan.check b"} p f j = true :=
+  Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨{proved},next_all⟩,fair_all⟩
 theorem result : Holds {request} :=
-  ⟨pair.1,pair.2,bound,kernel_rfl%, holds (t:=pair.1) (j:=pair.2) check⟩
+  ⟨pair.1,pair.2,bound,kernel_rfl%, {lemma} (t:=pair.1) (j:=pair.2) check⟩
 end F0.V11.QInd.Result
 """
 
@@ -80,7 +93,7 @@ def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
     if result.returncode:
         raise SystemExit(f"no proposal: {result.stdout}{result.stderr}")
     header, *rows = result.stdout.splitlines()
-    tag, n, m = header.split("\t")
+    tag, n, m, ranks = header.split("\t")
     if tag != "jobs":
         raise SystemExit("missing branch counts")
     statuses = {}
@@ -90,19 +103,21 @@ def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
         if tag == "open":
             statuses[k] = "open"
             continue
-        if tag != "candidate":
+        if tag not in ("candidate", "ranked"):
             raise SystemExit(f"unexpected writer result {tag}")
+        count = int(ranks) if tag == "ranked" else None
         name = f"Result{k[0]}_{k[1]}"
         start = time.monotonic()
         try:
-            code, log = lane.compile(d, name, proof(model, *k, int(n), int(m)), seconds=240)
+            code, log = lane.compile(d, name, proof(model, *k, int(n), int(m), count), seconds=240)
         except subprocess.TimeoutExpired:
             statuses[k] = "open (kernel timeout)"
             continue
         if code:
             raise SystemExit(f"kernel refused {name}\n{log[:1000]}")
         print(f"{name} kernel {time.monotonic() - start:.1f}s", flush=True)
-        audit = lane.audit(d, name + "Audit", [name], {ROOT_NAME: NEEDS})[0]
+        route = ["F0.V11.QInd.Plan.holds", "F0.V11.QInd.drains"] if count is not None else ["F0.V11.QInd.holds"]
+        audit = lane.audit(d, name + "Audit", [name], {ROOT_NAME: NEEDS + route})[0]
         if audit[1] != "ok":
             raise SystemExit(str(audit))
         statuses[k] = "checked"

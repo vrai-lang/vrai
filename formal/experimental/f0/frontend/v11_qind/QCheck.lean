@@ -59,8 +59,15 @@ def finds (p : Prog) (js : List Job) (c : Cube) (w : Sv) : Bool :=
     | .done ws false => ws.any fun u => c.equal u w
     | _ => false
 
-def Box.legal (b : Box) (p : Program) (f : Fairness) (j : Job) : Bool :=
-  b.forall fun c => after f.table j c fun w => .ok (c.equal b.shape w || finds p.prog (b.next p) c w)
+structure Extra where
+  step : Cube → Sv → Bool
+  fair : Clause → Cube → Sv → Bool
+
+def direct : Extra := ⟨fun _ _ => true, fun _ _ _ => true⟩
+
+def Box.legal (b : Box) (p : Program) (f : Fairness) (e : Extra) (j : Clause × Job) : Bool :=
+  b.forall fun c => after f.table j.2 c fun w =>
+    .ok ((c.equal b.shape w || finds p.prog (b.next p) c w) && e.fair j.1 c w)
 
 /-- Only the state argument varies. The values bound by the source quantifier
 are fixed by the two-state reader. Step predicates stay open here. -/
@@ -91,9 +98,10 @@ def Box.preserve (b : Box) (j : JudgedTwo) (c : Cube) (w : Sv) (r : Response) : 
   verify (fun d => whenPending b j r d fun _ =>
     (atom j r.src d w).bind fun a => if a then .ok true else atom j r.dst d w) b.dom.doms.length c
 
-def Box.kept (b : Box) (p : Program) (j : JudgedTwo) (t : Job) : Bool :=
-  b.forall fun c => after p.prog t c fun w => .ok (b.accepts c w &&
+def Box.kept (b : Box) (p : Program) (j : JudgedTwo) (e : Extra) (t : Job) : Bool :=
+  b.forall fun c => after p.prog t c fun w => .ok ((b.accepts c w && e.step c w) &&
     j.form.conjuncts.all fun
+    | .always (.eventually (.atom _)) => true
     | .leadsTo (.atom x) (.atom y) => b.preserve j c w ⟨x,y⟩
     | _ => false)
 
@@ -106,18 +114,21 @@ def Box.finish (b : Box) (f : Fairness) (j : JudgedTwo) (r : Response) (k : Clau
     | .need x => .need x
     | _ => .ok false
 
-def Box.setup (b : Box) (p : Program) (f : Fairness) (j : JudgedTwo) : Bool :=
+def Box.basic (b : Box) (p : Program) (j : JudgedTwo) : Bool :=
   !p.bounded && p.terminal.isNone && !p.starts.isEmpty &&
     p.starts.all (fun v => b.accepts blank (.val v)) &&
     p.invariants.all (b.slot p) &&
-    (j.form.atoms.all fun i => b.forall fun c => defined (atom j i c b.shape)) &&
+    (j.form.atoms.all fun i => b.forall fun c => defined (atom j i c b.shape))
+
+def Box.setup (b : Box) (p : Program) (f : Fairness) (j : JudgedTwo) : Bool :=
+  b.basic p j &&
     j.form.conjuncts.all fun
       | .leadsTo (.atom x) (.atom y) => f.clauses.any (b.finish f j ⟨x,y⟩)
       | _ => false
 
-def Box.fairJobs (b : Box) (f : Fairness) := f.clauses.flatMap (b.fair f)
+def Box.fairJobs (b : Box) (f : Fairness) := f.clauses.flatMap fun k => (b.fair f k).map (k, ·)
 
 def Box.check (b : Box) (p : Program) (f : Fairness) (j : JudgedTwo) : Bool :=
-  b.setup p f j && (b.next p).all (b.kept p j) && (b.fairJobs f).all (b.legal p f)
+  b.setup p f j && (b.next p).all (b.kept p j direct) && (b.fairJobs f).all (b.legal p f direct)
 
 end F0.V11.QInd
