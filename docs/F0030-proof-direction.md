@@ -207,6 +207,10 @@ shortcut labels and research notes. The material findings follow.
   checks quantified eventual stability when all admitted changes lower
   a finite rank. Every state allowing fair stutter must satisfy every
   instance. This draft statement and certificate are uncounted.
+* [Experimental specialized replay](../formal/experimental/f0/frontend/v11_replay)
+  checks constrained safety and temporal rows together. The kernel must
+  first identify the generated function with the original checks on
+  arbitrary states and slots. It uses the same uncounted statements.
 
 ## PROPOSED hosted replay budgets
 
