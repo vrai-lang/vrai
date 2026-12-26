@@ -51,9 +51,14 @@ partial def shape (env : Env) (most : Nat) (t : Ty) : StateM Shape Unit := do
     shape env most v
   | .int | .nat => modify fun s => { s with unbounded := true }
   | .range a b => modify fun s => { s with range := max s.range (b - a + 1).toNat }
+  | .opt e => match optionValues env most e with
+    | some vs => modify fun s => { s with listed := max s.listed vs.length }
+    | none => modify fun s => { s with wide := true }
   | .set e =>
     if let .range .. := e then modify fun s => { s with keyed := true }
-    listed e
+    match setKeys env most e with
+    | some (width, _) => modify fun s => { s with listed := max s.listed width }
+    | none => modify fun s => { s with wide := true }
   | .seq e =>
     modify fun s => { s with sequences := true }
     match e with

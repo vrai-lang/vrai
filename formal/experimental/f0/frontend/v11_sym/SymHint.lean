@@ -256,6 +256,50 @@ def numberAt (name : String) (a b : Int) : StateT Skeleton (Except String) Nat :
   modify fun s => { s with numbers := s.numbers.push (bare, a, b) }
   return known.size
 
+/-- Candidate values from all set constants of the exact element type. They can
+restrict a skeleton, never the source evaluator or the check on a landing. -/
+def constantMembers (env : Env) (cap : Nat) (e : Ty) : Option (List V) := do
+  let mut keys : List V := []
+  for (_, t, v) in env.consts do
+    if let (.set u, .list vs) := (t, v) then
+      if sameTy depth e u then
+        for x in vs do
+          keys := F0.V11.insert x keys
+          guard (keys.length ≤ cap)
+  guard (!keys.isEmpty)
+  return keys
+
+def optionValues (env : Env) (cap : Nat) (e : Ty) : Option (List V) := do
+  if let some vs := valuesOf env cap (.opt e) then return vs
+  let vs ← constantMembers env (cap - 1) e
+  return .con 0 [] :: vs.map fun v => .con 1 [v]
+
+/-- Membership keys and the widest axis the proposer must list. Split a
+product in declaration order where its wider axis is smallest. Check both
+widths before constructing any keys. -/
+def setKeys (env : Env) (cap : Nat) (e : Ty) : Option (Nat × List V) := do
+  if let some vs := valuesOf env cap e <|> constantMembers env cap e then
+    return (vs.length, vs)
+  let ts ← match e with
+    | .tuple ts => some ts
+    | .data d => do
+      let [fs] ← (typed (signature env d)).toOption | none
+      some (fs.map (·.2))
+    | _ => none
+  let domains := ts.map (valuesOf env cap)
+  guard (domains.any Option.isNone)
+  let fields ← (domains.zip ts).mapM fun (vs, t) => vs <|> constantMembers env cap t
+  guard (fields.all fun vs => !vs.isEmpty)
+  let mut left := 1
+  let mut right := fields.foldl (fun n vs => n * vs.length) 1
+  let mut width := right
+  for vs in fields do
+    left := left * vs.length
+    right := right / vs.length
+    width := min width (max left right)
+  guard (width ≤ cap)
+  return (width, (product fields).map (V.con 0))
+
 /-- The ranges in a type. -/
 partial def rangesIn (env : Env) (fuel : Nat) (t : Ty) : List (Int × Int) :=
   match fuel, t with
@@ -312,10 +356,16 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     let place ← numberAt name a b
     if size ≤ cap && (size ≤ span || (← get).single.testBit place) then all () else
       newCell .int name fun i => [⟨a, [(-1, i)]⟩, ⟨-b, [(1, i)]⟩]
+  | .opt e, _ => do
+    fix e
+    let some vs := optionValues env cap e | throw s!"no skeleton for {name}"
+    match vs with
+    | [v] => pure (.val v)
+    | _ => newCell (.fin vs) name
   | .set e, _ => do
     fix e
-    match valuesOf env cap t, valuesOf env cap e with
-    | none, some us => do
+    match valuesOf env cap t, setKeys env cap e with
+    | none, some (_, us) => do
       let us := F0.V11.toSet us
       pure (.pick (← us.mapM fun u => bit s!"{u.toJson.compress} in {name}") (us.map .val))
     | _, _ => flat ()
@@ -1096,11 +1146,17 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
       | .cell i => σ.set! i (some s)
       | .lit _ | .any _ => σ
     if xs.all fun | .val _ => true | _ => false then match s.setOf c with
-      | some (hs, ws) => match hs.find? (fun | .any _ => true | _ => false) with
-       | some h => Bit.ask c h
-       | none => .ok ((gs.zip xs).foldl (init := σ) fun σ (g, x) => match x with
-        | .val u => put σ g (bitOf u hs ws).sv
-        | _ => σ)
+      | some (hs, ws) =>
+        -- A key outside a proposed universe must be absent, even if all
+        -- the keys that do have bits could be fitted successfully.
+        let keys := xs.filterMap fun | .val u => some u | _ => none
+        match (hs.zip ws).find? (fun (h, w) => match h with
+          | .any _ => true
+          | .lit false => false
+          | _ => !F0.V11.mem w keys) with
+        | some (.lit true, _) => .fault
+        | some (h, _) => Bit.ask c h
+        | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
       | none => undecided c [s]
     else match s.elems c with
       | some ss => if ss.length > xs.length then .fault else
