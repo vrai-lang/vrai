@@ -1,0 +1,44 @@
+// A press has one ink supply. Trays can be loaded or cleared in any order.
+type Tray = 1..=3;
+type Ink = | Clean | Cyan | Gold
+
+struct State {
+    trays: Map<Tray, Ink>,
+    blue: Int,
+    yellow: Int,
+}
+
+impl State {
+    action init() -> State {
+        State { trays: {i -> Clean for i: Tray}, blue: 0, yellow: 0 }
+    }
+
+    action next(self) -> State {
+        any i: Tray {
+            match self.trays[i] {
+                Clean => any {
+                    {
+                        require self.yellow == 0;
+                        Self { ..self, trays: self.trays.update(i, Cyan), blue: self.blue + 1 }
+                    },
+                    {
+                        require self.blue == 0;
+                        Self { ..self, trays: self.trays.update(i, Gold), yellow: self.yellow + 1 }
+                    }
+                },
+                Cyan => Self { ..self, trays: self.trays.update(i, Clean), blue: self.blue - 1 },
+                Gold => Self { ..self, trays: self.trays.update(i, Clean), yellow: self.yellow - 1 },
+            }
+        }
+    }
+
+    fn unmixed(self) -> Bool {
+        all i: Tray, j: Tray { self.trays[i] == Cyan ==> self.trays[j] != Gold }
+    }
+}
+
+model press {
+    init = State::init;
+    next = State::next;
+    invariants = [State::unmixed];
+}

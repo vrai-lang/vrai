@@ -37,6 +37,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
         "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
         "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
+        "pigments::press": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
@@ -104,6 +105,13 @@ def invariance(b: Bench) -> None:
             ("another layout, without comments", b.request("laid_out", {"lease": laid}, "six")),
             ("other names", b.request("renamed", {"lease": renamed(text, NAMES)}, NAMES["six"]))):
         need(b.proposed(what.replace(" ", "_").replace(",", ""), request) == first, f"{what}: the same strategy")
+
+    paint = source("pigments")
+    names = {"press": "loom", "Ink": "Thread", "Cyan": "Silk", "Gold": "Wool", "blue": "soft", "yellow": "warm"}
+    ink = b.proposed("paint", b.request("paint", {"ink": paint}, "press"))
+    cloth = b.proposed("cloth", b.request("cloth", {"fabric": renamed(paint, names)}, "loom"))
+    need(ink == cloth and any(k == "law" and text.startswith("phases ") for k, text in ink["invariants"]),
+         "two exclusive counts give the same phase law after renaming")
 
 
 def keyed(b: Bench) -> None:
