@@ -1,0 +1,43 @@
+type Color = | Red | Blue
+
+struct Badge {
+    color: Color,
+    visitor: Bool,
+}
+
+struct State {
+    issued: Set<Badge>,
+    alarm: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { issued: {}, alarm: false }
+    }
+
+    action issue(self) -> State {
+        any badge in {Badge { color: Red, visitor: false }, Badge { color: Blue, visitor: true }} {
+            Self { ..self, issued: self.issued | {badge} }
+        }
+    }
+
+    action sound(self) -> State {
+        require Badge { color: Red, visitor: true } in self.issued;
+        Self { ..self, alarm: true }
+    }
+
+    action next(self) -> State {
+        any { self.issue(), self.sound() }
+    }
+
+    fn quiet(self) -> Bool {
+        !self.alarm
+    }
+}
+
+model checked {
+    init = State::init;
+    next = State::next;
+    invariants = [State::quiet];
+    deadlock = false;
+}

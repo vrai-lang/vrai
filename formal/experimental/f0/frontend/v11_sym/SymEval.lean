@@ -462,6 +462,33 @@ def someIs (c : Cube) (u : V) : List Item → Sx Bit
   | [] => .ok (.lit false)
   | x :: xs => (itemIs c u x).bind fun a => (someIs c u xs).bind fun b => .ok (a.join b)
 
+/-- Follow canonical insertion for integer keys whose values are still symbolic.
+Ask for the order when the current cube does not decide it. -/
+def sInsert (c : Cube) (s : Sv) : List Sv → Sx (List Sv)
+  | [] => .ok [s]
+  | t :: ts => match s.form c, t.form c with
+    | some x, some y => (c.lt x y).bind fun
+      | true => .ok (s :: t :: ts)
+      | false => (c.le x y).bind fun
+        | true => .ok (t :: ts)
+        | false => (sInsert c s ts).bind fun rest => .ok (t :: rest)
+    | _, _ => undecided c [s, t]
+
+def sOrdered (c : Cube) : List Sv → Sx (List Sv)
+  | [] => .ok []
+  | s :: ss => (sOrdered c ss).bind (sInsert c s)
+
+/-- Prefer shared membership bits. When both lists are exposed but some keys
+are symbolic, canonicalize their concatenation just as for a comprehension. -/
+def sUnion (c : Cube) (ss : List Sv) : Sr :=
+  match bitwise c .union (Bit.or c) ss with
+  | .need .stuck => match ss with
+    | [a, b] => match a.elems c, b.elems c with
+      | some xs, some ys => (sOrdered c (xs ++ ys)).bind fun zs => .ok (.list zs)
+      | _, _ => .need .stuck
+    | _ => .need .stuck
+  | r => r
+
 def sToSet (c : Cube) : List Sv → Sr
   | [a] => match a.known c, a.setOf c, a.items c with
     | none, some (gs, us), _ => .ok (.pick gs (us.map .val))
@@ -470,8 +497,8 @@ def sToSet (c : Cube) : List Sv → Sr
         let us := toSet vs
         (bitsBy (fun u => someIs c u xs) us).bind fun bs => .ok (.pick bs (us.map .val))
       | none => match a.elems c with
-        | some [x] => .ok (.list [x])
-        | _ => gen c .toSet [a]
+        | some ss => (sOrdered c ss).bind fun ys => .ok (.list ys)
+        | none => gen c .toSet [a]
     | _, _, _ => gen c .toSet [a]
   | ss => gen c .toSet ss
 
@@ -676,7 +703,7 @@ def sapply (c : Cube) (o : Op) : List Sv → Sr :=
   | .len => sLen c
   | .isEmpty => sIsEmpty c
   | .mem => sMem c
-  | .union => bitwise c .union (Bit.or c)
+  | .union => sUnion c
   | .diff => sDiff c
   | .get => sGet c
   | .hasKey => sHasKey c
@@ -1080,17 +1107,17 @@ def sLeast (c : Cube) : List Sv → Sr
     | some x, some y => (c.lt x y).bind fun b => .ok (if b then s else best)
     | _, _ => undecided c [s, best]
 
-/-- When constructing the set is stuck, evaluate its arguments at the same fuel via a tuple,
+/-- When constructing the set needs a decision, evaluate its arguments at the same fuel via a tuple,
 as in `sEnds`. Only the minimum needs to be known, not the order of the remaining elements. -/
 def sOperator (c : Cube) (ev : Core → Sr) (o : Op) (args : List Core) : Sr :=
   match (sEvals ev args).bind (sapply c o) with
-  | .need .stuck => match o, args with
+  | .need w => match o, args with
     | .min, [.op .toSet es] => match ev (.con 0 es) with
       | .ok (.con _ [s]) => match s.elems c with
         | some ss => sLeast c ss
-        | none => undecided c [s]
-      | _ => .need .stuck
-    | _, _ => .need .stuck
+        | none => .need w
+      | _ => .need w
+    | _, _ => .need w
   | r => r
 
 /-- `J` evaluates at the same fuel in other cubes, for the cases of a cell. -/

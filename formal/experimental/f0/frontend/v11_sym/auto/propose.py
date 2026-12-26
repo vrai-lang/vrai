@@ -56,8 +56,8 @@ prove = synth.prove
 rank = runpy.run_path(str(SYM.parent / "v11_rank/rank.py"))
 REPOSITORY = str(prove["ROOT"]) + os.sep
 ORIGINS = {"source": "predicate of the source", "guard": "init rule", "once": "no repeats", "bound": "bounds rule",
-           "law": "law of the sample", "pair": "pair of the sample", "cti": "search"}
-EAGER = ("source", "guard", "once", "pair", "bound", "law")  # which candidate is used first if several exclude the same state
+           "law": "law of the sample", "pair": "pair of the sample", "guarded": "guarded pair of the sample", "cti": "search"}
+EAGER = ("source", "guard", "once", "pair", "guarded", "bound", "law")  # which candidate is used first if several exclude the same state
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
 FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "numbers", "cases", "pinned", "sample", "sample_all",
@@ -415,7 +415,8 @@ class Auto(Synth):
                  exclusions(self.language, self.sample, self.policy.pairs, self.policy.exclusions)]
         new = [(text, cube) for text, cube in found if text not in self.conjectures and all(c.text != text for c in self.clauses)]
         for text, cube in new:
-            self.suggest(text, ["pair", self.shape_of(cube)], cube)
+            kind = "guarded" if len(cube.literals) == 3 else "pair"
+            self.suggest(text, [kind, self.shape_of(cube)], cube)
         self.log.say("exclusions", found=len(found), new=len(new))
 
     def true_of(self, texts: list[str], states: list[Any]) -> set[str]:
@@ -657,8 +658,7 @@ class Auto(Synth):
         """More than the declared invariants: conjectures, and then the search alone. If only time was missing in the way before, this
         one goes on with the same candidates. What a step refuted there it refutes here too."""
         if self.stuck:
-            self.clauses, self.conjectures, self.looser, self.idle, self.looked = self.stuck
-            self.patient = True
+            self.clauses, self.conjectures, self.looser, self.idle, self.looked, self.frame, self.patient = self.stuck
         else:
             self.conjecture()
         for conjectures in (True, False):
@@ -672,7 +672,11 @@ class Auto(Synth):
                 self.trail.append(["strengthen", conjectures, e.kind])
                 self.log.say("gave-up", conjectures=conjectures, kind=e.kind, detail=e.detail)
                 if conjectures:
-                    self.stuck = (self.clauses, self.conjectures, self.looser, self.idle, self.looked) if self.patient else None
+                    # A split can run out between rounds too. Keep its frame and candidates, never a
+                    # verdict. The next split checks them again, on a short leash unless that already failed.
+                    self.stuck = None
+                    if self.patient or e.kind == "budget":
+                        self.stuck = (self.clauses, self.conjectures, self.looser, self.idle, self.looked, self.frame, self.patient)
                 if not conjectures or e.kind == "budget":
                     raise
             else:

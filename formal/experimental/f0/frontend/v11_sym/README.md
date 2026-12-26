@@ -56,7 +56,10 @@ and a proof that needs a hint, a template or a setting of its own does not count
 - `Sv.pick` is a list of known elements, each with a Boolean that says whether it is there. As a set it needs
   elements in strictly ascending order (`setOf`), and every bit must be known to be a Boolean. `union_agrees`,
   `diff_agrees`, `mem_agrees` and `sameSet_tells` check those operations against the canonical evaluator.
-  A singleton already has canonical order even if its element is symbolic. When the right side of a difference
+  A singleton already has canonical order even if its element is symbolic. For a comprehension or union
+  with symbolic integer keys, `ordered_agrees` and `sUnion_agrees` check the same insertion order and
+  duplicate removal as the canonical evaluator. An undecided comparison asks for a case split. A minimum
+  can still be computed without sorting the larger keys. When the right side of a difference
   has symbolic elements, `sDiff_agrees` proves that filtering the left side by equality preserves its order and
   the membership bits of surviving elements. An unresolved equality still needs a case split.
 - What the source state owes (range, invariants, no deadlock) is a run as well: `owns`, for the action `duties`.
