@@ -116,10 +116,43 @@ def tabulate (T : Tables) (x : Ctx) (env : List Sv) : Nat → Core → Option (C
     | none => none
   | n, e => tabMap T x env n e
 
+/-- Elaboration may already have reduced a constant range to a literal.
+Check every entry before treating that list as an interval. -/
+private def consecutive (z : Int) : List V → Bool
+  | [] => true
+  | .int a :: vs => a == z && consecutive (z + 1) vs
+  | _ => false
+
+private theorem consecutive_mem {vs : List V} {z : Int} (h : consecutive z vs = true) (w : V) :
+    w ∈ vs ↔ ∃ a, w = .int a ∧ z ≤ a ∧ a ≤ z + vs.length - 1 := by
+  induction vs generalizing z with
+  | nil =>
+    simp only [List.not_mem_nil, List.length_nil, false_iff]
+    rintro ⟨_, _, _, _⟩
+    omega
+  | cons v vs ih =>
+    cases v <;> try contradiction
+    simp only [consecutive, Bool.and_eq_true, beq_iff_eq] at h
+    rename_i b
+    obtain ⟨eq, rest⟩ := h
+    subst b
+    rw [List.mem_cons, ih rest, List.length_cons]
+    constructor
+    · rintro (rfl | ⟨a, rfl, _, _⟩)
+      · exact ⟨_, rfl, by omega, by omega⟩
+      · exact ⟨_, rfl, by omega, by omega⟩
+    · rintro ⟨a, rfl, l, r⟩
+      by_cases e : a = z
+      · exact Or.inl (congrArg V.int e)
+      · exact Or.inr ⟨_, rfl, by omega, by omega⟩
+
 /-- The first and the last integer of a range, at the fuel `n` of the domain. The ends are evaluated as the domain does it, so one
 that may fault or lacks fuel gives nothing. The range may be empty. -/
 def rangeOf (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (d : Core) : Option (Atom × Atom) :=
   match n, d with
+  | _ + 1, .lit (.list (.int z :: vs)) =>
+    -- A singleton has no split to avoid and keeps its finite certificate.
+    if !vs.isEmpty && consecutive (z + 1) vs then some (.const z, .const (z + vs.length)) else none
   | m + 1, .op (.range inclusive) args => match sEvals (sev p c m env) args with
     | .ok [a, b] => match a.form c, b.form c with
       | some x, some y => some (x, if inclusive then y else y.sub (.const 1))
@@ -480,6 +513,15 @@ theorem rangeOf_sound {p : Prog} {c : Cube} {n env d x y ρ} (sat : c.Sat ρ) (h
       ∀ w, w ∈ vs ↔ ∃ z, w = .int z ∧ x.eval ρ ≤ z ∧ z ≤ y.eval ρ := by
   unfold rangeOf at h
   split at h <;> try contradiction
+  · rename_i m z vs
+    split at h <;> try contradiction
+    rename_i rest
+    cases h
+    refine ⟨.int z :: vs, rfl, fun w => ?_⟩
+    simp only [Bool.and_eq_true] at rest
+    have all : consecutive z (.int z :: vs) = true := by simp [consecutive, rest.2]
+    rw [consecutive_mem all, const_eval, const_eval, List.length_cons]
+    rw [show z + ((vs.length + 1 : Nat) : Int) - 1 = z + vs.length by omega]
   rename_i m inclusive args
   split at h <;> try contradiction
   rename_i a b k
