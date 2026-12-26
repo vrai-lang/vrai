@@ -106,6 +106,22 @@ reachable state. The proof transfers safety, reachability in both directions,
 and all renaming laws. This covers the loaded state checks only. It says
 nothing about additional refinement, step or fairness checks in Rust.
 
+## A draft statement with symmetry
+
+Add `--statement` to either eager recipe to require the startup check
+and a single kernel theorem about the source. `Rename.Statement.Claim`
+contains the original safe claim. On the induction route this is the
+proposer's existing source, step or refinement theorem. On the finite
+route it is the refinement statement, including every request, which
+ones were selected and which are still pending. A separate proof covers
+the complete symmetry list in the position omitted by that theorem.
+
+The output lists the remaining omitted settings in order. For example,
+fairness stays on the list even when there is no liveness property.
+`remaining []` concerns the omissions of this experimental statement
+only. It does not give the old orbit count, change a ledger verdict,
+or cover evaluation order inside refinement maps and step predicates.
+
 ## Replaying the experiment
 
 The opt-in recipes in this directory take absolute paths to a build directory,
@@ -177,3 +193,7 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
   quantifier in a binding, assumption and initializer in turn. The loaded
   programs alone pass all three. Spock and the additional startup check
   reject them. A forward dependency on a nonzero divisor passes.
+* `just statement-controls` takes the same arguments. It checks a grid
+  with an extra fairness setting against Spock. Lean proves that the
+  setting cannot disappear, and neither a truncated nor a reversed
+  symmetry list can be certified.

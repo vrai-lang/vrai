@@ -49,10 +49,10 @@ trace-controls build out lean dump spock: (build build lean) (build build lean "
     python3 -B controls_traces.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
 
 # Experimental stronger check on the loaded program.
-eager build out lean dump +models: (build build lean) (build build lean "RenameEagerCert" "RenameEntry")
+eager build out lean dump +models: (build build lean) (build build lean "RenameEagerCert" "RenameStatement")
     python3 -B eager.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}
 
-eager-symbolic build auto native out lean dump +models: (build build lean) (build build lean "RenameEntry")
+eager-symbolic build auto native out lean dump +models: (build build lean) (build build lean "RenameStatement")
     python3 -B eager.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" --induction "{{auto}}" "{{native}}" {{models}}
 
 eager-controls build out lean dump spock: (build build lean) (build build lean "RenameEagerCert" "RenameEntry")
@@ -60,3 +60,6 @@ eager-controls build out lean dump spock: (build build lean) (build build lean "
 
 entry-controls build out lean dump spock: (build build lean) (build build lean "RenameEagerCert" "RenameEntry")
     python3 -B controls_entry.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
+
+statement-controls build out lean dump spock: (build build lean) (build build lean "RenameEagerCert" "RenameStatement")
+    python3 -B controls_statement.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"

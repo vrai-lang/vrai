@@ -5,6 +5,7 @@ from pathlib import Path
 from experimental import HEADER, Tools, partitions, prove
 from symbolic import symbolic
 from entry import startup
+from statement import statement
 
 
 def compare(tools: Tools, d: Path, spec: str) -> str:
@@ -82,6 +83,8 @@ def main() -> None:
         parser.add_argument(name, type=Path)
     parser.add_argument("--induction", nargs=2, type=Path, metavar=("AUTO", "NATIVE"))
     parser.add_argument("--startup", action="store_true", help="also check bindings, assumptions and init")
+    parser.add_argument("--statement", action="store_true",
+                        help="experimental source claim, including startup and all other omissions")
     parser.add_argument("models", nargs="+")
     args = parser.parse_args()
     args.out.mkdir(parents=True)
@@ -94,8 +97,10 @@ def main() -> None:
             outcome = induction(tools, auto, native, d, spec)
         else:
             outcome = compare(tools, d, spec)
-        if args.startup:
+        if args.startup or args.statement:
             outcome = startup(tools, d, outcome, bool(args.induction))
+        if args.statement:
+            outcome = statement(tools, d, outcome, bool(args.induction))
         print(spec, outcome, sep="\t", flush=True)
 
 
