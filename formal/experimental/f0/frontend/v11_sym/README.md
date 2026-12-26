@@ -392,7 +392,8 @@ just hosted <branch> "<items>" [full-sha]
 An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
 `constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md), and `past`,
 `past_controls` of [`v11_past`](../v11_past/README.md), `branch`, `branch_controls` of
-[`v11_branch`](../v11_branch/README.md), and `number` of [`v11_number`](../v11_number/README.md)), `mutants:file::model`,
+[`v11_branch`](../v11_branch/README.md), `confined`, `confined_controls` of
+[`v11_confined`](../v11_confined/README.md), and `number` of [`v11_number`](../v11_number/README.md)), `mutants:file::model`,
 `general:file::model` (what `auditGeneral` says of it), `auto` and `auto:PATH.spock::model` of the
 [automatic proposer](auto/README.md), `origin`, `cost` (the [assisted benchmark](cost/README.md), which `suites` leaves out),
 `all` (every target) or `suites` (every suite). A run of `record:PATH.spock::model` takes nothing else and
