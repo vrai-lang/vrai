@@ -54,3 +54,13 @@ orders-proofs build out lean dump:
 
 orders-engine spock:
     python3 -B orders_controls.py engine {{quote(spock)}}
+
+# Experimental. All branching routes take the same unmodified request.
+automatic build out lean dump entry model:
+    python3 -B automatic.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+selection-proofs build out lean dump:
+    python3 -B selection_controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+selection-engine spock:
+    python3 -B selection_controls.py engine {{quote(spock)}}
