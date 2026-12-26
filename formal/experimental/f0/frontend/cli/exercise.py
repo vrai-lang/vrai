@@ -915,7 +915,7 @@ class Exercise:
         (job / "Deep.lean").write_text("""import Select
 open F0.V11.Fast in
 run_cmd do
-  for n in List.range' 33 (Select.ceiling - 32) do
+  for n in List.range' 33 (131073 - 32) do
     let depth := Select.depthFor n (10 ^ 12)
     unless depth == 0 || (n + 1) / 2 ^ (depth - 1) - 1 > grain do
       throwError "{n} states do not fill {depth} levels"
@@ -962,10 +962,22 @@ run_cmd do
                                  limit=1, engine=dict(certificate=dict(free, constrained=True))))
         assert asked["reason"] == UNTRIED, asked
 
+    def large_closure(self) -> None:
+        """Past both old thresholds, carry a real closure through selection. Stop before kernel replay."""
+        count = 131_073
+        self.place("large.spock", (ROOT / CAPPED).read_text().replace("N = 2000;", f"N = {count};"))
+        request = self.sent("large.spock", "at_cap", "--experimental-source-limit", str(count), cwd=self.home)
+        assert request["limit"] == count
+        assert len(request["engine"]["certificate"]["nodes"]) == count
+        job = self.home / "large-closure"
+        job.mkdir()
+        inputs = check.stage(job, request)
+        check.propose(self.lean, self.lib, job, inputs)
+        assert len(json.loads((job / "cert.json").read_bytes())["states"]) == count
+
     def cap(self) -> None:
-        """10,000 states are replayed and 10,001 are not, at each way in, unless the user asks for more. Nobody gets more
-        than 100,000."""
-        limit, home, default, most = "--experimental-source-limit", self.home, 10_000, 100_000
+        """10,000 states are replayed and 10,001 are not, at each way in, unless the user asks for more."""
+        limit, home, default, raised = "--experimental-source-limit", self.home, 10_000, 100_001
         text = (ROOT / CAPPED).read_text()
         assert (text.count("const N = 2000;"), text.count("const N = 2001;")) == (2, 2)
         self.place("cap.spock", text.replace("N = 2000;", f"N = {default};").replace("N = 2001;", f"N = {default + 1};"))
@@ -979,15 +991,15 @@ run_cmd do
                 # One attempt by induction is what is left. It says why it has no proof, and how to ask for a replay.
                 why = run(f"{kind}past_cap", "unverified", *args)["reason"]
                 assert why.startswith("no symbolic certificate: "), (kind, args, why)
-                assert why.endswith(f"more than {default} (--experimental-source-limit allows up to {most})"), why
+                assert why.endswith(f"more than {default} (raise --experimental-source-limit to try a larger closure)"), why
         # Whoever asks for one more gets it, and a lower limit is one as well.
         assert run("past_cap", "verified-full", limit, str(default + 1))["engine"] == "finite"
         why = run("at_cap", "unverified", limit, str(default - 1))["reason"]
         assert why.startswith("no symbolic certificate: ") and f"more than {default - 1} " in why, why
-        for asked in ("0", str(most + 1), str(2 ** 32 - 1)):
+        for asked in ("0", str(2 ** 64)):
             refused = subprocess.run([self.binary, "check", "cap.spock", "--model", "at_cap",
                                       "--experimental-source-certificate", limit, asked], cwd=home, capture_output=True)
-            assert refused.returncode == 2 and not refused.stdout and b"1..=100000" in refused.stderr, refused
+            assert refused.returncode == 2 and not refused.stdout and b"--experimental-source-limit" in refused.stderr, refused
         found = self.exported("cap.spock", "at_cap", cwd=home)
         nodes = found["certificate"]["nodes"]
         assert len(nodes) == default
@@ -1005,7 +1017,7 @@ run_cmd do
         job, _ = self.job("at-cap", "cap.spock", "at_cap", home, engine=found)
         cert = json.loads((job / "cert.json").read_text())
         zero = json.dumps(next(s for s in cert["states"] if s["a"] == [0, 0]))
-        states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(most + 1)]
+        states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(raised + 1)]
         assert len(cert["states"]) == default
         assert {json.dumps(s) for s in cert["states"]} == {json.dumps(s) for s in states[:default]}
 
@@ -1018,14 +1030,14 @@ run_cmd do
         for model, failure in [("past_cap", {}), ("held_past_cap", {}), ("steady_past_cap", dict(step=["false", 0])),
                                ("mapped_past_cap", dict(refinement=["step", 4, 0]))]:
             data = dict(failure, policy=cert["policy"]) if failure else cert
-            for count, args in [(default + 1, ()), (most + 1, (limit, str(most)))]:
+            for count, args in [(default + 1, ()), (raised + 1, (limit, str(raised)))]:
                 found = hinted(model, dict(data, states=states[:count]), "unverified", *args)
                 # A model past the default also gets the advice.
                 assert found["reason"].split("; ")[0] == "hint rejected: too many states", (model, count, found)
         # The last gate, which every closure passes on its way to the kernel. The job asks for 4,200 states, and then for
-        # more than there may be.
+        # one fewer than the larger set has.
         job, _ = self.job("over-cap", "cap.spock", "past_cap", home, propose=False)
-        for name, count, asked in [("Over", default + 1, None), ("Beyond", most + 1, 2 ** 32)]:
+        for name, count, asked in [("Over", default + 1, None), ("Beyond", raised + 1, raised)]:
             (job / "over.json").write_text(json.dumps(dict(cert, model="past_cap", states=states[:count])))
             if asked:
                 (job / "limit").write_text(str(asked))
@@ -4158,7 +4170,7 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.maps, exercise.map_sources, exercise.map_traces, exercise.map_boundary, exercise.map_slices,
                   exercise.slots, exercise.held_slots, exercise.spans, exercise.held_spans, exercise.induction,
                   exercise.collisions, exercise.symbolic_boundary, exercise.symbolic_steps, exercise.defaults, exercise.state_sets,
-                  exercise.constrained_sets, exercise.cap, exercise.handlers, exercise.assumptions,
+                  exercise.constrained_sets, exercise.cap, exercise.large_closure, exercise.handlers, exercise.assumptions,
                   exercise.generics, exercise.composed, exercise.fair, exercise.fair_boundary, exercise.fair_corpus,
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
                   exercise.temporal_boundary, exercise.temporal_slices, exercise.past, exercise.past_receipts,

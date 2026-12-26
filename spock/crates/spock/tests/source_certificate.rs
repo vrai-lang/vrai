@@ -86,6 +86,66 @@ fn a_malformed_hint_is_not_replaced_by_a_search() {
     }
 }
 
+/// From a single start the frontier doubles until the search runs out
+/// of memory. Record any attempt to pass the unfinished search to the source checker.
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+fn memory_stop(source_memory: &str, engine_memory: &str, expected_mb: u64) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("tree.spock"),
+        "struct State { n: Int }
+impl State {
+    action init() -> State { State { n: 1 } }
+    action next(self) -> State { any bit in 0..=1 { State { n: self.n * 2 + bit } } }
+}
+model tree { init = State::init; next = State::next; }
+",
+    )
+    .unwrap();
+    let checker = root.join("python3");
+    std::fs::write(&checker, "#!/bin/sh\ncat > request\nexit 1\n").unwrap();
+    std::fs::set_permissions(&checker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_spock"))
+        .current_dir(root)
+        .env("PATH", format!("{}:/bin:/usr/bin", root.display()))
+        .env("SPOCK_MAX_MEMORY", engine_memory)
+        .args(["check", "tree.spock", "--model", "tree", "--experimental-source-certificate"])
+        .args(["--experimental-source-limit", &usize::MAX.to_string()])
+        .args(["--experimental-source-memory", source_memory])
+        .args(["--experimental-source-seconds", "30"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(15), "{output:?}");
+    let record: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result = &record["result"];
+    assert_eq!(result["status"], "unverified", "{result}");
+    assert!(result.get("receipt").is_none(), "{result}");
+    assert!(!root.join("request").exists(), "checker started after memory stop: {result}");
+    let reason = result["reason"].as_str().unwrap();
+    assert!(reason.contains(&format!("{expected_mb} MB of memory")), "{reason}");
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+#[test]
+fn finite_memory_stop_at_admission_names_the_limit() {
+    // Even the initial state check exceeds this budget.
+    memory_stop("64M", "1M", 1);
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+#[test]
+fn finite_memory_stop_respects_the_tighter_engine_limit() {
+    memory_stop("256M", "64M", 64);
+}
+
+#[cfg(all(unix, feature = "experimental-source-certificate"))]
+#[test]
+fn finite_memory_stop_respects_the_tighter_source_limit() {
+    memory_stop("64M", "256M", 64);
+}
+
 /// Runs with a checker that is this Python program. It cannot say anything that the binary believes, so what the
 /// reasons tell is which of the two ended the run. Gives the output and what the checker left in `dir`.
 #[cfg(all(unix, feature = "experimental-source-certificate"))]
