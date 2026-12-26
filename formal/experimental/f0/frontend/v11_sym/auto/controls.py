@@ -197,6 +197,27 @@ def needless(b: Bench) -> None:
         need(len(clauses) > 1 and verdict == "enumerated", f"with all {len(clauses)} clauses it is not: {verdict}")
 
 
+def wide(b: Bench) -> None:
+    """A finite sample proposes values, and every successor must still fit."""
+    text = source("parcel_tag")
+    request = b.request("tags", {"tags": text}, "stamped")
+    result = attempt(request, b.paths, "both")
+    need((result["outcome"], result.get("scope")) == ("safe", "full"),
+         f"option and set of integers: {result['kind']} {result['detail']}")
+
+    # A start shows only None and a single set member. The first step can introduce both a
+    # new tag and a new member. Neither missing value may be assumed away.
+    partial = b.request("partial", {"tags": text.replace("seen: {}", "seen: {-2}")}, "stamped")
+    short = replace(propose.POLICY, states=1, broad=1, walks=0)
+    missed = attempt(partial, b.paths, "missed", policy=short)
+    need(missed["sample"] == 1 and missed["outcome"] == "open" and missed["first_failed"] != "-",
+         f"successor outside the sample: {missed['outcome']} {missed['detail']}")
+
+    over = attempt(request, b.paths, "limit", policy=replace(propose.POLICY, most=2, few=2))
+    need(over["kind"] == "unsupported" and "more than 2 observed values" in over["detail"],
+         f"the third tag exceeds the same cap: {over['detail']}")
+
+
 def withheld(b: Bench) -> None:
     """A proposal opens nothing of the repository, whoever asks."""
     honest, sym = Auto.read, propose.SYM
@@ -380,7 +401,7 @@ def dealt(b: Bench) -> None:
     need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, wide, broken, forged,
                                                                   kernel, partial, environment, spent, unaudited, dealt, settles)}
 
 

@@ -39,7 +39,7 @@ HERE = Path(__file__).resolve().parent
 SYM = HERE.parent
 sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
 import synth  # noqa: E402
-from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
+from language import DATA, MAP, RANGE, SEQ, SET, TUPLE, Cube, Literal, Sample, Type, Unsupported, Value, frozen  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
@@ -171,8 +171,6 @@ class Auto(Synth):
         self.asks = json.loads((self.dir / "request.json").read_text())
         self.omitted = [(k, i) for k, i in self.asks["omitted"]]
         self.row.update(exclusions=self.excluded(self.omitted), constraints=listed(self.asks["constraints"]))
-        if self.asks["wide"]:
-            raise Open("unsupported", f"a part of the state has more than {self.policy.most} values and no other term")
 
     def excluded(self, left: list[tuple[str, int]]) -> str:
         """These settings as a row of `prove.py` has them. A refinement has the spec and the map that it asks for."""
@@ -647,7 +645,7 @@ class Auto(Synth):
         return self.awake(), []
 
     def use(self, way: int) -> None:
-        self.way, self.options = way, words(self.ways[way])
+        self.way, self.options = way, words(self.ways[way]) + self.observed
 
     def unlisted(self, clauses: list[Clause], more: list[str], ranks: list[dict[str, Any]]) -> None:
         """Take back what is listed of the numbers, one after the other, unless the certificate needs it. What fails without it
@@ -659,7 +657,7 @@ class Auto(Synth):
             changed = False
             for what in dict(fewer(now, self.parts)):
                 less = dict(fewer(now, self.parts))[what]
-                kept, self.options = self.options, words(less)
+                kept, self.options = self.options, words(less) + self.observed
                 try:
                     found = self.ask_writer(clauses, "smaller.json", more)
                     why = None if found is None else [found.phase, found.kind]
@@ -768,10 +766,45 @@ class Auto(Synth):
             self.log.say("stopped", by=str(e), clauses=len(clauses), parts=more, ranks=len(ranks))
         return self.result(clauses, more, ranks)
 
+    def domains(self) -> list[str]:
+        """Try the observed values only where the type has no small enumeration. A missing
+        value at a start or step must still fail the ordinary domain obligation."""
+        w = self.language
+        found: dict[Type, dict[object, Value]] = {w.typed(t): {} for t in self.asks["wide"]}
+        if not found:
+            return []
+
+        def visit(t: Type, v: Value) -> None:
+            if t in found:
+                found[t][frozen(v)] = v
+                if len(found[t]) > self.policy.most:
+                    raise Open("unsupported", f"a part of the state has more than {self.policy.most} observed values")
+            elif t[0] == DATA:
+                for (_, u), x in zip(w.decls[t[1]]["args"][v["k"]], v["a"], strict=True):
+                    visit(w.typed(u), x)
+            elif t[0] == TUPLE:
+                for u, x in zip(t[1], v["a"], strict=True):
+                    visit(u, x)
+            elif t[0] == MAP:
+                for entry in v:
+                    visit(t[2], entry["a"][1])
+            elif t[0] in (SET, SEQ):
+                for x in v:
+                    visit(t[1], x)
+
+        for state in self.sample.states:
+            visit(w.state, state)
+        if not all(found.values()):
+            raise Open("unsupported", "no observed values for a part of the state")
+        self.asks["listed"] = max(self.asks["listed"], *map(len, found.values()))
+        domains = [(t, list(vs.values())) for t, vs in found.items()]
+        return ["observed=" + json.dumps(domains, separators=(",", ":"))]
+
     def divide(self) -> None:
         """What the state has of numbers, and the ways to treat them."""
+        self.observed = self.domains()
         common = layout(self.asks, self.numbers, self.policy)
-        done = self.budget.run([self.paths["native"] / "request", "parts", "graph.json", self.name, "parts.json", *words(common)],
+        done = self.budget.run([self.paths["native"] / "request", "parts", "graph.json", self.name, "parts.json", *words(common), *self.observed],
                                self.dir, QUESTION)
         if done.killed:
             raise Open("timeout", f"the numbers of the state were stopped by a limit of {done.killed}")

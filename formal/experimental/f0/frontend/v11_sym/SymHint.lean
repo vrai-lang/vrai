@@ -216,6 +216,10 @@ def choices {α} : List (List α) → List (List α)
   | [] => [[]]
   | xs :: rest => xs.flatMap fun x => (choices rest).map (x :: ·)
 
+/-- Candidate values of types that cannot be listed, from the proposer's sample.
+The shape is still an invariant to prove at every start and successor. -/
+abbrev Domains := List (Json × List V)
+
 /-- All values of a type, if there are at most `cap`. -/
 partial def valuesOf (env : Env) (cap : Nat) (t : Ty) : Option (List V) := do
   let some_ := fun (vs : List V) => if vs.length ≤ cap then some vs else none
@@ -237,6 +241,7 @@ partial def valuesOf (env : Env) (cap : Nat) (t : Ty) : Option (List V) := do
   | _ => none
 
 structure Skeleton where
+  observed : Domains := []
   doms : Array Dom := #[]
   facts : Array Atom := #[]
   names : Array String := #[]
@@ -283,7 +288,12 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     StateT Skeleton (Except String) Sv := do
   let fix := fun (t : Ty) =>
     show StateT Skeleton (Except String) Unit from modify fun s => { s with fixed := s.fixed ++ (rangesIn env 8 t).toArray }
-  let all := fun (_ : Unit) => match valuesOf env cap t with
+  let observed := (← get).observed
+  let candidate : Ty → Option (List V) := fun u => do
+    let (_, vs) ← observed.find? (·.1 == encTy u)
+    guard (!vs.isEmpty && vs.length ≤ cap)
+    return vs
+  let all := fun (_ : Unit) => match valuesOf env cap t <|> candidate t with
     | some [v] => pure (.val v)
     | some vs => newCell (.fin vs) name
     | none => throw s!"no skeleton for {name}"
@@ -295,6 +305,9 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
   let bit := fun (what : String) => do
     let .cell i ← newCell (.fin [.bool false, .bool true]) what | throw "bit"
     pure (Bit.cell i)
+  let membership := fun (keys : List V) => do
+    let us := F0.V11.toSet keys
+    pure (Sv.pick (← us.mapM fun u => bit s!"{u.toJson.compress} in {name}") (us.map .val))
   match t, sample with
   | .data d, .con _ vs => match typed (signature env d) with
     | .ok [fs@(_ :: _)] => row fs vs
@@ -316,14 +329,16 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     fix e
     match valuesOf env cap t, valuesOf env cap e with
     | none, some us => do
-      let us := F0.V11.toSet us
-      pure (.pick (← us.mapM fun u => bit s!"{u.toJson.compress} in {name}") (us.map .val))
-    | _, _ => flat ()
+      membership us
+    | none, none => match candidate e with
+      | some us => membership us
+      | none => flat ()
+    | some _, _ => flat ()
   | .seq e, _ => do
     fix e
     let some_ := match e with
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
-      | _ => valuesOf env cap e
+      | _ => valuesOf env cap e <|> candidate e
     (match seq, some_ with
     | n + 1, some us => do
       let gs ← (List.range (n + 1)).mapM fun i => bit s!"{name} has {i}"
@@ -2034,6 +2049,7 @@ end
 /-! ## All of it -/
 
 structure Options where
+  observed : Domains := []
   /-- Most values of a cell that lists them. -/
   cap : Nat := 16
   /-- Most values of a range that is listed. A longer one is an integer with bounds. -/
@@ -2142,6 +2158,12 @@ def stubOf (g : Graph) (m : String) : IO Context :=
 
 def Options.read (o : Options) (text : String) : Except String Options := do
   let [key, value] := text.splitOn "=" | throw text
+  if key == "observed" then
+    let .arr rows ← Json.parse value | throw "domains"
+    let observed ← rows.toList.mapM fun row => do
+      let .arr #[ty, .arr vs] := row | throw "domain"
+      pure (ty, ← vs.toList.mapM V.ofJson)
+    return { o with observed }
   let some n := value.toNat? | throw text
   match key with
   | "cap" => pure { o with cap := n }
@@ -2288,7 +2310,7 @@ def main (args : List String) : IO UInt32 := do
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
-  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single } with
+  let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single, observed := opts.observed } with
     | .ok r => pure r
     | .error e => throw (.userError e)
   let (h, labels, places) := hintOf c.base q.base shape sk opts.marks

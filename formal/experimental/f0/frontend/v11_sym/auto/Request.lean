@@ -25,8 +25,8 @@ open Lean Surface SourceSem
 structure Shape where
   /-- The most values of a part that has to be listed. -/
   listed : Nat := 1
-  /-- A part has more values than may be listed. -/
-  wide : Bool := false
+  /-- Types that need a candidate domain from the sample. -/
+  wide : List Json := []
   /-- The widest range, whether one is the key of a map or the element of a set, and whether the state has integers without
   a bound. -/
   range : Nat := 0
@@ -40,7 +40,7 @@ structure Shape where
 partial def shape (env : Env) (most : Nat) (t : Ty) : StateM Shape Unit := do
   let listed := fun (t : Ty) => match valuesOf env most t with
     | some vs => modify fun s => { s with listed := max s.listed vs.length }
-    | none => modify fun s => { s with wide := true }
+    | none => modify fun s => { s with wide := (encTy t :: s.wide).eraseDups }
   match t with
   | .data d => match signature env d with
     | .ok [fs@(_ :: _)] => for (_, t) in fs do shape env most t
@@ -190,7 +190,7 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
   pure (.mkObj [("omitted", places (SourceDraft.omitted plan)), ("pending", .arr pending.toArray), ("constraints", places (filters.map (·.setting))),
     ("steps", steps), ("steps_refused", .str why), ("maps", maps), ("ranks", .arr ranks.toArray), ("owner", owner),
     ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_),
-    ("init", toJson init), ("listed", .num s.listed), ("wide", .bool s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
+    ("init", toJson init), ("listed", .num s.listed), ("wide", .arr s.wide.toArray), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
     ("sequences", .bool s.sequences), ("integers", .bool s.integers)])
 
 /-- Breadth first up to `broad` states, then `walks` random walks from starts, up to `limit` states. -/
@@ -314,7 +314,7 @@ def parts (graph model out : String) (options : List String) : IO Unit := do
   let (_, v) ← firstStart c init (opts.sets > 0)
   let (_, sk) ← Probe.orThrow do
     let (env, t) ← stateType g model
-    (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run {}
+    (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { observed := opts.observed }
   let ((), s) := (inAct c.base.prog (.call c.base.next [])).run {}
   -- A domain that depends on the state may be any, so it counts.
   let drawn := s.draws.any fun d => match elements (eval c.base.prog budget [] d) with
