@@ -1,0 +1,44 @@
+// A fixed tray moves along a belt. Unused positions must stay empty.
+type Position = 0..=4;
+
+struct State {
+    tray: Seq<Bool>,
+    start: Position,
+    end: Position,
+    spill: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any start in 0..=2 {
+            State { tray: [false, false], start, end: start, spill: false }
+        }
+    }
+
+    action fill(self) -> State {
+        require self.end >= self.start && self.end < self.start + 2 && self.end < 4;
+        Self { ..self, tray: self.tray.update(self.end - self.start, true), end: self.end + 1 }
+    }
+
+    action inspect(self) -> State {
+        any i in 0..2 {
+            require self.start + i >= self.end;
+            Self { ..self, spill: self.tray[i] }
+        }
+    }
+
+    action next(self) -> State {
+        any { self.fill(), self.inspect() }
+    }
+
+    fn intact(self) -> Bool {
+        self.tray.len() == 2 && !self.spill
+    }
+}
+
+model packed {
+    init = State::init;
+    next = State::next;
+    invariants = [State::intact];
+    deadlock = false;
+}
