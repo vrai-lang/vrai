@@ -1,4 +1,9 @@
-# Fair reachability without a state graph (experimental)
+# Branching properties without a state graph (experimental)
+
+[Automatic selection](AUTOMATIC.md) tries the branching checks below from
+one source request. It reports each occurrence in order and remains uncounted.
+
+## Fair reachability
 
 For [F0030](../../../../../../docs/F0030-proof-direction.md), this experiment checks a single
 `possibly_fair(predicate)`, optionally inside `within(k)`, from a source graph.
