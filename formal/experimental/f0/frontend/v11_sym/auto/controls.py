@@ -36,7 +36,8 @@ WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt:
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
         "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
         "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
-        "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-")}
+        "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
+        "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0

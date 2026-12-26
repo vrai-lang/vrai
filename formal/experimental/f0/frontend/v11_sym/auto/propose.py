@@ -41,6 +41,7 @@ sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
 import synth  # noqa: E402
 from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
+from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
 from laws import laws  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
@@ -216,6 +217,9 @@ class Auto(Synth):
         if not found["states"]:
             raise Open("unsupported", "no admitted start is known")
         self.language = Written(json.loads((self.dir / "types.json").read_text()), found["states"][0], self.graph)
+        self.clausal = Clausal(self.graph, self.asks["owner"], self.policy.parts)
+        self.named = self.language.invariants
+        self.language.invariants = [x for path in self.named for x in self.clausal.of(path) or [path]]
         self.sample = Sample(self.language)
         for v, parent in zip(found["states"], found["parents"], strict=True):
             self.sample.add(v, parent)
@@ -293,8 +297,9 @@ class Auto(Synth):
         # What the author calls inductive comes first, then the others in the order of the source.
         named = [x for x in self.asks["inductive"] if x in paths]
         for x in dict.fromkeys(named + paths):
-            if x not in self.language.invariants:
-                offered.append((f"source {x}", x, ["source", paths.index(x)]))
+            if x not in self.named:
+                parts = [(f"source {x} {i}", e, ["source", paths.index(x), i]) for i, e in enumerate(self.clausal.of(x))]
+                offered += parts or [(f"source {x}", x, ["source", paths.index(x)])]
         for init in self.asks["init"] if "#" not in owner else []:
             of, _, name = init.rpartition("::")
             offered += [(f"guard {i}", tree, ["guard", i]) for i, tree in enumerate(projected(self.graph, (of, name)))]
@@ -892,7 +897,7 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
         receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",
                        claim=proposal.claim, covers=" ".join(proposal.covers) or "-", split=" ".join(proposal.options),
                        **treatment(proposal.strategy),
-                       invariants=len(proposal.strategy["invariants"]), origins=origins(proposal, len(auto.language.invariants)))
+                       invariants=len(proposal.strategy["invariants"]), origins=origins(proposal, len(auto.named)))
     except Open as e:
         receipt.update(outcome="open", kind=e.kind, detail=e.detail)
     except Unsupported as e:
@@ -972,4 +977,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

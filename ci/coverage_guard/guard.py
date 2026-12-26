@@ -37,7 +37,7 @@ READS = {CHECKER, *(f"{FRONTEND}/cli/{name}.lean" for name in ("Propose", "Audit
          "ci/coverage_guard/observe.py",
          # The automatic proposer, and the parts of the proof engine's lanes that it runs. No table is among them.
          *(f"{FRONTEND}/v11_sym/auto/{name}.py" for name in ("propose", "policy", "syntax", "laws", "pairs", "guards",
-                                                             "bounds", "repeats")),
+                                                             "bounds", "repeats", "clausal")),
          *(f"{FRONTEND}/v11_sym/synthesis/{name}.py" for name in ("synth", "language", "limits")),
          *(f"{FRONTEND}/v11_sym/{name}.py" for name in ("prove", "receipts", "slots")),
          # The proposer's digest of what decides a proposal opens these. It runs none of them.

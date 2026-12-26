@@ -15,7 +15,8 @@ SYM = HERE.parent
 # is proved: how the programs are made, and what runs the kernel and the audits. The other Lean modules are not here. They are the
 # library, which other lanes change too, and a receipt has the digest of its sources beside this one (`propose.library`).
 DECIDES = ("auto/policy.py", "auto/propose.py", "auto/syntax.py", "auto/laws.py", "auto/pairs.py", "auto/guards.py", "auto/bounds.py",
-           "auto/repeats.py", "auto/Request.lean", "synthesis/synth.py", "synthesis/language.py", "synthesis/limits.py", "synthesis/Probe.lean",
+           "auto/clausal.py", "auto/repeats.py", "auto/Request.lean", "synthesis/synth.py", "synthesis/language.py",
+           "synthesis/limits.py", "synthesis/Probe.lean",
            "SymHint.lean", "../v11_rank/RankHint.lean",
            "auto/native.py", "synthesis/native.py", "native.py", "../v11_rank/native.py", "prove.py", "slots.py", "../v11_rank/rank.py")
 
@@ -43,6 +44,7 @@ class Policy:
     # Candidates.
     terms: int = 16  # numbers of a state that a linear law may be about
     laws: int = 48
+    parts: int = 32  # of one predicate of the source
     bounds: int = 160
     chain: int = 4  # numbers that are tried for one bound, one after the other
     far: int = 1 << 32  # the last bound that is tried: far from every number of a source, and from the end of an Int
