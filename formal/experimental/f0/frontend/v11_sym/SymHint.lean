@@ -550,6 +550,14 @@ private def safeClause (q : Prog) (c : Cube) (env : List Sv) (n : Nat) (e : Core
     | .need _ => check ()
   | _, _ => check ()
 
+/-- A finite set can be represented by membership bits or by a cell listing
+whole sets. In either case, get the possible elements without enumerating subsets. -/
+private def possibleMembers (c : Cube) (s : Sv) : Option (List V) := do
+  if let some (_, us) := s.setOf c then return us
+  let vs ← s.range c
+  let sets ← vs.mapM (fun | V.list xs => some xs | _ => none)
+  return F0.V11.toSet sets.flatten
+
 /-- Terms whose conjunction is `e`, each closed over the state by `wrap`. The second part of `a && b`
 stands alone, unless it can fault where `a` is false. -/
 partial def pieces (q : Prog) (c : Cube) (shape : Sv) (wrap : Core → Core) (env : List Sv) (e : Core) :
@@ -567,15 +575,19 @@ partial def pieces (q : Prog) (c : Cube) (shape : Sv) (wrap : Core → Core) (en
     | .ok ss => match knowns c ss with
       | some vs => vs.flatMap fun v => go (wrap ∘ .let_ (.lit v)) (.val v :: env) b
       | none => [wrap e]
-    -- The set varies, but the cell lists every set it can be. Give each possible member its
+    -- The set varies, but its possible elements are known. Give each possible member its
     -- own clause so a step at one member need not prove the others all over again.
     -- Test membership outside the new binder: d still refers to the enclosing environment.
     | .need _ => Id.run do
       let .ok s := ev d | return [wrap e]
-      let some vs := s.range c | return [wrap e]
-      let some sets := vs.mapM (fun | V.list xs => some xs | _ => none) | return [wrap e]
-      return (F0.V11.toSet sets.flatten).flatMap fun v =>
-        go (fun body => wrap (.ite (.op .mem [.lit v, d]) (.let_ (.lit v) body) yes)) (.val v :: env) b
+      let some members := possibleMembers c s | return [wrap e]
+      return members.flatMap fun v =>
+        let inner := Sv.val v :: env
+        -- A membership guard can hide a body already true for this element.
+        -- Drop it before it becomes another predicate in every step.
+        match (sev q c 200 inner b).bind (Sv.truth c) with
+        | .ok true => []
+        | _ => go (fun body => wrap (.ite (.op .mem [.lit v, d]) (.let_ (.lit v) body) yes)) inner b
     | .fault => [wrap e]
   | .let_ a b => match ev a with
     | .ok s => go (wrap ∘ .let_ a) (s :: env) b

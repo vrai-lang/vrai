@@ -151,10 +151,10 @@ def counters(paths: dict[str, Path]) -> str:
     return "counters\tbounds proved, excess service, excess issue and missing ticket refused"
 
 
-def channels(paths: dict[str, Path]) -> str:
+def channels(paths: dict[str, Path], options: str) -> str:
     """Opening one channel should cost at most one step piece per choice, even with nested acknowledgements."""
     row = dict(entry=str((HERE / "controls/channels.spock").relative_to(prove["ROOT"])), adds="-", model="channels",
-               exclusions="-", constraints="-", states="-", hint="-", options="piece=600", each="8")
+               exclusions="-", constraints="-", states="-", hint="-", options=options, each="8")
     model = prove["Model"](row, paths)
     record = model.attempt()
     need(record["outcome"] == "safe", f"channels: {record['detail']}")
@@ -165,7 +165,7 @@ def channels(paths: dict[str, Path]) -> str:
     broken.graph("graph.json")
     found = refused(broken, "graph.json", "broken", [])
     need(found["phase"] == "step", f"broken channel: {found['obligation']}")
-    return f"channels\t{parts} step pieces, broken update refused"
+    return f"channels ({options})\t{parts} step pieces, broken update refused"
 
 
 def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
@@ -207,7 +207,11 @@ def main() -> None:
         lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
     lines += [seat(paths, name, phase) for name, phase in SEATS]
     lines.append(counters(paths))
-    lines.append(channels(paths))
+    lines.append(channels(paths, "piece=600"))
+    # Three channels fit in four values, but their eight subsets need membership bits.
+    bits = paths["out"] / "membership"
+    bits.mkdir()
+    lines.append(channels({**paths, "out": bits}, "cap=4 piece=600"))
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))
     print(len(lines), "diagnoses as expected")
