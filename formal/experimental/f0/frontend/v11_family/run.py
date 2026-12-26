@@ -486,6 +486,16 @@ def linker_controls(family: Family) -> None:
     family.graph("allocator", Path("spock/specs/simple_allocator.spock"))
     family.proved("AllocatorRead", family.read("allocator", "three_clients", "Client"),
                   [f"allocator.{p}" for p in READ])
+    # Several admission paths link this graph. Share the work, but never
+    # substitute the original three-node program for the whole family.
+    family.graph("replicated", Path("spock/specs/replicated_log.spock"))
+    text = family.read("replicated", "mc", "Node")
+    family.proved("ReplicatedRead", text, [f"replicated.{p}" for p in READ])
+    family.refused("FrozenNodes", text + """
+attribute [local irreducible] ReadsAs in
+example : ReadsAs replicated.graph "mc" "Node" (fun _ => replicated.program 3)
+    replicated.constraints replicated.start := replicated.reads
+""", "Type mismatch")
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
     family.graph("aliased", ROOT / "spock/specs/braf.spock")
     text = (HERE / "controls/plain.spock").read_text()
