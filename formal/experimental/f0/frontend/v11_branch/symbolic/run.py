@@ -83,8 +83,8 @@ theorem result : Claim graph {name} ⟨{position}, {index}⟩ {verdict} := prove
         self.audit(directory, "FairReach.readQuestion", "FairReach.accepts", "FairReach.proved")
         return verdict
 
-    def audit(self, directory: Path, *names: str) -> None:
-        required = ", ".join(f"`F0.V11.{name}" for name in (*names, "BranchInduct.covers"))
+    def audit(self, directory: Path, *names: str, coverage: str = "BranchInduct.covers") -> None:
+        required = ", ".join(f"`F0.V11.{name}" for name in (*names, coverage))
         audit = self.compile(directory, "Audit", f"""import Lean.Elab.Command
 import Result
 import V11Audit
