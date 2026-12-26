@@ -287,6 +287,13 @@ declared only in `inductive`. This can remove one omission from a request.
 It gives no credit for proving that the list alone is inductive. Keep the
 change out of automatic totals until Josh approves the scope.
 
+When bounded search reports only that it exceeded the state cap, the
+[experimental checker](../formal/experimental/f0/frontend/cli/README.md#symbolic-proofs)
+tries an explicit induction argument before discovery. Bounds that follow
+from the declared predicates can help the proof. The kernel still checks
+those bounds at starts and steps and checks the original assertions.
+An unresolved refinement or ranking remains open.
+
 ## Experimental checks of hidden actions (pending approval)
 
 [The unsigned role declaration](../formal/experimental/f0/frontend/statement_v11/HiddenStatementV11.lean)
