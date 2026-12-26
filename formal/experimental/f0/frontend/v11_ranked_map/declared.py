@@ -1,8 +1,10 @@
-"""Present the source's own declarations as clauses to the ranked map writer."""
+"""Present the source's own declarations as clauses to the symbolic writers."""
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "v11_sym/auto"))
+AUTO = str(Path(__file__).resolve().parents[1] / "v11_sym/auto")
+if AUTO not in sys.path:
+    sys.path.insert(0, AUTO)
 from clausal import Clausal  # noqa: E402
 from policy import POLICY  # noqa: E402
 from syntax import extended, fresh, taken  # noqa: E402
@@ -30,6 +32,8 @@ def split(graph: dict, model: str, asserted: dict, name: str) -> tuple[dict, str
     if len(owners) != 1:
         return asserted, name
     owner, = owners
+    if "#" in owner:
+        return asserted, name
     clauses = Clausal(graph, owner, POLICY.parts)
     pieces = [piece for path in dict.fromkeys(paths) for piece in clauses.of(path) or [path]]
     names = taken(graph)

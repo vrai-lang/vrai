@@ -43,7 +43,7 @@ writer, process and proof budgets still apply.
 
 When discovery finds no invariant, the fallback uses the source's effective
 constraints, invariants and inductive predicates. It splits compound predicates
-with the existing clause generator. [DeclaredIntervals.lean](DeclaredIntervals.lean)
+with the existing clause generator. [`declaredIntervals`](../v11_sym/SymHint.lean)
 follows comparisons whose other branch immediately fails or returns false.
 For example, if two balances sum to three and each is at most three, the sum
 supplies a lower bound of zero on each balance. The writer proposes missing
