@@ -362,8 +362,8 @@ class Auto(Synth):
         return bool(texts)
 
     def block(self, state: Any, level: int, depth: int = 0) -> int | None:
-        """A conjecture is in every frame, so one that is false of the state shows that no run gets there."""
-        return None if self.wake(state) else super().block(state, level, depth)
+        """Settle already tried the idle conjectures on the original state. Try them on each new predecessor."""
+        return None if depth > 0 and self.wake(state) else super().block(state, level, depth)
 
     def bounded(self, looks: list[tuple[Any, ...]]) -> list[Bound]:
         p = self.policy

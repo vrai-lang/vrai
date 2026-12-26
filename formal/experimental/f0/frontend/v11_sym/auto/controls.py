@@ -592,9 +592,20 @@ def frames(b: Bench) -> None:
     # The conjecture that an armed panel has a quiet reading fails induction alone.
     # The search needs that same clause together with the parity of the inputs.
     alarm = source("alarm")
-    r = attempt(b.request("armed", {"alarm": alarm}, "panel"), b.paths, "armed")
+    run = propose.Budget.run
+    questions: list[tuple[bytes, bytes]] = []
+
+    def measure(budget: propose.Budget, command: list[object], cwd: Path, most: float | None = None) -> Done:
+        if command[0] == b.paths["native"] / "request" and command[1] == "judge":
+            questions.append(((cwd / str(command[2])).read_bytes(), (cwd / str(command[-1])).read_bytes()))
+        return run(budget, command, cwd, most)
+
+    with mock.patch.object(propose.Budget, "run", measure):
+        r = attempt(b.request("armed", {"alarm": alarm}, "panel"), b.paths, "armed")
     need(r["outcome"] == "safe" and r["scope"] == "full",
          f"the clauses close together: {r['outcome']}, {r['detail'][:120]}")
+    repeated = sum(a == b for a, b in zip(questions, questions[1:]))
+    need(bool(questions) and not repeated, f"consecutive repeated state evaluations (expected zero): {repeated}")
     fault = alarm.replace("!self.reading && ", "")
     r = attempt(b.request("fault", {"alarm": fault}, "panel"), b.paths, "fault")
     need(r["outcome"] == "violation", f"arming with a live reading raises the alarm: {r['outcome']}")
