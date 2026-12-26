@@ -40,7 +40,7 @@ HERE = Path(__file__).resolve().parent
 SYM = HERE.parent
 sys.path[:0] = [str(HERE), str(SYM / "synthesis")]
 import synth  # noqa: E402
-from language import DATA, MAP, RANGE, SEQ, SET, TUPLE, Cube, Literal, Sample, Type, Unsupported, Value, frozen  # noqa: E402
+from language import DATA, INT, MAP, RANGE, SEQ, SET, TUPLE, Cube, Literal, Sample, Type, Unsupported, Value, frozen  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
@@ -829,13 +829,20 @@ class Auto(Synth):
         value at a start or step must still fail the ordinary domain obligation."""
         w = self.language
         found: dict[tuple[int, ...], dict[object, Value]] = {tuple(path): {} for path in self.asks["wide"]}
-        if not found:
+        keys: dict[tuple[int, ...], set[int]] = {tuple(path): set() for path in self.asks["key_args"]}
+        if not found and not keys:
             return []
 
         def visit(t: Type, v: Value, path: tuple[int, ...]) -> None:
             if t[0] == MAP:
                 for entry in v:
-                    visit(t[2], entry["a"][1], path)
+                    key, value = entry["a"]
+                    if keys and t[2][0] == INT and isinstance(key, dict):
+                        for i, arg in enumerate(key["a"]):
+                            observed = keys.get((*path, key["k"], i))
+                            if observed is not None and len(observed) <= self.policy.most:
+                                observed.add(arg)
+                    visit(t[2], value, path)
             elif path in found:
                 values = found[path]
                 for x in v if t[0] in (SET, SEQ) else [v]:
@@ -854,9 +861,14 @@ class Auto(Synth):
             visit(w.state, state, ())
         if not all(found.values()):
             raise Open("unsupported", "no observed values for a part of the state")
-        self.asks["listed"] = max(self.asks["listed"], *map(len, found.values()))
+        if found:
+            self.asks["listed"] = max(self.asks["listed"], *map(len, found.values()))
         domains = [(path, list(vs.values())) for path, vs in found.items()]
-        return ["observed=" + json.dumps(domains, separators=(",", ":"))]
+        # Keys can fall back to an integer cell. Never increase the current
+        # enumeration width to list a sampled argument.
+        cap = max(self.policy.few, self.asks["listed"])
+        domains.extend((path, sorted(vs)) for path, vs in keys.items() if 0 < len(vs) <= cap)
+        return ["observed=" + json.dumps(domains, separators=(",", ":"))] if domains else []
 
     def divide(self) -> None:
         """What the state has of numbers, and the ways to treat them."""

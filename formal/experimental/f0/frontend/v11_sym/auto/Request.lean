@@ -27,6 +27,9 @@ structure Shape where
   listed : Nat := 1
   /-- Field positions that need a candidate domain from the sample. Map keys share the same field layout. -/
   wide : List (List Nat) := []
+  /-- Integer arguments of keys in maps of counts. The final two positions
+  select the constructor and its argument. -/
+  keyArgs : List (List Nat) := []
   /-- The widest range, whether one is the key of a map or the element of a set, and whether the state has integers without
   a bound. -/
   range : Nat := 0
@@ -58,8 +61,12 @@ partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : St
     if let .int := v then
       if let some variants := bagCases env most k then
         modify fun s => { s with listed := max s.listed variants.length }
-        for d in variants.flatten do
-          if let .fin vs := d then listed (some vs)
+        for (ds, tag) in variants.zipIdx do
+          for (d, i) in ds.zipIdx do
+            match d with
+            | .int => modify fun s => { s with keyArgs := (path ++ [tag, i]) :: s.keyArgs }
+            | .fin vs => listed (some vs)
+            | _ => pure ()
     if let some variants := mapCases env most v then
       modify fun s => { s with listed := max s.listed variants.length }
       for vs in variants.flatten do listed (some vs)
@@ -222,7 +229,8 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
     ("steps", steps), ("steps_refused", .str why), ("maps", maps), ("ranks", .arr ranks.toArray), ("owner", owner),
     ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_), ("limits", toJson limits),
     ("init", toJson init), ("listed", .num s.listed), ("wide", toJson s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
-    ("sequences", .bool s.sequences), ("integers", .bool s.integers), ("groups", .arr groups.toArray)])
+    ("sequences", .bool s.sequences), ("integers", .bool s.integers), ("groups", .arr groups.toArray),
+    ("key_args", toJson s.keyArgs)])
 
 /-- Breadth first up to `broad` states, then `walks` random walks from starts, up to `limit` states. -/
 def reach (c : Context) (limit broad walks seed : Nat) : Probe.Found × Bool := Id.run do

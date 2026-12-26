@@ -47,6 +47,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "line::moving": ("safe", "full"), "line::blocked": ("violation", "-"),
         "orders::checked": ("safe", "full"), "orders::missing": ("violation", "-"),
         "parcels::counted": ("safe", "full"), "parcels::lost": ("violation", "-"),
+        "sorting::working": ("safe", "full"), "sorting::broken": ("violation", "-"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
@@ -169,6 +170,13 @@ def invariance(b: Bench) -> None:
     other = b.proposed("post", b.request("post", {"post": alt}, "tracked"))
     need(mail == other and any(k == "law" and text.startswith("equation ") for k, text in mail["invariants"]),
          "the same equation counts keys in an initially empty map after renaming")
+
+    sorting = source("sorting")
+    alt = renamed(sorting, {"Label": "Place", "Incoming": "Start", "Bay": "End", "bins": "counts", "working": "ready"})
+    bins = b.proposed("sorting", b.request("sorting", {"sorting": sorting}, "working"))
+    other = b.proposed("places", b.request("places", {"places": alt}, "ready"))
+    need(bins == other and any(option.startswith("observed=") for option in bins["options"]),
+         "the same integer key domains are used after renaming")
 
 
 def inductive(b: Bench) -> None:

@@ -1,0 +1,48 @@
+// A sorter puts a batch in a numbered bay. Bay zero is reserved for repairs.
+type Label =
+    | Incoming
+    | Bay(Int)
+
+struct State {
+    bins: Map<Label, Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { bins: {Incoming -> 1} }
+    }
+
+    action sort(self) -> State {
+        any n in 1..=3 {
+            Self { bins: {Bay(n) -> 1} }
+        }
+    }
+
+    action arrive(self) -> State {
+        require !self.bins.contains_key(Incoming);
+        Self { bins: self.bins.update(Incoming, 1) }
+    }
+
+    action next(self) -> State {
+        any { self.sort(), self.arrive() }
+    }
+
+    action misroute(self) -> State {
+        any { self.next(), Self { bins: {Bay(0) -> 1} } }
+    }
+
+    fn open_bays(self) -> Bool {
+        !self.bins.contains_key(Bay(0))
+    }
+}
+
+model working {
+    init = State::init;
+    next = State::next;
+    invariants = [State::open_bays];
+}
+
+model broken {
+    ..working;
+    next = State::misroute;
+}

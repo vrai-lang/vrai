@@ -17,6 +17,11 @@ def main (args : List String) : IO Unit := do
         accepts [pairOf (.con 1 [.bool true]) (.int 1)] || accepts [pairOf (.con 0 []) (.bool false)] ||
         accepts [pairOf (.con 2 []) (.int 1)] then
       throw (.userError "a reordered, extra or malformed row fit")
+  let (bounded, bs) ← IO.ofExcept ((skeleton env 2 1 0 0 t (.list []) "s").run
+    { observed := [([1, 0], [.int 2, .int 7])] })
+  unless fits bounded bs (.list []) && fits bounded bs (.list [plain, numbered 2]) &&
+      fits bounded bs (.list [numbered 7]) && !fits bounded bs (.list [numbered 3]) do
+    throw (.userError "the proposed payload domain was ignored or applied to another constructor")
   let shared := V.list [numbered 1, numbered 2]
   let (fixed, keys) ← IO.ofExcept ((skeleton env 2 1 0 0 t shared "s").run {})
   unless fits fixed keys shared do

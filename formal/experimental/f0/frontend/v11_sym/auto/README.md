@@ -169,6 +169,13 @@ in `parcels::counted`. Losing a receipt breaks the check in `parcels::lost`.
 Other pairs that cannot be listed or include numeric quantities are skipped.
 The proof still has to check the entire state and every step.
 
+An integer argument in a key can prevent even a lookup of a different key.
+For each such argument the proposer tries its observed values if they fit the
+current enumeration width. Missing or larger domains leave an integer cell.
+Every start and kept successor must fit the proposed domain. In `sorting::working`
+the sorter uses numbered bays, leaving bay zero free. Sending a batch there in
+`sorting::broken` violates the assertion.
+
 In `badges::staffed` the inferred rule excludes revoked badges at all staffed desks.
 Removing entries in `badges::closing` changes the map's shape and leaves the request
 open. Issuing a revoked badge in `badges::revoked` leads to a failed inspection.
