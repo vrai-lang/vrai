@@ -1,0 +1,76 @@
+# One fresh automatic proof through the audit for general proofs, when a pull request changes what writes proofs or
+# what audits them. The audit refuses what it does not know, so a harmless change to the generated file can make it
+# refuse every automatic proof, and each of them still passes as a proof.
+# It runs `needless` of formal/experimental/f0/frontend/v11_sym/auto/controls.py, which the `auto` suite of
+# f0-proofs.yml also runs. It counts nothing. Not a gate: gate.yml does not call it and the main ruleset does not require it.
+name: General form of a fresh proof
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/general-form.yml
+      - .github/actions/f0-build/**
+      - .github/actions/f0-lean/**
+      - .github/actions/lean/**
+      # The proposer, the certificate writers and what assembles a proof.
+      - formal/experimental/f0/frontend/v11_sym/auto/*.py
+      - formal/experimental/f0/frontend/v11_sym/auto/*.lean
+      - formal/experimental/f0/frontend/v11_sym/auto/justfile
+      - formal/experimental/f0/frontend/v11_sym/auto/development/parcel.spock
+      - formal/experimental/f0/frontend/v11_sym/synthesis/*.py
+      - formal/experimental/f0/frontend/v11_sym/synthesis/*.lean
+      - formal/experimental/f0/frontend/v11_sym/*.py
+      - formal/experimental/f0/frontend/v11_rank/*.py
+      - formal/experimental/f0/frontend/v11_rank/*.lean
+      # The certificates and the audits.
+      - formal/experimental/f0/frontend/v11_sym/*.lean
+      - formal/experimental/f0/frontend/v11_cert/*.lean
+      - formal/experimental/f0/frontend/v11/V11Audit.lean
+  workflow_dispatch:
+
+concurrency:
+  group: >-
+    general-form-${{ github.workflow }}-${{ github.ref }}-${{
+    github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/'))
+    && 'first' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: >-
+    ${{ github.run_attempt == '1' &&
+    (github.event_name == 'push' && github.ref_type == 'branch' || github.event_name == 'pull_request') &&
+    (startsWith(github.head_ref || github.ref_name, 'codex/') || startsWith(github.head_ref || github.ref_name, 'claude/')) }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/f0-lean
+        with:
+          library: "false"
+      - uses: ./.github/actions/f0-build
+        with:
+          product: dump
+      - uses: ./.github/actions/f0-build
+        with:
+          product: proofs
+      - name: compile the programs of the proposer
+        working-directory: formal/experimental/f0/frontend/v11_sym/auto
+        run: just native "$F0/build" "$F0/tools" "$LEAN"
+      - name: a fresh automatic proof is general
+        working-directory: formal/experimental/f0/frontend/v11_sym/auto
+        run: just controls "$F0/build" "$F0/out" "$LEAN" "$F0/surface_ast_dump" "$F0/tools" needless
+
+  scan-logs:
+    if: always()
+    needs: [check]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/cache-log-scan.yml
