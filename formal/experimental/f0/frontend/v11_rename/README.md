@@ -108,14 +108,19 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
   singles out one cell in the second predicate. The kernel checks that
   the admission decision changes under a renaming.
 * `just traces` takes the same four paths followed by Spock and one or more
-  `PATH.spock::model` requests with state constraints. Spock proposes the
-  trace. The kernel checks the original and every combination of the
+  `PATH.spock::model` requests. The unfiltered proof requires an empty
+  constraint list. A rejected constraint cannot take that path.
+  Spock proposes the trace. The kernel checks it and every combination of the
   declared permutations, in source order. Each trace must start in the
   model, follow raw steps, pass every admission test and have the same
-  failure after a clean prefix. This proves a property of these traces
-  alone. The conditional supplement says nothing about the other states
-  of a refuted model. An absent or unusable trace gives no safety result.
+  failure after a clean prefix. `Rename.Eager.Replay` additionally checks
+  the same paths with quantifiers that run to the end, including those in
+  state constraints. It starts from the loaded initial states. It does
+  not check the construction of those starts, other paths, or the Rust
+  executable. A missing or unusable witness gives no safety result.
 * `just trace-controls` takes the same arguments as `just controls`.
-  It checks all images of a failure under two independent swaps. Reversing
-  or truncating the trace must fail, as must excluding just one image
-  with an asymmetric constraint.
+  It checks all images of a failure under two independent swaps, with
+  and without a constraint. Reversing or truncating the trace must fail,
+  as must excluding just one image with an asymmetric constraint.
+  A second constraint hides division by zero behind a short circuit.
+  The ordinary replay accepts those paths. The eager replay refuses them.
