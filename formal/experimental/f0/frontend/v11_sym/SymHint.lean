@@ -1982,7 +1982,15 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     | .ok false => pure .off
     | .fault => closed "a guard faults"
     | .need w => if ← count (← IO.mkRef j.guards) truth x then branch w "guard" else apart ()
-  | .let_ e a => on (ev e) "binding" fun v => acting x s k (v :: env) a
+  | .let_ e a =>
+    let r := ev e
+    if let .need (.ask _) := r then
+      if let some cs := minimumCases (T .model) x k env e then
+        return ← .any <$> cs.mapM fun (y, v) => do
+          match ← dead y with
+          | some d => pure (.move d [])
+          | none => acting y s k (v :: env) a
+    on r "binding" fun v => acting x s k (v :: env) a
   | .ite e a b => on ((ev e).bind (Sv.truth x.cube)) "condition" fun b' => acting x s k env (if b' then a else b)
   | .any d a =>
     if j.sets && x.cube.doms.isEmpty && x.hyps.isEmpty && isSet d then
