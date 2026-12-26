@@ -752,8 +752,11 @@ def stock(key: Key, result: dict) -> str:
         return stock_property(key, result)
     want = expected(key)
     if result["engine"] == "induction":
-        assert want, (key, "a symbolic proof that no ledger has")
-        if want["states"] is None or want["states"] > SEARCHABLE:
+        if not want:
+            # A first progress proof gets the same ordinary comparison as a first finite proof.
+            assert "progress" in result or "response" in result, (key, "a symbolic proof that no ledger has")
+            progress(result)
+        elif want["states"] is None or want["states"] > SEARCHABLE:
             return "symbolic, too large for the ordinary check"
     omitted = result.get("scope", {"omitted": []})["omitted"]
     row.update(outcome="violation" if result["status"] == "refuted" else "safe",

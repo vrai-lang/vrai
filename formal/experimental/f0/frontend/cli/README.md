@@ -686,7 +686,8 @@ Each worker can start twelve Lean processes. Use 1 for both on a small machine.
   [ledger of large models](../v11_cert/v11_cert_coverage.tsv) or that of the
   [symbolic proofs](../v11_sym/results.tsv): status, omitted settings,
   constraints, diagnosis and trace length. A conclusion about a model that none
-  of them decides is reported as such. Those ledgers are about states. If the CLI covers
+  of them decides is reported as such. A first progress proof with no ledger verdict must
+  pass the same ordinary check as a first finite proof. Those ledgers are about states. If the CLI covers
   the step properties or decides a refinement, that omission is gone, and a step or a refinement may fail where
   every state is safe. Nothing else may differ.
   Every v1.0.1 outcome must still hold unless the engine refuses the source.

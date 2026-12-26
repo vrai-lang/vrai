@@ -4,6 +4,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 import check
 
@@ -22,6 +23,10 @@ def fair_progress(exercise: Exercise) -> None:
     corpus["parity"]((service, "holds"), full, dict(outcome="safe", scope="projected", constraints="-",
                                                   exclusions="properties@3,fairness@4", states="12008"))
     assert full["progress"]["strong"] == [True, False, False] and full["progress"]["properties"] == 1, full
+    # A first proof has no ledger verdict. Require the ordinary binary to agree on this independent source.
+    key = (service, "holds")
+    with patch.dict(corpus["stock"].__globals__, BINARY=exercise.binary, CURRENT={key: dict(outcome="loaded")}):
+        assert corpus["stock"](key, full) == "agrees, in no proof ledger"
     exercise.tampered("one more property", "result['progress']['properties'] += 1",
                       "progress obligation drift", service, "holds")
     missed = exercise.sent(service, "missed")
