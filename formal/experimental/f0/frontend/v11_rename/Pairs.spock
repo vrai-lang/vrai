@@ -1,0 +1,34 @@
+// A nontrivial product of two groups. A single distinguished column breaks
+// the second factor even though all rows still have the same behavior.
+type Row;
+type Col;
+
+struct Grid {
+    marked: Set<(Row, Col)>,
+}
+
+impl Grid {
+    action init() -> Grid {
+        Grid { marked: {} }
+    }
+
+    action mark(self) -> Grid {
+        any r: Row, c: Col {
+            Self { marked: self.marked | {(r, c)} }
+        }
+    }
+
+    fn small(self) -> Bool {
+        self.marked.len() <= 4
+    }
+}
+
+model grid {
+    type Row = {r1, r2};
+    type Col = {c1, c2};
+    init = Grid::init;
+    next = Grid::mark;
+    invariants = [Grid::small];
+    symmetry = [Row, Col];
+    deadlock = false;
+}
