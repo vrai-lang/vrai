@@ -218,6 +218,8 @@ structure World where
   observers : List String
   /-- Actions that no setting or function of this model can reach. -/
   unused : List String
+  /-- Outside declarations whose types no model or spec can reach. -/
+  dormant : List String
   /-- Whether a named choice domain is known to contain a value in this model. -/
   inhabited : TypeExpr → Bool
 
@@ -712,6 +714,60 @@ def World.formula (w : World) : Nat → Node → Bool
 
 def ofDecls (fs : List FieldDecl) : List Node := fs.map (.type ·.ty)
 
+def ofType (t : TypeItem) : List Node := match t.def_ with
+  | .atoms => []
+  | .alias t => [.type t]
+  | .variant cs => cs.flatMap fun c => match c.payload with
+    | .none => []
+    | .positional ts => ts.map .type
+    | .named fs => ofDecls fs
+
+def entryNodes : ModelEntry → List Node
+  | .set _ e _ => [.expr e]
+  | .const x e s => [.expr (.mk (.path ⟨[x], s⟩) s), .expr e]
+  | .atoms x _ s => [.type (.mk (.path ⟨[x], s⟩ []) s)]
+  | .type p ts t s => [.type (.mk (.path p ts) s), .type t]
+  | .spec p s => [.expr (.mk (.path p) s)]
+  | .refines rs s => rs.flatMap fun r => [.expr (.mk (.path r.spec) s), .expr (.mk (.path r.map) s)]
+
+/-- F0014 rev 2.12. Follow references from every model and spec. Keep the state,
+handlers, field types and constant initializers as roots too. A method name reaches
+every owner, a constructor reaches its variant and an incomplete walk excuses nothing. -/
+def dormantOf (items : List Item) (owner : String) (handlers : List String) : List String := Id.run do
+  let mut roots : List Node := []
+  let mut pending : List (String × List Node) := []
+  let mut constructors : List (String × List String) := []
+  for item in items do
+    match item with
+    | .model m => roots := m.entries.flatMap entryNodes ++ roots
+    | .spec s => roots := s.entries.flatMap entryNodes ++ roots
+    | .struct s => roots := ofDecls s.fields ++ s.derived.flatMap ofFn ++ roots
+    | .trait t =>
+      roots := t.laws.flatMap ofFn ++ roots
+      for m in t.items do roots := m.params.map ofParam ++ .type m.ret :: roots
+    | .impl i =>
+      roots := (i.tyArgs ++ i.traitArgs).map Node.type ++ roots
+      for f in i.items do
+        if i.traitPath.isSome || i.ty.text == owner || handlers.contains i.ty.text then
+          roots := ofFn f ++ roots
+        else
+          pending := (f.name.text, .type (.mk (.path ⟨[i.ty], i.span⟩ []) i.span) :: ofFn f) :: pending
+    | .fn f => pending := (f.name.text, ofFn f) :: pending
+    | .const c =>
+      roots := c.value.toList.map Node.expr ++ roots
+      pending := (c.name.text, [.type c.ty]) :: pending
+    | .type t =>
+      pending := (t.name.text, ofType t) :: pending
+      if let .variant cs := t.def_ then
+        for c in cs do constructors := (c.name.text, [t.name.text]) :: constructors
+    | .test _ | .use _ | .interface _ => pure ()
+  let some refs := roots.mapM (references deep) | return []
+  let some edges := pending.mapM (fun (x, ns) => do
+    let names ← ns.mapM (references deep)
+    pure (x, names.flatten)) | return []
+  let edges := constructors ++ edges
+  return unreached (edges.length + 1) refs.flatten edges
+
 /-- The name of the second state, if `f` is `fn(self, next: State) -> Bool` and a model lists it as a step
 predicate. No other function takes a second state. -/
 def World.second? (w : World) (f : FnItem) : Option String :=
@@ -756,14 +812,9 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
       | .set _ e _ | .const _ e _ => [.expr e]
       | _ => []
   | .interface i => throw s!"interface {i.name.text}"
-  | .const c => clean c.name.text w.outside (.type c.ty :: c.value.toList.map .expr)
-  | .type t => clean t.name.text w.outside <| match t.def_ with
-    | .atoms => []
-    | .alias t => [.type t]
-    | .variant cs => cs.flatMap fun c => match c.payload with
-      | .none => []
-      | .positional ts => ts.map .type
-      | .named fs => ofDecls fs
+  | .const c => clean c.name.text w.outside <| c.value.toList.map .expr ++
+      if w.dormant.contains c.name.text then [] else [.type c.ty]
+  | .type t => unless w.dormant.contains t.name.text do clean t.name.text w.outside (ofType t)
   | .trait t => clean t.name.text (fun x => w.outside x && !(names x).contains "Self") <|
       t.items.flatMap fun m => m.params.map ofParam ++
         if m.selfParam.any (·.mode == .borrow) then [.type m.ret]
@@ -800,9 +851,11 @@ def World.item (w : World) (traits : List TraitItem) : Item → Check Unit
           b.handler == i.ty.text && w.traits.any fun t =>
             t.name.text == b.effect && (t.keyword == .trait || t.items.any (·.isSpec)))
           s!"inherent methods beside a trait or spec read on {i.ty.text}"
-        clean i.ty.text (if w.handlers.contains i.ty.text then w.inside i.ty.text else w.outside)
-          (i.items.flatMap ofFn)
-  | .fn f => clean f.name.text w.outside (ofFn f)
+        if w.handlers.contains i.ty.text then
+          clean i.ty.text (w.inside i.ty.text) (i.items.flatMap ofFn)
+        else
+          clean i.ty.text w.outside ((i.items.filter (!w.dormant.contains ·.name.text)).flatMap ofFn)
+  | .fn f => unless w.dormant.contains f.name.text do clean f.name.text w.outside (ofFn f)
 
 def isBinding : ModelEntry → Bool
   | .type .. => true
@@ -898,6 +951,7 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
       | _ => none
     observers := observersOf methods (actions ++ steps)
     unused := unusedActions methods x.entries
+    dormant := dormantOf items owner handlers
     inhabited := inhabitedDomain items x.entries }
 
 /-! ## The substitution -/
@@ -907,11 +961,17 @@ def pairName : String := "?t"
 
 def World.place (w : World) (effect : String) : String := (w.handler? effect).getD effect
 
-def World.fieldType (w : World) : TypeExpr → TypeExpr
-  | .mk (.anyTrait ⟨[x], a⟩ []) s => .mk (.path ⟨[{ x with text := w.place x.text }], a⟩ []) s
-  | .mk (.path c [k, .mk (.anyTrait ⟨[x], a⟩ []) s]) u =>
-    .mk (.path c [k, .mk (.path ⟨[{ x with text := w.place x.text }], a⟩ []) s]) u
-  | t => t
+/-- State fields and constant annotations are read eagerly. Resolve a bound
+instance also inside collection and tuple types. Leave unknown types to the reader. -/
+def World.fieldType (w : World) : Nat → TypeExpr → TypeExpr
+  | 0, t => t
+  | n + 1, .mk (.path p ts) s => .mk (.path p (ts.map (w.fieldType n))) s
+  | n + 1, .mk (.tuple ts) s => .mk (.tuple (ts.map (w.fieldType n))) s
+  | _ + 1, t@(.mk (.anyTrait ⟨[x], a⟩ []) s) =>
+    match w.handler? x.text with
+    | some h => .mk (.path ⟨[{ x with text := h }], a⟩ []) s
+    | none => t
+  | _ + 1, t => t
 
 /-- `I::new(..)` becomes `H::new(..)`. -/
 def World.maker (w : World) : Expr → Expr
@@ -957,8 +1017,9 @@ model does not bind stays as well, and no step reaches it. The linker of a file 
 `impl I for H`, so that one also stops being about the effect. -/
 def World.image (w : World) (m : String) : Item → Option Item
   | .trait _ => none
+  | .const c => some (.const { c with ty := w.fieldType deep c.ty })
   | .struct s => some <| .struct <| if s.name.text == w.owner then
-      { s with fields := s.fields.map fun f => { f with ty := w.fieldType f.ty } } else s
+      { s with fields := s.fields.map fun f => { f with ty := w.fieldType deep f.ty } } else s
   | .impl i => some <| .impl <| match i.traitPath with
     | some p => if w.bindings.any (fun b => texts p == [b.effect] && i.ty.text == b.handler) ||
         w.single.contains i.ty.text then
