@@ -47,7 +47,7 @@ def peel (env : Env) : Nat → Nat → String → Expr → Option (Nat × String
       peel env n (d + 1) owner a
     | _ => pure (d, o, e)
 
-private def unaryCall (op : String) : Expr → Option Expr
+def unaryCall (op : String) : Expr → Option Expr
   | .mk (.call (.mk (.path ⟨[f], _⟩) _) [.mk none e]) _ => if f.text == op then some e else none
   | _ => none
 

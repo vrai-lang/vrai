@@ -1,0 +1,6 @@
+# Experimental eventual stability under constraints
+prove build lean dump entry +models:
+    python3 -B run_stability.py {{quote(build)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{models}}
+
+controls build lean dump spock:
+    python3 -B check_stability.py {{quote(build)}} {{quote(lean)}} {{quote(dump)}} {{quote(spock)}}
