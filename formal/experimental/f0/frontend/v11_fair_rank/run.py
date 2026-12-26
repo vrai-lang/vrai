@@ -1,6 +1,7 @@
 """Experimental replay of Spock's rankings against v1.1. No ledger output."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -59,23 +60,29 @@ def compile_one(lean: Path, lib: Path, job: Path, name: str, source: str) -> Non
         raise
 
 
-def propose(lean: Path, lib: Path, job: Path, model: str, mode: str) -> None:
-    log = job / (mode + ".log")
+def propose(lean: Path, lib: Path, job: Path, source: Path, model: str, mode: str = "") -> None:
+    log = job / ((mode or "propose") + ".log")
+    args = [mode, model] if mode else [model]
     code, _ = check.limited(
-        [lean, "-j1", "-s65536", f"-M{check.JOB_MEMORY}", "--run", HERE / "Propose.lean", mode, model],
-        check.JOB_SECONDS, 20 * check.JOB_SECONDS, log, job, {"LEAN_PATH": str(lib)}, check.JOB_MEMORY)
+        [lean, "-j1", "-s65536", f"-M{check.JOB_MEMORY}", "--run", source, *args],
+        check.JOB_SECONDS, 20 * check.JOB_SECONDS, log, job,
+        {"LEAN_PATH": os.pathsep.join(map(str, (lib, job)))}, check.JOB_MEMORY)
     if code:
-        raise check.Refusal(log.read_text()[:2000] or f"{mode} stopped ({code})")
+        raise check.Refusal(log.read_text()[:2000] or f"{source.name} stopped ({code})")
 
 
 def replay(lean: Path, lib: Path, job: Path, model: str, omitted: list[tuple[str, int]]) -> None:
-    states = len(json.loads((job / "cert.json").read_bytes())["states"])
-    # Only the division of kernel work depends on size. Keep the CLI's depth and per-process limits.
-    depth = min(check.DEPTH, (states // 32).bit_length())
     data = ("import FairRankQuote\nimport CanonicalQuote\nimport FairRefineStatementV11\n" +
             HEADER + SUBJECT.format(model=json.dumps(model, ensure_ascii=False)))
     slots = ", ".join(f"({json.dumps(k)}, {n})" for k, n in omitted)
     data += f"def omitted : List SourceDraft.Setting := [{slots}]\n"
+    replay_parts(lean, lib, job, data, RESULT, AUDIT)
+
+
+def replay_parts(lean: Path, lib: Path, job: Path, data: str, result: str, audit: str) -> None:
+    states = len(json.loads((job / "cert.json").read_bytes())["states"])
+    # Only the division of kernel work depends on size. Keep the CLI's depth and per-process limits.
+    depth = min(check.DEPTH, (states // 32).bit_length())
     for d in range(1, depth + 1):
         for path in check.turns(d):
             data += f"def t{path} : Tree := t{path[:-1]}.sub [{path[-1]}]\n"
@@ -92,8 +99,8 @@ def replay(lean: Path, lib: Path, job: Path, model: str, omitted: list[tuple[str
         for path in check.turns(d):
             join += (f"theorem part{path} : EachState test t{path} := branch (t := t{path}) "
                      f"part{path}0 kernel_rfl% part{path}1\n")
-    compile_one(lean, lib, job, "Result", join + RESULT)
-    compile_one(lean, lib, job, "Audit", "import Result\nimport V11FastAudit\n" + HEADER + AUDIT)
+    compile_one(lean, lib, job, "Result", join + result)
+    compile_one(lean, lib, job, "Audit", "import Result\nimport V11FastAudit\n" + HEADER + audit)
     print((job / "Audit.log").read_text().strip())
 
 
@@ -104,13 +111,13 @@ def prove(lib: Path, job: Path, spock: Path, dump: Path, entry: str, model: str)
         compile_one(lean, lib, job, name, (HERE / f"{name}.lean").read_text())
     with (job / "graph.json").open("wb") as graph:
         subprocess.run([dump, entry], cwd=ROOT, check=True, stdout=graph)
-    propose(lean, lib, job, model, "plan")
+    propose(lean, lib, job, HERE / "Propose.lean", model, "plan")
     plan = json.loads((job / "plan.json").read_bytes())
     for index in plan["requests"]:
         cmd = [spock, "check", entry, "--model", model, "--no-cache", "--certificate",
                job / f"engine-{index}.json", "--refinement", str(index)]
         subprocess.run(cmd, cwd=ROOT, check=True)
-    propose(lean, lib, job, model, "propose")
+    propose(lean, lib, job, HERE / "Propose.lean", model, "propose")
     replay(lean, lib, job, model, plan["omitted"])
     print(f"experimental, uncounted: {entry}::{model} requests {plan['requests']} omitted {plan['omitted']}")
 

@@ -533,6 +533,11 @@ uses these levels as proposals for finite fair refinements. Its kernel proof rec
 the steps, map and fairness from the surface graph and checks a fair continuation from
 every reachable state. This separate experiment produces no coverage record.
 
+For a model with constraints, the [draft constrained check](../formal/experimental/f0/frontend/v11_within_rank/README.md)
+instead searches for rankings on admitted steps and stutters. Safety still checks raw
+starts and exits. Fairness tests raw enabledness and requires an admitted fair continuation
+from every reachable state. It adds no engine certificate or coverage record.
+
 ### What is trusted
 
 - The Lean IR evaluator renders Spock's semantics (`formal/SpockIR`; tested by the walk diff in
