@@ -1889,6 +1889,16 @@ partial def _root_.F0.V11.Sym.Cert.splits {α} (i : Nat) : Cert (Case α) → Bo
   | .off | .hole _ => false
   | .done d => d.splits i
 
+/-- A guard lookahead stops at a choice. Avoid splitting on bindings and
+conditions just to find out that no path can reach another guard. Treat
+calls conservatively and check pending continuations at the call site. -/
+partial def mayGuard : Act → Bool
+  | .require .. | .call .. => true
+  | .let_ _ a => mayGuard a
+  | .ite _ a b | .bind a b => mayGuard a || mayGuard b
+  | .match_ _ _ arms => arms.any fun (_, _, a) => mayGuard a
+  | .ret .. | .any .. | .arms .. | .unused => false
+
 /-- Does the action, before it returns or branches, come to a guard that needs a certificate? The checker takes the
 certificate of a guard for the first guard that it meets, so those before that one need one too, though they hold. This follows
 the action as `acting` does and says nothing of a state, so what comes after that guard is not looked at twice. -/
@@ -2050,7 +2060,8 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     | .ok true =>
       let certified : Unit → Make (Cert (Case δ)) := fun _ =>
         .guard .leaf <$> acting (x.assume ⟨.model, k, env, e, true⟩) s k env a
-      if ← awaits x s k env a then return ← certified ()
+      if mayGuard a || s.any (fun (_, _, b) => mayGuard b) then
+        if ← awaits x s k env a then return ← certified ()
       let kid ← acting x s k env a
       if stays T truth x kid then pure kid else certified ()
     | .ok false => pure .off
