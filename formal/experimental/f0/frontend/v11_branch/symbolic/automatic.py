@@ -7,11 +7,16 @@ import sys
 import boundary
 import choices
 import exclusion
+import linked
 import orders
 import progress
 from run import FAIR, HERE, Lane, lane
 
-MODULES = tuple(dict.fromkeys((*FAIR, *exclusion.MODULES, *boundary.MODULES, *orders.MODULES)))
+MODULES = (
+    *dict.fromkeys((*FAIR, *exclusion.MODULES, *boundary.MODULES, *orders.MODULES)),
+    HERE / "BranchImports.lean",
+    HERE / "ImportProposal.lean",
+)
 
 
 def decide(runner: Lane, directory: Path, entry: str, model: str) -> str:
@@ -21,7 +26,12 @@ def decide(runner: Lane, directory: Path, entry: str, model: str) -> str:
     route = runner.propose(selection, entry, model, HERE / "SelectProbe.lean")
     if route in ("open", "unsupported"):
         return route
-    if route == "fair":
+    if route.startswith("linked "):
+        if runner.propose(proof, entry, model, HERE / "SelectProbe.lean") != route:
+            raise SystemExit("import proposal changed during proof")
+        answer = linked.prove(runner, proof, model, route)
+        route = route.splitlines()[0]
+    elif route == "fair":
         answer = runner.prove(proof, entry, model)
     elif route == "progress":
         answer = progress.prove(runner, proof, entry, model)
