@@ -736,6 +736,7 @@ enum Disposition {
         past: Option<Past>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branching: Option<Branching>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         confined: Option<Confined>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fair: Option<Fair>,
@@ -760,6 +761,7 @@ enum Disposition {
         past: Option<Past>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branching: Option<Branching>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         confined: Option<Confined>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fair: Option<Fair>,
