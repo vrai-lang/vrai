@@ -159,8 +159,7 @@ def Env.type (s : Env) (p : Path) : Check Path := do
 
 def Env.trait (s : Env) (p : Path) : Check Path := s.path (fun a => a.kind == .ty && s.isTrait a.target) p
 
-/-- A bare constructor has to be the only one of its name in all units, and this file has to see it. The engine
-picks among several by a type that this file does not know. -/
+/-- Without an expected type, a bare constructor has to be unique across units and visible here. -/
 def Env.ctor? (s : Env) (x : Ident) : Check (Option Ident) := do
   let [] := s.ctors.filter (·.key == x.text) | do
     let [c] := s.ctors.filter (·.key == x.text) | throw ("ambiguous constructor " ++ x.text)
@@ -451,9 +450,30 @@ def listed (s : Env) : Expr → Check Expr
 def refinement (s : Env) (r : Refinement) : Check Refinement := do
   return { r with spec := ← s.path (·.kind == .spec) r.spec, map := ← s.value r.map }
 
+/-- For a bare value in a model binding, Spock's `path_expr` looks up a constant before
+`resolve_ctor` consults the declared type. A constructor of that type need not be in scope.
+Model atoms are already disjoint from every declaration. -/
+def modelValue (s : Env) (name : Ident) (e : Expr) : Check Expr := do
+  let .mk (.path ⟨[x], b⟩) a := e | return ← walk.expr s e
+  if s.locals.contains x.text then return e
+  if let some sym := Link.find s.scope.visible x.text then
+    if sym.kind == .const then
+      return .mk (.path ⟨[{ x with text := ← s.flat sym.target }], b⟩) a
+    -- A selective import can rename the value. Its spelling here need not be a constructor name.
+    return ← walk.expr s e
+  let some (.const decl) := s.scope.unit.file.ast.items.find? (fun
+    | .const c => c.name.text == name.text
+    | _ => false) | return ← walk.expr s e
+  if let .mk (.path p []) _ := decl.ty then
+    if let .ok (ty, _, []) := Link.symbol s.scope p then
+      let owner := s.owner (s.aliases.length + 1) ty.target
+      if let some c := s.ctors.find? (fun c => c.owner == some owner && c.key == x.text) then
+        return .mk (.path ⟨[{ x with text := ← s.flat c.target }], b⟩) a
+  walk.expr s e
+
 def entry (s : Env) : ModelEntry → Check ModelEntry
   | .atoms t xs a => do return .atoms (← s.own t) xs a
-  | .const x e a => do return .const (← s.own x) (← walk.expr s e) a
+  | .const x e a => do return .const (← s.own x) (← modelValue s x e) a
   | .set k v a => do
     let v ← if k.text == "expect" then expectation s v else
       if k.text == "symmetry" then listed s v else walk.expr s v

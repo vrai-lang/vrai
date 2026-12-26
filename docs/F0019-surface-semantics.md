@@ -574,6 +574,12 @@ and `Nat` coercions, which are structural over tuples, sets and maps and placed 
 boundaries (`lower/nat.rs:1-8`, `lower.rs:1543-1560`), so their position decides when an error is
 raised.
 
+The experimental f0 linker for [imports and effects](../formal/experimental/f0/frontend/v11/TASKS_IMPORTS.md)
+uses the declared type for a bare value in a model constant binding. As in Spock's
+`define_consts` and `path_expr`, an in-scope constant takes precedence. An otherwise
+unbound name can denote a constructor of the declared type, even through an alias
+to an imported type. This gives no other expression access to that constructor.
+
 ## TT+
 
 ### Constants
