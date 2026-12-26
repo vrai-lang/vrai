@@ -139,6 +139,14 @@ happens, and a step refutes that. What the candidate says of the states that do 
 come the clauses "where it has happened, that other thing is not so", one for each value that no known state shows together with
 the event. Those that are false of the state that refuted the first one are left out.
 
+## When the writer needs long
+
+The writer goes through all branches in order, so a failure can be behind many that close. It first gets 10 CPU s. If that is not
+enough, single changes of known states are tried, which mostly finds a failure in a second or two. If that finds none either, all
+candidates that speak of every state are used at once, except the laws, and only when none of them is left does the writer get its
+whole time. If time is all that was missing, the next way to treat numbers goes on with the same candidates. A bound that takes the
+place of a refuted one is used at once.
+
 ## What a certificate keeps
 
 Once the writer closes a certificate, clauses are left out while it still closes: halves first, then one by one, and then each

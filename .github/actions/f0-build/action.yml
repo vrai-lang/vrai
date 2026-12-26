@@ -1,0 +1,51 @@
+name: f0-build
+description: Build or restore one model-independent f0 tool or library
+inputs:
+  product:
+    description: dump, spock, proofs, baseline or rank
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: inputs
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: |
+        set -euo pipefail
+        # Include the checkout's paths, modes and blob IDs. Never key a dirty build by the index.
+        git diff --no-ext-diff --quiet HEAD --
+        paths=(.github/actions/f0-build .github/actions/f0-lean .github/actions/lean .github/workflows/f0-*.yml)
+        case "$PRODUCT" in
+          spock|dump) paths+=(spock formal/experimental/f0/frontend/cli/justfile) ;;
+          proofs|baseline|rank) paths+=(formal/Surface formal/experimental/{semantics,scope,f0029,f0}) ;;
+          *) exit 1 ;;
+        esac
+        key=$({
+          printf '%s\0' "$PRODUCT" "$RUNNER_OS" "$RUNNER_ARCH" "$ImageOS" "$ImageVersion" "$GITHUB_WORKSPACE"
+          just --version
+          python3 --version
+          git ls-files -sz -- "${paths[@]}"
+          # spock/build.rs embeds the short commit and dirty bit for --version.
+          if [[ $PRODUCT == spock ]]; then git rev-parse HEAD; git rev-parse --short HEAD; fi
+        } | sha256sum | cut -d' ' -f1)
+        echo "prefix=f0-$PRODUCT-$key-" >> "$GITHUB_OUTPUT"
+    # Only the output digest is unknown. Never fall back across input keys.
+    - id: restore
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/f0/${{ inputs.product }}.tar
+        key: ${{ steps.inputs.outputs.prefix }}lookup
+        restore-keys: ${{ steps.inputs.outputs.prefix }}
+    - id: build
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+        PREFIX: ${{ steps.inputs.outputs.prefix }}
+        MATCH: ${{ steps.restore.outputs.cache-matched-key }}
+      run: bash "$GITHUB_ACTION_PATH/build.sh"
+    - if: steps.build.outputs.save
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/f0/${{ inputs.product }}.tar
+        key: ${{ steps.build.outputs.save }}

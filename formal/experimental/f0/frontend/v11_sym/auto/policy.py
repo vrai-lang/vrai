@@ -52,6 +52,7 @@ class Policy:
     # Limits. CPU seconds of this process and all below it, and MB for each process.
     sample: float = 30.0  # only for a sample that costs far more than its counts say. The receipt shows it
     writer: float = 60.0
+    leash: float = 10.0  # for the writer before a cheap search looks for a failure
     discovery: float = 120.0
     proof: float = 600.0
     memory: float = 8000.0

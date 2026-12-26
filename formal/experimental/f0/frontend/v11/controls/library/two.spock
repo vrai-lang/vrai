@@ -1,0 +1,30 @@
+// Callbacks in an imported file, beside names that this file has as well. See run.py.
+
+use helper::{kept, moved};
+
+struct S {
+    n: Int,
+}
+
+fn small(x: Int) -> Bool {
+    x > 3
+}
+
+impl S {
+    action init() -> S { S { n: 2 } }
+
+    action next(self) -> S {
+        require Some(self.n).filter(small).is_none();
+        S { n: self.n + 1 }
+    }
+
+    fn own(self) -> Bool { kept(Some(self.n)).is_some() == (self.n == 2) }
+
+    fn other(self) -> Bool { kept(Some(self.n)).is_some() == Some(self.n).filter(small).is_some() }
+
+    fn captured(self) -> Bool { moved(Some(self.n), 3).unwrap_or(0) == (if self.n == 3 { 0 } else { self.n + 3 }) }
+}
+
+model holds { init = S::init; next = S::next; deadlock = false; invariants = [S::own, S::captured]; }
+
+model fails { init = S::init; next = S::next; deadlock = false; invariants = [S::other]; }

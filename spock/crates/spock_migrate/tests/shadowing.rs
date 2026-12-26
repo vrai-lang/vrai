@@ -399,3 +399,39 @@ Next == \/ \E m_v \in {5} : \E m \in msgs :
 Inv == x # 6"#,
     ));
 }
+
+// File migration inlines higher-order and parameterized LET operators before emission.
+fn inlined(name: &str, inv: &str) -> [MigrateResult; 2] {
+    let spec = format!(
+        r#"EXTENDS Naturals
+VARIABLE x
+Apply(F(_), S) == \A a \in S : F(a)
+Init == x = 1
+Next == UNCHANGED x
+Inv == {inv}"#
+    );
+    migrated_modules(name, &[(name, spec)])
+}
+
+#[test]
+fn inlining_keeps_the_callers_bound_name() {
+    let inv = r"\E a \in {1} : Apply(LAMBDA b : a = b, {2})";
+    assert_violated(inlined("CaptureLambda", inv));
+    for res in inlined("Negated", &format!("~({inv})")) {
+        assert_eq!(outcome(&res), Some(Outcome::Ok), "{}", res.code);
+    }
+    assert_violated(inlined("CaptureLet", r"\E a \in {1} : LET Eq(b) == a = b IN Apply(Eq, {2})"));
+}
+
+#[test]
+fn inlining_nested_calls_keeps_each_operators_binder() {
+    assert_violated(inlined("Nested", r"Apply(LAMBDA b : Apply(LAMBDA c : b = c, {2}), {1})"));
+}
+
+#[test]
+fn inlining_a_local_operator_keeps_the_arguments_bound_name() {
+    assert_violated(inlined(
+        "LocalCall",
+        r"LET Eq(b) == \A a \in {2} : a = b IN \E a \in {1} : Eq(a)",
+    ));
+}
