@@ -137,6 +137,19 @@ def seat(paths: dict[str, Path], name: str, phase: str) -> str:
     return f"diagnosed\t{name}: {phase}, {found['obligation']}"
 
 
+def switches(paths: dict[str, Path]) -> str:
+    """Independent map entries must still give the right whole state in every branch."""
+    row = dict(entry=str((HERE / "controls/switches.spock").relative_to(prove["ROOT"])), adds="-", model="switches",
+               exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"switches: {record['detail']}")
+    missed = prove["Model"]({**row, "model": "missed"}, paths)
+    missed.graph("graph.json")
+    found = refused(missed, "graph.json", "missed", [])
+    need(found["phase"] == "step" and found["cti"] is not None, f"missed: {found}")
+    return "switches\tall entries replayed, missed change refused"
+
+
 def channels(paths: dict[str, Path]) -> str:
     """Opening one channel should cost at most one step piece per choice, even with nested acknowledgements."""
     row = dict(entry=str((HERE / "controls/channels.spock").relative_to(prove["ROOT"])), adds="-", model="channels",
@@ -192,6 +205,7 @@ def main() -> None:
     with ThreadPoolExecutor(limited(4)) as pool:
         lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
     lines += [seat(paths, name, phase) for name, phase in SEATS]
+    lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))
