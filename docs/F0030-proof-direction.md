@@ -161,7 +161,10 @@ by initialization and each branch. It handles records, tuples, options,
 results, sets, sequences and maps, including their keys. The cases must
 close under all steps within the proof budget. A container whose length
 depends on the open domain can still block this method.
-Each case copies the other fields independently from an arbitrary state,
+Range checking can erase fields that guards still read. Each case retains
+concrete Booleans and nullary constructors in those positions, including
+map entries, so guards can follow a phase change or a flag update.
+It copies the remaining fields independently from an arbitrary state,
 leaving the domain size symbolic. A start or successor must equal the case
 reconstructed from its own fields, so a write outside the range cannot
 match. The kernel checks range membership, invariants and any requested
