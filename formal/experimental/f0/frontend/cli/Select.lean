@@ -992,14 +992,14 @@ def propose : IO Unit := do
   -- goes before it, as everywhere. By the one reading of the fairness there is none without a state set.
   -- A job for a proposal of the proposer is one too, whatever the size, and has no word on anything else.
   let proposed := (found.getObjVal? "induction").isOk
-  let past := hint.isNull && !rewritten && Report.eligible filters && (proposed || (found.getObjVal? "large").isOk)
+  let past := hint.isNull && !rewritten && Report.eligible plan filters && (proposed || (found.getObjVal? "large").isOk)
   -- Such a job replays nothing. The finite route is another job.
   if proposed && !past then refuse "no rule for a proof by induction"
   if past && (broad.isSome || !words) then return ← induct g model plan filters listing
   -- A model that is past the cap and gets none is told why.
   let untried := "limit: state count, without an attempt by induction: " ++
     if rewritten then "there is no rule for handlers, generic functions or imports"
-    else if !Report.eligible filters then "there is no rule for a step constraint"
+    else if !Report.eligible plan filters then "step constraints with refinement or rankings"
     else "the engine did not find the model too large"
   -- The engine says if it has a word on branching time, on the past or on a deadline. A claim about fair requests has no
   -- place for those. Branching time goes first, because its claim has the older properties too.

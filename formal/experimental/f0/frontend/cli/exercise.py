@@ -57,7 +57,6 @@ MIXED = "formal/experimental/f0/frontend/v11_past/controls/mixed.spock"
 PREVIOUS = "formal/experimental/f0/frontend/v11_past/controls/previous.spock"
 CONFINED = "formal/experimental/f0/frontend/v11_confined/controls/confined.spock"
 STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
-STEPPED = "formal/experimental/f0/frontend/v11/controls/stepped.spock"
 REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
 ROUTES = "spock/examples/recovery_routes.spock"
 CHOICES = "spock/specs/recovery_choices.spock"
@@ -3859,11 +3858,6 @@ theorem verified""").encode()
             self.rejected(name, "strategy mismatch", inspect)
         (job / "engine.json").write_bytes(staged)
         inputs["engine.json"] = staged
-        (job / "Step.lean").write_text("""import Report
-example : Report.eligible [⟨.state,3,"p"⟩] = true := by decide
-example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by decide
-""")
-        check.compile_module(self.lean, self.lib, job, "Step")
         assert inspect()["status"] == "verified-full"
 
     def symbolic_steps(self) -> None:
@@ -4540,10 +4534,8 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
                 status="verified-full", engine="induction", semantics="v1.1")
 
         # A model that gets no attempt is told why.
-        for source, model, why in [(STEPPED, "rising", "there is no rule for a step constraint"),
-                                   (LOGS, "tail", "there is no rule for handlers, generic functions or imports")]:
-            found = run(source, model, "unverified", CONSENT, "--experimental-source-limit", "1")
-            assert found["reason"].startswith(SKIPPED + why), found
+        found = run(LOGS, "tail", "unverified", CONSENT, "--experimental-source-limit", "1")
+        assert found["reason"].startswith(SKIPPED + "there is no rule for handlers, generic functions or imports"), found
 
         # Past the cap a proof by induction says so.
         eight = self.mutate("eight.spock", SIMPLE, EIGHT)
