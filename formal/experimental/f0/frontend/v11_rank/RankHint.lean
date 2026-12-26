@@ -230,14 +230,17 @@ def rankWith (args : List String) (adjust : Hint → Hint) : IO UInt32 := do
       (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single, observed := opts.observed } with
     | .ok r => pure r
     | .error e => throw (.userError e)
-  let (h, labels, _) := hintOf c.base q.base shape sk opts.marks
+  let (h, labels, places) := hintOf c.base q.base shape sk opts.marks
   let h := adjust h
   -- The safety proof may have quotients, which are its own.
   let plain := fun (j : Json) => match j with
     | .arr xs => Json.arr (xs.extract 0 5)
     | j => j
   let .ok wrote := Json.parse (← IO.FS.readFile cert) >>= (·.getObjVal? "hint") | throw (.userError "no hint")
-  if plain wrote != plain (enc h) then throw (.userError "another hint than that of the safety proof")
+  let (h, labels) ← if plain wrote == plain (enc h) then pure (h, labels) else do
+    let (joined, names) := withSources h labels (splitSources c.base q.base h places)
+    if plain wrote != plain (enc joined) then throw (.userError "another hint than that of the safety proof")
+    pure (joined, names)
   let h := { h with steps := r.table, quots := [] }
   let failed ← IO.mkRef none
   let steps := fun (h : Hint) (divided : IO.Ref (Option (Int × Atom))) => do

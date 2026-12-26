@@ -189,6 +189,22 @@ def sequence_frame(paths: dict[str, Path]) -> str:
     return "sequence frame\tunrelated write proved, invalid write and weaker predicate refused"
 
 
+def split_assertion(paths: dict[str, Path]) -> str:
+    """Preserve both the length condition and the quantified payload check."""
+    row = dict(entry=str((HERE / "controls/split_assertion.spock").relative_to(prove["ROOT"])), adds="-",
+               model="retained", exclusions="-", constraints="-", states="-", hint="-", options="seq=8", each="8")
+    retained = prove["Model"](row, paths)
+    record = retained.attempt()
+    need(record["outcome"] == "safe", f"split assertion: {record['detail']}")
+    need(not (retained.dir / "cert.json.failure").exists(), "stale failure for proved assertion")
+    for name in ("cleared", "corrupted"):
+        model = prove["Model"]({**row, "model": name}, paths)
+        model.graph("graph.json")
+        found = refused(model, "graph.json", name, [])
+        need(found["phase"] == "step", f"{name}: {found}")
+    return "split assertion\tboth parts preserved, empty history and absent payload refused"
+
+
 def switches(paths: dict[str, Path]) -> str:
     """Independent map entries must still give the right whole state in every branch."""
     row = dict(entry=str((HERE / "controls/switches.spock").relative_to(prove["ROOT"])), adds="-", model="switches",
@@ -273,6 +289,7 @@ def main() -> None:
     lines.append(counters(paths))
     lines.append(slot_values(paths))
     lines.append(sequence_frame(paths))
+    lines.append(split_assertion(paths))
     lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(toggle(paths))

@@ -1037,6 +1037,8 @@ structure SourceChecks where
 
 structure Job where
   checks : Option SourceChecks := none
+  /-- Only failure to derive a source assertion can ask for a different induction proof. -/
+  missing : Nat → IO Unit := fun _ => pure ()
   c : Context
   h : Hint
   names : Array String
@@ -2438,7 +2440,9 @@ partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
       if lengths.contains i then
         let ys := (Move.split i).cases j.T x
         if ys.length > 1 then return ← branch (.split i) ys
-  let some w ← whyTrue x .model f j.h.shape none none | stop s!"invariant {f} does not follow" x
+  let some w ← whyTrue x .model f j.h.shape none none | do
+    j.missing f
+    stop s!"invariant {f} does not follow" x
   if let .case t := w then return t.map fun _ => .inv (.case (.leaf ()))
   if Why.weight w ≤ j.piece then return .leaf (.inv w)
   if let .parts (.call t) := w then
@@ -2947,6 +2951,20 @@ def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × 
   cube := marking (marks - (cube.doms.length - sk.doms.size)) owed cube
   ({ shape, cube, q := { q.prog with funcs }, preds }, labels, from_)
 
+/-- When the split clauses are hard to reassemble, keep the source declarations too.
+They add obligations at starts and successors. The indices of the split clauses stay put. -/
+def splitSources (p q : Program) (h : Hint) (places : List (Nat × Nat)) : List Nat :=
+  if enc p.prog != enc q.prog then [] else
+  ((h.preds.zip places).filterMap fun ((t, _), (i, _)) => do
+    guard (t.same .hint)
+    let f ← q.invariants[i]?
+    guard (p.invariants.contains f)
+    return f).eraseDups
+
+def withSources (h : Hint) (labels : List String) (fs : List Nat) : Hint × List String :=
+  ({ h with preds := h.preds ++ fs.map fun f => (Table.model, f) },
+   labels ++ fs.map fun f => s!"{f}: whole declaration")
+
 def stubOf (g : Graph) (m : String) : IO Context :=
   match Loads.readCR (fun _ _ => .done [.bool false] false) g m with
   | .ok c => pure { c with base := { c.base with starts := [] } }
@@ -3114,12 +3132,11 @@ def finiteRequests (g : Graph) (model : String) (opts : Options) : IO (List Refi
     pure rs
   | some _, .error e => throw (.userError e)
 
-/-- A second obligation can strengthen the proposed skeleton and use exactly the
-same final invariant as the safety certificate, including any added quotients. -/
-def writeFor (strengthen : Skeleton → Skeleton)
+private def writeAttempt (strengthen : Skeleton → Skeleton)
     (extra : Graph → String → Nat → Job → IO (List (String × Json)))
     (g : Graph) (model : String) (c q : Context) (out : String) (opts : Options)
-    (requestsOf : Graph → String → Options → IO (List Refined)) (adjust : Hint → Hint) : IO UInt32 := do
+    (requestsOf : Graph → String → Options → IO (List Refined)) (adjust : Hint → Hint)
+    (retry : Option (IO.Ref Bool)) : IO UInt32 := do
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
@@ -3128,6 +3145,11 @@ def writeFor (strengthen : Skeleton → Skeleton)
     | .error e => throw (.userError e)
   let (h, labels, places) := hintOf c.base q.base shape (strengthen sk) opts.marks
   let h := adjust h
+  let sources := fun () => splitSources c.base q.base h places
+  let (h, labels) := if retry.isNone then withSources h labels (sources ()) else (h, labels)
+  let missing : Nat → IO Unit := fun f => do
+    if let some again := retry then
+      if (sources ()).contains f then again.set true
   let judged ← match opts.edges, judgedOf g model with
     | none, _ => pure none
     | some n, .ok e => if e.setting.position == n then pure (some e) else
@@ -3142,9 +3164,10 @@ def writeFor (strengthen : Skeleton → Skeleton)
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
            guards := opts.guards, fresh := opts.fresh, drawn := opts.drawn > 0, named := sk.fixed.toList, log := opts.log > 0, piece := opts.piece
            judged, pin := opts.pin, phase, failed, sets := opts.sets > 0, own := opts.own, divided := ← IO.mkRef none : Job }
-  IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
   let guarded := fun {α : Type} (j : Job) (m : Make α) => (try m.run j catch e => do
+    if let some again := retry then
+      if ← again.get then throw e
     if let some (branch, x) ← failed.get then
       if opts.log > 0 then (← IO.getStderr).putStrLn s!"failed {branch.pretty}"
       IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
@@ -3188,7 +3211,7 @@ def writeFor (strengthen : Skeleton → Skeleton)
         guarded { second with checks := some checks }
           (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
     IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
-    let own ← guarded { second with phase := "own" } (owning x (some run))
+    let own ← guarded { second with phase := "own", missing } (owning x (some run))
     let judging_ ← match judged with
       | none => pure none
       | some _ => do
@@ -3251,6 +3274,7 @@ def writeFor (strengthen : Skeleton → Skeleton)
   let (own, ownSubs, ownParts) := inPieces Own.weight opts.piece (.arms (own.map ownCases))
   let (start, startSubs, startParts) := inPieces Land.weight opts.piece start
   let step : StepCert := ⟨frames.toList, run, subs, own, ownSubs⟩
+  IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
   IO.println s!"proved\t{(← IO.monoMsNow) - begin_}"
   let framed := fun (rs : List Frame) => bunches opts.piece (rs.map fun r => Case.weight (fun _ => 3) r.tree)
   let startFrames := (← first.frames.get).toList
@@ -3263,6 +3287,20 @@ def writeFor (strengthen : Skeleton → Skeleton)
   let j := Json.mkObj (parts ++ more ++ mapped ++ additional)
   IO.FS.writeFile out (j.compress ++ "\n")
   return 0
+
+/-- A second obligation can strengthen the proposed skeleton and use exactly the
+same final invariant as the safety certificate, including any added quotients. -/
+def writeFor (strengthen : Skeleton → Skeleton)
+    (extra : Graph → String → Nat → Job → IO (List (String × Json)))
+    (g : Graph) (model : String) (c q : Context) (out : String) (opts : Options)
+    (requestsOf : Graph → String → Options → IO (List Refined)) (adjust : Hint → Hint) : IO UInt32 := do
+  let attempt := writeAttempt strengthen extra g model c q out opts requestsOf adjust
+  let retry ← IO.mkRef false
+  try attempt (some retry)
+  catch e =>
+    unless ← retry.get do throw e
+    -- Start afresh. No proof or frame from the first invariant carries over.
+    attempt none
 
 def writeWith (strengthen : Skeleton → Skeleton)
     (extra : Graph → String → Nat → Job → IO (List (String × Json))) (args : List String)
