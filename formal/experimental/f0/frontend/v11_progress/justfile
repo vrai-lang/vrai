@@ -33,3 +33,19 @@ proposed build out lean dump writer *requests:
 # Win the models of auto/controls/ that hold. Those that are broken in one place must give the same policy nothing.
 auto-controls build out lean dump writer:
     python3 -B auto/controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Experimental and uncounted. Check every property under the state constraints and one fair action.
+filtered build out lean dump writer +requests:
+    python3 -B auto/filtered.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{requests}}
+
+# Check weak and strong fairness. Reject broken responses, blocked actions and misplaced certificates.
+filter-controls build out lean dump writer:
+    python3 -B auto/filter_controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Experimental, uncounted. Select a source proof for each explicit PATH.spock::MODEL.
+fair build out lean dump writer +requests:
+    python3 -B auto/fair.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" {{requests}}
+
+# Exercise both kinds of claim in a single batch, including false and vacuous variants.
+fair-controls build out lean dump writer:
+    python3 -B auto/fair_controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
