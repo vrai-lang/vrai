@@ -97,3 +97,21 @@ model fair_bad {
     ..fair;
     invariants = [State::below_three];
 }
+
+// A trace line allows only a stutter. Ordinary checking still follows next.
+impl State {
+    action decode(self, line: Int) -> State { self }
+}
+
+model logged {
+    type Key = {a, b};
+    init = State::zero;
+    next = State::next;
+    invariants = [State::low];
+    log = State::decode;
+}
+
+model logged_bad {
+    ..logged;
+    invariants = [State::below_three];
+}

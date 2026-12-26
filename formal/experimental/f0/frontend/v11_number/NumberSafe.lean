@@ -47,7 +47,7 @@ theorem assumed_sound {l : Lifted} {lo hi n p} (ok : l.assumed lo hi = true) (sh
     (d : l.at n = some p) (low : lo ≤ n) (high : n ≤ hi) : assumptions p.prog 0 l.asms = .ok () := by
   obtain ⟨q, rfl, h⟩ := at_drops d
   simp only [Lifted.shaped, Bool.and_eq_true, List.all_eq_true] at shaped
-  obtain ⟨_, _, _, _, none_⟩ := shaped
+  obtain ⟨_, _, _, _, none_, _⟩ := shaped
   refine assumptions_hold fun f m => ?_
   have one := List.all_eq_true.mp ok f m
   have sat := domain_sat low high
@@ -83,10 +83,11 @@ theorem kept {l : Lifted} {I : V → Prop} {f w} (h : Enters l.wrapped I f w) : 
   · exact h.2
   · rw [free] at h; cases h.1
 
-/-- An invariant over pairs is safety at each number of the domain. -/
-theorem safe_at {l : Lifted} {h : Hint} {lo hi frames cert subs pick t} (shaped : l.shaped = true)
-    (starts : startCheck l h lo hi frames cert subs pick = true) (body : stepCheck l.wrapped h t = true)
-    {n p} (low : lo ≤ n) (high : n ≤ hi) (d : l.at n = some p) : SafeFrom p l.init := by
+/-- The program for a number of the domain starts, and each of its starts is in the invariant with that number. -/
+theorem begins_at {l : Lifted} {h : Hint} {lo hi frames cert subs pick} (shaped : l.shaped = true)
+    (starts : startCheck l h lo hi frames cert subs pick = true) {n p} (low : lo ≤ n) (high : n ≤ hi) (d : l.at n = some p) :
+    ∃ v vs, run p.prog budget [] (.call l.init []) = .done (v :: vs) false ∧
+      ∀ u ∈ v :: vs, h.Inv (tables l.wrapped.base.prog h) (pair n u) := by
   obtain ⟨q, e, drops⟩ := at_drops d
   have none_ : takes l.ar.acts 0 l.init = true := by
     simp only [Lifted.shaped, Bool.and_eq_true] at shaped
@@ -100,14 +101,33 @@ theorem safe_at {l : Lifted} {h : Hint} {lo hi frames cert subs pick t} (shaped 
   obtain ⟨r, f⟩ := Option.isSome_iff_exists.mp path
   obtain ⟨w, m, _⟩ := follow_sound (p := l.wrapped.base.prog) valid.sat f _ false ran
   have some_ : vs ≠ [] := by rintro rfl; cases m
-  have ran'' : run p.prog budget [] (.call l.init []) = .done vs false := by rw [e]; exact ran'
-  refine ⟨vs, ran'', some_, ?_⟩
   obtain ⟨v, vs', rfl⟩ := List.exists_cons_of_ne_nil some_
-  refine inductionC (fun v => h.Inv (tables l.wrapped.base.prog h) (pair n v))
-    ⟨v, mem_compact.mpr List.mem_cons_self, rfl⟩ (fun u m => .inl ⟨rfl, ?_⟩) fun u _ inv => ?_
-  · exact kept (each _ (List.mem_map_of_mem (mem_compact.mp m)))
-  · obtain ⟨ws, look, on⟩ := step_sound body (v := pair n u) rfl inv
-    obtain ⟨us, look', rfl⟩ := look_drops d shaped look
+  exact ⟨v, vs', by rw [e]; exact ran', fun u m => kept (each _ (List.mem_map_of_mem m))⟩
+
+/-- An invariant over pairs is safety at each number of the domain, and it holds of all that is reached. -/
+theorem inside_at {l : Lifted} {h : Hint} {lo hi frames cert subs pick t} (shaped : l.shaped = true)
+    (starts : startCheck l h lo hi frames cert subs pick = true) (body : stepCheck l.wrapped h t = true)
+    {n p} (low : lo ≤ n) (high : n ≤ hi) (d : l.at n = some p) (ty : l.typed n) :
+    ∃ v vs, run p.prog budget [] (.call l.init []) = .done (v :: vs) false ∧
+      let c : Context := ⟨{ p with starts := compact (v :: vs) }, []⟩
+      c.Safe ∧ ∀ u, c.Within u → h.Inv (tables l.wrapped.base.prog h) (pair n u) := by
+  obtain ⟨v, vs, ran, first⟩ := begins_at shaped starts low high d
+  let c : Context := ⟨{ p with starts := compact (v :: vs) }, []⟩
+  have initial : ∀ u ∈ c.base.starts, Enters c (fun u => h.Inv (tables l.wrapped.base.prog h) (pair n u)) none u :=
+    fun u m => .inl ⟨rfl, first u (mem_compact.mp m)⟩
+  have step : ∀ u, c.lets none u = .ok true → h.Inv (tables l.wrapped.base.prog h) (pair n u) →
+      ∃ ws, c.base.look u = .ok (ws, none) ∧
+        ∀ w ∈ ws, Enters c (fun u => h.Inv (tables l.wrapped.base.prog h) (pair n u)) (some u) w := by
+    intro u _ inv
+    obtain ⟨ws, look, on⟩ := step_sound body (v := pair n u) rfl inv
+    obtain ⟨us, look', rfl⟩ := look_drops d shaped ty look
     exact ⟨us, look', fun w m => .inl ⟨rfl, kept (on _ (List.mem_map_of_mem m))⟩⟩
+  exact ⟨v, vs, ran, inductionC _ ⟨v, mem_compact.mpr List.mem_cons_self, rfl⟩ initial step, insideI _ initial step⟩
+
+theorem safe_at {l : Lifted} {h : Hint} {lo hi frames cert subs pick t} (shaped : l.shaped = true)
+    (starts : startCheck l h lo hi frames cert subs pick = true) (body : stepCheck l.wrapped h t = true)
+    {n p} (low : lo ≤ n) (high : n ≤ hi) (d : l.at n = some p) (ty : l.typed n) : SafeFrom p l.init :=
+  let ⟨_, _, ran, safe, _⟩ := inside_at shaped starts body low high d ty
+  ⟨_, ran, List.cons_ne_nil _ _, safe⟩
 
 end F0.V11.Number

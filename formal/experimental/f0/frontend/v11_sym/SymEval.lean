@@ -181,6 +181,20 @@ def Cube.sameSet (c : Cube) (a b : Sv) : Sx Bool :=
     | _, _ => undecided c [a, b]
   else c.sameForm a b
 
+/-- The two lists keep the same positions, even when it is not yet known
+which positions those are. -/
+def sameBits (c : Cube) : List Bit → List Bit → Bool
+  | [], [] => true
+  | g :: gs, h :: hs => match (g.now c).eq c (h.now c) with
+    | .ok true => sameBits c gs hs
+    | _ => false
+  | _, _ => false
+
+/-- Sufficient for equality. A difference need not matter if the slot is absent. -/
+def sameSlots (c : Cube) (eq : Sv → Sv → Sx Bool) : Sv → Sv → Bool
+  | .pick gs xs, .pick hs ys => sameBits c gs hs && (zipSame eq xs ys matches .ok true)
+  | _, _ => false
+
 def Cube.same (c : Cube) : Nat → Sv → Sv → Sx Bool
   | 0, _, _ => .need .stuck
   | n + 1, a, b => match a.head c, b.head c with
@@ -192,7 +206,7 @@ def Cube.same (c : Cube) : Nat → Sv → Sv → Sx Bool
       | some (t, as), some (u, bs) => if Nat.beq t u then zipSame (c.same n) as bs else .ok false
       | _, _ => match a.elems c, b.elems c with
         | some as, some bs => zipSame (c.same n) as bs
-        | _, _ => c.sameSet a b
+        | _, _ => if sameSlots c (c.same n) a b then .ok true else c.sameSet a b
 
 /-- Values are not nested deeper than their types. -/
 def sameDepth : Nat := 64
@@ -1037,13 +1051,23 @@ def sEnds (c : Cube) (ev : List Sv → Core → Sr) (env : List Sv) : Core → O
     | _ => none
   | _ => none
 
+/-- Every subsequence also satisfies an `all` that holds for every possible
+element, or an `exists` that fails for all of them. A fault or a witness
+may be in an absent slot, so keep the original question in every other case. -/
+def sPickQuant (c : Cube) (all : Bool) (f : Sv → Sr) (w : Want) : Sr → Sr
+  | .ok (.pick _ xs) => match sQuant c all f xs with
+    | .ok (.val (.bool b)) => if b = all then .ok (bool all) else .need w
+    | _ => .need w
+  | _ => .need w
+
 def sOver (c : Cube) (all : Bool) (ev : List Sv → Core → Sr) (env : List Sv) (d b : Core) : Sr :=
-  match sElements c (ev env d) with
+  let dom := ev env d
+  match sElements c dom with
   | .ok ss => sQuant c all (fun s => ev (s :: env) b) ss
   | .fault => .fault
   | .need w => match sEnds c ev env d with
     | some (x, y) => sSpan c all (fun s => ev (s :: env) b) x y w
-    | none => .need w
+    | none => sPickQuant c all (fun s => ev (s :: env) b) w dom
 
 /-- Compare the elements before set construction. Equal elements count once either way.
 The caller has already evaluated the entire comprehension, including any faults. -/

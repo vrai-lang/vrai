@@ -1,4 +1,4 @@
-import NumberRead
+import NumberCount
 import SymHint
 
 /-!
@@ -7,8 +7,12 @@ import SymHint
 Untrusted. The kernel checks what this writes, as it does for `SymHint`, whose search does the work. The state it is given is a
 pair of the number and a state of the source, with the number as the first cell.
 
-The invariant is the list that the author calls `inductive` in the source, or the declared invariants if there is none.
+The invariant is the list that the author calls `inductive` in the source, or the declared invariants if there is none. A range in the
+state type is one more. If that is not enough, what `init` requires of its choices is tried too (`guards.py` of `v11_sym/auto`), as a suggestion:
+it is proved like the rest, takes the place of nothing that is declared, and the certificate lists it as derived from `init`.
 There is one policy, `options`, and nothing here looks at a name.
+
+A model with step properties, or with a type that ends at the number, gets the certificate that `safe_for` takes.
 
 If the invariant is not enough, a loss is looked for: a trace that fails for every number of the domain. It is found
 at one number, by breadth first search over terms, and then followed on the whole domain.
@@ -24,6 +28,35 @@ open NumberStatementV11
 def options : Make.Options :=
   { cap := 128, span := 1, single := 0, drawn := 1, sets := 1, seq := 8, marks := 128, guards := 256, own := 4096, limit := 4000,
     piece := 1000 }
+
+/-- The greatest number for which a search lists the states of a model that chooses from a range. -/
+def listed : Int := 4096
+
+/-- Whether an action chooses from a range that is not known. -/
+partial def draws : Act → Bool
+  | .any (.lit _) a => draws a
+  | .any _ _ => true
+  | .require _ a | .let_ _ a => draws a
+  | .ite _ a b | .bind a b => draws a || draws b
+  | .arms bs => bs.any draws
+  | .match_ _ _ arms => arms.any fun (_, _, a) => draws a
+  | _ => false
+
+/-- A bound that is the marker is the number, which cell 0 is. -/
+def atNumber (a : Atom) : Atom :=
+  if a.k == marker then ⟨0, (1, 0) :: a.ts⟩ else if a.k == -marker then ⟨0, (-1, 0) :: a.ts⟩ else a
+
+/-- The elements of a list of the source. -/
+def elementsOf_ : Surface.Expr → List Surface.Expr
+  | .mk (.seq xs) _ => xs
+  | _ => []
+
+/-- What a model sets `invariants` to. -/
+def invariantsOf (g : Graph) (m : String) : Except String (List Surface.Expr) := do
+  let (_, _, _, es) ← canonical g m
+  pure ((es.findSome? fun
+    | .set k e _ => if k.text == "invariants" then some (elementsOf_ e) else none
+    | _ => none).getD [])
 
 /-- States of the search for a loss. -/
 def most : Nat := 4000
@@ -111,18 +144,22 @@ def replayed (graph model : String) (tr : List Sv) (ns : List Int) : IO Unit := 
     unless show_ seen == show_ (statesAt tr n) do
       throw (.userError s!"the engine has another trace at {n}: {show_ seen}, and not {show_ (statesAt tr n)}")
 
-/-- `<graph> <model> <constant> <lo> <hi> <out>` writes a certificate of safety, or of a loss if there is none. -/
+/-- `<graph> <model> <constant> <lo> <hi> <out>` writes a certificate of safety, or of a loss if there is none. With `<graph> <model>` once
+more, the invariants of that model are what `init` requires, and they are tried if the declared ones are not enough. -/
 def main (args : List String) : IO UInt32 := do
-  let [graph, model, x, lo, hi, out] := args | throw (.userError "usage: graph model constant lo hi out")
+  let graph :: model :: x :: lo :: hi :: out :: suggested := args
+    | throw (.userError "usage: graph model constant lo hi out [graph model]")
   let (some lo, some hi) := (lo.toInt?, hi.toInt?) | throw (.userError "the domain is two integers")
   unless domainOk lo hi do throw (.userError s!"no literal can be each number from {lo} to {hi}")
   let g ← readGraph graph
   let some o := ownerOf g model x | throw (.userError s!"model {model} gives {x} no value, or its name is in two files")
   let [.mk _ place] := values g o x | throw (.userError s!"model {o} gives {x} more than one value")
   let g := withNumber g o x marker
-  let l := ← ofExcept (do (← partsOf g model).lifted x)
+  let (l, t, properties) ← ofExcept (liftedOf g model x)
   let named ← ofExcept (inductiveOf g model)
   let q := ← ofExcept (do (← partsOf g model named).lifted x)
+  let steps := !properties.isEmpty || l.types.isSome
+  let judged : Judged := ⟨t.judging, ⟨0, []⟩, [], t.overPairs properties, 0⟩
   let some p := l.at lo | throw (.userError "the program has another shape for other numbers")
   let c := l.wrapped
   let dom := domain lo hi
@@ -135,18 +172,21 @@ def main (args : List String) : IO UInt32 := do
     (do let n ← newCell .int x fun i => [⟨lo, [(-1, i)]⟩, ⟨-hi, [(1, i)]⟩]
         pure (Sv.con 0 [n, ← skeleton env options.cap options.span options.seq options.ints t v "s"])
       : StateT Skeleton (Except String) Sv).run { single := options.single }
-  let (h, labels, places) := hintOf c.base q.wrapped.base shape sk options.marks
+  let sk := { sk with facts := sk.facts.map atNumber }
   let failed ← IO.mkRef none
-  let start_ := fun (phase : String) (h : Hint) (divided : IO.Ref (Option (Int × Atom))) => do
+  let start_ := fun (labels : List String) (phase : String) (h : Hint) (divided : IO.Ref (Option (Int × Atom))) => do
     pure { c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := options.limit
            guards := options.guards, fresh := options.fresh, drawn := options.drawn > 0, named := sk.fixed.toList, log := false
-           piece := options.piece, judged := none, pin := options.pin, phase, failed, sets := options.sets > 0, own := options.own
+           piece := options.piece, judged := if steps then some judged else none, pin := options.pin, phase, failed, sets := options.sets > 0, own := options.own
            divided : Job }
   -- The driver writes other numbers at this place of the source, for the engine.
   let origin : List (String × Json) := [("owner", o), ("place", enc [place.lo, place.hi])]
   let write := fun (parts : List (String × Json)) => IO.FS.writeFile out ((Json.mkObj (origin ++ parts)).compress ++ "\n")
-  let safe := fun (_ : Unit) => show IO Unit from do
+  let safe := fun (q : Lifted) (derived : List Json) => show IO Unit from do
+    let (h, labels, _) := hintOf c.base q.wrapped.base shape sk options.marks
+    let h := if steps then { h with steps := t.judging.prog } else h
+    let start_ := start_ labels
     let some pick ← path c.base.prog dom (← IO.mkRef []) (← IO.mkRef 100000) (fun _ => .ok true) [] budget [.cell 0]
       (.call l.start [.var 0]) true | throw (.userError "init has no path that is one for the whole domain")
     let first ← start_ "start" h (← IO.mkRef none)
@@ -161,32 +201,80 @@ def main (args : List String) : IO UInt32 := do
         if let some m ← (dead y).run second then throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
         let run ← (acting entering y [] (stepFuel c) [h.shape] (stepAct c)).run second
         let own ← (owning y).run { second with phase := "own" }
-        result := some (second, run, own)
+        let edges ← if !steps then pure none else
+          try some <$> (acting judging y [] (budget + 1) [h.shape] (paired c.base.next)).run { second with phase := "edges" }
+          catch e =>
+            -- The claim for a type that ends at the number has the step properties in it. Any other can leave them out.
+            if l.types.isSome then throw e
+            IO.println s!"the step properties are left out: {e}"
+            pure none
+        result := some (second, run, own, edges)
       catch e =>
         let some q ← divided.get | throw e
         h := { h with quots := h.quots ++ [q] }
-    let some (second, run, own) := result | throw (.userError "no step")
+    let some (second, run, own, edges) := result | throw (.userError "no step")
+    let judged_ : List (String × Json) ← match edges with
+      | none => pure []
+      | some run => do
+        -- The table has an `init` of its own.
+        let some pick ← path t.wrapped.base.prog dom (← IO.mkRef []) (← IO.mkRef 100000) (fun _ => .ok true) [] budget [.cell 0]
+          (.call t.start [.var 0]) true | throw (.userError "the init of the table has no path")
+        let third := { ← start_ "table" anything (← IO.mkRef none) with c := t.wrapped }
+        let table ← (acting entering ⟨dom, []⟩ [] budget [.cell 0] (.call t.start [.var 0])).run third
+        let (table, tableSubs, _) := inPieces Land.weight options.piece table
+        let (run, subs, _) := inPieces Keep.weight options.piece run
+        pure [("tablePick", enc pick), ("table", enc table), ("tableSubs", enc tableSubs), ("edges", enc (⟨run, subs⟩ : EdgeCert))]
+    h := { h with steps := ⟨[], [], []⟩ }
     let frames := (← second.frames.get).toList
     let (run, subs, stepParts) := inPieces Land.weight options.piece run
     let (own, ownSubs, ownParts) := inPieces Own.weight options.piece (.arms (own.map ownCases))
     let (start, startSubs, startParts) := inPieces Land.weight options.piece start
     let framed := fun (rs : List Frame) => bunches options.piece (rs.map fun r => Case.weight (fun _ => 3) r.tree)
     let startFrames := (← first.frames.get).toList
-    write [("outcome", "safe"), ("hint", enc h), ("startFrames", enc startFrames), ("startFrameParts", enc (framed startFrames)),
+    let whole : List (String × Json) := [("outcome", "safe"), ("derived", .arr derived.toArray), ("hint", enc h), ("startFrames", enc startFrames), ("startFrameParts", enc (framed startFrames)),
       ("frameParts", enc (framed frames)), ("start", enc start), ("startSubs", enc startSubs), ("startParts", enc startParts),
       ("pick", enc pick), ("step", enc (⟨frames, run, subs, own, ownSubs⟩ : StepCert)), ("stepParts", enc stepParts), ("ownParts", enc ownParts)]
+    write (judged_ ++ whole)
     IO.println s!"safe\t{(← IO.monoMsNow) - begin_} ms\tcells {h.cube.doms.length}\tpredicates {h.preds.length}"
-  try safe (); return 0
+  let why := fun (q : Lifted) => do
+    let (h, labels, places) := hintOf c.base q.wrapped.base shape sk options.marks
+    if let some (branch, x) ← failed.get then
+      let j ← start_ labels (((branch.getObjValAs? String "phase").toOption).getD "step") h (← IO.mkRef none)
+      IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
+  try safe q []; return 0
   catch e =>
     IO.println s!"no proof of safety: {e}"
-    if let some (branch, x) ← failed.get then
-      let j ← start_ (((branch.getObjValAs? String "phase").toOption).getD "step") h (← IO.mkRef none)
-      IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
+    why q
+  if let [graph, more] := suggested then
+    let added : IO (Lifted × List Json) := do
+      let g := withNumber (← readGraph graph) o x marker
+      let own := match named with
+        | some e => elementsOf_ e
+        | none => (invariantsOf g model).toOption.getD []
+      let guards ← ofExcept (invariantsOf g more)
+      let q := ← ofExcept (do (← partsOf g model (some (.mk (.seq (own ++ guards)) place))).lifted x)
+      return (q, guards.map fun
+        | .mk (.path p) _ => Json.str ("::".intercalate (p.segments.map (·.text)))
+        | _ => .null)
+    match ← added.toBaseIO with
+    | .error e => IO.println s!"what init requires is no invariant here: {e}"
+    | .ok (q, guards) =>
+      failed.set none
+      try safe q guards; return 0
+      catch e =>
+        IO.println s!"nor with what init requires: {e}"
+        why q
+  if l.types.isSome then
+    IO.println "a loss is not looked for: a type ends at the number"
+    return 3
+  let c := l.wrapped
+  let (h, labels, _) := hintOf c.base q.wrapped.base shape sk options.marks
   -- A loss, found at one number and then followed at all.
   for n in [lo, (lo + hi) / 2, hi].eraseDups do
+    if n > listed && l.base.prog.acts.any draws then continue
     let some p := l.at n | continue
     let some (tr, f) := traceAt l dom n p | continue
-    let j ← start_ "loss" h (← IO.mkRef none)
+    let j ← start_ labels "loss" h (← IO.mkRef none)
     if let some t ← (casesUpTo options.limit (asksOf l f tr) ⟨dom, []⟩).run j then
       write [("outcome", "violation"), ("trace", enc tr), ("failure", failureJson f), ("cases", enc t), ("length", tr.length)]
       IO.println s!"loss\t{(← IO.monoMsNow) - begin_} ms\tstates {tr.length}"

@@ -9,7 +9,9 @@ only a setting that no safety claim reads:
 
 - an excluded setting with an empty list, as in `step_properties = []`;
 - `fairness` of any shape, which v1.0 reads in two shapes only;
-- `rankings`, which guide a liveness proof, and `hidden`, which only trace checking reads;
+- `rankings`, which guide a liveness proof, and `hidden` and `log`, which only trace checking reads;
+- lists of property functions, including free functions and requests for fairness, or inline formulas.
+  The temporal readers decide each occurrence separately. A request for fairness is never an assumption;
 - a test expectation, `expect = ok`, `deadlock` or `empty_init`. It says what a test run should find. A claim
   that drops one says why in `OmissionStatementV11`.
 
@@ -31,12 +33,15 @@ def sets (keys : List String) : ModelEntry → Bool
 def isTerminal : ModelEntry → Bool := sets ["terminal"]
 
 /-- A setting that the outcome does not cover. -/
-def omits (e : ModelEntry) : Bool := excluded e || sets ["rankings", "hidden"] e
+def omits (e : ModelEntry) : Bool := excluded e || sets ["rankings", "hidden", "log"] e
 
-/-- An omitted setting whose value nothing reads. -/
-def unread : ModelEntry → Bool
-  | .set k (.mk (.seq []) s) t => omits (.set k (.mk (.seq []) s) t)
-  | e => sets ["fairness", "rankings", "hidden"] e
+/-- Only the trace checker calls the log decoder. Its setting must be a path, never a list. -/
+def unread (e : ModelEntry) : Bool :=
+  match e with
+  | .set k v _ =>
+    if k.text == "log" then (v matches .mk (.path _) _)
+    else sets ["fairness", "rankings", "hidden"] e || (omits e && (v matches .mk (.seq []) _))
+  | _ => false
 
 /-- What a test run is expected to find. -/
 inductive Expectation where
@@ -76,6 +81,46 @@ def parts (es : List ModelEntry) : Metadata :=
 def viewOf (base : Graph) (m : String) (es : List ModelEntry) : Graph :=
   if es.any omits then replaceEntries base m (es.filter (!omits ·)) else base
 
+/-- A bare property path must name a parameterless formula function. In particular, a predicate
+alone is never a property. The declaration is looked up in the linked unit. -/
+private def formulaPath (items : List Item) (p : Path) : Bool :=
+  let found : Option FnItem := match p.segments with
+    | [n] =>
+      let fs := items.filterMap fun
+        | .fn f => if f.name.text == n.text then some f else none
+        | _ => none
+      match fs with
+      | [f] => some f
+      | _ => none
+    | [o, n] => (methodAt items o.text n.text).toOption
+    | _ => none
+  found.any fun f =>
+    !f.isSpec && f.kind == .fn && f.typeParams.isEmpty && f.selfParam.isNone && f.params.isEmpty &&
+    (typeName? f.ret).any (fun name => name == "Temporal" || name == "Fairness") &&
+    (f.body matches Surface.Block.mk [] _ _)
+
+/-- Only the list shape and named references are needed for admission. The original expressions
+stay in the plan, including any formula the property reader cannot interpret. -/
+private def propertyList (items : List Item) (xs : List Expr) : Bool := Id.run do
+  let mut names : List (List String) := []
+  for x in xs do
+    match x with
+    | .mk (.path p) _ =>
+      unless formulaPath items p do return false
+      names := p.segments.map (·.text) :: names
+    | .mk (.call ..) _ | .mk (.quant ..) _ | .mk (.within ..) _ | .mk (.unary .not _) _
+    | .mk (.binary .and ..) _ | .mk (.binary .or ..) _ | .mk (.binary .implies ..) _ => pure ()
+    | _ => return false
+  return names.eraseDups.length == names.length
+
+private def validateSettings (items : List Item) (es : List ModelEntry) : Except String Unit := do
+  match validate items es with
+  | .ok _ => return ()
+  | .error why =>
+    let [.set _ (.mk (.seq xs) _) _] := es.filter (sets ["properties"]) | throw why
+    unless propertyList items xs do throw why
+    validate items (es.filter (!sets ["properties"] ·))
+
 /-- The plan of a model with entries `es`, of which the loader reads those in `rest` from `base`.
 Every position is the canonical one. -/
 def planOf (g : Graph) (linked : Link.Linked) (flat : Graph) (m : String) (items : List Item) (es : List ModelEntry)
@@ -90,7 +135,7 @@ def planOf (g : Graph) (linked : Link.Linked) (flat : Graph) (m : String) (items
       let .ok r := linked.result g m | throw "refinement link"
       rs.mapM (obligation items r.specs (← endpoints items es) i)
     | _ => throw "duplicate refinement setting"
-  validate items (rest.filter (judged es))
+  validateSettings items (rest.filter (judged es))
   return ⟨g, flat, ⟨viewOf base m rest, parts es⟩, pending⟩
 
 /-- What the linker decided, the composed graph, its items, and the entries of model `m`. -/

@@ -1,0 +1,26 @@
+// A small set of values in a wide format. Compare the gain after changing precision.
+struct State {
+    gain: f32,
+}
+
+impl State {
+    action init() -> State {
+        State { gain: 1.0f32 }
+    }
+
+    action next(self) -> State {
+        require self.gain < 8.0f32;
+        State { gain: self.gain * 2.0f32 }
+    }
+
+    fn bounded(self) -> Bool {
+        self.gain.to_f16() <= 8.0f16
+    }
+}
+
+model amplify {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    invariants = [State::bounded];
+}

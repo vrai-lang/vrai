@@ -1,0 +1,40 @@
+type Slot;
+
+struct State {
+    live: Set<Slot>,
+    last: Option<Slot>,
+    chosen: Map<Slot, Option<Slot>>,
+}
+
+impl State {
+    action init() -> State {
+        Self { live: {}, last: None, chosen: { i -> None for i: Slot } }
+    }
+
+    action next(self) -> State {
+        any s: Slot {
+            let others = { x for x in self.live if x != s };
+            Self {
+                live: others | {s},
+                last: Some(s),
+                chosen: { i -> if i == s { Some(s) } else { None } for i: Slot },
+            }
+        }
+    }
+
+    fn valid(self) -> Bool {
+        match self.last {
+            None => self.live.is_empty(),
+            Some(x) => self.chosen[x] == Some(x) && x in self.live,
+        }
+    }
+}
+
+model select_slot {
+    type Slot = {s1, s2, s3};
+    init = State::init;
+    next = State::next;
+    invariants = [State::valid];
+    symmetry = [Slot];
+    deadlock = false;
+}

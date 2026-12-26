@@ -265,6 +265,7 @@ SOURCES += [
     omitted("an empty list of step constraints", "step_constraints = [];", "empty step_constraints"),
     omitted("an empty list of constraints", "constraints = [];", "empty constraints"),
     omitted("an empty list for an unknown setting", "ranking = [];", "unknown: ranking"),
+    omitted("a list instead of a log decoder", "log = [];", "unknown: log"),
     omitted("a setting that only simulation reads", "inputs = [];", "unknown: inputs"),
     ("a step property that is no property", CONTROLS / "omitted.spock", "empties", "step_properties = [];",
      "step_properties = [3];", "invalid or unsupported: step_properties"),
