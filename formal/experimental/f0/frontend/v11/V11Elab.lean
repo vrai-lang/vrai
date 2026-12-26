@@ -1211,17 +1211,8 @@ def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty)
     | _ => no "callback" s
   | _ => no "callback" s
 
-/-- Evaluating it gives a value and never a fault. So nobody can tell whether it was evaluated. -/
-def faultless : Nat → Core → Bool
-  | 0, _ => false
-  | n + 1, c => match c with
-    | .lit _ | .var _ => true
-    | .op (.proj _) [c] => faultless n c
-    | .con _ cs => cs.all (faultless n)
-    | _ => false
-
-/-- `c` is the receiver, of type `t`. In `unwrap_or(d)` Rust evaluates `d` only if it is needed, and no document
-says so. The two orders differ only if `d` can fault, and such a default is refused. -/
+/-- As in Spock's lower/hofs.rs, the None and Err arms of unwrap_or bind no locals.
+Check the default in the caller's scope and evaluate it only in that arm. -/
 def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (name : String) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
   let decided := fun (t : Ty) => !anyIn (fun | .never => true | _ => false) depth t
@@ -1229,10 +1220,6 @@ def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (n
   let cases := fun (first second : Pat × Core) (u : Ty) => do
     unless decided u do no "a type that nothing decides" s
     pure (Core.match_ c [(first.1, none, first.2), (second.1, none, second.2)], u)
-  let default_ := fun (u : Ty) (d : Expr) => do
-    let d ← r.check ls u d
-    unless faultless depth d do no "a default that can fault" s
-    pure d
   let nothing := Core.lit (.con 0 [])
   let none_ := Pat.con 0 []
   let some_ := Pat.con 1 [.bind]
@@ -1243,7 +1230,7 @@ def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (n
   match t, name, args with
   | .opt _, "is_none", [] => cases (none_, truth true) (some_, truth false) .bool
   | .opt _, "is_some", [] => cases (none_, truth false) (some_, truth true) .bool
-  | .opt u, "unwrap_or", [d] => cases (none_, ← default_ u d) (some_, .var 0) u
+  | .opt u, "unwrap_or", [d] => cases (none_, ← r.check ls u d) (some_, .var 0) u
   | .opt u, "map", [f] => do
     let (y, v) ← r.callback env ls u none f
     cases (none_, nothing) (some_, .con 1 [y]) (.opt v)
@@ -1255,7 +1242,7 @@ def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (n
     cases (none_, nothing) (some_, .ite y (same 1) nothing) t
   | .res _ _, "is_ok", [] => cases (ok, truth true) (error, truth false) .bool
   | .res _ _, "is_err", [] => cases (ok, truth false) (error, truth true) .bool
-  | .res u _, "unwrap_or", [d] => cases (ok, .var 0) (.con 1 [.wild], ← default_ u d) u
+  | .res u _, "unwrap_or", [d] => cases (ok, .var 0) (.con 1 [.wild], ← r.check ls u d) u
   | .res u e, "map", [f] => do
     let (y, v) ← r.callback env ls u none f
     cases (ok, .con 0 [y]) (error, same 1) (.res v e)
