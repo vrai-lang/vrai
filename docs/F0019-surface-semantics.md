@@ -602,6 +602,14 @@ The reader evaluates a map once and visits its entries in key order.
 and `all` take the key first and the corresponding value second. As in
 Spock, `any` and `all` stop at the first decisive entry.
 
+The experimental f0 reader takes the element type of an unsuffixed
+integer set literal from a fixed-width membership probe. Casts between
+fixed widths must preserve the numeric value or fault. Bitwise operations
+use the declared width. A checked shift faults for negative counts and
+counts at least the width. A wrapping shift reduces the raw count modulo
+the width. Left shift discards high bits and signed right shift extends
+the sign, following Spock's `BitVec::bitwise`.
+
 The experimental f0 reader uses the scalar indices of Spock's `text.rs`.
 A slice excludes its upper bound and faults on negative, reversed or
 out-of-bounds indices. Concatenation and substring tests keep scalars in

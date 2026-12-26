@@ -164,6 +164,32 @@ TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 # Name, functions, invariant, result and the engine's if it is not the same.
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("bits and or xor keep the high bit", "", """
+        (192u8 & 129u8) == 128u8 && (128u8 | 1) == 129u8 && (7 ^ 255u8) == 248u8""", SAFE, None),
+    ("bits signed operands use two's complement", "", """
+        let a: i8 = -1;
+        (a & 5) == 5 && (a ^ 127) == -128 && (a | 0) == -1""", SAFE, None),
+    ("bits shift drops high bits", "", "(128u8 << 1) == 0u8 && (127i8 << 1) == -2", SAFE, None),
+    ("bits signed shift extends the sign", "", """
+        let a: i8 = -3;
+        (a >> 1) == -1""", FALSE, None),
+    ("bits shift by width fails", "", "(1u8 << 8u8) == 1u8", FAULT, None),
+    ("bits negative shift fails", "", "(1i8 >> -1) == 0i8", FAULT, None),
+    ("bits wrapping count is unsigned modulo width", "", """
+        let x: i8 = -1;
+        1i8.wrapping_shl(x) == -128 && x.wrapping_shr(9) == -1 && 128u8.wrapping_shr(15) == 1""", SAFE, None),
+    ("bits cast preserves signed value", "", """
+        let x: i8 = -127;
+        x.to_i16() == -127 && 255u8.to_i16() == 255""", SAFE, None),
+    ("bits narrowing cast fails", "", "256u16.to_u8() == 0u8", FAULT, None),
+    ("bits negative unsigned cast fails", "", "let x: i8 = -1; x.to_u8() == 255", FAULT, None),
+    ("bits probe determines literal set type", "", """
+        let x: i8 = -1;
+        x in {-128, -1, 127} && self.n.to_u8() in {2, 3, 4}""", SAFE, None),
+    ("bits membership can fail", "", "self.n.to_u8() in {2, 4}", FALSE, None),
+    ("bits full unsigned width", "", """
+        let top = 1u64 << 63u64;
+        top > 0u64 && (top >> 63) == 1u64 && (top ^ top) == 0u64""", SAFE, None),
     ("map callbacks see entries in key order", "", """
         let m = {2 -> 0, 1 -> self.n};
         m.any(fn(k, v) { k == 1 || 1 / v > 0 }) && !m.all(fn(k, v) { k > 1 && 1 / v > 0 })""", SAFE, None),

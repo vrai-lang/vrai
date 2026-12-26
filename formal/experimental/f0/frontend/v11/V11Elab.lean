@@ -670,9 +670,11 @@ def needsContext : Nat → Expr → Bool
     | .block (.mk [] t _) => needsContext n t
     | _ => false
 
-def untyped : Expr → Bool
+def integerLiteral : Expr → Bool
   | .mk (.int _) _ | .mk (.unary .neg (.mk (.int _) _)) _ => true
-  | e => needsContext depth e
+  | _ => false
+
+def untyped (e : Expr) : Bool := integerLiteral e || needsContext depth e
 
 def digits : List Char → Nat → Nat × List Char
   | [], acc => (acc, [])
@@ -948,6 +950,12 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
   | .or => return (.ite (← r.check ls .bool a) (.lit (.bool true)) (← r.check ls .bool b), .bool)
   | .implies => return (.ite (← r.check ls .bool a) (← r.check ls .bool b) (.lit (.bool true)), .bool)
   | .in_ => do
+    -- An unsuffixed set literal takes the fixed width of its probe.
+    if let .mk (.set xs) _ := b then
+      if !xs.isEmpty && xs.all integerLiteral then
+        let (ca, ta) ← r.inf ls (some .int) a
+        let elem := match ta with | .bits .. => ta | _ => Ty.int
+        return (mkOp .mem [← coerce elem ta ca s, ← r.check ls (.set elem) b], .bool)
     if needsContext depth b then
       let (ca, ta) ← r.inf ls none a
       return (mkOp .mem [ca, ← r.check ls (.set ta) b], .bool)
@@ -959,7 +967,7 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
     return (mkOp (sameOp t (match op with | .eq => true | _ => false)) [x, y], .bool)
   | _ => pure ()
   let sided := (arithOf op).isSome || match op with
-    | .union | .intersect | .concat => true
+    | .union | .intersect | .xor | .shl | .shr | .concat => true
     | _ => false
   let keeps := match op, hint with
     | .union, some (.set _) | .intersect, some (.set _) | .sub, some (.set _)
@@ -976,6 +984,11 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
       pure ((x, t), (y, t), t)
     | _, _ => r.pair ls (if sided then hint else none) a b s
   match t, op with
+  | .bits sg w, .intersect => return (mkOp (.bitAnd sg w) [x, y], t)
+  | .bits sg w, .union => return (mkOp (.bitOr sg w) [x, y], t)
+  | .bits sg w, .xor => return (mkOp (.bitXor sg w) [x, y], t)
+  | .bits sg w, .shl => return (mkOp (.shl sg w) [x, y], t)
+  | .bits sg w, .shr => return (mkOp (.shr sg w) [x, y], t)
   | .set _, .union => return (mkOp .union [x, y], t)
   | .set _, .intersect => return (mkOp .inter [x, y], t)
   | .set _, .sub => return (mkOp .diff [x, y], t)
@@ -1401,6 +1414,8 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
       | "wrapping_add" => pure (Op.wrapping .add sg w)
       | "wrapping_sub" => pure (.wrapping .sub sg w)
       | "wrapping_mul" => pure (.wrapping .mul sg w)
+      | "wrapping_shl" => pure (.wrappingShl sg w)
+      | "wrapping_shr" => pure (.wrappingShr sg w)
       | "saturating_add" => pure (.saturating .add sg w)
       | "saturating_sub" => pure (.saturating .sub sg w)
       | "saturating_mul" => pure (.saturating .mul sg w)
@@ -1414,11 +1429,11 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     | some (o, u) => return (mkOp (.float w o) [c, ← r.check ls t e], u)
     | none => no "method" s
   | t, name, [] => do
-    unless t.integral do no "method" s
-    if name == "to_rational" then
+    if t.integral && name == "to_rational" then
       if env.ownRational then no "reserved name" s
       return ← one .ratOf .rat
-    if name == "to_nat" then return (← coerce .nat .int c s, .nat)
+    if t.integral && name == "to_nat" then return (← coerce .nat .int c s, .nat)
+    unless (match t with | .bits .. => true | _ => t.integral) do no "method" s
     let 't' :: 'o' :: '_' :: w := name.toList | no "method" s
     let some (sg, w) := fixedWidth (String.ofList w) | no "method" s
     one (.cast sg w) (.bits sg w)

@@ -78,13 +78,13 @@ Int	to_u8	yes
 u8	wrapping_add	yes
 u8	wrapping_sub	yes
 u8	wrapping_mul	yes
-u8	wrapping_shl	no
-u8	wrapping_shr	no
+u8	wrapping_shl	yes
+u8	wrapping_shr	yes
 u8	saturating_add	yes
 u8	saturating_sub	yes
 u8	saturating_mul	yes
 u8	to_int	yes
-u8	to_u16	no
+u8	to_u16	yes
 Rational	num	yes
 Rational	den	yes
 Rational	abs	yes
