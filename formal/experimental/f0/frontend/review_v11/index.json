@@ -96,7 +96,7 @@
   "limits": "Only `expect = ok`, `deadlock` and `empty_init`. It says nothing of what a test run finds.",
   "manifest": {
    "file": "statement_v11/p1_omission.json",
-   "sha256": "612e6b378ae2a5bb0951140f437fd0b392a3c5ca72c291dc72b221a7945234e5"
+   "sha256": "d60bd7bcffd612db086bfbffdea84ac1c2462fa42a4f10c2f5858aff89d2907a"
   },
   "sources": {
    "Admission": "f8e16ee53ebbdd7f3d5c60fd247290007a715335cf704ec5cc99692e0784c6e8",
@@ -149,7 +149,7 @@
    "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
    "V11LinkImports": "0ae6f0a454c11ea4454a1ccce65dca6d989fed498c3c028fd990a893df097296",
    "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
-   "V11Specialize": "f08a1e6405b6531131ae6ffe92b41b2e17c84ec66ebd07ab0da4b7c3d18a546a",
+   "V11Specialize": "e993ce885226b4999c24654281e64ce76e5d30215cab1a756f5c3073b9824733",
    "V11SpecializeRead": "1a1710f2aaf94c71f0bb43c421c4ededb08a2630acf9027ae82c0236819a3180",
    "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
    "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
@@ -871,7 +871,7 @@
    "limits": "Fairness is omitted.",
    "manifest": {
     "file": "statement_v11/p1_compose.json",
-    "sha256": "29e9fbe9c4c6e1fb58263117afa1b064d4107fb467937f96da0a8d54edfcfa48"
+    "sha256": "d9c5cc93e1f61028304e12528acdfce7ed94b3a46698e658419e19c65fcdc8c1"
    },
    "obligations": [
     "ComposeStatementV11.claim",
@@ -944,7 +944,7 @@
     "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11LinkImports": "0ae6f0a454c11ea4454a1ccce65dca6d989fed498c3c028fd990a893df097296",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
-    "V11Specialize": "f08a1e6405b6531131ae6ffe92b41b2e17c84ec66ebd07ab0da4b7c3d18a546a",
+    "V11Specialize": "e993ce885226b4999c24654281e64ce76e5d30215cab1a756f5c3073b9824733",
     "V11SpecializeRead": "1a1710f2aaf94c71f0bb43c421c4ededb08a2630acf9027ae82c0236819a3180",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
     "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
@@ -973,7 +973,7 @@
    "limits": "Every place is one of the flat file, and `origins` has its source.",
    "manifest": {
     "file": "statement_v11/p1_compose.json",
-    "sha256": "29e9fbe9c4c6e1fb58263117afa1b064d4107fb467937f96da0a8d54edfcfa48"
+    "sha256": "d9c5cc93e1f61028304e12528acdfce7ed94b3a46698e658419e19c65fcdc8c1"
    },
    "obligations": [
     "ComposeStatementV11.import_flat",
@@ -1049,7 +1049,7 @@
     "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11LinkImports": "0ae6f0a454c11ea4454a1ccce65dca6d989fed498c3c028fd990a893df097296",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
-    "V11Specialize": "f08a1e6405b6531131ae6ffe92b41b2e17c84ec66ebd07ab0da4b7c3d18a546a",
+    "V11Specialize": "e993ce885226b4999c24654281e64ce76e5d30215cab1a756f5c3073b9824733",
     "V11SpecializeRead": "1a1710f2aaf94c71f0bb43c421c4ededb08a2630acf9027ae82c0236819a3180",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
     "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
@@ -1443,7 +1443,7 @@
    "limits": "Every place is one of the flat file, and `origins` has its source.",
    "manifest": {
     "file": "statement_v11/p1_placed_behavior.json",
-    "sha256": "b17ff46750701db2b78dcee4b519d17f41e25ae6a5251c8102c180cece4d8553"
+    "sha256": "7da12bf5ac734d8b93133c1746acae65e9e2c50ea06b61393182134a1d3ae334"
    },
    "obligations": [
     "PlacedBehaviorStatementV11.claim",
@@ -1529,7 +1529,7 @@
     "V11Link": "2e4878f55c881cfd558e704bf150d19d3ea6343486d37858c9ba561d66b1fc34",
     "V11LinkImports": "0ae6f0a454c11ea4454a1ccce65dca6d989fed498c3c028fd990a893df097296",
     "V11Refine": "b3c2d7cb5e8949bddd7fca7360092d57d75213396258456486f4bcd0ec939a28",
-    "V11Specialize": "f08a1e6405b6531131ae6ffe92b41b2e17c84ec66ebd07ab0da4b7c3d18a546a",
+    "V11Specialize": "e993ce885226b4999c24654281e64ce76e5d30215cab1a756f5c3073b9824733",
     "V11SpecializeRead": "1a1710f2aaf94c71f0bb43c421c4ededb08a2630acf9027ae82c0236819a3180",
     "V11Step": "43b484ab9c18c56c4ae1d69d254c41a9aa79995bb1f71653df47db893d635e26",
     "V11System": "d05483f4b4af97edea0439159e09dc78e5aa65def348ff30ab44f0ec03aa52e6",
