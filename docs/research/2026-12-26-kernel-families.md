@@ -173,3 +173,26 @@ Its temporary names avoid even the original atoms, so an atom named
 `atom0` cannot hide the dependency. No request in this group can advance
 to a safety method under the current claim. A failed load earns no proof
 and supplies no reachable violation.
+
+## Maps whose keys stay fixed
+
+The experimental symbolic method can split a map by the subset of keys
+present, in the reader's key order. It takes the finite key domain from
+the declaration. For integer keys it tries the literal integers in a
+direct initializer. These are candidate slots only. Initialization and
+every return must fit the cases, so a missing key cannot silently discard
+a write. Each occupied slot projects its own arbitrary value from a
+symbolic state. The proof checks the actual program at every positive
+size. The number of subsets grows exponentially in the fixed key count.
+
+I reran the nine requests from the map row above on macOS. All nine
+request digests matched the survey. All nine passed that first obstacle
+in symbolic preservation, one checked a new duty and none changed from
+exit 15 to exit 0. The cutoff method is unchanged.
+
+| Source | Varying type | Requests | Result |
+| --- | --- | ---: | --- |
+| `seat_reservations` | `Guest` | 1 | Fault freedom in all four occupancy cases. The step property `bookings_kept` remains omitted. |
+| `wait_for_deadlock` | `Tx` | 2 | The integer-keyed holder map is followed by a waiting map keyed by the varying type. The two representations cannot yet be combined. |
+| `flash_with_mutex` | `Data` | 2 | A set in the directory needs a representation. |
+| `key_value_store` | `TxId` or `Val` | 4 | A set of transactions needs a representation. |
