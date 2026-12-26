@@ -107,6 +107,15 @@ private def entryAt (key : V) : V → V
   | .list vs => (find key vs).getD (.bool false)
   | _ => .bool false
 
+/-- Keep the outer constructor visible to the evaluator. The contents can be
+any list, even one with duplicates. Coverage still checks each returned value. -/
+private def contents : V → List V
+  | .list xs => xs
+  | _ => []
+
+private def listCase (x : Expr) : Expr :=
+  mkApp (mkConst ``V.list) (mkApp (mkConst ``contents) x)
+
 structure Layout where
   env : Env
   rows : Defs
@@ -187,7 +196,7 @@ private def valuesOf (defs : Defs) (layout : Option Layout) (x : Expr) : Nat →
       | .set elem =>
         -- The marked reader has a concrete list even for the open type.
         -- Only enumerate a powerset independent of that list.
-        unless l.fixed elem do throwError "the set element type depends on the varying domain"
+        unless l.fixed elem do return [listCase x]
         let .lit (.list sets) ← ofM "fixed set" (domainOf l.env t)
           | throwError "no finite set domain"
         return sets.map toExpr
