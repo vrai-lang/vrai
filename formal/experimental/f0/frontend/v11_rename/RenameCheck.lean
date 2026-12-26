@@ -3,8 +3,7 @@ import RenameSequence
 import RenameEnabled
 import RenameMap
 import RenameTable
-import RenameMatch
-import RenameAction
+import RenameGuard
 
 /-!
 # Proof search from the program
@@ -113,6 +112,18 @@ def matchBranches (go : Infer n p) (Γ : List Shape) (s t : Shape) :
       (matchBranches go Γ s t rest).map fun tail => ⟨addBranch a body.down tail.down⟩
   | _ => none
 
+def pinnedChoice (go : Infer n p) (Γ : List Shape) (d : Core) (j tag : Nat) (flip : Bool) :
+    Choices (Expr n p Γ (.choose d (pin j tag flip))) :=
+  let inputs := domains (go Γ d)
+  match e : nth Γ j with
+  | some .plain =>
+    if (pick inputs .plain).isSome then [⟨.plain, pinned e plainPayload⟩] else []
+  | some (.con rows) => match h : nth rows tag with
+    | some [t] =>
+      if (pick inputs t).isSome then [⟨t, pinned e (recover h)⟩] else []
+    | _ => []
+  | _ => []
+
 def arguments (go : Infer n p) (Γ : List Shape) :
     (es : List Core) → List (Subtype (Terms n p Γ es))
   | [] => [⟨[], noArgs⟩]
@@ -159,6 +170,10 @@ def checkAction (go : Infer n p) (s : Shape) :
   | k+1, Γ, .any c a => (domains (go Γ c)).findSome? fun ⟨t, d⟩ => do
     let body ← checkAction go s k (t :: Γ) a
     return ⟨anyOf d body.down⟩
+  | k+1, Γ, .match_ true e [(pat, none, b)] => (go Γ e).findSome? fun ⟨t, x⟩ =>
+    (patternFor n t pat).bind fun ⟨ss, a⟩ =>
+      (checkAction go s k (ss.reverse ++ Γ) b).map fun body =>
+        ⟨requireMatch x a body.down⟩
   | k+1, Γ, .arms as =>
     (every (P := fun a => Action n p Γ a s) (checkAction go s k Γ) as).map fun all =>
       ⟨alternatives all.down⟩
@@ -268,6 +283,8 @@ def infer (choices : List Shape) (n : Nat) (p : Prog) : Nat → Infer n p
       | some x => (go Γ a).filterMap fun ⟨s, y⟩ => do
         let z ← pick (go Γ b) s
         return ⟨s, cond x.down y z.down⟩
+    | .choose d (.op .eq [.var (j+1), .con tag [.var 0]]) => pinnedChoice go Γ d j tag false
+    | .choose d (.op .eq [.con tag [.var 0], .var (j+1)]) => pinnedChoice go Γ d j tag true
     | .match_ a arms => (go Γ a).flatMap fun ⟨s, arg⟩ =>
       choices.filterMap fun t =>
         (matchBranches go Γ s t arms).map fun body => ⟨t, matchExpr arg body.down⟩

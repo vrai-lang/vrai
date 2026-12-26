@@ -46,6 +46,11 @@ and [the symmetry task](https://github.com/vrai-lang/vrai/issues/664).
   successful map construction on both sides, so a key collision cannot
   silently drop a value. `RenameMatch` pairs the fields of an unguarded
   constructor pattern in binder order or skips the arm on both sides.
+* `RenameGuard` applies that same test to a partial action match
+  (`require let`). It also supports `choose` when the condition equates
+  a local to a unary constructor of the witness, in either order. Both
+  successful searches must recover the payload of that local. Merely
+  finding a first match does not justify renaming a choice.
 
 * `RenameSequence` checks sequence positions pointwise. `RenameRecursion`
   proves direct self-calls by induction on evaluator fuel. The body,
@@ -91,3 +96,6 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
 * `just recursion-controls` takes the same arguments. It checks a
   recursive set of words, recursion over a sequence and an enabled
   action. Naming a letter in either recursion must change successors.
+* `just guard-controls` takes those same arguments and tests a partial
+  match, both orientations of the equality, an ambiguous choice and a
+  guard that names an atom.
