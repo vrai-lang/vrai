@@ -147,6 +147,7 @@ structure Parts where
   program : Program
   init : Nat
   more : List Nat
+  asms : List Nat
 
 /-- With `named`, that list stands for the declared invariants. -/
 def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none) : MetaM Parts := do
@@ -162,10 +163,11 @@ def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none) : Met
   let (_, env) ← ofLoad "environment" (environment items es)
   let rows ← ofM "constructors" (rows env)
   let defs ← ofM "constructors" (defsOf env)
-  let (program, init, more) ← ofLoad "functions" <|
-    front (link env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
+  let (program, init, more, asms) ← ofLoad "functions" <|
+    assemble (link env) (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d)))
       plan (filters.map fun f => (f.kind, f.name)) es env defs
-  pure { plan, filters, all, model, env, rows, defs, program, init, more }
+  let () ← ofLoad "functions" (assumptions program.prog 0 asms)
+  pure { plan, filters, all, model, env, rows, defs, program, init, more, asms }
 
 /-- The longest list of atoms or constructors of the source. -/
 def widest (g : Graph) : Nat := g.files.foldl (init := 0) fun n f => f.ast.items.foldl (init := n) fun n i =>
@@ -346,6 +348,22 @@ private def fill (thm : Name) (known : List (Name × Lean.Expr)) : MetaM Lean.Ex
     type := b.instantiate1 arg
   pure proof
 
+/-- Use the positive size only for the exact compiled nonemptiness test. All other
+assumptions still have to evaluate to true with the size as a variable. -/
+private def checkAssumptions (p ls N names : Lean.Expr) : Nat → List Nat → MetaM Lean.Expr
+  | i, [] => mkAppM ``checked_nil #[p, mkRawNatLit i]
+  | i, f :: fs => do
+    let rest ← checkAssumptions p ls N names (i + 1) fs
+    let fn := mkRawNatLit f
+    let body ← mkAppM ``nth #[← mkAppM ``Prog.funcs #[p], fn]
+    let expected ← mkAppM ``some #[mkApp (mkConst ``populated) N]
+    let args := [(`p, p), (`i, mkRawNatLit i), (`f, fn), (`fs, toExpr fs), (`rest, rest)]
+    if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) body expected then
+      let first ← fill ``populated_true [(`p, p), (`f, fn), (`ls, ls), (`names, names)]
+      fill ``checked_cons ((`first, first) :: args)
+    else
+      fill ``checked_cons args
+
 def scopeOfList : List Setting → Lean.Expr
   | [] => mkConst ``Scope.Full
   | x :: xs => mkApp2 (mkConst ``Scope.Projected) (toExpr x) (toExpr xs)
@@ -463,6 +481,7 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
       (`x, now[2]!), (`all, now[3]!), (`model, now[4]!), (`ds, ds), (`gs, gs), (`bare, bare), (`env, env), (`planned, planned.proof),
       (`T, tE), (`d, mkRawNatLit d), (`ls, labels), (`N, N),
       (`R, toExpr old.rows), (`row, toExpr row), (`defs, toExpr old.defs), (`p, P), (`init, start), (`more, toExpr new.more), (`vs, vs),
+      (`asms, toExpr new.asms), (`checked, ← checkAssumptions (← mkAppM ``Program.prog #[P]) ls N names_ 0 new.asms),
       (`ks, K), (`distinct_, ← mkAppM ``And.left #[named]), (`free, ← mkAppM ``And.right #[named]),
       (`count, ← mkAppM ``count_names #[ls]), (`start, run_), (`some_, some_)]
     mkLambdaFVars xs (← fill ``read_atoms known)

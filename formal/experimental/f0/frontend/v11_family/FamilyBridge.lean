@@ -46,7 +46,60 @@ theorem blank {ls : List String} : ((ls.map fun _ => ([] : List (String × Ty)))
   | nil => rfl
   | cons l ls ih => simp only [List.map_cons, ih, List.length_cons, List.replicate_succ, List.map_nil]
 
-theorem read_atoms {g m plan fs x all model ds gs bare env T d ls N R row defs p init more vs ks}
+/-- The compiled identity comprehension over the varying domain. -/
+def populated (n : Nat) : Core :=
+  .op .not [.op .isEmpty [.op .toSet [.collect (.lit (.list (atoms n))) (.list [.var 0])]]]
+
+private theorem unary {p k o e v} (h : eval p k [] e = .ok v) :
+    eval p (k + 1) [] (.op o [e]) = apply o [v] := by
+  change (evals (eval p k []) [e]).bind _ = _
+  rw [evals, h]
+  rfl
+
+theorem populated_true {p : Prog} {f} {ls : List Ident} (names : ls.isEmpty = false)
+    (body : nth p.funcs f = some (populated ls.length)) :
+    eval p budget [] (.call f []) = .ok (.bool true) := by
+  have collect : ∀ xs, gather (fun v => eval p (budget - 5) [v] (.list [.var 0])) xs = .ok xs := by
+    intro xs
+    induction xs with
+    | nil => rfl
+    | cons v vs ih =>
+      rw [gather, show eval p (budget - 5) [v] (.list [.var 0]) = .ok (.list [v]) from rfl, ih]
+      rfl
+  have gathered : eval p (budget - 4) [] (.collect (.lit (.list (atoms ls.length))) (.list [.var 0])) =
+      .ok (.list (atoms ls.length)) := by
+    change (gather (fun v => eval p (budget - 5) [v] (.list [.var 0])) (atoms ls.length)).bind _ = _
+    rw [collect]
+    rfl
+  have built : eval p (budget - 3) [] (.op .toSet [.collect (.lit (.list (atoms ls.length))) (.list [.var 0])]) =
+      .ok (.list (toSet (atoms ls.length))) := unary (o := .toSet) gathered
+  have nonempty : (toSet (atoms ls.length)).isEmpty = false := by
+    generalize h : atoms ls.length = xs
+    cases xs with
+    | nil =>
+      have len := congrArg List.length h
+      simp [atoms] at len
+      simp [len] at names
+    | cons v vs =>
+      rw [toSet]
+      cases toSet vs with
+      | nil => rfl
+      | cons w ws => unfold insert; split <;> rfl
+  have empty := unary (o := .isEmpty) built
+  change _ = Res.ok (V.bool (toSet (atoms ls.length)).isEmpty) at empty
+  rw [nonempty] at empty
+  change evCall p (interp p (budget - 1)).ev [] f [] = _
+  simp only [evCall, body]
+  exact unary (o := .not) empty
+
+theorem checked_nil (p i) : assumptions p i [] = .ok () := rfl
+
+theorem checked_cons {p i f fs} (first : eval p budget [] (.call f []) = .ok (.bool true))
+    (rest : assumptions p (i + 1) fs = .ok ()) : assumptions p i (f :: fs) = .ok () := by
+  rw [assumptions, first]
+  exact rest
+
+theorem read_atoms {g m plan fs x all model ds gs bare env T d ls N R row defs p init more asms vs ks}
     (named : (let paths := g.files.map (·.path)
       paths.contains g.entry && distinct paths && g.models.contains m && distinct g.models) = true)
     (planned : prepare g m = .ok (plan, fs))
@@ -68,10 +121,11 @@ theorem read_atoms {g m plan fs x all model ds gs bare env T d ls N R row defs p
     (defs_ : defsOf env = .ok defs) (defsBlank : nth defs d = some row)
     (distinct_ : distinct ls = true) (free : ∀ x ∈ ls, builtinNames.contains x = false)
     (count : ls.length = N)
-    (compiled : front (Wide.link (domain d N) (reenv T ls env))
+    (compiled : assemble (Wide.link (domain d N) (reenv T ls env))
       (fun d => (erase defs depth (.data d), holdsRange defs typeDepth [] (.data d))) plan
       (fs.map fun f => (f.kind, f.name)) (entriesOf model) (reenv T ls env)
-      (setRow (List.replicate N []) defs d) = .ok (p, init, more))
+      (setRow (List.replicate N []) defs d) = .ok (p, init, more, asms))
+    (checked : assumptions p.prog 0 asms = .ok ())
     (start : run p.prog budget [] (.call init []) = .done vs false) (some_ : vs.isEmpty = false)
     (attached : attach fs more = some ks) :
     readC g m = .ok ⟨{ p with starts := compact vs }, ks⟩ := by
@@ -89,6 +143,8 @@ theorem read_atoms {g m plan fs x all model ds gs bare env T d ls N R row defs p
     funext e
     rw [erase_alike alike, holdsRange_alike alike]
   rw [linked, shape, compiled] at parts
+  change _ = (assumptions p.prog 0 asms >>= fun _ => launch p init more) at parts
+  rw [checked] at parts
   have launched : launch p init more = .ok ({ p with starts := compact vs }, more) := by
     unfold launch
     rw [start]

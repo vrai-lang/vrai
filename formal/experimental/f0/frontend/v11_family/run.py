@@ -474,6 +474,27 @@ def asked(family: Family, request: Request) -> None:
     print(f"safe     {label}, {method(ran)}, {how}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
 
+def assumption_controls(family: Family) -> None:
+    """Both tests pass at the source and marker sizes. Only one holds for a singleton."""
+    text = (HERE / "controls/plain.spock").read_text()
+    for name, condition in (("populatedDomain", "!{x for x: RM}.is_empty()"), ("needsTwo", "{x for x: RM}.len() >= 2")):
+        family.edited(name, text, [
+            ("struct State", f"fn enough() -> Bool {{ {condition} }}\n\nstruct State"),
+            ("    init =", "    assumptions = [enough];\n    init ="),
+        ])
+    family.proved("Populated", family.read("populatedDomain", "three", "RM"), ["populatedDomain.reads"])
+    witness = family.compile("Singleton", HEADER + """
+open Surface FamilyStatementV11
+def needsTwo : Graph := inputGraph% "needsTwo.json"
+example : (readC needsTwo "three").toOption.isSome = true := rfl
+example : fresh needsTwo "RM" [⟨"free", default⟩] = true := rfl
+example : readC (withAtoms needsTwo "three" "RM" [⟨"free", default⟩]) "three" =
+    .error (.stop (.assumptionFalse 0)) := rfl
+""")
+    need(witness.code == 0, witness.log[:2000])
+    family.refused("NeedsTwo", family.read("needsTwo", "three", "RM"), "(kernel) application type mismatch")
+
+
 def linker_controls(family: Family) -> None:
     """Check the boundary of the entry scope and both linkers on real source graphs."""
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
@@ -566,6 +587,7 @@ def main() -> None:
             by += f", {found}"
         print(f"{'safe' if proof in METHODS else proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
+    assumption_controls(family)
     linker_controls(family)
     counted(family)
     for domain in ("RM=0..", "RM=3..", "RM", "N=0..16777216", "N=9..2"):
