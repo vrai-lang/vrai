@@ -1,0 +1,22 @@
+type Key;
+type Level = 0..=1;
+
+struct State {
+    slots: Map<Key, Level>,
+}
+
+impl State {
+    action init() -> State {
+        any slots in maps({k for k: Key}, {0, 1}) { State { slots } }
+    }
+
+    action next(self) -> State {
+        self
+    }
+}
+
+model choices {
+    type Key = {a, b};
+    init = State::init;
+    next = State::next;
+}

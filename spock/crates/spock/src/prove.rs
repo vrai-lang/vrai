@@ -43,7 +43,7 @@ pub struct ProveArgs {
     suite: SuiteArgs,
     #[command(flatten)]
     cloud: crate::cloud_cmd::CloudTargetArgs,
-    /// Experimental. Select local Lean kernel checking or SMT induction.
+    /// Experimental. Require a proof for one local file and model using Lean or SMT.
     #[cfg(feature = "experimental-source-certificate")]
     #[arg(long, value_enum)]
     backend: Option<crate::source_certificate::prove::Backend>,
@@ -79,9 +79,9 @@ pub struct ProveArgs {
 
 pub fn run(args: ProveArgs) -> ExitCode {
     #[cfg(feature = "experimental-source-certificate")]
-    if !args.vary.is_empty()
-        || matches!(args.backend, Some(crate::source_certificate::prove::Backend::Kernel))
-    {
+    // Only plain prove grades suite expectations. An explicit backend requests
+    // a proof even when the source already specifies the entire domain.
+    if args.backend.is_some() || !args.vary.is_empty() {
         return crate::source_certificate::prove::run(
             args.suite,
             args.cloud,

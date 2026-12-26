@@ -1,0 +1,39 @@
+type Item;
+type Phase = | Ready | Busy
+type Slot = 1..=2;
+
+struct State {
+    item: Item,
+    phase: Phase,
+    enabled: Map<Slot, Bool>,
+    slot: Slot,
+}
+
+impl State {
+    action init() -> State {
+        any item: Item {
+            State { item, phase: Ready, enabled: { s -> true for s: Slot }, slot: 1 }
+        }
+    }
+
+    action start(self) -> State {
+        require self.phase == Ready;
+        Self { ..self, phase: Busy, enabled: self.enabled.update(1, false), slot: 2 }
+    }
+
+    action finish(self) -> State {
+        require self.phase == Busy;
+        require !self.enabled[1];
+        Self { ..self, phase: Ready, enabled: self.enabled.update(1, true), slot: 1 }
+    }
+
+    action next(self) -> State {
+        any { self.start(), self.finish() }
+    }
+}
+
+model guarded {
+    type Item = {a, b};
+    init = State::init;
+    next = State::next;
+}

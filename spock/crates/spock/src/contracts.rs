@@ -51,6 +51,10 @@ pub(crate) fn check(args: SuiteArgs, limit: u16, provider: bool) -> ExitCode {
             return ExitCode::from(SPEC_ERROR);
         }
     };
+    if let Some(message) = spock_report::cover_refusal(&program) {
+        eprintln!("{message}");
+        return ExitCode::from(SPEC_ERROR);
+    }
     if requests.is_empty() {
         eprintln!("model has no contracts");
         return ExitCode::from(SPEC_ERROR);

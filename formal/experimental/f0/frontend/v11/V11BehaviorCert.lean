@@ -87,21 +87,84 @@ theorem closedB {g m scope c all} (bound : BoundB g m scope c)
 
 /-! ## One more property, one more request -/
 
-/-- **One more property holds**, by the check of `V11TemporalCert`. -/
+/-- A certificate of the original formula, or one ordinary certificate for each
+    top-level conjunct. The checker gets the list of formulas from the source. -/
+inductive Products where
+  | whole (proof : Proof)
+  | parts (proofs : List Proof)
+
+instance : Coe Proof Products := ⟨.whole⟩
+
+/-- Restrict the property lookup to this conjunct. The state machine, fairness,
+    occurrence and meaning of every atom are unchanged. -/
+def onePart (c : TemporalContext) (j : JudgedT) (f : Form Nat) : TemporalContext :=
+  { c with judged := [{ j with form := f }] }
+
+def checkParts (c : TemporalContext) (j : JudgedT) (all : Tree) : List (Form Nat) → List Proof → Bool
+  | [], [] => true
+  | f :: fs, p :: ps => proves (onePart c j f) j.at_ all p && checkParts c j all fs ps
+  | _, _ => false
+
+theorem checkParts_sat {c : TemporalContext} {j : JudgedT} {all fs ps}
+    (reached : ∀ v, Reached c.base v → all.Mem v) (h : checkParts c j all fs ps = true)
+    {σ} (runs : c.base.Behaves σ) (fair : c.fairness.Fair σ) :
+    ∀ f ∈ fs, f.Sat (fun i v => j.truth i v = .ok true) σ 0 := by
+  induction fs generalizing ps with
+  | nil => simp
+  | cons f fs ih =>
+    cases ps with
+    | nil => contradiction
+    | cons p ps =>
+      simp only [checkParts, Bool.and_eq_true] at h
+      obtain ⟨first, rest⟩ := h
+      intro q mem
+      rcases List.mem_cons.mp mem with same | mem
+      · subst q
+        obtain ⟨x, member, _, holds⟩ := proves_sound (c := onePart c j f) reached first
+        have e : x = { j with form := f } := List.mem_singleton.mp member
+        subst x
+        exact holds.sat σ runs fair
+      · exact ih rest q mem
+
+def provesB (c : TemporalContext) (k : Occurrence) (all : Tree) : Products → Bool
+  | .whole p => proves c k all p
+  | .parts [] => false
+  | .parts (p :: ps) => match c.at_ k with
+    | none => false
+    | some j => all.every (c.answered j) && closes c all p.ways &&
+        checkParts c j all j.form.conjuncts (p :: ps)
+
+theorem provesB_sound {c : TemporalContext} {k all p} (reached : ∀ v, Reached c.base v → all.Mem v)
+    (h : provesB c k all p = true) : ∃ j ∈ c.judged, j.at_ = k ∧ c.Holds j := by
+  cases p with
+  | whole p => exact proves_sound reached h
+  | parts ps =>
+    cases ps with
+    | nil => contradiction
+    | cons p ps =>
+      simp only [provesB] at h
+      split at h <;> try contradiction
+      rename_i j at_
+      simp only [Bool.and_eq_true] at h
+      exact holdsAt at_ ⟨fun v r => TemporalContext.answered_iff.mp (Tree.every_mem h.1.1 (reached v r)),
+        fun v r => closes_sound h.1.2 v (reached v r),
+        fun _ runs fair => Form.sat_conjuncts.mpr (checkParts_sat reached h.2 runs fair)⟩
+
+/-- **One more property holds**, by the whole product or all of its conjuncts. -/
 theorem propertyB {g m scope c ps ks k all p} (bound : BoundB g m scope c) (older : SafeB g m scope ps ks)
     (starts : c.program.starts.all all.has = true) (body : Clean c.program all all)
-    (h : proves c.temporal k all p = true) : SafeB g m scope (k :: ps) ks := by
+    (h : provesB c.temporal k all p = true) : SafeB g m scope (k :: ps) ks := by
   obtain ⟨d, b, safe, props, goals⟩ := older
   cases Except.ok.inj (bound.1.symm.trans b.1)
   refine ⟨c, bound, safe, fun i mem => ?_, goals⟩
   rcases List.mem_cons.mp mem with rfl | mem
-  · exact proves_sound (c := c.temporal) (reached_mem starts body) h
+  · exact provesB_sound (c := c.temporal) (reached_mem starts body) h
   · exact props i mem
 
-/-- One proof for the whole formula, or a product from each suffix for every
-top-level conjunct. The latter share their fair continuations. -/
+/-- Ordinary products start at the initial states. Suffix products start at
+every reachable state and share their fair continuations. -/
 inductive BehaviorProof where
-  | whole (p : Proof)
+  | products (ps : Products)
   | suffixes (ways : Map Way) (parts : List (Nodes × Empty))
 
 /-- Match both lists exactly. In particular the proposal cannot choose the
@@ -150,7 +213,7 @@ def BehaviorProof.checkAt (c : TemporalContext) (k : Occurrence) (p : BehaviorPr
   | _, _ => false
 
 def provesBehavior (c : TemporalContext) (k : Occurrence) (all : Tree) : BehaviorProof → Bool
-  | .whole p => proves c k all p
+  | .products ps => provesB c k all ps
   | .suffixes ways ps => (c.at_ k).isSome && all.every (BehaviorProof.checkAt c k (.suffixes ways ps))
 
 /-- Either certificate establishes the same property on the original behavior context. -/
@@ -158,7 +221,7 @@ theorem checkedPropertyB {g m scope c ps ks k all p} (bound : BoundB g m scope c
     (starts : c.program.starts.all all.has = true) (body : Clean c.program all all)
     (h : provesBehavior c.temporal k all p = true) : SafeB g m scope (k :: ps) ks := by
   cases p with
-  | whole p => exact propertyB (p := p) bound older starts body h
+  | products p => exact propertyB (p := p) bound older starts body h
   | suffixes ways parts =>
     obtain ⟨d, b, safe, props, goals⟩ := older
     cases Except.ok.inj (bound.1.symm.trans b.1)
@@ -175,7 +238,7 @@ theorem checkedPropertyB {g m scope c ps ks k all p} (bound : BoundB g m scope c
         fun σ behaves fair => Form.sat_conjuncts.mpr (sat_suffixes (fun v r => (checks v r).2) behaves fair)⟩
       have here := on v r
       cases found : ways.find v with
-      | none => simp [TemporalContext.goesOn, found] at here
+      | none => simp [TemporalContext.goesOn, TemporalContext.goesOnWith, found] at here
       | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
     · exact props i mem
 

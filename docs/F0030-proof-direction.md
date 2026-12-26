@@ -137,9 +137,12 @@ and points to `--vary RM`. Plain SMT keeps its grading and exits. Experimental
 SMT evidence never earns kernel credit.
 
 The checkout build with `experimental-source-certificate` accepts one local
-source and model for an experimental request. A `--vary` request selects the
-kernel unless the user explicitly selects `--backend smt`. SMT can open bare
-names together. The kernel can open one atom type for every positive size or
+source and model for an experimental request. Selecting either backend
+explicitly requires a proof even without `--vary`. For example, an expected
+invariant failure can pass a plain suite run but cannot pass `--backend smt`.
+A `--vary` request selects the kernel unless the user explicitly selects
+`--backend smt`. SMT can open bare names together.
+The kernel can open one atom type for every positive size or
 one integer for an inclusive nonnegative interval. For example, `--vary RM`
 on `tcommit` asks for every positive count. On `barrier`, `--vary N=1..16777216`
 asks for a range. The reader’s upper limit cannot supply a missing bound.
@@ -153,13 +156,28 @@ theorem is the only change to the decoded graph. The CLI exercise
 
 In the [kernel family survey](research/2026-12-26-kernel-families.md),
 declared state ranges blocked 12 unbounded requests at the proof stage.
-Symbolic preservation splits finite control fields in records and tuples.
-Each case copies the other fields independently from an arbitrary state,
+Symbolic preservation follows the range values and container shapes returned
+by initialization and each branch. It handles records, tuples, options,
+results, sets, sequences and maps, including their keys. The cases must
+close under all steps within the proof budget. A container whose length
+depends on the open domain can still block this method.
+Range checking can erase fields that guards still read. Each case retains
+concrete Booleans and nullary constructors in those positions, including
+map entries, so guards can follow a phase change or a flag update.
+It copies the remaining fields independently from an arbitrary state,
 leaving the domain size symbolic. A start or successor must equal the case
 reconstructed from its own fields, so a write outside the range cannot
 match. The kernel checks range membership, invariants and any requested
-deadlock check on each case. The `prove-scopes` control compares a rejected
-write with Spock’s concrete range violation.
+deadlock check on each case. The `prove-scopes` controls compare rejected writes
+with Spock’s concrete range violations.
+
+An every-size claim requires the reader to load every positive size. When
+symbolic initialization stalls on a bounded state and the program uses
+`maps`, the prover checks the source with fresh names at the first key
+count for which two values per key exceed the map limit (55). It reports
+a set budget gap only if the kernel confirms the reader’s refusal there.
+The request stays incomplete. This size supplies neither a proof cutoff
+nor a claim about the first failing size of the source.
 
 Text and JSON distinguish the requested and proved domains. Report `scope`
 (`instance`, inclusive `range`, or `every` with no upper bound on the count),
@@ -175,6 +193,20 @@ exits 1. An incomplete proof exits 15 with the blocking obligation, missing
 domain or limit. Failed induction alone proves no violation. Only a complete,
 nonvacuous proof of all requested duties across the requested domain exits 0.
 No silent backend switch, fixed fallback or success from `expect` alone.
+
+### Which atom list varies (approved 26 December 2026)
+
+Exactly one file must have the entry path. The requested model in that
+file must give the type exactly one direct, nonempty list of free atoms.
+An imported or inherited list alone does not qualify. Only the direct list
+changes. The complete graph stays in the claim, including all imported
+models and their original lists. For example, resizing the cache to N
+addresses leaves the imported memory model's three addresses intact.
+Its spec sees N through the cache's `type Adr = Adr` argument.
+
+At every positive size the graph must load and satisfy the same safety
+claim with the same scope, constraints, pending requests and deadlock
+setting. Substituting the original list recovers the exact source graph.
 
 ### Free atom names (approved 26 December 2026)
 

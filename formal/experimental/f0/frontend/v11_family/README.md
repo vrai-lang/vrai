@@ -64,7 +64,12 @@ distinct and introduces no rival names for visible constructors. If a source qua
 or lists `T` in `symmetry`, admission also checks that `T` has atoms and that their names differ.
 `FamilyEval` evaluates admission with these facts, and `p.admitted` is the result.
 Such settings are not covered by the claim, which names them in its scope.
-Constants are covered if their values do not depend on `T`.
+
+For constants, the original values are candidates. The kernel checks that loading the bindings under
+every fresh list produces those values and passes their bounds. A lookup of a fixed atom scans even
+the varying type for a second match. Fresh names cannot match that atom. A choice that accepts the first
+element can use constructor zero because the domain is nonempty. The rest of the domain stays symbolic.
+A constant that actually counts the elements cannot reuse the original count.
 
 For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with
 that function as a parameter, and the kernel checks that the copy is `readC` again when the parameter is the original. No statement mentions the copy.
@@ -109,6 +114,10 @@ gives the same three theorems. The clauses of the invariant are the declared `in
 its author calls `inductive`. The claim is about `invariants` alone. It names `inductive` as a setting that it does not cover, and the
 clauses there serve only as the witness of the induction. The report says how many there are.
 
+A variant with payloads can be stored in a field or a map. The checker proves that every argument evaluates before it
+treats the result as an opaque constructor. This suffices for fault freedom and for preserving clauses about other fields.
+It does not give a rule for pattern matching or for deciding payload equality from the tag.
+
 `obligations` turns the model into goals: `init` gives a state, each clause holds there, each clause holds after each path of a step, and,
 where deadlock is checked, some step is possible. A goal is a list of formulas that must contradict each other. They speak of two
 things: that a field of the state, or an entry of one of its maps at a *named* element, is one of some constructors, and that two
@@ -136,6 +145,17 @@ source, and gives up at a fixed number of names or steps. If it fails, it says w
 
 It covers maps from `T` to variants without payload or to Booleans, and fields of such types. A state with a set, a number or a payload,
 a `match` or `choose` in an expression, a comparison of two entries with each other, a count, an order and a quorum are refused.
+
+### Partial maps with a varying key type
+
+For a state consisting of an initially empty map from `T`, with no declared invariants or state bounds,
+`FamilyControls` can check the step on an arbitrary list of entries. This case makes no assumption about
+key presence or the values stored. The kernel checks initialization and every successor against the case.
+An undecided Boolean guard such as `contains_key` requires proofs for both alternatives. An alternative
+that can stop prevents the branch from guaranteeing a move. Reading a missing key can fault.
+
+The CLI's `just prove-scopes` exercises insertion, a blocked full map and an undefined read.
+The state proof leaves step properties out of scope.
 
 ## A constant that varies
 
@@ -220,6 +240,19 @@ Each of these is refused, and none is read wrongly:
   writes them, in `inductive` or, for the cutoff, in `invariants`.
 
 The evaluator keeps its limits on the subsets of a set, the maps between two sets and an integer range.
+
+For example, `simple_allocator::three_clients` and
+`scheduling_allocator::refinement` both choose a subset of `Resource` in
+`next`. With 21 fresh resources, `readC` returns a binder budget gap before
+the action can run. That one failed load rules out the every-size claim.
+It says nothing about safety at the size in the file. Varying `Client`
+keeps the resource domain fixed.
+
+If the kernel rejects an equation proposed by the reader, the experimental
+command can identify a failed constant-binding equation or a reachable
+binder over `Set<T>` for the varying type `T`. It diagnoses the binder by
+replaying the failed expression with a stop at that enumeration. This
+replay runs only after failure and supplies no evidence for a verdict.
 
 ## Run it
 
