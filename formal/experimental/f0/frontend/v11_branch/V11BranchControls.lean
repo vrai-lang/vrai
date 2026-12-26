@@ -1,4 +1,5 @@
 import V11BranchPlain
+import V11BranchBounded
 
 /-!
 # Certificates and failures of branching time that the kernel refuses
@@ -11,7 +12,7 @@ Each changes one thing of a certificate that passes. The models are those of `co
 -/
 
 namespace F0.V11.BranchControls
-open BranchStatementV11 BranchHelp BranchPlain
+open BranchStatementV11 BranchHelp BranchPlain BranchBounded
 set_option Elab.async false
 set_option maxRecDepth 65536
 
@@ -140,6 +141,37 @@ theorem places : failsW lost ⟨5, 0⟩ lostStates lostMarks (.start home) = tru
 /-- **A failure needs a right certificate too.** A number at Town, which is not Lost, spoils it. -/
 theorem wrong_numbers : failsW lost ⟨5, 0⟩ lostStates (numbers [(town, 0)]) (.start home) = false ∧
     failsW never ⟨5, 0⟩ neverStates .leaf (.path [town, road_, home]) = false := ⟨kernel_rfl%, kernel_rfl%⟩
+
+/-! ## Within a bound
+
+The models of `controls/bounded.spock`: the same places, and two changes lead from Home to Town. -/
+
+/-- **With a bound a number must be exact.** One that is too high still goes down on the way, which is all that is asked of it
+without a bound. -/
+theorem exact_ : provesW near ⟨3, 0⟩ nearStates (marks% "bounded_bounded.cert.json" "3.0") = true ∧
+    provesW near ⟨3, 0⟩ nearStates (renumber (fun _ n => n + 1) (marks% "bounded_bounded.cert.json" "3.0")) = false ∧
+    provesW near ⟨3, 1⟩ nearStates (renumber (fun _ n => 2 * n) (marks% "bounded_bounded.cert.json" "3.1")) = false ∧
+    provesW road ⟨5, 0⟩ roadStates (renumber (fun _ n => 2 * n) reach) = true ∧
+    provesW straight ⟨3, 0⟩ straightStates (marks% "bounded_straight.cert.json" "3.0") = true ∧
+    provesW straight ⟨3, 0⟩ straightStates (renumber (fun _ n => 2 * n) (marks% "bounded_straight.cert.json" "3.0")) = false :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+
+def slowMarks : Marks := marks% "bounded_too_slow.cert.json" "3.0"
+
+/-- For a bounded `inevitably` the state changes at each step of the path, and as often as the bound at least. Waiting at Road
+is no change. -/
+theorem slow_paths : failsW slow ⟨3, 0⟩ slowStates slowMarks (.path [road_, home]) = true ∧
+    failsW slow ⟨3, 0⟩ slowStates slowMarks (.path [home]) = false ∧
+    failsW slow ⟨3, 0⟩ slowStates slowMarks (.path [road_, road_, home]) = false ∧
+    failsW slow ⟨3, 0⟩ slowStates slowMarks (.path [town, road_, home]) = false ∧
+    failsW slow ⟨3, 0⟩ slowStates slowMarks (.run ⟨[home], road_, []⟩) = false :=
+  ⟨kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%, kernel_rfl%⟩
+
+/-- For a bounded `always_branch` a path with more steps than the bound shows nothing. -/
+theorem away_paths : failsW away ⟨3, 0⟩ awayStates (marks% "bounded_not_away_for_two.cert.json" "3.0")
+      (.path [town, road_, home]) = true ∧
+    failsW away ⟨3, 0⟩ awayStates (marks% "bounded_not_away_for_two.cert.json" "3.0") (.path [town, road_, road_, home]) = false :=
+  ⟨kernel_rfl%, kernel_rfl%⟩
 
 /-! ## What stays as it was -/
 

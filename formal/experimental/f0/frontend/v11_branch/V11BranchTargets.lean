@@ -3,8 +3,8 @@ import V11BranchHelp
 /-!
 # The properties of branching time of the corpus
 
-Eight models. Four are `Full`. In three the property fails, as a run or a path that the kernel replays shows, and `expect` stays
-open: it is not evidence for the failure. Two of the last ones also have a property with a bound, which stays open.
+Eight models. Five are `Full`. In three a property fails, as a run or a path that the kernel replays shows, and `expect` stays
+open: it is not evidence for the failure. A failure also leaves the other property of `no_rollback` open.
 
 `run.py` compiles this beside the exported graphs and what `V11BranchSearch` proposes.
 -/
@@ -168,20 +168,23 @@ def exits : BranchContext := branched% "recovery_choices.json" "recoverable"
 theorem exits_bound : BoundW choices "recoverable" exits.base.scope exits := ⟨kernel_rfl%, rfl⟩
 
 theorem exits_said : said choices "recoverable" = [
-    (⟨3, 0⟩, .alwaysBranch (.implies (.atom "State::pending") (.and (.possibly (.atom "State::settled")) (.possibly (.atom "State::cancelled")))))] := kernel_rfl%
+    (⟨3, 0⟩, .alwaysBranch (.implies (.atom "State::pending") (.and (.possibly (.atom "State::settled")) (.possibly (.atom "State::cancelled"))))),
+    (⟨3, 1⟩, .possiblyWithin 1 (.atom "State::settled"))] := kernel_rfl%
 
 def exitsStates : Tree := tree% "recovery_choices_recoverable.cert.json"
 
-/-- Both exits stay possible while it is pending. The other property has a bound, and stays open. -/
-theorem exits_holds : SafeW choices "recoverable" exits.base.scope [] [] [⟨3, 0⟩] :=
+/-- Both exits stay possible while it is pending, and one change is enough to settle. -/
+theorem exits_holds : SafeW choices "recoverable" exits.base.scope [] [] [⟨3, 0⟩, ⟨3, 1⟩] :=
   and% exits_bound exitsStates
+      (and% exits_bound exitsStates
       ((safeW_nil exits_bound).mpr (states% exits_bound exitsStates))
+      (marks% "recovery_choices_recoverable.cert.json" "3.1"))
       (marks% "recovery_choices_recoverable.cert.json" "3.0")
 
-theorem exits_open : pendingOf choices "recoverable" (.holds [] [] [⟨3, 0⟩]) = [] := kernel_rfl%
+theorem exits_open : pendingOf choices "recoverable" (.holds [] [] [⟨3, 0⟩, ⟨3, 1⟩]) = [] := kernel_rfl%
 
-theorem exits_claim : Claim choices "recoverable" (.Projected ("properties", 3) []) [] none [] [] (askedOf choices "recoverable") []
-    [⟨3, 0⟩] (.holds [] [] [⟨3, 0⟩]) :=
+theorem exits_claim : Claim choices "recoverable" .Full [] none [] [] (askedOf choices "recoverable") []
+    [⟨3, 0⟩, ⟨3, 1⟩] (.holds [] [] [⟨3, 0⟩, ⟨3, 1⟩]) :=
   exits_open ▸ claim (coverage := exits.base.scope) kernel_rfl% exits_holds
 
 /-! ## recovery_choices.spock::no_rollback -/
@@ -191,7 +194,8 @@ def stuck : BranchContext := branched% "recovery_choices.json" "no_rollback"
 theorem stuck_bound : BoundW choices "no_rollback" stuck.base.scope stuck := ⟨kernel_rfl%, rfl⟩
 
 theorem stuck_said : said choices "no_rollback" = [
-    (⟨3, 0⟩, .alwaysBranch (.implies (.atom "State::pending") (.and (.possibly (.atom "State::settled")) (.possibly (.atom "State::cancelled")))))] := kernel_rfl%
+    (⟨3, 0⟩, .alwaysBranch (.implies (.atom "State::pending") (.and (.possibly (.atom "State::settled")) (.possibly (.atom "State::cancelled"))))),
+    (⟨3, 1⟩, .possiblyWithin 1 (.atom "State::settled"))] := kernel_rfl%
 
 def stuckStates : Tree := tree% "recovery_choices_no_rollback.cert.json"
 
@@ -206,7 +210,7 @@ theorem stuck_shown : stuckShown = .path [phase 0] := kernel_rfl%
 theorem stuck_open : pendingOf choices "no_rollback" (.refuted ⟨3, 0⟩ stuckShown) = [] := kernel_rfl%
 
 theorem stuck_claim : Claim choices "no_rollback" (.Projected ("properties", 3) [("expect", 5)]) [] none [] []
-    (askedOf choices "no_rollback") [] [⟨3, 0⟩] (.refuted ⟨3, 0⟩ stuckShown) :=
+    (askedOf choices "no_rollback") [] [⟨3, 0⟩, ⟨3, 1⟩] (.refuted ⟨3, 0⟩ stuckShown) :=
   stuck_open ▸ claim (coverage := stuck.base.scope) kernel_rfl% stuck_fails
 
 end F0.V11.BranchTargets

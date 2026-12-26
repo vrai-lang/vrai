@@ -1,0 +1,96 @@
+// Operators with a bound on how often the state changes. `just engine` asks the Rust engine for the same verdicts, and
+// V11BranchBounded.lean says what becomes of each model.
+//
+//   Home -> Road, Home -> Ring (if RING), Ring -> Home, Road -> Road, Road -> Town, Town -> Town
+type Place = | Home | Ring | Road | Town | Lost
+const RING: Bool;
+
+struct State { place: Place }
+
+impl State {
+    action init() -> State { State { place: Home } }
+    action next(self) -> State {
+        match self.place {
+            Home => any { State { place: Road }, { require RING; State { place: Ring } } },
+            Ring => State { place: Home },
+            // Waiting changes nothing, so it does not count.
+            Road => any { self, State { place: Town } },
+            Town => self,
+            Lost => self,
+        }
+    }
+
+    fn home(self) -> Bool { self.place == Home }
+    fn ring(self) -> Bool { self.place == Ring }
+    fn road(self) -> Bool { self.place == Road }
+    fn town(self) -> Bool { self.place == Town }
+    fn lost(self) -> Bool { self.place == Lost }
+
+    // Two changes lead to Town, and one does not.
+    fn town_in_two() -> Temporal { within(2) { possibly(State::town) } }
+    fn town_in_one() -> Temporal { within(1) { possibly(State::town) } }
+    fn not_in_one() -> Temporal { within(1) { !possibly(State::town) } }
+    fn away_for_one() -> Temporal { within(1) { always_branch(!State::town) } }
+    fn away_for_two() -> Temporal { within(2) { always(!State::town) } }
+    // Ring is the farthest.
+    fn never_far() -> Temporal { always_branch(within(3) { possibly(State::town) }) }
+    // The nearest bound counts.
+    fn two_bounds() -> Temporal { within(0) { possibly(within(2) { possibly(State::town) }) } }
+    // The deadline has a bound. That it runs from every place has none.
+    fn town_from_road() -> Temporal { always(State::road ==> within(1) { inevitably(State::town) }) }
+    fn back_on_track() -> Temporal { within(1) { leads_to(State::ring, possibly(State::road)) } }
+    // No operator, so nothing to bound: this is about the starts.
+    fn from_home() -> Temporal { within(1) { State::home } }
+    fn must_in_two() -> Temporal { within(2) { inevitably(State::town) } }
+    fn must_in_one() -> Temporal { within(1) { inevitably(State::town) } }
+    fn must_in_five() -> Temporal { within(5) { inevitably(State::town) } }
+    fn must_be_lost() -> Temporal { within(5) { inevitably(State::lost) } }
+}
+
+model bounded {
+    const RING = true;
+    init = State::init;
+    next = State::next;
+    properties = [State::town_in_two, State::not_in_one, State::away_for_one, State::never_far, State::two_bounds,
+                  State::town_from_road, State::back_on_track, State::from_home];
+}
+
+model too_soon {
+    ..bounded;
+    properties = [State::town_in_one];
+    expect = property(State::town_in_one);
+}
+
+// Home, Road, Town
+model not_away_for_two {
+    ..bounded;
+    properties = [State::away_for_two];
+    expect = property(State::away_for_two);
+}
+
+// Home and Ring by turns: a run that comes back never gets there, whatever the bound is.
+model round_for_five {
+    ..bounded;
+    properties = [State::must_in_five];
+    expect = property(State::must_in_five);
+}
+
+model straight {
+    ..bounded;
+    const RING = false;
+    properties = [State::must_in_two];
+}
+
+// One change is not enough for the only way. The path shows as many changes as the bound has.
+model too_slow {
+    ..straight;
+    properties = [State::must_in_one];
+    expect = property(State::must_in_one);
+}
+
+// The run ends at Town before five changes.
+model ends_in_town {
+    ..straight;
+    properties = [State::must_be_lost];
+    expect = property(State::must_be_lost);
+}
