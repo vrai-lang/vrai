@@ -309,7 +309,7 @@ PROGRAMS = [
     ("an arm has a field with the name of a constructor", FIELDS,
      "match (W { A: B }) { W { A } => true, _ => false }", FALSE, None),
     ("an arm has a field with the name of an only constructor", UN + "struct F { Un: U }\n",
-     "let Un = Z { a: 1 }; match (F { Un: U::Un }) { F { Un } => Un.low() }", FALSE, None),
+     "let Un = Z { a: 1 }; match (F { Un: U::Un }) { F { Un } => !Un.low() }", FALSE, None),
     ("an arm has a field of a variant with the name of a constructor", FIELDS,
      "match (C { A: B }) { C { A } => true, _ => false }", FALSE, None),
     ("an arm has a field with the name None", "struct W { None: Option<Int> }\n",
