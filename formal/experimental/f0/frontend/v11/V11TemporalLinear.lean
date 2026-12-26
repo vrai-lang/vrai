@@ -211,6 +211,87 @@ def judge (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT) : Opt
   let tree := treeOf ((s.states.toList.zip rows.toList).filter (!·.2.isEmpty))
   pure ⟨ways, tree, arcs.toList, p 0⟩
 
+/-- The bounded product search, with the caller's fallback if it finds no proof. -/
+def inSpace (c : TemporalContext) (found : Option (Space × Map Way)) (fallback : JudgedT → FoundT) :
+    JudgedT → FoundT :=
+  fun j => match found.bind fun (s, ws) => judge c s ws j with
+    | some p => .holds p
+    | none => fallback j
+
+/-- Acyclic apart from stutters. Each state's height is the longest path of changes
+    remaining. A concrete step down (or a fair stutter at a sink) witnesses continuation.
+    This pass labels the supplied closure without exploring a temporal product. -/
+def layers (c : TemporalContext) (s : Space) : Option (Array Nat × Map Way) := do
+  let mut height := Array.replicate s.states.size 0
+  let mut ways := Array.replicate s.states.size (none : Option Way)
+  for component in sccs s.next do
+    let [i] := component.toList | none
+    let v := s.states[i]!
+    let mut h := 0
+    let mut to := v
+    for (k, _) in s.next[i]! do
+      if k != i && height[k]! + 1 > h then
+        h := height[k]! + 1
+        to := s.states[k]!
+    height := height.set! i h
+    let way ← if h == 0 then do
+      let loop : Loop V := ⟨[], v, []⟩
+      guard (c.fairly loop)
+      pure (Way.loop loop)
+    else pure (Way.step h to)
+    ways := ways.set! i (some way)
+  let entries ← (s.states.toList.zip ways.toList).mapM fun (v, way) => way.map (v, ·)
+  pure (height, treeOf entries)
+
+/-- Group states at a common height that agree on every atom. Include every marked
+    transition from every member, even when two members have different successors.
+    The overapproximation can lose proofs. It never supplies a counterexample. -/
+def quotient (s : Space) (height : Array Nat) (j : JudgedT) (limit : Nat) : Option Space := do
+  let mut classes : Std.HashMap (Nat × List Bool) Nat := ∅
+  let mut reps : Array V := #[]
+  let mut number : Std.TreeMap V Nat V.cmp := ∅
+  let mut ids : Array Nat := #[]
+  for i in [0:s.states.size] do
+    let v := s.states[i]!
+    let key := (height[i]!, j.form.atoms.map (j.reads · v))
+    let k := classes.getD key reps.size
+    if k == reps.size then
+      guard (k < limit)
+      classes := classes.insert key k
+      reps := reps.push v
+    ids := ids.push k
+    number := number.insert v k
+  let mut next : Out := .replicate reps.size #[]
+  let mut seen : Std.HashSet (Nat × Nat × Nat) := ∅
+  for i in [0:s.states.size] do
+    let a := ids[i]!
+    for (k, marks) in s.next[i]! do
+      let b := ids[k]!
+      unless seen.contains (a, b, marks) do
+        seen := seen.insert (a, b, marks)
+        next := next.modify a (·.push (b, marks))
+  pure ⟨reps, number, next⟩
+
+/-- Only the quotient enters the bounded search. Expand its node assignment for
+    statewise replay, where the kernel recomputes the arcs at every concrete state.
+    The arc list describes the quotient and cannot serve a one-piece checker. -/
+def layeredProofs (c : TemporalContext) (states : List V) (limit : Nat) : JudgedT → Option Proof :=
+  let setup := do
+    let s ← spaceOf c states
+    let (height, ways) ← layers c s
+    pure (s, height, ways)
+  fun j => do
+    let (s, height, ways) ← setup
+    guard (s.states.all (c.answered j))
+    let q ← quotient s height j limit
+    let .holds proof := inSpace c (some (q, ways)) (fun _ => .failed "no quotient proof") j | none
+    let rows := s.states.toList.filterMap fun v => do
+      let id ← q.number.get? v
+      let representative ← q.states[id]?
+      let row ← proof.nodes.find representative
+      pure (v, row)
+    pure { proof with nodes := treeOf rows }
+
 /-- What `Search.judge` says of each property, from this search where it has a proof. Only for the others does the older
     one run, which also tells why there is none. -/
 def verdicts (c : TemporalContext) (states : List V) : JudgedT → FoundT :=
@@ -218,8 +299,6 @@ def verdicts (c : TemporalContext) (states : List V) : JudgedT → FoundT :=
     let s ← spaceOf c states
     pure (s, ← waysOf c s)
   let ways := Thunk.mk fun _ => Search.waysOf c states
-  fun j => match found.bind fun (s, ws) => judge c s ws j with
-    | some p => .holds p
-    | none => Search.judge c states ways.get j
+  inSpace c found fun j => Search.judge c states ways.get j
 
 end F0.V11.Search.Linear

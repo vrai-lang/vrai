@@ -443,7 +443,12 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
 * The binary checks the result against its own model: the digest of the request, the position and number of properties,
   the scope, every step and the closing edge of the lasso, and its own words. Anything else is unverified, with
   `stale temporal receipt`, `property drift`, `property scope drift`, `lasso drift` or `engine disagrees: ...`.
-* No proof is searched for with more than 512 states, and none with more than 1,250 arcs goes to the kernel. If there is
+* For a larger closure whose only cycles are stutters, the experimental linear-time search can use a smaller
+  graph. It groups states by the longest remaining path of changes and the values of the property's atoms.
+  It keeps the marked transitions of every member. A proof uses the same node numbers for members of a group,
+  but the kernel still checks each concrete start, successor, fairness mark and path to a fair loop. A cycle
+  found only in the smaller graph cannot refute a property. See `just exercise-some` group `temporal_quotient`.
+* The search graph has at most 512 states. At most 1,250 product arcs go to the kernel per proof. If there is
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
 
