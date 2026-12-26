@@ -148,14 +148,17 @@ structure Parts where
   init : Nat
   more : List Nat
 
-def partsOf (g : Graph) (m : String) : MetaM Parts := do
+/-- With `named`, that list stands for the declared invariants. -/
+def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none) : MetaM Parts := do
   let (plan, filters) ← match prepare g m with
     | .ok r => pure r
     | .error e => throwError "admission: {e}"
   let (_, all) ← ofM "items" (ofRes (SourceSem.entryItems plan.view.graph))
   let items := all.filter (!isTest ·)
   let model ← ofM "model" (ofRes (SourceSem.selectModel m items))
-  let es := entriesOf model
+  let es := match named with
+    | some e => (entriesOf model).filter (fun | .set k _ _ => k.text != "invariants" | _ => true) ++ [.set ⟨"invariants", default⟩ e default]
+    | none => entriesOf model
   let (_, env) ← ofLoad "environment" (environment items es)
   let rows ← ofM "constructors" (rows env)
   let defs ← ofM "constructors" (defsOf env)
@@ -175,12 +178,21 @@ def widest (g : Graph) : Nat := g.files.foldl (init := 0) fun n f => f.ast.items
     | _ => n
   | _ => n
 
+/-- The list that the author calls inductive, if there is one. Admission leaves it out, so it is read before. -/
+def inductiveOf (g : Graph) (m : String) : MetaM (Option Surface.Expr) := do
+  let (_, _, _, es) ← match F0.V11.canonical g m with
+    | .ok r => pure r
+    | .error e => throwError e
+  pure <| es.findSome? fun
+    | .set k e _ => if k.text == "inductive" then some e else none
+    | _ => none
+
 /-- What the reader makes of the graph with some number of atoms that no list in the source has, and that number. -/
-def markedParts (g : Graph) (m T : String) : MetaM (Nat × Parts) := do
+def markedParts (g : Graph) (m T : String) (named : Option Surface.Expr := none) : MetaM (Nat × Parts) := do
   let n := widest g + 1
   let names := (List.range (n * 64)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
     |>.filter (fun x => !(taken g T).contains x.text) |>.take n
-  pure (n, ← partsOf (withAtoms g m T names) m)
+  pure (n, ← partsOf (withAtoms g m T names) m named)
 
 /-- The value that `e` returns, by evaluation with the names of the atoms as a variable. -/
 private def value (what : String) (e : Lean.Expr) : MetaM Lean.Expr := do
