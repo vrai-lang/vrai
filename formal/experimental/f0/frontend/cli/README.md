@@ -42,7 +42,7 @@ statement that the receipt names, and the binary refuses a reason that is not
 what the engine read. It says nothing about whether the expectation holds: a
 model with `expect = empty_init` and a start gets its verdict. A second
 `expect`, `expect = deadlock` beside `deadlock = false` and every other value
-stay refused, as do `view`, `log` and unknown settings. A model without states
+stay refused, as do `view` and unknown settings. A model without states
 already omits `expect` of any form, and has no `omissions`.
 
 If the claim covers the model's `step_properties`, the result has their position and names under that
@@ -64,7 +64,13 @@ decides the request that it names and no other. Every open request is in `pendin
 `omitted` lists `refines` and the result needs consent. A result without `refinements` judges none, and all of them are
 pending. [TASKS_W12C.md](TASKS_W12C.md) has the details and what became of the corpus.
 
-If the claim decides an entry of `properties`, the result has all of them under `temporal`, in the order of the source:
+The trace checker uses `log` to decode a line into steps. The experimental source
+checker follows `next` and lists `log` in `omitted`, so a result needs projection consent.
+
+A list of `properties` may mix named functions, free functions and inline formulas.
+A function returning `Fairness` there asks whether the behavior is fair. That entry
+stays open and supplies no hypothesis for its neighbors. If the claim decides an
+entry, the result has all of them under `temporal`, in the order of the source:
 
 ```json
 {"request": "e9ca...", "properties": [{"position": 3, "index": 0, "standing": "selected", "open": false}], "lasso": {"states": [["Closed"], ["Open"]], "back": 0}}

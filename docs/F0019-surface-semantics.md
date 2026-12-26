@@ -706,6 +706,13 @@ spec sets it" is stale) need `Model` and `Safe` extensions (F0018 cost table: 50
 Temporal properties and weak/strong fairness, including `changes:` views, map to
 `TypedTLA.Temporal`, with RFD0001's `[P]`/`<<P>>` rule for step predicates.
 
+The experimental f0 v1.1 reader keeps each entry of `properties` at its source
+position. A function returning `Fairness` in that list asks for a proof. Only
+the model's `fairness` setting can restrict the behaviors under consideration.
+Spock checks the request as a temporal formula. f0 leaves it open and can
+still check neighboring formulas. A `log` path selects a decoder for trace
+checking. Source safety uses `next` and records the decoder as an omission.
+
 Refinement (`refines s via f`, 28 models) is defined as Spock checks it, on reachable steps: the
 mapped initial states are initial states of `s`; for every reachable step `u → v`, `f v = f u` or
 `f v` is a successor of `s.next` at `f u`; and `s`'s fairness holds of the mapped behaviour. The

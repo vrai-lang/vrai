@@ -67,6 +67,9 @@ MODELS: dict[tuple[str, str], tuple[str, str]] = {
     "faulty_elsewhere": (HOLDS, "ok"), "faulty_fairness": ("3.0 undefined", "error"),
     # The engine finds that one of the open properties fails.
     "pending": ("3.0 unsupported, 3.1 unsupported, 3.2 unsupported, 3.3 holds", "step_property"),
+    # A request for strong fairness cannot supply the hypothesis that would prove its neighbor.
+    "asked_fairness": (f"3.1 unsupported, 3.0 refuted {SWAY}, 3.2 holds", f"property {SWAY}"),
+    "missing_fairness": ("3.0 unsupported, 3.1 holds", f"property {SWAY}"),
     "pending_fairness": ("3.0 unfair", "ok"), "pending_view": ("3.0 unfair", "ok"),
     "constrained": ("3.0 constrained", "ok"), "step_constrained": ("3.0 constrained", "ok"),
     "invariant_first": ("older state", "invariant"), "step_first": ("older step", "step_property"),
@@ -232,7 +235,9 @@ def models() -> list[Row]:
             says, report = engine(d, name, model)
             rows.append((f"engine: {name}::{model}", "ok" if says == other else "FAILED", says))
             if name == "cases" and "refuted" in want and " back " in says:
-                replays.append((model, want.split()[0], [x["state"]["x"] for x in report["trace"]], report["back_to"]))
+                # Search reports unsupported occurrences before the verdicts.
+                at = next(part.split()[0] for part in want.split(", ") if " refuted " in part)
+                replays.append((model, at, [x["state"]["x"] for x in report["trace"]], report["back_to"]))
         return rows
 
     with ThreadPoolExecutor(limited(6)) as pool:
