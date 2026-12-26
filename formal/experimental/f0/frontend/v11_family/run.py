@@ -507,6 +507,28 @@ def linker_controls(family: Family) -> None:
     text = family.read("voucher", "three_vouchers", "Voucher")
     family.proved("VoucherRead", text + reduced("voucher", "three_vouchers", "Voucher", "false", "-"),
                   [f"voucher.{p}" for p in READ])
+    # Temporal built-ins must stay unshadowed for every fresh list of clients.
+    family.graph("allocator", Path("spock/specs/simple_allocator.spock"))
+    family.proved("AllocatorRead", family.read("allocator", "three_clients", "Client"),
+                  [f"allocator.{p}" for p in READ])
+    # Returning a kernel type error here used to hide the binder budget.
+    # The same model just proved above has Set<Resource> fields when Client varies.
+    family.refused("AllocatorSets", family.read("allocator", "three_clients", "Resource"),
+                   "Set<Resource> binder exceeds the binder budget")
+    family.proved("AllocatorBudget", """
+open Surface FamilyStatementV11
+def sourceGraph : Graph := inputGraph% "allocator.json"
+def resources : List Ident := (List.range 21).map fun i => ⟨"fresh" ++ toString i, default⟩
+theorem noFamily (scope ks pending dl) :
+    ¬ FamilyClaim sourceGraph "three_clients" "Resource" scope ks pending dl := by
+  have free : fresh sourceGraph "Resource" resources = true := rfl
+  have blocked : readC (withAtoms sourceGraph "three_clients" "Resource" resources) "three_clients" =
+      .error (.gap (.frame "binder budget")) := rfl
+  intro h
+  obtain ⟨_, _, _, c, ⟨load, _⟩, _⟩ := h.every 21 (by decide) resources rfl free
+  rw [blocked] at load
+  contradiction
+""", ["noFamily"])
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
     family.graph("aliased", ROOT / "spock/specs/braf.spock")
     text = (HERE / "controls/plain.spock").read_text()
@@ -531,6 +553,7 @@ def linked : Graph := inputGraph% "linked.json"
 example : fresh linked "RM" [⟨"main", default⟩] = false := rfl
 example : fresh linked "RM" [⟨"three", default⟩] = false := rfl
 example : fresh linked "RM" [⟨"Off", default⟩] = false := rfl
+example : fresh linked "RM" [⟨"leads_to", default⟩] = false := rfl
 example : prepare (withAtoms linked "three" "RM" [⟨"main", default⟩]) "three" = .error "modules: ambiguous atom" := rfl
 def imported : Graph := inputGraph% "imports.json"
 example : fresh imported "Proc" [⟨"reachable", default⟩] = false := rfl
@@ -641,7 +664,7 @@ def main() -> None:
     print("safe     controls/symmetric.spock", flush=True)
     family.refused("Named", family.read("named", "three", kind), "unknown name r1")
     family.refused("Inner", family.read("inner", "three", kind), "(kernel) application type mismatch")
-    family.refused("Sized", family.read("sized", "three", kind), "(kernel) application type mismatch")
+    family.refused("Sized", family.read("sized", "three", kind), "cannot establish constant bindings")
     family.refused("Late", family.safe("late", "three", kind), "the invariants are not preserved by a step that involves 3 atoms")
     family.refused("Some", family.safe("some", "three", kind), "no fixed number of atoms decides a step")
     family.refused("Stuck", family.safe("stuck", "three", kind), "the invariants allow a state without a step, seen on 1 atom")

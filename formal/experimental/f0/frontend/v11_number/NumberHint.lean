@@ -44,7 +44,11 @@ partial def draws : Act → Bool
 
 /-- A bound that is the marker is the number, which cell 0 is. -/
 def atNumber (a : Atom) : Atom :=
-  if a.k == marker then ⟨0, (1, 0) :: a.ts⟩ else if a.k == -marker then ⟨0, (-1, 0) :: a.ts⟩ else a
+  if a.k == marker then ⟨0, (1, 0) :: a.ts⟩
+  else if a.k == -marker then ⟨0, (-1, 0) :: a.ts⟩
+  -- A half-open upper bound gives the fact x + 1 - n ≤ 0.
+  else if a.k == 1 - marker then ⟨1, (-1, 0) :: a.ts⟩
+  else a
 
 /-- The elements of a list of the source. -/
 def elementsOf_ : Surface.Expr → List Surface.Expr
@@ -70,6 +74,36 @@ def failureJson : Failure → Json
 def ofExcept {α} : Except String α → IO α
   | .ok a => pure a
   | .error e => throw (.userError e)
+
+/-- Before sampling init, check whether its first required call can ever reach its
+equality base case. With checked addition or subtraction, successful recursive
+arguments are exactly start + k * stride until the function returns or faults.
+No conclusion about the model follows from declining this sample. -/
+private def missedBase (p : Prog) (init : Nat) : Option (Int × Int × Int) := do
+  let some action := nth p.acts init | none
+  let first ← match action with
+    | .any e _ | .let_ e _ | .ret e | .require e _ | .ite e _ _ => some e
+    | _ => none
+  let .call f [.lit (.int start)] := first | none
+  let some (.ite (.op op args) yes no) := nth p.funcs f | none
+  let target ← match args with
+    | [.var 0, .lit (.int z)] | [.lit (.int z), .var 0] => some z
+    | _ => none
+  let branch ← match op with
+    | .eq => some no
+    | .ne => some yes
+    | _ => none
+  -- Only a direct call or the demanded value of a let, never a conditional use.
+  let call := match branch with | .let_ e _ => e | e => e
+  let .call g [arg] := call | none
+  guard (f == g)
+  let stride ← match arg with
+    | .op (.arith .add _ _) [.var 0, .lit (.int k)] => some k
+    | .op (.arith .sub _ _) [.var 0, .lit (.int k)] => some (-k)
+    | _ => none
+  let distance := target - start
+  guard (distance != 0 && (stride == 0 || distance * stride < 0 || distance % stride != 0))
+  return (start, stride, target)
 
 /-- The case of each question that holds of this number. -/
 def Cube.refine (c : Cube) (n : Int) (w : Want) : Option Cube := match w with
@@ -174,6 +208,8 @@ def main (args : List String) : IO UInt32 := do
   let dom := domain lo hi
   let begin_ ← IO.monoMsNow
   unless l.assumed lo hi do throw (.userError "an assumption does not hold on the whole domain")
+  if let some (start, stride, target) := missedBase p.prog l.init then
+    throw (.userError s!"init at {x}={lo}: recursion from {start} by {stride} cannot reach base {target}")
   -- One state gives the shape of all.
   let (_, v) ← firstStart ⟨p, []⟩ l.init true
   let (shape, sk) ← ofExcept do
@@ -288,7 +324,13 @@ def main (args : List String) : IO UInt32 := do
       write [("outcome", "violation"), ("trace", enc tr), ("failure", failureJson f), ("cases", enc t), ("length", tr.length)]
       IO.println s!"loss\t{(← IO.monoMsNow) - begin_} ms\tstates {tr.length}"
       return 0
-    IO.println s!"the trace of {n} is not one for the whole domain: {(enc tr).compress}"
+    -- A failure at one number is diagnostic only. The certificate needs the same trace for every number.
+    let kind := match f with
+      | .stepFault => "step fault"
+      | .predicateFault i => s!"fault in predicate {i}"
+      | .predicateFalse i => s!"false predicate {i}"
+      | .deadlock => "deadlock"
+    IO.println s!"candidate {kind} at {x} = {n} was not established for the whole domain: {(enc tr).compress}"
   IO.println "open"
   return 3
 

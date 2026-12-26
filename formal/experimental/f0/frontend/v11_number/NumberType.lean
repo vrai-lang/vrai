@@ -33,7 +33,7 @@ def Bound.core (p : Nat) : Bound → Core
 inductive Fits where
   /-- Nothing is asked. -/
   | free
-  | range (a b : Bound)
+  | range (a b : Bound) (inclusive : Bool)
   /-- The constructors, each with its place and what is asked of its payload. -/
   | con (arms : List (Nat × List Fits))
   /-- Of each element. -/
@@ -60,12 +60,16 @@ def Paired {α β} (R : α → β → Prop) : List α → List β → Prop
   | a :: as, b :: bs => R a b ∧ Paired R as bs
   | _, _ => False
 
+/-- The source reader stores inclusive endpoints even for a half-open range. -/
+def Bound.upper (b : Bound) (inclusive : Bool) (n : Int) : Int :=
+  if inclusive then b.at n else b.at n - 1
+
 /-- The type `t` is this one for the number `n`. The first argument bounds the depth. -/
 def Fits.like (n : Int) (defs : Defs) : Nat → Fits → Ty → Prop
   | 0, _, _ => False
   | k + 1, f, t => match f with
     | .free => t = .never
-    | .range a b => t = .range (a.at n) (b.at n)
+    | .range a b inc => t = .range (a.at n) (b.upper inc n)
     | .con arms => Paired (fun (i, fs) (j, ts) => i = j ∧ Paired (like n defs k) fs ts) arms (armsOf defs t)
     | .list f => match elemOf t with
       | some t => like n defs k f t
@@ -74,7 +78,7 @@ def Fits.like (n : Int) (defs : Defs) : Nat → Fits → Ty → Prop
 /-- An expression that has no value. -/
 def stuck : Core := .op .not [.lit (.int 0)]
 
-def le (a b : Core) : Core := .op (.rel .le) [a, b]
+def compareBound (inc : Bool) (a b : Core) : Core := .op (.rel (if inc then .le else .lt)) [a, b]
 
 /-- The fields of a payload, which the last locals are. -/
 def payload (f : Fits → Core) : List Fits → Core
@@ -86,7 +90,8 @@ def Fits.core : Nat → Nat → Fits → Core
   | 0, _, _ => stuck
   | k + 1, p, f => match f with
     | .free => .lit (.bool true)
-    | .range a b => .ite (le (a.core p) (.var 0)) (le (.var 0) (b.core p)) (.lit (.bool false))
+    | .range a b inc =>
+      .ite (compareBound true (a.core p) (.var 0)) (compareBound inc (.var 0) (b.core p)) (.lit (.bool false))
     | .con arms => .match_ (.var 0) (arms.map (fun (i, fs) =>
         (.con i (fs.map fun _ => .bind), none, payload (core k (p + fs.length + 1)) fs)) ++ [(.wild, none, stuck)])
     | .list f => .all (.var 0) (core k (p + 1) f)
@@ -119,9 +124,9 @@ theorem bound_more {m env p} (b : Bound) (h : nth env p = some (.int n)) : More 
 theorem stuck_more {m env r} : More (eval q m env stuck) r := by
   rcases m with _ | _ | m <;> exact .inl ⟨_, rfl⟩
 
-theorem le_more {m env a b x y} (h : More (eval q m env a) (.ok x)) (k : More (eval q m env b) (.ok y)) :
-    More (eval q (m + 1) env (le a b)) (apply (.rel .le) [x, y]) := by
-  change More ((evals (eval q m env) [a, b]).bind (apply (.rel .le))) ((Res.ok [x, y]).bind (apply (.rel .le)))
+theorem rel_more (op : Rel) {m env a b x y} (h : More (eval q m env a) (.ok x)) (k : More (eval q m env b) (.ok y)) :
+    More (eval q (m + 1) env (.op (.rel op) [a, b])) (apply (.rel op) [x, y]) := by
+  change More ((evals (eval q m env) [a, b]).bind (apply (.rel op))) ((Res.ok [x, y]).bind (apply (.rel op)))
   refine More.bind ?_ fun _ => .rfl'
   rw [Sym.evals_cons, Sym.evals_cons]
   rcases h with ⟨g, e⟩ | e
@@ -276,18 +281,28 @@ theorem fits_core : ∀ k f t, f.like n defs k t → Good q n defs k f t
     | succ m =>
     cases f with
     | free => cases h; exact lit_more
-    | range a b =>
+    | range a b inc =>
       cases h
       cases m with
       | zero => exact .inl ⟨_, rfl⟩
       | succ m =>
-      have low := le_more (q := q) (m := m) (bound_more a num) (local_more here)
-      have high := le_more (q := q) (m := m) (local_more here) (bound_more b num)
+      have low := rel_more (q := q) (m := m) .le (bound_more a num) (local_more here)
       cases x with
       | int z =>
-        have := ite_more (x := .ok (ile (a.at n) z)) (r := .ok (ile z (b.at n))) low high
+        -- Test z < n directly, without introducing a checked subtraction in the program.
+        have high := rel_more (q := q) (m := m) (if inc then .le else .lt) (local_more here) (bound_more b num)
+        have eq : rel (if inc then .le else .lt) z (b.at n) = ile z (b.upper inc n) := by
+          cases inc
+          · change ilt z (b.at n) = ile z (b.at n - 1)
+            apply Bool.eq_iff_iff.mpr
+            rw [Sym.ilt_iff, Sym.ile_iff]
+            omega
+          · rfl
+        change More _ (.ok (V.bool (rel (if inc then .le else .lt) z (b.at n)))) at high
+        rw [eq] at high
+        have := ite_more (x := .ok (ile (a.at n) z)) (r := .ok (ile z (b.upper inc n))) low high
         refine More.trans this (.inr ?_)
-        change _ = truth (.ok (ile (a.at n) z && ile z (b.at n)))
+        change _ = truth (.ok (ile (a.at n) z && ile z (b.upper inc n)))
         cases ile (a.at n) z <;> rfl
       | _ =>
         rcases low with ⟨g, e⟩ | e

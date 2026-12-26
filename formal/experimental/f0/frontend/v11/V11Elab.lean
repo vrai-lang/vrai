@@ -1833,6 +1833,21 @@ private def leadingTry : Nat → Expr → Option (Expr × Expr)
   | n + 1, .mk k s => do
     match k with
     | .try_ e => return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+    | .tuple (a :: rest) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.tuple (a :: rest)) s)
+    | .seq (a :: rest) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.seq (a :: rest)) s)
+    | .set (a :: rest) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.set (a :: rest)) s)
+    | .map ((key, value) :: rest) =>
+      let (e, key) ← leadingTry n key
+      return (e, .mk (.map ((key, value) :: rest)) s)
+    | .range lo hi inclusive =>
+      let (e, lo) ← leadingTry n lo
+      return (e, .mk (.range lo hi inclusive) s)
     | .binary op a b =>
       let (e, a) ← leadingTry n a
       return (e, .mk (.binary op a b) s)

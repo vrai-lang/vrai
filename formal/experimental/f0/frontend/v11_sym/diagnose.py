@@ -164,6 +164,31 @@ def slot_values(paths: dict[str, Path]) -> str:
     return "slot values\tbounded payload proved, overflow refused"
 
 
+def sequence_frame(paths: dict[str, Path]) -> str:
+    """Preserve the quantified predicate only across the unrelated write."""
+    row = dict(entry=str((HERE / "controls/sequence_frame.spock").relative_to(prove["ROOT"])), adds="-",
+               model="unchanged", exclusions="-", constraints="-", states="-", hint="-", options="seq=8", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"unchanged sequence: {record['detail']}")
+    changed = prove["Model"]({**row, "model": "changed"}, paths)
+    changed.graph("graph.json")
+    found = refused(changed, "graph.json", "changed", [])
+    need(found["phase"] == "step" and found["lost"] is not None, f"changed sequence: {found}")
+
+    # Same function number in a different program. The weaker predicate
+    # survives the write of None, but cannot establish the source assertion.
+    text = (prove["ROOT"] / row["entry"]).read_text()
+    out = paths["out"] / "weaker"
+    out.mkdir()
+    weak_model = prove["Model"](changed.row, {**paths, "out": out})
+    weak_model.graph("graph.json")
+    weak_model.source("weak", text.replace("None => false", "None => true"))
+    found = refused(weak_model, "weak.json", "changed", [])
+    need(found["phase"] == "own" and "does not follow" in found["obligation"],
+         f"weaker sequence predicate: {found}")
+    return "sequence frame\tunrelated write proved, invalid write and weaker predicate refused"
+
+
 def switches(paths: dict[str, Path]) -> str:
     """Independent map entries must still give the right whole state in every branch."""
     row = dict(entry=str((HERE / "controls/switches.spock").relative_to(prove["ROOT"])), adds="-", model="switches",
@@ -247,6 +272,7 @@ def main() -> None:
     lines += [seat(paths, name, phase) for name, phase in SEATS]
     lines.append(counters(paths))
     lines.append(slot_values(paths))
+    lines.append(sequence_frame(paths))
     lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(toggle(paths))
