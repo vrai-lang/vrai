@@ -96,7 +96,7 @@ impl Reporter {
                 }
                 for (case, run) in cases.iter().zip(runs) {
                     if !run.actual.assess().passed(self.presentation.grading) {
-                        write_case(&mut out, case, run, self.presentation.grading, true)?;
+                        write_case(&mut out, case, run, self.presentation, true)?;
                     }
                 }
                 if runs.iter().any(vacuity_disabled) {
@@ -122,7 +122,7 @@ impl Reporter {
         }
         let result = match self.presentation.output {
             Output::Full => {
-                write_case(&mut io::stdout().lock(), case, run, self.presentation.grading, false)
+                write_case(&mut io::stdout().lock(), case, run, self.presentation, false)
             }
             Output::Quiet => {
                 state.marks += 1;
@@ -213,9 +213,10 @@ fn write_case(
     out: &mut impl Write,
     case: &Case,
     run: &CaseRun,
-    grading: Grading,
+    presentation: Presentation,
     source_detail: bool,
 ) -> io::Result<()> {
+    let grading = presentation.grading;
     let assessment = run.actual.assess();
     let passed = assessment.passed(grading);
     let actual = run.actual.describe();
@@ -224,6 +225,11 @@ fn write_case(
         write!(out, "{}", not.problem.detail)?;
     }
     write!(out, "{}", actual_text(case, run))?;
+    if presentation.proof
+        && let Some(proof) = proof_scope(case, run)
+    {
+        write!(out, "{}", crate::prove::scope::summary(&proof))?;
+    }
     if !source_detail && vacuity_disabled(run) {
         writeln!(out, "note: nonvacuity not checked")?;
     }
@@ -298,9 +304,6 @@ fn actual_text(case: &Case, run: &CaseRun) -> String {
                     if let Some(result) = nonvacuity {
                         append_nonvacuity(&mut text, result);
                     }
-                    if let Some(proof) = proof_scope(case, run) {
-                        text += &crate::prove::scope::summary(&proof);
-                    }
                     text
                 }
             }
@@ -351,7 +354,9 @@ fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String
     if vacuity_disabled(run) {
         assessment.nonvacuity_checked = Some(false);
     }
-    assessment.proof = proof_scope(case, run);
+    if presentation.proof {
+        assessment.proof = proof_scope(case, run);
+    }
     let assessment = Some(&assessment);
     match &run.actual {
         Actual::NotRun(not) => {
