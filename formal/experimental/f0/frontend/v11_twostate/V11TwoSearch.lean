@@ -99,6 +99,18 @@ def judgeTwo (c : TwoContext) (states : List V) (ways : Except (V × Option Proo
         -- Only the first proof keeps the ways.
         .holds (match parts with | p :: ps => p :: ps.map fun q => { q with ways := .leaf } | [] => [])
 
+/-- Why each property that stays unsupported is not read here either, as `pairing` would find it. -/
+def unreadWhy (g : Surface.Graph) (m : String) : List (Occurrence × String) :=
+  match answers g m, prepare g m with
+  | .ok (_, as), .ok (plan, _) => match scene plan m with
+    | .ok (env, defs, owner) => match declAt env owner with
+      | some state => (as.filter (·.unread)).filterMap fun a => match judgedOfTwo env defs state a.query with
+        | .error why => some (a.query.at_, gapText why)
+        | .ok _ => none
+      | none => []
+    | _ => []
+  | _, _ => []
+
 /-- `search <graph> <model> <limit> <certificate> [nostutter]`, as `mainT`. It prints a line `paired` for each property
 that is judged here, and one for what it finds of it. -/
 def mainTwo (args : List String) : IO UInt32 := do
@@ -106,10 +118,12 @@ def mainTwo (args : List String) : IO UInt32 := do
     | [a, b, c, d, "nostutter"] => ([a, b, c, d], false)
     | _ => (args, true)
   let [graph, model, limit, out] := args | throw (.userError "usage: graph model limit certificate [nostutter]")
-  let c ← match readTwo (← graphFile graph) model with
+  let g ← graphFile graph
+  let c ← match readTwo g model with
     | .ok c => pure c
     | .error e => IO.println s!"refused\t{describe e}"; return 1
   for (k, s) in c.temporal.standings do IO.println s!"property\t{occurrenceKey k}\t{askedText s}"
+  for (k, why) in unreadWhy g model do IO.println s!"unread\t{occurrenceKey k}\t{why}"
   for j in c.judged do IO.println s!"paired\t{occurrenceKey j.at_}\t{j.atoms.length}"
   if c.judged.isEmpty then return 0
   let states ← match exploreR c.temporal.refined limit.toNat! with

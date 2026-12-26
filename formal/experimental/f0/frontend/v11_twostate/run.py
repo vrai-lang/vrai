@@ -270,10 +270,9 @@ def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:
         return [[name, "", "inconclusive: search budget"]]
     paired = [x.split("\t")[1] for x in lines if x.startswith("paired\t")]
     if not paired:
-        # What becomes of each property in the older reader, such as `unfair`, and why the model was refused.
-        standing = [" ".join([x.split("\t")[1], x.split("\t")[2].split()[0]]) for x in lines if x.startswith("property\t")]
-        other = [x for x in lines if not x.startswith("property\t")]
-        return [[name, "", ("nothing judged here: " + " / ".join(standing + other))[:200]]]
+        # What becomes of each property in the older reader, why it is not read here, and why a model was refused.
+        why = [" ".join(x.split("\t")) for x in lines]
+        return [[name, "", ("nothing judged here: " + " / ".join(why))[:2000]]]
     rows = []
     for k in paired:
         found = said.get(k)
