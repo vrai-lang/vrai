@@ -415,7 +415,7 @@ def part : BranchContext := branched% "mixed.json" "one_open"
 
 theorem part_bound : BoundW mixed "one_open" part.base.scope part := ⟨kernel_rfl%, rfl⟩
 
-/-- **An operator inside another one is not read**, so no claim is about `always_can`. -/
+/-- **`possibly_fair` is not read**, so no claim is about `can_fairly`. -/
 theorem part_unread : part.judged.map (·.at_) = [⟨3, 1⟩] ∧
     (∀ scope ks ps bs, ⟨3, 2⟩ ∈ bs → ¬ SafeW mixed "one_open" scope ks ps bs) ∧
       ∀ scope e, ¬ ViolationW mixed "one_open" scope ⟨3, 2⟩ e :=

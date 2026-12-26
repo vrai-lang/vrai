@@ -87,6 +87,8 @@ fn negative_values_fail_at_every_nat_boundary_without_clamping_or_wrapping() {
         "recursive(1) == 0",
         "let n: Nat = self.input; n == 0",
         "let s: Seq<Nat> = [self.input]; s.len() == 1",
+        "let s: Seq<Nat> = if self.input == 0 { [] } else { [self.input] }; s.len() == 1",
+        "let s: Seq<Nat> = []; (if self.input == 0 { s } else { s }).push(self.input).len() == 1",
         "let s: Set<Nat> = {self.input}; s.len() == 1",
         "let m: Map<Nat, Bool> = {self.input -> true}; m.len() == 1",
         "let m: Map<Bool, Nat> = {true -> self.input}; m.len() == 1",
@@ -128,6 +130,53 @@ fn negative_container_values_cannot_be_laundered_into_nested_nat_types() {
             "{body}: {report:?}"
         );
     }
+}
+
+#[test]
+fn mixed_sequence_joins_accept_a_negative_push() {
+    for choice in [
+        "if self.input == -1 { s } else { [self.input] }",
+        "if self.input != -1 { [self.input] } else { s }",
+        "if self.input == -1 { s } else if self.input == 0 { s } else { [self.input] }",
+        "if self.input == -1 { s } else { if self.input == 0 { s } else { [self.input] } }",
+        "match self.input == -1 { true => s, false => [self.input] }",
+        "[s, [self.input]][0]",
+        "s ++ [self.input] ++ s",
+    ] {
+        let body = format!(
+            "let s: Seq<Nat> = []; let t = {choice}; t.push(self.input).len() == t.len() + 1"
+        );
+        let report = check_both(&load(&BOUNDARIES.replace("BODY", &body)));
+        assert_eq!(report.outcome, Outcome::Ok, "{choice}");
+        assert_eq!(report.distinct, 1);
+    }
+}
+
+#[test]
+fn nested_if_keeps_a_sequence_of_nats_when_all_branches_agree() {
+    let body = "
+        let s: Seq<Nat> = [];
+        let t = if self.input == 0 { s } else { if self.input == 1 { s } else { s } };
+        let u: Seq<Nat> = t;
+        u.len() == 0
+    ";
+    assert_eq!(check_both(&load(&BOUNDARIES.replace("BODY", body))).outcome, Outcome::Ok);
+}
+
+#[test]
+fn mixed_set_if_checks_negative_elements_when_narrowed_to_nat() {
+    let body = "
+        let s: Set<Nat> = {};
+        let t = if self.input == 0 { s } else { {self.input} };
+        let u: Set<Nat> = t;
+        u == {-1}
+    ";
+    let report = check_both(&load(&BOUNDARIES.replace("BODY", body)));
+    assert!(
+        matches!(report.outcome, Outcome::Error { ref message, .. }
+        if message.contains("-1 is not a Nat")),
+        "{report:?}"
+    );
 }
 
 #[test]

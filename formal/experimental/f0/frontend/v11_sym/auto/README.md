@@ -105,10 +105,12 @@ integers of the state whose type gives no bound: each field, each entry of a map
 fields. Take the numbers of the source: those that `init`, `next` and the invariants reach, the sizes of the finite types that are
 keys, the values at the starts, and the neighbours of all these, because a guard may be strict. For each integer, alone and while
 a listed control field has a certain value, offer the number that is the closest on each side and that no state of the sample
-contradicts. If a step loses a bound, the next number is offered, and after a few of them none.
+contradicts. If a step loses a bound, the next number is offered. After a few of them comes one that is far from all of these and as
+far from the end of an `Int`, and then none. The real bound may be a product that the source never writes down, and may follow from
+another clause. All that the proof then needs of the number is that no sum overflows.
 
 No bound is assumed. It is an invariant like any other, and overflow stays a possible outcome in the claim. Three controls hold it to
-that: an integer that grows without end stays open, one that overflows after three steps is refuted, and the kernel refuses the
+that: an integer that grows without end stays open (the far bound is lost by a step like any other), one that overflows after three steps is refuted, and the kernel refuses the
 certificate of the guarded model for the one without its guard.
 
 ## Mutually exclusive counts
