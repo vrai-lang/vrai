@@ -44,6 +44,11 @@ ROWS = {
                                  "Every result is finite, and so is one that a property fails: it lists the states of the "
                                  "model. Only without a fairness, a constraint and a symmetry. No "
                                  "`possibly_fair` and no probability."),
+    "ProbStatementV11.Claim": ("prob", "p1_prob.json", ["whole", "slots"], ["v11_prob/controls.py"],
+                               "Every result is finite: it lists the states of the model. It is about all positive weights, since "
+                               "the source gives none. The chance of a goal is a limit over finite runs, and that it is the measure "
+                               "of the infinite ones is not proved. Only if every property of the model is a question about chances "
+                               "of `eventually` one state, and without a fairness, a constraint and a symmetry."),
     "ConfinedStatementV11.Claim": ("confined", "p1_confined.json", ["whole", "slotsC", "exit", "round"],
                                    ["v11_confined/controls.py"],
                                    "Only a model with constraints and without a symmetry. Every result is finite, and full only within "

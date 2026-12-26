@@ -1,0 +1,44 @@
+// An inactive channel can have missing acknowledgements.
+type Channel;
+type Node;
+
+struct State {
+    active: Set<Channel>,
+    sent: Map<Node, Bool>,
+    ack: Map<Channel, Map<Node, Bool>>,
+}
+
+impl State {
+    action init() -> State {
+        State { active: {}, sent: { n -> false for n: Node }, ack: { c -> { n -> false for n: Node } for c: Channel } }
+    }
+
+    action open(self) -> State {
+        any c: Channel {
+            State { sent: self.sent, active: self.active | {c}, ack: self.ack.update(c, self.sent) }
+        }
+    }
+
+    action forget(self) -> State {
+        any c: Channel {
+            State { ..self, active: self.active | {c}, ack: self.ack.update(c, { n -> true for n: Node }) }
+        }
+    }
+
+    fn prepared(self) -> Bool {
+        all c in self.active { all n: Node { self.ack[c][n] == self.sent[n] } }
+    }
+}
+
+model channels {
+    type Channel = {a, b, c};
+    type Node = {x, y, z};
+    init = State::init;
+    next = State::open;
+    invariants = [State::prepared];
+}
+
+model broken {
+    ..channels;
+    next = State::forget;
+}

@@ -39,6 +39,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
         "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"), "docks::shifts": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
+        "dispatch::checked": ("safe", "full"), "dispatch::missing": ("violation", "-"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
@@ -344,6 +345,22 @@ def spent(b: Bench) -> None:
     need((r["outcome"], r["kind"]) == ("open", "budget"), f"a replay without time left: {r['outcome']}, {r['detail']}")
 
 
+def ranking(b: Bench) -> None:
+    """A ranking alone needs only the safety certificate already found in discovery."""
+    r = attempt(b.request("one", {"kiln": source("kiln")}, "tall"), b.paths, "one", prove_it=False)
+    log = b.paths["out"] / "one" / "request_tall" / "log.jsonl"
+    written = sum(json.loads(line)["event"] == "certificate" for line in log.read_text().splitlines())
+    need(r.get("claim") == "ranking" and r["scope"] == "full" and written == 1,
+         f"full ranking with one safety certificate: {r.get('claim')}, {written} written")
+
+    # Trying a false step property discards the first certificate. The ranking still holds.
+    text = source("kiln").replace("impl State {", "impl State { fn steady(self, next: State) -> Bool { self.heat == next.heat }")
+    text = text.replace("model tall {", "model tall { step_properties = [State::steady];")
+    r = attempt(b.request("steady", {"kiln": text}, "tall"), b.paths, "steady")
+    need(r["outcome"] == "safe" and r["claim"] == "ranking" and "step_properties" in r["scope"],
+         f"ranking after a rejected step property: {r['outcome']}, {r.get('scope')}, {r['detail'][:120]}")
+
+
 def unaudited(b: Bench) -> None:
     """A ranking has an audit of its own. Without what it says there is no `safe`."""
     plain = propose.prover
@@ -390,7 +407,7 @@ def dealt(b: Bench) -> None:
 
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
-                                                                  kernel, partial, environment, spent, unaudited, dealt, buffers, settles)}
+                                                                  kernel, partial, environment, spent, ranking, unaudited, dealt, buffers, settles)}
 
 
 def main() -> None:

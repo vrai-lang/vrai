@@ -77,6 +77,8 @@ The other six are open for the reasons above.
    clauses that it does not need are left out, below.
 4. **Cover.** Step properties, refinements and rankings. The claim is the one that leaves out least. The checker's rule for a
    refinement needs the step properties too, so a claim that leaves those out leaves out the refinement as well.
+   When there is no step property or refinement to try, the ranking writer reads the safety certificate just found.
+   Otherwise it needs a fresh one because even a failed attempt can remove the original.
 5. **Prove.** The kernel checks the certificate, and the audits decide.
 
 ## The rule for numbers
@@ -167,6 +169,16 @@ unsorted queue. A closed yard has either finished or recorded an overload. There
 The load limit ranges from 0 to 7 even though crate weights range from 1 to 4. Reversing the unloading
 test produces a violation.
 
+## Membership in a sequence
+
+For a sequence of finite labels, keys or messages, the proposer can ask whether an element occurs
+anywhere in the sequence. It uses the same variables and renamings as for a set. It skips elements
+that contain a numeric quantity. A count of distinct elements uses `elements().len()`, while the
+sequence length still counts repeated entries.
+
+In `dispatch::checked` this gives the clause that every item in the queue has a label. A step that
+clears the labels without emptying the queue breaks the check in `dispatch::missing`.
+
 ## When a candidate is used
 
 Many candidates are true and most of them are of no use, but each costs the writer time in every branch. So the ordinary search starts with
@@ -255,6 +267,8 @@ stays that the proof does not need, and that the audit for general proofs refuse
 that a broken step property or refinement is left out of the claim; and that weak, foreign and
 overclaimed proposals prove nothing. `kernel` hands the certificate of one model to the kernel for a broken one, without the writer.
 `partial` proves models from a sample of 40 states that is known not to have all of them. `environment` sets `SAMPLE` and `JOBS`,
-`spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away. `dealt` starts from every way to give each key a value, and the audit must find
+`spent` finds a violation when no time is left to replay it, and `unaudited` takes the audit of a ranking away.
+`ranking` checks that discovery writes one safety certificate for a ranking alone and still proves the ranking after a step property fails.
+`dealt` starts from every way to give each key a value, and the audit must find
 one start and no other list. It also starts from two choices among a few values, and there the proof must have one start. `settles` proves the models of `development/` and finds the violations of its broken ones.
 These were written for this lane, so that they settle is no evidence of coverage.

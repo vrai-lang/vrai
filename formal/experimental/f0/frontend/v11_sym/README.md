@@ -404,7 +404,7 @@ just hosted <branch> "<items>" [full-sha]
 An item is a `file::model` of `targets.tsv` or `open.tsv`, a suite (`toy`, `controls`, `weak`, `diagnose`, `edges`,
 `constraints`, `refines`, `mutants`, and `progress`, `progress_controls` of [`v11_progress`](../v11_progress/README.md), and `past`,
 `past_controls` of [`v11_past`](../v11_past/README.md), `branch`, `branch_controls` of
-[`v11_branch`](../v11_branch/README.md), `confined`, `confined_controls` of
+[`v11_branch`](../v11_branch/README.md), `prob`, `prob_controls` of [`v11_prob`](../v11_prob/README.md), `confined`, `confined_controls` of
 [`v11_confined`](../v11_confined/README.md), `number` of [`v11_number`](../v11_number/README.md), and `generic`, `assume`, `handle`, `imports`, `library`, `compose` of
 [`v11/controls`](../v11/controls), which compare Lean with the Rust engine), `mutants:file::model`,
 `general:file::model` (what `auditGeneral` says of it), `auto` and `auto:PATH.spock::model` of the

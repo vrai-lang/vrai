@@ -1,0 +1,50 @@
+// An item can leave the dispatch queue only after its label has been printed.
+type Item;
+
+struct State {
+    queue: Seq<Item>,
+    labelled: Set<Item>,
+    ok: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { queue: [], labelled: {}, ok: true }
+    }
+
+    action accept(self) -> State {
+        any item: Item {
+            require self.queue.is_empty();
+            Self { ..self, queue: self.queue.push(item), labelled: {item} }
+        }
+    }
+
+    action dispatch(self) -> State {
+        require !self.queue.is_empty();
+        Self { queue: self.queue.tail(), labelled: {}, ok: self.queue.head() in self.labelled }
+    }
+
+    action next(self) -> State {
+        any { self.accept(), self.dispatch() }
+    }
+
+    action careless(self) -> State {
+        any { self.next(), Self { ..self, labelled: {} } }
+    }
+
+    fn labelled_before_dispatch(self) -> Bool {
+        self.ok
+    }
+}
+
+model checked {
+    type Item = {parcel, letter, crate};
+    init = State::init;
+    next = State::next;
+    invariants = [State::labelled_before_dispatch];
+}
+
+model missing {
+    ..checked;
+    next = State::careless;
+}
