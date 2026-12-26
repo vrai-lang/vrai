@@ -1,3 +1,6 @@
+import RenameRecursion
+import RenameSequence
+import RenameEnabled
 import RenameMap
 import RenameTable
 import RenameMatch
@@ -38,6 +41,15 @@ def special (n : Nat) : (o : Op) → (ss : List Shape) → Choices (Operator n o
   | .proj j, [.con [row]] => match e : nth row j with
     | some s => [⟨s, field e⟩]
     | none => []
+  | .len, [.seq _] => [⟨.plain, seqSize⟩]
+  | .at, [.seq s, .plain] => [⟨s, atIndex⟩]
+  | .slice, [.seq s, .plain, .plain] => [⟨.seq s, seqSlice⟩]
+  | .push, [.seq s, t] =>
+    if e : s.same t then [⟨.seq s, by cases same_shape e; exact seqPush⟩] else []
+  | .concat, [.seq s, .seq t] =>
+    if e : s.same t then [⟨.seq s, by cases same_shape e; exact seqConcat⟩] else []
+  | .setAt, [.seq s, .plain, t] =>
+    if e : s.same t then [⟨.seq s, by cases same_shape e; exact seqUpdate⟩] else []
   | .len, [.set _] => [⟨.plain, size⟩]
   | .isEmpty, [.set _] => [⟨.plain, empty⟩]
   | .mem, [s, .set t] =>
@@ -125,12 +137,99 @@ def constructors {Γ es ss} (choices : List Shape) (j : Nat) (a : Terms n p Γ e
   let made := if other.isEmpty then [⟨.con rows, record a (index j)⟩] else other
   if h : ss.all Shape.isPlain then ⟨.plain, ordinaryRecord a h⟩ :: made else made
 
+def every {α : Type} {P : α → Prop} (f : (x : α) → Proof (P x)) :
+    (xs : List α) → Proof (∀ x ∈ xs, P x)
+  | [] => some ⟨by simp⟩
+  | x :: xs => (f x).bind fun h =>
+    (every f xs).map fun t => ⟨List.forall_mem_cons.mpr ⟨h.down, t.down⟩⟩
+
+def checkAction (go : Infer n p) (s : Shape) :
+    Nat → (Γ : List Shape) → (a : Act) → Proof (Action n p Γ a s)
+  | 0, _, _ => none
+  | _+1, Γ, .ret e => (pick (go Γ e) s).map fun x => ⟨ret x.down⟩
+  | k+1, Γ, .require c a => (pick (go Γ c) .plain).bind fun guard =>
+    (checkAction go s k Γ a).map fun body => ⟨requireGuard guard.down body.down⟩
+  | k+1, Γ, .let_ c a => (go Γ c).findSome? fun ⟨t, x⟩ => do
+    let body ← checkAction go s k (t :: Γ) a
+    return ⟨letAction x body.down⟩
+  | k+1, Γ, .any c a => (domains (go Γ c)).findSome? fun ⟨t, d⟩ => do
+    let body ← checkAction go s k (t :: Γ) a
+    return ⟨anyOf d body.down⟩
+  | k+1, Γ, .arms as =>
+    (every (P := fun a => Action n p Γ a s) (checkAction go s k Γ) as).map fun all =>
+      ⟨alternatives all.down⟩
+  | k+1, Γ, .call j es => match h : nth p.acts j with
+    | none => none
+    | some b => (arguments go Γ es).findSome? fun ⟨ss, a⟩ => do
+      let body ← checkAction go s k ss.reverse b
+      return ⟨callAction a h body.down⟩
+  | _, _, _ => none
+
+/-- The syntactic call test only selects a rule. The proof of a self-call
+still checks the actual callee and the complete vector of argument shapes. -/
+def callsSelf (j : Nat) (e : Core) : Bool := (coreCalls depth e).contains (false, j)
+
+def selfCalls (go : Infer n p) (r : Signature) (j : Nat) (e : nth p.funcs j = some r.body)
+    (Γ : List Shape) (es : List Core) : Choices (Under n p r Γ (.call j es)) :=
+  (arguments go Γ es).filterMap fun ⟨ss, a⟩ =>
+    if args : sameArgs ss r.args then
+      some ⟨r.result, recur ((same_args args) ▸ a) e⟩
+    else none
+
+def iterations (go : Infer n p) (r : Signature) (j : Nat) (e : nth p.funcs j = some r.body) :
+    Nat → (Γ : List Shape) → (d : Core) → Choices (Iter n p r Γ d)
+  | 0, _, _ => []
+  | k+1, Γ, .collect d b =>
+    (iterations go r j e k Γ d).flatMap fun ⟨s, a⟩ =>
+      (iterations go r j e k (s :: Γ) b).map fun ⟨t, y⟩ => ⟨t, underCollect a y⟩
+  | _+1, Γ, .call l es =>
+    if same : j = l then
+      (selfCalls go r l (same ▸ e) Γ es).filterMap fun
+        | ⟨.set s, x⟩ => some ⟨s, iterateSet x⟩
+        | _ => none
+    else (domains (go Γ (.call l es))).map fun ⟨s, x⟩ => ⟨s, fixedDomain x⟩
+  | _+1, Γ, d =>
+    if callsSelf j d then [] else
+    (domains (go Γ d)).map fun ⟨s, x⟩ => ⟨s, fixedDomain x⟩
+
+def under (go : Infer n p) (r : Signature) (j : Nat) (e : nth p.funcs j = some r.body) :
+    Nat → (Γ : List Shape) → (d : Core) → Choices (Under n p r Γ d)
+  | 0, _, _ => []
+  | k+1, Γ, .store ty a =>
+    (under go r j e k Γ a).map fun ⟨s, x⟩ => ⟨s, underStore (ty := ty) x⟩
+  | k+1, Γ, .ite c a b => match pick (go Γ c) .plain with
+    | none => []
+    | some x => (under go r j e k Γ a).filterMap fun ⟨s, y⟩ => do
+      let z ← pick (under go r j e k Γ b) s
+      return ⟨s, underCond x.down y z.down⟩
+  | k+1, Γ, .op .toSet [.collect d b] =>
+    (iterations go r j e k Γ (.collect d b)).map fun ⟨s, a⟩ => ⟨.set s, underSet a⟩
+  | _+1, Γ, .call l es =>
+    if same : j = l then selfCalls go r l (same ▸ e) Γ es
+    else (go Γ (.call l es)).map fun ⟨s, x⟩ => ⟨s, fixedExpr x⟩
+  | _+1, Γ, a =>
+    if callsSelf j a then [] else
+    (go Γ a).map fun ⟨s, x⟩ => ⟨s, fixedExpr x⟩
+
+/-- Recursion can return a set of values with the shape of a state field,
+including a set literal in the base case. Check each candidate on the
+actual literal or the entire body. -/
+def candidates (choices : List Shape) : List Shape :=
+  choices ++ choices.map Shape.set
+
+def functionBody (go : Infer n p) (choices : List Shape) (k j : Nat) {b}
+    (e : nth p.funcs j = some b) (ss : List Shape) : Choices (Expr n p ss.reverse b) :=
+  if !callsSelf j b then go ss.reverse b else
+    (candidates choices).filterMap fun t =>
+      let r : Signature := ⟨ss, b, t⟩
+      (pick (under go r j e k ss.reverse b) t).map fun h => ⟨t, recursive (r := r) h.down⟩
+
 def infer (choices : List Shape) (n : Nat) (p : Prog) : Nat → Infer n p
   | 0 => fun _ _ => []
   | k+1 => fun Γ e =>
     let go := infer choices n p k
     unique <| match e with
-    | .lit x => choices.filterMap fun s =>
+    | .lit x => (candidates choices).filterMap fun s =>
       if s.isPlain then some ⟨.plain, literalPlain⟩ else
       if f : fixed n s x then some ⟨s, literal f⟩ else none
     | .var j => match h : nth Γ j with
@@ -165,8 +264,10 @@ def infer (choices : List Shape) (n : Nat) (p : Prog) : Nat → Infer n p
         (matchBranches go Γ s t arms).map fun body => ⟨t, matchExpr arg body.down⟩
     | .call j es => match h : nth p.funcs j with
       | none => []
-      | some b => (arguments go Γ es).flatMap fun ⟨ss, a⟩ =>
-        (go ss.reverse b).map fun ⟨s, r⟩ => ⟨s, call a h r⟩
+      | some _ => (arguments go Γ es).flatMap fun ⟨ss, a⟩ =>
+        (functionBody go choices k j h ss).map fun ⟨s, r⟩ => ⟨s, call a h r⟩
+    | .enabled a => choices.filterMap fun s =>
+        (checkAction go s k Γ a).map fun rule => ⟨.plain, enabled rule.down⟩
     | .all d b => (domains (go Γ d)).filterMap fun ⟨s, a⟩ => do
       let y ← pick (go (s :: Γ) b) .plain
       return ⟨.plain, (quantifier a y.down).1⟩
@@ -174,33 +275,5 @@ def infer (choices : List Shape) (n : Nat) (p : Prog) : Nat → Infer n p
       let y ← pick (go (s :: Γ) b) .plain
       return ⟨.plain, (quantifier a y.down).2⟩
     | _ => []
-
-def every {α : Type} {P : α → Prop} (f : (x : α) → Proof (P x)) :
-    (xs : List α) → Proof (∀ x ∈ xs, P x)
-  | [] => some ⟨by simp⟩
-  | x :: xs => (f x).bind fun h =>
-    (every f xs).map fun t => ⟨List.forall_mem_cons.mpr ⟨h.down, t.down⟩⟩
-
-def checkAction (go : Infer n p) (s : Shape) :
-    Nat → (Γ : List Shape) → (a : Act) → Proof (Action n p Γ a s)
-  | 0, _, _ => none
-  | _+1, Γ, .ret e => (pick (go Γ e) s).map fun x => ⟨ret x.down⟩
-  | k+1, Γ, .require c a => (pick (go Γ c) .plain).bind fun guard =>
-    (checkAction go s k Γ a).map fun body => ⟨requireGuard guard.down body.down⟩
-  | k+1, Γ, .let_ c a => (go Γ c).findSome? fun ⟨t, x⟩ => do
-    let body ← checkAction go s k (t :: Γ) a
-    return ⟨letAction x body.down⟩
-  | k+1, Γ, .any c a => (domains (go Γ c)).findSome? fun ⟨t, d⟩ => do
-    let body ← checkAction go s k (t :: Γ) a
-    return ⟨anyOf d body.down⟩
-  | k+1, Γ, .arms as =>
-    (every (P := fun a => Action n p Γ a s) (checkAction go s k Γ) as).map fun all =>
-      ⟨alternatives all.down⟩
-  | k+1, Γ, .call j es => match h : nth p.acts j with
-    | none => none
-    | some b => (arguments go Γ es).findSome? fun ⟨ss, a⟩ => do
-      let body ← checkAction go s k ss.reverse b
-      return ⟨callAction a h body.down⟩
-  | _, _, _ => none
 
 end F0.V11.Rename
