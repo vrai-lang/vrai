@@ -36,6 +36,11 @@ def main(binary: Path) -> None:
     all_sizes = prove(commit, "three_rms", "RM")
     assert all_sizes["scope"] == "every" and all_sizes["varying"][0]["anchor"] == "3"
     assert all_sizes["method"] == "symbolic-preservation"
+    for name in ("asynch_interface", "channel"):
+        wire = prove(SPECS / f"{name}.spock", "three_data", "Data")
+        assert wire["scope"] == "every" and wire["method"] == "symbolic-preservation", wire
+        assert wire["varying"][0]["domain"] == "1.." and not wire["omissions"], wire
+        assert set(wire["checked"]) == {"fault freedom", "deadlock freedom"}, wire
     bounded = prove(SPECS / "barrier.spock", "six", "N=1..16777216")
     assert bounded["scope"] == "range" and bounded["varying"][0]["domain"] == "1..=16777216"
     assert bounded["varying"][0]["anchor"] == "6"
@@ -64,6 +69,15 @@ def main(binary: Path) -> None:
     prove(SPECS / "two_phase.spock", "three_rms", "RM", exit_code=15)
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "other.spock"
+        handshake = (SPECS / "asynch_interface.spock").read_text()
+        for old, new, reason in (
+            ("1 - self.rdy", "2 - self.rdy", "outside the declared control cases"),
+            ("self.rdy != self.ack", "self.rdy == self.ack", "may deadlock"),
+        ):
+            source.write_text(handshake.replace(old, new))
+            failed = prove(source, "three_data", "Data", exit_code=15)
+            assert failed["scope"] == "every" and not failed["checked"], failed
+            assert reason in failed["result"]["reason"], failed
         source.write_text(commit.read_text().replace("type RM = {r1, r2, r3};", "").replace("RM", "Party"))
         unset = prove(source, "three_rms")
         assert unset["scope"] == "every" and unset["varying"][0]["name"] == "Party"

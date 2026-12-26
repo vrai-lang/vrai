@@ -76,7 +76,7 @@ def isValue (e : Lean.Expr) : MetaM Bool := do
   return (← getEnv).find? n matches some (.ctorInfo _)
 
 /-- The term that the evaluation of `e` waits for, and `e` as a function of it. -/
-private def waits (e : Lean.Expr) : MetaM (Option (Lean.Expr × (Lean.Expr → Lean.Expr))) := do
+def stuckOn (e : Lean.Expr) : MetaM (Option (Lean.Expr × (Lean.Expr → Lean.Expr))) := do
   let (f, args) := (e.getAppFn, e.getAppArgs)
   match f with
   | .proj s i x => return some (x, fun y => mkAppN (.proj s i y) args)
@@ -151,7 +151,7 @@ private partial def go (facts : List Fact) (e : Lean.Expr) : MetaM (Lean.Expr ×
       | _ => throwError "a condition with the value {v}"
     let p ← mkExpectedTypeHint (← p.getDM (mkEqRefl v)) (← mkEq test v)
     return ← from_ next (some (mkAppN (mkConst lemma_ e.getAppFn.constLevels!) #[α, c, d, a, b, p]))
-  if let some (x, put) ← waits e then
+  if let some (x, put) ← stuckOn e then
     let (y, p) ← go facts x
     return ← from_ (put y) (← inside put x y p)
   -- The arguments of a recursive function come first.
