@@ -55,6 +55,27 @@ In particular that evaluator can inspect elements skipped by short-circuit
 evaluation. Search, the source exporter and Spock supply no proof steps.
 As with other v1.1 experiments the theorem starts at the exported graph.
 
+## Checking whole quantifiers
+
+A graph proof can coexist with a division by zero that the symmetric
+evaluator finds. In `Visitors.spock`, the first pair has equal visitors,
+so the ordinary evaluator finishes the nested quantifiers. The symmetric
+evaluator must also check the unequal pair.
+
+The stronger experimental `Rename.Eager.Checked` compares two versions of
+the loaded program. The second collects the answers to each quantifier
+before it uses them. `visited` proves that every body ran successfully in
+a successful collection. The transformation descends into called actions,
+functions, guards and enabled actions. It keeps the existing fuel. It
+can refuse more sources than Spock because the lowered language no longer
+distinguishes a range from an atom set. Reached choices and sums give a gap.
+Load-time evaluation, including computing initial states, is unchanged.
+
+`Agreement` requires identical raw successor lists and diagnostics at every
+reachable state. The proof transfers safety, reachability in both directions,
+and all renaming laws. This covers the loaded state checks only. It says
+nothing about additional refinement, step or fairness checks in Rust.
+
 ## Replaying the experiment
 
 The opt-in recipes in this directory take absolute paths to a build directory,
@@ -81,3 +102,12 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
   It checks a set filter, a table with renamed keys and values, and
   constructor matches. A sequence comprehension that would expose the
   iteration order must be refused.
+* `just eager` takes the same arguments as `just experimental` without
+  `--join`. It tries the finite join and compares evaluation orders on
+  the entire existing closure. Only `eager joined` certifies agreement.
+* `just eager-symbolic` takes the same arguments as `just symbolic`.
+  It proves agreement by definitional equality when the transformation
+  leaves the loaded program unchanged. Any difference fails this proof.
+* `just eager-controls` takes the same arguments as `just controls`. It
+  compares the two quantifiers with Spock and proves both differences
+  in the kernel. A nonzero divisor must pass.
