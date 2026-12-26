@@ -58,6 +58,10 @@ weak build out lean dump writer:
 diagnose build out lean dump writer:
     python3 -B diagnose.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
 
+# Check which states a failed branch offers to the diagnostic evaluator, in order.
+assignments build lean tools:
+    LEAN_PATH="{{build}}/lib:{{tools}}" "{{lean}}" -j1 -s65536 -DwarningAsError=true --run controls/Assignments.lean
+
 # Prove the over-cap model with step properties, then break its properties and a step. No certificate may pass.
 edges build out lean dump writer:
     python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
