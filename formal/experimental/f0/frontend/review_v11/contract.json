@@ -217,6 +217,33 @@
     ]
    }
   },
+  "ProbStatementV11.Claim": {
+   "obligations": [
+    "ProbStatementV11.claim",
+    "F0.V11.readD",
+    "F0.V11.questions",
+    "F0.V11.readW",
+    "F0.V11.branched",
+    "F0.V11.readP",
+    "F0.V11.timely",
+    "F0.V11.readT",
+    "F0.V11.answers",
+    "F0.V11.placed",
+    "F0.V11.readR",
+    "F0.V11.readS"
+   ],
+   "parts": {
+    "may": [
+     "step_properties",
+     "refinements"
+    ],
+    "needs": [
+     [
+      "chances"
+     ]
+    ]
+   }
+  },
   "RankingStatementV11.Claim": {
    "obligations": [
     "F0.V11.rankedOf",

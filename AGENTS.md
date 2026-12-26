@@ -9,6 +9,7 @@ If `AGENTS.local.md` exists at the repository root, read it too. It holds local 
 - To propose or critique direction (goals, milestones, what to build or park next, whether something is possible), follow [setting-direction](.agents/skills/setting-direction/SKILL.md).
 - For a multi-session change, find or open one issue. Record the owner, branch, base SHA, scope and acceptance test. Check for overlap before editing. If GitHub is read-only, give Josh the handoff to post.
 - Use a dedicated branch. Coordinate shared files with their current owner. Leave another contributor's branch to them unless invited.
+- Merge main into a branch only when GitHub reports a conflict. Use `just merge-main`, resolve and stage any source conflicts, then rerun the same command if needed.
 - Claude typically implements and Codex independently reviews. Name the actual owner and reviewer in the issue, especially when both use the same login.
 
 ## Verify and hand off

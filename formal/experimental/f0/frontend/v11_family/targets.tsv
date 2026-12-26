@@ -1,7 +1,8 @@
-entry	model	domain	proof	deadlock	scope	base
-spock/specs/tcommit.spock	three_rms	RM=1..	symbolic-preservation	false	-	-
-spock/specs/tcommit.spock	three_rms	RM=1..	cutoff-enumeration	false	-	-
-spock/specs/two_phase.spock	three_rms	RM=1..	read	true	-	-
-spock/specs/two_phase_btm.spock	three_rms	RM=1..	read	true	fairness@6	-
-formal/experimental/f0/frontend/v11_family/models/two_phase_inductive.spock	three_rms	RM=1..	cutoff-enumeration	true	-	spock/specs/two_phase.spock
-formal/experimental/f0/frontend/v11_family/models/two_phase_btm_inductive.spock	three_rms	RM=1..	symbolic-preservation	true	inductive@6 fairness@7	spock/specs/two_phase_btm.spock
+entry	model	domain	proof	deadlock	scope	base	steps	counts
+spock/specs/tcommit.spock	three_rms	RM=1..	symbolic-preservation	false	-	-	-	every
+spock/specs/tcommit.spock	three_rms	RM=1..	cutoff-enumeration	false	-	-	-	every
+spock/specs/two_phase.spock	three_rms	RM=1..	read	true	-	-	-	every
+spock/specs/two_phase_btm.spock	three_rms	RM=1..	read	true	fairness@6	-	-	every
+formal/experimental/f0/frontend/v11_family/models/two_phase_inductive.spock	three_rms	RM=1..	cutoff-enumeration	true	-	spock/specs/two_phase.spock	-	every
+formal/experimental/f0/frontend/v11_family/models/two_phase_btm_inductive.spock	three_rms	RM=1..	symbolic-preservation	true	inductive@6 fairness@7	spock/specs/two_phase_btm.spock	-	every
+spock/specs/barrier.spock	six	N=1..16777216	symbolic-preservation	true	-	-	3 barrier_property	admitted

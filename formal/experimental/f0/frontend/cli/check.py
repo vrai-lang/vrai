@@ -53,11 +53,12 @@ GROUPS = (
                "V11OrbitSearch V11Ranking"),
     ("../v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
     ("../v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
+    ("../v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
     ("../v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch V11ConfinedFast"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
-                         "PastStatementV11 BranchStatementV11 ConfinedStatementV11 OmissionStatementV11"),
+                         "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
@@ -80,6 +81,7 @@ MANIFESTS = {
     "OrbitStatementV11.Claim": "p1_orbit.json",
     "PastStatementV11.Claim": "p1_past.json",
     "PlacedBehaviorStatementV11.Claim": "p1_placed_behavior.json",
+    "ProbStatementV11.Claim": "p1_prob.json",
     "RankingStatementV11.Claim": "p1_ranking.json",
     "RefineStatementV11.Claim": "p1_refine.json",
     "SourceStatementV11.Claim": "p1.json",
@@ -141,7 +143,7 @@ open F0.V11 SourceStatementV11
 """
 
 # How a job ends whose proposal is no closure or no trace.
-UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Confine\d*|Keep|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
+UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Confine\d*|Keep|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
 
 
 class Refusal(Exception):
@@ -581,6 +583,17 @@ BRANCH_CLAIM = """theorem verified : BranchStatementV11.Claim subject model scop
   BranchStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
 """
 
+# The same for a claim that decides a property about chances. No other property of such a model is judged, so the contexts below
+# are only what the reader of these goes through. One that fails does so in a safe model too.
+CHANCING = "def chancing : ProbContext := chancesOf% forking\n"
+PROB_BOUND = """theorem prob_bound : BoundD subject model scope chancing := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem branch_bound : BoundW subject model scope forking := boundW_of_boundD prob_bound
+""" + BRANCH_BOUND.partition("\n")[2]
+PROB_CLAIM = """theorem verified : ProbStatementV11.Claim subject model scope% slots% listing% standings%
+    (ProbStatementV11.pendingOf subject model ({outcome})) answers% timed% forked% chancePlaces% ({outcome}) :=
+  ProbStatementV11.claim (coverage := scope) kernel_rfl% ({proof})
+"""
+
 # The same for a claim that decides a property of a model with constraints. The older reader judges none of those, so
 # `confining` is about `mapped` and has the fairness itself. What holds is proved over the list of all admitted states.
 CONFINING = "def confining : ConfinedContext := confiningOf% mapped\n"
@@ -675,8 +688,8 @@ PLACES = ((FAILED_MAP + "failure", FAILED_MAP + "sourceFailure%"),
 
 def claimed(plan: dict, outcome: str, proof: str) -> str:
     claim = (BEHAVIOR_CLAIM if plan["behavior"] else FAIR_CLAIM if plan["fair"] else JUDGED_CLAIM if plan["temporal"] else
-             PAST_CLAIM if plan["past"] else BRANCH_CLAIM if plan["branching"] else CONFINED_CLAIM if plan["confined"] else
-             MAP_CLAIM if plan["maps"] else STEP_CLAIM if plan["steps"] else CLAIM)
+             PAST_CLAIM if plan["past"] else BRANCH_CLAIM if plan["branching"] else PROB_CLAIM if plan["chances"] else
+             CONFINED_CLAIM if plan["confined"] else MAP_CLAIM if plan["maps"] else STEP_CLAIM if plan["steps"] else CLAIM)
     text = claim.format(outcome=outcome, proof=proof)
     if plan["composed"]:
         placed = outcome
@@ -697,6 +710,8 @@ def bounded(plan: dict, plain: str) -> str:
         return PAST_BOUND
     if plan["branching"]:
         return BRANCH_BOUND
+    if plan["chances"]:
+        return PROB_BOUND
     if plan["confined"]:
         return CONFINED_BOUND
     if plan["fair"]:
@@ -711,8 +726,8 @@ def step_bound(plan: dict) -> str:
 
 
 def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
-    """For each property that holds, the theorems that its proof passes, and for one of branching time also if it fails. The
-    table has every reachable state: `t_` with its slices, or the search tree `t` with its subtrees, down to `depth`."""
+    """For each property that holds, the theorems that its proof passes, and for one of branching time or about chances also if
+    it fails. The table has every reachable state: `t_` with its slices, or the search tree `t` with its subtrees, down to `depth`."""
     table = "t_" if sliced else "t"
     says = ("failsW forking forkFailing% {} marks{} forkShown%" if plan["forked"] else
             "provesW forking (forkAt% {1}) {0} marks{1}")
@@ -726,6 +741,11 @@ theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true 
     past = {f"Recall{i}": f"""def history{i} : Kept := kept% "past.json" {json.dumps(key)}
 theorem recalled{i} : provesP recalling (recalledAt% {i}) {table} history{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["recalled"])}
+    chance = ("failsD chancing chanceFailing% {} odds{} chanceStart%" if plan["unlikely"] else
+              "provesD chancing (chanceAt% {1}) {0} odds{1}")
+    past |= {f"Chance{i}": f"""def odds{i} : Odds := odds% "odds.json" {json.dumps(key)}
+theorem chance{i} : {chance.format(table, i)} = true := kernel_rfl%
+""" for i, key in enumerate(plan["odds"])}
     return older | past | {f"Fork{i}": f"""def marks{i} : Marks := marks% "branch.json" {json.dumps(key)}
 theorem fork{i} : {says.format(table, i)} = true := kernel_rfl%
 """ for i, key in enumerate(plan["forks"])}
@@ -802,12 +822,20 @@ def safe(plan: dict, proof: str, reached: str) -> str:
         for i in reversed(range(len(plan["within"]))):
             proof = f"(holdsQ confined_bound {proof} {reached} confined{i})"
         return claimed(plan, ".holds boundsKept%", proof)
-    if not (plan["temporal"] or plan["past"] or plan["branching"]):
+    if not (plan["temporal"] or plan["past"] or plan["branching"] or plan["chances"]):
         return claimed(plan, ".safe", proof)
     # The properties go before the proof one by one, the last of the source first.
     proof = f"((safeT_nil judged_bound).mpr ({proof}))"
     for i in reversed(range(len(plan["holding"]))):
         proof = f"(holdsT_each judged_bound {proof} judged{i})"
+    if plan["chances"]:
+        proof = f"((safeP_nil past_bound).mpr {proof})"
+        if plan["unlikely"]:
+            return claimed(plan, ".refuted chanceFailing% chanceStart%", f"violationD_in prob_bound {proof} {reached} chance0")
+        proof = f"((safeD_nil prob_bound).mpr {proof})"
+        for i in reversed(range(len(plan["odds"]))):
+            proof = f"(holdsD_in prob_bound {proof} {reached} chance{i})"
+        return claimed(plan, ".holds chanceHolding%", proof)
     if plan["past"] or plan["branching"]:
         proof = f"((safeP_nil past_bound).mpr {proof})"
         for i in reversed(range(len(plan["recalled"]))):
@@ -862,7 +890,7 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
                                    f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
         join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
-    if plan["temporal"] or plan["past"] or plan["branching"] or plan["confined"] or plan["behavior"]:
+    if any(plan[kind] for kind in ("temporal", "past", "branching", "chances", "confined", "behavior")):
         judges = judgements(plan, depth, sliced=False)
         join += joined(plan, "(reached_mem starts c)")
         if depth:
@@ -1209,10 +1237,11 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
     if plan["steps"]:
         subject = subject.replace(whole, whole + STEPPED + (MAPPED if plan["maps"] else "") +
                                   (BEHAVING if plan["behavior"] else "") +
-                                  (JUDGING if plan["temporal"] or plan["past"] or plan["branching"]
+                                  (JUDGING if plan["temporal"] or plan["past"] or plan["branching"] or plan["chances"]
                                    or (plan["fair"] and plan["safe"]) else "") +
-                                  (RECALLING if plan["past"] or plan["branching"] else "") +
-                                  (FORKING if plan["branching"] else "") +
+                                  (RECALLING if plan["past"] or plan["branching"] or plan["chances"] else "") +
+                                  (FORKING if plan["branching"] or plan["chances"] else "") +
+                                  (CHANCING if plan["chances"] else "") +
                                   (CONFINING if plan["confined"] else "") +
                                   (FAIRLY if plan["fair"] else "") +
                                   (ENTIRE if plan["safe"] and (plan["fair"] or plan["behavior"]) else ""))
@@ -1452,6 +1481,13 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         if engine != "finite":
             raise Refusal("strategy mismatch")
         result["branching"] = {k: v for k, v in packet["branching"].items() if v is not None}
+    if packet["chances"] is not None:
+        # The same for one about chances, also of one that fails.
+        if packet["chances"]["request"] != inputs["request"].decode():
+            raise Refusal("stale temporal receipt")
+        if engine != "finite":
+            raise Refusal("strategy mismatch")
+        result["chances"] = {k: v for k, v in packet["chances"].items() if v is not None}
     if packet["confined"] is not None:
         # The same within constraints, which the claim names. Again the proof lists every state that they admit.
         if packet["confined"]["request"] != inputs["request"].decode():
@@ -1637,7 +1673,7 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
         # An older claim leaves the symmetry out, and may still have a proof.
         result = attempt(lean, lib, request, digest, plain)
     found = request.get("engine")
-    for words in ("branching", "past", "fair", "temporal"):
+    for words in ("chances", "branching", "past", "fair", "temporal"):
         if (request.get("hint") is None and isinstance(found, dict) and found.get(words) is not None
                 and unproved(result, ("resource timeout", "resource limit"))):
             # A claim that leaves branching time open, then the past and deadlines, then every fair request, and then

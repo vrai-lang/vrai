@@ -137,6 +137,23 @@ def seat(paths: dict[str, Path], name: str, phase: str) -> str:
     return f"diagnosed\t{name}: {phase}, {found['obligation']}"
 
 
+def channels(paths: dict[str, Path]) -> str:
+    """Opening one channel should cost at most one step piece per choice, even with nested acknowledgements."""
+    row = dict(entry=str((HERE / "controls/channels.spock").relative_to(prove["ROOT"])), adds="-", model="channels",
+               exclusions="-", constraints="-", states="-", hint="-", options="piece=600", each="8")
+    model = prove["Model"](row, paths)
+    record = model.attempt()
+    need(record["outcome"] == "safe", f"channels: {record['detail']}")
+    cert = json.loads((model.dir / "cert.json").read_text())
+    parts = sum(len(group) for _, (_, group) in cert["stepParts"])
+    need(parts <= 3, f"opening one of three channels needs {parts} step pieces")
+    broken = prove["Model"]({**row, "model": "broken"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "broken", [])
+    need(found["phase"] == "step", f"broken channel: {found['obligation']}")
+    return f"channels\t{parts} step pieces, broken update refused"
+
+
 def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
     """The same model without the guards of its commit, which does break `consistent`."""
     out = paths["out"] / "unsafe"
@@ -175,6 +192,7 @@ def main() -> None:
     with ThreadPoolExecutor(limited(4)) as pool:
         lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
     lines += [seat(paths, name, phase) for name, phase in SEATS]
+    lines.append(channels(paths))
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))
     print(len(lines), "diagnoses as expected")

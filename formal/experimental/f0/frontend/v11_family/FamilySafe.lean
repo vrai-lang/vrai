@@ -17,7 +17,7 @@ namespace F0.V11.Family
 open SourceSem (Gap Res)
 
 /-- What the check needs to know of a family of programs: one text, and settings that do not depend on the size. -/
-structure Uniform (P : Nat → Program) (fs : List Core) (ts : List Act) (next : Nat) (invs : List Nat)
+structure Uniform [Elems] (P : Nat → Program) (fs : List Core) (ts : List Act) (next : Nat) (invs : List Nat)
     (stuck : Bool) : Prop where
   funcs : ∀ N, (P N).prog.funcs = fills N fs
   acts : ∀ N, (P N).prog.acts = fillAs N ts
@@ -401,11 +401,20 @@ theorem run_well (T : ∀ N, (P N).prog.funcs = fills N fs) (TA : ∀ N, (P N).p
         cases this
     · rfl
 
-theorem slots_nice {p : Program} (b : p.bounded = false) {v} (n : nice p.prog p.invariants v = true) :
+/-- If the state type states a bound, the state keeps it. -/
+def Ranged (p : Program) (v : V) : Prop := p.bounded = true → within p.prog.defs typeDepth p.state v = .ok true
+
+theorem slots_nice {p : Program} {v} (b : Ranged p v) (n : nice p.prog p.invariants v = true) :
     ∀ q ∈ p.slots v, q = .verdict .holds := by
   intro q m
-  simp only [Program.slots, b, Bool.false_eq_true, ite_false, List.nil_append, List.mem_map] at m
-  obtain ⟨i, hi, rfl⟩ := m
+  rcases List.mem_append.mp m with m | m
+  · split at m
+    · rename_i on
+      rw [b on] at m
+      cases List.mem_singleton.mp m
+      rfl
+    · cases m
+  obtain ⟨i, hi, rfl⟩ := List.mem_map.mp m
   have := List.all_eq_true.mp n i hi
   split at this
   · rename_i e
@@ -420,7 +429,7 @@ theorem firstIndex_none {f : SourceSem.Pred → Bool} : ∀ {xs : List SourceSem
     rw [h x (by simp)]
     exact firstIndex_none fun y hy => h y (List.mem_cons_of_mem _ hy)
 
-theorem look_nice {p : Program} (b : p.bounded = false) (z : p.terminal = none) {v ws} (d : (p.deadlock && ws.isEmpty) = false) (n : nice p.prog p.invariants v = true)
+theorem look_nice {p : Program} {v ws} (b : Ranged p v) (z : p.terminal = none) (d : (p.deadlock && ws.isEmpty) = false) (n : nice p.prog p.invariants v = true)
     (t : p.transition v = .done ws false) : p.look v = .ok (ws, none) := by
   have hold := slots_nice b n
   have g : (p.slots v).find? SourceSem.isGap = none := List.find?_eq_none.mpr fun q m => by
@@ -512,7 +521,7 @@ theorem safe_every {K : Nat → List Constraint} (U : Uniform P fs ts next invs 
             | done => cases s
           · rw [s] at this
             cases this
-    refine ⟨ws, look_nice (p := { P N with starts := compact vs }) (U.bounded N) (U.terminal N) moves ?_ ?_, ok⟩
+    refine ⟨ws, look_nice (p := { P N with starts := compact vs }) (fun on => by rw [show _ = false from U.bounded N] at on; cases on) (U.terminal N) moves ?_ ?_, ok⟩
     · change nice (P N).prog (P N).invariants v = true
       rw [U.invariants]
       exact good

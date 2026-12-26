@@ -11,6 +11,10 @@ small states refuses.
 namespace F0.V11.Family
 open SourceSem (Gap Res)
 
+-- Not every lemma mentions an element.
+set_option linter.unusedSectionVars false
+variable [Elems]
+
 mutual
 def fillA (N : Nat) : Act → Act
   | .ret e => .ret (fill N e)
