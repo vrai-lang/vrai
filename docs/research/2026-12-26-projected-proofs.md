@@ -40,7 +40,7 @@ Binders around predicates of a step still need the separate history reader.
 | --- | --- |
 | `acp_nb::all_abort` | **Refuted.** In the 14-state witness, a nonfaulty participant commits and the last state repeats. |
 | `acp_nb::all_commit` | **Refuted.** In the 4-state witness, a nonfaulty participant aborts and the last state repeats. |
-| `alternating_bit::two_data` | The 240 states fit. The constrained reader now selects both responses. The resulting certificate has 4,308 arcs, above 1,250. Fair refinement is also pending. |
+| `alternating_bit::two_data` | **Property proved within constraints.** Both responses fit in 332 arcs. Fair refinement remains pending, so this is still a projection. |
 | `inner_sequential::mc` | 3,528 constrained states exceed the 512-state temporal search limit. |
 | `simple_allocator::three_clients` | The 400 states fit. The three products require at least 2,800, 25,200 and 2,800 arcs respectively, each over 1,250. |
 | `hour_clock::live` | The twelve recurring values require at least 49,140 arcs. The other property reads two successive states. The separate two-state experiment checks both, outside the installed route. |
@@ -50,7 +50,14 @@ Both refutations check property 0 at position 4 with all three fairness instance
 The engine supplies a candidate. Lean rechecks the source occurrence, loop, fairness and violation.
 This needs no proof over the 4,284-state closure. Neither refutation adds a Full proof.
 
-For a conjunction of independent response or recurrence obligations, the product has a simple lower
+For `alternating_bit::two_data`, expanding the binder first produced 4,308 arcs, over the 1,250 limit.
+For an outer `always` the constrained checker can instead prove the body at every position of an
+admitted behavior. It checks the possible failures from every state in the 240-state table, including
+triggers reached after the start. The two certificates each use 166 arcs. The hosted row now closes
+`properties@7[0]` under `constraints@5`. The receipt still omits `fairness@6` and `refines@8` because
+the fair refinement via `State::as_correctness` is pending.
+
+For an unconstrained conjunction of independent response or recurrence obligations, the product has a simple lower
 bound. Set the inner guesses for “always not the goal” to false. The outer bodies then hold at every
 state. All constant assignments to the distinct outer guesses except all true start a false product
 and carry through every transition. Each needs at least one stutter arc per reachable state.

@@ -204,6 +204,15 @@ class AttemptReasons(unittest.TestCase):
         self.assertIn("nested binder", reason)
         self.assertIn("State::view", reason)
 
+    def test_pending_refinement_keeps_fairness_open_after_the_property_is_proved(self) -> None:
+        result = said("verified-projected", "finite", "fairness", "refines")
+        result["confined"] = dict(properties=[dict(position=2, index=0, standing={"selected": ["live"]}, open=False)])
+        result["scope"]["pending"] = [[1, ["target"], ["State", "view"]]]
+        reason = self.line(result)["reason"]
+        self.assertNotIn("no temporal proof", reason)
+        self.assertIn("fairness@0", reason)
+        self.assertIn("refines@1 pending for target via State::view", reason)
+
     def test_a_ranking_has_a_property_position_instead_of_a_list_of_open_properties(self) -> None:
         result = said("verified-projected", "induction", "rankings", "refines")
         result["ranking"] = dict(position=0, index=1, properties=3, property="responds", helper="answer", fairness=4)

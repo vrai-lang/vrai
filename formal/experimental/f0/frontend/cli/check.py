@@ -1900,15 +1900,17 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
                 details.append("induction covers safety with no property ranking selected")
             elif not rank:
                 details.append("safety induction does not establish fair continuation")
+        elif "properties" not in names:
+            # A pending refinement retains fairness even when every property has a proof.
+            details.append("fairness remains open with a pending refinement" if scope["pending"] else
+                           "no standalone proof of fair continuation")
         elif not properties:
             try:
                 selection = json.loads((job / "selection.json").read_bytes())
                 details.append(selection["why"])
                 properties = selection["properties"]
             except (OSError, ValueError, KeyError, TypeError):
-                if names.isdisjoint({"properties", "refines"}):
-                    details.append("no standalone proof of fair continuation")
-                elif "properties" in names and isinstance(engine, dict) and "temporal" not in engine:
+                if isinstance(engine, dict) and "temporal" not in engine:
                     details.append("no temporal answer supplied for replay")
                 else:
                     details.append("no temporal proof selected for replay")

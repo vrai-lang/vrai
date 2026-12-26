@@ -63,6 +63,13 @@ theorem without_the_graph :
 /-- What proves one property is no proof of another. -/
 theorem of_another : provesQ circles ⟨4, 1⟩ circlesStates (within% "confined_circles.cert.json" "4.0") = false := kernel_rfl%
 
+def response : KeptQ := within% "confined_circles.cert.json" "4.1"
+
+/-- The trigger of two_then_zero is false at the sole start. An empty suffix graph would pass
+    there, but must fail when the behavior reaches two. -/
+theorem missing_later_trigger :
+    provesQ circles ⟨4, 1⟩ circlesStates { response with dead := [⟨.leaf, [], .done⟩] } = false := kernel_rfl%
+
 /-- A way over the excluded step is none, and neither is an unfair loop. -/
 theorem no_way_out : leadsQ unfair .leaf (x 0) (.loop ⟨[], x 0, []⟩) = false ∧
     leadsQ alone (.node .leaf (x 9) (.loop ⟨[], x 9, []⟩) .leaf) (x 1) (.step 1 (x 9)) = false ∧
