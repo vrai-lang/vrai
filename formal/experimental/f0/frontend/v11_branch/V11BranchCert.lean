@@ -286,11 +286,11 @@ theorem Branch.value_iff {p : Program} {A : Nat → V → Bool} {P : Nat → V �
 
 /-! ## A property that holds -/
 
-def JudgedB.reads (j : JudgedB) (i : Nat) (v : V) : Bool :=
+def JudgedW.reads (j : JudgedW) (i : Nat) (v : V) : Bool :=
   match j.truth i v with | .ok b => b | _ => false
 
-theorem JudgedB.reads_iff {j : JudgedB} {i v} : j.reads i v = true ↔ j.Says i v := by
-  unfold JudgedB.reads JudgedB.Says
+theorem JudgedW.reads_iff {j : JudgedW} {i v} : j.reads i v = true ↔ j.Says i v := by
+  unfold JudgedW.reads JudgedW.Says
   split
   · rename_i b e
     rw [e]
@@ -300,58 +300,58 @@ theorem JudgedB.reads_iff {j : JudgedB} {i v} : j.reads i v = true ↔ j.Says i 
     exact no true
 
 /-- Every atom has a meaning at `v`. -/
-def JudgedB.answered (j : JudgedB) (v : V) : Bool := j.form.atoms.all fun i => isOk (j.truth i v)
+def JudgedW.answered (j : JudgedW) (v : V) : Bool := j.form.atoms.all fun i => isOk (j.truth i v)
 
-theorem JudgedB.answered_iff {j : JudgedB} {v} : j.answered v = true ↔ j.Answers v := by
-  simp only [JudgedB.answered, List.all_eq_true, isOk_iff, JudgedB.Answers]
+theorem JudgedW.answered_iff {j : JudgedW} {v} : j.answered v = true ↔ j.Answers v := by
+  simp only [JudgedW.answered, List.all_eq_true, isOk_iff, JudgedW.Answers]
 
 /-- Every predicate has a value at every state, and the certificate is right. -/
-def BranchContext.decided (c : BranchContext) (j : JudgedB) (all : Tree) (m : Marks) : Bool :=
+def BranchContext.decided (c : BranchContext) (j : JudgedW) (all : Tree) (m : Marks) : Bool :=
   all.every j.answered && j.form.fits (legal.steps c.base) j.reads all m
 
-def JudgedB.value (j : JudgedB) (c : BranchContext) (m : Marks) (v : V) : Bool :=
+def JudgedW.value (j : JudgedW) (c : BranchContext) (m : Marks) (v : V) : Bool :=
   j.form.value (legal.steps c.base) j.reads m v
 
 /-- The property at a place that is judged here. -/
-def BranchContext.at_ (c : BranchContext) (k : Occurrence) : Option JudgedB := c.judged.find? fun j => decide (j.at_ = k)
+def BranchContext.at_ (c : BranchContext) (k : Occurrence) : Option JudgedW := c.judged.find? fun j => decide (j.at_ = k)
 
 theorem BranchContext.at_some {c : BranchContext} {k j} (h : c.at_ k = some j) : j ∈ c.judged ∧ j.at_ = k :=
   ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
 
-def provesB (c : BranchContext) (k : Occurrence) (all : Tree) (m : Marks) : Bool :=
+def provesW (c : BranchContext) (k : Occurrence) (all : Tree) (m : Marks) : Bool :=
   match c.at_ k with
   | none => false
   | some j => c.decided j all m && c.base.starts.all (j.value c m)
 
-/-- **One more property holds**, for any proof that `all` has every reachable state. Start with `safeB_nil` and what
+/-- **One more property holds**, for any proof that `all` has every reachable state. Start with `safeW_nil` and what
 `SafeP` says of the model. -/
-theorem holdsB_in {g m scope c ks ps bs k all x} (bound : BoundB g m scope c) (older : SafeB g m scope ks ps bs)
-    (reached : ∀ v, Reached c.base v → all.Mem v) (h : provesB c k all x = true) : SafeB g m scope ks ps (k :: bs) := by
+theorem holdsW_in {g m scope c ks ps bs k all x} (bound : BoundW g m scope c) (older : SafeW g m scope ks ps bs)
+    (reached : ∀ v, Reached c.base v → all.Mem v) (h : provesW c k all x = true) : SafeW g m scope ks ps (k :: bs) := by
   obtain ⟨d, b, safe, holds⟩ := older
   cases Except.ok.inj (bound.1.symm.trans b.1)
   refine ⟨c, bound, safe, fun i mem => ?_⟩
   rcases List.mem_cons.mp mem with rfl | mem
-  · unfold provesB at h
+  · unfold provesW at h
     split at h
     · cases h
     · rename_i j e
       obtain ⟨mem, place⟩ := BranchContext.at_some e
       simp only [BranchContext.decided, Bool.and_eq_true] at h
-      exact ⟨j, mem, place, fun v r => JudgedB.answered_iff.mp (Tree.every_mem h.1.1 (reached v r)), fun v start =>
-        (Branch.value_iff (fun _ _ => JudgedB.reads_iff) (fun _ r _ step => .step r step) reached _ _ h.1.2 v
+      exact ⟨j, mem, place, fun v r => JudgedW.answered_iff.mp (Tree.every_mem h.1.1 (reached v r)), fun v start =>
+        (Branch.value_iff (fun _ _ => JudgedW.reads_iff) (fun _ r _ step => .step r step) reached _ _ h.1.2 v
           (.start start)).mp (List.all_eq_true.mp h.2 v start)⟩
   · exact holds i mem
 
 /-- The same for a search tree with every start and every step. -/
-theorem holdsB {g m scope c ks ps bs k all x} (bound : BoundB g m scope c) (older : SafeB g m scope ks ps bs)
-    (starts : c.base.starts.all all.has = true) (body : Clean c.base all all) (h : provesB c k all x = true) :
-    SafeB g m scope ks ps (k :: bs) :=
-  holdsB_in bound older (reached_mem starts body) h
+theorem holdsW {g m scope c ks ps bs k all x} (bound : BoundW g m scope c) (older : SafeW g m scope ks ps bs)
+    (starts : c.base.starts.all all.has = true) (body : Clean c.base all all) (h : provesW c k all x = true) :
+    SafeW g m scope ks ps (k :: bs) :=
+  holdsW_in bound older (reached_mem starts body) h
 
 /-! ## A property that fails -/
 
 /-- Does this show that the formula fails? What it says of the states is read from the certificate. -/
-def BranchContext.shown (c : BranchContext) (j : JudgedB) (m : Marks) : Failing → Bool
+def BranchContext.shown (c : BranchContext) (j : JudgedW) (m : Marks) : Failing → Bool
   | .start v => mem v c.base.starts && !j.value c m v
   | .path tr => match j.form, m, tr with
     | .alwaysBranch f, .ranked _ m, v :: rest =>
@@ -372,7 +372,7 @@ theorem BranchContext.shown_sound {c : BranchContext} {j all m e} (reached : ∀
     e.Shows c.base j.Says j.form := by
   have value {f m} (fits : Branch.fits (legal.steps c.base) j.reads all f m = true) {v} (r : Reached c.base v)
       (h : (!f.value (legal.steps c.base) j.reads m v) = true) : ¬ f.At c.base j.Says v := fun at_ => by
-    rw [(Branch.value_iff (fun _ _ => JudgedB.reads_iff) (fun _ r _ step => .step r step) reached f m fits v r).mpr at_] at h
+    rw [(Branch.value_iff (fun _ _ => JudgedW.reads_iff) (fun _ r _ step => .step r step) reached f m fits v r).mpr at_] at h
     cases h
   cases e with
   | start v =>
@@ -402,53 +402,53 @@ theorem BranchContext.shown_sound {c : BranchContext} {j all m e} (reached : ∀
       exact ⟨f, form, b, goesOn_sound goes, fun n => value fits.1 (b.reached n) (List.all_eq_true.mp never _ (l.run_mem n))⟩
     · cases h
 
-def failsB (c : BranchContext) (k : Occurrence) (all : Tree) (m : Marks) (e : Failing) : Bool :=
+def failsW (c : BranchContext) (k : Occurrence) (all : Tree) (m : Marks) (e : Failing) : Bool :=
   match c.at_ k with
   | none => false
   | some j => c.decided j all m && c.shown j m e
 
 /-- **The property fails**, for a safe model and any proof that `all` has every reachable state. -/
-theorem violationB_in {g m scope c k all x e} (bound : BoundB g m scope c) (safe : SafeP g m scope [] [])
-    (reached : ∀ v, Reached c.base v → all.Mem v) (h : failsB c k all x e = true) : ViolationB g m scope k e := by
-  unfold failsB at h
+theorem violationW_in {g m scope c k all x e} (bound : BoundW g m scope c) (safe : SafeP g m scope [] [])
+    (reached : ∀ v, Reached c.base v → all.Mem v) (h : failsW c k all x e = true) : ViolationW g m scope k e := by
+  unfold failsW at h
   split at h
   · cases h
   · rename_i j at_
     obtain ⟨mem, place⟩ := BranchContext.at_some at_
     simp only [BranchContext.decided, Bool.and_eq_true] at h
-    exact ⟨c, bound, safe, j, mem, place, fun v r => JudgedB.answered_iff.mp (Tree.every_mem h.1.1 (reached v r)),
+    exact ⟨c, bound, safe, j, mem, place, fun v r => JudgedW.answered_iff.mp (Tree.every_mem h.1.1 (reached v r)),
       BranchContext.shown_sound reached h.1.2 h.2⟩
 
-theorem violationB {g m scope c k all x e} (bound : BoundB g m scope c) (safe : SafeP g m scope [] [])
-    (starts : c.base.starts.all all.has = true) (body : Clean c.base all all) (h : failsB c k all x e = true) :
-    ViolationB g m scope k e :=
-  violationB_in bound safe (reached_mem starts body) h
+theorem violationW {g m scope c k all x e} (bound : BoundW g m scope c) (safe : SafeP g m scope [] [])
+    (starts : c.base.starts.all all.has = true) (body : Clean c.base all all) (h : failsW c k all x e = true) :
+    ViolationW g m scope k e :=
+  violationW_in bound safe (reached_mem starts body) h
 
 /-- **No certificate proves a property that fails**, whatever the certificate says. -/
-theorem refusesB {g m scope scope' c ks ps bs k e all x} (bound : BoundB g m scope c) (older : SafeB g m scope ks ps bs)
-    (starts : c.base.starts.all all.has = true) (body : Clean c.base all all) (bad : ViolationB g m scope' k e) :
-    provesB c k all x = false :=
-  Bool.eq_false_iff.mpr fun h => exclusiveB (holdsB bound older starts body h) List.mem_cons_self bad
+theorem refusesW {g m scope scope' c ks ps bs k e all x} (bound : BoundW g m scope c) (older : SafeW g m scope ks ps bs)
+    (starts : c.base.starts.all all.has = true) (body : Clean c.base all all) (bad : ViolationW g m scope' k e) :
+    provesW c k all x = false :=
+  Bool.eq_false_iff.mpr fun h => exclusiveW (holdsW bound older starts body h) List.mem_cons_self bad
 
 /-- And none shows a failure of one that holds. -/
-theorem acceptsB {g m scope scope' c ks ps bs k e all x} (bound : BoundB g m scope c) (safe : SafeP g m scope [] [])
-    (starts : c.base.starts.all all.has = true) (body : Clean c.base all all) (good : SafeB g m scope' ks ps bs)
-    (mem : k ∈ bs) : failsB c k all x e = false :=
-  Bool.eq_false_iff.mpr fun h => exclusiveB good mem (violationB bound safe starts body h)
+theorem acceptsW {g m scope scope' c ks ps bs k e all x} (bound : BoundW g m scope c) (safe : SafeP g m scope [] [])
+    (starts : c.base.starts.all all.has = true) (body : Clean c.base all all) (good : SafeW g m scope' ks ps bs)
+    (mem : k ∈ bs) : failsW c k all x e = false :=
+  Bool.eq_false_iff.mpr fun h => exclusiveW good mem (violationW bound safe starts body h)
 
 /-- The property has a predicate without a value at a start of the model. -/
-def faultsB (c : BranchContext) (k : Occurrence) (v : V) : Bool :=
+def faultsW (c : BranchContext) (k : Occurrence) (v : V) : Bool :=
   mem v c.base.starts && match c.at_ k with | some j => !j.answered v | none => false
 
-theorem faultsB_sound {c : BranchContext} {k v} (h : faultsB c k v = true) :
+theorem faultsW_sound {c : BranchContext} {k v} (h : faultsW c k v = true) :
     ∃ j ∈ c.judged, j.at_ = k ∧ ¬ c.Holds j ∧ ∀ e, ¬ c.Fails j e := by
-  simp only [faultsB, Bool.and_eq_true] at h
+  simp only [faultsW, Bool.and_eq_true] at h
   obtain ⟨start, h⟩ := h
   split at h
   · rename_i j e
     obtain ⟨mem, place⟩ := BranchContext.at_some e
     refine ⟨j, mem, place, BranchContext.unanswered (.start (mem_iff.mp start)) fun a => ?_⟩
-    rw [JudgedB.answered_iff.mpr a] at h
+    rw [JudgedW.answered_iff.mpr a] at h
     cases h
   · cases h
 

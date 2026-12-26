@@ -40,6 +40,10 @@ ROWS = {
     "PastStatementV11.Claim": ("past", "p1_past.json", ["whole", "slots", "miss"], ["v11_past/controls.py"],
                                "Every result is finite: a proof lists the states of the model. Only without a fairness, a constraint "
                                "and a symmetry."),
+    "BranchStatementV11.Claim": ("branch", "p1_branch.json", ["whole", "slots"], ["v11_branch/controls.py"],
+                                 "Every result is finite, and so is one that a property fails: it lists the states of the "
+                                 "model. Only without a fairness, a constraint and a symmetry. No operator inside another "
+                                 "one, no bound, no `possibly_fair` and no probability."),
     "FairRefineStatementV11.Claim": ("fairRefine", "p1_fair_refine.json", ["whole", "map", "clause"],
                                      ["v11/controls/fair_refine"], "Binders and views in the fairness of properties are not read."),
     "BehaviorStatementV11.Claim": ("behavior", "p1_behavior.json", ["whole", "map", "lasso", "clause"],

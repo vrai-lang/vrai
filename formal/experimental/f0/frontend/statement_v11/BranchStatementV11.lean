@@ -72,8 +72,8 @@ structure Describes (g : Graph) (m : String) (scope : Scope) (constraints : List
 
 def Verdict (g : Graph) (m : String) (scope : F0.Canonical.Coverage) : Outcome → Prop
   | .older out => PastStatementV11.Verdict g m scope out
-  | .holds ks ps bs => SafeB g m scope ks ps bs
-  | .refuted k e => ViolationB g m scope k e
+  | .holds ks ps bs => SafeW g m scope ks ps bs
+  | .refuted k e => ViolationW g m scope k e
 
 def Claim (g : Graph) (m : String) (scope : Scope) (constraints : List Setting) (steps : Option Listing)
     (requests : List (Occurrence × Standing)) (pending : List Request) (asked : List (Occurrence × AskedT))
@@ -171,8 +171,8 @@ theorem claim_below {g m scope ks ps rs pending asked ts bs out}
   refine ⟨_, ⟨plan, fs, d.below, ?_⟩, fun x hx => ?_⟩
   · cases out with
     | older => exact v
-    | holds => exact safeP_of_safeB v
-    | refuted => exact safeP_of_violationB v
+    | holds => exact safeP_of_safeW v
+    | refuted => exact safeP_of_violationW v
   rw [d.omissions, retained, List.mem_filter] at hx
   rw [scopeOf_omitted, PastStatementV11.retained, List.mem_filter]
   refine ⟨hx.1, ?_⟩
@@ -228,7 +228,7 @@ theorem claim_exclusive {g m scope scope' ks ks' ps ps' rs rs' pending pending' 
     ¬ Claim g m scope' ks' ps' rs' pending' asked' ts' bs' (.refuted k e) := by
   obtain ⟨_, _, _, s⟩ := a
   rintro ⟨_, _, _, v⟩
-  exact exclusiveB s mem v
+  exact exclusiveW s mem v
 
 /-- Nor has the model a failure of a state, a step or a refinement, also if a property is refuted here. -/
 theorem claim_exclusive_states {g m scope scope' ks ks' ps ps' rs rs' pending pending' asked asked' ts ts' bs bs' out o hs ls}
@@ -238,10 +238,10 @@ theorem claim_exclusive_states {g m scope scope' ks ks' ps ps' rs rs' pending pe
   exact PastStatementV11.claim_exclusive_states (safe ▸ below) (claim_older.mp b).1
 
 theorem judged_branched {g m scope ks ps rs pending asked ts bs out plan fs c j}
-    (d : Describes g m scope ks ps rs pending asked ts bs out plan fs) (read : readB g m = .ok c) (hj : j ∈ c.judged) :
+    (d : Describes g m scope ks ps rs pending asked ts bs out plan fs) (read : readW g m = .ok c) (hj : j ∈ c.judged) :
     j.at_ ∈ bs := by
   obtain ⟨js, all, rfl⟩ := d.branched
-  cases all.symm.trans (readB_parts read).2
+  cases all.symm.trans (readW_parts read).2
   exact List.mem_map.mpr ⟨j, hj, rfl⟩
 
 /-- A claim that a property fails names one that is judged here. -/
