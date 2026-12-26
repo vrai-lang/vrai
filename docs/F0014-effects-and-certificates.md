@@ -67,8 +67,13 @@ and does not infer effects from the shape of a plain field.
 The experimental f0 reader can substitute an explicitly bound local implementation of a
 plain trait with actions. It checks direct borrows of a field before it moves, reserves
 `spec fn` reads for observers and keeps the implementation's fields opaque. Plain traits
-contribute no F0014 operations. The reader still requires each moved instance back in
-its original field and refuses unpinned expansion and borrowed actions.
+contribute no F0014 operations. A wrapper may hold a concrete implementation of the
+same plain trait. The reader requires each moved instance back in its original field
+and refuses unpinned expansion.
+
+For both effects and plain traits, a declared `&self` read borrows the current instance.
+After a move, that is the returned local. A read action retains all of its choices.
+After an effect operation, the compiled commit check still requires that it make progress.
 
 The same name cannot bind both kinds in one scope, including through imports. Distinct
 qualified names may coexist. Laws belong to pure `trait` declarations.

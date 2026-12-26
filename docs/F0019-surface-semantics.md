@@ -589,6 +589,10 @@ The experimental f0 elaborator accepts a source variant named `Err` on the same
 terms as `Ok`. With either name in use, it refuses the built-in `Result` type.
 Spock can also resolve mixed uses by their expected types.
 
+For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
+Each choice binds its result once, then the ordinary `let` pattern takes it apart.
+A wildcard discards the result and keeps the action.
+
 ## TT+
 
 ### Constants

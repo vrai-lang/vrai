@@ -74,6 +74,16 @@ read moves the field, and neither gives access to its internals. The binding tab
 trait with an empty list of F0014 operations. The implementation must keep specification
 methods out of the call graph of every ordinary method and action.
 
+For both effects and plain traits, the reader also accepts a declared `action` with
+`&self` in a `let`. A borrow may use the current local after a move. It cannot use the
+old receiver. A borrowed action contributes no operation mark. After an effect operation,
+`committed` still checks that a read cannot disable the step.
+
+A plain implementation can hold a concrete field of another implementation when each
+implements just the same plain trait. The elaborator leaves the wrapper's source intact.
+It binds the result of an inner action once per choice, then matches the irrefutable
+pattern against that result.
+
 In a `let` pattern, an unqualified name binds even if it starts with an underscore or names
 a constructor. This applies to both parts of an operation result. Match arms keep their own
 constructor rules.
@@ -124,7 +134,7 @@ of the Rust corpus.
 - Effects in more than one file, imports, a model with a base, `refines`, and a handler that serves two effects.
 - An observer that compares whole handlers, reads a handler through a keyed slot, calls `enabled` or takes the state
   as a parameter.
-- A handler with actions or functions beside its operations, in the `impl` of the effect.
+- A handler with undeclared helpers in the `impl` of an effect.
 - A choice with a binder after an operation, also from a type that has values. `any { a, b }` is accepted.
 - `let s = self.step();` in the client, and steps that write every field without `..self`.
 

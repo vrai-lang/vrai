@@ -54,9 +54,6 @@ STRICTER = {
     "ok_c_any_literal": "step: a choice after an operation",
     "ok_c_any_type": "step: a choice after an operation",
     "ok_c_one_of_literal": "step: a choice after an operation",
-    "ok_r_read_action": "effect operation pending is no action",
-    "ok_r_read_fn": "effect operation pending is no action",
-    "ok_r_spec_invariant": "effect operation pending is no action",
     "ok_t_action_pair": "step: a value reads a handler, a state or an action",
     "ok_t_const_set_iface": "C names a handler, an effect or the state",
     "ok_t_fn_param_iface": "g names a handler, an effect or the state",
@@ -100,11 +97,60 @@ PLAIN_CLOCK = [
      "    spec fn reading(&self) -> Int { self.t }"),
 ]
 NOW = "let (c, t) = self.clock.now();"
+PEEK = [
+    ("effect Clock {", "effect Clock {\n    action peek(&self) -> Int;"),
+    ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action peek(&self) -> Int { any { self.t, self.t + 3 } }"),
+]
+WRAPPED_CLOCK = [
+    ("effect Clock {", "trait Clock {\n    action peek(&self) -> Int;"),
+    ("impl Clock for Wrap {", "impl Clock for Wrap {\n    action peek(&self) -> Int { self.t }"),
+    ("struct State {", """struct Outer { inner: Wrap }
+impl Clock for Outer {
+    action new() -> Self { let inner = Wrap::new(); Outer { inner } }
+    action peek(&self) -> Int { self.inner.peek() }
+    action tick(self) -> Self { let inner = self.inner.tick(); Outer { inner } }
+    action now(self) -> (Self, Int) {
+        let (inner, t) = self.inner.now();
+        (Outer { inner }, t)
+    }
+}
+
+struct State {"""),
+    ("model slot {\n    type Net = Slot;\n    type Clock = Wrap;",
+     "model slot {\n    type Net = Slot;\n    type Clock = Outer;"),
+]
 
 
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    ("borrowed action on a wrapper", "post", "slot", [
+        *WRAPPED_CLOCK, (NOW, f"let k = self.clock.peek(); {NOW}")], "safe 32", None),
+    ("borrowed action and the pair returned by a wrapper disagree", "post", "slot", [
+        *WRAPPED_CLOCK, (NOW, f"let k = self.clock.peek(); {NOW}"),
+        ("(Outer { inner }, t)", "(Outer { inner }, t + 1)"),
+        ("sent: self.sent + 1, net: n, clock: d",
+         "sent: if t == k { self.sent + 1 } else { 3 }, net: n, clock: d")],
+     'violation ["false",1]', None),
+    ("borrowed action explores the second result", "post", "slot", [
+        *PEEK, (NOW, f"let k = self.clock.peek(); {NOW}"),
+        ("sent: self.sent + 1, net: n, clock: d", "sent: k, net: n, clock: d")],
+     'violation ["false",1]', None),
+    ("borrowed total action after an effect operation", "post", "slot", [
+        *PEEK, (NOW, f"{NOW} let k = c.peek();")],
+     "safe 32", None),
+    ("borrowed partial action after an effect operation", "post", "slot", [
+        *PEEK, ("any { self.t, self.t + 3 }", "require self.t < 2; self.t"),
+        (NOW, f"{NOW} let k = c.peek();")],
+     "uncommitted", None),
+    ("borrowed action on a moved field", "post", "slot", [
+        *PEEK, (NOW, f"{NOW} let k = self.clock.peek();")],
+     "refused stamp: the instance of clock is used twice", None),
+    ("borrowed function on the returned instance", "post", "slot", [
+        ("effect Clock {", "effect Clock {\n    fn time(&self) -> Int;"),
+        ("impl Clock for Wrap {", "impl Clock for Wrap {\n    fn time(&self) -> Int { self.t }"),
+        ("let (n, r) = self.net.send(t % 2);", "let (n, r) = self.net.send(c.time() % 2);")],
+     "safe 32", None),
     ("trait read before a move", "post", "slot", [
         *PLAIN_CLOCK, (NOW, f"let ready = self.clock.ready(); require ready; {NOW}")], "safe 32", None),
     ("trait read in a guard", "post", "slot", [
@@ -119,7 +165,8 @@ SOURCES = [
     ("trait instance field", "post", "slot", [
         *PLAIN_CLOCK, ("self.sent <= 2", "self.clock.t < 3")], f"refused few {READS}", None),
     ("trait read after move", "post", "slot", [
-        *PLAIN_CLOCK, (NOW, f"{NOW} let ready = self.clock.ready();")], f"refused stamp: a value {READS}", None),
+        *PLAIN_CLOCK, (NOW, f"{NOW} let ready = self.clock.ready();")],
+     "refused stamp: the instance of clock is used twice", None),
     ("a handler returns its own Err", "post", "slot_loses", [
         ("type Sent = | Delivered | Full;", "type Sent = | Delivered | Err;"),
         ("(self, Sent::Full)", "(self, Sent::Err)"),

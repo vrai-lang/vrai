@@ -1468,8 +1468,17 @@ def Rec.actionBlock (r : Rec) (env : Env) (state : Ty) : Locals → List Stmt �
     if let some (a, t) ← r.action? env ls e then
       if let some u := ann then
         unless sameTy depth t u do no "action type" s
-      let .mk (.path ⟨[x], _⟩) _ := p | no "an action result binds a name" s
-      return .bind a (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
+      match p with
+      | .mk (.path ⟨[x], _⟩) _ =>
+        return .bind a (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
+      | .mk .wild _ =>
+        return .bind a (← r.actionBlock env state (("", t) :: ls) rest tail)
+      | _ =>
+        -- As in lower_step_stmt, keep the whole result in a fresh slot. Each
+        -- choice binds its own fields, and the action runs only once.
+        let (q, bs) ← letPattern env t p s
+        let body ← r.actionBlock env state (bindAll bs (("", t) :: ls)) rest tail
+        return .bind a (.match_ false (.var 0) [(q, none, body)])
     let (c, t) ← match ann with
       | some t => do pure (← r.check ls t e, t)
       | none => r.inf ls none e
