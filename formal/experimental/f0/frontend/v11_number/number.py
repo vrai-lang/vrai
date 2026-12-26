@@ -128,11 +128,13 @@ class Lab:
             print(f"compiled {module} {run.cpu:.1f} CPU s {run.peak:.0f} MB", flush=True)
         (self.out / "write.lean").write_text("import NumberHint\ndef main := F0.V11.Number.Make.main\n")
 
-    def attempt(self, name: str, request: Request) -> Result:
+    def attempt(self, name: str, request: Request, *, graph: bytes | None = None, binding: str = "") -> Result:
         """Look for a certificate, have the kernel check it, and audit what it proves."""
         work = self.out / name
         work.mkdir()
-        (work / "graph.json").write_bytes(subprocess.check_output([self.dump, request.source], cwd=ROOT, timeout=60))
+        if graph is None:
+            graph = subprocess.check_output([self.dump, request.source], cwd=ROOT, timeout=60)
+        (work / "graph.json").write_bytes(graph)
         wrote = self.process(["-s65536", "--run", self.out / "write.lean", "graph.json", request.model, request.constant,
                               str(request.lo), str(request.hi), "cert.json", *required(work, request.model)], work, work / "write.log")
         if wrote.code:
@@ -147,7 +149,8 @@ class Lab:
             counted, spent = False, proof.cpu
             proof = self.compile("Proof", proof_of(request, cert["outcome"]), work, work / "Proof.olean")
         need(proof.code == 0, f"{request}: the kernel refuses the certificate\n{proof.log[:4000]}")
-        audit = self.compile("Audit", counted_audit(request, cert, proof.log) if counted else audit_of(request, cert), work)
+        statement = counted_audit(request, cert, proof.log) if counted else audit_of(request, cert)
+        audit = self.compile("Audit", statement + binding, work)
         found = re.search(r"'result' depends on axioms: \[(.*?)\]", audit.log, re.S)
         need(audit.code == 0 and found is not None and set(re.split(r",\s*", found[1])) <= AXIOMS, f"{request}: audit\n{audit.log[:4000]}")
         runs = (wrote, proof, audit)

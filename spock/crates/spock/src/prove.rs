@@ -1,5 +1,7 @@
 //! `spock prove`: the shared suite, answered by induction proofs (RFD0009, RFD0021).
 
+pub(crate) mod scope;
+
 use std::{process::ExitCode, time::Duration};
 
 use spock_smt::Solver;
@@ -41,6 +43,14 @@ pub struct ProveArgs {
     suite: SuiteArgs,
     #[command(flatten)]
     cloud: crate::cloud_cmd::CloudTargetArgs,
+    /// Experimental. Select local Lean kernel checking or SMT induction.
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, value_enum)]
+    backend: Option<crate::source_certificate::prove::Backend>,
+    /// Experimental. Open a binding for all admitted values or an inclusive range (defaults to kernel).
+    #[cfg(feature = "experimental-source-certificate")]
+    #[arg(long, value_name = "NAME[=DOMAIN]")]
+    vary: Vec<crate::source_certificate::prove::Variation>,
     /// SMT solver to use (`z3` or `cvc5`).
     #[arg(long, value_enum, default_value_t = SolverArg::Z3)]
     solver: SolverArg,
@@ -68,6 +78,17 @@ pub struct ProveArgs {
 }
 
 pub fn run(args: ProveArgs) -> ExitCode {
+    #[cfg(feature = "experimental-source-certificate")]
+    if !args.vary.is_empty()
+        || matches!(args.backend, Some(crate::source_certificate::prove::Backend::Kernel))
+    {
+        return crate::source_certificate::prove::run(
+            args.suite,
+            args.cloud,
+            args.backend,
+            args.vary,
+        );
+    }
     match args.suite.resolve_target(args.cloud) {
         Ok(crate::cloud_cmd::Target::Cloud(cfg)) => {
             return crate::cloud_cmd::execute_prove(

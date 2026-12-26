@@ -96,7 +96,7 @@ impl Reporter {
                 }
                 for (case, run) in cases.iter().zip(runs) {
                     if !run.actual.assess().passed(self.presentation.grading) {
-                        write_case(&mut out, case, run, self.presentation.grading, true)?;
+                        write_case(&mut out, case, run, self.presentation, true)?;
                     }
                 }
                 if runs.iter().any(vacuity_disabled) {
@@ -122,7 +122,7 @@ impl Reporter {
         }
         let result = match self.presentation.output {
             Output::Full => {
-                write_case(&mut io::stdout().lock(), case, run, self.presentation.grading, false)
+                write_case(&mut io::stdout().lock(), case, run, self.presentation, false)
             }
             Output::Quiet => {
                 state.marks += 1;
@@ -213,9 +213,10 @@ fn write_case(
     out: &mut impl Write,
     case: &Case,
     run: &CaseRun,
-    grading: Grading,
+    presentation: Presentation,
     source_detail: bool,
 ) -> io::Result<()> {
+    let grading = presentation.grading;
     let assessment = run.actual.assess();
     let passed = assessment.passed(grading);
     let actual = run.actual.describe();
@@ -224,6 +225,11 @@ fn write_case(
         write!(out, "{}", not.problem.detail)?;
     }
     write!(out, "{}", actual_text(case, run))?;
+    if presentation.proof
+        && let Some(proof) = proof_scope(case, run)
+    {
+        write!(out, "{}", crate::prove::scope::summary(&proof))?;
+    }
     if !source_detail && vacuity_disabled(run) {
         writeln!(out, "note: nonvacuity not checked")?;
     }
@@ -268,6 +274,21 @@ fn sources<'a>(case: &'a Case, program: &'a spock_ir::Program) -> Sources<'a> {
         files: &spock_report::Disk,
         color: crate::in_color(&io::stdout()),
     }
+}
+
+fn proof_scope(case: &Case, run: &CaseRun) -> Option<json::ProofScope> {
+    let Actual::Answered {
+        program, answer: Answer::Proved { unchecked, checked_vacuity, .. }, ..
+    } = &run.actual
+    else {
+        return None;
+    };
+    let mut proof =
+        crate::prove::scope::describe(program, case.parsed.as_deref()?, &case.source, unchecked);
+    if !checked_vacuity {
+        proof.omissions.push("nonvacuity".into());
+    }
+    Some(proof)
 }
 
 fn actual_text(case: &Case, run: &CaseRun) -> String {
@@ -332,6 +353,9 @@ fn actual_json(case: &Case, run: &CaseRun, presentation: Presentation) -> String
     let mut assessment = run.actual.assess().json(presentation.grading);
     if vacuity_disabled(run) {
         assessment.nonvacuity_checked = Some(false);
+    }
+    if presentation.proof {
+        assessment.proof = proof_scope(case, run);
     }
     let assessment = Some(&assessment);
     match &run.actual {
