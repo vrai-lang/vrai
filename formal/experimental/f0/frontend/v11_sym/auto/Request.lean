@@ -181,7 +181,11 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
   let init := match setting (entriesOf model) "init" with
     | some (e, _) => Probe.names e
     | none => []
-  let inductive_ := match setting (entriesOf model) "inductive" with
+  -- The safety view leaves this setting out. Its entries can suggest predicates, never assumptions.
+  let inductive_ := match setting (plan.view.metadata.excluded.map (·.1)) "inductive" with
+    | some (e, _) => Probe.names e
+    | none => []
+  let limits := match setting (entriesOf model) "constraints" with
     | some (e, _) => Probe.names e
     | none => []
   -- A claim that leaves a request open says what it asks for, as `coverageOf` does.
@@ -189,7 +193,7 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
   let pending := plan.pending.map fun r => Json.arr #[.num r.position, text r.request.spec, text r.request.map]
   pure (.mkObj [("omitted", places (SourceDraft.omitted plan)), ("pending", .arr pending.toArray), ("constraints", places (filters.map (·.setting))),
     ("steps", steps), ("steps_refused", .str why), ("maps", maps), ("ranks", .arr ranks.toArray), ("owner", owner),
-    ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_),
+    ("predicates", toJson (predicates env owner)), ("inductive", toJson inductive_), ("limits", toJson limits),
     ("init", toJson init), ("listed", .num s.listed), ("wide", .bool s.wide), ("range", .num s.range), ("keyed", .bool s.keyed), ("unbounded", .bool s.unbounded),
     ("sequences", .bool s.sequences), ("integers", .bool s.integers)])
 
