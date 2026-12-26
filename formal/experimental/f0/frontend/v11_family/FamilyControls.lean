@@ -110,26 +110,10 @@ private partial def elementsOf (xs : Expr) : MetaM (List Expr) := do
   unless xs.isAppOfArity ``List.cons 3 do throwError "symbolic container spine"
   return xs.appFn!.appArg! :: (← elementsOf xs.appArg!)
 
-/-- Range checking erases even the finite controls used in guards. Keep a
-Boolean or nullary constructor only when it reduces to a literal. In particular,
-a choice over the open domain stays a projection, never a sampled tag. -/
-private def erasedField (v x : Expr) : MetaM Expr := do
-  let v ← head v
-  if v.isAppOfArity ``V.bool 1 then
-    let b ← head v.appArg!
-    if b.isConstOf ``Bool.true then return toExpr (V.bool true)
-    if b.isConstOf ``Bool.false then return toExpr (V.bool false)
-  if v.isAppOfArity ``V.con 2 then
-    if (← head v.appArg!).isAppOf ``List.nil then
-      if let some tag := (← head v.appFn!.appArg!).rawNatLit? then
-        return toExpr (V.con tag [])
-  return x
-
 /-- Read a single control case from a returned value, including controls
 inside map entries and sequence elements. -/
 private def caseOf (defs : Defs) : Nat → Ty → Expr → Expr → MetaM Expr
   | 0, _, _, _ => throwError "the control type is recursive or too deep"
-  | _ + 1, .never, v, x => erasedField v x
   | _ + 1, .range lo hi, v, _ => do
     let v ← head v
     unless v.isAppOfArity ``V.int 1 do throwError "expected a ranged integer"
@@ -147,6 +131,19 @@ private def caseOf (defs : Defs) : Nat → Ty → Expr → Expr → MetaM Expr
       let args ← (ts.zip vs).zipIdx.mapM fun ((field, value), i) =>
         caseOf defs n field value (mkApp2 (mkConst ``payload) (mkRawNatLit i) x)
       mkListLit (mkConst ``V) args
+    -- Range checking erases fields that guards and pattern matches still
+    -- inspect. Keep concrete flags and constructor shapes. Rebuild payloads
+    -- independently so an open-domain choice never becomes a sampled tag.
+    if let .never := t then
+      if v.isAppOfArity ``V.bool 1 then
+        let b ← head v.appArg!
+        if b.isConstOf ``Bool.true then return toExpr (V.bool true)
+        if b.isConstOf ``Bool.false then return toExpr (V.bool false)
+      if v.isAppOfArity ``V.con 2 then
+        if let some tag := (← head v.appFn!.appArg!).rawNatLit? then
+          let vs ← elementsOf v.appArg!
+          return mkApp2 (mkConst ``V.con) (mkRawNatLit tag) (← fields (List.replicate vs.length .never) vs)
+      return x
     if v.isAppOfArity ``V.list 1 then
       let elem ← match t with
         | .set a | .seq a => pure a
