@@ -1,0 +1,270 @@
+"""Prove models safe for every number of elements of one type, and check that changed models are refused.
+
+    python3 -B run.py BUILD OUT LEAN DUMP [FILE::MODEL TYPE=1..]
+
+BUILD holds the library that `just build` makes, and OUT must not exist yet. A request names a source, a model, the type that varies
+and the numbers of its elements. These are all numbers from 1 up, and no other domain is accepted: an upper bound would be another
+claim. Nothing else about a model is given to Lean, and the source is not changed. A request ends as `safe`, with the method and its
+bound, or as `open`, with the reason.
+
+Without a request, every row of targets.tsv runs, and then the controls. Its other columns say what must come out: `safe`, or `read`
+if only the reader's part is proved, and whether the claim covers deadlock. The source is the pinned one of the census. If it has
+a `base`, then an author wrote more invariants into a copy of that pinned source, and such a proof is no automatic one.
+
+OUT/cost.tsv has the CPU seconds and the peak memory of each Lean process. A target over LIMIT fails.
+"""
+import csv
+import hashlib
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FRONTEND, ROOT = HERE.parent, HERE.parents[4]
+MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyBridge FamilyRead FamilyShape FamilyExpr "
+           "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak").split()
+AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
+READ, SAFE = "varies described reads today claimed".split(), "safe every source".split()
+# The heartbeat limit is Lean's default.
+HEADER = "import FamilyProve\nimport FamilyBreak\nset_option maxRecDepth 65536\nopen F0.V11 F0.V11.Family\n"
+LIMIT = (600, 8000)  # CPU seconds and MB for a target
+COMMIT = ("spock/specs/tcommit.spock", "three_rms", "RM")
+GUARD = " && self.can_commit()"
+VOTES = " && all rm: RM { rm in self.tm_prepared }"
+
+
+def need(ok: bool, what: str) -> None:
+    if not ok:
+        raise SystemExit(what)
+
+
+@dataclass(frozen=True)
+class Request:
+    source: Path  # from the root of the repository, or absolute
+    model: str
+    kind: str
+
+    @classmethod
+    def read(cls, target: str, domain: str) -> "Request":
+        source, _, model = target.rpartition("::")
+        found = re.fullmatch(r"(\w+)=(\d+)\.\.(\d*)", domain)
+        need(bool(source and re.fullmatch(r"\w+", model)) and found is not None, "a request is FILE::MODEL TYPE=1..")
+        need(not found[3], f"{domain}: a proof for every size has no upper bound")
+        need(int(found[2]) == 1, f"{domain}: only the numbers from 1 up are covered")
+        return cls(Path(source), model, found[1])
+
+
+@dataclass
+class Ran:
+    code: int
+    log: str
+    cpu: float
+    peak: float  # MB
+
+
+class Family:
+    def __init__(self, build: Path, out: Path, lean: Path, dump: Path) -> None:
+        self.build, self.out, self.lean, self.dump = build, out, lean, dump
+        out.mkdir(parents=True)
+        self.lib = out / "lib"
+        self.lib.mkdir()
+
+    def compile(self, name: str, text: str, olean: bool = False) -> Ran:
+        """One Lean process, with what it cost."""
+        (self.out / f"{name}.lean").write_text(text)
+        env = dict(os.environ, LEAN_PATH=f"{self.build / 'lib'}:{self.lib}")
+        extra = ["-o", self.lib / f"{name}.olean"] if olean else []
+        path = self.out / f"{name}.log"
+        with path.open("wb") as log:
+            run = subprocess.Popen([self.lean, "-j2", "-s65536", f"-M{LIMIT[1]}", "-DwarningAsError=true", *extra, f"{name}.lean"],
+                                   cwd=self.out, env=env, stdout=log, stderr=subprocess.STDOUT)
+            _, status, used = os.wait4(run.pid, 0)
+        run.returncode = os.waitstatus_to_exitcode(status)
+        peak = used.ru_maxrss / (1 << 20 if sys.platform == "darwin" else 1 << 10)
+        ran = Ran(run.returncode, path.read_text(), used.ru_utime + used.ru_stime, peak)
+        with (self.out / "cost.tsv").open("a") as f:
+            f.write(f"{name}\t{ran.code}\t{ran.cpu:.1f}\t{ran.peak:.0f}\n")
+        return ran
+
+    def graph(self, name: str, source: Path) -> Path:
+        path = self.out / f"{name}.json"
+        path.write_bytes(subprocess.check_output([self.dump, source], cwd=ROOT, timeout=60))
+        return path
+
+    def read(self, name: str, model: str, kind: str) -> str:
+        return f'family_read {name} "{name}.json" "{model}" "{kind}"\n'
+
+    def safe(self, name: str, model: str, kind: str) -> str:
+        return self.read(name, model, kind) + f'family_safe {name} "{name}.json" "{model}" "{kind}"\n'
+
+    def refused(self, name: str, text: str, why: str) -> None:
+        ran = self.compile(name, HEADER + text)
+        errors = re.findall(r"error[^:]*: (.*)", ran.log)
+        need(ran.code == 1 and len(errors) == 1 and why in ran.log, f"{name}: expected one error with {why!r}, got\n{ran.log[:2000]}")
+        print(f"refused  {name}: {why}", flush=True)
+
+    def proved(self, name: str, text: str, roots: list[str]) -> Ran:
+        """Compile, and allow only Lean's three axioms under these theorems."""
+        ran = self.compile(name, self.whole(text, roots))
+        need(ran.code == 0, f"{name}\n{ran.log[:4000]}")
+        return self.audited(name, ran, roots)
+
+    def whole(self, text: str, roots: list[str]) -> str:
+        return HEADER + text + "".join(f"#print axioms {r}\n" for r in roots)
+
+    def audited(self, name: str, ran: Ran, roots: list[str]) -> Ran:
+        found = re.findall(r"depends on axioms: \[(.*?)\]", ran.log, re.S)
+        need(len(found) == len(roots) and all(set(re.split(r",\s*", f)) <= AXIOMS for f in found), f"{name}: axioms\n{ran.log}")
+        return ran
+
+
+def stated(name: str, model: str, kind: str, deadlock: str = "false") -> str:
+    """The claims, written here and not by the command. `deadlock` says whether they cover it."""
+    rest = f'.Full [] (SourceStatementV11.pendingOf {name}.graph "{model}")'
+    return (f'example : FamilyStatementV11.FamilyClaim {name}.graph "{model}" "{kind}" {rest} {deadlock} := {name}.every\n'
+            f'example : SourceStatementV11.Claim {name}.graph "{model}" {rest} .safe := {name}.source\n')
+
+
+def method(ran: Ran) -> str:
+    """The method that Lean reports for the one proof in this file, with its bound."""
+    found = re.findall(r"cutoff-enumeration \(bound=\d+\)", ran.log)
+    need(len(found) == 1, f"no method\n{ran.log[:2000]}")
+    return found[0]
+
+
+def strengthened(base: str, text: str) -> bool:
+    """Is TEXT the source BASE with more invariants listed, more lines, and nothing taken out?"""
+    listed = re.compile(r"(\s*invariants = \[)(.*)\];")
+    lines = iter(text.splitlines())
+    for line in base.splitlines():
+        named = listed.fullmatch(line)
+        if not any(line == other or named and (found := listed.fullmatch(other)) and found[2].startswith(f"{named[2]}, ")
+                   for other in lines):
+            return False
+    return True
+
+
+def asked(family: Family, request: Request) -> None:
+    """Answer one request."""
+    name, model, kind = "request", request.model, request.kind
+    path = family.graph(name, request.source)
+    need(path.stat().st_size > 0, f"{request.source}: no graph")
+    roots = [f"{name}.{p}" for p in READ + SAFE]
+    label = f"{request.source}::{model} {kind}=1.."
+
+    def done(ran: Ran) -> Ran:
+        why = re.search(r"error[^:]*: (.*)", ran.log)
+        need(ran.code == 0, f"open     {label}: {why[1] if why else ran.log[:2000]}")
+        return ran
+
+    ran = done(family.compile("Read", HEADER + family.read(name, model, kind) + f"#check @{name}.claimed\n"))
+    deadlock = re.search(r"(true|false)\s*$", ran.log)
+    need(deadlock is not None, f"{label}: another claim\n{ran.log}")
+    text = family.safe(name, model, kind) + stated(name, model, kind, deadlock[1])
+    ran = family.audited("Request", done(family.compile("Request", family.whole(text, roots))), roots)
+    need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"open     {label}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
+    covers = "deadlock included" if deadlock[1] == "true" else "deadlock is not checked"
+    print(f"safe     {label}, {method(ran)}, {covers}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
+
+
+def main() -> None:
+    need(len(sys.argv) in (5, 7), __doc__ or "")
+    build, out, lean, dump = (Path(p).resolve() for p in sys.argv[1:5])
+    request = Request.read(*sys.argv[5:]) if len(sys.argv) == 7 else None
+    family = Family(build, out, lean, dump)
+    for module in MODULES:
+        ran = family.compile(module, (HERE / f"{module}.lean").read_text(), olean=True)
+        need(ran.code == 0 and not ran.log.strip(), f"{module}\n{ran.log[:4000]}")
+        print(f"compiled {module} {ran.cpu:.1f} CPU s", flush=True)
+
+    if request:
+        return asked(family, request)
+
+    pinned = {r["entry"]: r for r in csv.DictReader((FRONTEND.parent / "census/files.tsv").open(), delimiter="\t")}
+    for row in csv.DictReader((HERE / "targets.tsv").open(), delimiter="\t"):
+        entry, proof, base = row["entry"], row["proof"], row["base"]
+        request = Request.read(f"{entry}::{row['model']}", row["domain"])
+        model, kind = request.model, request.kind
+        need(proof in ("safe", "read") and row["deadlock"] in ("true", "false"), f"{entry}: {row}")
+        name, origin = Path(entry).stem, entry if base == "-" else base
+        path = family.graph(name, Path(entry))  # the graph holds the path as given
+        need(hashlib.sha256((ROOT / origin).read_bytes()).hexdigest() == pinned[origin]["source_sha256"], f"{origin}: source drift")
+        if base == "-":
+            need(hashlib.sha256(path.read_bytes().rstrip(b"\n")).hexdigest() == pinned[entry]["graph_sha256"], f"{entry}: graph drift")
+        else:
+            need(strengthened((ROOT / base).read_text(), (ROOT / entry).read_text()), f"{entry} is not {base} with more invariants")
+        if proof == "safe":
+            text, parts = family.safe(name, model, kind) + stated(name, model, kind, row["deadlock"]), READ + SAFE
+        else:
+            text, parts = family.read(name, model, kind), READ
+        ran = family.proved(f"Target_{name}", text, [f"{name}.{p}" for p in parts])
+        need(ran.cpu <= LIMIT[0] and ran.peak <= LIMIT[1], f"{name}: {ran.cpu:.0f} CPU s, {ran.peak:.0f} MB")
+        by = "" if base == "-" else ", with the author's invariants"
+        by += f", {method(ran)}" if proof == "safe" else ""
+        print(f"{proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
+
+    for domain in ("RM=1..4096", "RM=0..", "RM=3..", "RM"):
+        try:
+            Request.read(f"{COMMIT[0]}::{COMMIT[1]}", domain)
+        except SystemExit as why:
+            print(f"refused  the domain {domain}: {why}", flush=True)
+        else:
+            raise SystemExit(f"the domain {domain} was accepted")
+    # Without the guard, two atoms are enough to break the invariant. The trace is replayed on the three of the source.
+    entry, model, kind = COMMIT
+    text = (ROOT / entry).read_text()
+    need(text.count(GUARD) == 1, "the guard of commit has moved")
+    (out / "broken.spock").write_text(text.replace(GUARD, ""))
+    family.graph("broken", out / "broken.spock")
+    family.refused("Broken", family.safe("broken", model, kind), "the invariants are not preserved by a step that involves 2 atoms")
+    breaks = family.read("broken", model, kind) + f'family_breaks broken "broken.json" "{model}"\n'
+    ran = family.proved("BrokenTrace", breaks + "#check @broken.broken\n", ["broken.broken"])
+    need("Outcome.violation" in ran.log and "Failure.predicateFalse 0" in ran.log, f"broken: another outcome\n{ran.log[:2000]}")
+    print("replayed a trace of broken.spock that ends where the invariant is false", flush=True)
+    # The bridge of one source is none of the other.
+    whole = family.read("tcommit", model, kind) + family.read("broken", model, kind)
+    # Lean compares the two programs as they stand. With `ReadsAs` open it would run both readers.
+    family.refused("Swapped", whole + "attribute [local irreducible] ReadsAs in\n"
+                   f'example : ReadsAs broken.graph "{model}" "{kind}" tcommit.program tcommit.constraints '
+                   "tcommit.start := broken.reads\n", "Type mismatch")
+    family.refused("Fixed", family.read("tcommit", model, "RMState"), "does not give RMState its atoms once")
+    for name in ("plain", "named", "inner", "late", "some", "stuck"):
+        family.graph(name, HERE / f"controls/{name}.spock")
+    family.proved("Plain", family.safe("plain", "three", kind) + stated("plain", "three", kind), ["plain.every", "plain.source"])
+    print("safe     controls/plain.spock", flush=True)
+    family.refused("Named", family.read("named", "three", kind), "unknown name r1")
+    family.refused("Inner", family.read("inner", "three", kind), "(kernel) application type mismatch")
+    family.refused("Late", family.safe("late", "three", kind), "the invariants are not preserved by a step that involves 3 atoms")
+    family.refused("Some", family.safe("some", "three", kind), "no fixed number of atoms decides a step")
+    family.refused("Stuck", family.safe("stuck", "three", kind), "the invariants allow a state without a step, seen on 1 atom")
+    ran = family.proved("StuckTrace", family.read("stuck", "three", kind) + 'family_breaks stuck "stuck.json" "three"\n'
+                        "#check @stuck.broken\n", ["stuck.broken"])
+    need("Failure.deadlock" in ran.log, f"stuck: another outcome\n{ran.log[:2000]}")
+    # As published, the invariant of two_phase is true but not inductive. With the author's invariants, a commit without all votes fails.
+    family.refused("Published", family.safe("two_phase", model, kind), "the invariants allow a state without a step, seen on 1 atom")
+    text = (HERE / "models/two_phase_inductive.spock").read_text()
+    need(text.count(VOTES) == 1, "the guard of tm_commit has moved")
+    (out / "unvoted.spock").write_text(text.replace(VOTES, ""))
+    family.graph("unvoted", out / "unvoted.spock")
+    family.refused("Unvoted", family.safe("unvoted", model, kind), "the invariants are not preserved by a step that involves 1 atom")
+    # The reader has no limit on the number of atoms. This runs it past the 4,096 that it once had.
+    ran = family.compile("Many", HEADER + f'''open Lean in
+run_meta do
+  let .ok g := Json.parse (← IO.FS.readFile "tcommit.json") >>= Surface.decodeGraph | throwError "graph"
+  let many := (List.range 4097).map fun i => (⟨s!"atom{{i}}", default⟩ : Surface.Ident)
+  match prepare (FamilyStatementV11.withAtoms g "{model}" "{kind}" many) "{model}" with
+  | .ok (plan, fs) => match loadWith plan "{model}" (fs.map fun f => (f.kind, f.name)) with
+    | .ok _ => pure ()
+    | .gap (.frame w) => throwError w
+    | _ => throwError "another gap"
+  | .error e => throwError e
+''')
+    need(ran.code == 0, f"many\n{ran.log[:2000]}")
+    print("observed the reader takes 4,097 atoms", flush=True)
+
+
+if __name__ == "__main__":
+    main()

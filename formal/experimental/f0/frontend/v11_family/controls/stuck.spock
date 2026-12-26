@@ -1,0 +1,30 @@
+// Every step switches one atom on, so there is none when all are on. The invariant holds, and deadlock is checked.
+type RM;
+
+struct State {
+    on: Map<RM, Bool>,
+}
+
+impl State {
+    action init() -> State {
+        State { on: { rm -> false for rm: RM } }
+    }
+
+    action next(self) -> State {
+        any rm: RM {
+            require !self.on[rm];
+            Self { ..self, on: self.on.update(rm, true) }
+        }
+    }
+
+    fn known(self) -> Bool {
+        all rm: RM { self.on[rm] || !self.on[rm] }
+    }
+}
+
+model three {
+    type RM = {r1, r2, r3};
+    init = State::init;
+    next = State::next;
+    invariants = [State::known];
+}

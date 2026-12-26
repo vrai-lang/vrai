@@ -114,6 +114,23 @@ def row(name: str, obligations: object, parts: object) -> dict[str, object]:
             "controls": controls, "limits": limits}
 
 
+def omission() -> dict[str, object]:
+    """The claim around a statement's claim for a source whose test expectation is dropped unjudged. It is no statement
+    of the dispatch, so the gate's facts say nothing of it."""
+    listed, manifest = json.loads((STATEMENTS / "p1_omission.json").read_text()), STATEMENTS / "p1_omission.json"
+    if listed["statement"] != "OmissionStatementV11" or listed["status"] != "unsigned, inactive":
+        raise SystemExit("p1_omission.json is not the list of OmissionStatementV11")
+    files = {path: entry["sha256"] for path, entry in listed["inputs"].items()}
+    if drift := sorted(path for path, want in files.items() if digest(ROOT / path) != want):
+        raise SystemExit(f"p1_omission.json is stale: {drift}")
+    named = {Path(path).stem if "/Surface/Surface/" not in path else f"Surface/{Path(path).stem}": sha
+             for path, sha in files.items() if listed["inputs"][path]["group"] != "P0"}
+    return {"claim": "OmissionStatementV11.Claim", "file": "statement_v11/OmissionStatementV11.lean",
+            "manifest": {"file": "statement_v11/p1_omission.json", "sha256": digest(manifest)},
+            "sources": dict(sorted(named.items())), "controls": ["cli/exercise.py"],
+            "limits": "Only `expect = ok`, `deadlock` and `empty_init`. It says nothing of what a test run finds."}
+
+
 def index(found: dict[str, dict[str, object]]) -> dict[str, object]:
     if set(found["statements"]) != set(ROWS):
         raise SystemExit(f"the dispatch has other statements: {sorted(set(found['statements']) ^ set(ROWS))}")
@@ -124,6 +141,7 @@ def index(found: dict[str, dict[str, object]]) -> dict[str, object]:
         "pins": {"file": PINS, "sha256": digest(ROOT / PINS)},
         "dispatch": {path: digest(FRONTEND / path) for path in DISPATCH}, "gate": GATE,
         "statements": {name: row(name, found["statements"][name], found["parts"][name]) for name in sorted(ROWS)},
+        "omission": omission(),
         "routes": found["routes"], "outcomes": found["outcomes"], "excluded": found["excluded"],
     }
 

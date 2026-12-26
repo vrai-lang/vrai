@@ -91,7 +91,7 @@ the engine's report is used.
 ## The second linker
 
 The v1.0 linker refuses some sources that the engine reads. Then `Link.resolve`
-reads the graph again. It accepts three things more, and refuses everything else
+reads the graph again. It accepts four things more, and refuses everything else
 as before, with the same words:
 
 - a tuple pattern. In a `let` or a binder its parts are names, `_` and tuples, as
@@ -99,7 +99,9 @@ as before, with the same words:
 - a pattern inside a pattern, under named fields, `Some` or a positional
   constructor;
 - one name for a spec and a model of the same file. A refinement and a `spec`
-  setting mean the spec, as in the engine.
+  setting mean the spec, as in the engine;
+- a bare `expect = ok`, `deadlock` or `empty_init`. It keeps the word, which
+  names no declaration.
 
 A bare constructor is read by the type its position expects. Unlike the v1.0
 linker, this one follows that type into:
