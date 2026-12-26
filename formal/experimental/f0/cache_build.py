@@ -131,6 +131,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                                    "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 "
                                    "FairRefineStatementV11 BehaviorStatementV11 PlacedBehaviorStatementV11 "
                                    "OrbitStatementV11 RankingStatementV11 PastStatementV11 BranchStatementV11 "
+                                   "ProgressStatementV11 "
                                    "ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11"),
     ),
     "v11-cert": (
@@ -145,6 +146,9 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
         ("frontend/v11_rank", "RankSym RankAudit RankRefute RankHint"),
     ),
     "cli": (
+        ("frontend/v11_progress", "Progress ProgressSchedule ProgressRule ProgressWindow ProgressSym ProgressRead "
+                                  "ProgressGuard ProgressGuardHint ProgressBind ProgressProve ProgressSplit ProgressHint ProgressWindowSym "
+                                  "ProgressAudit"),
         ("frontend/v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
         ("frontend/v11_sym/synthesis", "Probe"),
         ("frontend/v11_sym/auto", "Request"),

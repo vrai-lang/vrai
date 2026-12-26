@@ -305,7 +305,7 @@ class Auto(Progress):
                 except (RuntimeError, ValueError, subprocess.SubprocessError) as e:
                     raise Open("replay", f"stopped by {watch.killed}: {e}" if watch.killed else str(e)) from e
             self.record["proof_cpu_s"] = f"{self.cpu - before:.1f}"
-            if "ProgressStatementV11.Claim graph model (.Full)" not in (self.dir / "Settled.lean").read_text():
+            if any(key not in ("properties", "fairness", "step_properties") for key, _ in self.asks["omitted"]):
                 raise Open("replay", "the claim leaves something out")
             self.record["outcome"] = "won"
         except Exhausted as e:

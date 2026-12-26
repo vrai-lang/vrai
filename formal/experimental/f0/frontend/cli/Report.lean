@@ -11,6 +11,7 @@ import TemporalStatementV11
 import PlacedBehaviorStatementV11
 import OrbitStatementV11
 import RankingStatementV11
+import ProgressStatementV11
 import OmissionStatementV11
 import InductiveStatementV11
 import HiddenStatementV11
@@ -416,7 +417,7 @@ instance : ToJson Imports where
     each. -/
 inductive Statement where
   | assumptions | source | step | refine | temporal | past | branch | prob | confined | fairRefine | behavior | compose | imports
-  | placedBehavior | orbit | ranking
+  | placedBehavior | orbit | ranking | progress
   deriving BEq
 
 /-- The claim, by its name in Lean. -/
@@ -437,22 +438,23 @@ def Statement.claim : Statement → Name
   | .placedBehavior => ``PlacedBehaviorStatementV11.Claim
   | .orbit => ``OrbitStatementV11.Claim
   | .ranking => ``RankingStatementV11.Claim
+  | .progress => ``ProgressStatementV11.Claim
 
 def Statement.name (s : Statement) : String := s.claim.toString
 
 def Statement.all : List Statement :=
   [.assumptions, .source, .step, .refine, .temporal, .past, .branch, .prob, .confined, .fairRefine, .behavior, .compose,
-    .imports, .placedBehavior, .orbit, .ranking]
+    .imports, .placedBehavior, .orbit, .ranking, .progress]
 
 /-- A part of a result that says what the claim is about beside its states, by its field there. -/
 inductive Part where
   | steps | refinements | temporal | past | branching | chances | confined | fair | behavior | handlers | generics | imports | symmetry
-  | ranking
+  | ranking | progress
   deriving BEq
 
 def Part.all : List Part :=
   [.steps, .refinements, .temporal, .past, .branching, .chances, .confined, .fair, .behavior, .handlers, .generics,
-    .imports, .symmetry, .ranking]
+    .imports, .symmetry, .ranking, .progress]
 
 def Part.name : Part → String
   | .steps => "step_properties"
@@ -469,6 +471,7 @@ def Part.name : Part → String
   | .imports => "imports"
   | .symmetry => "symmetry"
   | .ranking => "ranking"
+  | .progress => "progress"
 
 /-- The parts of a result by one statement: at least one of each list in `needs`, and any in `may`. It has no others. -/
 structure Shape where
@@ -497,6 +500,7 @@ def Statement.shape : Statement → Shape
   | .placedBehavior => ⟨[[.behavior], [.handlers, .generics, .imports]],[.steps, .refinements]⟩
   | .orbit => ⟨[[.symmetry]],[]⟩
   | .ranking => ⟨[[.ranking]],[]⟩
+  | .progress => ⟨[[.progress]],[.steps]⟩
 
 /-- What a result is an answer to: the digest of the very request, and the statement that is proved. A receipt for
     another request, or one that names another statement, is known by it. -/

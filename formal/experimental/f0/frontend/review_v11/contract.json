@@ -244,6 +244,43 @@
     ]
    }
   },
+  "ProgressStatementV11.Claim": {
+   "obligations": [
+    "F0.V11.Sym.covers",
+    "F0.V11.Sym.init_sound",
+    "F0.V11.Sym.check_sound",
+    "F0.V11.Sym.step_sound",
+    "F0.V11.Loads.AroundC",
+    "F0.V11.Loads.boundC",
+    "ProgressStatementV11.claim",
+    "TemporalStatementV11.claim",
+    "F0.V11.readT",
+    "F0.V11.answers",
+    "F0.V11.Fairness.Fair",
+    "F0.V11.Progress.proved",
+    "F0.V11.Progress.holds_of",
+    "F0.V11.Progress.asks",
+    "F0.V11.Progress.dutiesOf",
+    "F0.V11.Progress.duty_sat",
+    "F0.V11.Progress.serves",
+    "F0.V11.Progress.Helped.eventually",
+    "F0.V11.Progress.measured",
+    "F0.V11.Progress.entry_sound",
+    "F0.V11.Progress.served_sound",
+    "F0.V11.Progress.answered_sound",
+    "F0.V11.Progress.pair_sound"
+   ],
+   "parts": {
+    "may": [
+     "step_properties"
+    ],
+    "needs": [
+     [
+      "progress"
+     ]
+    ]
+   }
+  },
   "RankingStatementV11.Claim": {
    "obligations": [
     "F0.V11.rankedOf",

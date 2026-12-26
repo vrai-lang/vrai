@@ -850,6 +850,25 @@ class Evidence(unittest.TestCase):
         self.assertEqual(wrong[:5], [], f"{len(wrong)} combinations judged wrongly")
 
 
+class Progress(unittest.TestCase):
+    def test_all_properties_or_no_progress_receipt(self) -> None:
+        receipt = dict(statement="ProgressStatementV11.Claim", request="4d" * 32, invariants="proposed")
+        progress = dict(request=receipt["request"], properties=2, strong=[True, False])
+        full = dict(status="verified-full", semantics="v1.1", engine="induction", receipt=receipt, progress=progress)
+        row = dict(outcome="safe", scope="projected", exclusions="fairness@2,properties@3", constraints="-", states="15")
+        key = ("service.spock", "line")
+        corpus["shaped"](full)
+        corpus["parity"](key, full, row)
+        for bad in [dict(full, engine="finite"), dict(full, receipt=dict(receipt, statement="TemporalStatementV11.Claim")),
+                    *(dict(full, progress=dict(progress, **edit)) for edit in
+                      [dict(request="00" * 32), dict(properties=0), dict(properties=True), dict(strong=[]), dict(strong=[1])])]:
+            with self.assertRaises(AssertionError):
+                corpus["shaped"](bad)
+        for other in [dict(row, constraints="constraints@4"), dict(row, exclusions=row["exclusions"] + ",hidden@5")]:
+            with self.assertRaises(AssertionError):
+                corpus["parity"](key, full, other)
+
+
 class Shapes(unittest.TestCase):
     """Rust and Python use the same contract, checked against compiled Report.Statement.shape in CI."""
 

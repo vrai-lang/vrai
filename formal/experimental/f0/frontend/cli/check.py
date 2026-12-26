@@ -57,6 +57,7 @@ GROUPS = (
     ("../v11_prob", "V11Chance V11ChanceCert V11Prob V11ProbCert V11ProbQuote V11ProbSearch"),
     ("../v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch V11ConfinedFast"),
     ("../statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
+                         "ProgressStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
                          "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11"),
@@ -65,6 +66,10 @@ GROUPS = (
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
                    "SymEdge SymRefine SymRead SymAudit SymHint SymKeys KeyReplay KeyCycles"),
     ("../v11_rank", "RankSym RankAudit RankRefute RankHint"),
+    ("../v11_sym", "SymSpan"),  # ProgressSplit
+    ("../v11_progress", "Progress ProgressSchedule ProgressRule ProgressWindow ProgressSym ProgressRead "
+                        "ProgressGuard ProgressGuardHint ProgressBind ProgressProve ProgressSplit ProgressHint ProgressWindowSym "
+                        "ProgressAudit"),
     ("../v11_past", "V11PastInduct V11PastSym V11PastBind V11PastPropose"),
     ("../v11_sym/synthesis", "Probe"),
     ("../v11_sym/auto", "Request"),
@@ -80,6 +85,7 @@ MANIFESTS = {
     "ComposeStatementV11.ImportClaim": "p1_compose.json",
     "ConfinedStatementV11.Claim": "p1_confined.json",
     "FairRefineStatementV11.Claim": "p1_fair_refine.json",
+    "ProgressStatementV11.Claim": "p1_progress.json",
     "OrbitStatementV11.Claim": "p1_orbit.json",
     "PastStatementV11.Claim": "p1_past.json",
     "PlacedBehaviorStatementV11.Claim": "p1_placed_behavior.json",
@@ -359,6 +365,7 @@ def library(lean: Path) -> Path:
 DISCOVERY = {"symhint": ("SymHint", "F0.V11.Sym.Make.main"), "rankhint": ("RankHint", "F0.V11.Sym.Make.rankMain"),
              "probe": ("Probe", "F0.V11.Sym.Make.Probe.main"), "request": ("KeyRequest", "F0.V11.Sym.Make.KeyRequest.main")}
 WRITERS = DISCOVERY | {"pasthint": ("V11PastPropose", "F0.V11.PastInduct.Propose.run")}
+WRITERS["progresshint"] = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
 
 
 def writer(lean: Path, lib: Path, named: str = "symhint") -> Path:
@@ -1845,6 +1852,53 @@ def hinting(result: dict, request: dict) -> dict:
     return dict(result, reason=said)
 
 
+def progress_job(lean: Path, lib: Path, job: Path, request: dict, digest: str) -> dict[str, bytes]:
+    """Run the fair selector on the same inputs as the other proofs. Only an audited success writes a result."""
+    inputs = stage(job, request, digest)
+    native = job / "native"
+    native.mkdir()
+    for name in (*DISCOVERY, "progresshint"):
+        (native / name).symlink_to(writer(lean, lib, name))
+    env = dict(os.environ, JOBS=str(WORKERS))
+    env.pop("SAMPLE", None)
+    code, _ = limited([sys.executable, "-I", "-B", str(HERE / "progress.py"), str(lib.parent), str(lean)],
+                      ATTEMPT_SECONDS, DISCOVERY_TIMEOUT, job / "progress.log", job, env, JOB_MEMORY)
+    if code:
+        raise Refusal("progress checker failed")
+    if any((job / name).read_bytes() != data for name, data in inputs.items()):
+        raise Refusal("progress input drift")
+    return inputs
+
+
+def progress(lean: Path, lib: Path, request: dict, digest: str, previous: dict) -> dict:
+    """Try one stronger statement for open temporal duties, after the other routes have finished.
+    A failed search can leave the old omissions in place. A malformed success releases nothing."""
+    wanted = request.get("progress")
+    if not wanted or previous["status"] not in ("verified-projected", "unverified"):
+        return previous
+    if wanted["constrained"] is not False:
+        return previous
+    scope = previous.get("scope")
+    if scope and (scope["pending"] or scope["constraints"]
+                  or not {"properties", "fairness"} <= {key for key, _ in scope["omitted"]}):
+        return previous
+    if previous["status"] == "unverified" and not previous["reason"].startswith(
+            ("limit: state count", "projection consent required", "no symbolic proof")):
+        return previous
+    with tempfile.TemporaryDirectory() as directory:
+        job = Path(directory)
+        inputs = progress_job(lean, lib, job, request, digest)
+        if not (job / "audited.json").exists():
+            return previous
+        result = json.loads((job / "audited.json").read_bytes())
+        attested(result["receipt"], inputs)
+        if (result["receipt"]["statement"] != "ProgressStatementV11.Claim"
+                or result["engine"] != "induction" or result["status"] != "verified-full" or "scope" in result
+                or result["progress"] != dict(request=digest, properties=wanted["properties"], strong=wanted["strong"])):
+            raise Refusal("progress obligation drift")
+        return result
+
+
 def check(request: dict, digest: str | None = None) -> dict:
     """Replay violations first. Past the finite cap, check an explicit induction argument
     before asking for a proposal. Otherwise keep the proposer and finite replay in order."""
@@ -1875,8 +1929,10 @@ def check(request: dict, digest: str | None = None) -> dict:
     except STOPPED as error:
         # The other route still runs.
         induction, violated = dict(status="unverified", reason=f"no symbolic proof: {stopped(error)}", scope=None), False
-    if induction["status"] == "verified-full" or (past and "history" not in found and induction["status"] in STRENGTH):
+    if induction["status"] == "verified-full":
         return induction
+    if past and "history" not in found and induction["status"] in STRENGTH:
+        return induction if violated else progress(lean, lib, request, digest, induction)
     if other is None:
         other = ordinary()
     result = stronger(induction, other, violated)
@@ -1888,6 +1944,8 @@ def check(request: dict, digest: str | None = None) -> dict:
         if named:
             route = "by history induction" if "history" in found else "from the declared invariants"
         result = dict(result, reason=f"{result['reason']} ({route}); by the proposer: {induction['reason']}")
+    if not violated:
+        result = progress(lean, lib, request, digest, result)
     return hinting(result, request)
 
 
