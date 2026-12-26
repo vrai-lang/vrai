@@ -535,6 +535,13 @@ searching a closure or trying induction. It requires a source property at the re
 `fails` answer and a fair loop that breaks that property. The direct path excludes rewritten sources and fairness
 clauses that watch a view. See the `broad_lasso` group of `just exercise-some`.
 
+The experimental behavior reader can also expand a finite `all` or `exists` around temporal operators when the
+older temporal reader judges no property of the request. The constrained reader tries the same expansion on
+each unsupported property. The source fixes every domain and each predicate's captured values. For example,
+`all i in 0..2 { eventually(fn(s: State) { s.n == i }) }` allows the two visits to happen at different times.
+Empty expansions, failed domain evaluations and bound predicates of two states stay open. The original property
+keeps one source position and needs evidence for the whole formula. See `bound_properties` in `just exercise-some`.
+
 The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of
 the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it
 searches with at most 512 states, and the same limit on arcs. Without a claim about them the job goes on as before.
@@ -1032,6 +1039,8 @@ if `SPOCK_SOURCE_COSTS` names a file, one line for each attempt, with its route 
 For a projected proof the log's `reason` names the omitted settings and any open properties the reader reported.
 For example, `properties@3[0]` means the first property of the fourth setting, using the receipt's zero-based positions.
 The selector can also explain why it fell back to a narrower proof. This diagnostic is outside the evidence.
+The log records the omitted settings separately so that the hosted summary can match the selected
+proof even when two attempts prove the same statement with different omissions.
 If an attempt is interrupted before it can return a result, the log records the interruption.
 The CLI result still gives the scope of a projection and reserves refusal reasons for failures.
 
