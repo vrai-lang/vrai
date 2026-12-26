@@ -2,6 +2,11 @@
 build build lean *goals:
     python3 -B build.py "{{build}}" "{{lean}}" {{goals}}
 
+# Compare representative search with Spock on an independent two-type control.
+representatives build out lean dump spock: (build build lean)
+    python3 -B build.py "{{build}}" "{{lean}}" RenameKeys
+    python3 -B representatives.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
+
 # Experimental. Without --join every positive result is conditional on safety.
 experimental build out lean dump +models: (build build lean)
     python3 -B experimental.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}
