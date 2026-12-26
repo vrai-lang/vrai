@@ -3311,6 +3311,16 @@ print(json.dumps(result))
             assert (plan["branching"], plan["forked"]) == found, (name, plan)
         print("the engine's word on branching time gives no credit", flush=True)
 
+    def temporal_suffixes(self) -> None:
+        """A large product can fit when its outer always is checked at every reachable state."""
+        for source, model, position, count in [
+                ("spock/specs/sync_termination_detection.spock", "seven", 7, 2),
+                ("spock/specs/ewd840.spock", "ring_of_3", 7, 1)]:
+            found = self.run(source, model, "verified-full", room=())
+            assert found["temporal"]["properties"] == judged(*([True] * count), position=position), found
+            if "refinements" in found:
+                assert all(not r["open"] for r in found["refinements"]), found
+
     def temporal_slices(self) -> None:
         """A closure by slot. The proof of the property is a module of its own, and none may be left out."""
         source, model = "spock/specs/cat.spock", "even_boxes"
@@ -4416,7 +4426,7 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.constrained_sets, exercise.cap, exercise.large_closure, exercise.handlers, exercise.assumptions,
                   exercise.generics, exercise.composed, exercise.fair, exercise.fair_boundary, exercise.fair_corpus,
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
-                  exercise.temporal_boundary, exercise.temporal_slices, exercise.past, exercise.past_receipts,
+                  exercise.temporal_boundary, exercise.temporal_slices, exercise.temporal_suffixes, exercise.past, exercise.past_receipts,
                   exercise.branching, exercise.branching_receipts, exercise.branching_boundary,
                   exercise.past_boundary, exercise.confined, exercise.confined_receipts, exercise.confined_boundary,
                   exercise.limits, exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings,

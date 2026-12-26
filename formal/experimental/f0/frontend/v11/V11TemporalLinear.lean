@@ -159,9 +159,9 @@ def waysOf (c : TemporalContext) (s : Space) : Option (Map Way) := do
 
 /-- A proof for a property that holds, with its arcs in the order in which the kernel computes them. None if there is
     none here, whatever the reason: `Search.judge` says which. -/
-def judge (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT) : Option Proof := do
-  let x := c.product j
-  let f := j.form.plain
+def judge (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT)
+    (f : Plain) (starts : List V) : Option Proof := do
+  let x : Product := ⟨c, j.reads, f.bodies⟩
   let clauses := 2 * c.fairness.clauses.length
   let width := clauses + x.bodies.length
   let guesses := (vectors x.bodies.length).toArray
@@ -174,7 +174,7 @@ def judge (c : TemporalContext) (s : Space) (ways : Map Way) (j : JudgedT) : Opt
     viables := viables.push ((Array.range guesses.size).filter fun b => viable (A v) x.bodies guesses[b]!)
   let mut ids : Std.HashMap Nat Nat := ∅
   let mut nodes : Array (Nat × Nat) := #[]
-  for v in c.base.starts do
+  for v in starts do
     let some v := s.number.get? v | none
     for b in viables[v]! do
       if !f.value (A v) x.bodies guesses[b]! && !ids.contains (v * guesses.size + b) then
@@ -218,7 +218,7 @@ def verdicts (c : TemporalContext) (states : List V) : JudgedT → FoundT :=
     let s ← spaceOf c states
     pure (s, ← waysOf c s)
   let ways := Thunk.mk fun _ => Search.waysOf c states
-  fun j => match found.bind fun (s, ws) => judge c s ws j with
+  fun j => match found.bind fun (s, ws) => judge c s ws j j.form.plain c.base.starts with
     | some p => .holds p
     | none => Search.judge c states ways.get j
 

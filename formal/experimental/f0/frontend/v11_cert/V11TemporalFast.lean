@@ -47,11 +47,13 @@ structure EachProof where
   ways : Map Way
   nodes : Nodes
   empty : Empty
+  suffix : Bool
 
 def EachProof.ofJson (j : Json) : Except String EachProof := do
   pure { ways := ← Map.ofJson Way.ofJson (← j.getObjVal? "ways")
          nodes := ← Map.ofJson fromJson? (← j.getObjVal? "nodes")
-         empty := ← Empty.ofJson (← j.getObjVal? "empty") }
+         empty := ← Empty.ofJson (← j.getObjVal? "empty")
+         suffix := ← match j.getObjVal? "suffix" with | .ok b => b.getBool? | .error _ => pure false }
 
 /-- A definition without compiled code, which a long literal has no use for. -/
 private def literal (name : String) (type value : Expr) : CommandElabM Unit :=
@@ -63,11 +65,12 @@ elab "waytable " path:str key:str : command => do
   let p ← entry path.getString key.getString "proof" EachProof.ofJson
   literal "ways_" (mkApp (mkConst ``Map) (mkConst ``Way)) (toExpr p.ways)
 
-/-- `nodetable 0 "temporal.json" "4.0"` defines `nodes0_` and `empty0_`. -/
+/-- `nodetable 0 "temporal.json" "4.0"` defines `nodes0_`, `empty0_` and `suffix0_`. -/
 elab "nodetable " i:num path:str key:str : command => do
   let p ← entry path.getString key.getString "proof" EachProof.ofJson
   literal s!"nodes{i.getNat}_" (mkConst ``Nodes) (toExpr p.nodes)
   literal s!"empty{i.getNat}_" (mkConst ``Empty) (toExpr p.empty)
+  literal s!"suffix{i.getNat}_" (mkConst ``Bool) (toExpr p.suffix)
 
 /-- `eachslice w x good "01"` proves `w_01 : EachState good t_01`, and `x_` for the state that separates this slice
 from the next. -/
