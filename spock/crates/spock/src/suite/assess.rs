@@ -111,6 +111,7 @@ impl Assessment {
             expectation_matched: self.verdict == Verdict::Matched,
             passed: self.passed(grading),
             nonvacuity_checked: None,
+            proof: None,
         }
     }
 }

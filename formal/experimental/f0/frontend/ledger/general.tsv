@@ -22,7 +22,7 @@ spock/examples/museum_capacity.spock	ticketed_entry	no	no record in a listed run
 spock/examples/museum_capacity.spock	open_door	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/examples/natural_stock.spock	two_units	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/examples/natural_stock.spock	lost_unit	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/examples/order_pipeline.spock	validated_orders	yes	-	51920619789	1	8ed34b69830902e3f6dd262f859e8547a1f50ecc	643a1e4168b7d9f460709bdae169df551564e2e880bd813d58ff6ea84ca48b5b	2a1e7a8c46bf6fcd417860865e423f261d90b41c7e62590c0ba94deed59c44d0	21ba36c9e19bd14bc7783b43c7c8d3d7413f5f4400b41b9e8c8a2bc5d177a4ef	2026-12-26T08:29:20Z	2027-03-26T08:16:54Z
+spock/examples/order_pipeline.spock	validated_orders	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	7a735df4ee09cd59bd47dbd7331cdcb632a6ea7cc2446fcb9aa0fab322a4a580	c94cd01816f5a17d9d4e2b2975720955fc75e24b98d19b603ba1e60105c9abd5	2026-12-26T15:21:45Z	2027-03-26T15:03:41Z
 spock/examples/order_pipeline.spock	unchecked_discount	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/examples/protocol_frames.spock	bounded_telemetry	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/examples/protocol_frames.spock	unchecked_drift	no	no record in a listed run	-	-	-	-	-	-	-	-
@@ -45,7 +45,7 @@ spock/examples/sequence_window.spock	wrap_safe	no	no record in a listed run	-	-	
 spock/examples/sequence_window.spock	clamped_sequence	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/examples/signed_release.spock	reviewed_release	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/examples/signed_release.spock	unsigned_release	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/examples/snapshot_order.spock	two_views	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/examples/snapshot_order.spock	two_views	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/examples/snapshot_order.spock	both_orders_reachable	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/examples/snapshot_order.spock	seek_capture_first	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/examples/snapshot_order.spock	seek_publish_first	no	no record in a listed run	-	-	-	-	-	-	-	-
@@ -79,10 +79,10 @@ spock/specs/acp_sb.spock	ac5	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/allocator_implementation.spock	three_clients	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/alternating_bit.spock	two_data	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/async_termination_detection.spock	four	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/asynch_interface.spock	three_data	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
-spock/specs/bakery.spock	two_procs	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
-spock/specs/barrier.spock	six	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
-spock/specs/barriers.spock	six	no	no record in a listed run	-	-	-	-	-	-	-	-
+spock/specs/asynch_interface.spock	three_data	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
+spock/specs/bakery.spock	two_procs	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
+spock/specs/barrier.spock	six	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
+spock/specs/barriers.spock	six	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/bcast_byz.spock	four	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/bcast_byz.spock	no_bcast	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/bcast_folklore.spock	four	no	no record in a listed run	-	-	-	-	-	-	-	-
@@ -98,15 +98,15 @@ spock/specs/cat.spock	even_boxes	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/cf1s_folklore.spock	four_procs	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/chameneos.spock	four	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/chang_roberts.spock	three	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/channel.spock	three_data	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/channel.spock	three_data	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/checkpoint_coordination.spock	three	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/checkpoint_coordination.spock	failure	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/cigarette_smokers.spock	three_ingredients	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/cigarette_smokers.spock	three_ingredients	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/coffee_can.spock	hundred_beans	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/coffee_can.spock	thousand_beans	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/coffee_can.spock	three_thousand_beans	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/consensus.spock	inductive	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
-spock/specs/consensus.spock	three_values	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/consensus.spock	inductive	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
+spock/specs/consensus.spock	three_values	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/consensus.spock	live	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/crdt.spock	mc	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/ddmin.spock	ddmin_monotone	no	no record in a listed run	-	-	-	-	-	-	-	-
@@ -116,7 +116,7 @@ spock/specs/ddmin.spock	ddmin_tight_budget	no	no record in a listed run	-	-	-	-	
 spock/specs/ddmin.spock	ddmin_unbounded	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/ddmin.spock	ddmin_protocol	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/ddmin.spock	ddmin_protocol_tight	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/ddmin.spock	ddmin_protocol_singleton	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/ddmin.spock	ddmin_protocol_singleton	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/die_hard.spock	die_hard	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/die_harder.spock	three_and_five	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/die_hardest.spock	five_three_three	no	no record in a listed run	-	-	-	-	-	-	-	-
@@ -138,7 +138,7 @@ spock/specs/elevator.spock	safety_large	no	no record in a listed run	-	-	-	-	-	-
 spock/specs/elevator.spock	liveness_large	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/ewd687a.spock	mc	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/ewd840.spock	ring_of_3	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/ewd840.spock	json	no	no record in a listed run	-	-	-	-	-	-	-	-
+spock/specs/ewd840.spock	json	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/ewd998.spock	small	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/ewd998.spock	small_live	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/ewd998.spock	four	no	no record in a listed run	-	-	-	-	-	-	-	-
@@ -147,7 +147,7 @@ spock/specs/ewd998.spock	six	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/ewd998_chan.spock	three	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/ewd998_chan.spock	trace	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/ewd998_pcal.spock	three	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/fair_recovery.spock	plant	yes	-	51920619789	1	8ed34b69830902e3f6dd262f859e8547a1f50ecc	643a1e4168b7d9f460709bdae169df551564e2e880bd813d58ff6ea84ca48b5b	471863cc5e1e63866e8f07a8d9670239b8aa4d7ed11c064545e3d4ab11206313	6b70fab170f34cf8cfed4475255cde4c5c33c19b48d7f7a44732e78037105249	2026-12-26T08:24:04Z	2027-03-26T08:16:54Z
+spock/specs/fair_recovery.spock	plant	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	9ca99e569fea64053f8e854fa572517a7090f24dcc3eec1755e124841a6600bd	40a587d988270360644fbce1e86fbb8f2c1b29814b08b2c2fd98957df00de067	2026-12-26T15:15:29Z	2027-03-26T15:03:41Z
 spock/specs/fair_recovery.spock	ordinary	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/fair_recovery.spock	fair	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/fair_recovery.spock	unfair_parking	no	no record in a listed run	-	-	-	-	-	-	-	-
@@ -162,9 +162,9 @@ spock/specs/german_control.spock	two_nodes	no	no record in a listed run	-	-	-	-	
 spock/specs/german_data.spock	two_nodes	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/hanoi.spock	five_disks	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/hanoi.spock	three_disks	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/history_ghost_map.spock	clean	yes	-	51920619789	1	8ed34b69830902e3f6dd262f859e8547a1f50ecc	643a1e4168b7d9f460709bdae169df551564e2e880bd813d58ff6ea84ca48b5b	718a189eec152faf4b099821e5feae087d4a526eabd2097a4d0d068ce5a6cf8a	6b70fab170f34cf8cfed4475255cde4c5c33c19b48d7f7a44732e78037105249	2026-12-26T08:24:04Z	2027-03-26T08:16:54Z
+spock/specs/history_ghost_map.spock	clean	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	298ed3643827ed5107f40c48c42c61ab60b4e1feb86139157408b743d107b349	40a587d988270360644fbce1e86fbb8f2c1b29814b08b2c2fd98957df00de067	2026-12-26T15:15:29Z	2027-03-26T15:03:41Z
 spock/specs/history_ghost_map.spock	stale	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/history_idioms.spock	clean	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/history_idioms.spock	clean	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/history_idioms.spock	clean_native	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/history_idioms.spock	naive_prev_distinct	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/history_idioms.spock	skip_native	no	no record in a listed run	-	-	-	-	-	-	-	-
@@ -172,42 +172,42 @@ spock/specs/history_idioms.spock	skip_ghost	no	no record in a listed run	-	-	-	-
 spock/specs/history_idioms.spock	skip_step	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/history_idioms.spock	revise_ready_native	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/history_idioms.spock	revise_ready_ghost	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/history_idioms.spock	revise_ready_step	yes	-	51920619789	1	8ed34b69830902e3f6dd262f859e8547a1f50ecc	643a1e4168b7d9f460709bdae169df551564e2e880bd813d58ff6ea84ca48b5b	66a20d0c0233e333d9ea9dda52b6e789c4bfaf235164a59dacf9c6e3da0fa6a2	a049bf7140cad37d26d917b11e0db36012a2aff3b26e354f93f95ea358481164	2026-12-26T08:26:33Z	2027-03-26T08:16:54Z
+spock/specs/history_idioms.spock	revise_ready_step	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	4f76c529d2aa38ca1cb51ca88926c3defe6f807837f7d97c57d43737bc059cc0	6d63d2e4b58cd7e5a46d1050f0c3245a41ce072910d72d29d38dfbb912564b03	2026-12-26T15:14:54Z	2027-03-26T15:03:41Z
 spock/specs/history_idioms.spock	ship_held_native	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/history_idioms.spock	ship_held_ghost	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/history_idioms.spock	ship_held_step	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/history_idioms.spock	unhold_ship_native	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/history_idioms.spock	unhold_ship_ghost	yes	-	51920619789	1	8ed34b69830902e3f6dd262f859e8547a1f50ecc	643a1e4168b7d9f460709bdae169df551564e2e880bd813d58ff6ea84ca48b5b	3c77e8c785e96346c6c08969d504bd3598dfd7d8d113a670a11545b22e67e3ff	a049bf7140cad37d26d917b11e0db36012a2aff3b26e354f93f95ea358481164	2026-12-26T08:26:33Z	2027-03-26T08:16:54Z
-spock/specs/history_idioms.spock	unhold_ship_step	yes	-	51920619789	1	8ed34b69830902e3f6dd262f859e8547a1f50ecc	643a1e4168b7d9f460709bdae169df551564e2e880bd813d58ff6ea84ca48b5b	ee6962e703324ba3be8e7bcdb6d0c76fe76dba9dd6a9c97aecdc43accff2ae60	a049bf7140cad37d26d917b11e0db36012a2aff3b26e354f93f95ea358481164	2026-12-26T08:26:33Z	2027-03-26T08:16:54Z
+spock/specs/history_idioms.spock	unhold_ship_ghost	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	6be6327ff7838d681ae8c198eb524984e5c1e3ae08fc0065d17748e8cad62c87	6d63d2e4b58cd7e5a46d1050f0c3245a41ce072910d72d29d38dfbb912564b03	2026-12-26T15:14:54Z	2027-03-26T15:03:41Z
+spock/specs/history_idioms.spock	unhold_ship_step	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	909cd0b06e33dd9181fe8134287e15f700f3354e5a19baf17e78f16903eca55d	6d63d2e4b58cd7e5a46d1050f0c3245a41ce072910d72d29d38dfbb912564b03	2026-12-26T15:14:54Z	2027-03-26T15:03:41Z
 spock/specs/history_read_index.spock	flat	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/hour_clock.spock	hc	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/hour_clock.spock	hc	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	f3a3db36bc657dc30b2c0cfcb35e9f085eeb80e29d1c29c312dc949dd6573cda	63daea5fe010345d26d758df0eeed58258fc81a284e3e6617732555538fef502	2026-12-26T15:23:58Z	2027-03-26T15:03:41Z
 spock/specs/hour_clock.spock	hc2	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/hour_clock.spock	live	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/huang.spock	five	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/increment_abstract.spock	two_threads	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/increment_abstract.spock	two_threads	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/increment_locked.spock	two_threads	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/increment_racy.spock	two_threads	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/increment_seq.spock	seq_threads	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/inner_sequential.spock	mc	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/inner_serial.spock	mc	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/internal_memory.spock	two_procs	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/internal_memory.spock	two_procs	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/internal_memory.spock	live	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/key_value_store.spock	small	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/key_value_store.spock	medium	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/kvstore.spock	three_keys	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/kvstore.spock	three_keys	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/lamport_mutex.spock	three_procs	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/least_circular_substring.spock	small	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/least_circular_substring.spock	medium	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/lock.spock	two_procs	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/lock.spock	two_procs	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/lock_hs.spock	two_procs	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/lost_update.spock	two_procs	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/lost_update.spock	one_proc	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/lost_update.spock	one_proc	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/majority.spock	three_values	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/mc_reachability.spock	graph_7	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/missionaries_and_cannibals.spock	three_each	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/multi_paxos.spock	small	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/multi_paxos.spock	mc	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/nbacc_ray97.spock	two	yes	-	51920619789	1	8ed34b69830902e3f6dd262f859e8547a1f50ecc	643a1e4168b7d9f460709bdae169df551564e2e880bd813d58ff6ea84ca48b5b	475877b08194c2b5c3519b52d775517a525bcfd2a1fca8e2e63ba43771ce91b7	1f869974227d8dcc1acb88b9f99d60525108c50e654fa82b014b200d576346db	2026-12-26T08:26:58Z	2027-03-26T08:16:54Z
+spock/specs/nbacc_ray97.spock	two	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	6e982bd7445a031879bace84a932dcbda82abaffee84ff372efa91d759c30785	cb16101d3bb31a1cfd8b69c9232b416f44ee724911e7fc102be31f490506e0a7	2026-12-26T15:26:21Z	2027-03-26T15:03:41Z
 spock/specs/nbacg_guer01.spock	three	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/packet_sequence.spock	wrapped	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/packet_sequence.spock	no_reuse	no	no record in a listed run	-	-	-	-	-	-	-	-
@@ -253,10 +253,10 @@ spock/specs/scheduling_allocator.spock	three_clients	no	no record in a listed ru
 spock/specs/scheduling_allocator.spock	refinement	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/shipping_history.spock	signed_orders	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/shipping_history.spock	missing_signoff	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/simple.spock	five	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/simple.spock	five	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/simple_allocator.spock	three_clients	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/simple_math.spock	seven_values	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/simple_regular.spock	eight	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/simple_regular.spock	eight	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/simplified_paxos.spock	four_replicas	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/single_lane_bridge.spock	two_each_way	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/sliding_puzzles.spock	klotski	no	no record in a listed run	-	-	-	-	-	-	-	-
@@ -272,24 +272,25 @@ spock/specs/stale_shrink.spock	patient_waits_twice	no	no record in a listed run	
 spock/specs/stones.spock	forty_pounds	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/sums_even.spock	mc	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/sync_termination_detection.spock	seven	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/tcommit.spock	three_rms	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/tcommit.spock	three_rms	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/tcp.spock	two_peers	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/tlcmc.spock	graph_7	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/token_ring.spock	six	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/transitive_closure.spock	up_to_three	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/two_phase.spock	three_rms	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/two_phase.spock	three_rms	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/two_phase_btm.spock	three_rms	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/two_phase_handshake.spock	mc	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
+spock/specs/two_phase_handshake.spock	mc	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
 spock/specs/vote_proof.spock	three_acceptors	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/voting.spock	three_acceptors	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/voting.spock	three_ballots	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/voucher_life_cycle.spock	three_vouchers	no	the job withheld it: the form is not general	51920619789	1	-	-	-	-	-	-
-spock/specs/voucher_transaction.spock	issue	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/voucher_transaction.spock	transfer	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/voucher_transaction.spock	redeem	no	no record in a listed run	-	-	-	-	-	-	-	-
-spock/specs/voucher_transaction.spock	cancel	no	no record in a listed run	-	-	-	-	-	-	-	-
+spock/specs/voucher_life_cycle.spock	three_vouchers	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
+spock/specs/voucher_transaction.spock	issue	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	5655675735781b22daca74bf1099ff6c978011ad4eb82308b50c6d4bcf0ff770	a00097cb4889768702883fa92a0dc0890ac40da434e9db2fd096d2a1d30c4e00	2026-12-26T15:50:36Z	2027-03-26T15:03:41Z
+spock/specs/voucher_transaction.spock	transfer	no	the job withheld it: the form is not general	51965283718	1	-	-	-	-	-	-
+spock/specs/voucher_transaction.spock	redeem	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	a79546a84c64aa223a91b4916ae3aa05096f3a6f7e7555b9d37955e88cd432a9	3b03c1782faaf614926728b53cf8796099dcb9c1846ab9afe959871836579032	2026-12-26T15:56:29Z	2027-03-26T15:03:41Z
+spock/specs/voucher_transaction.spock	cancel	yes	-	51965283718	1	0099f96c9dd894b04d9f37f0b3f0815e67062e36	b3cf97543b8b496b4bba98a6360ac134075622cde978c21611f7bcb697eaca42	20733447eb341d2211213683579ae70d9c51d944e9a3aaa433bb3412d1fad84d	3b03c1782faaf614926728b53cf8796099dcb9c1846ab9afe959871836579032	2026-12-26T15:56:29Z	2027-03-26T15:03:41Z
 spock/specs/write_through_cache.spock	two_procs	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/write_through_cache.spock	live	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/yo_yo.spock	five_nodes	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/yo_yo_pruning.spock	five_nodes	no	no record in a listed run	-	-	-	-	-	-	-	-
 spock/specs/yo_yo_pruning.spock	all_graphs	no	no record in a listed run	-	-	-	-	-	-	-	-
+-	-	no	the whole run: .github/workflows/f0-proofs.yml has changed since the commit of the run	51920619789	1	-	-	-	-	-	-

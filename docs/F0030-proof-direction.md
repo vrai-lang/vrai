@@ -3,7 +3,7 @@
 Status: Draft
 
 The order of work on language coverage and proofs across sizes was
-accepted on 25 December 2026 and may be revised.
+accepted on 25 December 2026. The proof scope was revised on 26 December.
 Only the [hosted replay budgets](#proposed-hosted-replay-budgets) remain proposed.
 
 Give Vrai a model, a claim and, when needed, an invariant. Get a checked
@@ -14,8 +14,8 @@ for three managers can avoid listing states and still tell us nothing about four
 
 Every positive manager count | consistency and fault freedom | the author supplies [`State::consistent`](../spock/specs/tcommit.spock).
 
-For that first target, f0 needs a new rule for participant counts and the
-maps that grow with them. Numeric constants, other collection bounds, topology
+For that first target, vary only `RM` and the maps that grow with it. Numeric
+constants, other collection bounds, topology
 (rings, graphs, quorums), data domains and record and message shapes stay fixed.
 The [parked theorem](https://github.com/vrai-lang/vrai/blob/7f27bcb347fde5f4e6840429b416e82eab80bf77/formal/experimental/f0029/FamilyCommitSafe.lean#L27-L39)
 already proves safety for every positive count on Pipeline.
@@ -40,9 +40,8 @@ already proves safety for every positive count on Pipeline.
   that large is eligible. Only a complete closure can prove safety by replay.
   The [trials](research/2026-12-25-finite-cap.md) show how costs vary.
   Time, memory and separate temporal limits still apply.
-* Name what varies and its allowed values on the command line. Record both
-  in the claim so the model file runs unchanged. An every-size proof must
-  cover the stated domain with **no upper bound on the count**.
+* The [26 December decision](#proof-scope-approved-26-december-2026)
+  revises how the command identifies what varies. The model file stays unchanged.
 * **What counts as an every-size proof.** The theorem quantifies over the whole
   requested domain, with no upper bound. It may go through finitely many cases
   if Lean proves that they suffice for every size and a generic rule derives
@@ -89,6 +88,49 @@ spent 80 seconds retrieving the cache and 4 seconds building from it.
 The compiled Mathlib library used about 6.4 GiB on disk.
 Cold build time and the bridge’s own cost remain unmeasured.
 
+## Proof scope (approved 26 December 2026)
+
+On both backends, inputs the selected model leaves unset vary together under
+their types and assumptions. Assignments, including inherited ones, stay fixed.
+The experimental `--vary NAME[=DOMAIN]` opens a named input without editing
+the model. A bare name asks for all admitted values. A bounded request
+includes both endpoints. Never infer a parameter’s role from its name or use.
+
+A plain proof of `tcommit::three_rms` reports the three-manager instance
+and points to `--vary RM`. Plain SMT keeps its grading and exits. Experimental
+`--backend kernel` requires audited Lean evidence for the decoded graph.
+SMT evidence never earns kernel credit.
+
+The checkout build with `experimental-source-certificate` accepts one local
+source and model for an experimental request. A `--vary` request selects the
+kernel unless the user explicitly selects `--backend smt`. SMT can open bare
+names together. The kernel can open one atom type for every positive size or
+one integer for an inclusive nonnegative interval. For example, `--vary RM`
+on `tcommit` asks for every positive count. On `barrier`, `--vary N=1..16777216`
+asks for a range. The reader’s upper limit cannot supply a missing bound.
+Unsupported domains and joint kernel requests remain incomplete.
+
+Fixed kernel proofs reuse the source certificate checker. The first open
+kernel request builds the family and number modules separately. For an unset
+input, Lean checks that the temporary binding used by the replacement
+theorem is the only change to the decoded graph. The CLI exercise
+`prove-scopes` checks the resulting receipts and refusals.
+
+Text and JSON distinguish the requested and proved domains. Report `scope`
+(`instance`, inclusive `range`, or `every` with no upper bound on the count),
+`backend`, `method`, `varying` with anchors and domains, checked duties,
+constraints and `omissions` by occurrence. Bind the exact request, source,
+imports and claim. Count a family, domain and claim once across methods,
+apart from the 294. Keep ranges separate from unbounded claims. Authored
+variants such as the strengthened two-phase examples are benchmarks only.
+
+For experimental requests, syntax errors exit 2. Invalid input, checker
+errors or evidence mismatch exit 150. A reachable violation with a witness
+exits 1. An incomplete proof exits 15 with the blocking obligation, missing
+domain or limit. Failed induction alone proves no violation. Only a complete,
+nonvacuous proof of all requested duties across the requested domain exits 0.
+No silent backend switch, fixed fallback or success from `expect` alone.
+
 ## Four separate reports
 
 | Measure | Evidence on 25 December | Limit |
@@ -120,6 +162,12 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    safety with `step_constraints`. Even the first excluded destination owes
    safety. Starts see only state constraints. See the `step_constraints` group
    of `just exercise-some` in the frontend CLI.
+   For a guarded map update that disables the selected key, the experimental
+   [source command](../formal/experimental/f0/frontend/cli/README.md#symbolic-proofs)
+   can keep the writes symbolic across transitions. With local moves and a collective
+   reset it can also check a step property by induction. Both rules use the
+   declared finite domain. The CLI group `key_replay` checks the source claim
+   and the rejection of altered evidence. This adds no proof form to the ledger.
    First check [escrow](../spock/examples/escrow_ghost.spock) conservation and refute the leak without `expect`.
    Then check constrained properties. With only 0→1 and a constraint admitting
    only 0, catch a boundary invariant failure and deny progress to 1.

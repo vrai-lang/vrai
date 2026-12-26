@@ -101,6 +101,23 @@ UNREAD = "refused models: F0.Models.Error."
 KINDS = ("type Color;\ntype U = | Un;\nstruct Z { a: Int }\nimpl U { fn low(self) -> Bool { false } }\n"
          "impl Z { fn low(self) -> Bool { true } }\n")
 SOURCES: list[Change] = [
+    ("set predicates capture both enclosing binders", "assume", "checked", "assume",
+     [("    N + 1 == 5\n", """    let n = N;
+    {1, 2}.all(fn(x: Int) { {2, 3}.any(fn(y: Int) { x + y == n }) })
+""")], "checked", None),
+    ("set predicates can fail on a later element", "assume", "checked", "assume",
+     [("    N + 1 == 5\n", "    {1, 2}.all(fn(x: Int) { x < 2 })\n")], "false 1", None),
+    ("set predicates skip a fault after a witness", "assume", "checked", "assume",
+     [("    N + 1 == 5\n", "    {1, 0}.any(fn(x: Int) { N / (1 - x) > 1 })\n")], "checked", None),
+    ("set predicates propagate a fault before a witness", "assume", "checked", "assume",
+     [("    N + 1 == 5\n", "    {1, 0}.any(fn(x: Int) { N / x > 1 })\n")], "fault 1", None),
+    ("set predicates use the declared function", "assume", "checked", "assume",
+     [("    N + 1 == 5\n", "    {2, 3}.any(takes)\n")], "false 1", None),
+    ("set predicates on empty sets never call the function", "assume", "checked", "assume",
+     [("    N + 1 == 5\n", "    let xs: Set<Int> = {}; xs.all(takes) && !xs.any(takes)\n")], "checked", None),
+    ("set predicates leave a possible fused traversal open", "assume", "checked", "assume",
+     [("    N + 1 == 5\n", "    {x for x in {1, 2}}.all(fn(x: Int) { x < N })\n")],
+     "refused fused set predicate at 627", "checked"),
     ("the list is empty", "assume", "checked", "assume", listing("[]"), "refused no assumptions", None),
     ("there is no list", "assume", "checked", "assume", [(LIST + "\n", "")], "refused no assumptions", None),
     ("there is an init", "assume", "checked", "assume", beside("init = State::zero"),

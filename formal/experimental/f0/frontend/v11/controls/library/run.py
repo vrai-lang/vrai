@@ -1,4 +1,4 @@
-"""The methods of the library: which of them this reader has, and what those of Option and Result mean.
+"""The library methods the reader handles, including text, Option and Result.
 
     python3 -B run.py BUILD OUT LEAN DUMP [SPOCK]
 
@@ -8,7 +8,7 @@ BUILD is a build with the modules of ../generic (just build there), and OUT must
   outcome with library.tsv, which so says what is read. With SPOCK it compares the Rust engine as well. That is
   observed evidence and never a verdict;
 - searches the two models of two.spock, whose callbacks are in another file;
-- proves each of the CASES about Option and Result in the kernel, and audits the proof: a verdict where there is
+- proves each of the CASES in the kernel and audits the proof: a verdict where there is
   one, or that there is none. With SPOCK it compares the engine with each. Where the engine does say something, and
   nothing is read here, the case has what it says.
 
@@ -163,7 +163,217 @@ OK, ERR = "let r: Result<Int, Int> = Ok(", "let r: Result<Int, Int> = Err("
 TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 # Name, functions, invariant, result and the engine's if it is not the same.
+SHADOW_NONE = """
+fn pass(opt: Option<Int>) -> Option<Int> {
+    let None: Option<Int> = Some(42);
+    let x = opt?;
+    Some(x)
+}
+"""
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("try ignores local None on absence", SHADOW_NONE, "pass(None) == None", SAFE, None),
+    ("try cannot return a local Some for absence", SHADOW_NONE, "pass(None) == Some(42)", FALSE, None),
+    ("try ignores constructor names bound by parameters", """
+fn pass(None: Option<Int>, Some: Int, opt: Option<Int>) -> Option<Int> {
+    let x = opt?;
+    opt
+}
+""", "pass(Some(42), 0, None) == None", SAFE, None),
+    ("try keeps an error despite local constructor names", """
+fn pass(r: Result<Int, Int>) -> Result<Int, Int> {
+    let Err = 0;
+    let Ok = 1;
+    let x = r?;
+    r
+}
+""", "let r: Result<Int, Int> = Err(7); pass(r) == r", SAFE, None),
+    ("Option question mark beside an own Ok", """
+type Reply = | Ok | Missing
+fn first(s: Seq<Int>) -> Option<Int> {
+    let x = Some(s[0])?;
+    Some(x)
+}
+""", "first([self.n]) == Some(self.n)", SAFE, None),
+    ("scalar Int receiver", "impl Int { fn dbl(self) -> Int { self * 2 } }\n",
+     "self.n.dbl() == self.n * 2", SAFE, None),
+    ("scalar Bool receiver inverts", "impl Bool { fn flip(self) -> Self { !self } }\n",
+     "(self.n == 3).flip() == (self.n != 3)", SAFE, None),
+    ("scalar arguments and a failing invariant", "impl Int { fn plus(self, x: Self) -> Self { self + x } }\n",
+     "self.n.plus(1) < 5", FALSE, None),
+    ("scalar dispatch distinguishes equal names", """
+impl Int { fn measure(self) -> Int { self } }
+impl Bool { fn measure(self) -> Int { if self { 7 } else { 0 } } }
+""", "true.measure() == 7 && self.n.measure() == self.n", SAFE, None),
+    ("scalar method can fault", "impl Int { fn inv(self) -> Int { 1 / self } }\n",
+     "(self.n - 2).inv() == 1", FAULT, None),
+    ("scalar Nat has no intrinsic to_nat", "impl Nat { fn to_nat(self) -> Nat { 0 } }\n",
+     "let n: Nat = 2; n.to_nat() == n", FALSE, None),
+    ("scalar Int conversion is intrinsic", "impl Int { fn to_nat(self) -> Nat { 0 } }\n",
+     "self.n.to_nat() == self.n", SAFE, None),
+    ("scalar bit conversion is intrinsic", "impl Int { fn to_u8(self) -> u8 { 0u8 } }\n",
+     "self.n.to_u8().to_int() == self.n", SAFE, None),
+    ("scalar alias receiver", "type Count = Int;\nimpl Count { fn dbl(self) -> Int { self * 2 } }\n",
+     "self.n.dbl() == self.n * 2", SAFE, None),
+    ("scalar Nat receiver", "impl Nat { fn small(self) -> Bool { self < 4 } }\n",
+     "self.n.to_nat().small()", FALSE, None),
+    ("nested try leaves a short circuit operand conditional", """
+fn read() -> Option<Bool> { None }
+fn calc() -> Option<Bool> { Some(true || read()?) }
+""", "calc() == Some(true)", "unread gap: expression at AT", "safe 3"),
+    ("nested try propagates an error payload", """
+fn read(n: Int) -> Result<Int, Int> { if n == 2 { Err(n) } else { Ok(n) } }
+fn calc(n: Int) -> Result<Int, Int> { Ok(read(n)? + 8 / (n - 2)) }
+""", "calc(self.n).is_err() == (self.n == 2)", SAFE, None),
+    ("nested try skips the other operand", """
+fn read(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
+fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("nested try still evaluates the other operand on success", """
+fn read(n: Int) -> Option<Int> { Some(n) }
+fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("option propagates inside a generic call", """
+fn read(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
+fn id<T>(x: T) -> T { x }
+fn calc(n: Int) -> Option<Int> { let x = read(n)?; Some(id(x)) }
+""", "calc(self.n).is_none() == (self.n == 2)", SAFE, None),
+    ("free actions preserve arguments", "action bump(s: S, n: Int) -> S { S { n: s.n + n } }\n", """
+        steps_to(bump(self, 2), S { n: self.n + 2 })""", SAFE, None),
+    ("free action respects a guard", "action allowed(s: S) -> S { require s.n < 4; s }\n", """
+        enabled(allowed(self))""", FALSE, None),
+    ("free action keeps all choices", "action fresh() -> S { any i in {2, 3} { S { n: i } } }\n", """
+        steps_to(fresh(), S { n: 2 }) && steps_to(fresh(), S { n: 3 })""", SAFE, None),
+    ("option propagates missing payload", """
+fn first(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
+fn twice(n: Int) -> Option<Int> { let x = first(n)?; Some(8 / (x - 2)) }
+""", "twice(self.n).is_none() == (self.n == 2)", SAFE, None),
+    ("option propagates a second missing payload", """
+fn keep(n: Int) -> Option<Int> { if n == 3 { None } else { Some(n) } }
+fn twice(n: Int) -> Option<Int> { let x = keep(n)?; let y = keep(x + 1)?; Some(y) }
+""", "twice(self.n).is_some()", FALSE, None),
+    ("option still faults before returning", """
+fn quotient(n: Int) -> Option<Int> { Some(8 / n) }
+fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
+""", "next_value(self.n).is_some()", FAULT, None),
+    ("qualified Some matches shorthand", "", "Option::Some(self.n) == Some(self.n)", SAFE, None),
+    ("bits and or xor keep the high bit", "", """
+        (192u8 & 129u8) == 128u8 && (128u8 | 1) == 129u8 && (7 ^ 255u8) == 248u8""", SAFE, None),
+    ("bits signed operands use two's complement", "", """
+        let a: i8 = -1;
+        (a & 5) == 5 && (a ^ 127) == -128 && (a | 0) == -1""", SAFE, None),
+    ("bits shift drops high bits", "", "(128u8 << 1) == 0u8 && (127i8 << 1) == -2", SAFE, None),
+    ("bits signed shift extends the sign", "", """
+        let a: i8 = -3;
+        (a >> 1) == -1""", FALSE, None),
+    ("bits shift by width fails", "", "(1u8 << 8u8) == 1u8", FAULT, None),
+    ("bits negative shift fails", "", "(1i8 >> -1) == 0i8", FAULT, None),
+    ("bits wrapping count is unsigned modulo width", "", """
+        let x: i8 = -1;
+        1i8.wrapping_shl(x) == -128 && x.wrapping_shr(9) == -1 && 128u8.wrapping_shr(15) == 1""", SAFE, None),
+    ("bits cast preserves signed value", "", """
+        let x: i8 = -127;
+        x.to_i16() == -127 && 255u8.to_i16() == 255""", SAFE, None),
+    ("bits narrowing cast fails", "", "256u16.to_u8() == 0u8", FAULT, None),
+    ("bits negative unsigned cast fails", "", "let x: i8 = -1; x.to_u8() == 255", FAULT, None),
+    ("bits probe determines literal set type", "", """
+        let x: i8 = -1;
+        x in {-128, -1, 127} && self.n.to_u8() in {2, 3, 4}""", SAFE, None),
+    ("bits membership can fail", "", "self.n.to_u8() in {2, 4}", FALSE, None),
+    ("bits full unsigned width", "", """
+        let top = 1u64 << 63u64;
+        top > 0u64 && (top >> 63) == 1u64 && (top ^ top) == 0u64""", SAFE, None),
+    ("map callbacks see entries in key order", "", """
+        let m = {2 -> 0, 1 -> self.n};
+        m.any(fn(k, v) { k == 1 || 1 / v > 0 }) && !m.all(fn(k, v) { k > 1 && 1 / v > 0 })""", SAFE, None),
+    ("map callbacks see the final value", "", """
+        {1 -> 0}.update(1, self.n).map_values(fn(x) { self.n / x }) == {1 -> 1}""", SAFE, None),
+    ("map callbacks stop on an earlier fault", "", """
+        {2 -> 1, 1 -> 0}.any(fn(k, v) { 1 / v > 0 })""", FAULT, None),
+    ("map callbacks keep key and value distinct", "", """
+        {1 -> 3, 2 -> 0}.filter(fn(k, v) { k > v }) == {1 -> 3}""", FALSE, None),
+    ("map callbacks read captures after the entry", "", """
+        let offset = self.n;
+        {1 -> 3, 2 -> 0}.filter(fn(k, v) { k + offset > v }).map_values(fn(a) { a + offset })[2] == self.n""", SAFE, None),
+    ("map callbacks visit every filtered entry", "", """
+        {1 -> 1, 2 -> 0}.filter(fn(k, v) { k / v > 0 }).is_empty()""", FAULT, None),
+    ("map callbacks skip empty inputs", "", """
+        let m: Map<Int, Int> = {};
+        m.all(fn(k, v) { k / v > 1 }) && !m.any(fn(k, v) { k / v > 1 }) &&
+        m.map_values(fn(x) { 1 / x }).is_empty()""", SAFE, None),
+    ("map callbacks accept named predicates", "fn larger(k: Int, v: Int) -> Bool { k > v }\n", """
+        {1 -> 3, 2 -> 0}.filter(larger) == {2 -> 0}""", SAFE, None),
+    ("collection set map removes duplicate images", "", """
+        {1, 2, 3}.map(fn(x) { x % self.n }).len() == (if self.n == 2 { 2 } else { 3 })""", SAFE, None),
+    ("collection set flat map unions overlaps", "", """
+        {1, 2}.flat_map(fn(x) { {x, x + 1} }) == {1, 2, 3}""", SAFE, None),
+    ("collection filters keep order and duplicates", "", """
+        [3, 1, 2, 3].filter(fn(x) { x > 1 }) == [3, 2, 3] &&
+        {3, 1, 2}.filter(fn(x) { x > 1 }) == {2, 3}""", SAFE, None),
+    ("collection counts use the source multiplicity", "", """
+        [1, 1, 2].count(fn(x) { x < 2 }) == {1, 1, 2}.count(fn(x) { x < 2 })""", FALSE, None),
+    ("collection flat map preserves outer and inner order", "", """
+        [2, 1, 2].flat_map(fn(x) { [x, x + self.n] }) == [2, 2 + self.n, 1, 1 + self.n, 2, 2 + self.n]""", SAFE, None),
+    ("collection filter runs on later elements", "", """
+        {1, 2}.filter(fn(x) { self.n / (2 - x) > 0 }).len() > 0""", FAULT, None),
+    ("collection find stops at the first match", "", """
+        [3, 0, 1].find(fn(x) { 6 / x > 1 }) == Some(3)""", SAFE, None),
+    ("collection find fails before a match", "", """
+        [0, 3].find(fn(x) { 6 / x > 1 }) == Some(3)""", FAULT, None),
+    ("collection find without a match", "", """
+        let xs: Seq<Int> = [];
+        xs.find(fn(x) { 1 / x > 0 }).is_none() && [1, 2].find(fn(x) { x > self.n }).is_none()""", SAFE, None),
+    ("relation projections remove duplicates", "", """
+        let r = {(self.n, false), (self.n, true)};
+        r.domain() == {self.n} && r.range() == {true, false} &&
+        r.transpose() == {(false, self.n), (true, self.n)}""", SAFE, None),
+    ("relation join uses the middle component", "", """
+        {(0, 2), (1, 3)}.join({(self.n, 4)}) == {(0, 4)}""", FALSE, None),
+    ("relation join skips the unused right side", "", """
+        let r: Set<(Int, Int)> = {};
+        r.join({(self.n, 1 / (self.n - 2))}).is_empty()""", SAFE, None),
+    ("relation join evaluates a needed right side", "", """
+        {(0, 2)}.join({(self.n, 1 / (self.n - 2))}).is_empty()""", FAULT, None),
+    ("relation join distinguishes signed zero", "", """
+        {(0, 0.0f32)}.join({(-0.0f32, 1)}).is_empty()""", SAFE, None),
+    ("relation reflexivity only adds listed nodes", "", """
+        {(1, 2), (2, 3)}.rclosure({4}) == {(1, 2), (2, 3), (1, 3), (4, 4)}""", SAFE, None),
+    ("rational canonical components", "", """let r = Rational::new(6, 0 - 4);
+        r.num() == 0 - 3 && r.den() == 2 && !r.is_int() && (r + r).is_int()""", SAFE, None),
+    ("rational half ties go away from zero", "", """let r = Rational::new(0 - 5, 2);
+        r.trunc() == 0 - 2 && r.round() == 0 - 3 && r.abs().round() == 3""", SAFE, None),
+    ("rational truncate differs from floor", "", "Rational::new(0 - 1, self.n).trunc() == 0 - 1", FALSE, None),
+    ("rational near half with a large denominator", "", """
+        Rational::new(4611686018427387904, 9223372036854775807).round() == 1 &&
+        Rational::new(0 - 4611686018427387903, 9223372036854775807).round() == 0""", SAFE, None),
+    ("rational absolute value overflows", "", """
+        Rational::from_int(0 - 9223372036854775807 - 1).abs().is_int()""", FAULT, None),
+    ("rational minimum rounds exactly", "", """let n = 0 - 9223372036854775807 - 1;
+        Rational::from_int(n).round() == n""", SAFE, None),
+    ("rational zero denominator still faults", "", "Rational::new(1, self.n - 2).den() > 0", FAULT, None),
+    ("text indexes count scalars", "", """let s = "é水🦀a";
+        s[self.n - 1] == s.chars()[self.n - 1] && s.slice(1, 3) == "水🦀" """, SAFE, None),
+    ("text index past the end", "", '"é"[1] == \'a\'', FAULT, None),
+    ("text reversed slice", "", '"é".slice(1, 0) == ""', FAULT, None),
+    ("text scalar round trip", "", """let s = String::from_chars(['🦀', 'a']);
+        s == '🦀'.to_string() ++ "a" && s.concat("é") == "🦀aé" """, SAFE, None),
+    ("text rejects invalid scalars", "", """Char::from_code(0 - self.n).is_none()
+        && Char::from_code(55296).is_none() && Char::from_code(57343).is_none()
+        && Char::from_code(1114112).is_none() && Char::from_code(4294967393).is_none()""", SAFE, None),
+    ("text accepts scalar boundaries", "", """Char::from_code(55295).is_some()
+        && Char::from_code(57344).is_some() && Char::from_code(1114111).is_some()
+        && Char::from_code('🦀'.code()) == Some('🦀') && 'é' > 'z' && !'é'.is_ascii()""", SAFE, None),
+    ("text is ordered lexically", "", """
+        "abc" < "b" && "ab" <= "ab" && "abé" > "aba" && "a" >= "" && !("aa" < "a")""", SAFE, None),
+    ("text length does not decide order", "", '"z" < "ab"', FALSE, None),
+    ("text prefix suffix and middle", "", """let s = "aa🦀é";
+        s.contains("a🦀") && s.starts_with("aa") && s.ends_with("🦀é")
+        && !s.starts_with("aa🦀éé") && !s.ends_with("aa") && !s.contains("éé")""", SAFE, None),
+    ("text empty substring", "", """let s = "";
+        s.contains("") && s.starts_with("") && s.ends_with("") && !s.contains("x")""", SAFE, None),
+    ("text evaluates the argument on an empty receiver", "", '"".contains("a".slice(0, 2))', FAULT, None),
+    ("text UTF8 bytes", "", """let s = "aé水🦀";
+        s.byte_len() == 10 && s.bytes() == [97u8, 195u8, 169u8, 230u8, 176u8, 180u8, 240u8, 159u8, 166u8, 128u8]
+        && 'a'.len_utf8() == 1 && 'é'.len_utf8() == 2 && '水'.len_utf8() == 3 && '🦀'.len_utf8() == 4""", SAFE, None),
     *((f"{of} {x}, {says}", HELP, f"{e} == {v}", SAFE if says == "true" else FALSE, None)
       for of in ("Option", "Result") for x, e, right, wrong in METHODS[of] for says, v in (("true", right), ("false", wrong))),
     # The receiver comes first, and its fault stays whatever the method reads of it.
@@ -241,9 +451,9 @@ CASES: list[tuple[str, str, str, str, str | None]] = [
      "unread gap: a default that can fault at AT", "safe 3"),
     ("a default that is a field", "", "let o: Option<Int> = None; o.unwrap_or(self.n) == self.n", SAFE, None),
     ("a function in a local", "", "let f = fn(x: Int) { x + 1 }; Some(1).map(f) == Some(2)",
-     "unread gap: expression at AT", "safe 3"),
+     SAFE, None),
     ("a parameter that holds a function", "fn use(f: fn(Int) -> Int) -> Bool { Some(1).map(f) == Some(2) }\n".replace("use", "ap"),
-     "ap(fn(x) { x + 1 })", "unread gap: type at AT", "safe 3"),
+     "ap(fn(x) { x + 1 })", SAFE, None),
     ("a generic function as a callback", "fn id<T>(x: T) -> T { x }\n", "Some(1).map(id) == Some(1)",
      "refused ok: a generic function as a value", "safe 3"),
     ("a closure between bars", "", "Some(1).filter(|x| x > 0).is_some()", "unread gap: callback at AT", None),

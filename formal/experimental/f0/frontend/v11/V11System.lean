@@ -75,6 +75,8 @@ def callablesOf (action : Bool) (items : List Item) : List Callable :=
   items.flatMap fun
     | .impl i => if i.traitPath.isNone && i.typeParams.isEmpty && i.tyArgs.isEmpty then
         (i.items.filter want).map (⟨i.ty.text, ·⟩) else []
+    | .struct s => if !action && s.typeParams.isEmpty then
+        (s.derived.filter want).map (⟨s.name.text, ·⟩) else []
     | .fn f => if want f then [⟨"", f⟩] else []
     | _ => []
 
@@ -82,9 +84,10 @@ def callablesOf (action : Bool) (items : List Item) : List Callable :=
 def unambiguous (env : Env) : Bool :=
   distinct (env.decls.map (·.1) ++ env.aliases.map (·.1)) &&
   distinct ((env.funcs ++ env.acts).map fun c => c.owner ++ "::" ++ c.item.name.text) &&
-  env.decls.all fun (_, d) => match d with
+  env.decls.all fun (owner, d) => match d with
     | .atoms xs => distinct xs
-    | .struct fs => distinct (fs.map (·.name.text))
+    | .struct fs => distinct (fs.map (·.name.text)) &&
+        fs.all fun f => !env.derived.contains (owner, f.name.text)
     | .variant cs => distinct (cs.map (·.name.text)) && cs.all fun c => match c.payload with
       | .named fs => distinct (fs.map (·.name.text))
       | _ => true
@@ -255,15 +258,21 @@ def rising : List V → Bool
 /-- Drop duplicates. A list already in order has none, which saves the quadratic pass. -/
 def compact (vs : List V) : List V := if rising vs then vs else dedup vs
 
-/-- The types, functions and evaluated constants a model's expressions are read against. -/
-def environment (items : List Item) (es : List ModelEntry) : Load (List Given × Env) := do
-  let gs ← Load.of (givens items es)
-  let env : Env := {
-    decls := ← Load.of (declsOf items es)
+/-- Every reader starts with the same callable signatures and derived fields. -/
+def initialEnv (items : List Item) (gs : List Given) (ds : List (String × Decl)) : Env :=
+  { decls := ds
     aliases := aliasesOf items
     waiting := gs.map (·.name)
     funcs := callablesOf false items
+    derived := items.flatMap fun
+      | .struct s => s.derived.map fun f => (s.name.text, f.name.text)
+      | _ => []
     acts := callablesOf true items }
+
+/-- The types, functions and evaluated constants a model's expressions are read against. -/
+def environment (items : List Item) (es : List ModelEntry) : Load (List Given × Env) := do
+  let gs ← Load.of (givens items es)
+  let env := initialEnv items gs (← Load.of (declsOf items es))
   if !unambiguous env then .gap (.frame "ambiguous declaration") else
   let env ← Load.of (unreserved env (gs.map (·.name)))
   -- Matching on the list evaluates it once, before the types that ask for it.

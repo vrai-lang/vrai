@@ -56,8 +56,8 @@ prove = synth.prove
 rank = runpy.run_path(str(SYM.parent / "v11_rank/rank.py"))
 REPOSITORY = str(prove["ROOT"]) + os.sep
 ORIGINS = {"source": "predicate of the source", "guard": "init rule", "once": "no repeats", "bound": "bounds rule",
-           "law": "law of the sample", "pair": "pair of the sample", "cti": "search"}
-EAGER = ("source", "guard", "once", "pair", "bound", "law")  # which candidate is used first if several exclude the same state
+           "law": "law of the sample", "pair": "pair of the sample", "guarded": "guarded pair of the sample", "cti": "search"}
+EAGER = ("source", "guard", "once", "pair", "guarded", "bound", "law")  # which candidate is used first if several exclude the same state
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
 FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "numbers", "cases", "pinned", "sample", "sample_all",
@@ -192,7 +192,7 @@ class Auto(Synth):
         p = self.policy
         for part in (1, 10):
             done = self.budget.run([self.paths["native"] / "request", "sample", graph, model, out, int(str(limit)) // part, p.broad // part,
-                                    p.walks // part, seed, p.steps // part], self.dir, p.sample)
+                                    p.walks // part, seed, p.steps // part, p.most], self.dir, p.sample)
             if not done.killed:
                 break
             self.cut = True
@@ -231,6 +231,7 @@ class Auto(Synth):
                      observations=len(self.language.observations), skipped=self.language.skipped, mute=self.language.mute)
         if found["failed"]:
             raise Violation(self.sample.path(found["failed"][0]))
+        self.initial_maps = {tuple(path): (shortest, entries) for path, shortest, entries in found["initialMaps"]}
         self.numbers = dict(length=found["length"], greatest=found["greatest"])
 
     # Hints
@@ -414,7 +415,8 @@ class Auto(Synth):
                  exclusions(self.language, self.sample, self.policy.pairs, self.policy.exclusions)]
         new = [(text, cube) for text, cube in found if text not in self.conjectures and all(c.text != text for c in self.clauses)]
         for text, cube in new:
-            self.suggest(text, ["pair", self.shape_of(cube)], cube)
+            kind = "guarded" if len(cube.literals) == 3 else "pair"
+            self.suggest(text, [kind, self.shape_of(cube)], cube)
         self.log.say("exclusions", found=len(found), new=len(new))
 
     def true_of(self, texts: list[str], states: list[Any]) -> set[str]:
@@ -536,6 +538,12 @@ class Auto(Synth):
 
     # Stages
 
+    def set_ways(self, ways: list[dict[str, int]]) -> None:
+        """Keep split indices in the trail relative to the order in effect."""
+        if ways != self.ways:
+            self.ways = ways
+            self.trail.append(["ways", [words(x) for x in ways]])
+
     def begin(self, way: int) -> None:
         """A way to treat numbers, from nothing, with its share of the time that is left."""
         self.reset()
@@ -564,6 +572,11 @@ class Auto(Synth):
         candidates.extend(item for item in predicates if not isinstance(item[1], str))
         if len(candidates) > self.policy.clauses:
             return False
+        # A key or a value stored by name often needs the same case split in
+        # several predicates. Try the existing name split once, up front.
+        ordinary = self.ways
+        if len(ordinary) > 1 and any(fixed and 1 < size <= ordinary[0]["cap"] for size, fixed in self.parts.numbers):
+            self.set_ways([ordinary[1], ordinary[0], *ordinary[2:]])
         for way in range(len(self.ways)):
             last = way == len(self.ways) - 1
             result = self.try_basis(candidates, way, None if last else self.policy.leash)
@@ -571,6 +584,7 @@ class Auto(Synth):
                 return True
             if result in ("cti", "start"):
                 break
+        self.set_ways(ordinary)
         return False
 
     def compact(self) -> bool:
@@ -644,8 +658,7 @@ class Auto(Synth):
         """More than the declared invariants: conjectures, and then the search alone. If only time was missing in the way before, this
         one goes on with the same candidates. What a step refuted there it refutes here too."""
         if self.stuck:
-            self.clauses, self.conjectures, self.looser, self.idle, self.looked = self.stuck
-            self.patient = True
+            self.clauses, self.conjectures, self.looser, self.idle, self.looked, self.frame, self.patient = self.stuck
         else:
             self.conjecture()
         for conjectures in (True, False):
@@ -659,7 +672,11 @@ class Auto(Synth):
                 self.trail.append(["strengthen", conjectures, e.kind])
                 self.log.say("gave-up", conjectures=conjectures, kind=e.kind, detail=e.detail)
                 if conjectures:
-                    self.stuck = (self.clauses, self.conjectures, self.looser, self.idle, self.looked) if self.patient else None
+                    # A split can run out between rounds too. Keep its frame and candidates, never a
+                    # verdict. The next split checks them again, on a short leash unless that already failed.
+                    self.stuck = None
+                    if self.patient or e.kind == "budget":
+                        self.stuck = (self.clauses, self.conjectures, self.looser, self.idle, self.looked, self.frame, self.patient)
                 if not conjectures or e.kind == "budget":
                     raise
             else:
@@ -790,10 +807,8 @@ class Auto(Synth):
         return found
 
     def propose(self) -> Proposal:
-        self.read()
         self.load()
         self.divide()
-        self.trail.append(["ways", [words(x) for x in self.ways]])
         done, never = (True, {}) if self.nominated() or self.compact() else self.declared()
         self.stuck: tuple[Any, ...] | None = None
         for way in [] if done else range(len(self.ways)):
@@ -848,7 +863,14 @@ class Auto(Synth):
                         if len(keys) <= most:
                             keys.setdefault(frozen(key), entry)
                         values.append(value)
-                if len(keys) <= most and any(len(row) != len(keys) for row in samples):
+                # A later start can supply a new key or omit a key shared by the sampled starts.
+                shortest, initial = self.initial_maps.get(path, (len(keys), []))
+                for entry in initial:
+                    key, value = entry["a"]
+                    if frozen(key) not in keys:
+                        keys[frozen(key)] = entry
+                        values.append(value)
+                if len(keys) <= most and (shortest < len(keys) or any(len(row) != len(keys) for row in samples)):
                     offer(path, list(keys.values()), len(keys))
                 visit(t[2], values, (*path, 0))
                 return
@@ -891,7 +913,7 @@ class Auto(Synth):
             raise Open("unsupported", done.said.strip()[-300:])
         found = json.loads((self.dir / "parts.json").read_text())
         self.parts = Parts(tuple((size, fixed) for size, fixed in found["numbers"]), found["drawn"])
-        self.ways = splits(common, self.parts)
+        self.set_ways(splits(common, self.parts))
 
     def treated(self) -> dict[str, Any]:
         """For the receipt: how each number with a range is treated, and what fails if its values are not listed."""
@@ -1003,6 +1025,14 @@ def attempt(request: Request, paths: dict[str, Path], name: str, prove_it: bool 
     _proposing.out = str(out) + os.sep
     try:
         auto = Auto(request, {**paths, "out": out}, policy)
+        auto.read()
+        if not prove_it and "keyReplay" in auto.asks:
+            # The command's request reader recognizes a deferred map proof.
+            # It needs no sample, conjectured predicates or writer options.
+            (out / "proposal.json").write_text(json.dumps({"keyReplay": auto.asks["keyReplay"]}))
+            receipt.update(outcome="proposed", scope="full", claim="safety",
+                           discovery_cpu_s=f"{auto.budget.cpu:.1f}", peak_mb=f"{auto.budget.peak:.0f}")
+            return receipt
         proposal = auto.propose()
         (out / "proposal.json").write_text(json.dumps(asdict(proposal)))
         receipt.update(outcome="proposed", scope="full" if proposal.open == "-" else f"projected {proposal.open}",

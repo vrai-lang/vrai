@@ -87,6 +87,35 @@ def values (c : Cube) (s : Sv) : Option (List V) :=
   | some ss => knowns c ss
   | none => none
 
+/-- A comprehension that emits one pair per key, keeping the key itself. -/
+def mapRow (b : Core) : Core := .list [.con 0 [.var 0, b]]
+
+def boolValues : List V := [.bool false, .bool true]
+
+/-- Check each value independently. The final goal will see *all* assignments to
+the fresh cells. Build the map with the usual duplicate check and key order. -/
+def tabMap (T : Tables) (x : Ctx) (env : List Sv) : Nat → Core → Option (Ctx × Sv)
+  | n + 5, .op .toMap [.collect d (.list [.con 0 [.var 0, b]])] =>
+    match sev (T .model) x.cube (n + 3) env d with
+    | .ok s => match values x.cube s with
+      | some ks =>
+        let y := x.add (ks.map fun _ => .fin boolValues)
+        if x.closed [] env && ks.all (fun k => boolResult T [] x (n + 1) (.val k :: env) b) then
+          match sBuild y.cube (entries x.cube.doms.length ks) with
+          | .ok ss => some (y, .list ss)
+          | _ => none
+        else none
+      | none => none
+    | _ => none
+  | _, _ => none
+
+/-- A returned map, possibly wrapped in constructors. -/
+def tabulate (T : Tables) (x : Ctx) (env : List Sv) : Nat → Core → Option (Ctx × Sv)
+  | n + 1, .con t [e] => match tabulate T x env n e with
+    | some (y, v) => some (y, .con t [v])
+    | none => none
+  | n, e => tabMap T x env n e
+
 /-- The first and the last integer of a range, at the fuel `n` of the domain. The ends are evaluated as the domain does it, so one
 that may fault or lacks fuel gives nothing. The range may be empty. -/
 def rangeOf (p : Prog) (c : Cube) (n : Nat) (env : List Sv) (d : Core) : Option (Atom × Atom) :=
@@ -163,7 +192,12 @@ def checkAct (rec : Checker δ) (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) 
         | .done d => goal x v d
         | _ => false
       | (m, env', b) :: s => rec x s m (v :: env') b t
-    | _ => false
+    | .need _ => match s, t with
+      | [], .done d => match tabulate T x env n e with
+        | some (y, r) => goal y r d
+        | none => false
+      | _, _ => false
+    | .fault => false
   | .require e a => match t with
     | .guard total kid => total.check T .model deep none x n env e &&
         rec (x.assume ⟨.model, n, env, e, true⟩) s n env a kid
@@ -328,6 +362,85 @@ theorem entries_inst {ρ : Nat → V} : ∀ {ks xs : List V} {i}, xs.length = ks
       rw [Nat.add_right_comm]; exact at_ (j + 1) y e
     simp only [entries, insts, Sv.inst, rest, List.zipWith_cons_cons, pairOf]
     rw [show ρ i = x from at_ 0 x rfl]
+
+/-! ### Maps computed one key at a time -/
+
+theorem rows_total {T : Tables} {x : Ctx} {ρ n env b} (v : x.Valid T ρ) :
+    ∀ {ks : List V}, (∀ k ∈ ks, boolResult T [] x (n + 1) (.val k :: env) b = true) →
+    ∃ vs : List V, vs.length = ks.length ∧ (∀ w ∈ vs, w ∈ boolValues) ∧
+      gather (fun k => eval (T .model) (n + 3) (k :: env.map (Sv.inst ρ)) (mapRow b)) ks =
+        .ok (List.zipWith pairOf ks vs)
+  | [], _ => ⟨[], rfl, by simp, rfl⟩
+  | k :: ks, all => by
+    obtain ⟨r, value, _⟩ := boolResult_sound (all k List.mem_cons_self) ρ v
+    obtain ⟨vs, len, every, rest⟩ := rows_total v fun u m => all u (List.mem_cons_of_mem _ m)
+    refine ⟨.bool r :: vs, by simp [len], ?_, ?_⟩
+    · intro w m
+      rcases List.mem_cons.mp m with rfl | m
+      · cases r <;> simp [boolValues]
+      · exact every w m
+    · have one : eval (T .model) (n + 3) (k :: env.map (Sv.inst ρ)) (mapRow b) = .ok (.list [pairOf k (.bool r)]) := by
+        change eval (T .model) (n + 1) (k :: env.map (Sv.inst ρ)) b = _ at value
+        change (evals (eval (T .model) (n + 2) _) [.con 0 [.var 0, b]]).bind _ = _
+        have pair : eval (T .model) (n + 2) (k :: env.map (Sv.inst ρ)) (.con 0 [.var 0, b]) = .ok (pairOf k (.bool r)) := by
+          change (evals (eval (T .model) (n + 1) _) [.var 0, b]).bind _ = _
+          simp only [evals, value]; rfl
+        simp only [evals, pair]; rfl
+      simp only [gather, one, rest, List.zipWith_cons_cons]; rfl
+
+theorem tabMap_sound {T : Tables} {x y : Ctx} {ρ env s} (v : x.Valid T ρ) :
+    ∀ {n e}, tabMap T x env n e = some (y, s) →
+    ∃ σ, y.Valid T σ ∧ eval (T .model) n (env.map (Sv.inst ρ)) e = .ok (s.inst σ) := by
+  intro n e h
+  simp only [tabMap] at h
+  split at h <;> try contradiction
+  rename_i m d b
+  split at h <;> try contradiction
+  rename_i u ev
+  split at h <;> try contradiction
+  rename_i ks keys
+  split at h <;> try contradiction
+  rename_i test
+  split at h <;> try contradiction
+  rename_i ss built
+  cases h
+  simp only [Bool.and_eq_true, List.all_eq_true] at test
+  obtain ⟨vs, len, every, rows⟩ := rows_total v test.2
+  let σ := extend ρ x.cube.doms.length vs
+  have valid := valid_add v test.1 (fill_maps (ks := ks) len every)
+  refine ⟨σ, valid, ?_⟩
+  have map := build_agrees (ss := entries x.cube.doms.length ks) valid.sat
+  rw [built] at map
+  have result : buildMap (List.zipWith pairOf ks vs) = .ok (insts σ ss) := by
+    rw [← entries_inst (ρ := σ) (i := x.cube.doms.length) len fun j z => extend_at]
+    exact map
+  have dom := sev_ok v.sat ev
+  rw [values_sound v.sat keys] at dom
+  have collected : eval (T .model) (m + 4) (env.map (Sv.inst ρ)) (.collect d (mapRow b)) =
+      .ok (.list (List.zipWith pairOf ks vs)) := by
+    change evCollect (eval (T .model) (m + 3)) _ d (mapRow b) = _
+    simp only [evCollect, dom, elements, Res.bind, rows]
+  change (evals (eval (T .model) (m + 4) _) [.collect d (mapRow b)]).bind (apply .toMap) = _
+  simp only [evals, collected]
+  change (buildMap (List.zipWith pairOf ks vs)).bind _ = _
+  rw [result]
+  rfl
+
+theorem tabulate_sound {T : Tables} {x : Ctx} {ρ env} (v : x.Valid T ρ) :
+    ∀ {n e y s}, tabulate T x env n e = some (y, s) →
+    ∃ σ, y.Valid T σ ∧ eval (T .model) n (env.map (Sv.inst ρ)) e = .ok (s.inst σ)
+  | n, e, y, s, h => by
+    unfold tabulate at h
+    split at h
+    · rename_i m t a
+      split at h <;> try contradiction
+      rename_i z r k
+      cases h
+      obtain ⟨σ, valid, val⟩ := tabulate_sound v k
+      refine ⟨σ, valid, ?_⟩
+      change (evals (eval (T .model) m _) [a]).bind _ = _
+      simp only [evals, val]; rfl
+    · exact tabMap_sound v h
 
 /-! ### Ranges -/
 
@@ -514,17 +627,26 @@ theorem act_sound (sound : GoalSound T goal Q) {rec : Checker δ} (ih : Checks T
   cases a with
   | ret e =>
     simp only [checkAct] at h
-    split at h <;> try contradiction
-    rename_i r k
     change Good (Run.after (eval (T .model) n _ e) _) _
-    rw [sev_ok v.sat k]
-    refine ⟨[r.inst ρ], rfl, fun w m => ?_⟩
-    cases List.mem_singleton.mp m
     split at h
-    · split at h
-      · exact sound _ _ _ _ v h
-      · cases h
-    · exact ih (env := r :: _) v h
+    · rename_i r k
+      rw [sev_ok v.sat k]
+      refine ⟨[r.inst ρ], rfl, fun w m => ?_⟩
+      cases List.mem_singleton.mp m
+      split at h
+      · split at h
+        · exact sound _ _ _ _ v h
+        · cases h
+      · exact ih (env := r :: _) v h
+    · split at h <;> try contradiction
+      split at h <;> try contradiction
+      rename_i y r k
+      obtain ⟨σ, valid, val⟩ := tabulate_sound v k
+      rw [val]
+      refine ⟨[r.inst σ], rfl, fun w m => ?_⟩
+      cases List.mem_singleton.mp m
+      exact sound _ _ _ _ valid h
+    · cases h
   | require e a =>
     simp only [checkAct] at h
     change Good (onBool (eval (T .model) n _ e) (fun _ => run (T .model) n _ a)
@@ -692,9 +814,7 @@ theorem act_meet {r₁ r₂ r₃ : Checker δ} (m : Meets r₁ r₂ r₃) {x s n
   cases a with
   | ret e =>
     simp only [checkAct] at *
-    split at h₁ <;> try contradiction
-    rename_i e
-    simp only [e] at h₂ ⊢
+    cases val : sev (T .model) x.cube n env e <;> simp only [val] at h₁ h₂ <;> try exact h₁
     cases s with
     | nil => exact h₁
     | cons f s => exact m h₁ h₂
@@ -765,13 +885,34 @@ theorem check_meet {h₁ h₂ h₃ : Holes}
         exact act_meet (r₁ := check T goal h₁ k) (r₂ := check T goal h₂ k) (r₃ := check T goal h₃ k)
           (check_meet m (k := k)) l r
 
-/-- Hole `i` is filled by the certificate at that place, whose own holes `inner` fills. Those from `a` up
-to `b` are checked, and any other is only looked up. -/
+/-- Only fetch a certificate for the piece that checks it. The kernel can share the length
+across all the other holes instead of walking a different prefix for each one. -/
 def fill {α} (T : Tables) (goal : Ctx → Sv → δ → Bool) (inner : α → Cert δ × Holes) (subs : List α) (a b : Nat) :
     Holes :=
-  fun x s n env act i => match nth subs i with
-    | some u => !(Nat.ble a i && Nat.ble (i + 1) b) || check T goal (inner u).2 deep x s n env act (inner u).1
-    | none => false
+  fun x s n env act i =>
+    if Nat.ble a i && Nat.ble (i + 1) b then
+      match nth subs i with
+      | some u => check T goal (inner u).2 deep x s n env act (inner u).1
+      | none => false
+    else Nat.ble (i + 1) subs.length
+
+/-- The same as looking up every hole, including those outside the piece. -/
+private theorem fill_eq {α} {inner : α → Cert δ × Holes} {subs : List α} {a b x s n env act i} :
+    fill T goal inner subs a b x s n env act i =
+      match nth subs i with
+      | some u => !(Nat.ble a i && Nat.ble (i + 1) b) || check T goal (inner u).2 deep x s n env act (inner u).1
+      | none => false := by
+  unfold fill
+  cases e : nth subs i with
+  | some u =>
+    rw [nth_get] at e
+    have lt : i + 1 ≤ subs.length := (List.getElem?_eq_some_iff.mp e).1
+    rw [Nat.ble_eq_true_of_le lt]
+    cases (Nat.ble a i && Nat.ble (i + 1) b) <;> rfl
+  | none =>
+    rw [nth_get, List.getElem?_eq_none_iff] at e
+    have bad : Nat.ble (i + 1) subs.length = false := by rw [← Bool.not_eq_true, Nat.ble_eq]; omega
+    simp [bad]
 
 /-- The certificates for the holes of a certificate, each with those for its own holes. -/
 abbrev Subs (δ : Type) := List (Cert δ × List (Cert δ))
@@ -785,7 +926,7 @@ theorem fill_join {α} {inner : α → Cert δ × Holes} {subs : List α} {a b c
     (h₁ : fill T goal inner subs a b x s n env act i = true)
     (h₂ : fill T goal inner subs b c x s n env act i = true) :
     fill T goal inner subs a c x s n env act i = true := by
-  unfold fill at *
+  rw [fill_eq] at h₁ h₂ ⊢
   split at h₁ <;> try contradiction
   rename_i e
   simp only [e, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff] at h₂ ⊢
@@ -810,7 +951,7 @@ theorem parts_join {subs : Subs δ} {a b p q r x s n env act i}
     (h₂ : filled T goal subs a b q r x s n env act i = true) :
     filled T goal subs a b p r x s n env act i = true := by
   unfold filled at *
-  rw [fill] at h₁ h₂ ⊢
+  rw [fill_eq] at h₁ h₂ ⊢
   split at h₁ <;> try contradiction
   rename_i e
   simp only [e, Bool.or_eq_true] at h₁ h₂ ⊢
@@ -831,7 +972,7 @@ theorem fill_sound (sound : GoalSound T goal Q) {α} {inner : α → Cert δ × 
     ∀ {x s n env a i ρ}, x.Valid T ρ → fill T goal inner subs 0 b x s n env a i = true →
       Good (run (T .model) n (env.map (Sv.inst ρ)) a) (Post T ρ Q s) := by
   intro x s n env act i ρ v h
-  unfold fill at h
+  rw [fill_eq] at h
   split at h
   · rename_i u e
     rw [nth_get] at e

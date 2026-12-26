@@ -17,28 +17,40 @@ const GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Limits {
-    pub(super) seconds: u32,
+    seconds: u32,
     /// In bytes, for all processes of the run together.
     pub(super) memory: u64,
+    adjustable: bool,
 }
 
 impl Limits {
+    pub(super) const PROVE: Self = Self { seconds: 600, memory: 8 << 30, adjustable: false };
+
+    pub(super) fn for_check(seconds: u32, memory: u64) -> Self {
+        Self { seconds, memory, adjustable: true }
+    }
+
     /// Rounded up, so that no limit reads as 0.
     fn megabytes(&self) -> u64 {
         self.memory.div_ceil(1 << 20)
     }
 
+    fn reached(&self, amount: std::fmt::Arguments<'_>, option: &str) -> String {
+        if self.adjustable {
+            format!("not proven: the run reached its limit of {amount} ({option} raises it)")
+        } else {
+            format!("not proven: the run reached its limit of {amount}")
+        }
+    }
+
     fn late(&self) -> String {
-        format!(
-            "not proven: the run reached its limit of {} seconds (--experimental-source-seconds raises it)",
-            self.seconds
-        )
+        self.reached(format_args!("{} seconds", self.seconds), "--experimental-source-seconds")
     }
 
     fn large(&self) -> String {
-        format!(
-            "not proven: the run reached its limit of {} MB of memory (--experimental-source-memory raises it)",
-            self.megabytes()
+        self.reached(
+            format_args!("{} MB of memory", self.megabytes()),
+            "--experimental-source-memory",
         )
     }
 }
@@ -380,8 +392,20 @@ mod tests {
     use super::*;
 
     fn run(seconds: u32) -> Arc<Run> {
-        let limits = Limits { seconds, memory: 1 << 40 };
+        let limits = Limits::for_check(seconds, 1 << 40);
         Run::begin(limits, |why| panic!("{why}")).unwrap()
+    }
+
+    #[test]
+    fn kernel_proof_limits_do_not_suggest_check_options() {
+        assert_eq!(Limits::PROVE.late(), "not proven: the run reached its limit of 600 seconds");
+        assert_eq!(
+            Limits::PROVE.large(),
+            "not proven: the run reached its limit of 8192 MB of memory"
+        );
+        let check = Limits::for_check(600, 8 << 30);
+        assert!(check.late().contains("--experimental-source-seconds"));
+        assert!(check.large().contains("--experimental-source-memory"));
     }
 
     #[test]
@@ -390,7 +414,7 @@ mod tests {
         assert_eq!(early.finish(), Ok(()));
         // The watcher of this one never looks at the clock before it ends.
         let late = Run {
-            limits: Limits { seconds: 1, memory: 0 },
+            limits: Limits::for_check(1, 0),
             begun: Instant::now().checked_sub(Duration::from_secs(2)).unwrap(),
             setup: Mutex::default(),
             state: Mutex::default(),

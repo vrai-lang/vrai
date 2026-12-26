@@ -92,6 +92,48 @@ def settles(b: Bench) -> None:
              f"{name}: {r['outcome']} {r.get('scope', '-')} {r.get('covers', '-')} {r['kind']} {r['detail']}")
 
 
+def guarded(b: Bench) -> None:
+    """Every pair occurs, but the three switches together would trip the circuit."""
+    text = source("interlock")
+    for at, model, outcome in (("limited", text, "safe"), ("bypassed", text.replace("require !(a && b && c);", ""), "violation")):
+        r = attempt(b.request(at, {"interlock": model}, "checked"), b.paths, at)
+        need(r["outcome"] == outcome and (outcome != "safe" or r["scope"] == "full"),
+             f"interlock::{at}: {r['outcome']} {r['kind']} {r['detail']}")
+    plan = json.loads((b.paths["out"] / "limited/strategy.json").read_text())
+    need(any(k == "guarded" for k, _ in plan["invariants"]), f"a guarded exclusion proves safety: {plan['invariants']}")
+
+
+def resume(b: Bench) -> None:
+    """End the first split after it finds a strengthening. The next must check it without learning it again."""
+    text = source("interlock").replace("struct State {", "type Setting = 1..=2;\nstruct State { setting: Setting,")
+    text = text.replace("State { left:", "State { setting: 1, left:")
+    request = b.request("resume", {"interlock": text}, "checked")
+    turn = Auto.turn
+
+    def interrupted(a: Auto) -> None:
+        turn(a)
+        if a.way == 0 and a.awake():
+            raise propose.Open("budget", "simulated end of first split")
+
+    with mock.patch.object(Auto, "turn", interrupted):
+        r = attempt(request, b.paths, "resume")
+    need(r["outcome"] == "safe" and r["scope"] == "full", f"resumed proof: {r['outcome']} {r['detail']}")
+    log = b.paths["out"] / "resume/request_checked/log.jsonl"
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    need(any(e["event"] == "open" and e["kind"] == "budget" for e in events)
+         and sum(e["event"] == "used" for e in events) == 1, "the second split rechecks the first exclusion without rediscovering it")
+
+
+def records(b: Bench) -> None:
+    """A red visitor badge is never issued. Either field alone occurs on a real badge."""
+    text = source("passes")
+    broken = text.replace("color: Red, visitor: false", "color: Red, visitor: true")
+    for name, model, outcome in (("issued", text, "safe"), ("visitor", broken, "violation")):
+        r = attempt(b.request(name, {"passes": model}, "checked"), b.paths, name)
+        need(r["outcome"] == outcome and (outcome != "safe" or r["scope"] == "full"),
+             f"passes::{name}: {r['outcome']} {r['kind']} {r['detail']}")
+
+
 def removals(b: Bench) -> None:
     """Removing a symbolic key needs no list of its values. Omitting the removal still fails."""
     for model, outcome in (("delivered", "safe"), ("stale", "violation")):
@@ -247,6 +289,17 @@ def numbers(b: Bench) -> None:
     ways = json.loads((b.paths["out"] / "in_order/strategy.json").read_text())["trail"]
     need(["declared", 1, "closed"] in ways, "the edition alone is listed before all numbers are")
 
+    # A source induction argument needs the same edition split for storing a slip.
+    gauge = source("gauge").replace("impl State {", """impl State {
+    fn ordered(self) -> Bool { self.mark <= self.level }""")
+    gauge = gauge.replace("model five {", "model five {\n    inductive = [State::ordered];")
+    direct = b.proposed("ordered", b.request("ordered", {"gauge": gauge}, "five"))
+    attempts = [row[1] for row in direct["trail"] if row[0] == "compact"]
+    need(attempts == ["closed"] and direct["numbers"] == first["numbers"],
+         f"the source argument closes on its first split and lists only the edition: {attempts}, {direct['numbers']}")
+    splits = [row[1] for row in direct["trail"] if row[0] == "ways"]
+    need(splits[-1][0] == direct["options"], "the recorded first split matches the successful encoding")
+
     # An arithmetic contradiction pairs weights with facts in order. Only the unused suffix can go.
     def weights(term: Any) -> list[list[int]]:
         match term:
@@ -327,6 +380,23 @@ def wide(b: Bench) -> None:
     fields = b.request("fields", {"fields": separate}, "stamped")
     result = attempt(fields, b.paths, "distinct", policy=replace(propose.POLICY, most=2, few=2))
     need(result["outcome"] == "safe", f"two independent tag domains: {result['kind']} {result['detail']}")
+
+
+def initial_keys(b: Bench) -> None:
+    """The sample can miss a key of a later start even when the reader saw the whole initial domain."""
+    text = source("permits")
+    broken = attempt(b.request("broken", {"permits": text}, "broken"), b.paths, "broken")
+    need(broken["outcome"] == "violation", f"issuing a restricted permit: {broken['outcome']} {broken['detail']}")
+    valid = attempt(b.request("valid", {"permits": text}, "valid"), b.paths, "valid")
+    need((valid["outcome"], valid.get("scope"), valid.get("origins")) == ("safe", "full", "declared 1"),
+         f"key first seen at a late start: {valid['outcome']} {valid['detail']}")
+
+    # The union of keys alone would miss a later start that has fewer entries.
+    missing = text.replace("{2 -> false}", "{}")
+    request = b.request("missing", {"permits": missing}, "valid")
+    result = attempt(request, b.paths, "missing", prove_it=False)
+    need((result["outcome"], result.get("origins")) == ("proposed", "declared 1"),
+         f"key absent at a late start: {result['outcome']} {result['detail']}")
 
 
 def growing(b: Bench) -> None:
@@ -621,9 +691,9 @@ def dealt(b: Bench) -> None:
     need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, growing, ratios,
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, initial_keys, growing, ratios,
                                                                   division, floating, broken, forged,
-                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, removals, settles)}
+                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, removals, records, guarded, resume, settles)}
 
 
 def main() -> None:

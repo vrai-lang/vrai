@@ -14,8 +14,7 @@ open SourceSem (Gap Res)
 
 /-- The environment before names are checked. -/
 def envOf (items : List Item) (gs : List Given) (ds : List (String × Decl)) : Env :=
-  { decls := ds, aliases := aliasesOf items, waiting := gs.map (·.name), funcs := callablesOf false items
-    acts := callablesOf true items }
+  initialEnv items gs ds
 
 /-- The constants are evaluated with the names as a variable, so they cannot depend on them. -/
 theorem environment_atoms {dom items es ds gs bare env T} {ls : List String}

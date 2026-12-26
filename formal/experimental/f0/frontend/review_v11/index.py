@@ -71,7 +71,8 @@ ROWS = {
                                   "Always projected. `cli/check.py` and the binary refuse a full one."),
 }
 # The files that decide which statement a job proves, and that check it.
-DISPATCH = ["cli/Report.lean", "cli/SymReport.lean", "cli/Select.lean", "cli/Release.lean", "cli/check.py"]
+DISPATCH_MODULES = ("Report", "SymReport", "KeyRequest", "KeyEvidence", "Select", "Release")
+DISPATCH = [f"cli/{name}.lean" for name in DISPATCH_MODULES] + ["cli/check.py"]
 GATE = "`cli/exercise.py` attacks the dispatch, the receipts and the gate for every statement."
 
 
@@ -82,7 +83,7 @@ def digest(path: Path) -> str:
 def facts(build: Path) -> dict[str, dict[str, object]]:
     """What the gate in this build asks for, printed by the gate's own definitions."""
     lean = subprocess.check_output(["elan", "which", "lean"], cwd=ROOT / "formal/Surface", text=True).strip()
-    for name in ("Report", "SymReport", "Select", "Release"):
+    for name in DISPATCH_MODULES:
         if digest(build / f"src/{name}.lean") != digest(FRONTEND / f"cli/{name}.lean"):
             raise SystemExit(f"{build} was not built from the present {name}")
     with tempfile.TemporaryDirectory() as tmp:

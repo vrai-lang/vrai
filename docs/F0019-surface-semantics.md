@@ -580,6 +580,95 @@ uses the declared type for a bare value in a model constant binding. As in Spock
 unbound name can denote a constructor of the declared type, even through an alias
 to an imported type. This gives no other expression access to that constructor.
 
+The experimental f0 [closure reader](../formal/experimental/f0/frontend/v11/TASKS_GENERIC.md)
+evaluates a collection once before applying its predicate. Following Spock's `lower/hofs.rs`,
+`all` and `any` quantify over set elements or sequence indices. A fault in a predicate
+matters only when evaluation reaches that element.
+For [assumptions without states](../formal/experimental/f0/frontend/v11/TASKS_ASSUME.md),
+the elaborator binds the set element directly in a named predicate or function literal.
+It refuses a literal on a set comprehension where Spock can iterate the source domain
+in a different order.
+
+The experimental reader keeps sequence order and duplicates through
+`filter` and `flat_map`. A sequence `find` stops at the first match, so a
+later predicate fault cannot change that answer. Set images and relation
+projections discard duplicates. A join evaluates its right relation inside
+the left binder and compares the two middle components by value, including
+the distinction between signed zeros. Reflexive closure adds the diagonal
+of the supplied nodes to the transitive closure.
+
+The reader evaluates a map once and visits its entries in key order.
+`map_values` receives the value alone. The predicates of `filter`, `any`
+and `all` take the key first and the corresponding value second. As in
+Spock, `any` and `all` stop at the first decisive entry.
+
+The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
+`Bool` by exact receiver type, including aliases. Built-in conversions
+take precedence. Spock defines `to_nat` on integers and ranges only.
+A call on a `Nat` must resolve to a declared method.
+
+For a free function that takes callbacks with fixed types, experimental
+f0 keeps the declaration and specializes calls using a first-order copy
+with no type arguments. A local closure captures its values when it is
+bound. Application uses the same generated variants and dispatch as
+generic callbacks. An escaping closure still gives no verdict.
+
+The experimental f0 reader resolves a free action in the same scope
+as a free function. A call in an action, `enabled` or `steps_to` keeps
+all choices and guards. A faulting branch under `enabled` still gives
+no verdict. In a function returning `Option`, a top-level `let p = e?;`
+runs the remaining statements only for `Some` and returns `None` otherwise.
+The qualified constructor `Option::Some(x)` can infer its type from `x`.
+In a function returning `Option` or `Result`, the reader can also propagate
+`?` from the first operand of a call, unary or binary expression in a
+top-level binding or return. It never moves a later operand ahead of an
+earlier one or out of a short-circuit branch. The generated match uses
+the scrutinee type for its patterns and an internal qualifier for the
+returned constructor. Local names cannot replace the propagated `None`
+or `Err` value.
+
+The experimental f0 reader takes the element type of an unsuffixed
+integer set literal from a fixed-width membership probe. Casts between
+fixed widths must preserve the numeric value or fault. Bitwise operations
+use the declared width. A checked shift faults for negative counts and
+counts at least the width. A wrapping shift reduces the raw count modulo
+the width. Left shift discards high bits and signed right shift extends
+the sign, following Spock's `BitVec::bitwise`.
+
+The experimental f0 reader uses the scalar indices of Spock's `text.rs`.
+A slice excludes its upper bound and faults on negative, reversed or
+out-of-bounds indices. Concatenation and substring tests keep scalars in
+order. The first different scalar decides a comparison. A proper prefix
+comes first. The reader keeps strings out of sets and map keys, whose
+internal list order compares lengths first. Only the byte operations encode
+UTF-8. `Char::from_code` returns `None` outside the Unicode scalar range,
+including surrogates.
+
+The experimental reader uses the normalized numerator and positive
+denominator for rational methods. As in Spock's `Rational::round`, a tie
+rounds away from zero. Comparing the magnitude of the remainder with the
+distance to the next integer avoids doubling a large remainder. Taking an
+absolute value still faults if the positive numerator would overflow.
+
+The experimental f0 elaborator accepts a source variant named `Err` on the same
+terms as `Ok`. With either name in use, it refuses the built-in `Result` type.
+Spock can also resolve mixed uses by their expected types.
+
+For an action result bound by a pattern, the reader follows Spock's `lower_step_stmt`.
+Each choice binds its result once, then the ordinary `let` pattern takes it apart.
+A wildcard discards the result and keeps the action.
+
+When the entry file directly imports the same leaf module with different givens,
+the experimental f0 linker gives each use its own declarations, as in Spock's
+`lower.rs`. A refinement map for one instance cannot stand in for the map of a
+second instance, even when their constants agree. Both specs retain the same
+source file and spans.
+
+For a derived field (Spock F0012), the experimental f0 reader calls the
+declared getter on the current receiver each time the field is read. The
+field occupies no slot in the state. A literal cannot supply it, and a
+method declared in an impl still needs parentheses.
+
 ## TT+
 
 ### Constants

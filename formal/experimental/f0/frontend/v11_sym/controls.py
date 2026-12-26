@@ -120,6 +120,8 @@ MORE = "[⟨1, [(-1, 0), (1, 1)]⟩]"
 SLICE = "(.op .slice [.list [.var 1, int 8, .var 0], .var 0, int 3])"
 AT_ONE = "[⟨1, [(-1, 0)]⟩, ⟨-1, [(1, 0)]⟩]"
 
+JOIN = "(.op .union [.list [int 2], .op .toSet [.list [.var 0]]])"
+COLLECT_SET = "(.op .toSet [.collect (.list [.var 1, .var 0, .var 1]) (.list [.var 0])])"
 REMOVE = "(.op .diff [.list [int 1, int 2], .op .toSet [.list [.var 0]]])"
 REMOVE_PAIR = ("(.op .diff [.list [.con 0 [int 1, bool true], .con 0 [int 1, bool false]], "
                ".op .toSet [.list [.con 0 [.var 0, bool true]]]])")
@@ -127,6 +129,17 @@ REMOVE_PAIR = ("(.op .diff [.list [.con 0 [int 1, bool true], .con 0 [int 1, boo
 # Label, check, value.
 CHECKS = [
     ("a singleton needs no order", "yields [] (.op .toSet [.list [.var 0]]) (.list [.cell 0])", True),
+    ("union inserts before a larger member", f"yields {AT_ONE} {JOIN} (.list [.cell 0, val 2])", True),
+    ("union inserts after a smaller member", f"yields [⟨3, [(-1, 0)]⟩] {JOIN} (.list [val 2, .cell 0])", True),
+    ("union cannot assume the order", f"yields [] {JOIN} (.list [.cell 0, val 2])", False),
+    ("union drops repeated integers", f"yields [⟨2, [(-1, 0)]⟩, ⟨-2, [(1, 0)]⟩] {JOIN} (.list [.cell 0])", True),
+    ("a comprehension sorts and deduplicates", f"yields {LESS} {COLLECT_SET} (.list [.cell 0, .cell 1])", True),
+    ("union with a comprehension drops overlap",
+     f"yields {LESS} (.op .union [{COLLECT_SET}, .list [.var 0]]) (.list [.cell 0, .cell 1])", True),
+    ("union still evaluates duplicate operands", "faults [] (.op .union [.list [int 1], .list [int 1, half (int 1) 0]])", True),
+    ("a minimum need not order the larger members",
+     "yields [⟨1, [(-1, 0)]⟩, ⟨1, [(-1, 1)]⟩] "
+     "(.op .min [.op .toSet [.list [.var 1, .var 0, int 0]]]) (val 0)", True),
     ("remove a symbolic integer", f"yields {AT_ONE} {REMOVE} (.list [val 2])", True),
     ("do not keep the removed integer", f"yields {AT_ONE} {REMOVE} (.list [val 1, val 2])", False),
     ("a missing integer leaves the set unchanged", f"yields [⟨3, [(-1, 0)]⟩] {REMOVE} (.list [val 1, val 2])", True),
@@ -401,6 +414,10 @@ CHECKS = [
     # Linear facts and overflow.
     ("facts without a solution", "Cube.refutes ⟨[.int], [⟨1, [(1, 0)]⟩, ⟨0, [(-1, 0)]⟩]⟩ [1, 1]", True),
     ("the same with zero weights", "Cube.refutes ⟨[.int], [⟨1, [(1, 0)]⟩, ⟨0, [(-1, 0)]⟩]⟩ [0, 0]", False),
+    ("twice the first fact cancels the last",
+     "Cube.refutes ⟨[.int, .int], [⟨0, [(1, 0), (-1, 1)]⟩, ⟨-1, []⟩, ⟨1, [(-2, 0), (2, 1)]⟩]⟩ [2, 0, 1]", True),
+    ("including the middle fact loses the contradiction",
+     "Cube.refutes ⟨[.int, .int], [⟨0, [(1, 0), (-1, 1)]⟩, ⟨-1, []⟩, ⟨1, [(-2, 0), (2, 1)]⟩]⟩ [2, 1, 1]", False),
     ("the same without one of the facts", "Cube.refutes ⟨[.int], [⟨1, [(1, 0)]⟩]⟩ [1]", False),
     ("facts with a solution", "Cube.refutes tied [1, 1, 1]", False),
     ("(highest + 1) - 1 faults", fault("(sub (add (.var 0) (int 1)) (int 1))", TOP), True),
@@ -408,6 +425,12 @@ CHECKS = [
     ("a sum that fits, with a partial sum that does not",
      fault("(.op .sum [.list [.var 0, int 1, int (-1)]])", TOP), True),
     # Maps.
+    ("a Boolean at each key without splitting the input", "tabulated (many 3) (bool false)", True),
+    ("the same map cannot promise true", "tabulated (many 3) (bool false) true", False),
+    ("a missing key", "tabulated [.int 1] (bool false)", False),
+    ("a duplicate key faults", "tabulated [.int 0, .int 0] (bool false)", False),
+    ("a fault in a later row", "tabulated (many 2) (.call 1 [sub (int 1) (.var 0)])", False),
+    ("a non-Boolean branch", "tabulated (many 3) (int 0)", False),
     ("all maps", "runs (ctx []) [] (maps (many 2) (many 3)) (.maps (.done (.case (.leaf ()))))", True),
     ("maps past what the engine goes over",
      "runs (ctx []) [] (maps (many 20) (many 10)) (.maps (.done (.case (.leaf ()))))", False),
@@ -448,6 +471,10 @@ CHECKS = [
     ("the same set with an element of only one of them", "among [.cell 2, .any [3, 5]]", False),
     ("the same set with the marks of other values", "among [.any [3, 5], .any [2, 4]]", False),
     ("the same set as a list of both", "turns twice .toSet [.list [.cell 0, .cell 1]] (.list [.cell 0, .cell 1])", False),
+    ("a Boolean cell supplies its own mark",
+     "sieve (.op .eq [.var 1, bool true]) (.list []) (.pick [.cell 0] (items [7])) loose", True),
+    ("the same bit cannot stand for its complement",
+     "sieve (.op .eq [.var 1, bool false]) (.list []) (.pick [.cell 0] (items [7])) loose", False),
     ("a comprehension with a condition", "sieve isOne (.list []) (.pick [.cell 2] (items [7]))", True),
     ("the same with the bit of another condition", "sieve isOne (.list []) (.pick [.cell 3] (items [7]))", False),
     ("the same as if the condition held", "sieve isOne (.list []) (exactly [7])", False),

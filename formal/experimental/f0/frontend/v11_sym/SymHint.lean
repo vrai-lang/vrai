@@ -152,7 +152,8 @@ instance : Enc Ieee.Op := ⟨fun o => at_ o.ctorIdx (match o with
 
 instance : Enc Op := ⟨fun o => at_ o.ctorIdx (match o with
   | .arith a s w | .wrapping a s w | .saturating a s w => [enc a, enc s, enc w]
-  | .neg s w | .cast s w => [enc s, enc w]
+  | .neg s w | .cast s w | .bitAnd s w | .bitOr s w | .bitXor s w
+  | .shl s w | .shr s w | .wrappingShl s w | .wrappingShr s w => [enc s, enc w]
   | .rel r | .ratRel r => [enc r]
   | .range b => [enc b]
   | .proj i => [enc i]
@@ -1736,6 +1737,20 @@ def entering : Goal Land where
     let j ← job
     return lands j.c j.h (← j.frames.get).toList x s t
 
+/-- Try one ordinary landing for every valuation of a returned map. Fall back to
+the usual splits if a constraint or predicate needs correlations between cells. -/
+def tabulatedStep (c : Context) (h : Hint) (x : Ctx) : Option (Cert Landing) := do
+  guard c.steps.isEmpty
+  let some (.ret e) := nth c.base.prog.acts c.base.next | none
+  let (y, s) ← tabulate (tables c.base.prog h) x [h.shape] (budget - 2) e
+  let .need _ := sev c.base.prog x.cube (budget - 2) [h.shape] e | none
+  let .ok σ := fitting y.cube h.shape s (Array.replicate h.cube.doms.length none) | none
+  let cells := (seating y.cube h.cube.doms σ).map (·.getD (.val (.bool false)))
+  let yes := Why.case (.leaf ())
+  let t := Land.keep (List.replicate (limits c).length yes) cells (List.replicate h.preds.length yes)
+  guard (land c h [] y s t)
+  return .done (.leaf t)
+
 /-- The same of a successor beside its source, under step constraints. -/
 def crossing : Goal Land where
   land := fun x p => do
@@ -2274,7 +2289,7 @@ def owning (x : Ctx) (step : Option (Cert (Case Land)) := none) : Make (List (Ca
         | stop "the range check" x
       pure t
     else pure (.leaf ())
-  let live ← if p.deadlock then living x step else pure (.leaf (.pick []))
+  let live ← if p.deadlock && !(step.isSome && returns p) then living x step else pure (.leaf (.pick []))
   let invs ← p.invariants.mapM (owningOne · x)
   let all := range.map (fun _ => .range (.leaf ())) :: live.map (.live ∘ .leaf) :: invs
   if j.log then (← IO.getStderr).putStrLn s!"own: {all.map (Case.weight Own.weight)}"
@@ -2674,11 +2689,54 @@ partial def marking (most : Nat) (evs : List (Cube → Sx Bool)) (c : Cube) : Cu
     | some (i, vs) => marking n evs { c with doms := c.doms ++ [.mark i vs] }
     | none => c
 
+/-- For an unconditional `all` over a set with membership bits, test its body
+on each possible member before enumerating subsets. Only specialize a test
+decided on the whole cube. A guard, a fault or an unknown leaves it alone. -/
+private def excludedMembers (p : Prog) (c : Cube) (env : List Sv) (e : Core) : List Nat :=
+  let ev := sev p c budget env
+  match e with
+  | .ite a b (.lit (.bool false)) => excludedMembers p c env a ++ excludedMembers p c env b
+  | .let_ a b => match ev a with
+    | .ok v => excludedMembers p c (v :: env) b
+    | _ => []
+  | .all d b => Id.run do
+    let .ok s@(.pick ..) := ev d | return []
+    let some (gs, vs) := s.setOf c | return []
+    let mut absent := []
+    for g in gs, v in vs do
+      let .ok holds := (sev p c budget (.val v :: env) b).bind (Sv.truth c) | return []
+      if !holds then
+        if let .cell i := g then absent := i :: absent
+    return absent
+  | _ => []
+
+/-- Remove only constant set slots. Sequence prefixes and rows carry symbolic
+payloads. The remaining slots keep their cell numbers and relative order. -/
+private partial def omitMembers (absent : Std.HashSet Nat) : Sv → Sv
+  | .con k xs => .con k (xs.map (omitMembers absent))
+  | .list xs => .list (xs.map (omitMembers absent))
+  | .pick gs xs =>
+    if !(xs.all (· matches .val _)) then .pick gs xs else
+    let pairs := (gs.zip xs).filter fun (g, _) => match g with
+      | .cell i => !absent.contains i
+      | _ => true
+    .pick (pairs.map Prod.fst) (pairs.map Prod.snd)
+  | s => s
+
 /-- The model's functions, one more for each conjunct of the hint's invariants, and the facts among
 them. A conjunct that holds in every state of the skeleton is left out. -/
 def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × List String × List (Nat × Nat) := Id.run do
+  let raw : Cube := ⟨sk.doms.toList, sk.facts.toList⟩
+  let absent := q.invariants.flatMap fun f =>
+    match nth q.prog.funcs f with
+    | some e => excludedMembers q.prog raw [shape] e
+    | none => []
+  -- This only proposes a smaller shape. Starts and successors must still fit
+  -- it, and the model's original invariants are still checked on that shape.
+  let shape := if absent.isEmpty then shape else omitMembers (Std.HashSet.ofList absent) shape
+  let doms := absent.foldl (fun ds i => ds.setIfInBounds i (.fin [.bool false])) sk.doms
   let truth := fun (e : Core) (c : Cube) => (sev q.prog c budget [shape] e).bind (Sv.truth c)
-  let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0])) ⟨sk.doms.toList, sk.facts.toList⟩
+  let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0])) ⟨doms.toList, raw.facts⟩
   let mut funcs := q.prog.funcs
   let mut preds := []
   let mut labels := []
@@ -2939,8 +2997,11 @@ def writeFor (strengthen : Skeleton → Skeleton)
     if let some m ← (dead x).run second then
       throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
     let checks := SourceChecks.mk x.hyps.length (← IO.mkRef {})
-    let run ← guarded { second with checks := some checks }
-      (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
+    let run ← match tabulatedStep c h x with
+      | some t => pure t
+      | none =>
+        guarded { second with checks := some checks }
+          (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
     IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
     let own ← guarded { second with phase := "own" } (owning x (some run))
     let judging_ ← match judged with

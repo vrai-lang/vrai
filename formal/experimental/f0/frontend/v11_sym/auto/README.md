@@ -75,7 +75,7 @@ The other six are open for the reasons above.
      assertion is still checked in its original order.
    - that nothing is twice in a sequence, if no state of the sample has that (`repeats.py`)
    - bounds for integers, from the numbers of the source (`bounds.py`, below)
-   - linear laws of the sample (`laws.py`), and pairs of literals that exclude each other (`pairs.py`)
+   - linear laws of the sample (`laws.py`), and pairs of literals that exclude each other, sometimes under a Boolean guard (`pairs.py`)
    - clauses from the counterexamples to induction, by the loop of [`../synthesis`](../synthesis/README.md)
 
    A candidate waits until a failure asks for it, below, and one that a step does not keep is dropped. When a certificate closes,
@@ -99,7 +99,13 @@ unrelated fields of the same type from exhausting the cap together. Empty domain
 than `most` leave the request open.
 
 If the set of keys in a map changes, the writer can give each observed key a presence bit and
-a separate value. Only keys present throughout the sample can supply unconditional projections
+a separate value. The reader can enumerate more starts than the breadth-first sample retains.
+For each map it keeps an example entry for each key across those admitted starts, within
+`most`, and the shortest map size. The writer can then account for a key that first appears
+or disappears at a later start. This summary supplies no extra states to invariant discovery.
+The `initial_keys` control checks a declared invariant and a step that breaks it.
+
+Only keys present throughout the sample can supply unconditional projections
 such as `m[k]` in a conjecture. When a sequence outgrows the available slots and every sample
 is a prefix of one word, one finite cell can instead range over all prefixes of that word,
 including the empty one. Both the keys and the prefix family must fit within `most`.
@@ -132,7 +138,9 @@ list has a case for each value, so it says nothing about a longer range. These w
 3. **All values are listed**, of the numbers with at most `few` of them. An amount that a step draws is taken value by value only here.
 
 In the ordinary search the declared invariants alone go through all ways, and then more candidates do. A counterexample to induction ends the first
-round, because it speaks against the invariant and not against the way. Once there is a certificate, each number is made whole
+round, because it speaks against the invariant and not against the way. If a split runs out of time between
+rounds of strengthening, the next split resumes from the same frame with its active and waiting candidates.
+The writer still has to prove all active clauses together under the new split. Once there is a certificate, each number is made whole
 again, one after the other, and stays listed only if the writer fails without that.
 
 In the receipt, `numbers` says how many are whole and how many are listed, with the phase and the kind of the failure without it.
@@ -146,8 +154,10 @@ Try the whole predicates first. For each unbounded number, put the widest ordina
 before the clauses split from a predicate. The writer reads them in order. It can drop a loose bound
 when it already has a tighter one. If it can exclude overflow when it reaches a sum, it can keep a
 linear comparison as a fact instead of making a case split for each use.
-Use the existing order of splits, giving the writer its short turn on each before the last. A counterexample
-at a start or step ends this attempt. The ordinary search still has the remaining budget.
+When a small range is also used for keys or other values stored by name, try the split that lists just
+those names before trying whole numbers. This avoids repeating comparisons for the same name across the
+induction predicates. The writer still gets its short turn on each split before the last. A counterexample
+at a start or step ends this attempt. The ordinary search resumes in its original order with the remaining budget.
 
 For example, a bound on the total in two tanks can imply that one has space whenever the other contains water.
 The total alone can be easier to preserve than both assertions together. The writer must prove the proposed
@@ -247,6 +257,26 @@ unsorted queue. A closed yard has either finished or recorded an overload. There
 The load limit ranges from 0 to 7 even though crate weights range from 1 to 4. Reversing the unloading
 test produces a violation.
 
+## Guarded pairs
+
+Two fields may exclude each other only while a third field has a particular Boolean value.
+After trying ordinary pairs, the proposer uses any unused trials and exclusion slots for triples
+of distinct fields in the same record. It requires a sample witness for each of the three pairs
+and none for the triple, using the same index renamings as for pairs. Either value of the guard
+can qualify. The writer still has to prove the clause on all starts and steps.
+
+In `interlock::checked`, every pair of switches can be on together. The `guarded` control
+checks that the proposer excludes all three being on and that bypassing the interlock trips the circuit.
+
+## Membership in a set of records
+
+When the existing finite observations can list a record type, the proposer can test membership of
+each record. It builds the record with the declared type path and named fields. Fields can use the
+same quantified variables as map keys. A clause still has to hold initially and survive every step.
+
+In `passes::checked`, red badges and visitor badges are issued, but no badge is both. The
+`records` control also checks what happens when a red visitor badge can be issued.
+
 ## Membership in a sequence
 
 For a sequence of finite labels, keys or messages, the proposer can ask whether an element occurs
@@ -261,7 +291,7 @@ clears the labels without emptying the queue breaks the check in `dispatch::miss
 
 Many candidates are true and most of them are of no use, but each costs the writer time in every branch. So the ordinary search starts with
 the declared invariants. A failure of induction has a state from which a step fails. The first waiting candidate that is false of
-that state is used, and the writer tries again. The order is: predicates of the source, what `init` requires, no repeats, pairs, bounds,
+that state is used, and the writer tries again. The order is: predicates of the source, what `init` requires, no repeats, pairs, guarded pairs, bounds,
 laws. If the failure has no state, as when a step may fault, the next kind is used as a whole. Only when no candidate excludes the state is one dropped or a new clause
 searched for. The questions of that search still assume every candidate, because each is about one step only.
 
