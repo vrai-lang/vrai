@@ -221,6 +221,19 @@ Each of these is refused, and none is read wrongly:
 
 The evaluator keeps its limits on the subsets of a set, the maps between two sets and an integer range.
 
+For example, `simple_allocator::three_clients` and
+`scheduling_allocator::refinement` both choose a subset of `Resource` in
+`next`. With 21 fresh resources, `readC` returns a binder budget gap before
+the action can run. That one failed load rules out the every-size claim.
+It says nothing about safety at the size in the file. Varying `Client`
+keeps the resource domain fixed.
+
+If the kernel rejects an equation proposed by the reader, the experimental
+command can identify a failed constant-binding equation or a reachable
+binder over `Set<T>` for the varying type `T`. It diagnoses the binder by
+replaying the failed expression with a stop at that enumeration. This
+replay runs only after failure and supplies no evidence for a verdict.
+
 ## Run it
 
 `just build BUILD LEAN`, then `just check BUILD OUT LEAN DUMP`. On GitHub's runners it is the suite `family` of
