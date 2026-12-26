@@ -1,6 +1,7 @@
 """The shares of the hosted baseline, the cap on Lean, and what its summary fails. `just hosted-test`."""
 import contextlib
 import fcntl
+from hashlib import sha256
 import io
 import json
 import os
@@ -12,9 +13,16 @@ from pathlib import Path
 from unittest import mock
 
 import hosted
+import hosted_times
 
 SAFE = ("spock/examples/escrow_ghost.spock", "conserved_escrow")
 HEAD = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=hosted.HERE, text=True).strip()
+
+
+def fixture_times(keys: list[hosted.Key]) -> dict:
+    manifest = hosted_times.TREE.here(hosted_times.general.CENSUS)
+    return dict(run=1, commit=HEAD, policy=hosted.POLICY, census_sha256=sha256(manifest).hexdigest(),
+                ms={f"{e}::{m}": i for i, (e, m) in enumerate(keys, 1)})
 
 
 class Plan(unittest.TestCase):
@@ -23,11 +31,76 @@ class Plan(unittest.TestCase):
         self.assertEqual(len(keys), 294)
         self.assertCountEqual([k for share in hosted.shares(keys, hosted.SHARDS) for k in share], keys)
 
+    def test_full_and_quick_use_measured_time(self) -> None:
+        keys = list(hosted.ledger())
+        data = fixture_times(keys)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hosted_times, "TIMES", Path(tmp) / "times"):
+            hosted_times.TIMES.write_text(json.dumps(data))
+            self.assertEqual(hosted.weights(), dict(zip(keys, range(1, 295))))
+            quick = hosted.chosen("baseline quick")
+            self.assertEqual(quick, keys[:-30])
+            self.assertCountEqual([k for s in hosted.shares(quick, hosted.SHARDS) for k in s], quick)
+
+    def test_long_requests_get_their_own_shards_and_ties_are_stable(self) -> None:
+        keys = list(hosted.ledger())
+        data = fixture_times(keys)
+        data["ms"] = {f"{e}::{m}": 1000 if i < 2 else 1 for i, (e, m) in enumerate(keys)}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hosted_times, "TIMES", Path(tmp) / "times"):
+            hosted_times.TIMES.write_text(json.dumps(data))
+            shards = hosted.shares(keys, hosted.SHARDS)
+            self.assertIn([keys[0]], shards)
+            self.assertIn([keys[1]], shards)
+            self.assertCountEqual(hosted.chosen("baseline quick"), sorted(keys[2:])[28:])
+
+    def test_only_full_can_fall_back_without_measurements(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hosted_times, "TIMES", Path(tmp) / "times"):
+            keys = hosted.chosen("baseline")
+            self.assertCountEqual([k for share in hosted.shares(keys, hosted.SHARDS) for k in share], keys)
+            with self.assertRaisesRegex(SystemExit, "hosted-times"):
+                hosted.chosen("baseline quick")
+
+    def test_stale_incomplete_duplicate_or_invalid_costs_are_refused(self) -> None:
+        data = fixture_times(list(hosted.ledger()))
+        costs = data["ms"]
+        key = next(iter(costs))
+        missing = costs.copy()
+        del missing[key]
+        cases = [dict(census_sha256="0" * 64), dict(ms=missing), dict(ms=missing | {"other": 1})]
+        cases += [dict(ms=costs | {key: value}) for value in [0, -1, True, 3.5, "1"]]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hosted_times, "TIMES", Path(tmp) / "times"):
+            for case in cases:
+                hosted_times.TIMES.write_text(json.dumps(data | case))
+                with self.assertRaises(SystemExit):
+                    hosted.shares(hosted.chosen("baseline"), hosted.SHARDS)
+            hosted_times.TIMES.write_text('{"ms": {}, "ms": {}}')
+            with self.assertRaisesRegex(SystemExit, "duplicate"):
+                hosted.chosen("baseline quick")
+
+    def test_refresh_requires_complete_rows_of_the_run(self) -> None:
+        keys = list(hosted.ledger())[:2]
+        with tempfile.TemporaryDirectory() as tmp:
+            found = Path(tmp)
+            shard = found / "f0-baseline-shard-0"
+            shard.mkdir()
+            for i, (entry, model) in enumerate(keys):
+                row = dict(entry=entry, model=model, ms=i + 1, commit=HEAD, policy=hosted.POLICY,
+                           result=dict(status="unverified", reason="resource limit"))
+                (shard / f"row-{i}.json").write_text(json.dumps(row))
+            self.assertEqual(hosted_times.collect(found, 1, HEAD, keys), fixture_times(keys))
+            for change in [dict(commit="0" * 40), dict(policy="0" * 64), dict(error="no result"),
+                           dict(partial=True), dict(entry=keys[0][0], model=keys[0][1])]:
+                (shard / "row-1.json").write_text(json.dumps(row | change))
+                with self.assertRaisesRegex(SystemExit, "timing"):
+                    hosted_times.collect(found, 1, HEAD, keys)
+            (shard / "row-1.json").unlink()
+            with self.assertRaisesRegex(SystemExit, "stale"):
+                hosted_times.collect(found, 1, HEAD, keys)
+
     def test_a_trial_takes_the_named_models_only(self) -> None:
         self.assertEqual(hosted.chosen("baseline escrow_ghost::conserved_escrow"), [SAFE])
 
     def test_what_is_not_listed_is_refused(self) -> None:
-        for run in ("", "all", "baseline no::such"):
+        for run in ("", "all", "baseline no::such", "baseline quick escrow_ghost::leaked_fee"):
             with self.assertRaises(SystemExit):
                 hosted.chosen(run)
 
@@ -79,6 +152,42 @@ class Summary(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 code = hosted.summary(self.run, found, Path(tmp) / "out")
             return code, (Path(tmp) / "out/summary.md").read_text()
+
+    def test_quick_checks_selected_rows_and_cannot_supply_a_baseline(self) -> None:
+        want = hosted.ledger()
+        skipped = [k for k in want if k != self.key][:30]
+        keys = [self.key, *skipped]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hosted_times, "TIMES", Path(tmp) / "times"), \
+                mock.patch.object(hosted, "ledger", return_value={k: want[k] for k in keys}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            hosted_times.TIMES.write_text(json.dumps(fixture_times(keys)))
+            found = Path(tmp) / "found"
+            found.mkdir()
+            path = found / "quick-0-0.json"
+            row = dict(entry=self.key[0], model=self.key[1], ms=5, cpu_s=1.0, peak_mb=100, ordinary="not asked",
+                       commit=HEAD, policy=hosted.POLICY, partial=True, result=dict(status="unverified", reason="x"))
+            path.write_text(json.dumps(row))
+            out = Path(tmp) / "out"
+            self.assertEqual(hosted.summary("baseline quick", found, out), 0)
+            self.assertEqual(list(out.iterdir()), [out / "summary.md"])
+            report = (out / "summary.md").read_text()
+            self.assertIn("Partial quick run", report)
+            self.assertNotIn("CLI status", report)
+            self.assertCountEqual([line for line in report.splitlines() if line.startswith("- ")],
+                                  [f"- `{entry}::{model}`" for entry, model in skipped])
+            with self.assertRaisesRegex(SystemExit, "partial"):
+                hosted.summary("baseline", found, Path(tmp) / "full")
+            with self.assertRaisesRegex(SystemExit, "partial"):
+                hosted.record(found)
+            changed = dict(status="assumptions-checked", semantics="v1.1", assumptions=[1], omitted=[])
+            path.write_text(json.dumps(row | dict(result=changed)))
+            self.assertEqual(hosted.summary("baseline quick", found, Path(tmp) / "changed"), 1)
+            self.assertIn("status unverified → assumptions-checked", (Path(tmp) / "changed/summary.md").read_text())
+            path.rename(found / "row-0-0.json")
+            with self.assertRaisesRegex(SystemExit, "partial"):
+                hosted.record(found)
+            self.assertEqual(hosted.summary("baseline quick", found, Path(tmp) / "missing"), 1)
+            self.assertIn("no result", (Path(tmp) / "missing/summary.md").read_text())
 
     def test_a_result_as_in_the_ledger_passes(self) -> None:
         code, text = self.held(dict(status="unverified", reason="resource limit"))

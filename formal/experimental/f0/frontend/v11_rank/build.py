@@ -15,6 +15,10 @@ def roots(v11: dict) -> None:
 
 
 if __name__ == "__main__":
+    sys.path.append(str(HERE.parent))
+    from suite_files import targets
+
+    goals = targets(HERE.name, GOALS)
     v11 = runpy.run_path(str(HERE.parent / "v11/build.py"))
     roots(v11)
-    v11["build"](Path(sys.argv[1]), Path(sys.argv[2]), GOALS)
+    v11["build"](Path(sys.argv[1]), Path(sys.argv[2]), goals)

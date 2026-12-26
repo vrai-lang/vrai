@@ -96,4 +96,8 @@ def build(out: Path, lean: Path, goals: list[str], jobs: int = 6) -> None:
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:])
+    goals = sys.argv[3:]
+    if os.environ.get("F0_V11_BUILD") == "1":
+        from suite_files import targets
+        goals = targets("v11", goals)
+    build(Path(sys.argv[1]), Path(sys.argv[2]), goals)

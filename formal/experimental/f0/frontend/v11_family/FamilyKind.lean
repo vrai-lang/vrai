@@ -14,6 +14,10 @@ The first argument of `kd` after the functions is fuel for the check. The evalua
 namespace F0.V11.Family
 open SourceSem (Gap Res)
 
+-- Not every lemma mentions an element.
+set_option linter.unusedSectionVars false
+variable [Elems]
+
 inductive Kd where
   | bool
   /-- One of the first `size` constructors, none of which has an argument. -/

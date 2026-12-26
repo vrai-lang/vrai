@@ -3,6 +3,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import ctypes
+import inspect
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,10 @@ sys.path.insert(0, str(check.HERE.parent / "canonical"))
 import names  # noqa: E402 - share the canonical reader's controls.
 sys.path.append(str(check.HERE.parent))
 from worker_limit import limited  # noqa: E402
+from suite_files import files, require_unique  # noqa: E402
+
+EXERCISES = check.HERE / "exercises"
+Group = Callable[["Exercise"], None]
 
 ROOT = check.HERE.parents[4]
 LOST = "spock/specs/lost_update.spock"
@@ -4641,13 +4646,10 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         assert self.run(LOST, "two_procs", "refuted", HOME=str(self.home / "cold-refutation"))["states"] == 5
         assert not list(self.home.rglob("verified.json"))
 
-
-def main(binary: Path, dump: Path, names: list[str]) -> None:
-    os.environ.setdefault("ELAN_HOME", str(Path.home() / ".elan"))
-    os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["HOME"] = tmp
-        exercise = Exercise(binary, dump, Path(tmp))
+    @classmethod
+    def groups(cls) -> tuple[list[Group], list[Group]]:
+        """Unbound so the hosted planner needs neither the compiler nor a cache."""
+        exercise = cls
         groups = [exercise.hints, exercise.boundary, exercise.constraints, exercise.engine_refusals,
                   exercise.engine_traces, exercise.symbolic, exercise.outcomes, exercise.sources,
                   exercise.shared_names, exercise.parts,
@@ -4666,11 +4668,35 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.omissions, exercise.ghosts]
         # Groups share only the sealed library, the review index and the budgets. The last ones change those.
         last = [exercise.forged_receipts, exercise.writers, exercise.cpu_budget, exercise.cache]
+        for path in files(EXERCISES, ".py"):
+            name = path.stem
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+                raise ValueError(f"invalid exercise name: {path}")
+            try:
+                group = runpy.run_path(str(path)).get(name)
+            except SystemExit as error:
+                raise ValueError(f"exercise exited while loading {path}") from error
+            if (not inspect.isfunction(group) or group.__name__ != name or inspect.iscoroutinefunction(group)
+                    or inspect.isgeneratorfunction(group) or inspect.isasyncgenfunction(group)):
+                raise ValueError(f"expected def {name}(exercise) in {path}")
+            inspect.signature(group).bind(None)
+            groups.append(group)
+        require_unique(g.__name__ for g in [*groups, *last])
+        return groups, last
+
+
+def main(binary: Path, dump: Path, names: list[str]) -> None:
+    groups, last = Exercise.groups()
+    os.environ.setdefault("ELAN_HOME", str(Path.home() / ".elan"))
+    os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"]
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["HOME"] = tmp
+        exercise = Exercise(binary, dump, Path(tmp))
         if names:
             known = {g.__name__: g for g in [*groups, *last]}
             groups, last = [known[n] for n in names if known[n] in groups], [known[n] for n in names if known[n] in last]
-        def whole(group: Callable[[], None]) -> None:
-            group()
+        def whole(group: Group) -> None:
+            group(exercise)
             print("group passed:", group.__name__, flush=True)
 
         with ThreadPoolExecutor(limited(5)) as pool:

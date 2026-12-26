@@ -20,7 +20,8 @@
 # `confined` and `confined_controls` are those of frontend/v11_confined: temporal properties of models with constraints.
 # `family` is frontend/v11_family: proofs for every number of elements of a type, with their controls.
 # `number` is that of frontend/v11_number: proofs for every value of a constant, and their controls. `limits` puts each old
-# limit of the reader back (frontend/v11/controls/limits).
+# limit of the reader back (frontend/v11/controls/limits). `generic`, `assume`, `handle`, `imports`, `library` and `compose` are
+# the controls of those names in frontend/v11/controls. They compare what Lean reads with the Rust engine, which the build job makes.
 #
 # One job builds the library, the certificate writer and surface_ast_dump. Then one job proves each
 # target or runs each suite. A target whose kernel work in results.tsv is heavy is cut into jobs
@@ -141,6 +142,7 @@ jobs:
       split: ${{ steps.plan.outputs.split }}
       pieces: ${{ steps.plan.outputs.pieces }}
       records: ${{ steps.plan.outputs.records }}
+      compared: ${{ steps.plan.outputs.compared }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -174,6 +176,10 @@ jobs:
         if: steps.plan.outputs.records == '[]'
         with:
           product: proofs
+      - uses: ./.github/actions/f0-build
+        if: steps.plan.outputs.records == '[]' && steps.plan.outputs.compared != '[]'
+        with:
+          product: engines
       - name: record the commit, the tools and the library
         if: steps.plan.outputs.records == '[]'
         run: |
@@ -192,6 +198,14 @@ jobs:
         with:
           name: f0-library
           path: ${{ runner.temp }}/f0/library.tar
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 5
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.plan.outputs.records == '[]' && steps.plan.outputs.compared != '[]'
+        with:
+          name: f0-engines
+          path: ${{ runner.temp }}/f0/engines.tar
           if-no-files-found: error
           overwrite: true
           retention-days: 5
@@ -253,6 +267,17 @@ jobs:
       - name: strace, for the controls of the origin record
         if: matrix.kind == 'suite' && matrix.name == 'origin'
         run: just -f formal/experimental/f0/frontend/v11_sym/origin/justfile strace
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: matrix.kind == 'suite' && contains(fromJSON(needs.build.outputs.compared), matrix.name)
+        with:
+          name: f0-engines
+          path: ${{ runner.temp }}/f0-download
+      - name: unpack the engines
+        if: matrix.kind == 'suite' && contains(fromJSON(needs.build.outputs.compared), matrix.name)
+        run: |
+          tar -xf "$RUNNER_TEMP/f0-download/engines.tar" -C "$F0"
+          echo "ENGINES=$F0/engines" >> "$GITHUB_ENV"
+          (cd "$F0" && sha256sum engines/*) | tee "$F0/record/engines.sha256"
       - name: run the control suite
         if: matrix.kind == 'suite'
         working-directory: formal/experimental/f0/frontend/v11_sym
