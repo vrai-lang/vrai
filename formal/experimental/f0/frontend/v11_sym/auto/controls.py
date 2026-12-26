@@ -2,7 +2,7 @@
 
     python3 -B controls.py BUILD OUT LEAN DUMP NATIVE [NAME ...]
 
-The models are those of `development/`, which were written for this lane. Only `partial` reads one of the corpus, for its size.
+The models are those of `development/`, which were written for this lane. `partial` and `dealt` also exercise corpus models.
 """
 import csv
 import json
@@ -689,6 +689,15 @@ def dealt(b: Bench) -> None:
     need(r["outcome"] == "safe", f"supper::six: {r['outcome']} {r['detail']}")
     said = audits(b.paths).report(made[-1], "General", "Proof", "result")
     need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
+
+    # The hour hand can start at any hour. Its finite cell never needs to split.
+    clock = Path(propose.REPOSITORY) / "spock/specs/hour_clock.spock"
+    with mock.patch.object(propose, "prover", prover):
+        r = attempt(Request(graph_of(b.paths["dump"], clock), "hc"), b.paths, "clock")
+    need(r["outcome"] == "safe", f"hour_clock::hc: {r['outcome']} {r['detail']}")
+    said = audits(b.paths).report(made[-1], "General", "Proof", "result")
+    need(said["verdict"] == "general" and said["form_general"],
+         f"hour_clock::hc: {said['verdict']} {said['reasons']}")
 
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, initial_keys, growing, ratios,

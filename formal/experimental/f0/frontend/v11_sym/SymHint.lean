@@ -1934,18 +1934,14 @@ def returnRows (p : Prog) (root : Cube) (env : List Sv) (limit fuel : Nat) (e : 
       return (finish c [.val (.list rev.reverse)]).bind fun s => .ok (wrap s)
   | _, _ => none
 
-/-- A failed attempt to cover a whole initial domain must leave neither
-frames nor a diagnostic for the subsequent finite proof. -/
-private def tryStart (proof : Make (Cert (Case δ))) (accept : Cert (Case δ) → Bool) :
-    Make (Option (Cert (Case δ))) := do
+/-- Restore a start proof's frames and diagnostic when choosing another certificate. -/
+private def saveStart : Make (IO Unit) := do
   let j ← job
   let (frames, known, failed) := (← j.frames.get, ← j.known.get, ← j.failed.get)
-  let found ← (try some <$> proof catch _ => pure none : Make (Option (Cert (Case δ))))
-  if let some t := found then if accept t then return some t
-  j.frames.set frames
-  j.known.set known
-  j.failed.set failed
-  return none
+  return do
+    j.frames.set frames
+    j.known.set known
+    j.failed.set failed
 
 partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     (saved : Option (Cube → Sr) := none) : Make (Cert (Case δ)) := do
@@ -2035,25 +2031,34 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
         | some d => pure (.move d [])
         | none => acting y s k (.cell x.cube.doms.length :: env) a
       pure (Cert.range kid)
-    -- A comparison on a finite cell can split every value. Use the same
-    -- interval rule as for symbolic bounds before enumerating a wide start.
-    let ends := fun (_ : Unit) => rangeOf (T .model) x.cube k env d
-    if j.opening then
-      if let some (u, v) := ends () then
-        if u.ts.isEmpty && v.ts.isEmpty && (v.k + 1 - u.k).toNat > j.fresh then
-          if let some t ← tryStart (interval u v) (fun _ => true) then return t
     let elements := sElements x.cube (ev d)
     if let .need w := elements then
-      if let (none, some (u, v)) := (moveOf w, ends ()) then return ← interval u v
+      if let (none, some (u, v)) := (moveOf w, rangeOf (T .model) x.cube k env d) then return ← interval u v
     on elements "domain" fun ss => match knowns x.cube ss with
       | some vs => do
         let cell := x.cube.doms.length
         let whole := .fresh <$> acting (x.add [.fin vs]) s k (.cell cell :: env) a
         let listed := .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
+        -- Keep a single finite cell when possible: general replay understands
+        -- that certificate. Only replace a split on this choice itself.
+        if j.opening && vs.length > j.fresh then
+          if let some (u, v) := rangeOf (T .model) x.cube k env d then
+            if u.ts.isEmpty && v.ts.isEmpty then
+              let reset ← saveStart
+              let finite ← whole
+              if !finite.splits cell then return finite
+              let restore ← saveStart
+              reset
+              try return ← interval u v catch _ =>
+                restore
+                return finite
         if vs.length > (if j.drawn && amounts j.named vs then 1 else j.fresh) then return ← whole
         if !j.opening || vs.length < 2 then return ← listed
         -- What a split leaves of the cell is one element, and the list has that with fewer questions before it.
-        if let some t ← tryStart whole (fun t => !t.splits cell) then return t
+        let reset ← saveStart
+        let found ← (try some <$> whole catch _ => pure none : Make (Option (Cert (Case δ))))
+        if let some t := found then if !t.splits cell then return t
+        reset
         listed
       | none => .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
   | .arms as => .arms <$> as.zipIdx.mapM fun (a, i) => into s!"arm {i}" (acting x s k env a)
