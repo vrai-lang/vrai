@@ -1,0 +1,29 @@
+type Client;
+
+struct State {
+    replies: Map<Client, Option<Bool>>,
+}
+
+impl State {
+    action init() -> State {
+        State { replies: { c -> None for c: Client } }
+    }
+
+    action next(self) -> State {
+        any c: Client {
+            Self { ..self, replies: self.replies.update(c, Some(true)) }
+        }
+    }
+
+    fn valid(self) -> Bool {
+        all c: Client { self.replies[c] != Some(false) }
+    }
+}
+
+model pair {
+    type Client = {a, b};
+    init = State::init;
+    next = State::next;
+    invariants = [State::valid];
+    deadlock = false;
+}

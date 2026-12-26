@@ -137,3 +137,26 @@ The other ten still exit 15. The eight `elevator` requests and one
 `fifo::three_messages` has a state constraint. The comparison covers
 only the 12 affected requests. Neither the baseline nor this rerun
 changes the fixed corpus ledger.
+
+## Optional state fields
+
+Of the nine requests that stopped at a missing shape, six first encountered
+`Option`, two `Int` and one `Seq`. I reran the nine on Linux with the
+option change based on `c2db710d0`. All nine request digests matched the
+survey. Six advanced past the original refusal and **none newly proved**.
+
+| Source and varying type | Requests | Next obstacle |
+| --- | ---: | --- |
+| `acp_nb_wrong` (Participant), `flash_with_mutex` (Node), `kvstore` (Key) | 3 | Symbolic preservation lacks a kind for constructors with arguments. Cutoff enumeration could not establish a bound for a step. |
+| `key_value_store` (Key, small and medium), `kvstore` (Val) | 3 | A map keyed by a different type |
+| `lost_update` (Proc, one and two processes) | 2 | Still missing an integer shape |
+| `majority` (Value) | 1 | Still missing a sequence shape |
+
+The family reader follows the source type through `Option<T>` using V11's
+constructor order, an empty row for `None` and a single field of shape
+`T` for `Some`. The existing cutoff proof can use these rows directly.
+In the separate [reply map control](../../formal/experimental/f0/frontend/v11_family/controls/optional.spock),
+Lean established a cutoff of two and proved fault freedom and the invariant
+for every positive client count. With a write of `Some(false)`, Spock
+found a violation in two states and the family proof failed preservation.
+The CLI recipe `prove-scopes` exercises both cases.
