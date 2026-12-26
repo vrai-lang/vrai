@@ -125,14 +125,17 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                          "V11OrbitQuote V11OrbitSearch V11OrbitAudit V11Ranking"),
         ("frontend/v11_past", "V11Past V11PastCert V11PastQuote V11PastSearch"),
         ("frontend/v11_branch", "V11Branch V11BranchCert V11BranchQuote V11BranchSearch V11BranchWitness"),
+        ("frontend/v11_confined", "V11Confined V11ConfinedCert V11ConfinedQuote V11ConfinedSearch"),
         ("frontend/statement_v11", "SourceStatementV11 StepStatementV11 RefineStatementV11 AssumeStatementV11 "
                                    "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 "
                                    "FairRefineStatementV11 BehaviorStatementV11 PlacedBehaviorStatementV11 "
-                                   "OrbitStatementV11 RankingStatementV11 PastStatementV11 BranchStatementV11 OmissionStatementV11"),
+                                   "OrbitStatementV11 RankingStatementV11 PastStatementV11 BranchStatementV11 "
+                                   "ConfinedStatementV11 OmissionStatementV11"),
     ),
     "v11-cert": (
         ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                                 "V11AssumeFast V11AssumeHint V11TemporalFast"),
+        ("frontend/v11_confined", "V11ConfinedFast"),
     ),
     "v11-sym": (
         ("frontend/v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "

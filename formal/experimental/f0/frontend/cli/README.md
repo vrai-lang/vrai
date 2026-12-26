@@ -20,7 +20,7 @@ No installation, signed statement or production issuer is involved.
 | Result | Exit | Meaning |
 | --- | ---: | --- |
 | verified-full | 0 | State safety, every step property, every refinement and every temporal property that the model sets, under its fairness. Nothing is omitted and the model has no state constraints |
-| verified-full-constrained | 0 | Nothing is omitted, but safety holds only within the listed `constraints` |
+| verified-full-constrained | 0 | Nothing is omitted, but safety, and every temporal property that the model sets, holds only within the listed `constraints` |
 | verified-projected | 0 | State safety without the listed settings, under explicit `--experimental-allow-projection` consent |
 | refuted | 1 | Checked violation of a state, a step, a refinement or a temporal property, with scope, diagnosis and trace length |
 | assumptions-checked | 0 | The model has no states, and every assumption that it lists is true |
@@ -107,6 +107,19 @@ gets there, for `inevitably`; a `path` to a bad state, for `always_branch`, or a
 is safe then, so step properties and requests of `refines` stay decided, and only the other properties are open.
 [`v11_branch`](../v11_branch/README.md) has the meaning, the checker and what stays open.
 
+If it decides one of a model with `constraints` or `step_constraints`, the result has all of `properties` under `confined` instead:
+
+```json
+{"request": "7c1e...", "properties": [{"position": 3, "index": 0, "standing": {"selected": ["invariant"]}, "open": false}], "trace": [{"x": 0}, {"x": 1}]}
+```
+
+`selected` says what each part of the property is about, which decides how far a constraint limits it: `initial`, `invariant`, `step` or
+`live`. The other standings are `reduced`, `{"unfair": why}`, `{"viewed": [...]}`, `{"vacant": [...]}` and `{"unsupported": why}`. A property
+that fails has either `trace`, to a start, a state or a step that breaks it and that the constraints may exclude, or `lasso`, a fair
+behavior within them. Such a result is finite, and never `verified-full`: with nothing omitted it is `verified-full-constrained`.
+[`v11_confined`](../v11_confined/README.md) has the meaning, the checker and what became of the corpus. Requests with a `fair` spec, a
+symmetry, handlers, generic functions and imports leave these properties open.
+
 If the claim decides a request of `refines` whose spec states a fairness, the result has them all under `fair`:
 
 ```json
@@ -172,6 +185,7 @@ least one part from each list under "needs", any under "may", and no others:
 | `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
 | `PastStatementV11.Claim` | `past` | `step_properties`, `refinements` |
 | `BranchStatementV11.Claim` | `branching` | `step_properties`, `refinements` |
+| `ConfinedStatementV11.Claim` | `confined` | `step_properties`, `refinements` |
 | `FairRefineStatementV11.Claim` | `fair`; `refinements` | `step_properties`, `temporal` |
 | `BehaviorStatementV11.Claim` | `behavior` | `step_properties`, `refinements` |
 | `ComposeStatementV11.Claim` | `handlers` or `generics` | `step_properties`, `refinements` |
@@ -214,6 +228,7 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | [`TemporalStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property. It names each entry with its standing |
 | `v1.1` | [`PastStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property of the past or a deadline. Always finite. It names each with what it asks |
 | `v1.1` | [`BranchStatementV11.Claim`](../statement_v11/README.md) | The same for one of branching time, with those of the past and the older ones beside it |
+| `v1.1` | [`ConfinedStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property of a model with constraints. Always finite. It names each with what its parts are about |
 | `v1.1` | [`FairRefineStatementV11.Claim`](../v11/TASKS_FAIR_REFINE.md) | A claim that decides a request whose spec states a fairness. It names every clause |
 | `v1.1` | [`ComposeStatementV11.Claim`](../v11/TASKS_COMPOSE.md) | A model that binds effects, or a source with generic functions. It names each binding and what is idle |
 | `v1.1` | `ComposeStatementV11.ImportClaim` | The same for effects, handlers or generic functions of other files. It names the origin of each |
@@ -340,6 +355,9 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 | Lasso on which one of those fails | `F0.V11.violationP` | The same file: the behavior and the place, in `miss.json` |
 | Any closure, with properties of branching time that hold | Also `holdsW_in`, once for each | [`V11BranchCert`](../v11_branch/README.md): on the same table, a number for each state from which an operator reaches its goal, in `branch.json` |
 | Closure on which one of those fails | `F0.V11.violationW_in` | The same file: the numbers, and the start, path or run that shows it |
+| Closure within constraints, with properties that hold | Also `holdsQ`, once for each | [`V11ConfinedCert`](../v11_confined/README.md): on the same table, a way to a fair loop from each state and a product for each part about behaviors, in `confined.json` |
+| Trace on which one of those fails | `F0.V11.violationQ` | The same file: the trace in one piece, in `exit.json` |
+| Lasso on which one of those fails | `F0.V11.lassoQ` | The same file: the whole behavior, in `round.json` |
 | Closure on which fair requests hold | `F0.V11.holdsF`, once for each | [`V11FairRefineCert`](../v11/TASKS_FAIR_REFINE.md): always a search tree. Every request is safe on it first, and then no fair run avoids a clause, in `fair.json` |
 | Lasso on which a clause of the spec fails | `F0.V11.violationF` | The same file: the whole behavior and the clause, in `clause.json` |
 | Trace that ends where a fair request fails | `F0.V11.unsafeF` | The same file: the trace in one piece, in `map.json` |
@@ -352,7 +370,7 @@ kernel proves an outcome, and the audit requires the theorem that belongs to it:
 All of them end in `SourceStatementV11.Claim`, in `StepStatementV11.Claim` if step properties are covered, or in
 `RefineStatementV11.Claim` if a replayed model has `refines`. If a temporal property is decided it is
 `TemporalStatementV11.Claim`, if one of them is about the past or a deadline `PastStatementV11.Claim`, if one is
-about branching time `BranchStatementV11.Claim`, and if a fair request is,
+about branching time `BranchStatementV11.Claim`, if the model has constraints `ConfinedStatementV11.Claim`, and if a fair request is,
 `FairRefineStatementV11.Claim`. A model that is read by way of a
 normal form ends in `ComposeStatementV11.Claim`, whatever it asks. The threshold of 32 is
 measured. Below it both ways cost the same. At 129 states slots took 22 CPU
@@ -435,6 +453,10 @@ kind fails, or a fair refinement is decided, the claim is the older one and leav
 
 Those of branching time go before both, on the same lists, with the older properties that hold in the same claim. If an older one fails
 or the search finds nothing, the job goes on as if there were none.
+
+The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of
+the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it
+searches with at most 512 states, and the same limit on arcs. Without a claim about them the job goes on as before.
 
 ## Symbolic proofs
 
@@ -657,6 +679,13 @@ It checks the path, not the breadth. `just exercise` is the full attack.
 * **Forged receipts of those.** The kernel rejects missing or surplus numbers, a run that waits, starts elsewhere or passes the goal, and
   a failure in the form of another operator. The audit rejects another question, a count of states that is not the model's, and a missing part of a
   claim with all three kinds. The binary withholds the same, and credit for a property that is open.
+* **Properties within constraints.** The 16 models of [`v11_confined`](../v11_confined/README.md) have their results from the binary: an
+  excluded start, state and step that break a property, a stutter, a fair behavior that stands alone, and no result where no fair behavior
+  goes on, a predicate has no value or no start is admitted. A wider constraint turns no result into a full one within it.
+* **Forged receipts of those.** The kernel rejects a proof without its ways, its product, an arc or a node, the proof of the machine without
+  the fairness, a trace without its exit and a behavior over it. The audit rejects another part, an open property, a claim without the
+  constraint and one by the older statement. The binary withholds a result that is not finite, a changed trace or lasso, and credit that
+  its engine contradicts.
 * **Cap.** A model with 10,000 states verifies, with and without a constraint, a step property or a refinement. With
   10,001 it is not replayed unless the option asks for at least 10,001. The controls also check that
   `Select.certify` and the hint reader reject 100,002 states when asked for 100,001.

@@ -129,6 +129,26 @@ the source. Its outcomes are the older ones, `holds ks ps` with the older and th
 [`v11_past`](../v11_past/README.md) has the checker and the models. The CLI uses it, and `p1_past.json` is its list.
 Every proof that ends in it lists the states of the model, so each result is finite.
 
+## With properties of a model with constraints
+
+`ConfinedStatementV11.lean` covers `properties` and `fairness` of a model with `constraints` or `step_constraints`, which
+`TemporalStatementV11` leaves open. It takes that statement as it is and adds `bounds`: every entry of `properties` with the
+parts that it splits into, or why it has none. Its outcomes are the older ones, `holds ks` with the properties that are proved,
+`broken k tr` with a trace to a start, a state or a step that breaks one, and `refuted k l` with a fair behavior within the
+constraints that does.
+
+| Theorem | Says |
+|---|---|
+| `claim_older`, `claim_below` | An older outcome is the older claim with the same scope, and `holds` gives the older claim with the properties open |
+| `claim_constrained` | A claim that decides a property names a constraint |
+| `confined_unread` | Each property that is judged here is open in the older list, so none has two meanings |
+| `properties_retained`, `fairness_retained`, `expect_retained` | What stays open stays an omission, and `expect` always does |
+| `claim_exclusive`, `claim_exclusive_loop` | No property holds in one claim and fails in another |
+| `recover_full` | A claim that omits nothing has decided every property and left no refinement open |
+
+[`v11_confined`](../v11_confined/README.md) has the meaning, the checker and the models. The CLI uses it, and
+`p1_confined.json` is its list. Each such result is finite.
+
 ## With properties of branching time
 
 `BranchStatementV11.lean` covers `possibly`, `always_branch`, `inevitably`, `potentially_always` and `possibly_next` over formulas
@@ -178,8 +198,8 @@ that v1.0.1 already pins. The other 4 pinned inputs are listed too. `just p1` in
 `../v11` compares the list with the sources and a build. It is unsigned and
 inactive. `p1_step.json` is the same list for `StepStatementV11`: these files and
 two more, the statement itself and `../v11/V11Step.lean`. `p1_temporal.json` is the one for `TemporalStatementV11`,
-`p1_compose.json` for `ComposeStatementV11`, `p1_fair_refine.json` for `FairRefineStatementV11`, `p1_past.json` for `PastStatementV11` and
-`p1_branch.json` for `BranchStatementV11`.
+`p1_compose.json` for `ComposeStatementV11`, `p1_fair_refine.json` for `FairRefineStatementV11`, `p1_past.json` for `PastStatementV11`,
+`p1_branch.json` for `BranchStatementV11` and `p1_confined.json` for `ConfinedStatementV11`.
 
 Neither statement imports a certificate, state tree or search. What checks those is
 in `../v11/V11Replay.lean`, `../v11/V11ConstrainCert.lean` and

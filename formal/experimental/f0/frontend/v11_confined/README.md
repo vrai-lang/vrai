@@ -1,0 +1,94 @@
+# Temporal properties of models with constraints (experimental)
+
+`TemporalStatementV11` leaves every property of a model with `constraints` or `step_constraints` open. This directory judges them,
+beside that check and through its evaluator, its formulas and its audit. A constraint cuts the search and not the model, so what
+it means for a property depends on what the property is about. The rules are those of the Rust engine
+([`properties.rs`](../../../../../spock/crates/spock_engine/src/properties.rs), `search.rs` and `live.rs`).
+
+**Every result is finite, and none is full without the word constrained.** The proof lists every state within the constraints. The
+best result of [the CLI](../cli/README.md) here is `verified-full-constrained`.
+
+## Meaning
+
+[`V11Confined.lean`](V11Confined.lean) has it, and [`ConfinedStatementV11.lean`](../statement_v11/ConfinedStatementV11.lean) is the
+claim. A property is split at `&&`, and each part is one of four kinds:
+
+| Part | Asked of |
+| --- | --- |
+| `p` without a temporal operator | Every start, also an excluded one |
+| `always(p)`, `p` about one state | Every start, every state within the constraints, and every successor of one, also an excluded one |
+| `always(p)`, `p` with a predicate of a step | Every step from a state within the constraints that changes it, also one that leaves them |
+| Everything else, also with an `always(p)` inside | The fair behaviors that begin at an admitted start and take admitted steps, or stutter |
+
+- An action is enabled where it gives another state, also if a constraint excludes that state. It is taken by a step of the behavior,
+  so by an admitted one. So if the only fair action leads out, no fair behavior goes on.
+- That a property holds needs an admitted start and a fair behavior from every state within the constraints, whatever the
+  property is about.
+- A failure stands alone: a trace to a start, a state or a step, or a fair behavior within the constraints.
+- Every predicate must have a value wherever it is asked, also at an excluded state.
+
+A model with a symmetry, a clause of the fairness with a view (`changes:`) or without an instance, a predicate of a step outside of an
+`always` that is split off, and every formula that `V11Temporal` does not read (binders, the past, deadlines, branching time) stay
+open, and the claim says which. So do requests of `refines` whose specs state a fairness.
+
+### One difference to `spock check`
+
+`spock check` asks whether a fair behavior goes on only if a property has a part about behaviors. For `unfair_state` below, whose one
+property is `always(known)`, it says `ok`. Here there is no result, as `TemporalStatementV11` has none for a model without
+constraints. The difference goes one way: a result is withheld, and none is given that the engine contradicts.
+
+## Certificates
+
+[`V11ConfinedCert.lean`](V11ConfinedCert.lean) checks them, and [`V11ConfinedFast.lean`](V11ConfinedFast.lean) joins them to the tables of
+`v11_cert`. `V11ConfinedSearch.lean` proposes them and is trusted for nothing.
+
+| Outcome | Certificate | Theorem |
+| --- | --- | --- |
+| Holds | For each state a way to a fair loop, and for each part about behaviors a product without a fair run (`provesQ`) | `holdsQ` |
+| Fails at a start, a state or a step | The trace, last state first (`brokenQ`) | `violationQ` |
+| Fails on a behavior | A lasso (`refutedQ`) | `lassoQ` |
+
+## Models
+
+[`confined.spock`](controls/confined.spock) has 16 small models, and [`V11ConfinedTargets.lean`](V11ConfinedTargets.lean) what is
+proved of each. The first three have the start 0, only the move from 0 to 1, and the constraint `x = 0`:
+
+| Model | Property | Result |
+| --- | --- | --- |
+| `exits` | `always(x = 0)` | fails: the move leaves the constraint |
+| `stutters` | `eventually(x = 1)` | fails: the model stutters at 0 |
+| `unfair` | the same, with weak fairness on the move | none: no fair behavior goes on (`unfair_nothing`) |
+| `unfair_state` | `always(known)`, with that fairness | none, for the same reason |
+| `known`, `circles`, `starts_live` | all three kinds that a state or a behavior owes | hold within the constraints |
+| `starts` | `x = 0`, and `always(x < 3)` | both fail at an excluded start |
+| `circles_out` | a state and a step outside | both fail |
+| `circles_unfair`, `alone` | `eventually(..)` | fail on a stutter. In `alone` the state 1 has no fair behavior, and that does not matter |
+| `barred` | three, with a step constraint | one holds, and two fail |
+| `undefined`, `empty` | `always(..)` | none: no value at the excluded state, and no admitted start (the engine refuses that one) |
+| `unsupported` | a predicate of a step inside `eventually` | stays open beside one that holds |
+| `free` | no constraint | left to the older statement |
+
+## Controls
+
+- [`V11ConfinedControls.lean`](V11ConfinedControls.lean): traces, lassos, proofs and claims with one thing changed, which the kernel
+  refuses. `never_exits` and `never_stutters` say that no proof passes where the property fails.
+- `RULES` in [`controls.py`](controls.py): each rule above broken in one place, in the meaning or in the checker. The modules and the
+  theorems about the models are compiled again, and the first declaration that fails must be the one that the rule is there for.
+- The groups `confined`, `confined_receipts` and `confined_boundary` of [`exercise.py`](../cli/exercise.py): the same models from the
+  binary, changed receipts, and changed evidence between the phases.
+
+## The corpus
+
+What became of the 13 models of the corpus that seemed to lack only such properties:
+
+| Models | Now |
+| --- | --- |
+| `replicated_log`: `stuttering`, `insufficiently_fair_a`, `_b`, `_c` | refuted, by a fair behavior within the constraints |
+| `replicated_log`: `mc`, `exec_fair`, `effectively_false_a`, `_b` | open: a binder in the formula |
+| `alternating_bit::two_data`, `tcp::two_peers` | open: a binder in the formula |
+| `ewd998`: `small_live`, `four`, `five` | nothing here: too many states to list. [`RankingStatementV11`](../statement_v11/RankingStatementV11.lean) has the claim about their property, by induction |
+
+## Running it
+
+`just build`, then `just prove` and `just controls`. On GitHub they are the suites `confined` and `confined_controls` of
+`f0-proofs.yml`, and `just hosted <branch> "confined confined_controls"` in [`v11_sym`](../v11_sym/README.md) runs them.

@@ -1,0 +1,204 @@
+import V11TemporalSearch
+import V11ConfinedQuote
+
+/-!
+# Untrusted search for properties within constraints
+
+Finds the states within the constraints with `V11RefineSearch`. For each judged property it then looks for a trace on which a
+part about states or steps fails, in the order of the search, for a fair lasso within the constraints, and for a proof. The
+components are those of `V11TemporalSearch`, on the graph of the admitted steps.
+
+Nothing here is imported by a proof, and what it writes is checked again.
+-/
+
+namespace F0.V11.Search
+open Lean (Json)
+
+partial def unfoldBy (step : V → List V) (x : Product) (starts : List (V × List Bool)) : Net :=
+  go (starts.foldl add (#[], ∅)) 0 []
+where
+  add (st : Array (V × List Bool) × Std.TreeMap V (List (List Bool × Nat)) V.cmp) (n : V × List Bool) :=
+    let rows := st.2.getD n.1 []
+    if rows.any (·.1 == n.2) then st else (st.1.push n, st.2.insert n.1 ((n.2, st.1.size) :: rows))
+  go (st : Array (V × List Bool) × Std.TreeMap V (List (List Bool × Nat)) V.cmp) (i : Nat) (arcs : List Arc) : Net :=
+    match st.1[i]? with
+    | none => ⟨st.1, arcs.reverse⟩
+    | some (v, bs) =>
+      let next := (v :: step v).flatMap fun w =>
+        ((vectors x.bodies.length).filter fun cs =>
+          carries (x.values · v) x.bodies bs cs && viable (x.values · w) x.bodies cs).map (w, ·)
+      let st := next.foldl add st
+      let arcs := next.foldl (fun arcs (w, cs) =>
+        match (st.2.getD w []).find? (·.1 == cs) with
+        | some (_, k) => ⟨i, k, x.marks v bs w⟩ :: arcs
+        | none => arcs) arcs
+      go st (i + 1) arcs
+
+def Net.finishBy (step : V → List V) (x : Product) (n : Net) (order : List Nat) (empty : Empty) : Option Dead := do
+  let rows := (order.zipIdx).foldl (fun m (old, new) =>
+    match n.nodes[old]? with
+    | some (v, bs) => m.insert v ((bs, new) :: m.getD v [])
+    | none => m) (∅ : Std.TreeMap V (List (List Bool × Nat)) V.cmp)
+  let nodes := treeOf rows.toList
+  pure ⟨nodes, ← x.arcsBy step nodes, empty⟩
+
+/-! ## The states within the constraints -/
+
+/-- Each state in the order of the search, with a trace to it, last state first. -/
+structure Trails where
+  order : List V
+  from_ : Std.TreeMap V (Option V) V.cmp
+
+instance : Inhabited Trails := ⟨[], ∅⟩
+
+partial def Trails.to (t : Trails) (v : V) : List V :=
+  match (t.from_.get? v).join with
+  | some w => v :: t.to w
+  | none => [v]
+
+partial def trails (c : Context) : Trails :=
+  let add := fun (st : Trails × List V) (from_ : Option V) (v : V) =>
+    if st.1.from_.contains v then st else (⟨v :: st.1.order, st.1.from_.insert v from_⟩, v :: st.2)
+  let rec go (st : Trails × List V) : List V → Trails
+    | [] => if st.2.isEmpty then st.1 else go (st.1, []) st.2.reverse
+    | v :: rest => go ((onward c v).foldl (add · (some v)) st) rest
+  let t := go ((c.base.starts.filter (admitted c none)).foldl (add · none) (⟨[], ∅⟩, [])) []
+  { t with order := t.order.reverse }
+
+/-- Every trace to a place that the engine judges: each start, and each raw step from a state within the constraints. -/
+def visited (c : Context) (t : Trails) : List (List V) :=
+  c.base.starts.map ([·]) ++ t.order.flatMap fun v => (legal.steps c.base v).map (· :: t.to v)
+
+/-! ## Answers -/
+
+inductive FoundQ where
+  | holds (p : KeptQ)
+  | broken (tr : List V)
+  | refuted (l : Loop V)
+  /-- Something has no answer, so that neither passes. -/
+  | undefined
+  /-- No part fails, but no fair behavior goes on from a state. -/
+  | unclosed
+
+/-- A way for every state, or a state without one and why. -/
+def waysQ (c : ConfinedContext) (states : List V) : Except (V × Option Dead) (Map Way) :=
+  let x : Product := ⟨c.strict, fun _ _ => false, []⟩
+  let step := onward c.context
+  let n := unfoldBy step x (states.map (·, []))
+  let (fair, _) := solve x.conds (List.range n.nodes.size) n.arcs
+  let loops := fair.filterMap fun arcs => do
+    let l ← lassoIn x.conds { n with arcs } (arcs.map (·.src)) arcs
+    pure (shorten c.fairly l)
+  let steps := states.flatMap fun v => (step v).map (v, ·)
+  let rec grow (fuel n : Nat) (m : Std.TreeMap V Way V.cmp) :=
+    match fuel with
+    | 0 => m
+    | fuel + 1 =>
+      let more := steps.filter fun (v, w) => m.contains w && !m.contains v
+      if more.isEmpty then m else grow fuel (n + 1) (more.foldl (fun m (v, w) => m.insert v (.step n w)) m)
+  let ways := grow (states.length + 1) 1 (loops.foldl (fun m l => m.insert l.head (.loop l)) ∅)
+  match states.find? (!ways.contains ·) with
+  | none => .ok (treeOf ways.toList)
+  | some v =>
+    let n := unfoldBy step x [(v, [])]
+    let (_, order, p) := solve x.conds (List.range n.nodes.size) n.arcs
+    .error (v, n.finishBy step x order (p 0))
+
+/-- A lasso that breaks one part about the whole behavior, or why there is none. -/
+def liveQ (c : ConfinedContext) (j : JudgedQ) (p : Form Nat) : Except (Option (Loop V)) Dead :=
+  let x := c.product j p
+  let step := onward c.context
+  let starts := (c.base.starts.filter (admitted c.context none)).flatMap fun v =>
+    ((vectors x.bodies.length).filter fun bs =>
+      viable (x.values · v) x.bodies bs && !p.plain.value (x.values · v) x.bodies bs).map (v, ·)
+  let n := unfoldBy step x starts
+  let (fair, order, e) := solve x.conds (List.range n.nodes.size) n.arcs
+  let begins := (List.range n.nodes.size).filter fun i => match n.nodes[i]? with
+    | some (v, bs) => starts.any fun (w, cs) => v.same w && bs == cs
+    | none => false
+  let lassos := (fair.filterMap (lassoIn x.conds n begins)).filter (c.refutes j) |>.map (shorten (c.refutes j))
+  let size := fun (l : Loop V) => l.states.length
+  match lassos with
+  | l :: ls => .error (some (ls.foldl (fun a b => if size b < size a then b else a) l))
+  | [] => if fair.isEmpty then (n.finishBy step x order (e 0)).elim (.error none) .ok else .error none
+
+/-- The first trace in the order of the engine on which a part fails that is about a state or a step. -/
+def exitOf (c : ConfinedContext) (t : Trails) (j : JudgedQ) : Option (List V) :=
+  if j.duties.all (·.matter == .live) then none else
+  (visited c.context t).find? fun tr => j.duties.any (j.fails tr) && c.breaks j tr
+
+def judgeQ (c : ConfinedContext) (t : Trails) (states : List V) (ways : Except (V × Option Dead) (Map Way)) (j : JudgedQ) :
+    FoundQ :=
+  match exitOf c t j with
+  | some tr => .broken tr
+  | none =>
+    let lives := j.duties.filterMap fun | .live p => some (liveQ c j p) | _ => none
+    match lives.findSome? fun | .error (some l) => some l | _ => none with
+    | some l => .refuted l
+    | none => match ways, lives.mapM (·.toOption) with
+      | .error _, some _ => .unclosed
+      | _, none => .undefined
+      | .ok ways, some dead =>
+        let p : KeptQ := ⟨ways, dead⟩
+        if provesQ c j.at_ (build states) p then .holds p else .undefined
+
+def matterText : Matter → String
+  | .initial => "initial"
+  | .invariant => "invariant"
+  | .step => "step"
+  | .live => "live"
+
+def askedQText : AskedQ → String
+  | .selected ps => "selected " ++ String.intercalate "," (ps.map matterText)
+  | .free => "free"
+  | .reduced => "reduced"
+  | .unfair g => s!"unfair ({gapText g})"
+  | .viewed ks => "viewed " ++ String.intercalate "," (ks.map occurrenceKey)
+  | .vacant ks => "vacant " ++ String.intercalate "," (ks.map occurrenceKey)
+  | .unsupported g => s!"unsupported ({gapText g})"
+
+/-- `search <graph> <model> <limit> <certificate>` prints the properties with what becomes of each, and one tab-separated line for
+each judged one. It exits with 0 only if every judged property has a trace, a lasso or a proof. A model that fails a state, a
+step or a refinement has that failure, and no property is judged. -/
+def mainQ (args : List String) : IO UInt32 := do
+  let [graph, model, limit, out] := args | throw (.userError "usage: graph model limit certificate")
+  let c ← match readQ (← graphFile graph) model with
+    | .ok c => pure c
+    | .error e => IO.println s!"refused\t{describe e}"; return 1
+  for (k, s) in c.standings do IO.println s!"property\t{occurrenceKey k}\t{askedQText s}"
+  let states ← match exploreR c.refined limit.toNat! with
+    | .closed vs => pure vs
+    | .state _ _ => IO.println "older\tstate"; return 1
+    | .property _ _ => IO.println "older\tstep"; return 1
+    | .refinement _ _ => IO.println "older\trefinement"; return 1
+    | .hidden _ => IO.println "older\thidden"; return 1
+    | .gap why => IO.println s!"older\tgap {why}"; return 1
+    | .large n => IO.println s!"older\tlarge {n}"; return 1
+  IO.println s!"states\t{states.length}"
+  let t := trails c.context
+  let ways := waysQ c states
+  let mut entries : List (String × Json) := []
+  let mut code := 0
+  for j in c.judged do
+    let key := occurrenceKey j.at_
+    match judgeQ c t states ways j with
+    | .holds p =>
+      entries := entries ++ [(key, .mkObj [("kept", p.toJson)])]
+      IO.println s!"holds\t{key}"
+    | .broken tr =>
+      entries := entries ++ [(key, .mkObj [("trace", traceJson tr)])]
+      IO.println s!"broken\t{key}\t{tr.length}"
+    | .refuted l =>
+      entries := entries ++ [(key, .mkObj [("lasso", l.toJson)])]
+      let ending := match l.ending with | .stutters => "stutters" | .back to => s!"back {to}"
+      IO.println s!"refuted\t{key}\t{l.states.length}\t{ending}"
+    | .undefined => IO.println s!"undefined\t{key}"; code := 1
+    | .unclosed => IO.println s!"unclosed\t{key}"; code := 1
+  let stuck := match ways with
+    | .error (v, some d) => [("stuck", Json.mkObj [("trace", traceJson (t.to v)), ("dead", d.toJson)])]
+    | _ => []
+  IO.FS.writeFile out ((Json.mkObj ([("policy", Json.str policy), ("model", .str model), ("failure", .null),
+    ("states", .arr (states.map V.toJson).toArray), ("properties", .mkObj entries)] ++ stuck)).compress ++ "\n")
+  return code
+
+end F0.V11.Search
