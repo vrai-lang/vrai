@@ -72,9 +72,10 @@ theorem visited {p k env d b vs}
   | ok w => exact ⟨w, rfl⟩
   | _ => rw [e] at answer; cases answer
 
-def program (p : Program) : Program :=
-  { p with prog := { p.prog with funcs := p.prog.funcs.map (expr depth)
-                                 acts := p.prog.acts.map (action depth) } }
+def compiled (p : Prog) : Prog :=
+  { p with funcs := p.funcs.map (expr depth), acts := p.acts.map (action depth) }
+
+def program (p : Program) : Program := { p with prog := compiled p.prog }
 
 /-- Ordered successor lists, including duplicates, and all diagnostics. -/
 def Agreement (p : Program) : Prop :=

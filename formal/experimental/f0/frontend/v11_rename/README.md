@@ -93,7 +93,13 @@ a successful collection. The transformation descends into called actions,
 functions, guards and enabled actions. It keeps the existing fuel. It
 can refuse more sources than Spock because the lowered language no longer
 distinguishes a range from an atom set. Reached choices and sums give a gap.
-Load-time evaluation, including computing initial states, is unchanged.
+By default this starts after load-time evaluation. Add `--startup` to
+either eager recipe to require agreement at startup too. `RenameEntry.lean`
+replays the constant expressions in the loader's dependency order using
+only previously replayed values. It checks every value, requires the
+assumptions to hold, and compares the initializer's compacted list of
+states to the original starts. An error or a gap fails the check. The
+source graph, type checker and elaborator are the ones used by v1.1.
 
 `Agreement` requires identical raw successor lists and diagnostics at every
 reachable state. The proof transfers safety, reachability in both directions,
@@ -167,3 +173,7 @@ a new output directory, Lean 4.37.0 and `surface_ast_dump`.
 * `just eager-controls` takes the same arguments as `just controls`. It
   compares the two quantifiers with Spock and proves both differences
   in the kernel. A nonzero divisor must pass.
+* `just entry-controls` has the same arguments. It puts a failing
+  quantifier in a binding, assumption and initializer in turn. The loaded
+  programs alone pass all three. Spock and the additional startup check
+  reject them. A forward dependency on a nonzero divisor passes.
