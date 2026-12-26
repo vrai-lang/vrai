@@ -32,7 +32,7 @@ MAIN = ("ProgressHint", "F0.V11.Sym.Make.progressMain")
 GOALS = ["ProgressProve", "ProgressStatementV11", MAIN[0]]
 
 
-def library(paths: dict[str, Path], goals: list[str]) -> None:
+def library(paths: dict[str, Path], goals: list[str], main: tuple[str, str] = MAIN) -> None:
     """Compile what these modules import and BUILD does not have, into a library in OUT, and then the second writer."""
     shared = runpy.run_path(str(HERE / "run.py"))["Shared"]
     build = paths["out"] / "build"
@@ -54,8 +54,8 @@ def library(paths: dict[str, Path], goals: list[str]) -> None:
         prove["Model"].run(shared(paths, build / "lib"), name, [*prove["FLAGS"], "-o", f"{name}.olean", f"{name}.lean"],
                            prove["MEMORY"])
     link = runpy.run_path(str(SYM / "native.py"))["link"]
-    paths["progress_writer"] = link(build / "src", build / "lib", sorted(roots["closure"]([MAIN[0]])),
-                                    paths["out"] / "native", paths["lean"], roots["limited"](8), MAIN)
+    paths["progress_writer"] = link(build / "src", build / "lib", sorted(roots["closure"]([main[0]])),
+                                    paths["out"] / "native", paths["lean"], roots["limited"](8), main)
 
 
 class Refused(RuntimeError):
