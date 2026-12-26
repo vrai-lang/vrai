@@ -211,6 +211,7 @@ def roots : Report.Statement → List Name
   | .orbit => [``OrbitStatementV11.claim, ``F0.V11.readO]
   | .ranking => rankNeeds
   | .progress => symNeeds ++ ProgressAudit.progress
+  | .response => symNeeds ++ ProgressAudit.response
 where
   requests : List Name := [``F0.V11.placed, ``F0.V11.readR, ``F0.V11.readS]
   branching : List Name := [``F0.V11.readW, ``F0.V11.branched] ++ past
@@ -244,7 +245,7 @@ elab "claimFor% " graph:term:max covered:term:max : term => do
   let stx ← match statement with
     | .assumptions => `(AssumeStatementV11.Claim $graph modelName% assumptions% uncovered%
         assumeOutcome%)
-    | .progress => throwError "progress requires its own settled theorem and symbolic audit"
+    | .progress | .response => throwError "progress requires its own settled theorem and symbolic audit"
     | .orbit => do
       let out ← match failure with
         | none => `(.safe (count% "orbit.json"))

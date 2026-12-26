@@ -522,6 +522,8 @@ struct Attested {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<Progress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    response: Option<Progress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     omissions: Option<Vec<Omission>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inductive: Option<Steps>,
@@ -530,8 +532,9 @@ struct Attested {
 }
 
 impl Attested {
-    const FIELDS: [&str; 8] = [
+    const FIELDS: [&str; 9] = [
         "progress",
+        "response",
         "receipt",
         "imports",
         "symmetry",
@@ -547,6 +550,7 @@ impl Attested {
             && self.symmetry.is_none()
             && self.ranking.is_none()
             && self.progress.is_none()
+            && self.response.is_none()
             && self.omissions.is_none()
             && self.inductive.is_none()
             && self.hidden.is_none()
@@ -571,6 +575,7 @@ enum Part {
     Symmetry,
     Ranking,
     Progress,
+    Response,
 }
 
 /// The parts of a conclusion by one statement: at least one of each list in `needs`, and any in `may`. It has no others.
@@ -608,10 +613,11 @@ enum Statement {
     Orbit,
     Ranking,
     Progress,
+    Response,
 }
 
 impl Statement {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 18] = [
         Self::Assumptions,
         Self::Source,
         Self::Step,
@@ -629,6 +635,7 @@ impl Statement {
         Self::Orbit,
         Self::Ranking,
         Self::Progress,
+        Self::Response,
     ];
 
     /// Its name in Lean.
@@ -651,6 +658,7 @@ impl Statement {
             Self::Orbit => "OrbitStatementV11.Claim",
             Self::Ranking => "RankingStatementV11.Claim",
             Self::Progress => "ProgressStatementV11.Claim",
+            Self::Response => "FilterStatementV11.Claim",
         }
     }
 
@@ -678,6 +686,7 @@ impl Statement {
             Self::Orbit => (&[&[Symmetry]], &[]),
             Self::Ranking => (&[&[Ranking]], &[]),
             Self::Progress => (&[&[Progress]], &[Steps]),
+            Self::Response => (&[&[Response]], &[]),
         };
         Shape { needs, may }
     }
@@ -760,6 +769,7 @@ impl Reply {
             symmetry,
             ranking,
             progress,
+            response,
             omissions: _,
             inductive: _,
             hidden: _,
@@ -769,6 +779,7 @@ impl Reply {
             (Part::Symmetry, symmetry.is_some()),
             (Part::Ranking, ranking.is_some()),
             (Part::Progress, progress.is_some()),
+            (Part::Response, response.is_some()),
         ];
         if let Some(claimed) = self.result.claimed() {
             let Claimed {
@@ -1355,7 +1366,8 @@ impl Model {
             && !self.reduced()
             && !m.properties.is_empty()
             && !m.fairness.is_empty()
-            && !self.constrained()
+            && m.step_constraints.is_empty()
+            && (!self.constrained() || (m.fairness.len() == 1 && m.step_properties.is_empty()))
             && m.fairness.iter().all(|f| f.binders.is_empty() && f.changes.is_none())
             && self.properties().iter().all(|p| self.asks(*p).is_none())
     }
@@ -1389,7 +1401,7 @@ struct Heard {
 
 impl Heard {
     /// A missing comparison can leave the proof to Lean. A counterexample or a state
-    /// without a fair continuation rules out a progress proof.
+    /// without a fair continuation rules out both progress statements.
     fn conflicts_with_progress(&self) -> bool {
         self.lasso.is_some()
             || self.words.iter().any(|word| matches!(word, Word::Fails | Word::Unclosed))
@@ -2019,7 +2031,7 @@ fn selected(
         explained(result, reply.attested.omissions.as_deref(), &read.expect),
         "omission drift"
     );
-    let proved_progress = reply.attested.progress.is_some();
+    let proved_progress = reply.attested.progress.is_some() || reply.attested.response.is_some();
     if proved_progress {
         anyhow::ensure!(progress, "unexpected progress proof");
         progress_agrees(&reply, &read)?;
@@ -2086,7 +2098,8 @@ fn selected(
     Ok((reply, trace))
 }
 
-/// An ordinary proof covers all source properties with the original fairness strengths.
+/// Both statements quantify over every property. A response keeps the exact projection of the
+/// safety proof. Until the separate claim is approved it closes neither setting in the ledger.
 fn progress_agrees(reply: &Reply, model: &Model) -> anyhow::Result<()> {
     let a = &reply.attested;
     let origin = a.receipt.as_ref().and_then(|r| r.invariants);
@@ -2094,10 +2107,27 @@ fn progress_agrees(reply: &Reply, model: &Model) -> anyhow::Result<()> {
         a.inductive.is_none() && a.hidden.is_none() && a.omissions.is_none(),
         "progress scope drift"
     );
-    let proof = match (&reply.result, &a.progress) {
-        (Disposition::VerifiedFull { engine: Engine::Induction, .. }, Some(p))
+    let proof = match (&reply.result, &a.progress, &a.response) {
+        (Disposition::VerifiedFull { engine: Engine::Induction, .. }, Some(p), None)
             if !model.constrained() && origin.is_some() =>
         {
+            p
+        }
+        (
+            Disposition::VerifiedProjected { engine: Engine::Induction, scope, .. },
+            None,
+            Some(p),
+        ) if model.constrained() && matches!(origin, Some(Invariants::Declared)) => {
+            let fields = &scope.omitted;
+            anyhow::ensure!(
+                fields.len() == 2
+                    && fields.iter().any(|s| s.0 == "fairness")
+                    && fields.iter().any(|s| s.0 == "properties")
+                    && scope.pending.is_empty()
+                    && !scope.constraints.is_empty()
+                    && scope.constraints.iter().all(|s| s.0 == "constraints"),
+                "response scope drift"
+            );
             p
         }
         _ => anyhow::bail!("progress strategy drift"),
@@ -5291,8 +5321,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             at("formal/experimental/f0/frontend/v11_progress/auto/controls/service", "holds");
         let signal =
             at("formal/experimental/f0/frontend/v11_progress/auto/controls/signal", "weak");
-        assert!(service.progress());
-        assert!(!signal.progress(), "a constrained request cannot use ordinary progress");
+        assert!(service.progress() && signal.progress());
         let mut claim = Reply {
             sent: "sent".into(),
             engine_unanswered: false,
@@ -5363,6 +5392,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                     Part::Symmetry => "symmetry",
                     Part::Ranking => "ranking",
                     Part::Progress => "progress",
+                    Part::Response => "response",
                 })
                 .collect()
         };

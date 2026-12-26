@@ -35,16 +35,20 @@ def fair_progress(exercise: Exercise) -> None:
     corpus["shaped"](projected)
     corpus["parity"]((signal, "many"), projected, dict(outcome="safe", scope="projected", constraints="constraints@3",
                                                       exclusions="fairness@4,properties@5", states="12002"))
-    assert "progress" not in projected and projected["scope"]["constraints"] == [["constraints", 3]], projected
+    assert projected["response"]["strong"] == [True] and projected["response"]["properties"] == 3, projected
     assert sorted(k for k, _ in projected["scope"]["omitted"]) == ["fairness", "properties"], projected
+    exercise.tampered("a weaker clause", "result['response']['strong'][0] = False",
+                      "progress obligation drift", signal, "many")
 
-    # Even if asked directly, the progress reader must refuse a constrained graph.
+    # The raw fair action offers a change rejected by the state constraint.
+    broken = exercise.sent(signal, "blocked")
     strong = exercise.sent(signal, "strong")
-    assert "progress" not in strong
-    for request, reason in [(missed, "descent"), (strong, "no route for constraints")]:
+    assert strong["progress"]["constrained"]
+    for request, constrained, reason in [(broken, True, "fair action may leave the constraint"),
+                                         (missed, False, "descent"), (strong, False, "constraint drift")]:
         with tempfile.TemporaryDirectory() as directory:
             job = Path(directory)
-            check.progress_job(exercise.lean, exercise.lib, job, request, check.digest_of(request))
+            check.progress_job(exercise.lean, exercise.lib, job, request, check.digest_of(request), constrained)
             refused = (job / "progress.log").read_text()
             assert reason in refused and not (job / "audited.json").exists(), refused
             print("withheld:", reason, flush=True)

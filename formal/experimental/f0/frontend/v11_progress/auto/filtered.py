@@ -12,8 +12,6 @@ check, prove = auto["check"], auto["prove"]
 Budget, Watch, Open = auto["Budget"], auto["Watch"], auto["Open"]
 P = check["P"]
 F = f"{P}.Filter"
-NEEDS = ["F0.V11.Fairness.Fair", "F0.V11.judgedOfT", "F0.V11.fairnessOf", f"{P}.served_sound", f"{P}.answered_sound",
-         *(f"{F}.{x}" for x in ("read", "proved", "Service.continues", "responds", "admitted_sound", "first_sound", "change_sound"))]
 
 
 class Filtered(auto["Auto"]):
@@ -75,12 +73,15 @@ theorem settled : {F}.Claim graph model scope :=
     {member} {admit} {each}
 """)
         self.module("SettledAudit", f"""import Settled
-import SymAudit
+import ProgressAudit
 {prove["HEADER"]}
 example : graph = (inputGraph% "graph.json") := rfl
-example : {F}.Claim graph model scope := _root_.settled
+example : model = "{self.request.model}" := rfl
+example : fair.clauses.map (·.strong) = [{str(self.found["strong"]).lower()}] := kernel_rfl%
+example : compiled.2.2.1.length = {self.found["count"]} := kernel_rfl%
+example : FilterStatementV11.Claim graph model scope := _root_.settled
 #print axioms settled
-#eval auditSym `settled [{', '.join('`' + n for n in NEEDS)}] "settled"
+#eval auditSym `settled ProgressAudit.response "settled"
 """)
 
     def verify(self) -> None:

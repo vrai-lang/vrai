@@ -222,6 +222,7 @@ least one part from each list under "needs", any under "may", and no others:
 | `TemporalStatementV11.Claim` | `temporal` | `step_properties`, `refinements` |
 | `PastStatementV11.Claim` | `past` | `step_properties`, `refinements` |
 | `ProgressStatementV11.Claim` | `progress` | `step_properties` |
+| `FilterStatementV11.Claim` | `response` | |
 | `BranchStatementV11.Claim` | `branching` | `step_properties`, `refinements` |
 | `ProbStatementV11.Claim` | `chances` | `step_properties`, `refinements` |
 | `ConfinedStatementV11.Claim` | `confined` | `step_properties`, `refinements` |
@@ -275,6 +276,7 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | [`TemporalStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property. It names each entry with its standing |
 | `v1.1` | [`PastStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property of the past or a deadline. It names each with what it asks |
 | `v1.1` | [`ProgressStatementV11.Claim`](../statement_v11/ProgressStatementV11.lean) | Safety and every property under the source fairness, by induction |
+| `v1.1` | [`FilterStatementV11.Claim`](../statement_v11/FilterStatementV11.lean) | A fair response under state constraints alongside a projected safety result. Uncounted |
 | `v1.1` | [`BranchStatementV11.Claim`](../statement_v11/README.md) | The same for one of branching time, with those of the past and the older ones beside it |
 | `v1.1` | [`ProbStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property about chances, for all positive weights. Always finite, and no other kind is beside it |
 | `v1.1` | [`ConfinedStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property of a model with constraints. Always finite. It names each with what its parts are about |
@@ -524,16 +526,20 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
 
-The experimental [fair progress selector](../v11_progress/auto/propose.py) can try a symbolic
+The experimental [fair progress selector](../v11_progress/auto/fair.py) can try a symbolic
 proof when properties and fairness remain open. It reads the source graph with its imports.
 It accepts no external hint. An engine counterexample takes precedence. The kernel checks
 the safety proof and each progress obligation, then the symbolic audit checks the statement,
 axioms and dependencies. The receipt binds the request, property count and fairness strengths
 in source order. See `just exercise-some` group `fair_progress`.
 
-The proof requires every step property, property and fairness clause to be covered.
-Only that whole proof can return `verified-full`. A state or step constraint rules out
-this route. The command keeps the earlier result, including any omissions.
+* With no constraints, `progress` requires every step property, property and fairness clause
+  to be covered. Only that whole proof can return `verified-full`.
+* With a state constraint and projection consent, the only progress attempt is a
+  [response](../v11_progress/auto/FILTERED.md) under that constraint. It needs one fair
+  action. A success reports `response` alongside `verified-projected`. The safety scope
+  keeps its constraints and both omissions. This experimental proof earns no credit.
+  If it fails, the ordinary progress search never runs.
 
 On the finite route the past and deadlines go the same way, first. The engine's word is about each such property alone, and it sends no lasso: `Select`
 searches the states that the engine lists, at most 512 with at most 4,096 histories, for every model alike. If a property of the older
