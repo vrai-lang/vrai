@@ -96,6 +96,30 @@ This rules out deriving progress from the clause alone. Reachability
 from the source initializer remains open. Of the two survey requests,
 one advances and neither newly proves.
 
+### Preserving every prior binding
+
+Four survey requests ask whether every key in the old map still maps to
+the same value. All four come from `seat_reservations`. At `de8f6ff96`,
+only `first_booking_wins` with varying `Seat` reaches an explicit omission
+(`step_properties@5`). Varying `Guest` stops at the fixed key type.
+Both requests for `booking_overwritten` inherit their atom declarations
+and stop before the family reader can vary them.
+
+The experimental `map_steps%` rule checks a single initially empty map,
+two choices and insertion guarded by key absence. Its proof works for
+arbitrary choice lists. The `v11_family` check recipe binds the rule to
+the source with `readS` at the declared size and replays a two-step
+violation when overwriting is allowed. No family request gains credit.
+
+To cover the omitted setting, the atom-family statement would need a
+step obligation for every fresh nonempty replacement list. For each
+resized graph the checker would have to bind the exact source listing
+(position, order and names), load its property table with `readS` and
+prove the existing step verdict on that graph alongside state safety.
+`FamilyClaim` currently uses only `readC`. Reusing the original table
+could check the wrong domain after resizing. Checking only the new keys
+or only map size would miss an overwrite.
+
 ## Checked integers and joint requests
 
 The 214 individual integer requests cover 136 models in 80 files. All

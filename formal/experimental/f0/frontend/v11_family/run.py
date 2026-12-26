@@ -571,6 +571,19 @@ example : (readC (withAtoms dependent "three" "RM" [⟨"free", default⟩]) "thr
     family.refused("Dependent", family.read("dependent", "three", "RM"), "modules: unresolved name r1")
 
 
+def map_controls(family: Family) -> None:
+    """Step judge controls at the source size. These give no family credit."""
+    source = Path("spock/examples/seat_reservations.spock")
+    family.graph("reservations", source)
+    text = (ROOT / source).read_text().replace("bookings_kept", "retained").replace("first_booking_wins", "guarded_insert")
+    family.edited("renamed", text, [("{ada, bea}", "{ada, bea, cam}")])
+    ran = family.compile("FamilyMapSteps", (HERE / "FamilyMapSteps.lean").read_text(), olean=True)
+    need(ran.code == 0 and not ran.log.strip(), ran.log[:4000])
+    family.proved("MapControls", (HERE / "MapControls.lean").read_text(),
+                  [f"F0.V11.Family.MapControls.{p}" for p in ("guardedSteps", "renamedSteps", "replaced")], header="")
+    print("checked guarded insertions and replayed a binding replacement at source size", flush=True)
+
+
 def main() -> None:
     need(len(sys.argv) in (5, 7), __doc__ or "")
     build, out, lean, dump = (Path(p).resolve() for p in sys.argv[1:5])
@@ -585,6 +598,7 @@ def main() -> None:
     if request:
         return asked(family, request)
 
+    map_controls(family)
     pinned = {r["entry"]: r for r in csv.DictReader((FRONTEND.parent / "census/files.tsv").open(), delimiter="\t")}
     for row in csv.DictReader((HERE / "targets.tsv").open(), delimiter="\t"):
         entry, proof, base = row["entry"], row["proof"], row["base"]
