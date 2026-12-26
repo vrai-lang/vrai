@@ -353,27 +353,51 @@ def parts (graph model out : String) (options : List String) : IO Unit := do
   let numbers := sk.numbers.map fun (_, a, b) => Json.arr #[.num (.fromInt (b - a + 1)), .bool (sk.fixed.contains (a, b))]
   Probe.save out (.mkObj [("numbers", .arr numbers), ("drawn", .bool drawn)])
 
-/-- The longest sequence and the greatest integer in one. Follow the state type because sets and maps
-also use lists. The skeleton has to fit starts outside the breadth-first sample too. -/
-partial def extent (env : Env) (inside : Bool) (t : Ty) (v : V) : StateM (Nat × Nat) Unit := do
-  let row := fun (ts : List Ty) (vs : List V) => (ts.zip vs).forM fun (u, w) => extent env inside u w
+/-- One example entry per initial key, and the shortest row. A shorter row can make
+a key optional even when it occurs in every state of the breadth-first sample. -/
+structure InitialMap where
+  shortest : Nat
+  entries : Std.TreeMap V V V.cmp := ∅
+
+structure Extent where
+  length : Nat := 0
+  greatest : Nat := 0
+  maps : Std.TreeMap (List Nat) InitialMap := ∅
+
+def remember (path : List Nat) (ps : List V) (most : Nat) : StateM Extent Unit := do
+  let n := ps.length
+  let row := ((← get).maps.get? path).getD { shortest := n }
+  let mut entries := row.entries
+  for p in ps do
+    if entries.size > most then break
+    if let .con _ [k, _] := p then
+      if !entries.contains k then entries := entries.insert k p
+  modify fun s => { s with maps := s.maps.insert path ⟨min n row.shortest, entries⟩ }
+
+/-- Include admitted starts outside the sample. Follow the same field paths as the writer:
+a tuple or structure has one path per field, and all values of a map share a path. -/
+partial def extent (env : Env) (inside : Bool) (t : Ty) (v : V) (most : Nat)
+    (path : Option (List Nat)) : StateM Extent Unit := do
+  let row := fun (ts : List Ty) (vs : List V) (at_ : Option (List Nat)) =>
+    (ts.zip vs).zipIdx.forM fun ((u, w), i) => extent env inside u w most (at_.map (· ++ [i]))
   match t, v with
   | .data d, .con i vs =>
     if let .ok rows := signature env d then
-      if let some fs := rows[i]? then row (fs.map (·.2)) vs
-  | .tuple ts, .con _ vs => row ts vs
-  | .opt u, .con _ vs | .set u, .list vs => vs.forM (extent env inside u)
+      if let some fs := rows[i]? then row (fs.map (·.2)) vs (if rows.length == 1 then path else none)
+  | .tuple ts, .con _ vs => row ts vs path
+  | .opt u, .con _ vs | .set u, .list vs => vs.forM fun x => extent env inside u x most none
   | .map _ u, .list ps =>
+    if let some at_ := path then remember at_ ps most
     for p in ps do
-      if let .con _ [_, w] := p then extent env inside u w
+      if let .con _ [_, w] := p then extent env inside u w most (path.map (· ++ [0]))
   | .seq u, .list vs =>
-    modify fun (n, z) => (max n vs.length, z)
-    vs.forM (extent env true u)
-  | _, .int x => if inside then modify fun (n, z) => (n, max z x.toNat)
+    modify fun s => { s with length := max s.length vs.length }
+    vs.forM fun x => extent env true u x most none
+  | _, .int x => if inside then modify fun s => { s with greatest := max s.greatest x.toNat }
   | _, _ => pure ()
 
 /-- States that runs of the source reach. -/
-def sample (graph model out : String) (limit broad walks seed steps : Nat) : IO Unit := do
+def sample (graph model out : String) (limit broad walks seed steps most : Nat) : IO Unit := do
   let g ← graphFile graph
   let c ← stubOf g model
   let some init := Loads.initOf g model | throw (.userError "no init")
@@ -381,12 +405,17 @@ def sample (graph model out : String) (limit broad walks seed steps : Nat) : IO 
   let c := { c with base := { c.base with starts := vs } }
   let (s, closed) := reach c limit broad walks seed
   let (env, t) ← Probe.orThrow (stateType g model)
-  let ((), (length, greatest)) := (do
+  let path := if vs.length > broad then some [] else none
+  let ((), sizes) := (do
     for v in vs do
-      if holds (c.lets none v) then extent env false t v
-    s.states.forM (extent env false t)).run (0, 0)
+      if holds (c.lets none v) then extent env false t v most path
+    s.states.forM fun v => extent env false t v most none).run {}
+  let maps := sizes.maps.toList.filterMap fun (at_, row) =>
+    if row.entries.size > most then none else
+      some (Json.arr #[toJson at_, .num row.shortest, .arr (row.entries.toList.map (·.2.toJson)).toArray])
   Probe.save out (s.toJson.mergeObj (.mkObj [("closed", .bool (closed && all)), ("all", .bool all),
-    ("starts", .num vs.length), ("length", .num length), ("greatest", .num greatest)]))
+    ("starts", .num vs.length), ("length", .num sizes.length), ("greatest", .num sizes.greatest),
+    ("initialMaps", .arr maps.toArray)]))
 
 /-- One line for each invariant of the hint: the place of the first state on which it is not true, or null. -/
 def judge (hintGraph hintModel states : String) : IO Unit := do
@@ -402,8 +431,8 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["read", graph, model, most, out] =>
     Probe.save out (← Probe.orThrow (read (← graphFile graph) model most.toNat!))
-  | ["sample", graph, model, out, limit, broad, walks, seed, steps] =>
-    sample graph model out limit.toNat! broad.toNat! walks.toNat! seed.toNat! steps.toNat!
+  | ["sample", graph, model, out, limit, broad, walks, seed, steps, most] =>
+    sample graph model out limit.toNat! broad.toNat! walks.toNat! seed.toNat! steps.toNat! most.toNat!
   | "parts" :: graph :: model :: out :: options => parts graph model out options
   | ["numbers", graph, model, out] => saidNumbers graph model out
   | ["judge", hintGraph, hintModel, states] => judge hintGraph hintModel states

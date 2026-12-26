@@ -329,6 +329,23 @@ def wide(b: Bench) -> None:
     need(result["outcome"] == "safe", f"two independent tag domains: {result['kind']} {result['detail']}")
 
 
+def initial_keys(b: Bench) -> None:
+    """The sample can miss a key of a later start even when the reader saw the whole initial domain."""
+    text = source("permits")
+    broken = attempt(b.request("broken", {"permits": text}, "broken"), b.paths, "broken")
+    need(broken["outcome"] == "violation", f"issuing a restricted permit: {broken['outcome']} {broken['detail']}")
+    valid = attempt(b.request("valid", {"permits": text}, "valid"), b.paths, "valid")
+    need((valid["outcome"], valid.get("scope"), valid.get("origins")) == ("safe", "full", "declared 1"),
+         f"key first seen at a late start: {valid['outcome']} {valid['detail']}")
+
+    # The union of keys alone would miss a later start that has fewer entries.
+    missing = text.replace("{2 -> false}", "{}")
+    request = b.request("missing", {"permits": missing}, "valid")
+    result = attempt(request, b.paths, "missing", prove_it=False)
+    need((result["outcome"], result.get("origins")) == ("proposed", "declared 1"),
+         f"key absent at a late start: {result['outcome']} {result['detail']}")
+
+
 def growing(b: Bench) -> None:
     """The sample may suggest keys or prefixes but cannot exclude a later insertion."""
     for file, model, size in (("registry", "reserved", 2), ("append", "ordered", 10)):
@@ -621,7 +638,7 @@ def dealt(b: Bench) -> None:
     need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, growing, ratios,
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, initial_keys, growing, ratios,
                                                                   division, floating, broken, forged,
                                                                   kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, removals, settles)}
 

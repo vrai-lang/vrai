@@ -1,0 +1,36 @@
+// One bank of permits is preloaded. The last batch uses a different bank.
+struct State {
+    batch: Int,
+    permits: Map<Int, Bool>,
+}
+
+impl State {
+    action issue(self, key: Int) -> State {
+        Self { ..self, permits: self.permits.update(key, true) }
+    }
+
+    action init() -> State {
+        any batch in 1..=1024 {
+            State { batch, permits: if batch == 1024 { {2 -> false} } else { {1 -> true} } }
+        }
+    }
+
+    action next(self) -> State { self.issue(1) }
+
+    action wrong(self) -> State { self.issue(2) }
+
+    fn restricted(self) -> Bool {
+        !self.permits.contains_key(2) || !self.permits[2]
+    }
+}
+
+model valid {
+    init = State::init;
+    next = State::next;
+    invariants = [State::restricted];
+}
+
+model broken {
+    ..valid;
+    next = State::wrong;
+}
