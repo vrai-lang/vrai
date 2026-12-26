@@ -142,6 +142,10 @@ def checkAction (go : Infer n p) (s : Shape) :
   | _+1, Γ, .ret e => (pick (go Γ e) s).map fun x => ⟨ret x.down⟩
   | k+1, Γ, .require c a => (pick (go Γ c) .plain).bind fun guard =>
     (checkAction go s k Γ a).map fun body => ⟨requireGuard guard.down body.down⟩
+  | k+1, Γ, .ite c a b => (pick (go Γ c) .plain).bind fun guard =>
+    (checkAction go s k Γ a).bind fun yes =>
+      (checkAction go s k Γ b).map fun no =>
+        ⟨conditionalAction guard.down yes.down no.down⟩
   | k+1, Γ, .let_ c a => (go Γ c).findSome? fun ⟨t, x⟩ => do
     let body ← checkAction go s k (t :: Γ) a
     return ⟨letAction x body.down⟩
