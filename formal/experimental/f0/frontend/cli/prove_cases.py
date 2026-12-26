@@ -70,6 +70,10 @@ def main(binary: Path) -> None:
         assert [step["state"]["phase"] for step in report["trace"]] == [2, 4], report
         failed = prove(source, "pair", "Item", exit_code=15)
         assert not failed["checked"] and "outside the declared control cases" in failed["result"]["reason"], failed
+
+    seats = prove(EXAMPLES / "seat_reservations.spock", "first_booking_wins", "Guest", exit_code=15)
+    assert seats["checked"] == ["fault freedom"], seats
+    assert any(s.startswith("step_properties@") for s in seats["omissions"]), seats
     bounded = prove(SPECS / "barrier.spock", "six", "N=1..16777216")
     assert bounded["scope"] == "range" and bounded["varying"][0]["domain"] == "1..=16777216"
     assert bounded["varying"][0]["anchor"] == "6"
@@ -107,6 +111,64 @@ def main(binary: Path) -> None:
         assert dependent["fixed"]["LEADER"] == "atom0" and not dependent["checked"], dependent
         assert "renaming RM atom atom0 to " in dependent["result"]["reason"], dependent
 
+        # Both slots may be populated independently. Requiring an empty
+        # slot before writing leaves a full map with no successor.
+        slots = """type Slot;
+type Payload;
+struct Box { entries: Map<Slot, Payload> }
+impl Box {
+    action init() -> Box { Box { entries: {} } }
+    action next(self) -> Box {
+        any k: Slot, x: Payload {
+            Self { entries: self.entries.update(k, x) }
+        }
+    }
+}
+model writes {
+    type Slot = {left_slot, right_slot};
+    type Payload = {red, blue};
+    init = Box::init;
+    next = Box::next;
+    deadlock = true;
+}
+"""
+        source.write_text(slots)
+        writes = prove(source, "writes", "Payload")
+        assert writes["method"] == "symbolic-preservation" and writes["scope"] == "every", writes
+        assert set(writes["checked"]) == {"fault freedom", "deadlock freedom"}, writes
+        source.write_text(slots.replace("Self {", "require !self.entries.contains_key(k); Self {"))
+        ordinary = subprocess.run([binary, "check", source, "--model", "writes", "--json"],
+                                  capture_output=True, text=True)
+        assert ordinary.returncode != 0, (ordinary.stdout, ordinary.stderr)
+        report = json.loads(ordinary.stdout)
+        assert report["outcome"]["kind"] == "deadlock", report
+        assert len(report["trace"][-1]["state"]["entries"]) == 2, report
+        full = prove(source, "writes", "Payload", exit_code=15)
+        assert not full["checked"] and "may deadlock" in full["result"]["reason"], full
+        # A literal map can be folded into the enclosing record. An
+        # update outside those slots must still discharge closure.
+        numbered = """type Payload;
+struct Box { entries: Map<Int, Option<Payload>> }
+impl Box {
+    action init() -> Box { Box { entries: {1 -> None, 2 -> None} } }
+    action next(self) -> Box {
+        any x: Payload {
+            Self { entries: self.entries.update(2, Some(x)) }
+        }
+    }
+}
+model writes {
+    type Payload = {red, blue};
+    init = Box::init;
+    next = Box::next;
+    deadlock = true;
+}
+"""
+        source.write_text(numbered)
+        assert prove(source, "writes", "Payload")["scope"] == "every"
+        source.write_text(numbered.replace("update(2", "update(3"))
+        extra = prove(source, "writes", "Payload", exit_code=15)
+        assert not extra["checked"] and "outside the declared control cases" in extra["result"]["reason"], extra
         handshake = (SPECS / "asynch_interface.spock").read_text()
         for old, new, reason in (
             ("1 - self.rdy", "2 - self.rdy", "outside the declared control cases"),

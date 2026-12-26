@@ -4,7 +4,7 @@ import FamilyPath
 /-!
 # Symbolic preservation for finite controls and arbitrary data
 
-Each control case fixes the declared ranges and copies all other fields from
+Each control case fixes declared ranges or key presence and copies data from
 an arbitrary state. Each choice over the open domain binds a new variable.
 No cardinality is sampled.
 The cases need not exhaust the state type: initialization must enter their union
@@ -103,9 +103,58 @@ private def payload (i : Nat) : V → V
 
 open Lean Meta
 
+private def entryAt (key : V) : V → V
+  | .list vs => (find key vs).getD (.bool false)
+  | _ => .bool false
+
+structure Layout where
+  env : Env
+  rows : Defs
+  varying : Nat
+  state : Ty
+  integers : List V
+
+/-- Check the raw declaration graph before erasure, including nested records. -/
+def Layout.depends (l : Layout) (test : Ty → Bool) : Nat → Ty → Bool
+  | 0, _ => true
+  | n + 1, t => test t || match t with
+    | .data i => ((nth l.rows i).getD []).any (·.any (l.depends test n))
+    | .opt a | .seq a | .set a => l.depends test n a
+    | .tuple ts => ts.any (l.depends test n)
+    | .map a b | .res a b => l.depends test n a || l.depends test n b
+    | _ => false
+
+def Layout.fixed (l : Layout) (k : Ty) : Bool :=
+  !l.depends (fun | .data i => i == l.varying | _ => false) depth k
+
+def Layout.hasFixedMap (l : Layout) : Bool :=
+  l.depends (fun | .map k _ => l.fixed k | _ => false) depth l.state
+
+/-- Each subset in key order, including the empty and total maps. Each
+entry has its own arbitrary value. Closure checks the actual key order,
+presence guards, reads and writes, including insertions into partial maps. -/
+private def mapCases (l : Layout) (x : Expr) (k : Ty) : MetaM (List Expr) := do
+  unless l.fixed k do throwError "a map also needs keys from the varying domain"
+  let keys ← match k with
+    | .int | .nat => pure l.integers
+    | _ => do
+      let .lit (.list keys) ← ofM "fixed map keys" (domainOf l.env k)
+        | throwError "no finite key domain"
+      pure keys
+  let mut maps := [[]]
+  for key in (toSet keys).reverse do
+    let v := mkApp2 (mkConst ``entryAt) (toExpr key) x
+    let pair := mkApp2 (mkConst ``pairOf) (toExpr key) v
+    let mut more := []
+    for rest in maps do
+      Core.checkSystem "map cases"
+      more := (pair :: rest) :: more
+    maps := maps ++ more
+  maps.mapM fun pairs => do return mkApp (mkConst ``V.list) (← mkListLit (mkConst ``V) pairs)
+
 /-- Enumerate only the declared controls, checking the normal heartbeat
 budget while constructing the product. Erased fields carry arbitrary data. -/
-private def valuesOf (defs : Defs) (x : Expr) : Nat → Ty → MetaM (List Expr)
+private def valuesOf (defs : Defs) (layout : Option Layout) (x : Expr) : Nat → Ty → MetaM (List Expr)
   | 0, _ => throwError "the control type is recursive or too deep"
   | _ + 1, .never => pure [x]
   | _ + 1, .range lo hi => do
@@ -115,6 +164,14 @@ private def valuesOf (defs : Defs) (x : Expr) : Nat → Ty → MetaM (List Expr)
       vs := toExpr (V.int (lo + i)) :: vs
     return vs
   | n + 1, t => do
+    if let some l := layout then
+      match t with
+      | .data d => if d == l.varying then return [x]
+      | .tuple _ => pure ()
+      | .map k _ => return ← mapCases l x k
+      | .bool => return [toExpr (V.bool false), toExpr (V.bool true)]
+      | .set _ => throwError "the state also holds a set outside the map cases"
+      | _ => return [x]
     let rows ← match t with
       | .data d => match nth defs d with
         | some rows => pure rows
@@ -123,11 +180,14 @@ private def valuesOf (defs : Defs) (x : Expr) : Nat → Ty → MetaM (List Expr)
       | _ => throwError "bounded state is not a product of scalar controls"
     let mut vs := []
     for (row, tag) in rows.zipIdx do
-      let mut args := [[]]
-      for (field, i) in row.zipIdx.reverse do
+      let mut choices := []
+      for (field, i) in row.zipIdx do
         let arg := mkApp2 (mkConst ``payload) (mkRawNatLit i) x
+        choices := (← valuesOf defs layout arg n field) :: choices
+      let mut args := [[]]
+      for options in choices do
         let mut next := []
-        for v in ← valuesOf defs arg n field do
+        for v in options do
           for rest in args do
             Core.checkSystem "control cases"
             next := (v :: rest) :: next
@@ -189,11 +249,13 @@ private partial def close (g : Goal) (r : Expr) : MetaM (Bool × Expr) := do
   if let some next ← delta? r then return ← close g next
   throwError "cannot split the control branch at {r.getAppFn}"
 
-def prove (ns : Name) (program : Program) : MetaM Unit := do
+def prove (ns : Name) (program : Program) (layout : Option Layout := none) : MetaM Unit := do
   let (P, K, init) := (mkConst (ns ++ `program), mkConst (ns ++ `constraints), mkConst (ns ++ `start))
   let ty := mkConst ``V
   let cases ← withLocalDeclD `x ty fun x => do
-    let vs ← valuesOf program.prog.defs x depth program.state
+    let vs ← match layout with
+      | none => valuesOf program.prog.defs none x depth program.state
+      | some l => valuesOf l.rows layout x depth l.state
     vs.mapM fun v => mkLambdaFVars #[x] v
   let fn ← mkArrow ty ty
   let cs ← mkListLit fn cases
