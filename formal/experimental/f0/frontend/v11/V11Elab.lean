@@ -980,7 +980,9 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       -- is slot 0 and the saved target is slot 1. A stutter counts as a match too.
       let some (a, t) ← r.action? env (("", .never) :: ls) e | no "steps_to" s
       let value ← r.check ls t target
-      let hit := Core.op (sameOp t true) [.var 0, .var 1]
+      -- action_to emits value equality directly. Even scalar floats distinguish signed zeros
+      -- and match NaN with itself here, unlike a source-level float comparison.
+      let hit := Core.op .eq [.var 0, .var 1]
       return (.let_ value (.enabled (.bind a (.require hit (.ret (.var 0))))), .bool)
     | _, _ => no "call" s
   | ["Rational", "new"], [a, b] => do

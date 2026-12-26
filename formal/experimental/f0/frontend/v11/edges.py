@@ -27,6 +27,9 @@ FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "
 STEPS = {
     "reaches": ("ok", None, []), "misses": ("step_property", "misses", [0, 1]),
     "disabled_target": ("error", None, [0]), "late_fault": ("ok", None, []),
+    "float_nan": ("step_property", "misses_nan", [0, 1]),
+    "float_zero": ("step_property", "reaches_negative_zero", [0, 1]),
+    "float_targets": ("ok", None, []),
     "climbs": ("ok", None, []), "still": ("ok", None, []), "outside_holds": ("ok", None, []),
     "free": ("ok", None, []), "empty": ("ok", None, []),
     "outside": ("step_property", "never_four", [0, 1, 4]),
