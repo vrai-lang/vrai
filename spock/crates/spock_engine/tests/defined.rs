@@ -204,3 +204,44 @@ fn defined_does_not_catch_a_limit() {
         assert_eq!(*kind, ErrorKind::Limit, "{model}: {message}");
     }
 }
+
+/// Sizes past what the runtime counts without building: the subsets of a set and the maps from
+/// one set to another, as a length and as a loop. Each is past its own size limit.
+const COUNTED: [(&str, &str); 4] = [
+    ("(0..21).subsets().len() > 0", "more than spock builds"),
+    ("maps(0..25, {false, true}).len() > 0", "more such maps than spock builds"),
+    ("all s in (0..55).subsets() { s.len() >= 0 }", "more than spock builds"),
+    ("all m in maps(0..55, {false, true}) { m.len() == 55 }", "more such maps than spock builds"),
+];
+
+/// A size limit says nothing of the spec's values, so it is a limit, not an undefined value,
+/// and `defined` doesn't make it false.
+#[test]
+fn a_size_past_what_is_counted_is_a_limit() {
+    let mut got = Vec::new();
+    for (expr, says) in COUNTED {
+        let source = format!(
+            "struct State {{ n: Int }}
+            impl State {{
+                action init() -> State {{ State {{ n: 0 }} }}
+                action next(self) -> State {{ require self.n < 1; Self {{ n: self.n + 1 }} }}
+                fn defined_holds(self) -> Bool {{ {expr} }}
+            }}
+            model m {{
+                init = State::init; next = State::next; invariants = [State::defined_holds];
+                deadlock = false;
+            }}"
+        );
+        for (how, program) in [("plain", load(&source, "m")), ("defined", wrapped(&source, "m"))] {
+            let outcome = check(&program).outcome;
+            let kind = match &outcome {
+                Outcome::Error { message, kind, .. } if message.contains(says) => Some(*kind),
+                _ => None,
+            };
+            got.push((expr, how, kind));
+        }
+    }
+    // `None` is an outcome that isn't the size limit's error at all.
+    let wrong: Vec<_> = got.iter().filter(|(_, _, kind)| *kind != Some(ErrorKind::Limit)).collect();
+    assert!(wrong.is_empty(), "not reported as a limit: {wrong:#?}");
+}
