@@ -1,0 +1,17 @@
+// Two imports of this spec can disagree about the last legal step.
+const CAP: Int;
+
+struct Counter { x: Int }
+
+impl Counter {
+    action zero() -> Self { Counter { x: 0 } }
+    action up(self) -> Self {
+        require self.x < CAP;
+        Self { x: self.x + 1 }
+    }
+}
+
+spec count {
+    init = Counter::zero;
+    next = Counter::up;
+}

@@ -64,6 +64,31 @@ expand across their in-scope implementations. They contribute no handler identit
 operation marks or reads to the extra checks. Lean Discipline consumes exported marks
 and does not infer effects from the shape of a plain field.
 
+The experimental f0 reader can substitute an explicitly bound local implementation of a
+plain trait with actions. It checks direct borrows of a field before it moves, reserves
+`spec fn` reads for observers and keeps the implementation's fields opaque. Plain traits
+contribute no F0014 operations. A wrapper may hold a concrete implementation of the
+same plain trait. The reader requires each moved instance back in its original field
+and refuses unpinned expansion.
+
+For both effects and plain traits, a declared `&self` read borrows the current instance.
+After a move, that is the returned local. A read action retains all of its choices.
+After an effect operation, the compiled commit check still requires that it make progress.
+
+In experimental f0, an observer can use `enabled` to test a state action or
+an operation on one unkeyed instance. The probe leaves the instance in place.
+An action or step predicate cannot reach this probe through a helper.
+
+Spock checks a choice from a named type after an operation at run time.
+The reader refuses that choice if the selected model can call the action.
+It follows references from the settings and every state function, including
+probes. Unused actions still undergo the ownership and guard checks.
+
+Following Spock's `lower/generics.rs`, the reader allows extra methods in an
+effect implementation. They remain private to the handler. The client can
+explicitly return an unchanged handler field, even a map of instances, if
+it has taken no instance from that field.
+
 The same name cannot bind both kinds in one scope, including through imports. Distinct
 qualified names may coexist. Laws belong to pure `trait` declarations.
 The loader checks local, glob and aliased bindings before pure desugaring and lifting.
@@ -259,6 +284,12 @@ handler type. With the syntactic walk switched off (a test-only flag), the typed
 alone refuses Fable's rev 2.4 and 2.5 counterexamples and the 54 violating rev 2.7 cases
 (`spock_types/tests/typed_cases`), and accepts that set's 23 allowed programs. The commit
 rule stays the walk's and the engine's.
+
+The experimental f0 reader allows a state method to read a single handler's field
+(`self.net.full`) only outside the calls of actions and step predicates. It follows
+method names and paths from all such roots in the file, even unused actions. Unrelated
+methods with the same name can therefore cause a refusal. Whole handlers and keyed
+instances remain opaque to this reader.
 
 The commit rule's run-time half (rev 9, "each covering what the other cannot"): the engine
 counts the states an operation's continuation yields, per result the operation gives, and

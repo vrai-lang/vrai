@@ -152,7 +152,8 @@ instance : Enc Ieee.Op := ⟨fun o => at_ o.ctorIdx (match o with
 
 instance : Enc Op := ⟨fun o => at_ o.ctorIdx (match o with
   | .arith a s w | .wrapping a s w | .saturating a s w => [enc a, enc s, enc w]
-  | .neg s w | .cast s w => [enc s, enc w]
+  | .neg s w | .cast s w | .bitAnd s w | .bitOr s w | .bitXor s w
+  | .shl s w | .shr s w | .wrappingShl s w | .wrappingShr s w => [enc s, enc w]
   | .rel r | .ratRel r => [enc r]
   | .range b => [enc b]
   | .proj i => [enc i]

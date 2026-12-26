@@ -1,0 +1,32 @@
+// A derived field sees the current receiver, including after an update.
+struct Dial {
+    value: Int,
+    twice: Int = self.value * 2,
+    hot: Bool = self.twice >= 4,
+}
+
+struct State {
+    dial: Dial,
+    ready: Bool = self.dial.hot,
+    quotient: Int = 6 / (2 - self.dial.value),
+}
+
+impl State {
+    action init() -> State { State { dial: Dial { value: 0 } } }
+    action tick(self) -> State {
+        require !self.ready;
+        State { dial: Dial { ..self.dial, value: self.dial.value + 1 } }
+    }
+    fn matches_value(self) -> Bool { self.ready == (self.dial.value == 2) }
+    fn cold(self) -> Bool { !self.ready }
+    fn positive(self) -> Bool { self.quotient > 0 }
+}
+
+model consistent {
+    init = State::init;
+    next = State::tick;
+    invariants = [State::matches_value];
+    deadlock = false;
+}
+model stale { ..consistent; invariants = [State::cold]; }
+model fault { ..consistent; invariants = [State::positive]; }

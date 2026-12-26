@@ -36,10 +36,12 @@ structure Env where
   waiting : List String := []
   funcs : List Callable
   acts : List Callable
+  /-- Only methods declared by a derived field admit field syntax (F0012). -/
+  derived : List (String × String) := []
   owner : String := ""
   /-- Declarations whose values `cmp` does not order as the engine does. See `disordered`. -/
   disordered : List Nat := []
-  /-- The source has its own constructor `Ok`. Then there is no `Result`. See `unreserved`. -/
+  /-- The source declares `Ok` or `Err`. Then there is no built-in `Result`. See `unreserved`. -/
   ownOk : Bool := false
   /-- The source has its own type `Char`. Then there are no characters or strings. -/
   ownChar : Bool := false
@@ -668,9 +670,11 @@ def needsContext : Nat → Expr → Bool
     | .block (.mk [] t _) => needsContext n t
     | _ => false
 
-def untyped : Expr → Bool
+def integerLiteral : Expr → Bool
   | .mk (.int _) _ | .mk (.unary .neg (.mk (.int _) _)) _ => true
-  | e => needsContext depth e
+  | _ => false
+
+def untyped (e : Expr) : Bool := integerLiteral e || needsContext depth e
 
 def digits : List Char → Nat → Nat × List Char
   | [], acc => (acc, [])
@@ -776,7 +780,7 @@ def Rec.arguments (r : Rec) (env : Env) (owner : String) (ls : Locals) (f : FnIt
 
 def result (env : Env) (owner : String) (f : FnItem) : M Ty := typeOf { env with owner } depth f.ret
 
-/-- An action call: `x.step(..)` for `x` of the struct's type, or `T::init(..)`. -/
+/-- An action call: a method, an associated action or a free action. -/
 def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act × Ty))
   | .mk (.method recv m args) s => do
     unless env.acts.any (·.item.name.text == m.text) do return none
@@ -787,9 +791,15 @@ def Rec.action? (r : Rec) (env : Env) (ls : Locals) : Expr → M (Option (Act ×
     unless f.selfParam.isSome do no "action receiver" s
     let vs ← r.arguments env owner ls f (← plain args s) s
     return some (.call i (c :: vs), ← result env owner f)
-  | .mk (.call (.mk (.path ⟨[t, m], _⟩) _) args) s => do
-    let some d := named env t.text | return none
-    let some (owner, _) := nth env.decls d | return none
+  | .mk (.call (.mk (.path p) _) args) s => do
+    let target := match p.segments with
+      | [m] => some ("", m)
+      | [t, m] => do
+        let d ← named env t.text
+        let (owner, _) ← nth env.decls d
+        some (owner, m)
+      | _ => none
+    let some (owner, m) := target | return none
     let some (i, f) := callable env.acts owner m.text | return none
     unless f.selfParam.isNone do no "action receiver" s
     let vs ← r.arguments env owner ls f (← plain args s) s
@@ -878,6 +888,67 @@ def arithOf : BinaryOp → Option Arith
 def relOf : BinaryOp → Option Rel
   | .lt => some .lt | .le => some .le | .gt => some .gt | .ge => some .ge | _ => none
 
+/-! Spock indexes a string by Unicode scalar. The core already stores exactly
+this list. Only `bytes`, `byte_len` and `len_utf8` need its UTF-8 encoding. -/
+namespace TextCore
+
+private def num (n : Nat) : Core := .lit (.int n)
+private def intOp (o : Arith) (a b : Core) : Core := .op (.arith o true 64) [a, b]
+private def below (x : Core) (n : Nat) : Core := .op (.rel .lt) [x, num n]
+
+/-- As in Rust's `char::from_u32`, exclude negatives, surrogates and values
+above the Unicode range before constructing a character. -/
+def fromCode (e : Core) : Core :=
+  let x := Core.var 0
+  let none_ := Core.lit (.con 0 [])
+  let some_ := Core.con 1 [x]
+  .let_ e (.ite (below x 0) none_ (.ite (below x 0xD800) some_
+    (.ite (below x 0xE000) none_ (.ite (below x 0x110000) some_ none_))))
+
+/-- Encode the scalar bound at slot 0. The low groups have six bits each. -/
+def utf8 : Core :=
+  let x := Core.var 0
+  let group := fun (n : Nat) => intOp .div x (num (64 ^ n))
+  let tailByte := fun n => intOp .add (num 0x80) (intOp .rem (group n) (num 64))
+  let lead := fun n tag => intOp .add (num tag) (group n)
+  .ite (below x 0x80) (.list [x])
+    (.ite (below x 0x800) (.list [lead 1 0xC0, tailByte 0])
+      (.ite (below x 0x10000) (.list [lead 2 0xE0, tailByte 1, tailByte 0])
+        (.list [lead 3 0xF0, tailByte 2, tailByte 1, tailByte 0])))
+
+-- Evaluate both operands once, left to right. Under an index binder
+-- the pair moves from slot 0 to slot 1.
+private def left (slot : Nat) : Core := .op (.proj 0) [.var slot]
+private def right (slot : Nat) : Core := .op (.proj 1) [.var slot]
+private def len (x : Core) : Core := .op .len [x]
+
+/-- The first difference decides. Include the end of the shorter string
+as a sentinel so even two empty strings have a first stopping position. -/
+def compare (o : Rel) (x y : Core) : Core :=
+  let limit := fun slot =>
+    let a := len (left slot)
+    let b := len (right slot)
+    Core.ite (.op (.rel .lt) [a, b]) a b
+  let i := Core.var 0
+  let stop := Core.op .eq [i, limit 1]
+  let chars := fun op => Core.op op [.op .at [left 1, i], .op .at [right 1, i]]
+  let first := Core.choose (.op (.range true) [num 0, limit 0])
+    (.ite stop (.lit (.bool true)) (chars .ne))
+  .let_ (.con 0 [x, y]) (.let_ first
+    (.ite stop (.op (.rel o) [len (left 1), len (right 1)]) (chars (.rel o))))
+
+def search (method : String) (x y : Core) : Core :=
+  let last := intOp .sub (len (left 0)) (len (right 0))
+  let atIndex := fun slot i => Core.op .eq
+    [.op .slice [left slot, i, intOp .add i (len (right slot))], right slot]
+  let test := match method with
+    | "starts_with" => atIndex 0 (num 0)
+    | "ends_with" => atIndex 0 last
+    | _ => .exists_ (.op (.range true) [num 0, last]) (atIndex 1 (.var 0))
+  .let_ (.con 0 [x, y]) (.ite (below last 0) (.lit (.bool false)) test)
+
+end TextCore
+
 def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b : Expr) (s : Span) :
     M (Core × Ty) := do
   match op with
@@ -885,6 +956,12 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
   | .or => return (.ite (← r.check ls .bool a) (.lit (.bool true)) (← r.check ls .bool b), .bool)
   | .implies => return (.ite (← r.check ls .bool a) (← r.check ls .bool b) (.lit (.bool true)), .bool)
   | .in_ => do
+    -- An unsuffixed set literal takes the fixed width of its probe.
+    if let .mk (.set xs) _ := b then
+      if !xs.isEmpty && xs.all integerLiteral then
+        let (ca, ta) ← r.inf ls (some .int) a
+        let elem := match ta with | .bits .. => ta | _ => Ty.int
+        return (mkOp .mem [← coerce elem ta ca s, ← r.check ls (.set elem) b], .bool)
     if needsContext depth b then
       let (ca, ta) ← r.inf ls none a
       return (mkOp .mem [ca, ← r.check ls (.set ta) b], .bool)
@@ -896,7 +973,7 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
     return (mkOp (sameOp t (match op with | .eq => true | _ => false)) [x, y], .bool)
   | _ => pure ()
   let sided := (arithOf op).isSome || match op with
-    | .union | .intersect | .concat => true
+    | .union | .intersect | .xor | .shl | .shr | .concat => true
     | _ => false
   let keeps := match op, hint with
     | .union, some (.set _) | .intersect, some (.set _) | .sub, some (.set _)
@@ -913,11 +990,16 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
       pure ((x, t), (y, t), t)
     | _, _ => r.pair ls (if sided then hint else none) a b s
   match t, op with
+  | .bits sg w, .intersect => return (mkOp (.bitAnd sg w) [x, y], t)
+  | .bits sg w, .union => return (mkOp (.bitOr sg w) [x, y], t)
+  | .bits sg w, .xor => return (mkOp (.bitXor sg w) [x, y], t)
+  | .bits sg w, .shl => return (mkOp (.shl sg w) [x, y], t)
+  | .bits sg w, .shr => return (mkOp (.shr sg w) [x, y], t)
   | .set _, .union => return (mkOp .union [x, y], t)
   | .set _, .intersect => return (mkOp .inter [x, y], t)
   | .set _, .sub => return (mkOp .diff [x, y], t)
   | .set _, .le => return (mkOp .subset [x, y], .bool)
-  | .seq _, .concat => return (mkOp .concat [x, y], t)
+  | .seq _, .concat | .text, .concat => return (mkOp .concat [x, y], t)
   | _, _ => match arithOf op, relOf op, t with
     | some o, _, .bits sg w => return (mkOp (.arith o sg w) [x, y], t)
     | some .rem, _, .rat => no "operator" s
@@ -939,7 +1021,8 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
       let o := match o with | .rem => Arith.intRem | o => o
       return (mkOp (.arith o true 64) [x, y], out)
     | _, some o, .rat => return (mkOp (.ratRel o) [x, y], .bool)
-    | _, some o, .bits _ _ => return (mkOp (.rel o) [x, y], .bool)
+    | _, some o, .bits _ _ | _, some o, .char => return (mkOp (.rel o) [x, y], .bool)
+    | _, some o, .text => return (TextCore.compare o x y, .bool)
     | _, some o, .float w => return (mkOp (.float w (floatRel o)) [x, y], .bool)
     | _, some o, t => do
       unless t.integral do no "operator" s
@@ -977,6 +1060,7 @@ def Rec.structure_ (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : P
 
 /-- A name: a local, a constant, the expected type's constructor, any constructor, an atom. -/
 def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : M (Core × Ty) := do
+  let absent := (Core.lit (.con 0 []), match hint with | some (.opt t) => Ty.opt t | _ => .opt .never)
   let value := fun (d, j, (load : Payload)) => match load with
     | .none => pure (Core.lit (.con j []), Ty.data d)
     | _ => no "constructor arguments" s
@@ -986,21 +1070,25 @@ def nameOf (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (s : Span) : 
       if let some (_, t) := nth ls i then return (.var i, t)
     if env.waiting.contains x.text then throw (.name x.text)
     if let some (t, v) := lookup x.text env.consts then return (.lit v, t)
-    if x.text == "None" then
-      return (.lit (.con 0 []), match hint with | some (.opt t) => .opt t | _ => .opt .never)
+    if x.text == "None" then return absent
     if let some r := ctorNamed env hint x.text then return ← value r
     let atoms := env.decls.zipIdx.filterMap fun ((_, d), i) => match d with
       | .atoms ls => (position (· == x.text) ls).map (i, ·)
       | _ => none
     let [(d, j)] := atoms | throw (.name x.text)
     return (.lit (.con j []), .data d)
-  | [_, x] => match ctorPath env hint p with
+  | [owner, x] => do
+    if owner.text == "?" && x.text == "None" then return absent
+    match ctorPath env hint p with
     | some r => value r
     | none => throw (.name x.text)
   | _ => no "path" s
 
 def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
+  let failure := fun e => do
+    let some (.res t u) := hint | no "result type" s
+    pure (mkCon 1 [← r.check ls u e], Ty.res t u)
   let invoke := fun (owner : String) (i : Nat) (f : FnItem) => do
     unless f.selfParam.isNone do no "function receiver" s
     pure (Core.call i (← r.arguments env owner ls f args s), ← result env owner f)
@@ -1022,9 +1110,7 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     | "Ok", [e] => do
       let some (.res t u) := hint | no "result type" s
       return (mkCon 0 [← r.check ls t e], .res t u)
-    | "Err", [e] => do
-      let some (.res t u) := hint | no "result type" s
-      return (mkCon 1 [← r.check ls u e], .res t u)
+    | "Err", [e] => failure e
     | "maps", [k, v] => do
       let (ck, .set tk) ← r.inf ls none k | no "maps" s
       let (cv, .set tv) ← r.inf ls none v | no "maps" s
@@ -1043,6 +1129,18 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       let hit := Core.op .eq [.var 0, .var 1]
       return (.let_ value (.enabled (.bind a (.require hit (.ret (.var 0))))), .bool)
     | _, _ => no "call" s
+  | ["?", "Err"], [e] => failure e
+  | ["Option", "Some"], [e] => do
+    -- Spock infers this qualified form from the payload only.
+    if let some (.opt _) := hint then no "call" s
+    let (c, t) ← r.inf ls none e
+    return (mkCon 1 [c], .opt t)
+  | ["Char", "from_code"], [a] => do
+    if env.ownChar then no "reserved name" s
+    return (TextCore.fromCode (← r.check ls .int a), .opt .char)
+  | ["String", "from_chars"], [a] => do
+    if env.ownChar then no "reserved name" s
+    return (← r.check ls (.seq .char) a, .text)
   | ["Rational", "new"], [a, b] => do
     if env.ownRational then no "reserved name" s
     return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
@@ -1066,29 +1164,43 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
 
 Each is a match on the receiver, which is read once and first. That is how Rust lowers them (`hofs.rs`). -/
 
-/-- The callback of a library method, applied to a payload of type `u` that is local 0. It is `fn(p) { .. }`, whose
-parameter is bound as a `let` binds, or the name of a function. Any other value of a function type is refused. -/
-def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty) (f : Expr) : M (Core × Ty) := do
+/-- Local 0 is the payload, or the pair (key, payload) for a map predicate.
+Bind a literal's parameters as a `let` does, or call a named function. -/
+def Rec.callback (r : Rec) (env : Env) (ls : Locals) (u : Ty) (want : Option Ty) (f : Expr)
+    (key : Option Ty := none) : M (Core × Ty) := do
   let s := SourceSem.exprSpan f
   let finish := fun (want : Option Ty) (c : Core) (t : Ty) => match want with
     | some w => do pure (← coerce w t c s, w)
     | none => pure (c, t)
-  let written := fun (p : Pattern) (t ret : Option TypeExpr) (body : Expr) => do
+  let written := fun (ps : List (Pattern × Option TypeExpr)) (ret : Option TypeExpr) (body : Expr) => do
+    let (p, t, input) ← match key, ps with
+      | none, [(p, t)] => pure (p, t, u)
+      | some k, [(p, a), (q, b)] => do
+        for (ann, actual) in [(a, k), (b, u)] do
+          if let some ty := ann then
+            unless sameTy depth (← typeOf env depth ty) actual do no "map parameter" s
+        pure (Pattern.mk (.tuple [p, q]) s, none, Ty.tuple [k, u])
+      | _, _ => no "callback" s
     -- No source can write the empty name of the payload.
     let payload := Expr.mk (.path ⟨[⟨"", s⟩], s⟩) s
     let own ← ret.mapM (typeOf env depth)
-    let (c, t) ← r.inf (("", u) :: ls) (own.or want) (.mk (.block (.mk [.let_ p t payload s] body s)) s)
+    let (c, t) ← r.inf (("", input) :: ls) (own.or want) (.mk (.block (.mk [.let_ p t payload s] body s)) s)
     let (c, t) ← finish own c t
     finish want c t
   let named_ := fun (owner x : String) => do
     let some (i, f) := callable env.funcs owner x | no "callback" s
     unless f.selfParam.isNone && f.typeParams.isEmpty && !f.isSpec do no "callback" s
-    let [.mk _ t _] := f.params | no "argument count" s
-    let arg ← coerce (← typeOf { env with owner } depth t) u (.var 0) s
-    finish want (.call i [arg]) (← result env owner f)
+    let inputs : List (Ty × Core) := match key with
+      | none => [(u, .var 0)]
+      | some k => [(k, .op (.proj 0) [.var 0]), (u, .op (.proj 1) [.var 0])]
+    unless f.params.length == inputs.length do no "argument count" s
+    let args ← (f.params.zip inputs).mapM fun (.mk _ t _, (actual, arg)) => do
+      coerce (← typeOf { env with owner } depth t) actual arg s
+    finish want (.call i args) (← result env owner f)
   match f with
-  | .mk (.closure [.mk x t a] body) _ => written (.mk (.path ⟨[x], a⟩) a) (some t) none body
-  | .mk (.lambda .fn [.mk p t _] ret body) _ => written p t ret body
+  | .mk (.closure ps body) _ =>
+    written (ps.map fun | .mk x t a => (.mk (.path ⟨[x], a⟩) a, some t)) none body
+  | .mk (.lambda .fn ps ret body) _ => written (ps.map fun | .mk p t _ => (p, t)) ret body
   | .mk (.path p) _ => match p.segments.map (·.text) with
     | [x] => do
       if ls.any (·.1 == x) then no "callback" s
@@ -1156,24 +1268,80 @@ def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (n
     cases (ok, y) (error, same 1) (.res v e)
   | _, _, _ => no "method" s
 
+/-- Spock rounds to the nearest integer, with ties away from zero. For
+the normalized fraction at slot 0, compare |n % d| with d - |n % d|.
+The remainder has magnitude below d, so neither taking its absolute
+value nor the comparison needs an integer wider than 64 bits. -/
+def roundRational : Core :=
+  let n := Core.op (.proj 0) [.var 0]
+  let d := Core.op (.proj 1) [.var 0]
+  let rem := Core.op (.arith .rem true 64) [n, d]
+  let negative := fun x => Core.op (.rel .lt) [x, .lit (.int 0)]
+  let mag := Core.ite (negative rem) (.op (.neg true 64) [rem]) rem
+  let belowHalf := Core.op (.rel .lt) [mag, .op (.arith .sub true 64) [d, mag]]
+  .ite belowHalf (.op (.arith .div true 64) [n, d])
+    (.ite (negative n) (.op .ratFloor [.var 0]) (.op .ratCeil [.var 0]))
+
+/-- The scalar heads of Spock's inherent impls, including exact aliases.
+Keep Int and Nat distinct even where an argument could be coerced. -/
+private def scalarOwner (env : Env) (owner : String) : Option Ty := do
+  let t ← typeOf env depth (.mk (.path ⟨[⟨owner, default⟩], default⟩ []) default) |>.toOption
+  match t with
+  | .bool | .int | .nat => some t
+  | _ => none
+
 def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
   let (c, t) ← r.inf ls none recv
   let one := fun (o : Op) (t : Ty) => pure (mkOp o [c], t)
-  match t, m.text, args with
-  | .data d, name, _ => do
-    let some (owner, _) := nth env.decls d | no "method" s
-    let some (i, f) := callable env.funcs owner name | no "method" s
+  let declared := fun (owner : String) => do
+    let some (i, f) := callable env.funcs owner m.text | no "method" s
     unless f.selfParam.isSome do no "method receiver" s
-    pure (.call i (c :: (← r.arguments env owner ls f args s)), ← result env owner f)
+    pure (Core.call i (c :: (← r.arguments env owner ls f args s)), ← result env owner f)
+  match t, m.text, args with
+  | .data d, _, _ => do
+    let some (owner, _) := nth env.decls d | no "method" s
+    declared owner
   | .opt _, name, _ | .res _ _, name, _ => r.payloadMethod env ls c t name args s
   | .set _, "len", [] | .seq _, "len", [] | .map _ _, "len", [] => one .len .int
   | .set _, "is_empty", [] | .seq _, "is_empty", [] | .map _ _, "is_empty", [] => one .isEmpty .bool
   | .text, "len", [] => one .len .int
   | .text, "is_empty", [] => one .isEmpty .bool
   | .text, "chars", [] => pure (c, .seq .char)
+  | .text, "concat", [a] => return (mkOp .concat [c, ← r.check ls .text a], .text)
+  | .text, "contains", [a] | .text, "starts_with", [a] | .text, "ends_with", [a] =>
+    return (TextCore.search m.text c (← r.check ls .text a), .bool)
+  | .text, "bytes", [] => pure (.collect c TextCore.utf8, .seq (.bits false 8))
+  | .text, "byte_len", [] => pure (.op .len [.collect c TextCore.utf8], .int)
+  | .char, "code", [] => pure (c, .int)
+  | .char, "is_ascii", [] => pure (mkOp (.rel .lt) [c, .lit (.int 128)], .bool)
+  | .char, "len_utf8", [] => pure (.let_ c (.op .len [TextCore.utf8]), .int)
+  | .char, "to_string", [] => pure (mkList [c], .text)
   | .set _, "subsets", [] => one .subsets (.set t)
   | .set (.set u), "flatten", [] => one .flatten (.set u)
+  | .set (.tuple [a, b]), "domain", [] | .set (.tuple [a, b]), "range", []
+  | .set (.tuple [a, b]), "transpose", [] => do
+    let x := Core.op (.proj 0) [.var 0]
+    let y := Core.op (.proj 1) [.var 0]
+    let (value, elem) := match m.text with
+      | "domain" => (x, a)
+      | "range" => (y, b)
+      | _ => (Core.con 0 [y, x], Ty.tuple [b, a])
+    pure (.op .toSet [.collect c (.list [value])], ← setOf env elem s)
+  | .set (.tuple [a, b]), "join", [e] => do
+    -- Spock binds the second relation inside the first. An empty left
+    -- side never evaluates e. The equality is on values, as in steps_to.
+    let (d, .set (.tuple [k, v])) ← r.inf (("", .tuple [a, b]) :: ls) none e | no "relation" s
+    unless (unify depth b k).isSome do no "relation" s
+    let linked := Core.op .eq [.op (.proj 1) [.var 1], .op (.proj 0) [.var 0]]
+    let pair := Core.con 0 [.op (.proj 0) [.var 1], .op (.proj 1) [.var 0]]
+    let row := Core.ite linked (.list [pair]) (.list [])
+    pure (.op .toSet [.collect c (.collect d row)], ← setOf env (.tuple [a, v]) s)
+  | .set (.tuple [a, b]), "rclosure", [e] => do
+    unless (unify depth a b).isSome do no "relation" s
+    let nodes ← r.check ls (.set a) e
+    let diag := Core.collect nodes (.list [.con 0 [.var 0, .var 0]])
+    pure (.op .union [diag, .op .closure [c]], t)
   | .set (.tuple [a, b]), "closure", [] => match unify depth a b with
     | some _ => one .closure t
     | none => no "relation" s
@@ -1187,7 +1355,50 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     | none, none => no "relation" s
   | .set u, "min", [] => if u.integral then one .min u else no "method" s
   | .set u, "max", [] => if u.integral then one .max u else no "method" s
+  | .set u, "map", [f] => do
+    let (body, elem) ← r.callback env ls u none f
+    pure (.op .toSet [.collect c (.list [body])], ← setOf env elem s)
+  | .set u, "flat_map", [f] | .seq u, "flat_map", [f] => do
+    let (body, out) ← r.callback env ls u none f
+    match t, out with
+    | .set _, .set _ => pure (.op .toSet [.collect c body], out)
+    | .seq _, .seq _ => pure (.collect c body, out)
+    | _, _ => no "flat_map result" s
+  | .set u, "filter", [f] | .seq u, "filter", [f]
+  | .set u, "count", [f] | .seq u, "count", [f] => do
+    let (body, _) ← r.callback env ls u (some .bool) f
+    -- Dropping elements preserves the order and multiplicity of the input.
+    let kept := Core.collect c (.ite body (.list [.var 0]) (.list []))
+    if m.text == "count" then pure (.op .len [kept], .int) else pure (kept, t)
+  | .seq u, "find", [f] => do
+    -- Choose the first matching Some, with a final None for no match.
+    -- The match pushes the element above the option bound by choose.
+    let (body, _) ← r.callback env (("", .opt u) :: ls) u (some .bool) f
+    let xs := Core.collect c (.list [.con 1 [.var 0]])
+    let test := Core.match_ (.var 0) [(.con 1 [.bind], none, body), (.con 0 [], none, .lit (.bool true))]
+    pure (.choose (.op .concat [xs, .list [.con 0 []]]) test, .opt u)
+  | .set u, "all", [f] | .set u, "any", [f] => do
+    -- Assumptions without states bypass closure specialization. Bind each element
+    -- at local 0, as for a payload. Spock can fuse a closure over a comprehension
+    -- into the original domain, whose order can differ from the materialized set.
+    if let .op .toSet [.collect ..] := c then
+      unless (match f with | .mk (.path _) _ => true | _ => false) do no "fused set predicate" s
+    let (body, _) ← r.callback env ls u (some .bool) f
+    let quant := if m.text == "all" then Core.all else Core.exists_
+    pure (quant c body, .bool)
   | .map k _, "keys", [] => one .keys (.set k)
+  | .map k v, "map_values", [f] => do
+    -- A map is already the list of distinct entries in key order. Bind
+    -- the value above its entry, keeping outer captures in scope.
+    let (body, out) ← r.callback env (("", .tuple [k, v]) :: ls) v none f
+    let value := Core.let_ (.op (.proj 1) [.var 0]) body
+    pure (.collect c (.list [.con 0 [.op (.proj 0) [.var 0], value]]), .map k out)
+  | .map k v, "filter", [f] | .map k v, "any", [f] | .map k v, "all", [f] => do
+    let (test, _) ← r.callback env ls v (some .bool) f (some k)
+    match m.text with
+    | "any" => pure (.exists_ c test, .bool)
+    | "all" => pure (.all c test, .bool)
+    | _ => pure (.collect c (.ite test (.list [.var 0]) (.list [])), t)
   | .map k _, "contains_key", [e] => return (mkOp .hasKey [c, ← r.check ls (probe k) e], .bool)
   | .map k _, "remove", [e] => return (mkOp .remove [c, ← r.check ls (probe k) e], t)
   | .map k v, "update", [a, b] => do
@@ -1209,8 +1420,18 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .seq u, "head", [] => one .head u
   | .seq _, "tail", [] => one .tail t
   | .seq u, "elements", [] => do one .toSet (← setOf env u s)
-  | .seq _, "slice", [a, b] =>
+  | .seq _, "slice", [a, b] | .text, "slice", [a, b] =>
     return (mkOp .slice [c, ← r.check ls .int a, ← r.check ls .int b], t)
+  | .rat, "num", [] => one (.proj 0) .int
+  | .rat, "den", [] => one (.proj 1) .int
+  | .rat, "is_int", [] => pure (mkOp .eq [mkOp (.proj 1) [c], .lit (.int 1)], .bool)
+  | .rat, "abs", [] =>
+    let zero := Core.lit (.con 0 [.int 0, .int 1])
+    let neg := Core.op (.ratRel .lt) [.var 0, zero]
+    pure (.let_ c (.ite neg (.op (.ratArith .sub) [zero, .var 0]) (.var 0)), .rat)
+  | .rat, "trunc", [] =>
+    pure (.let_ c (.op (.arith .div true 64) [.op (.proj 0) [.var 0], .op (.proj 1) [.var 0]]), .int)
+  | .rat, "round", [] => pure (.let_ c roundRational, .int)
   | .rat, "floor", [] => one .ratFloor .int
   | .rat, "ceil", [] => one .ratCeil .int
   | .bits sg w, name, [e] => do
@@ -1218,6 +1439,8 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
       | "wrapping_add" => pure (Op.wrapping .add sg w)
       | "wrapping_sub" => pure (.wrapping .sub sg w)
       | "wrapping_mul" => pure (.wrapping .mul sg w)
+      | "wrapping_shl" => pure (.wrappingShl sg w)
+      | "wrapping_shr" => pure (.wrappingShr sg w)
       | "saturating_add" => pure (.saturating .add sg w)
       | "saturating_sub" => pure (.saturating .sub sg w)
       | "saturating_mul" => pure (.saturating .mul sg w)
@@ -1230,16 +1453,21 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .float w, name, [e] => match floatMethod2 w name with
     | some (o, u) => return (mkOp (.float w o) [c, ← r.check ls t e], u)
     | none => no "method" s
-  | t, name, [] => do
-    unless t.integral do no "method" s
-    if name == "to_rational" then
+  | t, name, _ => do
+    if args.isEmpty && t.integral && name == "to_rational" then
       if env.ownRational then no "reserved name" s
       return ← one .ratOf .rat
-    if name == "to_nat" then return (← coerce .nat .int c s, .nat)
-    let 't' :: 'o' :: '_' :: w := name.toList | no "method" s
-    let some (sg, w) := fixedWidth (String.ofList w) | no "method" s
-    one (.cast sg w) (.bits sg w)
-  | _, _, _ => no "method" s
+    -- Only Int and ranges have a built-in to_nat. On Nat this name
+    -- can denote a user method that returns a different value.
+    if args.isEmpty && name == "to_nat" && (match t with | .int | .range .. => true | _ => false) then
+      return (← coerce .nat .int c s, .nat)
+    if args.isEmpty && (match t with | .bits .. => true | _ => t.integral) then
+      if let 't' :: 'o' :: '_' :: w := name.toList then
+        if let some (sg, w) := fixedWidth (String.ofList w) then
+          return ← one (.cast sg w) (.bits sg w)
+    let [f] := env.funcs.filter fun f => f.item.name.text == name &&
+      (scalarOwner env f.owner).any (sameTy depth t) | no "method" s
+    declared f.owner
 
 /-- Arms against a scrutinee's type. Only unguarded arms count toward exhaustiveness. -/
 def Rec.arms {α} (env : Env) (ls : Locals) (c : Core) (t : Ty) (arms : List (Arm × Option Expr))
@@ -1383,9 +1611,15 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       let (c, t) ← r.inf ls none b
       let .data d := t | no "field read" s
       let .struct ds ← decl env d | no "field read" s
-      let some i := position (· == f.text) (ds.map (·.name.text)) | no "unknown field" f.span
-      let some fd := nth ds i | no "unknown field" f.span
-      pure (mkOp (.proj i) [c], ← typeOf env depth fd.ty)
+      if let some i := position (· == f.text) (ds.map (·.name.text)) then
+        let some fd := nth ds i | no "unknown field" f.span
+        return (mkOp (.proj i) [c], ← typeOf env depth fd.ty)
+      let some (owner, _) := nth env.decls d | no "field read" s
+      unless env.derived.contains (owner, f.text) do no "unknown field" f.span
+      let some (i, getter) := callable env.funcs owner f.text | no "unknown field" f.span
+      unless getter.selfParam.isSome && getter.params.isEmpty && getter.typeParams.isEmpty do
+        no "derived field" f.span
+      pure (.call i [c], ← result env owner getter)
     | .component b i _ => do
       let (c, t) ← r.inf ls none b
       let .tuple ts := t | no "component" s
@@ -1396,6 +1630,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       match t with
       | .map k v => return (mkOp .get [c, ← r.check ls k i], v)
       | .seq u => pure (mkOp .at [c, ← r.check ls .int i], u)
+      | .text => pure (mkOp .at [c, ← r.check ls .int i], .char)
       | _ => no "index" s
     | .unary .not e => return (mkOp .not [← r.check ls .bool e], .bool)
     | .unary .neg e => do
@@ -1468,8 +1703,17 @@ def Rec.actionBlock (r : Rec) (env : Env) (state : Ty) : Locals → List Stmt �
     if let some (a, t) ← r.action? env ls e then
       if let some u := ann then
         unless sameTy depth t u do no "action type" s
-      let .mk (.path ⟨[x], _⟩) _ := p | no "an action result binds a name" s
-      return .bind a (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
+      match p with
+      | .mk (.path ⟨[x], _⟩) _ =>
+        return .bind a (← r.actionBlock env state ((x.text, t) :: ls) rest tail)
+      | .mk .wild _ =>
+        return .bind a (← r.actionBlock env state (("", t) :: ls) rest tail)
+      | _ =>
+        -- As in lower_step_stmt, keep the whole result in a fresh slot. Each
+        -- choice binds its own fields, and the action runs only once.
+        let (q, bs) ← letPattern env t p s
+        let body ← r.actionBlock env state (bindAll bs (("", t) :: ls)) rest tail
+        return .bind a (.match_ false (.var 0) [(q, none, body)])
     let (c, t) ← match ann with
       | some t => do pure (← r.check ls t e, t)
       | none => r.inf ls none e
@@ -1544,7 +1788,7 @@ def builtinNames : List String :=
 /-- Built-in names always win in Rust, or cannot be declared at all. Refusing them here means
 that no lookup has to decide between the two.
 
-A source may have its own constructor `Ok`, its own alias `Char` or its own struct `Rational`. In Rust
+A source may have its own constructor `Ok` or `Err`, its own alias `Char` or its own struct `Rational`. In Rust
 both meanings then live side by side: the expected type decides, and `Rational::new` is always the
 built-in one. Here the built-in one goes away: a source that also reaches a `Result`, a character, a
 string or a built-in rational is refused where it does. -/
@@ -1553,7 +1797,8 @@ def unreserved (env : Env) (consts : List String) : M Env := do
     | .variant cs => cs.map (·.name.text)
     | _ => []
   let atoms := env.decls.flatMap fun (_, d) => match d with | .atoms ls => ls | _ => []
-  let ctors := variants.filter (· != "Ok") ++ atoms
+  let resultCtor := fun (name : String) => name == "Ok" || name == "Err"
+  let ctors := variants.filter (!resultCtor ·) ++ atoms
   let free := (env.funcs ++ env.acts).filterMap fun c =>
     if c.owner == "" then some c.item.name.text else none
   let ownRational := match lookup "Rational" env.decls with
@@ -1564,7 +1809,7 @@ def unreserved (env : Env) (consts : List String) : M Env := do
       || (ctors ++ free ++ consts).any builtinNames.contains then
     throw (.frame "reserved name")
   pure { env with
-    ownOk := variants.contains "Ok", ownChar := (env.aliases.map (·.1)).contains "Char"
+    ownOk := variants.any resultCtor, ownChar := (env.aliases.map (·.1)).contains "Char"
     ownRational }
 
 /-! ## Linking the reached functions -/
@@ -1574,35 +1819,74 @@ def parameters (env : Env) (c : Callable) : M Locals := do
   let self ← match c.item.selfParam with
     | some _ => match declAt env c.owner with
       | some i => pure [("self", Ty.data i)]
-      | none => throw (.frame "impl type")
+      | none => do
+        let some t := scalarOwner env c.owner | throw (.frame "impl type")
+        pure [("self", t)]
     | none => pure []
   unless distinct (ps.map (·.1)) do throw (.frame "repeated parameter")
   pure (bindAll (self ++ ps) [])
 
-/-- `let p = e?;` at the top of a function body leaves the function on `Err`. So the rest of the
-body is the `Ok` arm of a match. The bound name cannot be written in source. Anywhere else `?`
-has no meaning here and is refused. -/
-def early : List Stmt → Expr → List Stmt × Expr
-  | [], tail => ([], tail)
-  | .let_ p ann (.mk (.try_ e) s) u :: rest, tail =>
-    let (rest, tail) := early rest tail
+/- Follow only the operand that runs first. A later operand might never
+run, or an earlier one might fault. Leave those cases for refusal. -/
+private def leadingTry : Nat → Expr → Option (Expr × Expr)
+  | 0, _ => none
+  | n + 1, .mk k s => do
+    match k with
+    | .try_ e => return (e, .mk (.path ⟨[⟨"?", s⟩], s⟩) s)
+    | .binary op a b =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.binary op a b) s)
+    | .unary op a =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.unary op a) s)
+    | .call (.mk (.path p) u) (.mk none a :: args) =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.call (.mk (.path p) u) (.mk none a :: args)) s)
+    | _ => none
+
+/-- Only the success arm runs the remaining statements after `let p = e?;`.
+The patterns resolve against the scrutinee type. For expressions use a
+payload binder and a constructor qualifier that source cannot spell, so
+no binding in scope can capture the generated references. -/
+private def early (opt : Bool) : List Stmt → Expr → List Stmt × Expr
+  | [], tail => match leadingTry depth tail with
+    | none => ([], tail)
+    | some (e, body) => ([], tryMatch opt e body (SourceSem.exprSpan tail))
+  | .let_ p ann value u :: rest, tail =>
+    let (rest, tail) := early opt rest tail
+    match leadingTry depth value with
+    | none => (.let_ p ann value u :: rest, tail)
+    | some (e, value) =>
+      let body := Expr.mk (.block (.mk (.let_ p ann value u :: rest) tail u)) u
+      ([], tryMatch opt e body u)
+  | st :: rest, tail => let (rest, tail) := early opt rest tail; (st :: rest, tail)
+where
+  tryMatch (opt : Bool) (e body : Expr) (s : Span) : Expr :=
     let name : Expr := .mk (.path ⟨[⟨"?", s⟩], s⟩) s
     let arm := fun (c : String) (body : Expr) =>
       Arm.mk (.mk (.positional ⟨[⟨c, s⟩], s⟩ [.mk (.path ⟨[⟨"?", s⟩], s⟩) s]) s) body s
-    ([], .mk (.match_ e
-      [arm "Ok" (.mk (.block (.mk (.let_ p ann name u :: rest) tail s)) s),
-       arm "Err" (.mk (.call (.mk (.path ⟨[⟨"Err", s⟩], s⟩) s) [.mk none name]) s)]) s)
-  | st :: rest, tail => let (rest, tail) := early rest tail; (st :: rest, tail)
+    let builtin := fun (ctor : String) => Expr.mk (.path ⟨[⟨"?", s⟩, ⟨ctor, s⟩], s⟩) s
+    if opt then
+      let absent : Path := ⟨[⟨"None", s⟩], s⟩
+      .mk (.match_ e [arm "Some" body, .mk (.mk (.path absent) s) (builtin "None") s]) s
+    else
+      .mk (.match_ e [arm "Ok" body,
+        arm "Err" (.mk (.call (builtin "Err") [.mk none name]) s)]) s
+
+def functionBody (env : Env) (ret : Ty) (f : FnItem) : Expr :=
+  let .mk ss tail s := f.body
+  let (ss, tail) := match ret with
+    | .opt _ => early true ss tail
+    | .res .. => if env.ownOk then (ss, tail) else early false ss tail
+    | _ => (ss, tail)
+  .mk (.block (.mk ss tail s)) f.span
 
 def compileFn (env : Env) (c : Callable) : M Core := do
   let env := scopeOf env c
   unless c.item.typeParams.isEmpty do throw (.frame "generic function")
   let ls ← parameters env c
-  let .mk ss tail s := c.item.body
-  -- `?` takes a `Result` apart. It must not find the constructors of another type.
-  let (ss, tail) := if env.ownOk then (ss, tail) else early ss tail
-  (elaborator elabFuel env).check ls (← typeOf env depth c.item.ret)
-    (.mk (.block (.mk ss tail s)) c.item.span)
+  let ret ← typeOf env depth c.item.ret
+  (elaborator elabFuel env).check ls ret (functionBody env ret c.item)
 
 def compileAct (env : Env) (c : Callable) : M Act := do
   let env := scopeOf env c

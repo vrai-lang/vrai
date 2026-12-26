@@ -258,10 +258,7 @@ def compiled (env : Env) (bounds : Bool) (x : String) (t : Ty) (c : Callable) : 
   let u ← typeOf env depth c.item.ret
   match c.item.kind with
   | .action => .inr <$> r.act ls u (.mk (.block c.item.body) c.item.span)
-  | .fn =>
-    let .mk ss tail s := c.item.body
-    let (ss, tail) := if env.ownOk then (ss, tail) else early ss tail
-    .inl <$> r.check ls u (.mk (.block (.mk ss tail s)) c.item.span)
+  | .fn => .inl <$> r.check ls u (functionBody env u c.item)
 
 def raiseProg (env : Env) (bounds : Bool) (x : String) (ar : Arity) (p : Prog) : M Prog := do
   let some (_, t, _) := env.consts.find? (·.1 == x) | throw (.name x)

@@ -11,7 +11,8 @@ follows the Rust front end (`generics.rs`, `defunc.rs` and `hofs.rs`), or is str
   at the call, or come from the wanted result and the arguments, closures last;
 - a closure becomes a constructor that holds the locals it reads. For each type of function there is one variant
   and one function that applies it, with an arm for each closure of the source;
-- `map`, `all` and `fold` on a sequence read the sequence once and apply that function, in order;
+- `all` and `any` quantify over set elements or sequence indices. Like `map` and `fold` on a sequence, they
+  read the receiver once before the callback;
 - a callback of a method of `Option` or `Result` stays where it is. The reader applies it in place.
 
 No source can write the names that this file makes: each has a `?` or a `<`. What has no reading here is refused,
@@ -36,6 +37,7 @@ One function lists the parts of a node. There is no default case, so a new const
 inductive Node where
   | type (t : TypeExpr)
   | expr (e : Expr)
+  | localClosure (e : Expr)
   | pattern (p : Pattern)
 
 def ofArg : Arg → Node
@@ -46,6 +48,8 @@ def ofBinder : Binder → List Node
   | .mk p (.type t) _ => [.pattern p, .type t]
 
 def ofStmt : Stmt → List Node
+  | .let_ p none e@(.mk (.lambda .fn ..) _) _
+  | .let_ p none e@(.mk (.closure ..) _) _ => [.pattern p, .localClosure e]
   | .let_ p t e _ => .pattern p :: t.toList.map .type ++ [.expr e]
   | .require e _ => [.expr e]
   | .requireLet p e _ => [.pattern p, .expr e]
@@ -68,7 +72,7 @@ def parts : Node → List Node
     | .wild | .path _ | .int _ | .bitVec _ | .bool _ => []
     | .positional _ ps | .tuple ps | .or ps => ps.map .pattern
     | .named _ fs _ => fs.filterMap fun (_, p) => p.map .pattern
-  | .expr (.mk k _) => match k with
+  | .expr (.mk k _) | .localClosure (.mk k _) => match k with
     | .bool _ | .int _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _ | .path _ | .selfValue
     | .hole => []
     | .genericPath _ ts _ => ts.map .type
@@ -104,7 +108,7 @@ def names : Node → List String
     | .path p | .positional p _ => texts p
     | .named p fs _ => texts p ++ fs.filterMap fun (x, q) => if q.isNone then some x.text else none
     | .wild | .int _ | .bitVec _ | .bool _ | .tuple _ | .or _ => []
-  | .expr (.mk k _) => match k with
+  | .expr (.mk k _) | .localClosure (.mk k _) => match k with
     | .path p => texts p
     | .genericPath p _ x => texts p ++ x.toList.map (·.text)
     | .struct p _ fs _ => texts p ++ fs.filterMap fun (x, e) => if e.isNone then some x.text else none
@@ -133,10 +137,14 @@ def written (x : String) : Bool := x.toList.all fun c => c != '?' && c != '<'
 structure Free where
   generics : List FnItem
   plain : List String
+  /-- The plain functions whose calls need a first-order copy. -/
+  higher : List FnItem
 
 def Free.generic? (w : Free) (x : String) : Option FnItem := w.generics.find? (·.name.text == x)
 
-def hofs : List String := ["map", "all", "fold"]
+def Free.higher? (w : Free) (x : String) : Option FnItem := w.higher.find? (·.name.text == x)
+
+def hofs : List String := ["map", "all", "any", "fold"]
 
 def Free.declares (w : Free) (x : String) : Bool := w.plain.contains x || (w.generic? x).isSome
 
@@ -147,10 +155,12 @@ def Free.unnamed (w : Free) : Node → Bool
   | .expr (.mk (.path ⟨[x], _⟩) _) => (w.generic? x.text).isNone
   | _ => true
 
-/-- This file has nothing to do at the node: it is no generic call, and no function on a sequence with a callback.
+/-- This file has nothing to do at the node: it is no generic call, and no collection method with a callback.
 Any other closure is for the reader. It has a meaning for those in temporal formulas and for the callbacks of `Option` and
 `Result`, and refuses the rest. -/
 def Free.first (w : Free) (x : Node) : Bool := w.unnamed x && match x with
+  | .localClosure _ => false
+  | .expr (.mk (.call (.mk (.path ⟨[f], _⟩) _) _) _) => (w.higher? f.text).isNone
   | .expr (.mk (.method _ m xs) _) => !hofs.contains m.text || !xs.any fun
     | .mk _ (.mk (.closure ..) _) | .mk _ (.mk (.lambda ..) _) => true
     | .mk _ (.mk (.path ⟨[x], _⟩) _) => w.declares x.text
@@ -196,7 +206,10 @@ def ofItem : Item → List Node
 
 def freeOf (items : List Item) : Free :=
   let fs := items.filterMap fun | .fn f => some f | _ => none
-  ⟨fs.filter (!·.typeParams.isEmpty), (fs.filter (·.typeParams.isEmpty)).map (·.name.text)⟩
+  let plain := fs.filter (·.typeParams.isEmpty)
+  let higher := plain.filter fun f => f.kind == .fn && !f.isSpec && f.selfParam.isNone &&
+    f.params.any fun | .mk _ (.mk (.fnType ..) _) _ => true | _ => false
+  ⟨fs.filter (!·.typeParams.isEmpty), plain.map (·.name.text), higher⟩
 
 def Free.plainItem (w : Free) : Item → Bool
   | .fn f => w.plainFn f
@@ -767,7 +780,22 @@ def foldFor (s : Span) (f : Fold) : T String := do
     set { g with folds := g.folds ++ [f], env := { g.env with funcs := g.env.funcs ++ [(⟨"", item⟩ : Callable)] } }
     return foldName h
 
-/-- `map`, `all` and `fold` on a sequence. The sequence is read once, before the callback. -/
+/-- Spock quantifies over set elements and over the indices of a sequence.
+Keep the predicate inside the quantifier so that it short-circuits on the same element. -/
+def Ctx.quantified (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m : String)
+    (f : Expr) (s : Span) (indexed : Bool) : T Expr := do
+  let (f, k) ← callback go c ls (some [elem]) (some .bool) f
+  let xs := var s "xs?"
+  let name := if indexed then "i?" else "x?"
+  let x := var s name
+  let domain := if indexed then Expr.mk (.range (int s 0) (len s xs) false) s else xs
+  let arg := if indexed then Expr.mk (.index xs x) s else x
+  let q := if m == "any" then Quant.exists_ else Quant.all
+  return block s [let_ s "xs?" recv, let_ s "f?" f]
+    (.mk (.quant q [.mk (bind s name) (.in_ domain) s]
+      (.mk [] (call s (applyName k) [var s "f?", arg]) s)) s)
+
+/-- The sequence is read once, before the callback. -/
 def Ctx.sequence (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m : String) (args : List Expr)
     (s : Span) : T Expr := do
   let v := var s
@@ -776,12 +804,7 @@ def Ctx.sequence (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m 
     let (f, k) ← callback go c ls (some [elem]) none f
     return block s [let_ s "xs?" recv, let_ s "f?" f]
       (.mk (.seqOf (call s (applyName k) [v "f?", v "x?"]) [.mk (bind s "x?") (.in_ (v "xs?")) s] none) s)
-  | "all", [f] => do
-    let (f, k) ← callback go c ls (some [elem]) (some .bool) f
-    let at_ := Expr.mk (.index (v "xs?") (v "i?")) s
-    return block s [let_ s "xs?" recv, let_ s "f?" f]
-      (.mk (.quant .all [.mk (bind s "i?") (.in_ (.mk (.range (int s 0) (len s (v "xs?")) false) s)) s]
-        (.mk [] (call s (applyName k) [v "f?", at_]) s)) s)
+  | "all", [f] | "any", [f] => c.quantified go ls recv elem m f s (indexed := true)
   | "fold", [init, f] => do
     let init ← go c ls none init
     let acc := sibling depth (← c.infer ls none init)
@@ -796,7 +819,7 @@ def Ctx.sequence (go : Go) (c : Ctx) (ls : Locals) (recv : Expr) (elem : Ty) (m 
 def Ctx.given (c : Ctx) (ls : Locals) (e : Expr) : T Ty := do
   match e with
   | .mk (.try_ e) _ => match ← c.infer ls none e with
-    | .res t _ => return t
+    | .res t _ | .opt t => return t
     | _ => throw "? on no result"
   | .mk (.call (.mk (.path ⟨[f], _⟩) _) [.mk _ x]) _ =>
     if f.text == "one_of" then match ← c.infer ls none x with
@@ -816,6 +839,10 @@ def stmt (go : Go) (c : Ctx) (ls : Locals) : Stmt → T (Stmt × Locals)
     let (_, bs) ← lift "pattern" (F0.V11.pattern (← c.env) depth (← c.infer ls none e) p)
     return (.requireLet p e s, bindAll bs ls)
   | .let_ p t e s => do
+    if t.isNone && literal e then
+      let (value, k) ← callback go c ls none none e
+      let some f := nth (← get).fnTypes k | throw "an unknown type of function"
+      return (.let_ p none value s, ← c.pattern ls p (.data f.place))
     let want ← t.mapM c.known
     let e ← go c ls want e
     let has ← match want with
@@ -898,9 +925,12 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
         let es ← (es.zip t.params).mapM fun (e, t) => go c ls (some t) e
         return F0.V11.Specialize.call s (applyName k) (.mk (.path ⟨[x], a⟩) u :: es)
       | none => return .mk (.call f (← c.args go ls [] args)) s
-    | none => match c.free.generic? x.text with
-      | some item => c.generic go ls hint item none args s
-      | none => return .mk (.call f (← c.args go ls (← c.wants ⟨[x], a⟩) args)) s
+    | none => do
+      if let some item := c.free.generic? x.text then return ← c.generic go ls hint item none args s
+      -- Keep the declared signature. The called copy has no type arguments
+      -- and receives closure variants in the callback positions.
+      if let some item := c.free.higher? x.text then return ← c.generic go ls hint item (some []) args s
+      return .mk (.call f (← c.args go ls (← c.wants ⟨[x], a⟩) args)) s
   | .mk (.genericPath ⟨[x], _⟩ ts none) _ => do
     need (lookup x.text ls).isNone "type arguments of a local"
     let some item := c.free.generic? x.text | throw "type arguments of no generic function"
@@ -908,26 +938,50 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
   | .mk (.path p) _ => return .mk (.call f (← c.args go ls (← c.wants p) args)) s
   | f => return .mk (.call (← go c ls none f) (← c.args go ls [] args)) s
 
-/-- A closure that the reader applies in place: the callback of a method of `Option` or `Result`, whose payload has
-type `u`. Only its body is walked. Any other argument is an ordinary one. -/
-def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (u : Ty) : Arg → T Arg
-  | .mk x (.mk (.closure [.mk y t a] body) s) => do
-    let body ← go c ((y.text, ← c.known t) :: ls) none body
-    return .mk x (.mk (.closure [.mk y (c.type t) a] body) s)
-  | .mk x (.mk (.lambda .fn [.mk p t a] ret body) s) => do
-    let ls ← c.pattern ls p ((← t.mapM c.known).getD u)
+/-- Walk the body of a callback applied in place. Map predicates take
+both the key and value. All other callbacks here take one argument. -/
+def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
+  | .mk label e@(.mk (.path ⟨[x], _⟩) s) => do
+    let g ← get
+    if let some k := (lookup x.text ls).bind (fnAt g) then
+      let ns := (List.range ts.length).map paramName
+      let body := F0.V11.Specialize.call s (applyName k) (e :: ns.map (var s))
+      let ps := ns.map fun y => Surface.ClosureParam.mk (bind s y) none s
+      return .mk label (.mk (.lambda .fn ps none body) s)
+    return .mk label (← go c ls none e)
+  | .mk x (.mk (.closure ps body) s) => do
+    need (ps.length == ts.length) "callback arity"
+    let ls ← ps.foldlM (fun ls (.mk y t _) => do pure ((y.text, ← c.known t) :: ls)) ls
+    let body ← go c ls none body
+    return .mk x (.mk (.closure (ps.map fun | .mk y t a => .mk y (c.type t) a) body) s)
+  | .mk x (.mk (.lambda .fn ps ret body) s) => do
+    need (ps.length == ts.length) "callback arity"
+    let ls ← (ps.zip ts).foldlM (fun ls (.mk p t _, u) => do c.pattern ls p ((← t.mapM c.known).getD u)) ls
     let body ← go c ls (← ret.mapM c.known) body
-    return .mk x (.mk (.lambda .fn [.mk p (t.map c.type) a] (ret.map c.type) body) s)
+    return .mk x (.mk (.lambda .fn (ps.map fun | .mk p t a => .mk p (t.map c.type) a) (ret.map c.type) body) s)
   | .mk x e => do return .mk x (← go c ls none e)
 
 def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : List Arg) (s : Span) : T Expr := do
   let r ← go c ls none r
   if hofs.contains m.text || args.any (fun | .mk _ e => literal e) then
     match ← c.infer ls none r with
-    | .seq t => if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
-    | .opt u => return .mk (.method r m (← args.mapM (c.applied go ls u))) s
+    | .seq t =>
+      if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
+      if ["filter", "count", "flat_map", "find"].contains m.text then
+        return .mk (.method r m (← args.mapM (c.applied go ls [t]))) s
+    | .set t =>
+      if ["map", "filter", "count", "flat_map"].contains m.text then
+        return .mk (.method r m (← args.mapM (c.applied go ls [t]))) s
+      if m.text == "all" || m.text == "any" then
+        let [f] ← positional m.text args | throw s!"{m.text} expects one predicate"
+        return ← c.quantified go ls r t m.text f s (indexed := false)
+    | .map k v =>
+      if ["filter", "all", "any", "map_values"].contains m.text then
+        let ts := if m.text == "map_values" then [v] else [k, v]
+        return .mk (.method r m (← args.mapM (c.applied go ls ts))) s
+    | .opt u => return .mk (.method r m (← args.mapM (c.applied go ls [u]))) s
     | .res u e =>
-      return .mk (.method r m (← args.mapM (c.applied go ls (if m.text == "map_err" then e else u)))) s
+      return .mk (.method r m (← args.mapM (c.applied go ls [if m.text == "map_err" then e else u]))) s
     | _ => pure ()
   return .mk (.method r m (← c.args go ls [] args)) s
 

@@ -57,9 +57,9 @@ impl State {
         self.up()
     }
 
-    // The v1.1 elaborator does not read an order of strings.
+    // The v1.1 elaborator does not admit strings as set elements.
     action worded(self) -> State {
-        require "a" < "b";
+        require {"a", "b"}.len() == 2;
         self.up()
     }
 }
