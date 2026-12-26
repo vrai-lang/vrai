@@ -38,6 +38,9 @@ already proves safety for every positive count on Pipeline.
   the 100,000-state ceiling on 25 December 2026. Accept any positive
   `--experimental-source-limit` that fits the platform. A closure exactly
   that large is eligible. Only a complete closure can prove safety by replay.
+  A checked counterexample needs one reachable path to a failure, even if
+  the closure is larger. The experimental trace reader preserves the type
+  and exact value of fixed-width state fields from Spock's report.
   The [trials](research/2026-12-25-finite-cap.md) show how costs vary.
   Time, memory and separate temporal limits still apply.
   The experimental [temporal quotient](https://github.com/vrai-lang/vrai/pull/878)

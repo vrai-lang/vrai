@@ -1,0 +1,28 @@
+// Both bad levels are past 10,000 states. Their paths take 14 and 15 steps.
+struct State { node: Int, offset: i8, stream: u64 }
+impl State {
+    action init() -> State {
+        State { node: 1, offset: -128, stream: 18446744073709551615u64 }
+    }
+
+    // A violation in a later part of a large set of starts.
+    action forest() -> State {
+        any row in 1..=128, col in 0..=127 {
+            State { node: 128 * row + col, offset: -128, stream: 18446744073709551615u64 }
+        }
+    }
+
+    action descend(self) -> State {
+        if self.node >= 32768 {
+            Self { ..self, offset: self.offset - 1 }
+        } else {
+            any side in 0..=1 { Self { ..self, node: 2 * self.node + side } }
+        }
+    }
+
+    fn shallow(self) -> Bool { self.node < 16384 }
+}
+
+model overflow { init = State::init; next = State::descend; }
+model too_deep { ..overflow; invariants = [State::shallow]; }
+model wide_start { ..too_deep; init = State::forest; }
