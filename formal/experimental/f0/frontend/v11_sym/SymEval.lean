@@ -462,17 +462,22 @@ def someIs (c : Cube) (u : V) : List Item → Sx Bit
   | [] => .ok (.lit false)
   | x :: xs => (itemIs c u x).bind fun a => (someIs c u xs).bind fun b => .ok (a.join b)
 
-/-- Follow canonical insertion for integer keys whose values are still symbolic.
-Ask for the order when the current cube does not decide it. -/
+/-- Order integer keys by asking only for the bounds needed for this comparison. -/
+def intOrder (c : Cube) (s t : Sv) : Sx Ordering :=
+  match s.form c, t.form c with
+  | some x, some y => (c.lt x y).bind fun
+    | true => .ok .lt
+    | false => (c.le x y).bind fun
+      | true => .ok .eq
+      | false => .ok .gt
+  | _, _ => undecided c [s, t]
+
 def sInsert (c : Cube) (s : Sv) : List Sv → Sx (List Sv)
   | [] => .ok [s]
-  | t :: ts => match s.form c, t.form c with
-    | some x, some y => (c.lt x y).bind fun
-      | true => .ok (s :: t :: ts)
-      | false => (c.le x y).bind fun
-        | true => .ok (t :: ts)
-        | false => (sInsert c s ts).bind fun rest => .ok (t :: rest)
-    | _, _ => undecided c [s, t]
+  | t :: ts => (intOrder c s t).bind fun
+    | .lt => .ok (s :: t :: ts)
+    | .eq => .ok (t :: ts)
+    | .gt => (sInsert c s ts).bind fun rest => .ok (t :: rest)
 
 def sOrdered (c : Cube) : List Sv → Sx (List Sv)
   | [] => .ok []
@@ -515,7 +520,7 @@ def sDiff (c : Cube) : List Sv → Sr
     | _, _, _ => bitwise c .diff (Bit.butNot c) [a, b]
   | ss => bitwise c .diff (Bit.butNot c) ss
 
-/-! ### Maps with known keys -/
+/-! ### Maps -/
 
 /-- The key and the value of a map entry. -/
 def entry (c : Cube) (s : Sv) : Option (V × Sv) :=
@@ -525,41 +530,49 @@ def entry (c : Cube) (s : Sv) : Option (V × Sv) :=
     | none => none
   | _ => none
 
-def sFind (c : Cube) (k : V) : List Sv → Sx (Option Sv)
+/-- Concrete keys of any type use the canonical order. For an integer key
+such as a remainder, the cube can determine its slot without fixing its inputs. -/
+def keyOrder (c : Cube) (k u : Sv) : Sx Ordering :=
+  match k.known c, u.known c with
+  | some a, some b => .ok (V.cmp a b)
+  | _, _ => if (frees c [k, u]).isSome then undecided c [k, u] else intOrder c k u
+
+def sFind (c : Cube) (k : Sv) : List Sv → Sx (Option Sv)
   | [] => .ok none
-  | s :: ss => match entry c s with
-    | some (k', v) => match V.cmp k k' with
+  | s :: ss => match s.fields c with
+    | some (_, [u, v]) => (keyOrder c k u).bind fun
       | .eq => .ok (some v)
       | _ => sFind c k ss
-    | none => undecided c [s]
+    | _ => undecided c [s]
 
 def sGet (c : Cube) : List Sv → Sr
-  | [a, k] => match a.elems c, k.known c with
-    | some ss, some k => (sFind c k ss).bind fun
+  | [a, k] => match a.elems c with
+    | some ss => (sFind c k ss).bind fun
       | some v => .ok v
       | none => .fault
-    | _, _ => gen c .get [a, k]
+    | none => gen c .get [a, k]
   | ss => gen c .get ss
 
 def sHasKey (c : Cube) : List Sv → Sr
-  | [a, k] => match a.elems c, k.known c with
-    | some ss, some k => (sFind c k ss).bind fun r => .ok (bool r.isSome)
-    | _, _ => gen c .hasKey [a, k]
+  | [a, k] => match a.elems c with
+    | some ss => (sFind c k ss).bind fun r => .ok (bool r.isSome)
+    | none => gen c .hasKey [a, k]
   | ss => gen c .hasKey ss
 
-def sPutIn (c : Cube) (k : V) (v : Sv) : List Sv → Sx (List Sv)
-  | [] => .ok [.con 0 [.val k, v]]
-  | s :: ss => match entry c s with
-    | some (k', _) => match V.cmp k k' with
-      | .lt => .ok (.con 0 [.val k, v] :: s :: ss)
-      | .eq => .ok (.con 0 [.val k, v] :: ss)
+/-- Keep the existing key on replacement so a concrete map domain stays concrete. -/
+def sPutIn (c : Cube) (k v : Sv) : List Sv → Sx (List Sv)
+  | [] => .ok [.con 0 [k, v]]
+  | s :: ss => match s.fields c with
+    | some (_, [u, _]) => (keyOrder c k u).bind fun
+      | .lt => .ok (.con 0 [k, v] :: s :: ss)
+      | .eq => .ok (.con 0 [u, v] :: ss)
       | .gt => (sPutIn c k v ss).bind fun ss => .ok (s :: ss)
-    | none => undecided c [s]
+    | _ => undecided c [s]
 
 def sPut (c : Cube) : List Sv → Sr
-  | [a, k, v] => match a.elems c, k.known c with
-    | some ss, some k => (sPutIn c k v ss).bind fun ss => .ok (.list ss)
-    | _, _ => gen c .put [a, k, v]
+  | [a, k, v] => match a.elems c with
+    | some ss => (sPutIn c k v ss).bind fun ss => .ok (.list ss)
+    | none => gen c .put [a, k, v]
   | ss => gen c .put ss
 
 def sKeysOf (c : Cube) : List Sv → Sx (List Sv)
@@ -676,9 +689,9 @@ def sProj (c : Cube) (i : Nat) : List Sv → Sr
 def sBuild (c : Cube) : List Sv → Sx (List Sv)
   | [] => .ok []
   | s :: ss => match entry c s with
-    | some (k, v) => (sBuild c ss).bind fun m => (sFind c k m).bind fun
+    | some (k, v) => (sBuild c ss).bind fun m => (sFind c (.val k) m).bind fun
       | some _ => .fault
-      | none => sPutIn c k v m
+      | none => sPutIn c (.val k) v m
     | none => undecided c [s]
 
 /-- With known entries the canonical operator does it. -/

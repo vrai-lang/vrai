@@ -10,7 +10,7 @@ If `AGENTS.local.md` exists at the repository root, read it too. It holds local 
 - For a multi-session change, find or open one issue. Record the owner, branch, base SHA, scope and acceptance test. Check for overlap before editing. If GitHub is read-only, give Josh the handoff to post.
 - Use a dedicated branch. Coordinate shared files with their current owner. Leave another contributor's branch to them unless invited.
 - Merge main into a branch only when GitHub reports a conflict. Use `just merge-main`, resolve and stage any source conflicts, then rerun the same command if needed.
-- Claude typically implements and Codex independently reviews. Name the actual owner and reviewer in the issue, especially when both use the same login.
+- Follow [When to review](docs/review/review-guide.md#when-to-review). Name the actual owner and any reviewer in the issue, especially when both use the same login.
 
 ## Verify and hand off
 

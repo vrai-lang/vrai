@@ -53,7 +53,11 @@ gives the program `p.program N` with `N` as a variable, and these theorems:
 
 The command gets a graph, a model and a type, and has no other input. `FamilyReader`, `FamilyLoad` and `FamilyBridge` prove once, for any
 source, the parts of the reader that look at the names: that they are distinct and not reserved, the table of constructors, and
-the domain of a binder. The kernel evaluates the rest with the names as a variable.
+the domain of a binder. The kernel evaluates the rest with the names as a variable, except for
+assumptions of the form `!{x for x: T}.is_empty()`. For those, `populated_true` proves that collecting
+the atoms and forming a set leaves at least one element whenever the list of names is nonempty.
+The kernel checks the compiled function body and the complete list of assumptions. A predicate that
+needs two atoms can hold at the source and marker sizes and still fail at one.
 
 For a linked model, `FamilyRead` proves that inserting the variable list of atoms leaves the fixed keys
 distinct and introduces no rival names for visible constructors. If a source quantifies over `T` in `fairness`,
@@ -104,6 +108,10 @@ refusal is no counterexample, since the small state may be unreachable. `family_
 gives the same three theorems. The clauses of the invariant are the declared `invariants` and, if the source has one, the list that
 its author calls `inductive`. The claim is about `invariants` alone. It names `inductive` as a setting that it does not cover, and the
 clauses there serve only as the witness of the induction. The report says how many there are.
+
+A variant with payloads can be stored in a field or a map. The checker proves that every argument evaluates before it
+treats the result as an opaque constructor. This suffices for fault freedom and for preserving clauses about other fields.
+It does not give a rule for pattern matching or for deciding payload equality from the tag.
 
 `obligations` turns the model into goals: `init` gives a state, each clause holds there, each clause holds after each path of a step, and,
 where deadlock is checked, some step is possible. A goal is a list of formulas that must contradict each other. They speak of two

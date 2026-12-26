@@ -1,0 +1,26 @@
+struct State {
+    index: Int,
+    first: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any index in 0..16384 {
+            State { index, first: index == 0 }
+        }
+    }
+
+    action next(self) -> State {
+        State { index: 0, first: true }
+    }
+
+    fn consistent(self) -> Bool {
+        self.first == (self.index == 0)
+    }
+}
+
+model offsets {
+    init = State::init;
+    next = State::next;
+    invariants = [State::consistent];
+}

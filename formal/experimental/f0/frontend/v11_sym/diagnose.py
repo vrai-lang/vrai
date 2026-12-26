@@ -151,6 +151,38 @@ def counters(paths: dict[str, Path]) -> str:
     return "counters\tbounds proved, excess service, excess issue and missing ticket refused"
 
 
+def slot_values(paths: dict[str, Path]) -> str:
+    """Check a constructor with a bounded integer payload and a fault in that same expression."""
+    row = dict(entry=str((HERE / "controls/slot_values.spock").relative_to(prove["ROOT"])), adds="-", model="bounded",
+               exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"bounded payload: {record['detail']}")
+    broken = prove["Model"]({**row, "model": "overflow"}, paths)
+    broken.graph("graph.json")
+    found = refused(broken, "graph.json", "overflow", [])
+    need((found["phase"], found["obligation"]) == ("step", "result faults"), f"overflowing payload: {found}")
+    return "slot values\tbounded payload proved, overflow refused"
+
+
+def sequence_frame(paths: dict[str, Path]) -> str:
+    """Preserve the quantified predicate only across the unrelated write."""
+    row = dict(entry=str((HERE / "controls/sequence_frame.spock").relative_to(prove["ROOT"])), adds="-",
+               model="unchanged", exclusions="-", constraints="-", states="-", hint="-", options="seq=8", each="8")
+    # This tests preservation. The later implication from the generated
+    # predicates to the source assertions is a separate obligation.
+    unchanged = prove["Model"](row, paths)
+    try:
+        unchanged.hint()
+    except RuntimeError:
+        found = unchanged.diagnosis()
+        need(found is not None and found["phase"] == "own", f"unchanged sequence: {found}")
+    changed = prove["Model"]({**row, "model": "changed"}, paths)
+    changed.graph("graph.json")
+    found = refused(changed, "graph.json", "changed", [])
+    need(found["phase"] == "step" and found["lost"] is not None, f"changed sequence: {found}")
+    return "sequence frame\tunrelated write passes preservation, invalid sequence refused"
+
+
 def switches(paths: dict[str, Path]) -> str:
     """Independent map entries must still give the right whole state in every branch."""
     row = dict(entry=str((HERE / "controls/switches.spock").relative_to(prove["ROOT"])), adds="-", model="switches",
@@ -233,6 +265,8 @@ def main() -> None:
         lines += pool.map(lambda i: mutant(paths, rows[VOUCHER], i), range(len(MUTANTS)))
     lines += [seat(paths, name, phase) for name, phase in SEATS]
     lines.append(counters(paths))
+    lines.append(slot_values(paths))
+    lines.append(sequence_frame(paths))
     lines.append(switches(paths))
     lines.append(channels(paths))
     lines.append(toggle(paths))
