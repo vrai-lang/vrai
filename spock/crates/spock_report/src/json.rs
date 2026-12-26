@@ -235,6 +235,8 @@ pub struct ProofInput {
     pub name: String,
     pub kind: &'static str,
     pub domain: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
 }
 
 /// The domain of a proof attempt, independent of whether the proof succeeded.

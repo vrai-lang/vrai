@@ -101,6 +101,21 @@ and points to `--vary RM`. Plain SMT keeps its grading and exits. Experimental
 `--backend kernel` requires audited Lean evidence for the decoded graph.
 SMT evidence never earns kernel credit.
 
+The checkout build with `experimental-source-certificate` accepts one local
+source and model for an experimental request. A `--vary` request selects the
+kernel unless the user explicitly selects `--backend smt`. SMT can open bare
+names together. The kernel can open one atom type for every positive size or
+one integer for an inclusive nonnegative interval. For example, `--vary RM`
+on `tcommit` asks for every positive count. On `barrier`, `--vary N=1..16777216`
+asks for a range. The reader’s upper limit cannot supply a missing bound.
+Unsupported domains and joint kernel requests remain incomplete.
+
+Fixed kernel proofs reuse the source certificate checker. The first open
+kernel request builds the family and number modules separately. For an unset
+input, Lean checks that the temporary binding used by the replacement
+theorem is the only change to the decoded graph. The CLI exercise
+`prove-scopes` checks the resulting receipts and refusals.
+
 Text and JSON distinguish the requested and proved domains. Report `scope`
 (`instance`, inclusive `range`, or `every` with no upper bound on the count),
 `backend`, `method`, `varying` with anchors and domains, checked duties,
