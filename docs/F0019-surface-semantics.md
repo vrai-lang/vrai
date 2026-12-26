@@ -589,6 +589,14 @@ the elaborator binds the set element directly in a named predicate or function l
 It refuses a literal on a set comprehension where Spock can iterate the source domain
 in a different order.
 
+The experimental reader keeps sequence order and duplicates through
+`filter` and `flat_map`. A sequence `find` stops at the first match, so a
+later predicate fault cannot change that answer. Set images and relation
+projections discard duplicates. A join evaluates its right relation inside
+the left binder and compares the two middle components by value, including
+the distinction between signed zeros. Reflexive closure adds the diagonal
+of the supplied nodes to the transitive closure.
+
 The experimental f0 reader uses the scalar indices of Spock's `text.rs`.
 A slice excludes its upper bound and faults on negative, reversed or
 out-of-bounds indices. Concatenation and substring tests keep scalars in

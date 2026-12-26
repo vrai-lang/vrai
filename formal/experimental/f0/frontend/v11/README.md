@@ -315,8 +315,8 @@ over it. They stay, and are not proved again.
 - Generic functions, binders over tables and `mod`-level declarations of
   simulation models are refused.
 - A float quotient or remainder, any other float method, a conversion and `f8` are refused.
-- Nothing that holds a rational, string or float can be a set element or a
-  table key. The order of the first two differs from the engine's.
+- Nothing that holds a rational or a string can be a set element or a
+  table key. Their internal order differs from the engine's.
 - There is no symmetry reduction. The state count is that of the full graph.
 - Agreement with v1.0 is proved model by model. There is no theorem that
   covers every graph.

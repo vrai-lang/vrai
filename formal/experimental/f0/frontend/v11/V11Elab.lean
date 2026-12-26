@@ -1267,6 +1267,29 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .char, "to_string", [] => pure (mkList [c], .text)
   | .set _, "subsets", [] => one .subsets (.set t)
   | .set (.set u), "flatten", [] => one .flatten (.set u)
+  | .set (.tuple [a, b]), "domain", [] | .set (.tuple [a, b]), "range", []
+  | .set (.tuple [a, b]), "transpose", [] => do
+    let x := Core.op (.proj 0) [.var 0]
+    let y := Core.op (.proj 1) [.var 0]
+    let (value, elem) := match m.text with
+      | "domain" => (x, a)
+      | "range" => (y, b)
+      | _ => (Core.con 0 [y, x], Ty.tuple [b, a])
+    pure (.op .toSet [.collect c (.list [value])], ← setOf env elem s)
+  | .set (.tuple [a, b]), "join", [e] => do
+    -- Spock binds the second relation inside the first. An empty left
+    -- side never evaluates e. The equality is on values, as in steps_to.
+    let (d, .set (.tuple [k, v])) ← r.inf (("", .tuple [a, b]) :: ls) none e | no "relation" s
+    unless (unify depth b k).isSome do no "relation" s
+    let linked := Core.op .eq [.op (.proj 1) [.var 1], .op (.proj 0) [.var 0]]
+    let pair := Core.con 0 [.op (.proj 0) [.var 1], .op (.proj 1) [.var 0]]
+    let row := Core.ite linked (.list [pair]) (.list [])
+    pure (.op .toSet [.collect c (.collect d row)], ← setOf env (.tuple [a, v]) s)
+  | .set (.tuple [a, b]), "rclosure", [e] => do
+    unless (unify depth a b).isSome do no "relation" s
+    let nodes ← r.check ls (.set a) e
+    let diag := Core.collect nodes (.list [.con 0 [.var 0, .var 0]])
+    pure (.op .union [diag, .op .closure [c]], t)
   | .set (.tuple [a, b]), "closure", [] => match unify depth a b with
     | some _ => one .closure t
     | none => no "relation" s
@@ -1280,6 +1303,28 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
     | none, none => no "relation" s
   | .set u, "min", [] => if u.integral then one .min u else no "method" s
   | .set u, "max", [] => if u.integral then one .max u else no "method" s
+  | .set u, "map", [f] => do
+    let (body, elem) ← r.callback env ls u none f
+    pure (.op .toSet [.collect c (.list [body])], ← setOf env elem s)
+  | .set u, "flat_map", [f] | .seq u, "flat_map", [f] => do
+    let (body, out) ← r.callback env ls u none f
+    match t, out with
+    | .set _, .set _ => pure (.op .toSet [.collect c body], out)
+    | .seq _, .seq _ => pure (.collect c body, out)
+    | _, _ => no "flat_map result" s
+  | .set u, "filter", [f] | .seq u, "filter", [f]
+  | .set u, "count", [f] | .seq u, "count", [f] => do
+    let (body, _) ← r.callback env ls u (some .bool) f
+    -- Dropping elements preserves the order and multiplicity of the input.
+    let kept := Core.collect c (.ite body (.list [.var 0]) (.list []))
+    if m.text == "count" then pure (.op .len [kept], .int) else pure (kept, t)
+  | .seq u, "find", [f] => do
+    -- Choose the first matching Some, with a final None for no match.
+    -- The match pushes the element above the option bound by choose.
+    let (body, _) ← r.callback env (("", .opt u) :: ls) u (some .bool) f
+    let xs := Core.collect c (.list [.con 1 [.var 0]])
+    let test := Core.match_ (.var 0) [(.con 1 [.bind], none, body), (.con 0 [], none, .lit (.bool true))]
+    pure (.choose (.op .concat [xs, .list [.con 0 []]]) test, .opt u)
   | .set u, "all", [f] | .set u, "any", [f] => do
     -- Assumptions without states bypass closure specialization. Bind each element
     -- at local 0, as for a payload. Spock can fuse a closure over a comprehension

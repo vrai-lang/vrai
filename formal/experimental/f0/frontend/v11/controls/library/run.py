@@ -164,6 +164,41 @@ TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 # Name, functions, invariant, result and the engine's if it is not the same.
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("collection set map removes duplicate images", "", """
+        {1, 2, 3}.map(fn(x) { x % self.n }).len() == (if self.n == 2 { 2 } else { 3 })""", SAFE, None),
+    ("collection set flat map unions overlaps", "", """
+        {1, 2}.flat_map(fn(x) { {x, x + 1} }) == {1, 2, 3}""", SAFE, None),
+    ("collection filters keep order and duplicates", "", """
+        [3, 1, 2, 3].filter(fn(x) { x > 1 }) == [3, 2, 3] &&
+        {3, 1, 2}.filter(fn(x) { x > 1 }) == {2, 3}""", SAFE, None),
+    ("collection counts use the source multiplicity", "", """
+        [1, 1, 2].count(fn(x) { x < 2 }) == {1, 1, 2}.count(fn(x) { x < 2 })""", FALSE, None),
+    ("collection flat map preserves outer and inner order", "", """
+        [2, 1, 2].flat_map(fn(x) { [x, x + self.n] }) == [2, 2 + self.n, 1, 1 + self.n, 2, 2 + self.n]""", SAFE, None),
+    ("collection filter runs on later elements", "", """
+        {1, 2}.filter(fn(x) { self.n / (2 - x) > 0 }).len() > 0""", FAULT, None),
+    ("collection find stops at the first match", "", """
+        [3, 0, 1].find(fn(x) { 6 / x > 1 }) == Some(3)""", SAFE, None),
+    ("collection find fails before a match", "", """
+        [0, 3].find(fn(x) { 6 / x > 1 }) == Some(3)""", FAULT, None),
+    ("collection find without a match", "", """
+        let xs: Seq<Int> = [];
+        xs.find(fn(x) { 1 / x > 0 }).is_none() && [1, 2].find(fn(x) { x > self.n }).is_none()""", SAFE, None),
+    ("relation projections remove duplicates", "", """
+        let r = {(self.n, false), (self.n, true)};
+        r.domain() == {self.n} && r.range() == {true, false} &&
+        r.transpose() == {(false, self.n), (true, self.n)}""", SAFE, None),
+    ("relation join uses the middle component", "", """
+        {(0, 2), (1, 3)}.join({(self.n, 4)}) == {(0, 4)}""", FALSE, None),
+    ("relation join skips the unused right side", "", """
+        let r: Set<(Int, Int)> = {};
+        r.join({(self.n, 1 / (self.n - 2))}).is_empty()""", SAFE, None),
+    ("relation join evaluates a needed right side", "", """
+        {(0, 2)}.join({(self.n, 1 / (self.n - 2))}).is_empty()""", FAULT, None),
+    ("relation join distinguishes signed zero", "", """
+        {(0, 0.0f32)}.join({(-0.0f32, 1)}).is_empty()""", SAFE, None),
+    ("relation reflexivity only adds listed nodes", "", """
+        {(1, 2), (2, 3)}.rclosure({4}) == {(1, 2), (2, 3), (1, 3), (4, 4)}""", SAFE, None),
     ("rational canonical components", "", """let r = Rational::new(6, 0 - 4);
         r.num() == 0 - 3 && r.den() == 2 && !r.is_int() && (r + r).is_int()""", SAFE, None),
     ("rational half ties go away from zero", "", """let r = Rational::new(0 - 5, 2);

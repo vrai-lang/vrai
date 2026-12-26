@@ -919,7 +919,7 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
   | .mk (.path p) _ => return .mk (.call f (← c.args go ls (← c.wants p) args)) s
   | f => return .mk (.call (← go c ls none f) (← c.args go ls [] args)) s
 
-/-- A closure that the reader applies in place: the callback of a method of `Option` or `Result`, whose payload has
+/-- A closure that the reader applies in place: a callback whose payload or collection element has
 type `u`. Only its body is walked. Any other argument is an ordinary one. -/
 def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (u : Ty) : Arg → T Arg
   | .mk x (.mk (.closure [.mk y t a] body) s) => do
@@ -935,8 +935,14 @@ def Ctx.method (go : Go) (c : Ctx) (ls : Locals) (r : Expr) (m : Ident) (args : 
   let r ← go c ls none r
   if hofs.contains m.text || args.any (fun | .mk _ e => literal e) then
     match ← c.infer ls none r with
-    | .seq t => if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
-    | .set t => if m.text == "all" || m.text == "any" then
+    | .seq t =>
+      if hofs.contains m.text then return ← c.sequence go ls r t m.text (← positional m.text args) s
+      if ["filter", "count", "flat_map", "find"].contains m.text then
+        return .mk (.method r m (← args.mapM (c.applied go ls t))) s
+    | .set t =>
+      if ["map", "filter", "count", "flat_map"].contains m.text then
+        return .mk (.method r m (← args.mapM (c.applied go ls t))) s
+      if m.text == "all" || m.text == "any" then
         let [f] ← positional m.text args | throw s!"{m.text} expects one predicate"
         return ← c.quantified go ls r t m.text f s (indexed := false)
     | .opt u => return .mk (.method r m (← args.mapM (c.applied go ls u))) s
