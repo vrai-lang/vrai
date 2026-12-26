@@ -1919,6 +1919,19 @@ def returnRows (p : Prog) (root : Cube) (env : List Sv) (limit fuel : Nat) (e : 
       return (finish c [.val (.list rev.reverse)]).bind fun s => .ok (wrap s)
   | _, _ => none
 
+/-- A failed attempt to cover a whole initial domain must leave neither
+frames nor a diagnostic for the subsequent finite proof. -/
+private def tryStart (proof : Make (Cert (Case δ))) (accept : Cert (Case δ) → Bool) :
+    Make (Option (Cert (Case δ))) := do
+  let j ← job
+  let (frames, known, failed) := (← j.frames.get, ← j.known.get, ← j.failed.get)
+  let found ← (try some <$> proof catch _ => pure none : Make (Option (Cert (Case δ))))
+  if let some t := found then if accept t then return some t
+  j.frames.set frames
+  j.known.set known
+  j.failed.set failed
+  return none
+
 partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     (saved : Option (Cube → Sr) := none) : Make (Cert (Case δ)) := do
   let j ← job
@@ -2001,15 +2014,22 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
       let y := x.add (ks.map fun _ => .fin vs)
       .maps <$> acting y s k (.list (entries x.cube.doms.length ks) :: env) a
     | none =>
+    let interval := fun u v => do
+      let y := x.between u v
+      let kid ← match ← dead y with
+        | some d => pure (.move d [])
+        | none => acting y s k (.cell x.cube.doms.length :: env) a
+      pure (Cert.range kid)
+    -- A comparison on a finite cell can split every value. Use the same
+    -- interval rule as for symbolic bounds before enumerating a wide start.
+    let ends := fun (_ : Unit) => rangeOf (T .model) x.cube k env d
+    if j.opening then
+      if let some (u, v) := ends () then
+        if u.ts.isEmpty && v.ts.isEmpty && (v.k + 1 - u.k).toNat > j.fresh then
+          if let some t ← tryStart (interval u v) (fun _ => true) then return t
     let elements := sElements x.cube (ev d)
-    -- A range that nothing lists: neither the ends nor a case of them says how many integers it has.
     if let .need w := elements then
-      if let (none, some (u, v)) := (moveOf w, rangeOf (T .model) x.cube k env d) then
-        let y := x.between u v
-        let kid ← match ← dead y with
-          | some d => pure (.move d [])
-          | none => acting y s k (.cell x.cube.doms.length :: env) a
-        return .range kid
+      if let (none, some (u, v)) := (moveOf w, ends ()) then return ← interval u v
     on elements "domain" fun ss => match knowns x.cube ss with
       | some vs => do
         let cell := x.cube.doms.length
@@ -2018,12 +2038,7 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
         if vs.length > (if j.drawn && amounts j.named vs then 1 else j.fresh) then return ← whole
         if !j.opening || vs.length < 2 then return ← listed
         -- What a split leaves of the cell is one element, and the list has that with fewer questions before it.
-        let (frames, known, failed) := (← j.frames.get, ← j.known.get, ← j.failed.get)
-        let found ← (try some <$> whole catch _ => pure none : Make (Option (Cert (Case δ))))
-        if let some t := found then if !t.splits cell then return t
-        j.frames.set frames
-        j.known.set known
-        j.failed.set failed
+        if let some t ← tryStart whole (fun t => !t.splits cell) then return t
         listed
       | none => .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
   | .arms as => .arms <$> as.zipIdx.mapM fun (a, i) => into s!"arm {i}" (acting x s k env a)
@@ -2060,12 +2075,13 @@ def termsAt (ks : List V) : Sv → Option (List Sv)
 /-- The first path whose end satisfies `ok`. `wants` collects what kept a path from being followed. A choice that
 no single value makes may be one of the terms `near`, which are parts of the end that is looked for. -/
 partial def path (p : Prog) (c : Cube) (wants : IO.Ref (List Want)) (left : IO.Ref Nat) (ok : Sv → Sx Bool)
-    (s : Stack) (n : Nat) (env : List Sv) (a : Act) (sets : Bool := false) (near : List Sv := []) :
+    (s : Stack) (n : Nat) (env : List Sv) (a : Act) (sets : Bool := false) (near : List Sv := [])
+    (initial : Bool := false) :
     IO (Option (List Pick)) := do
   if (← left.get) == 0 then return none
   left.modify (· - 1)
   let k + 1 := n | return none
-  let go := fun s n env a => path p c wants left ok s n env a sets near
+  let go := fun s n env a => path p c wants left ok s n env a sets near initial
   let ev := sev p c k env
   let on := fun {α} (r : Sx α) (f : α → IO (Option (List Pick))) => match r with
     | .ok a => f a
@@ -2096,6 +2112,16 @@ partial def path (p : Prog) (c : Cube) (wants : IO.Ref (List Want)) (left : IO.R
           for is in all do
             let some v := pickMap p c k env d is | continue
             if let some ps ← go s k (.val v :: env) a then return some (.map is :: ps)
+          return none
+    -- Witness nonemptiness in the original order, without constructing
+    -- the entire range to justify a single index in the kernel.
+    if initial then
+      if let some (u, v) := rangeOf p c k env d then
+        if u.ts.isEmpty && v.ts.isEmpty then
+          for i in [0:(v.k + 1 - u.k).toNat] do
+            if (← left.get) == 0 then return none
+            let t := Sv.val (.int (u.k + i))
+            if let some ps ← go s k (t :: env) a then return some (.within t :: ps)
           return none
     let elements := sElements c (ev d)
     if let .need w := elements then
@@ -2645,6 +2671,7 @@ def firstStart (c : Context) (init : Nat) (sets : Bool) : IO (List Pick × V) :=
     | some v => holds (c.lets none v)
     | none => false
   let some ps ← path c.base.prog nil (← IO.mkRef []) (← IO.mkRef 10000000) ok [] budget [] (.call init []) sets
+      (initial := true)
     | throw (.userError "init has no path")
   let some v := (F0.V11.Sym.follow c.base.prog nil deep [] budget [] (.call init []) ps).bind (·.known nil)
     | throw (.userError "init: the path was refused")
