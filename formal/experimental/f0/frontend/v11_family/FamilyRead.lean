@@ -319,6 +319,82 @@ private def linkFacts (g : Graph) (m T : String) (graph ls free : Lean.Expr) : M
         facts := (← Fact.of proof) :: facts
   return facts
 
+/-- A reference to a fixed atom scans every atom declaration for ambiguity.
+Fresh labels cannot supply a second match. -/
+private theorem fixed_position {g : Graph} {T : String} {ls : List Surface.Ident}
+    (x : String) (free : fresh g T ls = true) (fixed : (taken g T).contains x = true) :
+    position (· == x) (ls.map (·.text)) = none := by
+  simp only [fresh, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at free
+  have out := free.2
+  clear free
+  induction ls with
+  | nil => rfl
+  | cons y ys ih =>
+    have ne : y.text ≠ x := by
+      intro h
+      subst x
+      rw [(out y (by simp)).1] at fixed
+      cases fixed
+    simp [position, ne, ih (fun z hz => out z (List.mem_cons_of_mem _ hz))]
+
+/-- After the first i successful bindings, including any deferred by an earlier pass. -/
+private def prefixEnv (bare env : Env) (i : Nat) : Env :=
+  let done := env.consts.take i
+  { bare with consts := done, waiting := bare.waiting.filter fun x => !done.any (·.1 == x) }
+
+/-- A positive domain has a known first element. Keep the tail symbolic. -/
+private theorem domain_head {ls : List Surface.Ident} (env : Env) (d : Nat) (T : String)
+    (positive : ls.isEmpty = false)
+    (atD : nth env.decls d = some (T, .atoms (ls.map (·.text)))) :
+    domainOf env (.data d) = .ok (.lit (.list (.con 0 [] :: (atoms ls.length).tail))) := by
+  rw [domainOf_atoms atD, List.length_map]
+  cases ls with
+  | nil => cases positive
+  | cons x xs => simp only [atoms, List.length_cons, List.range_eq_range', List.range'_succ, List.map_cons,
+      List.tail_cons]; rfl
+
+/-- Resizing a row of nullary constructors cannot introduce a range.
+Only erasure uses the old table. The actual bound check uses the resized one. -/
+private theorem erase_resized (defs : Defs) (d N : Nat) (row : List (List Ty)) (t : Ty)
+    (place : nth defs d = some row) (blank : row.all (·.isEmpty) = true) :
+    erase (setRow (List.replicate N []) defs d) depth t = erase defs depth t :=
+  erase_alike (alike_setRow (fun _ h => (List.mem_replicate.mp h).2) place blank) depth t
+
+/-- The original environment proposes the values. Replay the actual loader with
+variable labels and prove both equations required by read_atoms. A prefix is
+used only if it matches the environment at that point in the loader. -/
+private def constantProofs (g : Graph) (T : String) (old : Parts) (d : Nat) (row : List (List Ty))
+    (graph ls labels names_ free gs bare env N : Lean.Expr) : MetaM (List (Name × Lean.Expr)) := do
+  if old.env.consts.isEmpty then return []
+  let tE := toExpr T
+  let yes := mkConst ``Bool.true
+  let blankRow := toExpr ([] : List Ty)
+  let reserved := taken g T
+  let mut facts := []
+  for (owner, decl) in old.env.decls do
+    if owner == T then continue
+    let .atoms fixed := decl | continue
+    for x in fixed do
+      if reserved.contains x then
+        let proof := mkAppN (mkConst ``fixed_position) #[graph, tE, ls, toExpr x, free, ← mkEqRefl yes]
+        facts := (← Fact.of proof) :: facts
+  let givenEnv ← mkAppM ``reenv #[tE, labels, bare]
+  for i in [:old.env.consts.length] do
+    let stage := mkApp3 (mkConst ``prefixEnv) givenEnv env (mkRawNatLit i)
+    let target ← mkAppM ``nth #[← mkAppM ``Env.decls #[stage], mkRawNatLit d]
+    let proof := mkAppN (mkConst ``domain_head) #[ls, stage, mkRawNatLit d, tE, names_, ← mkEqRefl target]
+    facts := (← Fact.of proof) :: facts
+  let (_, consts) ← reduce facts (← mkAppM ``constants #[← mkAppM ``List.length #[gs], givenEnv, gs])
+  let defs := toExpr old.defs
+  let index := mkRawNatLit d
+  let resized ← mkAppM ``setRow #[← mkAppM ``List.replicate #[N, blankRow], defs, index]
+  let eraseFacts ← old.env.consts.mapM fun (_, t, _) => do
+    let proof := mkAppN (mkConst ``erase_resized) #[defs, index, N, toExpr row, toExpr t,
+      ← mkEqRefl (← mkAppM ``nth #[defs, index]), ← mkEqRefl yes]
+    Fact.of proof
+  let (_, bounded) ← reduce eraseFacts (← mkAppM ``constBounds #[resized, gs, ← mkAppM ``Env.consts #[env]])
+  return [(`consts, consts), (`bounded, bounded)]
+
 /-- What is known about the names: there are some, and they differ. -/
 private def factsOf (some_ free : Lean.Expr) : MetaM (List Fact) := do
   pure [← Fact.of some_, ← Fact.of (← mkAppM ``names_apart #[← mkAppM ``And.left #[← mkAppM ``fresh_names #[free]]])]
@@ -377,6 +453,10 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
   -- Today's reader, on the source and at a size that marks the atoms of `T`.
   let old ← partsOf g m
   let (n, new) ← markedParts g m T
+  -- A mismatch rules out reusing the original bindings. Agreement proves
+  -- nothing by itself: constantProofs still checks every fresh list.
+  if toExpr old.env.consts != toExpr new.env.consts then
+    throwError "constants: bindings change when resizing {T}"
   let d ← ofOption "type" (declAt old.env T)
   let row ← ofOption "type" (nth old.rows d)
   let ks ← ofOption "constraints" (attach new.filters new.more)
@@ -458,8 +538,9 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
       mkAppM ``List.map #[← mkLambdaFVars #[g] (← mkAppM ``Given.name #[g]), gs]
     let bare ← value "names" (← mkAppM ``unreserved #[← mkAppM ``envOf #[now[5]!, gs, ds], names])
     let env ← value "constants" (← mkAppM ``constants #[← mkAppM ``List.length #[gs], bare, gs])
+    let bindings ← constantProofs g T old d row graph ls labels names_ free gs bare env N
     let (P, K) := (mkApp program N, mkApp constraints N)
-    let known : List (Name × Lean.Expr) := [(`g, g'), (`m, mE), (`plan, now[0]!), (`fs, now[1]!),
+    let known := bindings ++ [(`g, g'), (`m, mE), (`plan, now[0]!), (`fs, now[1]!),
       (`x, now[2]!), (`all, now[3]!), (`model, now[4]!), (`ds, ds), (`gs, gs), (`bare, bare), (`env, env), (`planned, planned.proof),
       (`T, tE), (`d, mkRawNatLit d), (`ls, labels), (`N, N),
       (`R, toExpr old.rows), (`row, toExpr row), (`defs, toExpr old.defs), (`p, P), (`init, start), (`more, toExpr new.more), (`vs, vs),

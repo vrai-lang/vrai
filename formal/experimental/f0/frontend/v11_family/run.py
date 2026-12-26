@@ -489,6 +489,20 @@ def linker_controls(family: Family) -> None:
             edits += [("type RM;", "type RM;\nconst LEADER: RM;"), ("rm -> false", "rm -> rm == LEADER"),
                       ("type RM = {r1, r2, r3};", "type RM = {r1, r2, r3};\n    const LEADER = r1;")]
         family.edited(name, text, edits)
+    # The same binding stays fixed when RM varies and loses its referent when Site varies.
+    family.edited("fixed", text, [
+        ("type RM;", "type RM;\ntype Site;\nconst HOME: Site;"),
+        ("type RM = {r1, r2, r3};", "type RM = {r1, r2, r3};\n    type Site = {east, west};\n    const HOME = west;"),
+        ("rm -> false", "rm -> HOME != HOME"),
+    ])
+    family.edited("chosen", text, [
+        ("type RM;", "type RM;\nconst FIRST: RM = choose p: RM { true };"),
+        ("rm -> false", "rm -> FIRST != FIRST"),
+    ])
+    family.edited("sized", text, [
+        ("type RM;", "type RM;\nconst SIZE: Int = { p for p: RM }.len();"),
+        ("rm -> false", "rm -> SIZE == 3"),
+    ])
     checks = family.compile("Free", HEADER + """
 open Surface FamilyStatementV11
 def linked : Graph := inputGraph% "linked.json"
@@ -510,7 +524,9 @@ example : fresh dependent "RM" [⟨"free", default⟩] = true := rfl
 example : (readC (withAtoms dependent "three" "RM" [⟨"free", default⟩]) "three").toOption = none := rfl
 """)
     need(checks.code == 0, checks.log[:2000])
-    for name in ("linked", "shared"):
+    family.refused("Moving", family.read("fixed", "three", "Site"), "environment: unknown name west")
+    family.refused("Sized", family.read("sized", "three", "RM"), "constants: bindings change when resizing RM")
+    for name in ("linked", "shared", "fixed", "chosen"):
         family.proved(name.capitalize(), family.safe(name, "three", "RM") + stated(name, "three", "RM"),
                       [f"{name}.every", f"{name}.source"])
     family.refused("Dependent", family.read("dependent", "three", "RM"), "modules: unresolved name r1")

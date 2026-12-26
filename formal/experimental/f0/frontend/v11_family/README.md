@@ -60,7 +60,12 @@ distinct and introduces no rival names for visible constructors. If a source qua
 or lists `T` in `symmetry`, admission also checks that `T` has atoms and that their names differ.
 `FamilyEval` evaluates admission with these facts, and `p.admitted` is the result.
 Such settings are not covered by the claim, which names them in its scope.
-Constants are covered if their values do not depend on `T`.
+
+For constants, the original values are candidates. The kernel checks that loading the bindings under
+every fresh list produces those values and passes their bounds. A lookup of a fixed atom scans even
+the varying type for a second match. Fresh names cannot match that atom. A choice that accepts the first
+element can use constructor zero because the domain is nonempty. The rest of the domain stays symbolic.
+A constant that actually counts the elements cannot reuse the original count.
 
 For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with
 that function as a parameter, and the kernel checks that the copy is `readC` again when the parameter is the original. No statement mentions the copy.
