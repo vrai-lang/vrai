@@ -66,6 +66,11 @@ Every number is in `policy.py`, the same for each request, and `DIGEST` binds th
    weight 16 the sum is an ordered pair: the second quantity may rise by up to 15 when the first one falls.
 4. For each rank, the helper is each clause of the fairness.
 
+After trying rank zero with all helpers, try each strong clause with each other clause as in
+[intermittent enablement](../README.md#intermittent-enablement). Each pair is one guess under the
+same search budget. A success with just this rule is reported as `helper=window` with no rank or
+region. A proof using both rules for different duties reports `helper=mixed`.
+
 No state is listed or sampled. `propose.py` says what each `blame` means.
 
 ## With invariants from the proposer

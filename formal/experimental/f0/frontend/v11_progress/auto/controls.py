@@ -97,6 +97,27 @@ def mixed(paths: dict[str, Path]) -> str:
     return f"won\tmixed\n{audit}\nno proof\tstarvation, {counterexample}\nno proof\tmissing, {record['detail']}"
 
 
+def windows(paths: dict[str, Path]) -> str:
+    """A recurring opportunity needs strong fairness, a real opening and a decisive action."""
+    entry = f"{PLACE}/windows.spock"
+    run, record = attempt(paths, entry, "holds", "windows")
+    need(record["outcome"] == "won" and record["helper"] == "window", f"windows::holds: {record}")
+    lines = ["won\twindows::holds", (run.dir / "SettledAudit.log").read_text().strip()]
+    # Reuse the real proof pieces with the wrong clauses. The kernel must reject each
+    # even though the proposal writer has already said yes.
+    finish, opener = run.clauses()
+    for i, (step, old, new) in enumerate((("Finish", finish, opener), ("Ready", opener, finish))):
+        piece = (run.dir / f"{step}0x0p0.lean").read_text()
+        need(old in piece, f"missing clause in {step}")
+        lines.append(fixed["rejected"](run, i, f"windows::{step} with the other clause", piece.replace(old, new)))
+    for model in ("weak", "stuck", "still", "bypass"):
+        run, record = attempt(paths, entry, model, "windows")
+        label = f"windows::{model}"
+        need(record["outcome"] == "open" and record["blame"] in ("enabledness", "descent"), f"{label}: {record}")
+        lines.append(f"no proof\t{label}, {fixed['disproved'](run, label)}")
+    return "\n".join(lines)
+
+
 def documented() -> str:
     """Each row of the table in terms.py has a model that names it."""
     text = (HERE / "controls/rules.spock").read_text().lower()
@@ -167,7 +188,8 @@ def main() -> None:
     check = auto["check"]
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
-    jobs = [lambda: mixed(paths)] + [lambda f=f: won(paths, f) for f in FAMILIES] + [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
+    jobs = [lambda: windows(paths), lambda: mixed(paths)] + \
+        [lambda f=f: won(paths, f) for f in FAMILIES] + [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
         [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + \
         [documented] + [lambda m=m: fires(paths, m) for m in RULES + PAIRS] + [lambda: unread(paths), lambda: faults(paths)]
     with ThreadPoolExecutor(1) as pool:  # a budget counts the whole of this process

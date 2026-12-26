@@ -1,4 +1,4 @@
-import ProgressRule
+import ProgressWindow
 import RankSym
 
 /-!
@@ -579,6 +579,8 @@ inductive Falls (c : Context) (h : Hint) (f : Fairness) (j : JudgedT) (goal : Fo
 
 inductive DutyCheck (c : Context) (h : Hint) (i : Nat) (f : Fairness) (j : JudgedT) (d : Duty) : Prop where
   | now (later : d.later = false) (t : Track Opening) (entry : Done (entryTask c h i j d none) t)
+  | window (later : d.later = true) (k l : Clause)
+      (rule : Window f k l (h.Inv (tables c.base.prog h)) (At j d.goal))
   | later (later : d.later = true) (r : Measure) (t : Track Opening) (u : Track Rest) (n : Track Reason)
       (entry : Done (entryTask c h i j d (some r.region)) t) (rest : Done (restTask c h f j d.goal r) u)
       (near : Done (nearTask c h j d.goal r) n) (falls : Falls c h f j d.goal r 0 f.clauses)
@@ -828,6 +830,8 @@ theorem holds_of {raw} {ts : Track (List Total)} (hint : hinted c h = true)
       subst zero
       exact mem_compact.mp behaves.1
     cases check with
+    | window later _ _ rule =>
+      exact .inr ⟨later, rule.eventually (fun m => reached _ (at_ m)) fairly n⟩
     | now later t entry =>
       rcases entry_sound hint ran entry inv from_ given with goal | ⟨_, none_, _⟩
       · exact .inl ⟨later, goal⟩

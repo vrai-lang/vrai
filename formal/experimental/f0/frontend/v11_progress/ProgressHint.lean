@@ -1,4 +1,4 @@
-import ProgressSym
+import ProgressWindowSym
 import ProgressRead
 import RankHint
 
@@ -16,6 +16,7 @@ There is one entry for each duty that something comes true later. `property` cou
 `part` the parts of that property (`Form.conjuncts`). The names are functions of one state in the hint's source: `region`
 gives a Boolean, `rank` an integer and `helper` the place of a clause in the fairness of the model, counted from 0. A number
 in the place of a name is a function that gives it everywhere, and without `region` every state is in it.
+Instead of a measure, an entry [property, part, finish, open] in `windows` gives the indices of two clauses.
 
 From this the writer finds the case analysis with the search of `SymHint`. Nothing here is trusted and no proof may import it.
 -/
@@ -23,7 +24,7 @@ From this the writer finds the case analysis with the search of `SymHint`. Nothi
 namespace F0.V11.Sym.Make
 open Lean Surface
 open F0.V11.Progress (Reason Opening Serve Measure Duty coreAt on readyCore fallCore dutyOf tells reasons enters
-  served answered oneGoal differ)
+  served answered oneGoal differ Opportunity opportunity)
 abbrev PRest := F0.V11.Progress.Rest
 
 instance : Enc Reason := ⟨fun
@@ -33,6 +34,14 @@ instance : Enc PRest := ⟨fun
 instance : Enc Opening := ⟨fun | .vacuous t => at_ 0 [enc t] | .now t => at_ 1 [enc t] | .inside t => at_ 2 [enc t]⟩
 instance : Enc Serve := ⟨fun | .same => at_ 0 [] | .path ps => at_ 1 [enc ps]⟩
 instance : Enc Measure := ⟨fun r => at_ 0 [enc r.region, enc r.rank, enc r.helper]⟩
+instance : Enc Opportunity := ⟨fun
+  | .same => at_ 0 [] | .past t => at_ 1 [enc t] | .goal t => at_ 2 [enc t]
+  | .first ps => at_ 3 [enc ps] | .second ps => at_ 4 [enc ps]⟩
+
+def opportunityWeight : Opportunity → Nat
+  | .same => 3
+  | .past t | .goal t => 3 + Total.weight t
+  | .first ps | .second ps => 10 + ps.length
 
 def reasonWeight : Reason → Nat
   | .same => 3
@@ -109,6 +118,25 @@ partial def resting₁ (f : Fairness) (goal : Form Nat) (r : Measure) (x : Ctx) 
     if let some ps ← path f.table x.cube wants (← IO.mkRef 100000) other [] budget [s] (.call l.act [.var 0]) then
       ways := ⟨.hint, [s], readyCore r k.toNat, true, fun t => .ready k.toNat t ps⟩ :: ways
   oneOf what x ways (← wants.get) fun y => resting₁ f goal r y s
+
+/-- Try to change the state with either action. For the check on steps, try the finishing
+action at either end instead. Keep questions from both searches for the case split. -/
+partial def offering (f : Fairness) (k l : Clause) (goal : Form Nat) (step : Bool) (x : Ctx) (p : Sv) :
+    Make (Case Opportunity) := do
+  let (a, s) ← if step then do
+      let some (_, [a, s]) := p.fields x.cube | stop "a step is no pair" x
+      pure (a, s)
+    else pure (p, p)
+  let same := if step then x.cube.same sameDepth a s else .ok false
+  if let .ok true := same then return .leaf .same
+  let wants ← IO.mkRef (needs same)
+  let fuel ← IO.mkRef 100000
+  for (action, v, leaf) in [(k, a, Opportunity.first), (l, s, Opportunity.second)] do
+    let other := fun w => (x.cube.same sameDepth v w).bind fun b => .ok !b
+    if let some ps ← path f.table x.cube wants fuel other [] budget [v] (.call action.act [.var 0]) then
+      return .leaf (leaf ps)
+  oneOf "window: the action may stay disabled" x [⟨.steps, [a], coreAt 0 goal, true, .past⟩,
+    ⟨.steps, [s], coreAt 0 goal, true, .goal⟩] (← wants.get) (offering f k l goal step · p)
 
 partial def entering₁ (d : Duty) (region : Option Nat) (x : Ctx) (s : Sv) : Make (Case Opening) := do
   let given := d.given.toList.map fun p => (⟨.steps, [s], coreAt 0 p, false, .vacuous⟩ : Way Opening)
@@ -234,7 +262,11 @@ def progressMain (args : List String) : IO UInt32 := do
   let q ← stubOf hg hintModel
   let some init := Loads.initOf g model | throw (.userError "no init")
   let some (f, js) := F0.V11.Progress.asks g model | throw (.userError "asks: a property of the model is not judged")
-  let proposed ← ofE "proposal" (proposalOf (← IO.FS.readFile proposal))
+  let text ← IO.FS.readFile proposal
+  let proposed ← ofE "proposal" (proposalOf text)
+  let windows : List (List Nat) ← ofE "windows" do
+    let .ok w := (← Json.parse text).getObjVal? "windows" | pure []
+    fromJson? w
   let begin_ ← IO.monoMsNow
   let (_, v) ← firstStart c init (opts.sets > 0)
   let (shape, sk) ← ofE "skeleton" do
@@ -293,6 +325,22 @@ def progressMain (args : List String) : IO UInt32 := do
       for (p, m) in j.form.conjuncts.zipIdx do
         let at_ := s!"{n}x{m}"
         let some d := dutyOf p | throw (.userError s!"duty{at_}: this part of the property has no rule")
+        if let some [_, _, u, v] := windows.find? (fun w => w[0]? == some n && w[1]? == some m) then
+          let some k := nth f.clauses u | throw (.userError "missing finishing clause")
+          let some l := nth f.clauses v | throw (.userError "missing opening clause")
+          unless d.later && k.strong do throw (.userError "a window needs a later goal and strong fairness")
+          let t ← guarded s!"ready{at_}" here (one (ones₁ opportunityWeight (offering f k l d.goal false)
+            fun T s => opportunity T f k l d.goal false s s))
+          parts := parts ++ written opportunityWeight opts.piece s!"ready{at_}" t
+          let t ← guarded s!"open{at_}" (views f.table j.table) (pair (pairs₁ opportunityWeight
+            (offering f k k d.goal true) (fun T => opportunity T f k k d.goal true)) l.act)
+          parts := parts ++ written opportunityWeight opts.piece s!"open{at_}" t
+          let t ← guarded s!"finish{at_}" (views f.table j.table) (pair (pairs₁ reasonWeight
+            (reasoning (fun _ _ => pure "window: a change misses the goal") d.goal F0.V11.Progress.no)
+            fun T => reasons T d.goal F0.V11.Progress.no) k.act)
+          parts := parts ++ written reasonWeight opts.piece s!"finish{at_}" t
+          duties := duties ++ [Json.mkObj [("later", .bool true), ("window", .arr #[.num u, .num v])]]
+          continue
         let measure := (measures.find? fun (p, _) => p.property == n && p.part == m).map (·.2)
         if d.later && measure.isNone then throw (.userError s!"duty{at_}: the proposal has no measure for it")
         let region := if d.later then measure.map (·.region) else none
