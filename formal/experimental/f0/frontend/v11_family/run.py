@@ -546,6 +546,20 @@ theorem noFamily (scope ks pending dl) :
             edits += [("    fn known", "    fn identity(self) -> State { self }\n    fn known"),
                       ("    deadlock", "    refines = [main via State::identity];\n    deadlock")]
         family.edited(name, text, edits)
+    # The same binding stays fixed when RM varies and loses its referent when Site varies.
+    family.edited("fixed", text, [
+        ("type RM;", "type RM;\ntype Site;\nconst HOME: Site;"),
+        ("type RM = {r1, r2, r3};", "type RM = {r1, r2, r3};\n    type Site = {east, west};\n    const HOME = west;"),
+        ("rm -> false", "rm -> HOME != HOME"),
+    ])
+    family.edited("chosen", text, [
+        ("type RM;", "type RM;\nconst FIRST: RM = choose p: RM { true };"),
+        ("rm -> false", "rm -> FIRST != FIRST"),
+    ])
+    family.edited("sized", text, [
+        ("type RM;", "type RM;\nconst SIZE: Int = { p for p: RM }.len();"),
+        ("rm -> false", "rm -> SIZE == 3"),
+    ])
     family.proved("RefinedRead", family.read("refined", "three", "RM"), [f"refined.{p}" for p in READ])
     checks = family.compile("Free", HEADER + """
 open Surface FamilyStatementV11
@@ -569,7 +583,9 @@ example : fresh dependent "RM" [⟨"free", default⟩] = true := rfl
 example : (readC (withAtoms dependent "three" "RM" [⟨"free", default⟩]) "three").toOption = none := rfl
 """)
     need(checks.code == 0, checks.log[:2000])
-    for name in ("linked", "shared"):
+    family.refused("Moving", family.read("fixed", "three", "Site"), "environment: renaming Site atom west to")
+    family.refused("Sized", family.read("sized", "three", "RM"), "constants: bindings change when resizing RM")
+    for name in ("linked", "shared", "fixed", "chosen"):
         family.proved(name.capitalize(), family.safe(name, "three", "RM") + stated(name, "three", "RM"),
                       [f"{name}.every", f"{name}.source"])
     family.refused("Dependent", family.read("dependent", "three", "RM"), "modules: unresolved name r1")
