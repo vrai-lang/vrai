@@ -33,3 +33,10 @@ pattern-controls build out lean dump spock: (build build lean)
 
 subset-controls build out lean dump spock: (build build lean)
     python3 -B controls_subsets.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
+
+# Experimental. The symmetry law is conditional unless joined with checked safety.
+filtered build out lean dump +models: (build build lean "RenameFiltered" "CanonicalQuote" "V11Search" "V11OrbitAudit")
+    python3 -B filtered.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}
+
+filter-controls build out lean dump spock: (build build lean "RenameBoundaryCounter" "CanonicalQuote" "V11Search" "V11OrbitAudit")
+    python3 -B controls_filters.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"

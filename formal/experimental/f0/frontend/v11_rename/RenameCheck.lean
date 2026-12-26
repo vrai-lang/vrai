@@ -2,6 +2,7 @@ import RenameRecursion
 import RenameSequence
 import RenameEnabled
 import RenameSubset
+import RenameInvariant
 import RenameMap
 import RenameTable
 import RenameGuard
@@ -61,6 +62,8 @@ def special (n : Nat) : (o : Op) → (ss : List Shape) → Choices (Operator n o
   | .union, [.set s, .set t] =>
     if e : s.same t then [⟨.set s, by cases same_shape e; exact union⟩] else []
   | .toSet, [.seq s] => [⟨.set s, asSet⟩]
+  | .hasKey, [.map k v, t] =>
+    if e : k.same t then [⟨.plain, (same_shape e) ▸ containsKey (s := k)⟩] else []
   | .get, [.map k v, t] =>
     if e : k.same t then [⟨v, (same_shape e) ▸ lookup (s := k)⟩] else []
   | .put, [.map k v, t, u] =>
@@ -275,7 +278,9 @@ def infer (choices : List Shape) (n : Nat) (p : Prog) : Nat → Infer n p
         | ⟨.con [[k, v]], a⟩ => [⟨.map k v, builtMap a⟩]
         | _ => []
     | .op .toSet [.collect d b] =>
-      (unordered go k Γ (.collect d b)).map fun ⟨s, a⟩ => ⟨.set s, builtSet a⟩
+      (unordered go k Γ (.collect d b)).flatMap fun
+        | ⟨.plain, a⟩ => [⟨.plain, plainSet (builtSet a)⟩, ⟨.set .plain, builtSet a⟩]
+        | ⟨s, a⟩ => [⟨.set s, builtSet a⟩]
     | .op o es => (arguments go Γ es).flatMap fun ⟨ss, a⟩ =>
       (operators n o ss).map fun ⟨s, r⟩ => ⟨s, op a r⟩
     | .con j es => (arguments go Γ es).flatMap fun ⟨_, a⟩ => constructors choices j a

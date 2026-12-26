@@ -177,18 +177,23 @@ def Rule (q : Program) (n : Nat) (s : Shape) : Prop :=
   closedStarts (.of n) q s = true ∧
   ∃ body, nth q.prog.acts q.next = some body ∧ Action n q.prog [s] body s
 
+theorem cleanSteps {q : Program} {σ u v} (proof : Rule q n s) (i : Permutation n σ)
+    (pair : Pair n σ s u v) (a : q.diagnostic u = .ok none) (b : q.diagnostic v = .ok none) :
+    MatchList (Pair n σ s) (q.edges u) (q.edges v) := by
+  obtain ⟨_, body, next, step⟩ := proof
+  obtain ⟨_, l, e⟩ := runs_clean a
+  obtain ⟨_, r, f⟩ := runs_clean b
+  unfold Program.transition at l r
+  rw [call_run, next] at l r
+  obtain ⟨left, right⟩ := step inner i (.cons pair .nil) l r
+  rw [e, f]
+  constructor <;> simp only [mem_dedup] <;> assumption
+
 theorem symmetric {q : Program} (proof : Rule q n s) (safe : q.Safe) : Symmetric q n s := by
-  obtain ⟨init, body, next, step⟩ := proof
+  have init := proof.1
   have paired : ∀ {σ u v}, Permutation n σ → Pair n σ s u v → Reached q u → Reached q v →
-      MatchList (Pair n σ s) (q.edges u) (q.edges v) := by
-    intro σ u v i pair ru rv
-    obtain ⟨_, l, e⟩ := runs_clean (safe u ru)
-    obtain ⟨_, r, f⟩ := runs_clean (safe v rv)
-    unfold Program.transition at l r
-    rw [call_run, next] at l r
-    obtain ⟨left, right⟩ := step inner i (.cons pair .nil) l r
-    rw [e, f]
-    constructor <;> simp only [mem_dedup] <;> assumption
+      MatchList (Pair n σ s) (q.edges u) (q.edges v) :=
+    fun i pair ru rv => cleanSteps proof i pair (safe _ ru) (safe _ rv)
   have reached : ∀ {σ}, Permutation n σ → ∀ v, Reached q v →
       s.fits n v = true ∧ Reached q (s.ren (act σ) v) := by
     intro σ i v r
