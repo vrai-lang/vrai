@@ -1036,13 +1036,14 @@ def after_initial(plan: dict, bound: str) -> str:
 def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A closure whose successors have known slots: modules by name, with what each one needs."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
-    verb, space, of = ("slicec", "FastC", "context") if held else ("slice", "Fast", "program")
+    table_cmd, verb, space, of = (("tablec", "slicec_each", "FastC", "context") if held else
+                                  ("table", "slice", "Fast", "program"))
     joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
                     f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
                     for d in reversed(range(depth)) for at in turns(d))
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
-    table, bound, steady = 'table "cert.json"\n', bounded(plan, FAST), lambda at: ""
+    table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
     if plan["steps"]:
         joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d))
@@ -1060,7 +1061,10 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     if depth == 0:
         return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + steady("") +
                            "".join(judges.values()) + proof)}
-    count = min(SMALL, len(paths))
+    # A constrained hint can evaluate the invariant on each excluded successor.
+    # Give each slice its own writer so one expensive range cannot time out the
+    # other slices assigned to that worker. The scheduler still bounds concurrency.
+    count = len(paths) if held else min(SMALL, len(paths))
     firsts = [i * len(paths) // count for i in range(count + 1)]
     if plan["listedSteps"]:
         table += INITIAL
