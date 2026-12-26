@@ -529,6 +529,16 @@ SOURCES += [
          "models: F0.Models.Error.duplicateEntry"),
 ]
 
+DERIVED = CONTROLS / "derived.spock"
+SOURCES += [
+    ("a derived field is also stored", DERIVED, "consistent", "ready: Bool =",
+     "ready: Bool, ready: Bool =", "ambiguous declaration"),
+    ("a literal supplies a derived field", DERIVED, "consistent", "Dial { value: 0 }",
+     "Dial { value: 0, hot: false }", "unknown field"),
+    ("a method is not a derived field", DERIVED, "consistent", "require !self.ready;",
+     "require !self.cold;", "unknown field"),
+]
+
 # More models that the run must prove unchanged.
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
@@ -543,6 +553,7 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
 # Models that must give no verdict, or whose failure must be reported and not missed.
 # `runaway` never ends. The search stops for want of a stack.
 RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "gap", "set budget"),
+        ("derived", "stale", "violation", ["false", 0]), ("derived", "fault", "violation", ["fault", 0]),
         ("limits", "many_subsets", "gap", "set budget"),
         *(("limits", f"{m}_bad", "violation", ["false", 0])
           for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial", "some_keys", "deep", "wrapped",

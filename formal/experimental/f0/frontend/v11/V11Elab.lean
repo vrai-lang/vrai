@@ -36,6 +36,8 @@ structure Env where
   waiting : List String := []
   funcs : List Callable
   acts : List Callable
+  /-- Only methods declared by a derived field admit field syntax (F0012). -/
+  derived : List (String × String) := []
   owner : String := ""
   /-- Declarations whose values `cmp` does not order as the engine does. See `disordered`. -/
   disordered : List Nat := []
@@ -1383,9 +1385,15 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       let (c, t) ← r.inf ls none b
       let .data d := t | no "field read" s
       let .struct ds ← decl env d | no "field read" s
-      let some i := position (· == f.text) (ds.map (·.name.text)) | no "unknown field" f.span
-      let some fd := nth ds i | no "unknown field" f.span
-      pure (mkOp (.proj i) [c], ← typeOf env depth fd.ty)
+      if let some i := position (· == f.text) (ds.map (·.name.text)) then
+        let some fd := nth ds i | no "unknown field" f.span
+        return (mkOp (.proj i) [c], ← typeOf env depth fd.ty)
+      let some (owner, _) := nth env.decls d | no "field read" s
+      unless env.derived.contains (owner, f.text) do no "unknown field" f.span
+      let some (i, getter) := callable env.funcs owner f.text | no "unknown field" f.span
+      unless getter.selfParam.isSome && getter.params.isEmpty && getter.typeParams.isEmpty do
+        no "derived field" f.span
+      pure (.call i [c], ← result env owner getter)
     | .component b i _ => do
       let (c, t) ← r.inf ls none b
       let .tuple ts := t | no "component" s

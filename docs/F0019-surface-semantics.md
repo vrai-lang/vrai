@@ -599,6 +599,11 @@ the experimental f0 linker gives each use its own declarations, as in Spock's
 second instance, even when their constants agree. Both specs retain the same
 source file and spans.
 
+For a derived field (Spock F0012), the experimental f0 reader calls the
+declared getter on the current receiver each time the field is read. The
+field occupies no slot in the state. A literal cannot supply it, and a
+method declared in an impl still needs parentheses.
+
 ## TT+
 
 ### Constants
