@@ -611,13 +611,13 @@ JUDGED_CLAIM = """theorem verified : TemporalStatementV11.Claim subject model sc
 # What shows that a property holds, state by state: a way to a fair loop, which is the same for every property, and that no
 # fair run of the product of this one breaks it.
 WAYS = """waytable "temporal.json" {key}
-noncomputable def goes : V → Bool := judging.goesOn ways_
+statecheck goes := {predicate}
 """
 # The starts can fill the closure. Give each half a separate kernel declaration
 # so reduction of the first half need not stay in memory for the second.
 PRODUCT = """nodetable {i} "temporal.json" {key}
 def asked{i} : JudgedT := askedOf% {i}
-noncomputable def passes{i} : V → Bool := judging.passes asked{i} nodes{i}_ empty{i}_ suffix{i}_
+statecheck passes{i} := {predicate}
 theorem placed{i} : judging.at_ (holdingAt% {i}) = some asked{i} := kernel_rfl%
 theorem begins{i} : judging.startsFor asked{i} nodes{i}_ suffix{i}_ = true := by
   first
@@ -629,9 +629,9 @@ theorem begins{i} : judging.startsFor asked{i} nodes{i}_ suffix{i}_ = true := by
     constructor
     all_goals as_aux_lemma => exact kernel_rfl%
 """
-JUDGED = """theorem judged{i} : ∃ j ∈ judging.judged, j.at_ = holdingAt% {i} ∧ judging.Holds j :=
-  judged_each suffix{i}_ placed{i} {reached} w_ j{i}_ begins{i}
-"""
+JUDGED_AT = "theorem judged{i} : ∃ j ∈ judging.judged, j.at_ = holdingAt% {i} ∧ judging.Holds j :=\n"
+JUDGED = JUDGED_AT + "  judged_each suffix{i}_ placed{i} {reached} w_ j{i}_ begins{i}\n"
+JUDGED_SLOT = JUDGED_AT + "  Fast.judged suffix{i}_ placed{i} {reached} {body} w_ j{i}_ begins{i}\n"
 # The same for a claim that decides a property of the past or a deadline. It has the older properties too, so `judging`
 # is part of the finite proof. Induction uses the same claim with no older properties.
 RECALLING = "def recalling : PastContext := recallingOf% judging\n"
@@ -844,9 +844,18 @@ noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing 
     if plan["behavior"] or not plan["holding"]:
         return {}
     keys = [json.dumps(key) for key in plan["holding"]]
-    return {"Ways": StateCheck(WAYS.format(key=keys[0]), "w", "x", "goes")} | {
-        f"Product{i}": StateCheck(PRODUCT.format(i=i, key=key), f"j{i}", f"k{i}", f"passes{i}")
-        for i, key in enumerate(keys)}
+
+    def predicate(name: str, args: str) -> str:
+        if plan["route"] == "slots":
+            return f"Fast.onSteps judging.base (judging.{name}With {args})"
+        return f"judging.{name} {args}"
+
+    ways = WAYS.format(key=keys[0], predicate=predicate("goesOn", "ways_"))
+    checks = {"Ways": StateCheck(ways, "w", "x", "goes")}
+    for i, key in enumerate(keys):
+        test = predicate("passes", f"asked{i} nodes{i}_ empty{i}_ suffix{i}_")
+        checks[f"Product{i}"] = StateCheck(PRODUCT.format(i=i, key=key, predicate=test), f"j{i}", f"k{i}", f"passes{i}")
+    return checks
 
 
 def statewise(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
@@ -1080,25 +1089,35 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
     table_cmd, verb, space, of = (("tablec", "slicec_each", "FastC", "context") if held else
                                   ("table", "slice", "Fast", "program"))
+    if plan["maps"]:
+        # Share one reduction of Program.look between closure, steps and every refinement.
+        verb = "refineslice constrained" if held else "refineslice plain"
+        space, of = "Fast.Joint", "true mapped" if held else "false mapped"
     joins = "".join(f"theorem c_{at} : {space}.Covered {of} t_ t_{at} := "
                     f"{space}.Covered.node c_{at}0 s_{at} c_{at}1\n"
                     for d in reversed(range(depth)) for at in turns(d))
     first, whole = (("FastC.starts context t_", "FastC.safe bound starts c_") if held else
                     ("Fast.hits t_ program.starts", "safeC_of_safe (Fast.safe bound starts c_)"))
     table, bound, steady = f'{table_cmd} "cert.json"\n', bounded(plan, FAST), lambda at: ""
-    if plan["steps"]:
+    if plan["maps"]:
+        joins += OPENS
+        whole = ("FastC.safeR bound starts c_.1 c_.2.1 opens c_.2.2" if held else
+                 "Fast.safeR bound rfl starts c_.1 c_.2.1 opens c_.2.2")
+    elif plan["steps"]:
         joins += "".join(f"theorem h_{at} : Held stepped t_{at} := Held.node h_{at}0 r_{at} h_{at}1\n"
                          for d in reversed(range(depth)) for at in turns(d))
         whole = "FastC.safeS bound starts c_ h_" if held else "Fast.safeS bound rfl starts c_ h_"
         steady = lambda at: f'heldslice "{at}"\n'  # noqa: E731
-    if plan["maps"]:
-        joins += "".join(f"theorem m_{at} : Refines mapped t_ t_{at} := Refines.node m_{at}0 n_{at} m_{at}1\n"
-                         for d in reversed(range(depth)) for at in turns(d)) + OPENS
-        whole = "FastC.safeR bound starts c_ h_ opens m_" if held else "Fast.safeR bound rfl starts c_ h_ opens m_"
-        steady = lambda at: f'heldslice "{at}"\nmapslice "{at}"\n'  # noqa: E731
+    body = "c_.1" if plan["maps"] else "c_"
+    reached = f"(Fast.reached starts {body})"
+    separate = state_checks(plan)
+    if plan["route"] == "slots" and "Ways" in separate:
+        # The raw transition checks need the closure itself as well as reachability.
+        temporal = "".join(JUDGED_SLOT.format(i=i, reached=reached, body=body) for i in range(len(plan["holding"])))
+    else:
+        temporal = joined(plan, reached)
     proof = (joins + f'theorem starts : {first} (starts% "starts.json") = true := kernel_rfl%\n' +
-             joined(plan, "(Fast.reached starts c_)") +
-             safe(plan, whole, f"({space}.inside starts c_)" if held else "(Fast.reached starts c_)"))
+             temporal + safe(plan, whole, f"(FastC.inside starts {body})" if held else reached))
     judges = judgements(plan, depth, sliced=True)
     if depth == 0:
         return {"Verify": (set(), table + bound + f'{verb} "slots_.json" ""\n' + steady("") +
@@ -1118,7 +1137,6 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
             modules[f"Part{at}"] = ({"Subject", f"Slots{i}"}, f'{verb} "slots_{at}.json" "{at}"\n' + steady(at))
     # Keep each temporal check on the same slices as the closure. Joining the leaves
     # still requires every slice, including the state between each pair of subtrees.
-    separate = state_checks(plan)
     for name, body in judges.items():
         if name in separate:
             check = separate[name]

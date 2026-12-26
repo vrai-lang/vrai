@@ -1810,7 +1810,7 @@ theorem checked {c : TemporalContext} {ways} {all : Tree}
   refine ⟨Fairness.answered_iff.mp (both v r).1, ?_⟩
   have here := on v r
   cases found : ways.find v with
-  | none => simp [TemporalContext.goesOn, found] at here
+  | none => simp [TemporalContext.goesOn, TemporalContext.goesOnWith, found] at here
   | some y => exact goes_on_sound on _ v y r found (Nat.le_refl _)
 
 end ContinuationStatementV11
