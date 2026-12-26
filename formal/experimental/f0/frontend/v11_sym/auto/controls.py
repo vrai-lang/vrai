@@ -35,7 +35,8 @@ WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt:
         "gauge::five": ("safe", "full"), "porters::three": ("safe", "full"), "parcel::three": ("safe", "full"),
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
         "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
-        "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-")}
+        "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
+        "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
@@ -234,9 +235,11 @@ def forged(b: Bench) -> None:
 
 
 def partial(b: Bench) -> None:
-    """A proof does not need a sample that has every state. These get at most 40 and some that the search learns."""
+    """A proof does not need a sample that has every state. These get at most 40 and some that the search learns. In the 40 of `launch`
+    nothing has lifted off, so what holds after that has to come from the clause that nothing ever does."""
     corpus = Path(propose.REPOSITORY) / "spock/specs"
-    for file, model in ((MODELS / "brewery.spock", "small"), (MODELS / "library.spock", "two"), (corpus / "bakery.spock", "two_procs")):
+    for file, model in ((MODELS / "brewery.spock", "small"), (MODELS / "library.spock", "two"), (MODELS / "launch.spock", "five"),
+                        (corpus / "bakery.spock", "two_procs")):
         r = attempt(Request(graph_of(b.paths["dump"], file), model), b.paths, f"{file.stem}_{model}", policy=SMALL)
         need((r["outcome"], r.get("scope"), r["sample_all"]) == ("safe", "full", "no"),
              f"{file.stem}::{model}: {r['outcome']} from {r['sample']} states, all of them: {r['sample_all']} ({r.get('origins')}, {r['detail'][:80]})")

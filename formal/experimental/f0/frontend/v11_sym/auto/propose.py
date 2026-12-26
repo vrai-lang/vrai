@@ -42,8 +42,9 @@ from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from guards import projected  # noqa: E402
 from laws import laws  # noqa: E402
-from pairs import exclusions  # noqa: E402
+from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
+from repeats import repeats  # noqa: E402
 from policy import DIGEST, POLICY, Parts, Policy, fewer, layout, splits, words  # noqa: E402
 from syntax import Node, Written, extended, fresh, taken  # noqa: E402
 from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation  # noqa: E402
@@ -51,9 +52,9 @@ from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation 
 prove = synth.prove
 rank = runpy.run_path(str(SYM.parent / "v11_rank/rank.py"))
 REPOSITORY = str(prove["ROOT"]) + os.sep
-ORIGINS = {"source": "predicate of the source", "guard": "init rule", "bound": "bounds rule", "law": "law of the sample",
-           "pair": "pair of the sample", "cti": "search"}
-EAGER = ("source", "guard", "pair", "bound", "law")  # which candidate is used first if several exclude the same state
+ORIGINS = {"source": "predicate of the source", "guard": "init rule", "once": "no repeats", "bound": "bounds rule",
+           "law": "law of the sample", "pair": "pair of the sample", "cti": "search"}
+EAGER = ("source", "guard", "once", "pair", "bound", "law")  # which candidate is used first if several exclude the same state
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
 FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "numbers", "cases", "pinned", "sample", "sample_all",
@@ -295,6 +296,7 @@ class Auto(Synth):
         if "#" not in owner:
             offered += [(f"law {what}", tree, ["law", what]) for what, tree in
                         laws(self.language, looks, self.policy.terms, self.policy.laws)]
+            offered += [(what, tree, ["once", what]) for what, tree in repeats(self.language, self.sample.states, self.policy.marks)]
             for b in self.bounded(looks):
                 offered.append((f"bound {b.label}", b.tree, ["bound", b.label]))
                 self.looser[f"bound {b.label}"] = b.looser
@@ -362,6 +364,22 @@ class Auto(Synth):
                     self.looser[text] = row[i + 1:]
                     new.append(text)
                     break
+        return new
+
+    def narrow(self, lost: list[Clause], successor: Any) -> list[str]:
+        """For each of these that says that something never is: what it says of the states in which that is. Only what holds of the
+        successor that has it is offered."""
+        new = []
+        for c in lost:
+            if self.conjectures[c.text][0] != "pair" or len(c.cube.literals) != 1:
+                continue
+            cubes = {self.language.clause(x): x for x in given(self.language, self.sample, c.cube.literals[0], self.policy.exclusions)}
+            texts = [t for t in cubes if t not in self.conjectures and all(o.text != t for o in self.clauses)]
+            kept = set(texts) if successor is None else self.true_of(texts, [successor])
+            for text in texts:
+                if text in kept:
+                    self.suggest(text, ["pair", self.shape_of(cubes[text])], cubes[text])
+                    new.append(text)
         return new
 
     def exclude(self) -> None:
@@ -438,12 +456,13 @@ class Auto(Synth):
                      and not self.conjectures[t][1].startswith("equation")}
         if not false:
             return super().settle(found, clauses)
-        for c in whole:
-            if c.text in false:
-                c.dead = "lost"
+        gone = [c for c in whole if c.text in false]
+        for c in gone:
+            c.dead = "lost"
         self.shed = True
         self.rounds += 1  # there are only so many conjectures, so this ends. Rounds are for what has to be found
-        self.log.say("dropped", clauses=sorted(false), looser=self.loosen(false, found.successor), phase=found.phase, why=found.why)
+        self.log.say("dropped", clauses=sorted(false), looser=self.loosen(false, found.successor), narrower=self.narrow(gone, found.successor),
+                     phase=found.phase, why=found.why)
 
     def turn(self) -> None:
         self.round += 1
@@ -487,7 +506,7 @@ class Auto(Synth):
             try:
                 self.turn()
                 found = self.ask_writer([], "discovery.json")
-                if found is not None and found.kind in ("start", "unsupported"):
+                if found is not None and (found.kind == "start" or found.kind == "unsupported" and found.phase != "step"):
                     raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
             except Open as e:
                 self.trail.append(["declared", way, e.kind])

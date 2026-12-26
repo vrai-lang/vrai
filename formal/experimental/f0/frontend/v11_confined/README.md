@@ -86,7 +86,7 @@ What became of the 13 models of the corpus that seemed to lack only such propert
 | `replicated_log`: `stuttering`, `insufficiently_fair_a`, `_b`, `_c` | refuted, by a fair behavior within the constraints |
 | `replicated_log`: `mc`, `exec_fair`, `effectively_false_a`, `_b` | open: a binder in the formula |
 | `alternating_bit::two_data`, `tcp::two_peers` | open: a binder in the formula |
-| `ewd998`: `small_live`, `four`, `five` | nothing here: more than 2,000 states. [`RankingStatementV11`](../statement_v11/RankingStatementV11.lean) has the claim about their property, by induction |
+| `ewd998`: `small_live`, `four`, `five` | nothing here: too many states to list. [`RankingStatementV11`](../statement_v11/RankingStatementV11.lean) has the claim about their property, by induction |
 
 ## Running it
 
