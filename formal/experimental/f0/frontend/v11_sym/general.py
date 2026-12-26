@@ -117,8 +117,7 @@ def lights(model: str, reason: str, rule: str = "") -> Case:
 
 # What the writer finds.
 FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS for size in SIZES),
-         Case("dial", "relation", "general"), Case("switches", "relation", "general"),
-         Case("relayed", "relation", "general"), Case("numbered", "relation", "enumerated", ONES),
+         Case("dial", "relation", "general"), Case("chosen_guard", "relation", "enumerated", COUNTED),
          Case("bolted_long", "relation", "general"),
          Case("marks_huge", "relation", "general"), Case("resting", "relation", "general"),
          Case("dimmed_wide", "relation", "general"),
@@ -139,6 +138,13 @@ FOUND = [*(Case(f"{struct}_{size}", "relation", "general") for struct in MARKS f
          # The writer looks at both lights here as well, and the audit cannot tell that from `nested`.
          Case("signs", "relation", "enumerated", ONE)]
 MADE = [
+    # One cut, tick <= 0. This implies the guard tick < 2 but is not its threshold.
+    # The other side can cite the terminal predicate and leaves nineteen values together.
+    Case("nearby", "narrow", "enumerated", COUNTED, step="""{ step with own := .arms [
+      .done (.leaf (.range (.leaf ()))),
+      .move (.ask ⟨0, [(1, 0)]⟩) [
+        .done (.leaf (.live (.leaf (.pick [])))),
+        .done (.leaf (.live (.leaf (.terminal (.case (.leaf ()))))))]] }"""),
     # Go through the dial in single ticks to exhibit a step. Only the last cut belongs to the source.
     Case("dial", "ticks", "enumerated", COUNTED, step="""{ step with own := .arms [
       .done (.leaf (.range (.leaf ()))),

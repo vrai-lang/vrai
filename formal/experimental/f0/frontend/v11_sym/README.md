@@ -130,12 +130,6 @@ What costs too much to check is unknown as well.
 - Starts may not be tried one by one: no case for each value that a start picks from (`.any`), nor for each kind of element
   (`.cover`), however many starts each case has. Any other case at a start may not leave 16 starts or fewer. In a step, more
   than two numbers or kinds of number may not be tried one by one.
-- Integer keys can dispatch actions. For an explicit `.any` on consecutive keys, the source must test or match the
-  selected entry of a state map with one distinct open cell per key and update that entry in every result.
-  The index may only address such maps. A neighbour read can compute its address from the index and constants.
-  The audit checks every arm, including calls forwarding the state and index. Other uses, unknown shapes and
-  descent past 32 action nodes get no exemption. `switches` passes and `numbered`, which stores the index too, fails.
-  This rule leaves the checks inside each arm intact.
 - What is proved of a start, of a start of a refinement, or in a frame of the starts may look at a flag both ways if the rule
   that it proves asks for the flag. It may not split a number or a cell with more than two values, nor split anything that
   the rule does not ask for, however many starts that leaves.
@@ -146,7 +140,8 @@ What costs too much to check is unknown as well.
   To show that a step exists, a live pick may use one comparison that the deterministic prefix of the next
   action requests, including a condition inside its return value. Undoing that cut must expose the same question
   or its complement before any witness choice. The proof of `dial` uses one such comparison. A proof that visits
-  each tick still fails.
+  each tick still fails. In `nearby` the proof isolates zero where the source allows zero and one. In
+  `chosen_guard` the comparison belongs to a chosen arm. Neither comparison earns credit.
 
 ### What it costs and what it misses
 
