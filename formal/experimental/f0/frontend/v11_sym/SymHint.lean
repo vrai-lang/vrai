@@ -2674,11 +2674,54 @@ partial def marking (most : Nat) (evs : List (Cube → Sx Bool)) (c : Cube) : Cu
     | some (i, vs) => marking n evs { c with doms := c.doms ++ [.mark i vs] }
     | none => c
 
+/-- For an unconditional `all` over a set with membership bits, test its body
+on each possible member before enumerating subsets. Only specialize a test
+decided on the whole cube. A guard, a fault or an unknown leaves it alone. -/
+private def excludedMembers (p : Prog) (c : Cube) (env : List Sv) (e : Core) : List Nat :=
+  let ev := sev p c budget env
+  match e with
+  | .ite a b (.lit (.bool false)) => excludedMembers p c env a ++ excludedMembers p c env b
+  | .let_ a b => match ev a with
+    | .ok v => excludedMembers p c (v :: env) b
+    | _ => []
+  | .all d b => Id.run do
+    let .ok s@(.pick ..) := ev d | return []
+    let some (gs, vs) := s.setOf c | return []
+    let mut absent := []
+    for g in gs, v in vs do
+      let .ok holds := (sev p c budget (.val v :: env) b).bind (Sv.truth c) | return []
+      if !holds then
+        if let .cell i := g then absent := i :: absent
+    return absent
+  | _ => []
+
+/-- Remove only constant set slots. Sequence prefixes and rows carry symbolic
+payloads. The remaining slots keep their cell numbers and relative order. -/
+private partial def omitMembers (absent : Std.HashSet Nat) : Sv → Sv
+  | .con k xs => .con k (xs.map (omitMembers absent))
+  | .list xs => .list (xs.map (omitMembers absent))
+  | .pick gs xs =>
+    if !(xs.all (· matches .val _)) then .pick gs xs else
+    let pairs := (gs.zip xs).filter fun (g, _) => match g with
+      | .cell i => !absent.contains i
+      | _ => true
+    .pick (pairs.map Prod.fst) (pairs.map Prod.snd)
+  | s => s
+
 /-- The model's functions, one more for each conjunct of the hint's invariants, and the facts among
 them. A conjunct that holds in every state of the skeleton is left out. -/
 def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × List String × List (Nat × Nat) := Id.run do
+  let raw : Cube := ⟨sk.doms.toList, sk.facts.toList⟩
+  let absent := q.invariants.flatMap fun f =>
+    match nth q.prog.funcs f with
+    | some e => excludedMembers q.prog raw [shape] e
+    | none => []
+  -- This only proposes a smaller shape. Starts and successors must still fit
+  -- it, and the model's original invariants are still checked on that shape.
+  let shape := if absent.isEmpty then shape else omitMembers (Std.HashSet.ofList absent) shape
+  let doms := absent.foldl (fun ds i => ds.setIfInBounds i (.fin [.bool false])) sk.doms
   let truth := fun (e : Core) (c : Cube) => (sev q.prog c budget [shape] e).bind (Sv.truth c)
-  let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0])) ⟨sk.doms.toList, sk.facts.toList⟩
+  let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0])) ⟨doms.toList, raw.facts⟩
   let mut funcs := q.prog.funcs
   let mut preds := []
   let mut labels := []
