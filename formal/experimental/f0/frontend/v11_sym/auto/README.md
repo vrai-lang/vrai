@@ -81,6 +81,11 @@ The other six are open for the reasons above.
    Otherwise it needs a fresh one because even a failed attempt can remove the original.
 5. **Prove.** The kernel checks the certificate, and the audits decide.
 
+When the proposed invariant includes a source predicate as one obligation, the writer can prove the predicate
+itself at starts and successors. The state proof can then cite that hypothesis. For a universal property or a
+conjunction the writer tries independent proofs of the parts before building a tree of cases for the whole.
+A candidate frame gets a place in the certificate when it first justifies reusing a predicate after a step.
+
 ## The rule for numbers
 
 A number of the state with a range, such as `level: 0..=5`, can be a term with two bounds or a list of six values. A proof over the
@@ -91,6 +96,11 @@ list has a case for each value, so it says nothing about a longer range. These w
 2. **Names are listed.** The values are listed of each number whose range is also that of a key, of an element of a set, or of a part
    that is listed, such as `Kept(Edition)`. Those are found or stored by value, and a comparison does not help.
 3. **All values are listed**, of the numbers with at most `few` of them. An amount that a step draws is taken value by value only here.
+
+A small integer choice can have the same range as the keys of a map without indexing it. Before listing such a choice
+in a step or step property, the writer tries one fresh cell with no case splits. If that fails, the list stays explicit.
+In particular, the current evaluator needs a known key to read or update a map. Choosing a process and writing its
+entry still requires cases.
 
 First the declared invariants alone go through all ways, and then more candidates do. A counterexample to induction ends the first
 round, because it speaks against the invariant and not against the way. Once there is a certificate, each number is made whole
@@ -247,4 +257,6 @@ overclaimed proposals prove nothing. `kernel` hands the certificate of one model
 `ranking` checks that discovery writes one safety certificate for a ranking alone and still proves the ranking after a step property fails.
 `dealt` starts from every way to give each key a value, and the audit must find
 one start and no other list. It also starts from two choices among a few values, and there the proof must have one start. `settles` proves the models of `development/` and finds the violations of its broken ones.
+The `dispatch` control uses the same integer range for a brightness setting and a lamp address. Only the address
+needs cases. It also checks a property of each lamp and a step that changes a field read by a proposed frame.
 These were written for this lane, so that they settle is no evidence of coverage.

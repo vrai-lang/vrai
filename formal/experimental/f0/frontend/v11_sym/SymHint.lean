@@ -657,6 +657,13 @@ def sameWant : Want → Want → Bool
   | .ask a, .ask b => a.k == b.k && sameTerms a.ts b.ts
   | _, _ => false
 
+/-- A failed frame application should not add a proof to the certificate. Keep its
+decision tree for later attempts, and assign an index on the first use. -/
+inductive FrameStatus where
+  | unavailable
+  | candidate (frame : Frame)
+  | used (index : Nat)
+
 structure Job where
   c : Context
   h : Hint
@@ -664,7 +671,7 @@ structure Job where
   labels : Array String
   frames : IO.Ref (Array Frame)
   /-- For each predicate of the hint its frame. The outer `none` was not tried yet. -/
-  known : IO.Ref (Array (Option (Option Nat)))
+  known : IO.Ref (Array (Option FrameStatus))
   /-- Most cases for a refutation. -/
   limit : Nat
   /-- Most cases of a guard that are taken one by one. -/
@@ -673,7 +680,11 @@ structure Job where
   fresh : Nat
   /-- So does every domain of integers, but for the ranges in `named`. -/
   drawn : Bool := false
-  /-- The ranges of keys and of other parts whose values are fixed one by one. An integer from such a range is a name. -/
+  /-- Try a symbolic step even on a key range. Prove universal duties pointwise. -/
+  pointwise : Bool := false
+  /-- A trial for a key range abandons the branch on the first undecided question. -/
+  trial : Bool := false
+  /-- Ranges of keys and other parts that are stored by value. A draw from one can still be a number. -/
   named : List (Int × Int) := []
   log : Bool
   /-- A landing with more weight than this is split into cases first. -/
@@ -721,6 +732,7 @@ def job : Make Job := MonadReader.read
 everything about it is looked for again. -/
 def moveFor (w : Want) : Make (Option Move) := do
   let j ← job
+  if j.trial then throw (.userError "a symbolic choice needs cases")
   if let .quot d a := w then
     if ["step", "own", "edges", "seen", "moved"].contains j.phase && a.ts.all (·.2 < j.h.cube.doms.length) &&
         !j.h.quots.any (fun (e, b) => d == e && a.k == b.k && sameTerms a.ts b.ts) then
@@ -872,6 +884,18 @@ partial def cases (left : IO.Ref Nat) (ev : Cube → Sx Bool) (x : Ctx) (learn :
 def casesUpTo (n : Nat) (ev : Cube → Sx Bool) (x : Ctx) (learn : Bool := false) : Make (Option (Case Unit)) := do
   cases (← IO.mkRef n) ev x learn
 
+/-- A universal duty has an independent proof for each element. A tree deciding the
+whole expression would multiply their cases. Look through the predicate call. -/
+def separate (p : Prog) (want : Option Bool) (e : Core) : Bool :=
+  let body := match e with
+    | .call f _ => (nth p.funcs f).getD e
+    | _ => e
+  match body with
+  | .all .. => allows want true
+  | .exists_ .. => allows want false
+  | .ite _ _ b => isLit false b && want == some true
+  | _ => false
+
 /-- The term is a Boolean, and the wanted one. Small terms are evaluated case by case, larger ones go
 part by part. -/
 partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : List Sv) (e : Core) :
@@ -882,9 +906,12 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
     if s.wanted c want then .ok true else if want.isNone then undecided c [s] else
       (s.truth c).bind fun _ => .ok false
   let quick := fun (k : Nat) => do pure ((← casesUpTo k leaf x).map Case.total)
-  if let some t ← quick 24 then return some t
   let j ← job
-  if j.own > 0 && j.phase == "own" && want.isSome then
+  let apart := j.pointwise && separate p want e
+  if apart then
+    if let .ok true := leaf x.cube then return some .leaf
+  else if let some t ← quick 24 then return some t
+  if !apart && j.own > 0 && j.phase == "own" && want.isSome then
     let whole := match e with
       | .ite _ _ b => isLit false b && want == some true
       | .call .. | .let_ .. => true
@@ -945,7 +972,10 @@ partial def total (tb : Table) (want : Option Bool) (x : Ctx) (n : Nat) (env : L
     | _ => pure none
   match parts with
   | some t => return some t
-  | none => quick (← job).limit
+  | none =>
+    if apart && j.own > 0 && j.phase == "own" && want.isSome then
+      if let some t ← casesUpTo j.own leaf x (learn := true) then return some t.total
+    quick j.limit
 
 /-! ## Predicates of a state -/
 
@@ -996,19 +1026,24 @@ partial def frameOf (tb : Table) (f : Nat) : Make (Option Frame) := do
   let r := { r with whole := r.within j.h }
   return if r.decides T then some r else none
 
-def frameAt (tb : Table) (f place : Nat) : Make (Option Nat) := do
+def frameAt (tb : Table) (f place : Nat) (fits : List Frame → Nat → Bool) : Make (Option Nat) := do
   let j ← job
-  match (← j.known.get)[place]?.join with
-  | some r => pure r
-  | none =>
-    let r ← match ← frameOf tb f with
-      | none => pure none
-      | some r => do
-        let i := (← j.frames.get).size
-        j.frames.modify (·.push r)
-        pure (some i)
-    j.known.modify (·.set! place (some r))
-    pure r
+  let save := fun status => j.known.modify (·.set! place (some status))
+  let status ← match (← j.known.get)[place]?.join with
+    | some r => pure r
+    | none => do
+      let r := ((← frameOf tb f).map FrameStatus.candidate).getD .unavailable
+      save r
+      pure r
+  match status with
+  | .unavailable => return none
+  | .used i => return if fits (← j.frames.get).toList i then some i else none
+  | .candidate r =>
+    unless fits [r] 0 do return none
+    let i := (← j.frames.get).size
+    j.frames.modify (·.push r)
+    save (.used i)
+    return some i
 
 /-- Why predicate `f` holds of `s`. `cells` are the cells of `s` in the skeleton, where they are
 known, and `place` is the predicate's place in the hint. -/
@@ -1023,11 +1058,11 @@ def whyTrue (x : Ctx) (tb : Table) (f : Nat) (s : Sv) (cells : Option (List Sv))
     let olds := (List.range j.h.cube.doms.length).map Sv.cell
     let was := testHyp tb f true j.h.shape
     if let some i := x.hyps.findIdx? fun h => h.says T x.cube tb f true j.h.shape && h.fuel == was.fuel then
-      if let some r ← frameAt tb f place then
-        let w := Why.same i r (olds.zip cells)
-        if w.check T (← j.frames.get).toList x tb f true s then return some (.same i r [])
-        if j.log then (← IO.getStderr).putStrLn "  its frame does not apply"
-      else if j.log then (← IO.getStderr).putStrLn "  it has no frame"
+      let fits := fun frames r => (Why.same i r (olds.zip cells)).check T frames x tb f true s
+      if let some r ← frameAt tb f place fits then return some (.same i r [])
+      if j.log then (← IO.getStderr).putStrLn "  no applicable frame"
+  if j.pointwise && separate (T tb) (some true) (.call f [.var 0]) then
+    if let some t ← total tb (some true) x budget [s] (.call f [.var 0]) then return some (.parts t)
   if let some t ← casesUpTo 200 ev x then return some (.case t)
   if j.log then (← IO.getStderr).putStrLn "  not in 200 cases"
   return (← total tb (some true) x budget [s] (.call f [.var 0])).map .parts
@@ -1505,14 +1540,24 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act) : M
         let whole := .fresh <$> acting (x.add [.fin vs]) s k (.cell cell :: env) a
         let listed := .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
         if vs.length > (if j.drawn && amounts j.named vs then 1 else j.fresh) then return ← whole
-        if !j.opening || vs.length < 2 then return ← listed
+        -- A number with the same range as the keys of a map can still be data.
+        -- A real indexed access asks for cases. Stop there, before splitting
+        -- either the key or the entries of the map to make the access concrete.
+        let trial := j.pointwise && (j.phase == "step" || j.phase == "edges") && amounts [] vs
+        if (!j.opening && !trial) || vs.length < 2 then return ← listed
+        if j.trial then return ← whole
         -- What a split leaves of the cell is one element, and the list has that with fewer questions before it.
         let (frames, known, failed) := (← j.frames.get, ← j.known.get, ← j.failed.get)
-        let found ← (try some <$> whole catch _ => pure none : Make (Option (Cert (Case δ))))
+        let divided ← j.divided.get
+        let attempt := if trial then
+            withReader (fun (j : Job) => { j with trial := true, limit := 0, guards := 0 }) whole
+          else whole
+        let found ← (try some <$> attempt catch _ => pure none : Make (Option (Cert (Case δ))))
         if let some t := found then if !t.splits cell then return t
         j.frames.set frames
         j.known.set known
         j.failed.set failed
+        j.divided.set divided
         listed
       | none => .any <$> ss.mapM fun e => into s!"element {shown e}" (acting x s k (e :: env) a)
   | .arms as => .arms <$> as.zipIdx.mapM fun (a, i) => into s!"arm {i}" (acting x s k env a)
@@ -2085,6 +2130,7 @@ structure Options where
   fresh : Nat := 8
   /-- With 1 an integer from a domain is one new cell, however few there are, unless the domain has the range of a key. -/
   drawn : Nat := 0
+  pointwise : Nat := 0
   /-- 1 to say on stderr what is being proved. -/
   log : Nat := 0
   /-- The weight of one piece of a proof. -/
@@ -2142,7 +2188,13 @@ partial def marking (most : Nat) (evs : List (Cube → Sx Bool)) (c : Cube) : Cu
 
 /-- The model's functions, one more for each conjunct of the hint's invariants, and the facts among
 them. A conjunct that holds in every state of the skeleton is left out. -/
-def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × List String × List (Nat × Nat) := Id.run do
+def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) (pointwise : Bool := false) :
+    Hint × List String × List (Nat × Nat) := Id.run do
+  -- The automatic proposal extends the source. If the same declared predicate
+  -- survives as one obligation, prove it directly at starts and successors.
+  -- Then the state duty can cite that exact hypothesis without deciding it again.
+  let shared := pointwise && !p.invariants.isEmpty &&
+    enc p.prog.funcs == enc (q.prog.funcs.take p.prog.funcs.length)
   let truth := fun (e : Core) (c : Cube) => (sev q.prog c budget [shape] e).bind (Sv.truth c)
   let mut cube : Cube := marking marks (q.invariants.map fun f => truth (.call f [.var 0])) ⟨sk.doms.toList, sk.facts.toList⟩
   let mut funcs := q.prog.funcs
@@ -2151,7 +2203,8 @@ def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × 
   let mut seen := []
   let mut from_ := []
   for (f, nth) in q.invariants.zipIdx do
-    for (e, clause) in (pieces q.prog cube shape id [shape] (.call f [.var 0])).zipIdx do
+    let parts := pieces q.prog cube shape id [shape] (.call f [.var 0])
+    for (e, clause) in parts.zipIdx do
       let text := (encCore e).compress
       if seen.contains text then continue
       seen := text :: seen
@@ -2161,10 +2214,13 @@ def hintOf (p q : Program) (shape : Sv) (sk : Skeleton) (marks : Nat) : Hint × 
       | some [] => pure ()
       | some fs => cube := { cube with facts := cube.facts ++ fs }
       | none =>
-        preds := preds ++ [(Table.hint, funcs.length)]
+        if shared && parts.length == 1 && p.invariants.contains f then
+          preds := preds ++ [(Table.model, f)]
+        else
+          preds := preds ++ [(Table.hint, funcs.length)]
+          funcs := funcs ++ [e]
         labels := labels ++ [s!"{f}: {text.take 1200}"]
         from_ := from_ ++ [(nth, clause)]
-        funcs := funcs ++ [e]
   -- What the model itself asserts has to follow, so its own counts need their marks too.
   let owed := p.invariants.map fun f => fun (c : Cube) => (sev p.prog c budget [shape] (.call f [.var 0])).bind (Sv.truth c)
   cube := marking (marks - (cube.doms.length - sk.doms.size)) owed cube
@@ -2187,6 +2243,7 @@ def Options.read (o : Options) (text : String) : Except String Options := do
   | "limit" => pure { o with limit := n }
   | "guards" => pure { o with guards := n }
   | "fresh" => pure { o with fresh := n }
+  | "pointwise" => pure { o with pointwise := n }
   | "drawn" => pure { o with drawn := n }
   | "log" => pure { o with log := n }
   | "piece" => pure { o with piece := n }
@@ -2327,7 +2384,7 @@ def main (args : List String) : IO UInt32 := do
   let (shape, sk) ← match do let (env, t) ← stateType g model; (skeleton env opts.cap opts.span opts.seq opts.ints t v "s").run { single := opts.single } with
     | .ok r => pure r
     | .error e => throw (.userError e)
-  let (h, labels, places) := hintOf c.base q.base shape sk opts.marks
+  let (h, labels, places) := hintOf c.base q.base shape sk opts.marks (opts.pointwise > 0)
   let judged ← match opts.edges, judgedOf g model with
     | none, _ => pure none
     | some n, .ok e => if e.setting.position == n then pure (some e) else
@@ -2340,7 +2397,8 @@ def main (args : List String) : IO UInt32 := do
   let start_ := fun (phase : String) => do
     pure { c, h, names := sk.names, labels := labels.toArray, frames := ← IO.mkRef #[]
            known := ← IO.mkRef (Array.replicate h.preds.length none), limit := opts.limit
-           guards := opts.guards, fresh := opts.fresh, drawn := opts.drawn > 0, named := sk.fixed.toList, log := opts.log > 0, piece := opts.piece
+           guards := opts.guards, fresh := opts.fresh, drawn := opts.drawn > 0, pointwise := opts.pointwise > 0
+           named := sk.fixed.toList, log := opts.log > 0, piece := opts.piece
            judged, pin := opts.pin, phase, failed, sets := opts.sets > 0, own := opts.own, divided := ← IO.mkRef none : Job }
   IO.println s!"cells\t{h.cube.doms.length}\tfacts\t{h.cube.facts.length}\tpredicates\t{h.preds.length}"
   if opts.log > 0 then for (l, i) in labels.zipIdx do (← IO.getStderr).putStrLn s!"label {i} {l}"
