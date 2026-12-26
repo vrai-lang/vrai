@@ -149,6 +149,53 @@ values range up to `MAX_NAT`. `braf::braf` recursively pads a buffer to
 `BUFF_SZ`, and `majority::three_values` recursively builds the set of
 sequences up to `BOUND`. None reaches the guard check.
 
+### Three preservation failures
+
+All three requests cover `0..=9223372036854775807`. At `b3e614485` the
+number prover still left all three open. The installed driver asks for
+safety throughout the interval or a violation throughout it.
+`NumberClaim` itself takes a function of the number. These examples
+rule out both uniform answers the driver tries.
+
+* For `natural_stock::lost_unit` and `stock_ledger::lost_unit`, Lean
+  checked safety at zero and a violation over the entire positive
+  interval for each model. With no stock, neither action is enabled
+  and deadlock checking is off. With positive stock, reserve a unit
+  and lose it. The states in order are `(n, 0)`, `(n-1, 1)` and
+  `(n-1, 0)`. The last state breaks conservation.
+* For `die_harder::three_and_five`, Lean checked that `GOAL=0` breaks
+  `not_solved` in the initial state. For `GOAL=6` the engine exhausted
+  all 16 states without a failure in a copy with only that binding
+  changed. Fill, empty and pour keep each jug within its capacity
+  (3 or 5). The singleton Lean safety attempt at 6 stayed open.
+
+The five successful Lean checks passed the axiom audit. These narrower
+requests are diagnostic only. None counts as a result for the full range.
+
+### B-tree deadlock obligation
+
+For `btree::mc`, change just the phase of the initial state from
+`Ready` to `GetValue`. The arguments remain `NoArgs`. At both endpoints
+of `MAX_OCCUPANCY=2..=9223372036854775807`, Lean evaluation of
+`readC` and `Program.look` gave 28 successors and no failure at the
+actual start. At the modified state the type check and all five
+invariants still passed, but there were no successors and the reader
+reported deadlock. Only `get_value` accepts that phase and it requires
+`KeyOnly`. The step that enters this phase, `get_req`, supplies it.
+
+This is a counterexample to the deadlock obligation on the declared
+invariant. It says nothing about a reachable failure. An induction
+proof would have to exclude such states. The request stays open.
+
+The original writer was expanding the step before asking whether every
+state in the invariant could make progress. Checking the state duties
+first exposes the missing obligation. The writer also reuses the hint
+and searches concrete successors for a failure before reconstructing
+terms along the candidate path. The same kernel check still has to
+establish that trace for every number. On boat the number writer
+returned open in 256 CPU seconds. The separate count fallback stopped
+at Lean's heartbeat limit. Neither run changes the survey totals.
+
 ### Joint request
 
 The sole joint request was `ddmin::ddmin_unbounded`. It leaves
