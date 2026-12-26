@@ -83,6 +83,22 @@ class Plan(unittest.TestCase):
         for suite in hosted.SUITES:
             self.assertTrue(hosted.script(suite).is_file(), suite)
 
+    def test_the_controls_of_the_reader_run_with_their_engines(self) -> None:
+        controls = {"generic", "assume", "handle", "imports", "library", "compose"}
+        self.assertEqual(set(hosted.plan("suites")["compared"]), controls)
+        self.assertEqual(hosted.plan("all toy mutants:barriers::six")["compared"], [])
+        self.assertEqual(hosted.plan("generic toy")["compared"], ["generic"])
+        with tempfile.TemporaryDirectory() as holder, mock.patch.dict(os.environ, ENGINES=holder):
+            root = Path(holder).resolve()
+            (root / "spock-upstream").write_text("")
+            self.assertEqual(hosted.engines("generic"), [root / "spock-upstream"])
+            self.assertEqual(hosted.engines("toy"), [])
+            with self.assertRaisesRegex(SystemExit, "no engine spock-narrow"):
+                hosted.engines("imports")
+            with mock.patch.dict(os.environ, ENGINES=""), self.assertRaisesRegex(SystemExit, "nothing would be compared"):
+                hosted.suite(dict.fromkeys(("build", "out", "lean", "dump", "writer"), root / "none"), "generic", [])
+            self.assertFalse((root / "none").exists())
+
     def test_a_measurement_runs_only_by_its_name(self) -> None:
         self.assertFalse(hosted.MEASURES.keys() & set(names(hosted.plan("all suites")["proofs"])))
         self.assertEqual(names(hosted.plan("cost")["proofs"]), ["cost"])
