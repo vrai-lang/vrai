@@ -259,7 +259,7 @@ theorem Product.noneBy {next : V → List V} {x : Product} {ns es p} {P : Nat �
     (same : ∀ i v, x.values i v = true ↔ P i v) (closed : ∀ p ∈ x.bodies, ∀ q ∈ p.bodies, q ∈ x.bodies)
     (arcs : x.arcsBy next ns = some es) (dead : Empty.check x.conds p es = true)
     (runs : ∀ n, σ (n + 1) = σ n ∨ σ (n + 1) ∈ next (σ n)) (fair : x.context.fairness.Fair σ)
-    (first : (ns.number (σ 0) (truths P σ x.bodies 0)).isSome = true) : False := by
+    {start : Nat} (first : (ns.number (σ start) (truths P σ x.bodies start)).isSome = true) : False := by
   have step : ∀ n i, ns.number (σ n) (truths P σ x.bodies n) = some i →
       ∃ k, ns.number (σ (n + 1)) (truths P σ x.bodies (n + 1)) = some k ∧
         ⟨i, k, x.marks (σ n) (truths P σ x.bodies n) (σ (n + 1))⟩ ∈ es := by
@@ -285,41 +285,37 @@ theorem Product.noneBy {next : V → List V} {x : Product} {ns es p} {P : Nat �
       rw [to] at z
       cases z
       exact ⟨k, rfl, sub _ (sub' _ (List.mem_singleton.mpr rfl))⟩
-  have inside : ∀ n, ∃ i, ns.number (σ n) (truths P σ x.bodies n) = some i := by
-    intro n
-    induction n with
-    | zero => exact Option.isSome_iff_exists.mp first
-    | succ n ih =>
+  have inside : ∀ n, start ≤ n → ∃ i, ns.number (σ n) (truths P σ x.bodies n) = some i := by
+    intro n le
+    induction le with
+    | refl => exact Option.isSome_iff_exists.mp first
+    | step le ih =>
+      rename_i n
       obtain ⟨i, here⟩ := ih
       obtain ⟨k, there, _⟩ := step n i here
       exact ⟨k, there⟩
   let at_ := fun n => ((ns.number (σ n) (truths P σ x.bodies n)).getD 0)
-  have place : ∀ n, ns.number (σ n) (truths P σ x.bodies n) = some (at_ n) := by
-    intro n
-    obtain ⟨i, e⟩ := inside n
+  have place : ∀ n, start ≤ n → ns.number (σ n) (truths P σ x.bodies n) = some (at_ n) := by
+    intro n le
+    obtain ⟨i, e⟩ := inside n le
     simp only [at_, e, Option.getD_some]
   let e : Nat → Arc := fun n => ⟨at_ n, at_ (n + 1), x.marks (σ n) (truths P σ x.bodies n) (σ (n + 1))⟩
-  refine Empty.sound (cs := x.conds) (e := e) (fun n => rfl) ?_ dead 0 fun m _ => ?_
+  refine Empty.sound (cs := x.conds) (e := e) (fun n => rfl) ?_ dead start fun m le => ?_
   · intro c hc
     rcases List.mem_append.mp hc with hc | hc
     · exact fair_met (n := 0) fair (fun m c h => List.mem_append_left _ h) c hc
     · exact body_met same closed (fun _ h => h) (fun m c h => List.mem_append_right _ h) c hc
-  · obtain ⟨k, there, mem⟩ := step m _ (place m)
-    rw [place] at there
+  · obtain ⟨k, there, mem⟩ := step m _ (place m le)
+    rw [place _ (Nat.le.step le)] at there
     cases there
     exact mem
 
 theorem Context.runs_onward {c : Context} {σ} (h : c.Runs σ) : ∀ n, σ (n + 1) = σ n ∨ σ (n + 1) ∈ onward c (σ n) :=
   fun n => (h n).imp id mem_onward.mpr
 
-/-- The product in which a behavior that breaks `p` would run. -/
-def ConfinedContext.product (c : ConfinedContext) (j : JudgedQ) (p : Form Nat) : Product :=
-  ⟨c.strict, (j.about p).reads, p.plain.bodies⟩
-
-/-- Each admitted start is there with every guess by which the formula may fail. -/
-def ConfinedContext.begins (c : ConfinedContext) (x : Product) (ns : Nodes) (f : Plain) : Bool :=
-  c.base.starts.all fun v => !admitted c.context none v || (vectors x.bodies.length).all fun bs =>
-    !(viable (x.values · v) x.bodies bs && !f.value (x.values · v) x.bodies bs) || (ns.number v bs).isSome
+/-- A product over the original property atoms, for the whole formula or the body of an outer always. -/
+def ConfinedContext.product (c : ConfinedContext) (j : JudgedT) (f : Plain) : Product :=
+  ⟨c.strict, j.reads, f.bodies⟩
 
 /-- Why no fair run is in a product. -/
 structure Dead where
@@ -327,33 +323,56 @@ structure Dead where
   arcs : List Arc
   empty : Empty
 
-/-- No fair behavior within the constraints breaks `p`. -/
-def ConfinedContext.always (c : ConfinedContext) (j : JudgedQ) (p : Form Nat) (d : Dead) : Bool :=
-  let x := c.product j p
-  c.begins x d.nodes p.plain && decide (x.arcsBy (onward c.context) d.nodes = some d.arcs) && Empty.check x.conds d.empty d.arcs
+/-- Start at every state required by `each`. Every successor is checked against the original constraints. -/
+def ConfinedContext.excludes (c : ConfinedContext) (j : JudgedT) (f : Plain) (d : Dead)
+    (each : (V → Bool) → Bool) : Bool :=
+  let x := c.product j f
+  each (x.beginsAt d.nodes f) && decide (x.arcsBy (onward c.context) d.nodes = some d.arcs) &&
+    Empty.check x.conds d.empty d.arcs
 
-theorem ConfinedContext.always_sound {c : ConfinedContext} {j p d} (h : c.always j p d = true) :
-    ∀ σ, c.context.Behaves σ → c.fairness.Fair σ → (j.about p).Sat σ := by
+theorem ConfinedContext.excludes_sound {c : ConfinedContext} {j f d each σ n}
+    (h : c.excludes j f d each = true) (behaves : c.context.Behaves σ) (fair : c.fairness.Fair σ)
+    (here : ∀ test, each test = true → test (σ n) = true) :
+    f.Sat (fun i v => j.truth i v = .ok true) σ n := by
   classical
-  intro σ behaves fair
-  simp only [ConfinedContext.always, Bool.and_eq_true, decide_eq_true_eq] at h
+  simp only [ConfinedContext.excludes, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨first, arcs⟩, dead⟩ := h
   refine Decidable.byContradiction fun no => ?_
-  have same : ∀ i v, (c.product j p).values i v = true ↔ (fun i v => (j.about p).truth i v = .ok true) i v :=
-    fun i v => JudgedT.reads_iff
-  have closed : ∀ q ∈ (c.product j p).bodies, ∀ r ∈ q.bodies, r ∈ (c.product j p).bodies := fun q hq => Plain.bodies_closed hq
-  refine Product.noneBy same closed arcs dead (Context.runs_onward behaves.runs) fair ?_
-  have one := List.all_eq_true.mp first _ behaves.raw
-  rw [admitted_iff.mpr behaves.admitted, Bool.not_true, Bool.false_or] at one
-  have all := List.all_eq_true.mp one _
-    (show truths (fun i v => (j.about p).truth i v = .ok true) σ (c.product j p).bodies 0 ∈ _ by
-      have := @mem_vectors (truths (fun i v => (j.about p).truth i v = .ok true) σ (c.product j p).bodies 0)
-      rwa [show (truths (fun i v => (j.about p).truth i v = .ok true) σ (c.product j p).bodies 0).length =
-        (c.product j p).bodies.length by simp [truths]] at this)
-  have value := value_truths (n := 0) (σ := σ) same (f := p.plain) (ps := (c.product j p).bodies) fun _ h => h
+  let x := c.product j f
+  have same : ∀ i v, x.values i v = true ↔ j.truth i v = .ok true := fun i v => JudgedT.reads_iff
+  have closed : ∀ q ∈ x.bodies, ∀ r ∈ q.bodies, r ∈ x.bodies := fun q hq => Plain.bodies_closed hq
+  refine Product.noneBy (start := n) same closed arcs dead (Context.runs_onward behaves.runs) fair ?_
+  have all := List.all_eq_true.mp (here _ first) _
+    (show truths (fun i v => j.truth i v = .ok true) σ x.bodies n ∈ vectors x.bodies.length by
+      have := @mem_vectors (truths (fun i v => j.truth i v = .ok true) σ x.bodies n)
+      simpa only [truths, List.length_map] using this)
+  have value := value_truths (n := n) (σ := σ) same (f := f) (ps := x.bodies) fun _ h => h
   rw [viable_truths same closed, value] at all
-  have fails : ¬ p.plain.Sat (fun i v => (j.about p).truth i v = .ok true) σ 0 := fun s => no (Form.plain_sat.mp s)
-  simpa [fails] using all
+  simpa [no] using all
+
+/-- An outer always (including a response) permits checking the body at every admitted position.
+    The original whole-product certificate is still accepted for any formula. -/
+def ConfinedContext.always (c : ConfinedContext) (j : JudgedQ) (all : Tree) (p : Form Nat) (d : Dead) : Bool :=
+  (match p.plain with
+   | .always f => c.excludes (j.about p) f d (fun test => all.every test)
+   | _ => false) ||
+  c.excludes (j.about p) p.plain d fun test => c.base.starts.all fun v => !admitted c.context none v || test v
+
+theorem ConfinedContext.always_sound {c : ConfinedContext} {j all p d}
+    (inside : ∀ v, c.context.Within v → all.Mem v) (h : c.always j all p d = true) :
+    ∀ σ, c.context.Behaves σ → c.fairness.Fair σ → (j.about p).Sat σ := by
+  intro σ behaves fair
+  apply Form.plain_sat.mp
+  change p.plain.Sat _ σ 0
+  rw [ConfinedContext.always, Bool.or_eq_true] at h
+  rcases h with suffix | whole
+  · split at suffix <;> try contradiction
+    rename_i f eq
+    rw [eq, Plain.Sat]
+    exact fun n _ => excludes_sound suffix behaves fair fun _ ok => Tree.every_mem ok (inside _ (behaves.within n))
+  · refine excludes_sound whole behaves fair fun test ok => ?_
+    have one := List.all_eq_true.mp ok _ behaves.raw
+    simpa only [admitted_iff.mpr behaves.admitted, Bool.not_true, Bool.false_or] using one
 
 /-! ## A property holds -/
 
@@ -395,7 +414,7 @@ def ConfinedContext.owesAll (c : ConfinedContext) (j : JudgedQ) (all : Tree) : L
   | d :: ds, xs => match d with
     | .live p => match xs with
       | [] => false
-      | x :: xs => all.every (j.answered p) && c.always j p x && c.owesAll j all ds xs
+      | x :: xs => all.every (j.answered p) && c.always j all p x && c.owesAll j all ds xs
     | d => c.owes j all d && c.owesAll j all ds xs
 
 theorem ConfinedContext.owesAll_sound {c : ConfinedContext} {j all} (inside : ∀ v, c.context.Within v → all.Mem v) :
@@ -408,7 +427,8 @@ theorem ConfinedContext.owesAll_sound {c : ConfinedContext} {j all} (inside : �
       · cases h
       · simp only [Bool.and_eq_true] at h
         rcases List.mem_cons.mp m with rfl | m
-        · exact ⟨fun v hv => JudgedQ.answered_iff.mp (Tree.every_mem h.1.1 (inside v hv)), ConfinedContext.always_sound h.1.2⟩
+        · exact ⟨fun v hv => JudgedQ.answered_iff.mp (Tree.every_mem h.1.1 (inside v hv)),
+            ConfinedContext.always_sound inside h.1.2⟩
         · exact owesAll_sound inside h.2 x m
     · simp only [Bool.and_eq_true] at h
       rcases List.mem_cons.mp m with rfl | m
@@ -477,7 +497,7 @@ theorem stopsQ_sound {c : ConfinedContext} {tr d} (h : stopsQ c tr d = true) :
   | cons v before =>
     refine ⟨v, path_within (legal_sound path).1 passes, ?_⟩
     rintro ⟨σ, rfl, runs, fair⟩
-    exact Product.noneBy (x := ⟨c.strict, fun _ _ => false, []⟩) (P := fun _ _ => False) (fun _ _ => by simp)
+    exact Product.noneBy (start := 0) (x := ⟨c.strict, fun _ _ => false, []⟩) (P := fun _ _ => False) (fun _ _ => by simp)
       (fun p hp => by simp at hp) arcs dead (Context.runs_onward runs) fair (by simpa [truths] using first)
 
 theorem nothingQ {g m scope c tr d} (bound : BoundQ g m scope c) (h : stopsQ c tr d = true) :
