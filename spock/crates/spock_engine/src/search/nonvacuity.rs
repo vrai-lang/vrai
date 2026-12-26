@@ -143,7 +143,7 @@ fn instances(
 
 impl Search<'_, '_> {
     pub(super) fn nonvacuity(&mut self, live: &Live) -> Result<Analysis, Error> {
-        let ids: Arc<[StateId]> = self.frontiers.iter().flat_map(|f| f.iter().copied()).collect();
+        let ids: Arc<[StateId]> = self.frontiers.iter().flat_map(|f| f.iter()).collect();
         let Some(&first) = ids.first() else { return Err(Error::new("empty initial frontier")) };
         let initial: Vec<u32> = (0..self.frontiers[0].len() as u32).collect();
         let graph = Arc::new(self.graph(&ids)?);
