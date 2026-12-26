@@ -104,15 +104,18 @@ def waysQ (c : ConfinedContext) (states : List V) : Except (V × Option Dead) (M
     let (_, order, p) := solve x.conds (List.range n.nodes.size) n.arcs
     .error (v, n.finishBy step x order (p 0))
 
-/-- A lasso that breaks one part about the whole behavior, or why there is none. -/
-def liveQ (c : ConfinedContext) (j : JudgedQ) (p : Form Nat) : Except (Option (Loop V)) Dead :=
-  let x := c.product j p
+private def productQ (c : ConfinedContext) (j : JudgedQ) (p : Form Nat) (f : Plain) (initial : List V)
+    (suffix : Bool) : Except (Option (Loop V)) Dead := do
+  let x := c.product (j.about p) f
   let step := onward c.context
-  let starts := (c.base.starts.filter (admitted c.context none)).flatMap fun v =>
+  let starts := initial.flatMap fun v =>
     ((vectors x.bodies.length).filter fun bs =>
-      viable (x.values · v) x.bodies bs && !p.plain.value (x.values · v) x.bodies bs).map (v, ·)
+      viable (x.values · v) x.bodies bs && !f.value (x.values · v) x.bodies bs).map (v, ·)
   let n := unfoldBy step x starts
   let (fair, order, e) := solve x.conds (List.range n.nodes.size) n.arcs
+  if fair.isEmpty then return ← (n.finishBy step x order (e 0)).elim (.error none) .ok
+  -- A suffix need not start in an initial state. Find any counterexample from the admitted starts instead.
+  if suffix then throw none
   let begins := (List.range n.nodes.size).filter fun i => match n.nodes[i]? with
     | some (v, bs) => starts.any fun (w, cs) => v.same w && bs == cs
     | none => false
@@ -120,7 +123,13 @@ def liveQ (c : ConfinedContext) (j : JudgedQ) (p : Form Nat) : Except (Option (L
   let size := fun (l : Loop V) => l.states.length
   match lassos with
   | l :: ls => .error (some (ls.foldl (fun a b => if size b < size a then b else a) l))
-  | [] => if fair.isEmpty then (n.finishBy step x order (e 0)).elim (.error none) .ok else .error none
+  | [] => .error none
+
+/-- Try to exclude a bad suffix before building the product from admitted starts. -/
+def liveQ (c : ConfinedContext) (states : List V) (j : JudgedQ) (p : Form Nat) : Except (Option (Loop V)) Dead := do
+  if let .always f := p.plain then
+    if let .ok d := productQ c j p f states true then return d
+  productQ c j p p.plain (c.base.starts.filter (admitted c.context none)) false
 
 /-- The first trace in the order of the engine on which a part fails that is about a state or a step. -/
 def exitOf (c : ConfinedContext) (t : Trails) (j : JudgedQ) : Option (List V) :=
@@ -132,7 +141,7 @@ def judgeQ (c : ConfinedContext) (t : Trails) (states : List V) (ways : Except (
   match exitOf c t j with
   | some tr => .broken tr
   | none =>
-    let lives := j.duties.filterMap fun | .live p => some (liveQ c j p) | _ => none
+    let lives := j.duties.filterMap fun | .live p => some (liveQ c states j p) | _ => none
     match lives.findSome? fun | .error (some l) => some l | _ => none with
     | some l => .refuted l
     | none => match ways, lives.mapM (·.toOption) with

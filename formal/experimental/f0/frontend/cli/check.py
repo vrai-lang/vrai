@@ -2213,7 +2213,9 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
             why, properties = note
             details.append(why)
         elif not properties:
-            if names.isdisjoint({"properties", "refines"}):
+            if "properties" not in names and scope["pending"]:
+                details.append("fairness remains open with a pending refinement")
+            elif names.isdisjoint({"properties", "refines"}):
                 details.append("no standalone proof of fair continuation")
             elif "properties" in names and isinstance(engine, dict) and "temporal" not in engine:
                 details.append("no temporal answer supplied for replay")

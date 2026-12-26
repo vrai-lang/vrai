@@ -27,9 +27,9 @@ claim. A property is split at `&&`, and each part is one of four kinds:
 - A failure stands alone: a trace to a start, a state or a step, or a fair behavior within the constraints.
 - Every predicate must have a value wherever it is asked, also at an excluded state.
 
-A model with a symmetry, a clause of the fairness with a view (`changes:`) or without an instance, a predicate of a step outside of an
-`always` that is split off, and every formula that `V11Temporal` does not read (binders, the past, deadlines, branching time) stay
-open, and the claim says which. So do requests of `refines` whose specs state a fairness.
+The reader expands finite `all` and `exists` binders over predicates of a single state. Binders over step predicates,
+the past, deadlines and branching time stay open. So do models with a symmetry, a fairness clause with a view
+(`changes:`) or without an instance, step predicates outside an `always` that is split off, and fair refinement requests.
 
 ### One difference to `spock check`
 
@@ -47,6 +47,13 @@ constraints. The difference goes one way: a result is withheld, and none is give
 | Holds | For each state a way to a fair loop, and for each part about behaviors a product without a fair run (`provesQ`) | `holdsQ` |
 | Fails at a start, a state or a step | The trace, last state first (`brokenQ`) | `violationQ` |
 | Fails on a behavior | A lasso (`refutedQ`) | `lassoQ` |
+
+For a liveness formula with an outer `always`, including `leads_to`, the checker can verify the body
+starting at every state in the checked table. Every position of an admitted behavior lies in that table.
+For example, a response only needs a product starting where its trigger holds and the goal has yet to hold.
+The checker still verifies each stutter, admitted successor, fairness condition and continuation. A failing
+suffix alone cannot refute a property. A counterexample must start at an admitted initial state.
+The CLI's `confined_suffixes` group in `just exercise-some` exercises both outcomes.
 
 ## Models
 
