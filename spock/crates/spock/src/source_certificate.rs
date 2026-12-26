@@ -399,6 +399,15 @@ struct Receipt {
     statement: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     invariants: Option<Invariants>,
+    /// Only the driver can supply the binding, after matching the reply to its request.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    continuation: Option<ContinuationBinding>,
+}
+
+#[derive(Clone, Serialize)]
+struct ContinuationBinding {
+    files: Vec<String>,
+    digest: String,
 }
 
 /// Whose invariants a proof by induction stands on.
@@ -527,10 +536,12 @@ struct Attested {
     inductive: Option<Steps>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hidden: Option<Steps>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    continuation: Option<Vec<Clause>>,
 }
 
 impl Attested {
-    const FIELDS: [&str; 8] = [
+    const FIELDS: [&str; 9] = [
         "progress",
         "receipt",
         "imports",
@@ -539,6 +550,7 @@ impl Attested {
         "omissions",
         "inductive",
         "hidden",
+        "continuation",
     ];
 
     fn is_empty(&self) -> bool {
@@ -550,6 +562,7 @@ impl Attested {
             && self.omissions.is_none()
             && self.inductive.is_none()
             && self.hidden.is_none()
+            && self.continuation.is_none()
     }
 }
 
@@ -763,6 +776,7 @@ impl Reply {
             omissions: _,
             inductive: _,
             hidden: _,
+            continuation: _,
         } = &self.attested;
         let mut there = vec![
             (Part::Imports, imports.is_some()),
@@ -1943,6 +1957,7 @@ fn selected(
         anyhow::ensure!(reply.attested.omissions.is_none(), "omission drift");
         anyhow::ensure!(reply.attested.inductive.is_none(), "inductive scope drift");
         anyhow::ensure!(reply.attested.hidden.is_none(), "hidden scope drift");
+        anyhow::ensure!(reply.attested.continuation.is_none(), "continuation drift");
         reply.attests()?;
         return Ok((reply, None));
     }
@@ -2082,6 +2097,10 @@ fn selected(
             h.words.len() == read.properties().len() && h.words.iter().all(|w| *w == Word::Holds)
         });
     }
+    if let Some(clauses) = &reply.attested.continuation {
+        let Some(receipt) = &mut reply.attested.receipt else { anyhow::bail!("no receipt") };
+        receipt.continuation = Some(bind_continuation(input, &graph, model, receipt, clauses)?);
+    }
     let trace = if let Answer::Unsafe(trace) = answer { Some(trace) } else { None };
     Ok((reply, trace))
 }
@@ -2108,6 +2127,41 @@ fn progress_agrees(reply: &Reply, model: &Model) -> anyhow::Result<()> {
         "progress obligation drift"
     );
     Ok(())
+}
+
+/// A saved claim can be checked without running the binary again. Bind the ordered
+/// instances to the request and the bytes of every file in the graph sent to Lean.
+/// An import re-read after replay must still give the exact parser tree in that graph.
+fn bind_continuation(
+    input: Entry<'_>,
+    graph: &serde_json::Value,
+    model: &str,
+    receipt: &Receipt,
+    clauses: &[Clause],
+) -> anyhow::Result<ContinuationBinding> {
+    let Some(files) = graph["files"].as_array() else { anyhow::bail!("missing graph") };
+    let mut sources = Vec::new();
+    for file in files {
+        let Some(path) = file["path"].as_str() else { anyhow::bail!("missing path") };
+        let imported;
+        let source = if path == input.path {
+            input.source
+        } else {
+            imported = input.files.read(path).map_err(anyhow::Error::msg)?;
+            let ast =
+                spock_syntax::parse(&imported).map_err(|e| anyhow::anyhow!("{}", e.message))?;
+            anyhow::ensure!(json!(ast) == file["ast"], "import drift");
+            &imported
+        };
+        sources.push((path, format!("{:x}", Sha256::digest(source.as_bytes()))));
+    }
+    // Compact UTF-8 JSON, sorted object keys, as in cli/corpus.py.
+    let mut evidence = json!([receipt.request, receipt.statement, model, sources, clauses]);
+    evidence.sort_all_objects();
+    Ok(ContinuationBinding {
+        files: sources.into_iter().map(|(path, _)| path.to_owned()).collect(),
+        digest: format!("{:x}", Sha256::digest(serde_json::to_vec(&evidence)?)),
+    })
 }
 
 /// Whether a conclusion says why each test expectation that it drops unjudged is no part of the check, and says it of
@@ -2138,6 +2192,31 @@ fn explained(result: &Disposition, omissions: Option<&[Omission]>, expect: &Expe
             None => true,
         },
     }
+}
+
+/// Lean checks binder values, action definedness and a common fair continuation.
+/// Compare the ordered nonempty groups of instances with the engine's declarations.
+fn standalone(clauses: &[Clause], model: &Model) -> bool {
+    let Some(first) = clauses.first() else { return false };
+    let m = &model.program.model;
+    let mut groups = clauses.chunk_by(|a, b| a.index == b.index);
+    m.properties.is_empty()
+        && m.refinements.iter().all(|r| r.fairness.is_empty())
+        && m.symmetry.is_empty()
+        && !model.constrained()
+        && m.fairness.iter().enumerate().all(|(index, f)| {
+            groups.next().is_some_and(|group| {
+                (!f.binders.is_empty() || group.len() == 1)
+                    && group.iter().all(|c| {
+                        c.position == first.position
+                            && c.index == index
+                            && c.strong == f.strong
+                            && c.names.len() == f.binders.len()
+                            && c.values.len() == f.binders.len()
+                    })
+            })
+        })
+        && groups.next().is_none()
 }
 
 /// Whether a conclusion accounts for the settings that no older check here looks at. Each that the engine reads is
@@ -2183,14 +2262,34 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
         || claimed.confined.is_some()
         || claimed.fair.is_some()
         || claimed.behavior.is_some();
-    anyhow::ensure!(
-        m.fairness.is_empty()
-            || left("fairness")
-            || judged
-            || attested.ranking.is_some()
-            || attested.progress.is_some(),
-        "fairness scope drift"
-    );
+    if let Some(clauses) = &attested.continuation {
+        let finite = matches!(
+            result,
+            Disposition::VerifiedFull { engine: Engine::Finite, .. }
+                | Disposition::VerifiedProjected { engine: Engine::Finite, .. }
+        );
+        anyhow::ensure!(
+            finite
+                && !judged
+                && !left("fairness")
+                && attested.inductive.is_none()
+                && attested.hidden.is_none()
+                && attested.imports.is_none()
+                && attested.ranking.is_none()
+                && attested.progress.is_none()
+                && standalone(clauses, model),
+            "continuation drift"
+        );
+    } else {
+        anyhow::ensure!(
+            m.fairness.is_empty()
+                || left("fairness")
+                || judged
+                || attested.ranking.is_some()
+                || attested.progress.is_some(),
+            "fairness scope drift"
+        );
+    }
     match &attested.symmetry {
         None => anyhow::ensure!(m.symmetry.is_empty() || left("symmetry"), "symmetry scope drift"),
         Some(symmetry) => {
@@ -5314,6 +5413,7 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
                     request: "sent".into(),
                     statement: Statement::Progress.claim().into(),
                     invariants: Some(Invariants::Declared),
+                    continuation: None,
                 }),
                 progress: Some(Progress {
                     request: "sent".into(),
@@ -5403,6 +5503,59 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             assert!(complete(&proof.result, &proof.attested, &stock).is_err());
         }
         assert_eq!(incomplete(&bare, &stock).as_deref(), Some("inductive scope drift"));
+    }
+
+    #[test]
+    fn standalone_binding_uses_the_imports_of_the_checked_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("entry.spock");
+        let import = tmp.path().join("other.spock");
+        let source = "use other; model both {}";
+        std::fs::write(&path, source).unwrap();
+        std::fs::write(&import, "type Index = 0..=1;").unwrap();
+        let path = path.to_str().unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let input = Entry { path, source, root: &root, files: &Disk };
+        let checked = graph(input, "both").unwrap();
+        let mut receipt = Receipt {
+            request: "sent".into(),
+            statement: "SourceStatementV11.Claim".into(),
+            invariants: None,
+            continuation: None,
+        };
+        let clauses =
+            [Clause { position: 2, index: 0, strong: false, names: vec![], values: vec![] }];
+        let bound = bind_continuation(input, &checked, "both", &receipt, &clauses).unwrap();
+        assert_eq!(bound.files, [path, import.to_str().unwrap()]);
+        std::fs::write(&import, "type Index = 0..=2;").unwrap();
+        assert!(bind_continuation(input, &checked, "both", &receipt, &clauses).is_err());
+        // The driver supplies this field. A reply cannot inject its own binding.
+        receipt.continuation = Some(bound);
+        assert!(serde_json::from_value::<Receipt>(json!(receipt)).is_err());
+    }
+
+    #[test]
+    fn standalone_fairness_requires_each_declared_clause_in_order() {
+        let model = at("formal/experimental/f0/frontend/cli/continuation", "both");
+        let bare = attested("verified-full", &[], "SourceStatementV11.Claim");
+        assert_eq!(incomplete(&bare, &model).as_deref(), Some("fairness scope drift"));
+        let mut proof = reply(&bare);
+        let clause =
+            |index, strong| Clause { position: 2, index, strong, names: vec![], values: vec![] };
+        let first = clause(0, false);
+        let last = clause(1, true);
+        proof.attested.continuation = Some(vec![first.clone(), last.clone()]);
+        complete(&proof.result, &proof.attested, &model).unwrap();
+        for changed in [
+            vec![],
+            vec![first.clone()],
+            vec![last.clone(), first.clone()],
+            vec![first.clone(), clause(1, false)],
+            vec![first.clone(), first, last],
+        ] {
+            proof.attested.continuation = Some(changed);
+            assert!(complete(&proof.result, &proof.attested, &model).is_err());
+        }
     }
 
     #[test]

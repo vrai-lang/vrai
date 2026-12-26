@@ -225,17 +225,63 @@ theorem marks_sound {c : Cube} {ρ t vs s} (sat : c.Sat ρ) (h : c.marks t vs = 
     rename_i e
     rw [known_sound sat e]; rfl
 
+/-- Only unary constructors with the same tag contribute possible payloads. -/
+def payloadOf (tag : Nat) : V → Option V
+  | .con t [v] => if Nat.beq tag t then some v else none
+  | _ => none
+
+/-- The two bounds that suffice for membership in a listed integer interval.
+Peel unary constructors on both sides. Check the whole list after projection:
+matching endpoints alone would accept a missing payload. -/
+def Cube.slotBounds (c : Cube) (s : Sv) (vs : List V) : Option (Atom × Atom) :=
+  match s with
+  | .con t [x] => c.slotBounds x (vs.filterMap (payloadOf t))
+  | _ => match s.form c, vs with
+    | some a, .int lo :: rest =>
+      if (V.list vs).same (.list ((intsFrom lo (rest.length + 1)).map V.int)) then
+        some ((Atom.const lo).sub a, a.sub (.const (lo + rest.length)))
+      else none
+    | _, _ => none
+
+theorem slotBounds_sound {c : Cube} {ρ} (sat : c.Sat ρ) : ∀ {s vs low high},
+    c.slotBounds s vs = some (low, high) → c.entails low = true → c.entails high = true → s.inst ρ ∈ vs
+  | s, vs, low, high, h, l, u => by
+    unfold Cube.slotBounds at h
+    split at h
+    · rename_i t x
+      have m := slotBounds_sound (s := x) sat h l u
+      obtain ⟨v, hv, e⟩ := List.mem_filterMap.mp m
+      unfold payloadOf at e
+      split at e <;> try contradiction
+      rename_i tag w
+      split at e <;> try contradiction
+      rename_i same
+      cases Nat.eq_of_beq_eq_true same
+      cases e
+      exact hv
+    · split at h <;> try contradiction
+      rename_i a lo rest ha
+      split at h <;> try contradiction
+      rename_i span
+      cases h
+      have hl := entails_sound sat l
+      have hu := entails_sound sat u
+      simp only [Atom.Holds, sub_eval, const_eval] at hl hu
+      have eq := V.list.inj (same_iff.mp span)
+      rw [eq, ← range_ints, form_sound sat ha]
+      refine List.mem_map.mpr ⟨(a.eval ρ - lo).toNat, List.mem_range.mpr (by omega), ?_⟩
+      simp only [V.int.injEq, Int.ofNat_eq_natCast]
+      omega
+
 /-- Every value that the term can have is in the domain. A mark must say what the term for its cell says. -/
 def Cube.inDom (c : Cube) (σ : List Sv) (d : Dom) (s : Sv) : Bool :=
   match d with
   | .any => true
   | .int => (s.form c).isSome
-  | .fin vs => match s.head c with
-    | .cell i => match nth c.doms i with
-      | some (.fin ws) => ws.all fun w => mem w vs
-      | _ => false
-    | s => match s.known c with
-      | some v => mem v vs
+  | .fin vs => match s.range c with
+    | some ws => ws.all fun w => mem w vs
+    | none => match c.slotBounds s vs with
+      | some (low, high) => c.entails low && c.entails high
       | none => false
   | .mark i vs => match nth σ i with
     | some t => match c.marks t vs with
@@ -250,19 +296,13 @@ theorem inDom_sound {c : Cube} {ρ σ d s} (sat : c.Sat ρ) (h : c.inDom σ d s 
   · trivial
   · obtain ⟨a, e⟩ := Option.isSome_iff_exists.mp h
     exact ⟨_, form_sound sat e⟩
-  · rw [← head_inst sat]
-    split at h
-    · rename_i i e
-      split at h
-      · rename_i ws k
-        rw [e]
-        exact mem_iff.mp (List.all_eq_true.mp h _ (sat.1 i _ k))
-      · cases h
-    · split at h
-      · rename_i e
-        rw [known_sound sat e]
-        exact mem_iff.mp h
-      · cases h
+  · split at h
+    · rename_i ws e
+      exact mem_iff.mp (List.all_eq_true.mp h _ (range_sound sat e))
+    · split at h <;> try contradiction
+      rename_i low high e
+      simp only [Bool.and_eq_true] at h
+      exact slotBounds_sound sat e h.1 h.2
   · split at h <;> try contradiction
     rename_i t e
     split at h <;> try contradiction
