@@ -408,7 +408,7 @@ elab "family_symbolic " p:ident path:str model:str T:str : command => liftTermEl
     Control.prove ns new.program
   else
     let layout ← layoutOf new T
-    if layout.hasFixedMap then
+    if layout.hasFixedCollection then
       Control.prove ns new.program (some layout)
     else
       proveClauses ns m T (← taskOf g m T n new layout)

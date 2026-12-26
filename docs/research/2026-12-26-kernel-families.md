@@ -181,3 +181,28 @@ exit 15 to exit 0. The cutoff method is unchanged.
 | `wait_for_deadlock` | `Tx` | 2 | The integer-keyed holder map is followed by a waiting map keyed by the varying type. The two representations cannot yet be combined. |
 | `flash_with_mutex` | `Data` | 2 | A set in the directory needs a representation. |
 | `key_value_store` | `TxId` or `Val` | 4 | A set of transactions needs a representation. |
+
+## Sets over a fixed element type
+
+Four of the six requests that reached a set field have a fixed element
+domain. Symbolic preservation now takes its powerset from the reader,
+subject to the existing binder budget. It checks the element type through
+nested declarations first. The concrete list used to mark the varying
+type cannot serve as a fixed universe. Set membership and map key presence
+vary independently across cases.
+
+I reran all six on Linux. All request digests matched the survey. Four
+passed the set obstacle and none gained a complete proof. All exited 15
+with no checked duties.
+
+| Source | Varying type | Requests | Result |
+| --- | --- | ---: | --- |
+| `key_value_store` | `Val` | 2 | The cases now include every subset of transactions. The method could not establish `tx_lifecycle` for arbitrary control cases. |
+| `flash_with_mutex` | `Data` | 2 | Both directory sets range over fixed nodes. Constructing the combined cases reached Lean's 200,000 heartbeat limit. |
+| `key_value_store` | `TxId` | 2 | The set of open transactions varies with the requested domain. |
+
+The independent [queue control](../../formal/experimental/f0/frontend/cli/fixed_set_map.spock)
+in `prove-scopes` combines four pending sets with four map key patterns.
+It proves fault and deadlock freedom for every positive payload count.
+With clearing removed, Spock reaches a full queue after two sends and
+the family method refuses the deadlock obligation.
