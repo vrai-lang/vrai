@@ -15,6 +15,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthesis"))
 from bounds import families, names  # noqa: E402
+from guards import midpoints  # noqa: E402
 from language import BOOL, DATA, INT, NAT, RANGE, SEQ, SET, TRUE, Seen  # noqa: E402
 from syntax import Node, Written  # noqa: E402
 
@@ -272,4 +273,55 @@ def phases(w: Written, states: list[Any], most_terms: int, most: int) -> list[tu
     return []
 
 
-__all__ = ["Seen", "Term", "hull", "laws", "number", "phases", "terms"]
+def windows(w: Written, graph: Node, states: list[Any], starts: int, room: int) -> list[tuple[str, Node]]:
+    """Bound a midpoint interval that initially spans a sequence. Try non-emptiness and ordering when observed."""
+    s = w.syntax
+    fields = {o.path[0][1]: i for i, o in enumerate(w.observations) if len(o.path) == 1 and o.path[0][0] == "field"
+              and o.type[0] in (INT, NAT, RANGE)}
+    for x, y in dict.fromkeys(midpoints(graph, w.owner)):
+        if x not in fields or y not in fields:
+            continue
+        lo, hi = fields[x], fields[y]
+        looks = [w.look(v) for v in states]
+        base = looks[0][lo]
+        if base not in (0, 1) or any(v[lo] != base for v in looks[:starts]):
+            continue
+        for j, o in enumerate(getattr(w, "sized", [])):
+            if o.type[0] != SEQ or o.type[1][0] != INT or any(k == "at" for k, _, _ in o.path):
+                continue
+            rows = [(w.at(v, o)[1:], r) for v, r in zip(states, looks, strict=True)]
+            if any(r[hi] != len(q) + base - 1 for q, r in rows[:starts]):
+                continue
+            if any(not (base <= r[lo] <= r[hi] + 1 <= len(q) + base and len(q) <= room) for q, r in rows):
+                continue
+
+            def scalar(i: int) -> Node:
+                return w.seen(w.observations[i], {})
+
+            def length(d: int) -> Node:
+                size = s.size(w.seen(o, {}))
+                return s.two("Add", size, s.integer(d)) if d else size
+
+            def at(index: Node) -> Node:
+                return s.index(w.seen(o, {}), s.two("Sub", index, s.integer(base)) if base else index)
+
+            def each(body: Node, start: int) -> Node:
+                in_range = s.two("Lt", s.name("i"), length(base))
+                return s.all([s.binder("i", {"In": s.range(start, room + base - 1)})], s.two("Implies", in_range, body))
+
+            # Give both the relative and the static bounds. The evaluator needs the latter when a
+            # quantifier or sequence index uses a symbolic integer before the length is known.
+            rules = [s.two("Ge", scalar(lo), s.integer(base)), s.two("Le", scalar(lo), length(base)),
+                     s.two("Ge", scalar(hi), s.integer(base - 1)), s.two("Le", scalar(hi), length(base - 1)),
+                     s.two("Le", scalar(lo), s.integer(room + base)), s.two("Le", scalar(hi), s.integer(room + base - 1)),
+                     s.two("Le", scalar(lo), s.two("Add", scalar(hi), s.integer(1)))]
+            if all(q for q, _ in rows):
+                rules.append(s.two("Gt", length(0), s.integer(0)))
+            if all(list(q) == sorted(q) for q, _ in rows):
+                rules.append(each(s.two("Le", at(s.two("Sub", s.name("i"), s.integer(1))), at(s.name("i"))), base + 1))
+
+            return [(f"window {j} {lo} {hi} {i}", e) for i, e in enumerate(rules)]
+    return []
+
+
+__all__ = ["Seen", "Term", "hull", "laws", "number", "phases", "terms", "windows"]

@@ -42,7 +42,7 @@ ROWS = {
                                "and a symmetry."),
     "BranchStatementV11.Claim": ("branch", "p1_branch.json", ["whole", "slots"], ["v11_branch/controls.py"],
                                  "Every result is finite, and so is one that a property fails: it lists the states of the "
-                                 "model. Only without a fairness, a constraint and a symmetry. No bound, no "
+                                 "model. Only without a fairness, a constraint and a symmetry. No "
                                  "`possibly_fair` and no probability."),
     "ConfinedStatementV11.Claim": ("confined", "p1_confined.json", ["whole", "slotsC", "exit", "round"],
                                    ["v11_confined/controls.py"],
