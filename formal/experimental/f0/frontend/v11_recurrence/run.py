@@ -1,4 +1,6 @@
-"""Experimental recurrence replay. No CLI result or ledger entry is produced."""
+"""Experimental constrained temporal replay. No CLI result or ledger entry is produced."""
+from collections.abc import Callable
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import shutil
@@ -17,6 +19,15 @@ OPTIONS = """set_option Elab.async false
 set_option maxRecDepth 65536
 open F0.V11 F0.V11.Recurrence
 """
+
+
+@dataclass(frozen=True)
+class Experiment:
+    sources: dict[str, Path]
+    proposer: str
+    render: Callable[[str, list[str], int], dict[str, str]]
+    controls: Path | None = None
+    together: bool = False
 
 
 def modules(model: str, key: str, count: int, response: bool) -> dict[str, str]:
@@ -72,7 +83,15 @@ import V11Audit
     return result
 
 
-def run(lean: Path, lib: Path, job: Path, model: str, response: bool) -> str:
+RECURRENCE = Experiment(
+    {m: HERE for m in MODULES}, "proposeRecurrence",
+    lambda model, keys, n: modules(model, keys[0], n, False), HERE / "V11RecurrenceControls.lean")
+RESPONSES = Experiment(
+    RECURRENCE.sources | {m: RESPONSE for m in RESPONSE_MODULES}, "proposeResponses",
+    lambda model, keys, n: modules(model, keys[0], n, True), RESPONSE / "V11ResponseControls.lean")
+
+
+def run(lean: Path, lib: Path, job: Path, model: str, experiment: Experiment) -> str:
     spent = 0.0
 
     def compile_one(module: str, source: str) -> str:
@@ -89,33 +108,31 @@ def run(lean: Path, lib: Path, job: Path, model: str, response: bool) -> str:
         return log.read_text()
 
     name = json.dumps(model, ensure_ascii=False)
-    space = "Response" if response else "Recurrence"
-    proposer = "proposeResponses" if response else "proposeRecurrence"
-    log = compile_one("Propose", f"""import V11{space}Search
-#eval F0.V11.Search.{proposer} "graph.json" {name}
+    imports = "\n".join(f"import {module}" for module in experiment.sources)
+    log = compile_one("Propose", f"""{imports}
+#eval F0.V11.Search.{experiment.proposer} "graph.json" {name}
 """)
     print(log.strip(), flush=True)
     keys = [s.split()[1] for s in log.splitlines() if s.startswith("candidate ")]
     if not keys:
         return log.strip().splitlines()[-1]
     count = len(json.loads((job / "cert.json").read_bytes())["states"])
-    for key in keys:
-        for module, source in modules(model, key, count, response).items():
+    batches = [keys] if experiment.together else [[k] for k in keys]
+    for batch in batches:
+        for module, source in experiment.render(model, batch, count).items():
             output = compile_one(module, source)
         print(output.strip(), flush=True)
-        print(f"kernel checked {model} {key}, {count} states, {spent:.2f} CPU seconds", flush=True)
+        print(f"kernel checked {model} {', '.join(batch)}, {count} states, {spent:.2f} CPU seconds", flush=True)
     return "checked"
 
 
 def replay(build: str, lean_path: str, dump: str, entry: str, models: tuple[str, ...],
-           controls: bool = False, response: bool = False) -> dict[str, str]:
+           controls: bool = False, experiment: Experiment = RECURRENCE) -> dict[str, str]:
     lean = Path(lean_path).resolve()
     lib = Path(build).resolve() / "lib"
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        sources = {module: HERE for module in MODULES}
-        if response:
-            sources.update({module: RESPONSE for module in RESPONSE_MODULES})
+        sources = experiment.sources
         for module, folder in sources.items():
             shutil.copyfile(folder / (module + ".lean"), base / (module + ".lean"))
             try:
@@ -124,10 +141,10 @@ def replay(build: str, lean_path: str, dump: str, entry: str, models: tuple[str,
                 print((base / (module + ".log")).read_text()[:4096])
                 raise
         graph = subprocess.check_output([dump, entry])
-        if controls:
+        if controls and experiment.controls:
             (base / "graph.json").write_bytes(graph)
-            test = "V11ResponseControls" if response else "V11RecurrenceControls"
-            shutil.copyfile((RESPONSE if response else HERE) / (test + ".lean"), base / (test + ".lean"))
+            test = experiment.controls.stem
+            shutil.copyfile(experiment.controls, base / experiment.controls.name)
             try:
                 check.compile_module(lean, lib, base, test)
             except check.Refusal:
@@ -143,7 +160,7 @@ def replay(build: str, lean_path: str, dump: str, entry: str, models: tuple[str,
                 shutil.copyfile(base / (module + ".olean"), job / (module + ".olean"))
             (job / "graph.json").write_bytes(graph)
             try:
-                results[model] = run(lean, lib, job, model, response)
+                results[model] = run(lean, lib, job, model, experiment)
             except (check.Refusal, subprocess.TimeoutExpired, MemoryError) as error:
                 print(f"open {model}: {error}", flush=True)
                 failures.append(model)
@@ -155,4 +172,4 @@ def replay(build: str, lean_path: str, dump: str, entry: str, models: tuple[str,
 if __name__ == "__main__":
     response = sys.argv[1] == "--response"
     build, lean, dump, entry, *models = sys.argv[2 if response else 1:]
-    replay(build, lean, dump, entry, tuple(models), response=response)
+    replay(build, lean, dump, entry, tuple(models), experiment=RESPONSES if response else RECURRENCE)

@@ -201,6 +201,10 @@ shortcut labels and research notes. The material findings follow.
   checks emptiness on all moves that keep it pending, including stutters.
   It shares the constrained fair extension check. This draft statement is
   also outside the driver and the ledger.
+* [Experimental local progress](../formal/experimental/f0/frontend/v11_local_progress)
+  proves the existing `SafeQ` statement for persistence and replies forced by
+  the first change. It checks every judged duty on the same safety table.
+  The certificate is outside the driver and uncounted pending approval.
 
 ## PROPOSED hosted replay budgets
 
