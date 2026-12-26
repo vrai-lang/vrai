@@ -1,6 +1,7 @@
 """Contracts outside the proof planners, including the record job allowlist."""
 from hashlib import sha256
 import os
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -63,6 +64,20 @@ class F0Workflows(unittest.TestCase):
                         condition += " && steps.plan.outputs.compared != '[]'"
                     self.assertEqual(step["if"], condition)
 
+    def test_record_inputs_are_independent_of_feedback(self):
+        jobs = self.proofs["jobs"]
+        record = jobs["record"]
+        self.assertEqual(record["strategy"]["matrix"], {"include": "${{ fromJSON(needs.build.outputs.records) }}"})
+        self.assertEqual(jobs["build"]["outputs"]["records"], "${{ steps.plan.outputs.records }}")
+        self.assertEqual(set(self.proofs["env"]), {"RUN"})
+        self.assertEqual(self.proofs["env"]["RUN"], "${{ github.event_name == 'schedule' && 'all suites' || inputs.run }}")
+        for section in [record, *record["steps"]]:
+            for key in ("runs-on", "env", "uses", "with"):
+                for expression in re.findall(r"\$\{\{(.*?)\}\}", str(section.get(key))):
+                    self.assertIn(expression.strip(), {"matrix.requests", "matrix.id", "runner.temp"})
+        tests, = [step for step in jobs["build"]["steps"] if "just hosted-test" in step.get("run", "")]
+        self.assertEqual(tests.get("if"), "steps.plan.outputs.records == '[]'")
+
     def test_dispatch_matches_full_case_sensitive_work_and_only_older_attempt_one(self):
         script = self.proofs["jobs"]["request"]["steps"][0]["run"]
 
@@ -111,6 +126,7 @@ class F0Workflows(unittest.TestCase):
         for files, expected in [(unused, False), (unused * 100, True),
                                 ([dict(filename="README.md", previous_filename=front + "v11_rank/rank.py")], True),
                                 ([dict(filename=front + "review_v11/README.md")], True),
+                                ([dict(filename=front + "v11_sym/suites/999-extra.json")], True),
                                 ([dict(filename="spock/crates/spock_engine/src/lib.rs")], True),
                                 ([dict(filename="spock/crates/spock_types/Cargo.toml")], True)]:
             with patch("f0_runs.api", side_effect=[runs, dict(status="ahead", files=files)]):

@@ -1,0 +1,6 @@
+{
+  "script": "v11_sym/mutants.py",
+  "writer": true,
+  "schedule": "suites",
+  "models": "batch"
+}

@@ -1,0 +1,5 @@
+{
+  "script": "v11_sym/diagnose.py",
+  "writer": true,
+  "schedule": "suites"
+}

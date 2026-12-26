@@ -1,0 +1,5 @@
+{
+  "script": "v11_sym/cost/bench.py",
+  "writer": true,
+  "schedule": "manual"
+}

@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -28,47 +29,10 @@ HERE = Path(__file__).resolve().parent
 prove = runpy.run_path(str(HERE / "prove.py"))
 Model, OverMemory, named, table = prove["Model"], prove["OverMemory"], prove["named"], prove["v11"]["table"]
 
-# The control suites: the script of each recipe of the justfile, and whether it takes the writer.
-SUITES = {"toy": False, "controls": False, "weak": True, "diagnose": True, "edges": True, "general": True,
-          "constraints": True, "refines": True, "mutants": True, "progress": True, "progress_controls": True,
-          "progress_check": True, "progress_check_controls": True, "progress_auto": True,
-          "progress_auto_controls": True, "progress_proposed": True,
-          "past": False, "past_controls": False, "branch": False, "branch_controls": False,
-          "confined": False, "confined_controls": False, "number": False, "limits": False, "family": False,
-          "auto": True, "origin": False,
-          "generic": False, "assume": False, "handle": False, "imports": False, "library": False, "compose": False}
-# The suites that also run for some models, as suite:file::model.
-MODELS = ("mutants", "general")
-# The scripts that do not have the name of their suite: the proofs under fairness, those about the past and deadlines, those of
-# branching time, those within constraints, the controls of each, the proofs for every size of a type, the old limits of the reader
-# put back in turn, the two measurements of the automatic ranks, which pass if they ran, the proposer, and the controls of the
-# record of where its proofs come from.
-SCRIPTS = {"progress": HERE.parent / "v11_progress/run.py",
-           "progress_controls": HERE.parent / "v11_progress/controls.py",
-           "progress_check": HERE.parent / "v11_progress/check.py",
-           "progress_check_controls": HERE.parent / "v11_progress/check_controls.py",
-           "progress_auto": HERE.parent / "v11_progress/auto/propose.py",
-           "progress_auto_controls": HERE.parent / "v11_progress/auto/controls.py",
-           "progress_proposed": HERE.parent / "v11_progress/auto/proposed.py",
-           "past": HERE.parent / "v11_past/run.py", "past_controls": HERE.parent / "v11_past/controls.py",
-           "branch": HERE.parent / "v11_branch/run.py", "branch_controls": HERE.parent / "v11_branch/controls.py",
-           "confined": HERE.parent / "v11_confined/run.py", "confined_controls": HERE.parent / "v11_confined/controls.py",
-           "number": HERE.parent / "v11_number/number.py", "limits": HERE.parent / "v11/controls/limits/mutate.py",
-           "family": HERE.parent / "v11_family/run.py",
-           "auto": HERE / "auto/suite.py", "origin": HERE / "origin/controls.py"}
-# Measurements that run only if a person asks for them by name, so `suites` leaves them out.
-MEASURES = {"cost": HERE / "cost/bench.py"}
-# The controls of the reader that compare Lean with the Rust engine (frontend/v11/controls): the directory whose `just build`
-# makes the modules of each, and the engines that it takes, as f0-build names them.
+SUITE_DIR = HERE / "suites"
 CONTROLS = HERE.parent / "v11/controls"
-COMPARED = {"generic": ("generic", ("upstream",)), "assume": ("assume", ("upstream",)),
-            "handle": ("handle", ("upstream",)), "imports": ("imports", ("upstream", "narrow")),
-            "library": ("generic", ("upstream",)), "compose": ("compose", ("upstream",))}
-SCRIPTS.update({name: CONTROLS / name / "run.py" for name in COMPARED})
-SUITES.update(dict.fromkeys(MEASURES, True))
-SCRIPTS.update(MEASURES)
 ROOT = HERE.parents[4]
-REQUEST = re.compile(r"[\w./-]+\.spock::\w+")  # what `auto:` takes: a source from the root of the repository, and a model
+REQUEST = re.compile(r"[\w./-]+\.spock::\w+")  # a source from the root of the repository, and a model
 # The modules of a proof that join the pieces. Every other module is a piece.
 JOINS = ("Data", "Loaded", "Begun", "Proof", "ProofAudit")
 SPLIT_AT = 400  # CPU seconds of kernel work in the ledger for each job of a heavy target
@@ -91,41 +55,114 @@ def ledger() -> dict[str, dict[str, str]]:
     return {named(r): r for r in table(HERE / "results.tsv")}
 
 
+@dataclass(frozen=True)
+class Suite:
+    script: Path
+    writer: bool
+    schedule: str
+    models: str = ""
+    strace: bool = False
+    build: str = ""
+    engines: tuple[str, ...] = ()
+
+
+def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate field")
+    return fields
+
+
+def read_suite(path: Path) -> Suite:
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("expected a regular file")
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    if not isinstance(data, dict) or not {"script", "writer", "schedule"} <= data.keys():
+        raise ValueError("expected script, writer and schedule")
+    script = data.pop("script")
+    if not isinstance(script, str) or not re.fullmatch(r"(?:[a-zA-Z0-9_]+/)*[a-zA-Z0-9_]+[.]py", script):
+        raise ValueError("expected a Python script relative to frontend/")
+    file = HERE.parent / script
+    if not file.resolve().is_relative_to(HERE.parent) or not file.is_file():
+        raise ValueError(f"missing or invalid script {script}")
+    if "engines" in data or "build" in data:
+        build = data.get("build")
+        if (not isinstance(build, str) or not re.fullmatch(r"[a-z0-9_]+", build)
+                or not (CONTROLS / build / "justfile").is_file()):
+            raise ValueError("expected a build directory under v11/controls")
+        if data.get("engines") not in (["upstream"], ["upstream", "narrow"]):
+            raise ValueError("expected upstream and optionally narrow")
+        data["engines"] = tuple(data["engines"])
+    suite = Suite(script=file, **data)
+    if not isinstance(suite.writer, bool) or not isinstance(suite.strace, bool):
+        raise ValueError("writer and strace must be booleans")
+    if suite.schedule not in ("suites", "manual") or suite.models not in ("", "batch", "separate", "source"):
+        raise ValueError("invalid schedule or model selection")
+    return suite
+
+
+def feedback_suites() -> dict[str, Suite]:
+    """Use every entry, in filename order. A bad registration must fail even a partial feedback plan."""
+    suites = {}
+    path = SUITE_DIR
+    try:
+        for path in sorted(SUITE_DIR.iterdir()):
+            match = re.fullmatch(r"[0-9]{3}-([a-z][a-z0-9_]*)[.]json", path.name)
+            if not match:
+                raise ValueError("expected NNN-name.json")
+            name = match[1]
+            if name.startswith("record") or name in ("all", "suites", "baseline", "cli"):
+                raise ValueError("reserved suite name")
+            if name in suites:
+                raise ValueError("duplicate suite name")
+            suites[name] = read_suite(path)
+    except (OSError, TypeError, ValueError) as error:
+        raise SystemExit(f"{path}: {error}") from error
+    if not any(s.schedule == "suites" for s in suites.values()):
+        raise SystemExit(f"{SUITE_DIR}: no scheduled suites")
+    return suites
+
+
 def plan(run: str) -> dict[str, list[Any]]:
-    """The jobs for the items of RUN: `all`, `suites`, file::model, a suite, mutants:file::model and the like, or
-    auto:PATH.spock::model, which has the automatic proposer take a request of any source. Or only items
-    record:PATH.spock::model, which do the same from a clean build and record where the proof comes from."""
+    """Plan feedback jobs or an isolated run of record:PATH.spock::model requests."""
+    items = run.replace(",", " ").split()
+    if not items:
+        raise SystemExit("nothing to run")
+    # The summary calls this same planner. Neither path may consult feedback registrations for a record.
+    if any(item == "record" or item.startswith("record:") for item in items):
+        if not all(item.startswith("record:") for item in items):
+            raise SystemExit("a run of record: takes nothing else")
+        recorded = list(dict.fromkeys(items))
+        for item in recorded:
+            if not asked(item.removeprefix("record:")):
+                raise SystemExit(f"invalid request {item!r}")
+        records = [dict(id=f"record-{i // RECORDS}", requests=" ".join(recorded[i:i + RECORDS]))
+                   for i in range(0, len(recorded), RECORDS)]
+        return dict(proofs=[], split=[], pieces=[], records=records, compared=[])
+
+    available = feedback_suites()
     listed = [named(r) for r in table(HERE / "targets.tsv")]
     unproved = [named(r) for r in table(HERE / "open.tsv")]
     targets: list[str] = []
     suites: list[str] = []
-    chosen: dict[str, list[str]] = {suite: [] for suite in MODELS}
-    requests: list[str] = []
-    recorded: list[str] = []
-    for item in run.replace(",", " ").split():
+    chosen: dict[str, list[str]] = {name: [] for name in available}
+    for item in items:
+        name, _, model = item.partition(":")
         if item == "all":
             targets += listed
         elif item == "suites":
-            suites += (s for s in SUITES if s not in MEASURES)
+            suites += (name for name, spec in available.items() if spec.schedule == "suites")
         elif item in listed or item in unproved:
             targets.append(item)
-        elif item in SUITES:
+        elif item in available:
             suites.append(item)
-        elif item.partition(":")[0] in MODELS and item.partition(":")[2] in listed:
-            chosen[item.partition(":")[0]].append(item.partition(":")[2])
-        elif item.startswith("auto:") and asked(item.removeprefix("auto:")):
-            requests.append(item.removeprefix("auto:"))
-        elif item.startswith("record:") and asked(item.removeprefix("record:")):
-            recorded.append(item)
+        elif name in available and available[name].models in ("batch", "separate") and model in listed:
+            chosen[name].append(model)
+        elif name in available and available[name].models == "source" and asked(model):
+            chosen[name].append(model)
         else:
-            raise SystemExit(f"unknown item {item!r}: use all, suites, a suite ({', '.join(SUITES)}), "
-                             "mutants:file::model, general:file::model, auto:PATH.spock::model, record:PATH.spock::model, or a "
-                             "file::model of targets.tsv or open.tsv")
-    others = bool(targets or suites or requests or any(chosen.values()))
-    if recorded and others:
-        raise SystemExit("a run of record: takes nothing else")
-    if not (recorded or others):
-        raise SystemExit("nothing to run")
+            raise SystemExit(f"unknown item {item!r}: use all, suites, a suite ({', '.join(available)}), "
+                             "a suite with a model, record:PATH.spock::model, or a file::model of targets.tsv or open.tsv")
     proofs, split, pieces = [], [], []
     known = ledger()
     for name in dict.fromkeys(targets):
@@ -138,22 +175,28 @@ def plan(run: str) -> dict[str, list[Any]]:
             continue
         split.append(dict(name=name, id=ident(name), shards=shards))
         pieces += (dict(name=name, id=ident(name), shard=i, shards=shards) for i in range(shards))
-    # `mutants` alone is every mutant, so it takes the place of the ones asked for by model.
-    for suite in dict.fromkeys(suites):
-        proofs.append(dict(kind="suite", name=suite, id=suite, models=""))
-    if chosen["mutants"] and "mutants" not in suites:
-        proofs.append(dict(kind="suite", name="mutants", id="mutants", models=" ".join(dict.fromkeys(chosen["mutants"]))))
-    # `general` alone runs the controls, and with a model it says what the audit finds. So neither holds the other.
-    for name in dict.fromkeys(chosen["general"]):
-        proofs.append(dict(kind="suite", name="general", id=f"general_{ident(name)}", models=name))
-    for request in dict.fromkeys(requests):
-        proofs.append(dict(kind="suite", name="auto", id=f"auto-{ident(request).replace('/', '_')}", models=request))
-    recorded = list(dict.fromkeys(recorded))
-    records = [dict(id=f"record-{i // RECORDS}", requests=" ".join(recorded[i:i + RECORDS]))
-               for i in range(0, len(recorded), RECORDS)]
-    # The suites that need the engines, which only their jobs download.
-    compared = [j["name"] for j in proofs if j["kind"] == "suite" and j["name"] in COMPARED]
-    return dict(proofs=proofs, split=split, pieces=pieces, records=records, compared=compared)
+    for name in dict.fromkeys(suites):
+        proofs.append(dict(kind="suite", name=name, id=name, models=""))
+    # A whole batch includes its selected models. Separate jobs and source requests are additional work.
+    for mode in ("batch", "separate", "source"):
+        for name, models in chosen.items():
+            if not models or available[name].models != mode:
+                continue
+            if mode == "batch":
+                if name not in suites:
+                    proofs.append(dict(kind="suite", name=name, id=name, models=" ".join(dict.fromkeys(models))))
+                continue
+            for model in dict.fromkeys(models):
+                key = f"{name}-{ident(model).replace('/', '_')}" if mode == "source" else f"{name}_{ident(model)}"
+                proofs.append(dict(kind="suite", name=name, id=key, models=model))
+    # All of these jobs publish f0-result-<id> with overwrite enabled.
+    ids = set()
+    for job in proofs + split:
+        if job["id"] in ids:
+            raise SystemExit(f"duplicate artifact f0-result-{job['id']}")
+        ids.add(job["id"])
+    compared = [j["name"] for j in proofs if j["kind"] == "suite" and available[j["name"]].engines]
+    return dict(proofs=proofs, split=split, pieces=pieces, records=[], compared=compared)
 
 
 def asked(request: str) -> bool:
@@ -370,15 +413,9 @@ def assemble(paths: dict[str, Path], name: str, prepared: Path, shares: list[Pat
     raise SystemExit(record["outcome"] != "safe")
 
 
-def script(name: str) -> Path:
-    return SCRIPTS.get(name, HERE / f"{name}.py")
-
-
-def engines(name: str) -> list[Path]:
+def engines(name: str, spec: Suite) -> list[Path]:
     """The Rust engines of a suite that compares with them. Without one it would pass and compare nothing, so that is refused."""
-    if name not in COMPARED:
-        return []
-    found = [Path(os.environ.get("ENGINES") or "/nonexistent").resolve() / f"spock-{e}" for e in COMPARED[name][1]]
+    found = [Path(os.environ.get("ENGINES") or "/nonexistent").resolve() / f"spock-{e}" for e in spec.engines]
     for path in found:
         if not path.is_file():
             raise SystemExit(f"{name}: no engine {path.name} in ENGINES, so nothing would be compared")
@@ -387,16 +424,21 @@ def engines(name: str) -> list[Path]:
 
 def suite(paths: dict[str, Path], name: str, models: list[str]) -> None:
     """One control suite, with what it cost."""
+    spec = feedback_suites()[name]
+    if spec.strace:
+        subprocess.run(["just", "--justfile", HERE / "origin/justfile", "strace"], check=True)
     started, out = time.monotonic(), paths["out"]
-    takes = [paths[k] for k in ("build", "out", "lean", "dump", "writer") if k != "writer" or SUITES[name]] + engines(name)
+    takes = [paths["build"], out / "work", paths["lean"], paths["dump"]]
+    if spec.writer:
+        takes.append(paths["writer"])
+    takes.extend(engines(name, spec))
     out.mkdir(parents=True)
-    takes[1] = out / "work"
-    if name in COMPARED:
+    if spec.build:
         # The library of the run lacks some modules of these suites. This compiles only those, into this job's copy.
-        subprocess.run(["just", "--justfile", CONTROLS / COMPARED[name][0] / "justfile", "build", paths["build"], paths["lean"]],
+        subprocess.run(["just", "--justfile", CONTROLS / spec.build / "justfile", "build", paths["build"], paths["lean"]],
                        check=True)
     with (out / f"{name}.log").open("wb") as log:
-        run = subprocess.Popen([sys.executable, "-B", script(name), *takes, *models], cwd=HERE,
+        run = subprocess.Popen([sys.executable, "-B", spec.script, *takes, *models], cwd=HERE,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         for line in run.stdout:
             log.write(line)

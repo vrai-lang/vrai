@@ -4,23 +4,13 @@
 #
 # Every four hours check main at its current head if the suites' inputs changed.
 # Run it by hand for the head of a pushed branch:
-#   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages controls"
+#   gh workflow run f0-proofs.yml --ref <branch> -f run="fifo::three_messages suites"
 # `run` may also be `baseline`, alone: the CLI's run of the ledger's 294 identities (f0-baseline.yml). Or `cli`, alone or with
 # items: the CLI's controls of proofs by induction, and frontend/v11_rank (f0-cli.yml).
 # `run` holds `all` (every target of targets.tsv), `suites` (every control suite), file::model names
-# of targets.tsv or open.tsv, suite names, mutants:file::model, general:file::model, or auto:PATH.spock::model. A run of
-# record:PATH.spock::model takes nothing else: it records where each automatic proof comes from (frontend/v11_sym/origin).
+# of targets.tsv or open.tsv, or a feedback request from frontend/v11_sym/suites/ (see frontend/v11_sym/README.md).
+# A run of record:PATH.spock::model takes nothing else: it records where each automatic proof comes from (frontend/v11_sym/origin).
 # `sha` makes the run fail unless that commit is the head.
-# The suites `progress` and `progress_controls` are those of frontend/v11_progress:
-# the eventualities of coffee_can under its fairness, and the changed sources that must be refused. `progress_check` and
-# `progress_check_controls` are the general checker there and its controls, and `progress_auto` measures the ranks that are
-# found from the source alone, with controls in `progress_auto_controls`. `past` and `past_controls` are those of frontend/v11_past: properties of the past and deadlines, and their controls.
-# `branch` and `branch_controls` are those of frontend/v11_branch: the plain properties of branching time, and their controls.
-# `confined` and `confined_controls` are those of frontend/v11_confined: temporal properties of models with constraints.
-# `family` is frontend/v11_family: proofs for every number of elements of a type, with their controls.
-# `number` is that of frontend/v11_number: proofs for every value of a constant, and their controls. `limits` puts each old
-# limit of the reader back (frontend/v11/controls/limits). `generic`, `assume`, `handle`, `imports`, `library` and `compose` are
-# the controls of those names in frontend/v11/controls. They compare what Lean reads with the Rust engine, which the build job makes.
 #
 # One job builds the library, the certificate writer and surface_ast_dump. Then one job proves each
 # target or runs each suite. A target whose kernel work in results.tsv is heavy is cut into jobs
@@ -36,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: "all, suites, file::model, a suite, mutants:file::model, general:file::model, auto:PATH.spock::model (space separated), only record:PATH.spock::model, or baseline"
+        description: "all, suites, file::model, a suite or suite:model (space separated), only record:PATH.spock::model, or baseline"
         type: string
         default: all
       sha:
@@ -109,7 +99,7 @@ jobs:
   baseline:
     needs: [supersede]
     if: >-
-      !cancelled() && !failure() && (inputs.run == 'baseline' || startsWith(inputs.run, 'baseline '))
+      !cancelled() && !failure() && !contains(inputs.run, 'record:') && (inputs.run == 'baseline' || startsWith(inputs.run, 'baseline '))
     permissions:
       contents: read
     uses: ./.github/workflows/f0-baseline.yml
@@ -121,7 +111,7 @@ jobs:
   cli:
     needs: [supersede]
     if: >-
-      !cancelled() && !failure() && (inputs.run == 'cli' || startsWith(inputs.run, 'cli '))
+      !cancelled() && !failure() && !contains(inputs.run, 'record:') && (inputs.run == 'cli' || startsWith(inputs.run, 'cli '))
     permissions:
       contents: read
     uses: ./.github/workflows/f0-cli.yml
@@ -133,7 +123,8 @@ jobs:
     needs: [schedule, supersede]
     if: >-
       !cancelled() && !failure() && needs.schedule.outputs.prove != 'false' &&
-      inputs.run != 'baseline' && !startsWith(inputs.run, 'baseline ') && inputs.run != 'cli' && !startsWith(inputs.run, 'cli ')
+      (contains(inputs.run, 'record:') ||
+       (inputs.run != 'baseline' && !startsWith(inputs.run, 'baseline ') && inputs.run != 'cli' && !startsWith(inputs.run, 'cli ')))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -164,9 +155,13 @@ jobs:
         id: plan
         working-directory: formal/experimental/f0/frontend/v11_sym
         run: |
-          just hosted-test
           just -f origin/justfile test
-          just hosted-plan | tee -a "$GITHUB_OUTPUT"
+          just hosted-plan >> "$GITHUB_OUTPUT"
+      # These tests exercise the feedback registrations. A record run must never read them.
+      - name: test the feedback planner
+        if: steps.plan.outputs.records == '[]'
+        working-directory: formal/experimental/f0/frontend/v11_sym
+        run: just hosted-test
       - uses: ./.github/actions/f0-build
         if: steps.plan.outputs.records == '[]'
         with:
@@ -263,9 +258,6 @@ jobs:
         env:
           NAME: ${{ matrix.name }}
         run: just hosted-target "$BUILD" "$F0/out" "$LEAN" "$DUMP" "$WRITER" "$NAME"
-      - name: strace, for the controls of the origin record
-        if: matrix.kind == 'suite' && matrix.name == 'origin'
-        run: just -f formal/experimental/f0/frontend/v11_sym/origin/justfile strace
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: matrix.kind == 'suite' && contains(fromJSON(needs.build.outputs.compared), matrix.name)
         with:

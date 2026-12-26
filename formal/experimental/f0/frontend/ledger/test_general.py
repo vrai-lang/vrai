@@ -184,6 +184,17 @@ class Holds(Bench):
         return next(a["digest"] for a in played.said[f"actions/runs/{RUN}/artifacts"]["artifacts"]
                     if a["name"] == "f0-result-record-0").removeprefix("sha256:")
 
+    def test_a_feedback_suite_preserves_evidence_but_a_record_step_invalidates_it(self) -> None:
+        self.assertIn(f"{g['SYM']}/hosted.py", g["JUDGES"])
+        put(self.at, f"{g['SYM']}/suites/999-extra.json",
+            b'{"script":"v11_sym/toy.py","writer":false,"schedule":"suites"}')
+        self.assertEqual([r["counted"] for r in self.rows()], ["yes"])
+        workflow = self.at / g["WORKFLOW"]
+        step = b'just -f formal/experimental/f0/frontend/v11_sym/origin/justfile record '
+        self.assertEqual(workflow.read_bytes().count(step), 1)
+        workflow.write_bytes(workflow.read_bytes().replace(step, b"echo "))
+        self.refuses("has changed since the commit")
+
     def test_no_listed_run_counts_nothing(self) -> None:
         rows = g["counted"]([], {KEY: ROW}, self.tree, Played(), [], NOW)
         self.assertEqual([(r["counted"], r["why"]) for r in rows], [("no", g["NONE"])])

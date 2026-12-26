@@ -1,0 +1,9 @@
+{
+  "script": "v11/controls/handle/run.py",
+  "writer": false,
+  "schedule": "suites",
+  "build": "handle",
+  "engines": [
+    "upstream"
+  ]
+}

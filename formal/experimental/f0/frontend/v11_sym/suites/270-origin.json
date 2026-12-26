@@ -1,0 +1,6 @@
+{
+  "script": "v11_sym/origin/controls.py",
+  "writer": false,
+  "schedule": "suites",
+  "strace": true
+}
