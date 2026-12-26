@@ -262,28 +262,64 @@ private theorem link_apart {g : Graph} {T : String} {ls : List Surface.Ident} (s
   all_goals try rw [keep _ (fun _ => rfl)]
   all_goals simpa [atomTail, atomSymbol, List.map_map, Function.comp_def, List.append_assoc] using this
 
-/-- A bare constructor must also have no rival constant or function. The linkers
-scan all visible symbols for this, including the new atoms. -/
-private def visible (g : Graph) (pinned : Bool) (before after : List String) (ls : List Surface.Ident) :=
-  let scopes := if pinned then F0.Modules.scopes g else Link.scopes g true
-  let syms := ((scopes.toOption.bind (·.getLast?)).map (·.visible)).getD []
-  syms ++ before.map atomSymbol ++ atomTail ls after
+/-- How the two linkers test for shadowing. A built-in needs the whole
+name free. For a bare constructor the rivals depend on its position. -/
+private inductive Lookup where
+  | builtin | value | type
+  deriving Lean.ToExpr
 
-private def rival (key : String) (a : F0.Modules.Symbol) : Bool :=
-  a.key == key && [F0.Modules.Kind.const, .fn].contains a.kind
+private def rival (key : String) (lookup : Lookup) (a : F0.Modules.Symbol) : Bool :=
+  match lookup with
+  | .builtin => a.key == key
+  | .value => a.key == key && [F0.Modules.Kind.const, .fn].contains a.kind
+  | .type => a.key == key && [F0.Modules.Kind.ty].contains a.kind
 
-private theorem no_rival {g : Graph} {T : String} {ls : List Surface.Ident} (pinned : Bool)
-    (before after : List String) (key : String) (free : fresh g T ls = true)
-    (known : (taken g T).contains key = true)
-    (fixed : (visible g pinned before after []).any (rival key) = false) :
-    (visible g pinned before after ls).any (rival key) = false := by
-  have clear : (ls.map fun x => atomSymbol x.text).any (rival key) = false := by
-    simp only [fresh, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at free
+private theorem different_key {g : Graph} {T key : String} {ls : List Surface.Ident}
+    (free : fresh g T ls = true)
+    (known : ((taken g T).contains key || builtinNames.contains key) = true)
+    (x : Surface.Ident) (hx : x ∈ ls) : x.text ≠ key := by
+  simp only [fresh, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at free
+  intro h
+  subst key
+  rw [(free.2 x hx).1, (free.2 x hx).2] at known
+  cases known
+
+/-- Reduction checks the prefix of fixed symbols before it reaches the
+unknown list. Prove the remaining scan, including the fixed suffix. -/
+private theorem no_rival {g : Graph} {T : String} {ls : List Surface.Ident}
+    (after : List String) (key : String) (lookup : Lookup) (free : fresh g T ls = true)
+    (known : ((taken g T).contains key || builtinNames.contains key) = true)
+    (fixed : (after.map atomSymbol).any (rival key lookup) = false) :
+    (atomTail ls after).any (rival key lookup) = false := by
+  have clear : (ls.map fun x => atomSymbol x.text).any (rival key lookup) = false := by
     refine List.any_eq_false.mpr fun a ha => ?_
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha
-    have diff : x.text ≠ key := fun h => by subst key; rw [(free.2 x hx).1] at known; cases known
-    simp [rival, atomSymbol, diff]
-  simpa [visible, atomTail, List.any_append, clear] using fixed
+    have diff := different_key free known x hx
+    cases lookup <;> simp [rival, atomSymbol, diff]
+  simp [atomTail, List.any_append, clear, fixed]
+
+/-- The fallback linker searches both namespaces for a built-in. -/
+private theorem builtin_missing {xs : List F0.Modules.Symbol} {key : String}
+    (h : xs.any (rival key .builtin) = false) : Link.find xs key = none := by
+  have absent (sp : Link.Space) : Link.pick xs sp key = none := by
+    apply List.find?_eq_none.mpr
+    intro a ha eq
+    simp only [Bool.and_eq_true] at eq
+    exact List.any_eq_false.mp h a ha eq.2
+  simp [Link.find, absent]
+
+/-- A binding can refer to an atom declared after the varying block. The first
+match is unchanged because the inserted names cannot match that atom. -/
+private theorem fixed_atom {g : Graph} {T : String} {ls : List Surface.Ident}
+    (after : List String) (key : String) (free : fresh g T ls = true)
+    (known : ((taken g T).contains key || builtinNames.contains key) = true)
+    (fixed : (after.map atomSymbol).find? (·.key == key) = some (atomSymbol key)) :
+    (atomTail ls after).find? (·.key == key) = some (atomSymbol key) := by
+  have clear : (ls.map fun x => atomSymbol x.text).find? (·.key == key) = none := by
+    refine List.find?_eq_none.mpr fun a ha => ?_
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ha
+    exact fun eq => different_key free known x hx (beq_iff_eq.mp eq)
+  simp [atomTail, List.find?_append, clear, fixed]
 
 /-- Split the effective domains around the varying type. Evaluation uses a fact
 only when its left side matches the actual linker test. The kernel checks the
@@ -310,13 +346,27 @@ private def linkFacts (g : Graph) (m T : String) (graph ls free : Lean.Expr) : M
     let proof := mkAppN (mkConst ``link_apart)
       #[graph, toExpr T, ls, toExpr space, toExpr pre, toExpr after, toExpr aliases, free, yes, yes]
     facts := (← Fact.of proof) :: facts
-  for (isPinned, scope) in [(true, pinned), (false, some root)] do
-    let some s := scope | continue
-    for sym in s.visible do
-      if sym.kind == F0.Modules.Kind.ctor then
-        let proof := mkAppN (mkConst ``no_rival)
-          #[graph, toExpr T, ls, toExpr isPinned, toExpr before, toExpr after, toExpr sym.key, free, yes, no]
-        facts := (← Fact.of proof) :: facts
+  let suffix := toExpr after
+  let tail := mkApp2 (mkConst ``atomTail) ls suffix
+  let fixed := after.map atomSymbol
+  let visible := root.visible ++ (pinned.map (·.visible)).getD []
+  let names := (visible.filter (·.kind == F0.Modules.Kind.ctor)).map (·.key)
+  let ctors := names.eraseDups.flatMap fun key => [(key, Lookup.type), (key, Lookup.value)]
+  for (key, lookup) in ctors ++ builtinNames.map (·, Lookup.builtin) do
+    if fixed.any (rival key lookup) then continue
+    let proof := mkAppN (mkConst ``no_rival)
+      #[graph, toExpr T, ls, suffix, toExpr key, toExpr lookup, free, yes, no]
+    let fact ← Fact.of proof (some key)
+    facts := fact :: facts
+    if let .builtin := lookup then
+      let absent := mkApp3 (mkConst ``builtin_missing) tail (toExpr key) proof
+      facts := (← Fact.of absent) :: facts
+  if pinned.isSome then
+    for key in after do
+      let atom := mkApp (mkConst ``atomSymbol) (toExpr key)
+      let proof := mkAppN (mkConst ``fixed_atom)
+        #[graph, toExpr T, ls, suffix, toExpr key, free, yes, ← mkEqRefl (← mkAppM ``Option.some #[atom])]
+      facts := (← Fact.of proof) :: facts
   return facts
 
 /-- What is known about the names: there are some, and they differ. -/

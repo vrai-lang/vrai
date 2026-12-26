@@ -482,6 +482,10 @@ def linker_controls(family: Family) -> None:
     text = family.read("voucher", "three_vouchers", "Voucher")
     family.proved("VoucherRead", text + reduced("voucher", "three_vouchers", "Voucher", "false", "-"),
                   [f"voucher.{p}" for p in READ])
+    # Temporal built-ins must stay unshadowed for every fresh list of clients.
+    family.graph("allocator", Path("spock/specs/simple_allocator.spock"))
+    family.proved("AllocatorRead", family.read("allocator", "three_clients", "Client"),
+                  [f"allocator.{p}" for p in READ])
     family.graph("imports", ROOT / "spock/specs/par_reach.spock")
     family.graph("aliased", ROOT / "spock/specs/braf.spock")
     text = (HERE / "controls/plain.spock").read_text()
@@ -506,6 +510,7 @@ def linked : Graph := inputGraph% "linked.json"
 example : fresh linked "RM" [⟨"main", default⟩] = false := rfl
 example : fresh linked "RM" [⟨"three", default⟩] = false := rfl
 example : fresh linked "RM" [⟨"Off", default⟩] = false := rfl
+example : fresh linked "RM" [⟨"leads_to", default⟩] = false := rfl
 example : prepare (withAtoms linked "three" "RM" [⟨"main", default⟩]) "three" = .error "modules: ambiguous atom" := rfl
 def imported : Graph := inputGraph% "imports.json"
 example : fresh imported "Proc" [⟨"reachable", default⟩] = false := rfl
