@@ -1885,8 +1885,16 @@ def settled (x : Ctx) (i : Nat) : Make (Except (List Want) (Case Live)) := do
       lacks := lacks ++ (← wants.get)
   return if all then .ok (.move (.split i) out.reverse) else .error lacks
 
+/-- A step made only of source cases and returns needs no choices. The step checker
+takes these moves before running the action, so `follow` can run it in the same cases
+with an empty path. A guard or an off branch need not give a successor. -/
+partial def liveOfStep : Cert (Case Land) → Option (Case Live)
+  | .done _ => some (.leaf (.pick []))
+  | .move m kids => (kids.mapM liveOfStep).map (.move m)
+  | _ => none
+
 /-- Every case has a successor, or `terminal` holds there. -/
-partial def living (x : Ctx) : Make (Case Live) := do
+partial def living (x : Ctx) (step : Option (Cert (Case Land)) := none) : Make (Case Live) := do
   let j ← job
   let p := j.c.base
   let wants ← IO.mkRef []
@@ -1898,6 +1906,10 @@ partial def living (x : Ctx) : Make (Case Live) := do
     | .ok true => return .leaf (.terminal (.case (.leaf ())))
     | .need w => wants.modify (· ++ [w])
     | _ => pure ()
+  -- Prefer a single path or terminal proof above. Only the unpaired step
+  -- starts with exactly the action and fuel used for the live duty.
+  if j.c.steps.isEmpty then
+    if let some t := step.bind liveOfStep then return t
   -- Where cells have marks, ask of one cell after the other whether it is among values that all have a
   -- successor. If there is no such mark, first ask what the paths lack beside these cells.
   let mut asked := []
@@ -1992,7 +2004,7 @@ partial def owningOne (f : Nat) (x : Ctx) : Make (Case Own) := do
   branch m ys
 
 /-- What the state of the hint owes by itself, in the order of `duties`. -/
-def owning (x : Ctx) : Make (List (Case Own)) := do
+def owning (x : Ctx) (step : Option (Cert (Case Land)) := none) : Make (List (Case Own)) := do
   let j ← job
   let p := j.c.base
   let range ← if p.bounded then
@@ -2000,7 +2012,7 @@ def owning (x : Ctx) : Make (List (Case Own)) := do
         | stop "the range check" x
       pure t
     else pure (.leaf ())
-  let live ← if p.deadlock then living x else pure (.leaf (.pick []))
+  let live ← if p.deadlock then living x step else pure (.leaf (.pick []))
   let invs ← p.invariants.mapM (owningOne · x)
   let all := range.map (fun _ => .range (.leaf ())) :: live.map (.live ∘ .leaf) :: invs
   if j.log then (← IO.getStderr).putStrLn s!"own: {all.map (Case.weight Own.weight)}"
@@ -2653,7 +2665,7 @@ def writeWith (strengthen : Skeleton → Skeleton)
     let run ← guarded { second with checks := some checks }
       (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
     IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
-    let own ← guarded { second with phase := "own" } (owning x)
+    let own ← guarded { second with phase := "own" } (owning x (some run))
     let judging_ ← match judged with
       | none => pure none
       | some _ => do

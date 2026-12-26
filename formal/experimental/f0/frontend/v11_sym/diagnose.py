@@ -168,6 +168,19 @@ def channels(paths: dict[str, Path]) -> str:
     return f"channels\t{parts} step pieces, broken update refused"
 
 
+def toggle(paths: dict[str, Path]) -> str:
+    """Both values must have a successor. A disabled return cannot witness progress."""
+    row = dict(entry=str((HERE / "controls/toggle.spock").relative_to(prove["ROOT"])), adds="-", model="toggle",
+               exclusions="-", constraints="-", states="-", hint="-", options="-", each="8")
+    record = prove["Model"](row, paths).attempt()
+    need(record["outcome"] == "safe", f"toggle: {record['detail']}")
+    stuck = prove["Model"]({**row, "model": "stuck"}, paths)
+    stuck.graph("graph.json")
+    found = refused(stuck, "graph.json", "stuck", [])
+    need((found["phase"], found["obligation"]) == ("own", "a deadlock"), f"stuck: {found}")
+    return "toggle\tboth cases replayed, disabled successor refused"
+
+
 def unsafe(paths: dict[str, Path], row: dict[str, str]) -> str:
     """The same model without the guards of its commit, which does break `consistent`."""
     out = paths["out"] / "unsafe"
@@ -208,6 +221,7 @@ def main() -> None:
     lines += [seat(paths, name, phase) for name, phase in SEATS]
     lines.append(counters(paths))
     lines.append(channels(paths))
+    lines.append(toggle(paths))
     lines.append(unsafe(paths, rows[VOUCHER]))
     print("\n".join(lines))
     print(len(lines), "diagnoses as expected")
