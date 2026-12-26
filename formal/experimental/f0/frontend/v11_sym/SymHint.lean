@@ -1477,7 +1477,15 @@ partial def landing (from_ : Option Sv) (x : Ctx) (s : Sv) : Make Landing := do
   -- Reasons that are too much for one theorem are looked for again in each case of a question.
   let light : List Why → Land → Make Landing := fun ws l => do
     if (ws.map Why.weight).sum ≤ j.piece then return .leaf l
-    let some m := often (ws.flatMap Why.asks) | return .leaf l
+    let questions := ws.map Why.asks
+    let some frequent := often questions.flatten | return .leaf l
+    -- Keep linear comparisons, which can rule out a case outright. Among finite
+    -- splits, a late test may occur many times in just one branch. Prefer a cell
+    -- that every branching proof asks about first.
+    let m := match frequent, questions.filterMap List.head? with
+      | .split _, .split i :: rest =>
+        if rest.all (fun | .split k => k == i | _ => false) then Move.split i else frequent
+      | _, _ => frequent
     let ys := m.cases T x
     if ys.length < 2 then return .leaf l
     .move m <$> ys.mapM fun y => do

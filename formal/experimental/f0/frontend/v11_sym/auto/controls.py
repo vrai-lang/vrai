@@ -436,6 +436,21 @@ def spent(b: Bench) -> None:
     need((r["outcome"], r["kind"]) == ("open", "budget"), f"a replay without time left: {r['outcome']}, {r['detail']}")
 
 
+def panels(b: Bench) -> None:
+    """Each bank fits in one piece. Testing a lamp before choosing a bank duplicates the other bank's proof."""
+    text = source("panels")
+    for model in ("display", "meter"):
+        r = attempt(b.request(model, {"panels": text}, model), b.paths, model)
+        need((r["outcome"], r.get("scope")) == ("safe", "full"), f"{model} fits: {r['outcome']} {r['detail'][:120]}")
+        cert = json.loads((b.paths["out"] / model / f"request_{model}" / "discovery.json").read_text())
+        pieces = sum(len(parts) for _, (_, parts) in cert["stepParts"])
+        need(pieces <= 2, f"{model} needs at most one step piece per bank, got {pieces}")
+
+    smaller = text.replace("self.lit() <= 7", "self.lit() <= 6")
+    r = attempt(b.request("short", {"panels": smaller}, "display"), b.paths, "short")
+    need(r["outcome"] == "violation", f"the full bank overflows the smaller display: {r['outcome']}")
+
+
 def ranking(b: Bench) -> None:
     """A ranking alone needs only the safety certificate already found in discovery."""
     r = attempt(b.request("one", {"kiln": source("kiln")}, "tall"), b.paths, "one", prove_it=False)
@@ -498,7 +513,7 @@ def dealt(b: Bench) -> None:
 
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, wide, division, floating, broken, forged,
-                                                                  kernel, partial, environment, spent, ranking, unaudited, dealt, buffers, settles)}
+                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, settles)}
 
 
 def main() -> None:
