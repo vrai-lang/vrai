@@ -41,18 +41,19 @@ Run `just experimental-spec-controls` to exercise the boundary on a disposable
 Lake package, including invalid proofs in the target and an imported helper.
 
 Gate compares the complete Git history locally for changes under `formal/`,
-including the manifest. It compares a PR head with its merge base and a push
-to main with the previous tip. An incomplete comparison blocks the gate.
-Removing or replacing a base manifest fails the check.
+including the manifest. It compares a PR head with its merge base. On main,
+a newer push can replace a waiting run, so Gate compares the formal tree and
+freeze workflow with the last push that passed the freeze. Without a passing
+record it runs the full check. A failed comparison blocks the gate.
 
-A push to main is also held to the last push that passed the freeze: the
-manifest, and the toolchain pins and Lake configuration of the frozen package and
-its local dependencies, must not differ from it. After a separately approved
+The manifest, toolchain pins and Lake configuration of the frozen package and
+its local dependencies must match that passing push. After a separately approved
 change to any of these, main stays red until a maintainer deletes the
 `passed-spec-freeze` artifacts.
 
 The CI recipe runs in a clean worktree at the PR base (the previous tip on
-push). It takes only regular Lean sources from the head. The package and its
+push). Removing or replacing that base's manifest fails the check. The recipe
+takes only regular Lean sources from the head. The package and its
 local dependencies must already have matching TOML configuration, manifests
 and toolchain pins on the base. A network-disabled Linux container builds the
 candidate without access to the checker. After it exits, a second container

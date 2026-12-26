@@ -328,6 +328,46 @@ def wide(b: Bench) -> None:
     need(result["outcome"] == "safe", f"two independent tag domains: {result['kind']} {result['detail']}")
 
 
+def growing(b: Bench) -> None:
+    """The sample may suggest keys or prefixes but cannot exclude a later insertion."""
+    for file, model, size in (("registry", "reserved", 2), ("append", "ordered", 10)):
+        request = b.request(file, {file: source(file)}, model)
+        complete = attempt(request, b.paths, f"{file}_full")
+        need((complete["outcome"], complete.get("scope")) == ("safe", "full"),
+             f"{file}: {complete['outcome']} {complete['detail']}")
+        partial = replace(propose.POLICY, states=size, broad=size, walks=0)
+        missed = attempt(request, b.paths, f"{file}_short", policy=partial)
+        need(missed["sample"] == size and missed["outcome"] == "open" and missed["first_failed"] != "-",
+             f"{file}: successor beyond the sample: {missed['outcome']} {missed['detail']}")
+
+    cleared = b.request("cleared", {"registry": source("registry")}, "cleared")
+    result = attempt(cleared, b.paths, "reset")
+    need((result["outcome"], result.get("scope")) == ("safe", "full"),
+         f"removing an initial key: {result['outcome']} {result['detail']}")
+
+
+def ratios(b: Bench) -> None:
+    """Prove a relation through the step, and replay a change that breaks the bound."""
+    text = source("meters")
+    request = b.request("meters", {"meters": text}, "below")
+    result = attempt(request, b.paths, "scaled")
+    need((result["outcome"], result.get("scope")) == ("safe", "full"),
+         f"proportional meters: {result['outcome']} {result['detail']}")
+    drift = text.replace("right + 1.5", "right + 2.0")
+    changed = attempt(b.request("drift", {"drift": drift}, "below"), b.paths, "different")
+    need(changed["outcome"] == "violation", f"faster meter: {changed['outcome']} {changed['detail']}")
+
+    pulses = source("dose")
+    dose = b.request("dose", {"dose": pulses}, "pump")
+    pump = attempt(dose, b.paths, "pulses")
+    need((pump["outcome"], pump.get("scope")) == ("safe", "full"),
+         f"variable amount per pulse: {pump['outcome']} {pump['detail']}")
+    uniform = pulses.replace("{2, 5}", "{2}").replace("self.total <= 3.0", "self.pulses != 3 || self.total == 1.2")
+    fixed = attempt(b.request("fixed", {"fixed": uniform}, "pump"), b.paths, "uniform")
+    need((fixed["outcome"], fixed.get("scope")) == ("safe", "full"),
+         f"constant amount per pulse: {fixed['outcome']} {fixed['detail']}")
+
+
 def division(b: Bench) -> None:
     """A step with a remainder preserves its range but can escape a smaller one."""
     request = b.request("remainder", {"wheel": source("wheel")}, "rotate")
@@ -580,7 +620,8 @@ def dealt(b: Bench) -> None:
     need((said["runs"]["start"], said["starts"]) == (1, 0), f"supper::six: {said['runs']['start']} start")
 
 
-ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, division, floating, broken, forged,
+ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, growing, ratios,
+                                                                  division, floating, broken, forged,
                                                                   kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, removals, settles)}
 
 

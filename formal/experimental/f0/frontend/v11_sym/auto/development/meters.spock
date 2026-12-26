@@ -1,0 +1,23 @@
+// Two meters record the same change in different units.
+struct State {
+    left: Rational,
+    right: Rational,
+}
+
+impl State {
+    action init() -> State { State { left: 0.0, right: 0.0 } }
+
+    action next(self) -> State {
+        require self.left < 2.0;
+        State { left: self.left + 0.5, right: self.right + 1.5 }
+    }
+
+    fn below(self) -> Bool { self.right <= 6.0 }
+}
+
+model below {
+    init = State::init;
+    next = State::next;
+    invariants = [State::below];
+    deadlock = false;
+}
