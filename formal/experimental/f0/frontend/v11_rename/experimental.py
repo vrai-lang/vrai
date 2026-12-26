@@ -101,15 +101,21 @@ theorem noOmission : (Rename.check graph model names.tail).isSome = false := ker
     return f"joined {outcome}"
 
 
+def partitions(count: int) -> tuple[list[str], list[str]]:
+    """Split the certificate's balanced tree as in v11/prove.py."""
+    depth = max(0, count.bit_length() // 2 - 1)
+    leaves = turns(depth)
+    inner = [p for level in reversed(range(depth)) for p in turns(level)]
+    return leaves, inner
+
+
 def finite(tools: Tools, d: Path, model: str, count: int) -> None:
     """Split the certificate's balanced tree halfway down, as in v11/prove.py.
 
     Both checks cover the same complete tree. Only their unit of compilation
     changes. Each inner node needs its own state and refinement proofs too.
     """
-    depth = max(0, count.bit_length() // 2 - 1)
-    leaves = turns(depth)
-    inner = [p for level in reversed(range(depth)) for p in turns(level)]
+    leaves, inner = partitions(count)
     data = f"""import Result
 import V11RefineQuote
 {HEADER}
