@@ -10,6 +10,9 @@ use spock_types::{Constants, Disk, Entry, Expect, RefinementRequest, SourceRoot}
 use std::io::Write;
 use std::process::{Command, ExitCode, Stdio};
 
+mod run_limits;
+use run_limits::{Limits, Run};
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 enum Engine {
@@ -846,13 +849,16 @@ enum Semantics {
 
 /// The distinct states that the engine may visit while it looks for a counterexample.
 const HUNT: u64 = 1 << 17;
-/// The most states that Lean may be asked to replay. The user can lower it but not raise it. Larger
-/// models need a proof that does not list their states.
-const LIMIT: u32 = 2_000;
+/// The most states that Lean is asked to replay unless the user asks for another number.
+const LIMIT: u32 = 10_000;
+/// The most that the user can ask for. Larger models need a proof that does not list their states.
+/// It stays below [`HUNT`], or the engine could stop before it knows that a model fits.
+pub(crate) const CEILING: u32 = 100_000;
+const _: () = assert!(LIMIT <= CEILING && (CEILING as u64) < HUNT);
 
 /// The limit in force when the user asks for `asked`.
 fn closure_limit(asked: Option<u32>) -> u32 {
-    asked.map_or(LIMIT, |asked| asked.min(LIMIT))
+    asked.map_or(LIMIT, |asked| asked.min(CEILING))
 }
 
 /// What the engine says about the states, the step properties and the refinements that it was asked
@@ -1265,7 +1271,7 @@ fn lasso(
 /// `covered` refinements, and for the states it kept if there is none. One search answers both, unless
 /// a reduction is needed to finish it.
 fn hunt(model: &Model, covered: &[usize], limit: usize) -> Answer {
-    let limit = limit.min(LIMIT as usize);
+    let limit = limit.min(CEILING as usize);
     let program = model.asking(covered);
     let options =
         Options { workers: 4, progress: false, max_distinct: Some(HUNT), ..Options::default() };
@@ -1437,23 +1443,19 @@ fn agreed(
 }
 
 /// Lean's answer to a request, with the digest of what was sent. A receipt has to name it.
-fn ask(request: &serde_json::Value) -> anyhow::Result<Reply> {
+fn ask(run: &Run, request: &serde_json::Value) -> anyhow::Result<Reply> {
     let request = serde_json::to_vec(request)?;
-    let mut child = Command::new("python3")
+    let mut checker = Command::new("python3");
+    checker
         .args(["-I", "-B", &format!("{FRONTEND}/cli/check.py")])
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let mut input = child.stdin.take().ok_or_else(|| anyhow::anyhow!("checker input"))?;
-    let sent = input.write_all(&request);
-    drop(input);
-    let output = child.wait_with_output()?;
-    sent?;
+        .stdout(Stdio::piped());
+    let output = run.output(&mut checker, &request)?;
     anyhow::ensure!(output.status.success(), "checker failed");
     Reply::read(&output.stdout, format!("{:x}", Sha256::digest(&request)))
 }
 
-fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
+fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
     // Reject any other explicitly requested behavior, including future CLI options.
     let mut schema = Cli::command();
     let parsed = schema.try_get_matches_from_mut(std::env::args_os())?;
@@ -1470,6 +1472,8 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
                     | "experimental_source_certificate"
                     | "experimental_allow_projection"
                     | "experimental_source_limit"
+                    | "experimental_source_seconds"
+                    | "experimental_source_memory"
                     | "experimental_source_hint"
             )
         {
@@ -1519,8 +1523,11 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
             Some(Unmet::Undefined(index)) => json!({"assumptions":"undefined","index":index}),
         };
         let consent = args.experimental_allow_projection;
-        let reply = ask(&json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
-            "hint":null,"engine":said,"stateless":true}))?;
+        let reply = ask(
+            run,
+            &json!({"graph":graph,"model":model,"consent":consent,"limit":LIMIT,
+            "hint":null,"engine":said,"stateless":true}),
+        )?;
         let expected: Vec<&str> =
             read.program.model.assumptions.iter().map(|f| read.name(*f)).collect();
         agreed(&reply.result, &expected, unmet, consent)?;
@@ -1567,7 +1574,7 @@ fn check(args: &CheckArgs) -> anyhow::Result<Reply> {
     }
     let request = json!({"graph":graph,"model":model,"consent":args.experimental_allow_projection,
         "limit":limit,"hint":hint,"engine":found});
-    let reply = ask(&request)?;
+    let reply = ask(run, &request)?;
     let (result, sent) = (&reply.result, &reply.sent);
     reply.attests()?;
     // The engine's own reading of the model says whether it is constrained.
@@ -2268,19 +2275,47 @@ fn contradiction(result: &Disposition, answer: &Answer) -> Option<&'static str> 
     }
 }
 
-pub(super) fn run(args: &CheckArgs) -> ExitCode {
-    let reply = check(args).unwrap_or_else(|err| Reply {
-        result: Disposition::Unverified { reason: err.to_string(), scope: None },
+/// The exit code of a run without a conclusion.
+const UNVERIFIED: u8 = 15;
+
+fn unverified(reason: String) -> Reply {
+    Reply {
+        result: Disposition::Unverified { reason, scope: None },
         attested: Attested::default(),
         sent: String::new(),
-    });
+    }
+}
+
+pub(super) fn run(args: &CheckArgs) -> ExitCode {
+    let limits = Limits {
+        seconds: args.experimental_source_seconds,
+        memory: args.experimental_source_memory,
+    };
+    let model = args.suite.model.clone();
+    let refuse = move |why| {
+        report(model.as_deref(), &unverified(why));
+        i32::from(UNVERIFIED)
+    };
+    let reply = match Run::begin(limits, refuse) {
+        Ok(run) => {
+            let reply = check(args, &run).unwrap_or_else(|err| unverified(err.to_string()));
+            // Past a limit nothing is proved, also if the answer came at the same moment.
+            run.finish().map_or_else(unverified, |()| reply)
+        }
+        Err(err) => unverified(err.to_string()),
+    };
+    ExitCode::from(report(args.suite.model.as_deref(), &reply))
+}
+
+/// Prints the result, and says with which code the process should end.
+fn report(model: Option<&str>, reply: &Reply) -> u8 {
     let code = match &reply.result {
         Disposition::VerifiedFull { .. }
         | Disposition::VerifiedFullConstrained { .. }
         | Disposition::VerifiedProjected { .. }
         | Disposition::AssumptionsChecked { .. } => 0,
         Disposition::Refuted { .. } | Disposition::AssumptionsRefuted { .. } => 1,
-        Disposition::Unverified { .. } => 15,
+        Disposition::Unverified { .. } => UNVERIFIED,
     };
     let mut result = json!(reply.result);
     if let (Some(result), serde_json::Value::Object(beside)) =
@@ -2290,10 +2325,9 @@ pub(super) fn run(args: &CheckArgs) -> ExitCode {
     }
     println!(
         "{}",
-        json!({"experimental":true,"unsigned":true,"profile":profile(),"model":args.suite.model,
-            "result":result})
+        json!({"experimental":true,"unsigned":true,"profile":profile(),"model":model,"result":result})
     );
-    ExitCode::from(code)
+    code
 }
 
 /// The language features that this build reads beyond the default ones. They are the same for every request.
@@ -3035,24 +3069,48 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
     }
 
     #[test]
-    fn no_request_raises_the_limit() {
-        assert_eq!(LIMIT, 2_000);
+    fn only_a_request_raises_the_limit_and_none_past_the_ceiling() {
+        assert_eq!((LIMIT, CEILING), (10_000, 100_000));
         for (asked, limit) in [
             (None, LIMIT),
             (Some(1), 1),
             (Some(LIMIT), LIMIT),
-            (Some(LIMIT + 1), LIMIT),
-            (Some(u32::MAX), LIMIT),
+            (Some(LIMIT + 1), LIMIT + 1),
+            (Some(CEILING), CEILING),
+            (Some(u32::MAX), CEILING),
         ] {
             assert_eq!(closure_limit(asked), limit, "{asked:?}");
         }
     }
 
     #[test]
+    fn the_option_takes_no_number_past_the_ceiling() {
+        let asked = |limit: u32| {
+            Cli::command().try_get_matches_from([
+                "spock",
+                "check",
+                "m.spock",
+                "--experimental-source-certificate",
+                "--experimental-source-limit",
+                &limit.to_string(),
+            ])
+        };
+        for limit in [1, LIMIT, CEILING] {
+            assert!(asked(limit).is_ok(), "{limit}");
+        }
+        for limit in [0, CEILING + 1, u32::MAX] {
+            let refused = asked(limit).err().map(|e| e.kind());
+            assert_eq!(refused, Some(clap::error::ErrorKind::ValueValidation), "{limit}");
+        }
+    }
+
+    #[test]
     fn a_set_is_exported_at_the_limit_and_not_one_state_past_it() {
-        for asked in [LIMIT as usize, usize::MAX] {
-            assert_eq!(states(search(&counter(LIMIT), asked)), LIMIT as usize);
-            assert!(matches!(search(&counter(LIMIT + 1), asked), Answer::Large { safe: true }));
+        for (asked, limit) in
+            [(LIMIT as usize, LIMIT), (CEILING as usize, CEILING), (usize::MAX, CEILING)]
+        {
+            assert_eq!(states(search(&counter(limit), asked)), limit as usize);
+            assert!(matches!(search(&counter(limit + 1), asked), Answer::Large { safe: true }));
         }
     }
 

@@ -1,6 +1,8 @@
 """Experimental source safety checks. Only model-independent Lean modules are cached."""
-from collections.abc import Callable
+import atexit
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 import fcntl
 from graphlib import TopologicalSorter
 from hashlib import sha256
@@ -15,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from time import monotonic
+from time import monotonic, sleep
 from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
@@ -70,6 +72,8 @@ SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
 LIBRARY_SECONDS, JOB_SECONDS = 45, 120
 # The same for a proposal about a model without states, which evaluates the assumptions in the interpreter.
 STATELESS_SECONDS = 1800
+# The most states that a request can ask to replay, as Select.lean has it. Here it only decides what a refusal says.
+CEILING = 100_000
 # A model past the cap gets one attempt at a proof by induction. It has these CPU seconds in all, and at most so many
 # for each program that writes a certificate. A model without a proof usually ends there.
 ATTEMPT_SECONDS, WRITER_SECONDS = 1800, 600
@@ -97,6 +101,8 @@ WORKERS = min(4, os.cpu_count() or 1)
 SMALL = max(1, min(12, (os.cpu_count() or 1) * 3 // 4))
 # A piece of a symbolic proof can need 2 GB.
 HEAVY = max(1, SMALL // 2)
+# This file is there while a checkout is set up (`setup`), if the binary asks for it.
+MARKER: Path | None = None
 # Rough kernel seconds per millisecond of search, and the seconds one part
 # should take. They only divide the kernel's work, into at most 2 ** DEPTH parts.
 KERNEL_RATE = 0.03
@@ -279,12 +285,24 @@ def build(lean: Path, lib: Path) -> None:
     schedule({name: imported(lib, name) for name in SOURCES}, one, WORKERS)
 
 
+@contextmanager
+def setup() -> Iterator[None]:
+    """What a checkout needs once. The binary leaves its time out of the limit of a run while this file is there."""
+    if MARKER:
+        MARKER.touch()
+    try:
+        yield
+    finally:
+        if MARKER:
+            MARKER.unlink(missing_ok=True)
+
+
 def library(lean: Path) -> Path:
     parent = Path.home() / ".cache/spock-source"
     parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     cache = parent / sha256(str(HERE).encode()).hexdigest()
     if not cache.exists():
-        with tempfile.TemporaryDirectory(dir=parent) as tmp:
+        with setup(), tempfile.TemporaryDirectory(dir=parent) as tmp:
             stage = Path(tmp) / "build"
             lib = stage / "lib"
             (lib / "Surface").mkdir(parents=True)
@@ -321,7 +339,7 @@ def writer(lean: Path, lib: Path, named: str = "symhint") -> Path:
                     modules.add(name)
                     todo.extend(imported(lib, name))
             native = runpy.run_path(str(HERE.parent / "v11_sym/native.py"))
-            with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            with setup(), tempfile.TemporaryDirectory(dir=cache) as tmp:
                 stage = Path(tmp) / "writer"
                 stage.mkdir()
                 try:
@@ -1426,6 +1444,17 @@ def stopped(error: BaseException) -> str:
     return "checker unavailable or malformed evidence"
 
 
+def hinting(result: dict, request: dict) -> dict:
+    """A refusal of a model past the cap also says that its states were not replayed, and how to ask for more."""
+    found = request.get("engine")
+    if result["status"] != "unverified" or not (isinstance(found, dict) and "large" in found):
+        return result
+    said = f"{result['reason']}; its states were not replayed, since there are more than {request['limit']}"
+    if request["limit"] < CEILING:
+        said += f" (--experimental-source-limit allows up to {CEILING})"
+    return dict(result, reason=said)
+
+
 def check(request: dict, digest: str | None = None) -> dict:
     """One routing for every model: a violation that the search found, else a proof from the proposer, and the finite
     route unless that proof is full. A model with more states than a replay may hold has no finite route but the proof
@@ -1433,7 +1462,7 @@ def check(request: dict, digest: str | None = None) -> dict:
     lean = compiler()
     lib = library(lean)
     if not proposable(request):
-        return searched(lean, lib, request, digest)
+        return hinting(searched(lean, lib, request, digest), request)
     digest = digest or digest_of(request)
     try:
         induction, violated = induced(lean, lib, request, digest)
@@ -1456,7 +1485,7 @@ def check(request: dict, digest: str | None = None) -> dict:
         named = past and not result["reason"].startswith("limit: state count")
         route = "from the declared invariants" if named else "on the finite route"
         result = dict(result, reason=f"{result['reason']} ({route}); by the proposer: {induction['reason']}")
-    return result
+    return hinting(result, request)
 
 
 def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) -> dict:
@@ -1574,7 +1603,52 @@ def costs(job: Path) -> dict[str, dict]:
     return total
 
 
+def orphaned(parent: int) -> None:
+    """The binary stops this process group itself. If it is killed, nobody does, so ask who the parent is."""
+    while os.getppid() == parent:
+        sleep(0.5)
+    os.killpg(os.getpgrp(), signal.SIGTERM)
+    # This process may end sooner, and this thread with it. Then `supervised` has the last word.
+    sleep(3)
+    os.killpg(os.getpgrp(), signal.SIGKILL)
+
+
+def supervised() -> None:
+    """The limits of a run are the binary's (spock/crates/spock/src/source_certificate/run_limits.rs). Here only: the
+    files are removed when it stops the run, no process outlives it, and no more Lean processes start at once than have 2 GB
+    each. How many there are changes no result."""
+    global WORKERS, SMALL, HEAVY, MARKER
+    parent = int(os.environ.pop("SPOCK_SOURCE_PARENT", "0"))
+    # The binary makes this process the head of a group. Another program between the two has to look after this one itself.
+    if parent and os.getpgrp() == os.getpid():
+        stopped_by_signal = False
+
+        def stop(*_: object) -> None:
+            # Once, so that a second signal does not interrupt the removal of the files.
+            nonlocal stopped_by_signal
+            if not stopped_by_signal:
+                stopped_by_signal = True
+                sys.exit(1)
+
+        def last() -> None:
+            """After every other cleanup. What this process started may have ignored the signal, and nobody else may be left
+            to end it. The result is not wanted any more, so neither is the exit code."""
+            if stopped_by_signal or os.getppid() != parent:
+                os.killpg(os.getpgrp(), signal.SIGKILL)
+
+        signal.signal(signal.SIGTERM, stop)
+        atexit.register(last)
+        if os.getppid() != parent:
+            sys.exit("the binary ended before the check began")
+        threading.Thread(target=orphaned, args=(parent,), daemon=True).start()
+    if marker := os.environ.pop("SPOCK_SOURCE_SETUP", None):
+        MARKER = Path(marker)
+    if memory := int(os.environ.pop("SPOCK_SOURCE_MEMORY_MB", "0")):
+        WORKERS, SMALL, HEAVY = (max(1, min(n, memory // 2048)) for n in (WORKERS, SMALL, HEAVY))
+
+
 def main() -> None:
+    supervised()
     try:
         raw = sys.stdin.buffer.read()
         result = check(json.loads(raw), sha256(raw).hexdigest())

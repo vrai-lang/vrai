@@ -2,16 +2,18 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
+import ctypes
 import json
 import os
 from pathlib import Path
 import re
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
-from time import perf_counter
+from time import perf_counter, sleep
 
 import check
 from smoke import PROFILE
@@ -90,6 +92,9 @@ PLAIN = "formal/experimental/f0/frontend/v11/controls/compose/plain.spock"
 UNBOUNDED = "formal/experimental/f0/frontend/v11/controls/assume/unbounded.spock"
 CONSENT = "--experimental-allow-projection"
 HINT = "--experimental-source-hint"
+SECONDS, MEMORY = "--experimental-source-seconds", "--experimental-source-memory"
+# Several groups run at once, so the controls that are not about the limits of a run get more than its default.
+ROOM = (SECONDS, "3500", MEMORY, "64G")
 CLAIMS = ("verified-full", "verified-full-constrained", "verified-projected", "refuted")
 CLOCK_SCOPE = dict(omitted=[["properties", 6]], constraints=[], pending=[])
 # What a model with properties leaves open if its claim decides none of them.
@@ -232,10 +237,11 @@ class Exercise:
         self.lib = check.library(self.lean)
         assert self.lib.resolve().is_relative_to(home.resolve())
 
-    def run(self, source: str, model: str, status: str, *args: str, cwd: Path = ROOT, **env: str) -> dict:
+    def run(self, source: str, model: str, status: str, *args: str, cwd: Path = ROOT, room: tuple[str, ...] = ROOM,
+            **env: str) -> dict:
         start = perf_counter()
         proc = subprocess.run([self.binary, "check", source, "--model", model,
-                               "--experimental-source-certificate", *args],
+                               "--experimental-source-certificate", *room, *args],
                               cwd=cwd, env=dict(os.environ, **env), stdout=subprocess.PIPE, timeout=3600)
         record = json.loads(proc.stdout)
         result = record.pop("result")
@@ -902,7 +908,7 @@ class Exercise:
         (job / "Deep.lean").write_text("""import Select
 open F0.V11.Fast in
 run_cmd do
-  for n in List.range' 33 (Select.replayable - 32) do
+  for n in List.range' 33 (Select.ceiling - 32) do
     let depth := Select.depthFor n (10 ^ 12)
     unless depth == 0 || (n + 1) / 2 ^ (depth - 1) - 1 > grain do
       throwError "{n} states do not fill {depth} levels"
@@ -950,59 +956,183 @@ run_cmd do
         assert asked["reason"] == UNTRIED, asked
 
     def cap(self) -> None:
-        """2,000 states are replayed and 2,001 are not, at each way in and whatever the user asks for."""
-        limit = "--experimental-source-limit"
-        for model, status in [("at_cap", "verified-full"), ("held_at_cap", "verified-full-constrained"),
-                              ("steady_at_cap", "verified-full"), ("mapped_at_cap", "verified-full")]:
-            for args in ((), (limit, "60000")):
-                assert self.run(CAPPED, model, status, *args)["engine"] == "finite"
-        for model in ("past_cap", "held_past_cap", "steady_past_cap", "mapped_past_cap"):
-            for args in ((), (limit, "2001"), (limit, "60000"), (limit, str(2 ** 32 - 1))):
-                # One attempt by induction is what is left, and it says why it has no proof.
-                assert self.run(CAPPED, model, "unverified", *args)["reason"].startswith("no symbolic certificate: "), (model, args)
-        nodes = self.exported(CAPPED, "at_cap", limit, "60000")["certificate"]["nodes"]
-        assert len(nodes) == 2000
-        assert self.exported(CAPPED, "past_cap", limit, "60000") == {"large": True}
-        # Past the binary, a request or a file can ask for any number of states.
-        graph = self.graph(CAPPED)
-        extra = json.loads(json.dumps(nodes[0]).replace("0", "2000"))
+        """10,000 states are replayed and 10,001 are not, at each way in, unless the user asks for more. Nobody gets more
+        than 100,000."""
+        limit, home, default, most = "--experimental-source-limit", self.home, 10_000, 100_000
+        text = (ROOT / CAPPED).read_text()
+        assert (text.count("const N = 2000;"), text.count("const N = 2001;")) == (2, 2)
+        self.place("cap.spock", text.replace("N = 2000;", f"N = {default};").replace("N = 2001;", f"N = {default + 1};"))
+        run = lambda *args: self.run("cap.spock", *args, cwd=home)  # noqa: E731
+        kinds = [("", "verified-full"), ("held_", "verified-full-constrained"), ("steady_", "verified-full"),
+                 ("mapped_", "verified-full")]
+        for kind, status in kinds:
+            assert run(f"{kind}at_cap", status)["engine"] == "finite"
+        for kind, _ in kinds:
+            for args in ((), (limit, str(default))):
+                # One attempt by induction is what is left. It says why it has no proof, and how to ask for a replay.
+                why = run(f"{kind}past_cap", "unverified", *args)["reason"]
+                assert why.startswith("no symbolic certificate: "), (kind, args, why)
+                assert why.endswith(f"more than {default} (--experimental-source-limit allows up to {most})"), why
+        # Whoever asks for one more gets it, and a lower limit is one as well.
+        assert run("past_cap", "verified-full", limit, str(default + 1))["engine"] == "finite"
+        why = run("at_cap", "unverified", limit, str(default - 1))["reason"]
+        assert why.startswith("no symbolic certificate: ") and f"more than {default - 1} " in why, why
+        for asked in ("0", str(most + 1), str(2 ** 32 - 1)):
+            refused = subprocess.run([self.binary, "check", "cap.spock", "--model", "at_cap",
+                                      "--experimental-source-certificate", limit, asked], cwd=home, capture_output=True)
+            assert refused.returncode == 2 and not refused.stdout and b"1..=100000" in refused.stderr, refused
+        found = self.exported("cap.spock", "at_cap", cwd=home)
+        nodes = found["certificate"]["nodes"]
+        assert len(nodes) == default
+        assert self.exported("cap.spock", "past_cap", cwd=home) == {"large": True}
+        # Past the binary, a request can hand over more states than it asks for. The set is dropped, and so it is if the
+        # request asks for a few.
+        graph = self.graph("cap.spock", home)
+        extra = json.loads(json.dumps(nodes[0]).replace("0", str(default)))
         assert extra not in nodes
-        for model in ("past_cap", "held_past_cap", "steady_past_cap", "mapped_past_cap"):
-            for engine in (None, dict(certificate=dict(nodes=[*nodes, extra]))):
-                asked = self.finite(dict(graph=graph, model=model, consent=True, limit=60000, engine=engine))
-                assert asked["reason"] == UNTRIED, (model, asked)
-        job, _ = self.job("at-cap", CAPPED, "at_cap")
+        for kind, _ in kinds:
+            asked = self.finite(dict(graph=graph, model=f"{kind}past_cap", consent=True, limit=1,
+                                     engine=dict(certificate=dict(nodes=[*nodes, extra], constrained=kind == "held_"))))
+            assert asked["reason"] == UNTRIED, (kind, asked)
+        # Without the set, Lean would search, and the 4,200 states that a job here asks for are too few.
+        job, _ = self.job("at-cap", "cap.spock", "at_cap", home, engine=found)
         cert = json.loads((job / "cert.json").read_text())
         zero = json.dumps(next(s for s in cert["states"] if s["a"] == [0, 0]))
-        states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(2001)]
-        assert len(cert["states"]) == 2000 and all(s in states for s in cert["states"])
-        for model, count, status in [("at_cap", 2000, "verified-full"), ("past_cap", 2001, "unverified"),
-                                     ("held_at_cap", 2000, "verified-full-constrained"),
-                                     ("held_past_cap", 2001, "unverified"),
-                                     ("steady_at_cap", 2000, "verified-full"),
-                                     ("steady_past_cap", 2001, "unverified"),
-                                     ("mapped_at_cap", 2000, "verified-full"),
-                                     ("mapped_past_cap", 2001, "unverified")]:
-            file = self.home / f"cap-{model}.json"
-            file.write_text(json.dumps(dict(cert, model=model, states=states[:count])))
-            result = self.run(CAPPED, model, status, HINT, str(file), limit, "60000")
-            assert status != "unverified" or result["reason"] == "hint rejected: too many states", result
-        # A certificate of a failing step or request is no closure, but one from outside has the same limit.
-        for model, failure in [("steady_past_cap", dict(step=["false", 0])), ("mapped_past_cap", dict(refinement=["step", 4, 0]))]:
-            file = self.home / f"cap-failing-{model}.json"
-            file.write_text(json.dumps(dict(failure, policy=cert["policy"], model=model, states=states)))
-            result = self.run(CAPPED, model, "unverified", HINT, str(file))
-            assert result["reason"] == "hint rejected: too many states", result
-        # The last gate, which every closure passes on its way to the kernel.
-        job, _ = self.job("over-cap", CAPPED, "past_cap", propose=False)
-        shutil.copyfile(self.home / "cap-past_cap.json", job / "over.json")
-        (job / "Over.lean").write_text("""import Select
+        states = [json.loads(zero.replace("[0, 0]", f"[{n}, {n}]")) for n in range(most + 1)]
+        assert len(cert["states"]) == default
+        assert {json.dumps(s) for s in cert["states"]} == {json.dumps(s) for s in states[:default]}
+
+        def hinted(model: str, data: dict, status: str, *args: str) -> dict:
+            file = home / f"cap-{model}.json"
+            file.write_text(json.dumps(dict(data, model=model)))
+            return run(model, status, HINT, str(file), *args)
+        # A certificate from outside has the same limits, also one of a failing step or request, which is no closure.
+        hinted("at_cap", dict(cert, states=states[:default]), "verified-full", limit, "1")
+        for model, failure in [("past_cap", {}), ("held_past_cap", {}), ("steady_past_cap", dict(step=["false", 0])),
+                               ("mapped_past_cap", dict(refinement=["step", 4, 0]))]:
+            data = dict(failure, policy=cert["policy"]) if failure else cert
+            for count, args in [(default + 1, ()), (most + 1, (limit, str(most)))]:
+                found = hinted(model, dict(data, states=states[:count]), "unverified", *args)
+                # A model past the default also gets the advice.
+                assert found["reason"].split("; ")[0] == "hint rejected: too many states", (model, count, found)
+        # The last gate, which every closure passes on its way to the kernel. The job asks for 4,200 states, and then for
+        # more than there may be.
+        job, _ = self.job("over-cap", "cap.spock", "past_cap", home, propose=False)
+        for name, count, asked in [("Over", default + 1, None), ("Beyond", most + 1, 2 ** 32)]:
+            (job / "over.json").write_text(json.dumps(dict(cert, model="past_cap", states=states[:count])))
+            if asked:
+                (job / "limit").write_text(str(asked))
+            (job / f"{name}.lean").write_text("""import Select
 run_cmd do
   let c ← F0.V11.certificate "over.json"
-  unless c.states.length == 2001 do throwError "length"
-""" + CERTIFY + "0\n")
-        self.rejected("closure over the cap", "Over failed", check.compile_module, self.lean, self.lib, job, "Over")
-        assert (job / "refusal").read_text() == "limit: state count" and not (job / "cert.json").exists()
+  unless c.states.length == COUNT do throwError "length"
+""".replace("COUNT", str(count)) + CERTIFY + "0\n")
+            self.rejected(f"closure of {count} states", f"{name} failed", check.compile_module, self.lean, self.lib, job, name)
+            assert (job / "refusal").read_text() == "limit: state count" and not (job / "cert.json").exists()
+            (job / "refusal").unlink()
+
+    def limits(self) -> None:
+        """A run that reaches its limit of time or memory proves nothing, wherever it is, and leaves no process and no
+        file. With a higher limit the same run proves the model."""
+        tmp = self.home / "limits"
+        tmp.mkdir()
+
+        def below(root: int) -> dict[int, str]:
+            """Every process that this one started, directly or not, with the time when it began."""
+            table = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,lstart="], capture_output=True, text=True, check=True).stdout
+            rows = [line.split(None, 2) for line in table.splitlines()]
+            found, todo = {}, [str(root)]
+            while todo:
+                parent = todo.pop()
+                for pid, of, began in rows:
+                    if of == parent and int(pid) not in found:
+                        found[int(pid)] = began.strip()
+                        todo.append(pid)
+            return found
+
+        def own(pid: int) -> int:
+            """The bytes of a process that no file has, read here again so that the binary's figure is not the judge of itself."""
+            if sys.platform == "darwin":
+                info = (ctypes.c_uint64 * 64)()
+                done = ctypes.CDLL(None).proc_pid_rusage(pid, 2, info)
+                return 0 if done else info[9]
+            try:
+                status = Path(f"/proc/{pid}/status").read_text()
+            except OSError:
+                return 0
+            return sum(int(size) << 10 for size in re.findall(r"^(?:RssAnon|RssShmem|VmSwap):\s*(\d+) kB$", status, re.M))
+
+        sizes: list[tuple[float, int, int]] = []
+
+        def watched(*args: str, end: signal.Signals | None = None, of: tuple[str, str] = (CAPPED, "at_cap")) -> tuple[int, bytes, float, set[str]]:
+            """The exit code, the output, the time, and what the run started. `end` goes to the binary once Lean runs. `sizes`
+            gets the memory of the run at each look, and what the binary and check.py have of it."""
+            begun, seen, names = perf_counter(), {}, set()
+            sizes.clear()
+            process = subprocess.Popen([self.binary, "check", of[0], "--model", of[1], "--experimental-source-certificate",
+                                        *args], cwd=ROOT, env=dict(os.environ, TMPDIR=str(tmp)), stdout=subprocess.PIPE)
+            while process.poll() is None:
+                now = below(process.pid)
+                seen |= now
+                sizes.append((perf_counter(), sum(map(own, [process.pid, *now])), sum(map(own, [process.pid, *list(now)[:1]]))))
+                if now:
+                    said = subprocess.run(["ps", "-o", "comm=", "-p", ",".join(map(str, now))], capture_output=True, text=True)
+                    names |= {Path(line.strip()).name for line in said.stdout.splitlines()}
+                if end and "lean" in names:
+                    process.send_signal(end)
+                    end = None
+                sleep(0.1)
+            took, out = perf_counter() - begun, process.stdout.read()
+            # Only a binary that was killed needs a moment, until check.py sees that it has lost its parent.
+            deadline = perf_counter() + (10 if process.returncode == -signal.SIGKILL else 1)
+            while left := [pid for pid, began in seen.items() if (row := subprocess.run(
+                    ["ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True, text=True).stdout.split(None, 1))
+                    and not row[0].startswith("Z") and row[1].strip() == began]:
+                assert perf_counter() < deadline, (args, left)
+                sleep(0.1)
+            # 64 MB can be too little for the binary itself, before it starts anything.
+            assert seen or args == (MEMORY, "64M"), args
+            if process.returncode != -signal.SIGKILL:
+                assert not list(tmp.iterdir()), (args, list(tmp.iterdir()))
+            return process.returncode, out, took, names
+
+        # With room, the run ends with a proof, and it takes longer than any limit below.
+        # The first one builds the library and the writer, whose time does not count.
+        self.run(CAPPED, "at_cap", "verified-full")
+        whole = perf_counter()
+        assert self.run(CAPPED, "at_cap", "verified-full")["engine"] == "finite"
+        whole = perf_counter() - whole
+        assert whole > 4, whole
+        reached = set()
+        for args, why in [*(((SECONDS, str(n)), f"{n} seconds ({SECONDS}") for n in sorted({1, 2, int(whole / 2)})),
+                          ((MEMORY, "64M"), f"64 MB of memory ({MEMORY}")]:
+            code, out, took, names = watched(*args)
+            assert code == 15 and json.loads(out)["result"] == dict(
+                status="unverified", scope=None, reason=f"not proven: the run reached its limit of {why} raises it)"), (args, out)
+            assert args[0] == MEMORY or took < int(args[1]) + 15, (args, took)
+            reached |= names
+            print("limit", *args, f"stopped the run after {took:.1f}s", flush=True)
+        assert "lean" in reached, reached
+        # One Lean process of this model needs gigabytes. The binary looks twice a second, so what counts is the memory that the
+        # run holds for longer than that. Only a run whose Lean processes count can reach this limit.
+        ring = "spock/specs/chang_roberts.spock", "three"
+        code, out, _, _ = watched(*ROOM, of=ring)
+        assert code == 0 and json.loads(out)["result"]["status"] == "verified-full", out
+        held = max(min(size for at, size, _ in sizes if since <= at <= since + 1.2)
+                   for since, *_ in sizes if since + 1.2 <= sizes[-1][0]) >> 20
+        alone = max(size for *_, size in sizes) >> 20
+        print(f"the run holds {held} MB for more than a second, and at most {alone} MB without the processes of check.py", flush=True)
+        assert alone < 1024 < held, (alone, held)
+        code, out, took, _ = watched(MEMORY, "1G", of=ring)
+        assert code == 15 and json.loads(out)["result"]["reason"].startswith(
+            f"not proven: the run reached its limit of 1024 MB of memory ({MEMORY}"), out
+        print("limit", MEMORY, f"1G stopped the run after {took:.1f}s", flush=True)
+        for end, code in [(signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGKILL, -signal.SIGKILL)]:
+            ended = watched(end=end)
+            assert ended[:2] == (code, b""), (end, ended)
+            print(end.name, "left no process", flush=True)
+        # The default is enough for a small model.
+        assert self.run(LOST, "one_proc", "verified-full", room=())["engine"] == "induction"
 
     def steps(self) -> None:
         """A model that sets `step_properties` gets a claim that names them, or an omission that says so."""
@@ -2671,8 +2801,8 @@ theorem verified""").encode()
         sent = self.sent(BAKERY, "two_procs")
         assert sent["engine"] == PAST and "symbolic" not in sent, sorted(sent)
         assert run(BAKERY, "two_procs", "verified-full") == full
-        # 3,864 states within a constraint.
-        assert run(FIFO, "three_messages", "verified-full-constrained") == dict(
+        # 3,864 states within a constraint. Under this limit only the proof by induction is left.
+        assert run(FIFO, "three_messages", "verified-full-constrained", "--experimental-source-limit", "2000") == dict(
             full, status="verified-full-constrained", scope=dict(omitted=[], constraints=[["constraints", 4]], pending=[]))
         # 70,001 states. The invariants alone are not inductive. With the author's own `inductive` they are.
         ledger = self.mutate("seventy.spock", STOCK, SEVENTY)
@@ -3711,7 +3841,7 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
                   exercise.temporal_boundary, exercise.temporal_slices, exercise.past, exercise.past_receipts,
                   exercise.past_boundary,
-                  exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings,
+                  exercise.limits, exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings,
                   exercise.omissions, exercise.ghosts]
         # Groups share only the sealed library, the review index and the budgets. The last ones change those.
         last = [exercise.forged_receipts, exercise.writers, exercise.cpu_budget, exercise.cache]

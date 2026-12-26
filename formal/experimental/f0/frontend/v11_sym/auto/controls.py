@@ -28,12 +28,14 @@ GENERAL = runpy.run_path(str(propose.SYM / "general.py"))
 WANT = {"lease::six": ("safe", "full"), "purses::four": ("safe", "full"), "belt::three": ("safe", "full"),
         "bulletin::three": ("safe", "full"), "kiln::tall": ("safe", "full"), "semaphore::eight": ("safe", "full"),
         "courier::four": ("safe", "full"), "committee::six": ("safe", "full"), "replica::five": ("safe", "full"),
+        "replica::told": ("safe", "full"),
         "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-"),
         "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
         "gauge::five": ("safe", "full"), "porters::three": ("safe", "full"), "parcel::three": ("safe", "full"),
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
-        "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full")}
+        "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
+        "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
 COUNT = 0
@@ -162,7 +164,9 @@ def needless(b: Bench) -> None:
         clauses, verdict = judged("needed")
         need([(kind, "while" in what) for kind, what in clauses] == [("bound", False)], f"one plain bound is left: {clauses}")
         need(verdict == "general", f"the proof is general: {verdict}")
-        with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses):
+        # Every candidate goes to the writer at once, and what is not needed stays.
+        with mock.patch.object(Auto, "fewer_", lambda auto, clauses, more, ranks: clauses), \
+                mock.patch.object(Auto, "awake", lambda auto: auto.at(auto.frame)):
             clauses, verdict = judged("all_kept")
         need(len(clauses) > 1 and verdict == "enumerated", f"with all {len(clauses)} clauses it is not: {verdict}")
 
