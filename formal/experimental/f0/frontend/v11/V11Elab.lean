@@ -880,6 +880,67 @@ def arithOf : BinaryOp → Option Arith
 def relOf : BinaryOp → Option Rel
   | .lt => some .lt | .le => some .le | .gt => some .gt | .ge => some .ge | _ => none
 
+/-! Spock indexes a string by Unicode scalar. The core already stores exactly
+this list. Only `bytes`, `byte_len` and `len_utf8` need its UTF-8 encoding. -/
+namespace TextCore
+
+private def num (n : Nat) : Core := .lit (.int n)
+private def intOp (o : Arith) (a b : Core) : Core := .op (.arith o true 64) [a, b]
+private def below (x : Core) (n : Nat) : Core := .op (.rel .lt) [x, num n]
+
+/-- As in Rust's `char::from_u32`, exclude negatives, surrogates and values
+above the Unicode range before constructing a character. -/
+def fromCode (e : Core) : Core :=
+  let x := Core.var 0
+  let none_ := Core.lit (.con 0 [])
+  let some_ := Core.con 1 [x]
+  .let_ e (.ite (below x 0) none_ (.ite (below x 0xD800) some_
+    (.ite (below x 0xE000) none_ (.ite (below x 0x110000) some_ none_))))
+
+/-- Encode the scalar bound at slot 0. The low groups have six bits each. -/
+def utf8 : Core :=
+  let x := Core.var 0
+  let group := fun (n : Nat) => intOp .div x (num (64 ^ n))
+  let tailByte := fun n => intOp .add (num 0x80) (intOp .rem (group n) (num 64))
+  let lead := fun n tag => intOp .add (num tag) (group n)
+  .ite (below x 0x80) (.list [x])
+    (.ite (below x 0x800) (.list [lead 1 0xC0, tailByte 0])
+      (.ite (below x 0x10000) (.list [lead 2 0xE0, tailByte 1, tailByte 0])
+        (.list [lead 3 0xF0, tailByte 2, tailByte 1, tailByte 0])))
+
+-- Evaluate both operands once, left to right. Under an index binder
+-- the pair moves from slot 0 to slot 1.
+private def left (slot : Nat) : Core := .op (.proj 0) [.var slot]
+private def right (slot : Nat) : Core := .op (.proj 1) [.var slot]
+private def len (x : Core) : Core := .op .len [x]
+
+/-- The first difference decides. Include the end of the shorter string
+as a sentinel so even two empty strings have a first stopping position. -/
+def compare (o : Rel) (x y : Core) : Core :=
+  let limit := fun slot =>
+    let a := len (left slot)
+    let b := len (right slot)
+    Core.ite (.op (.rel .lt) [a, b]) a b
+  let i := Core.var 0
+  let stop := Core.op .eq [i, limit 1]
+  let chars := fun op => Core.op op [.op .at [left 1, i], .op .at [right 1, i]]
+  let first := Core.choose (.op (.range true) [num 0, limit 0])
+    (.ite stop (.lit (.bool true)) (chars .ne))
+  .let_ (.con 0 [x, y]) (.let_ first
+    (.ite stop (.op (.rel o) [len (left 1), len (right 1)]) (chars (.rel o))))
+
+def search (method : String) (x y : Core) : Core :=
+  let last := intOp .sub (len (left 0)) (len (right 0))
+  let atIndex := fun slot i => Core.op .eq
+    [.op .slice [left slot, i, intOp .add i (len (right slot))], right slot]
+  let test := match method with
+    | "starts_with" => atIndex 0 (num 0)
+    | "ends_with" => atIndex 0 last
+    | _ => .exists_ (.op (.range true) [num 0, last]) (atIndex 1 (.var 0))
+  .let_ (.con 0 [x, y]) (.ite (below last 0) (.lit (.bool false)) test)
+
+end TextCore
+
 def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b : Expr) (s : Span) :
     M (Core × Ty) := do
   match op with
@@ -919,7 +980,7 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
   | .set _, .intersect => return (mkOp .inter [x, y], t)
   | .set _, .sub => return (mkOp .diff [x, y], t)
   | .set _, .le => return (mkOp .subset [x, y], .bool)
-  | .seq _, .concat => return (mkOp .concat [x, y], t)
+  | .seq _, .concat | .text, .concat => return (mkOp .concat [x, y], t)
   | _, _ => match arithOf op, relOf op, t with
     | some o, _, .bits sg w => return (mkOp (.arith o sg w) [x, y], t)
     | some .rem, _, .rat => no "operator" s
@@ -941,7 +1002,8 @@ def Rec.binary (r : Rec) (ls : Locals) (hint : Option Ty) (op : BinaryOp) (a b :
       let o := match o with | .rem => Arith.intRem | o => o
       return (mkOp (.arith o true 64) [x, y], out)
     | _, some o, .rat => return (mkOp (.ratRel o) [x, y], .bool)
-    | _, some o, .bits _ _ => return (mkOp (.rel o) [x, y], .bool)
+    | _, some o, .bits _ _ | _, some o, .char => return (mkOp (.rel o) [x, y], .bool)
+    | _, some o, .text => return (TextCore.compare o x y, .bool)
     | _, some o, .float w => return (mkOp (.float w (floatRel o)) [x, y], .bool)
     | _, some o, t => do
       unless t.integral do no "operator" s
@@ -1045,6 +1107,12 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
       let hit := Core.op .eq [.var 0, .var 1]
       return (.let_ value (.enabled (.bind a (.require hit (.ret (.var 0))))), .bool)
     | _, _ => no "call" s
+  | ["Char", "from_code"], [a] => do
+    if env.ownChar then no "reserved name" s
+    return (TextCore.fromCode (← r.check ls .int a), .opt .char)
+  | ["String", "from_chars"], [a] => do
+    if env.ownChar then no "reserved name" s
+    return (← r.check ls (.seq .char) a, .text)
   | ["Rational", "new"], [a, b] => do
     if env.ownRational then no "reserved name" s
     return (mkOp .ratNew [← r.check ls .int a, ← r.check ls .int b], .rat)
@@ -1158,6 +1226,20 @@ def Rec.payloadMethod (r : Rec) (env : Env) (ls : Locals) (c : Core) (t : Ty) (n
     cases (ok, y) (error, same 1) (.res v e)
   | _, _, _ => no "method" s
 
+/-- Spock rounds to the nearest integer, with ties away from zero. For
+the normalized fraction at slot 0, compare |n % d| with d - |n % d|.
+The remainder has magnitude below d, so neither taking its absolute
+value nor the comparison needs an integer wider than 64 bits. -/
+def roundRational : Core :=
+  let n := Core.op (.proj 0) [.var 0]
+  let d := Core.op (.proj 1) [.var 0]
+  let rem := Core.op (.arith .rem true 64) [n, d]
+  let negative := fun x => Core.op (.rel .lt) [x, .lit (.int 0)]
+  let mag := Core.ite (negative rem) (.op (.neg true 64) [rem]) rem
+  let belowHalf := Core.op (.rel .lt) [mag, .op (.arith .sub true 64) [d, mag]]
+  .ite belowHalf (.op (.arith .div true 64) [n, d])
+    (.ite (negative n) (.op .ratFloor [.var 0]) (.op .ratCeil [.var 0]))
+
 def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
   let (c, t) ← r.inf ls none recv
@@ -1174,6 +1256,15 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .text, "len", [] => one .len .int
   | .text, "is_empty", [] => one .isEmpty .bool
   | .text, "chars", [] => pure (c, .seq .char)
+  | .text, "concat", [a] => return (mkOp .concat [c, ← r.check ls .text a], .text)
+  | .text, "contains", [a] | .text, "starts_with", [a] | .text, "ends_with", [a] =>
+    return (TextCore.search m.text c (← r.check ls .text a), .bool)
+  | .text, "bytes", [] => pure (.collect c TextCore.utf8, .seq (.bits false 8))
+  | .text, "byte_len", [] => pure (.op .len [.collect c TextCore.utf8], .int)
+  | .char, "code", [] => pure (c, .int)
+  | .char, "is_ascii", [] => pure (mkOp (.rel .lt) [c, .lit (.int 128)], .bool)
+  | .char, "len_utf8", [] => pure (.let_ c (.op .len [TextCore.utf8]), .int)
+  | .char, "to_string", [] => pure (mkList [c], .text)
   | .set _, "subsets", [] => one .subsets (.set t)
   | .set (.set u), "flatten", [] => one .flatten (.set u)
   | .set (.tuple [a, b]), "closure", [] => match unify depth a b with
@@ -1220,8 +1311,18 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .seq u, "head", [] => one .head u
   | .seq _, "tail", [] => one .tail t
   | .seq u, "elements", [] => do one .toSet (← setOf env u s)
-  | .seq _, "slice", [a, b] =>
+  | .seq _, "slice", [a, b] | .text, "slice", [a, b] =>
     return (mkOp .slice [c, ← r.check ls .int a, ← r.check ls .int b], t)
+  | .rat, "num", [] => one (.proj 0) .int
+  | .rat, "den", [] => one (.proj 1) .int
+  | .rat, "is_int", [] => pure (mkOp .eq [mkOp (.proj 1) [c], .lit (.int 1)], .bool)
+  | .rat, "abs", [] =>
+    let zero := Core.lit (.con 0 [.int 0, .int 1])
+    let neg := Core.op (.ratRel .lt) [.var 0, zero]
+    pure (.let_ c (.ite neg (.op (.ratArith .sub) [zero, .var 0]) (.var 0)), .rat)
+  | .rat, "trunc", [] =>
+    pure (.let_ c (.op (.arith .div true 64) [.op (.proj 0) [.var 0], .op (.proj 1) [.var 0]]), .int)
+  | .rat, "round", [] => pure (.let_ c roundRational, .int)
   | .rat, "floor", [] => one .ratFloor .int
   | .rat, "ceil", [] => one .ratCeil .int
   | .bits sg w, name, [e] => do
@@ -1413,6 +1514,7 @@ def Rec.expr (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) : Expr → M
       match t with
       | .map k v => return (mkOp .get [c, ← r.check ls k i], v)
       | .seq u => pure (mkOp .at [c, ← r.check ls .int i], u)
+      | .text => pure (mkOp .at [c, ← r.check ls .int i], .char)
       | _ => no "index" s
     | .unary .not e => return (mkOp .not [← r.check ls .bool e], .bool)
     | .unary .neg e => do

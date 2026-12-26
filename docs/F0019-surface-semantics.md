@@ -589,6 +589,21 @@ the elaborator binds the set element directly in a named predicate or function l
 It refuses a literal on a set comprehension where Spock can iterate the source domain
 in a different order.
 
+The experimental f0 reader uses the scalar indices of Spock's `text.rs`.
+A slice excludes its upper bound and faults on negative, reversed or
+out-of-bounds indices. Concatenation and substring tests keep scalars in
+order. The first different scalar decides a comparison. A proper prefix
+comes first. The reader keeps strings out of sets and map keys, whose
+internal list order compares lengths first. Only the byte operations encode
+UTF-8. `Char::from_code` returns `None` outside the Unicode scalar range,
+including surrogates.
+
+The experimental reader uses the normalized numerator and positive
+denominator for rational methods. As in Spock's `Rational::round`, a tie
+rounds away from zero. Comparing the magnitude of the remainder with the
+distance to the next integer avoids doubling a large remainder. Taking an
+absolute value still faults if the positive numerator would overflow.
+
 The experimental f0 elaborator accepts a source variant named `Err` on the same
 terms as `Ok`. With either name in use, it refuses the built-in `Result` type.
 Spock can also resolve mixed uses by their expected types.

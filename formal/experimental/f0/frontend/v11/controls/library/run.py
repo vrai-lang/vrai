@@ -1,4 +1,4 @@
-"""The methods of the library: which of them this reader has, and what those of Option and Result mean.
+"""The library methods the reader handles, including text, Option and Result.
 
     python3 -B run.py BUILD OUT LEAN DUMP [SPOCK]
 
@@ -8,7 +8,7 @@ BUILD is a build with the modules of ../generic (just build there), and OUT must
   outcome with library.tsv, which so says what is read. With SPOCK it compares the Rust engine as well. That is
   observed evidence and never a verdict;
 - searches the two models of two.spock, whose callbacks are in another file;
-- proves each of the CASES about Option and Result in the kernel, and audits the proof: a verdict where there is
+- proves each of the CASES in the kernel and audits the proof: a verdict where there is
   one, or that there is none. With SPOCK it compares the engine with each. Where the engine does say something, and
   nothing is read here, the case has what it says.
 
@@ -164,6 +164,43 @@ TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 # Name, functions, invariant, result and the engine's if it is not the same.
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("rational canonical components", "", """let r = Rational::new(6, 0 - 4);
+        r.num() == 0 - 3 && r.den() == 2 && !r.is_int() && (r + r).is_int()""", SAFE, None),
+    ("rational half ties go away from zero", "", """let r = Rational::new(0 - 5, 2);
+        r.trunc() == 0 - 2 && r.round() == 0 - 3 && r.abs().round() == 3""", SAFE, None),
+    ("rational truncate differs from floor", "", "Rational::new(0 - 1, self.n).trunc() == 0 - 1", FALSE, None),
+    ("rational near half with a large denominator", "", """
+        Rational::new(4611686018427387904, 9223372036854775807).round() == 1 &&
+        Rational::new(0 - 4611686018427387903, 9223372036854775807).round() == 0""", SAFE, None),
+    ("rational absolute value overflows", "", """
+        Rational::from_int(0 - 9223372036854775807 - 1).abs().is_int()""", FAULT, None),
+    ("rational minimum rounds exactly", "", """let n = 0 - 9223372036854775807 - 1;
+        Rational::from_int(n).round() == n""", SAFE, None),
+    ("rational zero denominator still faults", "", "Rational::new(1, self.n - 2).den() > 0", FAULT, None),
+    ("text indexes count scalars", "", """let s = "é水🦀a";
+        s[self.n - 1] == s.chars()[self.n - 1] && s.slice(1, 3) == "水🦀" """, SAFE, None),
+    ("text index past the end", "", '"é"[1] == \'a\'', FAULT, None),
+    ("text reversed slice", "", '"é".slice(1, 0) == ""', FAULT, None),
+    ("text scalar round trip", "", """let s = String::from_chars(['🦀', 'a']);
+        s == '🦀'.to_string() ++ "a" && s.concat("é") == "🦀aé" """, SAFE, None),
+    ("text rejects invalid scalars", "", """Char::from_code(0 - self.n).is_none()
+        && Char::from_code(55296).is_none() && Char::from_code(57343).is_none()
+        && Char::from_code(1114112).is_none() && Char::from_code(4294967393).is_none()""", SAFE, None),
+    ("text accepts scalar boundaries", "", """Char::from_code(55295).is_some()
+        && Char::from_code(57344).is_some() && Char::from_code(1114111).is_some()
+        && Char::from_code('🦀'.code()) == Some('🦀') && 'é' > 'z' && !'é'.is_ascii()""", SAFE, None),
+    ("text is ordered lexically", "", """
+        "abc" < "b" && "ab" <= "ab" && "abé" > "aba" && "a" >= "" && !("aa" < "a")""", SAFE, None),
+    ("text length does not decide order", "", '"z" < "ab"', FALSE, None),
+    ("text prefix suffix and middle", "", """let s = "aa🦀é";
+        s.contains("a🦀") && s.starts_with("aa") && s.ends_with("🦀é")
+        && !s.starts_with("aa🦀éé") && !s.ends_with("aa") && !s.contains("éé")""", SAFE, None),
+    ("text empty substring", "", """let s = "";
+        s.contains("") && s.starts_with("") && s.ends_with("") && !s.contains("x")""", SAFE, None),
+    ("text evaluates the argument on an empty receiver", "", '"".contains("a".slice(0, 2))', FAULT, None),
+    ("text UTF8 bytes", "", """let s = "aé水🦀";
+        s.byte_len() == 10 && s.bytes() == [97u8, 195u8, 169u8, 230u8, 176u8, 180u8, 240u8, 159u8, 166u8, 128u8]
+        && 'a'.len_utf8() == 1 && 'é'.len_utf8() == 2 && '水'.len_utf8() == 3 && '🦀'.len_utf8() == 4""", SAFE, None),
     *((f"{of} {x}, {says}", HELP, f"{e} == {v}", SAFE if says == "true" else FALSE, None)
       for of in ("Option", "Result") for x, e, right, wrong in METHODS[of] for says, v in (("true", right), ("false", wrong))),
     # The receiver comes first, and its fault stays whatever the method reads of it.

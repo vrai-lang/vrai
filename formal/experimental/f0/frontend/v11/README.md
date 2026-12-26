@@ -259,8 +259,10 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   if it is needed, no document says so, and only a default that can fault shows
   the difference. [controls/library](controls/library/library.tsv) lists every
   method of the library with whether it is read.
-- `Char`, and `String` as the list of its characters, with `len`, `is_empty`,
-  `chars` and equality.
+- `Char` as a Unicode scalar and `String` as a list of scalars. Indexing,
+  slicing and `len` count scalars. `bytes`, `byte_len` and `len_utf8` use
+  UTF-8. String comparisons use the first differing scalar, then length
+  when one is a prefix. A string still cannot be a set element or a map key.
 - `f16`, `f32` and `f64` by IEEE 754, with literals, `+`, `-`, `*`, negation,
   comparisons, `is_nan`, `is_infinite`, `is_finite`, `nan()`, `inf()` and
   `neg_inf()`. See [TASKS_FLOAT.md](TASKS_FLOAT.md). `==` is the standard's
@@ -312,8 +314,7 @@ over it. They stay, and are not proved again.
 - Action constraints are refused.
 - Generic functions, binders over tables and `mod`-level declarations of
   simulation models are refused.
-- A float quotient or remainder, any other float method, a conversion, `f8` and an
-  ordering or `++` of strings are refused.
+- A float quotient or remainder, any other float method, a conversion and `f8` are refused.
 - Nothing that holds a rational, string or float can be a set element or a
   table key. The order of the first two differs from the engine's.
 - There is no symmetry reduction. The state count is that of the full graph.
