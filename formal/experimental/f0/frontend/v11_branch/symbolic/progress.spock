@@ -1,0 +1,38 @@
+// Each pass through the loop can either finish or move to another pending state.
+// The background counter also makes the optional exit available at many values.
+struct State { running: Bool, tick: Int }
+
+impl State {
+    action initial() -> State { State { running: true, tick: 0 } }
+    action exit(self) -> State { Self { ..self, running: false } }
+    action advance(self) -> State {
+        if self.tick >= 0 && self.tick < 12000 { Self { ..self, tick: self.tick + 1 } }
+        else { Self { ..self, tick: 0 } }
+    }
+    action next(self) -> State {
+        if self.running { any { self.advance(), self.exit() } } else { self }
+    }
+    action must_exit(self) -> State { any { self, self.exit() } }
+    action stuck(self) -> State { self }
+    action both() -> State { any { State::initial(), State { running: false, tick: 0 } } }
+
+    fn pending(self) -> Bool { self.running }
+    fn completed(self) -> Bool { !self.running }
+    fn can_loop() -> Temporal { potentially_always(State::pending) }
+    fn must_complete() -> Temporal { inevitably(State::completed) }
+    fn bounded() -> Temporal { within(3) { inevitably(State::completed) } }
+}
+
+model optional {
+    init = State::initial;
+    next = State::next;
+    properties = [State::can_loop];
+    deadlock = false;
+}
+model avoid { ..optional; properties = [State::must_complete]; }
+model bounded { ..optional; properties = [State::bounded]; }
+model wait_only { ..optional; next = State::must_exit; }
+model forced { ..avoid; next = State::must_exit; }
+model ended { ..optional; next = State::stuck; }
+model mixed { ..optional; init = State::both; }
+model mixed_avoid { ..avoid; init = State::both; }

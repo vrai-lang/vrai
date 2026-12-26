@@ -16,6 +16,9 @@ sys.path.insert(0, str(FRONTEND / "v11_sym"))
 from slots import MEMORY  # noqa: E402
 
 
+FAIR = (HERE / "FairReach.lean", HERE / "FairReachCert.lean", HERE / "FairReachSearch.lean")
+
+
 @dataclass(frozen=True)
 class Lane:
     build: Path
@@ -38,24 +41,29 @@ class Lane:
         (directory / f"{name}.log").write_text(log)
         return log
 
-    def library(self) -> None:
+    def library(self, modules: tuple[Path, ...]) -> None:
         self.out.mkdir(parents=True)
-        for path in [FRONTEND / "v11_past/V11Past.lean", HERE / "FairReach.lean", HERE / "BranchInduct.lean",
-                     HERE / "FairReachCert.lean", HERE / "FairReachSearch.lean"]:
+        for path in (FRONTEND / "v11_past/V11Past.lean", HERE / "BranchInduct.lean", *modules):
             self.compile(self.out, path.stem, path.read_text())
             print(f"built {path.stem}", flush=True)
 
-    def prove(self, directory: Path, entry: str, model: str) -> str:
+    def probe(self, directory: Path, entry: str, model: str, script: Path) -> str | tuple[str, str, str]:
         directory.mkdir()
         data = subprocess.run([self.dump, entry], cwd=ROOT, check=True, timeout=60, stdout=subprocess.PIPE)
         (directory / "source.json").write_bytes(data.stdout)
-        proposal = self.invoke(directory, "--run", str(HERE / "Probe.lean"), "source.json", model).strip()
+        proposal = self.invoke(directory, "--run", str(script), "source.json", model).strip()
         if proposal in {"unsupported", "open"}:
             return proposal
         match = re.fullmatch(r"(\d+) (\d+) (true|false)", proposal)
         if not match:
             raise SystemExit(f"unexpected proposal {proposal!r}")
-        position, index, verdict = match.groups()
+        return match.group(1), match.group(2), match.group(3)
+
+    def prove(self, directory: Path, entry: str, model: str) -> str:
+        proposal = self.probe(directory, entry, model, HERE / "Probe.lean")
+        if isinstance(proposal, str):
+            return proposal
+        position, index, verdict = proposal
         name = json.dumps(model, ensure_ascii=False)
         self.compile(directory, "Result", f"""import FairReachSearch
 import CanonicalQuote
@@ -69,21 +77,24 @@ theorem source : readQuestion graph {name} = some question := kernel_rfl%
 theorem accepted : accepts question evidence = true := kernel_rfl%
 theorem result : Claim graph {name} ⟨{position}, {index}⟩ {verdict} := proved source accepted
 """)
-        audit = self.compile(directory, "Audit", """import Lean.Elab.Command
+        self.audit(directory, "FairReach.readQuestion", "FairReach.accepts", "FairReach.proved")
+        return verdict
+
+    def audit(self, directory: Path, *names: str) -> None:
+        required = ", ".join(f"`F0.V11.{name}" for name in (*names, "BranchInduct.covers"))
+        audit = self.compile(directory, "Audit", f"""import Lean.Elab.Command
 import Result
 import V11Audit
-#eval auditRoot `result [`F0.V11.FairReach.readQuestion, `F0.V11.FairReach.accepts,
-  `F0.V11.FairReach.proved, `F0.V11.BranchInduct.covers] "result"
+#eval auditRoot `result [{required}] "result"
 """)
         if "AUDIT result:" not in audit or "legacy 0/0, search 0/0" not in " ".join(audit.split()):
             raise SystemExit(f"missing proof audit: {audit}")
-        return verdict
 
 
-def lane() -> Lane:
+def lane(modules: tuple[Path, ...] = FAIR) -> Lane:
     build, out, lean, dump = (Path(arg).resolve() for arg in sys.argv[1:5])
     result = Lane(build, out, lean, dump)
-    result.library()
+    result.library(modules)
     return result
 
 
