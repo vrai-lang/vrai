@@ -1705,17 +1705,20 @@ partial def landing (from_ : Option Sv) (x : Ctx) (s : Sv) : Make Landing := do
       unless x.cube.inDom cells d s do
         match frees x.cube [s] with
         | some i => return ← branch (.split i) "domain"
-        | none => match d, s.form x.cube with
-          | .fin vs, some a =>
-            -- An integer that leaves its domain does so at one end.
-            for v in [overDomain 1 vs, overDomain (-1) vs].zipIdx do
-              if let some h := v.1 then
-                let side := (if v.2 == 0 then a else a.scale (-1)).sub (.const h)
-                unless x.cube.entails side do
-                  if x.cube.entails side.neg then return ← closed "a cell leaves its domain"
-                  return ← branch (.ask side) "domain"
-            return ← closed "a cell leaves its domain"
-          | _, _ => return ← closed "a cell leaves its domain"
+        | none =>
+          let .fin vs := d | return ← closed "a cell leaves its domain"
+          let sides := match x.cube.slotBounds s vs with
+            | some (low, high) => [high, low]
+            | none => match s.form x.cube with
+              | some a =>
+                [(overDomain 1 vs).map (fun n => a.sub (.const n)),
+                 (overDomain (-1) vs).map (fun n => (a.scale (-1)).sub (.const n))].filterMap id
+              | none => []
+          for side in sides do
+            unless x.cube.entails side do
+              if x.cube.entails side.neg then return ← closed "a cell leaves its domain"
+              return ← branch (.ask side) "domain"
+          return ← closed "a cell leaves its domain"
     for a in j.h.cube.facts do
       match x.cube.formOf cells a.k a.ts with
       | none => stop "a fact does not apply" x
