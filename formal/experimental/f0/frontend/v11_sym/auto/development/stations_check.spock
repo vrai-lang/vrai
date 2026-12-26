@@ -1,0 +1,77 @@
+// A station takes a machine only after checking every other station.
+type Station;
+type Schedule = | Off | Conflict(Station) | Pending(Set<Station>)
+type Stage = | Free | Checking | Using | Cancelled | Returning
+
+struct State {
+    stage: Map<Station, Stage>,
+    clear: Map<Station, Bool>,
+    todo: Map<Station, Schedule>,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            stage: {s -> Free for s: Station},
+            clear: {s -> true for s: Station},
+            todo: {s -> Off for s: Station},
+        }
+    }
+
+    action visit(self, s: Station, skip: Bool) -> State {
+        if self.stage[s] == Free {
+            Self {
+                ..self,
+                stage: self.stage.update(s, Checking),
+                clear: self.clear.update(s, false),
+                todo: self.todo.update(s, Pending({t for t: Station if t != s})),
+            }
+        } else if self.stage[s] == Using {
+            Self { ..self, stage: self.stage.update(s, Returning) }
+        } else if self.stage[s] == Cancelled {
+            require let Conflict(other) = self.todo[s];
+            Self { ..self, stage: self.stage.update(s, Free), clear: self.clear.update(s, true) }
+        } else if self.stage[s] == Returning {
+            Self { ..self, stage: self.stage.update(s, Free), clear: self.clear.update(s, true) }
+        } else {
+            require let Pending(rest) = self.todo[s];
+            if rest.is_empty() {
+                Self { ..self, stage: self.stage.update(s, Using) }
+            } else {
+                any t in rest {
+                    if skip || self.clear[t] {
+                        Self { ..self, todo: self.todo.update(s, Pending(rest - {t})) }
+                    } else {
+                        Self { ..self, stage: self.stage.update(s, Cancelled), todo: self.todo.update(s, Conflict(t)) }
+                    }
+                }
+            }
+        }
+    }
+
+    action next(self) -> State {
+        any s: Station { self.visit(s, false) }
+    }
+
+    action broken(self) -> State {
+        any s: Station { self.visit(s, true) }
+    }
+
+    fn exclusive(self) -> Bool {
+        all s: Station, t: Station {
+            s != t ==> !(self.stage[s] == Using && self.stage[t] == Using)
+        }
+    }
+}
+
+model checked {
+    type Station = {a, b, c};
+    init = State::init;
+    next = State::next;
+    invariants = [State::exclusive];
+}
+
+model skipped {
+    ..checked;
+    next = State::broken;
+}

@@ -45,7 +45,7 @@ from bounds import Bound, bounds  # noqa: E402
 from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
 from laws import laws, phases, rational_grid, rational_laws, sequence_laws, windows  # noqa: E402
-from pairs import exclusions, given  # noqa: E402
+from pairs import exclusions, given, links  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
 from repeats import repeats  # noqa: E402
 from policy import DIGEST, POLICY, Parts, Policy, fewer, layout, splits, words  # noqa: E402
@@ -579,6 +579,8 @@ class Auto(Synth):
         w, policy = self.language, self.policy
         try:
             rules = phases(w, self.sample.states, policy.terms, policy.laws)
+            if not rules and "#" not in w.owner:
+                rules = links(w, self.sample, policy.terms)
             if not rules and "seq" in self.ways[0]:
                 rules = windows(w, self.graph, self.sample.states, self.starts, self.ways[0]["seq"], policy.terms)
             if not rules and len(w.rationals) > 1 and "#" not in w.owner:

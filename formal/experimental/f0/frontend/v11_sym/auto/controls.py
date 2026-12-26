@@ -80,6 +80,14 @@ class Bench:
         return json.loads((self.paths["out"] / at / "strategy.json").read_text())
 
 
+def stations_check(b: Bench) -> None:
+    """A checked pair must still be protected while either station can take the machine."""
+    for model, expected in (("skipped", "violation"), ("checked", "safe")):
+        request = b.request(model, {"stations_check": source("stations_check")}, model)
+        r = attempt(request, b.paths, model)
+        need(r["outcome"] == expected, f"stations_check::{model}: {r['outcome']} {r['detail']}")
+
+
 def settles(b: Bench) -> None:
     """Every development model, from its source to the audit of its proof or to a run that the kernel replays."""
     receipts = []
@@ -611,7 +619,7 @@ def dealt(b: Bench) -> None:
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, inductive, forwarded, keyed, numbers, needless, wide, growing, ratios,
                                                                   division, floating, broken, forged,
-                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, settles)}
+                                                                  kernel, partial, environment, spent, panels, ranking, unaudited, dealt, buffers, stations_check, settles)}
 
 
 def main() -> None:

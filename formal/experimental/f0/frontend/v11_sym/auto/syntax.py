@@ -78,10 +78,13 @@ class Syntax:
 
     def payload(self, value: Node, constructor: str, binder: str) -> Node:
         """A set in one positional constructor, empty for all other cases."""
+        return self.unary(value, constructor, binder, self.name(binder), self.set([]))
+
+    def unary(self, value: Node, constructor: str, binder: str, yes: Node, no: Node) -> Node:
         name = {"kind": {"Path": self.path(binder)}, "span": self.span()}
         pattern = {"kind": {"Positional": [self.path(constructor), [name]]}, "span": self.span()}
-        arms = [{"pattern": pattern, "guard": None, "body": self.name(binder), "span": self.span()},
-                {"pattern": {"kind": "Wild", "span": self.span()}, "guard": None, "body": self.set([]), "span": self.span()}]
+        arms = [{"pattern": pattern, "guard": None, "body": yes, "span": self.span()},
+                {"pattern": {"kind": "Wild", "span": self.span()}, "guard": None, "body": no, "span": self.span()}]
         return self.expr({"Match": {"scrutinee": value, "arms": arms}})
 
     def size(self, e: Node) -> Node:
