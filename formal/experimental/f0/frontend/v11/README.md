@@ -91,8 +91,7 @@ the engine's report is used.
 ## The second linker
 
 The v1.0 linker refuses some sources that the engine reads. Then `Link.resolve`
-reads the graph again. It accepts four things more, and refuses everything else
-as before, with the same words:
+reads the graph again. It also handles the following forms.
 
 - a tuple pattern. In a `let` or a binder its parts are names, `_` and tuples, as
   in the engine;
@@ -100,6 +99,10 @@ as before, with the same words:
   constructor;
 - one name for a spec and a model of the same file. A refinement and a `spec`
   setting mean the spec, as in the engine;
+- repeated direct imports of a module with no imports of its own. Each use must
+  supply parameters. Its types, methods, constructors and constants belong to
+  that instance. The original file and spans still identify the declarations.
+  The effects flattener requires one instance per file;
 - a bare `expect = ok`, `deadlock` or `empty_init`. It keeps the word, which
   names no declaration.
 
@@ -245,9 +248,10 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - `require let`, grouped alternatives, guards, and patterns on named and
   positional payloads.
 - Methods chosen by the receiver's type, on model types and collections.
-- `one_of`, `enabled`, `maps`, and actions that return through a `let`.
-- `Result`, with `let p = e?;` as a statement at the top of a function body.
-  `?` anywhere else is refused.
+- `one_of`, `enabled`, `maps`, free actions and actions that return through a `let`.
+- `Option` and `Result`, with `?` on the first operand evaluated in a top-level
+  `let` or return expression. This includes `Ok(read(n)? + 1)`. A `?` on the
+  right of a binary operator still gives no verdict.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,
   `filter`) and `Result` (`is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`,
   `and_then`), each as a match on the receiver. A callback is `fn(x) { .. }` or the
@@ -256,8 +260,10 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
   if it is needed, no document says so, and only a default that can fault shows
   the difference. [controls/library](controls/library/library.tsv) lists every
   method of the library with whether it is read.
-- `Char`, and `String` as the list of its characters, with `len`, `is_empty`,
-  `chars` and equality.
+- `Char` as a Unicode scalar and `String` as a list of scalars. Indexing,
+  slicing and `len` count scalars. `bytes`, `byte_len` and `len_utf8` use
+  UTF-8. String comparisons use the first differing scalar, then length
+  when one is a prefix. A string still cannot be a set element or a map key.
 - `f16`, `f32` and `f64` by IEEE 754, with literals, `+`, `-`, `*`, negation,
   comparisons, `is_nan`, `is_infinite`, `is_finite`, `nan()`, `inf()` and
   `neg_inf()`. See [TASKS_FLOAT.md](TASKS_FLOAT.md). `==` is the standard's
@@ -265,9 +271,9 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - Tables whose key is a tuple of all binders, as in
   `{ (a, b) -> v for a: A, b: B }`.
 - `saturating_add`, `saturating_sub` and `saturating_mul` on fixed widths.
-- A source's own constructor `Ok`, its own type alias `Char` or its own struct
-  `Rational`. The built-in meaning then goes away: a `Result` or `?` beside an
-  own `Ok`, a character or string beside an own `Char`, or a decimal,
+- A source's own constructor `Ok` or `Err`, its own type alias `Char` or its own struct
+  `Rational`. The built-in meaning then goes away: a `Result` or `?` beside a
+  declared `Ok` or `Err`, a character or string beside an own `Char`, or a decimal,
   `Rational::new`, `Rational::from_int` or `to_rational` beside an own
   `Rational`, is refused where the model reaches it. Rust would decide by the
   expected type. An own `Rational` is a plain struct: `2/4` is not `1/2`, it has
@@ -309,10 +315,9 @@ over it. They stay, and are not proved again.
 - Action constraints are refused.
 - Generic functions, binders over tables and `mod`-level declarations of
   simulation models are refused.
-- A float quotient or remainder, any other float method, a conversion, `f8` and an
-  ordering or `++` of strings are refused.
-- Nothing that holds a rational, string or float can be a set element or a
-  table key. The order of the first two differs from the engine's.
+- A float quotient or remainder, any other float method, a conversion and `f8` are refused.
+- Nothing that holds a rational or a string can be a set element or a
+  table key. Their internal order differs from the engine's.
 - There is no symmetry reduction. The state count is that of the full graph.
 - Agreement with v1.0 is proved model by model. There is no theorem that
   covers every graph.

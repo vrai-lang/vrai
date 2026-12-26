@@ -285,6 +285,8 @@ def rankWith (args : List String) (adjust : Hint → Hint) : IO UInt32 := do
   IO.FS.writeFile out (j.compress ++ "\n")
   return 0
 
-def rankMain (args : List String) : IO UInt32 := rankWith args id
+def rankMain (args : List String) : IO UInt32 :=
+  let (adjust, args) := declaredArgs args
+  rankWith args adjust
 
 end F0.V11.Sym.Make

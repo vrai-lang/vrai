@@ -221,7 +221,10 @@ class Written(Language):
         return f"{self.units[unit]}::{x}"
 
     def constant(self, v: Any, t: Type, names: dict[tuple[Type, Any], str]) -> str:
-        """As in the base, and also a constructor whose arguments have names."""
+        """A record uses its type name, a named variant uses its constructor path."""
+        if (t, v) not in names and t[0] == DATA and self.decls[t[1]]["kind"] == "struct":
+            fields = [f"{n}: {self.constant(x, u, names)}" for x, (n, u) in zip(v[2:], self.fields(t[1]), strict=True)]
+            return f"{self.path(self.decls[t[1]]['name'])} {{ {', '.join(fields)} }}"
         if (t, v) not in names and t[0] == DATA and self.decls[t[1]]["kind"] == "variant":
             d = self.decls[t[1]]
             args = [(n, self.constant(x, self.typed(u), names)) for x, (n, u) in zip(v[2:], d["args"][v[1]], strict=True)]
@@ -373,9 +376,9 @@ class Written(Language):
                 return s.expr({"Tuple": [self.value(x, self.typed(u), names) for x, u in zip(v[2:], t[1], strict=True)]})
             case 10:
                 d = self.decls[t[1]]
-                name = self.constructor(t, v[1])
+                name = self.path(d["name"]) if d["kind"] == "struct" else self.constructor(t, v[1])
                 args = [(n, self.value(x, self.typed(u), names)) for x, (n, u) in zip(v[2:], d["args"][v[1]], strict=True)]
-                if any(n for n, _ in args):
+                if d["kind"] == "struct" or any(n for n, _ in args):
                     return s.expr({"Struct": {"base": None, "fields": [[s.ident(n), e] for n, e in args], "path": s.path(name),
                                               "type_args": []}})
                 return s.call(name, [e for _, e in args]) if args else s.name(name)

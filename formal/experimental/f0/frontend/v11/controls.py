@@ -191,9 +191,7 @@ SOURCES += [
     ("a constraint with a parameter", C, "good", "fn small(self) -> Bool", "fn small(self, y: Int) -> Bool",
      "method signature"),
     ("a constraint without rules", C, "good", "self.x <= 2", "self.x ^ 2 == 0", "operator"),
-    body("strings are compared by length", 'self.tag.len() != 3', 'self.tag < "zz"', "lengths_bad", "operator"),
     body("strings are elements", 'self.tag.len() != 3', 'self.tag in {"a"}', "lengths_bad", "unordered element"),
-    body("strings are joined", 'self.tag.len() != 3', '(self.tag ++ "x").len() > 0', "lengths_bad", "operator"),
     body("a character is a string", "mark: 'a'", 'mark: "a"', "lengths", "type mismatch"),
     body("a float of eight bits", "self.heat < 3.0", "self.heat < 3.0f8", "heats_bad", "operand types"),
     body("a literal of another width", "self.heat < 3.0", "self.heat < 3.0f64", "heats_bad", "operand types"),
@@ -273,10 +271,13 @@ SOURCES += [
      "inductive = [State::none];", "invalid or unsupported: inductive"),
     own_ok("a Result beside an own Ok", "known", "self.reply != Some(Missing)",
            "{ let r: Result<Int, Int> = Err(1); self.reply != Some(Missing) }", "reserved name"),
-    own_ok("a question mark beside an own Ok", "answered", REPLY,
-           "fn first(s: Seq<Int>) -> Option<Int> {\n    let x = Some(s[0])?;\n    Some(x)\n}\n\n"
-           f"{REPLY}\n    let y = first([1]);", "expression"),
-    own_ok("an own Err", "known", "| Missing | Failed(Int)", "| Missing | Err | Failed(Int)", "reserved name"),
+    own_ok("a Result question mark beside an own Ok", "answered", REPLY,
+           "fn pass(r: Result<Int, Int>) -> Result<Int, Int> { let x = r?; r }\n\n"
+           f"{REPLY}\n    let y = pass(Err(1));", "reserved name"),
+    own_ok("a match without the own Err", "answered", "| Missing | Failed(Int)", "| Missing | Err | Failed(Int)",
+           "match is not exhaustive"),
+    ("a Result beside an own Err", CONTROLS / "reading.spock", "r0", "fn half(",
+     "type Status = | Err | Done;\nfn half(", "reserved name"),
     own_ok("a function named Ok", "known", REPLY, f"fn Ok(x: Int) -> Int {{ x }}\n\n{REPLY}", "reserved name"),
     own_ok("a constant named Ok", "known", "model known {", "const Ok: Int;\nmodel known { const Ok = 3;",
            "reserved name"),
@@ -526,12 +527,22 @@ SOURCES += [
          "models: F0.Models.Error.duplicateEntry"),
 ]
 
+DERIVED = CONTROLS / "derived.spock"
+SOURCES += [
+    ("a derived field is also stored", DERIVED, "consistent", "ready: Bool =",
+     "ready: Bool, ready: Bool =", "ambiguous declaration"),
+    ("a literal supplies a derived field", DERIVED, "consistent", "Dial { value: 0 }",
+     "Dial { value: 0, hot: false }", "unknown field"),
+    ("a method is not a derived field", DERIVED, "consistent", "require !self.ready;",
+     "require !self.cold;", "unknown field"),
+]
+
 # More models that the run must prove unchanged.
 PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_asked", "ranged", "cut_off",
                                              "constrained_end")),
                  *(("omitted", m) for m in ("fair", "ranked", "unlogged")), ("linked", "before"),
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
-                 *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip")),
+                 *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip", "words_order", "words_joined")),
                  *(("floats", m) for m in ("zeros", "tenths", "tenths_single", "eights", "works")),
                  *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling")),
                  *(("limits", m) for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial",
@@ -540,6 +551,7 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
 # Models that must give no verdict, or whose failure must be reported and not missed.
 # `runaway` never ends. The search stops for want of a stack.
 RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "gap", "set budget"),
+        ("derived", "stale", "violation", ["false", 0]), ("derived", "fault", "violation", ["fault", 0]),
         ("limits", "many_subsets", "gap", "set budget"),
         *(("limits", f"{m}_bad", "violation", ["false", 0])
           for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial", "some_keys", "deep", "wrapped",

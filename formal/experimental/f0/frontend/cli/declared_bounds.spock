@@ -1,0 +1,46 @@
+// The left account can receive a unit until it reaches the total. The sum
+// and both upper bounds imply both lower bounds. Neither is a type bound.
+struct State { left: Int, right: Int, batch: Int }
+
+impl State {
+    action init() -> State { State { left: 0, right: 2, batch: 0 } }
+
+    action deposit(self) -> State {
+        require self.left < 2;
+        State { left: self.left + 1, right: self.right - 1, batch: self.batch }
+    }
+
+    action leak(self) -> State {
+        require self.left < 2;
+        State { left: self.left + 1, right: self.right - 2, batch: self.batch }
+    }
+
+    action refill(self) -> State {
+        require self.left == 2 && self.batch < 5000;
+        State { left: 0, right: 2, batch: self.batch + 1 }
+    }
+
+    action process(self) -> State { any { self.deposit(), self.refill() } }
+
+    fn balanced(self) -> Bool { self.left + self.right == 2 }
+    fn capped(self) -> Bool { self.left <= 2 && self.right <= 2 && self.batch >= 0 }
+    fn product(self) -> Bool { self.left * self.right <= 1 }
+    fn too_strong(self) -> Bool { self.left * self.right == 0 }
+}
+
+model transfer {
+    init = State::init;
+    next = State::deposit;
+    deadlock = false;
+    inductive = [State::capped, State::balanced];
+}
+
+model bounded_product {
+    ..transfer;
+    invariants = [State::product];
+}
+
+// 5,001 batches of three states each, beyond the default replay cap.
+model batches { ..bounded_product; next = State::process; }
+model lost_credit { ..bounded_product; next = State::leak; }
+model false_product { ..bounded_product; invariants = [State::too_strong]; }

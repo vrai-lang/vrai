@@ -77,6 +77,13 @@ inductive Op where
   | ratNew | ratOf | ratArith (o : Arith) | ratRel (o : Rel) | ratFloor | ratCeil
   /-- An operation of IEEE 754 at a width. `eq` and `ne` above compare values, and so bits. -/
   | float (width : Nat) (o : Ieee.Op)
+  | bitAnd (signed : Bool) (width : Nat)
+  | bitOr (signed : Bool) (width : Nat)
+  | bitXor (signed : Bool) (width : Nat)
+  | shl (signed : Bool) (width : Nat)
+  | shr (signed : Bool) (width : Nat)
+  | wrappingShl (signed : Bool) (width : Nat)
+  | wrappingShr (signed : Bool) (width : Nat)
 
 mutual
 inductive Core where
@@ -168,6 +175,19 @@ def wrap (s : Bool) (w : Nat) (z : Int) : V :=
   let m : Int := Int.ofNat (2 ^ w)
   let r := z % m
   .int (if s && ile (Int.ofNat (2 ^ (w - 1))) r then r - m else r)
+
+private def rawBits (w : Nat) (x : Int) : Nat := (x % (2 ^ w)).toNat
+
+def bitOp (f : Nat → Nat → Nat) (s : Bool) (w : Nat) (a b : Int) : Res V :=
+  .ok (wrap s w (Int.ofNat (f (rawBits w a) (rawBits w b))))
+
+/-- Spock checks a shift's count, never the bits shifted out. Division
+rounding down extends the sign on a right shift. -/
+def bitShift (left wrapping s : Bool) (w : Nat) (a b : Int) : Res V :=
+  let count := rawBits w b
+  if !wrapping && decide (count ≥ w) then .fault else
+    let factor : Int := 2 ^ (count % w)
+    .ok (wrap s w (if left then a * factor else a / factor))
 
 /-- The nearest value of the type. -/
 def clamp (s : Bool) (w : Nat) (z : Int) : V :=
@@ -409,6 +429,13 @@ def apply : Op → List V → Res V
   | .eq => opTwo fun a b => .ok (.bool (a.same b))
   | .ne => opTwo fun a b => .ok (.bool (!a.same b))
   | .arith o s w => opInts (arith o s w)
+  | .bitAnd s w => opInts (bitOp (· &&& ·) s w)
+  | .bitOr s w => opInts (bitOp (· ||| ·) s w)
+  | .bitXor s w => opInts (bitOp (· ^^^ ·) s w)
+  | .shl s w => opInts (bitShift true false s w)
+  | .shr s w => opInts (bitShift false false s w)
+  | .wrappingShl s w => opInts (bitShift true true s w)
+  | .wrappingShr s w => opInts (bitShift false true s w)
   | .wrapping o s w => opInts fun a b => .ok (wrap s w (raw o a b))
   | .saturating o s w => opInts fun a b => .ok (clamp s w (raw o a b))
   | .neg s w => opInt fun a => fit s w (-a)

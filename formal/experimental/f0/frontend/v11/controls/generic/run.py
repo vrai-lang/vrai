@@ -120,7 +120,7 @@ SOURCES = [
     # escapes
     ("a closure goes into a local", "generic_pipeline", "unclipped_gain",
      [("let scaled = " + RAW, "let f = fn(v: Int) { v * g };\n        let scaled = map_seq(self.readings, f)")],
-     "refused calibrate_raw: a closure escapes", "invariant"),
+     LOW, None),
     ("a parameter that holds a closure goes into a local", "closures", "captures",
      [("    xs.map(f)\n", "    let h = f;\n    xs.map(h)\n")],
      "refused map_seq<Int, Int>: the closure f escapes", "safe 3"),
@@ -143,14 +143,14 @@ SOURCES = [
      [("map_seq([true, false], fn(b) { if b { g } else { 0 } }) == [g, 0]",
        "map_seq([], fn(b: Bool) { if b { g } else { 0 } }) == []")],
      "refused kinds: an argument whose type nothing decides", None),
-    # what this lane does not read
-    ("another function on a sequence", "closures", "captures",
+    ("any on a sequence", "closures", "captures",
      [("map_seq([1, 2], fn(v) { v + h }) == [1 + h, 2 + h]", "[1, 2].any(fn(v) { v > 1 })")],
-     "refused captures: a closure escapes", "safe 3"),
-    ("another function on a sequence, where no step comes", "closures", "captures",
+     "safe 3 -", None),
+    ("any on a sequence, where no step comes", "closures", "captures",
      [("self.out.all(fn(v) { v < 4 })", "!self.out.any(fn(v: Int) { v >= 4 })")], "safe 3 -", None),
     ("a closure on a set", "closures", "captures", [("self.out.all(fn(v) { v < 4 })", "{1}.all(fn(v) { v < 4 })")],
-     "refused small: a closure escapes", "safe 3"),
+     "safe 3 -", None),
+    # what this lane does not read
     ("a closure between bars", "closures", "captures", [("self.out.all(fn(v) { v < 4 })", "self.out.all(|v| v < 4)")],
      "refused small: a closure between bars", None),
     ("a second file", "closures", "captures", [("fn map_seq<A, B>(", "use helper::one;\n\nfn map_seq<A, B>(")],
@@ -208,6 +208,28 @@ FIELDS = "type E = | A | B;\nstruct W { A: E }\ntype T = | C { A: E };\n"
 MANY, OVER = "safe 3 -", "refused ok: monomorphization limit exceeded for size"
 # Name, functions, invariant, result and the engine's if it is not the same.
 PROGRAMS = [
+    ("callback argument captures a local", "fn apply(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\n", """
+        let n = self.n; apply(fn(x) { x + n }, 2) == n + 2""", MANY, None),
+    ("callback argument called twice", "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n", """
+        twice(fn(x) { x + 1 }, self.n) == self.n + 1""", FALSE, None),
+    ("callback argument by name", "fn apply(f: fn(Int) -> Int) -> Int { f(1) }\nfn inc(x: Int) -> Int { x + 1 }\n", """
+        apply(inc) == 2""", MANY, None),
+    ("callback argument faults", "fn apply(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\n", """
+        apply(fn(x) { 1 / x }, self.n - 2) == 0""", FAULT, None),
+    ("closure local captures before shadowing", "", """
+        let n = self.n; let f = fn(x: Int) -> Int { x + n }; let n = 0; f(1) == self.n + 1""", MANY, None),
+    ("closure local called twice", "", """
+        let f = fn(x: Int) { x + 1 }; f(f(self.n)) == self.n + 1""", FALSE, None),
+    ("set all captures a bound", "", "let n = self.n; {1, 2}.all(fn(x) { x <= n })", MANY, None),
+    ("set any loses its witness", "", "{2, 3}.any(fn(x) { x == self.n })", FALSE, None),
+    ("set all fails on one element", "", "{1, 2}.all(fn(x) { x < 2 })", FALSE, None),
+    ("set predicates over no elements", "",
+     "let xs: Set<Int> = {}; xs.all(fn(x) { 4 / x > 0 }) && !xs.any(fn(x) { 4 / x > 0 })", MANY, None),
+    ("set any stops before a fault", "", "{1, 0}.any(fn(x) { 4 / (1 - x) > 1 })", MANY, None),
+    ("set all finds a fault", "", "{1, 0}.all(fn(x) { 4 / x > 0 })", FAULT, None),
+    ("sequence any stops at the first witness", "", "[1, 0].any(fn(x) { 4 / x > 0 })", MANY, None),
+    ("sequence any faults before a witness", "", "[0, 1].any(fn(x) { 4 / x > 0 })", FAULT, None),
+    ("set any calls a named predicate", "fn even(x: Int) -> Bool { x % 2 == 0 }\n", "{1, 2}.any(even)", MANY, None),
     ("128 copies of a function", SIZE, sizes(128), MANY, None),
     ("129 copies of a function", SIZE, sizes(129), OVER, None),
     ("a copy that exists does not count again", SIZE, sizes(128, f", size::<{kind(0)}>(), size::<{kind(127)}>()"),
@@ -257,7 +279,7 @@ PROGRAMS = [
      "{ map_seq(map_seq(xs, f), f) }\n", "let g = self.n; again([1, 2], fn(x) { x * g }) == [g * g, 2 * g * g]",
      MANY, None),
     ("a plain function with a function for a parameter", "fn use(f: fn(Int) -> Int, x: Int) -> Int { f(x) }\n"
-     .replace("use", "ap"), "ap(fn(x) { x + 1 }, 1) == 2", "unread gap: type at 9", "safe 3"),
+     .replace("use", "ap"), "ap(fn(x) { x + 1 }, 1) == 2", MANY, None),
     ("a generic function as a value", ID + MAP, "map_seq([1], id) == [1]", "refused ok: a generic function as a value",
      "safe 3"),
     # what the parameters of a closure bind: the type or the constructor in front of a pattern is no name of theirs

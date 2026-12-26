@@ -704,6 +704,44 @@ class Ranking(Judging):
                 self.refused(scope=RANKING["scope"] | dict(omitted=kept_))
 
 
+class InductionComparison(unittest.TestCase):
+    CLAIM = dict(status="verified-full", engine="induction", semantics="v1.1",
+                 receipt=dict(invariants="proposed", request="4d" * 32, statement="SourceStatementV11.Claim"))
+
+    def compare(self, row: dict | None, kind: str = "ok", **changed: object) -> str:
+        """Run the ordinary comparison with a binary that reports three states."""
+        key = ("example.spock", "example")
+        result = self.CLAIM | changed
+        current = {} if row is None else {key: row}
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "spock"
+            reply = json.dumps(dict(outcome=dict(kind=kind), distinct=3, trace=[]))
+            binary.write_text(f"#!{sys.executable}\nprint({reply!r})\n")
+            binary.chmod(0o755)
+            with mock.patch.dict(corpus["stock"].__globals__, BINARY=binary, CURRENT=current):
+                corpus["shaped"](result)
+                corpus["parity"](key, result)
+                return corpus["stock"](key, result)
+
+    def test_first_proof_is_compared_without_counting_it(self) -> None:
+        for row in (dict(outcome="loaded", states=">2"), dict(outcome="refused"), None):
+            with self.subTest(row):
+                self.assertEqual(self.compare(row), "agrees, no ledger verdict (not counted)")
+
+    def test_only_an_omitted_property_can_fail(self) -> None:
+        row = dict(outcome="loaded")
+        with self.assertRaisesRegex(AssertionError, "DISAGREES"):
+            self.compare(row, "property")
+        scope = dict(omitted=[["fairness", 5], ["properties", 6]], constraints=[], pending=[])
+        self.assertEqual(self.compare(row, "property", status="verified-projected", scope=scope),
+                         "agrees, excluded setting fails, no ledger verdict (not counted)")
+
+    def test_ledger_state_count_still_has_to_match(self) -> None:
+        row = dict(outcome="safe", scope="full", exclusions="-", constraints="-", states="4")
+        with self.assertRaisesRegex(AssertionError, "DISAGREES"):
+            self.compare(row)
+
+
 class Assumptions(unittest.TestCase):
     """A claim about no state, from the output of the binary for controls/float/meaning.spock."""
     CLAIM = dict(status="assumptions-checked", semantics="v1.1", assumptions=[dict(index=0, name="quotient", position=0)],

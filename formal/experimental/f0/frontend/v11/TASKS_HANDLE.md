@@ -59,13 +59,58 @@ def SilentH g m := no verdict of either kind, under any scope
 check needs. `let (h, r) = x.op(..);` becomes `let ?t = x.op(..); let (h, r) = ?t;`, which the elaborator already
 reads as `Act.bind` and an `Act.match_ false` with one arm. No source can write the name `?t`.
 
+An invariant may inspect a handler field such as `self.net.full` and may call helpers that do so. The reader
+starts with every action and every listed step predicate of the state. It follows method names and paths
+transitively, including calls on the second state. Only functions outside that set may read such a field.
+An incomplete walk grants no access. This is conservative when a method of another type has the same name.
+The same observers may ask `enabled(self.take())` or `enabled(self.net.recv())` for a declared operation
+on an unkeyed field. The probe evaluates the arguments as observations and discards the successors.
+A fault while looking for successors leaves the question open.
+
+In a parameterless temporal formula, a reference to an observer or a closure over a state can name a
+predicate. The closure gets the same restrictions as a step's second state. The formula passes unchanged
+to the temporal reader and gives no extra premise to the safety check.
+
+A plain trait with actions must have a local binding and a single instance per field. The reader checks
+the signatures of its methods before substituting the implementation. A declared `fn` with `&self`
+can read the field before a move. A declared `spec fn` is available only to observers. Neither kind of
+read moves the field, and neither gives access to its internals. The binding table records the plain
+trait with an empty list of F0014 operations. The implementation must keep specification
+methods out of the call graph of every ordinary method and action.
+
+An effect implementation can call its own private functions and actions.
+Only the declared operations are available through the client slot. Plain
+traits still require an exact match between declaration and implementation.
+An update may write `logs: self.logs`, including for a keyed field, if no
+instance of that field has been taken. A different field or an old copy
+after a move is refused.
+
+For both effects and plain traits, the reader also accepts a declared `action` with
+`&self` in a `let`. A borrow may use the current local after a move. It cannot use the
+old receiver. A borrowed action contributes no operation mark. After an effect operation,
+`committed` still checks that a read cannot disable the step.
+
+To find unused actions the reader follows calls from every setting of this model
+and every state function. A choice from a named type after an operation in one
+of those unused actions cannot affect this model. The source still has to
+return the right instance on each path and the compiled commit check still runs.
+
+A plain implementation can hold a concrete field of another implementation when each
+implements just the same plain trait. The elaborator leaves the wrapper's source intact.
+It binds the result of an inner action once per choice, then matches the irrefutable
+pattern against that result.
+
+In a `let` pattern, an unqualified name binds even if it starts with an underscore or names
+a constructor. This applies to both parts of an operation result. Match arms keep their own
+constructor rules.
+
 What `normalizes_iff` gives for a normal form:
 
 - `settings`, `accounted`, `binding_source`: an entry of the model is an entry of the normal model at a known
   place, or a binding that was used. It is never both, and nothing else appears.
 - `bound_once`: each effect has one binding, and no two share a handler.
 - `identity`, `declared`, `handler_kept`, `body_kept`, `elsewhere`: the same file, entry and list of models. Only
-  declarations of effects go. Handlers and pure functions keep their bodies.
+  declarations of effects and bound traits go. Handlers and pure functions keep their bodies.
 - `operations_named`, `compiled_act`: the actions that `commits` takes for operations are those that the source
   declares, and the table has their bodies.
 - `recover_full`: under `Full`, every entry of the source has been read.
@@ -103,10 +148,10 @@ Rust accepts these, and they have no verdict here. `STRICTER` in `controls/handl
 of the Rust corpus.
 
 - Effects in more than one file, imports, a model with a base, `refines`, and a handler that serves two effects.
-- An invariant, a property or a function that reads a handler, calls `enabled` or takes the state as a parameter,
-  whether a step reaches it or not.
-- A handler with actions or functions beside its operations, in the `impl` of the effect.
-- A choice with a binder after an operation, also from a type that has values. `any { a, b }` is accepted.
+- An observer that compares whole handlers, reads a handler through a keyed slot or takes the state
+  as a parameter.
+- A choice with a binder after an operation in a reachable action, even from a type that has values.
+  `any { a, b }` is accepted.
 - `let s = self.step();` in the client, and steps that write every field without `..self`.
 
 Rust refuses nothing in its corpus that is accepted here. An action that ends with nothing after an operation

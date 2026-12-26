@@ -116,7 +116,10 @@ Rust accepts these, and they have no verdict here. The controls hold one of each
 - A closure in a local, a sequence or a result (controls). Rust gives such a value a meaning.
 - A function type as a type argument, or as a parameter of a function that is not generic (controls).
 - Generic functions as values, such as `map_seq(xs, id)` (control), and generic methods (control), actions and types.
-- `map`, `all` and `fold` on anything but a sequence, and every other function that takes a callback (controls).
+- The specializer handles function values for sequence `map` and `fold`, and for `all` and `any` on
+  sequences and sets. The elaborator also applies literals and named functions directly for set
+  `map`, sequence `find`, and `filter`, `flat_map` and `count` on both. On maps it applies
+  `map_values` to each value and `filter`, `all` and `any` to keys paired with their values.
 - A type parameter with the name of a type (control), or as the domain of a quantifier. `Self` in a closure.
 - A generic function and another function with one name (control).
 - One name twice in the pattern of a `let` or a binder, or in the parameters of a closure (controls). Rust takes the

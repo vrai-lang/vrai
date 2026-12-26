@@ -4267,9 +4267,20 @@ theorem verified""").encode()
             why = "a claim about everything without the step properties" if name == "no steps" else "evidence drift"
             assert why in (job / "Audit.log").read_text(), (name, (job / "Audit.log").read_text())
 
+    def imported_refinements(self) -> None:
+        """Two instances of one spec disagree on which part of the refinement fails."""
+        source = "spock/crates/spock_types/tests/files/pairs.spock"
+        # Both imported constant bindings precede the four local settings.
+        step = self.run(source, "counted", "refuted", room=())
+        assert step["failure"] == failing("Step", 6), step
+        fair = self.run(source, "small_counted", "refuted", room=())
+        assert fair["failure"]["fairnessFalse"]["position"] == 6, fair
+        assert said_of(step) == said_of(fair) == ["fair"], (step, fair)
+
     def fair(self) -> None:
         """The requests whose specs state a fairness: each holds, fails on a behavior or on a step, or stays open."""
         run = self.run
+        self.imported_refinements()
         holds, fails, left, plain = "fair", "fair", "fair open", "selected open"
         full, less, shut = "verified-full", "verified-projected", [["fairness", 2]]
         clause = lambda at, index=0, position=3: {"fairnessFalse": dict(position=position, index=index, clause=at)}  # noqa: E731

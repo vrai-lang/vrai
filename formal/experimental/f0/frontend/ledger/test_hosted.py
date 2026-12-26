@@ -203,6 +203,17 @@ class Summary(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("status unverified → assumptions-checked", text)
 
+    def test_a_projection_reports_only_the_matching_attempts_reason(self) -> None:
+        result = next(c["result"] for c in hosted.merge["read_claims"]().values()
+                      if c["result"]["status"] == "verified-projected")
+        selected = dict(status=result["status"], statement=result["receipt"]["statement"],
+                        omitted=result["scope"]["omitted"], reason="selected projection")
+        other = dict(selected, omitted=[["unrelated", 1]], reason="discarded projection")
+        code, text = self.held(result, attempts=[selected, other], ordinary="agrees")
+        self.assertEqual(code, 1)  # Reporting the cause cannot turn a different status into agreement.
+        self.assertIn("selected projection", text)
+        self.assertNotIn("discarded projection", text)
+
     def test_a_process_over_the_cap_fails(self) -> None:
         code, text = self.held(dict(status="unverified", reason="resource limit"), peak_mb=hosted.LIMIT_MB)
         self.assertEqual(code, 1)

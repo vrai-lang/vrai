@@ -170,8 +170,25 @@ of the hint, all on that state. -/
 def source (c : Context) (h : Hint) : Ctx :=
   ⟨h.room, (limits c ++ h.preds).map fun a => testHyp a.1 a.2 true h.shape⟩
 
+/-- When a direct return runs without fault or gap, it has exactly one result.
+The separate step check must still establish that premise. -/
+def returns (p : Program) : Bool := nth p.prog.acts p.next matches some (.ret _)
+
+theorem returns_nonempty {p : Program} {v ws} (h : returns p = true)
+    (step : p.transition v = .done ws false) : ws ≠ [] := by
+  unfold returns at h
+  split at h <;> try contradiction
+  rename_i e body
+  change rnCall p.prog (interp p.prog (budget - 1)) [] p.next [.lit v] = _ at step
+  unfold rnCall at step
+  rw [body] at step
+  change Run.after (eval p.prog (budget - 2) [v] e) (fun w => .done [w] false) = _ at step
+  cases r : eval p.prog (budget - 2) [v] e <;> rw [r] at step <;> cases step
+  simp
+
 def alive (c : Context) (h : Hint) (frames : List Frame) (s : Sv) (x : Ctx) : Live → Bool
-  | .pick ps => (follow c.base.prog x.cube deep [] budget [s] (.call c.base.next [.var 0]) ps).isSome
+  | .pick ps => (ps.isEmpty && returns c.base) ||
+      (follow c.base.prog x.cube deep [] budget [s] (.call c.base.next [.var 0]) ps).isSome
   | .terminal w => match c.base.terminal with
     | some f => w.check (tables c.base.prog h) frames x .model f true s
     | none => false
@@ -353,6 +370,9 @@ theorem owns_sound {c : Context} {h : Hint} {frames}
       refine .inr (case_sound (fun y l v ok => ?_) v ok)
       cases l with
       | pick ps =>
+        simp only [alive, Bool.or_eq_true, Bool.and_eq_true] at ok
+        rcases ok with direct | ok
+        · exact .inl (returns_nonempty direct.2 step)
         obtain ⟨r, f⟩ := Option.isSome_iff_exists.mp ok
         obtain ⟨w, m, _⟩ := follow_sound (p := c.base.prog) v.sat f ws false (transition_var.symm.trans step)
         exact .inl (List.ne_nil_of_mem m)

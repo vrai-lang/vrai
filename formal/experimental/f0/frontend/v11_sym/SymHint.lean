@@ -152,7 +152,8 @@ instance : Enc Ieee.Op := ⟨fun o => at_ o.ctorIdx (match o with
 
 instance : Enc Op := ⟨fun o => at_ o.ctorIdx (match o with
   | .arith a s w | .wrapping a s w | .saturating a s w => [enc a, enc s, enc w]
-  | .neg s w | .cast s w => [enc s, enc w]
+  | .neg s w | .cast s w | .bitAnd s w | .bitOr s w | .bitXor s w
+  | .shl s w | .shr s w | .wrappingShl s w | .wrappingShr s w => [enc s, enc w]
   | .rel r | .ratRel r => [enc r]
   | .range b => [enc b]
   | .proj i => [enc i]
@@ -729,6 +730,60 @@ partial def bounds (c : Cube) (ev : Cube → Sx Bool) : Option (List Atom) :=
     | .ok false => (a :: ·) <$> bounds (c.know a) ev
     | _ => none
   | _ => none
+
+/-! ## Bounds from the declared predicates
+
+A sum can overflow before its comparison is evaluated. Take only comparisons forced
+by the predicate returning true without fault. The kernel still checks every new
+bound at initialization and preservation, and every original predicate stays a goal.
+-/
+
+private def rejects : Sx Bool → Bool
+  | .fault | .ok false => true
+  | _ => false
+
+/-- Follow only forced comparisons. If both branches are possible, stop. -/
+private partial def forced (ev : Cube → Sx Bool) (c : Cube) : List Atom :=
+  match ev c with
+  | .need (.ask a) =>
+    if rejects (ev (c.know a.neg)) then a :: forced ev (c.know a)
+    else if rejects (ev (c.know a)) then a.neg :: forced ev (c.know a.neg)
+    else []
+  | _ => []
+
+/-- From k + d x + rest ≤ 0 get d x ≤ max(-rest) - k. -/
+private def isolate (c : Cube) (d : Int) (i : Nat) (a : Atom) : Option Int := do
+  guard (a.ts.contains (d, i))
+  let rest := a.ts.filter (·.2 != i)
+  let top ← c.overTerms (scaleTerms (-1) rest)
+  return top - a.k
+
+/-- Fill only missing sides. In particular, a sum conserved across several
+counters can supply a missing lower bound from the other upper bounds. -/
+def declaredIntervals (h : Hint) : Hint := Id.run do
+  let fs := h.cube.facts ++ h.preds.flatMap fun (t, f) =>
+    match t with
+    | .hint => forced (fun c => (sev h.q c budget [h.shape] (.call f [.var 0])).bind (Sv.truth c)) h.cube
+    | _ => []
+  let mut cube := h.cube
+  for (dom, i) in h.cube.doms.zipIdx do
+    let .int := dom | continue
+    for d in [(-1 : Int), 1] do
+      if (cube.overTerm d i).isSome then continue
+      let some top := (fs.filterMap (isolate cube d i)).min? | continue
+      cube := cube.know ⟨-top, [(d, i)]⟩
+  return { h with cube }
+
+/-- A second linear pass can now read sums that previously risked overflow. -/
+def declaredFacts (h : Hint) : Hint := Id.run do
+  let mut cube := (declaredIntervals h).cube
+  -- Keep the old predicates so their indices still identify each clause.
+  for (t, f) in h.preds do
+    let .hint := t | continue
+    let ev := fun c => (sev h.q c budget [h.shape] (.call f [.var 0])).bind (Sv.truth c)
+    if let some facts := bounds cube ev then
+      cube := { cube with facts := cube.facts ++ facts }
+  return { h with cube }
 
 /-! ## Linear facts -/
 
@@ -1736,6 +1791,20 @@ def entering : Goal Land where
     let j ← job
     return lands j.c j.h (← j.frames.get).toList x s t
 
+/-- Try one ordinary landing for every valuation of a returned map. Fall back to
+the usual splits if a constraint or predicate needs correlations between cells. -/
+def tabulatedStep (c : Context) (h : Hint) (x : Ctx) : Option (Cert Landing) := do
+  guard c.steps.isEmpty
+  let some (.ret e) := nth c.base.prog.acts c.base.next | none
+  let (y, s) ← tabulate (tables c.base.prog h) x [h.shape] (budget - 2) e
+  let .need _ := sev c.base.prog x.cube (budget - 2) [h.shape] e | none
+  let .ok σ := fitting y.cube h.shape s (Array.replicate h.cube.doms.length none) | none
+  let cells := (seating y.cube h.cube.doms σ).map (·.getD (.val (.bool false)))
+  let yes := Why.case (.leaf ())
+  let t := Land.keep (List.replicate (limits c).length yes) cells (List.replicate h.preds.length yes)
+  guard (land c h [] y s t)
+  return .done (.leaf t)
+
 /-- The same of a successor beside its source, under step constraints. -/
 def crossing : Goal Land where
   land := fun x p => do
@@ -2274,7 +2343,7 @@ def owning (x : Ctx) (step : Option (Cert (Case Land)) := none) : Make (List (Ca
         | stop "the range check" x
       pure t
     else pure (.leaf ())
-  let live ← if p.deadlock then living x step else pure (.leaf (.pick []))
+  let live ← if p.deadlock && !(step.isSome && returns p) then living x step else pure (.leaf (.pick []))
   let invs ← p.invariants.mapM (owningOne · x)
   let all := range.map (fun _ => .range (.leaf ())) :: live.map (.live ∘ .leaf) :: invs
   if j.log then (← IO.getStderr).putStrLn s!"own: {all.map (Case.weight Own.weight)}"
@@ -2990,8 +3059,11 @@ def writeWith (strengthen : Skeleton → Skeleton)
     if let some m ← (dead x).run second then
       throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
     let checks := SourceChecks.mk x.hyps.length (← IO.mkRef {})
-    let run ← guarded { second with checks := some checks }
-      (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
+    let run ← match tabulatedStep c h x with
+      | some t => pure t
+      | none =>
+        guarded { second with checks := some checks }
+          (acting (if c.steps.isEmpty then entering else crossing) x [] (stepFuel c) [h.shape] (stepAct c))
     IO.println s!"step\t{(← IO.monoMsNow) - begin_}"
     let own ← guarded { second with phase := "own" } (owning x (some run))
     let judging_ ← match judged with
@@ -3069,7 +3141,14 @@ def writeWith (strengthen : Skeleton → Skeleton)
   IO.FS.writeFile out (j.compress ++ "\n")
   return 0
 
+/-- Both CLI writers must apply the same transformation to the same predicates. -/
+def declaredArgs : List String → (Hint → Hint) × List String
+  | "declared" :: rest => (declaredFacts, rest)
+  | args => (id, args)
+
 /-- `<graph> <model> <hint graph> <hint model> <out> [option=number ...]` writes the certificate. -/
-def main (args : List String) : IO UInt32 := writeWith id (fun _ _ _ _ => pure []) args
+def main (args : List String) : IO UInt32 :=
+  let (adjust, args) := declaredArgs args
+  writeWith id (fun _ _ _ _ => pure []) args finiteRequests adjust
 
 end F0.V11.Sym.Make
