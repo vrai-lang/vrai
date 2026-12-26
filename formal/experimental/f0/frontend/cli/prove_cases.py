@@ -48,6 +48,7 @@ def main(binary: Path) -> None:
             assert not refused["checked"], refused
 
     check_open_collection("open_set_map.spock", "pool", "active")
+    check_open_collection("mixed_maps.spock", "jobs", "assigned")
 
     # A fixed map still uses its original keys after the type is varied.
     jugs = prove(SPECS / "die_harder.spock", "three_and_five", "Jug", exit_code=15)
