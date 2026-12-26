@@ -538,12 +538,24 @@ partial def faulty (ev : Cube → Sr) (left : Nat) (c : Cube) : Bool × Nat :=
   | .need (.ask a) => both [c.know a, c.know a.neg]
   | _ => (true, 0)
 
+/-- Check a clause in isolation. A binding evaluated on the whole cube also represents
+its value in each subcase. Keep that symbolic value for the body instead of rerunning
+the binding at every split. An undecided binding still needs ordinary case analysis. -/
+private def safeClause (q : Prog) (c : Cube) (env : List Sv) (n : Nat) (e : Core) : Bool :=
+  let check := fun (_ : Unit) => !(faulty (sev q · n env e) 100000 c).1
+  match n, e with
+  | k + 1, .let_ a b => match sev q c k env a with
+    | .ok s => safeClause q c (s :: env) k b
+    | .fault => false
+    | .need _ => check ()
+  | _, _ => check ()
+
 /-- Terms whose conjunction is `e`, each closed over the state by `wrap`. The second part of `a && b`
 stands alone, unless it can fault where `a` is false. -/
 partial def pieces (q : Prog) (c : Cube) (shape : Sv) (wrap : Core → Core) (env : List Sv) (e : Core) :
     List Core :=
   let go := pieces q c shape
-  let safe := fun (es : List Core) => es.all fun e => !(faulty (sev q · budget [shape] e) 100000 c).1
+  let safe := fun (es : List Core) => es.all (safeClause q c [shape] budget)
   let ev := sev q c 200 env
   match e with
   | .ite a b (.lit (.bool false)) =>

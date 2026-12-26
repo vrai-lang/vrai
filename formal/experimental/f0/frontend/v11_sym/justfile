@@ -58,6 +58,10 @@ diagnose build out lean dump writer:
 edges build out lean dump writer:
     python3 -B edges.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
 
+# Check that an independent clause loses its guard only when its bindings are safe.
+clause-guards build lean:
+    LEAN_PATH="{{build}}/lib" "{{lean}}" -j1 -s65536 -DwarningAsError=true --run controls/ClauseGuards.lean
+
 # Is a proof general, or does it go through the states? Disguised certificates that the kernel accepts, and each rule of
 # the audit taken out in turn. With models of targets.tsv, or directories with a proposer's cert.json, prove those and
 # print what the audit says of them.
