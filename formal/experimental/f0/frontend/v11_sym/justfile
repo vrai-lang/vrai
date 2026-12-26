@@ -30,6 +30,10 @@ native build out lean:
 set-skeletons build lean dump:
     cd ../../../../.. && LEAN_PATH="{{build}}/lib" "{{lean}}" -j1 -s65536 --run formal/experimental/f0/frontend/v11_sym/controls/SetSkeletons.lean "{{dump}}"
 
+# Check the writer's case budget with the tools from synthesis/native or auto/native.
+case-budget build lean tools:
+    LEAN_PATH="{{build}}/lib:{{tools}}" "{{lean}}" -j1 -s65536 -DwarningAsError=true --run controls/CaseBudget.lean
+
 # Give two models a true invariant that is not inductive. The writer and the kernel must both refuse.
 weak build out lean dump writer:
     python3 -B weak.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
