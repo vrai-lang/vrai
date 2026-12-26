@@ -9,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 auto = runpy.run_path(str(HERE / "propose.py"))
 check, prove = auto["check"], auto["prove"]
-Budget, Watch, Open = auto["Budget"], auto["Watch"], auto["Open"]
+Budget, Done, Watch, Open = auto["Budget"], auto["Done"], auto["Watch"], auto["Open"]
 P = check["P"]
 F = f"{P}.Filter"
 NEEDS = ["F0.V11.Fairness.Fair", "F0.V11.judgedOfT", "F0.V11.fairnessOf", f"{P}.served_sound", f"{P}.answered_sound",
@@ -25,14 +25,16 @@ class Filtered(auto["Auto"]):
             raise Open("reader", "need constraints and no step properties or refinements")
         self.row["exclusions"] = ",".join(f"{k}@{i}" for k, i in found["omitted"]) or "-"
         self.row["constraints"] = ",".join(f"{k}@{i}" for k, i in found["constraints"])
-        done = self.ask(Budget(self.policy.search, self.policy.memory), "progress_writer", "response", "graph.json",
-                        self.request.model, "progress.json", *self.row["options"].split(), most=self.policy.guess)
+        done = self.tracks(Budget(self.policy.search, self.policy.memory))
         if done.code:
             raise Open("progress", done.killed or done.said)
-        # No safety predicates or proposal enter these tracks. Only a complete
-        # set of them needs a proof that the declared state shape is inductive.
+        # Prove the complete invariant that supplied the tracks.
         self.safe()
         self.found = json.loads((self.dir / "progress.json").read_text())
+
+    def tracks(self, budget: Budget, *mode: str) -> Done:
+        return self.ask(budget, "progress_writer", *(mode or ("response",)), "graph.json",
+                        self.request.model, "progress.json", *self.row["options"].split(), most=self.policy.guess)
 
     def joined_data(self, text: str) -> str:
         text = text.replace("import CanonicalQuote\n", "import CanonicalQuote\nimport FilterQuote\n", 1)

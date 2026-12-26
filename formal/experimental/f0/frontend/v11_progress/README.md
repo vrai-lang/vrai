@@ -21,15 +21,17 @@ once to select a rule. The kernel reads the source settings again to check the s
 | --- | --- |
 | `Full` | The [progress search](auto/README.md) proved the full request under the declared fairness. |
 | `Filter.Claim` | The [constrained response checker](auto/FILTERED.md) proved the properties over admitted behaviors, with the original safety scope. The output identifies the filters and any omissions from safety. |
+| `Suffix.Claim` | The [conditional recurrence checker](auto/SUFFIX.md) proved a recurring state predicate under the requested restrictions on late changes. It keeps the safety scope and all the fairness clauses. |
 | `open` | Neither a positive proof nor a refutation is claimed. The output reports why the check stopped. |
 
-Requests for refinement stay open. A constraint selects only the constrained proof. A failure
-there cannot lead to a retry with the constraint dropped. Both paths require a start and fair
+Requests for refinement stay open. With constraints the driver chooses between the two
+constrained claims, always retaining the constraints. All paths require a start and fair
 continuation from every reachable state. Each success needs both kernel checks and the audits.
 These results are unsigned and uncounted.
 
-`just fair-controls BUILD OUT LEAN DUMP WRITER` exercises both claims in a single batch, with
-failed requests between successes. The files of [the older proof](#earlier-hand-proof-for-coffee_can)
+`just fair-controls BUILD OUT LEAN DUMP WRITER` exercises `Full` and `Filter.Claim` in a single batch, with
+failed requests between successes. `just suffix-controls BUILD OUT LEAN DUMP WRITER ENGINE`
+tests restricted recurrence against the Spock executable. The files of [the older proof](#earlier-hand-proof-for-coffee_can)
 and the test proposals play no part in `just fair`.
 
 ## The rule
