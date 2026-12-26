@@ -232,6 +232,22 @@ fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
 fn read(n: Int) -> Option<Int> { Some(n) }
 fn calc(n: Int) -> Option<Int> { Some(read(n)? + 8 / (n - 2)) }
 """, "calc(self.n).is_some()", FAULT, None),
+    ("literal try skips a map value on None", HELP + """
+fn calc(n: Int) -> Option<Map<Int, Int>> { Some({half(n)? -> 8 / (n - 3)}) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some({self.n / 2 -> 8 / (self.n - 3)}) })",
+     SAFE, None),
+    ("literal try preserves Err before a tuple component", HELP + """
+fn calc(n: Int) -> Result<(Int, Int), Int> { Ok((low(n)?, 8 / (n - 3))) }
+""", "calc(self.n) == (if self.n == 2 { Ok((2, -8)) } else { Err(self.n) })", SAFE, None),
+    ("literal try evaluates a later sequence element on success", HELP + """
+fn calc(n: Int) -> Option<Seq<Int>> { Some([half(n)?, 8 / (n - 2)]) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("literal try propagates from a set in a binding", HELP + """
+fn calc(n: Int) -> Option<Set<Int>> { let xs = {half(n)?, n}; Some(xs) }
+""", "calc(self.n).is_some()", FALSE, None),
+    ("literal try preserves the inclusive range endpoint", HELP + """
+fn calc(n: Int) -> Option<Set<Int>> { Some(half(n)?..=n) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some((self.n / 2)..=self.n) })", SAFE, None),
     ("option propagates inside a generic call", """
 fn read(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
 fn id<T>(x: T) -> T { x }
