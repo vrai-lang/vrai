@@ -24,8 +24,16 @@ def main() -> None:
     tools = Tools(lean, build / "lib", dump)
     out.mkdir(parents=True)
     source = (HERE / "Pairs.spock").read_text()
+    insert = "Self { marked: self.marked | {(r, c)} }"
+    toggle = """if (r, c) in self.marked {
+                Self { marked: self.marked - {(r, c)} }
+            } else {
+                Self { marked: self.marked | {(r, c)} }
+            }"""
     for case, old, new, answer in [
         ("product", "", "", "ok"),
+        ("toggle", insert, toggle, "ok"),
+        ("else", insert, toggle.replace("else {", "else { require c == c1;"), "can't name atoms"),
         ("edge", "Self { marked:", "require c == c1; Self { marked:", "can't name atoms"),
         ("predicate", "self.marked.len() <= 4", "!( (r1, c1) in self.marked )", "can't name atoms"),
         ("start", "marked: {}", "marked: {(r1, c1)}", "can't name atoms"),
@@ -34,7 +42,7 @@ def main() -> None:
         path.write_text(source.replace(old, new))
         engine(spock, path, "grid", answer)
         outcome = prove(tools, out / case, f"{path}::grid", join=True)
-        want = "joined safe\t16" if case == "product" else "refused"
+        want = "joined safe\t16" if answer == "ok" else "refused"
         assert outcome.startswith(want), (case, outcome)
         if case == "product":
             (out / case / "Baseline.lean").write_text("""import Result
@@ -44,7 +52,7 @@ theorem baseline : SilentO graph model :=
   silentO_of_refused (why := "several symmetric types") kernel_rfl%
 """)
             tools.run(out / case, "Baseline")
-        if case == "edge":
+        if case in ("edge", "else"):
             assert "Row 2 true" in outcome and "Col 2 false" in outcome, outcome
             (out / case / "Counter.lean").write_text("""import Result
 import RenameCounter

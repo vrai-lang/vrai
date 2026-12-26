@@ -68,6 +68,21 @@ theorem requireGuard (x : Expr n p Γ c .plain) (y : Action n p Γ a s) :
     · cases l; cases r; constructor <;> simp
     · exact y k i h l r
 
+theorem conditionalAction (x : Expr n p Γ c .plain) (y : Action n p Γ a s)
+    (z : Action n p Γ b s) :
+    Action n p Γ (.ite c a b) s := by
+  rintro (_ | k) σ xs ys _ _ i h l r
+  · cases l
+  · change runStep p (interp p k) xs (.ite c a b) = _ at l
+    change runStep p (interp p k) ys (.ite c a b) = _ at r
+    rw [runStep] at l r
+    obtain ⟨u, lu, l⟩ := onBool_ok l
+    obtain ⟨v, rv, r⟩ := onBool_ok r
+    cases (x k i h lu rv).eq
+    cases u
+    · exact z k i h l r
+    · exact y k i h l r
+
 theorem callAction {j es} (args : Terms n p Γ es ss) (e : nth p.acts j = some b)
     (body : Action n p ss.reverse b s) : Action n p Γ (.call j es) s := by
   rintro (_ | k) σ xs ys _ _ i h l r
