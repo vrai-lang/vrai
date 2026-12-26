@@ -529,11 +529,17 @@ JUDGED_CLAIM = """theorem verified : TemporalStatementV11.Claim subject model sc
 WAYS = """waytable "temporal.json" {key}
 noncomputable def goes : V → Bool := judging.goesOn ways_
 """
+# The starts can fill the closure. Give each half a separate kernel declaration
+# so reduction of the first half need not stay in memory for the second.
 PRODUCT = """nodetable {i} "temporal.json" {key}
 def asked{i} : JudgedT := askedOf% {i}
 noncomputable def passes{i} : V → Bool := judging.passes asked{i} nodes{i}_ empty{i}_
 theorem placed{i} : judging.at_ (holdingAt% {i}) = some asked{i} := kernel_rfl%
-theorem begins{i} : (judging.product asked{i}).begins nodes{i}_ asked{i}.form.plain = true := kernel_rfl%
+theorem begins{i} : (judging.product asked{i}).begins nodes{i}_ asked{i}.form.plain = true := by
+  rewrite [Product.begins, ← List.take_append_drop (judging.base.starts.length / 2)
+    (judging.product asked{i}).context.base.starts, List.all_append, Bool.and_eq_true]
+  constructor
+  all_goals as_aux_lemma => exact kernel_rfl%
 """
 JUDGED = """theorem judged{i} : ∃ j ∈ judging.judged, j.at_ = holdingAt% {i} ∧ judging.Holds j :=
   judged_each placed{i} {reached} w_ j{i}_ begins{i}
