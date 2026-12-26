@@ -887,6 +887,31 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
     return data, parts, join + safe(plan, proof, "(insideC starts c)" if plan["constrained"] else "(reached_mem starts c)")
 
 
+# When a step list is present, readS loads the initializer twice, first in readC,
+# then in the table linked with the step predicates. Check the first equality in
+# Subject. Bound imports it and still checks the second load and the whole scope.
+INITIAL = "theorem initial : readC subject model = .ok context := kernel_rfl%\n"
+
+
+def after_initial(plan: dict, bound: str) -> str:
+    """Rewrite with the reader equations. Unfolding readS instead can force readC again."""
+    readers = ["readS", "initial"]
+    if plan["maps"]:
+        readers.insert(0, "readR")
+    if plan["confined"]:
+        readers.insert(0, "readQ")
+    elif plan["temporal"] or plan["past"] or plan["branching"] or plan["chances"]:
+        readers.insert(0, "readT")
+        if plan["past"] or plan["branching"] or plan["chances"]:
+            readers.insert(0, "readP")
+        if plan["branching"] or plan["chances"]:
+            readers.insert(0, "readW")
+        if plan["chances"]:
+            readers.insert(0, "readD")
+    proof = f"by rewrite [{', '.join(readers)}]; exact kernel_rfl%"
+    return bound.replace("kernel_rfl%", proof, 1)
+
+
 def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
     """A closure whose successors have known slots: modules by name, with what each one needs."""
     depth, paths, held = plan["depth"], turns(plan["depth"]), plan["constrained"]
@@ -916,6 +941,9 @@ def slices(plan: dict) -> dict[str, tuple[set[str], str]]:
                            "".join(judges.values()) + proof)}
     count = min(SMALL, len(paths))
     firsts = [i * len(paths) // count for i in range(count + 1)]
+    if plan["listedSteps"]:
+        table += INITIAL
+        bound = after_initial(plan, bound)
     modules = {"Subject": (set(), table), "Bound": ({"Subject"}, bound)}
     for i, (a, b) in enumerate(zip(firsts, firsts[1:])):
         modules[f"Slots{i}"] = (set(), f"run_cmd do Select.slots {depth} {a} {b - a}\n")

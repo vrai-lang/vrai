@@ -88,7 +88,8 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
     -- Whether the evidence is a closure. It is one too if a property of branching time or about chances fails.
     ("safe",p.failure.isNone || p.branching.isSome || p.chances.isSome),
     ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome || judged || composed),
-    ("maps",p.refinements.isSome || judged || composed), ("temporal",p.temporal.isSome), ("holding",toJson holding),
+    ("listedSteps",p.steps.isSome), ("maps",p.refinements.isSome || judged || composed),
+    ("temporal",p.temporal.isSome), ("holding",toJson holding),
     ("past",p.past.isSome), ("recalled",toJson recalled),
     ("branching",p.branching.isSome), ("forks",toJson forks), ("forked",p.branching.isSome && p.failure.isSome),
     ("chances",p.chances.isSome), ("odds",toJson odds), ("unlikely",p.chances.isSome && p.failure.isSome),
