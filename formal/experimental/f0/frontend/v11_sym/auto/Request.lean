@@ -185,9 +185,10 @@ def read (g : Graph) (m : String) (most : Nat) : Except String Json := do
   let inductive_ := match setting (plan.view.metadata.excluded.map (·.1)) "inductive" with
     | some (e, _) => Probe.names e
     | none => []
-  let limits := match setting (entriesOf model) "constraints" with
-    | some (e, _) => Probe.names e
-    | none => []
+  -- `prepare` has removed both kinds of filters. Only state filters are predicates on one state.
+  let limits := filters.filterMap fun f => match f.kind with
+    | .state => some s!"{owner}::{f.name}"
+    | .step => none
   -- A claim that leaves a request open says what it asks for, as `coverageOf` does.
   let text (p : Path) : Json := .str ("::".intercalate (p.segments.map (·.text)))
   let pending := plan.pending.map fun r => Json.arr #[.num r.position, text r.request.spec, text r.request.map]

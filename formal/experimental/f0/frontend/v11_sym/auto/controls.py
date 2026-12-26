@@ -147,9 +147,17 @@ def inductive(b: Bench) -> None:
     need(other == json.loads((b.paths["out"] / "fits" / "strategy.json").read_text()),
          "the induction argument is the same after renaming its predicate")
     wrong = text.replace("inductive = [State::fits]", "inductive = [State::empty]")
-    r = attempt(b.request("wrong", {"tanks": wrong}, "ninety"), b.paths, "wrong")
+    r = attempt(b.request("false_induction", {"tanks": wrong}, "ninety"), b.paths, "false_induction")
     need(r["outcome"] == "safe" and "inductive" in r["scope"] and "declared" in r["origins"],
          f"a false inductive predicate leaves the ordinary proof available: {r['outcome']}, {r.get('origins')}")
+    filtered = text.replace("impl State {", """impl State {
+    fn shrinks(self, next: State) -> Bool { next.left + next.right <= self.left + self.right }""")
+    filtered = filtered.replace("model ninety {", """model ninety {
+    constraints = [State::space];
+    step_constraints = [State::shrinks];""")
+    b.proposed("filtered", b.request("filtered", {"water": filtered}, "ninety"))
+    request = json.loads((b.paths["out"] / "filtered" / "request_ninety" / "request.json").read_text())
+    need(request["limits"] == ["State::space"], f"only state constraints can be induction predicates: {request['limits']}")
 
 
 def keyed(b: Bench) -> None:
