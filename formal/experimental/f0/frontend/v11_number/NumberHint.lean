@@ -1,3 +1,4 @@
+import Std.Data.TreeSet
 import NumberCount
 import SymHint
 
@@ -15,7 +16,7 @@ There is one policy, `options`, and nothing here looks at a name.
 A model with step properties, or with a type that ends at the number, gets the certificate that `safe_for` takes.
 
 If the invariant is not enough, a loss is looked for: a trace that fails for every number of the domain. It is found
-at one number, by breadth first search over terms, and then followed on the whole domain.
+at one number, by breadth first search and symbolic replay, and then followed on the whole domain.
 -/
 
 namespace F0.V11.Number.Make
@@ -122,34 +123,48 @@ def bare : Sv → Option Sv
   | .val (.con 0 [_, v]) => some (.val v)
   | _ => none
 
-/-- A trace to a first failure at the number `n`, as terms over the number. -/
-def traceAt (l : Lifted) (dom : Cube) (n : Int) (p : Program) : Option (List Sv × Failure) := do
+/-- Recover terms only for the concrete path to a failure. At each step use the
+first term with the requested value, as in breadth-first insertion order. -/
+private def termsAt (l : Lifted) (dom : Cube) (n : Int) (starts : List Sv) (path : List V) :
+    Option (List Sv) := do
   let c := l.wrapped
-  let key := fun (s : Sv) => (enc (s.inst fun _ => .int n)).compress
-  let (starts, _) ← stepsNear c n dom [.cell 0] (.call l.start [.var 0])
-  let mut seen : Std.HashSet String := {}
-  let mut row : List (List Sv) := []
+  let mut tr := []
+  for v in path.reverse do
+    let ss ← match tr with
+      | [] => pure starts
+      | s :: _ => Prod.fst <$> stepsNear c n dom [numbered_ s] (.call c.base.next [.var 0])
+    let s ← ss.findSome? fun t => do
+      let s ← bare t
+      guard ((s.inst fun _ => .int n).same v)
+      return s
+    tr := s :: tr
+  return tr
+
+/-- Search the concrete successors already returned by `look`. Only a path that
+also replays symbolically can become a candidate for the whole interval. -/
+def traceAt (l : Lifted) (dom : Cube) (n : Int) (p : Program) : Option (List Sv × Failure) := do
+  let (starts, _) ← stepsNear l.wrapped n dom [.cell 0] (.call l.start [.var 0])
+  let mut seen : Std.TreeSet V V.cmp := ∅
+  let mut row := #[]
   for s in starts do
-    let s ← bare s
-    if !seen.contains (key s) then
-      seen := seen.insert (key s)
-      row := row ++ [[s]]
+    let v := (← bare s).inst fun _ => .int n
+    unless seen.contains v do
+      seen := seen.insert v
+      row := row.push [v]
   let mut count := 0
   while !row.isEmpty do
-    let mut next : Array (List Sv) := #[]
+    let mut next := #[]
     for tr in row do
-      let s ← tr.head?
+      let v ← tr.head?
       count := count + 1
       if count > most then failure
-      let .ok (_, f) := p.look (s.inst fun _ => .int n) | failure
-      if let some f := f then return (tr, f)
-      let (ss, _) ← stepsNear c n dom [numbered_ s] (.call c.base.next [.var 0])
-      for t in ss do
-        let t ← bare t
-        if !seen.contains (key t) then
-          seen := seen.insert (key t)
-          next := next.push (t :: tr)
-    row := next.toList
+      let .ok (ws, f) := p.look v | failure
+      if let some f := f then return (← termsAt l dom n starts tr, f)
+      for w in ws do
+        unless seen.contains w do
+          seen := seen.insert w
+          next := next.push (w :: tr)
+    row := next
   failure
 
 /-- What `traced` decides, with the question that keeps it from an answer. -/
@@ -260,8 +275,8 @@ def main (args : List String) : IO UInt32 := do
   -- The driver writes other numbers at this place of the source, for the engine.
   let origin : List (String × Json) := [("owner", o), ("place", enc [place.lo, place.hi])]
   let write := fun (parts : List (String × Json)) => IO.FS.writeFile out ((Json.mkObj (origin ++ parts)).compress ++ "\n")
-  let safe := fun (q : Lifted) (derived : List Json) => show IO Unit from do
-    let (h, labels, _) := hintOf c.base q.wrapped.base shape sk options.marks
+  let prepare := fun (q : Lifted) => hintOf c.base q.wrapped.base shape sk options.marks
+  let safe := fun (h : Hint) (labels : List String) (derived : List Json) => show IO Unit from do
     let h := if steps then { h with steps := t.judging.prog } else h
     let start_ := start_ labels
     let first ← start_ "start" h (← IO.mkRef none)
@@ -274,8 +289,10 @@ def main (args : List String) : IO UInt32 := do
         let second ← start_ "step" h divided
         let y := source c h
         if let some m ← (dead y).run second then throw (.userError s!"the invariant holds nowhere: {(enc m).compress}")
-        let run ← (acting entering y [] (stepFuel c) [h.shape] (stepAct c)).run second
+        -- These obligations depend only on the source state. A missing range
+        -- or deadlock proof can rule out this hint before expanding every step.
         let own ← (owning y).run { second with phase := "own" }
+        let run ← (acting entering y [] (stepFuel c) [h.shape] (stepAct c)).run second
         let edges ← if !steps then pure none else
           try some <$> (acting judging y [] (budget + 1) [h.shape] (paired c.base.next)).run { second with phase := "edges" }
           catch e =>
@@ -307,15 +324,15 @@ def main (args : List String) : IO UInt32 := do
       ("step", enc (⟨frames, run, subs, own, ownSubs⟩ : StepCert)), ("stepParts", enc stepParts), ("ownParts", enc ownParts)]
     write (judged_ ++ whole)
     IO.println s!"safe\t{(← IO.monoMsNow) - begin_} ms\tcells {h.cube.doms.length}\tpredicates {h.preds.length}"
-  let why := fun (q : Lifted) => do
-    let (h, labels, places) := hintOf c.base q.wrapped.base shape sk options.marks
+  let why := fun (h : Hint) (labels : List String) (places : List (Nat × Nat)) => do
     if let some (branch, x) ← failed.get then
       let j ← start_ labels (((branch.getObjValAs? String "phase").toOption).getD "step") h (← IO.mkRef none)
       IO.FS.writeFile (out ++ ".failure") ((← report j places branch x).pretty ++ "\n")
-  try safe q []; return 0
+  let (h, labels, places) := prepare q
+  try safe h labels []; return 0
   catch e =>
     IO.println s!"no proof of safety: {e}"
-    why q
+    why h labels places
   if let [graph, more] := suggested then
     let added : IO (Lifted × List Json) := do
       let g := withNumber (← readGraph graph) o x marker
@@ -331,15 +348,14 @@ def main (args : List String) : IO UInt32 := do
     | .error e => IO.println s!"what init requires is no invariant here: {e}"
     | .ok (q, guards) =>
       failed.set none
-      try safe q guards; return 0
+      let (h, labels, places) := prepare q
+      try safe h labels guards; return 0
       catch e =>
         IO.println s!"nor with what init requires: {e}"
-        why q
+        why h labels places
   if l.types.isSome then
     IO.println "a loss is not looked for: a type ends at the number"
     return 3
-  let c := l.wrapped
-  let (h, labels, _) := hintOf c.base q.wrapped.base shape sk options.marks
   -- A loss, found at one number and then followed at all.
   for n in [lo, (lo + hi) / 2, hi].eraseDups do
     if n > listed && l.base.prog.acts.any draws then continue

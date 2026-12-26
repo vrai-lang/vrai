@@ -362,8 +362,40 @@ def binder_controls(lab: Lab) -> None:
          f"an out-of-domain probe blocked the count proof: {small.said}")
 
 
+def trace_controls(lab: Lab) -> None:
+    """A nonlinear sibling of a failing state need not occur in its proof."""
+    source = lab.out / "Branch.spock"
+    source.write_text("""const N: Int;
+struct State { x: Int, n: Int }
+
+impl State {
+    action init() -> State { State { x: 0, n: N } }
+    action next(self) -> State {
+        if self.x == 0 {
+            any { Self { ..self, x: 1 }, Self { ..self, x: 2 } }
+        } else {
+            if self.x == 1 { Self { ..self, x: self.n * self.n } } else { self }
+        }
+    }
+    fn ok(self) -> Bool { self.x != 2 || self.n == 0 }
+}
+
+model branch {
+    const N = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::ok];
+}
+""")
+    loss = lab.attempt("sibling", Request(source, "branch", "N", 1, 1000))
+    need(loss.outcome == "violation" and loss.cert["length"] == 2, f"missed the direct loss: {loss.said}")
+    mixed = lab.attempt("mixed", Request(source, "branch", "N", 0, 1000))
+    need(mixed.outcome == "open", f"a sample became a uniform result: {mixed.outcome}")
+
+
 def controls(lab: Lab) -> None:
     """What must not be proved. First by the search, and then by the kernel, which is given a good certificate for something else."""
+    trace_controls(lab)
     binder_controls(lab)
     recursion_controls(lab)
     wide = {"a loss from 0": Request(STOCK, "lost_unit", "STOCK", 0, TOP),
