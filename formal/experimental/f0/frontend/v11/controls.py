@@ -27,6 +27,7 @@ VALID = HERE / "controls/valid.spock"
 TYPES = HERE / "controls/types.spock"
 CONSTANT = HERE / "controls/constant.spock"
 SHARED = HERE / "controls/shared.spock"
+LIMITS = HERE / "controls/limits.spock"
 CONTROLS = HERE / "controls"
 SPECS = ROOT / "spock/specs"
 BUILD, OUT, LEAN, DUMP = (Path(x).resolve() for x in sys.argv[1:5])
@@ -75,10 +76,15 @@ SOURCES = [
      "{ k for k: Key if !(k in self.seen) }", "{ k for k: Int if k > 0 }", "binder type"),
     ("comprehension over a sequence", VALID, "subsets",
      "{ k for k: Key if !(k in self.seen) }", "{ k for k in self.log }", "sequence domain"),
-    ("set binder past the budget", VALID, "subsets",
-     "type Key = {a, b, c};\n    init = State::init;\n    next = State::subsets;\n    invariants = [State::ok];",
-     "type Key = {a, b, c, d, e, f, g, h, i, j, k, l, m};\n    init = State::init;\n"
-     "    next = State::subsets;\n    invariants = [State::ok];", "binder budget"),
+    # One more than the engine takes, which refuses each of these as well.
+    ("set binder past the engine's limit", LIMITS, "sets", "all s: Set<0..=12> { s.len() <= 13 }",
+     "all s: Set<0..=20> { s.len() <= 21 }", "binder budget"),
+    ("map binder past the engine's limit", LIMITS, "partial", "all m: Map<0..=7, Bool> { m.len() <= 8 }",
+     "all m: Map<0..=15, Bool> { m.len() <= 16 }", "binder budget"),
+    ("tuple binder past the engine's limit", LIMITS, "pairs", "all p: (0..=69, 0..=69) { p.0 + p.1 <= 138 }",
+     "all p: (0..=4096, 0..=4095) { p.0 + p.1 <= 8191 }", "binder budget"),
+    ("range binder past the engine's limit", LIMITS, "numbers", "all x: 0..=4999 { x < self.n }",
+     "all x: 0..=16777216 { x < self.n }", "binder budget"),
     ("unknown method", VALID, "methods", "self.log.push(k)", "self.log.shove(k)", "method"),
     ("method of another collection", VALID, "methods", "self.log.push(k)", "self.seen.push(k)", "method"),
     ("method argument of a wrong type", VALID, "methods", "self.log.push(k)", "self.log.push(1)", "element type"),
@@ -526,10 +532,17 @@ PROVED_MODELS = [*(("terminal", m) for m in ("starts_done", "steps_on", "not_ask
                  ("queued", "steady"), ("nested", "steady"), ("own_rational", "halves"), ("driven", "steady"),
                  *(("texts", m) for m in ("half", "exponent", "melt", "square", "flip")),
                  *(("floats", m) for m in ("zeros", "tenths", "tenths_single", "eights", "works")),
-                 *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling"))]
+                 *(("stepped", m) for m in ("one_way", "both", "both_turned", "falling")),
+                 *(("limits", m) for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial",
+                                           "some_keys", "deep", "wrapped", "boxed", "near"))]
 
 # Models that must give no verdict, or whose failure must be reported and not missed.
-RUNS = [("runtime", "runaway", "gap", "fuel"), ("runtime", "wide", "gap", "set budget"),
+# `runaway` never ends. The search stops for want of a stack.
+RUNS = [("runtime", "runaway", "stops", "deep recursion"), ("runtime", "wide", "gap", "set budget"),
+        ("limits", "many_subsets", "gap", "set budget"),
+        *(("limits", f"{m}_bad", "violation", ["false", 0])
+          for m in ("ranged", "subsets", "tables", "numbers", "pairs", "sets", "partial", "some_keys", "deep", "wrapped",
+                    "boxed", "near")),
         *(("runtime", m, "violation", ["step"])
           for m in ("overflow", "divides", "past_end", "no_key", "guard_fault")),
         ("runtime", "leaves_range", "violation", ["false", 0]),
@@ -705,9 +718,16 @@ def runtime_control(spec: tuple) -> tuple[str, str, str]:
     source = CONTROLS / f"{file}.spock"
     d = OUT / safe_name(name)
     graph(d, source, source.read_text())
-    found = search(d, model).splitlines()[-1].split("\t")
+    said = search(d, model)
+    found = said.splitlines()[-1].split("\t")
     text = loaded(model)
-    if kind in {"gap", "loads"}:
+    if kind == "stops":
+        # The kernel has no verdict on it either, so all that is proved is that the source has a meaning.
+        if detail not in said or (d / "cert.json").exists() or "safe\t" in said:
+            return name, "FAILED", " ".join(found)
+        found = [kind, detail]
+        text += LOADS
+    elif kind in {"gap", "loads"}:
         if found[:2] != ["gap", detail] or (d / "cert.json").exists():
             return name, "FAILED", " ".join(found)
         text += LOADS if kind == "loads" else (

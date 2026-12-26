@@ -25,6 +25,8 @@ type U = | Un;
 type L = | lo | hi;
 type T1 = | tw | t2;
 type T2 = | tw | t3;
+type S1 = | un;
+type S2 = | un;
 type C = | Pos(E, L) | Nam { A: E, lo: L };
 struct O { k: Int }
 struct Z { a: Int }
@@ -43,11 +45,12 @@ impl E { fn v(self) -> Int { match self { E::A => 2, E::B => 3 } } }
 impl U { fn v(self) -> Int { 4 } }
 impl L { fn v(self) -> Int { match self { L::lo => 5, L::hi => 6 } } }
 impl T1 { fn v(self) -> Int { match self { T1::tw => 7, T1::t2 => 8 } } }
+impl S1 { fn v(self) -> Int { 10 } }
 impl Z { fn v(self) -> Int { 9 } }
 """
 # The names that a pattern may bind and that have a local before it. No body reads another one. `W` is also a type and
 # a constant, and no pattern here binds it: it stays the local.
-NAMES = ["A", "B", "Un", "lo", "tw", "v", "w", "W"]
+NAMES = ["A", "B", "Un", "lo", "tw", "un", "v", "w", "W"]
 WEIGHTS = [1, 3, 5, 7]
 LEAF = ["_", "v", "A", "Un", "lo", "tw", "None", "Free", "kn", "Kn"]
 
@@ -103,6 +106,8 @@ SHAPES: dict[str, tuple[list[str], list[str]]] = {
     "(U, L)": (["(Un, lo)", "(Un, hi)"],
                ["(Un, v)", "(Un, Un)", "(v, Un)", "(Un, lo)", "(U::Un, v)", "(_, Un)", "(Un, _)", "(Un | Un, v)"]),
     "(Z, U)": (["(Z { a: 1 }, Un)"], ["(Un, Un)", "(Un, v)", "(v, Un)", "(Un, U::Un)", "(Z { .. }, Un)"]),
+    # A name that binds first and is an only constructor after that. Two types have it, so it is a name for `Z`.
+    "(Z, S1)": (["(Z { a: 1 }, S1::un)"], ["(un, un)", "(un, v)", "(v, un)", "(un, S1::un)"]),
     "(X, Z)": (["(X { Un: Un, lo: hi }, Z { a: 1 })"],
                ["(X { Un, lo: _ }, v)", "(X { Un, lo: _ }, Un)", "(X { Un: Un, lo: v }, Un)", "(X { lo, .. }, Un)"]),
     "Option<(U, L)>": (["None", "Some((Un, lo))"], ["Some((Un, v))", "Some((v, Un))", "Some((Un, lo))"]),
@@ -113,6 +118,15 @@ SHAPES: dict[str, tuple[list[str], list[str]]] = {
                     ["((A, _), W { A })", "((v, w), W { A })", "((v, A), W { A: w })", "((v, w), _)", "((v, w), v)",
                      "((_, A), W { A })", "((A, lo), W { A: A })"]),
 }
+
+
+def nested(s: str, rest: str) -> str:
+    return "(" * 40 + s + f", {rest})" * 40
+
+
+# As deep as no reader once went.
+SHAPES[nested("W", "Int")] = ([nested("W { A: B }", "0")],
+                              [nested(p, "_") for p in ("v", "W { A }", "W { A: v }", "W { A: B }", "lo", "tw")])
 
 
 class Shape(NamedTuple):
@@ -170,7 +184,23 @@ SHAPE = [Shape(place, t, v, p) for t, (values, patterns) in SHAPES.items() for p
                              *((x, values[-1:]) for x in TOTAL)] for v in some]
 
 # What Lean refuses and Rust takes, by the reason that Lean gives.
-STRICTER: dict[str, int] = {}
+STRICTER = {
+    "refused value: a closure binds a name twice": 17,
+    "refused value: pattern: alternatives bind different names": 3,
+    "refused value: pattern: constructor of another type": 5,
+    "refused value: pattern: constructor pattern": 4,
+    "refused value: pattern: payload shape": 9,
+    "refused value: pattern: repeated name": 34,
+    "refused value: pattern: reserved name": 6,
+    "refused value: pattern: unknown constructor": 75,
+    "unread gap: alternatives bind different names": 5,
+    "unread gap: constructor of another type": 12,
+    "unread gap: constructor pattern": 8,
+    "unread gap: payload shape": 21,
+    "unread gap: repeated name": 76,
+    "unread gap: reserved name": 2,
+    "unread gap: unknown constructor": 139,
+}
 
 RUN = """import V11SpecializeSearch
 def main (args : List String) : IO Unit := do

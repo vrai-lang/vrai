@@ -123,7 +123,8 @@ Rust accepts these, and they have no verdict here. The controls hold one of each
   last one, and a pattern over a plain parameter.
 
 A pattern of a `let`, a binder or a parameter is not one of an arm: every name in it binds, also if a constructor has it
-(`binding`, controls).
+(`binding`, controls). [PATTERNS.md](PATTERNS.md) lists what each pattern means in Rust and here, and where this is
+stricter. `controls/generic/shapes.py` compares the two on generated patterns.
 
 What a closure captures is every local that its body reads, but for the names that its parameters bind (`patternNames`).
 The type or the constructor in front of a pattern is none of these: in `fn(P { a: q }: P) { P < 2 }` the body reads the

@@ -84,10 +84,6 @@ partial def Setting.go (s : Setting) (n : Nat) (env : List V) (e : Core) (known 
     let (plans, vs) ← s.operands k env es
     let some vs := vs | return .operands none plans
     match o, vs with
-    -- `applyU` lists all of a range, so a long one is for `past` or for nothing.
-    | .range _, [.int a, .int z] =>
-      if z - a > 65536 then fail "set budget"
-      return .operands (← value (applyU o vs)) plans
     | .maps, _ => match apply o vs with
       | .gap g => fail (gapText g)
       | r => return .operands (← value r) plans
@@ -152,23 +148,24 @@ partial def Setting.operands (s : Setting) (n : Nat) (env : List V) : List Core 
     let (plans, vs) ← s.operands n env es
     return (plan :: plans, vs.map (v :: ·))
 
-/-- A range or the tables of a comprehension, if there are more than the budget allows. -/
+/-- A range or the tables of a comprehension, if there are so many that a rule is likely to be cheaper than a list. -/
 partial def Setting.past (s : Setting) (k : Nat) (env : List V) (e : Core) : Planner (Option Plan) := do
   let j + 1 := k | return none
   match e with
   | .all (.op (.range inc) [lo, hi]) b =>
     let (.ok (.int a), .ok (.int z)) := (eval s.prog j env lo, eval s.prog j env hi) | return none
     let last := lastOf z inc
-    if last - a < Int.ofNat budgetSet then return none
+    if last - a < 4096 then return none
     let ends := Plan.range (← leaf 1 (some (.int a))) (← leaf 1 (some (.int z)))
     if affineTrue s.prog a last k env b then return some (ends none)
     let x := s.edge a k env b (a - 1) last
     let here ← s.go k (.int x :: env) b none
-    if here.result matches some (.bool true) then fail "set budget"
+    -- No rule shows it, so all of the range is listed.
+    if here.result matches some (.bool true) then return none
     return some (ends (some (x, here)))
   | .collect (.op .maps [ks, vs]) b =>
     let (.ok (.list keys), .ok (.list vals)) := (eval s.prog j env ks, eval s.prog j env vs) | return none
-    if vals.length ^ keys.length ≤ budgetSet then return none
+    if vals.length ^ keys.length ≤ 4096 then return none
     let columns := columnsOf keys vals
     -- Some tables show how long one takes.
     let most := columns.foldl (fun n c => max n c.length) 0

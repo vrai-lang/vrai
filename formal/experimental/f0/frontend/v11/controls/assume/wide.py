@@ -5,11 +5,10 @@ and model_2 of car_talk_puzzle.
 
 BUILD is a build of this lane (`just build`), and OUT must not exist yet. Each assumption that is written in WIDE
 quantifies over the values of a domain. This proves its body at every value, SIZE values to a module, then that the
-domain is those values and no other, and then V11AssumeWide.lean, which has the claims. The kernel evaluates
-everything under the budgets of V11Core, and a domain past budgetSet has no such proof. Any module that fails is a
-failure of the run. With MODULE, only those of WIDE or TABLES are proved, and there are no claims.
+domain is those values and no other, and then V11AssumeWide.lean, which has the claims. Any module that fails
+is a failure of the run. With MODULE, only those of WIDE or TABLES are proved, and there are no claims.
 
-model_2 of car_talk_puzzle keeps 27 of 50625 tables, which are past budgetSet. Its modules use the rule for tables
+model_2 of car_talk_puzzle keeps 27 of 50625 tables. Its modules use the rule for tables
 (V11AssumeRules.sift): each evaluates the filter at 225 tables for each of 15 theorems, one table at a time, and no
 module has the set of all tables. Then each of the 27 is proved to be a solution or none, with no fault.
 
@@ -94,7 +93,7 @@ def picks(w: Wide) -> str:
 
 def goal(w: Wide, start: int, count: int) -> str:
     env = f"[.int {w.outer - 1}]" if w.outer else "[]"
-    fuel = 1021 if w.outer else 1022
+    fuel = "(budget - 3)" if w.outer else "(budget - 2)"
     return (f"{'Never' if w.exists else 'Every'} {w.context}.prog {fuel} {env} (body% {picks(w)}) "
             f"(values% {picks(w)} {start} {count})")
 
@@ -107,7 +106,7 @@ def pieces(w: Wide) -> list[tuple[str, str]]:
 def whole(w: Wide) -> str:
     """The pieces in order are the whole domain, so the assumption is true."""
     starts = range(0, w.count, w.size)
-    env, fuel = (f"[.int {w.outer - 1}]", 1021) if w.outer else ("[]", 1022)
+    env, fuel = (f"[.int {w.outer - 1}]", 3) if w.outer else ("[]", 2)
     listed = [f"values% {picks(w)} {a} {w.size}" for a in starts]
     values = " ++ (".join(f"({x})" for x in listed) + ")" * (len(listed) - 1)
     joined = "".join(f"{w.theorem}_{a}.append (" for a in starts[:-1])
@@ -116,17 +115,17 @@ def whole(w: Wide) -> str:
     if w.exists:
         text += f"""def {w.theorem}_witness : V := (values% {picks(w)} {w.count} 1).head!
 def {w.theorem}_rest : List V := values% {picks(w)} {w.count + 1} {w.total - w.count - 1}
-theorem {w.theorem}_domain : eval {w.context}.prog {fuel} {env} (domain% {picks(w)}) =
+theorem {w.theorem}_domain : eval {w.context}.prog (budget - {fuel}) {env} (domain% {picks(w)}) =
     .ok (.list (({values}) ++ {w.theorem}_witness :: {w.theorem}_rest)) := kernel_rfl%
-theorem {w.theorem}_found : eval {w.context}.prog {fuel} ({w.theorem}_witness :: {env})
+theorem {w.theorem}_found : eval {w.context}.prog (budget - {fuel}) ({w.theorem}_witness :: {env})
     (body% {picks(w)}) = .ok (.bool true) := kernel_rfl%
 theorem {w.theorem} : eval {w.context}.prog budget [] (.call {w.function} []) = .ok (.bool true) :=
   (eval_nullary rfl).trans (eval_exists {w.theorem}_domain ({joined}) {w.theorem}_found)
 """
         return text + "end F0.V11.AssumeWide\n"
-    text += f"""theorem {w.theorem}_domain : eval {w.context}.prog {fuel} {env} (domain% {picks(w)}) =
+    text += f"""theorem {w.theorem}_domain : eval {w.context}.prog (budget - {fuel}) {env} (domain% {picks(w)}) =
     .ok (.list ({values})) := kernel_rfl%
-theorem {w.theorem}_part : eval {w.context}.prog {fuel + 1} {env}
+theorem {w.theorem}_part : eval {w.context}.prog (budget - {fuel - 1}) {env}
     (.all (domain% {picks(w)}) (body% {picks(w)})) = .ok (.bool true) := eval_all {w.theorem}_domain ({joined})
 """
     proof = f"{w.theorem}_part"
@@ -159,9 +158,9 @@ def table_pieces() -> list[tuple[str, str]]:
         text = head("V11AssumeBreaks")
         for j in range(WEIGHTS):
             text += (f"theorem breaks_{i}_{j} : sift breaksKeep {columns(2)} (([] ++ [entry% {CAR} 2 0 {i}]) ++ "
-                     f"[entry% {CAR} 2 1 {j}]) =\n    .ok (kept% {CAR} 2 1016 [{i}, {j}]) := kernel_rfl%\n")
+                     f"[entry% {CAR} 2 1 {j}]) =\n    .ok (kept% {CAR} 2 8 [{i}, {j}]) := kernel_rfl%\n")
         text += (f"theorem breaks_{i} : sift breaksKeep {columns(1)} ([] ++ [entry% {CAR} 2 0 {i}]) =\n"
-                 f"    .ok (kept% {CAR} 2 1016 [{i}]) :=\n"
+                 f"    .ok (kept% {CAR} 2 8 [{i}]) :=\n"
                  f"  {sifted([f'breaks_{i}_{j}' for j in range(WEIGHTS)])}.trans kernel_rfl%\n")
         texts.append((f"RunsBreaks{i}", text + "end F0.V11.AssumeWide\n"))
     return texts
@@ -188,16 +187,16 @@ def tables() -> str:
     return text + f"""/-- Of all the tables, the filter keeps the partitions. It is defined at every one of them. -/
 theorem breaks_kept : sift breaksKeep {columns(0)} [] = .ok partitions :=
   {sifted([f"breaks_{i}" for i in range(WEIGHTS)])}.trans kernel_rfl%
-theorem runs_breaks : evalU carContext.prog 1017 [] (.call 2 []) = .ok (.list partitions) :=
+theorem runs_breaks : evalU carContext.prog (budget - 7) [] (.call 2 []) = .ok (.list partitions) :=
   (evalU_nullary rfl).trans ((evalU_op (collect_maps (keys := {ints(4)}) (vals := {ints(WEIGHTS)})
     kernel_rfl% kernel_rfl% rfl breaks_kept)).trans kernel_rfl%)
 /-- Of the partitions, the solutions are these, and the others are refused without a fault. -/
 theorem partitions_solved : gather solves partitions = .ok solutions :=
   ({solved}(rfl : gather solves [] = .ok []){")" * len(PARTITIONS)}).trans kernel_rfl%
-theorem runs_solutions : evalU carContext.prog 1020 [] (.call 5 []) = .ok (.list solutions) :=
+theorem runs_solutions : evalU carContext.prog (budget - 4) [] (.call 5 []) = .ok (.list solutions) :=
   (evalU_nullary rfl).trans ((evalU_op (evalU_collect runs_breaks partitions_solved)).trans kernel_rfl%)
 /-- What model_2_prints compares with its list. -/
-theorem printed : evalU carContext.prog 1022 [] (operand% {CAR} 9 0) = .ok (.list sequences) :=
+theorem printed : evalU carContext.prog (budget - 2) [] (operand% {CAR} 9 0) = .ok (.list sequences) :=
   (evalU_op (evalU_collect (ys := sequences) runs_solutions kernel_rfl%)).trans kernel_rfl%
 theorem runs_model_2 : evalU carContext.prog budget [] (.call 9 []) = .ok (.bool true) :=
   (evalU_nullary rfl).trans ((evalU_op2 printed rfl).trans kernel_rfl%)

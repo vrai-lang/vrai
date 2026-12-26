@@ -12,6 +12,7 @@ BUILD is a build of this lane (`just build`), and OUT must not exist yet. The ru
 - changes one place in a source, and proves that the changed model has no verdict, or the verdict it has then, and
   that the old first-order form is not that of the changed source;
 - does the same for the small programs of PROGRAMS, which ask for one rule each. The limits are among them;
+- with SPOCK, reads every pattern of shapes.py with Rust and with Lean, and compares the two;
 - checks that the meaning of a verdict rests on no certificate, and that this check notices one.
 """
 import csv
@@ -30,6 +31,7 @@ sys.path.insert(0, str(LANE))
 from prove import HEADER, ROOT, export as corpus  # noqa: E402
 sys.path.append(str(HERE.parents[2]))
 from worker_limit import limited  # noqa: E402
+sys.path.append(str(HERE))
 import shapes  # noqa: E402
 
 EXAMPLES = ROOT / "spock/examples"
@@ -305,7 +307,7 @@ PROGRAMS = [
      "refused ok: a closure binds a name twice", "invariant"),
     # a field without a pattern, whose name a constructor of its type has: in an arm that is the constructor
     ("an arm has a field with the name of a constructor", FIELDS,
-     "match W { A: B } { W { A } => true, _ => false }", FALSE, None),
+     "match (W { A: B }) { W { A } => true, _ => false }", FALSE, None),
     ("an arm has a field with the name of an only constructor", UN + "struct F { Un: U }\n",
      "let Un = Z { a: 1 }; match (F { Un: U::Un }) { F { Un } => Un.low() }", FALSE, None),
     ("an arm has a field of a variant with the name of a constructor", FIELDS,

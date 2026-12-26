@@ -124,10 +124,10 @@ model strays {
     fairness = [weakly_fair(State::stray, changes: fn(s: State) { s.n })];
 }
 
-// More than 4096 values at 1 and at 2: past the budget of the evaluator, and no fault.
+// The subsets of 55 elements at 1 and of 110 at 2: more than any evaluator lists, and no fault here.
 model view_gaps {
     ..viewed;
-    fairness = [weakly_fair(State::next, changes: fn(s: State) { (0..s.n * 5000).len() })];
+    fairness = [weakly_fair(State::next, changes: fn(s: State) { (0..s.n * 55).subsets().len() })];
 }
 
 // The lasso of 0 alone breaks the property, and never comes to the state where the view faults.

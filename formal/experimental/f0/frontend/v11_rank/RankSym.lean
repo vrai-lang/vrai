@@ -96,8 +96,8 @@ theorem call_at {p : Prog} {n f env i v x} (le : n ≤ budget) (at_ : nth env i 
     (h : eval p n env (.call f [.var i]) = .ok x) : eval p budget [] (.call f [.lit v]) = .ok x := by
   have up := eval_mono le h (by intro _ e; cases e)
   refine Eq.trans ?_ up
-  rw [show budget = 1022 + 2 from rfl]
-  change evCall p (eval p 1023) [] f [.lit v] = evCall p (eval p 1023) env f [.var i]
+  rw [show budget = budget - 2 + 2 from rfl]
+  change evCall p (eval p (budget - 2 + 1)) [] f [.lit v] = evCall p (eval p (budget - 2 + 1)) env f [.var i]
   unfold evCall
   simp only [evals, var_at at_, lit_at]
 
@@ -117,28 +117,26 @@ theorem rank_at {z} (le : n ≤ budget) (at_ : nth env i = some v)
   simp only [Ranked.rankAt, call_at le at_ h]
 end
 
-theorem small {n : Nat} (h : n ≤ 1024) : n ≤ budget := h
-
 theorem rest_means {r : Ranked} {v} (h : eval r.table budget [v] (restCore r) = .ok (.bool true)) :
     (∃ p q, r.says r.from_ v = .ok p ∧ r.says r.to_ v = .ok q) ∧
       (r.Waits v → ∃ z, r.rankAt v = .ok z ∧ 0 ≤ z) := by
-  rcases ite_yes (n := 1023) h with ⟨p, h⟩ | ⟨p, h⟩ <;> rcases ite_yes (n := 1022) h with ⟨q, h⟩ | ⟨q, h⟩
+  rcases ite_yes (n := budget - 1) h with ⟨p, h⟩ | ⟨p, h⟩ <;> rcases ite_yes (n := budget - 2) h with ⟨q, h⟩ | ⟨q, h⟩
   all_goals
-    have p' := says_from (small (by omega)) rfl p
-    have q' := says_to (small (by omega)) rfl q
+    have p' := says_from (by decide) rfl p
+    have q' := says_to (by decide) rfl q
     refine ⟨⟨_, _, p', q'⟩, fun w => ?_⟩
   · cases q'.symm.trans w.2
-  · obtain ⟨x, y, ex, ey, le⟩ := ints_of (n := 1021) h
+  · obtain ⟨x, y, ex, ey, le⟩ := ints_of (n := budget - 3) h
     cases ex
-    exact ⟨y, rank_at (small (by omega)) rfl ey, ile_iff.mp (V.bool.inj (Res.ok.inj le))⟩
+    exact ⟨y, rank_at (by decide) rfl ey, ile_iff.mp (V.bool.inj (Res.ok.inj le))⟩
   · cases p'.symm.trans w.1
   · cases p'.symm.trans w.1
 
 theorem idle_means {r : Ranked} {v} (h : eval r.table budget [v] (idleCore r) = .ok (.bool true)) : ¬ r.Waits v := by
   rintro ⟨p, q⟩
-  rcases ite_yes (n := 1023) h with ⟨_, h⟩ | ⟨h, _⟩
-  · cases q.symm.trans (says_to (small (by omega)) rfl h)
-  · cases p.symm.trans (says_from (small (by omega)) rfl h)
+  rcases ite_yes (n := budget - 1) h with ⟨_, h⟩ | ⟨h, _⟩
+  · cases q.symm.trans (says_to (by decide) rfl h)
+  · cases p.symm.trans (says_from (by decide) rfl h)
 
 /-- What `Ranked.Owes.stay` and `edge` ask of any step. -/
 def Near (r : Ranked) (v w : V) : Prop :=
@@ -151,39 +149,39 @@ def Down (r : Ranked) (v w : V) : Prop :=
 
 theorem near_means {r : Ranked} {v w} (h : eval r.table budget [v, w] (nearCore r) = .ok (.bool true)) :
     Near r v w := by
-  rcases ite_yes (n := 1023) h with ⟨p, h⟩ | ⟨p, _⟩
-  · rcases ite_yes (n := 1022) h with ⟨q, h⟩ | ⟨q, h⟩
+  rcases ite_yes (n := budget - 1) h with ⟨p, h⟩ | ⟨p, _⟩
+  · rcases ite_yes (n := budget - 2) h with ⟨q, h⟩ | ⟨q, h⟩
     · refine ⟨fun _ => ?_, fun k => ?_⟩
-      · rcases ite_yes (n := 1021) h with ⟨p, _⟩ | ⟨_, q⟩
-        · exact .inl (says_from (small (by omega)) rfl p)
-        · exact .inr (says_to (small (by omega)) rfl q)
-      · cases k.2.symm.trans (says_to (small (by omega)) rfl q)
-    · rcases ite_yes (n := 1021) h with ⟨p', h⟩ | ⟨p', q'⟩
-      · refine ⟨fun _ => .inl (says_from (small (by omega)) rfl p'), fun _ k => ?_⟩
-        rcases ite_yes (n := 1020) h with ⟨q', _⟩ | ⟨_, h⟩
-        · cases k.2.symm.trans (says_to (small (by omega)) rfl q')
-        · obtain ⟨y, x, ey, ex, le⟩ := ints_of (n := 1019) h
-          exact ⟨x, y, rank_at (small (by omega)) rfl ex, rank_at (small (by omega)) rfl ey,
+      · rcases ite_yes (n := budget - 3) h with ⟨p, _⟩ | ⟨_, q⟩
+        · exact .inl (says_from (by decide) rfl p)
+        · exact .inr (says_to (by decide) rfl q)
+      · cases k.2.symm.trans (says_to (by decide) rfl q)
+    · rcases ite_yes (n := budget - 3) h with ⟨p', h⟩ | ⟨p', q'⟩
+      · refine ⟨fun _ => .inl (says_from (by decide) rfl p'), fun _ k => ?_⟩
+        rcases ite_yes (n := budget - 4) h with ⟨q', _⟩ | ⟨_, h⟩
+        · cases k.2.symm.trans (says_to (by decide) rfl q')
+        · obtain ⟨y, x, ey, ex, le⟩ := ints_of (n := budget - 5) h
+          exact ⟨x, y, rank_at (by decide) rfl ex, rank_at (by decide) rfl ey,
             ile_iff.mp (V.bool.inj (Res.ok.inj le))⟩
-      · exact ⟨fun _ => .inr (says_to (small (by omega)) rfl q'), fun _ k => by
-          cases k.1.symm.trans (says_from (small (by omega)) rfl p')⟩
-  · have no := says_from (small (by omega)) rfl p
+      · exact ⟨fun _ => .inr (says_to (by decide) rfl q'), fun _ k => by
+          cases k.1.symm.trans (says_from (by decide) rfl p')⟩
+  · have no := says_from (by decide) rfl p
     exact ⟨fun k => (by cases k.symm.trans no), fun k => (by cases k.1.symm.trans no)⟩
 
 theorem down_means {r : Ranked} {v w} (h : eval r.table budget [v, w] (downCore r) = .ok (.bool true)) :
     Down r v w := by
   intro k k'
-  rcases ite_yes (n := 1023) h with ⟨_, h⟩ | ⟨p, _⟩
-  · rcases ite_yes (n := 1022) h with ⟨q, _⟩ | ⟨_, h⟩
-    · cases k.2.symm.trans (says_to (small (by omega)) rfl q)
-    · rcases ite_yes (n := 1021) h with ⟨_, h⟩ | ⟨p, _⟩
-      · rcases ite_yes (n := 1020) h with ⟨q, _⟩ | ⟨_, h⟩
-        · cases k'.2.symm.trans (says_to (small (by omega)) rfl q)
-        · obtain ⟨y, x, ey, ex, lt⟩ := ints_of (n := 1019) h
-          exact ⟨x, y, rank_at (small (by omega)) rfl ex, rank_at (small (by omega)) rfl ey,
+  rcases ite_yes (n := budget - 1) h with ⟨_, h⟩ | ⟨p, _⟩
+  · rcases ite_yes (n := budget - 2) h with ⟨q, _⟩ | ⟨_, h⟩
+    · cases k.2.symm.trans (says_to (by decide) rfl q)
+    · rcases ite_yes (n := budget - 3) h with ⟨_, h⟩ | ⟨p, _⟩
+      · rcases ite_yes (n := budget - 4) h with ⟨q, _⟩ | ⟨_, h⟩
+        · cases k'.2.symm.trans (says_to (by decide) rfl q)
+        · obtain ⟨y, x, ey, ex, lt⟩ := ints_of (n := budget - 5) h
+          exact ⟨x, y, rank_at (by decide) rfl ex, rank_at (by decide) rfl ey,
             ilt_iff.mp (V.bool.inj (Res.ok.inj lt))⟩
-      · cases k'.1.symm.trans (says_from (small (by omega)) rfl p)
-  · cases k.1.symm.trans (says_from (small (by omega)) rfl p)
+      · cases k'.1.symm.trans (says_from (by decide) rfl p)
+  · cases k.1.symm.trans (says_from (by decide) rfl p)
 
 /-! ## Certificates -/
 
@@ -411,23 +409,23 @@ theorem offers_sound {p : Prog} {f : Nat} {v : V} : ∀ {k n i env a ws}, n ≤ 
       cases Nat.eq_of_beq_eq_true h.1
       have ran' := run_mono le ran
       have same : run p budget env (.call g [.var i]) = run p budget [v] (.call g [.var 0]) := by
-        rw [show budget = 1022 + 2 from rfl]
-        change rnCall p (interp p 1023) env g [.var i] = rnCall p (interp p 1023) [v] g [.var 0]
+        rw [show budget = budget - 2 + 2 from rfl]
+        change rnCall p (interp p (budget - 2 + 1)) env g [.var i] = rnCall p (interp p (budget - 2 + 1)) [v] g [.var 0]
         unfold rnCall
-        simp only [evals, show (interp p 1023).ev env (.var i) = .ok v from var_at at_,
-          show (interp p 1023).ev [v] (.var 0) = .ok v from var_at rfl]
+        simp only [evals, show (interp p (budget - 2 + 1)).ev env (.var i) = .ok v from var_at at_,
+          show (interp p (budget - 2 + 1)).ev [v] (.var 0) = .ok v from var_at rfl]
       rw [same] at ran'
       rcases h.2 with e | h
       · cases Nat.eq_of_beq_eq_true e
         exact ⟨ws, ran', fun _ m => m⟩
       · split at h <;> try contradiction
         rename_i b found
-        rw [show budget = 1022 + 2 from rfl] at ran'
-        change rnCall p (interp p 1023) [v] g [.var 0] = _ at ran'
+        rw [show budget = budget - 2 + 2 from rfl] at ran'
+        change rnCall p (interp p (budget - 2 + 1)) [v] g [.var 0] = _ at ran'
         unfold rnCall at ran'
-        simp only [evals, show (interp p 1023).ev [v] (.var 0) = .ok v from var_at rfl, Run.after, found] at ran'
-        change run p 1023 [v] b = _ at ran'
-        exact offers_sound (i := 0) (small (by omega)) rfl h ran'
+        simp only [evals, show (interp p (budget - 2 + 1)).ev [v] (.var 0) = .ok v from var_at rfl, Run.after, found] at ran'
+        change run p (budget - 2 + 1) [v] b = _ at ran'
+        exact offers_sound (i := 0) (by decide) rfl h ran'
     · cases h
 
 /-! ## The check -/
@@ -525,7 +523,7 @@ theorem paired_back {p : Prog} {n v us} (h : run p (budget + 1) [v] (paired n) =
 theorem after_var {r : Ranked} {c : Context} {v} :
     r.after c v = (run c.base.prog budget [v] (.call r.helper [.var 0])).whole := by
   unfold Ranked.after
-  rw [show budget = 1022 + 2 from rfl]
+  rw [show budget = budget - 2 + 2 from rfl]
   rfl
 
 /-- **Everything that the ranking owes**, of every state of the invariant. `t` and `h` are untrusted. The starts of `c`
@@ -549,7 +547,7 @@ theorem owes {c : Context} {h : Hint} {r : Ranked} {t : RankCert} {raw} (linked 
     obtain ⟨ρ, rfl, valid⟩ := valid v w
     obtain ⟨us, ran, each⟩ := filled_sound (restGoal_sound (T := tables c.base.prog h) (c := c) linked) valid ok.rest
     have one : run c.base.prog budget [h.shape.inst ρ] (.ret (.var 0)) = .done [h.shape.inst ρ] false := by
-      rw [show budget = 1022 + 2 from rfl]
+      rw [show budget = budget - 2 + 2 from rfl]
       rfl
     cases one.symm.trans ran
     exact each _ List.mem_cons_self

@@ -22,8 +22,9 @@ refuse more. `controls/generic/shapes.py` compares the two on every shape below,
 | `x`, no constructor, a constant or not | binds | lowercase binds, uppercase refused |
 | `None` | the constructor for `Option`, else binds | the constructor for `Option`, else refused |
 | `T::x` | the constructor, also by an alias of `T`. Never binds | the constructor or refused |
-| `Option::None`, `Option::Some(p)`, `Result::Ok(p)` | what the controls find | refused |
+| `Option::None`, `Option::Some(p)`, `Result::Ok(p)` | refused | refused |
 | `C(p, q)`, `Some(p)`, `Ok(p)`, `Err(p)` | that constructor, with as many fields. Each part is a pattern | the same |
+| `A {}`, `A()` for a constructor without fields, `C(p)` for one with named fields | the constructor | refused |
 | `S { a: p }`, `C { a: p }` | each field once, all of them or `..`. Each part is a pattern | the same |
 | `S { a }`, `C { a }` | `S { a: a }`: that `a` is a pattern, and can be a constructor | the same (was: always binds) |
 | `Self { a }` (read only) | the struct of the `impl` | refused |
@@ -52,6 +53,12 @@ same. Its names are those of `patternNames`, which are the names of `binding`: `
 constructor in front of a pattern is none of them, and neither is `a` in `S { a: p }`.
 
 An arm inside the body is no parameter. Its pattern goes through `V11Elab.pattern`, with the types of the copy.
+
+## Depth
+
+Each reader stops at a depth of 12,000, as the parser of Rust does. Where one stops, the source is refused. The two that
+only collect names, `patternNames` and `allNames`, give no error of their own there. `specialize` refuses a file with a
+deeper tree before (`every`), so neither can lose a name.
 
 ## Imports and effects
 

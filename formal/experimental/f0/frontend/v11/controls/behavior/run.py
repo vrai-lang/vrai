@@ -71,11 +71,12 @@ MODELS: dict[tuple[str, str], tuple[str, str]] = {
     "viewed": (HOLDS, "ok"), "viewed_first": (HOLDS, "ok"), "unviewed": (SWAY, LOOP), "hidden": (REST, STAY),
     "shown": (HOLDS, "ok"), "constant": (REST, STAY), "forged": ("3.0 unclosed", "error"), "each": (HOLDS, "ok"),
     "strays": (HOLDS, "ok"), "view_faults": ("3.0 undefined", "error"), "view_faults_aside": ("3.0 undefined", "error"),
-    # The engine stops at the first result that changes the view, before the one where it faults. It has no budget.
-    "view_faults_after": ("3.0 undefined", "ok"), "view_gaps": ("3.0 undefined", "ok"),
+    # The engine stops at the first result that changes the view, before the one where it faults.
+    # The subsets of 55 elements are past its own limit too.
+    "view_faults_after": ("3.0 undefined", "ok"), "view_gaps": ("3.0 undefined", "error"),
     "mapped": ("3.0 holds, 5.0 holds, 5.1 holds", "ok"),
     "mapped_late": ("3.0 refuted 2 back 0, 5.0 refuted 0 by 2 back 0, 5.1 holds", LOOP),
-    "goal_faults": ("3.0 holds, 5.0 undefined", "error"), "goal_gaps": ("3.0 holds, 5.0 undefined", "ok"),
+    "goal_faults": ("3.0 holds, 5.0 undefined", "error"), "goal_gaps": ("3.0 holds, 5.0 undefined", "error"),
     "view_named": ("3.0 unfair", "error"), "view_captures": ("3.0 unfair", "error"),
     "view_pair": ("3.0 unfair", "error"), "view_twice": ("3.0 unfair", "error"), "view_label": ("3.0 unfair", "error"),
 }.items()}

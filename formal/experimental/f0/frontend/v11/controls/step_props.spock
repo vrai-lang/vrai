@@ -76,9 +76,19 @@ impl State {
         self.x != 3 || 10 / (next.x - 4) == 0
     }
 
-    // 2^13 subsets, past the budget of 4096. The engine has no such budget.
+    // 2^13 subsets.
     fn wide(self, next: State) -> Bool {
         (0..13).subsets().len() > 0
+    }
+
+    // The v1.1 elaborator does not read an order of strings.
+    fn worded(self, next: State) -> Bool {
+        "a" < "b"
+    }
+
+    // More subsets than the engine goes over, or Lean.
+    fn many(self, next: State) -> Bool {
+        (0..55).subsets().len() > 0
     }
 
     // Each of these has another signature than a step property.
@@ -200,6 +210,26 @@ model too_wide {
 model wide_last {
     ..climbs;
     step_properties = [State::never_four, State::wide];
+}
+
+model worded {
+    ..climbs;
+    step_properties = [State::worded];
+}
+
+model worded_last {
+    ..climbs;
+    step_properties = [State::never_four, State::worded];
+}
+
+model too_many {
+    ..climbs;
+    step_properties = [State::many];
+}
+
+model many_last {
+    ..climbs;
+    step_properties = [State::never_four, State::many];
 }
 
 // Holds, and sets no property.

@@ -154,9 +154,9 @@ def limits (v : V) : Res V :=
     .fault .gap
 
 /-- **The quantifier of `within_limits` asks the readings in order**, and stops at the first one outside. -/
-theorem all_within (xs env : List V) (few : xs.length ≤ budgetSet) {m} (fuel : 13 ≤ m) :
+theorem all_within (xs env : List V) {m} (fuel : 13 ≤ m) :
     eval unclipped.program.prog m (.con 0 [] :: .list xs :: env) (allCore 3) = quant true limits xs := by
-  refine all_core (M := 8) withinAt few ?_ (by omega)
+  refine all_core (M := 8) withinAt ?_ (by omega)
   intro m big x _
   obtain ⟨n, rfl⟩ := Nat.exists_eq_add_of_le' big
   rfl

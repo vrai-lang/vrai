@@ -52,9 +52,9 @@ impl State {
         forever(self.n) == 0
     }
 
-    // 2^13 subsets, past the budget of 4096.
+    // 2^55 subsets, more than the engine goes over, or Lean.
     fn wide(self) -> Bool {
-        (0..self.n).subsets().len() > 0
+        (0..self.n + 42).subsets().len() > 0
     }
 
     fn ok(self) -> Bool {
