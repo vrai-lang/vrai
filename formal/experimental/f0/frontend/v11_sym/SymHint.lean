@@ -414,6 +414,9 @@ def taggedMap (variants : List (List (List V))) (ps : List V) (name : String) :
       gs := gs.push (Bit.cell j)
       let fields ← args.zipIdx.mapM fun (vs, k) => newCell (.fin vs) s!"{atKey}.{k}"
       xs := xs.push (Sv.con 0 [.val key, .con tag fields])
+    -- Substitution collects terms in ascending cell order. Keep that order
+    -- here so the identity assignment can discharge both facts directly.
+    tags := tags.reverse
     let lower : Atom := ⟨1, tags.map fun j => (-1, j)⟩
     let upper : Atom := ⟨-1, tags.map fun j => (1, j)⟩
     modify fun s => { s with facts := (s.facts.push lower).push upper }
@@ -1277,7 +1280,12 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
     let put := fun (σ : Array (Option Sv)) (g : Bit) (s : Sv) => match g with
       | .cell i => σ.set! i (some s)
       | .lit _ | .any _ => σ
-    if xs.all fun | .val _ => true | _ => false then match s.setOf c with
+    if sameSlots c (c.same sameDepth) pat s then
+      -- Keep the selectors and the payload cells together. Reading the
+      -- concrete list here would split every unchanged collection on length.
+      let σ := gs.foldl (fun σ g => put σ g g.sv) σ
+      xs.foldl (init := .ok σ) fun r x => r.bind fun σ => fitting c x x σ
+    else if xs.all fun | .val _ => true | _ => false then match s.setOf c with
       | some (hs, ws) =>
         -- A key outside a proposed universe must be absent, even if all
         -- the keys that do have bits could be fitted successfully.

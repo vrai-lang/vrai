@@ -448,6 +448,32 @@ theorem sameSet_tells {a b} (sat : c.Sat ρ) : Tells (a.inst ρ = b.inst ρ) (c.
     · exact undecided_tells
   · exact sameForm_tells sat
 
+theorem sameBits_sound (sat : c.Sat ρ) : ∀ {gs hs}, sameBits c gs hs = true →
+    gs.map (Bit.inst ρ) = hs.map (Bit.inst ρ)
+  | [], [], _ => rfl
+  | [], _ :: _, h | _ :: _, [], h => by cases h
+  | g :: gs, b :: bs, h => by
+    unfold sameBits at h
+    split at h <;> try contradiction
+    rename_i e
+    have t := bitEq_tells (ρ := ρ) (c := c) (a := g.now c) (b := b.now c)
+    rw [e, now_inst sat, now_inst sat] at t
+    rw [List.map_cons, List.map_cons, t.mp rfl, sameBits_sound sat h]
+
+theorem sameSlots_sound {f : Sv → Sv → Sx Bool} (sat : c.Sat ρ)
+    (one : ∀ a b, Tells (a.inst ρ = b.inst ρ) (f a b)) {a b}
+    (h : sameSlots c f a b = true) : a.inst ρ = b.inst ρ := by
+  unfold sameSlots at h
+  split at h <;> try contradiction
+  rename_i gs xs hs ys
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨bits, vals⟩ := h
+  have t := zipSame_tells one (as := xs) (bs := ys)
+  split at vals <;> try contradiction
+  rename_i e
+  rw [e] at t
+  rw [Sv.inst, Sv.inst, sameBits_sound sat bits, t.mp rfl]
+
 theorem same_tells (sat : c.Sat ρ) : ∀ {n a b}, Tells (a.inst ρ = b.inst ρ) (c.same n a b)
   | 0, _, _ => trivial
   | n + 1, a, b => by
@@ -480,7 +506,10 @@ theorem same_tells (sat : c.Sat ρ) : ∀ {n a b}, Tells (a.inst ρ = b.inst ρ)
           rw [elems_sound sat ha, elems_sound sat hb]
           simp only [V.list.injEq]
           exact zipSame_tells fun a b => same_tells sat
-        · exact sameSet_tells sat
+        · split
+          · rename_i e
+            exact ⟨fun _ => sameSlots_sound sat (fun a b => same_tells sat) e, fun _ => rfl⟩
+          · exact sameSet_tells sat
 
 theorem same_agrees (sat : c.Sat ρ) {n a b} :
     Agrees id (.ok ((a.inst ρ).same (b.inst ρ))) (c.same n a b) := by
@@ -1948,13 +1977,46 @@ theorem interp_ranges {p} : ∀ {n}, Ranges (interp p n).ev
     | fault => rw [e] at h; cases h
     | gap => rw [e] at h; cases h
 
+theorem quant_pick {all : Bool} {f : V → Res V} : ∀ {bs vs},
+    quant all f vs = .ok (.bool all) → quant all f (pickOf bs vs) = .ok (.bool all)
+  | [], _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | b :: bs, v :: vs, h => by
+    have both : f v = .ok (.bool all) ∧ quant all f vs = .ok (.bool all) := by
+      unfold quant at h
+      split at h <;> try contradiction
+      rename_i a e
+      cases all <;> cases a <;> first | exact ⟨e, h⟩ | cases h
+    have rest := quant_pick (bs := bs) both.2
+    cases b
+    · exact rest
+    · rw [pickOf, ite_eq_left rfl, quant, both.1]
+      cases all <;> exact rest
+
+theorem pickQuant_agrees {all r s w} {f : V → Res V} {g : Sv → Sr} (sat : c.Sat ρ)
+    (dom : Agrees (Sv.inst ρ) r s) (body : ∀ x, Agrees (Sv.inst ρ) (f (x.inst ρ)) (g x)) :
+    Agrees (Sv.inst ρ) ((elements r).bind (quant all f)) (sPickQuant c all g w s) := by
+  unfold sPickQuant
+  split
+  · rename_i gs xs
+    have full := quant_agrees (all := all) sat body (ss := xs)
+    split <;> try trivial
+    rename_i b e
+    split <;> try trivial
+    rename_i eq
+    subst b
+    rw [e] at full
+    rw [show r = _ from dom, Sv.inst]
+    exact quant_pick (all := all) (f := f) (vs := insts ρ xs) (bs := gs.map (Bit.inst ρ)) full
+  · trivial
+
 theorem over_agrees {all} {f : List V → Core → Res V} {g : List Sv → Core → Sr} {env d b} (sat : c.Sat ρ)
     (h : ∀ env e, Agrees (Sv.inst ρ) (f (insts ρ env) e) (g env e)) (range : Ranges f) :
     Agrees (Sv.inst ρ) ((elements (f (insts ρ env) d)).bind (quant all fun v => f (v :: insts ρ env) b))
       (sOver c all g env d b) := by
   have dom := elements_agrees sat (h env d)
   have body : ∀ s : Sv, Agrees (Sv.inst ρ) (f (s.inst ρ :: insts ρ env) b) (g (s :: env) b) := fun s => h (s :: env) b
-  unfold sOver
+  simp only [sOver]
   cases e : sElements c (g env d) with
   | ok ss => rw [e] at dom; rw [show elements _ = _ from dom]; exact quant_agrees sat body
   | fault => rw [e] at dom; rw [show elements _ = _ from dom]; exact rfl
@@ -1979,7 +2041,7 @@ theorem over_agrees {all} {f : List V → Core → Res V} {g : List Sv → Core 
       cases inc
       · simp only [Bool.false_eq_true, ite_false, sub_eval, const_eval]
       · rfl
-    · trivial
+    · exact pickQuant_agrees sat (h env d) body
 
 theorem choose_agrees {f : V → Res V} {g : Sv → Sr} (sat : c.Sat ρ)
     (h : ∀ s, Agrees (Sv.inst ρ) (f (s.inst ρ)) (g s)) :
