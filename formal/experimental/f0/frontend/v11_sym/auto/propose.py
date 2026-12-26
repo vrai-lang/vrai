@@ -577,6 +577,11 @@ class Auto(Synth):
         candidates.extend(item for item in predicates if not isinstance(item[1], str))
         if len(candidates) > self.policy.clauses:
             return False
+        # A key or a value stored by name often needs the same case split in
+        # several predicates. Try the existing name split once, up front.
+        ordinary = self.ways
+        if len(ordinary) > 1 and any(fixed and 1 < size <= ordinary[0]["cap"] for size, fixed in self.parts.numbers):
+            self.ways = [ordinary[1], ordinary[0], *ordinary[2:]]
         for way in range(len(self.ways)):
             last = way == len(self.ways) - 1
             result = self.try_basis(candidates, way, None if last else self.policy.leash)
@@ -584,6 +589,7 @@ class Auto(Synth):
                 return True
             if result in ("cti", "start"):
                 break
+        self.ways = ordinary
         return False
 
     def compact(self) -> bool:

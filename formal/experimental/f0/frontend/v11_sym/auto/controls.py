@@ -238,6 +238,15 @@ def numbers(b: Bench) -> None:
     ways = json.loads((b.paths["out"] / "in_order/strategy.json").read_text())["trail"]
     need(["declared", 1, "closed"] in ways, "the edition alone is listed before all numbers are")
 
+    # A source induction argument needs the same edition split for storing a slip.
+    gauge = source("gauge").replace("impl State {", """impl State {
+    fn ordered(self) -> Bool { self.mark <= self.level }""")
+    gauge = gauge.replace("model five {", "model five {\n    inductive = [State::ordered];")
+    direct = b.proposed("ordered", b.request("ordered", {"gauge": gauge}, "five"))
+    attempts = [row[1] for row in direct["trail"] if row[0] == "compact"]
+    need(attempts == ["closed"] and direct["numbers"] == first["numbers"],
+         f"the source argument closes on its first split and lists only the edition: {attempts}, {direct['numbers']}")
+
     # An arithmetic contradiction pairs weights with facts in order. Only the unused suffix can go.
     def weights(term: Any) -> list[list[int]]:
         match term:
