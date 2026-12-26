@@ -1,0 +1,15 @@
+struct Counter { m: Map<0..2, Int> }
+impl Counter {
+    action tick(self) -> Counter { Counter { ..self, m: self.m.update(0, self.m[0] + 1) } }
+}
+struct State { clock: Counter, old: Int, done: Bool }
+impl State {
+    action init() -> State { State { clock: Counter { m: {0 -> 0} }, old: 0, done: false } }
+    action step(self) -> State {
+        require !self.done;
+        let c = self.clock.tick();
+        State { ..self, clock: Counter { ..self.clock, m: self.clock.m.update(0, 99) }, old: c.m[0], done: true }
+    }
+    fn saved(self) -> Bool { !self.done || (self.old == 1 && self.clock.m[0] == 99) }
+}
+model m { init = State::init; next = State::step; deadlock = false; invariants = [State::saved]; }

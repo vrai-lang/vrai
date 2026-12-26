@@ -514,7 +514,7 @@ SOURCES = [
          "Sent::Delivered) } }\n"
          "    }\n"
          "    action recv(self) -> (Slot")],
-     "uncommitted", "safe 41"),
+     "uncommitted", "safe 32"),
     ("a nonempty choice cannot hide a disabled second operation", "post", "slot", [
         ("let (n, r) = self.net.send(t % 2);",
          "let x = one_of({0, 1}); let (n, r) = self.net.recv();")],
