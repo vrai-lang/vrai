@@ -16,9 +16,21 @@ namespace Select
 open Lean
 open F0.V11 (Certificate StepCertificate RefineCertificate StepContext StepFailure RefineContext RefineFailure TemporalContext Obligation Occurrence Loop V)
 
-/-- The states that a replayed closure may hold, and that a search in Lean may visit. No request
-    raises it. A larger model needs a proof that does not list its states. -/
-def replayable : Nat := 2000
+/-- The states that a replayed closure may hold, and that a search in Lean may visit, unless the request asks
+    for more. -/
+def replayable : Nat := 10000
+
+/-- The most that a request can ask for. A larger model needs a proof that does not list its states. -/
+def ceiling : Nat := 100000
+
+/-- The states that a replayed closure may hold when the request asks for `limit`. A lower limit is one of the
+    searches only: a set that is there already is no more work than usual. -/
+def allowed (limit : Nat) : Nat := max replayable (min limit ceiling)
+
+/-- What the request asks for. -/
+def budget : IO Nat := do
+  let some limit := (← IO.FS.readFile "limit").toNat? | throw (IO.userError "missing budget")
+  return limit
 
 /-- Rough kernel seconds per millisecond of the interpreter. It only divides work. -/
 def rate : Float := 0.03
@@ -167,7 +179,7 @@ def slots (depth first count : Nat) : IO Unit := do
     state. A trace is no closure and has no cap. -/
 def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
   let n := cert.states.length
-  if cert.failure.isNone && n > replayable then refuse "limit: state count"
+  if cert.failure.isNone && n > allowed (← budget) then refuse "limit: state count"
   write "cert.json" cert.toJson
   let packet ← s.packet ((s.forking.bind (·.failure)).or (cert.failure.map .state)) n
   let route := Report.route .replay packet.scope s.steps.isSome cert.failure.isSome n (s.fair.isSome || s.behaving.isSome)
@@ -292,7 +304,7 @@ def reached (s : Subject) (j : Json) : IO (Option Proposal) := do
   let .ok states := F0.V11.Hint.engineStates s.graph s.model j | return none
   let held := (j.getObjVal? "certificate" >>= (·.getObjValAs? Bool "constrained")).toOption.getD false
   if held == s.context.constraints.isEmpty then return none
-  if states.isEmpty || states.length > replayable then return none
+  if states.isEmpty || states.length > allowed (← budget) then return none
   let states := if Report.route .replay (s.scope none) s.steps.isSome false states.length == .whole
     then states.toArray.qsort fun v w => v.cmp w == .lt else states.toArray
   return (← sample s states).map (.states ⟨s.model,none,states.toList⟩ ·)
@@ -392,20 +404,21 @@ def searchMaps (s : Subject) (maps : RefineContext) (limit : Nat) : IO (Found �
 /-- A replay of what was supplied or found, or else a search. `narrower` is the same without the step
     properties, for a model on which one of them has no verdict. -/
 def replay (s : Subject) (limit : Nat) (hint found : Json) (untried : String) (narrower : String → IO Unit) : IO Unit := do
+  let most := allowed limit
   if !hint.isNull then
     let read ← if (hint.getObjVal? "trace").isOk then engine s "hint.json"
       else if (hint.getObjVal? "step").isOk then pure do
         let cert ← StepCertificate.ofJson hint
         unless cert.model == s.model do throw "another model"
-        if cert.states.length > replayable then throw "too many states"
+        if cert.states.length > most then throw "too many states"
         return .step cert
       else if (hint.getObjVal? "refinement").isOk then pure do
         let cert ← RefineCertificate.ofJson hint
         unless cert.model == s.model do throw "another model"
-        if cert.states.length > replayable then throw "too many states"
+        if cert.states.length > most then throw "too many states"
         return .map cert
       -- Without a search there is no time to go by. Two milliseconds a state is typical.
-      else pure ((certificate s.model replayable hint).map fun cert => .states cert (2 * cert.states.length))
+      else pure ((certificate s.model most hint).map fun cert => .states cert (2 * cert.states.length))
     match read with
     | .ok proposal => return ← try proposal.certify s
         catch _ => refuse "hint rejected: no proof"
@@ -419,7 +432,7 @@ def replay (s : Subject) (limit : Nat) (hint found : Json) (untried : String) (n
   -- The engine passed the budget, so a search would pass it as well.
   if (found.getObjVal? "large").isOk then refuse untried
   let start ← IO.monoMsNow
-  let limit := min limit replayable
+  let limit := min limit ceiling
   let ended ← match s.maps with
     | none => pure (.inl (explore s limit))
     | some (maps, _) => searchMaps s maps limit
@@ -757,7 +770,7 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
     are bounded like those of any other claim. False leaves the job to the older claims, which leave the symmetry
     out. -/
 def reduced (model : String) (plan : F0.Loading.Plan) (o : F0.V11.OrbitContext) (limit : Nat) : IO Bool := do
-  let limit := min limit replayable
+  let limit := min limit ceiling
   unless (← F0.V11.OrbitSearch.main ["graph.json",model,toString limit]) == 0 do return false
   let c ← F0.V11.orbitCertificate "orbit.json"
   if c.failure.isNone && c.count > limit then
@@ -804,7 +817,7 @@ def propose : IO Unit := do
   let (plan,filters) ← match F0.V11.prepare g model with
     | .ok r => pure r
     | .error why => refuse s!"unsupported source: {why}"
-  let some limit := (← IO.FS.readFile "limit").toNat? | throw (IO.userError "missing budget")
+  let limit ← budget
   let hint ← IO.ofExcept (Json.parse (← IO.FS.readFile "hint.json"))
   let found ← IO.ofExcept (Json.parse (← IO.FS.readFile "engine.json"))
   let listing := (F0.V11.listing plan model).toOption.join
