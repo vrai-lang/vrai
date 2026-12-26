@@ -44,6 +44,7 @@ from guards import projected  # noqa: E402
 from laws import laws  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
+from repeats import repeats  # noqa: E402
 from policy import DIGEST, POLICY, Parts, Policy, fewer, layout, splits, words  # noqa: E402
 from syntax import Node, Written, extended, fresh, taken  # noqa: E402
 from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation  # noqa: E402
@@ -51,9 +52,9 @@ from synth import AUDIT, QUESTION, Clause, Failure, Log, Open, Synth, Violation 
 prove = synth.prove
 rank = runpy.run_path(str(SYM.parent / "v11_rank/rank.py"))
 REPOSITORY = str(prove["ROOT"]) + os.sep
-ORIGINS = {"source": "predicate of the source", "guard": "init rule", "bound": "bounds rule", "law": "law of the sample",
-           "pair": "pair of the sample", "cti": "search"}
-EAGER = ("source", "guard", "pair", "bound", "law")  # which candidate is used first if several exclude the same state
+ORIGINS = {"source": "predicate of the source", "guard": "init rule", "once": "no repeats", "bound": "bounds rule",
+           "law": "law of the sample", "pair": "pair of the sample", "cti": "search"}
+EAGER = ("source", "guard", "once", "pair", "bound", "law")  # which candidate is used first if several exclude the same state
 ALWAYS = 1 << 20  # the frame of a conjecture, which is in every frame until it is dropped
 MAPS = ("image", "seen", "opened", "moved")
 FIELDS = ("model", "outcome", "kind", "scope", "claim", "covers", "split", "numbers", "cases", "pinned", "sample", "sample_all",
@@ -291,6 +292,7 @@ class Auto(Synth):
         if "#" not in owner:
             offered += [(f"law {what}", tree, ["law", what]) for what, tree in
                         laws(self.language, looks, self.policy.terms, self.policy.laws)]
+            offered += [(what, tree, ["once", what]) for what, tree in repeats(self.language, self.sample.states, self.policy.marks)]
             for b in self.bounded(looks):
                 offered.append((f"bound {b.label}", b.tree, ["bound", b.label]))
                 self.looser[f"bound {b.label}"] = b.looser
@@ -500,7 +502,7 @@ class Auto(Synth):
             try:
                 self.turn()
                 found = self.ask_writer([], "discovery.json")
-                if found is not None and found.kind in ("start", "unsupported"):
+                if found is not None and (found.kind == "start" or found.kind == "unsupported" and found.phase != "step"):
                     raise Open(found.kind, f"{found.phase}: {found.obligation[:200]}")
             except Open as e:
                 self.trail.append(["declared", way, e.kind])
