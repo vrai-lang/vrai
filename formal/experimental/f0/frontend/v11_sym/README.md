@@ -40,7 +40,11 @@ and a proof that needs a hint, a template or a setting of its own does not count
 - `Sym.safe`, `Sym.safeS`, `Sym.safeR` and `Sym.safeSR` are the only ways from here to a claim. Their certificate arguments are untrusted.
 - `tables` binds the table `.model` to the program under proof, `.hint` to the hint's own, and `.steps` to what
   the hint says the step properties run on. `Sym.safeS` asks that this is the table of the source. A
-  hypothesis is reused only for the same table, function and argument, at no more fuel (`Hyp.says`).
+  hypothesis is reused only for the same table and function, at no more fuel (`Hyp.says`).
+  The arguments must be equal or the reader must prove that the predicate evaluates identically on
+  them (`sameInput_sound`). For example, a quantifier over an unchanged sequence can reuse the source
+  hypothesis if the body only reads the element. The reader checks guards and match arms too.
+  It compares the entire result, including faults and gaps, without deciding the predicate on each input.
 - A hypothesis is the invariant or a constraint on the *source* state, or a guard that this branch has
   passed. `init` starts with none. The checker hands them down a branch, never up or across.
 - `Total` proves that a term gives a Boolean, or a given Boolean. `Why.parts` uses the second to prove a

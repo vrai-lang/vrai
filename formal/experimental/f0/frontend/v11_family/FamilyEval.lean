@@ -52,23 +52,39 @@ structure Fact where
   left : Lean.Expr
   right : Lean.Expr
   proof : Lean.Expr
+  key : Option String
 
-def Fact.of (proof : Lean.Expr) : MetaM Fact := do
+def Fact.of (proof : Lean.Expr) (key : Option String := none) : MetaM Fact := do
   let some (_, l, r) := (← inferType proof).eq? | throwError "a fact that is no equation"
-  pure ⟨l, r, proof⟩
+  pure ⟨l, r, proof, key⟩
 
 private def same (a b : Lean.Expr) : MetaM Bool := do
   match Kernel.isDefEq (← getEnv) (← getLCtx) a b with
   | .ok r => pure r
   | .error _ => pure false
 
+/-- Recognize the string in a search predicate such as `fun a => a.key == name && ...`.
+This only filters candidates. The full equation still has to match. -/
+private def searchKey (e : Lean.Expr) : MetaM (Option String) := do
+  unless e.isAppOfArity ``List.any 3 do return none
+  let p := e.appArg!.headBeta
+  unless p.isLambda do return none
+  let b := p.bindingBody!
+  let eq := if b.isAppOfArity ``Bool.and 2 then b.appFn!.appArg! else b
+  unless eq.isAppOfArity ``BEq.beq 4 && !eq.appArg!.hasLooseBVars do return none
+  let .lit (.strVal k) ← head eq.appArg! | return none
+  return some k
+
 /-- The value of `e` that a fact gives, with the proof of `e = value`. -/
 private def known (facts : List Fact) (e : Lean.Expr) : MetaM (Option (Lean.Expr × Lean.Expr)) := do
+  let key ← searchKey e
   for f in facts do
+    if key.isSome && f.key.isSome && key != f.key then continue
     if e.getAppFn.isConst && e.getAppFn == f.left.getAppFn && e.getAppNumArgs == f.left.getAppNumArgs then
       -- Many lookups scan the same computed list. Compare predicates before
       -- asking the kernel to reconstruct the list for each candidate.
-      if e.isAppOfArity ``List.any 3 && !(← same e.appArg! f.left.appArg!) then continue
+      if e.isAppOfArity ``List.find? 3 && !(← same e.appFn!.appArg! f.left.appFn!.appArg!) then continue
+      if (e.isAppOfArity ``List.any 3 || e.isAppOfArity ``F0.V11.Link.find 2) && !(← same e.appArg! f.left.appArg!) then continue
       if ← same e f.left then return some (f.right, f.proof)
   return none
 
@@ -143,14 +159,16 @@ private def recursive (x : Lean.Expr) : MetaM Bool := do
 mutual
 
 /-- The value of `e`, with a proof of `e = value` if evaluation alone does not show it. If there is no value, the error says why. -/
-private partial def go (facts : List Fact) (e : Lean.Expr) : MetaM (Lean.Expr × Step) := do
+private partial def go (facts : List Fact) (e : Lean.Expr) (stuck := false) : MetaM (Lean.Expr × Step) := do
   -- A fact is looked for before the term that the fact is about is opened.
   let e ← plain e
   if let some (v, p) ← known facts e then return (v, some p)
-  let t ← head e
+  -- Unfolding a definition does not remove a blockage. Only ask the kernel
+  -- to run again after substituting a proved value or entering a new term.
+  let t ← if stuck then pure e else head e
   if ← isValue t then return (t, none)
   let from_ (next : Lean.Expr) (p : Step) : MetaM (Lean.Expr × Step) := do
-    let (v, q) ← go facts next
+    let (v, q) ← go facts next p.isNone
     return (v, ← join e v p q)
   if e.isAppOfArity ``ite 5 then
     let #[α, c, d, a, b] := e.getAppArgs | unreachable!
@@ -178,7 +196,7 @@ private partial def go (facts : List Fact) (e : Lean.Expr) : MetaM (Lean.Expr ×
         let (y, p) ← whole facts x
         if p.isSome then return ← from_ (put y) (← inside put x y p)
   let some next ← delta? e | throwError "no value under all names: {e}"
-  from_ next none
+  go facts next true
 
 /-- As `go`, and the same for what the value holds, as far as that has values. -/
 private partial def whole (facts : List Fact) (e : Lean.Expr) : MetaM (Lean.Expr × Step) := do
