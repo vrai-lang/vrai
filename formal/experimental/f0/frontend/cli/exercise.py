@@ -50,6 +50,7 @@ RELEASE = "spock/examples/signed_release.spock"
 SHIPPING = "spock/specs/shipping_history.spock"
 MIXED = "formal/experimental/f0/frontend/v11_past/controls/mixed.spock"
 PREVIOUS = "formal/experimental/f0/frontend/v11_past/controls/previous.spock"
+CONFINED = "formal/experimental/f0/frontend/v11_confined/controls/confined.spock"
 STEPS = "formal/experimental/f0/frontend/v11/controls/step_props.spock"
 STEPPED = "formal/experimental/f0/frontend/v11/controls/stepped.spock"
 REFINING = "formal/experimental/f0/frontend/cli/refining.spock"
@@ -133,6 +134,14 @@ def recalled(found: dict) -> list[object]:
     asks = ["older" if e["asks"] is None else e["asks"]["within"] if isinstance(e["asks"], dict) else e["asks"]
             for e in entries]
     return [(a, "open") if e["open"] else a for a, e in zip(asks, entries)]
+
+
+def within(found: dict) -> list[tuple[str, bool]]:
+    """The same of a claim about a model with constraints: what the parts of each property are about, or why there are
+    none, and whether it is decided."""
+    entries = found["confined"]["properties"]
+    assert [e["index"] for e in entries] == list(range(len(entries))), found
+    return [(" ".join(e["standing"].get("selected", e["standing"])), not e["open"]) for e in entries]
 
 
 def said_of(found: dict) -> list[str]:
@@ -1770,6 +1779,7 @@ print(json.dumps(result))
                 (FERRY, "recurring_windows", "verified-full", "TemporalStatementV11.Claim"),
                 (RELEASE, "reviewed_release", "verified-full", "PastStatementV11.Claim"),
                 (ROUTES, "can_wait_forever", "verified-full", "BranchStatementV11.Claim"),
+                (CONFINED, "known", "verified-full-constrained", "ConfinedStatementV11.Claim"),
                 (FAIRLY, "arrives", "verified-full", "FairRefineStatementV11.Claim"),
                 (MAIL, "hr", "verified-full", "ComposeStatementV11.Claim"),
                 (RING, "fifo", "verified-full", "ComposeStatementV11.ImportClaim"),
@@ -2134,11 +2144,15 @@ print(json.dumps(result))
         assert fair["scope"] == dict(omitted=OPEN, constraints=[], pending=[]), fair
 
         # No credit where no fair behavior goes on from a reachable state, where an atom has no value, and where Lean
-        # has no meaning for the fairness, the view or a constraint.
-        for model in ["trapped", "trapped_invariant", "faulty", "faulty_fairness", "constrained", "step_constrained"]:
+        # has no meaning for the fairness or the view.
+        for model in ["trapped", "trapped_invariant", "faulty", "faulty_fairness"]:
             assert run(FAIRNESS, model, "unverified")["reason"].startswith(CONSENT_REQUIRED)
             left = run(FAIRNESS, model, "verified-projected", CONSENT)
             assert "temporal" not in left and [k for k, _ in left["scope"]["omitted"]][:2] == ["fairness", "properties"], left
+        # A constraint on the states, or on the steps, has the statement that is about those.
+        for model in ["constrained", "step_constrained"]:
+            found = run(FAIRNESS, model, "verified-full-constrained")
+            assert "temporal" not in found and within(found) == [("live", True)], found
         # Binders and views in the fairness of a model go by the one reading of it.
         for model, views in [("pending_fairness", []), ("pending_view", [dict(position=2, index=0)])]:
             found = run(FAIRNESS, model, "verified-full")
@@ -2441,6 +2455,222 @@ print(json.dumps(result))
                 edited = self.mutate(f"{kind}_{name}.spock", source, (line, line + more), settled)
                 refused = run(edited, model, "unverified", CONSENT, cwd=home)
                 assert refused["reason"].startswith("engine refused: "), refused
+
+    def confined(self) -> None:
+        """The properties of models with constraints, as V11Confined says what each kind is about."""
+        run = self.run
+        full, less = "verified-full-constrained", "verified-projected"
+        live, state = ("live", True), ("invariant", True)
+        limits = [["constraints", 2]]
+        for model, asks in [("known", [state, ("initial", True), live]), ("starts_live", [live]),
+                            ("circles", [live, live, ("invariant live", True), live])]:
+            found = run(CONFINED, model, full)
+            assert within(found) == asks and set(found["confined"]) == {"request", "properties"}, found
+            assert found == dict(status=full, engine="finite", semantics="v1.1", confined=found["confined"],
+                                 scope=dict(omitted=[], constraints=limits, pending=[])), found
+        # A start, a state or a step outside of the constraints is judged, and ends the trace.
+        for model, position, asks, trace in [
+                ("exits", 3, [state], (0, 1)), ("starts", 3, [("initial", True), ("invariant", False)], (9,)),
+                ("circles_out", 4, [state, ("step", False)], (0, 1, 2, 9))]:
+            bad = run(CONFINED, model, "refuted", CONSENT)
+            assert bad["failure"] == broken(position) and bad["states"] == len(trace) and within(bad) == asks, bad
+            assert bad["confined"]["trace"] == [dict(x=x) for x in trace] and "lasso" not in bad["confined"], bad
+            assert bad["engine"] == "finite" and bad["scope"]["constraints"] == limits, bad
+            assert ("properties" in dict(bad["scope"]["omitted"])) == (len(asks) > 1), bad
+        # A behavior stays inside, and may stutter there. A fair one stands alone, also where another state has none.
+        for model, position, index, xs, setting in [
+                ("stutters", 3, 0, (0,), "constraints"), ("circles_unfair", 4, 0, (0,), "constraints"),
+                ("alone", 4, 0, (0,), "constraints"), ("barred", 3, 1, (0, 1, 2), "step_constraints")]:
+            bad = run(CONFINED, model, "refuted", CONSENT)
+            assert bad["failure"] == broken(position, index) and bad["states"] == len(xs), bad
+            assert bad["confined"]["lasso"] == dict(states=[dict(x=x) for x in xs], back=None), bad
+            assert "trace" not in bad["confined"] and bad["scope"]["constraints"] == [[setting, 2]], bad
+            assert within(bad)[index] == live and [ok for _, ok in within(bad)].count(True) == 1, bad
+        # No win where no fair behavior goes on, for a property about the states neither, or where a predicate has no value on
+        # an excluded state. The engine itself refuses a model without an admitted start.
+        assert run(CONFINED, "empty", "unverified", CONSENT)["reason"].startswith("engine refused: no initial state satisfies")
+        for model in ["unfair", "unfair_state", "undefined"]:
+            assert run(CONFINED, model, "unverified")["reason"].startswith(CONSENT_REQUIRED)
+            left = run(CONFINED, model, less, CONSENT)
+            assert "confined" not in left and "temporal" not in left and "properties" in dict(left["scope"]["omitted"]), left
+        # What has no meaning here stays open beside what is decided.
+        assert run(CONFINED, "unsupported", "unverified")["reason"].startswith(CONSENT_REQUIRED)
+        some = run(CONFINED, "unsupported", less, CONSENT)
+        assert within(some) == [("unsupported", False), live], some
+        assert some["scope"] == dict(omitted=[["fairness", 3], ["properties", 4]], constraints=limits, pending=[]), some
+        # Without a constraint it is the older claim.
+        free = run(CONFINED, "free", "verified-full")
+        assert "confined" not in free and [e["open"] for e in free["temporal"]["properties"]] == [False], free
+        # One change to the source, under another name, and the answer is another one. Within a wider constraint the move is
+        # taken, so the fair behavior goes on. Where the excluded state is not known, the exit breaks the invariant.
+        wider = ("constraints = [State::zero];", "constraints = [State::known];\n    deadlock = false;")
+        strict = ("fn known(self) -> Bool { self.x < 10 }", "fn known(self) -> Bool { self.x < 1 }")
+        for name, model, edit, status, asks in [
+                ("wider", "unfair", wider, full, [live]), ("wider", "unfair_state", wider, full, [state]),
+                ("strict", "known", strict, "refuted", [state, ("initial", False), ("live", False)])]:
+            found = run(self.mutate(f"confined_{name}.spock", CONFINED, edit), model, status, CONSENT, cwd=self.home)
+            assert within(found) == asks and found["engine"] == "finite", found
+
+    def confined_receipts(self) -> None:
+        """The binary withholds a receipt about a property within constraints that was changed."""
+        said, claim, lasso = "result['confined']", "property drift", "lasso drift"
+        first = f"{said}['properties'][0]"
+        for name, edit, why in [
+                ("a general proof", "result['engine'] = 'induction'", "a claim within constraints that is not finite"),
+                ("another part", f"{first}['standing'] = dict(selected=[])", claim),
+                ("nothing read", f"{first}['standing'] = dict(unsupported='x')", claim),
+                ("no constraint", f"{first}['standing'] = 'free'", claim),
+                ("an open property", f"{first}['open'] = True", "property scope drift"),
+                ("one property more", f"{said}['properties'] *= 2", claim),
+                ("no property", f"{said}['properties'] = []", claim),
+                ("a stale digest", f"{said}['request'] = '0' * 64", "stale temporal receipt"),
+                ("a behavior", f"{said}['lasso'] = dict(states=[dict(x=0)], back=None)", lasso),
+                ("a trace", f"{said}['trace'] = [dict(x=0)]", lasso),
+                ("no word on the properties", f"del {said}", "swapped statement")]:
+            self.tampered(name, edit, why, CONFINED, "known")
+        for name, edit, why in [
+                ("another property", "result['failure']['propertyFalse']['index'] = 1", claim),
+                ("another failure", "result['failure'] = 'deadlock'", claim),
+                ("another count", "result['states'] = 4", lasso), ("no trace", f"del {said}['trace']", lasso),
+                ("a shorter trace", f"{said}['trace'].pop()", lasso),
+                ("the older part too", f"result['temporal'] = dict(request={said}['request'], properties=[])",
+                 "parts that no statement has together"),
+                ("a failure as a proof", f"del {said}['trace'], result['failure'], result['states']; "
+                 "result['status'] = 'verified-full-constrained'",
+                 "engine disagrees: it does not find that property 0 holds")]:
+            self.tampered(f"exit, {name}", edit, why, CONFINED, "exits")
+        for name, edit, why in [
+                ("a forged closing edge", f"{said}['lasso']['back'] = 0", lasso),
+                ("another state", f"{said}['lasso']['states'] = [dict(x=1)]", lasso),
+                ("as a trace", f"{said}['trace'] = {said}.pop('lasso')['states']", lasso)]:
+            self.tampered(f"behavior, {name}", edit, why, CONFINED, "stutters")
+        # Credit where no fair behavior goes on. The receipt is about this very request.
+        for model, part in (("unfair", "live"), ("unfair_state", "invariant"), ("undefined", "invariant")):
+            forged = ("result = dict(result, status='verified-full-constrained', confined=dict("
+                      "request=hashlib.sha256(raw).hexdigest(), properties=[dict(position=3, index=0, "
+                      f"standing=dict(selected=['{part}']), open=False)])); result['scope']['omitted'] = []; "
+                      "result['receipt']['statement'] = 'ConfinedStatementV11.Claim'")
+            self.tampered(f"credit for {model}", forged, "engine disagrees: it does not find that property 0 holds",
+                          CONFINED, model)
+
+    def confined_boundary(self) -> None:
+        """Break the evidence about a property within constraints, and what the packet says of it. The kernel and the audit
+        refuse."""
+        def write(job: Path, name: str, data: dict) -> None:
+            (job / f"{name}.json").write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+
+        def read(job: Path, name: str) -> dict:
+            return json.loads((job / f"{name}.json").read_text())
+
+        def proposed(name: str, model: str, route: str) -> tuple[Path, dict]:
+            job, inputs = self.job(name, CONFINED, model, engine=self.exported(CONFINED, model))
+            plan = read(job, "plan")
+            assert plan["confined"] and not plan["temporal"] and not plan["past"] and plan["route"] == route, (name, plan)
+            check.prove(self.lean, self.lib, job, inputs)
+            return job, inputs
+
+        def refused(name: str, job: Path, inputs: dict, why: str) -> None:
+            self.rejected(name, "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
+            log = (job / "Audit.log").read_text()
+            assert why in log.lower(), (name, log[:2000])
+            (job / "audited.json").unlink(missing_ok=True)
+
+        def unproved(name: str, job: Path, why: str = "(kernel)") -> None:
+            (job / "Verify.olean").unlink(missing_ok=True)
+            self.rejected(name, "Verify failed", check.compile_module, self.lean, self.lib, job, "Verify")
+            assert why in (job / "Verify.log").read_text(), (name, (job / "Verify.log").read_text()[:2000])
+
+        # Three properties that hold.
+        job, inputs = proposed("within", "known", "whole")
+        good = read(job, "confined")
+        proofs = good["properties"]
+        assert set(proofs) == {"3.0", "3.1", "3.2"}, good
+        [dead] = proofs["3.2"]["kept"]["dead"]
+        for name, at, edit in [
+                ("no way on", "3.0", dict(ways=[])), ("a proof that is not asked for", "3.0", dict(dead=[dead])),
+                ("no proof of its part", "3.2", dict(dead=[])), ("without an arc", "3.2", dict(dead=[dict(dead, arcs=[])])),
+                ("without a node", "3.2", dict(dead=[dict(dead, nodes=[])]))]:
+            write(job, "confined", dict(good, properties=dict(proofs, **{at: dict(kept=dict(proofs[at]["kept"], **edit))})))
+            unproved(f"within constraints, {name}", job)
+        write(job, "confined", good)
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        packet = read(job, "packet")
+        said, (entry, *rest) = packet["confined"], packet["confined"]["properties"]
+        for name, edit in [
+                ("a stale digest", dict(confined=dict(said, request="0" * 64))),
+                ("another part", dict(confined=dict(said, properties=[dict(entry, standing=dict(selected=["live"])), *rest]))),
+                ("an open property", dict(confined=dict(said, properties=[dict(entry, open=True), *rest]))),
+                ("one property less", dict(confined=dict(said, properties=rest))), ("no properties", dict(confined=None)),
+                ("a general strategy", dict(strategy="symbolic"))]:
+            write(job, "packet", dict(packet, **edit))
+            refused(f"packet, {name}", job, inputs, "evidence drift")
+        write(job, "packet", packet)
+        (job / "confined.json").rename(job / "kept.json")
+        refused("a proof without its evidence", job, inputs, "mismatch")
+        (job / "kept.json").rename(job / "confined.json")
+        kept = "(.holds [⟨3, 0⟩, ⟨3, 1⟩, ⟨3, 2⟩])"
+        for name, forged in [
+                ("without the constraint", "ConfinedStatementV11.Claim Job.subject Job.model .Full [] none [] [] answers% "
+                 f"bounds% {kept}"),
+                ("the older statement", "TemporalStatementV11.Claim Job.subject Job.model .Full slots% none [] [] answers% "
+                 f"{kept}")]:
+            (job / "Forged.lean").write_text("import Verify\nimport TemporalStatementV11\nimport ConfinedStatementV11\n"
+                                             f"example : {forged} := Job.verified\n")
+            self.rejected(f"a claim, {name}", "Forged failed", check.compile_module, self.lean, self.lib, job, "Forged")
+            assert "mismatch" in (job / "Forged.log").read_text().lower(), (job / "Forged.log").read_text()
+        # The module that finds the proofs may not be under one.
+        text = (job / "Verify.lean").read_text()
+        inputs["Verify.lean"] = ("import V11ConfinedSearch\n" + text).encode()
+        (job / "Verify.lean").write_bytes(inputs["Verify.lean"])
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        refused("the search imported", job, inputs, "second reader or search under")
+        inputs["Verify.lean"] = text.encode()
+        (job / "Verify.lean").write_text(text)
+        check.compile_module(self.lean, self.lib, job, "Verify")
+        assert check.inspect_job(self.lean, self.lib, job, inputs)["status"] == "verified-full-constrained"
+
+        # The states are closed, and no fair behavior goes on from them. The proof for the machine without the fairness is
+        # none for this one.
+        unfair, inputs = self.job("unfair-within", CONFINED, "unfair_state", engine=self.exported(CONFINED, "unfair_state"))
+        assert not (unfair / "confined.json").exists() and not read(unfair, "plan")["confined"], read(unfair, "plan")
+        for name in ("plan", "scope", "packet", "cert"):
+            data = read(job, name)
+            write(unfair, name, dict(data, **({"model": "unfair_state"} if "model" in data else {})))
+        write(unfair, "plan", dict(read(unfair, "plan"), within=["3.0"]))
+        write(unfair, "confined", dict(good, properties={"3.0": proofs["3.0"]}, **(
+            {"model": "unfair_state"} if "model" in good else {})))
+        self.rejected("ways of another machine", "Verify failed", check.prove, self.lean, self.lib, unfair, inputs)
+        log = (unfair / "Verify.log").read_text()
+        failed = [int(n) for n in re.findall(r"Verify\.lean:(\d+):\d+: error", log)]
+        lines = (unfair / "Verify.lean").read_text().splitlines()
+        assert failed and lines[failed[0] - 1].startswith("theorem confined0") and "(kernel)" in log, log
+
+        # An exit that breaks a property, and a behavior that does.
+        exits = lambda tr: [("the start alone", [x for x in tr if x["a"] == [0]]),  # noqa: E731
+                            ("the exit alone", [x for x in tr if x["a"] == [1]]), ("the other way", tr[::-1])]
+        moved = lambda lasso: dict(lasso["states"][0], a=[1])  # noqa: E731
+        stays = lambda lasso: [("the excluded state", dict(lasso, states=[moved(lasso)])),  # noqa: E731
+                               ("over the exit", dict(lasso, states=[*lasso["states"], moved(lasso)]))]
+        for model, route, field, edits in [("exits", "exit", "trace", exits), ("stutters", "round", "lasso", stays)]:
+            job, inputs = proposed(route, model, route)
+            good = read(job, route)
+            for name, data in edits(good["properties"]["3.0"][field]):
+                write(job, route, dict(good, properties={"3.0": {field: data}}))
+                unproved(f"{route}, {name}", job)
+            write(job, route, good)
+            check.compile_module(self.lean, self.lib, job, "Verify")
+            packet = read(job, "packet")
+            said = packet["confined"]
+            for name, edit in [("nothing shown", dict(confined=dict(said, **{field: None}))), ("no failure", dict(failure=None)),
+                               ("another property", dict(failure=broken(3, 1))), ("another length", dict(states=7))]:
+                write(job, "packet", dict(packet, **edit))
+                refused(f"{route}, packet, {name}", job, inputs, "evidence drift")
+            write(job, "packet", packet)
+            for extra in ("cert", "confined"):
+                write(job, extra, good)
+                self.rejected(f"{route} beside {extra}.json", "Audit failed", check.inspect_job, self.lean, self.lib, job, inputs)
+                (job / f"{extra}.json").unlink()
+            assert check.inspect_job(self.lean, self.lib, job, inputs)["failure"] == broken(3)
 
     def unsaid(self, source: str, model: str, field: str, states: list[str]) -> None:
         """The behavior that a refutation shows, by one field of its states."""
@@ -3311,7 +3541,7 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         self.rejected("a claim about the steps under a packet that omits them", "Audit failed", inspect)
         assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
         at = verify.index("theorem verified")
-        narrow = verify[:at] + check.claimed(dict(steps=False, maps=False, temporal=False, past=False, branching=False, fair=False, behavior=False, composed=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
+        narrow = verify[:at] + check.claimed(dict(steps=False, maps=False, temporal=False, past=False, branching=False, confined=False, fair=False, behavior=False, composed=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
         (job / "Verify.lean").write_text(narrow)
         inputs["Verify.lean"] = narrow.encode()
         check.compile_module(self.lean, self.lib, job, "Verify")
@@ -4074,7 +4304,7 @@ def main(binary: Path, dump: Path, names: list[str]) -> None:
                   exercise.symbolic_maps, exercise.floats, exercise.temporal, exercise.temporal_receipts,
                   exercise.temporal_boundary, exercise.temporal_slices, exercise.past, exercise.past_receipts,
                   exercise.branching, exercise.branching_receipts, exercise.branching_boundary,
-                  exercise.past_boundary,
+                  exercise.past_boundary, exercise.confined, exercise.confined_receipts, exercise.confined_boundary,
                   exercise.limits, exercise.dispatch, exercise.imported, exercise.behaving, exercise.orbits, exercise.rankings,
                   exercise.ghosts]
         # Groups share only the sealed library, the review index and the budgets. The last ones change those.
