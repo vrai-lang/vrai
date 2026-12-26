@@ -14,6 +14,11 @@ names. `Rel N is s v w` says that `w` is what is left of `v` if only the atoms `
 namespace F0.V11.Family
 open SourceSem (Gap Res)
 
+section
+-- Not every lemma mentions an element.
+set_option linter.unusedSectionVars false
+variable [Elems]
+
 /-- The shape of a value: `atom` is an element of the type that varies, `data` has the arguments of each constructor,
 and `table` is a map from all atoms. -/
 inductive Sh where
@@ -73,8 +78,6 @@ theorem sameAll_sh : ∀ {a b : List Sh}, Sh.sameAll a b = true → a = b
       rw [same_sh this.1, sameAll_sh this.2]
 end
 
-def atomV (i : Nat) : V := .con i []
-
 /-- The map with the entry `f i` for each of `n` atoms. -/
 def tab (n : Nat) (f : Nat → V) : List V := (List.range n).map fun i => pairOf (atomV i) (f i)
 
@@ -114,7 +117,8 @@ theorem Win.unique {N is} (w : Win N is) {j k i : Nat} (a : is[j]? = some i) (b 
 theorem Win.all (N : Nat) : Win N (List.range N) :=
   ⟨fun _ h => List.mem_range.mp h, List.pairwise_lt_range⟩
 
-theorem atomV_inj {i j} : atomV i = atomV j ↔ i = j := by simp [atomV]
+theorem atomV_inj {i j} : atomV i = atomV j ↔ i = j := by
+  rw [← cmp_eq, atomV, atomV, Elems.order, ncmp_eq]
 
 mutual
 /-- No map and no set inside: a kept value and its view determine each other. -/
@@ -401,6 +405,8 @@ theorem viewAll {N is} (W : Win N is) : ∀ {ss : List Sh} {vs}, Sh.wholeAll ss 
     refine ⟨u :: us, ?_, v, u, vs, us, rfl, rfl, r, r'⟩
     simp only [valuesAll, List.mem_flatMap, List.mem_map]
     exact ⟨u, m, us, m', rfl⟩
+end
+
 end
 
 /-! ## One more atom -/

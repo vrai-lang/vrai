@@ -267,7 +267,7 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
   let table := toExpr new.program.prog.defs
   let blankRow := toExpr ([] : List Ty)
   let sized (e : Lean.Expr) : MetaM Lean.Expr := withLocalDeclD `N nat fun N => do
-    let domain := mkApp (mkConst ``V.list) (mkApp (mkConst ``atoms) N)
+    let domain := mkApp (mkConst ``V.list) (mkApp2 (mkConst ``atoms) (mkConst ``atomElems) N)
     let defs ← mkAppM ``setRow #[← mkAppM ``List.replicate #[N, blankRow], toExpr old.defs, mkRawNatLit d]
     mkLambdaFVars #[N] (e.replace fun x => if x == marker then some domain else if x == table then some defs else none)
   let graph := mkConst (ns ++ `graph)
