@@ -165,24 +165,33 @@ struct Receipt {
     proof: ProofScope,
     model: String,
     requested: Vec<String>,
+    #[serde(skip)]
+    safety: usize,
     constraints: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     request: Option<String>,
 }
 
+enum Outcome {
+    Proved,
+    Refuted,
+    SafetyOnly,
+    Incomplete,
+    Error,
+}
+
 struct Answer {
-    status: &'static str,
-    code: u8,
+    outcome: Outcome,
     result: Value,
 }
 
 impl Answer {
     fn open(why: impl Into<String>) -> Self {
-        Self { status: "incomplete", code: 15, result: json!({"reason":why.into()}) }
+        Self { outcome: Outcome::Incomplete, result: json!({"reason":why.into()}) }
     }
 
     fn failed(error: anyhow::Error) -> Self {
-        Self { status: "error", code: 150, result: json!({"reason":error.to_string()}) }
+        Self { outcome: Outcome::Error, result: json!({"reason":error.to_string()}) }
     }
 
     fn emit(&self, receipt: &Receipt, json: bool) -> u8 {
@@ -191,8 +200,23 @@ impl Answer {
         row["unsigned"] = json!(true);
         // This command never adds a row to the fixed source corpus.
         row["corpus_credit"] = json!(false);
-        row["status"] = json!(self.status);
-        row["proved_scope"] = json!((self.code == 0).then_some(receipt.proof.scope));
+        let (status, code) = match self.outcome {
+            Outcome::Proved => ("proved", 0),
+            Outcome::Refuted => ("refuted", 1),
+            Outcome::SafetyOnly | Outcome::Incomplete => ("incomplete", 15),
+            Outcome::Error => ("error", 150),
+        };
+        row["status"] = json!(status);
+        let mut checked = Vec::new();
+        if code == 0 {
+            checked.extend(receipt.requested.iter());
+        } else if matches!(self.outcome, Outcome::SafetyOnly) {
+            // Projected claims cover safety. The kernel reports excluded
+            // settings by occurrence rather than individual property names.
+            checked.extend(receipt.requested.iter().take(receipt.safety));
+        }
+        row["checked"] = json!(checked);
+        row["proved_scope"] = json!((code == 0).then_some(receipt.proof.scope));
         row["result"] = self.result.clone();
         if json {
             println!("{row}");
@@ -200,7 +224,7 @@ impl Answer {
             print!(
                 "{}: {} (experimental)\n{}",
                 receipt.model,
-                self.status,
+                status,
                 scope::summary(&receipt.proof)
             );
             println!(
@@ -208,24 +232,30 @@ impl Answer {
                 receipt.requested.join(", "),
                 receipt.constraints
             );
+            if !checked.is_empty() {
+                println!(
+                    "checked: {}",
+                    checked.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+                );
+            }
             if let Some(why) = self.result["reason"].as_str() {
                 println!("{why}");
             } else {
                 println!("{}", self.result);
             }
         }
-        self.code
+        code
     }
 }
 
 fn fixed(reply: Reply, trace: Option<Value>, receipt: &mut Receipt) -> Answer {
     receipt.request = Some(reply.sent.clone());
     let proof = &mut receipt.proof;
-    let (engine, status, code) = match &reply.result {
+    let (engine, outcome) = match &reply.result {
         Disposition::VerifiedFull { engine, .. }
-        | Disposition::VerifiedFullConstrained { engine, .. } => (engine, "proved", 0),
-        Disposition::VerifiedProjected { engine, .. } => (engine, "incomplete", 15),
-        Disposition::Refuted { engine, .. } => (engine, "refuted", 1),
+        | Disposition::VerifiedFullConstrained { engine, .. } => (engine, Outcome::Proved),
+        Disposition::VerifiedProjected { engine, .. } => (engine, Outcome::SafetyOnly),
+        Disposition::Refuted { engine, .. } => (engine, Outcome::Refuted),
         Disposition::Unverified { reason, .. } => return Answer::open(reason.clone()),
         Disposition::AssumptionsChecked { .. } | Disposition::AssumptionsRefuted { .. } => {
             return Answer::open("assumptions alone give no state proof");
@@ -240,15 +270,15 @@ fn fixed(reply: Reply, trace: Option<Value>, receipt: &mut Receipt) -> Answer {
         proof.omissions.extend(scope.pending.iter().map(|(i, _, _)| format!("refinement@{i}")));
     }
     let mut result = reply.reported();
-    if code == 1
+    if matches!(outcome, Outcome::Refuted)
         && let Some(trace) = trace
     {
         result["witness"] = trace;
     }
-    Answer { status, code, result }
+    Answer { outcome, result }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct FamilyReply {
     request: String,
@@ -256,7 +286,7 @@ struct FamilyReply {
     result: FamilyResult,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "outcome", rename_all = "lowercase", deny_unknown_fields)]
 enum FamilyResult {
     Open {
@@ -279,12 +309,19 @@ enum FamilyResult {
     },
 }
 
+impl FamilyReply {
+    fn read(bytes: &[u8], digest: &str, axis: &Axis) -> Result<FamilyResult> {
+        let response: Self = serde_json::from_slice(bytes)?;
+        ensure!(response.request == digest && &response.axis == axis, "family request drift");
+        Ok(response.result)
+    }
+}
+
 fn family(bytes: &[u8], digest: &str, axis: &Axis, receipt: &mut Receipt) -> Result<Answer> {
-    let response: FamilyReply = serde_json::from_slice(bytes)?;
-    ensure!(response.request == digest && &response.axis == axis, "family request drift");
+    let response = FamilyReply::read(bytes, digest, axis)?;
     receipt.request = Some(digest.into());
     let proof = &mut receipt.proof;
-    let (method, omissions, detail, cpu, peak, witness) = match response.result {
+    let (method, omissions, detail, cpu, peak, witness) = match response {
         FamilyResult::Open { reason } => return Ok(Answer::open(reason)),
         FamilyResult::Safe { method, omissions, detail, cpu, peak } => {
             (method, omissions, detail, cpu, peak, None)
@@ -310,16 +347,15 @@ fn family(bytes: &[u8], digest: &str, axis: &Axis, receipt: &mut Receipt) -> Res
     };
     proof.omissions.extend(omissions);
     let incomplete = proof.omissions.iter().any(|s| !s.starts_with("inductive@"));
-    let (status, code) = if witness.is_some() {
-        ("refuted", 1)
+    let outcome = if witness.is_some() {
+        Outcome::Refuted
     } else if incomplete {
-        ("incomplete", 15)
+        Outcome::SafetyOnly
     } else {
-        ("proved", 0)
+        Outcome::Proved
     };
     Ok(Answer {
-        status,
-        code,
+        outcome,
         result: json!({"detail":detail,"cpu_seconds":cpu,"peak_mb":peak,"witness":witness}),
     })
 }
@@ -430,16 +466,16 @@ fn smt(
             .omissions
             .extend((0..program.model.fairness.len()).map(|i| format!("fairness@{i}")));
     }
-    let (status, code) = match &report.outcome {
+    let outcome = match &report.outcome {
         spock_smt::ProveOutcome::Proved
             if report.proved > 0 && receipt.proof.omissions.is_empty() =>
         {
-            ("proved", 0)
+            Outcome::Proved
         }
-        spock_smt::ProveOutcome::Error { .. } => ("error", 150),
-        _ => ("incomplete", 15),
+        spock_smt::ProveOutcome::Error { .. } => Outcome::Error,
+        _ => Outcome::Incomplete,
     };
-    Ok(Answer { status, code, result: json!(report) })
+    Ok(Answer { outcome, result: json!(report) })
 }
 
 fn execute(
@@ -471,9 +507,9 @@ fn execute(
     if p.model.deadlock {
         receipt.requested.push("deadlock freedom".into());
     }
-    for id in p.model.invariants.iter().chain(&p.model.step_properties) {
-        receipt.requested.push(read.name(*id).to_owned());
-    }
+    receipt.requested.extend(p.model.invariants.iter().map(|id| read.name(*id).to_owned()));
+    receipt.safety = receipt.requested.len();
+    receipt.requested.extend(p.model.step_properties.iter().map(|id| read.name(*id).to_owned()));
     receipt.requested.extend(p.model.properties.iter().map(|v| v.name.clone()));
     receipt.requested.extend((0..p.model.fairness.len()).map(|i| format!("fairness@{i}")));
     receipt.requested.extend((0..p.model.refinements.len()).map(|i| format!("refinement@{i}")));
@@ -541,10 +577,44 @@ pub(crate) fn run(
         },
         model: suite.model.clone().unwrap_or_default(),
         requested: Vec::new(),
+        safety: 0,
         constraints: Vec::new(),
         request: None,
     };
     let answer =
         execute(&suite, cloud, backend, &vary, &mut receipt).unwrap_or_else(Answer::failed);
     ExitCode::from(answer.emit(&receipt, suite.json))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_evidence_for_another_source_domain_or_anchor() {
+        let axis = || Axis { name: "count".into(), low: 0, high: Some(17), unset: false };
+        let reply = FamilyReply {
+            request: "requested".into(),
+            axis: axis(),
+            result: FamilyResult::Safe {
+                method: "induction".into(),
+                omissions: vec![],
+                detail: "safety".into(),
+                cpu: 0.1,
+                peak: 12.0,
+            },
+        };
+        let bytes = serde_json::to_vec(&reply).unwrap();
+        assert!(FamilyReply::read(&bytes, "requested", &axis()).is_ok());
+        assert!(FamilyReply::read(&bytes, "changed", &axis()).is_err());
+        for other in [
+            Axis { low: 1, ..axis() },
+            Axis { high: None, ..axis() },
+            Axis { high: Some(18), ..axis() },
+            Axis { name: "other".into(), ..axis() },
+            Axis { unset: true, ..axis() },
+        ] {
+            assert!(FamilyReply::read(&bytes, "requested", &other).is_err(), "{other:?}");
+        }
+    }
 }

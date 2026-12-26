@@ -21,9 +21,11 @@ def main(binary: Path) -> None:
         assert out.returncode == exit_code, (args, out.returncode, out.stdout, out.stderr)
         row = json.loads(out.stdout)
         assert row["backend"] == "kernel" and row["model"] == model, row
+        assert row["corpus_credit"] is False, row
         assert row["proved_scope"] == (row["scope"] if exit_code == 0 else None), row
         if exit_code == 0:
             assert row["status"] == "proved" and len(row["request"]) == 64, row
+            assert row["checked"] == row["requested"] and row["checked"], row
         print(source.stem, model, row["varying"], row["scope"], row["method"], row["omissions"], row["status"], flush=True)
         return row
 
@@ -43,7 +45,18 @@ def main(binary: Path) -> None:
     assert lost["result"]["witness"]["trace"] and lost["fixed"]["RETURN_UNIT"] == "false"
     partial = prove(SPECS / "coffee_can.spock", "hundred_beans", "MAX_BEAN_COUNT=1..4611686018427387903", exit_code=15)
     assert {item.split("@")[0] for item in partial["omissions"]} >= {"properties", "fairness"}
+    for name, fixed_name in (("DNA", "PRIMER"), ("PRIMER", "DNA")):
+        single = prove(SPECS / "pcr_clean.spock", "five", name + "=1..2147483647")
+        assert single["fixed"][fixed_name] == "5"
     prove(SPECS / "pcr_clean.spock", "five", "DNA=1..2147483647", "PRIMER=1..2147483647", exit_code=15)
+    natural = prove(EXAMPLES / "natural_stock.spock", "two_units", "STOCK")
+    assert natural["varying"][0]["domain"] == "0..=9223372036854775807"
+    museum = prove(EXAMPLES / "museum_capacity.spock", "ticketed_entry", "CAPACITY=1..9223372036854775807", exit_code=15)
+    assert any(s.startswith("symmetry@") for s in museum["omissions"])
+    inherited = prove(SPECS / "ddmin.spock", "ddmin_protocol_singleton", "BUDGET=96..9223372036854775807", exit_code=15)
+    assert any(s.startswith("step_properties@") for s in inherited["omissions"])
+    assert inherited["fixed"]["ORACLE_KIND"] == "0"
+    prove(SPECS / "two_phase.spock", "three_rms", "RM", exit_code=15)
     with tempfile.TemporaryDirectory() as temp:
         source = Path(temp) / "other.spock"
         source.write_text(commit.read_text().replace("type RM = {r1, r2, r3};", "").replace("RM", "Party"))
