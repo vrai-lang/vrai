@@ -9,3 +9,12 @@ proofs build out lean dump:
 
 engine spock:
     python3 -B controls.py engine {{quote(spock)}}
+
+progress build out lean dump entry model:
+    python3 -B progress.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+progress-proofs build out lean dump:
+    python3 -B progress_controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+progress-engine spock:
+    python3 -B progress_controls.py engine {{quote(spock)}}

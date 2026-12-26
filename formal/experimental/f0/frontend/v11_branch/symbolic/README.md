@@ -6,6 +6,9 @@ Its intended consumer is the experimental f0 source driver when the finite branc
 reader leaves a question open. The CLI, existing claims and ledger are unchanged.
 The new property claim needs approval before it can count.
 
+A [separate experiment on progressing paths](PROGRESS.md) reuses the shape
+check for `potentially_always` and failures of `inevitably` without fairness.
+
 In [fair recovery](../../../../../../spock/specs/fair_recovery.spock), the source
 asks two questions the finite reader leaves open. For `fair`, a run can reach
 phase 2 in one change, retire to phase 3 and then stutter. For `unfair_parking`,
