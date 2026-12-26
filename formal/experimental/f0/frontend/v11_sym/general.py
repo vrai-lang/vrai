@@ -283,6 +283,8 @@ RULES = {
 PINNED = "have single values in some case"
 # Without this rule the root is read all the same, and by the kernel. So it is not general then either.
 STRANGE = [("SymGeneral", "unless strange.isEmpty do return", "unless true do return")]
+# The entry that lets a module have definitions without code.
+UNCOMPILED = [("SymGeneral", "`Lean.noncomputableExt, ", "")]
 RENAMED = {"Marks": "Beads", "State": "Beads", "lo": "tail", "hi": "nose", "ordered": "sorted", "open": "stretch",
            "close": "shrink", "marks_small": "another", "MAX": "TOP"}
 
@@ -524,6 +526,8 @@ def roots(audits: Audits, model: Any) -> list[str]:
     lie = theorems(model, "Bad", "(shown ())", "[]", "(shownStart ())", "[]", "(shownStep ())")
     evil = theorems(model, "Bad", "(listHint ())", "[]", "(listStart ())", "[]", "(listStep ())")
     more = "which is no part of a generated proof"
+    # The list of states of the control `nested`, whose certificate Lean makes no code for.
+    marked = (model.dir / "ByNested.lean").read_text().replace("def by_", "noncomputable def by_")
     cases = [
         ("ByName", "another name for the root", head + same, "general", ""),
         ("ByStates", "a duty that is proved by a list of states",
@@ -534,6 +538,7 @@ def roots(audits: Audits, model: Any) -> list[str]:
          "unclassified", "the proof"),
         ("ByCode", "a hint whose code is another one", swap + lie, "unclassified", more),
         ("ByCsimp", "a hint whose code a theorem replaces", swap + CSIMP + evil, "unclassified", "has entries of"),
+        ("ByMarked", "a list of states marked noncomputable", marked, "enumerated", COUNTED),
         ("ByFunction", "a function", head + "def twice (n : Nat) : Nat := n + n\n" + same, "unclassified", more),
         ("ByExtern", "code from elsewhere", head + '@[extern "other"] opaque other : Nat → Nat\n' + same, "unclassified", more),
         ("ByInstance", "an instance", head + "instance other : Inhabited Hint := ⟨hint⟩\n" + same, "unclassified", more),
@@ -544,7 +549,7 @@ def roots(audits: Audits, model: Any) -> list[str]:
          "has entries of")]
     found, bare = [], audits.without("strange", STRANGE)
     for name, label, text, verdict, reason in cases:
-        root = "resultBad" if name in ("ByCode", "ByCsimp") else "bad"
+        root = {"ByCode": "resultBad", "ByCsimp": "resultBad", "ByMarked": "result"}.get(name, "bad")
         audits.lean(model.dir, name, text)
         said = audits.report(model, f"{name}General", name, root)
         need(said["verdict"] == verdict and any(reason in x for x in said["reasons"] or [""]), f"{label}: {said}")
@@ -553,6 +558,10 @@ def roots(audits: Audits, model: Any) -> list[str]:
             said = audits.report(model, f"{name}Without", name, root, bare)
             need(said["verdict"] == "enumerated" and any(COUNTED in x for x in said["reasons"]), f"{label}: {said}")
             found.append(f"enumerated\t{label}, without the rule about modules: the kernel reads what it has checked")
+    said = audits.report(model, "ByMarkedWithout", "ByMarked", "result", audits.without("uncompiled", UNCOMPILED))
+    need(said["verdict"] == "unclassified" and all(x.endswith("has entries of Lean.noncomputableExt") for x in said["reasons"]),
+         f"the mark of a definition without code: {said}")
+    found.append("unclassified\tthe same, where the audit does not know the mark: has entries of Lean.noncomputableExt")
     audits.lean(model.dir, "ByFinite", f"import Proof\nimport V11ConstrainCert\n")
     said = audits.report(model, "FiniteGeneral", "ByFinite", "F0.V11.safeC")
     need(said["verdict"] == "finite", f"a proof by a list of states: {said}")
