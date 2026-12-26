@@ -459,6 +459,15 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
   unless actual == (← IO.FS.readFile "packet.json") do throwError "evidence drift"
   stated root statement
   wrapped root statement around
+  if packet.hidden.isSome then
+    let some (.thmInfo info) := (← getEnv).find? `Job.hidden | throwError "no hidden roles"
+    let expected := if around.isSome then ``OmissionStatementV11.Claim else statement.claim
+    unless info.type.getAppFn.constName? == some ``HiddenStatementV11.Claim &&
+        info.type.getAppArgs.back?.bind (·.getAppFn.constName?) == some expected &&
+        info.value.getUsedConstants.contains (around.getD root) do throwError "swapped hidden claim"
+    for ax in ← collectAxioms `Job.hidden do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do throwError "unexpected axiom {ax}"
+    audit ``HiddenStatementV11.claim [``HiddenStatementV11.listing, ``HiddenStatementV11.remaining] []
   audit root (roots statement ++ [``F0.V11.prepare, ``F0.V11.readC, ``F0.V11.Program.look] ++ needs)
     (match evidence with | .symbolic => closures | _ => [])
   IO.FS.writeFile "audited.json" actual
@@ -466,12 +475,20 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
 /-- Rebind the theorem of a job to a second read of the inputs and the evidence, and audit it. With an unjudged
     setting what is bound is the claim that names it, around the theorem of the job. -/
 elab "rebind% " job:ident : command => do
-  if (← Report.omissions).isEmpty then
+  let inner ← if (← Report.omissions).isEmpty then do
     Command.elabCommand (← `(command| example : claim% := $job))
-    release job.getId
-  else
+    pure job
+  else do
     let name := mkIdent `Job.released
     Command.elabCommand (← `(command| theorem $name:ident : claim% := released% $job))
-    release job.getId (some name.getId)
+    pure name
+  unless (← Report.form) matches .assumptions _ do
+    if (← Report.hiddenRoles (← Report.claimed)).isSome then
+      let name := mkIdent `Job.hidden
+      Command.elabCommand (← `(command|
+        theorem $name:ident : HiddenStatementV11.Claim (inputGraph% "graph.json") modelName%
+            hiddenRoles% sourceScope% scope% claim% :=
+          HiddenStatementV11.claim kernel_rfl% kernel_rfl% $inner))
+  release job.getId (if inner.getId == job.getId then none else some inner.getId)
 
 end Release

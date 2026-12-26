@@ -45,6 +45,13 @@ model with `expect = empty_init` and a start gets its verdict. A second
 stay refused, as do `view`, `log` and unknown settings. A model without states
 already omits `expect` of any form, and has no `omissions`.
 
+The experimental [hidden action claim](../statement_v11/HiddenStatementV11.lean)
+checks which actions the model declares unlogged. The result lists their
+position and names under `hidden`. Every call through `next` remains in the
+checked model, even when the action is hidden. This is an ordinary check.
+It cannot establish whether a given system log matches a run. A role list
+that cannot be checked stays omitted or the check stops.
+
 If the claim covers the model's `step_properties`, the result has their position and names under that
 key, and `omitted` does not list them. The names can be empty. If the result is `refuted` by a state,
 nothing is said about whether the properties hold. If Lean cannot judge one of them, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the

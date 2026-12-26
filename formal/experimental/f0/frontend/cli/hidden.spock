@@ -1,0 +1,26 @@
+struct State { dirty: Bool }
+
+impl State {
+    action init() -> State { State { dirty: false } }
+    action change(self) -> State { State { dirty: true } }
+    action clear(self) -> State { State { dirty: false } }
+    action internal(self) -> State { self.change() }
+    action next(self) -> State { any { self.internal(), self.clear() } }
+    action unused(self) -> State { self }
+
+    fn clean(self) -> Bool { !self.dirty }
+}
+
+model nested {
+    init = State::init;
+    next = State::next;
+    hidden = [State::change, State::clear];
+    deadlock = false;
+}
+
+model dirty { ..nested; invariants = [State::clean]; }
+model bad_next { ..nested; hidden = [State::next]; }
+model bad_init { ..nested; hidden = [State::init]; }
+model not_called { ..nested; hidden = [State::unused]; }
+model duplicate { ..nested; hidden = [State::change, State::change]; }
+model predicate { ..nested; hidden = [State::clean]; }

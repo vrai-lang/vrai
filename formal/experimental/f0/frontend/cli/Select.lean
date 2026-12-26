@@ -42,7 +42,8 @@ def write (name : String) (j : Json) : IO Unit := IO.FS.writeFile name j.compres
 
 /-- Settles what the claim covers, in the terms of the source. An omission needs consent. -/
 def settle (scope : Report.Scope) : IO Unit := do
-  write "scope.json" (toJson (← Report.settled scope))
+  let scope ← Report.settled scope
+  write "scope.json" (toJson scope)
   if !scope.omitted.isEmpty && (← IO.FS.readFile "consent") != "yes" then
     refuse "projection consent required"
 

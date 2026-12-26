@@ -186,6 +186,14 @@ shortcut labels and research notes. The material findings follow.
   Recover [past](https://github.com/vrai-lang/vrai/pull/407) and [symmetry](https://github.com/vrai-lang/vrai/pull/397)
   controls when extending those features.
 
+## Experimental checks of hidden actions (pending approval)
+
+[The unsigned role declaration](../formal/experimental/f0/frontend/statement_v11/HiddenStatementV11.lean)
+records which actions are hidden from logs and checks that `next` calls them
+directly or indirectly. Ordinary state checks retain all of these transitions.
+A full result here says nothing about a log. Removing the `hidden` omission
+requires Josh's approval before it counts toward coverage.
+
 ## PROPOSED hosted replay budgets
 
 For hosted trials at 10,000 and 100,000 states, allow 1,800 and 10,800 CPU seconds respectively,
