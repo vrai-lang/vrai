@@ -134,7 +134,7 @@ theorem idle : captures.normal.idle = ["unused"] := kernel_rfl%
 /-- A formula stays as it is, closures and all. -/
 theorem formula : (match captures.normal.graph.files with
     | [f] => f.ast.items.any fun
-      | .impl i => i.items.any fun f => f.name.text == "grows" && temporal f && Free.plainFn ⟨[], []⟩ f
+      | .impl i => i.items.any fun f => f.name.text == "grows" && temporal f && Free.plainFn (freeOf []) f
       | _ => false
     | _ => false) = true := kernel_rfl%
 

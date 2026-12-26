@@ -1278,16 +1278,26 @@ def roundRational : Core :=
   .ite belowHalf (.op (.arith .div true 64) [n, d])
     (.ite (negative n) (.op .ratFloor [.var 0]) (.op .ratCeil [.var 0]))
 
+/-- The scalar heads of Spock's inherent impls, including exact aliases.
+Keep Int and Nat distinct even where an argument could be coerced. -/
+private def scalarOwner (env : Env) (owner : String) : Option Ty := do
+  let t ← typeOf env depth (.mk (.path ⟨[⟨owner, default⟩], default⟩ []) default) |>.toOption
+  match t with
+  | .bool | .int | .nat => some t
+  | _ => none
+
 def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (args : List Expr)
     (s : Span) : M (Core × Ty) := do
   let (c, t) ← r.inf ls none recv
   let one := fun (o : Op) (t : Ty) => pure (mkOp o [c], t)
-  match t, m.text, args with
-  | .data d, name, _ => do
-    let some (owner, _) := nth env.decls d | no "method" s
-    let some (i, f) := callable env.funcs owner name | no "method" s
+  let declared := fun (owner : String) => do
+    let some (i, f) := callable env.funcs owner m.text | no "method" s
     unless f.selfParam.isSome do no "method receiver" s
-    pure (.call i (c :: (← r.arguments env owner ls f args s)), ← result env owner f)
+    pure (Core.call i (c :: (← r.arguments env owner ls f args s)), ← result env owner f)
+  match t, m.text, args with
+  | .data d, _, _ => do
+    let some (owner, _) := nth env.decls d | no "method" s
+    declared owner
   | .opt _, name, _ | .res _ _, name, _ => r.payloadMethod env ls c t name args s
   | .set _, "len", [] | .seq _, "len", [] | .map _ _, "len", [] => one .len .int
   | .set _, "is_empty", [] | .seq _, "is_empty", [] | .map _ _, "is_empty", [] => one .isEmpty .bool
@@ -1439,16 +1449,21 @@ def Rec.method (r : Rec) (env : Env) (ls : Locals) (recv : Expr) (m : Ident) (ar
   | .float w, name, [e] => match floatMethod2 w name with
     | some (o, u) => return (mkOp (.float w o) [c, ← r.check ls t e], u)
     | none => no "method" s
-  | t, name, [] => do
-    if t.integral && name == "to_rational" then
+  | t, name, _ => do
+    if args.isEmpty && t.integral && name == "to_rational" then
       if env.ownRational then no "reserved name" s
       return ← one .ratOf .rat
-    if t.integral && name == "to_nat" then return (← coerce .nat .int c s, .nat)
-    unless (match t with | .bits .. => true | _ => t.integral) do no "method" s
-    let 't' :: 'o' :: '_' :: w := name.toList | no "method" s
-    let some (sg, w) := fixedWidth (String.ofList w) | no "method" s
-    one (.cast sg w) (.bits sg w)
-  | _, _, _ => no "method" s
+    -- Only Int and ranges have a built-in to_nat. On Nat this name
+    -- can denote a user method that returns a different value.
+    if args.isEmpty && name == "to_nat" && (match t with | .int | .range .. => true | _ => false) then
+      return (← coerce .nat .int c s, .nat)
+    if args.isEmpty && (match t with | .bits .. => true | _ => t.integral) then
+      if let 't' :: 'o' :: '_' :: w := name.toList then
+        if let some (sg, w) := fixedWidth (String.ofList w) then
+          return ← one (.cast sg w) (.bits sg w)
+    let [f] := env.funcs.filter fun f => f.item.name.text == name &&
+      (scalarOwner env f.owner).any (sameTy depth t) | no "method" s
+    declared f.owner
 
 /-- Arms against a scrutinee's type. Only unguarded arms count toward exhaustiveness. -/
 def Rec.arms {α} (env : Env) (ls : Locals) (c : Core) (t : Ty) (arms : List (Arm × Option Expr))
@@ -1800,7 +1815,9 @@ def parameters (env : Env) (c : Callable) : M Locals := do
   let self ← match c.item.selfParam with
     | some _ => match declAt env c.owner with
       | some i => pure [("self", Ty.data i)]
-      | none => throw (.frame "impl type")
+      | none => do
+        let some t := scalarOwner env c.owner | throw (.frame "impl type")
+        pure [("self", t)]
     | none => pure []
   unless distinct (ps.map (·.1)) do throw (.frame "repeated parameter")
   pure (bindAll (self ++ ps) [])

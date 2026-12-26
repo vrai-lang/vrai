@@ -37,6 +37,7 @@ One function lists the parts of a node. There is no default case, so a new const
 inductive Node where
   | type (t : TypeExpr)
   | expr (e : Expr)
+  | localClosure (e : Expr)
   | pattern (p : Pattern)
 
 def ofArg : Arg → Node
@@ -47,6 +48,8 @@ def ofBinder : Binder → List Node
   | .mk p (.type t) _ => [.pattern p, .type t]
 
 def ofStmt : Stmt → List Node
+  | .let_ p none e@(.mk (.lambda .fn ..) _) _
+  | .let_ p none e@(.mk (.closure ..) _) _ => [.pattern p, .localClosure e]
   | .let_ p t e _ => .pattern p :: t.toList.map .type ++ [.expr e]
   | .require e _ => [.expr e]
   | .requireLet p e _ => [.pattern p, .expr e]
@@ -69,7 +72,7 @@ def parts : Node → List Node
     | .wild | .path _ | .int _ | .bitVec _ | .bool _ => []
     | .positional _ ps | .tuple ps | .or ps => ps.map .pattern
     | .named _ fs _ => fs.filterMap fun (_, p) => p.map .pattern
-  | .expr (.mk k _) => match k with
+  | .expr (.mk k _) | .localClosure (.mk k _) => match k with
     | .bool _ | .int _ | .floatLit _ | .charLit _ | .strLit _ | .bitVec _ | .path _ | .selfValue
     | .hole => []
     | .genericPath _ ts _ => ts.map .type
@@ -105,7 +108,7 @@ def names : Node → List String
     | .path p | .positional p _ => texts p
     | .named p fs _ => texts p ++ fs.filterMap fun (x, q) => if q.isNone then some x.text else none
     | .wild | .int _ | .bitVec _ | .bool _ | .tuple _ | .or _ => []
-  | .expr (.mk k _) => match k with
+  | .expr (.mk k _) | .localClosure (.mk k _) => match k with
     | .path p => texts p
     | .genericPath p _ x => texts p ++ x.toList.map (·.text)
     | .struct p _ fs _ => texts p ++ fs.filterMap fun (x, e) => if e.isNone then some x.text else none
@@ -134,8 +137,12 @@ def written (x : String) : Bool := x.toList.all fun c => c != '?' && c != '<'
 structure Free where
   generics : List FnItem
   plain : List String
+  /-- The plain functions whose calls need a first-order copy. -/
+  higher : List FnItem
 
 def Free.generic? (w : Free) (x : String) : Option FnItem := w.generics.find? (·.name.text == x)
+
+def Free.higher? (w : Free) (x : String) : Option FnItem := w.higher.find? (·.name.text == x)
 
 def hofs : List String := ["map", "all", "any", "fold"]
 
@@ -152,6 +159,8 @@ def Free.unnamed (w : Free) : Node → Bool
 Any other closure is for the reader. It has a meaning for those in temporal formulas and for the callbacks of `Option` and
 `Result`, and refuses the rest. -/
 def Free.first (w : Free) (x : Node) : Bool := w.unnamed x && match x with
+  | .localClosure _ => false
+  | .expr (.mk (.call (.mk (.path ⟨[f], _⟩) _) _) _) => (w.higher? f.text).isNone
   | .expr (.mk (.method _ m xs) _) => !hofs.contains m.text || !xs.any fun
     | .mk _ (.mk (.closure ..) _) | .mk _ (.mk (.lambda ..) _) => true
     | .mk _ (.mk (.path ⟨[x], _⟩) _) => w.declares x.text
@@ -197,7 +206,10 @@ def ofItem : Item → List Node
 
 def freeOf (items : List Item) : Free :=
   let fs := items.filterMap fun | .fn f => some f | _ => none
-  ⟨fs.filter (!·.typeParams.isEmpty), (fs.filter (·.typeParams.isEmpty)).map (·.name.text)⟩
+  let plain := fs.filter (·.typeParams.isEmpty)
+  let higher := plain.filter fun f => f.kind == .fn && !f.isSpec && f.selfParam.isNone &&
+    f.params.any fun | .mk _ (.mk (.fnType ..) _) _ => true | _ => false
+  ⟨fs.filter (!·.typeParams.isEmpty), plain.map (·.name.text), higher⟩
 
 def Free.plainItem (w : Free) : Item → Bool
   | .fn f => w.plainFn f
@@ -827,6 +839,10 @@ def stmt (go : Go) (c : Ctx) (ls : Locals) : Stmt → T (Stmt × Locals)
     let (_, bs) ← lift "pattern" (F0.V11.pattern (← c.env) depth (← c.infer ls none e) p)
     return (.requireLet p e s, bindAll bs ls)
   | .let_ p t e s => do
+    if t.isNone && literal e then
+      let (value, k) ← callback go c ls none none e
+      let some f := nth (← get).fnTypes k | throw "an unknown type of function"
+      return (.let_ p none value s, ← c.pattern ls p (.data f.place))
     let want ← t.mapM c.known
     let e ← go c ls want e
     let has ← match want with
@@ -909,9 +925,12 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
         let es ← (es.zip t.params).mapM fun (e, t) => go c ls (some t) e
         return F0.V11.Specialize.call s (applyName k) (.mk (.path ⟨[x], a⟩) u :: es)
       | none => return .mk (.call f (← c.args go ls [] args)) s
-    | none => match c.free.generic? x.text with
-      | some item => c.generic go ls hint item none args s
-      | none => return .mk (.call f (← c.args go ls (← c.wants ⟨[x], a⟩) args)) s
+    | none => do
+      if let some item := c.free.generic? x.text then return ← c.generic go ls hint item none args s
+      -- Keep the declared signature. The called copy has no type arguments
+      -- and receives closure variants in the callback positions.
+      if let some item := c.free.higher? x.text then return ← c.generic go ls hint item (some []) args s
+      return .mk (.call f (← c.args go ls (← c.wants ⟨[x], a⟩) args)) s
   | .mk (.genericPath ⟨[x], _⟩ ts none) _ => do
     need (lookup x.text ls).isNone "type arguments of a local"
     let some item := c.free.generic? x.text | throw "type arguments of no generic function"
@@ -922,6 +941,14 @@ def Ctx.call (go : Go) (c : Ctx) (ls : Locals) (hint : Option Ty) (f : Expr) (ar
 /-- Walk the body of a callback applied in place. Map predicates take
 both the key and value. All other callbacks here take one argument. -/
 def Ctx.applied (go : Go) (c : Ctx) (ls : Locals) (ts : List Ty) : Arg → T Arg
+  | .mk label e@(.mk (.path ⟨[x], _⟩) s) => do
+    let g ← get
+    if let some k := (lookup x.text ls).bind (fnAt g) then
+      let ns := (List.range ts.length).map paramName
+      let body := F0.V11.Specialize.call s (applyName k) (e :: ns.map (var s))
+      let ps := ns.map fun y => Surface.ClosureParam.mk (bind s y) none s
+      return .mk label (.mk (.lambda .fn ps none body) s)
+    return .mk label (← go c ls none e)
   | .mk x (.mk (.closure ps body) s) => do
     need (ps.length == ts.length) "callback arity"
     let ls ← ps.foldlM (fun ls (.mk y t _) => do pure ((y.text, ← c.known t) :: ls)) ls

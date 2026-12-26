@@ -602,6 +602,17 @@ The reader evaluates a map once and visits its entries in key order.
 and `all` take the key first and the corresponding value second. As in
 Spock, `any` and `all` stop at the first decisive entry.
 
+The experimental f0 reader resolves inherent methods on `Int`, `Nat` and
+`Bool` by exact receiver type, including aliases. Built-in conversions
+take precedence. Spock defines `to_nat` on integers and ranges only.
+A call on a `Nat` must resolve to a declared method.
+
+For a free function that takes callbacks with fixed types, experimental
+f0 keeps the declaration and specializes calls using a first-order copy
+with no type arguments. A local closure captures its values when it is
+bound. Application uses the same generated variants and dispatch as
+generic callbacks. An escaping closure still gives no verdict.
+
 The experimental f0 reader resolves a free action in the same scope
 as a free function. A call in an action, `enabled` or `steps_to` keeps
 all choices and guards. A faulting branch under `enabled` still gives

@@ -164,6 +164,28 @@ TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 # Name, functions, invariant, result and the engine's if it is not the same.
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("scalar Int receiver", "impl Int { fn dbl(self) -> Int { self * 2 } }\n",
+     "self.n.dbl() == self.n * 2", SAFE, None),
+    ("scalar Bool receiver inverts", "impl Bool { fn flip(self) -> Self { !self } }\n",
+     "(self.n == 3).flip() == (self.n != 3)", SAFE, None),
+    ("scalar arguments and a failing invariant", "impl Int { fn plus(self, x: Self) -> Self { self + x } }\n",
+     "self.n.plus(1) < 5", FALSE, None),
+    ("scalar dispatch distinguishes equal names", """
+impl Int { fn measure(self) -> Int { self } }
+impl Bool { fn measure(self) -> Int { if self { 7 } else { 0 } } }
+""", "true.measure() == 7 && self.n.measure() == self.n", SAFE, None),
+    ("scalar method can fault", "impl Int { fn inv(self) -> Int { 1 / self } }\n",
+     "(self.n - 2).inv() == 1", FAULT, None),
+    ("scalar Nat has no intrinsic to_nat", "impl Nat { fn to_nat(self) -> Nat { 0 } }\n",
+     "let n: Nat = 2; n.to_nat() == n", FALSE, None),
+    ("scalar Int conversion is intrinsic", "impl Int { fn to_nat(self) -> Nat { 0 } }\n",
+     "self.n.to_nat() == self.n", SAFE, None),
+    ("scalar bit conversion is intrinsic", "impl Int { fn to_u8(self) -> u8 { 0u8 } }\n",
+     "self.n.to_u8().to_int() == self.n", SAFE, None),
+    ("scalar alias receiver", "type Count = Int;\nimpl Count { fn dbl(self) -> Int { self * 2 } }\n",
+     "self.n.dbl() == self.n * 2", SAFE, None),
+    ("scalar Nat receiver", "impl Nat { fn small(self) -> Bool { self < 4 } }\n",
+     "self.n.to_nat().small()", FALSE, None),
     ("nested try leaves a short circuit operand conditional", """
 fn read() -> Option<Bool> { None }
 fn calc() -> Option<Bool> { Some(true || read()?) }
@@ -399,9 +421,9 @@ fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
      "unread gap: a default that can fault at AT", "safe 3"),
     ("a default that is a field", "", "let o: Option<Int> = None; o.unwrap_or(self.n) == self.n", SAFE, None),
     ("a function in a local", "", "let f = fn(x: Int) { x + 1 }; Some(1).map(f) == Some(2)",
-     "unread gap: expression at AT", "safe 3"),
+     SAFE, None),
     ("a parameter that holds a function", "fn use(f: fn(Int) -> Int) -> Bool { Some(1).map(f) == Some(2) }\n".replace("use", "ap"),
-     "ap(fn(x) { x + 1 })", "unread gap: type at AT", "safe 3"),
+     "ap(fn(x) { x + 1 })", SAFE, None),
     ("a generic function as a callback", "fn id<T>(x: T) -> T { x }\n", "Some(1).map(id) == Some(1)",
      "refused ok: a generic function as a value", "safe 3"),
     ("a closure between bars", "", "Some(1).filter(|x| x > 0).is_some()", "unread gap: callback at AT", None),
