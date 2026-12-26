@@ -18,3 +18,12 @@ progress-proofs build out lean dump:
 
 progress-engine spock:
     python3 -B progress_controls.py engine {{quote(spock)}}
+
+choices build out lean dump entry model:
+    python3 -B choices.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(entry)}} {{quote(model)}}
+
+choice-proofs build out lean dump:
+    python3 -B choice_controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}}
+
+choice-engine spock:
+    python3 -B choice_controls.py engine {{quote(spock)}}

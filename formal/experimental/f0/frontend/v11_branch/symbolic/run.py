@@ -12,7 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[5]
 FRONTEND = HERE.parents[1]
-sys.path.insert(0, str(FRONTEND / "v11_sym"))
+sys.path.insert(1, str(FRONTEND / "v11_sym"))
 from slots import MEMORY  # noqa: E402
 
 
@@ -47,11 +47,14 @@ class Lane:
             self.compile(self.out, path.stem, path.read_text())
             print(f"built {path.stem}", flush=True)
 
-    def probe(self, directory: Path, entry: str, model: str, script: Path) -> str | tuple[str, str, str]:
+    def propose(self, directory: Path, entry: str, model: str, script: Path) -> str:
         directory.mkdir()
         data = subprocess.run([self.dump, entry], cwd=ROOT, check=True, timeout=60, stdout=subprocess.PIPE)
         (directory / "source.json").write_bytes(data.stdout)
-        proposal = self.invoke(directory, "--run", str(script), "source.json", model).strip()
+        return self.invoke(directory, "--run", str(script), "source.json", model).strip()
+
+    def probe(self, directory: Path, entry: str, model: str, script: Path) -> str | tuple[str, str, str]:
+        proposal = self.propose(directory, entry, model, script)
         if proposal in {"unsupported", "open"}:
             return proposal
         match = re.fullmatch(r"(\d+) (\d+) (true|false)", proposal)
