@@ -432,6 +432,35 @@ def proof_of(family: Family, name: str, run: str, request: Request, said: Said) 
     return family.proved(run, family.count(name, request, "count_read", "count_symbolic") + counts(name, request, said), roots, COUNT)
 
 
+def initial_choices(family: Family) -> None:
+    """Large products stay symbolic. Even a later fault invalidates the entire start."""
+    family.graph("product", Path("spock/specs/elevator.spock"))
+    family.proved("ProductStart", family.read("product", "safety_large", "Elevator"),
+                  ["product.today", "product.claimed"])
+    text = (HERE / "controls/plain.spock").read_text()
+    start = "State { on: { rm -> false for rm: RM } }"
+    for name, guard in (("someChoices", "n == 0"), ("badChoice", "1 / (1 - n) == 1")):
+        family.changed(name, text, start, f"any n in {{0, 1}} {{ require {guard}; {start} }}")
+    family.proved("FilteredStart", family.read("someChoices", "three", "RM"), ["someChoices.today"])
+    family.refused("FaultingStart", family.read("badChoice", "three", "RM"), "nonempty, fault-free start")
+
+
+def fixed_cardinality(family: Family) -> None:
+    """A legal resize can make a source assumption false before init runs."""
+    for file, model, kind, size in (("tcp", "two_peers", "Peer", 1), ("disruptor_spmc", "spmc", "Writer", 2)):
+        family.graph(file, Path(f"spock/specs/{file}.spock"))
+        family.refused("Resize_" + file, family.read(file, model, kind), "assumption 0 is false")
+        witness = family.compile("Witness_" + file, HEADER + f"""
+open Surface FamilyStatementV11
+def original : Graph := inputGraph% "{file}.json"
+def names : List Ident := (List.range {size}).map fun i => ⟨s!"atom{{i}}", default⟩
+example : fresh original "{kind}" names = true := rfl
+example : readC (withAtoms original "{model}" "{kind}" names) "{model}" =
+    .error (.stop (.assumptionFalse 0)) := rfl
+""")
+        need(witness.code == 0, witness.log[:2000])
+
+
 def asked(family: Family, request: Request) -> None:
     """Answer one request."""
     name, model, kind = "request", request.model, request.kind
@@ -575,6 +604,8 @@ def main() -> None:
             print(f"refused  the domain {domain}: {why}", flush=True)
         else:
             raise SystemExit(f"the domain {domain} was accepted")
+    initial_choices(family)
+    fixed_cardinality(family)
     # Without the guard, two atoms are enough to break the invariant. The trace is replayed on the three of the source.
     entry, model, kind = COMMIT
     text = (ROOT / entry).read_text()
