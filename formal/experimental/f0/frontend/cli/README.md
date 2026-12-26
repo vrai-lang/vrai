@@ -428,7 +428,11 @@ seconds and 0.8 GB against 26 seconds and 5.3 GB.
 
 * [Subject](Subject.lean) quotes the graph, model, scope and elaborated
   program with its constraints as literals. The kernel checks that they are
-  what v1.1 reads.
+  what v1.1 reads. For a closure split into several slices with an explicit
+  `step_properties` list, `Subject` proves the state reader's result first.
+  `Bound` uses that equality when it checks the table linked with the step
+  predicates. Both reads of the initializer remain kernel checked. See the
+  `step_binding` group of `just exercise-some`.
 * `Verify` holds the final theorem. `check.py` writes it for a replay, and
   divides large jobs into modules that are proved at the same time. A closure
   by slot becomes up to 1,024 slices and a trace up to 12 spans, with at most
