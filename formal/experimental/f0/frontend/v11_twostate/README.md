@@ -15,6 +15,7 @@ domain, and a predicate of a step, written in place or as a path to a function o
 | `V11TwoTargets.lean` | the claim about the hour clock |
 | `V11TwoControls.lean`, `controls/steps.spock` | controls |
 | `run.py` | `just prove`, and `just sweep` for the corpus |
+| `engine.py` | `just engine`: each property of the controls, one at a time, by the Rust engine |
 
 A predicate of a step is judged on the pair of a state and the next one. A step that changes nothing satisfies it under
 `always` and does not under `eventually` or `leads_to`, as in the Rust engine. A property is proved conjunct by

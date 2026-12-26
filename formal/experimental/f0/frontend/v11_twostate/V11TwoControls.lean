@@ -102,6 +102,24 @@ theorem running_ticks : provesTwo running ⟨3, 3⟩ three (proofs% "steps_runni
 theorem running_leaves_one : provesTwo running ⟨3, 4⟩ three (proofs% "steps_running.cert.json" "3.4") = true :=
   kernel_rfl%
 
+/-! `leads_to` takes both of its sides as `eventually` does, and `==>` under `always` leaves the premise to `always`. -/
+
+theorem stopped_answered : brokenTwo stopped ⟨2, 5⟩ (lasso% "steps_stopped.cert.json" "2.5") = true := kernel_rfl%
+theorem stopped_vacuous : provesTwo stopped ⟨2, 6⟩ three (proofs% "steps_stopped.cert.json" "2.6") = true :=
+  kernel_rfl%
+theorem stopped_keeps_reaching : brokenTwo stopped ⟨2, 7⟩ (lasso% "steps_stopped.cert.json" "2.7") = true :=
+  kernel_rfl%
+theorem stopped_never_stays : provesTwo stopped ⟨2, 8⟩ three (proofs% "steps_stopped.cert.json" "2.8") = true :=
+  kernel_rfl%
+theorem running_answered : provesTwo running ⟨3, 5⟩ three (proofs% "steps_running.cert.json" "3.5") = true :=
+  kernel_rfl%
+theorem running_vacuous : provesTwo running ⟨3, 6⟩ three (proofs% "steps_running.cert.json" "3.6") = true :=
+  kernel_rfl%
+theorem running_keeps_reaching : provesTwo running ⟨3, 7⟩ three (proofs% "steps_running.cert.json" "3.7") = true :=
+  kernel_rfl%
+theorem running_never_stays : provesTwo running ⟨3, 8⟩ three (proofs% "steps_running.cert.json" "3.8") = true :=
+  kernel_rfl%
+
 /-- The proof of one property is none for another. -/
 theorem running_other_proof : provesTwo running ⟨3, 1⟩ three (proofs% "steps_running.cert.json" "3.0") = false :=
   kernel_rfl%

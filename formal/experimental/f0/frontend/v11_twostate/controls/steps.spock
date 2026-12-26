@@ -43,6 +43,26 @@ impl State {
         }
     }
 
+    // <<TRUE>> as the goal of leads_to: the stutter of a clock that stops is not it.
+    fn answered() -> Temporal {
+        leads_to(fn(s: State) { s.hr == 1 }, fn(s: State, t: State) { true })
+    }
+
+    // <<hr stays>> as the premise of leads_to is never true, so nothing has to follow it.
+    fn vacuous() -> Temporal {
+        leads_to(fn(s: State, t: State) { s.hr == t.hr }, fn(s: State) { s.hr == 2 && s.hr == 3 })
+    }
+
+    // The premise is [hr changes]_state: the nearest operator is always, so a stutter satisfies it.
+    fn keeps_reaching() -> Temporal {
+        always(fn(s: State, t: State) { s.hr != t.hr } ==> eventually(fn(s: State) { s.hr == 3 }))
+    }
+
+    // <<hr stays>>_state is true of no step, so it never happens.
+    fn never_stays() -> Temporal {
+        !eventually(fn(s: State, t: State) { s.hr == t.hr })
+    }
+
     // The engine makes one predicate of the step of this; the reader here refuses it.
     fn never_still() -> Temporal {
         always(!fn(s: State, t: State) { s.hr == t.hr })
@@ -65,6 +85,10 @@ model stopped {
         State::settles,
         State::ticks,
         State::leaves_one,
+        State::answered,
+        State::vacuous,
+        State::keeps_reaching,
+        State::never_stays,
     ];
 }
 
@@ -78,6 +102,10 @@ model running {
         State::settles,
         State::ticks,
         State::leaves_one,
+        State::answered,
+        State::vacuous,
+        State::keeps_reaching,
+        State::never_stays,
     ];
 }
 

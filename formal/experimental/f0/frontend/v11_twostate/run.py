@@ -66,8 +66,10 @@ MODELS = {
     # A search that is wrong in one place. The kernel refuses its "proof" (stutterless_search_refused).
     ("unfair", "live", "stutterless", True): "2.0 holds",
     ("steps", "stopped", "steps_stopped", False):
-        "2.0 holds, 2.1 refuted 1 stutters, 2.2 refuted, 2.3 refuted 1 stutters, 2.4 refuted 1 stutters",
-    ("steps", "running", "steps_running", False): "3.0 holds, 3.1 holds, 3.2 refuted, 3.3 holds, 3.4 holds",
+        "2.0 holds, 2.1 refuted 1 stutters, 2.2 refuted, 2.3 refuted 1 stutters, 2.4 refuted 1 stutters, "
+        "2.5 refuted 1 stutters, 2.6 holds, 2.7 refuted 1 stutters, 2.8 holds",
+    ("steps", "running", "steps_running", False):
+        "3.0 holds, 3.1 holds, 3.2 refuted, 3.3 holds, 3.4 holds, 3.5 holds, 3.6 holds, 3.7 holds, 3.8 holds",
 }
 # The modules with theorems about models, each compiled beside the graphs and the certificates.
 PROVED = {"V11TwoTargets": "F0.V11.TwoTargets", "V11TwoControls": "F0.V11.TwoControls"}

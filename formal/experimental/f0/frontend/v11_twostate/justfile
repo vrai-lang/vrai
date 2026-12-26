@@ -9,6 +9,10 @@ build build lean:
 prove build out lean dump:
     python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}"
 
+# Compare what `prove` expects with the Rust engine. `spock` is the engine's binary.
+engine out spock:
+    python3 -B engine.py "{{out}}" "{{spock}}"
+
 # Read every model of the corpus that has properties, and have the kernel check what the search proposes.
 sweep build out lean dump:
     python3 -B run.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" sweep
