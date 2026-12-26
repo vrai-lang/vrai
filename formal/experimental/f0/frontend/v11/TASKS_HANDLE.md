@@ -59,6 +59,14 @@ def SilentH g m := no verdict of either kind, under any scope
 check needs. `let (h, r) = x.op(..);` becomes `let ?t = x.op(..); let (h, r) = ?t;`, which the elaborator already
 reads as `Act.bind` and an `Act.match_ false` with one arm. No source can write the name `?t`.
 
+An invariant may inspect a handler field such as `self.net.full` and may call helpers that do so. The reader
+starts with every action and every listed step predicate of the state. It follows method names and paths
+transitively, including calls on the second state. Only functions outside that set may read such a field.
+An incomplete walk grants no access. This is conservative when a method of another type has the same name.
+In a parameterless temporal formula, a reference to an observer or a closure over a state can name a
+predicate. The closure gets the same restrictions as a step's second state. The formula passes unchanged
+to the temporal reader and gives no extra premise to the safety check.
+
 What `normalizes_iff` gives for a normal form:
 
 - `settings`, `accounted`, `binding_source`: an entry of the model is an entry of the normal model at a known
@@ -103,8 +111,8 @@ Rust accepts these, and they have no verdict here. `STRICTER` in `controls/handl
 of the Rust corpus.
 
 - Effects in more than one file, imports, a model with a base, `refines`, and a handler that serves two effects.
-- An invariant, a property or a function that reads a handler, calls `enabled` or takes the state as a parameter,
-  whether a step reaches it or not.
+- An observer that compares whole handlers, reads a handler through a keyed slot, calls `enabled` or takes the state
+  as a parameter.
 - A handler with actions or functions beside its operations, in the `impl` of the effect.
 - A choice with a binder after an operation, also from a type that has values. `any { a, b }` is accepted.
 - `let s = self.step();` in the client, and steps that write every field without `..self`.

@@ -260,6 +260,12 @@ alone refuses Fable's rev 2.4 and 2.5 counterexamples and the 54 violating rev 2
 (`spock_types/tests/typed_cases`), and accepts that set's 23 allowed programs. The commit
 rule stays the walk's and the engine's.
 
+The experimental f0 reader allows a state method to read a single handler's field
+(`self.net.full`) only outside the calls of actions and step predicates. It follows
+method names and paths from all such roots in the file, even unused actions. Unrelated
+methods with the same name can therefore cause a refusal. Whole handlers and keyed
+instances remain opaque to this reader.
+
 The commit rule's run-time half (rev 9, "each covering what the other cannot"): the engine
 counts the states an operation's continuation yields, per result the operation gives, and
 reports "A did I.op and then took no step" for a zero (`Inst::Emitted`, both backends). It

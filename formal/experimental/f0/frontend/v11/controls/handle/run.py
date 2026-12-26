@@ -54,7 +54,6 @@ STRICTER = {
     "ok_c_any_literal": "step: a choice after an operation",
     "ok_c_any_type": "step: a choice after an operation",
     "ok_c_one_of_literal": "step: a choice after an operation",
-    "ok_o_invariant_reads": "inv reads a handler, a state or an action",
     "ok_r_read_action": "effect operation pending is no action",
     "ok_r_read_fn": "effect operation pending is no action",
     "ok_r_spec_invariant": "effect operation pending is no action",
@@ -72,7 +71,6 @@ STRICTER = {
     "ok_handler_helper_action": "impl Net for Bag: other operations",
     "ok_helper_ctor": "impl Net for Bag: other operations",
     "ok_helper_fn_ctor": "impl Net for Bag: other operations",
-    "ok_inv_reads": "small reads a handler, a state or an action",
     "ok_keyed_whole": "write: logs takes an instance",
     "ok_s_alias": "an effect is not bound",
     "ok_two_ifaces": "a handler bound twice",
@@ -397,11 +395,43 @@ SOURCES = [
         ("    fn few(self) -> Bool { self.sent <= 2 }",
          "    fn few(self) -> Bool { self.sent <= 2 }\n"
          "    fn peek(self) -> Bool { self.net.full }")],
-     "refused peek reads a handler, a state or an action", "safe 32"),
+     "safe 32", None),
     ("an invariant reads a handler", "post", "slot", [
         ("fn few(self) -> Bool { self.sent <= 2 }",
          "fn few(self) -> Bool { self.net.to <= 2 }")],
-     "refused few reads a handler, a state or an action", "safe 32"),
+     "safe 32", None),
+    ("an invariant fails through an observer", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { !self.occupied() }\n"
+         "    fn occupied(self) -> Bool { self.net.full }")],
+     'violation ["false",1]', None),
+    ("an action reaches an observer through a helper", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }",
+         "fn few(self) -> Bool { self.occupied() }\n"
+         "    fn occupied(self) -> Bool { self.net.full }"),
+        ("let (n, to) = self.net.recv();", "require self.few();\n        let (n, to) = self.net.recv();")],
+     f"refused occupied {READS}", None),
+    ("a step predicate reaches an observer through its second state", "post", "slot",
+     [*second("step_properties", "next.few()"),
+      ("fn few(self) -> Bool { self.sent <= 2 }", "fn few(self) -> Bool { self.net.to <= 2 }")],
+     f"refused few {READS}", None),
+    ("an invariant compares whole handlers", "post", "slot", [
+        ("fn few(self) -> Bool { self.sent <= 2 }", "fn few(self) -> Bool { self.net == self.net }")],
+     f"refused few {READS}", "safe 32"),
+    # Handle judges the invariant. The temporal reader gets the property unchanged.
+    ("a temporal observer names a state predicate", "post", "slot", [
+        ("    fn few(self)", "    fn valid() -> Temporal { always(State::few) }\n    fn few(self)"),
+        ("model slot {\n", "model slot {\n    properties = [State::valid];\n")],
+     "safe 32", None),
+    ("a temporal observer binds the state", "post", "slot", [
+        ("    fn few(self)", "    fn valid() -> Temporal { always(fn(s: State) { s.sent <= 2 }) }\n    fn few(self)"),
+        ("model slot {\n", "model slot {\n    properties = [State::valid];\n")],
+     "safe 32", None),
+    ("a temporal observer compares instances", "post", "slot", [
+        ("    fn few(self)",
+         "    fn valid() -> Temporal { always(fn(s: State) { s.net == s.net }) }\n    fn few(self)"),
+        ("model slot {\n", "model slot {\n    properties = [State::valid];\n")],
+     f"refused valid {READS}", "safe 32"),
     ("an action reads the instance it got back", "post", "slot", [
         ("State { ..self, got: self.got.update(to, true), net: n }",
          "State { ..self, got: self.got.update(to, n.full), net: n }")],

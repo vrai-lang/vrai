@@ -12,9 +12,8 @@ comes out is an ordinary graph, and `readC` reads it as it reads any other. The 
 the substitution forgets what it needs: once `any Counter` is `Cell`, an action that looks into the
 handler is as good as one that does not. The rules are those of the Rust front end, or stricter:
 
-- only the operations of the effect touch an instance. No action, invariant or function of the client
-  reads it, compares it, names its handler or takes a whole state apart. That holds of both states of a step
-  predicate, the only function with two;
+- actions, step predicates and functions they call cannot inspect an instance. A function outside that
+  set may observe a field of a handler through the state. It still cannot take the whole instance;
 - an instance is used once on every path. What an operation returns replaces its receiver, and goes back to
   the field, and to the key, that the receiver came from;
 - constructors run in the `init` of the model and nowhere else;
@@ -201,6 +200,8 @@ structure World where
   /-- The functions of the state that a model of the file lists in `step_properties` or
   `step_constraints`. -/
   steps : List String
+  /-- State methods outside the call graph of actions and step predicates. -/
+  observers : List String
 
 /-- The names that nothing but the rules below may write. -/
 def World.secret (w : World) : List String := w.owner :: w.effects.map (·.name) ++ w.handlers
@@ -551,6 +552,54 @@ def clean (what : String) (rule : Node → Bool) (xs : List Node) : Check Unit :
 
 def ofFn (f : FnItem) : List Node := f.params.map ofParam ++ .type f.ret :: ofBlock f.body
 
+/-- Overestimate calls by every method name and every path, including references passed as
+values. An incomplete walk authorizes no observer. -/
+def references : Nat → Node → Option (List String)
+  | 0, _ => none
+  | n + 1, x => do
+    let here := match x with
+      | .expr (.mk (.method _ m _) _) => [m.text]
+      | _ => names x
+    return here ++ (← (parts x).mapM (references n)).flatten
+
+/-- Remove the current callers and continue with their references. Each nonempty round
+removes at least one declaration, including when helpers call each other. -/
+def unreached : Nat → List String → List (String × List String) → List String
+  | 0, _, _ => []
+  | n + 1, roots, pending =>
+    let (found, rest) := pending.partition fun (x, _) => roots.contains x
+    if found.isEmpty then pending.map (·.1) else unreached n (found.flatMap (·.2)) rest
+
+def observersOf (methods : List FnItem) (roots : List String) : List String :=
+  let calls := methods.mapM fun f => do
+    let refs ← (ofFn f).mapM (references deep)
+    pure (f.name.text, refs.flatten)
+  match calls with
+  | none => []
+  | some edges => unreached (methods.length + 1) roots edges
+
+/-- An observer may project a field of a single handler. The normal purity check still
+rejects bare instances, operations, and uses of the whole state. -/
+def World.observes (w : World) : Nat → Node → Bool
+  | 0, _ => false
+  | n + 1, x => match x with
+    | .expr (.mk (.field (.mk (.field (.mk .selfValue _) f) _) _) _) =>
+      (w.slot? f.text).all (·.key.isNone)
+    | _ => w.pure [] x && (parts x).all (w.observes n)
+
+/-- Temporal formulas name state predicates or bind the state in a closure. Keep
+the same restrictions on the bound state as on a step's second state. The
+temporal reader still has to interpret the formula itself. -/
+def World.formula (w : World) : Nat → Node → Bool
+  | 0, _ => false
+  | n + 1, x => match x with
+    | .expr (.mk (.path ⟨[owner, f], _⟩) _) =>
+      if owner.text == w.owner then w.observers.contains f.text else w.pure [] x
+    | .expr (.mk (.closure [p] body) _) =>
+      if plain? (paramType p) == some w.owner then w.both (paramName p) n (.expr body)
+      else every (w.pure []) (n + 1) x
+    | _ => w.pure [] x && (parts x).all (w.formula n)
+
 def ofDecls (fs : List FieldDecl) : List Node := fs.map (.type ·.ty)
 
 /-- The name of the second state, if `f` is `fn(self, next: State) -> Bool` and a model lists it as a step
@@ -571,7 +620,14 @@ def World.client (w : World) (f : FnItem) : Check Unit := do
   for p in f.params do s.pure w s!"a parameter of {x}" (ofParam p)
   match f.kind with
   | .fn => do
-    for y in Node.type f.ret :: ofBlock f.body do s.pure w x y
+    s.pure w x (.type f.ret)
+    if f.selfParam.isSome && w.observers.contains x then
+      ensure ((ofBlock f.body).all (w.observes deep)) s!"{x} reads a handler, a state or an action"
+    else if f.selfParam.isNone && f.params.isEmpty && plain? f.ret == some "Temporal" &&
+        w.observers.contains x then
+      ensure ((ofBlock f.body).all (w.formula deep)) s!"{x} reads a handler, a state or an action"
+    else
+      for y in ofBlock f.body do s.pure w x y
   | .action => do
     let init := x == w.init
     ensure (f.selfParam.isSome != init && f.selfParam.all (·.mode == .move)) s!"signature of {x}"
@@ -694,13 +750,14 @@ def worldOf (items : List Item) (x : ModelItem) : Check World := do
   let slots := state.fields.filterMap slotOf
   ensure (slots.all fun s => effects.any (·.name == s.effect)) "a field of no effect"
   ensure (distinct (state.fields.map (·.name.text))) "a field declared twice"
+  let methods := items.flatMap fun
+    | .impl i => if i.traitPath.isNone && i.ty.text == owner then i.items else []
+    | _ => []
+  let actions := (methods.filter (·.kind == .action)).map (·.name.text)
+  let steps := stepsOf owner items
   return {
-    effects, handlers, single, bindings, owner, init, slots
-    actions := items.flatMap fun
-      | .impl i => if i.traitPath.isNone && i.ty.text == owner then
-          (i.items.filter (·.kind == .action)).map (·.name.text) else []
-      | _ => []
-    steps := stepsOf owner items }
+    effects, handlers, single, bindings, owner, init, slots, actions, steps
+    observers := observersOf methods (actions ++ steps) }
 
 /-! ## The substitution -/
 
