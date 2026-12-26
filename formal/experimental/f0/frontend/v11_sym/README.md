@@ -244,6 +244,18 @@ element: terms over cells of their own, with domains and linear facts. The 1,286
   refused. It works only where there are no cells yet, which is so in `init`.
 - `Pick.member` names one of the elements in `has`. That is how the path to a start goes through such a set.
 
+## Integer maps with variant keys
+
+An integer map can represent a bag of messages. When a message variant contains an integer,
+the writer cannot list all keys. It tries one optional row per constructor in tag order, with a
+cell for each argument and a symbolic integer count. Other arguments must have exact finite
+domains within the existing cell cap. If the initial map already has two keys with the same
+constructor, the writer keeps its fixed keys.
+
+The row layout is a candidate invariant. Every start and kept successor must fit it, including
+the values, the order and the number of entries. A second distinct key with the same tag
+cannot be silently lost. The `KeyRows` control of `just skeleton-control` exercises those checks.
+
 ## Step properties
 
 A row with the option `edges=N` claims the `step_properties` at entry N of the model, by

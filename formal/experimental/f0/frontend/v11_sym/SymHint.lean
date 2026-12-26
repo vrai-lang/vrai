@@ -393,9 +393,8 @@ def rowFields (env : Env) (cap : Nat) (e : Ty) (isSet : Bool) : Option (List Row
     guard (!vs.isEmpty)
     return ⟨name, keys, .fin vs⟩
 
-/-- Split a sum too large for one map value cell by constructor. Each argument
-must still have an exact finite domain within the cell cap. -/
-def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) := do
+/-- Constructor arguments of a sum too large for one cell. -/
+def sumFields (env : Env) (cap : Nat) (v : Ty) : Option (List (List Ty)) := do
   let variants ← match v with
     | .opt u => some [[], [u]]
     | .data d => do
@@ -403,10 +402,27 @@ def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) :=
       some (rows.map fun fs => fs.map (·.2))
     | _ => none
   guard (variants.length > 1 && variants.length ≤ cap && (valuesOf env cap v).isNone)
+  return variants
+
+/-- Split a sum too large for one map value cell by constructor. Each argument
+must still have an exact finite domain within the cell cap. -/
+def mapCases (env : Env) (cap : Nat) (v : Ty) : Option (List (List (List V))) := do
+  let variants ← sumFields env cap v
   variants.mapM fun ts => ts.mapM fun t => do
     let vs ← valuesOf env cap t
     guard (!vs.isEmpty)
     return vs
+
+/-- A bag indexed by a sum with integer payloads cannot enumerate its keys.
+Try at most one distinct key per constructor, with a symbolic count. -/
+def bagCases (env : Env) (cap : Nat) (k : Ty) : Option (List (List Dom)) := do
+  let variants ← sumFields env cap k
+  guard (variants.any fun ts => ts.any (· matches .int))
+  variants.mapM fun ts => ts.mapM fun t => do
+    if let .int := t then return .int
+    let vs ← valuesOf env cap t
+    guard (!vs.isEmpty)
+    return .fin vs
 
 /-- One entry per sample key. The two inequalities force exactly one constructor
 to be present for that key, independent of the other keys. -/
@@ -440,8 +456,8 @@ def rowSlot (fields : List RowField) (name : String) : StateT Skeleton (Except S
     | some ks => return .list (← ks.zipIdx.mapM fun (k, i) => do
         return .con 0 [.val k, ← newCell f.dom s!"{field}[{i}]"]))
 
-/-- A term with one cell for each part that can change. Maps keep the sample keys unless an initially
-empty integer map can use key-value rows. Sets use membership bits or up to `cap` rows. Sequences
+/-- A term with one cell for each part that can change. Maps keep the sample keys unless an
+integer map can use key-value rows. Sets use membership bits or up to `cap` rows. Sequences
 hold up to `seq` elements. Bare integer sequences use 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
 partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String)
@@ -486,6 +502,17 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
   | .tuple ts@(_ :: _), .con _ vs => row (ts.zipIdx.map fun (t, i) => (toString i, t)) vs
   | .map k v, .list ps => do
     fix k
+    if let .int := v then
+      if let some variants := bagCases env cap k then
+        let tags := ps.filterMap fun | .con 0 [.con i _, _] => some i | _ => none
+        if ps.length ≤ variants.length && tags.eraseDups.length == ps.length then
+          let rows ← variants.zipIdx.mapM fun (ds, tag) => do
+            let atKey := s!"{name}[{tag}]"
+            let g ← bit s!"{atKey} present"
+            let args ← ds.zipIdx.mapM fun (d, i) => newCell d s!"{atKey}.key.{i}"
+            let count ← newCell .int s!"{atKey}.value"
+            return (g, Sv.con 0 [.con tag args, count])
+          return .pick (rows.map Prod.fst) (rows.map Prod.snd)
     if !ps.isEmpty then
       if let some variants := mapCases env cap v then
         fix v
@@ -1394,9 +1421,10 @@ def often (ms : List Move) : Option Move :=
 
 /-! ## Landing -/
 
-/-- Only variant maps have a fixed key and a constructor in every picked row. -/
+/-- Optional rows in constructor order, for a tagged value or a tagged key. -/
 def taggedEntries : List Sv → Bool
   | .con 0 [.val _, .con ..] :: _ => true
+  | .con 0 [.con .., .cell _] :: _ => true
   | _ => false
 
 /-- The first thing that keeps a term from fitting the pattern, or the terms for its cells. -/
@@ -1439,7 +1467,7 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
       | none => undecided c [s]
       | some ss =>
         -- Try the constructor rows in order. Only a matching row consumes an
-        -- entry. The cube checks that each key was consumed exactly once.
+        -- entry. All entries must be consumed. Only fixed keys require a row.
         let init : Sx (Array (Option Sv) × List Sv) := .ok (σ, ss)
         let r := (gs.zip xs).foldl (init := init) fun r (g, x) => r.bind fun (σ, rest) =>
           let skip := Sx.ok (put σ g (bool false), rest)

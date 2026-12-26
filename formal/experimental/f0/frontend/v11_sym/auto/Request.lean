@@ -55,6 +55,11 @@ partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : St
   | .tuple ts@(_ :: _) => for (t, i) in ts.zipIdx do shape env most t (path ++ [i])
   | .map k v =>
     if let .range .. := k then modify fun s => { s with keyed := true }
+    if let .int := v then
+      if let some variants := bagCases env most k then
+        modify fun s => { s with listed := max s.listed variants.length }
+        for d in variants.flatten do
+          if let .fin vs := d then listed (some vs)
     if let some variants := mapCases env most v then
       modify fun s => { s with listed := max s.listed variants.length }
       for vs in variants.flatten do listed (some vs)
