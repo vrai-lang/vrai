@@ -87,9 +87,10 @@ in `p`, or a deadline,
 ```
 
 `asks` is `"past"`, `{"within": k}` with the bound of the source, or null for a property that this reader does not judge, and
-`standing` is the older reader's word on it. `lasso` is as above. **Every such result is finite.** The proof lists all states of
-the model, with every history that reaches each, so `engine` is always `finite`: it is no general proof, and it says nothing of the
-same source with other constants. [check.py](check.py) and the binary refuse a result with `past` and any other engine.
+`standing` is the older reader's word on it. `lasso` is as above. Finite replay checks the histories that reach each state.
+Above the state replay cap, [experimental history induction](#symbolic-proofs) can instead prove **all** the past
+properties of a model together. Deadlines, mixed claims and refutations still require `finite`. Either proof is about
+the requested source with its actual constants.
 [`v11_past`](../v11_past/README.md) has the meaning and the checker. The engine refuses them under a fairness or a constraint.
 A model with a symmetry, handlers, generic functions or imports leaves them open.
 
@@ -240,7 +241,7 @@ The engine evaluates the same list in the same order. If it says anything else, 
 | `v1.1` | [`StepStatementV11.Claim`](../statement_v11/README.md) | The same for a claim that covers step properties. It names them |
 | `v1.1` | [`RefineStatementV11.Claim`](../v11/TASKS_REFINE.md) | Every replay of a model with `refines`. It names each request with its standing |
 | `v1.1` | [`TemporalStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property. It names each entry with its standing |
-| `v1.1` | [`PastStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property of the past or a deadline. Always finite. It names each with what it asks |
+| `v1.1` | [`PastStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property of the past or a deadline. It names each with what it asks |
 | `v1.1` | [`BranchStatementV11.Claim`](../statement_v11/README.md) | The same for one of branching time, with those of the past and the older ones beside it |
 | `v1.1` | [`ProbStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a property about chances, for all positive weights. Always finite, and no other kind is beside it |
 | `v1.1` | [`ConfinedStatementV11.Claim`](../statement_v11/README.md) | A claim that decides a temporal property of a model with constraints. Always finite. It names each with what its parts are about |
@@ -314,7 +315,7 @@ was refuted before, although the ordinary check always refused that file.
 
 The trusted checkout supplies Python 3, elan's selected Lean toolchain,
 templates and Rust parsing. The theorem starts at the decoded source graph.
-The first invocation builds 151 shared modules, up to four at a time, under
+The first invocation builds the shared modules, up to four at a time, under
 `~/.cache/spock-source/<checkout hash>`. Later runs compare the compiler,
 source and entire library inventory against the local unsigned manifest.
 Remove the affected checkout cache to rebuild after drift. This detects
@@ -473,7 +474,7 @@ answer is one word, `holds`, `fails`, `unclosed` or `unknown`, and a lasso if th
   no proof, or it is past a limit, the job runs again without the properties. The result is then the older claim, which omits
   them all. A property is never called unverified or true because of that.
 
-The past and deadlines go the same way, first. The engine's word is about each such property alone, and it sends no lasso: `Select`
+On the finite route the past and deadlines go the same way, first. The engine's word is about each such property alone, and it sends no lasso: `Select`
 searches the states that the engine lists, at most 512 with at most 4,096 histories, for every model alike. If a property of the older
 kind fails, or a fair refinement is decided, the claim is the older one and leaves these open. A failure of one leaves the others open.
 
@@ -488,14 +489,28 @@ searches with at most 512 states, and the same limit on arcs. Without a claim ab
 
 ## Symbolic proofs
 
-Every model is routed the same way, by [check.py](check.py):
+[check.py](check.py) applies the same rules to every source.
 
 1. A violation that the engine's bounded search found is replayed. Nothing else is tried.
 2. Else the [automatic proposer](../v11_sym/auto/) looks for an inductive invariant over symbolic states
    ([induction.py](induction.py), a process of its own). A proposal is proved and audited as any certificate is.
 3. Unless that proof is `verified-full`, the finite route runs as well, exactly as it would without a proposer. For a
    model with more states than a replay may hold, that route is one proof by induction from the `constraints`,
-   `invariants` and `inductive` that the source declares. It runs only if the proposer proves nothing.
+   `invariants` and `inductive` that the source declares. It runs only if the proposer proves nothing,
+   except for the history case below.
+
+**Experimental history induction.** When Spock reports more states than a replay may hold and independently
+confirms safety and every past property, the driver can try a full proof without a state list. It requires only
+past properties, no constraints, step obligations, refinement requests, hints or omitted settings. It skips
+the ordinary proposer without projection consent, since that proposal would leave the properties out.
+With consent a projected proof can still stand if the history proof fails.
+
+The writer takes only the requested source graph. Lean rechecks safety and each history invariant at starts,
+on stutters and on raw transitions. The receipt identifies `PastStatementV11.Claim` and proposed invariants.
+Spock's bounded search still explores concrete states. Only the Lean proof dispenses with the state list.
+`just exercise-some` group `history_induction` checks the driver. The [proof form audit](../v11_sym/SymGeneral.lean)
+does not classify these certificates and the corpus comparison still requires finite evidence for past properties
+([#837](https://github.com/vrai-lang/vrai/issues/837)).
 
 The result is the proof by induction only if it says more than the finite one: `verified-full` before
 `verified-full-constrained` before `verified-projected`, and of two with the same word the one that omits strictly less.

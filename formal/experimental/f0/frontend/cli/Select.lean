@@ -381,9 +381,9 @@ def explore (s : Subject) (limit : Nat) : Found :=
     about, and `scope` lists them as omitted if there are none. `asked` has every request of `refines` if it is
     about those, and else `scope` leaves all of them open. -/
 def symbolic (scope : Report.Scope) (steps : Option F0.V11.Listing) (asked : Option (List Obligation))
-    (model : String) (ranking : Option Report.Ranks := none) : IO Unit := do
+    (model : String) (ranking : Option Report.Ranks := none) (past : Option Report.Past := none) : IO Unit := do
   finish { receipt := ⟨"",""⟩, model, semantics := "v1.1", strategy := "symbolic", scope, handlers := none,
-           generics := none, steps, refinements := Report.refinements asked none, ranking, failure := none, states := 0 } 0
+           generics := none, steps, refinements := Report.refinements asked none, ranking, past, failure := none, states := 0 } 0
     [("route",toJson (Report.route .symbolic scope steps.isSome false 0).name),
      -- Where the writers find what the claim is about, by its place in the model.
      ("edges",toJson (steps.map (·.position))), ("requests",toJson ((asked.bind (·.head?)).map (·.request.at_.position))),
@@ -959,6 +959,8 @@ def propose : IO Unit := do
       if (← IO.FS.readFile "consent") == "yes" || (Report.scopeO plan).omitted.isEmpty then
         settle (Report.scopeO plan)
         if ← reduced model plan o limit then return
+  if let some r ← Report.history found then
+    return ← symbolic (Report.scopeP plan filters [] r) listing (some []) model (past := some (← Report.past r none))
   -- Loading can take long. Any claim below omits at least this much, so consent is asked for first.
   let broad := broad.filter fun _ => some' (((said found).map (·.answers)).getD [] ++ saidFairly found)
   match broad, F0.V11.placed g model .finite with
