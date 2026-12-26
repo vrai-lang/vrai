@@ -40,7 +40,7 @@ where
     match st.1[i]? with
     | none => ⟨st.1, arcs.reverse⟩
     | some (v, bs) =>
-      let onward := (c.base.onward v).filter fun w => stutters || !w.same v
+      let onward := (c.base.movesWithStutter v).filter fun w => stutters || !w.same v
       let next := onward.flatMap fun w =>
         ((vectors ps.length).filter fun cs => carries (j.reads · (.list [v, w])) ps bs cs).map (w, ·)
       let st := next.foldl add st
@@ -57,7 +57,7 @@ def judgePart (c : TwoContext) (ways : Except (V × Option Proof) (Map Way)) (st
   if operatorLimit < ps.length then .failed s!"{ps.length} temporal operators in one conjunct" else
   let conds := c.conds ps
   let starts := c.base.starts.flatMap fun v => ((vectors ps.length).filter fun bs =>
-    (c.base.onward v).any fun w => !f.plain.value (j.reads · (.list [v, w])) ps bs).map (v, ·)
+    (c.base.movesWithStutter v).any fun w => !f.plain.value (j.reads · (.list [v, w])) ps bs).map (v, ·)
   let n := unfoldTwo c j ps stutters starts
   let (fair, order, p) := solve conds (List.range n.nodes.size) n.arcs
   let begins := (List.range n.nodes.size).filter fun i => match n.nodes[i]? with

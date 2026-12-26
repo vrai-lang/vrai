@@ -16,7 +16,8 @@ rule and with no list of models, and has the kernel check each lasso and proof t
 sweep.tsv. With `family-sweep` it runs the same checks under the expanded fairness of V11Behavior.
 Both are reports, with a row for each open question or checked result.
 
-Nothing here is a claim of the CLI, which does not know this directory.
+This sweep emits no receipt. The experimental command shares only the proof
+builder and the general Lean modules, never the sweep fixtures.
 """
 import csv
 import hashlib
@@ -29,6 +30,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+
+from parts import parts
 
 HERE = Path(__file__).resolve().parent
 FRONTEND = HERE.parent
@@ -272,35 +275,11 @@ set_option maxRecDepth 65536
 
 
 def family_proof(source: str, at: str, proof: str, count: int) -> str:
-    """Bound the memory of one reduction by checking one conjunct at a time in the same module.
-    The count controls where to split. The kernel checks the remaining suffix too.
-    """
-    lines = [
-        f"def place : Occurrence := {at}",
-        "theorem found : (c.at_ place).isSome = true := kernel_rfl%",
-        "def question : JudgedTwo := (c.at_ place).get found",
-        f"def ps : List Proof := {proof}",
-        "theorem answers : all.every (c.answered question) = true := kernel_rfl%",
-        "theorem closed : closes c.temporal all (waysFirst ps) = true := kernel_rfl%",
-    ]
-    for i in range(count):
-        lines.append(f"theorem part{i} : c.parts question ((question.form.conjuncts.drop {i}).take 1) "
-                     f"((ps.drop {i}).take 1) = true := kernel_rfl%")
-    lines.append(f"theorem remainder : c.parts question (question.form.conjuncts.drop {count}) "
-                 f"(ps.drop {count}) = true := kernel_rfl%")
-    # Give the lists and offsets explicitly. Inferring them can force the elaborator
-    # to normalize the entire concrete certificate before the kernel sees the proof.
-    step = "@TwoContext.parts_step c question question.form.conjuncts ps"
-    assembled = "".join(f"{step} {i} part{i} (" for i in range(count)) + "remainder" + ")" * count
-    lines += [
-        "theorem parts : c.parts question question.form.conjuncts ps = true :=",
-        f"  @TwoContext.parts_zero c question question.form.conjuncts ps ({assembled})",
-        "theorem checked : provesTwo c place all ps = true :=",
-        "  @provesTwo_of_parts c place all ps question kernel_rfl% answers closed parts",
-        f"theorem result : FamilyTwoHolds {source} place :=",
-        "  ⟨c, bound, provesTwo_sound (reached_mem starts body) checked⟩",
-    ]
-    return "\n".join(lines) + "\n"
+    setup, checks, conclusion = parts(at, proof, count)
+    return setup + "".join(checks) + conclusion + (
+        f"theorem result : FamilyTwoHolds {source} place :=\n"
+        "  ⟨c, bound, provesTwo_sound (reached_mem starts body) checked⟩\n"
+    )
 
 
 def swept(lane: Lane, top: Path, entry: str, model: str) -> list[list[str]]:

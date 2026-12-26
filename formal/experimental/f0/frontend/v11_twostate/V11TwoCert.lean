@@ -39,17 +39,17 @@ theorem JudgedTwo.reads_iff {j : JudgedTwo} {i h} : j.reads i h = true ↔ j.tru
     exact no true
 
 /-- The states that may come after `v` in a behavior, `v` itself first. -/
-def Program.onward (p : Program) (v : V) : List V := v :: legal.steps p v
+def Program.movesWithStutter (p : Program) (v : V) : List V := v :: legal.steps p v
 
-theorem Program.onward_iff {p : Program} {v w} : w ∈ p.onward v ↔ p.Moves v w := by
-  simp only [Program.onward, List.mem_cons, mem_steps_iff, Program.Moves]
+theorem Program.movesWithStutter_iff {p : Program} {v w} : w ∈ p.movesWithStutter v ↔ p.Moves v w := by
+  simp only [Program.movesWithStutter, List.mem_cons, mem_steps_iff, Program.Moves]
 
 def TwoContext.answered (c : TwoContext) (j : JudgedTwo) (v : V) : Bool :=
-  ((c.base.onward v).all fun w => j.form.atoms.all fun i => isOk (j.truth i (.list [v, w]))) &&
+  ((c.base.movesWithStutter v).all fun w => j.form.atoms.all fun i => isOk (j.truth i (.list [v, w]))) &&
     c.fairness.clauses.all fun k => isOk (c.fairness.changes k v)
 
 theorem TwoContext.answered_iff {c : TwoContext} {j v} : c.answered j v = true ↔ c.Answers j v := by
-  simp only [TwoContext.answered, Bool.and_eq_true, List.all_eq_true, isOk_iff, Program.onward_iff]
+  simp only [TwoContext.answered, Bool.and_eq_true, List.all_eq_true, isOk_iff, Program.movesWithStutter_iff]
   exact ⟨fun h => ⟨h.1, h.2⟩, fun h => ⟨h.1, h.2⟩⟩
 
 /-! ## A lasso that breaks a property -/
@@ -114,12 +114,12 @@ def TwoContext.arcsTo (c : TwoContext) (j : JudgedTwo) (ps : List Plain) (ns : N
 
 def TwoContext.arcs (c : TwoContext) (j : JudgedTwo) (f : Form Nat) (ns : Nodes) : Option (List Arc) :=
   joined (ns.toList.flatMap fun (v, rows) => rows.flatMap fun (bs, i) =>
-    (c.base.onward v).map (c.arcsTo j f.plain.bodies ns v bs i))
+    (c.base.movesWithStutter v).map (c.arcsTo j f.plain.bodies ns v bs i))
 
 /-- Each start is there with every guess by which `f` may fail, whatever comes next. -/
 def TwoContext.begins (c : TwoContext) (j : JudgedTwo) (f : Form Nat) (ns : Nodes) : Bool :=
   let ps := f.plain.bodies
-  c.base.starts.all fun v => (c.base.onward v).all fun w => (vectors ps.length).all fun bs =>
+  c.base.starts.all fun v => (c.base.movesWithStutter v).all fun w => (vectors ps.length).all fun bs =>
     f.plain.value (j.reads · (.list [v, w])) ps bs || (ns.number v bs).isSome
 
 /-- **No fair run that breaks `f` goes through its product.** `f` speaks of the predicates of `j`. -/
@@ -139,7 +139,7 @@ theorem TwoContext.sat_all {c : TwoContext} {j f ns es p} (first : c.begins j f 
         ⟨i, k, c.marks j ps (σ n) (truths P τ ps n) (σ (n + 1))⟩ ∈ es := by
     intro n i here
     obtain ⟨rows, found, row⟩ := Option.bind_eq_some_iff.mp here
-    have next : σ (n + 1) ∈ c.base.onward (σ n) := Program.onward_iff.mpr (behaves.2 n)
+    have next : σ (n + 1) ∈ c.base.movesWithStutter (σ n) := Program.movesWithStutter_iff.mpr (behaves.2 n)
     obtain ⟨ys, one, sub⟩ := joined_mem arcs (List.mem_flatMap.mpr ⟨_, Map.mem_of_find found,
       List.mem_flatMap.mpr ⟨_, numberOf_mem row, List.mem_map.mpr ⟨_, next, rfl⟩⟩⟩)
     have right : truths P τ ps (n + 1) ∈ (vectors ps.length).filter fun cs =>
@@ -159,7 +159,7 @@ theorem TwoContext.sat_all {c : TwoContext} {j f ns es p} (first : c.begins j f 
   have fails : ¬ f.plain.Sat P τ 0 := fun s => no (Form.plain_sat.mp s)
   have start : (ns.number (σ 0) (truths P τ ps 0)).isSome = true := by
     have one := List.all_eq_true.mp (List.all_eq_true.mp first _ behaves.1) _
-      (Program.onward_iff.mpr (behaves.2 0))
+      (Program.movesWithStutter_iff.mpr (behaves.2 0))
     have all := List.all_eq_true.mp one (truths P τ ps 0) (by
       have := @mem_vectors (truths P τ ps 0)
       rwa [show (truths P τ ps 0).length = ps.length by simp [truths]] at this)

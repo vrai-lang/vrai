@@ -539,6 +539,34 @@ The properties of a model with constraints go the same way, before anything else
 the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it
 searches with at most 512 states, and the same limit on arcs. Without a claim about them the job goes on as before.
 
+### Experimental review of omitted properties
+
+`just review-omitted BINARY SOURCE MODEL OUTPUT` runs the experimental check
+with projection consent. Use absolute paths and a fresh output file name.
+The recipe sets `SPOCK_SOURCE_TWO_REVIEW` to that path. When the result is
+projected and omits properties, the command tries the [two-state reader](../v11_twostate/README.md)
+on the same original graph. No hints are accepted for this review.
+It tries ordinary finite binders and predicates of a step, or, when the source
+specifies families of fair actions, checks every conjunct under all the actions.
+It cannot combine this with an import or handler rewrite, a state constraint,
+or a symmetry reduction.
+
+The separate file identifies the request, model and checked property positions
+(`setting.index`, both zero based). `readTwo` checks the unsigned
+`TwoStatementV11.Claim`. A positive result includes the state, step and
+refinement checks and leaves the older temporal questions open. `readFamilyTwo`
+establishes individual property results only. A failure of a property needs a
+checked fair lasso. `unreviewed` lists the remaining declarations when a reader
+matches, including any already answered by the original receipt. An empty
+`checked` object gives no answer. Replay checks each conjunct in a separate
+module and rejoins them with the remaining suffix. The command's normal limits
+still apply. A timeout identifies the phase and gives no property verdict.
+
+This file is for review only. Neither statement is registered for a receipt.
+The command keeps the original omissions and counts. The Rust engine compares
+only the original receipt. `just two-review` exercises the binary and
+`just two-evidence` checks rejection of altered evidence.
+
 ## Symbolic proofs
 
 [check.py](check.py) applies the same rules to every source.
