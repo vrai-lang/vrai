@@ -414,6 +414,9 @@ def taggedMap (variants : List (List (List V))) (ps : List V) (name : String) :
       gs := gs.push (Bit.cell j)
       let fields ← args.zipIdx.mapM fun (vs, k) => newCell (.fin vs) s!"{atKey}.{k}"
       xs := xs.push (Sv.con 0 [.val key, .con tag fields])
+    -- Substitution collects terms in ascending cell order. Keep that order
+    -- here so the identity assignment can discharge both facts directly.
+    tags := tags.reverse
     let lower : Atom := ⟨1, tags.map fun j => (-1, j)⟩
     let upper : Atom := ⟨-1, tags.map fun j => (1, j)⟩
     modify fun s => { s with facts := (s.facts.push lower).push upper }
@@ -525,6 +528,24 @@ partial def lift (k cut : Nat) : Core → Option Core
 def yes : Core := .lit (.bool true)
 def no : Core := .lit (.bool false)
 
+/-- When preparing predicates, follow the skeleton's prefix facts. If i is
+false and -i + j ≤ 0, a Boolean j must also be false. The facts for a
+collection are in slot order, so one pass rules out every later slot.
+Without a linking fact the other bits stay independent. -/
+def probeCases (c : Cube) (i : Nat) : Option (List Cube) := do
+  let ds ← c.casesOf i
+  return ds.map fun (v, d) =>
+    if !(v matches .bool false) then d else
+    let (_, d) := c.facts.foldl (init := (i, d)) fun (last, d) fact =>
+      match fact.ts with
+      | [(a, j), (b, k)] =>
+        if j != last || fact.k != 0 || a != -1 || b != 1 then (last, d) else
+        match nth d.doms k with
+        | some (.fin [.bool false, .bool true]) => (k, d.fix k (.bool false))
+        | _ => (last, d)
+      | _ => (last, d)
+    d
+
 /-- Can this evaluation fault, or is that not known after `left` cases? The second part is what is left. -/
 partial def faulty (ev : Cube → Sr) (left : Nat) (c : Cube) : Bool × Nat :=
   if left == 0 then (true, 0) else
@@ -532,8 +553,8 @@ partial def faulty (ev : Cube → Sr) (left : Nat) (c : Cube) : Bool × Nat :=
     if bad then (bad, n) else faulty ev n c
   match (ev c).bind (Sv.truth c) with
   | .ok _ => (false, left - 1)
-  | .need (.split i) | .need (.mark i _) => match c.casesOf i with
-    | some ds => both (ds.map (·.2))
+  | .need (.split i) | .need (.mark i _) => match probeCases c i with
+    | some ds => both ds
     | none => (true, 0)
   | .need (.ask a) => both [c.know a, c.know a.neg]
   | _ => (true, 0)
@@ -1325,7 +1346,12 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
     let put := fun (σ : Array (Option Sv)) (g : Bit) (s : Sv) => match g with
       | .cell i => σ.set! i (some s)
       | .lit _ | .any _ => σ
-    if xs.all fun | .val _ => true | _ => false then match s.setOf c with
+    if sameSlots c (c.same sameDepth) pat s then
+      -- Keep the selectors and the payload cells together. Reading the
+      -- concrete list here would split every unchanged collection on length.
+      let σ := gs.foldl (fun σ g => put σ g g.sv) σ
+      xs.foldl (init := .ok σ) fun r x => r.bind fun σ => fitting c x x σ
+    else if xs.all fun | .val _ => true | _ => false then match s.setOf c with
       | some (hs, ws) =>
         -- A key outside a proposed universe must be absent, even if all
         -- the keys that do have bits could be fitted successfully.
@@ -2342,8 +2368,8 @@ partial def lacking (ev : Cube → Sx Bool) (whole : Cube) (left : Nat) (c : Cub
     | _ => 0
   match ev c with
   | .need (.mark i vs) => if size c i == size whole i then (some (i, vs), left) else
-      each (((c.casesOf i).getD []).map (·.2))
-  | .need (.split i) => each (((c.casesOf i).getD []).map (·.2))
+      each ((probeCases c i).getD [])
+  | .need (.split i) => each ((probeCases c i).getD [])
   | .need (.ask a) => each [c.know a, c.know a.neg]
   | _ => (none, left - 1)
 
