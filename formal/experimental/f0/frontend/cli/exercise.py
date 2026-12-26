@@ -2987,7 +2987,7 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         self.rejected("a claim about the steps under a packet that omits them", "Audit failed", inspect)
         assert "type mismatch" in (job / "Audit.log").read_text().lower(), (job / "Audit.log").read_text()
         at = verify.index("theorem verified")
-        narrow = verify[:at] + check.claimed(dict(steps=False, maps=False, temporal=False, past=False, fair=False, behavior=False, composed=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
+        narrow = verify[:at] + check.claimed(dict(steps=False, maps=False, temporal=False, past=False, confined=False, fair=False, behavior=False, composed=False), ".safe", "Sym.safe hint around same_scope starts steps") + "end Job\n"
         (job / "Verify.lean").write_text(narrow)
         inputs["Verify.lean"] = narrow.encode()
         check.compile_module(self.lean, self.lib, job, "Verify")
