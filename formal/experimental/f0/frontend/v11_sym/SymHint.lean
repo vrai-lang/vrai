@@ -81,6 +81,7 @@ partial def encCert {δ} [Enc δ] : Cert δ → Json
   | .done d => at_ 7 [enc d]
   | .hole i => at_ 8 [enc i]
   | .cover kids => at_ 9 [.arr (kids.map encCert).toArray]
+  | .range k => at_ 10 [encCert k]
 instance {δ} [Enc δ] : Enc (Cert δ) := ⟨encCert⟩
 
 instance : Enc Why := ⟨fun
@@ -95,7 +96,7 @@ instance : Enc Land := ⟨fun
   | .rest ls cs bs ps => at_ 4 [enc ls, enc cs, enc bs, enc ps]⟩
 instance : Enc Pick := ⟨fun
   | .at i => at_ 0 [enc i] | .map is => at_ 1 [enc is] | .member i => at_ 2 [enc i]
-  | .term s => at_ 3 [enc s] | .terms ss => at_ 4 [enc ss]⟩
+  | .term s => at_ 3 [enc s] | .terms ss => at_ 4 [enc ss] | .within s => at_ 5 [enc s]⟩
 instance : Enc Live := ⟨fun | .pick ps => at_ 0 [enc ps] | .terminal w => at_ 1 [enc w]⟩
 instance : Enc Own := ⟨fun | .range t => at_ 0 [enc t] | .live t => at_ 1 [enc t] | .inv w => at_ 2 [enc w]⟩
 instance : Enc StepCert := ⟨fun t =>
@@ -465,8 +466,8 @@ def rowSlot (fields : List RowField) (g : Nat) (name : String) : StateT Skeleton
     | some ks => return .list (← ks.zipIdx.mapM fun (k, i) => do
         return .con 0 [.val k, ← slotCell f.dom g s!"{field}[{i}]"]))
 
-/-- A term with one cell for each part that can change. Maps keep the sample keys unless an initially
-empty integer map can use key-value rows. Sets use membership bits or up to `cap` rows. Sequences
+/-- A term with one cell for each part that can change. Maps with changing keys can use an optional
+row per key. A sequence of prefixes can use one finite cell. Sets use membership bits or up to `cap` rows. Sequences
 hold up to `seq` elements. Bare integer sequences use 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
 partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String)
@@ -511,6 +512,14 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
   | .tuple ts@(_ :: _), .con _ vs => row (ts.zipIdx.map fun (t, i) => (toString i, t)) vs
   | .map k v, .list ps => do
     fix k
+    let entry := fun (p : V) (i : Nat) => do
+      let .con _ [key, w] := p | throw "map entry"
+      let x ← skeleton env cap span seq ints v w s!"{name}[{i}]" (path ++ [0])
+      pure (Sv.con 0 [.val key, x])
+    if let some entries := candidate then
+      let keys := F0.V11.toSet entries
+      let gs ← keys.mapM fun p => bit s!"{p.toJson.compress} present in {name}"
+      return .pick gs (← keys.zipIdx.mapM fun (p, i) => entry p i)
     if !ps.isEmpty then
       if let some variants := mapCases env cap v then
         fix v
@@ -523,9 +532,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
         if let some ks := valuesOf env cap k then
           let fields := [RowField.mk "key" none (.fin ks), RowField.mk "value" none .int]
           return ← slots ks.length (rowSlot fields)
-    pure (.list (← ps.zipIdx.mapM fun (p, i) => match p with
-      | .con _ [k, w] => do pure (.con 0 [.val k, ← skeleton env cap span seq ints v w s!"{name}[{i}]" path])
-      | _ => throw "map entry"))
+    pure (.list (← ps.zipIdx.mapM fun (p, i) => entry p i))
   | .int, _ => newCell .int name
   | .nat, _ => newCell .int name fun i => [⟨0, [(-1, i)]⟩]
   | .range a b, _ => do
@@ -548,6 +555,10 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     | some _, _ => flat ()
   | .seq e, _ => do
     fix e
+    -- A single word describes all its prefixes. This does not allocate any slots.
+    if let some (_, [.list word]) := observed.find? (·.1 == path ++ [0]) then
+      if seq < word.length && word.length + 1 ≤ cap then
+        return ← newCell (.fin ((List.range (word.length + 1)).map fun n => .list (word.take n))) name
     if seq > 0 then
       if let some (a, b) := wideRange cap e then return ← slots seq (slotCell (.range a b))
     let some_ := match e with
@@ -1427,9 +1438,9 @@ def often (ms : List Move) : Option Move :=
 
 /-! ## Landing -/
 
-/-- Only variant maps have a fixed key and a constructor in every picked row. -/
-def taggedEntries : List Sv → Bool
-  | .con 0 [.val _, .con ..] :: _ => true
+/-- Optional map rows and constructor alternatives both have fixed keys. -/
+def keyedEntries : List Sv → Bool
+  | .con 0 [.val _, _] :: _ => true
   | _ => false
 
 /-- The first thing that keeps a term from fitting the pattern, or the terms for its cells. -/
@@ -1468,11 +1479,11 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
         | some (h, _) => Bit.ask c h
         | none => .ok ((gs.zip keys).foldl (init := σ) fun σ (g, u) => put σ g (bitOf u hs ws).sv)
       | none => undecided c [s]
-    else if taggedEntries xs then match s.elems c with
+    else if keyedEntries xs then match s.elems c with
       | none => undecided c [s]
       | some ss =>
-        -- Try the constructor rows in order. Only a matching row consumes an
-        -- entry. The cube checks that each key was consumed exactly once.
+        -- Only a matching row consumes an entry. Every entry must fit, and the
+        -- cube checks the constructor counts where the pattern requires them.
         let init : Sx (Array (Option Sv) × List Sv) := .ok (σ, ss)
         let r := (gs.zip xs).foldl (init := init) fun r (g, x) => r.bind fun (σ, rest) =>
           let skip := Sx.ok (put σ g (bool false), rest)
@@ -1740,7 +1751,7 @@ partial def _root_.F0.V11.Sym.Case.splits {α} (i : Nat) : Case α → Bool
 partial def _root_.F0.V11.Sym.Cert.splits {α} (i : Nat) : Cert (Case α) → Bool
   | .move m kids => (match m with | .split c => c == i && kids.length > 1 | _ => false) || kids.any (Cert.splits i)
   | .arms kids | .any kids | .cover kids => kids.any (Cert.splits i)
-  | .fresh k | .maps k | .guard _ k => Cert.splits i k
+  | .fresh k | .maps k | .range k | .guard _ k => Cert.splits i k
   | .off | .hole _ => false
   | .done d => d.splits i
 
@@ -1929,7 +1940,17 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
     | some (ks, vs) =>
       let y := x.add (ks.map fun _ => .fin vs)
       .maps <$> acting y s k (.list (entries x.cube.doms.length ks) :: env) a
-    | none => on (sElements x.cube (ev d)) "domain" fun ss => match knowns x.cube ss with
+    | none =>
+    let elements := sElements x.cube (ev d)
+    -- A range that nothing lists: neither the ends nor a case of them says how many integers it has.
+    if let .need w := elements then
+      if let (none, some (u, v)) := (moveOf w, rangeOf (T .model) x.cube k env d) then
+        let y := x.between u v
+        let kid ← match ← dead y with
+          | some d => pure (.move d [])
+          | none => acting y s k (.cell x.cube.doms.length :: env) a
+        return .range kid
+    on elements "domain" fun ss => match knowns x.cube ss with
       | some vs => do
         let cell := x.cube.doms.length
         let whole := .fresh <$> acting (x.add [.fin vs]) s k (.cell cell :: env) a
@@ -2016,7 +2037,15 @@ partial def path (p : Prog) (c : Cube) (wants : IO.Ref (List Want)) (left : IO.R
             let some v := pickMap p c k env d is | continue
             if let some ps ← go s k (.val v :: env) a then return some (.map is :: ps)
           return none
-    on (sElements c (ev d)) fun ss => do
+    let elements := sElements c (ev d)
+    if let .need w := elements then
+      if let (none, some (u, v)) := (moveOf w, rangeOf p c k env d) then
+        for t in [u.term, v.term] ++ near do
+          if inRangeOf p c k env d t then
+            if let some ps ← go s k (t :: env) a then return some (.within t :: ps)
+        -- It has none if this holds and no pick ends well, or if it is empty.
+        return ← on (c.le u v) fun _ => pure none
+    on elements fun ss => do
       for (e, i) in ss.zipIdx do
         if let some ps ← go s k (e :: env) a then return some (.at i :: ps)
       if let some vs := knowns c ss then
@@ -2138,7 +2167,7 @@ def Own.weight : Own → Nat
 
 /-- Presence bits for a prefix of slots, as opposed to individual membership bits. -/
 partial def lengthCells : Sv → List Nat
-  | .pick gs xs => if taggedEntries xs || xs.all (· matches .val _) then []
+  | .pick gs xs => if keyedEntries xs || xs.all (· matches .val _) then []
     else gs.filterMap fun | .cell i => some i | _ => none
   | .con _ xs | .list xs => xs.flatMap lengthCells
   | _ => []
@@ -2446,7 +2475,7 @@ variable {α : Type} (leaf : α → Nat)
 
 partial def Cert.weight : Cert (Case α) → Nat
   | .move _ kids | .arms kids | .any kids | .cover kids => 3 + (kids.map Cert.weight).sum
-  | .fresh k | .maps k => 3 + Cert.weight k
+  | .fresh k | .maps k | .range k => 3 + Cert.weight k
   | .guard t k => 3 + Total.weight t + Cert.weight k
   | .off => 1
   | .done d => Case.weight leaf d
@@ -2466,13 +2495,14 @@ partial def cut (most : Nat) (t : Cert (Case α)) : StateM (Array (Cert (Case α
     | .cover kids => .cover <$> kids.mapM (cut most)
     | .fresh k => .fresh <$> cut most k
     | .maps k => .maps <$> cut most k
+    | .range k => .range <$> cut most k
     | .guard t k => .guard t <$> cut most k
     | _ => behind
 
 partial def Cert.asks (leaf : α → List Move) : Cert (Case α) → List Move
   | .move m kids => (if kids.length > 1 then [m] else []) ++ kids.flatMap (Cert.asks leaf)
   | .arms kids | .any kids | .cover kids => kids.flatMap (Cert.asks leaf)
-  | .fresh k | .maps k => Cert.asks leaf k
+  | .fresh k | .maps k | .range k => Cert.asks leaf k
   | .guard t k => Total.asks t ++ Cert.asks leaf k
   | .off | .hole _ => []
   | .done d => Case.asks leaf d

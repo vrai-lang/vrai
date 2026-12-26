@@ -129,3 +129,22 @@ hosted-assemble build out lean dump writer name prepared *shares:
 # Compare the artifacts of a run, one directory each under `found`, with results.tsv.
 hosted-summary found out:
     python3 -B hosted.py summary "{{found}}" "{{out}}"
+
+# Experimental checked map terms, guarded returns, and complete source replay.
+symbolic-keys build lean dump:
+    #!/usr/bin/env bash
+    set -eu
+    temp=$(mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    export LEAN_PATH="$temp:{{build}}/lib"
+    for source in ../v11/V11Orbit ../v11/V11OrbitLaws ../v11/V11OrbitEval ../v11/V11OrbitOps controls/SymKeys controls/KeyReplay; do
+        (cd "${source%/*}" && "{{lean}}" -j1 -DwarningAsError=true -o "$temp/${source##*/}.olean" "${source##*/}.lean")
+    done
+    "{{lean}}" -j1 -DwarningAsError=true controls/KeyControls.lean
+    cd ../../../../..
+    for test in SourceKeys KeyReplayControls; do
+        "{{lean}}" -j1 -DwarningAsError=true -s65536 --run "formal/experimental/f0/frontend/v11_sym/controls/$test.lean" "{{dump}}"
+    done
+    "{{dump}}" spock/specs/increment_abstract.spock > "$temp/graph.json"
+    proof="$PWD/formal/experimental/f0/frontend/v11_sym/controls/KeySourceProof.lean"
+    (cd "$temp" && "{{lean}}" -j1 -DwarningAsError=true "$proof")

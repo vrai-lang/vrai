@@ -32,10 +32,12 @@ def SafeI g m route scope := ∃ n, flatten g m = .ok n ∧ SafeQ n.graph m rout
 ```
 
 - **Names.** The entry keeps its names. `x` of module `a::b` is one identifier, `a::b::x`, which no source can write.
-  A name is resolved in the scope of its own file by `Link.scopes`, with the locals around it. What does not resolve is
-  refused, and so is a bare constructor that two units declare. The engine picks one by its type.
+  A name is resolved in the scope of its own file by `Link.scopes`, with the locals around it. Without an expected
+  type, a bare constructor must be visible and unique across units.
 - **Constants.** `const N = e` in a `use` is resolved where the `use` stands. Every constant with a value becomes an
-  entry behind those of the model, so the entries that a model writes keep their places.
+  entry behind those of the model, so the entries that a model writes keep their places. For a model binding
+  `const N = C;`, a visible constant wins. If `C` is unbound, `modelValue` follows the declared type of `N` through
+  aliases and looks for `C` among that type's constructors. This leaves the scope of other expressions unchanged.
 - **Inheritance** as in `merge_models`, but each `type I = H;` is an entry of its own. `type Net = Fifo;` replaces the
   inherited binding of `Net` and no other, also if another unit has a `Net`.
 - **A handler for two effects** has one copy for each, `H as I`, with the `impl` of that effect alone. So an instance
@@ -109,7 +111,7 @@ refutable `let` is refused under every one, and a ghost field still needs `exper
 
 ## Controls
 
-21 models of 7 sources, each compared with both engines, and 49 changes of a source, each with a proof of what it has
+21 models of 7 sources, each compared with both engines, and 53 changes of a source, each with a proof of what it has
 then. 6 variants of the ring for `Owes` and `Follows`, and 4 of the predicate.
 
 ## For the integrator

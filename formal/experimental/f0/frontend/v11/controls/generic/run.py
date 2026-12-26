@@ -195,6 +195,7 @@ SIZE = "fn size<T>() -> Int { 1 }\n"
 SIZE2 = "fn size2<A, B>() -> Int { 1 }\n"
 ID = "fn id<T>(x: T) -> T { x }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
+WRAP = "fn wrap<T>(x: T, f: fn(T) -> Int) -> Int { [x].map(fn(y: T) -> Int { 3 + f(y) })[0] }"
 LONG = "L" * 16
 # A constant has the name of a type, and the invariants below give it to a local as well.
 P = "struct P { a: Int }\nconst P: Int = 0;\n"
@@ -229,8 +230,20 @@ PROGRAMS = [
     ("a result is checked against the type of the copy", MAP, "map_seq::<Int, Nat>([1], fn(x) { x - 5 }).len() == 1",
      FAULT, None),
     ("map asks for every element", "", "[1, 0].map(fn(x) { 10 / x })[0] == 10", FAULT, None),
+    ("fold checks a Nat result", "", "[1].fold(0, fn(t: Int, x: Int) -> Nat { t - x }) == -1", FAULT, None),
+    ("fold checks an intermediate Nat", "", "[1, -1].fold(0, fn(t: Int, x: Int) -> Nat { t - x }) == 0", FAULT, None),
+    ("fold permits a negative Int", "", "[1].fold(0, fn(t: Int, x: Int) -> Int { t - x }) == -1", MANY, None),
+    ("fold permits a positive Nat", "", "[1].fold(0, fn(t: Int, x: Int) -> Nat { t + x }) == 1", MANY, None),
+    ("a callback checks Nat before returning Int", MAP,
+     "map_seq::<Int, Int>([1], fn(x: Int) -> Nat { 0 - x }) == [-1]", FAULT, None),
     ("a callback that is not asked for does not fault", "fn first<A>(x: A, f: fn(A) -> A) -> A { x }\n",
      "first(1, fn(x) { x / 0 }) == 1", MANY, None),
+    ("a closure calls a captured function of its own type", WRAP,
+     "wrap(1, fn(k: Int) -> Int { k + 1 }) == 5", MANY, None),
+    ("a different captured function changes the result", WRAP,
+     "wrap(1, fn(k: Int) -> Int { k + 2 }) == 5", FALSE, None),
+    ("a binder does not cover a missing case in a later field", "",
+     "match (1, false) { (x, true) => x == 1 }", "unread gap: match is not exhaustive at 165", None),
     ("two callbacks run in the order of the body", "fn two<A>(f: fn(A) -> A, g: fn(A) -> A, x: A) -> A { g(f(x)) }\n",
      "two(fn(x) { x + 1 }, fn(x) { x * 2 }, 3) == 8", MANY, None),
     ("two callbacks are swapped", "fn two<A>(f: fn(A) -> A, g: fn(A) -> A, x: A) -> A { g(f(x)) }\n",
@@ -305,6 +318,16 @@ PROGRAMS = [
     ("a pattern of a closure binds the name of a later parameter", "",
      "[7].fold((1, 5), fn((x, y): (Int, Int), x: Int) { (x, y) }) == (7, 5)",
      "refused ok: a closure binds a name twice", "invariant"),
+    ("a failed guard skips the remaining alternatives", "",
+     "match (1, 2) { (v, w) | (w, v) if v == 2 => false, _ => true }", MANY, None),
+    ("the second alternative binds by name", "",
+     "match (false, 1, 2) { (true, v, w) | (false, w, v) => v == 2 && w == 1 }", MANY, None),
+    ("a later alternative supplies the guard and the body", "",
+     "match (false, 1, 2) { (true, v, w) | (false, w, v) if v == 2 => w == 1, _ => false }", MANY, None),
+    ("an alternative cannot change the type of a name", "",
+     "match (1, true) { (v, w) | (w, v) => true }", "unread gap: alternatives bind different names at 183", None),
+    ("a nested alternative swaps two bindings", "",
+     "match Some((false, 1, 2)) { Some((true, v, w) | (false, w, v)) => v == 1, None => true }", FALSE, None),
     # a field without a pattern, whose name a constructor of its type has: in an arm that is the constructor
     ("an arm has a field with the name of a constructor", FIELDS,
      "match (W { A: B }) { W { A } => true, _ => false }", FALSE, None),

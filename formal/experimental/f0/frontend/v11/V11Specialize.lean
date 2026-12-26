@@ -601,16 +601,18 @@ def closure (go : Go) (c : Ctx) (ls : Locals) (ps : List (Pattern × Option Type
   let inner : Locals := held.map fun (x, t) => (inside x, t)
   let c' := { c with owner := "" }
   let inner ← (ps.zip ts).foldlM (fun ls ((p, _), t) => c'.pattern ls p t) inner
-  let want ← match ret, want with
-    | some r, some w => do
-      need (fits depth (← c.known r) w) "the result type of a closure"
-      pure (some w)
-    | some r, none => some <$> c.known r
-    | none, w => pure w
-  let body ← go c' inner want body
-  let r ← match want with
+  let declared ← ret.mapM c.known
+  if let (some t, some w) := (declared, want) then
+    need (fits depth t w) "the result type of a closure"
+  let body ← go c' inner (declared <|> want) body
+  let r ← match want <|> declared with
     | some r => pure r
     | none => c'.infer inner none body
+  -- The apply function returns r. Check a different declared type inside this arm,
+  -- so even an intermediate Nat result of an Int fold has to be nonnegative.
+  let body := if declared.any (fun t => !sameTy depth t r) then
+      block s [.let_ (bind s "result?") (ret.map c.type) body s] (var s "result?")
+    else body
   let k ← intern s ts r
   let j := ((nth (← get).fnTypes k).map (·.sites.length)).getD 0
   let ctor := closureName k j

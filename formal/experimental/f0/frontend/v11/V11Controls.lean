@@ -550,6 +550,9 @@ def empties : Program := program% "omitted.json" "empties"
 def fair : Program := program% "omitted.json" "fair"
 def ranked : Program := program% "omitted.json" "ranked"
 def unlogged : Program := program% "omitted.json" "unlogged"
+def logged : Program := program% "omitted.json" "logged"
+def loggedBad : Program := program% "omitted.json" "logged_bad"
+def logScope : F0.Canonical.Coverage := .projected [("log", 4)] []
 
 def nothing : F0.Canonical.Coverage := .projected
   [("inductive", 4), ("step_properties", 5), ("properties", 6), ("fairness", 7), ("symmetry", 8)] []
@@ -562,6 +565,8 @@ theorem fairBound : Bound omitting "fair" (.projected [("fairness", 4)] []) fair
 theorem rankedBound : Bound omitting "ranked" ranks ranked := ⟨kernel_rfl%, kernel_rfl%⟩
 theorem unloggedBound : Bound omitting "unlogged" (.projected [("hidden", 4)] []) unlogged :=
   ⟨kernel_rfl%, kernel_rfl%⟩
+theorem loggedBound : Bound omitting "logged" logScope logged := ⟨kernel_rfl%, kernel_rfl%⟩
+theorem loggedBadBound : Bound omitting "logged_bad" logScope loggedBad := ⟨kernel_rfl%, kernel_rfl%⟩
 
 def four : Tree := .node three (at' 3) .leaf
 
@@ -586,6 +591,20 @@ theorem unlogged_claim : Claim omitting "unlogged" (.Projected ("hidden", 4) [])
     (pendingOf omitting "unlogged") .safe :=
   claim (coverage := .projected [("hidden", 4)] []) kernel_rfl%
     (safeC_of_safe (safe unloggedBound (all := four) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)))
+
+theorem logged_claim : Claim omitting "logged" (.Projected ("log", 4) []) []
+    (pendingOf omitting "logged") .safe :=
+  claim (coverage := logScope) kernel_rfl%
+    (safeC_of_safe (safe loggedBound (all := four) kernel_rfl% (show clean _ _ _ = true from kernel_rfl%)))
+
+theorem log_not_checked {ks pending out} : ¬ Claim omitting "logged" .Full ks pending out := by
+  intro h
+  cases (claim_constraints h logged_claim).1
+
+/-- A stuttering log decoder cannot mask a failure reached through next. -/
+theorem logged_bad_found : Violation omitting "logged_bad" logScope
+    [at' 3, at' 2, at' 1, at' 0] (.predicateFalse 0) :=
+  violation loggedBadBound kernel_rfl%
 
 /-- No claim about these models calls itself complete. -/
 theorem never_full {ks pending out} :

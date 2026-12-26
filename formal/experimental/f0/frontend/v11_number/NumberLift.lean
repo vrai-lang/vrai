@@ -385,14 +385,25 @@ structure Drops (n : Int) (ar : Arity) (l p : Prog) : Prop where
     dropC n ar k d b = some b'
   acts : ∀ i d, nth ar.acts i = some d → ∃ b b' k, nth l.acts i = some b ∧ nth p.acts i = some b' ∧
     dropA n ar k d b = some b'
-  defs : l.defs = p.defs
+  /-- The two may have other bounds in their types, which no value that is stored depends on. -/
+  defs : ∀ k t v, natural l.defs k t v = natural p.defs k t v
+
+/-- Whether a natural number is negative does not depend on a declaration. -/
+theorem natural_defs {ds es : Defs} : ∀ k t v, natural ds k t v = natural es k t v
+  | 0, _, _ => rfl
+  | k + 1, t, v => by
+    have ih : ∀ t, natural ds k t = natural es k t := fun t => funext (natural_defs k t)
+    cases t <;> cases v <;> simp only [natural, ih]
+
+theorem Drops.with_defs {n ar l p} (h : Drops n ar l p) (ds : Defs) : Drops n ar l { p with defs := ds } :=
+  ⟨h.funcs, h.acts, fun k t v => natural_defs k t v⟩
 
 theorem dropProg_drops {n ar l p} (h : dropProg n ar l = some p) : Drops n ar l p := by
   unfold dropProg at h
   split at h <;> cases h
   rename_i a b
   exact ⟨fun i d e => let ⟨x, y, p, q, r⟩ := dropTable_nth a e; ⟨x, y, _, p, q, r⟩,
-    fun i d e => let ⟨x, y, p, q, r⟩ := dropTable_nth b e; ⟨x, y, _, p, q, r⟩, rfl⟩
+    fun i d e => let ⟨x, y, p, q, r⟩ := dropTable_nth b e; ⟨x, y, _, p, q, r⟩, fun _ _ _ => rfl⟩
 
 theorem evals_both {f g : Core → Res V} {r : Core → Option Core} (h : ∀ e e', r e = some e' → More (f e) (g e')) :
     ∀ {es es'}, dropAll r es = some es' → More (evals f es) (evals g es')

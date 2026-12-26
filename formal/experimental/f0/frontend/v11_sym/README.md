@@ -88,7 +88,9 @@ them. So every such proof is `unclassified`, and so is any claim that is added l
 - The root must be one of the `Sym.safe` theorems. Its certificates are read from the term by the kernel (`SymTerm`), and no
   code of the proof runs. An attribute that replaces code (`csimp`, `implemented_by`, `extern`) changes nothing here.
 - Outside the library that the audit itself imports, a module may only have theorems and definitions of the types of a
-  certificate. A function, an instance, an attribute, a notation or a macro refuses the proof.
+  certificate. A function, an instance, an attribute, a notation or a macro refuses the proof. A definition may be marked
+  `noncomputable`. The mark holds only its name and says that Lean made no code for it. The kernel reads the value as before,
+  so a list of states with the mark is still found.
 - `auditGeneralOf` loads the module of a proof without its extensions and never imports it, so no syntax of the proof is in
   force where the audit runs.
 
@@ -243,6 +245,14 @@ element: terms over cells of their own, with domains and linear facts. The 1,286
 - `Cert.cover` has one certificate for each kind. The checker computes the kinds itself, so one that is left out is
   refused. It works only where there are no cells yet, which is so in `init`.
 - `Pick.member` names one of the elements in `has`. That is how the path to a start goes through such a set.
+
+## Choices from a range with unknown ends
+
+- `Cert.range` follows `any x in lo..=hi` where an end is a term. It adds one cell for an integer, with the facts `lo <= x` and `x <= hi`.
+  The ends are evaluated with one unit of fuel less, as the source does, and one that may fault, is unknown or is no integer is refused.
+- `Pick.within` names one value of such a range on the path to a start. The kernel checks that the facts so far put it between the ends, so a
+  range that may be empty is no start and hides no deadlock.
+- `auditGeneral` does not know the rule yet, so a proof with it is `unclassified`.
 
 ## Step properties
 

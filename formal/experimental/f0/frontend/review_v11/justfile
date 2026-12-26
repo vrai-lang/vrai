@@ -12,7 +12,10 @@ reproduce first second:
     python3 -B packet.py {{quote(second)}}
     cmp {{quote(first)}}/SHA256SUMS {{quote(second)}}/SHA256SUMS
 
-# The unsigned index of every v1.1 statement for #577 is that of this tree. With BUILD, a library made with
-# `cache_build.py build --layer cli`, also of the gate in it. With `--write` after it, write index.json.
-index *build:
-    python3 -B index.py {{build}}
+# Generate the unsigned index from a compiled CLI library and compare the gate with the committed contract.
+index build:
+    python3 -B index.py {{quote(build)}}
+
+# Compare complete indexes from two builds, including routes, exclusions, controls and dispatch fingerprints.
+index-diff base head:
+    diff -u --label base/index.json --label head/index.json {{quote(base)}} {{quote(head)}} || test $? -eq 1
