@@ -24,4 +24,14 @@ def main : IO Unit := do
   let some t ← (casesUpTo 2 decided one (prune := true)).run j | throw (.userError "pruning failed")
   let [y] := leavesOf j.T one t | throw (.userError "expected exactly one possible value")
   let some (.bool true) := y.cube.value 0 | throw (.userError "kept the impossible value")
+  -- A satisfied source clause still occupies a slot. Reusing the refutation
+  -- with an extra local guard must still name the clause that excludes false.
+  let trivial : Hyp := ⟨.model, budget, [], .lit (.bool true), true⟩
+  let src := one.assume trivial
+  let checks := SourceChecks.mk src.hyps.length (src.hyps.map (sourceTest j.T cube)) (← IO.mkRef {})
+  for x in [src, src.assume trivial] do
+    let some tree ← (casesUpTo 2 decided x (prune := true)).run { j with checks := some checks }
+      | throw (.userError "source clause failed to prune at the exact budget")
+    unless Case.check j.T (fun y _ => y.cube.value 0 matches some (.bool true)) deep x tree do
+      throw (.userError "the source refutation did not replay with its local guards")
   IO.println "case budgets and pruned values passed"
