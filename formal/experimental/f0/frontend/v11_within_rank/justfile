@@ -1,0 +1,6 @@
+# Experimental, uncounted. Use a fresh output directory.
+prove lib out spock dump source model:
+    python3 -B confined.py --experimental-within-rank {{quote(lib)}} {{quote(out)}} {{quote(spock)}} {{quote(dump)}} {{quote(source)}} {{quote(model)}}
+
+controls lib out spock dump:
+    python3 -B controls.py {{quote(lib)}} {{quote(out)}} {{quote(spock)}} {{quote(dump)}}
