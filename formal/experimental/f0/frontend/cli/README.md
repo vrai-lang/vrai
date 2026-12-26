@@ -365,7 +365,8 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
    does not search.
 5. Otherwise v1.1 searches breadth first and proposes a closure or a trace.
 
-A model with more states than the limit below and no symbolic proof is unverified. The reason is that of
+If the reachable set exceeds the limit below and neither a counterexample nor a symbolic proof checks,
+the result is unverified. The reason is that of
 the attempt, and it ends with the limit and the option that raises it. A model that gets none has `limit: state count, without an attempt by induction: ` and why: there is no rule for
 its handlers, generic functions or imports, it combines step constraints with refinement or rankings, or the engine did not find it too large. If the proposer
 was tried, its reason follows.
@@ -378,7 +379,20 @@ allows an already supplied certificate up to the larger of that count and
 10,000. A lower request therefore limits search while keeping the usual
 allowance for supplied evidence. The kernel still checks
 every state. A partial closure cannot prove safety. A counterexample trace
-needs no closure.
+needs no closure. The trace reader accepts Spock's fixed-width integers
+as a declared type and an exact decimal string, including values above
+the signed 64-bit range. The kernel checks the start, each transition and
+the reported failure against the source.
+
+For a failure at one of more than 10,000 initial states in a plain state
+check, the loader can divide the first choice of `init` into pieces. The
+kernel checks that every piece completes without fault, that the pieces
+cover the choice in order and that the indicated piece produces the start.
+It can then check the failure without embedding the full set of starts
+in the proof. A single expensive choice may still exhaust resources.
+The `fixed_trace` group of `just exercise-some` compares faults and
+violations with Spock and tries a wrong piece, a changed start and a
+missing transition.
 
 What to expect of the replay alone, on a hosted runner with 4 cores and 16 GB:
 

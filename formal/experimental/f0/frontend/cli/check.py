@@ -1218,6 +1218,28 @@ theorem steps : stepCheck context hint step = true :=
     return modules
 
 
+def initial_failure(plan: dict) -> dict[str, tuple[set[str], str]]:
+    """Check a failure at one of many starts without quoting the full set."""
+    subject = """def place : Nat := initOf%
+def choice : Choice := firstChoice%
+theorem around : Around subject model context.base place := fun _ => kernel_rfl%
+theorem focused : focus context.base.prog budget [] [] (.call place []) = some choice := kernel_rfl%
+"""
+    modules = {"Subject": (set(), subject + TRACE)}
+    first = 0
+    proofs = []
+    for i, (count, hit) in enumerate(plan["starts"]):
+        want = "trace" if hit else "[]"
+        proofs.append(f"piece{i}")
+        modules[f"Part{i}"] = ({"Subject"}, f"theorem piece{i} : Starts context.base.prog choice "
+                               f"{first} {count:d} {want} := starts kernel_rfl%\n")
+        first += count
+    joined = neighbours("Starts.join", proofs)
+    proof = f"initialViolation (tr := trace) around kernel_rfl% focused {joined} kernel_rfl% rfl kernel_rfl%"
+    modules["Verify"] = (set(modules), claimed(plan, ".violation trace failure", f"violationC_of_violation ({proof})"))
+    return modules
+
+
 def counterexample(plan: dict) -> str:
     return TRACE + claimed(plan, ".violation trace failure", f"violationC {states_of(plan)} kernel_rfl%"
                            if plan["constrained"] or plan["steps"]
@@ -1363,7 +1385,8 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
                                   (CONFINING if plan["confined"] else "") +
                                   (FAIRLY if plan["fair"] else "") +
                                   (ENTIRE if plan["safe"] and (plan["fair"] or plan["behavior"]) else ""))
-    if plan["route"] != "whole":
+    split_start = plan.get("starts") and not plan["safe"] and not plan["steps"] and not plan["constrained"]
+    if plan["route"] != "whole" or split_start:
         opened, workers = "", SMALL
         if plan["route"] == "symbolic" and "key.json" in inputs:
             subject = "import KeyCycles\n" + subject.replace(whole, "")
@@ -1376,6 +1399,11 @@ def prove(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> None:
                 raise Refusal("invalid key evidence")
             modules = {"Subject": (set(), ""), "Verify": ({"Subject"}, claimed(plan, ".safe", proof))}
             workers = HEAVY
+        elif split_start:
+            subject = subject.replace("import Report", "import SymReport")
+            subject = subject.replace(whole, "def context : Context := stubOf%\n")
+            modules = initial_failure(plan)
+            opened, workers = "open F0.V11.Loads\n", HEAVY
         elif plan["route"] == "symbolic":
             cert = json.loads((job / "sym.json").read_bytes())
             rank = json.loads((job / "rank.json").read_bytes()) if plan["ranking"] else None

@@ -23,6 +23,19 @@ def readFloat (width : Nat) (j : Json) : Except String V := do
   let some w := floatWidth width | throw "float width"
   pure (Ieee.toV w (← Ieee.readFloat w j))
 
+/-- Spock reports fixed-width integers as a type and a canonical decimal string.
+Even the largest u64 and the smallest i64 fit in 20 characters. -/
+def readBits (signed : Bool) (width : Nat) (j : Json) : Except String V := do
+  let .obj fields := j | throw "fixed-width integer"
+  unless fields.size == 2 && fixedWidth (← j.getObjValAs? String "type") == some (signed, width) do
+    throw "fixed-width integer type"
+  let digits ← j.getObjValAs? String "value"
+  unless digits.utf8ByteSize ≤ 20 do throw "fixed-width integer length"
+  let some z := digits.toInt? | throw "fixed-width integer digits"
+  unless toString z == digits do throw "noncanonical fixed-width integer"
+  let .ok v := fit signed width z | throw "fixed-width integer out of range"
+  pure v
+
 /-- `n` or `n/d`. -/
 def readRational (x : String) : Except String V :=
   match (x.splitOn "/").map String.toInt? with
@@ -40,6 +53,7 @@ partial def decodeValue (env : Env) (t : Ty) (j : Json) : Except String V := do
   match t, j with
   | .bool, .bool b => pure (.bool b)
   | .int, .num ⟨z, 0⟩ | .nat, .num ⟨z, 0⟩ | .range .., .num ⟨z, 0⟩ => pure (.int z)
+  | .bits signed width, j => readBits signed width j
   | .float w, j => readFloat w j
   | .rat, .str x => readRational x
   | .char, .str x => match x.toList with
