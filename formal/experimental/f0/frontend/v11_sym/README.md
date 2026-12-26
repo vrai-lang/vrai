@@ -191,6 +191,8 @@ words of a command line to `IO`), or whose name ends like that of a writer (`Hin
 - `overAll` bounds the marks of one cell together: exactly one value holds. That gives a partition (the marks of
   all the values sum to 1) and that two marks without a common value are not both true.
 - `Move.split` on a mark leaves the cell with the values that the mark allows (`Cube.casesOf`).
+  The writer creates marks only for finite cells. A filter on the complement of a mark
+  splits the existing mark, so fitting a successor never reads an unassigned marker.
 - `Bit.any is` is the disjunction of the marks `is`. `toSet` of a list with unknown elements (`toSet_agrees`) gives each
   possible element such a bit, so an element that is there twice is in the set once.
 - A comprehension evaluates its condition once for each element (`sTest`, `test_splits`), and then takes the cases

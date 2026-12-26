@@ -2561,11 +2561,14 @@ partial def lacking (ev : Cube → Sx Bool) (whole : Cube) (left : Nat) (c : Cub
   if left == 0 then (none, 0) else
   let each := fun (cs : List Cube) => cs.foldl (init := (none, left - 1)) fun (found, n) c =>
     if found.isSome then (found, n) else lacking ev whole n c
-  let size := fun (c : Cube) (i : Nat) => match nth c.doms i with
-    | some (.fin vs) => vs.length
-    | _ => 0
+  -- A filter can ask for the complement of an existing mark. Marks are
+  -- derived from finite cells. Split the existing mark in that case, since
+  -- a second mark on it could neither be split nor used by bitFor.
+  let wholeCell := fun i => match nth c.doms i, nth whole.doms i with
+    | some (.fin vs), some (.fin ws) => vs.length == ws.length
+    | _, _ => false
   match ev c with
-  | .need (.mark i vs) => if size c i == size whole i then (some (i, vs), left) else
+  | .need (.mark i vs) => if wholeCell i then (some (i, vs), left) else
       each ((probeCases c i).getD [])
   | .need (.split i) => each ((probeCases c i).getD [])
   | .need (.ask a) => each [c.know a, c.know a.neg]
