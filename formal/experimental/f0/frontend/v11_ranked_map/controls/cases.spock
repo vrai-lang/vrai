@@ -4,6 +4,7 @@ struct State {
 
 impl State {
     action zero() -> State { State { x: 0 } }
+    action either_start() -> State { any { State::zero(), State { x: 1 } } }
     action finish(self) -> State {
         require self.x == 0;
         State { x: 1 }
@@ -53,6 +54,12 @@ model both {
     rankings = [ranking(State::progress, [(State::distance, State::finish)])];
     refines = [rises via State::same, marked via State::same];
     deadlock = false;
+}
+
+// The first start maps correctly. Checking only that sample misses the other one.
+model extra_start {
+    ..both;
+    init = State::either_start;
 }
 
 // Every step projects to an allowed stutter for the second request. Its

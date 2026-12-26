@@ -21,16 +21,17 @@ def links : List (Case Unit) := sym% "sym.json" "links"
 REQUEST = """def refined{i} : Refined := fairMap% {i}
 def map{i} : MapCert := sym% "sym.json" "map{i}"
 """
-BOUND = """theorem reading : WithinRank.read subject model = some fair := kernel_rfl%
-theorem underlying : readC subject model = .ok fair.base.steps.context := kernel_rfl%
-theorem free : fair.base.steps.properties = [] := kernel_rfl%
+BOUND = """theorem reading : Sym.RankedMap.Reading subject model fair where
+  free := stepFree_sound kernel_rfl%
+  placed := aroundR kernel_rfl%
+  clauses := fun _ => kernel_rfl%
 """
 RESULT = """
 theorem connected : Sym.RankedMap.links context hint ranked fair.judged links = true := kernel_rfl%
 theorem result : F0.V11.RankedMap.Claim subject model rankPlace% (fair.all.map (·.at_)) :=
   Sym.RankedMap.claim hint around same_scope starts steps from_source
     (Sym.live hint quots around same_scope starts steps from_source rfl ranks)
-    reading rfl underlying free mapped connected
+    reading rfl mapped connected
 """
 AUDIT = """import Verify
 import RankAudit
@@ -41,7 +42,7 @@ example : Job.fair.judged.isEmpty = false := kernel_rfl%
 #eval auditRank `Job.verified [] "ranking"
 #eval auditSym `Job.result [``RankedMap.holds, ``Sym.RankedMap.check_sound, ``Sym.RankedMap.goal_sound,
   ``Sym.MapCheck.holds, ``Sym.live, ``rankedOf, ``Ranked.Owes.closed, ``Ranked.Owes.leads,
-  ``Ranked.Owes.agrees, ``WithinRank.read] "result"
+  ``Ranked.Owes.agrees, ``Sym.RankedMap.Reading.load, ``WithinRank.read] "result"
 """
 
 

@@ -3,8 +3,8 @@
 A model may already prove a property that forces a spec action to become disabled.
 The experiment checks this implication for **every** weak fairness clause of every
 requested spec, including all instances of a binder. It needs no list of reachable
-states. The loader still evaluates the starts. Use the check only on a source
-whose starts fit the finite reader.
+states or all model starts. The writer still takes a first start to propose
+an image shape. The kernel checks every start symbolically.
 
 For example, suppose the model proves that every request eventually gets an answer.
 A spec action can issue a reply only while the request is unanswered. On any fair
@@ -30,6 +30,13 @@ that each spec action runs to completion. If any result differs from the input,
 the model must satisfy the antecedent of the ranked property and falsify the
 consequent. Stuttering results alone leave an action disabled. A fault, a gap,
 an omitted request or an incomplete case split gives no proof.
+
+[RankedMapLoad.lean](RankedMapLoad.lean) checks the placement of each request
+against the graph. It proves that the fairness clauses are the same for every
+model step table. The candidate carries no model starts. Only after the
+symbolic start and step checks supply the actual model context does the proof
+instantiate the clause reading. It then recovers exactly the finite reading
+in the statement, with all the actual starts and steps.
 
 ## Running the experiment
 
@@ -58,6 +65,8 @@ violation and the kernel must reject reusing the positive evidence. A second
 example alternates between two states. The unused spec action is enabled at
 just one of them. Spock accepts the weak version and refutes the strong one.
 The checker must prove the weak version and leave the strong version open.
+Another model has two starts. Its first has a legal image and its second
+does not. Spock and the writer must both reject it.
 A transfer control exercises the fallback directly. It checks that both lower
 bounds were found, rejects a transfer that loses a unit, and replays the good
 certificate against two false intervals. One excludes a start and the other

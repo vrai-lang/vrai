@@ -35,10 +35,11 @@ def intervals(build: Path, out: Path, spock: Path, dump: Path) -> None:
 def controls(build: Path, out: Path, spock: Path, dump: Path) -> None:
     intervals(build, out, spock, dump)
     entry = str((HERE / "controls/cases.spock").relative_to(ROOT))
-    failures = {"stuck": "refines marked via State::forget: fairness",
+    failures = {"extra_start": "refines rises via State::same: initial states",
+                "stuck": "refines marked via State::forget: fairness",
                 "starvation": "refines required via State::same: fairness"}
     for model, expected in {"both": "ok", "returns": "ok", "blocked": "error",
-                            "stuck": "property", "starvation": "property"}.items():
+                            "stuck": "property", "starvation": "property", "extra_start": "property"}.items():
         result = subprocess.run([spock, "check", entry, "--model", model, "--no-cache", "--json"],
                                 cwd=ROOT, capture_output=True, text=True, timeout=60)
         outcome = json.loads(result.stdout)["outcome"]
@@ -55,7 +56,8 @@ def controls(build: Path, out: Path, spock: Path, dump: Path) -> None:
     (job / "Controls.lean").write_bytes((HERE / "Controls.lean").read_bytes())
     check.compile_module(check.compiler(), build / "lib", job, "Controls")
     prove(build, out / "returns", dump, entry, "returns")
-    expected_open = {"stuck": "weak fairness does not follow",
+    expected_open = {"extra_start": "a start that is none of the spec",
+                     "stuck": "weak fairness does not follow",
                      "starvation": "weak fairness does not follow",
                      "blocked": "may stop a step of the helper"}
     for model, expected in expected_open.items():

@@ -24,7 +24,7 @@ def proposeRankedMap (args : List String) : IO UInt32 := do
   if let "rank" :: rest := args then return ← rankWith rest adjust
   let graph :: model :: _ := args | throw (.userError "expected a graph and a model")
   let g ← graphFile graph
-  let some a := WithinRank.read g model | throw (.userError "no fair reading")
+  let some a := RankedMap.candidate g model | throw (.userError "no fair reading")
   let .ok (p, _) := prepare g model | throw (.userError "no plan")
   let .ok rs := rankingsOf p model | throw (.userError "no rankings")
   let some k := (List.range rs.entries.length).find? (fun i => (rankSource p model rs i).isOk)
