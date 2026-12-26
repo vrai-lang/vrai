@@ -128,10 +128,13 @@ private partial def underStarts {α} (hooks : Hooks) (target : Lean.Expr) (state
     let states ← mkAppM ``List.cons #[v, vs]
     let result := mkApp2 (mkConst ``Run.done) states (mkConst ``Bool.false)
     let args := #[prog, mkConst ``budget, toExpr ([] : List V), act]
-    withLocalDeclD `start (← mkEq (mkAppN (mkConst ``run) args) result) fun start => do
+    -- A range that is folded has the comparison in it, and the hypothesis is about the program with the real one.
+    let runs ← mkLambdaFVars #[hooks.cmp] (mkAppN (mkConst ``run) args)
+    withLocalDeclD `start (← mkEq (runs.beta #[mkConst ``icmp]) result) fun start => do
       let copy ← mkEqTrans (← mkCongrFun hooks.runIs hooks.cmp) (← mkCongrArg (mkConst ``Cmp.run) hooks.cmpIs)
       let same ← args.foldlM mkCongrFun (← mkEqTrans copy (← mkEqSymm (mkConst ``run_same)))
-      underStarts hooks target state (starts ++ [{ prog, act, result, proof := ← mkEqTrans same start }])
+      let real ← mkExpectedTypeHint (← mkCongrArg runs hooks.cmpIs) (← mkEq (runs.beta #[hooks.cmp]) (runs.beta #[mkConst ``icmp]))
+      underStarts hooks target state (starts ++ [{ prog, act, result, proof := ← mkEqTrans same (← mkEqTrans real start) }])
         (ran ++ [Ran.mk prog init states start]) (fuel - 1) k
 
 private def numeral (z : Int) : Lean.Expr := toExpr z
@@ -171,7 +174,8 @@ elab "count_read " p:ident path:str model:str const:str low:num high:num : comma
         let some p := p | throwError "a reader that asks nothing about {x}"
         unless v.isAppOf ``Except.ok do throwError "the reader refuses the model"
         let context := v.appArg!.replace fun e => if e.isAppOf ``Cmp.compact then some (toExpr ([] : List V)) else none
-        let context ← mkLambdaFVars #[n] context
+        -- A range that is folded has the comparison in it.
+        let context ← mkLambdaFVars #[n] (context.replaceFVar c cmp)
         if context.hasFVar then throwError "a program that depends on more than {x}"
         let some first := ran.head? | throwError "a model without a start"
         unless ran.all (·.init == first.init) do throwError "two starts"

@@ -33,6 +33,27 @@ theorem icmp_ge {a b : Int} (h : b ≤ a) : icmp a b = .gt ∨ icmp a b = .eq :=
   · exact .inl (icmp_gt h)
   · exact .inr (icmp_eq h.symm)
 
+/-- A range between literals is folded into a list if it is short, so its form depends on the ends. -/
+theorem range_fold (cmp : Int → Int → Ordering) (inc : Bool) (a b : Int) :
+    (∃ vs, Cmp.mkOp cmp (.range inc) [.lit (.int a), .lit (.int b)] = .lit (.list vs)) ∨
+      Cmp.mkOp cmp (.range inc) [.lit (.int a), .lit (.int b)] = .op (.range inc) [.lit (.int a), .lit (.int b)] := by
+  have ran : Cmp.apply cmp (.range inc) [.int a, .int b] = rangeSet a b inc := rfl
+  have read : literals [.lit (.int a), .lit (.int b)] = some [.int a, .int b] := rfl
+  unfold Cmp.mkOp
+  rw [read]
+  dsimp only
+  split
+  · exact .inr rfl
+  · rw [ran]; exact .inl ⟨_, rfl⟩
+
+/-- What reads such a range has one value if both forms give that. -/
+theorem range_read {α} {cmp : Int → Int → Ordering} {inc : Bool} {a b : Int} (f : Core → α) {v : α}
+    (l : ∀ vs, f (.lit (.list vs)) = v) (r : f (.op (.range inc) [.lit (.int a), .lit (.int b)]) = v) :
+    f (Cmp.mkOp cmp (.range inc) [.lit (.int a), .lit (.int b)]) = v := by
+  rcases range_fold cmp inc a b with ⟨vs, e⟩ | e <;> rw [e]
+  · exact l vs
+  · exact r
+
 /-- The three functions as variables, with what they stand for. The hypotheses about the number are in the local context. -/
 structure Hooks where
   number : Lean.Expr
@@ -81,8 +102,18 @@ of a hypothesis, and then the hypothesis is about the new term. -/
 def waits (e : Lean.Expr) : MetaM (Option (Lean.Expr × (Lean.Expr → Lean.Expr))) := do
   let (f, args) := (e.getAppFn, e.getAppArgs)
   match f with
-  | .proj s i x => return some (x, fun y => mkAppN (.proj s i y) args)
-  | .const n _ =>
+  | .proj s i x =>
+    let whole := fun y => mkAppN (.proj s i y) args
+    -- A structural recursion makes a pair whose type names the list, so only the part that is used has an equation.
+    let x' ← head x
+    if let some (z, put) ← recursor x' then
+      if ((← inferType x').headBeta.find? (· == z)).isSome then return some (z, fun y => whole (put y))
+    return some (x, whole)
+  | _ => recursor e
+where
+  recursor (e : Lean.Expr) : MetaM (Option (Lean.Expr × (Lean.Expr → Lean.Expr))) := do
+    let (f, args) := (e.getAppFn, e.getAppArgs)
+    let .const n _ := f | return none
     let some (.recInfo r) := (← getEnv).find? n | return none
     let at_ := r.getMajorIdx
     let some x := args[at_]? | return none
@@ -90,7 +121,6 @@ def waits (e : Lean.Expr) : MetaM (Option (Lean.Expr × (Lean.Expr → Lean.Expr
       | .lam n t b i => .lam n (t.replace fun u => if u == x then some y else none) (moved y b) i
       | e => e
     return some (x, fun y => mkAppN f (args.mapIdx fun i a => if i == at_ then y else if i > at_ then moved y a else a))
-  | _ => return none
 
 theorem carried {α : Sort u} {P : α → Prop} {β : Sort v} (f : ∀ a, P a → β) {x y : α} (h : x = y) (p : P x) :
     f x p = f y (h ▸ p) := by subst h; rfl
@@ -281,8 +311,25 @@ partial def go (e : Lean.Expr) : Eval (Lean.Expr × Step) := withIncRecDepth do
   modify fun s => { s with memo := s.memo.insert e r }
   return r
 
+/-- A range with an end that depends on the number, as the reader folds it. It stays as it is, since its form depends on the number. -/
+partial def folded (e : Lean.Expr) : Eval (Option (Lean.Expr × Step)) := do
+  let (``Cmp.mkOp, #[cmp, o, args]) := e.getAppFnArgs | return none
+  let (o', p) ← go o
+  unless o'.isAppOf ``Op.range do return none
+  let (o', p') ← whole o'
+  let (args', q) ← whole args
+  unless args'.hasFVar do return none
+  let some (_, [a, b]) := args'.listLit? | return none
+  let int := fun (x : Lean.Expr) => x.isAppOfArity ``Core.lit 1 && x.appArg!.isAppOfArity ``V.int 1
+  unless int a && int b do return none
+  let put := fun o args => mkApp3 (mkConst ``Cmp.mkOp) cmp o args
+  let one ← inside (put · args) o o' (← join o o' o' p p')
+  let two ← inside (put o' ·) args args' q
+  return some (put o' args', ← join e (put o' args) (put o' args') one two)
+
 partial def work (e : Lean.Expr) : Eval (Lean.Expr × Step) := do
   if let some r ← answer e then return r
+  if let some r ← folded e then return r
   let t ← head e
   if ← isValue t then return (t, none)
   let hooks := (← asking).1
@@ -298,11 +345,34 @@ partial def work (e : Lean.Expr) : Eval (Lean.Expr × Step) := do
       let (v, p) ← settled t x'.appFn!.appArg! x'.appArg! put
       return ← from_ v p
     let (y, p) ← go x
+    if y.isAppOf ``Cmp.mkOp then
+      let (v, q) ← ranged y put
+      return (v, ← join t (put y) v (← inside put x y p) (some q))
     if p.isNone && y.eqv x then throwError "a match on a number that varies: {y}"
     let (next, p) ← advance t put x y p
     return ← from_ next p
   if t == hooks.number then return (t, none)
   throwError "no value for every number: {t.getAppFn}"
+
+/-- What reads a range that `folded` left as it is, if both forms give one value. -/
+partial def ranged (e : Lean.Expr) (put : Lean.Expr → Lean.Expr) : Eval (Lean.Expr × Lean.Expr) := do
+  let #[cmp, o, args] := e.getAppArgs | throwError "a range"
+  let some (_, [a, b]) := args.listLit? | throwError "a range"
+  let core := mkConst ``Core
+  let list ← mkAppM ``List #[mkConst ``V]
+  let show_ := fun (x v : Lean.Expr) (s : Step) => do mkExpectedTypeHint (← s.getDM (mkEqRefl v)) (← mkEq (put x) v)
+  let read := fun (deep : Bool) (x : Lean.Expr) => if deep then whole (put x) else go (put x)
+  let two := fun (deep : Bool) => withLocalDeclD `vs list fun vs => do
+    let short := mkApp (mkConst ``Core.lit) (mkApp (mkConst ``V.list) vs)
+    let long := mkApp2 (mkConst ``Core.op) o args
+    let ((v, l), (w, r)) := (← read deep short, ← read deep long)
+    unless v == w do return none
+    return some (v, ← mkLambdaFVars #[vs] (← show_ short v l), ← show_ long v r)
+  let some (v, l, r) ← (do if let some r ← two false then pure (some r) else two true)
+    | throwError "a range up to a number that varies is read where its form matters"
+  let f ← withLocalDeclD `x core fun x => mkLambdaFVars #[x] (put x)
+  let rule ← mkAppOptM ``range_read #[none, some cmp, some o.appArg!, some a.appArg!.appArg!, some b.appArg!.appArg!, some f, some v, some l, some r]
+  return (v, ← mkExpectedTypeHint rule (← mkEq (put e) v))
 
 /-- As `go`, and the same for all that the value holds. Lists of numbers and what depends on the starts stay as they are. -/
 partial def whole (e : Lean.Expr) : Eval (Lean.Expr × Step) := do
