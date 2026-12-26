@@ -52,11 +52,24 @@ model cycling {
     assert [p["open"] for p in full["behavior"]["properties"]] == [False, False], full
     assert len(full["behavior"]["fairness"]) == 2
 
+    engine = exercise.exported(source, "cycling", cwd=exercise.home)
+    assert engine is not None
+
+    # Keep the size and every tree boundary, but replace the initial
+    # state with its neighbour. Subject must still check the starts.
+    job, inputs = exercise.job("response-start", source, "cycling", exercise.home, engine=engine)
+    cert = job / "cert.json"
+    table = json.loads(cert.read_bytes())
+    states = table["states"]
+    assert len(states) == 520 and states[0] != states[1]
+    states[0] = states[1]
+    cert.write_text(json.dumps(table))
+    exercise.rejected("missing initial state", "Subject failed", check.prove, exercise.lean, exercise.lib, job, inputs)
+    assert "(kernel)" in (job / "Subject.log").read_text()
+
     # The proposal shares node numbers, but the kernel needs an assignment
     # for each concrete trigger, even one outside the representatives.
     # Damage only the second property in the shared check.
-    engine = exercise.exported(source, "cycling", cwd=exercise.home)
-    assert engine is not None
     job, inputs = exercise.job("response-nodes", source, "cycling", exercise.home, engine=engine)
     plan = json.loads((job / "plan.json").read_bytes())
     assert plan["states"] == 520 and len(plan["holding"]) == 2, plan
@@ -74,6 +87,31 @@ model cycling {
         assert any("(kernel)" in log.read_text() for log in job.glob("Part*.log"))
     else:
         raise AssertionError("missing response node accepted")
+
+    # A whole proof before the suffix proofs shifts their source indices.
+    # Each batched entry must still be read at its own occurrence.
+    mixed = "mixed_cycling.spock"
+    exercise.place(mixed, text.replace("% 260", "% 1").replace(
+        "    fn answers()", "    fn once() -> Temporal { eventually(fn(s: State) { s.phase == 0 }) }\n"
+        "    fn answers()").replace("[State::returns", "[State::once, State::returns"))
+    small = exercise.run(mixed, "cycling", "verified-full", cwd=exercise.home, room=())
+    assert [p["open"] for p in small["behavior"]["properties"]] == [False, False, False], small
+
+    # Keep the same number of paths, but remove coverage of one state
+    # only in the last property. The preceding map must not stand in for it.
+    job, inputs = exercise.job("response-ways", mixed, "cycling", exercise.home,
+                               engine=exercise.exported(mixed, "cycling", cwd=exercise.home))
+    holding = json.loads((job / "plan.json").read_bytes())["holding"]
+    path = job / "temporal.json"
+    proofs = json.loads(path.read_bytes())
+    whole, earlier, later = [proofs["properties"][key]["proof"] for key in holding]
+    assert "suffixes" not in whole and "suffixes" in earlier and "suffixes" in later
+    ways = later["ways"]
+    assert ways == earlier["ways"] and len(ways) == 2
+    ways[1] = ways[0]
+    path.write_text(json.dumps(proofs))
+    exercise.rejected("missing fair path", "Verify failed", check.prove, exercise.lean, exercise.lib, job, inputs)
+    assert "(kernel)" in (job / "Verify.log").read_text()
 
     # Only one counter value permits a fair stutter. Retain the positive
     # engine answer and all states to check that it cannot be overlooked.

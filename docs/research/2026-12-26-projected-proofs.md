@@ -142,10 +142,19 @@ On boat, direct replay and audit through `cli/check.py` also verified the
 scheduling allocator, elevator and bridge in full. The corpus runner
 accepted the bridge receipt and the ordinary check agreed. The default
 binary reached its 8 GB memory limit on the scheduling allocator and its
-600-second timeout on the bridge. The flash model reached the 120 CPU
-seconds allowed to compile `Subject`. A proposed proof or a timeout earns
-no credit.
+600-second timeout on the bridge.
+
+For `flash_with_mutex::live`, compiling `Subject` reached 120 CPU seconds.
+The 64 subtrees and 63 intervening roots each required reading the entire
+7.75 MB certificate and rebuilding its tree. Each of eight suffix proofs
+also called for a separate parse of the 153 MB evidence file. Reading each
+file once and sharing the literal for identical fair paths brought the
+compile to 72.71 CPU seconds on boat. In isolation the first part then
+passed in 99.28 CPU seconds and the last part reached the 120 CPU second
+limit. The request remains unverified and earns no credit.
 
 The `fair_response_quotient` group of `just exercise-some` checks a missing
-concrete row, a fair stutter that breaks a response and a quotient still
-too large for search.
+initial state, a missing concrete row or fair path in one property, a fair
+stutter that breaks a response and a quotient still too large for search.
+It also checks that suffix proofs following a whole proof keep their source
+indices.

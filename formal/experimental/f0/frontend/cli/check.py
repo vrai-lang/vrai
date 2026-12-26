@@ -957,9 +957,7 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
         ("Clean context.base", "Clean.node", "clean context.base t", "good context.base",
          "context.base.starts.all t.has", "safeC_of_safe (safe bound starts c)", "Tree.safeS bound rfl starts c h"))
     inner = [at for d in reversed(range(depth)) for at in turns(d)]
-    data = "".join(f'def t{at} : Tree := subtree% "cert.json" "{at}"\n' for at in turns(depth))
-    data += "".join(f'def v{at} : V := treeroot% "cert.json" "{at}"\n'
-                    f"def t{at} : Tree := .node t{at}0 v{at} t{at}1\n" for at in inner)
+    data = f'closureTable "cert.json" {depth}\n'
     data += f"theorem starts : {first} = true := kernel_rfl%\n"
     parts = {f"Part{at}": f"theorem c{at} : {clean} t t{at} := (kernel_rfl% : {check} t{at} = true)\n"
              for at in turns(depth)}
@@ -985,11 +983,11 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
     if suffixes := plan.get("suffixes"):
         # Check the properties together to share reductions of steps and fairness clauses.
-        for i in suffixes:
-            key = json.dumps(plan["holding"][i])
-            data += f"""noncomputable def proof{i} : BehaviorProof := behaviorProof% "temporal.json" {key}
-noncomputable def passes{i} : V → Bool := BehaviorProof.checkAt judging (holdingAt% {i}) proof{i}
-"""
+        keys = " ".join(json.dumps(plan["holding"][i]) for i in suffixes)
+        data += f'behaviorProofs "temporal.json" {keys}\n'
+        for n, i in enumerate(suffixes):
+            data += (f"noncomputable def passes{i} : V → Bool := "
+                     f"BehaviorProof.checkAt judging (holdingAt% {i}) suffixProof{n}\n")
         checks = ", ".join(f"passes{i}" for i in suffixes)
         data += f"""noncomputable def checks : List (V → Bool) := [{checks}]
 noncomputable def passes (v : V) : Bool := checks.all (· v)
@@ -1014,8 +1012,8 @@ noncomputable def passes (v : V) : Bool := checks.all (· v)
             join += (f"theorem j_{at} : EachState passes t{at} := "
                      f"EachState.node j_{at}0 k_{at} j_{at}1\n")
         for n, i in enumerate(suffixes):
-            join += f"""theorem judged{i} : provesBehavior judging (holdingAt% {i}) t proof{i} = true :=
-  provesBehavior_of_each (p := proof{i}) (c := judging) (k := holdingAt% {i})
+            join += f"""theorem judged{i} : provesBehavior judging (holdingAt% {i}) t suffixProof{n} = true :=
+  provesBehavior_of_each (p := suffixProof{n}) (c := judging) (k := holdingAt% {i})
     checks {n} kernel_rfl% kernel_rfl% kernel_rfl% j_
 """
     if any(plan[kind] for kind in ("temporal", "past", "branching", "chances", "confined", "behavior")):
