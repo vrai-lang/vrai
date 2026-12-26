@@ -650,7 +650,7 @@ impl<'s> Heap<'s> {
     pub fn subsets_count(&self, s: Word) -> Result<usize> {
         let n = self.store.words(s).len();
         if n > 54 || (1u64 << n) > usize::MAX as u64 {
-            return err(format!(
+            return limit(format!(
                 "the subsets of a set of {n} elements are more than spock builds (2^{MAX_SUBSETS_OF})"
             ));
         }
@@ -662,7 +662,7 @@ impl<'s> Heap<'s> {
     pub fn subsets_len(&mut self, s: Word) -> Result<Word> {
         let n = self.store.words(s).len();
         if n > MAX_SUBSETS_OF {
-            return err(format!(
+            return limit(format!(
                 "the subsets of a set of {n} elements are more than spock builds (2^{MAX_SUBSETS_OF})"
             ));
         }
@@ -822,13 +822,13 @@ impl<'s> Heap<'s> {
             return Ok(1);
         }
         let Ok(exp) = u32::try_from(ks) else {
-            return err("there are more such maps than spock builds");
+            return limit("there are more such maps than spock builds");
         };
         match (vs as u64).checked_pow(exp) {
             Some(n) if n <= crate::word::SMALL_MAX as u64 && n <= usize::MAX as u64 => {
                 Ok(n as usize)
             }
-            _ => err("there are more such maps than spock builds"),
+            _ => limit("there are more such maps than spock builds"),
         }
     }
 
@@ -838,7 +838,7 @@ impl<'s> Heap<'s> {
         let (ks, vs) = (self.store.words(keys).len(), self.store.words(values).len());
         let count = (vs as f64).powi(ks as i32);
         if count > MAX_ELEMENTS as f64 {
-            return err("there are more such maps than spock builds");
+            return limit("there are more such maps than spock builds");
         }
         let n = if ks == 0 {
             1i64
