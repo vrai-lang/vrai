@@ -4526,6 +4526,9 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         }
         let mut both = bad.clone();
         both["chances"]["properties"][0]["open"] = json!(false);
+        assert_eq!(unlikely(&both, &read, &heard).as_deref(), Some("property scope drift"));
+        // Even with a matching scope, a refutation can decide only the failing property.
+        both["scope"]["omitted"] = json!([["expect", 5]]);
         assert_eq!(unlikely(&both, &read, &heard).as_deref(), Some("property drift"));
         let result: Disposition = serde_json::from_value(bad).unwrap();
         assert_eq!(contradiction(&result, &Answer::Closed(json!({}))), None);
