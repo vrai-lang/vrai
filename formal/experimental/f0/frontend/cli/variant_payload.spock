@@ -1,0 +1,27 @@
+type User;
+type Ticket = | Free | Held(User) | Closed { paid: Bool }
+
+struct State { tickets: Map<User, Ticket>, ready: Bool }
+
+impl State {
+    action init() -> State {
+        State { tickets: {u -> Free for u: User}, ready: true }
+    }
+    action next(self) -> State {
+        any u: User {
+            any {
+                Self { ..self, tickets: self.tickets.update(u, Held(u)) },
+                Self { ..self, tickets: self.tickets.update(u, Closed { paid: true }) },
+                Self { ..self, tickets: self.tickets.update(u, Free) },
+            }
+        }
+    }
+    fn valid(self) -> Bool { self.ready }
+}
+
+model two {
+    type User = {alice, bob};
+    init = State::init;
+    next = State::next;
+    invariants = [State::valid];
+}
