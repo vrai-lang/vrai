@@ -649,10 +649,20 @@ partial def eliminate (rows : List Row) : Option (List Nat) :=
     let rows := (rows.filter (!·.ts.isEmpty)).foldl (init := ([] : List Row)) fun kept r =>
       if kept.any fun s => sameTerms s.ts r.ts && s.k ≥ r.k then kept
       else r :: kept.filter fun s => !(sameTerms s.ts r.ts && s.k ≤ r.k)
-    let cells := (rows.flatMap fun r => r.ts.map (·.2)).eraseDups
+    -- A linear form has at most one term for each cell. Count both signs in one pass
+    -- and keep first occurrence order, which breaks ties between equal costs.
+    let (cells, counts) := Id.run do
+      let mut counts : Std.HashMap Nat (Nat × Nat) := {}
+      let mut cells := []
+      for row in rows do
+        for (a, i) in row.ts do
+          let old := counts[i]?
+          if old.isNone then cells := i :: cells
+          let (up, down) := old.getD (0, 0)
+          counts := counts.insert i (if a > 0 then up + 1 else up, if a < 0 then down + 1 else down)
+      return (cells.reverse, counts)
     let cost := fun i =>
-      let up := (rows.filter fun r => r.ts.any fun (a, j) => j == i && a > 0).length
-      let down := (rows.filter fun r => r.ts.any fun (a, j) => j == i && a < 0).length
+      let (up, down) := counts[i]?.getD (0, 0)
       up * down
     match cells.foldl (init := none) fun best i => match best with
       | none => some (i, cost i)
