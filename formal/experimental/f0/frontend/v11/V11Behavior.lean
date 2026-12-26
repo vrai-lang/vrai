@@ -461,15 +461,60 @@ def boundFormula (env : Env) (defs : Defs) (state : Nat) (e : Expr) : Option (Pr
     Core.call (t.funcs.length + i) (a.values.reverse.map .lit ++ [.var 0])
   return ({ t with funcs := bodies ++ entries, defs }, f.mapAtoms (bodies.length + ·))
 
+/-- A fairness operator used as a formula, directly or through zero-argument Temporal
+functions. Leave views, binders, other operators and composite fairness settings alone. -/
+def requestedClause (env : Env) (state : Nat) : Nat → Nat → Expr → Option Clause
+  | 0, _, _ => none
+  | fuel + 1, d, e => do
+    guard (d ≤ namedDepth)
+    let named := fun p => do
+      let (_, body) ← formulaAt env "Temporal" p
+      requestedClause env state fuel (d + 1) body
+    match e with
+    | .mk (.path p) _ | .mk (.call (.mk (.path p) _) []) _ => named p
+    | .mk (.block (.mk [] body _)) _ => requestedClause env state fuel d body
+    | .mk (.call _ [_]) _ =>
+      let [k] ← (clauses env state fuel d e).toOption | none
+      return k
+    | _ => none
+
+/-- Discard stuttering results, both for the requested action and for the selected next. -/
+def movingResults (a : Nat) : Act :=
+  .bind (.call a [.var 0]) (.require (.op .ne [.var 1, .var 0]) (.ret (.var 0)))
+
+/-- Return whether a changing result is absent. If one can be followed by another
+change of the model, return a gap. Both a proof and a lasso require a Boolean. -/
+def finishingAtom (a step : Nat) : Core :=
+  .ite (.enabled (.bind (movingResults a) (movingResults step))) .unused
+    (.ite (.enabled (movingResults a)) (.lit (.bool false)) (.lit (.bool true)))
+
+/-- An action that finishes a run cannot be taken infinitely often. Strong fairness
+requires that it eventually stay disabled. Weak fairness requires recurring disabled states.
+Use the loaded model's table so the second action is exactly its selected next. -/
+def finishingFormula (plan : Plan) (m : String) (env : Env) (state : Nat) (e : Expr) :
+    Option (Prog × Form Nat) := do
+  let k ← requestedClause env state elabFuel 0 e
+  let .ok p := load plan m | none
+  let some a := nth p.prog.acts k.act | none
+  if let .unused := a then none else
+    let i := p.prog.funcs.length
+    let t := { p.prog with funcs := p.prog.funcs ++ [finishingAtom k.act p.next] }
+    let f := if k.strong then Form.eventually (.always (.atom i)) else .always (.eventually (.atom i))
+    return (t, f)
+
+def expandedProperty (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (e : Expr) :
+    Option (Prog × Form Nat) :=
+  boundFormula env defs state e <|> finishingFormula plan m env state e
+
 /-- Keep all the older answers together whenever the older reading can judge a property (agreeT). -/
 def expandQueries (env : Env) (defs : Defs) (state : Nat) (fair : Option (Nat × Expr)) (qs : List Query) : Bool :=
   (fairnessOf env defs state fair).toOption.isNone || !(qs.map (answerTo env defs state)).any (·.judged.isSome)
 
-def answerB (env : Env) (defs : Defs) (state : Nat) (more : Bool) (q : Query) : Answer :=
+def answerB (plan : Plan) (m : String) (env : Env) (defs : Defs) (state : Nat) (more : Bool) (q : Query) : Answer :=
   match judgedOfT env defs state q with
   | .ok j => ⟨q, .selected j.form.parts, some j⟩
   | .error w =>
-    if more then match boundFormula env defs state q.written with
+    if more then match expandedProperty plan m env defs state q.written with
       | some (t, f) => ⟨q, .selected f.parts, some ⟨q.at_, t, f⟩⟩
       | none => ⟨q, .unsupported w, none⟩
     else ⟨q, .unsupported w, none⟩
@@ -501,7 +546,8 @@ def behaviors (g : Graph) (m : String) : Except Refusal Behaviors :=
           | none => .error (.gap (.name owner))
           | some state => match readingOf env defs state fair with
             | .error w => .ok (open_ (.unfair w) (.unfair w))
-            | .ok x => .ok ⟨x, qs.map (answerB env defs state (expandQueries env defs state fair qs)), xs.map (dueWith (judgedDue env defs owner))⟩
+            | .ok x => .ok ⟨x, qs.map (answerB plan m env defs state (expandQueries env defs state fair qs)),
+                xs.map (dueWith (judgedDue env defs owner))⟩
 
 structure BehaviorContext where
   /-- What `readR` gives by the finite route. It alone decides the states, the steps and the plain requests. -/
@@ -628,10 +674,10 @@ def Sets (plan : Plan) (m : String) (x : Reading) (env : Env) (owner : String) (
 
 /-- Ordinary properties keep their source connection. For an expanded formula the source fixes both the table
 and the whole formula, including every instance. -/
-structure JudgedT.ReadsB (j : JudgedT) (env : Env) (state : Nat) (q : Query) : Prop where
+structure JudgedT.ReadsB (j : JudgedT) (plan : Plan) (m : String) (env : Env) (state : Nat) (q : Query) : Prop where
   place : j.at_ = q.at_
   form : j.Reads env state q ∨ ∃ defs, defsOf env = .ok defs ∧
-    boundFormula env defs state q.written = some (j.table, j.form)
+    expandedProperty plan m env defs state q.written = some (j.table, j.form)
 
 /-- A property is judged exactly if it is selected, and then as it is written, under the fairness that the model
 sets. -/
@@ -639,7 +685,7 @@ def Answer.FitsB (a : Answer) (plan : Plan) (m : String) (x : Reading) : Prop :=
   match a.judged with
   | none => a.asked.judged = false
   | some j => a.asked = .selected j.form.parts ∧ ∃ env owner state, Sets plan m x env owner state ∧
-      j.ReadsB env state a.query
+      j.ReadsB plan m env state a.query
 
 /-- And so is a fair request, with an instance of every clause of the spec. -/
 def Due.Fits (r : Due) (plan : Plan) (m : String) (x : Reading) : Prop :=
@@ -715,7 +761,7 @@ theorem behaviors_fits {g m plan fs b} (p : prepare g m = .ok (plan, fs)) (h : b
   rename_i x model
   cases h
   have sets : Sets plan m x env owner state := ⟨reads, place, fair, fairly, readingOf_reads types model⟩
-  have same : ∀ q, (answerB env defs state (expandQueries env defs state fair qs) q).query = q := by
+  have same : ∀ q, (answerB plan m env defs state (expandQueries env defs state fair qs) q).query = q := by
     intro q
     unfold answerB
     split
@@ -800,7 +846,7 @@ theorem attachedB {g m plan fs c} (p : prepare g m = .ok (plan, fs)) (h : readB 
       c.owes.map (·.1) = rs.map (·.at_) ∧ c.judged.map (·.at_) = c.selected ∧
       c.goals.map (·.refined.at_) = c.chosen ∧ (c.judged ≠ [] ∨ c.goals ≠ [] → fs = []) ∧
       (∀ j ∈ c.judged, ∃ q ∈ qs, (q.at_, .selected j.form.parts) ∈ c.asks ∧
-        ∃ env owner state, Sets plan m c.model env owner state ∧ j.ReadsB env state q) ∧
+        ∃ env owner state, Sets plan m c.model env owner state ∧ j.ReadsB plan m env state q) ∧
       ∀ f ∈ c.goals, ∃ q ∈ rs, (q.at_, .selected f.goals.instances) ∈ c.owes ∧ f.goals.vacant = [] ∧
         ∃ env owner state, Sets plan m c.model env owner state ∧ f.Runs env owner q := by
   obtain ⟨_, b, all, model, asks, judged, owes, _, goals⟩ := readB_parts h

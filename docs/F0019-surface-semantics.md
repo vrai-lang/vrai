@@ -814,6 +814,19 @@ Spock checks the request as a temporal formula. f0 leaves it open and can
 still check neighboring formulas. A `log` path selects a decoder for trace
 checking. Source safety uses `next` and records the decoder as an omission.
 
+The experimental behavior reader can also check a single `strongly_fair(a)`
+or `weakly_fair(a)` in place or in a named `Temporal` formula. The action must
+be linked by the model. Every changing result of `a` must allow only stutters
+under the selected `next`. This includes a result with no successors. A run
+can then take `a` at most once, so Spock's infinitely-many-takes alternative
+cannot hold. Strong fairness requires that `a` eventually stay disabled.
+Weak fairness requires that it be disabled infinitely often.
+
+The reader checks the condition on each state used in a proof or counterexample.
+A further change, a fault or a missing result for that check leaves the label
+undefined. The `finishing_fairness` group of `just exercise-some` compares the
+two meanings with Spock and checks that a restart blocks this reduction.
+
 Refinement (`refines s via f`, 28 models) is defined as Spock checks it, on reachable steps: the
 mapped initial states are initial states of `s`; for every reachable step `u → v`, `f v = f u` or
 `f v` is a successor of `s.next` at `f u`; and `s`'s fairness holds of the mapped behaviour. The
