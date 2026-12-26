@@ -31,9 +31,11 @@ review-check testbed=(home_directory() / "github/conformance-testbed"):
 match-guards-test:
     python3 -B -OO ci/match_guards_test.py
 
-# Keep the opt-in VM separate from the default release binary used by the census.
-result-patterns-test:
+# Experimental, unverified VM for upstream examples. Leave the census binary alone.
+experimental-compat-build:
     cd spock && cargo +1.100.1 build --release --locked -p spock-cli --features experimental-compat-profile --target-dir target/result-patterns
+
+result-patterns-test: experimental-compat-build
     python3 -B -OO ci/result_patterns_test.py
 
 # Occurrence-level refusal ledger (#536): reconcile both snapshots, then run the dropped, duplicated and filtered controls.
@@ -830,7 +832,8 @@ admission-test:
     cd spock && cargo +1.100.1 test --locked -p spock_types --features experimental-ghost-carriers,experimental-upstream --test admission
     cd spock && cargo +1.100.1 test --locked -p spock_engine --test admission
     cd spock && cargo +1.100.1 test --locked -p spock_engine --features experimental-history-goals --test admission
-    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-compat-profile --test compat_profile
+    cd spock && cargo +1.100.1 test --locked -p spock-cli --features experimental-compat-profile --lib --test compat_profile
+    cd spock && cargo +1.100.1 test --locked -p spock_wasm -p spock_trace --features spock_types/experimental-ghost-carriers --lib --test unchecked unsearched_covers
 
 # F0027 M2. Resolve ghost reads and pin legacy program serialization.
 history-goals-test:

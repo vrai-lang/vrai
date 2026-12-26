@@ -91,9 +91,8 @@ fn opt_in_walks_empty_inventory_and_lint() {
         run(d, &["lint", "--no-search", "--json", "m.spock"], 0)
             .contains("experimental-history-goals")
     );
-    let ordinary = run(d, &["check", "--cover", "guards", "--json", "m.spock"], 0);
-    let ordinary: Value = serde_json::from_str(&ordinary).unwrap();
-    assert!(ordinary["coverage"].get("history").is_none());
+    let ordinary = run(d, &["check", "--cover", "guards", "--json", "m.spock"], 150);
+    assert!(ordinary.contains("covers goals"));
     let empty = FORK.replace("covers = [Reads::started, Reads::done];", "");
     assert_eq!(cover(d, &empty, &[], 0)["history"], json!([]));
 }
@@ -117,6 +116,11 @@ fn stable_ids_bounded_seeds_and_ordinary_family_parity() {
     let reformatted = FORK.replace("self.#n == 3", "(self.#n  ==  3)");
     let mixed = cover(d, &reformatted, &["--cover", "guards,writes"], 0);
     assert_eq!(mixed["history"][1]["id"], h[1]["id"]);
+    fs::write(
+        d.join("m.spock"),
+        reformatted.replace("covers = [Reads::started, Reads::done];", ""),
+    )
+    .unwrap();
     let plain: Value = serde_json::from_str(&run(
         d,
         &["check", "--cover", "guards,writes", "--json", "m.spock"],
@@ -229,6 +233,8 @@ fn mixed_cases_preserve_ordinary_files_and_manifest_entries() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     cover(d, FORK, &["--cover", "guards,writes", "--cases", "mixed"], 0);
+    fs::write(d.join("m.spock"), FORK.replace("covers = [Reads::started, Reads::done];", ""))
+        .unwrap();
     run(
         d,
         &["check", "--workers", "1", "--cover", "guards,writes", "--cases", "plain", "m.spock"],
@@ -253,6 +259,7 @@ fn mixed_cases_preserve_ordinary_files_and_manifest_entries() {
         compared += 1;
     }
     assert!(compared > 0);
+    fs::write(d.join("m.spock"), FORK).unwrap();
     run(d, &["cases", "check", "mixed"], 0);
 }
 

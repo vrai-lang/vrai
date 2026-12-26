@@ -274,6 +274,10 @@ pub fn check_report(source: &str, options: &CheckOptions) -> String {
             return with_text(json::spec_error(path, model, message, location), printed);
         }
     };
+    if let Some(message) = spock_report::cover_refusal(&program) {
+        let printed = options.text.then(|| format!("error: {message}\n"));
+        return with_text(json::spec_error(path, model, message, None), printed);
+    }
     let engine = Options {
         workers: 1,
         progress: false,
@@ -510,6 +514,22 @@ fn location(path: &str, source: &str, span: Span) -> json::Location {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_refuses_unsearched_covers() {
+        let spec = include_str!("../../spock_engine/tests/fixtures/history_fork.spock");
+        let report = check_report(spec, &CheckOptions::default());
+        let value: serde_json::Value = serde_json::from_str(&report).unwrap();
+        assert_eq!(value["outcome"]["kind"], "error", "{report}");
+        let message = value["outcome"]["message"].as_str().unwrap();
+        assert!(
+            matches!(
+                message,
+                "unsupported ghost fields" | "this command does not check covers goals"
+            ),
+            "{report}"
+        );
+    }
 
     #[test]
     fn validate_and_lint_valid_and_invalid_specs() {
