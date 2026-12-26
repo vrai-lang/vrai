@@ -124,6 +124,31 @@ def main(binary: Path) -> None:
         source.write_text(choices.read_text().replace("{0, 1}", "{0}"))
         single = prove(source, "choices", "Key", exit_code=15)
         assert "cannot split" in single["result"]["reason"] and "set budget" not in single["result"]["reason"], single
+
+    seats = prove(EXAMPLES / "seat_reservations.spock", "first_booking_wins", "Seat", exit_code=15)
+    assert seats["scope"] == "every" and seats["method"] == "symbolic-preservation", seats
+    assert seats["requested"] == ["fault freedom", "State::bookings_kept"], seats
+    assert seats["status"] == "incomplete" and seats["checked"] == ["fault freedom"], seats
+    assert seats["omissions"] == ["step_properties@5"], seats
+    flags = Path(__file__).with_name("open_keys.spock")
+    keys = prove(flags, "pair", "Key")
+    assert keys["scope"] == "every" and keys["method"] == "symbolic-preservation", keys
+    assert set(keys["checked"]) == {"fault freedom", "deadlock freedom"}, keys
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / "flags.spock"
+        for old, new, failure in (
+            ("contains_key(k) {", "contains_key(k) { require false;", "deadlock"),
+            ("update(k, true)", "update(k, self.flags[k])", "error"),
+        ):
+            source.write_text(flags.read_text().replace(old, new))
+            check = subprocess.run([binary, "check", source, "--model", "pair", "--json", "--no-cache"],
+                                   capture_output=True, text=True, timeout=60)
+            outcome = json.loads(check.stdout)["outcome"]
+            assert check.returncode != 0 and outcome["kind"] == failure, outcome
+            if failure == "error":
+                assert "key" in outcome["message"] and "map" in outcome["message"], outcome
+            refused = prove(source, "pair", "Key", exit_code=15)
+            assert refused["scope"] == "every" and not refused["checked"], refused
     bounded = prove(SPECS / "barrier.spock", "six", "N=1..16777216")
     assert bounded["scope"] == "range" and bounded["varying"][0]["domain"] == "1..=16777216"
     assert bounded["varying"][0]["anchor"] == "6"

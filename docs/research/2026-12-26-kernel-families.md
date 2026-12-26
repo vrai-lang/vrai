@@ -76,6 +76,26 @@ failed, the table uses the first symbolic preservation obstacle.
 | An unsupported expression | 1 |
 | Clauses insufficient to rule out deadlock | 1 |
 
+### Partial maps and an open deadlock goal
+
+At `0e23929a9`, the unsupported expression was in
+`seat_reservations::first_booking_wins` with `Seat` varying. The map
+starts empty. The old symbolic rule required a value at every key.
+Checking an arbitrary list of entries establishes fault freedom for
+every positive seat count. The model disables deadlock checking.
+`State::bookings_kept` is a step property, omitted by the state claim,
+so the request remains incomplete.
+
+In `two_phase_btm::three_rms`, consider one resource manager in
+`Aborted` with its program counter at `Done`. Let the primary be in
+`Abort` at `Done` and the backup at `BTS`. The declared consistency
+clause holds. Neither finished process can move, the backup requires
+`Hidden`, and termination requires the backup to be done. Spock reported
+deadlock when initialized in this state in a separate one-manager copy.
+This rules out deriving progress from the clause alone. Reachability
+from the source initializer remains open. Of the two survey requests,
+one advances and neither newly proves.
+
 ## Checked integers and joint requests
 
 The 214 individual integer requests cover 136 models in 80 files. All

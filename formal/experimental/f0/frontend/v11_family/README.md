@@ -146,6 +146,17 @@ source, and gives up at a fixed number of names or steps. If it fails, it says w
 It covers maps from `T` to variants without payload or to Booleans, and fields of such types. A state with a set, a number or a payload,
 a `match` or `choose` in an expression, a comparison of two entries with each other, a count, an order and a quorum are refused.
 
+### Partial maps with a varying key type
+
+For a state consisting of an initially empty map from `T`, with no declared invariants or state bounds,
+`FamilyControls` can check the step on an arbitrary list of entries. This case makes no assumption about
+key presence or the values stored. The kernel checks initialization and every successor against the case.
+An undecided Boolean guard such as `contains_key` requires proofs for both alternatives. An alternative
+that can stop prevents the branch from guaranteeing a move. Reading a missing key can fault.
+
+The CLI's `just prove-scopes` exercises insertion, a blocked full map and an undefined read.
+The state proof leaves step properties out of scope.
+
 ## A constant that varies
 
     just prove BUILD OUT LEAN DUMP spock/specs/barrier.spock::six N=1..16777216
