@@ -39,6 +39,7 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
         "pigments::press": ("safe", "full"), "inspection::readings": ("safe", "full"), "docks::shifts": ("safe", "full"),
         "clinic::four": ("safe", "full"), "clinic::early": ("violation", "-"),
+        "dispatch::checked": ("safe", "full"), "dispatch::missing": ("violation", "-"),
         "relay::five": ("safe", "full"), "relay::lit": ("violation", "-")}
 # A sample that is far too small to have every state.
 SMALL = replace(propose.POLICY, states=40, broad=15, walks=4)
