@@ -1140,12 +1140,29 @@ def stop {α} (what : String) (x : Ctx) (place : Option Nat := none) : Make α :
 def verdict (T : Tables) (c : Cube) (h : Hyp) : Sx Bool :=
   (sev (T h.table) c h.fuel h.env h.body).bind (Sv.truth c)
 
+/-- Enter a source predicate once instead of redoing its call and bindings
+on every new cube. Literals and variables give the same symbolic argument
+under every split, even when that argument contains cells. Stop before any
+expression that might inspect those cells. Each part consumes one fuel. -/
+private partial def enterSource (T : Tables) (c : Cube) (h : Hyp) : Hyp :=
+  let fixed := fun (e : Core) => e matches .lit _ | .var _
+  let enter := match h.body with
+    | .call _ args => args.all fixed
+    | .let_ a _ => fixed a
+    | _ => false
+  if enter then
+    match h.part T c 0 with
+    | some inner => enterSource T c inner
+    | none => h
+  else h
+
 /-- Classify each source hypothesis once, before exploring the step.
 If one answer to its first binary question makes it hold unconditionally,
 there is no need to try it while that answer is still possible. For example,
 a condition on a member holds when the member is absent. Keep the full test
 if a mark or a fact could tie the cell to another choice. -/
 def sourceTest (T : Tables) (c : Cube) (h : Hyp) : SourceTest := Id.run do
+  let h := enterSource T c h
   match verdict T c h with
   | .ok b => return if b == h.value then .holds else .full h
   | .need (.split i) =>
