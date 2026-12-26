@@ -156,9 +156,8 @@ class FreezeGate(unittest.TestCase):
         workflow.parent.mkdir(parents=True)
         workflow.write_text("changed\n")
         head = self.commit()
-        with patch.dict(os.environ, PASSED=base):
-            self.assertEqual(self.decision(base, head, "push"), "changed=true")
-            self.assertEqual(self.decision(base, head, "pull_request"), "changed=false")
+        self.assertEqual(self.decision(base, head, "push"), "changed=true")
+        self.assertEqual(self.decision(base, head, "pull_request"), "changed=false")
 
     def test_renames_and_merge_base(self) -> None:
         base = self.commit()
@@ -185,6 +184,8 @@ class FreezeGate(unittest.TestCase):
 
     def test_incomplete_history_cannot_report_unchanged(self) -> None:
         base = self.commit()
+        # No passing record runs the whole check. A named but unreadable base must fail.
+        self.assertEqual(self.decision("", base, "push"), "changed=true")
         for event in ("pull_request", "push", "merge_group"):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.decision("0" * 40, base, event)
