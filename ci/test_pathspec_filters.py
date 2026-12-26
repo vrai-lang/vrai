@@ -72,6 +72,7 @@ class PathspecFilters(unittest.TestCase):
             out.update(run_filter(repo, self.gate_script, base, head, event))
             self.corpus_counts = out.pop("corpus-counts")
             self.coverage_guard = out.pop("coverage-guard")
+            self.family = out.pop("f0-family", "false")
             if event == "pull_request":
                 out.update(run_filter(repo, self.strict_script, base, head, "push"))
                 out.update(run_filter(repo, self.b3_script, base, head, event))
@@ -161,6 +162,28 @@ class PathspecFilters(unittest.TestCase):
                 with self.subTest(path=path, event=event):
                     self.eval_single_file(path, event)
                     self.assertEqual(self.coverage_guard, expected)
+
+    def test_family_controls_follow_the_library_parser_and_fixtures(self):
+        frontend = "formal/experimental/f0/frontend"
+        cases = {
+            f"{frontend}/v11_family/FamilyShape.lean": "true",
+            f"{frontend}/v11_family/targets.tsv": "true",
+            f"{frontend}/v11_number/NumberStatementV11.lean": "true",
+            f"{frontend}/v11_sym/build.py": "true",
+            "formal/experimental/f0/census/files.tsv": "true",
+            "formal/Surface/Surface/Syntax.lean": "true",
+            "spock/specs/barrier.spock": "true",
+            "spock/crates/spock_types/examples/surface_ast_dump.rs": "true",
+            ".github/workflows/f0-family.yml": "true",
+            ".github/workflows/gate.yml": "true",
+            "formal/Pipeline/Pipeline.lean": "false",
+            "README.md": "false",
+        }
+        for path, expected in cases.items():
+            for event in ("pull_request", "merge_group"):
+                with self.subTest(path=path, event=event):
+                    self.eval_single_file(path, event)
+                    self.assertEqual(self.family, expected)
 
     def test_real_inputs_and_linked_crates_trigger(self):
         cases = [
