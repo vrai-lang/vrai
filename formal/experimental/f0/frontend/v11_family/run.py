@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 FRONTEND, ROOT = HERE.parent, HERE.parents[4]
 MODULES = ("WideAbstract FamilyStatementV11 FamilyReader FamilyLoad FamilyEval FamilyBridge FamilyRead FamilyShape FamilyExpr "
            "FamilyWindow FamilyAct FamilySafe FamilyProve FamilyBreak FamilyKind FamilyForm FamilyPath FamilyClose FamilyInduct "
-           "FamilyControls FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
+           "FamilyControls FamilySet FamilySymbolic NumberStatementV11 CountStatementV11 CountReader CountEval CountRead CountBreak V11BehaviorAgree CountInduct "
            "CountSymbolic").split()
 HOMES = {"NumberStatementV11": "v11_number", "V11BehaviorAgree": "v11"}  # of the modules that are not here
 METHODS = {"symbolic-preservation": "family_symbolic", "cutoff-enumeration": "family_safe"}
