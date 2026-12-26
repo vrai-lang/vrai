@@ -5356,18 +5356,24 @@ impl<'a> Lowerer<'a> {
         if let Some(first) = first {
             let branches = lowered_then.iter().flatten().chain(std::iter::once(&acc));
             let joined = self.join_siblings(first, branches);
+            ty = Some(joined);
             for then in lowered_then.iter_mut() {
                 *then = then.take().map(|e| self.coerce_expr(b, e, joined));
             }
             acc = self.coerce_expr(b, acc, joined);
         }
-        let mut out_ty = lowered_then[0].as_ref().expect("branch").ty;
         let int = self.int_ty();
-        for branch in lowered_then.iter().flatten().chain(std::iter::once(&acc)) {
-            if branch.ty != out_ty && self.is_int(out_ty) && self.is_int(branch.ty) {
-                out_ty = int;
-            }
-        }
+        let out_ty = if lowered_then.iter().flatten().all(|e| e.ty == acc.ty) {
+            // An outer sibling may have supplied a wider context than any branch needs.
+            acc.ty
+        } else if self.is_int(acc.ty) {
+            // Unlike Nat, scalar ranges survive sibling_ty.
+            int
+        } else {
+            // Nat widens without an IR operation, so a single branch can still
+            // have a narrower container type than the conditional.
+            ty.expect("declared or inferred branch type")
+        };
         for ((cond, then), (_, _, span)) in conds.into_iter().zip(lowered_then).zip(branches).rev()
         {
             let then = then.expect("lowered branch");
