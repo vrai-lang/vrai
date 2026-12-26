@@ -395,8 +395,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     #[cfg(feature = "experimental-compat-profile")]
     eprintln!(
-        "warning: experimental upstream-compatible profile; struct patterns in `let` are admitted \
-         and execution under it is unverified"
+        "warning: experimental upstream-compatible profile; struct patterns in `let`, generic functions \
+         and ghost fields are admitted. Execution is unverified"
     );
     match cli.command {
         Some(Command::Init(args)) => init_cmd::run(args),

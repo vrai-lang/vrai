@@ -293,14 +293,9 @@ fn unbound_problem(case: &Case) -> FileProblem {
     FileProblem { detail: format!("{}: {message}\n", case.spec), message, location: None }
 }
 
-/// Why no verdict is given for a model that the loader takes. The experimental source certificate admits ghost
-/// carriers, and the loader then admits `covers` too, whose goals nothing here searches.
+/// The loader admits `covers` with ghost fields. Only history builds search those goals.
 pub(crate) fn setting_refusal(program: &Program) -> Option<&'static str> {
-    let unchecked_goals = cfg!(all(
-        feature = "experimental-source-certificate",
-        not(feature = "experimental-history-goals")
-    ));
-    if unchecked_goals && !program.model.covers.is_empty() {
+    if !cfg!(feature = "experimental-history-goals") && !program.model.covers.is_empty() {
         return Some("spock check doesn't check covers goals in this build");
     }
     view_refusal(program)
