@@ -30,9 +30,11 @@ theorem Covered.edges (cov : Covered c vs h) {v ws} (w : (Loads.startAt c vs).Wi
 def Runs (c : Context) (vs : List V) (f : Fairness) (l : Clause) : Prop :=
   ∀ v, (Loads.startAt c vs).Within v → ∃ ws, run f.table budget [v] (.call l.act [.var 0]) = .done ws false
 
-theorem service (cov : Covered c vs h) (only : f.clauses = [l]) (states : c.steps = [])
+theorem serviceWith (cov : Covered c vs h) (only : f.clauses = [l]) (states : c.steps = [])
+    {a : Hint} (hintedAt : hinted (raw c) a = true)
+    (inside : ∀ v, (Loads.startAt c vs).Within v → Inside (raw c) a v)
     {t u} (member : Done (serveTask (raw c) (bare h) f l) t)
-    (admit : Done (permitTask c (bare h) f l) u) :
+    (admit : Done (permitTask c a f l) u) :
     Service (Loads.startAt c vs) f l ∧ Runs c vs f l := by
   have all : ∀ v, (Loads.startAt c vs).Within v → ∃ ws,
       run f.table budget [v] (.call l.act [.var 0]) = .done ws false ∧
@@ -43,7 +45,7 @@ theorem service (cov : Covered c vs h) (only : f.clauses = [l]) (states : c.step
     obtain ⟨ws, ran, all⟩ := pair_sound hint inv
       (P := fun v w => v = w ∨ Gives (run c.base.prog budget [v] (.call c.base.next [.var 0])) (· = w))
       (served_sound (c := raw c)) member
-    obtain ⟨us, ran', allowed⟩ := pair_sound hint inv
+    obtain ⟨us, ran', allowed⟩ := pair_sound hintedAt (inside v reach)
       (P := fun v w => v = w ∨ c.lets (some v) w = .ok true)
       (admitted_sound rfl states) admit
     cases ran.symm.trans ran'
@@ -65,6 +67,13 @@ theorem service (cov : Covered c vs h) (only : f.clauses = [l]) (states : c.step
   · intro v w
     obtain ⟨_, ran, _⟩ := all v w
     exact ⟨_, ran⟩
+
+theorem service (cov : Covered c vs h) (only : f.clauses = [l]) (states : c.steps = [])
+    {t u} (member : Done (serveTask (raw c) (bare h) f l) t)
+    (admit : Done (permitTask c (bare h) f l) u) :
+    Service (Loads.startAt c vs) f l ∧ Runs c vs f l :=
+  serviceWith (a := bare h) cov only states rfl
+    (fun v w => ⟨(cov.inv v w).1, fun _ m => by cases m⟩) member admit
 
 def Proved (c : Context) (h : Hint) (f : Fairness) (l : Clause) (j : JudgedT) : Prop :=
   ∃ r t u w, request j.form = some r ∧ Done (answerTask c (bare h) j) t ∧

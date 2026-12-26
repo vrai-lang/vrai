@@ -1,0 +1,122 @@
+// After a panel is painted it can stutter. Before then it can blink indefinitely.
+struct Panel {
+    lit: Bool,
+    color: Bool,
+}
+
+impl Panel {
+    action start() -> Panel {
+        Panel { lit: false, color: false }
+    }
+
+    action paint(self, color: Bool) -> Panel {
+        require !self.lit;
+        Panel { lit: true, color }
+    }
+
+    action blink(self) -> Panel {
+        require !self.lit;
+        Self { ..self, color: !self.color }
+    }
+
+    action step(self) -> Panel {
+        any {
+            any color: Bool { self.paint(color) },
+            self.blink(),
+        }
+    }
+
+    action idle(self) -> Panel {
+        self
+    }
+
+    fn allowed(self) -> Bool {
+        true
+    }
+
+    fn dark(self) -> Bool {
+        !self.lit
+    }
+
+    fn lit_up(self) -> Bool {
+        self.lit
+    }
+
+    fn painted() -> Temporal {
+        all b: Bool {
+            eventually(always(fn(s: Panel, t: Panel) { t == s || steps_to(s.paint(b), t) }))
+        }
+    }
+
+    fn blinking() -> Temporal {
+        all b: Bool {
+            eventually(always(fn(s: Panel, t: Panel) { t == s || steps_to(s.blink(), t) }))
+        }
+    }
+
+    fn recurrent() -> Temporal {
+        always(eventually(Panel::lit_up))
+    }
+
+    fn expect_paint() -> Temporal {
+        Panel::painted() ==> Panel::recurrent()
+    }
+
+    fn expect_blink() -> Temporal {
+        Panel::blinking() ==> Panel::recurrent()
+    }
+}
+
+model weak {
+    init = Panel::start;
+    next = Panel::step;
+    constraints = [Panel::allowed];
+    fairness = [all b: Bool { weakly_fair(fn(s: Panel) { s.paint(b) }) }];
+    properties = [Panel::expect_paint];
+    deadlock = false;
+}
+
+model strong {
+    init = Panel::start;
+    next = Panel::step;
+    constraints = [Panel::allowed];
+    fairness = [all b: Bool { strongly_fair(fn(s: Panel) { s.paint(b) }) }];
+    properties = [Panel::expect_paint];
+    deadlock = false;
+}
+
+model overlap {
+    init = Panel::start;
+    next = Panel::step;
+    constraints = [Panel::allowed];
+    fairness = [weakly_fair(Panel::blink)];
+    properties = [Panel::expect_blink];
+    deadlock = false;
+}
+
+model stutter {
+    init = Panel::start;
+    next = Panel::step;
+    constraints = [Panel::allowed];
+    fairness = [strongly_fair(Panel::idle)];
+    properties = [Panel::expect_paint];
+    deadlock = false;
+}
+
+model blocked {
+    init = Panel::start;
+    next = Panel::step;
+    constraints = [Panel::dark];
+    fairness = [all b: Bool { weakly_fair(fn(s: Panel) { s.paint(b) }) }];
+    properties = [Panel::expect_paint];
+    deadlock = false;
+}
+
+model outside {
+    init = Panel::start;
+    next = Panel::idle;
+    constraints = [Panel::allowed];
+    fairness = [all b: Bool { weakly_fair(fn(s: Panel) { s.paint(b) }) }];
+    properties = [Panel::expect_paint];
+    deadlock = false;
+}

@@ -73,12 +73,13 @@ private def turns (f : Fairness) (v : V) : Nat → V × List Clause
   | 0 => (v, f.clauses)
   | n + 1 => advance f (turns f v n).1 (turns f v n).2
 
-/-- Fair actions are total and every change they offer belongs to the model. This suffices for
-a fair continuation from each state of the invariant, even when some clauses are strong. -/
-theorem serves {p : Program} {f : Fairness} {I : V → Prop}
+/-- Schedule changes in a transition relation, which may include an admission check.
+Enabledness is always that of the original action. -/
+theorem servesOn (edge : V → V → Prop) {f : Fairness} {I : V → Prop}
     (answers : ∀ v, I v → ∀ k ∈ f.clauses, ∃ ws, f.changes k v = .ok ws)
-    (part : ∀ v, I v → ∀ k ∈ f.clauses, ∀ w, f.Takes k v w → w ∈ p.edges v)
-    (closed : ∀ v, I v → ∀ w ∈ p.edges v, I w) {v} (inside : I v) : Continues p f v := by
+    (part : ∀ v, I v → ∀ k ∈ f.clauses, ∀ w, f.Takes k v w → edge v w)
+    (closed : ∀ v, I v → ∀ w, edge v w → I w) {v} (inside : I v) :
+    ∃ σ : Nat → V, σ 0 = v ∧ (∀ n, σ (n+1) = σ n ∨ edge (σ n) (σ (n+1))) ∧ f.Fair σ := by
   let σ := fun n => (turns f v n).1
   let q := fun n => (turns f v n).2
   have mem : ∀ n k, k ∈ q n ↔ k ∈ f.clauses := by
@@ -86,7 +87,7 @@ theorem serves {p : Program} {f : Fairness} {I : V → Prop}
     induction n with
     | zero => exact Iff.rfl
     | succ n ih => exact (advance_mem f (σ n) (q n) k).trans ih
-  have step : ∀ n, I (σ n) → σ (n + 1) = σ n ∨ σ (n + 1) ∈ p.edges (σ n) := by
+  have step : ∀ n, I (σ n) → σ (n + 1) = σ n ∨ edge (σ n) (σ (n + 1)) := by
     intro n i
     exact (advance_step f (σ n) (q n)).imp id fun ⟨k, m, t⟩ => part _ i k ((mem n k).mp m) _ t
   have inv : ∀ n, I (σ n) := by
@@ -144,5 +145,13 @@ theorem serves {p : Program} {f : Fairness} {I : V → Prop}
   split
   · exact fun j => ⟨max i j, by omega, off _ (by omega)⟩
   · exact ⟨i, off⟩
+
+/-- Fair actions are total and every change they offer belongs to the model. This suffices for
+a fair continuation from each state of the invariant, even when some clauses are strong. -/
+theorem serves {p : Program} {f : Fairness} {I : V → Prop}
+    (answers : ∀ v, I v → ∀ k ∈ f.clauses, ∃ ws, f.changes k v = .ok ws)
+    (part : ∀ v, I v → ∀ k ∈ f.clauses, ∀ w, f.Takes k v w → w ∈ p.edges v)
+    (closed : ∀ v, I v → ∀ w ∈ p.edges v, I w) {v} (inside : I v) : Continues p f v :=
+  servesOn (fun a b => b ∈ p.edges a) answers part closed inside
 
 end F0.V11.Progress

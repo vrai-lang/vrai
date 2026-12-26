@@ -49,3 +49,7 @@ fair build out lean dump writer +requests:
 # Exercise both kinds of claim in a single batch, including false and vacuous variants.
 fair-controls build out lean dump writer:
     python3 -B auto/fair_controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}"
+
+# Compare weak and strong fairness, reject overlapping restrictions and misplaced certificates.
+suffix-controls build out lean dump writer engine:
+    python3 -B auto/suffix_controls.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{writer}}" "{{engine}}"
