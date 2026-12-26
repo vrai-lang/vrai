@@ -13,17 +13,17 @@ the trace. No hypothesis of safety or symmetry is used for the replays.
 namespace F0.V11.Rename
 open SourceSem (Failure)
 
-inductive Image : List Factor → List V → List V → Prop where
-  | nil : Image [] tr tr
+inductive TraceImage : List Factor → List V → List V → Prop where
+  | nil : TraceImage [] tr tr
   | cons {a : Factor} {σ : List Nat} (perm : σ.Perm (List.range a.2.1))
-      (tail : Image fs (tr.map (a.2.2.ren (act σ))) us) : Image (a :: fs) tr us
+      (tail : TraceImage fs (tr.map (a.2.2.ren (act σ))) us) : TraceImage (a :: fs) tr us
 
 def images : List Factor → List V → List (List V)
   | [], tr => [tr]
   | a :: fs, tr => (perms a.2.1).flatMap fun σ =>
     images fs (tr.map (a.2.2.ren (act σ)))
 
-theorem listedImage {fs tr us} (i : Image fs tr us) : us ∈ images fs tr := by
+theorem listedImage {fs tr us} (i : TraceImage fs tr us) : us ∈ images fs tr := by
   induction i with
   | nil => simp [images]
   | cons perm _ ih =>
@@ -59,7 +59,7 @@ theorem complete {c f} {fs : List Factor} {tr : List V} (fit : fs.all (fun a : F
   exact ⟨fit, checked⟩
 
 theorem failed {c fs tr f} (h : allFail c fs tr f = true) :
-    c.Violation tr f ∧ ∀ vs, Image fs tr vs → c.Violation vs f := by
+    c.Violation tr f ∧ ∀ vs, TraceImage fs tr vs → c.Violation vs f := by
   simp only [allFail, Bool.and_eq_true] at h
   have each : ∀ vs ∈ tr :: images fs tr, c.Violation vs f := by
     intro vs m
@@ -72,7 +72,7 @@ def TraceResult (g : Surface.Graph) (m : String) (names : List Grouping)
     (scope : F0.Canonical.Coverage) (tr : List V) (f : Failure) : Prop :=
   ViolationC g m scope tr f ∧ FilteredSupplement g m names ∧
     ∃ c fs, BoundC g m scope c ∧ readFiltered g m = .ok (c, fs) ∧ fs.map Prod.fst = names ∧
-      c.Violation tr f ∧ ∀ vs, Image fs tr vs → c.Violation vs f
+      c.Violation tr f ∧ ∀ vs, TraceImage fs tr vs → c.Violation vs f
 
 theorem replay {g m names c fs scope tr f}
     (ok : FilteredSupplement g m names) (bound : BoundC g m scope c)

@@ -17,7 +17,7 @@ def PlainTrace (g : Surface.Graph) (m : String) (names : List Grouping)
   ViolationC g m scope tr f ∧ Supplement g m names ∧
     ∃ c fs, BoundC g m scope c ∧ c.constraints = [] ∧
       read g m = .ok (c.base, fs) ∧ fs.map Prod.fst = names ∧
-      c.Violation tr f ∧ ∀ vs, Image fs tr vs → c.Violation vs f
+      c.Violation tr f ∧ ∀ vs, TraceImage fs tr vs → c.Violation vs f
 
 theorem replayPlain {g m names c fs scope tr f}
     (ok : Supplement g m names) (bound : BoundC g m scope c)

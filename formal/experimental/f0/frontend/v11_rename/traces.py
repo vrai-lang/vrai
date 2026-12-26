@@ -12,7 +12,7 @@ from prove import ENGINE_SECONDS
 def traces(tools: Tools, spock: Path, d: Path, spec: str) -> str:
     result = filtered(tools, d, spec, join=False)
     if result == "conditional":
-        reader, context = "Rename.readFiltered", "context"
+        reader, context, side = "Rename.readFiltered", "context", "inl"
         quote, theorem, conclusion = "filteredFactors", "replay", "TraceResult"
     else:
         # The ordinary reader requires zero constraints. A rejected
@@ -21,7 +21,7 @@ def traces(tools: Tools, spock: Path, d: Path, spec: str) -> str:
         if plain != "conditional":
             return f"{result} / {plain}"
         d = d / "plain"
-        reader, context = "Rename.read", "context.base"
+        reader, context, side = "Rename.read", "context.base", "inr"
         quote, theorem, conclusion = "plainFactors", "replayPlain", "PlainTrace"
     src, model = spec.rsplit("::", 1)
     run = subprocess.run(
@@ -40,7 +40,7 @@ def traces(tools: Tools, spock: Path, d: Path, spec: str) -> str:
     if not outcome.startswith("violation\t"):
         return f"witness rejected ({outcome})"
     (d / "Data.lean").write_text(f"""import Result
-import RenamePlainTrace
+import RenameEagerTrace
 import V11Cert
 {HEADER}
 def context : Context := ⟨program% "graph.json" "{model}", filters% "graph.json" "{model}"⟩
@@ -49,30 +49,51 @@ def trace : List V := trace% "cert.json"
 def failure : SourceSem.Failure := failure% "cert.json"
 theorem bound : BoundC graph model context.base.scope context := ⟨kernel_rfl%, rfl⟩
 theorem setting : {reader} graph model = .ok ({context}, factors) := kernel_rfl%
+def strictContext := Rename.Eager.traceContext context
 def candidates := trace :: Rename.images factors trace
 #eval IO.println candidates.length
 """)
     count = int(tools.run(d, "Data"))
-    imports = []
-    result = f"(Rename.finished (i := {count}) kernel_rfl%)"
-    for index in reversed(range(count)):
-        name = f"Part{index}"
-        (d / f"{name}.lean").write_text(f"""import Data
-{HEADER}
-theorem part{index} : Rename.Piece context candidates failure {index} :=
-  (kernel_rfl% : ((candidates.drop {index}).take 1).all (fun vs => brokenC context vs failure) = true)
+    (d / "CheckPath.lean").write_text("""import Data
+open F0.V11
+
+def main (_ : List String) : IO Unit := do
+  IO.println (Rename.allFail strictContext factors trace failure)
 """)
-        tools.run(d, name)
-        imports.append(f"import {name}")
-        result = f"(Rename.combine part{index} {result})"
+    checked = tools.run(d, "CheckPath", "check")
+    if checked == "false":
+        return "refused eager trace"
+    if checked != "true":
+        raise RuntimeError(checked[:200])
+
+    imports = []
+    proofs = []
+    for name, ctx in [("part", "context"), ("whole", "strictContext")]:
+        proof = f"(Rename.finished (i := {count}) kernel_rfl%)"
+        for index in reversed(range(count)):
+            module = f"{name.title()}{index}"
+            (d / f"{module}.lean").write_text(f"""import Data
+{HEADER}
+theorem {name}{index} : Rename.Piece {ctx} candidates failure {index} :=
+  (kernel_rfl% : ((candidates.drop {index}).take 1).all (fun vs => brokenC {ctx} vs failure) = true)
+""")
+            tools.run(d, module)
+            imports.append(f"import {module}")
+            proof = f"(Rename.combine {name}{index} {proof})"
+        proofs.append(proof)
+    ordinary, whole = proofs
     (d / "Trace.lean").write_text("\n".join(imports) + f"""
 {HEADER}
-theorem allChecked : Rename.Rest context candidates failure 0 := {result}
-theorem violation : Rename.{conclusion} graph model names context.base.scope trace failure :=
-  Rename.{theorem} supplement bound setting kernel_rfl% (Rename.complete kernel_rfl% allChecked)
+theorem allChecked : Rename.Rest context candidates failure 0 := {ordinary}
+theorem wholeChecked : Rename.Rest strictContext candidates failure 0 := {whole}
+theorem violation : Rename.{conclusion} graph model names context.base.scope trace failure ∧
+    Rename.Eager.Replay graph model names context.base.scope trace failure :=
+  ⟨Rename.{theorem} supplement bound setting kernel_rfl% (Rename.complete kernel_rfl% allChecked),
+   Rename.Eager.replay bound (Or.{side} setting) kernel_rfl% (Rename.complete kernel_rfl% wholeChecked)⟩
 """)
     tools.run(d, "Trace")
-    tools.audit(d, "Trace", "violation", f"Rename.{theorem}", "broken_sound", reader=reader)
+    tools.audit(d, "Trace", "violation", f"Rename.{theorem}", "Rename.Eager.replay",
+                "broken_sound", reader=reader)
     return "replayed " + "\t".join(outcome.split("\t")[:2])
 
 
