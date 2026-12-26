@@ -111,9 +111,24 @@ No bound is assumed. It is an invariant like any other, and overflow stays a pos
 that: an integer that grows without end stays open, one that overflows after three steps is refuted, and the kernel refuses the
 certificate of the guarded model for the one without its guard.
 
+## Mutually exclusive counts
+
+When two nonnegative counters are never positive together, look for a group of labels for each counter.
+On rows where it is positive, the counter must equal the number of map entries in its group. The groups
+must be disjoint. Try a disjunction of two phases, each giving one count exactly and setting the other
+counter to zero. A row with both counters zero but an entry in one group witnesses the opposite phase.
+These witnesses and rows with a positive count give each phase its allowed labels.
+
+Also try counts that hold across both phases, which labels force those counts to an extreme, and whether
+all other entries then have one label. If a zero counter never has the entire population in its group,
+try that too. The rule applies to a press that loads only one ink at a time, or to two alternating queues.
+
+Try the laws alone first. The writer must prove all the original assertions from them, as well as
+induction and the other obligations. If that fails, resume with the declared predicates in the remaining budget.
+
 ## When a candidate is used
 
-Many candidates are true and most of them are of no use, but each costs the writer time in every branch. So the writer starts with
+Many candidates are true and most of them are of no use, but each costs the writer time in every branch. So the ordinary search starts with
 the declared invariants. A failure of induction has a state from which a step fails. The first waiting candidate that is false of
 that state is used, and the writer tries again. The order is: predicates of the source, what `init` requires, no repeats, pairs, bounds,
 laws. If the failure has no state, as when a step may fault, the next kind is used as a whole. Only when no candidate excludes the state is one dropped or a new clause
