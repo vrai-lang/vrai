@@ -561,8 +561,17 @@ For a conjunction of one-state `leads_to(p, q)` and `always(eventually(q))` form
 `p ==> eventually(q)` or `eventually(q)` from **every** reachable state. Each product uses the full
 source fairness. The kernel checks a fair continuation from every state and requires every conjunct
 in source order. Search coalesces identical steps with identical fairness marks. Replay checks every
-concrete step. All products for one property together must fit the 1,250-arc limit. The search still
-needs at most 512 states. See `bound_properties` in `just exercise-some`.
+concrete step. All products for one property together must fit the 1,250-arc limit. Each product
+search takes at most 512 input states. See `bound_properties` in `just exercise-some`.
+
+For a one-state response the experimental selector can also group states before searching.
+It stops at the reply predicate, then labels the remaining components by the fairness clause
+a run would miss if it stayed there. States in the same class agree on the label and every atom
+of the conjunct. Search includes steps from all class members and takes the union of the fairness
+marks on parallel steps. A cycle in this graph cannot refute the property. For a proposed proof,
+the kernel still checks every original state, step and fairness condition, including a concrete
+fair continuation from each state. An unsuccessful attempt leaves the property open.
+See `fair_response_quotient` in `just exercise-some`.
 
 The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of
 the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it

@@ -983,23 +983,40 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
                                    f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
         join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
-    for i in plan.get("suffixes", []):
-        # Check the entire family together at each state. Each inner node
-        # belongs to the part immediately following it in the tree.
-        key = json.dumps(plan["holding"][i])
-        data += f"""def proof{i} : BehaviorProof := behaviorProof% "temporal.json" {key}
+    if suffixes := plan.get("suffixes"):
+        # Check the properties together to share reductions of steps and fairness clauses.
+        for i in suffixes:
+            key = json.dumps(plan["holding"][i])
+            data += f"""noncomputable def proof{i} : BehaviorProof := behaviorProof% "temporal.json" {key}
 noncomputable def passes{i} : V → Bool := BehaviorProof.checkAt judging (holdingAt% {i}) proof{i}
 """
+        checks = ", ".join(f"passes{i}" for i in suffixes)
+        data += f"""noncomputable def checks : List (V → Bool) := [{checks}]
+noncomputable def passes (v : V) : Bool := checks.all (· v)
+"""
+        # Keep the same parts and process limits. Separate declarations let
+        # the kernel release intermediate reductions within a large part.
+        piece = "?_"
+        rows = plan["states"] >> depth
+        while rows > 8:
+            piece = f"(EachState.node {piece} ?_ {piece})"
+            rows //= 2
+        leaf = f"""by
+  refine {piece}
+  all_goals try unfold EachState
+  all_goals as_aux_lemma => exact kernel_rfl%"""
         for at in turns(depth):
-            parts[f"Part{at}"] += (f"theorem j{i}_{at} : EachState passes{i} t{at} := "
-                                   f"(kernel_rfl% : t{at}.every passes{i} = true)\n")
+            check_rows = leaf if piece != "?_" else f"(kernel_rfl% : t{at}.every passes = true)"
+            parts[f"Part{at}"] += f"theorem j_{at} : EachState passes t{at} := {check_rows}\n"
         for at in inner:
             right = (at + "1").ljust(depth, "0")
-            parts[f"Part{right}"] += f"theorem k{i}_{at} : passes{i} v{at} = true := kernel_rfl%\n"
-            join += (f"theorem j{i}_{at} : EachState passes{i} t{at} := "
-                     f"EachState.node j{i}_{at}0 k{i}_{at} j{i}_{at}1\n")
-        join += f"""theorem judged{i} : provesBehavior judging (holdingAt% {i}) t proof{i} = true :=
-  Bool.and_eq_true_iff.mpr ⟨(kernel_rfl% : (judging.at_ (holdingAt% {i})).isSome = true), j{i}_⟩
+            parts[f"Part{right}"] += f"theorem k_{at} : passes v{at} = true := kernel_rfl%\n"
+            join += (f"theorem j_{at} : EachState passes t{at} := "
+                     f"EachState.node j_{at}0 k_{at} j_{at}1\n")
+        for n, i in enumerate(suffixes):
+            join += f"""theorem judged{i} : provesBehavior judging (holdingAt% {i}) t proof{i} = true :=
+  provesBehavior_of_each (p := proof{i}) (c := judging) (k := holdingAt% {i})
+    checks {n} kernel_rfl% kernel_rfl% kernel_rfl% j_
 """
     if any(plan[kind] for kind in ("temporal", "past", "branching", "chances", "confined", "behavior")):
         judges = judgements(plan, depth, sliced=False)

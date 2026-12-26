@@ -197,9 +197,12 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    one-state recurrence and response, the experimental behavior checker can
    check the body of each outer `always` from every reachable state. All
    conjuncts share the property's arc budget and the full source fairness.
+   A response product can group states by their predicates and the fairness
+   clause that forces progress toward the reply. Only search uses the groups.
+   The kernel checks the proposed assignment on every concrete state and step.
    A counterexample must replay the loop under the same expanded fairness.
-   The experimental CLI exercises both in the `bound_properties` group of
-   `just exercise-some`. [The corpus breakdown](research/2026-12-26-projected-proofs.md)
+   See the experimental CLI groups `bound_properties` and `fair_response_quotient`
+   in `just exercise-some`. [The corpus breakdown](research/2026-12-26-projected-proofs.md)
    separates reader gaps from missing certificates.
    Then cover quantified and two-state formulas together in `hour_clock::live`.
    Reject a skipped time and a history proof missing a stutter.

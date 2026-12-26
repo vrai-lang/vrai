@@ -117,3 +117,35 @@ The experimental command (`just corpus-compare` on these three requests) returne
 | `dining_philosophers::five` | Full. In addition to `no_livelock`, the checker proves `no_starvation` for all five philosophers under strong fairness. |
 | `dining_philosophers_pcal::five` | Full. The checker proves `nobody_starves` for all five under weak fairness. Repeated actions with the same destination and fairness marks share a search arc. Replay checks every step. |
 | `simple_allocator::three_clients` | Still projected. The checker proves `clients_will_return`. The products for `clients_will_obtain` and `inf_often_satisfied` exceed the arc budget. The result retains both `fairness@4` and `properties@6` as omissions. |
+
+### Grouping states for response proofs
+
+Five of the requests above require a one-state response under a family of
+fair actions. The experimental selector can group states separately for each
+conjunct. The following sizes are from search alone. The kernel still needs
+a proof for every state of the original model.
+
+| Request | Concrete states | Product arcs by source property after grouping |
+| --- | ---: | --- |
+| `simple_allocator::three_clients` | 400 | 3, 150, 75 |
+| `scheduling_allocator::three_clients` | 1,690 | 3, 441, 918 |
+| `single_lane_bridge::two_each_way` | 3,605 | 20, 324 |
+| `elevator::liveness_medium` | 4,122 | 178, 466 |
+| `flash_with_mutex::live` | 8,096 | 10, 16, 10, 6, 2, 1, 0, 1 |
+
+For small graphs the selector keeps an existing proof when it fits.
+In `just corpus-compare`, `simple_allocator::three_clients` now verifies
+in full. The two new proofs cover `clients_will_obtain` and
+`inf_often_satisfied`, and the ordinary check agrees.
+
+On boat, direct replay and audit through `cli/check.py` also verified the
+scheduling allocator, elevator and bridge in full. The corpus runner
+accepted the bridge receipt and the ordinary check agreed. The default
+binary reached its 8 GB memory limit on the scheduling allocator and its
+600-second timeout on the bridge. The flash model reached the 120 CPU
+seconds allowed to compile `Subject`. A proposed proof or a timeout earns
+no credit.
+
+The `fair_response_quotient` group of `just exercise-some` checks a missing
+concrete row, a fair stutter that breaks a response and a quotient still
+too large for search.
