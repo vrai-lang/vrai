@@ -264,10 +264,9 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,
   `filter`) and `Result` (`is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`,
   `and_then`), each as a match on the receiver. A callback is `fn(x) { .. }` or the
-  name of a function, and runs only for the payload it is about. The default of
-  `unwrap_or` has to be a value, a local or a field: the engine evaluates it only
-  if it is needed, no document says so, and only a default that can fault shows
-  the difference. [controls/library](controls/library/library.tsv) lists every
+  name of a function, and runs only for the payload it is about. The reader type checks
+  the default of `unwrap_or` in the caller's scope. Only `None` and `Err`
+  evaluate it. [controls/library](controls/library/library.tsv) lists every
   method of the library with whether it is read.
 - `Char` as a Unicode scalar and `String` as a list of scalars. Indexing,
   slicing and `len` count scalars. `bytes`, `byte_len` and `len_utf8` use
