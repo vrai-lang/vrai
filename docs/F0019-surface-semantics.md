@@ -627,6 +627,12 @@ the scrutinee type for its patterns and an internal qualifier for the
 returned constructor. Local names cannot replace the propagated `None`
 or `Err` value.
 
+For tuple, sequence and set literals the same rule follows the first
+element. For maps it follows the first key, and for ranges the lower
+bound. In `Some({read(n)? -> value(n)})`, a missing key returns `None`
+without evaluating `value(n)`. A `?` in a later element still gives
+no verdict.
+
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
 fixed widths must preserve the numeric value or fault. Bitwise operations
