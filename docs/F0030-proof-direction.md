@@ -246,6 +246,10 @@ shortcut labels and research notes. The material findings follow.
   closes a temporal omission and safety passes the form audit. Expand [discovery](https://github.com/vrai-lang/vrai/issues/667)
   when a blind test isolates invariant search. Closed [#160](https://github.com/vrai-lang/vrai/issues/160)
   and [#161](https://github.com/vrai-lang/vrai/issues/161) keep their [return tests](research/removed.md#items).
+* [Quantified induction](../formal/experimental/f0/frontend/v11_qind/README.md)
+  checks individual responses under expanded fairness above the finite replay
+  cap. Its consumer is the experimental f0 driver after a proof form audit
+  and separate checks of the remaining model obligations. It adds no counts.
 * Revisit [Lasso](https://github.com/vrai-lang/vrai/issues/599) for a measured temporal gap
   and [Veil](https://github.com/vrai-lang/vrai/issues/600) for executable correspondence.
   Recover [past](https://github.com/vrai-lang/vrai/pull/407) and [symmetry](https://github.com/vrai-lang/vrai/pull/397)

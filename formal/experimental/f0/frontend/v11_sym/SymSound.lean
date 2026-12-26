@@ -2836,13 +2836,20 @@ theorem after_more {α} {r r' : Res α} {k k' : α → Run} (h : More r r')
   · exact .inl ⟨g, rfl⟩
   · cases r <;> first | exact hk _ | exact .rfl'
 
-theorem interp_more {p} : ∀ {n k}, n ≤ k →
-    (∀ env e, More ((interp p n).ev env e) ((interp p k).ev env e)) ∧
-    ∀ env a, MoreRun ((interp p n).rn env a) ((interp p k).rn env a)
+/-- A second link of the same declarations may have more entry points.
+It must agree on every body present in the first link. -/
+structure Extends (p q : Prog) : Prop where
+  defs : p.defs = q.defs
+  funcs : ∀ i, nth p.funcs i = none ∨ nth p.funcs i = some .unused ∨ nth p.funcs i = nth q.funcs i
+  acts : ∀ i, nth p.acts i = none ∨ nth p.acts i = some .unused ∨ nth p.acts i = nth q.acts i
+
+theorem interp_extends {p q} (ext : Extends p q) : ∀ {n k}, n ≤ k →
+    (∀ env e, More ((interp p n).ev env e) ((interp q k).ev env e)) ∧
+    ∀ env a, MoreRun ((interp p n).rn env a) ((interp q k).rn env a)
   | 0, _, _ => ⟨fun _ _ => .inl ⟨_, rfl⟩, fun _ _ => .inl ⟨_, rfl⟩⟩
   | n + 1, 0, h => absurd h (Nat.not_succ_le_zero n)
   | n + 1, k + 1, le => by
-    obtain ⟨ev, rn⟩ := interp_more (p := p) (Nat.le_of_succ_le_succ le)
+    obtain ⟨ev, rn⟩ := interp_extends ext (Nat.le_of_succ_le_succ le)
     constructor
     · intro env e
       simp only [interp]
@@ -2860,7 +2867,10 @@ theorem interp_more {p} : ∀ {n k}, n ≤ k →
       | let_ => exact (ev _ _).bind fun _ => ev _ _
       | call f args =>
         refine (evals_more (ev env)).bind fun _ => ?_
-        split <;> first | exact ev _ _ | exact .rfl'
+        rcases ext.funcs f with h | h | h
+        · rw [h]; exact .inl ⟨_, rfl⟩
+        · rw [h]; cases n <;> exact .inl ⟨_, rfl⟩
+        · rw [h]; split <;> first | exact ev _ _ | exact .rfl'
       | all => exact (elements_more (ev _ _)).bind fun _ => quant_more fun _ => ev _ _
       | exists_ => exact (elements_more (ev _ _)).bind fun _ => quant_more fun _ => ev _ _
       | choose => exact (elements_more (ev _ _)).bind fun _ => first_more fun _ => ev _ _
@@ -2869,7 +2879,9 @@ theorem interp_more {p} : ∀ {n k}, n ≤ k →
       | match_ =>
         refine (ev _ _).bind fun _ => (select_more ev).bind fun r => ?_
         cases r <;> first | exact ev _ _ | exact .rfl'
-      | store => exact (ev _ _).bind fun _ => .rfl'
+      | store =>
+        simp only [evalStep, evStore, ext.defs]
+        exact (ev _ _).bind fun _ => .rfl'
       | enabled a =>
         simp only [evalStep]
         rcases rn env a with ⟨g, e⟩ | e
@@ -2895,7 +2907,10 @@ theorem interp_more {p} : ∀ {n k}, n ≤ k →
       | arms => exact runs_more fun _ => rn _ _
       | call f args =>
         refine after_more (evals_more (ev env)) fun _ => ?_
-        split <;> first | exact rn _ _ | exact .rfl'
+        rcases ext.acts f with h | h | h
+        · rw [h]; exact .inl ⟨_, rfl⟩
+        · rw [h]; cases n <;> exact .inl ⟨_, rfl⟩
+        · rw [h]; split <;> first | exact rn _ _ | exact .rfl'
       | bind a b =>
         simp only [runStep]
         rcases rn env a with ⟨g, e⟩ | e
@@ -2908,6 +2923,11 @@ theorem interp_more {p} : ∀ {n k}, n ≤ k →
         refine after_more (ev _ _) fun _ => after_more (select_more ev) fun r => ?_
         cases r <;> first | exact rn _ _ | exact .rfl'
       | unused => exact .rfl'
+
+theorem interp_more {p} : ∀ {n k}, n ≤ k →
+    (∀ env e, More ((interp p n).ev env e) ((interp p k).ev env e)) ∧
+    ∀ env a, MoreRun ((interp p n).rn env a) ((interp p k).rn env a) :=
+  interp_extends (q := p) ⟨rfl, fun _ => .inr (.inr rfl), fun _ => .inr (.inr rfl)⟩
 
 /-- More fuel changes no result except a gap. -/
 theorem eval_mono {p n k env e r} (le : n ≤ k) (h : eval p n env e = r)

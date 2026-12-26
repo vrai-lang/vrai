@@ -1,0 +1,47 @@
+// Both lanes must pass through Closing before they reach Idle.
+type Id;
+type Phase =
+    | Idle
+    | Open
+    | Closing
+
+struct State {
+    phase: Map<Id, Phase>,
+    ready: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { phase: {i -> Open for i: Id}, ready: true }
+    }
+
+    action advance(self, i: Id) -> State {
+        require self.phase[i] != Idle && self.ready;
+        let next_phase = if self.phase[i] == Open { Closing } else { Idle };
+        Self { ..self, phase: self.phase.update(i, next_phase) }
+    }
+
+    action restart(self) -> State {
+        if all i: Id { self.phase[i] == Idle } {
+            Self { ..self, phase: {i -> Open for i: Id} }
+        } else { self }
+    }
+
+    action next(self) -> State {
+        any { self.restart(), any i: Id { self.advance(i) } }
+    }
+
+    fn complete() -> Temporal {
+        all i: Id {
+            leads_to(fn(s: State) { s.phase[i] != Idle }, fn(s: State) { s.phase[i] == Idle })
+        }
+    }
+}
+
+model phases {
+    type Id = {a, b};
+    init = State::init;
+    next = State::next;
+    fairness = [all i: Id { weakly_fair(fn(s: State) { s.advance(i) }) }];
+    properties = [State::complete];
+}
