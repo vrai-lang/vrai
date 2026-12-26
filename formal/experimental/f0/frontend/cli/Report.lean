@@ -1390,9 +1390,11 @@ def receipt (s : Statement) : IO Receipt := return ⟨← IO.FS.readFile "reques
 def refinements (asked : Option (List Obligation)) (failure : Option Fault)
     (fair : Option FairRefineStatementV11.Outcome := none) : Option (List Entry) := (asked.filter (!·.isEmpty)).map (entries · failure fair)
 
-/-- Whether a job may rest on a symbolic proof: the model has no step constraint, for which there is no rule. Nothing
-    else about a model matters, and no list of models has a say. -/
-def eligible (filters : List F0.V11.Filter) : Bool := filters.all (·.kind matches .state)
+/-- The step-constraint rule in SymStart and SymInduct applies to state and step safety.
+Keep requests for refinement or rankings on their existing routes. -/
+def eligible (p : F0.Loading.Plan) (filters : List F0.V11.Filter) : Bool :=
+  filters.all (·.kind matches .state) ||
+    (p.pending.isEmpty && (F0.V11.leftOut p "rankings" matches .ok none))
 
 /-! Literals for the statement, each read from the inputs of the job. -/
 

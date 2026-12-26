@@ -378,7 +378,7 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
   let handlers ← Report.handlers
   let generics ← Report.generics
   let model ← Report.model
-  let (_,filters) ← Report.plan
+  let (plan,filters) ← Report.plan
   let steps ← Report.steps
   let asked ← Report.asked
   let scope ← Report.claimed
@@ -431,7 +431,7 @@ def release (root : Name) (around : Option Name := none) : Inspect Unit := do
   let judging := if evidence matches .symbolic then steps.isSome else stepped
   let strategy ← match evidence with
     | .symbolic => do
-      unless Report.eligible filters && (← Report.composed).isNone do
+      unless Report.eligible plan filters && (← Report.composed).isNone do
         throwError "no certificate, and no symbolic proof for such a source"
       pure "symbolic"
     | _ => pure "replay"

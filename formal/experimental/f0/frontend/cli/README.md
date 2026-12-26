@@ -333,7 +333,7 @@ Each job creates a fresh private directory. [Propose](Propose.lean) runs
 
 A model with more states than the limit below and no symbolic proof is unverified. The reason is that of
 the attempt, and it ends with the limit and the option that raises it. A model that gets none has `limit: state count, without an attempt by induction: ` and why: there is no rule for
-its handlers, generic functions, imports or step constraint, or the engine did not find it too large. If the proposer
+its handlers, generic functions or imports, it combines step constraints with refinement or rankings, or the engine did not find it too large. If the proposer
 was tried, its reason follows.
 
 Finite search and replay default to 10,000 distinct states, with or without
@@ -518,7 +518,7 @@ still runs, and the reason has both.
   says it does, and [Report](Report.lean) derives the rest from the source, for the proposal and again for the audit.
 * **Bounds.** To propose, 120 CPU seconds. For the writers and the kernel together, 600 CPU seconds. 8,000 MB for each
   process. A request without a proposal pays for the attempt and then for the finite route.
-* **Who gets none.** A model with a step constraint, one with a normal form (handlers, generic functions or imports),
+* **Who gets none.** A model combining step constraints with refinement or rankings, one with a normal form (handlers, generic functions or imports),
   and whatever else the proposer does not read.
 
 The hints, templates and settings under [`v11_sym`](../v11_sym/README.md) are fixtures for the tests of the proof
@@ -544,8 +544,9 @@ and the audit works out the claim and the eligibility from the inputs again.
   closure theorem.
 * A step that breaks a property leaves the result unverified, not refuted. The writer
   names the property, and only a trace refutes a model.
-* A step constraint makes a model ineligible here. [`v11_sym`](../v11_sym/TASKS_W15S.md) has a rule for one since Wave 15, which
-  the CLI does not use.
+* For state and step safety the experimental driver uses [the existing induction rule](../v11_sym/TASKS_W15S.md)
+  for step constraints. It checks safety even for an excluded target. State constraints run first,
+  then step constraints on the source and target in order. No step constraint judges a start.
 
 The certificate says where to cut the two checks into pieces. A wrong cut can
 make a proof fail or run out of time, but it hides nothing: `Verify` states the
