@@ -38,12 +38,14 @@ def main(binary: Path) -> None:
     assert all_sizes["method"] == "symbolic-preservation"
     bounded = prove(SPECS / "barrier.spock", "six", "N=1..16777216")
     assert bounded["scope"] == "range" and bounded["varying"][0]["domain"] == "1..=16777216"
+    assert bounded["varying"][0]["anchor"] == "6"
     prove(SPECS / "barrier.spock", "six", "N", exit_code=15)
     stock = prove(ledger, "conserved", "STOCK")
     assert stock["scope"] == "range" and stock["fixed"]["RETURN_UNIT"] == "true"
     lost = prove(ledger, "lost_unit", "STOCK=1..9223372036854775807", exit_code=1)
     assert lost["result"]["witness"]["trace"] and lost["fixed"]["RETURN_UNIT"] == "false"
     partial = prove(SPECS / "coffee_can.spock", "hundred_beans", "MAX_BEAN_COUNT=1..4611686018427387903", exit_code=15)
+    assert partial["varying"][0]["anchor"] == "100"
     assert {item.split("@")[0] for item in partial["omissions"]} >= {"properties", "fairness"}
     for name, fixed_name in (("DNA", "PRIMER"), ("PRIMER", "DNA")):
         single = prove(SPECS / "pcr_clean.spock", "five", name + "=1..2147483647")
