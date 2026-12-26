@@ -5785,7 +5785,7 @@ mod tests {
     use super::*;
     use crate::store::Store;
 
-    const TWICE: &str = include_str!("../../../../docs/research/handler-choice/twice.spock");
+    const TWICE: &str = include_str!("../tests/fixtures/handler_choice.spock");
 
     #[test]
     fn each_bound_result_resumes_with_the_original_handler() {
