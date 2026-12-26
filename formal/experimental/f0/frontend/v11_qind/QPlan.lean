@@ -128,7 +128,7 @@ theorem Plan.holds {a : Plan} {b : Box} {t : TemporalContext} {j : JudgedTwo}
       | succ d ih =>
         rcases beh.2 (n+d) with same | step
         · rw [Nat.add_succ, same]; exact ih
-        exact (preserve_sound (r := ⟨x,y⟩) valid m (List.all_eq_true.mp kept)
+        exact (preserve_sound (r := ⟨x,y⟩) valid m (completed (List.all_eq_true.mp kept))
           (valid.reached (behaves_reached beh _)) ih (no _ (by omega)) _ step).resolve_right (no _ (by omega))
     obtain ⟨i, le, zero⟩ := recurs n
     have pending_ := still (i-n)

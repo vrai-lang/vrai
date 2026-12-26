@@ -16,7 +16,8 @@ ROOT = two["ROOT"]
 MODULES = {
     TWO: ["V11Two", "V11TwoCert", "V11TwoQuote"],
     PROGRESS: ["Progress", "ProgressSchedule"],
-    HERE: ["QActions", "QRead", "QCheck", "QProof", "QQuote",
+    HERE: ["QActions", "QRead", "QType", "QOp", "QTotal", "QCheck", "QProof", "QQuote",
+           "QBranches", "QShared",
            "QDrain", "QWindows", "QFall", "QRecur", "QPlan", "QTrace", "QWriter"],
 }
 NEEDS = ["F0.V11.QInd.read", "F0.V11.readB", "F0.V11.judgedOfTwo"]
@@ -42,7 +43,17 @@ def parts(name: str, test: str, count: int) -> str:
     return "\n".join(lines)
 
 
-def proof(model: str, pos: int, index: int, steps: int, actions: int, ranks: int | None, broken: bool) -> str:
+def copies(links: list[int | None]) -> str:
+    indices = ", ".join("none" if i is None else f"some {int(i)}" for i in links)
+    term = "True.intro"
+    for i in reversed(links):
+        step = "kernel_rfl%" if i is None else "⟨kernel_rfl%,kernel_rfl%,kernel_rfl%⟩"
+        term = f"⟨{step},{term}⟩"
+    return f"theorem copies : Copies b p f fair [{indices}] := {term}"
+
+
+def proof(model: str, pos: int, index: int, steps: int, actions: int, ranks: int | None,
+          broken: bool, links: list[int | None] | None) -> str:
     literal = json.dumps(model, ensure_ascii=False)
     request = f'(inputGraph% "input.json") {literal} ⟨{pos},{index}⟩'
     header = f"""import QQuote
@@ -60,6 +71,25 @@ theorem result : Broken {request} l :=
   ⟨pair.1,pair.2,bound,kernel_rfl%, TwoContext.refutes_sound checks⟩
 end F0.V11.QInd.Result
 """
+    header += """
+def b : Box := ⟨sym% "box.json" "shape", sym% "box.json" "dom"⟩
+def p := pair.1.base
+def f := pair.1.fairness
+def j := pair.2
+def next := b.next p
+def fair := b.fairJobs f
+"""
+    if links is not None:
+        return "import QShared\n" + header + f"""
+theorem setup : b.setup p f j = true := kernel_rfl%
+theorem tables : common p.prog f.table = common f.table p.prog := kernel_rfl%
+{copies(links)}
+def kept := b.shared p f j
+{parts("next", "kept", steps)}
+theorem result : Holds {request} :=
+  ⟨pair.1,pair.2,bound,kernel_rfl%, shared_holds (t:=pair.1) (j:=j) setup tables next_all copies⟩
+end F0.V11.QInd.Result
+"""
     if ranks is None:
         setup = "def e := direct"
         lemma, proved = "holds", "setup"
@@ -72,14 +102,8 @@ def supportAll := support b f plan.holders
         lemma = "Plan.holds"
         proved = "Bool.and_eq_true_iff.mpr ⟨setup,ranks_all⟩"
     return "import QPlan\n" + header + f"""
-def b : Box := ⟨sym% "box.json" "shape", sym% "box.json" "dom"⟩
-def p := pair.1.base
-def f := pair.1.fairness
-def j := pair.2
 {setup}
 theorem setup : {"b.setup" if ranks is None else "plan.setup b"} p f j = true := kernel_rfl%
-def next := b.next p
-def fair := b.fairJobs f
 def kept := b.kept p j e
 def legal := b.legal p f e
 {parts("next", "kept", steps)}
@@ -111,13 +135,17 @@ def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
         if tag == "open":
             statuses[k] = "open"
             continue
-        if tag not in ("candidate", "ranked", "counterexample"):
+        if tag not in ("candidate", "ranked", "counterexample", "shared"):
             raise SystemExit(f"unexpected writer result {tag}")
         broken = tag == "counterexample"
         count = int(ranks) if tag == "ranked" else None
         name = f"Result{k[0]}_{k[1]}"
         start = time.monotonic()
-        source = proof(model, *k, int(n), int(m), count, broken)
+        links = None
+        if tag == "shared":
+            props = json.loads((d / "box.json").read_text())["properties"]
+            links = props[f"{k[0]}.{k[1]}"]["links"]
+        source = proof(model, *k, int(n), int(m), count, broken, links)
         try:
             code, log = lane.compile(d, name, source, seconds=240)
         except subprocess.TimeoutExpired:
@@ -130,7 +158,12 @@ def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
             route = ["F0.V11.TwoContext.refutes_sound"]
         else:
             route = ["F0.V11.Progress.serves", "F0.V11.Progress.Ranked.eventually"]
-            route += ["F0.V11.QInd.Plan.holds", "F0.V11.QInd.drains"] if count is not None else ["F0.V11.QInd.holds"]
+            if links is not None:
+                route += ["F0.V11.QInd.shared_holds", "F0.V11.Sym.interp_extends"]
+            elif count is not None:
+                route += ["F0.V11.QInd.Plan.holds", "F0.V11.QInd.drains"]
+            else:
+                route.append("F0.V11.QInd.holds")
         audit = lane.audit(d, name + "Audit", [name], {ROOT_NAME: NEEDS + route})[0]
         if audit[1] != "ok":
             raise SystemExit(str(audit))

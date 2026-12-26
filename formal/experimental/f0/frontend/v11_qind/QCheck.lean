@@ -1,5 +1,6 @@
 import QActions
 import QRead
+import QTotal
 
 /-! Local proof obligations for response under fairness. Cases are requested
 by the symbolic evaluator on a single action or a single predicate at a time.
@@ -80,7 +81,10 @@ def atom (j : JudgedTwo) (i : Nat) (c : Cube) (v : Sv) : Sx Bool :=
 def defined (x : Sx Bool) : Sx Bool := x.bind fun _ => .ok true
 
 def Box.slot (b : Box) (p : Program) (i : Nat) : Bool :=
-  b.forall fun c => defined ((sev p.prog c budget [b.shape] (.call i [.var 0])).bind (Sv.truth c))
+  b.forall fun c =>
+    let e := Core.call i [.var 0]
+    if Typed.check p.prog c budget [b.shape] .boolean e then .ok true
+    else defined ((sev p.prog c budget [b.shape] e).bind (Sv.truth c))
 
 structure Response where
   src : Nat
@@ -91,19 +95,33 @@ def whenPending (b : Box) (j : JudgedTwo) (r : Response) (c : Cube) (test : Unit
     if !a then .ok true else (atom j r.dst c b.shape).bind fun z =>
       if z then .ok true else test ()
 
+/-- If the inputs of the outer operation are unchanged, the premise is
+unchanged. It is unnecessary to decide the old and new value separately. -/
+def framed (j : JudgedTwo) (i : Nat) (c : Cube) (v w : Sv) : Bool :=
+  match nth j.atoms i with
+  | some ⟨.op _ es,args,none⟩ =>
+    let inputs := fun u => sEvals (sev j.table c (budget-1) (u :: args.map Sv.val)) es
+    match inputs v, inputs w with
+    | .ok xs, .ok ys => c.equal (.list xs) (.list ys)
+    | _,_ => false
+  | _ => false
+
 /-- Split any remaining cells only after the branch has run, and separately
 for each conjunct. Testing an unrelated participant cannot multiply the cost
 of evaluating a guard. -/
 def Box.preserve (b : Box) (j : JudgedTwo) (c : Cube) (w : Sv) (r : Response) : Bool :=
-  verify (fun d => whenPending b j r d fun _ =>
+  framed j r.src c b.shape w || verify (fun d => whenPending b j r d fun _ =>
     (atom j r.src d w).bind fun a => if a then .ok true else atom j r.dst d w) b.dom.doms.length c
 
-def Box.kept (b : Box) (p : Program) (j : JudgedTwo) (e : Extra) (t : Job) : Bool :=
-  b.forall fun c => after p.prog t c fun w => .ok ((b.accepts c w && e.step c w) &&
+def Box.landing (b : Box) (j : JudgedTwo) (e : Extra) (c : Cube) (w : Sv) : Sx Bool :=
+  .ok ((b.accepts c w && e.step c w) &&
     j.form.conjuncts.all fun
     | .always (.eventually (.atom _)) => true
     | .leadsTo (.atom x) (.atom y) => b.preserve j c w ⟨x,y⟩
     | _ => false)
+
+def Box.kept (b : Box) (p : Program) (j : JudgedTwo) (e : Extra) (t : Job) : Bool :=
+  b.forall fun c => after p.prog t c (b.landing j e c)
 
 /-- A helper must actually produce a successor. Every outcome reaches a
 goal false at the source, hence at least one outcome changes state. -/

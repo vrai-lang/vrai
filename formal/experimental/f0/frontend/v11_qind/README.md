@@ -95,3 +95,28 @@ a property violation after visiting 4,284 states in each model. Independent
 16-state traces pass the kernel and root audit. The search is incomplete.
 For example, it misses the counterexample that Spock finds when the shutter
 control uses weak fairness. That case stays open and the positive proof fails.
+
+## Queues and repeated actions
+
+For a sequence field with a finite element type, the writer can try the orders
+of distinct elements, including the empty order, within the usual cell
+budget. This is an inductive hypothesis. [The queue control](controls/queue.spock)
+also runs with two copies of each new element. Spock accepts the property
+in both cases. The checker must refuse the second proof because the proposed
+domain no longer covers the successors.
+
+[QTotal](QTotal.lean) checks that predicates and guards return Booleans even
+when the values of comprehensions depend on many unknown cells. For universal
+step obligations [QBranches](QBranches.lean) can check a guarded body on a
+larger domain after proving the guard total. Enabledness still requires a real
+result of the guarded action. [QShared](QShared.lean) checks a common part of
+the two linked programs for next and fairness. The kernel checks equality of
+each shared action and its arguments, and a sufficient fuel bound. The control
+swaps the arguments of two otherwise identical actions to test this binding.
+Unmatched fairness jobs still require their own legality checks.
+
+In `scheduling_allocator::three_clients`, this proves 6.0
+(`clients_will_return`) using seven cells and 37 next jobs. Thirteen of the
+16 fairness jobs share a next job. Spock accepts the model with nothing
+unchecked. The other two properties remain open. Allocation is weakly fair
+here, so availability at arbitrarily late times alone is insufficient.

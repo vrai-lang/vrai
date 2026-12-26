@@ -1,4 +1,5 @@
 import QWindows
+import QShared
 import QTrace
 import V11TwoQuote
 import SymHint
@@ -6,6 +7,50 @@ import SymHint
 /-! Untrusted. Infer the shape of a symbolic state from the source type and
 one start. The kernel checks membership for every start and every landing. -/
 open F0.V11 F0.V11.Sym F0.V11.Sym.Make F0.V11.QInd
+
+/-- A finite element type suggests a queue with no duplicates. This is
+only a candidate invariant. Check each start and every update independently
+and stay within the ordinary limit on a finite cell's domain. -/
+
+def orders : Nat → List V → List (List V)
+  | 0, _ => [[]]
+  | n+1, us => [] :: us.flatMap fun a => (orders n (us.filter (!a.same ·))).map (a :: ·)
+
+def makeBox (env : Env) (o : Options) (ty : Ty) (sample : V) : StateT Skeleton (Except String) Sv := do
+  let .data i := ty | throw "expected record"
+  let .ok [fs] := signature env i | throw "record type"
+  let .con 0 vs := sample | throw "record value"
+  let mut fields := []
+  for ((name,t),v) in fs.zip vs do
+    match t with
+    | .seq a =>
+      let some keys := valuesOf env o.cap a | throw "open element type"
+      let mut count := 1
+      for i in List.range keys.length do
+        count := 1 + (i+1) * count
+        if count > o.cap then throw "sequence exceeds cell budget"
+      fields := (← newCell (.fin ((orders keys.length keys).map V.list)) name) :: fields
+    | _ => fields := (← skeleton env o.cap o.span o.seq o.ints t v name) :: fields
+  return .con 0 fields.reverse
+
+/-- Compare serializations only to propose a match. The kernel checks the
+original Lean terms, even for equal serializations. -/
+def matching (js : List QInd.Job) (u : QInd.Job) : Option Nat :=
+  let key := fun (t : QInd.Job) => (enc t.env,enc t.act)
+  (js.zipIdx.find? fun (v,_) => Nat.ble v.fuel u.fuel && key v == key u).map Prod.snd
+
+def share (b : Box) (p : Program) (f : Fairness) (j : JudgedTwo) : Option (List (Option Nat)) := do
+  guard (b.setup p f j)
+  let q := common p.prog f.table
+  let r := common f.table p.prog
+  guard (enc q.funcs == enc r.funcs && enc q.acts == enc r.acts && enc q.defs == enc r.defs)
+  let js := b.next p
+  let links ← (b.fairJobs f).mapM fun x => do
+    let hit := matching js x.2
+    guard (hit.isSome || b.legal p f direct x)
+    return hit
+  guard (js.all (b.shared p f j))
+  return links
 
 def fields : Nat → Sv → List (QInd.Path × Nat)
   | 0, _ => []
@@ -43,27 +88,31 @@ def main (args : List String) : IO Unit := do
   let some start := ctx.program.starts.head? | throw (.userError "no start")
   let options : Options := {}
   let .ok (env, ty) := Make.stateType g model | throw (.userError "no state type")
-  let .ok (s, sk) := (skeleton env options.cap options.span options.seq options.ints ty start "s").run {} |
+  let ordinary := (skeleton env options.cap options.span options.seq options.ints ty start "s").run {}
+  let .ok (s, sk) := (ordinary <|> (makeBox env options ty start).run {}) |
     throw (.userError "no symbolic shape")
   let b : Box := ⟨s, ⟨sk.doms.toList, sk.facts.toList⟩⟩
   let p := ctx.program
   let f := ctx.temporal.fairness
   let js := b.next p
   let plan := propose b f
-  let mut failures := []
+  let mut properties := []
   let mut paths : Option (List (Loop V)) := none
   IO.println s!"jobs\t{js.length}\t{(b.fairJobs f).length}\t{plan.measures.length}"
   for a in all.answers do
     let k := a.query.at_
     let some (t, j) := QInd.read g model k | continue
-    if b.check p f j then IO.println s!"candidate\t{k.position}\t{k.index}"
+    if let some links := share b p f j then
+      properties := (s!"{k.position}.{k.index}", Lean.Json.mkObj [("links", Lean.toJson links)]) :: properties
+      IO.println s!"shared\t{k.position}\t{k.index}"
+    else if b.check p f j then IO.println s!"candidate\t{k.position}\t{k.index}"
     else if plan.check b p f j then IO.println s!"ranked\t{k.position}\t{k.index}"
     else
       if paths.isNone then paths := some (traces p f 300)
       let c := TwoContext.mk t [j]
       if let some l := (paths.getD []).find? (c.refutes j) then
-        failures := (s!"{k.position}.{k.index}", Lean.Json.mkObj [("lasso", l.toJson)]) :: failures
+        properties := (s!"{k.position}.{k.index}", Lean.Json.mkObj [("lasso", l.toJson)]) :: properties
         IO.println s!"counterexample\t{k.position}\t{k.index}"
       else IO.println s!"open\t{k.position}\t{k.index}"
   IO.FS.writeFile out (Lean.Json.mkObj [("shape", enc s), ("dom", enc b.dom),
-    ("plan", at_ 0 [enc plan.holders, enc plan.measures]), ("properties", Lean.Json.mkObj failures)]).compress
+    ("plan", at_ 0 [enc plan.holders, enc plan.measures]), ("properties", Lean.Json.mkObj properties)]).compress

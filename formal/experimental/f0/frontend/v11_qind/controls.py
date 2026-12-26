@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from run import HERE, Lane, check, library
+from run import HERE, Lane, check, copies, library
 
 
 def main() -> None:
@@ -24,6 +24,11 @@ def main() -> None:
         "illegal": (src.replace("any i: Id { self.signal(i) }", "self"), None),
     }
     run_cases(lane, engine, "pair", cases, 1)
+    queue = (HERE / "controls/queue.spock").read_text()
+    run_cases(lane, engine, "queue", {
+        "queue": (queue, "ok"),
+        "duplicate": (queue.replace(".push(k)", ".push(k).push(k)"), "ok"),
+    }, 1)
     window = (HERE / "controls/window.spock").read_text()
     run_cases(lane, engine, "window", {
         "window": (window, "ok"),
@@ -41,7 +46,10 @@ def run_cases(lane: Lane, engine: Path, model: str, cases: dict[str, tuple[str, 
         graph = subprocess.run([lane.dump, "input.spock"], cwd=d, capture_output=True, check=True, timeout=60)
         (d / "input.json").write_bytes(graph.stdout)
         statuses = check(lane, d, model)
-        if expected == "ok":
+        if name == "duplicate":
+            # True property, but our candidate queue domain omits reachable states.
+            wanted = "open"
+        elif expected == "ok":
             wanted = "checked"
         elif expected is None or name == "intermittent":
             wanted = "open"
@@ -51,16 +59,33 @@ def run_cases(lane: Lane, engine: Path, model: str, cases: dict[str, tuple[str, 
             raise SystemExit(f"{name}: wanted {wanted}, got {statuses}")
         for pos, index in statuses:
             if wanted == "checked":
+                if name == "queue":
+                    # Keep the action body and swap only the bound arguments.
+                    links = json.loads((d / "box.json").read_text())["properties"][f"{pos}.{index}"]["links"]
+                    if len(links) != 2 or links[0] == links[1] or None in links:
+                        raise SystemExit(f"expected two distinct shared jobs, got {links}")
+                    code, log = lane.compile(d, "Swapped", f'''import Result{pos}_{index}
+open F0.V11.QInd F0.V11.QInd.Result
+{copies(links[::-1])}
+''', seconds=240)
+                    if not code or "(kernel)" not in log or "type mismatch" not in log.lower():
+                        raise SystemExit(f"swapped binding should fail kernel conversion: {log[:500]}")
                 continue
             # Also try the successful proposal on the changed graph. A writer
             # that merely stopped proposing could otherwise hide a false proof.
             box = "../window/box.json" if model == "window" else "box.json"
+            shared = ""
+            if name == "duplicate":
+                shared = """theorem closure_refused :
+    (b.next pair.1.base).all (b.shared pair.1.base pair.1.fairness pair.2) = false := kernel_rfl%"""
             code, log = lane.compile(d, f"Refused{index}", f'''import QPlan
+import QShared
 import QQuote
 namespace F0.V11.QInd
 def pair : TemporalContext × JudgedTwo := qind% "input.json" "{model}" {pos} {index}
 def b : Box := ⟨sym% "{box}" "shape", sym% "{box}" "dom"⟩
 def plan : Plan := sym% "{box}" "plan"
+{shared}
 theorem ranked_refused : plan.check b pair.1.base pair.1.fairness pair.2 = false := kernel_rfl%
 theorem refused : b.check pair.1.base pair.1.fairness pair.2 = false := kernel_rfl%
 end F0.V11.QInd
