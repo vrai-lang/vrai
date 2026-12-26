@@ -105,7 +105,9 @@ private def separate (entry : String) (ordered : List Scope) (repeated : List St
     -- import has a unique name in the entry, checked by scope above.
     require (e.source == entry && e.dest.uses.isEmpty && !e.site.givens.isEmpty &&
       !a.isEmpty && !hasChar a '#') "multiple parameterized instances"
-    let qualify := fun x => x ++ "#" ++ a
+    -- The CLI checks the last component against Spock's declaration name.
+    -- Qualify the module, leaving that component intact.
+    let qualify := fun x => a ++ "#" ++ x
     let symbols := e.dest.symbols.map fun x =>
       { x with target := qualify x.target, owner := x.owner.map qualify }
     let members := e.dest.members.map fun (t, m) => (qualify t, m)
