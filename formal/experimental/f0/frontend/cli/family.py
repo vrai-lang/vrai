@@ -154,6 +154,7 @@ def symbolic(lab: family.Family, req: family.Request, graph: bytes, binding: str
         if ran.cpu > family.LIMIT[0] or ran.peak > family.LIMIT[1]:
             raise check.Refusal("proof exceeded its budget")
         return dict(outcome="safe", method=method, detail=detail, cpu=ran.cpu, peak=ran.peak,
+                    steps=said.steps.split()[1:] if counted else [],
                     omissions=scope.split() if scope != "-" else [])
     raise check.Refusal(", ".join(reasons))
 
@@ -189,18 +190,21 @@ def prove(request: dict) -> dict:
                 if result.outcome == "violation":
                     witness = dict(trace=result.cert["trace"], failure=result.cert["failure"])
                 left = omissions(audit)
+                steps = []
                 if "CountClaim" in (numeric.out / "job/Proof.log").read_text():
                     claimed = family.Said.read("r", (numeric.out / "job/Proof.log").read_text())
                     left = claimed.scope.split() if claimed.scope != "-" else []
+                    steps = claimed.steps.split()[1:]
                 else:
                     # A printer change must never hide a projected claim.
                     text = "import Proof\nexample : r.scope = " + family.covers(" ".join(left) or "-") + " := rfl\n"
                     matched = numeric.compile("Coverage", text, numeric.out / "job")
                     if matched.code:
                         raise ValueError("number coverage drift: " + matched.log[:500])
-                return dict(outcome=result.outcome, method="induction", detail=result.said,
+                # Earlier proposal diagnostics do not describe the audited proof.
+                return dict(outcome=result.outcome, method="induction", detail=result.said.splitlines()[-1],
                             cpu=result.cpu, peak=result.peak, omissions=left,
-                            **({"witness": witness} if witness else {}))
+                            **({"witness": witness} if witness else {"steps": steps}))
             if lo == 0:
                 raise check.Refusal(result.said)
         try:

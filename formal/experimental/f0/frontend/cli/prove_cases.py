@@ -47,6 +47,8 @@ def main(binary: Path) -> None:
     partial = prove(SPECS / "coffee_can.spock", "hundred_beans", "MAX_BEAN_COUNT=1..4611686018427387903", exit_code=15)
     assert partial["varying"][0]["anchor"] == "100"
     assert {item.split("@")[0] for item in partial["omissions"]} >= {"properties", "fairness"}
+    assert {"State::monotonic_decrease", "State::loop_invariant"} <= set(partial["checked"])
+    assert "State::eventually_terminates" not in partial["checked"]
     for name, fixed_name in (("DNA", "PRIMER"), ("PRIMER", "DNA")):
         single = prove(SPECS / "pcr_clean.spock", "five", name + "=1..2147483647")
         assert single["fixed"][fixed_name] == "5"
@@ -57,6 +59,7 @@ def main(binary: Path) -> None:
     assert any(s.startswith("symmetry@") for s in museum["omissions"])
     inherited = prove(SPECS / "ddmin.spock", "ddmin_protocol_singleton", "BUDGET=96..9223372036854775807", exit_code=15)
     assert any(s.startswith("step_properties@") for s in inherited["omissions"])
+    assert "State::step_monotone" not in inherited["checked"]
     assert inherited["fixed"]["ORACLE_KIND"] == "0"
     prove(SPECS / "two_phase.spock", "three_rms", "RM", exit_code=15)
     with tempfile.TemporaryDirectory() as temp:

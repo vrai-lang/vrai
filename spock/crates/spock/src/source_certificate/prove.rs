@@ -265,6 +265,10 @@ fn fixed(reply: Reply, trace: Option<Value>, receipt: &mut Receipt) -> Answer {
         Engine::Induction => "induction",
         Engine::Finite => "finite",
     };
+    if let Some(steps) = reply.result.claimed().and_then(|c| c.steps) {
+        // The fixed runner already compared these with Model::names.
+        receipt.safety += steps.names.len();
+    }
     if let Some(scope) = reply.result.claimed().and_then(|c| c.scope) {
         proof.omissions.extend(scope.omitted.iter().map(|(k, i)| format!("{k}@{i}")));
         proof.omissions.extend(scope.pending.iter().map(|(i, _, _)| format!("refinement@{i}")));
@@ -295,6 +299,7 @@ enum FamilyResult {
     Safe {
         method: String,
         omissions: Vec<String>,
+        steps: Vec<String>,
         detail: String,
         cpu: f64,
         peak: f64,
@@ -317,13 +322,34 @@ impl FamilyReply {
     }
 }
 
-fn family(bytes: &[u8], digest: &str, axis: &Axis, receipt: &mut Receipt) -> Result<Answer> {
+fn family(
+    bytes: &[u8],
+    digest: &str,
+    axis: &Axis,
+    receipt: &mut Receipt,
+    expected_steps: &[&str],
+) -> Result<Answer> {
     let response = FamilyReply::read(bytes, digest, axis)?;
     receipt.request = Some(digest.into());
     let proof = &mut receipt.proof;
     let (method, omissions, detail, cpu, peak, witness) = match response {
         FamilyResult::Open { reason } => return Ok(Answer::open(reason)),
-        FamilyResult::Safe { method, omissions, detail, cpu, peak } => {
+        FamilyResult::Safe { method, omissions, steps, detail, cpu, peak } => {
+            if omissions.iter().any(|o| o.starts_with("step_properties@")) {
+                ensure!(steps.is_empty(), "omitted step also claimed");
+            } else {
+                ensure!(
+                    steps.len() == expected_steps.len()
+                        && steps
+                            .iter()
+                            .zip(expected_steps)
+                            .all(
+                                |(name, full)| name.rsplit("::").next() == full.rsplit("::").next()
+                            ),
+                    "family step properties drift"
+                );
+                receipt.safety += steps.len();
+            }
             (method, omissions, detail, cpu, peak, None)
         }
         FamilyResult::Violation { method, omissions, detail, cpu, peak, witness } => {
@@ -402,7 +428,7 @@ fn kernel(
     }
     let request = json!({"graph":graph(input,&receipt.model)?,"model":receipt.model,"axis":axis});
     let (bytes, digest) = invoke(run, &request, "family.py")?;
-    family(&bytes, &digest, axis, receipt)
+    family(&bytes, &digest, axis, receipt, &read.names())
 }
 
 // Remove exactly the selected bindings from the inheritance chain in memory.
@@ -499,6 +525,10 @@ fn execute(
     receipt.proof = scope::describe(p, &ast, &source, &[]);
     receipt.proof.backend = if backend == Backend::Kernel { "kernel" } else { "smt" };
     receipt.proof.method = "none";
+    let axes = match resolve(&mut receipt.proof, p, vary) {
+        Ok(axes) => axes,
+        Err(why) => return Ok(Answer::open(why)),
+    };
     if p.model.assumptions_only {
         return Ok(Answer::open("assumptions alone give no state proof"));
     }
@@ -509,14 +539,10 @@ fn execute(
     }
     receipt.requested.extend(p.model.invariants.iter().map(|id| read.name(*id).to_owned()));
     receipt.safety = receipt.requested.len();
-    receipt.requested.extend(p.model.step_properties.iter().map(|id| read.name(*id).to_owned()));
+    receipt.requested.extend(read.names().into_iter().map(str::to_owned));
     receipt.requested.extend(p.model.properties.iter().map(|v| v.name.clone()));
     receipt.requested.extend((0..p.model.fairness.len()).map(|i| format!("fairness@{i}")));
     receipt.requested.extend((0..p.model.refinements.len()).map(|i| format!("refinement@{i}")));
-    let axes = match resolve(&mut receipt.proof, p, vary) {
-        Ok(axes) => axes,
-        Err(why) => return Ok(Answer::open(why)),
-    };
     if !matches!(suite.resolve_target(cloud), Ok(Target::Local)) {
         return Ok(Answer::open("experimental proof requires --local"));
     }
@@ -599,6 +625,7 @@ mod tests {
             result: FamilyResult::Safe {
                 method: "induction".into(),
                 omissions: vec![],
+                steps: vec![],
                 detail: "safety".into(),
                 cpu: 0.1,
                 peak: 12.0,
