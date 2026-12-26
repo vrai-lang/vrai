@@ -1,0 +1,12 @@
+# Paths as in ../justfile. Use the CLI with generic functions enabled.
+build build lean:
+    cd .. && just build {{quote(build)}} {{quote(lean)}}
+    LEAN_PATH="{{build}}/lib" "{{lean}}" -j1 -DwarningAsError=true -o "{{build}}/lib/ComposeInduct.olean" ComposeInduct.lean
+    LEAN_PATH="{{build}}/lib" "{{lean}}" -j1 -DwarningAsError=true ComposePropose.lean
+
+# An experimental induction attempt from one exported source and its imports.
+prove build out lean dump spock +models:
+    python3 -B composed.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(spock)}} {{models}}
+
+controls build out lean dump spock:
+    python3 -B controls.py {{quote(build)}} {{quote(out)}} {{quote(lean)}} {{quote(dump)}} {{quote(spock)}}

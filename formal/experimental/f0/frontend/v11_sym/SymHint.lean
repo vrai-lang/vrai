@@ -2873,18 +2873,10 @@ def finiteRequests (g : Graph) (model : String) (opts : Options) : IO (List Refi
 
 /-- A second obligation can strengthen the proposed skeleton and use exactly the
 same final invariant as the safety certificate, including any added quotients. -/
-def writeWith (strengthen : Skeleton → Skeleton)
-    (extra : Graph → String → Nat → Job → IO (List (String × Json))) (args : List String)
-    (requestsOf : Graph → String → Options → IO (List Refined) := finiteRequests)
-    (adjust : Hint → Hint := id) : IO UInt32 := do
-  let graph :: model :: hintGraph :: hintModel :: out :: rest := args
-    | throw (.userError "usage: graph model hintGraph hintModel out [option=number ...]")
-  let opts ← match rest.foldlM Options.read {} with
-    | .ok o => pure o
-    | .error e => throw (.userError s!"option {e}")
-  let g ← graphFile graph
-  let c ← stubOf g model
-  let q ← stubOf (← graphFile hintGraph) hintModel
+def writeFor (strengthen : Skeleton → Skeleton)
+    (extra : Graph → String → Nat → Job → IO (List (String × Json)))
+    (g : Graph) (model : String) (c q : Context) (out : String) (opts : Options)
+    (requestsOf : Graph → String → Options → IO (List Refined)) (adjust : Hint → Hint) : IO UInt32 := do
   let some init := Loads.initOf g model | throw (.userError "no init")
   let begin_ ← IO.monoMsNow
   let (pick, v) ← firstStart c init (opts.sets > 0)
@@ -3025,6 +3017,20 @@ def writeWith (strengthen : Skeleton → Skeleton)
   let j := Json.mkObj (parts ++ more ++ mapped ++ additional)
   IO.FS.writeFile out (j.compress ++ "\n")
   return 0
+
+def writeWith (strengthen : Skeleton → Skeleton)
+    (extra : Graph → String → Nat → Job → IO (List (String × Json))) (args : List String)
+    (requestsOf : Graph → String → Options → IO (List Refined) := finiteRequests)
+    (adjust : Hint → Hint := id) : IO UInt32 := do
+  let graph :: model :: hintGraph :: hintModel :: out :: rest := args
+    | throw (.userError "usage: graph model hintGraph hintModel out [option=number ...]")
+  let opts ← match rest.foldlM Options.read {} with
+    | .ok o => pure o
+    | .error e => throw (.userError s!"option {e}")
+  let g ← graphFile graph
+  let c ← stubOf g model
+  let q ← stubOf (← graphFile hintGraph) hintModel
+  writeFor strengthen extra g model c q out opts requestsOf adjust
 
 /-- `<graph> <model> <hint graph> <hint model> <out> [option=number ...]` writes the certificate. -/
 def main (args : List String) : IO UInt32 := writeWith id (fun _ _ _ _ => pure []) args
