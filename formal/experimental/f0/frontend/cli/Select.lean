@@ -90,7 +90,7 @@ def finish (p : Report.Packet) (ms : Nat := 0) (more : List (String × Json) := 
     ("safe",p.failure.isNone || p.branching.isSome || p.chances.isSome),
     ("constrained",!p.scope.constraints.isEmpty), ("steps",p.steps.isSome || p.refinements.isSome || judged || composed),
     ("listedSteps",p.steps.isSome), ("maps",p.refinements.isSome || judged || composed),
-    ("temporal",p.temporal.isSome), ("holding",toJson holding),
+    ("continuation",sourced.continuation.isSome), ("temporal",p.temporal.isSome), ("holding",toJson holding),
     ("past",p.past.isSome), ("recalled",toJson recalled),
     ("branching",p.branching.isSome), ("forks",toJson forks), ("forked",p.branching.isSome && p.failure.isSome),
     ("chances",p.chances.isSome), ("odds",toJson odds), ("unlikely",p.chances.isSome && p.failure.isSome),
@@ -191,6 +191,16 @@ def slots (depth first count : Nat) : IO Unit := do
   try F0.V11.Hint.writeSlotsOf (← Report.context) depth first count
   catch e => refuse s!"no closure: {e}"
 
+/-- Propose a single table of ways to jointly fair loops. Absence of a
+    witness leaves the safety certificate and the original omission intact. -/
+def continueFairly (scope : Report.Scope) (states : List V) : IO Unit := do
+  let some (_, c) ← Report.standalone scope | return
+  if (← IO.FS.readFile "plain") == "yes" then return
+  write "continuation.begun" (toJson true)
+  let some space := F0.V11.Search.Linear.spaceOf c states | return
+  let some ways := F0.V11.Search.Linear.waysOf c space | return
+  write "continuation.json" (ways.toJson F0.V11.Way.toJson)
+
 /-- Every closure leaves through here, so the cap holds for all of them. So does every trace to a failing
     state. A trace is no closure and has no cap. -/
 def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
@@ -199,6 +209,8 @@ def certify (s : Subject) (cert : Certificate) (ms : Nat) : IO Unit := do
   write "cert.json" cert.toJson
   let packet ← s.packet (((s.forking.bind (·.failure)).or (s.chancing.bind (·.failure))).or (cert.failure.map .state)) n
   let route := Report.route .replay packet.scope s.steps.isSome cert.failure.isSome n (s.fair.isSome || s.behaving.isSome)
+  if packet.failure.isNone && (route matches .whole | .slots) then
+    continueFairly packet.scope cert.states
   let finish := fun more => finish packet ms (("route",toJson route.name) :: more)
   match route with
   | .whole | .spans | .spansC | .edge | .map | .lasso | .miss | .exit | .round | .clause | .orbit | .symbolic => finish []
@@ -1067,7 +1079,11 @@ def propose : IO Unit := do
   | some lists, .ok xs =>
     settle (Report.scopeB plan filters (xs.map (·.1)) ⟨lists,.holds
       ((lists.asked.filter (·.2.judged)).map (·.1)) ((lists.owed.filter (·.2.judged)).map (·.1))⟩)
-  | _, _ => settle (← least g model plan filters sets (words || bounded) fair)
+  | _, _ =>
+    let scope ← least g model plan filters sets (words || bounded) fair
+    -- The final settle still requires consent unless a continuation was found.
+    unless scope.omitted.map Prod.fst == ["fairness"] && (← Report.standalone scope).isSome do
+      settle scope
   -- A job that ends without an outcome still says what it was about. It has decided no request.
   write "scope.json" (toJson (← Report.settled (Report.scope plan filters sets)))
   if bounded then

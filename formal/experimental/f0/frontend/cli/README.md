@@ -62,6 +62,14 @@ When the inductive check expands the graph, hidden actions stay omitted.
 The check cannot establish whether a given system log matches a run. A role list
 that cannot be checked stays omitted or the check stops.
 
+The experimental [standalone fairness claim](../statement_v11/ContinuationStatementV11.lean)
+applies to a finite safety closure with no temporal question or fair refinement.
+The `continuation` field lists the checked fairness instances in source order.
+For every reachable state, Lean checks that the actions are defined and that
+some legal continuation satisfies all instances together. This does not imply
+that every execution is fair. Without this evidence the safety proof keeps
+`fairness` open. Other omitted settings still require projection consent.
+
 If the claim covers the model's `step_properties`, the result has their position and names under that
 key, and `omitted` does not list them. The names can be empty. If the result is `refuted` by a state,
 nothing is said about whether the properties hold. If Lean cannot judge one of them, they are an omission like any other. [TASKS_W11C.md](TASKS_W11C.md) has the

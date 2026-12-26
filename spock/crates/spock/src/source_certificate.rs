@@ -516,11 +516,21 @@ struct Attested {
     inductive: Option<Steps>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hidden: Option<Steps>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    continuation: Option<Vec<Clause>>,
 }
 
 impl Attested {
-    const FIELDS: [&str; 7] =
-        ["receipt", "imports", "symmetry", "ranking", "omissions", "inductive", "hidden"];
+    const FIELDS: [&str; 8] = [
+        "receipt",
+        "imports",
+        "symmetry",
+        "ranking",
+        "omissions",
+        "inductive",
+        "hidden",
+        "continuation",
+    ];
 
     fn is_empty(&self) -> bool {
         self.receipt.is_none()
@@ -530,6 +540,7 @@ impl Attested {
             && self.omissions.is_none()
             && self.inductive.is_none()
             && self.hidden.is_none()
+            && self.continuation.is_none()
     }
 }
 
@@ -737,6 +748,7 @@ impl Reply {
             omissions: _,
             inductive: _,
             hidden: _,
+            continuation: _,
         } = &self.attested;
         let mut there = vec![
             (Part::Imports, imports.is_some()),
@@ -1884,6 +1896,7 @@ fn selected(
         anyhow::ensure!(reply.attested.omissions.is_none(), "omission drift");
         anyhow::ensure!(reply.attested.inductive.is_none(), "inductive scope drift");
         anyhow::ensure!(reply.attested.hidden.is_none(), "hidden scope drift");
+        anyhow::ensure!(reply.attested.continuation.is_none(), "continuation drift");
         reply.attests()?;
         return Ok((reply, None));
     }
@@ -2040,6 +2053,31 @@ fn explained(result: &Disposition, omissions: Option<&[Omission]>, expect: &Expe
     }
 }
 
+/// Lean checks binder values, action definedness and a common fair continuation.
+/// Compare the ordered nonempty groups of instances with the engine's declarations.
+fn standalone(clauses: &[Clause], model: &Model) -> bool {
+    let Some(first) = clauses.first() else { return false };
+    let m = &model.program.model;
+    let mut groups = clauses.chunk_by(|a, b| a.index == b.index);
+    m.properties.is_empty()
+        && m.refinements.iter().all(|r| r.fairness.is_empty())
+        && m.symmetry.is_empty()
+        && !model.constrained()
+        && m.fairness.iter().enumerate().all(|(index, f)| {
+            groups.next().is_some_and(|group| {
+                (!f.binders.is_empty() || group.len() == 1)
+                    && group.iter().all(|c| {
+                        c.position == first.position
+                            && c.index == index
+                            && c.strong == f.strong
+                            && c.names.len() == f.binders.len()
+                            && c.values.len() == f.binders.len()
+                    })
+            })
+        })
+        && groups.next().is_none()
+}
+
 /// Whether a conclusion accounts for the settings that no older check here looks at. Each that the engine reads is
 /// listed as omitted, or a part of the conclusion is about it. So a claim that calls itself full, and is not, gets no
 /// further than this.
@@ -2083,10 +2121,29 @@ fn complete(result: &Disposition, attested: &Attested, model: &Model) -> anyhow:
         || claimed.confined.is_some()
         || claimed.fair.is_some()
         || claimed.behavior.is_some();
-    anyhow::ensure!(
-        m.fairness.is_empty() || left("fairness") || judged || attested.ranking.is_some(),
-        "fairness scope drift"
-    );
+    if let Some(clauses) = &attested.continuation {
+        let finite = matches!(
+            result,
+            Disposition::VerifiedFull { engine: Engine::Finite, .. }
+                | Disposition::VerifiedProjected { engine: Engine::Finite, .. }
+        );
+        anyhow::ensure!(
+            finite
+                && !judged
+                && !left("fairness")
+                && attested.inductive.is_none()
+                && attested.hidden.is_none()
+                && attested.imports.is_none()
+                && attested.ranking.is_none()
+                && standalone(clauses, model),
+            "continuation drift"
+        );
+    } else {
+        anyhow::ensure!(
+            m.fairness.is_empty() || left("fairness") || judged || attested.ranking.is_some(),
+            "fairness scope drift"
+        );
+    }
     match &attested.symmetry {
         None => anyhow::ensure!(m.symmetry.is_empty() || left("symmetry"), "symmetry scope drift"),
         Some(symmetry) => {
@@ -5238,6 +5295,30 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             assert!(complete(&proof.result, &proof.attested, &stock).is_err());
         }
         assert_eq!(incomplete(&bare, &stock).as_deref(), Some("inductive scope drift"));
+    }
+
+    #[test]
+    fn standalone_fairness_requires_each_declared_clause_in_order() {
+        let model = at("formal/experimental/f0/frontend/cli/continuation", "both");
+        let bare = attested("verified-full", &[], "SourceStatementV11.Claim");
+        assert_eq!(incomplete(&bare, &model).as_deref(), Some("fairness scope drift"));
+        let mut proof = reply(&bare);
+        let clause =
+            |index, strong| Clause { position: 2, index, strong, names: vec![], values: vec![] };
+        let first = clause(0, false);
+        let last = clause(1, true);
+        proof.attested.continuation = Some(vec![first.clone(), last.clone()]);
+        complete(&proof.result, &proof.attested, &model).unwrap();
+        for changed in [
+            vec![],
+            vec![first.clone()],
+            vec![last.clone(), first.clone()],
+            vec![first.clone(), clause(1, false)],
+            vec![first.clone(), first, last],
+        ] {
+            proof.attested.continuation = Some(changed);
+            assert!(complete(&proof.result, &proof.attested, &model).is_err());
+        }
     }
 
     #[test]
