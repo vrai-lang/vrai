@@ -3612,7 +3612,7 @@ theorem verified""").encode()
         # 655,200 states, and too many starts for the kernel to list. The engine says only that they are too many.
         sent = self.sent(BAKERY, "two_procs")
         assert sent["engine"] == PAST and "symbolic" not in sent, sorted(sent)
-        assert run(BAKERY, "two_procs", "verified-full") == full
+        assert run(BAKERY, "two_procs", "verified-full") == dict(full, engine_comparison="not-compared")
         # 3,864 states within a constraint. Under this limit only the proof by induction is left.
         assert run(FIFO, "three_messages", "verified-full-constrained", "--experimental-source-limit", "2000") == dict(
             full, status="verified-full-constrained", scope=dict(omitted=[], constraints=[["constraints", 4]], pending=[]))
@@ -3853,7 +3853,8 @@ example : Report.eligible [⟨.state,3,"p"⟩,⟨.step,4,"q"⟩] = false := by d
         assert declared["status"] == "unverified" and declared["reason"].startswith("no symbolic certificate: "), declared
         # The proposer finds one by itself. It claims what the fixture of the engine claims below, and no more.
         assert self.run(BEANS, "thousand_beans", "verified-projected", CONSENT) == dict(
-            status="verified-projected", engine="induction", semantics="v1.1", scope=scope, step_properties=covered)
+            status="verified-projected", engine="induction", semantics="v1.1", scope=scope, step_properties=covered,
+            engine_comparison="not-compared")
 
         job, inputs = self.job("symbolic-beans", BEANS, "thousand_beans", engine=PAST,
                                fixture=self.fixture(BEANS, "thousand_beans"))

@@ -657,6 +657,8 @@ struct Reply {
     attested: Attested,
     /// The digest of what was sent.
     sent: String,
+    /// Set only by the CLI, outside the checker's reply and proof receipt.
+    engine_unanswered: bool,
 }
 
 impl Reply {
@@ -670,7 +672,31 @@ impl Reply {
             attested: serde_json::from_value(serde_json::Value::Object(beside))?,
             result: serde_json::from_value(serde_json::Value::Object(said))?,
             sent,
+            engine_unanswered: false,
         })
+    }
+
+    /// Use the same search for the disagreement check and the notice, including any narrower retry.
+    fn with_comparison(mut self, answer: &Answer) -> anyhow::Result<Self> {
+        if let Some(why) = contradiction(&self.result, answer) {
+            anyhow::bail!("engine disagrees: {why}");
+        }
+        self.engine_unanswered = self.result.claimed().is_some()
+            && matches!(answer, Answer::Unknown | Answer::Large { safe: false });
+        Ok(self)
+    }
+
+    fn reported(&self) -> serde_json::Value {
+        let mut result = json!(self.result);
+        if let (Some(result), serde_json::Value::Object(beside)) =
+            (result.as_object_mut(), json!(self.attested))
+        {
+            result.extend(beside);
+        }
+        if self.engine_unanswered {
+            result["engine_comparison"] = json!("not-compared");
+        }
+        result
     }
 
     /// The statement that makes a conclusion with just these parts. None for no conclusion. It is worked out here
@@ -1901,10 +1927,8 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         }
         Disposition::Unverified { .. } => {}
     }
-    if let Some(why) = contradiction(result, &same_scope(result, answer, &read, budget)?) {
-        anyhow::bail!("engine disagrees: {why}");
-    }
-    Ok(reply)
+    let answer = same_scope(result, answer, &read, budget)?;
+    reply.with_comparison(&answer)
 }
 
 /// Whether a conclusion says why each test expectation that it drops unjudged is no part of the check, and says it of
@@ -2745,6 +2769,7 @@ fn unverified(reason: String) -> Reply {
         result: Disposition::Unverified { reason, scope: None },
         attested: Attested::default(),
         sent: String::new(),
+        engine_unanswered: false,
     }
 }
 
@@ -2779,12 +2804,7 @@ fn report(model: Option<&str>, reply: &Reply) -> u8 {
         Disposition::Refuted { .. } | Disposition::AssumptionsRefuted { .. } => 1,
         Disposition::Unverified { .. } => UNVERIFIED,
     };
-    let mut result = json!(reply.result);
-    if let (Some(result), serde_json::Value::Object(beside)) =
-        (result.as_object_mut(), json!(reply.attested))
-    {
-        result.extend(beside);
-    }
+    let result = reply.reported();
     println!(
         "{}",
         json!({"experimental":true,"unsigned":true,"profile":profile(),"model":model,"result":result})
@@ -3667,15 +3687,36 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
         // What says that every state is safe, and what leaves some states out.
         let decided = [Answer::Safe, Answer::Closed(json!([])), Answer::Large { safe: true }];
         let open = [Answer::Unknown, Answer::Large { safe: false }];
-        for result in &safe {
-            assert!(contradiction(result, &unsafe_).is_some());
-            assert!(decided.iter().chain(&open).all(|a| contradiction(result, a).is_none()));
+        let reported = |result: &Disposition, answer: &Answer| {
+            reply(&json!(result)).with_comparison(answer).map(|reply| reply.reported())
+        };
+        for result in safe.iter().chain([&refuted]) {
+            let mut labelled = json!(result);
+            labelled["engine_comparison"] = json!("not-compared");
+            for answer in &open {
+                assert_eq!(reported(result, answer).unwrap(), labelled);
+            }
+            // A checker cannot supply the CLI's comparison notice.
+            assert!(Reply::read(&serde_json::to_vec(&labelled).unwrap(), String::new()).is_err());
         }
-        assert!(decided.iter().all(|a| contradiction(&refuted, a).is_some()));
-        assert!(contradiction(&refuted, &unsafe_).is_none());
-        assert!(open.iter().all(|a| contradiction(&refuted, a).is_none()));
+        for result in &safe {
+            assert_eq!(
+                reported(result, &unsafe_).unwrap_err().to_string(),
+                "engine disagrees: it found a violation"
+            );
+            for answer in &decided {
+                assert_eq!(reported(result, answer).unwrap(), json!(result));
+            }
+        }
+        for answer in &decided {
+            assert_eq!(
+                reported(&refuted, answer).unwrap_err().to_string(),
+                "engine disagrees: it found no violation"
+            );
+        }
+        assert_eq!(reported(&refuted, &unsafe_).unwrap(), json!(refuted));
         for answer in decided.iter().chain(&open).chain([&unsafe_]) {
-            assert!(contradiction(&unverified, answer).is_none());
+            assert_eq!(reported(&unverified, answer).unwrap(), json!(unverified));
         }
     }
 

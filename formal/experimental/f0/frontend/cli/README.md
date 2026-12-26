@@ -283,9 +283,18 @@ second search with both looks for a counterexample only. For a model with
 constraints the set has the states that they admit, and says that it is
 `constrained`. Lean ignores a set whose flag disagrees with the source.
 
-If both searches run out, the engine has no answer, which contradicts nothing and
-supports nothing. It only says that the model is too large, and Lean then attempts one
-[symbolic proof](#symbolic-proofs).
+If the search hits its state budget and no retry finishes, Lean still attempts one
+[symbolic proof](#symbolic-proofs). Whenever the engine has no answer about
+state safety, the CLI marks any resulting proof or refutation with
+`"engine_comparison": "not-compared"` inside `result`. This includes other
+inconclusive searches. The label follows the final search for the refinements
+the claim covers. A completed search can exceed the replay limit and still
+give an answer.
+
+An inconclusive search neither supports nor contradicts the Lean conclusion,
+so the status and exit code stay the same. The label describes the CLI's comparison only.
+It is outside the proof receipt. Running `check.py` directly performs no such
+comparison and produces no label.
 
 The answer has two uses, and neither is evidence:
 

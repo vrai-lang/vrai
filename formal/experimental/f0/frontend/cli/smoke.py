@@ -77,6 +77,8 @@ def steps_and_maps(binary: str) -> None:
         ring.write_text(edited(CONTROLS / "ring.spock", "[State::sound]", "[State::sound, State::passed]") + passed)
         full = asked()
         need(full["status"] == "verified-full" and full["engine"] == "induction", full)
+        # Too large for replay, but the engine finished its search.
+        need("engine_comparison" not in full, full)
         need(full["step_properties"]["names"] == ["at_rest"], full)
         need([e["open"] for e in full["refinements"]] == [False], full)
         ring.write_text((CONTROLS / "ring.spock").read_text() + passed)
@@ -88,6 +90,8 @@ def compiled_writer(binary: str) -> None:
     """The proposer finds what carries the induction when the source does not state it."""
     found = check(binary, BAKERY, "two_procs")
     need(found["status"] == "verified-full" and found["engine"] == "induction", found)
+    # The proof succeeds beyond the engine's search budget.
+    need(found.get("engine_comparison") == "not-compared", found)
     with tempfile.TemporaryDirectory() as tmp:
         weak = Path(tmp) / "bakery.spock"
         weak.write_text(edited(ROOT / BAKERY, "[State::mutual_exclusion, State::iinv]", "[State::mutual_exclusion]"))
