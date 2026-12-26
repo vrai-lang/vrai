@@ -275,8 +275,40 @@ def newCell (d : Dom) (name : String) (facts : Nat → List Atom := fun _ => [])
   modify fun s => { s with doms := s.doms.push d, facts := s.facts ++ (facts i).toArray, names := s.names.push name }
   pure (.cell i)
 
+/-- A finite field or a map with one such cell per key. The latter proposes a
+total map. A partial map cannot fit this pattern. -/
+structure RowField where
+  name : String
+  keys : Option (List V)
+  values : List V
+
+def setFields (env : Env) (cap : Nat) (e : Ty) : Option (List RowField) := do
+  let fields ← match e with
+    | .tuple ts => some (ts.zipIdx.map fun (t, i) => (toString i, t))
+    | .data d => do
+      let [fs] ← (typed (signature env d)).toOption | none
+      some fs
+    | _ => none
+  guard (!fields.isEmpty)
+  fields.mapM fun (name, t) => do
+    let (keys, v) ← match t with
+      | .map k v => do pure (some (F0.V11.toSet (← valuesOf env cap k)), v)
+      | _ => pure (none, t)
+    let vs ← valuesOf env cap v
+    guard (!vs.isEmpty)
+    return ⟨name, keys, vs⟩
+
+def rowSlot (fields : List RowField) (name : String) : StateT Skeleton (Except String) Sv := do
+  return .con 0 (← fields.mapM fun f => do
+    let field := s!"{name}.{f.name}"
+    match f.keys with
+    | none => newCell (.fin f.values) field
+    | some ks => return .list (← ks.zipIdx.mapM fun (k, i) => do
+        return .con 0 [.val k, ← newCell (.fin f.values) s!"{field}[{i}]"]))
+
 /-- A term with one cell for each part that can change. Maps keep the keys that the sample has. A set with
-more than `cap` values has a bit for each possible element, and a sequence has room for `seq` elements. Integers in
+too many subsets has membership bits, or up to `cap` rows if its keys cannot be listed.
+A sequence has room for `seq` elements. Integers in
 a sequence are from 1 to `ints`. A range has its values listed if there are at most `span`, or if its bit in `Skeleton.single` is
 set, and is a number with two bounds if not. -/
 partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V) (name : String) :
@@ -295,6 +327,13 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
   let bit := fun (what : String) => do
     let .cell i ← newCell (.fin [.bool false, .bool true]) what | throw "bit"
     pure (Bit.cell i)
+  let slots := fun (count : Nat) (slot : String → StateT Skeleton (Except String) Sv) => do
+    let gs ← (List.range count).mapM fun i => bit s!"{name} has {i}"
+    -- Present elements form a prefix, in the order of the source list.
+    for (g, h) in gs.zip (gs.drop 1) do
+      if let (.cell i, .cell j) := (g, h) then
+        modify fun s => { s with facts := s.facts.push ⟨0, [(-1, i), (1, j)]⟩ }
+    return Sv.pick gs (← (List.range count).mapM fun i => slot s!"{name}[{i}]")
   match t, sample with
   | .data d, .con _ vs => match typed (signature env d) with
     | .ok [fs@(_ :: _)] => row fs vs
@@ -318,6 +357,9 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
     | none, some us => do
       let us := F0.V11.toSet us
       pure (.pick (← us.mapM fun u => bit s!"{u.toJson.compress} in {name}") (us.map .val))
+    | none, none => do
+      let some fields := setFields env cap e | throw s!"no skeleton for {name}"
+      slots cap (rowSlot fields)
     | _, _ => flat ()
   | .seq e, _ => do
     fix e
@@ -325,13 +367,7 @@ partial def skeleton (env : Env) (cap span seq ints : Nat) (t : Ty) (sample : V)
       | .int => if ints == 0 then none else some ((List.range ints).map fun (k : Nat) => V.int (k + 1))
       | _ => valuesOf env cap e
     (match seq, some_ with
-    | n + 1, some us => do
-      let gs ← (List.range (n + 1)).mapM fun i => bit s!"{name} has {i}"
-      -- The elements that are there come first.
-      for (g, h) in gs.zip (gs.drop 1) do
-        if let (.cell i, .cell j) := (g, h) then
-          modify fun s => { s with facts := s.facts.push ⟨0, [(-1, i), (1, j)]⟩ }
-      pure (.pick gs (← (List.range (n + 1)).mapM fun i => newCell (.fin us) s!"{name}[{i}]"))
+    | n + 1, some us => slots (n + 1) fun at_ => newCell (.fin us) at_
     | _, _ => flat ())
   | _, _ => flat ()
 
@@ -1114,9 +1150,7 @@ partial def fitting (c : Cube) (pat s : Sv) (σ : Array (Option Sv)) : Sx (Array
     else match s.elems c with
       | some ss => if ss.length > xs.length then .fault else
         let σ := gs.zipIdx.foldl (init := σ) fun σ (g, i) => put σ g (bool (decide (i < ss.length)))
-        .ok ((xs.zip ss).foldl (init := σ) fun σ (x, s) => match x with
-          | .cell i => σ.set! i (some s)
-          | _ => σ)
+        (xs.zip ss).foldl (init := .ok σ) fun r (x, s) => r.bind fun σ => fitting c x s σ
       | none => undecided c [s]
 
 /-- A term for each cell of the skeleton. An element that is not there may be any, and a mark says what the term
@@ -1667,9 +1701,9 @@ def Own.weight : Own → Nat
   | .live t => Case.weight Live.weight t
   | .inv w => Why.weight w
 
-/-- Sequence presence bits in the skeleton. Sets pick from a list of values, sequences from cells. -/
+/-- Presence bits for a prefix of slots, as opposed to individual membership bits. -/
 partial def lengthCells : Sv → List Nat
-  | .pick gs (.cell _ :: _) => gs.filterMap fun | .cell i => some i | _ => none
+  | .pick gs (.cell _ :: _) | .pick gs (.con _ _ :: _) => gs.filterMap fun | .cell i => some i | _ => none
   | .con _ xs | .list xs => xs.flatMap lengthCells
   | _ => []
 
