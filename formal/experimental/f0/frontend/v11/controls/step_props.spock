@@ -244,3 +244,65 @@ model empty {
     ..climbs;
     step_properties = [];
 }
+
+impl State {
+    action stay_or_move(self, x: Int) -> State {
+        any { self, State { x: x } }
+    }
+
+    action blocked(self) -> State {
+        require false;
+        self
+    }
+
+    action risky(self) -> State {
+        any { self, State { x: 1 / self.x } }
+    }
+
+    action nan_value(self) -> f64 { f64::nan() }
+    action positive_zero(self) -> f64 { 0.0 }
+
+    // These fail on the first step. Applying scalar == to the target would accept both.
+    fn misses_nan(self, next: State) -> Bool {
+        !steps_to(self.nan_value(), f64::nan())
+    }
+
+    fn reaches_negative_zero(self, next: State) -> Bool {
+        steps_to(self.positive_zero(), -0.0)
+    }
+
+    fn float_targets(self, next: State) -> Bool {
+        steps_to(self.nan_value(), f64::nan()) && f64::nan() != f64::nan()
+            && !steps_to(self.positive_zero(), -0.0) && 0.0 == -0.0
+    }
+
+    fn reaches(self, next: State) -> Bool {
+        steps_to(self.fan(), next)
+            && steps_to(self.stay_or_move(next.x), self)
+            && !steps_to(self.blocked(), self)
+            && all n in 1..=3 {
+                steps_to(self.stay_or_move(n), State { x: n })
+                    && !steps_to(self.stay_or_move(n), State { x: n + 5 })
+            }
+    }
+
+    fn misses(self, next: State) -> Bool {
+        steps_to(self.stay_or_move(next.x + 1), next)
+    }
+
+    fn disabled_target(self, next: State) -> Bool {
+        !steps_to(self.blocked(), State { x: next.x / self.x })
+    }
+
+    fn late_fault(self, next: State) -> Bool {
+        steps_to(self.risky(), self)
+    }
+}
+
+model reaches { ..climbs; step_properties = [State::reaches]; }
+model misses { ..climbs; step_properties = [State::misses]; }
+model disabled_target { ..climbs; step_properties = [State::disabled_target]; }
+model late_fault { ..climbs; step_properties = [State::late_fault]; }
+model float_nan { ..climbs; step_properties = [State::misses_nan]; }
+model float_zero { ..climbs; step_properties = [State::reaches_negative_zero]; }
+model float_targets { ..climbs; step_properties = [State::float_targets]; }

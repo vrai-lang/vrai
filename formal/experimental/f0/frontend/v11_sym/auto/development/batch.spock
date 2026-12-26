@@ -1,0 +1,54 @@
+// Publishing snapshots the number of entries. Appending makes the snapshot stale.
+type Count = 0..=3;
+
+struct State {
+    entries: Seq<Bool>,
+    published: Bool,
+    count: Count,
+    mismatch: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { entries: [], published: true, count: 0, mismatch: false }
+    }
+
+    action append(self) -> State {
+        require self.entries.len() < 3;
+        Self { ..self, entries: self.entries.push(true), published: false }
+    }
+
+    action publish(self) -> State {
+        Self { ..self, published: true, count: self.entries.len() }
+    }
+
+    action inspect(self) -> State {
+        require self.published;
+        Self { ..self, mismatch: self.count != self.entries.len() }
+    }
+
+    action next(self) -> State {
+        any { self.append(), self.publish(), self.inspect() }
+    }
+
+    action stale(self) -> State {
+        any { self.append(), Self { ..self, published: true }, self.inspect() }
+    }
+
+    fn consistent(self) -> Bool {
+        !self.mismatch
+    }
+}
+
+model recorded {
+    init = State::init;
+    next = State::next;
+    invariants = [State::consistent];
+    deadlock = false;
+}
+
+model forgotten {
+    ..recorded;
+    next = State::stale;
+    expect = invariant(State::consistent);
+}

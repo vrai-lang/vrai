@@ -6,6 +6,7 @@ import io
 import json
 import os
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -72,18 +73,20 @@ class Plan(unittest.TestCase):
 
     def test_suites_hold_the_proofs_of_other_directories_and_their_controls(self) -> None:
         planned = names(hosted.plan("all suites")["proofs"])
-        expected = []
-        for suite in ("progress", "progress_controls", "progress_check", "progress_check_controls", "progress_auto",
-                      "progress_auto_controls", "progress_proposed", "past", "past_controls", "branch", "branch_controls",
-                      "prob", "prob_controls", "confined", "confined_controls", "number", "family"):
+        expected = [
+            "toy", "controls", "weak", "diagnose", "edges", "general", "constraints", "refines", "mutants",
+            "progress", "progress_controls", "progress_check", "progress_check_controls", "progress_auto",
+            "progress_auto_controls", "progress_proposed", "past", "past_controls", "branch", "branch_controls",
+            "prob", "prob_controls", "confined", "confined_controls", "number", "limits", "family", "auto", "origin",
+            "generic", "assume", "handle", "imports", "library", "compose",
+        ]
+        for suite in expected + additional_suites(EXPECTED, expected):
             self.assertEqual(planned.count(suite), 1, suite)
-            expected.append(suite)
-        for suite in additional_suites(EXPECTED, expected):
-            self.assertEqual(planned.count(suite), 1, suite)
-        for suite in hosted.SUITES:
-            self.assertTrue(hosted.script(suite).is_file(), suite)
+        self.assertTrue(hosted.feedback_suites()["origin"].strace)
 
     def test_the_controls_of_the_reader_run_with_their_engines(self) -> None:
+        suites = hosted.feedback_suites()
+        self.assertEqual(suites["library"].build, "generic")
         controls = {"generic", "assume", "handle", "imports", "library", "compose"}
         self.assertEqual(set(hosted.plan("suites")["compared"]), controls)
         self.assertEqual(hosted.plan("all toy mutants:barriers::six")["compared"], [])
@@ -91,16 +94,16 @@ class Plan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as holder, mock.patch.dict(os.environ, ENGINES=holder):
             root = Path(holder).resolve()
             (root / "spock-upstream").write_text("")
-            self.assertEqual(hosted.engines("generic"), [root / "spock-upstream"])
-            self.assertEqual(hosted.engines("toy"), [])
+            self.assertEqual(hosted.engines("generic", suites["generic"]), [root / "spock-upstream"])
+            self.assertEqual(hosted.engines("toy", suites["toy"]), [])
             with self.assertRaisesRegex(SystemExit, "no engine spock-narrow"):
-                hosted.engines("imports")
+                hosted.engines("imports", suites["imports"])
             with mock.patch.dict(os.environ, ENGINES=""), self.assertRaisesRegex(SystemExit, "nothing would be compared"):
                 hosted.suite(dict.fromkeys(("build", "out", "lean", "dump", "writer"), root / "none"), "generic", [])
             self.assertFalse((root / "none").exists())
 
     def test_a_measurement_runs_only_by_its_name(self) -> None:
-        self.assertFalse(hosted.MEASURES.keys() & set(names(hosted.plan("all suites")["proofs"])))
+        self.assertNotIn("cost", names(hosted.plan("all suites")["proofs"]))
         self.assertEqual(names(hosted.plan("cost")["proofs"]), ["cost"])
 
     def test_each_request_of_the_proposer_is_a_job(self) -> None:
@@ -138,6 +141,81 @@ class Plan(unittest.TestCase):
             for path in (outside, inside):  # a source is named from the root of the repository, and never by its whole path
                 with self.subTest(path=path), self.assertRaises(SystemExit):
                     hosted.plan(f"auto:{path}::six")
+
+
+class SuiteRegistrations(unittest.TestCase):
+    RECORD = "record:spock/specs/fifo.spock::three_messages"
+    EXTRA = '{"script":"v11_sym/toy.py","writer":false,"schedule":"suites"}'
+
+    def setUp(self) -> None:
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.directory = Path(holder.name) / "suites"
+        patch = mock.patch.object(hosted, "SUITE_DIR", self.directory)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_file_adds_one_scheduled_job_and_no_record_work(self) -> None:
+        shutil.copytree(hosted.HERE / "suites", self.directory)
+        before = hosted.plan("all suites")
+        record = hosted.plan(self.RECORD)
+        (self.directory / "999-extra.json").write_text(self.EXTRA)
+        before["proofs"].append(dict(kind="suite", name="extra", id="extra", models=""))
+        self.assertEqual(hosted.plan("all suites"), before)
+        self.assertEqual(hosted.plan(self.RECORD), record)
+
+    def test_a_suite_cannot_overwrite_the_artifact_of_a_target(self) -> None:
+        self.directory.mkdir()
+        (self.directory / "010-fifo_three_messages.json").write_text(self.EXTRA)
+        with self.assertRaisesRegex(SystemExit, "duplicate artifact"):
+            hosted.plan("fifo::three_messages suites")
+
+    def test_every_entry_must_be_a_valid_suite_even_when_not_selected(self) -> None:
+        self.directory.mkdir()
+        (self.directory / "010-toy.json").write_text(self.EXTRA)
+        for filename, contents in (
+            ("999-other.json", ""), ("999-other.json", "{}"), ("999-toy.json", self.EXTRA),
+            ("999-record.json", self.EXTRA), ("999-record_more.json", self.EXTRA),
+            ("999-record:spoof.json", self.EXTRA), ("999-all.json", self.EXTRA),
+            ("999-suites.json", self.EXTRA), ("999-baseline.json", self.EXTRA), ("999-cli.json", self.EXTRA),
+            (".hidden", self.EXTRA), ("999-other.json", self.EXTRA.replace("false", '"false"')),
+            ("999-other.json", self.EXTRA.replace("false", 'false,"writer":true')),
+            ("999-other.json", self.EXTRA.replace("suites", "off")),
+            ("999-other.json", self.EXTRA.replace("toy.py", "missing.py")),
+            ("999-other.json", self.EXTRA.replace("false", 'false,"engines":[]')),
+            ("999-other.json", self.EXTRA.replace("false", 'false,"disabled":true')),
+            ("999-unreadable.json", None),
+        ):
+            path = self.directory / filename
+            if contents is None:
+                path.symlink_to("absent")
+            else:
+                path.write_text(contents)
+            with self.subTest(file=filename, data=contents):
+                with self.assertRaises(SystemExit) as error:
+                    hosted.plan("toy")
+                self.assertIn(filename, str(error.exception))
+            path.unlink()
+
+    def test_record_plan_and_summary_need_no_suite_directory(self) -> None:
+        root = self.directory.parent
+        with self.assertRaises(SystemExit):
+            hosted.plan("suites")
+        self.directory.mkdir()
+        with self.assertRaises(SystemExit):
+            hosted.plan("suites")
+        (self.directory / "001-broken.json").write_text("")
+        for run in (self.RECORD + " suites", "toy," + self.RECORD):
+            with self.assertRaisesRegex(SystemExit, "takes nothing else"):
+                hosted.plan(run)
+            with self.assertRaisesRegex(SystemExit, "takes nothing else"):
+                hosted.summary(run, root, root / "out")
+        self.assertEqual(hosted.plan(self.RECORD)["records"], [dict(id="record-0", requests=self.RECORD)])
+        place = root / "f0-result-record-0/out"
+        place.mkdir(parents=True)
+        (place / "records.tsv").write_text(f"request\tverdict\twhy\n{self.RECORD}\twithheld\twhy\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(hosted.summary(self.RECORD, root, root / "out"), 0)
 
 
 class SuiteFiles(unittest.TestCase):

@@ -43,7 +43,7 @@ from language import RANGE, Cube, Literal, Sample, Unsupported  # noqa: E402
 from bounds import Bound, bounds  # noqa: E402
 from clausal import Clausal  # noqa: E402
 from guards import projected  # noqa: E402
-from laws import laws, phases, windows  # noqa: E402
+from laws import laws, phases, sequence_laws, windows  # noqa: E402
 from pairs import exclusions, given  # noqa: E402
 from limits import Budget, Exhausted, Watch, now  # noqa: E402
 from repeats import repeats  # noqa: E402
@@ -301,8 +301,10 @@ class Auto(Synth):
             offered += [(f"guard {i}", tree, ["guard", i]) for i, tree in enumerate(projected(self.graph, (of, name)))]
         looks = [(*self.language.look(v), *self.language.sizes(v)) for v in self.sample.states]
         if "#" not in owner:
-            offered += [(f"law {what}", tree, ["law", what]) for what, tree in
-                        laws(self.language, looks, self.policy.terms, self.policy.laws)]
+            rules = laws(self.language, looks, self.policy.terms, self.policy.laws)
+            sequences = sequence_laws(self.language, self.sample.states, looks, self.policy.terms, self.policy.room)
+            rules.extend(itertools.islice(sequences, self.policy.laws - len(rules)))
+            offered += [(f"law {what}", tree, ["law", what]) for what, tree in rules]
             offered += [(what, tree, ["once", what]) for what, tree in repeats(self.language, self.sample.states, self.policy.marks)]
             for b in self.bounded(looks):
                 offered.append((f"bound {b.label}", b.tree, ["bound", b.label]))
@@ -843,6 +845,10 @@ def prover(proposal: Proposal, request: Request) -> type:
     base = rank["Ranking"] if proposal.claim == "ranking" else prove["Model"]
 
     class Proof(base):  # type: ignore[misc, valid-type]
+        # Only the kernel needs the value. Compiling a broad tree to executable code can
+        # exhaust the compiler's recursion depth even when every branch is short.
+        step_decl = "noncomputable " + base.step_decl
+
         def graph(self, name: str, *adds: str, more: str = "") -> None:
             if name == "graph.json":
                 (self.dir / name).write_bytes(request.graph)

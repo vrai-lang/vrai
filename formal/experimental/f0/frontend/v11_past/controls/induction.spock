@@ -1,0 +1,29 @@
+// The monitor only needs the switch. All 1024 initial ids stay symbolic.
+struct State { on: Bool, id: Int }
+
+impl State {
+    action init() -> State {
+        let id = one_of(0..=1023);
+        State { on: false, id: id }
+    }
+    action next(self) -> State { Self { ..self, on: !self.on } }
+
+    fn lit(self) -> Bool { self.on }
+    fn dark(self) -> Bool { !self.on }
+    fn seen() -> Temporal { always(State::lit ==> once(State::lit)) }
+    fn held() -> Temporal { always(historically(State::lit || State::dark)) }
+    fn since_lit() -> Temporal { always(State::lit ==> since(State::dark, State::lit)) }
+    fn changed() -> Temporal { always(State::lit ==> prev_distinct(State::dark)) }
+    fn before() -> Temporal { always(State::lit ==> previously(State::dark)) }
+}
+
+model switch_history {
+    init = State::init;
+    next = State::next;
+    properties = [State::seen, State::held, State::since_lit, State::changed];
+}
+
+model stutter_breaks {
+    ..switch_history;
+    properties = [State::before];
+}

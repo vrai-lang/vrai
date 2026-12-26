@@ -67,7 +67,11 @@ The other six are open for the reasons above.
 2. **Split** (`policy.splits`). How numbers are treated, below.
 3. **Strengthen.** The declared invariants alone. If they are not inductive, more candidates:
    - what `init` requires of its choices, said of the state (`guards.py`)
-   - the predicates that the source has, in parts where a conjunction is below a disjunction (`clausal.py`)
+   - the predicates that the source has, in parts where a conjunction is below a disjunction (`clausal.py`).
+     In `(a && b) || off`, try `off || a` and `off || b` when the shared test uses only values,
+     fields, negation and equality or inequality. For example, a step that marks a sensor offline
+     need never compare its new reading with either end of the operating range. The original
+     assertion is still checked in its original order.
    - that nothing is twice in a sequence, if no state of the sample has that (`repeats.py`)
    - bounds for integers, from the numbers of the source (`bounds.py`, below)
    - linear laws of the sample (`laws.py`), and pairs of literals that exclude each other (`pairs.py`)
@@ -79,7 +83,10 @@ The other six are open for the reasons above.
    refinement needs the step properties too, so a claim that leaves those out leaves out the refinement as well.
    When there is no step property or refinement to try, the ranking writer reads the safety certificate just found.
    Otherwise it needs a fresh one because even a failed attempt can remove the original.
-5. **Prove.** The kernel checks the certificate, and the audits decide.
+5. **Prove.** The kernel checks the certificate, and the audits decide. Automatic safety and ranking proofs load
+   the step certificate as a `noncomputable def`. The kernel still checks the entire value. This skips executable
+   code generation, which can exhaust Lean's recursion depth even for a shallow tree with many branches.
+   The `kernel` controls load such a tree and check that an out-of-range hole still fails.
 
 ## The rule for numbers
 
@@ -129,6 +136,20 @@ try that too. The rule applies to a press that loads only one ink at a time, or 
 
 Try the laws alone first. The writer must prove all the original assertions from them, as well as
 induction and the other obligations. If that fails, resume with the declared predicates in the remaining budget.
+
+## Sequence lengths and unused slots
+
+When a sequence grows or shrinks, a counter may track its length only while a flag is set or clear.
+Try that implication if the sample shows at least two lengths while the flag has that value and
+some disagreement otherwise. In `batch`, appending invalidates the published count until the next publication.
+
+For a fixed width, try a uniform value in unused slots. For example, the tray in `tray` starts at
+a position on a belt. Every slot `i` with `start + i >= end` should be empty. Look for an empty and a
+full interval, at least one different entry, and a common Boolean or nullary constructor in all unused
+slots. The candidate includes the width so the writer must also prove that each index exists.
+
+Both rules use the remaining space for laws after the linear candidates. The sample proposes each
+relation. The kernel still checks the starts, preservation and the original assertions.
 
 ## Intervals and comparisons on parts of a sequence
 

@@ -1039,10 +1039,14 @@ theorem Product.none {x : Product} {ns es p} {P : Nat → V → Prop} {σ : Nat 
 /-- The product in which a behavior that breaks the property would run. -/
 def TemporalContext.product (c : TemporalContext) (j : JudgedT) : Product := ⟨c, j.reads, j.form.plain.bodies⟩
 
+/-- Every guess by which the property may fail at this state is in the product. -/
+def Product.beginsAt (x : Product) (ns : Nodes) (f : Plain) (v : V) : Bool :=
+  (vectors x.bodies.length).all fun bs =>
+    !(viable (x.values · v) x.bodies bs && !f.value (x.values · v) x.bodies bs) || (ns.number v bs).isSome
+
 /-- Each start is there with every guess by which the property may fail. -/
 def Product.begins (x : Product) (ns : Nodes) (f : Plain) : Bool :=
-  x.context.base.starts.all fun v => (vectors x.bodies.length).all fun bs =>
-    !(viable (x.values · v) x.bodies bs && !f.value (x.values · v) x.bodies bs) || (ns.number v bs).isSome
+  x.context.base.starts.all (x.beginsAt ns f)
 
 theorem sat_all {c : TemporalContext} {j ns es p} (first : (c.product j).begins ns j.form.plain = true)
     (arcs : (c.product j).arcs ns = some es) (dead : Empty.check (c.product j).conds p es = true) :

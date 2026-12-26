@@ -38,30 +38,43 @@ structure Shape where
 
 /-- Follows `skeleton`: what has a term of its own needs nothing, and the rest is listed. -/
 partial def shape (env : Env) (most : Nat) (t : Ty) : StateM Shape Unit := do
-  let listed := fun (t : Ty) => match valuesOf env most t with
-    | some vs => modify fun s => { s with listed := max s.listed vs.length }
+  let listed := fun (vs : Option (List V)) => match vs with
+    | some xs => modify fun s => { s with listed := max s.listed xs.length }
     | none => modify fun s => { s with wide := true }
+  let rows : Ty → Bool → StateM Shape Unit := fun e isSet => do
+    let some fields := rowFields env most e isSet | listed none
+    for f in fields do
+      modify fun s => { s with listed := max s.listed (f.keys.getD []).length }
+      match f.dom with
+      | .fin vs => listed (some vs)
+      | _ => modify fun s => { s with unbounded := true }
   match t with
   | .data d => match signature env d with
     | .ok [fs@(_ :: _)] => for (_, t) in fs do shape env most t
-    | _ => listed t
+    | _ => listed (cellValues env most t)
   | .tuple ts@(_ :: _) => for t in ts do shape env most t
   | .map k v =>
     if let .range .. := k then modify fun s => { s with keyed := true }
-    shape env most v
+    if let some variants := mapCases env most v then
+      modify fun s => { s with listed := max s.listed variants.length }
+      for vs in variants.flatten do listed (some vs)
+    else shape env most v
   | .int | .nat => modify fun s => { s with unbounded := true }
   | .range a b => modify fun s => { s with range := max s.range (b - a + 1).toNat }
   | .set e =>
     if let .range .. := e then modify fun s => { s with keyed := true }
     if let some (rows, cols) := membershipAxes env most e then
       modify fun s => { s with listed := max s.listed (max rows.length cols.length) }
-    else listed e
+    else if let some vs := valuesOf env most e <|> constantMembers env most e then listed (some vs)
+    else rows e true
   | .seq e =>
     modify fun s => { s with sequences := true }
     match e with
     | .int => modify fun s => { s with integers := true }
-    | e => listed e
-  | t => listed t
+    | e => match cellValues env most e with
+      | some vs => listed (some vs)
+      | none => rows e false
+  | t => listed (cellValues env most t)
 
 def isBool : TypeExpr → Bool
   | .mk (.path p []) _ => p.segments.map (·.text) == ["Bool"]

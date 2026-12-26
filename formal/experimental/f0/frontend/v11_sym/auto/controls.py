@@ -33,7 +33,8 @@ WANT = {"stock::deliveries": ("safe", "full"),
         "tanks::ninety": ("safe", "full"), "tanks::leaky": ("violation", "-"), "lease::careless": ("violation", "-"),
         "runners::three": ("safe", "full"), "brewery::small": ("safe", "full"), "odometer::capped": ("safe", "full"),
         "odometer::endless": ("open", "-"), "odometer::nearly": ("violation", "-"),
-        "gauge::five": ("safe", "full"), "porters::three": ("safe", "full"), "parcel::three": ("safe", "full"),
+        "gauge::five": ("safe", "full"), "sensor::calibrate": ("safe", "full"),
+        "porters::three": ("safe", "full"), "parcel::three": ("safe", "full"),
         "library::two": ("safe", "full"), "library::twice": ("violation", "-"),
         "jury::six": ("safe", "full"), "jury::lots": ("safe", "full"), "supper::six": ("safe", "full"),
         "launch::five": ("safe", "full"), "launch::hasty": ("violation", "-"),
@@ -87,6 +88,15 @@ def settles(b: Bench) -> None:
         r = receipts[-1]
         need((r["outcome"], r.get("scope", "-")) == (outcome, scope),
              f"{name}: {r['outcome']} {r.get('scope', '-')} {r.get('covers', '-')} {r['kind']} {r['detail']}")
+
+
+def buffers(b: Bench) -> None:
+    """Replay the two sequence laws and check that a stale counter still fails."""
+    for file, model, outcome in (("batch", "recorded", "safe"), ("batch", "forgotten", "violation"), ("tray", "packed", "safe")):
+        request = b.request(model, {file: source(file)}, model)
+        r = attempt(request, b.paths, model)
+        need(r["outcome"] == outcome and (outcome != "safe" or r["scope"] == "full"),
+             f"{file}::{model}: {r['outcome']} {r['kind']} {r['detail']}")
 
 
 def renamed(text: str, names: dict[str, str]) -> str:
@@ -181,6 +191,14 @@ def numbers(b: Bench) -> None:
     rows = weights(cert["step"])
     need(any(row and row[0] and row[-1] and 0 in row[1:-1] for row in rows), "the proof skips a fact between two used facts")
     need(all(not row or row[-1] for row in rows), f"no trailing zero weights in the step proof: {rows}")
+
+    meter = source("sensor")
+    plan = b.proposed("meter", b.request("meter", {"sensor": meter}, "calibrate"))
+    step = plan["cases"]["step"]
+    need(not step["compared"] and not step["values"], f"an offline reading needs no comparison or split: {step}")
+    live = meter.replace("offline: true", "offline: false")
+    r = attempt(b.request("live", {"sensor": live}, "calibrate"), b.paths, "live")
+    need(r["outcome"] == "violation", f"an out-of-band reading while online breaks the assertion: {r['outcome']}")
 
 
 def needless(b: Bench) -> None:
@@ -289,6 +307,25 @@ def partial(b: Bench) -> None:
              f"{file.stem}::{model}: {r['outcome']} from {r['sample']} states, all of them: {r['sample_all']} ({r.get('origins')}, {r['detail'][:80]})")
 
 
+def large_step(b: Bench, proposal: Proposal, request: Request, proof: Path) -> None:
+    """A shallow certificate with many different subterms must load. Its missing group must still fail."""
+    row = dict(entry="request.spock", model=request.model, exclusions=proposal.exclusions,
+               constraints=proposal.constraints, states="-", options=" ".join(proposal.options))
+    model = propose.prover(proposal, request)(row, b.paths)
+    model.graph("graph.json")
+    cert = json.loads((proof / "cert.json").read_text())
+    # 256 groups of 256 distinct Cert.hole terms. The root refers past the last group.
+    cert["step"][2] = [8, 256]
+    cert["step"][3] = [[[8, 0], [[8, 256 * i + j] for j in range(256)]] for i in range(256)]
+    (model.dir / "cert.json").write_text(json.dumps(cert))
+    model.data()
+    model.module("Missing", f"""import Data
+{propose.prove["HEADER"]}
+example : step.subs.length = 256 := kernel_rfl%
+example : stepRun context hint step 0 256 0 256 = false := kernel_rfl%
+""")
+
+
 def kernel(b: Bench) -> None:
     """The honest certificate of one model, for a broken one. The writer would refuse, so here it does not run."""
     plain = propose.prover
@@ -309,6 +346,7 @@ def kernel(b: Bench) -> None:
             return Copied
 
         honest = Proposal(**json.loads((made / "proposal.json").read_text()))
+        large_step(b, honest, Request(graph, good), proof)
         with mock.patch.object(propose, "prover", prover):
             again, _ = final(Request(graph, good), honest, b.paths, b.paths["out"] / f"{file}_again")
             wrong, _ = final(Request(graph, bad), Proposal(**{**honest.__dict__, "model": bad}), b.paths, b.paths["out"] / f"{file}_wrong")
@@ -412,7 +450,7 @@ def dealt(b: Bench) -> None:
 
 
 ALL: dict[str, Callable[[Bench], None]] = {f.__name__: f for f in (withheld, invariance, keyed, numbers, needless, broken, forged,
-                                                                  kernel, partial, environment, spent, ranking, unaudited, dealt, settles)}
+                                                                  kernel, partial, environment, spent, ranking, unaudited, dealt, buffers, settles)}
 
 
 def main() -> None:

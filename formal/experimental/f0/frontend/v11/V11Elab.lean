@@ -974,6 +974,16 @@ def Rec.call (r : Rec) (env : Env) (ls : Locals) (hint : Option Ty) (p : Path) (
     | "enabled", [e] => do
       let some (a, _) ← r.action? env ls e | no "enabled" s
       return (.enabled a, .bool)
+    | "steps_to", [e, target] => do
+      -- As in Spock's action_to, evaluate the target even if the action is disabled.
+      -- Reserve its anonymous slot while reading the call. Inside bind the successor
+      -- is slot 0 and the saved target is slot 1. A stutter counts as a match too.
+      let some (a, t) ← r.action? env (("", .never) :: ls) e | no "steps_to" s
+      let value ← r.check ls t target
+      -- action_to emits value equality directly. Even scalar floats distinguish signed zeros
+      -- and match NaN with itself here, unlike a source-level float comparison.
+      let hit := Core.op .eq [.var 0, .var 1]
+      return (.let_ value (.enabled (.bind a (.require hit (.ret (.var 0))))), .bool)
     | _, _ => no "call" s
   | ["Rational", "new"], [a, b] => do
     if env.ownRational then no "reserved name" s
