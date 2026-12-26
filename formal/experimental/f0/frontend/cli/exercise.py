@@ -3579,6 +3579,15 @@ print(json.dumps(result))
         said = check.inspect_job(self.lean, self.lib, job, inputs)
         assert said["status"] == "verified-full" and said["temporal"]["properties"] == judged(True, position=4), said
         (job / "audited.json").unlink()
+        # Every position is a start. Omit a required product entry from either end.
+        temporal = json.loads((job / "temporal.json").read_bytes())
+        proof = temporal["properties"]["4.0"]["proof"]
+        nodes = proof["nodes"]
+        for side, kept in [("first", nodes[1:]), ("last", nodes[:-1])]:
+            proof["nodes"] = kept
+            (job / "missing.json").write_text(json.dumps(temporal))
+            self.recompiled(f"product missing its {side} start", job, "Product0Data",
+                            '"temporal.json"', '"missing.json"', "mismatch")
         self.recompiled("a closure without its property", job, "Verify", "import Product0\n", "", "placed0")
         self.recompiled("a property without its ways", job, "Verify", "import Ways\n", "", "w_")
         self.recompiled("a property without one of its slices", job, "Verify", "w_ j0_ begins0", "w_ j0_0 begins0", "mismatch")

@@ -1,11 +1,11 @@
 {
  "compiler": "leanprover/lean4:v4.37.0",
  "dispatch": {
-  "cli/Release.lean": "c7bda14e96efa027db39191849e4bb52b47276e91dfd79693c312b7a3bd81817",
-  "cli/Report.lean": "0e950c519e0a17599ae4f37b756804aebe3315175e5ca765ee96a7e7b11a43df",
-  "cli/Select.lean": "df9f2a6a822ce1c37465fdfe5907125665546d3a56defc32ea760340c9643ffd",
+  "cli/Release.lean": "e603010784503e961b2de19dc573a595c125245c78e06a978091d3a2adf9a155",
+  "cli/Report.lean": "2d2da37d281d1a05fb5ca3ed81dde4fe55f74844c7a6a8641e854ede890de324",
+  "cli/Select.lean": "4fb40c1d5c0e48cdaeddb9e85dfb0c15bacd6f9ca2e2a390c17e73d094d99555",
   "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
-  "cli/check.py": "ecb9a38a6e2d0426f894a8504b85fa91fd3063688e41e40e5c180e7ad0ac6819"
+  "cli/check.py": "eee36af8c03144e9f063fb77790989a810730d633a5fae885507bf36495e283b"
  },
  "excluded": {
   "constants and namespaces": [
@@ -25,6 +25,7 @@
    "Frontend.BoundFinite.propose",
    "F0.V11.Search",
    "F0.V11.OrbitSearch",
+   "F0.V11.PastInduct.Propose",
    "F0.V11.Ieee.readFloat",
    "F0.V11.engineTrace",
    "F0.V11.decodeValue",
@@ -52,7 +53,9 @@
    "F0.V11.safeR",
    "F0.V11.closedR",
    "F0.V11.holds_tree",
-   "F0.V11.Refines"
+   "F0.V11.Refines",
+   "F0.V11.provesP",
+   "F0.V11.holdsP_in"
   ],
   "modules": [
    "FiniteSearch",
@@ -77,6 +80,7 @@
    "V11ConfinedSearch",
    "V11FloatWire",
    "V11Witness",
+   "V11PastPropose",
    "V11BranchWitness",
    "V11Hint",
    "SymHint",
@@ -1571,7 +1575,7 @@
    "limits": "Every result is finite: it lists the states of the model. It is about all positive weights, since the source gives none. The chance of a goal is a limit over finite runs, and that it is the measure of the infinite ones is not proved. Only if every property of the model is a question about chances of `eventually` one state, and without a fairness, a constraint and a symmetry.",
    "manifest": {
     "file": "statement_v11/p1_prob.json",
-    "sha256": "a675a78870f5c07e64892049a578741bdc91f8da6125653914a378c6b90a6934"
+    "sha256": "99c4f7f24ca77d95f3a834e0fd02cccd7b157c53a224b7b35b410da91cfaaa3d"
    },
    "obligations": [
     "ProbStatementV11.claim",
@@ -1640,7 +1644,7 @@
     "V11Chance": "e42e427a8b8090db89779641ccf0393597f8503b5d873692f07f83f5bd1b857a",
     "V11Constrain": "082c52486316f0d36e9cb2317192e3b3bcad856ebdb8fdb5b975b964fbc64785",
     "V11Core": "8820e5c544e49e7717991f99c693ab63d90597a3c7b368518dc497fa57503df1",
-    "V11Elab": "a1542c095e40dc75420db3dad2f843d6a777d1b9d61767c5ef2c911b13ab629c",
+    "V11Elab": "ab048d93527ec63ddefc2a19457298892e733b757a44d1a865feef0831b6af27",
     "V11Float": "8c5e0ea7c53f759f39160b32f5de6b65cd78250c84eee0840620b4851b88be14",
     "V11FloatCodec": "37edeecdc29bd211fbfee3a47837219d1e417d1847c91bab79b859ac56402848",
     "V11FloatLiteral": "011e9ee5a21161f921b19cc2777c368a73f97420f873e009a59f60233f7180d1",
