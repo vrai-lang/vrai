@@ -42,14 +42,15 @@ partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : St
   let listed := fun (vs : Option (List V)) => match vs with
     | some xs => modify fun s => { s with listed := max s.listed xs.length }
     | none => modify fun s => { s with wide := path :: s.wide }
+  let domain : RowDomain → StateM Shape Unit := fun
+    | .fin vs => listed (some vs)
+    | .range a b => modify fun s => { s with range := max s.range (b - a + 1).toNat }
+    | .int => modify fun s => { s with unbounded := true }
   let rows : Option (List RowField) → StateM Shape Unit := fun fields => do
     let some fields := fields | listed none
     for f in fields do
       modify fun s => { s with listed := max s.listed (f.keys.getD []).length }
-      match f.dom with
-      | .fin vs => listed (some vs)
-      | .range a b => modify fun s => { s with range := max s.range (b - a + 1).toNat }
-      | .int => modify fun s => { s with unbounded := true }
+      domain f.dom
   match t with
   | .data d => match signature env d with
     | .ok [fs@(_ :: _)] => for ((_, t), i) in fs.zipIdx do shape env most t (path ++ [i])
@@ -75,6 +76,9 @@ partial def shape (env : Env) (most : Nat) (t : Ty) (path : List Nat := []) : St
     else rows fields
   | .seq e =>
     modify fun s => { s with sequences := true }
+    if let some variants := queueCases env most e then
+      modify fun s => { s with listed := max s.listed variants.length }
+      return ← variants.flatten.forM domain
     match e with
     | .int => modify fun s => { s with integers := true }
     | e => match cellValues env most e with
