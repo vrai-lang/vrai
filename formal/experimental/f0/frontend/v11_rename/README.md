@@ -1,0 +1,74 @@
+# Experimental symbolic symmetry proofs
+
+The state reader records `symmetry` among its omissions. That is appropriate
+even after induction. For example, a transition that only marks the first
+column of a grid satisfies the invariant that the number of marked cells is
+bounded by the size of the grid. Swapping columns changes its successors.
+
+[The orbit statement](../statement_v11/OrbitStatementV11.lean) joins a safety
+proof, a graph symmetry proof and an upper bound on the number of concrete
+states. Induction supplies no such bound. This experiment supplies a separate
+theorem beside a proof of the same source. It leaves the old statement, scope,
+limits and coverage unchanged. The new statements need Josh's approval before
+any use for counting. The intended consumer is the certification driver after
+a successful safety or refinement proof. See [F0030](../../../../../docs/F0030-proof-direction.md)
+and [the symmetry task](https://github.com/vrai-lang/vrai/issues/664).
+
+## What the kernel checks
+
+* `Rename.read` uses the same source graph and model as `readC`. It requires
+  one nonempty list of distinct atom types, reuses `symmetryOf` for each
+  entry and preserves the list in source order, including its position.
+  Each shape comes from the declared state type. Each constant must be
+  invariant. The existing six-atom limit applies and the product may have
+  at most 720 permutations. Constraints and liveness remain unsupported.
+* `Rename.Supplement` is **conditional**. Supply `SafeC` of this graph and
+  model to `applySafe` to get the existing `Symmetric` law for every factor.
+  `applyRefinement` retains the original `SafeR` judgment in `Combined`,
+  including its route and scope. Neither theorem closes any other omission.
+* `Rename.symmetric` starts from the actual initial states and proves by
+  induction on reachability that the image of each state is reachable.
+  It can then use safety at **both** endpoints of the renaming. A step fault,
+  a gap or a failed invariant would invalidate that premise. The action law
+  pairs successors in both directions, allowing duplicates and reordering.
+  `product` composes these laws for any finite sequence of the permutations.
+  Thus a change of keys in a table moves the associated values, even when
+  another permutation changes those values.
+* `RenameCheck` derives rules over arbitrary related environments. Plain
+  arguments must be equal. For atoms, sets and tables, the relation also
+  requires well-formed values, including strict table key order. Two
+  successful quantifiers cannot give different answers, since one would
+  have read every element and the other a decisive witness. Unsupported
+  expressions have no rule. Only the derivation for the declared output
+  shape can be used. A refusal by itself proves no violation.
+
+These are statements about the unreduced v1.1 semantics. The result does
+not attest to the Rust binary, the number of representatives, or absence of
+additional errors from the stricter symmetric evaluator in
+[RFD0007](../../../../../spock/docs/rfds/RFD0007-symmetry-and-views.md).
+In particular that evaluator can inspect elements skipped by short-circuit
+evaluation. Search, the source exporter and Spock supply no proof steps.
+As with other v1.1 experiments the theorem starts at the exported graph.
+
+## Replaying the experiment
+
+The opt-in recipes in this directory take absolute paths to a build directory,
+a new output directory, Lean 4.37.0 and `surface_ast_dump`.
+
+* `just symbolic` runs the source-only induction policy from `v11_sym/auto`,
+  then applies the supplement to its proof and runs the symbolic audit.
+  After the build directory pass the outputs of `v11_sym`'s `just build`
+  and `v11_sym/auto`'s `just native`, then the new output directory, Lean,
+  the exporter and one or more `PATH.spock::model` requests. The symmetry
+  part checks the actual starts and all permutations of each type. It
+  does not enumerate the reachable graph.
+* `just experimental` takes one or more `PATH.spock::model` requests after
+  those arguments. A positive result proves only the conditional supplement.
+  Add `--join` to try finite safety and refinement with the existing state
+  cap. Only a successful kernel proof and audit of both gives `joined`.
+  The output directory keeps the graph, proposals, Lean sources and logs.
+* `just controls` takes the path to Spock after the four arguments. It
+  exercises two independent types, a dropped factor, changes to the starts,
+  edges and predicate, and an ambiguous choice. It also asks the kernel
+  to refute the changed transition law at a start. The controls alone
+  compare with Spock. No model names or outside hints guide proof search.
