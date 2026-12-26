@@ -51,7 +51,7 @@ alone. A model that only loads takes no conclusion.
 ## How each conclusion was proved
 
 `method` says how, apart from whether a hint assisted. The headline is the automatic general Full proofs, with every
-requested obligation proved and no setting left out: **7**. Constrained and projected general proofs are 0.
+requested obligation proved and no setting left out: **11**. Constrained and projected general proofs are 0.
 
 | `method` | Meaning |
 |---|---|
