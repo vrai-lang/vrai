@@ -216,6 +216,26 @@ impl Bool { fn measure(self) -> Int { if self { 7 } else { 0 } } }
      "self.n.dbl() == self.n * 2", SAFE, None),
     ("scalar Nat receiver", "impl Nat { fn small(self) -> Bool { self < 4 } }\n",
      "self.n.to_nat().small()", FALSE, None),
+    ("postfix try skips a method argument on None", """
+fn read(n: Int) -> Option<Seq<Int>> { if n == 2 { None } else { Some([n]) } }
+fn calc(n: Int) -> Option<Int> { Some(read(n)?.push(8 / (n - 2))[1]) }
+""", "calc(self.n) == (if self.n == 2 { None } else { Some(8 / (self.n - 2)) })", SAFE, None),
+    ("postfix try evaluates the index on success", """
+fn read(n: Int) -> Option<Seq<Int>> { Some([n]) }
+fn calc(n: Int) -> Option<Int> { Some(read(n)?[0 / (n - 2)]) }
+""", "calc(self.n).is_some()", FAULT, None),
+    ("postfix try preserves Err before indexing", """
+fn read(n: Int) -> Result<Seq<Int>, Int> { if n == 2 { Err(42) } else { Ok([n]) } }
+fn calc(n: Int) -> Result<Int, Int> { Ok(read(n)?[0 / (n - 2)]) }
+""", "calc(self.n) == (if self.n == 2 { Err(42) } else { Ok(self.n) })", SAFE, None),
+    ("postfix try selects the tuple component in a binding", """
+fn read(n: Int) -> Option<(Int, Int)> { Some((n, n + 1)) }
+fn calc(n: Int) -> Option<Int> { let x = read(n)?.1; Some(x) }
+""", "calc(self.n) == Some(self.n)", FALSE, None),
+    ("postfix try projects a field", """
+fn read(n: Int) -> Option<S> { if n == 3 { None } else { Some(S { n: n + 1 }) } }
+fn calc(n: Int) -> Option<Int> { Some(read(n)?.n) }
+""", "calc(self.n) == (if self.n == 3 { None } else { Some(self.n + 1) })", SAFE, None),
     ("nested try leaves a short circuit operand conditional", """
 fn read() -> Option<Bool> { None }
 fn calc() -> Option<Bool> { Some(true || read()?) }

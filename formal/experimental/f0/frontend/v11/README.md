@@ -259,7 +259,8 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - Methods chosen by the receiver's type, on model types and collections.
 - `one_of`, `enabled`, `maps`, free actions and actions that return through a `let`.
 - `Option` and `Result`, with `?` on the first operand evaluated in a top-level
-  `let` or return expression. This includes `Ok(read(n)? + 1)`. A `?` on the
+  `let` or return expression. This includes `Ok(read(n)? + 1)`, `read(n)?.field`,
+  `read(n)?.1`, `read(n)?[i]` and `read(n)?.push(x)`. A `?` on the
   right of a binary operator still gives no verdict.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,
   `filter`) and `Result` (`is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`,

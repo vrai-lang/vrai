@@ -1841,6 +1841,18 @@ private def leadingTry : Nat → Expr → Option (Expr × Expr)
     | .unary op a =>
       let (e, a) ← leadingTry n a
       return (e, .mk (.unary op a) s)
+    | .method a m args =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.method a m args) s)
+    | .field a f =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.field a f) s)
+    | .component a i u =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.component a i u) s)
+    | .index a i =>
+      let (e, a) ← leadingTry n a
+      return (e, .mk (.index a i) s)
     | .call (.mk (.path p) u) (.mk none a :: args) =>
       let (e, a) ← leadingTry n a
       return (e, .mk (.call (.mk (.path p) u) (.mk none a :: args)) s)
