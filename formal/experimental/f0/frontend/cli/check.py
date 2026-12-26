@@ -2044,13 +2044,60 @@ def supervised() -> None:
         WORKERS, SMALL, HEAVY = (max(1, min(n, memory // 2048)) for n in (WORKERS, SMALL, HEAVY))
 
 
+def fair_review(request: dict, digest: str, result: dict, path: Path) -> None:
+    """Review an omitted fair reachability property without issuing another receipt."""
+    if result["status"] != "verified-projected" or request.get("hint") is not None:
+        return
+    position = dict(result["scope"]["omitted"]).get("properties")
+    if position is None:
+        return
+    if result["receipt"]["request"] != digest:
+        raise Refusal("fair review request drift")
+    if path.exists():
+        raise Refusal("review output already exists")
+    lean = compiler()
+    lib = library(lean)
+    with tempfile.TemporaryDirectory() as directory:
+        job = Path(directory)
+        inputs = stage(job, request, digest)
+        symbolic = HERE.parent / "v11_branch" / "symbolic"
+
+        def compile_one(src: Path) -> None:
+            shutil.copyfile(src, job / src.name)
+            compile_module(lean, lib, job, src.stem)
+
+        for name in ("BranchInduct", "FairReach", "FairReachCert", "FairReachSearch"):
+            compile_one(symbolic / f"{name}.lean")
+        compile_one(HERE / "FairReachReview.lean")
+        if (job / "open").exists():
+            review = dict(checked={}, reason=(job / "open").read_text())
+        else:
+            compile_one(HERE / "FairReachConfirm.lean")
+            checked = json.loads((job / "checked.json").read_bytes())
+            if checked not in ({f"{position}.0": answer} for answer in ("holds", "refuted")):
+                raise Refusal("fair review occurrence drift")
+            review = dict(checked=checked)
+        if any((job / name).read_bytes() != data for name, data in inputs.items()):
+            raise Refusal("fair review inputs changed")
+    with path.open("x") as out:
+        json.dump(dict(request=digest, model=request["model"], **review), out)
+
+
 def main() -> None:
     supervised()
     try:
         raw = sys.stdin.buffer.read()
-        result = check(json.loads(raw), sha256(raw).hexdigest())
+        request = json.loads(raw)
+        digest = sha256(raw).hexdigest()
+        result = check(request, digest)
     except STOPPED as error:
         result = dict(status="unverified", reason=stopped(error))
+    else:
+        if path := os.getenv("SPOCK_SOURCE_FAIR_REVIEW"):
+            try:
+                fair_review(request, digest, result, Path(path))
+            except STOPPED as error:
+                print(f"fair reachability review: {stopped(error)}", file=sys.stderr)
     print(json.dumps(result))
 
 

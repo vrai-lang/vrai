@@ -539,6 +539,21 @@ The properties of a model with constraints go the same way, before anything else
 the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it
 searches with at most 512 states, and the same limit on arcs. Without a claim about them the job goes on as before.
 
+### Experimental review of fair reachability
+
+When a projected result omits `properties`, set `SPOCK_SOURCE_FAIR_REVIEW` to a new file path
+to check a single `possibly_fair(predicate)`, optionally under `within(k)`. The source command still
+requires projection consent. It chooses the [fair reachability proof](../v11_branch/symbolic/README.md)
+from the exported graph and model. A path must continue fairly after reaching the goal. The bound
+counts changes only up to the hit.
+
+The separate JSON file binds the request digest and model to a `checked` object. A key such as
+`4.0` names the setting position and property index. Its value is `holds` or `refuted`. Mixed
+requests and unsuccessful searches give an empty object and a reason. Missing output gives no
+evidence. The command uses its normal resource limits and never overwrites an existing file.
+The experimental claim awaits approval. The receipt, omissions and corpus totals stay unchanged.
+The `fair_reach` group of `just exercise-some` compares both answers with Spock.
+
 ## Symbolic proofs
 
 [check.py](check.py) applies the same rules to every source.

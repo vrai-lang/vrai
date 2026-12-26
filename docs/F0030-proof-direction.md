@@ -289,6 +289,14 @@ directly or indirectly. Ordinary state checks retain all of these transitions.
 A full result here says nothing about a log. Removing the `hidden` omission
 requires Josh's approval before it counts toward coverage.
 
+## Experimental fair reachability review (pending approval)
+
+The [command](../formal/experimental/f0/frontend/cli/README.md#experimental-review-of-fair-reachability)
+can check the existing [fair path claim](../formal/experimental/f0/frontend/v11_branch/symbolic/FairReach.lean)
+for one omitted property. Every start needs a path that reaches the goal and continues
+fairly. A reachable goal where every continuation is unfair cannot witness the property.
+Keep this per-property evidence separate from the receipt and automatic totals.
+
 ## PROPOSED hosted replay budgets
 
 For hosted trials at 10,000 and 100,000 states, allow 1,800 and 10,800 CPU seconds respectively,
