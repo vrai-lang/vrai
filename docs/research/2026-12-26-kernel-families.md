@@ -108,6 +108,34 @@ fault freedom, conservation and `within_stock`. Both use author-supplied
 `RETURN_UNIT=true`. Trimming a signed request to a nonnegative interval
 would prove a different claim.
 
+### Guard faults and initial paths
+
+At `76a2731f9` all seven original requests still stopped. All four
+guard failures have a reachable checked addition that overflows.
+
+* In `coffee_can`, the three models vary `MAX_BEAN_COUNT` from 1 to
+  `2^63 - 1`. At `2^62`, `init` may choose that many black beans and
+  that many white beans independently. The first comparison evaluates
+  `black + white` before the guard can reject the pair. This is a source
+  calculation. The engine cannot list that range.
+* In `real_time_hour_clock::mc`, start at hour 1 with `now = t = 0`
+  and advance to 0. The guard evaluates `2 + RHO`. The engine reports
+  overflow there at both `2^63 - 2` and `2^63 - 1`. At `2^63 - 3`
+  it reaches the model's temporal violation instead.
+
+The CLI exercise `just prove-scopes` checks the boundary in the can and
+the two engine errors in the clock. A failed induction obligation alone
+does not establish reachability. A candidate trace at one number cannot
+refute the range unless the kernel checks it at every number.
+
+The other three requests stop earlier, while looking for one initial
+path valid throughout the range. `bakery::two_procs` chooses maps whose
+values range up to `MAX_NAT`. `braf::braf` recursively pads a buffer to
+`BUFF_SZ`, and `majority::three_values` recursively builds the set of
+sequences up to `BOUND`. None reaches the guard check.
+
+### Joint request
+
 The sole joint request was `ddmin::ddmin_unbounded`. It leaves
 `MAX_ATTEMPTS`, `ORACLE_KIND`, `INITIAL_LEN` and `BUDGET` unset.
 The kernel requires one open input and refused this request.

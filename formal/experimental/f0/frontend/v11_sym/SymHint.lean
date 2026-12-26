@@ -2049,7 +2049,7 @@ partial def acting (x : Ctx) (s : Stack) (n : Nat) (env : List Sv) (a : Act)
       let kid ← acting x s k env a
       if stays T truth x kid then pure kid else certified ()
     | .ok false => pure .off
-    | .fault => closed "a guard faults"
+    | .fault => closed s!"a guard faults in the {j.phase} obligation"
     | .need w => if ← count (← IO.mkRef j.guards) truth x then branch w "guard" else apart ()
   | .let_ e a =>
     let r := ev e

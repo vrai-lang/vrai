@@ -279,7 +279,13 @@ def main (args : List String) : IO UInt32 := do
       write [("outcome", "violation"), ("trace", enc tr), ("failure", failureJson f), ("cases", enc t), ("length", tr.length)]
       IO.println s!"loss\t{(← IO.monoMsNow) - begin_} ms\tstates {tr.length}"
       return 0
-    IO.println s!"the trace of {n} is not one for the whole domain: {(enc tr).compress}"
+    -- A failure at one number is diagnostic only. The certificate needs the same trace for every number.
+    let kind := match f with
+      | .stepFault => "step fault"
+      | .predicateFault i => s!"fault in predicate {i}"
+      | .predicateFalse i => s!"false predicate {i}"
+      | .deadlock => "deadlock"
+    IO.println s!"candidate {kind} at {x} = {n} was not established for the whole domain: {(enc tr).compress}"
   IO.println "open"
   return 3
 
