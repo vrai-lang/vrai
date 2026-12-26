@@ -785,7 +785,8 @@ def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
 
 /-- The same for a source whose claim goes by the one reading of the fairness. A clause that watches a part of the state
     has no failing behavior in a claim here, so what fails in a model with one stays open. -/
-def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : Json) : IO Bool := do
+def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : Json)
+    (supplied : Option (Nat × Json)) : IO Bool := do
   let .ok c := F0.V11.readB s.graph s.model | return false
   -- A claim that decides a property is about the steps and the requests as well, also if there are none.
   let s := { s with steps := some (s.steps.getD c.refined.steps), maps := some (s.maps.getD (c.refined,[])) }
@@ -797,6 +798,17 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let words := ((lists.asked.map (·.1)).zip answers) ++ ((owing.map (·.request.at_)).zip heard)
   let word := fun (k : Occurrence) => ((words.find? fun x => decide (x.1 = k)).map (·.2)).getD ""
   let claim := fun (out : BehaviorStatementV11.Outcome) => { s with behaving := some ⟨lists,out⟩ : Subject }
+  -- A fair violation needs only its own states. Recheck the source occurrence,
+  -- every edge including the closing one, and the expanded fairness before proposing it.
+  let witness : Option (Occurrence × Loop V) := do
+    let (i, raw) ← supplied
+    guard (c.model.views.isEmpty && answers[i]? == some "fails")
+    let (k, _) ← lists.asked[i]?
+    let l ← (F0.V11.engineLasso s.graph s.model raw).toOption
+    guard (F0.V11.brokenT c.temporal k l)
+    pure (k, l)
+  if let some (k, l) := witness then
+    if ← certifyLasso (claim (.refuted k l)) k l then return true
   let states := match F0.V11.Hint.engineStates s.graph s.model found with
     | .ok vs => if vs.length > replayable then [] else vs
     | .error _ => []
@@ -924,12 +936,18 @@ def propose : IO Unit := do
     if ← confinedly g model plan filters found then return
   -- Past the cap there is one attempt at a proof by induction, by the same rule and with the same settings for every
   -- model. `readS` and `readC` list every start, which it must not need. Only a behavior on which a property fails
-  -- goes before it, as everywhere. By the one reading of the fairness there is none without a state set.
+  -- goes before it, as everywhere. A supplied lasso can witness this even without a state set.
   -- A job for a proposal of the proposer is one too, whatever the size, and has no word on anything else.
   let proposed := (found.getObjVal? "induction").isOk
   let past := hint.isNull && !rewritten && Report.eligible filters && (proposed || (found.getObjVal? "large").isOk)
   -- Such a job replays nothing. The finite route is another job.
   if proposed && !past then refuse "no rule for a proof by induction"
+  if let some lists := broad then
+    -- Engine states are in the source representation, not a rewritten normal form.
+    let given := if words then (said found).bind (·.lasso) else none
+    if !past || given.isSome then
+      if let .ok steps := F0.V11.readS g model then
+        if ← decidedBroadly (← subject g model plan filters steps) lists found given then return
   if past && (broad.isSome || !words) then return ← induct g model plan filters listing
   -- A model that is past the cap and gets none is told why.
   let untried := "limit: state count, without an attempt by induction: " ++
@@ -942,10 +960,7 @@ def propose : IO Unit := do
     if ← forked g model plan filters found then return
   if words && !fair && broad.isNone && (found.getObjVal? "past").isOk then
     if ← remembered g model plan filters found then return
-  if let some lists := broad then
-    if let .ok steps := F0.V11.readS g model then
-      if ← decidedBroadly (← subject g model plan filters steps) lists found then return
-  else if words || fair then
+  if broad.isNone && (words || fair) then
     if ← decided g model plan filters found then return
   let c ← match F0.V11.readC g model with
     | .ok c => pure c

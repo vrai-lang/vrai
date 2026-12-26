@@ -3,7 +3,7 @@
  "dispatch": {
   "cli/Release.lean": "265341222b5622af562c08dc05c4640ed6c416f9988d462796a70885039b7416",
   "cli/Report.lean": "6337dc051ac420c2448500501a7c1df225d1762b4c23ad50450b79bdec2fc204",
-  "cli/Select.lean": "da9f469543bddf2bc9db94176011ce8e542fa07693cad49eccb32930e358c6c9",
+  "cli/Select.lean": "a2cd38edb44a7b9fa5745fa3c9a4c951692629d2a8229567b37591cfd908bc38",
   "cli/SymReport.lean": "c2093ac6cec526a0291cce45b5c531563037b6ec7862fd89e76280d197f12e16",
   "cli/check.py": "7e5b9c9061203a5776fba7e5628789a6b992d7e1cc2fd276f4eac9db142cc789"
  },

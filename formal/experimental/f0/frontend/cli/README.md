@@ -454,6 +454,11 @@ kind fails, or a fair refinement is decided, the claim is the older one and leav
 Those of branching time go before both, on the same lists, with the older properties that hold in the same claim. If an older one fails
 or the search finds nothing, the job goes on as if there were none.
 
+For a model whose fairness binds variables, the experimental selector can replay a failing lasso before
+searching a closure or trying induction. It requires a source property at the reported position, a matching
+`fails` answer and a fair loop that breaks that property. The direct path excludes rewritten sources and fairness
+clauses that watch a view. See the `broad_lasso` group of `just exercise-some`.
+
 The properties of a model with constraints go the same way, before anything else about the model. For `fails` `Select` takes the lasso of
 the engine, which needs no list of states, or finds a trace or a behavior among the listed states, at most 10,000. For `holds` it
 searches with at most 512 states, and the same limit on arcs. Without a claim about them the job goes on as before.
