@@ -1,8 +1,8 @@
 import V11Stage
-import V11Joint
+import V11Graded
 
 /-! Emit one open check for each kind of local obligation. Every generated
-check is compared with `together` by the kernel. The writer has no role
+check is compared with its general form by the kernel. The writer has no role
 in the statement or its proof. -/
 
 namespace F0.V11.Replay
@@ -78,7 +78,7 @@ private def admission (c : Context) : TermElabM Expr := do
   let ks := mkApp (mkConst ``List [0]) (mkConst ``Constraint)
   return mkLambda `p .default (mkConst ``Program) (mkLambda `ks .default ks (wrap result))
 
-private def stepFor (c : Context) : TermElabM Expr := do
+private def stepFor (c : Context) (idle : Option Expr) : TermElabM Expr := do
   let p := c.base
   let mut parts := [(``Program.transition, forProgram (← raw p.prog p.next))]
   unless p.bounded do
@@ -91,6 +91,14 @@ private def stepFor (c : Context) : TermElabM Expr := do
   let lets ← substitute ``Context.lets [(``Program.admits, ← admission c)]
   let test ← substitute ``admitted [(``Context.lets, lets)]
   let out ← substitute ``outside [(``Context.lets, lets), (``Program.sound, sound)]
+  let subject := mkConst `subject
+  if let some quiet := idle then
+    let inactive := mkLambda `f .default (mkConst ``Fairness) (wrap quiet)
+    let land ← substitute ``Graded.land [(``outside, out), (``admitted, test)]
+    let lands ← substitute ``Graded.lands [(``Graded.land, land)]
+    let check ← substitute ``Graded.step [(``Program.look, look), (``admitted, test),
+      (``Graded.lands, lands), (``LocalProgress.idle, inactive)]
+    return mkApp check subject
   let land ← substitute ``FastC.land [(``outside, out), (``admitted, test)]
   let lands ← substitute ``FastC.lands [(``FastC.land, land)]
   let check ← substitute ``FairTable.step [(``Program.look, look), (``admitted, test), (``FastC.lands, lands)]
@@ -101,10 +109,12 @@ private def clauses (f : Fairness) : TermElabM (List Expr) :=
 
 def twin (step : Test) (row : V → Bool) : Test := fun all s ns => step all s ns && row s
 
-private def prepare (c : ConfinedContext) (cs : List Expr) (row : Expr) : TermElabM Expr := do
+private def prepare (c : ConfinedContext) (cs : List Expr) (row : Expr)
+    (idle : Option Expr := none) : TermElabM Expr := do
   let answered := every (cs.map (mkApp2 (mkConst ``isOk) (mkApp (mkConst ``List [0]) state)))
-  let step ← stepFor c.context
-  return mkApp2 (mkConst ``twin) step (wrap (pair answered row))
+  let step ← stepFor c.context idle
+  let join := if idle.isSome then ``Graded.joint else ``twin
+  return mkApp2 (mkConst join) step (wrap (pair answered row))
 
 elab "replies% " path:str model:str pos:num idx:num file:str : term => do
   let g ← graphFile path.getString
@@ -126,6 +136,6 @@ elab "eventuallyAlways% " path:str model:str pos:num idx:num : term => do
   let cs ← clauses c.fairness
   let idle := every (cs.map (mkApp (mkConst ``silent)))
   let rs := q.values.map fun us => mkApp2 (mkConst ``steady) (test q.table us q.goal) idle
-  prepare c cs (every rs)
+  prepare c cs (every rs) (some idle)
 
 end F0.V11.Replay
