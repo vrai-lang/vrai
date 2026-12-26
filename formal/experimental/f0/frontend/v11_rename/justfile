@@ -18,7 +18,7 @@ collection-controls build out lean dump spock: (build build lean)
     python3 -B controls_collections.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
 
 # Experimental stronger check on the loaded program.
-eager build out lean dump +models: (build build lean) (build build lean "RenameEagerCert" "RenameStatement")
+eager build out lean dump +models: (build build lean) (build build lean "RenameEagerCert" "RenameRequests")
     python3 -B eager.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" {{models}}
 
 eager-symbolic build auto native out lean dump +models: (build build lean) (build build lean "RenameStatement")
@@ -32,3 +32,6 @@ entry-controls build out lean dump spock: (build build lean) (build build lean "
 
 statement-controls build out lean dump spock: (build build lean) (build build lean "RenameEagerCert" "RenameStatement")
     python3 -B controls_statement.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"
+
+request-controls build out lean dump spock: (build build lean) (build build lean "RenameEagerCert" "RenameRequests")
+    python3 -B controls_requests.py "{{build}}" "{{out}}" "{{lean}}" "{{dump}}" "{{spock}}"

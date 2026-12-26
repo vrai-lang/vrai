@@ -5,6 +5,7 @@ from pathlib import Path
 from experimental import HEADER, Tools, partitions, prove
 from symbolic import symbolic
 from entry import startup
+from eager_maps import check_requests
 from statement import statement
 
 
@@ -85,8 +86,12 @@ def main() -> None:
     parser.add_argument("--startup", action="store_true", help="also check bindings, assumptions and init")
     parser.add_argument("--statement", action="store_true",
                         help="experimental source claim, including startup and all other omissions")
+    parser.add_argument("--requests", action="store_true",
+                        help="experimental finite statement with eager refinement checks")
     parser.add_argument("models", nargs="+")
     args = parser.parse_args()
+    if args.requests and args.induction:
+        parser.error("--requests needs a finite closure")
     args.out.mkdir(parents=True)
     extra = (args.induction[0].resolve() / "lib",) if args.induction else ()
     tools = Tools(args.lean.resolve(), args.build.resolve() / "lib", args.dump.resolve(), extra)
@@ -97,10 +102,12 @@ def main() -> None:
             outcome = induction(tools, auto, native, d, spec)
         else:
             outcome = compare(tools, d, spec)
-        if args.startup or args.statement:
+        if args.startup or args.statement or args.requests:
             outcome = startup(tools, d, outcome, bool(args.induction))
-        if args.statement:
+        if args.statement or args.requests:
             outcome = statement(tools, d, outcome, bool(args.induction))
+        if args.requests:
+            outcome = check_requests(tools, d, outcome)
         print(spec, outcome, sep="\t", flush=True)
 
 
