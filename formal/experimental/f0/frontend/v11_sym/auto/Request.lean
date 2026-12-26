@@ -325,22 +325,21 @@ def parts (graph model out : String) (options : List String) : IO Unit := do
 
 /-- The longest sequence and the greatest integer in one. Follow the state type because sets and maps
 also use lists. The skeleton has to fit starts outside the breadth-first sample too. -/
-partial def extent (env : Env) (t : Ty) (v : V) : StateM (Nat × Nat) Unit := do
-  let row := fun (ts : List Ty) (vs : List V) => (ts.zip vs).forM fun (u, w) => extent env u w
+partial def extent (env : Env) (inside : Bool) (t : Ty) (v : V) : StateM (Nat × Nat) Unit := do
+  let row := fun (ts : List Ty) (vs : List V) => (ts.zip vs).forM fun (u, w) => extent env inside u w
   match t, v with
   | .data d, .con i vs =>
     if let .ok rows := signature env d then
       if let some fs := rows[i]? then row (fs.map (·.2)) vs
   | .tuple ts, .con _ vs => row ts vs
-  | .opt u, .con _ vs | .set u, .list vs => vs.forM (extent env u)
+  | .opt u, .con _ vs | .set u, .list vs => vs.forM (extent env inside u)
   | .map _ u, .list ps =>
     for p in ps do
-      if let .con _ [_, w] := p then extent env u w
+      if let .con _ [_, w] := p then extent env inside u w
   | .seq u, .list vs =>
     modify fun (n, z) => (max n vs.length, z)
-    for w in vs do
-      if let .int x := w then modify fun (n, z) => (n, max z x.toNat)
-      else extent env u w
+    vs.forM (extent env true u)
+  | _, .int x => if inside then modify fun (n, z) => (n, max z x.toNat)
   | _, _ => pure ()
 
 /-- States that runs of the source reach. -/
@@ -354,8 +353,8 @@ def sample (graph model out : String) (limit broad walks seed steps : Nat) : IO 
   let (env, t) ← Probe.orThrow (stateType g model)
   let ((), (length, greatest)) := (do
     for v in vs do
-      if holds (c.lets none v) then extent env t v
-    s.states.forM (extent env t)).run (0, 0)
+      if holds (c.lets none v) then extent env false t v
+    s.states.forM (extent env false t)).run (0, 0)
   Probe.save out (s.toJson.mergeObj (.mkObj [("closed", .bool (closed && all)), ("all", .bool all),
     ("starts", .num vs.length), ("length", .num length), ("greatest", .num greatest)]))
 
