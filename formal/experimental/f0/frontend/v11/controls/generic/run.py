@@ -195,6 +195,7 @@ SIZE = "fn size<T>() -> Int { 1 }\n"
 SIZE2 = "fn size2<A, B>() -> Int { 1 }\n"
 ID = "fn id<T>(x: T) -> T { x }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
+WRAP = "fn wrap<T>(x: T, f: fn(T) -> Int) -> Int { [x].map(fn(y: T) -> Int { 3 + f(y) })[0] }"
 LONG = "L" * 16
 # A constant has the name of a type, and the invariants below give it to a local as well.
 P = "struct P { a: Int }\nconst P: Int = 0;\n"
@@ -231,6 +232,12 @@ PROGRAMS = [
     ("map asks for every element", "", "[1, 0].map(fn(x) { 10 / x })[0] == 10", FAULT, None),
     ("a callback that is not asked for does not fault", "fn first<A>(x: A, f: fn(A) -> A) -> A { x }\n",
      "first(1, fn(x) { x / 0 }) == 1", MANY, None),
+    ("a closure calls a captured function of its own type", WRAP,
+     "wrap(1, fn(k: Int) -> Int { k + 1 }) == 5", MANY, None),
+    ("a different captured function changes the result", WRAP,
+     "wrap(1, fn(k: Int) -> Int { k + 2 }) == 5", FALSE, None),
+    ("a binder does not cover a missing case in a later field", "",
+     "match (1, false) { (x, true) => x == 1 }", "unread gap: match is not exhaustive at 165", None),
     ("two callbacks run in the order of the body", "fn two<A>(f: fn(A) -> A, g: fn(A) -> A, x: A) -> A { g(f(x)) }\n",
      "two(fn(x) { x + 1 }, fn(x) { x * 2 }, 3) == 8", MANY, None),
     ("two callbacks are swapped", "fn two<A>(f: fn(A) -> A, g: fn(A) -> A, x: A) -> A { g(f(x)) }\n",
