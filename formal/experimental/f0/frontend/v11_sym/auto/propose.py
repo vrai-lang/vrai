@@ -220,11 +220,7 @@ class Auto(Synth):
                      observations=len(self.language.observations), skipped=self.language.skipped, mute=self.language.mute)
         if found["failed"]:
             raise Violation(self.sample.path(found["failed"][0]))
-        length, greatest = 0, 0
-        for v in self.sample.states:
-            a, b = extent(self.language, self.language.state, v)
-            length, greatest = max(length, a), max(greatest, b)
-        self.numbers = dict(length=length, greatest=greatest)
+        self.numbers = dict(length=found["length"], greatest=found["greatest"])
 
     # Hints
 
@@ -751,37 +747,6 @@ def treatment(strategy: dict[str, Any]) -> dict[str, str]:
     cases = [f"{phase}=" + ("values" if n["values"] else "compared" if n["compared"] else "whole")
              for phase, n in strategy["cases"].items()]
     return dict(numbers=numbers, cases=" ".join(cases) or "-")
-
-
-def extent(w: Written, t: Any, v: Any) -> tuple[int, int]:
-    """The longest sequence in a value of this type, and the greatest integer in one."""
-    length, greatest = 0, 0
-
-    def walk(t: Any, v: Any, within: bool) -> None:
-        nonlocal length, greatest
-        match t[0]:
-            case 2 | 3 | 4:
-                greatest = max(greatest, v) if within else greatest
-            case 10:
-                for (_, u), x in zip(w.decls[t[1]]["args"][v["k"]], v["a"], strict=True):
-                    walk(w.typed(u), x, within)
-            case 11:
-                for x in v["a"]:
-                    walk(w.typed(t[1]), x, within)
-            case 13:
-                for u, x in zip(t[1], v["a"], strict=True):
-                    walk(w.typed(u), x, within)
-            case 14 | 15:
-                if t[0] == 15:
-                    length = max(length, len(v))
-                for x in v:
-                    walk(w.typed(t[1]), x, within or t[0] == 15)
-            case 16:
-                for e in v:
-                    walk(w.typed(t[2]), e["a"][1], within)
-
-    walk(t, v, False)
-    return length, greatest
 
 
 def prover(proposal: Proposal, request: Request) -> type:
