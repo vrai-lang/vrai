@@ -5,6 +5,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "v11_recurrence"))
 from controls import compare
+from run import RESPONSES
 
 CASES = {
     "separate_starts": ("ok", "checked"),
@@ -16,4 +17,4 @@ CASES = {
 }
 
 if __name__ == "__main__":
-    compare(*sys.argv[1:], str(HERE / "controls.spock"), CASES, response=True)
+    compare(*sys.argv[1:], str(HERE / "controls.spock"), CASES, experiment=RESPONSES)
