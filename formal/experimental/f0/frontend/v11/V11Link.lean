@@ -4,11 +4,12 @@ import Integrated
 # The fallback linker
 
 The pinned v1.0 linker decides whenever it can (`link_prior`). When it refuses, `resolve` reads the graph
-again and accepts three things more:
+again and accepts four things more:
 
 - a tuple pattern;
 - a pattern inside a pattern, under a named or a positional constructor;
-- one name for a spec and a model of one file.
+- one name for a spec and a model of one file;
+- a bare `expect = ok`, `deadlock` or `empty_init`, whose word it keeps.
 
 Everything else is refused as before, with the pinned text. Most of this file repeats the pinned
 walk, because that walk calls its own pattern reader at every level. What needs no change is used
@@ -555,6 +556,10 @@ def ctorDecl (s : Scope) (c : CtorDecl) : Check CtorDecl := do
 
 def setting (s : Scope) : ModelEntry → Check ModelEntry
   | .set k v pos => do
+    -- What a test run should find is a word and names no declaration.
+    if k.text == "expect" then
+      if let .mk (.path ⟨[x], _⟩) _ := v then
+        if ["ok", "deadlock", "empty_init"].contains x.text then return .set k v pos
     if ["init","next"].contains k.text then
       let .mk (.path p) loc := v | throw "expected action path"
       return .set k (.mk (.path (← path s p [.fn])) loc) pos

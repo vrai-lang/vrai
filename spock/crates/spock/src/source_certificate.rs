@@ -6,7 +6,7 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use spock_engine::{Ending, ErrorKind, Options, Outcome};
 use spock_ir::{BranchFormula, BranchOp, TypeDefKind, Value, positional};
-use spock_types::{Constants, Disk, Entry, RefinementRequest, SourceRoot};
+use spock_types::{Constants, Disk, Entry, Expect, RefinementRequest, SourceRoot};
 use std::process::{Command, ExitCode, Stdio};
 
 mod run_limits;
@@ -440,6 +440,29 @@ struct Ranked {
 }
 
 /// What a conclusion has beside its disposition. An answer without a conclusion has none of it.
+/// A setting that the claim drops unjudged: the name and position in the source, and why it is no part of the check.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Omission {
+    setting: (String, usize),
+    reason: Reason,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Reason {
+    /// The setting only says what a test run should find.
+    TestExpectation(Expectation),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Expectation {
+    Ok,
+    Deadlock,
+    EmptyInit,
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Attested {
@@ -451,16 +474,19 @@ struct Attested {
     symmetry: Option<Symmetric>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ranking: Option<Ranked>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    omissions: Option<Vec<Omission>>,
 }
 
 impl Attested {
-    const FIELDS: [&str; 4] = ["receipt", "imports", "symmetry", "ranking"];
+    const FIELDS: [&str; 5] = ["receipt", "imports", "symmetry", "ranking", "omissions"];
 
     fn is_empty(&self) -> bool {
         self.receipt.is_none()
             && self.imports.is_none()
             && self.symmetry.is_none()
             && self.ranking.is_none()
+            && self.omissions.is_none()
     }
 }
 
@@ -629,7 +655,7 @@ impl Reply {
 
     /// Every part that this conclusion has. Both patterns are complete, so a new field has to be placed here.
     fn parts(&self) -> Vec<Part> {
-        let Attested { receipt: _, imports, symmetry, ranking } = &self.attested;
+        let Attested { receipt: _, imports, symmetry, ranking, omissions: _ } = &self.attested;
         let mut there = vec![
             (Part::Imports, imports.is_some()),
             (Part::Symmetry, symmetry.is_some()),
@@ -1075,6 +1101,9 @@ fn tagged(value: &Value) -> serde_json::Value {
 struct Model {
     program: spock_ir::Program,
     requests: Vec<RefinementRequest>,
+    /// What the source expects of a test run. It is no part of the program, and a source without `expect` has
+    /// [`Expect::Ok`].
+    expect: Expect,
 }
 
 impl Model {
@@ -1504,7 +1533,7 @@ fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
     if let Some(why) = crate::suite::run::setting_refusal(&loaded.program) {
         anyhow::bail!("engine refused: {why}");
     }
-    let (program, requests) = (loaded.program, loaded.refinement_requests);
+    let (program, requests, expect) = (loaded.program, loaded.refinement_requests, loaded.expect);
     // Each request is found by its indices from here on, so they must fit the lowered model.
     let fits = |(i, r): (usize, &RefinementRequest)| {
         let m = &program.model;
@@ -1518,7 +1547,7 @@ fn load(entry: Entry<'_>, model: &str) -> anyhow::Result<Model> {
         requests.len() == program.model.refinements.len() && requests.iter().enumerate().all(fits),
         "refinement inventory drift"
     );
-    Ok(Model { program, requests })
+    Ok(Model { program, requests, expect })
 }
 
 /// Compiles the model and finds what the engine doesn't support. One state is enough for that,
@@ -1700,6 +1729,8 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         let expected: Vec<&str> =
             read.program.model.assumptions.iter().map(|f| read.name(*f)).collect();
         agreed(&reply.result, &expected, unmet, consent)?;
+        // A claim about assumptions lists every setting that it drops as omitted, and gives no reasons.
+        anyhow::ensure!(reply.attested.omissions.is_none(), "omission drift");
         reply.attests()?;
         return Ok(reply);
     }
@@ -1756,6 +1787,10 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
     anyhow::ensure!(accounted(result, &read.names()), "step property drift");
     anyhow::ensure!(inventoried(result, &read.entries()), "refinement drift");
     complete(result, &reply.attested, &read)?;
+    anyhow::ensure!(
+        explained(result, reply.attested.omissions.as_deref(), &read.expect),
+        "omission drift"
+    );
     if reply.attested.ranking.is_none() {
         judged(result, &read, heard.as_ref(), sent)?;
         recalled(result, &read, heard.as_ref(), sent)?;
@@ -1805,6 +1840,36 @@ fn check(args: &CheckArgs, run: &Run) -> anyhow::Result<Reply> {
         anyhow::bail!("engine disagrees: {why}");
     }
     Ok(reply)
+}
+
+/// Whether a conclusion says why each test expectation that it drops unjudged is no part of the check, and says it of
+/// no other setting. The reason has to be what the engine read in the source.
+fn explained(result: &Disposition, omissions: Option<&[Omission]>, expect: &Expect) -> bool {
+    let Some(claimed) = result.claimed() else { return omissions.is_none() };
+    let read = match expect {
+        Expect::Ok => Some(Expectation::Ok),
+        Expect::Deadlock => Some(Expectation::Deadlock),
+        Expect::EmptyInit => Some(Expectation::EmptyInit),
+        Expect::Assumption(_)
+        | Expect::Invariant(_)
+        | Expect::StepProperty(_)
+        | Expect::Property(_) => None,
+    };
+    let listed =
+        |setting| claimed.scope.is_some_and(|scope| scope.omitted.iter().any(|s| s == setting));
+    match omissions {
+        Some([one]) => {
+            let Reason::TestExpectation(said) = one.reason;
+            one.setting.0 == "expect" && listed(&one.setting) && read == Some(said)
+        }
+        Some(_) => false,
+        // `ok` is also what a source without `expect` has, so then it must not be listed at all.
+        None => match read {
+            Some(Expectation::Ok) => !claimed.omits("expect"),
+            Some(Expectation::Deadlock | Expectation::EmptyInit) => false,
+            None => true,
+        },
+    }
 }
 
 /// Whether a conclusion accounts for the settings that no older check here looks at. Each that the engine reads is
@@ -4407,6 +4472,67 @@ model undefined { const N = 1 / 0; assumptions = [yes]; }
             said[name] = part.clone();
         }
         said
+    }
+
+    #[test]
+    fn a_dropped_expectation_is_the_one_that_the_engine_read() {
+        let scope =
+            |omitted: serde_json::Value| json!({"omitted":omitted,"constraints":[],"pending":[]});
+        let why = |name: &str, position: usize, expected: &str| json!([{"setting":[name, position],"reason":{"test-expectation":expected}}]);
+        let explains =
+            |omitted: serde_json::Value, omissions: serde_json::Value, expect: &Expect| {
+                let mut said = attested("verified-projected", &[("scope", scope(omitted))], "any");
+                if !omissions.is_null() {
+                    said["omissions"] = omissions;
+                }
+                let reply = reply(&said);
+                explained(&reply.result, reply.attested.omissions.as_deref(), expect)
+            };
+        let listed = json!([["expect", 3]]);
+        for (expect, word) in
+            [(Expect::Ok, "ok"), (Expect::Deadlock, "deadlock"), (Expect::EmptyInit, "empty_init")]
+        {
+            assert!(explains(listed.clone(), why("expect", 3, word), &expect), "{word}");
+            // Unexplained, another place, another setting, a place that the scope does not list, twice.
+            assert!(!explains(listed.clone(), serde_json::Value::Null, &expect), "{word}");
+            assert!(!explains(listed.clone(), why("expect", 2, word), &expect), "{word}");
+            assert!(!explains(json!([["view", 3]]), why("view", 3, word), &expect), "{word}");
+            assert!(!explains(json!([["hidden", 1]]), why("expect", 3, word), &expect), "{word}");
+            let twice = json!([why("expect", 3, word)[0], why("expect", 3, word)[0]]);
+            assert!(!explains(listed.clone(), twice, &expect), "{word}");
+        }
+        assert!(!explains(listed.clone(), why("expect", 3, "ok"), &Expect::Deadlock));
+        let property = Expect::Invariant(None);
+        assert!(explains(listed.clone(), serde_json::Value::Null, &property));
+        assert!(!explains(listed.clone(), why("expect", 3, "ok"), &property));
+        // A source without `expect` has nothing to explain.
+        assert!(explains(json!([["hidden", 1]]), serde_json::Value::Null, &Expect::Ok));
+    }
+
+    #[test]
+    fn the_engine_reading_keeps_what_the_source_expects_of_a_test_run() {
+        let model = program("lost_update", "one_proc");
+        assert_eq!(model.expect, Expect::Ok);
+        let source = "struct State { n: 0..=1 }
+            impl State {
+                action init() -> State { State { n: 0 } }
+                action step(self) -> State { require self.n < 1; State { n: self.n + 1 } }
+            }
+            model plain { init = State::init; next = State::step; }
+            model halts { init = State::init; next = State::step; expect = deadlock; }";
+        let file = tempfile::Builder::new().suffix(".spock").tempfile().unwrap();
+        std::fs::write(file.path(), source).unwrap();
+        let path = file.path().to_str().unwrap();
+        let root = SourceRoot::infer_on_disk(path).unwrap();
+        let read = |name| load(Entry { path, source, root: &root, files: &Disk }, name).unwrap();
+        let (plain, halts) = (read("plain"), read("halts"));
+        assert_eq!((&plain.expect, &halts.expect), (&Expect::Ok, &Expect::Deadlock));
+        // The expectation is no part of the program that the engine checks.
+        let found = |model: &Model| match search(model, LIMIT as usize) {
+            Answer::Unsafe(trace) => trace,
+            _ => panic!("expected a deadlock"),
+        };
+        assert_eq!(found(&plain), found(&halts));
     }
 
     #[test]
