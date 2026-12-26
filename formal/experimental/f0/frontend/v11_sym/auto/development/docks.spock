@@ -1,0 +1,58 @@
+// Two docks unload a queue from opposite ends. The front takes light crates, the
+// back takes heavy crates. The inspector may stop on an overload at the front.
+struct Yard {
+    loads: Seq<Int>,
+    limit: Int,
+    front: Int,
+    back: Int,
+    alarm: Int,
+    closed: Bool,
+}
+
+impl Yard {
+    action init() -> Yard {
+        any loads in {[2, 1, 3], [1, 2, 3, 4], [3, 2]}, limit in {0, 2, 3, 7} {
+            Yard { loads, limit, front: 0, back: loads.len() - 1, alarm: -1, closed: false }
+        }
+    }
+
+    action unload(self) -> Yard {
+        require !self.closed && self.front <= self.back;
+        if self.loads[self.front] < self.limit {
+            Self { ..self, front: self.front + 1 }
+        } else {
+            Self { ..self, closed: true, alarm: self.front }
+        }
+    }
+
+    action crane(self) -> Yard {
+        require !self.closed && self.front <= self.back && self.loads[self.back] >= self.limit;
+        Self { ..self, back: self.back - 1 }
+    }
+
+    action close(self) -> Yard {
+        require self.front > self.back;
+        Self { ..self, closed: true }
+    }
+
+    action next(self) -> Yard {
+        any { self.unload(), self.crane(), self.close() }
+    }
+
+    fn checked(self) -> Bool {
+        self.closed ==> if self.alarm >= 0 {
+            self.loads[self.alarm] >= self.limit
+        } else {
+            all i in 0..self.loads.len() {
+                (self.loads[i] < self.limit) == (i < self.front)
+            }
+        }
+    }
+}
+
+model shifts {
+    init = Yard::init;
+    next = Yard::next;
+    invariants = [Yard::checked];
+    deadlock = false;
+}
