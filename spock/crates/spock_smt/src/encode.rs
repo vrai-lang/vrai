@@ -420,6 +420,7 @@ struct Encoder<'p> {
     p: &'p Program,
     standard_smt: bool,
     preamble: Source,
+    byte_len_defined: bool,
     const_ints: FxHashMap<ConstId, i64>,
     canonical_tys: Vec<Ty>,
     opt_tys: FxHashSet<Ty>,
@@ -535,6 +536,7 @@ impl<'p> Encoder<'p> {
             p,
             standard_smt,
             preamble: Source::default(),
+            byte_len_defined: false,
             const_ints: FxHashMap::default(),
             canonical_tys,
             opt_tys: FxHashSet::default(),
@@ -5213,6 +5215,10 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
         }
     }
 
+    fn utf8_width(code: &str) -> String {
+        format!("(ite (<= {code} 127) 1 (ite (<= {code} 2047) 2 (ite (<= {code} 65535) 3 4)))")
+    }
+
     fn encode_text_op(
         &mut self,
         op: spock_ir::TextOp,
@@ -5233,7 +5239,7 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
             }
             T::CharLenUtf8 => {
                 let c = self.expr(&args[0])?;
-                Ok(format!("(ite (<= {c} 127) 1 (ite (<= {c} 2047) 2 (ite (<= {c} 65535) 3 4)))"))
+                Ok(Self::utf8_width(&c))
             }
             T::CharIsAscii => {
                 let c = self.expr(&args[0])?;
@@ -5313,7 +5319,23 @@ impl<'a, 'p> ExprCtx<'a, 'p> {
                     })
                 }
             }
-            T::StrByteLen | T::StrChars | T::StrBytes | T::StrFromChars => Err(EncodeError::new(
+            T::StrByteLen => {
+                let s = self.expr(&args[0])?;
+                if !self.enc.byte_len_defined {
+                    // SMT strings count code points. Remove exactly one at each recursive call,
+                    // so this definition determines a unique length for every finite string.
+                    let width = Self::utf8_width("(str.to_code (str.at s 0))");
+                    writeln!(
+                        self.enc.preamble,
+                        "(define-fun-rec spock_byte_len ((s String)) Int \
+                         (ite (= (str.len s) 0) 0 \
+                         (+ {width} (spock_byte_len (str.substr s 1 (- (str.len s) 1))))))"
+                    );
+                    self.enc.byte_len_defined = true;
+                }
+                Ok(format!("(spock_byte_len {s})"))
+            }
+            T::StrChars | T::StrBytes | T::StrFromChars => Err(EncodeError::new(
                 "SMT does not support UTF-8 byte/char-sequence conversions yet",
                 Some(span),
             )),
