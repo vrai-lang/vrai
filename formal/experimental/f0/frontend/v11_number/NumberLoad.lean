@@ -156,12 +156,7 @@ theorem constants_known {x n} (low : 0 ≤ n) (high : n ≤ highest true 64) : �
 /-- `environment` without its constants, and with the value of `x` known. -/
 def environmentK (x : String) (n : Int) (items : List Item) (es : List ModelEntry) : Load (List Given × Env) := do
   let gs ← Load.of (givens items es)
-  let env : Env := {
-    decls := ← Load.of (declsOf items es)
-    aliases := aliasesOf items
-    waiting := gs.map (·.name)
-    funcs := callablesOf false items
-    acts := callablesOf true items }
+  let env := initialEnv items gs (← Load.of (declsOf items es))
   if !unambiguous env then .gap (.frame "ambiguous declaration") else
   let env ← Load.of (unreserved env (gs.map (·.name)))
   let env := match disorderedDecls env with | [] => env | is => { env with disordered := is }

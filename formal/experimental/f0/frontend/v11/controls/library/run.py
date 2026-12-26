@@ -164,6 +164,25 @@ TWICE = "fn twice(f: fn(Int) -> Int, x: Int) -> Int { f(f(x)) }\n"
 MAP = "fn map_seq<A, B>(xs: Seq<A>, f: fn(A) -> B) -> Seq<B> { xs.map(f) }\n"
 # Name, functions, invariant, result and the engine's if it is not the same.
 CASES: list[tuple[str, str, str, str, str | None]] = [
+    ("free actions preserve arguments", "action bump(s: S, n: Int) -> S { S { n: s.n + n } }\n", """
+        steps_to(bump(self, 2), S { n: self.n + 2 })""", SAFE, None),
+    ("free action respects a guard", "action allowed(s: S) -> S { require s.n < 4; s }\n", """
+        enabled(allowed(self))""", FALSE, None),
+    ("free action keeps all choices", "action fresh() -> S { any i in {2, 3} { S { n: i } } }\n", """
+        steps_to(fresh(), S { n: 2 }) && steps_to(fresh(), S { n: 3 })""", SAFE, None),
+    ("option propagates missing payload", """
+fn first(n: Int) -> Option<Int> { if n == 2 { None } else { Some(n) } }
+fn twice(n: Int) -> Option<Int> { let x = first(n)?; Some(8 / (x - 2)) }
+""", "twice(self.n).is_none() == (self.n == 2)", SAFE, None),
+    ("option propagates a second missing payload", """
+fn keep(n: Int) -> Option<Int> { if n == 3 { None } else { Some(n) } }
+fn twice(n: Int) -> Option<Int> { let x = keep(n)?; let y = keep(x + 1)?; Some(y) }
+""", "twice(self.n).is_some()", FALSE, None),
+    ("option still faults before returning", """
+fn quotient(n: Int) -> Option<Int> { Some(8 / n) }
+fn next_value(n: Int) -> Option<Int> { let x = quotient(n - 2)?; Some(x + 1) }
+""", "next_value(self.n).is_some()", FAULT, None),
+    ("qualified Some matches shorthand", "", "Option::Some(self.n) == Some(self.n)", SAFE, None),
     ("bits and or xor keep the high bit", "", """
         (192u8 & 129u8) == 128u8 && (128u8 | 1) == 129u8 && (7 ^ 255u8) == 248u8""", SAFE, None),
     ("bits signed operands use two's complement", "", """

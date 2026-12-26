@@ -258,11 +258,9 @@ def rising : List V → Bool
 /-- Drop duplicates. A list already in order has none, which saves the quadratic pass. -/
 def compact (vs : List V) : List V := if rising vs then vs else dedup vs
 
-/-- The types, functions and evaluated constants a model's expressions are read against. -/
-def environment (items : List Item) (es : List ModelEntry) : Load (List Given × Env) := do
-  let gs ← Load.of (givens items es)
-  let env : Env := {
-    decls := ← Load.of (declsOf items es)
+/-- Every reader starts with the same callable signatures and derived fields. -/
+def initialEnv (items : List Item) (gs : List Given) (ds : List (String × Decl)) : Env :=
+  { decls := ds
     aliases := aliasesOf items
     waiting := gs.map (·.name)
     funcs := callablesOf false items
@@ -270,6 +268,11 @@ def environment (items : List Item) (es : List ModelEntry) : Load (List Given ×
       | .struct s => s.derived.map fun f => (s.name.text, f.name.text)
       | _ => []
     acts := callablesOf true items }
+
+/-- The types, functions and evaluated constants a model's expressions are read against. -/
+def environment (items : List Item) (es : List ModelEntry) : Load (List Given × Env) := do
+  let gs ← Load.of (givens items es)
+  let env := initialEnv items gs (← Load.of (declsOf items es))
   if !unambiguous env then .gap (.frame "ambiguous declaration") else
   let env ← Load.of (unreserved env (gs.map (·.name)))
   -- Matching on the list evaluates it once, before the types that ask for it.

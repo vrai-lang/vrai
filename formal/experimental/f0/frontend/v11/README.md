@@ -248,8 +248,8 @@ of `StepStatementV11` does name an empty `step_properties`, with its position.
 - `require let`, grouped alternatives, guards, and patterns on named and
   positional payloads.
 - Methods chosen by the receiver's type, on model types and collections.
-- `one_of`, `enabled`, `maps`, and actions that return through a `let`.
-- `Result`, with `let p = e?;` as a statement at the top of a function body.
+- `one_of`, `enabled`, `maps`, free actions and actions that return through a `let`.
+- `Option` and `Result`, with `let p = e?;` as a statement at the top of a function body.
   `?` anywhere else is refused.
 - The methods of `Option` (`is_some`, `is_none`, `unwrap_or`, `map`, `and_then`,
   `filter`) and `Result` (`is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`,

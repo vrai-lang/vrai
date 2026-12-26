@@ -602,6 +602,13 @@ The reader evaluates a map once and visits its entries in key order.
 and `all` take the key first and the corresponding value second. As in
 Spock, `any` and `all` stop at the first decisive entry.
 
+The experimental f0 reader resolves a free action in the same scope
+as a free function. A call in an action, `enabled` or `steps_to` keeps
+all choices and guards. A faulting branch under `enabled` still gives
+no verdict. In a function returning `Option`, a top-level `let p = e?;`
+runs the remaining statements only for `Some` and returns `None` otherwise.
+The qualified constructor `Option::Some(x)` can infer its type from `x`.
+
 The experimental f0 reader takes the element type of an unsuffixed
 integer set literal from a fixed-width membership probe. Casts between
 fixed widths must preserve the numeric value or fault. Bitwise operations
