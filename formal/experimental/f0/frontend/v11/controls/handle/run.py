@@ -4,7 +4,7 @@
 
 BUILD is a build of this lane (`just build`), and OUT must not exist yet. The run
 
-- searches the models of post.spock and the targets of the corpus, and compares the result with MODELS. With
+- searches the local models and the targets of the corpus, and compares the result with MODELS. With
   SPOCK it compares the Rust engine as well. That is observed evidence and never a verdict;
 - reads every case of spock_types/tests/{typed_cases,effect_cases}. What Rust refuses must be refused here, and
   what it accepts must have the same result here or be in STRICTER;
@@ -40,6 +40,7 @@ Row = tuple[str, str, str]
 # What the search says of each model: the number of states and what the claim leaves out, or the failure.
 SEVERAL = "refused effects in several files"
 MODELS: dict[tuple[str, str], str] = {
+    ("client", "m"): "safe 2 -",
     ("post", "slot"): "safe 32 -", ("post", "bag"): "safe 28 -", ("post", "slot_loses"): 'violation 3 ["false",2]',
     ("post", "stops"): 'violation 4 ["deadlock"]', ("post", "bounded"): "safe 7 -",
     ("post", "fair"): "safe 32 fairness@2",
@@ -51,23 +52,18 @@ MODELS: dict[tuple[str, str], str] = {
 
 # Cases that Rust accepts and this lane refuses, with the reason.
 STRICTER = {
-    "ok_t_action_pair": "step: a value reads a handler, a state or an action",
     "ok_t_const_set_iface": "C names a handler, an effect or the state",
     "ok_t_fn_param_iface": "g names a handler, an effect or the state",
-    "ok_t_fn_ret_carrier": "me reads a handler, a state or an action",
     "ok_t_other_action_returns_carrier": "Other names a handler, an effect or the state",
     "ok_t_variant_payload_carrier": "Box names a handler, an effect or the state",
-    "ok_alias_bind": "step: a value reads a handler, a state or an action",
-    "ok_bind_then_op": "step: a value reads a handler, a state or an action",
     "ok_full_literal_noop": "step: a step changes self, and init does not",
     "ok_full_literal": "step: a step changes self, and init does not",
     "ok_s_alias": "an effect is not bound",
     "ok_two_ifaces": "a handler bound twice",
-    "ok_two_ret": "step: a value reads a handler, a state or an action",
     "s_ok": "an effect is not bound",
 }
-# The counter of this case has no bound, so neither search ends.
-ENDLESS = "ok_block"
+# These fixtures increment an unbounded counter. Expect the search cutoff.
+ENDLESS = {"ok_block", "ok_bind_then_op"}
 # This case is no source: the parser stops at it.
 NO_SOURCE = "s_swap"
 
@@ -121,9 +117,46 @@ struct State {"""),
 ]
 
 
+CLIENT_TRAIT = ("effect Net", "trait Net")
+CLIENT_RETURN = """let (h, r) = self.net.send(1);
+        let n = h.count();
+        (State { ..self, net: h }, n)"""
+CLIENT_OTHER = ("impl State {", """impl State {
+    action other(self) -> State { let (h, r) = self.net.send(1); State { ..self, net: h } }""")
+HELPER_REFUSED = "refused step: a value reads a handler, a state or an action"
+PAIR_REFUSED = "refused pair: an action result reads a handler, a state or an action"
+
 # Name, source, model, text to replace and its replacement. Then the result of the search, and the engine's if it
 # is not the same.
 SOURCES = [
+    *((f"pair borrows the returned {kind} instance", "client", "m", [
+        ("effect Net", f"{kind} Net"),
+        (CLIENT_RETURN, "let (h, r) = self.net.send(1); (State { ..self, net: h }, h.count())")],
+       PAIR_REFUSED, None) for kind in ("effect", "trait")),
+    ("pair borrows the returned state", "client", "m", [
+        CLIENT_TRAIT, CLIENT_OTHER, (CLIENT_RETURN, "let s2 = self.other(); (s2, s2.net.count())")],
+     PAIR_REFUSED, None),
+    ("pair projects data from the returned state", "client", "m", [
+        CLIENT_TRAIT, CLIENT_OTHER, (CLIENT_RETURN, "let s2 = self.other(); (s2, s2.n)")],
+     "safe 2", None),
+    ("helper reaches a taken slot through another helper", "client", "m", [
+        CLIENT_TRAIT,
+        ("impl State {", """impl State {
+    fn peek(self) -> Int { self.net.count() }
+    fn indirect(self) -> Int { self.peek() }"""),
+        ("let n = h.count();", "let n = self.indirect();")],
+     "refused pair: a value reads a handler, a state or an action", None),
+    *((f"helper on moved self reads {what} ({kind})", "client", "m", [
+        ("effect Net", f"{kind} Net"), CLIENT_OTHER,
+        ("action pair(self)", f"fn peek(self) -> Int {{ {body} }}\n    action pair(self)"),
+        ("let (s2, k) = self.pair();", "let s2 = self.other(); let k = self.peek();")],
+       want, other) for kind, what, body, want, other in [
+           ("trait", "a handler", "self.net.count()", HELPER_REFUSED, None),
+           ("trait", "data", "self.n", HELPER_REFUSED, None),
+           ("effect", "data", "self.n", "safe 2", None),
+           # The reader also forbids indirect effect reads on a stale receiver.
+           ("effect", "a handler", "self.net.count()", HELPER_REFUSED, "safe 3"),
+       ]),
     ("borrowed action on a wrapper", "post", "slot", [
         *WRAPPED_CLOCK, (NOW, f"let k = self.clock.peek(); {NOW}")], "safe 32", None),
     ("borrowed action and the pair returned by a wrapper disagree", "post", "slot", [
@@ -401,6 +434,15 @@ SOURCES = [
          "struct Clock { x: Int }\n"
          "effect Clock {")],
      "refused a type declared twice", "safe 32"),
+    ("return the latest state through two names", "post", "slot", [
+        ("self.take(), self.stamp()", "self.take(), { let a = self.stamp(); let b = a; b }")],
+     "safe 32", None),
+    ("a moved state cannot be returned", "post", "slot", [
+        ("self.take(), self.stamp()", "self.take(), { let a = self.stamp(); let b = a; a }")],
+     "refused next: a step gives a state", None),
+    ("a moved state cannot supply an update base", "post", "slot", [
+        ("self.take(), self.stamp()", "self.take(), { let a = self.stamp(); State { ..self, sent: a.sent } }")],
+     "refused next: a step changes self, and init does not", None),
     # after an operation
     ("a guard follows an operation", "post", "slot", [
         ("let d = c.tick();\n"
@@ -744,11 +786,15 @@ def lean(d: Path, name: str, text: str) -> tuple[int, str]:
     return r.returncode, r.stdout + r.stderr
 
 
+def source_dir(name: str) -> Path:
+    return Path("controls/handle") if (HERE / f"{name}.spock").is_file() else Path("spock/examples/effects")
+
+
 def export(d: Path, name: str, out: str, edits: list[tuple[str, str]] = []) -> bool:
     """The graph of a source, with some places changed. False if the parser has no graph for it."""
-    place = Path("controls/handle" if name == "post" else "spock/examples/effects")
+    place = source_dir(name)
     (d / "src" / place).mkdir(parents=True, exist_ok=True)
-    for path in (HERE if name == "post" else EFFECTS).glob("*.spock"):
+    for path in (HERE if place == Path("controls/handle") else EFFECTS).glob("*.spock"):
         shutil.copy(path, d / "src" / place)
     path = d / "src" / place / f"{name}.spock"
     text = path.read_text()
@@ -816,7 +862,7 @@ def models() -> list[Row]:
         seen = search(d, f"{name}.json", model, f"{name}_{model}.cert.json")
         rows = [row(f"{name}::{model}", seen == want, seen)]
         if SPOCK:
-            place = "controls/handle" if name == "post" else "spock/examples/effects"
+            place = source_dir(name)
             says = engine(d / "src" / place, f"{name}.spock", model)
             # The engine reads programs of several files, so it checks the ring.
             good = says.startswith("safe ") if name == "token_ring" else says == words(want)
@@ -850,7 +896,7 @@ def cases() -> list[Row]:
             return row(title, words(seen) == "refused", seen)
         if name in STRICTER:
             return row(title, seen == f"refused {STRICTER[name]}", f"stricter: {seen}")
-        if name == ENDLESS:
+        if name in ENDLESS:
             return row(title, seen.startswith("large"), seen)
         says = engine(d, f"{name}.spock", "m") if SPOCK else words(seen)
         return row(title, words(seen) == says and words(seen) != "refused", f"{seen}, engine {says}")
@@ -983,7 +1029,7 @@ def changed(spec: tuple[str, str, str, list[tuple[str, str]], str, str | None]) 
     short = " ".join([kind, *rest[1:]]) if kind == "violation" else f"safe {rest[0]}" if kind == "safe" else seen
     rows = [row(name, short == want, seen)]
     if SPOCK:
-        place = d / "src" / ("controls/handle" if file == "post" else "spock/examples/effects")
+        place = d / "src" / source_dir(file)
         says = engine(place, f"{file}.spock", model)
         rows.append(row(f"engine: {name}", says == (other or words(seen)), says))
     if short != want:
