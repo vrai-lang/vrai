@@ -244,3 +244,45 @@ model empty {
     ..climbs;
     step_properties = [];
 }
+
+impl State {
+    action stay_or_move(self, x: Int) -> State {
+        any { self, State { x: x } }
+    }
+
+    action blocked(self) -> State {
+        require false;
+        self
+    }
+
+    action risky(self) -> State {
+        any { self, State { x: 1 / self.x } }
+    }
+
+    fn reaches(self, next: State) -> Bool {
+        steps_to(self.fan(), next)
+            && steps_to(self.stay_or_move(next.x), self)
+            && !steps_to(self.blocked(), self)
+            && all n in 1..=3 {
+                steps_to(self.stay_or_move(n), State { x: n })
+                    && !steps_to(self.stay_or_move(n), State { x: n + 5 })
+            }
+    }
+
+    fn misses(self, next: State) -> Bool {
+        steps_to(self.stay_or_move(next.x + 1), next)
+    }
+
+    fn disabled_target(self, next: State) -> Bool {
+        !steps_to(self.blocked(), State { x: next.x / self.x })
+    }
+
+    fn late_fault(self, next: State) -> Bool {
+        steps_to(self.risky(), self)
+    }
+}
+
+model reaches { ..climbs; step_properties = [State::reaches]; }
+model misses { ..climbs; step_properties = [State::misses]; }
+model disabled_target { ..climbs; step_properties = [State::disabled_target]; }
+model late_fault { ..climbs; step_properties = [State::late_fault]; }

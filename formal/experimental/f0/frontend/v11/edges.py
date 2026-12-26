@@ -25,6 +25,8 @@ FILES = ["integers", "widths", "reading", "steps", "probes", "names", "order", "
 # search reads no step property, so V11StepControls.lean has the v1.1 side. The engine's trace of a
 # fault stops at the source of the step.
 STEPS = {
+    "reaches": ("ok", None, []), "misses": ("step_property", "misses", [0, 1]),
+    "disabled_target": ("error", None, [0]), "late_fault": ("ok", None, []),
     "climbs": ("ok", None, []), "still": ("ok", None, []), "outside_holds": ("ok", None, []),
     "free": ("ok", None, []), "empty": ("ok", None, []),
     "outside": ("step_property", "never_four", [0, 1, 4]),

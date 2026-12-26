@@ -689,6 +689,13 @@ well-founded by the table order (above). First-success depends on branch order, 
 preserves the engine's: `any` arms as written, `oneOf` and quantifiers in value order, `match`
 arms as written, and `bind` successors in the callee's order. The `enabled` lemmas rely on it.
 
+The experimental f0 v1.1 reader saves the target once, even for a disabled action, then
+uses its existing `enabled` on the action filtered by equality with that target. An unchanged
+successor counts. f0 checks every branch and withholds a verdict if any branch faults.
+Without symmetry Spock can stop on a match before that fault. The `late_fault` case in
+[the step controls](../formal/experimental/f0/frontend/v11/controls/step_props.spock)
+exercises that difference.
+
 ### Model entries and refinement
 
 `init`, `next`, `invariants`, `assumptions`, `deadlock` map to F0018's `Model`. `constraints`,
