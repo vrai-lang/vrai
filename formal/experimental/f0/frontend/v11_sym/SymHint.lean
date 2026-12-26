@@ -431,6 +431,18 @@ partial def pieces (q : Prog) (c : Cube) (shape : Sv) (wrap : Core → Core) (en
     | .ok ss, some b, some args =>
       go (wrap ∘ fun e => args.foldr .let_ e) (sFrame ss env) b
     | _, _, _ => [wrap e]
+  -- A range can contribute linear facts even when it cannot be enumerated.
+  -- Compare against an exclusive upper endpoint directly, without subtracting one.
+  | .op .mem [x, .op (.range inclusive) [lo, hi]] =>
+    [wrap (.op (.rel .le) [lo, x]), wrap (.op (.rel (if inclusive then .le else .lt)) [x, hi])]
+
+  -- Constant ranges arrive as lists. Keep finite cells as membership tests,
+  -- and require every integer in the interval, including the interior ones.
+  | .op .mem [x, .lit (.list (.int lo :: vs))] => Id.run do
+    let .ok s := ev x | return [wrap e]
+    let some a := s.form c | return [wrap e]
+    unless c.wide a && vs.zipIdx.all (fun (v, i) => v.same (.int (lo + i + 1))) do return [wrap e]
+    return go wrap env (.op .mem [x, .op (.range true) [.lit (.int lo), .lit (.int (lo + vs.length))]])
   | .op .not [.exists_ d b] => go wrap env (.all d (.op .not [b]))
   | .op .not [.op .not [a]] => go wrap env a
   | .op .not [.ite a (.lit (.bool true)) b] =>
