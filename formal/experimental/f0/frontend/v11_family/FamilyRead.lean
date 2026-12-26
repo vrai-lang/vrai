@@ -135,6 +135,8 @@ def ofOption {α} (what : String) : Option α → MetaM α
   | some a => pure a
   | none => throwError "{what}: none"
 
+private def unresolved := "modules: unresolved name "
+
 /-- What the reader makes of a graph, up to the run of `init`. -/
 structure Parts where
   plan : Loading.Plan
@@ -151,10 +153,12 @@ structure Parts where
 
 /-- With `named`, that list stands for the declared invariants. -/
 def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none)
-    (onMissing : String → MetaM Unit := fun _ => pure ()) : MetaM Parts := do
+    (onMissing : Refusal → MetaM Unit := fun _ => pure ()) : MetaM Parts := do
   let (plan, filters) ← match prepare g m with
     | .ok r => pure r
-    | .error e => throwError "admission: {e}"
+    | .error e =>
+      onMissing (.admission e)
+      throwError "admission: {e}"
   let (_, all) ← ofM "items" (ofRes (SourceSem.entryItems plan.view.graph))
   let items := all.filter (!isTest ·)
   let model ← ofM "model" (ofRes (SourceSem.selectModel m items))
@@ -162,7 +166,7 @@ def partsOf (g : Graph) (m : String) (named : Option Surface.Expr := none)
     | some e => (entriesOf model).filter (fun | .set k _ _ => k.text != "invariants" | _ => true) ++ [.set ⟨"invariants", default⟩ e default]
     | none => entriesOf model
   let loaded := environment items es
-  if let .gap (.name x) := loaded then onMissing x
+  if let .gap (.name x) := loaded then onMissing (.gap (.name x))
   let (_, env) ← ofLoad "environment" loaded
   let rows ← ofM "constructors" (rows env)
   let defs ← ofM "constructors" (defsOf env)
@@ -194,13 +198,14 @@ def inductiveOf (g : Graph) (m : String) : MetaM (Option Surface.Expr) := do
 
 /-- Check a single renaming at the original size with the reader in the claim.
 The larger list used to find the program is not evidence of a name dependency. -/
-private def losesName (g : Graph) (m T x y : String) : Bool :=
+private def losesName (g : Graph) (m T x y : String) (atLink : Bool) : Bool :=
   match domains g m T with
   | [old] =>
     let ls := old.map fun a => if a.text == x then { a with text := y } else a
     old.any (·.text == x) && x != y && fresh g T ls &&
       match readC (withAtoms g m T ls) m with
-      | .error (.gap (.name z)) => z == x
+      | .error (.admission e) => atLink && e == unresolved ++ x
+      | .error (.gap (.name z)) => !atLink && z == x
       | _ => false
   | _ => false
 
@@ -213,11 +218,20 @@ def markedParts (g : Graph) (m T : String) (named : Option Surface.Expr := none)
   let excluded := taken g T ++ builtinNames ++ old.map (·.text)
   let names := (List.range (n + excluded.length)).map (fun i => (⟨s!"atom{i}", default⟩ : Surface.Ident))
     |>.filter (fun x => !excluded.contains x.text) |>.take n
-  let explain (x : String) : MetaM Unit := do
+  let explain (failure : Refusal) : MetaM Unit := do
+    -- The marker error only proposes a name. Check the exact failure again
+    -- after changing that one atom at the original size.
+    let candidate := match failure with
+      | .admission e => if e.startsWith unresolved then some ((e.drop unresolved.length).toString, true) else none
+      | .gap (.name x) => some (x, false)
+      | _ => none
+    let some (x, atLink) := candidate | return
     let some y := names.head? | return
-    let test ← mkAppM ``losesName #[toExpr g, toExpr m, toExpr T, toExpr x, toExpr y.text]
+    let test ← mkAppM ``losesName #[toExpr g, toExpr m, toExpr T, toExpr x, toExpr y.text, toExpr atLink]
     if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
-      throwError "environment: renaming {T} atom {x} to {y.text} at size {old.length} leaves a fixed binding with unknown name {x}"
+      let change := s!"renaming {T} atom {x} to {y.text} at size {old.length}"
+      if atLink then throwError "admission: {change} fails with {unresolved}{x}"
+      throwError "environment: {change} leaves a fixed binding with unknown name {x}"
   pure (n, ← partsOf (withAtoms g m T names) m named explain)
 
 /-- The value that `e` returns, by evaluation with the names of the atoms as a variable. -/

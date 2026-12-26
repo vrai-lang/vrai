@@ -549,7 +549,10 @@ example : (readC (withAtoms dependent "three" "RM" [⟨"free", default⟩]) "thr
     for name in ("linked", "shared"):
         family.proved(name.capitalize(), family.safe(name, "three", "RM") + stated(name, "three", "RM"),
                       [f"{name}.every", f"{name}.source"])
-    family.refused("Dependent", family.read("dependent", "three", "RM"), "modules: unresolved name r1")
+    family.refused("Dependent", family.read("dependent", "three", "RM"), "renaming RM atom r1 to ")
+    # An unresolved name in the original graph is not caused by varying the domain.
+    family.changed("unbound", (family.out / "dependent.spock").read_text(), "const LEADER = r1;", "const LEADER = typo;")
+    family.refused("Unbound", family.read("unbound", "three", "RM"), "admission: modules: unresolved name typo")
 
 
 def main() -> None:
