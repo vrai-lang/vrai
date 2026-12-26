@@ -401,6 +401,10 @@ CHECKS = [
     # Linear facts and overflow.
     ("facts without a solution", "Cube.refutes ⟨[.int], [⟨1, [(1, 0)]⟩, ⟨0, [(-1, 0)]⟩]⟩ [1, 1]", True),
     ("the same with zero weights", "Cube.refutes ⟨[.int], [⟨1, [(1, 0)]⟩, ⟨0, [(-1, 0)]⟩]⟩ [0, 0]", False),
+    ("twice the first fact cancels the last",
+     "Cube.refutes ⟨[.int, .int], [⟨0, [(1, 0), (-1, 1)]⟩, ⟨-1, []⟩, ⟨1, [(-2, 0), (2, 1)]⟩]⟩ [2, 0, 1]", True),
+    ("including the middle fact loses the contradiction",
+     "Cube.refutes ⟨[.int, .int], [⟨0, [(1, 0), (-1, 1)]⟩, ⟨-1, []⟩, ⟨1, [(-2, 0), (2, 1)]⟩]⟩ [2, 1, 1]", False),
     ("the same without one of the facts", "Cube.refutes ⟨[.int], [⟨1, [(1, 0)]⟩]⟩ [1]", False),
     ("facts with a solution", "Cube.refutes tied [1, 1, 1]", False),
     ("(highest + 1) - 1 faults", fault("(sub (add (.var 0) (int 1)) (int 1))", TOP), True),
