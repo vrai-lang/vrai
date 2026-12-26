@@ -852,14 +852,21 @@ def confinedly (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (fi
   let some ms ← sample s states.toArray | return false
   let ways := F0.V11.Search.waysQ c states
   let mut kept : List (Occurrence × Json) := []
+  let mut gaps : List String := []
   for j in c.judged do
     unless ["holds","fails"].contains (word j.at_) do continue
+    let at_ := F0.V11.occurrenceKey j.at_
     match F0.V11.Search.judgeQ c trails states ways j with
-    | .holds p => if (p.dead.map (·.arcs.length)).sum ≤ arcs then kept := kept ++ [(j.at_,p.toJson)]
+    | .holds p =>
+      let size := (p.dead.map (·.arcs.length)).sum
+      if size ≤ arcs then kept := kept ++ [(j.at_,p.toJson)]
+      else gaps := s!"{at_}: constrained temporal certificate has {size} arcs, limit {arcs}" :: gaps
     | .broken tr => return ← certifyWithin (claim (.broken j.at_ tr))
     | .refuted l => return ← certifyWithin (claim (.refuted j.at_ l))
-    | _ => pure ()
+    | .unclosed => gaps := s!"{at_}: no fair continuation found from every admitted state" :: gaps
+    | .undefined => gaps := s!"{at_}: no defined constrained proof or replayable violation" :: gaps
   if kept.isEmpty then
+    unless gaps.isEmpty do return ← skipped (String.intercalate ", " gaps.reverse) c.standings
     return ← skipped "no constrained temporal certificate selected" c.standings
   write "confined.json" (forPlaces s "properties" (kept.map fun (k, x) => (k,[("kept",x)])))
   let s := claim (.holds (kept.map (·.1)))
@@ -881,6 +888,20 @@ def subject (g : Surface.Graph) (model : String) (plan : F0.Loading.Plan) (filte
       unless n.commits model steps.context do refuse "unsupported source: a step that can take an operation back"
     return { s with maps := some (maps,xs.map (·.1)) }
   | .error why => refuse s!"unsupported source: {F0.V11.Search.describe why}"
+
+/-- A lower bound on the arcs of the one-piece product, before enumerating its truth vectors.
+    For a conjunction of recurrence and response properties, guess false for every inner
+    "always not q". Every outer body is then true at every state. Any constant choice for
+    the outer bits except all true gives a viable false start and carries along every step.
+    Each such choice therefore needs at least the stutter arc at every reachable state. -/
+private def requiredArcs (f : F0.V11.Form Nat) (reached : Thunk Nat) : Nat :=
+  let parts := f.conjuncts
+  if parts.all (fun
+    | .always (.eventually q) => q.still
+    | .leadsTo p q => p.still && q.still
+    | _ => false) then
+    (2 ^ (parts.map (·.plain)).eraseDups.length - 1) * reached.get
+  else 0
 
 /-- The same for a source whose claim goes by the one reading of the fairness. A clause that watches a part of the state
     has no failing behavior in a claim here, so what fails in a model with one stays open. -/
@@ -920,11 +941,22 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
   let some ms ← sample s states.toArray | return false
   let ways := F0.V11.Search.waysOf c.temporal states
   let verdict := F0.V11.Search.Linear.verdicts c.temporal states
+  let reached := Thunk.mk fun _ => match F0.V11.Search.exploreR c.refined searchable with
+    | .closed vs => vs.length
+    | _ => 0
+  let mut needed := 0
   let mut proofs : List (Occurrence × Json) := []
   for j in c.judged do
     unless ["holds","fails"].contains (word j.at_) do continue
+    if word j.at_ == "holds" then
+      let least := requiredArcs j.form reached
+      if least > arcs then
+        needed := max needed least
+        continue
     match verdict j with
-    | .holds p => if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
+    | .holds p =>
+      if p.arcs.length ≤ arcs then proofs := proofs ++ [(j.at_,p.toJson)]
+      else needed := max needed p.arcs.length
     | .refuted l =>
       if c.model.views.isEmpty then
         if ← certifyLasso (claim (.refuted j.at_ l)) j.at_ l then return true
@@ -941,6 +973,8 @@ def decidedBroadly (s : Subject) (lists : BehaviorStatementV11.Lists) (found : J
           if ← certifyClause (claim (.broken r.refined.at_ i l)) r.refined.at_ i l then return true
       | _ => pure ()
   if proofs.isEmpty && requests.isEmpty then
+    if needed > arcs then
+      return ← skipped s!"a fair behavior product needs at least {needed} arcs, limit {arcs}" c.asks
     return ← skipped "no temporal or fair refinement certificate selected" c.asks
   if !proofs.isEmpty then
     write "temporal.json" (forPlaces s "properties" (proofs.map fun (k, p) => (k,[("proof",p)])))

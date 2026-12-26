@@ -2,8 +2,9 @@
 
 A fairness with a binder left every property of a model `unfair`, and a clause with `changes:` left everything open.
 This lane reads the fairness of a model once, binders and views included, and judges every property and every fair
-request by the same instances, for finite models without constraints and without a symmetry. Nothing of 12R, 14T or
-15T changes: `readR`, `readT`, `readF`, their statements and the pinned inputs are used as they stand.
+request by the same instances, for finite models without constraints and without a symmetry.
+`readR`, `readT` and `readF` keep their meanings. The finite formula reader now lives beside
+the domain expansion in `V11FairRefine`, shared with `V11Two` and the constrained reader.
 
 | File | What it is |
 | --- | --- |
@@ -139,7 +140,11 @@ structure Lists where
 
 ## Limits
 
-- Models with constraints or a symmetry, quantified formulas, and branching, past and probability stay open.
+- Models with constraints or a symmetry, and branching, past and probability stay open here.
+  The [constrained reader](../v11_confined/V11Confined.lean) handles models with constraints separately.
+- When the older temporal reader judges no property, this reader can instantiate nonempty finite
+  `all` and `exists` in formulas over state predicates. The older answers stay together otherwise.
+  An instance that reads two successive states requires the separate history semantics.
 - A view must be written as a closure whose parameter is a name. The engine takes a pattern as well.
 - `agreeT` needs its hypothesis. An action that needs the last steps of the fuel has an answer in 14T and a gap here.
 - The search needs the whole state set, up to its limit, and proves nothing about a model that is not machine closed.
