@@ -1,0 +1,39 @@
+// A thermostat displays the distance from the set point at each station.
+type Station = 1..=6;
+
+struct State {
+    online: Bool,
+    sensors: Map<Station, 0..=90>,
+}
+
+impl State {
+    action init() -> State {
+        State { online: true, sensors: { i -> 0 for i: Station } }
+    }
+
+    action next(self) -> State {
+        any {
+            any i: Station {
+                Self { ..self, sensors: self.sensors.update(i, 90 - self.sensors[i]) }
+            },
+            Self { ..self, online: false },
+        }
+    }
+
+    fn working(self) -> Bool { self.online }
+
+    fn fits(self) -> Bool {
+        let readings = self.sensors;
+        all i: Station {
+            (if readings[i] > 30 { readings[i] - 30 } else { 30 - readings[i] }) <= 60
+        }
+    }
+}
+
+model display {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+    constraints = [State::working];
+    invariants = [State::fits];
+}
