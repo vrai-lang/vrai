@@ -129,6 +129,8 @@ def ofM {α} (what : String) : M α → MetaM α
 private def ofLoad {α} (what : String) : Load α → MetaM α
   | .ok a => pure a
   | .gap g => ofM what (.error g)
+  | .stop (.assumptionFalse i) => throwError "{what}: assumption {i} is false"
+  | .stop (.assumptionFault i) => throwError "{what}: assumption {i} faults"
   | .stop _ => throwError "{what}: the model does not start"
 
 def ofOption {α} (what : String) : Option α → MetaM α
@@ -218,7 +220,10 @@ def markedParts (g : Graph) (m T : String) (named : Option Surface.Expr := none)
     let test ← mkAppM ``losesName #[toExpr g, toExpr m, toExpr T, toExpr x, toExpr y.text]
     if let .ok true := Kernel.isDefEq (← getEnv) (← getLCtx) test (mkConst ``Bool.true) then
       throwError "environment: renaming {T} atom {x} to {y.text} at size {old.length} leaves a fixed binding with unknown name {x}"
-  pure (n, ← partsOf (withAtoms g m T names) m named explain)
+  try
+    pure (n, ← partsOf (withAtoms g m T names) m named explain)
+  catch e =>
+    throwError "resizing {T} to {names.length} atoms: {e.toMessageData}"
 
 /-- The value that `e` returns, by evaluation with the names of the atoms as a variable. -/
 private def value (what : String) (e : Lean.Expr) : MetaM Lean.Expr := do
@@ -409,6 +414,92 @@ def graphAt (path : String) : MetaM Graph := do
   | .ok g => pure g
   | .error e => throwError "{path}: {e}"
 
+/-- Refer to the evaluator's entire result without quoting each initial state.
+The equation in `today_of` still requires a successful run and a nonempty list. -/
+private def initialValues : Run → List V
+  | .done vs _ => vs
+  | .gap _ => []
+
+private def started : Run → Bool
+  | .done (_ :: _) false => true
+  | _ => false
+
+private theorem started_iff {r : Run} :
+    started r = true ↔ ∃ v vs, r = .done (v :: vs) false := by
+  cases r with
+  | gap => simp [started]
+  | done vs fault => cases vs <;> cases fault <;> simp [started]
+
+private theorem start_eq {r : Run} (h : started r = true) :
+    r = .done (initialValues r) false := by
+  obtain ⟨_, _, rfl⟩ := started_iff.mp h
+  rfl
+
+private theorem start_some {r : Run} (h : started r = true) :
+    (initialValues r).isEmpty = false := by
+  obtain ⟨_, _, rfl⟩ := started_iff.mp h
+  rfl
+
+private theorem start_any {p k env d a xs}
+    (domain : elements (eval p k env d) = .ok xs) (ne : xs.isEmpty = false)
+    (each : ∀ v, started (run p k (v :: env) a) = true) :
+    started (run p (k+1) env (.any d a)) = true := by
+  change started (Run.after (elements (eval p k env d)) (runs fun v => run p k (v :: env) a)) = true
+  rw [domain, Run.after]
+  clear domain
+  induction xs with
+  | nil => cases ne
+  | cons x xs ih =>
+    obtain ⟨v, vs, e⟩ := started_iff.mp (each x)
+    rw [runs, e]
+    cases xs with
+    | nil => rfl
+    | cons y ys =>
+      obtain ⟨_, _, h⟩ := started_iff.mp (ih rfl)
+      rw [h]
+      rfl
+
+private theorem start_let {p k env e a v}
+    (bound : eval p k env e = .ok v) (body : started (run p k (v :: env) a) = true) :
+    started (run p (k+1) env (.let_ e a)) = true := by
+  change started (Run.after (eval p k env e) fun x => run p k (x :: env) a) = true
+  rw [bound]
+  exact body
+
+private theorem start_call {p : Prog} {i a} (atIndex : nth p.acts i = some a)
+    (body : started (run p (budget - 1) [] a) = true) :
+    started (run p budget [] (.call i [])) = true := by
+  change started (rnCall p (interp p (budget - 1)) [] i []) = true
+  simp only [rnCall, atIndex]
+  exact body
+
+/-- A uniform proof for every choice avoids reducing the Cartesian product.
+If a branch needs a particular choice, evaluate the enclosing run as before. -/
+private def startProof (p env : Lean.Expr) (fuel : Nat) (act : Act) : MetaM Lean.Expr := do
+  let direct := do
+    let r := mkApp4 (mkConst ``run) p (mkRawNatLit fuel) env (toExpr act)
+    let ok := mkApp (mkConst ``started) r
+    unless (← head ok).isConstOf ``Bool.true do throwError "init did not give a nonempty, fault-free start"
+    evaluated (← mkEq ok (mkConst ``Bool.true))
+  let k+1 := fuel | direct
+  let args := [(`p, p), (`env, env), (`k, mkRawNatLit k)]
+  let ev := fun e => mkApp4 (mkConst ``eval) p (mkRawNatLit k) env (toExpr (e : Core))
+  match act with
+  | .let_ e a =>
+    let v ← value "init binding" (ev e)
+    let body ← startProof p (← mkAppM ``List.cons #[v, env]) k a
+    fill ``start_let ((`e, toExpr e) :: (`a, toExpr a) :: (`v, v) :: (`body, body) :: args)
+  | .any d a =>
+    try
+      let xs ← value "init domain" (mkApp (mkConst ``elements) (ev d))
+      unless (← head xs).isAppOf ``List.cons do throwError "empty init domain"
+      let each ← withLocalDeclD `v (mkConst ``V) fun v => do
+        let body ← startProof p (← mkAppM ``List.cons #[v, env]) k a
+        mkLambdaFVars #[v] body
+      fill ``start_any ((`d, toExpr d) :: (`a, toExpr a) :: (`xs, xs) :: (`each, each) :: args)
+    catch _ => direct
+  | _ => direct
+
 /-- See the head of this file. -/
 elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM do
   let (m, T) := (model.getString, T.getString)
@@ -512,18 +603,20 @@ elab "family_read " p:ident path:str model:str T:str : command => liftTermElabM 
   -- Today's reader, at the size of the source.
   let [own] := domains g m T | throwError "atoms"
   let size := mkRawNatLit own.length
-  let vs ← match run old.program.prog budget [] (.call old.init []) with
-    | .done vs false => pure vs
-    | _ => throwError "the model does not start"
   let (P, K) := (mkApp program size, mkApp constraints size)
   let begin_ ← mkAppM ``run #[← mkAppM ``Program.prog #[P], mkConst ``budget, toExpr ([] : List V),
     mkApp2 (mkConst ``Act.call) start (toExpr ([] : List Core))]
+  let a ← ofOption "init" (nth old.program.prog.acts old.init)
+  let prog ← mkAppM ``Program.prog #[P]
+  let body ← startProof prog (toExpr ([] : List V)) (budget - 1) a
+  let ok ← fill ``start_call [(`p, prog), (`i, start), (`a, toExpr a), (`body, body)]
+  let vs := mkApp (mkConst ``initialValues) begin_
   let args : List (Name × Lean.Expr) := [(`g, graph), (`m, mE), (`T, tE), (`P, program), (`K, constraints), (`init, start),
-    (`old, toExpr own), (`vs, toExpr vs), (`v, mkConst (ns ++ `varies)), (`reads, mkConst (ns ++ `reads)),
-    (`start, ← evaluated (← mkEq begin_ (← mkAppM ``Run.done #[toExpr vs, mkConst ``Bool.false])))]
+    (`old, toExpr own), (`vs, vs), (`v, mkConst (ns ++ `varies)), (`reads, mkConst (ns ++ `reads)),
+    (`start, mkApp2 (mkConst ``start_eq) begin_ ok), (`some, mkApp2 (mkConst ``start_some) begin_ ok)]
   let proof ← fill ``today_of args
   let read ← mkAppM ``readC #[graph, mE]
-  let starts ← mkAppM ``compact #[toExpr vs]
+  let starts ← mkAppM ``compact #[vs]
   let base ← mkAppM ``startsWith #[P, starts]
   let context ← mkAppM ``Context.mk #[base, K]
   declare (ns ++ `today) (← mkEq read (← mkAppOptM ``Except.ok #[mkConst ``Refusal, none, context])) proof true

@@ -42,6 +42,38 @@ partial def draws : Act → Bool
   | .match_ _ _ arms => arms.any fun (_, _, a) => draws a
   | _ => false
 
+/-- A direct integer recurrence whose equality guard cannot be reached from the
+first argument. Only inspect the expression that must run before any choice.
+Checked addition and subtraction cannot wrap back to the guard. This explains
+a failed proposal, never a violation or a reason to trim the requested interval. -/
+private def missedBase (p : Prog) (init : Nat) : Option String := do
+  let a ← nth p.acts init
+  let e ← match a with
+    | .any e _ | .let_ e _ | .require e _ | .ret e | .ite e _ _ => some e
+    | _ => none
+  let .call f [.lit (.int start)] := e | none
+  let some (.ite test yes no) := nth p.funcs f | none
+  let (args, branch) ← match test with
+    | .op .eq args => some (args, no)
+    | .op .ne args => some (args, yes)
+    | _ => none
+  let target ← match args with
+    | [.var 0, .lit (.int t)] | [.lit (.int t), .var 0] => some t
+    | _ => none
+  let next := match branch with
+    | .let_ value _ => value
+    | other => other
+  let .call g [arg] := next | none
+  guard (f == g && start != target)
+  let delta ← match arg with
+    | .op (.arith .sub _ _) [.var 0, .lit (.int k)] => some (-k)
+    | .op (.arith .add _ _) [.var 0, .lit (.int k)] => some k
+    | .var 0 => some 0
+    | _ => none
+  let distance := target - start
+  guard (distance * delta ≤ 0 || distance % delta != 0)
+  return s!"init: recursive argument starts at {start} with step {delta}, cannot reach base case {target}"
+
 /-- A bound that is the marker is the number, which cell 0 is. -/
 def atNumber (a : Atom) : Atom :=
   if a.k == marker then ⟨0, (1, 0) :: a.ts⟩ else if a.k == -marker then ⟨0, (-1, 0) :: a.ts⟩ else a
@@ -165,6 +197,9 @@ def main (args : List String) : IO UInt32 := do
   let dom := domain lo hi
   let begin_ ← IO.monoMsNow
   unless l.assumed lo hi do throw (.userError "an assumption does not hold on the whole domain")
+  if let some reason := missedBase p.prog l.init then
+    IO.println reason
+    return 3
   -- One state gives the shape of all.
   let (_, v) ← firstStart ⟨p, []⟩ l.init true
   let (shape, sk) ← ofExcept do

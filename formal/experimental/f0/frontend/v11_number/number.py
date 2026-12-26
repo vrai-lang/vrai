@@ -411,6 +411,27 @@ def controls(lab: Lab) -> None:
         print(f"refused  {what}: the kernel, at {theorem}", flush=True)
 
 
+def recursive_starts(lab: Lab) -> None:
+    """The argument can reach 2 from zero with step one, but skips it with step three."""
+    old = "impl State {\n    action init() -> State { State { free: STOCK, held: 0 } }"
+    for step in (1, 3):
+        new = f"""fn offsets(n: Int) -> Set<Int> {{
+    if n == 2 {{ {{0}} }} else {{ let rest = offsets(n + {step}); rest }}
+}}
+impl State {{
+    action init() -> State {{
+        any k in offsets(STOCK) {{ State {{ free: STOCK, held: k }} }}
+    }}"""
+        name = f"Recursive{step}"
+        request = changed(lab, name, Request(STOCK, "conserved", "STOCK", 0, 0), old, new)
+        result = lab.attempt(name, request)
+        if step == 1:
+            need(result.outcome == "safe", f"reachable base: {result.said[:400]}")
+        else:
+            need(result.outcome == "open" and "cannot reach base case 2" in result.said,
+                 f"skipped base: {result.said[:400]}")
+
+
 def main() -> None:
     arguments = sys.argv[1:]
     engine = None
@@ -452,6 +473,7 @@ def main() -> None:
                 print(result.said)
     if alone:
         raise SystemExit(result.outcome == "open")
+    recursive_starts(lab)
     controls(lab)
 
 
