@@ -223,9 +223,30 @@ def way(failure: object) -> str:
     return name
 
 
+def history(result: dict) -> None:
+    """The one symbolic PastStatement route. Spock has already compared every property."""
+    assert result["engine"] == "induction", result
+    request = statement(result, "PastStatementV11.Claim")
+    assert result["status"] == "verified-full" and result["receipt"].get("invariants") == "proposed", result
+    assert not {"engine_comparison", "scope", "refinements"} & result.keys(), result
+    assert "step_properties" not in result or result["step_properties"]["names"] == [], result
+    past = result["past"]
+    assert isinstance(request, str) and set(past) == {"request", "properties"} and past["request"] == request, result
+    entries = past["properties"]
+    assert isinstance(entries, list) and entries, result
+    for i, entry in enumerate(entries):
+        assert set(entry) == {"position", "index", "open", "asks", "standing"}, result
+        assert entry["open"] is False and entry["asks"] == "past" and readable(entry), result
+        assert isinstance(entry["standing"]["unsupported"], str), result
+        assert count(entry["index"]) and entry["index"] == i, result
+        assert count(entry["position"]) and entry["position"] == entries[0]["position"], result
+
+
 def evidenced(result: dict) -> None:
     """Hold the status of a claim and what it says fails to the parts that carry that. Anything else is rejected."""
     status = result["status"]
+    if "past" in result and result["engine"] != "finite":
+        history(result)
     blocks = [result[n] for n in ("temporal", "past", "branching", "chances", "confined", "behavior") if n in result]
     evidence = any({"lasso", "failing", "trace"} & block.keys() for block in blocks)
     if status == "assumptions-refuted":
@@ -387,11 +408,15 @@ def temporal(want: dict, result: dict) -> dict:
     """The same for a claim that decides a property. Both settings are open as long as one property is, and the
     fairness as long as a request is or a clause of it is without an instance, too."""
     said = about_properties(result)
-    # A proof about the past, a deadline, branching time, chances or within constraints lists every state. It is never a general one.
     newer = {"past", "branching", "chances", "confined"} & result.keys()
     if newer:
-        assert result["engine"] == "finite" and len(newer) == 1, result
+        assert len(newer) == 1, result
         assert not {"temporal", "behavior", "fair"} & result.keys(), result
+        if result["engine"] != "finite":
+            # History induction is the sole exception. `evidenced` checks its receipt.
+            assert newer == {"past"} and result["engine"] == "induction", result
+            assert not want["constraints"] and not want["pending"], (want, result)
+            assert [name for name, _ in want["omitted"]] == ["properties"], (want, result)
     assert "confined" not in result or want["constraints"], ("no constraints", want, result)
     entries, failed = said["properties"], property_failure(result)
     position = next(pos for name, pos in want["omitted"] if name == "properties")

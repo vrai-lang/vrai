@@ -126,7 +126,8 @@ and accurate omissions. Exhausting a budget stays inconclusive.
    Next cover library methods absent from the corpus with paired true and false
    `Option` and `Result` examples. Reject a bad refinement map.
 2. **Temporal semantics.** Fair liveness and fair refinement use finite graphs.
-   A declared ranking can give a projection. Past and deadline checks use finite histories.
+   A declared ranking can give a projection. Past properties can use history induction
+   above the replay cap. Deadlines still require finite replay.
    In the [approved order](#approved-on-25-december-2026), test branching
    (13 requests on 11 projected models) by proving recovery is possible and
    refuting inevitability in [recovery routes](../spock/examples/recovery_routes.spock).
@@ -228,5 +229,5 @@ Deliberately deferred work. Each has an open issue labeled `shortcut`.
 
 - [#800](https://github.com/vrai-lang/vrai/issues/800): nothing compares Spock and f0 verdicts past the set and map size limits.
 - [#822](https://github.com/vrai-lang/vrai/issues/822): when one probability question of a model fails, the CLI leaves those that hold open (2 of the 8 requests).
-- [#837](https://github.com/vrai-lang/vrai/issues/837): the experimental CLI can prove past properties by [history induction](../formal/experimental/f0/frontend/v11_past/README.md#experimental-induction) above the replay cap. The proof form audit does not follow history certificates and the corpus comparison still requires finite evidence.
+- [#837](https://github.com/vrai-lang/vrai/issues/837): the experimental CLI and corpus runner accept [history induction](../formal/experimental/f0/frontend/v11_past/README.md#experimental-induction) above the replay cap only for full proofs of past properties. The proof form audit does not follow history certificates, so these proofs earn no automatic coverage credit.
 - [#888](https://github.com/vrai-lang/vrai/issues/888): `coffee_can` at every bean count omits fairness and both eventualities.

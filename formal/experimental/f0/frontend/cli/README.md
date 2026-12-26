@@ -555,9 +555,9 @@ With consent a projected proof can still stand if the history proof fails.
 The writer takes only the requested source graph. Lean rechecks safety and each history invariant at starts,
 on stutters and on raw transitions. The receipt identifies `PastStatementV11.Claim` and proposed invariants.
 Spock's bounded search still explores concrete states. Only the Lean proof dispenses with the state list.
-`just exercise-some` group `history_induction` checks the driver. The [proof form audit](../v11_sym/SymGeneral.lean)
-does not classify these certificates and the corpus comparison still requires finite evidence for past properties
-([#837](https://github.com/vrai-lang/vrai/issues/837)).
+`just exercise-some` group `history_induction` checks the driver and the corpus runner on the same receipt.
+The [proof form audit](../v11_sym/SymGeneral.lean) still leaves these certificates unclassified, so they
+earn no automatic coverage credit ([#837](https://github.com/vrai-lang/vrai/issues/837)).
 
 The result is the proof by induction only if it says more than the finite one: `verified-full` before
 `verified-full-constrained` before `verified-projected`, and of two with the same word the one that omits strictly less.
