@@ -50,14 +50,33 @@ questions. Only the two fair questions needed a new statement.
 Spock stops at the failure of `both_exits` in `no_rollback` and explicitly
 leaves `can_settle_in_one` unchecked. Lean checks that second answer independently.
 
+## Imported definitions
+
+The [existing module reader](../README.md#what-is-missing) can reject an
+entire source because it names a branching operator. When that linker
+refuses, [BranchImports](BranchImports.lean) tries the same v1.1 scopes,
+declaration names and expression walk with the operators and `within`
+available in parameterless temporal definitions. This restricted path
+accepts functions, structs, implementations, ordinary imports and models
+with settings. It rejects competing operator names, parameterized imports,
+refinements, constants and type declarations.
+
+The experimental statement `BranchImports.Via` requires the kernel to
+reduce the link on the original exported graph and check the selected
+claim on exactly that result. The ordinary and fair statements themselves
+are unchanged. This adds a new source interpretation pending approval.
+Agreement with Rust module resolution remains an external assumption.
+None of the eleven models above needs this path.
+
 ## Controls
 
 `just selection-proofs` takes the first four arguments. It checks the cohort,
 independent examples with more than 10,000 states and inconclusive cases.
 `just selection-engine` takes a release Spock binary and checks the
 [selection controls](selection.spock), including a repeated model name and a
-partial batch. The [existing module reader](../README.md#what-is-missing)
-can refuse an imported source that names a branching operator. In that case
-this entry point reports `unsupported`. Each strategy above has its own
-proof and engine recipes. The expected results and model names are test data
+partial batch. The [import controls](selection_import.spock) exercise
+the same imported predicate from opposite starts, nested bounds of zero
+and one in opposite orders, and a partial batch. A [second source](selection_write.spock)
+uses the import on a final write. Each strategy above has its own proof and
+engine recipes. The expected results and model names are test data
 only. No full-corpus result or coverage credit follows from these tests.

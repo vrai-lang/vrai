@@ -1,0 +1,21 @@
+use selection_logic;
+
+struct Log { done: Bool, entries: Seq<Bool> }
+
+impl Log {
+    action start() -> Log { Log { done: false, entries: [] } }
+    action finish(self) -> Log {
+        require !self.done;
+        Log { done: true, entries: self.entries.push(selection_logic::complete(self.done)) }
+    }
+    fn done_now(self) -> Bool { self.done }
+    fn saved(self) -> Bool { self.entries == [true] }
+    fn appends() -> Temporal { possibly_next(Log::saved) }
+}
+
+model saved {
+    init = Log::start;
+    next = Log::finish;
+    terminal = Log::done_now;
+    properties = [Log::appends];
+}

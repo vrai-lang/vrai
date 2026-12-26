@@ -22,6 +22,18 @@ COHORT = (
     ("spock/examples/reset_cause.spock", "same_open_reader", "true"),
     ("spock/examples/snapshot_order.spock", "both_orders_reachable", "true"),
 )
+IMPORTS = (
+    ("selection_import", "imported", "false", "property"),
+    ("selection_import", "already_done", "true", "ok"),
+    ("selection_import", "no_rollback", "true", "ok"),
+    ("selection_import", "no_wait", "false", "property"),
+    ("selection_import", "fair", "true", "ok"),
+    ("selection_import", "ordered", "true", "ok"),
+    ("selection_import", "late", "false", "property"),
+    ("selection_import", "in_time", "true", "ok"),
+    ("selection_write", "saved", "true", "ok"),
+    ("selection_import", "mixed", "unsupported", "ok"),
+)
 CONTROL = (
     ("selection", "no_rollback", "true"),
     ("selection", "mixed", "unsupported"),
@@ -45,7 +57,11 @@ def local(stem: str) -> str:
 
 def proofs() -> None:
     runner = lane(MODULES)
-    cases = (*COHORT, *((local(stem), model, truth) for stem, model, truth in CONTROL))
+    cases = (
+        *((local(stem), model, truth) for stem, model, truth, _ in IMPORTS),
+        *COHORT,
+        *((local(stem), model, truth) for stem, model, truth in CONTROL),
+    )
     for index, (entry, model, expected) in enumerate(cases):
         result = decide(runner, runner.out / str(index), entry, model)
         print(f"{entry} {model}: {result}", flush=True)
@@ -56,6 +72,7 @@ def proofs() -> None:
 if __name__ == "__main__":
     if sys.argv[1] == "engine":
         engine(Path(sys.argv[2]).resolve(), (
+            *((local(stem), model, truth, stock) for stem, model, truth, stock in IMPORTS),
             (local("selection"), "no_rollback", "true", "ok"),
             (local("selection"), "mixed", "unsupported", "ok"),
         ))

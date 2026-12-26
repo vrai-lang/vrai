@@ -1,7 +1,4 @@
-import FairReachSearch
-import ExclusionCheck
-import BoundaryCheck
-import OrdersCheck
+import ImportProposal
 import CanonicalQuote
 
 /-! Untrusted routing only. No branch here issues a verdict. Do not select
@@ -22,4 +19,12 @@ def route (g : Surface.Graph) (m : String) : String := Id.run do
 
 def main (args : List String) : IO Unit := do
   let [file, model] := args | throw (.userError "expected graph and model")
-  IO.println (route (← graphFile file) model)
+  let g ← graphFile file
+  let first := route g model
+  if first != "unsupported" then return ← IO.println first
+  let .ok flat := BranchImports.lower g model | return ← IO.println "unsupported"
+  let choice := route flat model
+  if choice == "unsupported" then return ← IO.println choice
+  let some answers := Search.ImportProposal.propose flat model choice | return ← IO.println "open"
+  IO.println s!"linked {choice}"
+  for (k, b) in answers do IO.println s!"{k.position} {k.index} {b}"
