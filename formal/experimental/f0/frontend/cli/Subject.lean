@@ -1,5 +1,6 @@
 import Report
 import V11Slice
+import V11MapSlice
 import V11Span
 
 namespace Job

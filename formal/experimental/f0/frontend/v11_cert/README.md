@@ -70,6 +70,9 @@ file, not the copy, and `expect` and the engine's verdict are never evidence.
 - `V11RefineFast`: refinement maps beside these closures, in the same way. `mapslice` proves every state and every
   raw step out of a slice, and the starts are a check of their own. It also has the certificate of a request that
   fails. The [CLI](../cli/TASKS_W12C.md) uses it. `prove.py` does not.
+- `V11MapSlice`: for an unconstrained closure with maps, `slicem` checks the same slots, properties and requests
+  in one pass. Every raw successor belongs to the table, so its own row supplies the spec answer at its image.
+  With constraints a successor can be outside the table. The CLI keeps `mapslice` there to check those exits.
 - `V11TemporalFast`: temporal properties beside these closures. A table checked by slot has every reachable state
   (`Fast.reached`), and `eachslice` proves the checks of `v11/V11TemporalSplit` slice by slice. `holdsT_of` does the same
   as `holdsT_each` there, from one check of the whole product. The

@@ -133,7 +133,7 @@ _GROUPS: dict[str, tuple[tuple[str, str], ...]] = {
                                    "ConfinedStatementV11 OmissionStatementV11"),
     ),
     "v11-cert": (
-        ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
+        ("frontend/v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11MapSlice V11Load V11Hint V11FastAudit "
                                 "V11AssumeFast V11AssumeHint V11TemporalFast"),
         ("frontend/v11_confined", "V11ConfinedFast"),
     ),
