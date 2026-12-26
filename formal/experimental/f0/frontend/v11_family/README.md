@@ -28,6 +28,9 @@ nothing in it. It says that, for every `N > 0` and every list `ls` of `N` names 
 `withAtoms g m T ls` loads, starts, and has no reachable state that fails. `withAtoms` changes the atoms of `T` and nothing else.
 
 - `N` is a variable of the statement, and nothing in it is an upper bound. `exists_fresh` shows that each `N` has such names.
+- The names must be distinct and avoid builtins, atoms of other types in the entry file, and the linker's
+  visible keys and import aliases there. A local spec or model reserves its name. An unopened declaration
+  in an import leaves its spelling free. These checks use the original graph. A failed load under free names blocks the proof.
 - `at_source` gives today's `Claim` on the graph as it is written, and `at_size` gives it for every other size.
 - `deadlock` says whether the source checks deadlock. It is `false` for `tcommit`, so a claim there says nothing about deadlock. It is `true`
   for `two_phase`, whose claim says that some step is always possible.
@@ -52,9 +55,11 @@ The command gets a graph, a model and a type, and has no other input. `FamilyRea
 source, the parts of the reader that look at the names: that they are distinct and not reserved, the table of constructors, and
 the domain of a binder. The kernel evaluates the rest with the names as a variable.
 
-There is one more place. If a source quantifies over `T` in `fairness`, or lists `T` in `symmetry`, admission checks that `T` has atoms and that their
-names differ. For a variable list of names these are facts and no computation. `FamilyEval` evaluates admission with those two facts, and
-`p.admitted` is the result. Such settings are not covered by the claim, which names them in its scope.
+For a linked model, `FamilyRead` proves that inserting the variable list of atoms leaves the fixed keys
+distinct and introduces no rival names for visible constructors. If a source quantifies over `T` in `fairness`,
+or lists `T` in `symmetry`, admission also checks that `T` has atoms and that their names differ.
+`FamilyEval` evaluates admission with these facts, and `p.admitted` is the result.
+Such settings are not covered by the claim, which names them in its scope.
 Constants are covered if their values do not depend on `T`.
 
 For the domain of a binder, the proof replaces one function inside the reader by an equal one. `abstract_constant` writes a copy of `readC` with

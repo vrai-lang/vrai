@@ -471,6 +471,48 @@ def asked(family: Family, request: Request) -> None:
     print(f"safe     {label}, {method(ran)}, {how}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
 
+def linker_controls(family: Family) -> None:
+    """Check the boundary of the entry scope and both linkers on real source graphs."""
+    family.graph("imports", ROOT / "spock/specs/par_reach.spock")
+    family.graph("aliased", ROOT / "spock/specs/braf.spock")
+    text = (HERE / "controls/plain.spock").read_text()
+    actions = "    init = State::init;\n    next = State::next;"
+    for name, spec in (("linked", "main"), ("shared", "three"), ("dependent", "main")):
+        edits = [(actions, f"    spec = {spec};"), ("model three", f"spec {spec} {{\n{actions}\n}}\nmodel three")]
+        if name == "linked":
+            edits += [("type RM;", "type RM;\ntype Flag = | Off | On"), ("rm -> false", "rm -> Off == On")]
+        if name == "dependent":
+            # The original loads. A fresh list without r1 leaves the model's binding unresolved.
+            edits += [("type RM;", "type RM;\nconst LEADER: RM;"), ("rm -> false", "rm -> rm == LEADER"),
+                      ("type RM = {r1, r2, r3};", "type RM = {r1, r2, r3};\n    const LEADER = r1;")]
+        family.edited(name, text, edits)
+    checks = family.compile("Free", HEADER + """
+open Surface FamilyStatementV11
+def linked : Graph := inputGraph% "linked.json"
+example : fresh linked "RM" [⟨"main", default⟩] = false := rfl
+example : fresh linked "RM" [⟨"three", default⟩] = false := rfl
+example : fresh linked "RM" [⟨"Off", default⟩] = false := rfl
+example : prepare (withAtoms linked "three" "RM" [⟨"main", default⟩]) "three" = .error "modules: ambiguous atom" := rfl
+def imported : Graph := inputGraph% "imports.json"
+example : fresh imported "Proc" [⟨"reachable", default⟩] = false := rfl
+example : fresh imported "Proc" [⟨"n1", default⟩] = false := rfl
+-- reachable's spec and function are only available under qualification.
+example : fresh imported "Proc" [⟨"main", default⟩, ⟨"reachable_from", default⟩] = true := rfl
+def aliased : Graph := inputGraph% "aliased.json"
+example : fresh aliased "Symbol" [⟨"raf", default⟩] = false := rfl
+example : fresh aliased "Symbol" [⟨"random_access_file", default⟩, ⟨"small", default⟩] = true := rfl
+def dependent : Graph := inputGraph% "dependent.json"
+example : (readC dependent "three").toOption.isSome = true := rfl
+example : fresh dependent "RM" [⟨"free", default⟩] = true := rfl
+example : (readC (withAtoms dependent "three" "RM" [⟨"free", default⟩]) "three").toOption = none := rfl
+""")
+    need(checks.code == 0, checks.log[:2000])
+    for name in ("linked", "shared"):
+        family.proved(name.capitalize(), family.safe(name, "three", "RM") + stated(name, "three", "RM"),
+                      [f"{name}.every", f"{name}.source"])
+    family.refused("Dependent", family.read("dependent", "three", "RM"), "modules: unresolved name r1")
+
+
 def main() -> None:
     need(len(sys.argv) in (5, 7), __doc__ or "")
     build, out, lean, dump = (Path(p).resolve() for p in sys.argv[1:5])
@@ -521,6 +563,7 @@ def main() -> None:
             by += f", {found}"
         print(f"{'safe' if proof in METHODS else proof}     {entry}::{model} {row['domain']}{by}: {ran.cpu:.1f} CPU s, {ran.peak:.0f} MB", flush=True)
 
+    linker_controls(family)
     counted(family)
     for domain in ("RM=0..", "RM=3..", "RM", "N=0..16777216", "N=9..2"):
         try:

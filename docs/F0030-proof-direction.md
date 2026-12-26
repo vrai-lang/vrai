@@ -131,6 +131,24 @@ domain or limit. Failed induction alone proves no violation. Only a complete,
 nonvacuous proof of all requested duties across the requested domain exits 0.
 No silent backend switch, fixed fallback or success from `expect` alone.
 
+### Free atom names (approved 26 December 2026)
+
+For every positive count, the experimental kernel claim covers **every
+distinct list of free names** of that length. A name must avoid builtins,
+atoms of other types in the entry file, and the names the root linker
+reserves for atoms. These are the visible declaration keys (including
+constructors, specs, models and opened names) and import aliases. For example,
+`main` names a spec in `voucher_life_cycle`, so it cannot name a voucher.
+An unopened spec in another file reserves no name in the entry file.
+
+[`FamilyStatementV11`](../formal/experimental/f0/frontend/v11_family/FamilyStatementV11.lean)
+computes these exclusions from the original source and imports, before
+substituting any atoms. `exists_fresh` supplies names at every size.
+`FamilyClaim` still requires the original list to be free and covers the
+source as written (`at_source`). Every allowed renaming must load and satisfy
+the claim. One failed load under free names blocks the proof. Passing the
+linker's name checks alone earns no proof or corpus credit.
+
 ## Four separate reports
 
 | Measure | Evidence on 25 December | Limit |
