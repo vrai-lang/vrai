@@ -59,7 +59,8 @@ For a model with step properties, or with the number in a type, the claim is `Co
 
 For a `CountClaim`, `count_read` gives the program of each number, `count_lift` matches it with one lifted program (`NumberCount`), and `NumberStep`
 judges each step by `SymEdge` on pairs with one number. A range in the state type is one more invariant (`NumberType`), proved with the
-others. A choice from a range that ends at the number is followed by the rule `.range` of `v11_sym`.
+others. For a half-open type `0..N`, the reader stores the upper endpoint as `N - 1`. The proof checks `x < N` and shows that this
+agrees with `x <= N - 1` for every integer. A choice from a range that ends at the number is followed by the rule `.range` of `v11_sym`.
 
 ### Invariants derived from `init`
 
@@ -72,14 +73,22 @@ column `from_init` of the results counts them, and the certificate names them un
 
 Each of these ends as `open` or as an error, and nothing is proved:
 
-- a model without step properties that computes with the constant alone, such as `3 * T` or `N - 1`: the reader folds it, so the program changes its shape;
-- a type with a bound that is computed from the constant, such as `0..=N - 1` (`token_ring`), and a loss of a model with the constant in a type;
+- a model using the plain `NumberClaim` route that computes with the constant alone, such as `3 * T` or `N - 1`. The reader folds it, so the program changes its shape;
+- other computed type bounds such as `0..=2 * N`, and a loss of a model with the constant in a type;
 - a binder of a formula with the constant as a bound, such as `all i in 1..=N`. Only a choice of an action may have one;
 - state and step constraints, temporal properties and refinement;
 - a model whose name, or that of a model it extends, is also the name of a model in an imported file;
 - a constant with a value outside the model, more than one constant that varies, numbers below 0;
 - an invariant that is not inductive for all of the numbers. None is searched for but what `init` requires;
 - failures whose trace has another length for other numbers, such as those of `open_door` for 1 and 2 together. Ask for them one by one.
+
+The four [binding refusals](../../../../../docs/research/2026-12-26-kernel-families.md) all fail the `ownerOf` premise
+shared by both claims. In `barriers` and `ewd998`, the imported file has a model of the same name that also sets `N`.
+In `write_through_cache`, only the entry file sets `Q_LEN`, but `internal_memory` also declares `live` and `two_procs`.
+The premise requires a unique model name across the graph before inspecting its settings.
+
+Both `token_ring::six` requests now pass the type-bound check. Neither full interval satisfies the declared assumption
+`N <= M + 1`. With `M = 6`, the interval for `N` includes 8. With `N = 6`, the interval for `M` includes 1.
 
 ## Run it
 
@@ -93,6 +102,7 @@ no other, and then has these refused:
 - by the kernel: a good certificate for another source, another model or a wider domain, and that of `coffee_can` for five of those copies.
 
 A copy of `coffee_can` whose last step builds an equal state has to stay safe.
+For a field of type `0..STOCK`, starting at `STOCK - 1` must prove safe for every positive stock. Starting at `STOCK` must stay open.
 
 `just replay BUILD OUT LEAN DUMP SPOCK` also has the engine check the failing models at several of the numbers, and compares its trace with that of the
 claim. On GitHub, `just hosted <branch> number` in `v11_sym` runs `check`.

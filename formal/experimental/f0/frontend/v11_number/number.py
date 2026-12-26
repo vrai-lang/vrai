@@ -373,6 +373,8 @@ def controls(lab: Lab) -> None:
         need(result.outcome == "open", f"{what}: {result.outcome}")
         print(f"refused  {what}: {' '.join(result.said.split('init requires:')[-1].split())[:400]}", flush=True)
 
+    half_open_controls(lab)
+
     # A step to an equal state owes no step property, however the source writes that state.
     idle = changed(lab, "Idle", BEANS, "== 1;\n        self\n", "== 1;\n        Self { ..self }\n")
     result = lab.attempt("idle", idle)
@@ -409,6 +411,19 @@ def controls(lab: Lab) -> None:
         need(run.code == 1 and first is not None and int(first[1]) == line and "(kernel)" in first[2],
              f"{what}: expected the kernel to refuse {theorem}\n{run.log[:3000]}")
         print(f"refused  {what}: the kernel, at {theorem}", flush=True)
+
+
+def half_open_controls(lab: Lab) -> None:
+    """The last member of 0..STOCK is STOCK - 1, even at the smallest positive stock."""
+    source = lab.out / "HalfOpen.spock"
+    source.write_text(TWIN.replace("left: Int", "left: 0..STOCK"))
+    outside = Request(source, "lost_unit", "STOCK", 1, TOP)
+    inside = changed(lab, "LastMember", outside, "left: STOCK", "left: STOCK - 1")
+    good = lab.attempt("lastMember", inside)
+    need(good.outcome == "safe", f"the last member of a half-open type: {good.said}")
+    bad = lab.attempt("excludedEnd", outside)
+    need(bad.outcome == "open" and "a type ends at the number" in bad.said,
+         f"the excluded endpoint of a half-open type: {bad.outcome} {bad.said}")
 
 
 def main() -> None:
