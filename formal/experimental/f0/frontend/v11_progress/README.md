@@ -151,6 +151,7 @@ On GitHub they are the suites `progress`, `progress_controls`, `progress_check` 
 
 - The CLI. It needs an entry for the claim in its dispatch, its audit and the review index, and the list of files that
   give the claim its meaning (`p1_progress.json`).
-- A search that finds more. [`auto/`](auto/README.md) finds ranks from the source alone for 1 of the 14 requests that it could win, and for one more after a repair that its failure showed.
+- A search that finds more. [`auto/`](auto/README.md#beyond-the-temporal-search-limit) records the requests above the finite
+  search limit, including those that stop before a rank is tried.
 - `CoffeeCan.lean` is for up to 3,000 beans, so that no sum overflows, and for the numbers that the loader gives the
   functions of this source today.

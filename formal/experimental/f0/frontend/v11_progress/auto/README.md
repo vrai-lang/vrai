@@ -61,10 +61,22 @@ region, the rank and the helper are guessed. No other request changed.
 Every number is in `policy.py`, the same for each request, and `DIGEST` binds the files that decide.
 
 1. The declared invariants, as they are.
-2. The region is the whole invariant.
+2. Try the whole invariant. For a conditional eventuality or `leads_to`, also try its premise when every atom in it
+   names a source predicate. Predicates written inline have indices local to the property, outside the source table.
 3. The rank is zero, then each quantity that the guards and updates suggest, then sums of two of them (`terms.py` has the rules). With the
    weight 16 the sum is an ordered pair: the second quantity may rise by up to 15 when the first one falls.
-4. For each rank, the helper is each clause of the fairness.
+4. For each rank and region, try each clause of the fairness. When rank zero fails enabledness, drop that clause
+   only for that region.
+
+The premise is a guess. The writer links the predicates of the selected property and conjunct in the proposed program.
+The kernel checks entry against the original formula at starts for an implication, or at every invariant state for
+`leads_to`. Every step before the goal must either reach it or preserve the region and the rank order. A premise that
+can become false before the goal may fail this check even when the property is true.
+
+A branch that rational arithmetic leaves open may be impossible over the integers. For instance, a terminal state
+can force twice a quotient to be one. After other attempts fail, `ProgressSplit.lean` uses the interval bounds of
+`SymSpan` to suggest a question of the form `x ≤ n`. The writer must find an ordinary refutation on each side.
+The intervals themselves are never proof evidence. The checker and the certificate language stay the same.
 
 No state is listed or sampled. `propose.py` says what each `blame` means.
 
@@ -112,6 +124,43 @@ proposer `9582f23a355bab72`):
 A [later run](https://github.com/vrai-lang/vrai/actions/runs/51791636185) (`023408983`, policy `82298557c6833c8a`, proposer `0938fe185646d687`) gave the same for all ten. Main's faster
 writer and a repair of the driver had changed both digests. No rule and no number changed.
 
+## Beyond the temporal search limit
+
+At `dba82111f`, Spock saw more than 512 distinct states for 51 of the 84 entries of [requests.tsv](../requests.tsv).
+This is the cutoff for the positive finite search (`Select.searchable`), separate from the 10,000-state replay limit.
+The survey stopped Spock at 513 distinct states, which a batch of starts or successors can overshoot. The remaining
+33 did not cross the cutoff. For the 51 above it, [the ledger on that base](../../ledger/coverage.tsv) recorded
+30 unverified and 21 verified only under a projection. Its state column establishes that 18 exceeded 10,000,
+24 were within 10,000, and the remaining nine have no exact count or a smaller lower bound. Some requests
+have counterexamples, multiple obstacles or other proof routes. Here is the first answer from the progress reader.
+
+| Requests | Reader result | Source and model |
+|---:|---|---|
+| 6 | a part of a property has no rule | `aba_asyn_byz::four`, `bcast_byz::four`, `cf1s_folklore::four_procs`, `mc_reachability::graph_7`, `nbacg_guer01::three`, `token_ring::six` |
+| 15 | a property or the fairness is not judged | `acp_nb::two_participants`, `acp_nb::all_commit`, `acp_nb::all_abort`, `acp_nb::decision_reached_no_fault`, `acp_sb::valid`, `acp_sb::decision_reached_no_fault`, `acp_sb::ac5`, `bcast_folklore::four`, `dijkstra_mutex::three`, `elevator::liveness_medium`, `elevator::liveness_large`, `flash_with_mutex::live`, `readers_writers::three`, `scheduling_allocator::three_clients`, `single_lane_bridge::two_each_way` |
+| 16 | no route for constraints | `async_termination_detection::four`, `crdt::mc`, `disruptor_mpmc::mpmc_liveliness`, `disruptor_spmc::spmc`, `ewd687a::mc`, `huang::five`, `inner_sequential::mc`, `replicated_log::mc`, `replicated_log::exec_fair`, `replicated_log::stuttering`, `replicated_log::insufficiently_fair_a`, `replicated_log::insufficiently_fair_b`, `replicated_log::insufficiently_fair_c`, `replicated_log::effectively_false_a`, `replicated_log::effectively_false_b`, `tcp::two_peers` |
+| 8 | eligible | `binary_search::five_values`, `coffee_can::hundred_beans`, `coffee_can::thousand_beans`, `coffee_can::three_thousand_beans`, `quicksort::three_values`, `span_tree::five_nodes`, `span_tree_test::four_nodes`, `yo_yo_pruning::all_graphs` |
+| 5 | no route for refinements | `ewd998::small_live`, `ewd998::four`, `ewd998::five`, `ewd998::six`, `tlcmc::graph_7` |
+| 1 | uncaught exception: load: invalid or unsupported: properties | `internal_memory::live` |
+
+Among the eight eligible requests, `just proposed` on that base (policy `a92fbe3f2b4f27f6`, safety proposer
+`643a1e4168b7d9f4`) already proved `binary_search::five_values` in 21 guesses. Both spanning trees exhausted the
+120 CPU seconds for proposing invariants. The three cans got the two bounds on their total from the init rule.
+Each stopped at guess three. The first property had a rank, but each half of the second one also had to make progress
+from a terminal state of the opposite parity. There the fair action cannot make a change. A separate `just auto`
+probe with the new search confirmed the two remaining requests still stop before any rank is tried. The safety
+writer has no skeleton for `s.u` in quicksort or `s.incoming[0]` in yo_yo_pruning.
+
+With the premise search and checked integer splits, `just proposed` proved all three cans in eight guesses each
+(policy `ad25df5fc3ace725`, same safety proposer). Each `Full` claim covers both temporal properties under weak
+fairness and both step properties. Spock checked all three to completion without the survey cutoff. It reported
+success at 5,150, 501,500 and 4,504,500 distinct states, respectively. These are **development results**.
+The earlier hand proof in `CoffeeCan.lean` and the proposals in `targets.tsv` play no part in the search.
+
+The first replay of the larger cases exposed a separate issue in writing a certificate. A tree above the piece
+weight can have no detachable subtrees. In that case the writer now requests a check of the whole root, as it
+already does for a small certificate. Without a piece to check, the driver failed while joining an empty list.
+
 ## Controls
 
 `controls.py` has two models that the policy must win, and breaks each in three places: no fairness, fairness only of an action that
@@ -129,8 +178,13 @@ attempt left says nothing about the next one. A duty that had its measure and fa
 ```
 just auto BUILD OUT LEAN DUMP WRITER [PATH.spock::model ...]
 just auto-controls BUILD OUT LEAN DUMP WRITER
-just proposed BUILD OUT LEAN DUMP WRITER
+just proposed BUILD OUT LEAN DUMP WRITER [PATH.spock::model ...]
 ```
+
+`just auto-controls` also runs the queue without its hand-written proposal, a timer that only has to finish if it
+starts unparked, and a counter that moves in strides of three. Abandoning a customer, parking the timer early or
+taking a shorter stride must lose the proof. The kernel checks a fair counterexample in each case, as it does for a
+blocked server, a growing queue and missing fairness.
 
 `proposed.py` starts with controls of its own on `controls/short.spock`, whose declared invariants are not enough. It is open without the
 proposer and won with it. Without fairness it is not, and the kernel proves that the source has no claim. A proposal with a bound that a
@@ -148,4 +202,4 @@ These run in `..`. Hosted they are the suites `progress_auto`, which measures an
 - `ddmin` does not need more time. Its `best` starts as `[0, 1, 2, 3]`, and the certificate writer has cells only for the integers 1 to 8 in a
   sequence, so the start does not fit. The writer asked for ever whether 0 is at least 1, until `landing` in `v11_sym/SymHint.lean` was
   repaired. Now it stops there. A cell for 0 would change existing certificates, so there is none for now.
-- `coffee_can` needs what `init` requires, said of the state. The proposer of `v11_sym/auto` suggests that.
+- Inline premises have property-local slots. To use those as regions the writer would have to link their bodies as well.

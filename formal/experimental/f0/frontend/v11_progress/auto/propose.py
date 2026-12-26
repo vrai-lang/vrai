@@ -10,7 +10,8 @@ and the name of the model, and on the numbers of policy.py.
 2. **Safety.** The certificate for the declared invariants, as they are. If there is none and `proposed.py` runs this, the invariants
    and the split of the state come from the proposer of ../../v11_sym/auto. Otherwise nothing is added to them.
 3. **Measures.** For each part that something comes true later, the first of these guesses that the writer can close. The
-   region is the whole invariant. The rank is zero and then each of `terms.ranks`, and for each rank the helper is each clause.
+   regions are the whole invariant and, when available, the premise of this part. For each rank (zero and then each of
+   `terms.ranks`), try each region and each clause of the fairness.
 4. **Prove.** The kernel checks the `Full` claim, and the audits decide, as in ../check.py.
 
 Nothing here is trusted, and no state is listed or sampled. `won` means that a proof of the whole claim passed. `open` says nothing
@@ -71,6 +72,7 @@ class Request:
 class Guess:
     rank: Node | None  # none is the rank zero
     helper: int
+    premise: bool = False
 
 
 class Auto(Progress):
@@ -189,7 +191,8 @@ class Auto(Progress):
 
     def proposal(self, measures: list[tuple[dict[str, Any], Guess]]) -> None:
         names = self.source([g.rank for _, g in measures] + [None] * (len(self.later) - len(measures)))
-        entries = [dict(property=d["property"], part=d["part"], rank=0 if g.rank is None else name, helper=g.helper)
+        entries = [dict(property=d["property"], part=d["part"], rank=0 if g.rank is None else name, helper=g.helper,
+                        usePremise=g.premise)
                    for (d, g), name in zip(measures, names)]
         (self.dir / "proposal.json").write_text(json.dumps(dict(measures=entries)) + "\n")
 
@@ -219,7 +222,7 @@ class Auto(Progress):
                 raise Open("safety" if said else "writer", said or "the writer failed and said nothing")
             for d in later:
                 done.append((d, self.first(budget, d, done, guessed, clauses)))
-            self.record.update(region="guessed", rank="guessed", helper="guessed")
+            self.record.update(region="premise" if any(g.premise for _, g in done) else "guessed", rank="guessed", helper="guessed")
         except Exhausted as e:
             raise Open(self.furthest(), f"the search ended at {e}; {self.summary()}") from e
         finally:
@@ -228,11 +231,13 @@ class Auto(Progress):
     def first(self, budget: Budget, d: dict[str, Any], before: list[tuple[dict[str, Any], Guess]], guessed: list[Node | None],
               clauses: range) -> Guess:
         self.tried.clear()
-        here, helpers = (d["property"], d["part"]), list(clauses)
+        here = (d["property"], d["part"])
+        regions = (False, True) if d["premise"] else (False,)
+        helpers = [(premise, k) for premise in regions for k in clauses]
         self.record.update(region="missing", rank="missing", helper="missing")
         for rank in guessed:
-            for k in list(helpers):
-                guess = Guess(rank, k)
+            for premise, k in list(helpers):
+                guess = Guess(rank, k, premise)
                 self.guesses += 1
                 said = self.attempt(budget, [*before, (d, guess)])
                 at = PLACE.match(said) if said else None
@@ -250,7 +255,8 @@ class Auto(Progress):
                     raise Open("writer", said)
                 self.tried[f"{step}: {said.split(': ', 1)[-1]}"] += 1
                 if rank is None and step == "rest":
-                    helpers.remove(k)  # the rank zero is never negative, so this clause may change nothing
+                    # A helper can be disabled outside the premise but enabled everywhere inside.
+                    helpers.remove((premise, k))
         raise Open(self.furthest(), self.summary())
 
     @staticmethod

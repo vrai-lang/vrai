@@ -53,6 +53,17 @@ def proposed(run: Any) -> dict[str, Any]:
     return measure
 
 
+def guarded(paths: dict[str, Path], file: str, entry: str, model: str) -> str:
+    """Ask only the source, including for queue, which also has a hand-written proposal elsewhere."""
+    label = f"{file}::{model}"
+    run, record = attempt(paths, entry, model, file)
+    if model == "holds":
+        need(record["outcome"] == "won", f"{label}: {record}")
+        return f"won\t{label} after {record['guesses']} guesses"
+    need(record["outcome"] == "open" and record["blame"] in ("enabledness", "descent"), f"{label}: {record}")
+    return f"no proof\t{label}; {fixed['disproved'](run, label)}"
+
+
 def broken(paths: dict[str, Path], file: str, model: str) -> str:
     label = f"{file}::{model}"
     run, record = attempt(paths, f"{PLACE}/{file}.spock", model, file)
@@ -152,6 +163,14 @@ def main() -> None:
     check = auto["check"]
     paths = {k: Path(x).resolve() for k, x in zip(check["NAMES"], sys.argv[1:], strict=True)}
     check["library"](paths, [*check["GOALS"], "V11TemporalSearch"])
+    for file, entry, models in (
+        ("queue", f"{HERE.parent.relative_to(auto['prove']['ROOT'])}/controls/queue.spock",
+         ("holds", "escaping", "blocked", "raising", "unfair")),
+        ("parked", f"{PLACE}/parked.spock", ("holds", "escaping")),
+        ("stride", f"{PLACE}/stride.spock", ("holds", "escaping")),
+    ):
+        for model in models:
+            print(guarded(paths, file, entry, model), flush=True)
     jobs = [lambda f=f: won(paths, f) for f in FAMILIES] + [lambda f=f: renamed(paths, f) for f in FAMILIES] + \
         [lambda f=f, b=b: broken(paths, f, b) for f in FAMILIES for b in BROKEN] + \
         [documented] + [lambda m=m: fires(paths, m) for m in RULES + PAIRS] + [lambda: unread(paths), lambda: faults(paths)]
