@@ -1,0 +1,131 @@
+"""Experimental source-bound induction of quantified temporal properties."""
+
+import json
+import runpy
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TWO = HERE.parent / "v11_twostate"
+PROGRESS = HERE.parent / "v11_progress"
+two = runpy.run_path(str(TWO / "run.py"))
+Lane = two["Lane"]
+ROOT = two["ROOT"]
+MODULES = {
+    TWO: ["V11Two", "V11TwoCert", "V11TwoQuote"],
+    PROGRESS: ["Progress", "ProgressSchedule"],
+    HERE: ["QActions", "QRead", "QCheck", "QProof", "QQuote", "QWriter"],
+}
+NEEDS = ["F0.V11.QInd.read", "F0.V11.readB", "F0.V11.judgedOfTwo", "F0.V11.QInd.holds",
+         "F0.V11.Progress.serves", "F0.V11.Progress.Ranked.eventually"]
+ROOT_NAME = "F0.V11.QInd.Result.result"
+
+
+def library(lane: Lane) -> None:
+    for directory, modules in MODULES.items():
+        for name in modules:
+            code, log = lane.compile(lane.lib, name, (directory / f"{name}.lean").read_text())
+            if code:
+                raise SystemExit(f"failed to compile {name}\n{log}")
+
+
+def parts(name: str, test: str, count: int) -> str:
+    """A fresh declaration lets the kernel release its cache after each branch."""
+    lines = []
+    tail = "kernel_rfl%"
+    for i in reversed(range(count)):
+        lines.append(f"theorem {name}{i} : (({name}.drop {i}).head?.map {test}).getD false = true := kernel_rfl%")
+        tail = f"(check_cons {name}{i} {tail})"
+    lines.append(f"theorem {name}_all : ({name}.drop 0).all {test} = true := {tail}")
+    return "\n".join(lines)
+
+
+def proof(model: str, pos: int, index: int, steps: int, actions: int) -> str:
+    literal = json.dumps(model, ensure_ascii=False)
+    request = f'(inputGraph% "input.json") {literal} ⟨{pos},{index}⟩'
+    return f"""import QProof
+import QQuote
+namespace F0.V11.QInd.Result
+set_option Elab.async false
+set_option maxRecDepth 65536
+def b : Box := ⟨sym% "box.json" "shape", sym% "box.json" "dom"⟩
+def pair : TemporalContext × JudgedTwo := qind% "input.json" {literal} {pos} {index}
+theorem bound : QInd.read {request} = some pair := kernel_rfl%
+def p := pair.1.base
+def f := pair.1.fairness
+def j := pair.2
+theorem setup : b.setup p f j = true := kernel_rfl%
+def next := b.next p
+def fair := b.fairJobs f
+def kept := b.kept p j
+def legal := b.legal p f
+{parts("next", "kept", steps)}
+{parts("fair", "legal", actions)}
+theorem check : b.check p f j = true :=
+  Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨setup,next_all⟩,fair_all⟩
+theorem result : Holds {request} :=
+  ⟨pair.1,pair.2,bound,kernel_rfl%, holds (t:=pair.1) (j:=pair.2) check⟩
+end F0.V11.QInd.Result
+"""
+
+
+def check(lane: Lane, d: Path, model: str) -> dict[tuple[int, int], str]:
+    """input.json is the surface graph. Only audited theorems get 'checked'."""
+    args = [lane.lean, "-j1", f"-M{two['slots'].MEMORY}", "--run", lane.lib / "QWriter.lean",
+            "input.json", model, "box.json"]
+    result = subprocess.run(args, cwd=d, timeout=90, env=lane.environment(d), capture_output=True, text=True)
+    (d / "search.log").write_text(result.stdout + result.stderr)
+    if result.returncode:
+        raise SystemExit(f"no proposal: {result.stdout}{result.stderr}")
+    header, *rows = result.stdout.splitlines()
+    tag, n, m = header.split("\t")
+    if tag != "jobs":
+        raise SystemExit("missing branch counts")
+    statuses = {}
+    for row in rows:
+        tag, x, y = row.split("\t")
+        k = int(x), int(y)
+        if tag == "open":
+            statuses[k] = "open"
+            continue
+        if tag != "candidate":
+            raise SystemExit(f"unexpected writer result {tag}")
+        name = f"Result{k[0]}_{k[1]}"
+        start = time.monotonic()
+        try:
+            code, log = lane.compile(d, name, proof(model, *k, int(n), int(m)), seconds=240)
+        except subprocess.TimeoutExpired:
+            statuses[k] = "open (kernel timeout)"
+            continue
+        if code:
+            raise SystemExit(f"kernel refused {name}\n{log[:1000]}")
+        print(f"{name} kernel {time.monotonic() - start:.1f}s", flush=True)
+        audit = lane.audit(d, name + "Audit", [name], {ROOT_NAME: NEEDS})[0]
+        if audit[1] != "ok":
+            raise SystemExit(str(audit))
+        statuses[k] = "checked"
+    return statuses
+
+
+def main() -> None:
+    if len(sys.argv) != 7:
+        raise SystemExit("usage: run.py BUILD OUT LEAN DUMP SOURCE MODEL")
+    lane = Lane(sys.argv[1:5])
+    source, model = sys.argv[5:]
+    library(lane)
+    graph = subprocess.run([lane.dump, source], cwd=ROOT, capture_output=True, check=True, timeout=60)
+    (lane.out / "input.json").write_bytes(graph.stdout)
+    try:
+        seen = check(lane, lane.out, model)
+    except subprocess.TimeoutExpired:
+        raise SystemExit("open (search timeout)")
+    if not seen:
+        raise SystemExit("no supported reading")
+    for (pos, index), status in seen.items():
+        print(f"{source}::{model}\t{pos}.{index}\t{status}")
+
+
+if __name__ == "__main__":
+    main()
