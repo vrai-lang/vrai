@@ -498,6 +498,8 @@ example : readC (withAtoms needsTwo "three" "RM" [⟨"free", default⟩]) "three
 def linker_controls(family: Family) -> None:
     """Check the boundary of the entry scope and both linkers on real source graphs."""
     family.graph("cache", ROOT / "spock/specs/write_through_cache.spock")
+    family.refused("CacheCollision", family.read("cache", "two_procs", "Adr"),
+                   "fresh Adr atom Rd at size 1 fails with modules: ambiguous name Rd")
     family.graph("entry", HERE / "controls/entry.spock")
     entry = family.compile("Entry", (HERE / "controls/Entry.lean").read_text())
     need(entry.code == 0, entry.log[:4000])
