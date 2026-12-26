@@ -1,0 +1,36 @@
+// Two bins can pool their entire contents even if no sample saw that many together.
+type Part =
+    | Bolt
+    | Nut
+
+type Shelf = 0..3;
+
+struct State {
+    bins: Map<Shelf, Map<Part, Int>>,
+}
+
+impl State {
+    action init() -> State {
+        State { bins: {0 -> {Bolt -> 1}, 1 -> {Bolt -> 1}, 2 -> {Nut -> 1}} }
+    }
+
+    action next(self) -> State {
+        let left = self.bins[0];
+        let right = self.bins[1];
+        require left.contains_key(Bolt) && right.contains_key(Bolt);
+        require left[Bolt] == 1 && right[Bolt] == 1;
+        let moved = left.update(Bolt, left[Bolt] + right[Bolt]);
+        Self { bins: self.bins.update(0, moved).update(1, right.remove(Bolt)) }
+    }
+
+    fn fits(self) -> Bool {
+        !self.bins[0].contains_key(Bolt) || self.bins[0][Bolt] <= 2
+    }
+}
+
+model pooled {
+    init = State::init;
+    next = State::next;
+    invariants = [State::fits];
+    deadlock = false;
+}

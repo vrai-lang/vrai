@@ -178,6 +178,9 @@ When a step can remove a map key, evaluation can require the values of
 all its entries. For each constructor the proposer tries the observed
 counts that fit the current width. In `crates::checked` this lets it check
 removal of the last box from one stack while leaving the other intact.
+When the sample is incomplete, include the total for that constructor
+across containers in each state. The `wide` control for `shelves::pooled`
+sees one bolt in each of two bins and checks the step that combines them.
 
 An integer argument in a key can prevent even a lookup of a different key.
 For each such argument the proposer tries its observed values if they fit the

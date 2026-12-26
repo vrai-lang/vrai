@@ -832,6 +832,7 @@ class Auto(Synth):
         cells: dict[tuple[int, ...], set[int]] = {tuple(path): set() for path in self.asks["key_args"] + self.asks["counts"]}
         if not found and not cells:
             return []
+        totals: dict[tuple[int, ...], int] = {}
 
         def observe(path: tuple[int, ...], n: int) -> None:
             seen = cells.get(path)
@@ -843,9 +844,12 @@ class Auto(Synth):
                 for entry in v:
                     key, value = entry["a"]
                     if cells and t[2][0] == INT and isinstance(key, dict):
-                        observe((*path, key["k"]), value)
+                        row = (*path, key["k"])
+                        observe(row, value)
+                        if not self.closed and row in cells:
+                            totals[row] = totals.get(row, 0) + value
                         for i, arg in enumerate(key["a"]):
-                            observe((*path, key["k"], i), arg)
+                            observe((*row, i), arg)
                     visit(t[2], value, path)
             elif path in found:
                 values = found[path]
@@ -862,7 +866,12 @@ class Auto(Synth):
                     visit(u, x, (*path, i))
 
         for state in self.sample.states:
+            totals.clear()
             visit(w.state, state, ())
+            # Several containers may empty into one. An incomplete sample
+            # can show the combined count only as a total across containers.
+            for row, n in totals.items():
+                observe(row, n)
         if not all(found.values()):
             raise Open("unsupported", "no observed values for a part of the state")
         if found:

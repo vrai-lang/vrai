@@ -351,6 +351,11 @@ def wide(b: Bench) -> None:
     need(missed["sample"] == 1 and missed["outcome"] == "open" and missed["first_failed"] != "-",
          f"successor outside the sample: {missed['outcome']} {missed['detail']}")
 
+    pools = b.request("pool", {"bins": source("shelves")}, "pooled")
+    pooled = attempt(pools, b.paths, "pooled", policy=short)
+    need((pooled["sample"], pooled["outcome"], pooled.get("scope")) == (1, "safe", "full"),
+         f"one bin can receive the total from all bins: {pooled['outcome']} {pooled['detail']}")
+
     over = attempt(request, b.paths, "limit", policy=replace(propose.POLICY, most=2, few=2))
     need(over["kind"] == "unsupported" and "more than 2 observed values" in over["detail"],
          f"the third tag exceeds the same cap: {over['detail']}")
