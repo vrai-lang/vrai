@@ -60,7 +60,7 @@ GROUPS = (
                          "ProgressStatementV11 "
                          "LanguageStatementV11 TemporalStatementV11 ComposeStatementV11 FairRefineStatementV11 "
                          "BehaviorStatementV11 PlacedBehaviorStatementV11 OrbitStatementV11 RankingStatementV11 "
-                         "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11"),
+                         "PastStatementV11 BranchStatementV11 ProbStatementV11 ConfinedStatementV11 OmissionStatementV11 InductiveStatementV11 HiddenStatementV11 ContinuationStatementV11"),
     ("../v11_cert", "V11Fast V11FastC V11Slice V11Span V11StepFast V11RefineFast V11Load V11Hint V11FastAudit "
                     "V11AssumeFast V11AssumeHint V11TemporalFast"),
     ("../v11_sym", "SymValue SymLinear SymEval SymSound SymTotal SymFrame SymCover SymCert SymStart SymInduct "
@@ -99,6 +99,7 @@ MANIFESTS = {
 OMISSION = ("OmissionStatementV11", "p1_omission.json")
 INDUCTIVE = ("InductiveStatementV11", "p1_inductive.json")
 HIDDEN = ("HiddenStatementV11", "p1_hidden.json")
+CONTINUATION = ("ContinuationStatementV11", "p1_continuation.json")
 SOURCES = {("Surface/" if directory.endswith("/Surface") else "") + name:
            HERE / directory / f"{name}.lean" for directory, names in GROUPS for name in names.split()}
 
@@ -153,7 +154,7 @@ open F0.V11 SourceStatementV11
 """
 
 # How a job ends whose proposal is no closure or no trace.
-UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Confine\d*|Keep|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
+UNPROVED = re.compile(r"(Subject|Bound|Part\d*|Leaf\d*|Judge\d*|Recall\d*|Fork\d*|Chance\d*|Confine\d*|Keep|Continuation(?:Data|At[01]+)?|(Here|Closed|Covers|Stations|Images|Dead)\d+|Verify) failed|no closure: .*", re.S)
 
 
 class Refusal(Exception):
@@ -417,7 +418,7 @@ def stage(job: Path, request: dict, digest: str | None = None, plain: bool = Fal
         "model": request["model"].encode(),
         "limit": str(request["limit"]).encode(),
         "consent": b"yes" if request["consent"] else b"no",
-        # Whether to leave the symmetry out, after a proof with it has failed.
+        # Retry safety without symmetry or standalone fairness after an unsuccessful proof.
         "plain": b"yes" if plain else b"no",
         "hint.json": json.dumps(request.get("hint")).encode(),
         "engine.json": json.dumps(request.get("engine")).encode(),
@@ -802,9 +803,8 @@ def judgements(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
     table = "t_" if sliced else "t"
     says = ("failsW forking forkFailing% {} marks{} forkShown%" if plan["forked"] else
             "provesW forking (forkAt% {1}) {0} marks{1}")
-    # The theorem about the one reading of the fairness takes a check of the whole product.
-    older = {f"Judge{i}": f"""def proof{i} : Proof := proof% "temporal.json" {json.dumps(key)}
-theorem judged{i} : proves judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
+    older = {f"Judge{i}": f"""def proof{i} : BehaviorProof := products% "temporal.json" {json.dumps(key)}
+theorem judged{i} : provesB judging (holdingAt% {i}) {table} proof{i} = true := kernel_rfl%
 """ for i, key in enumerate(plan["holding"])} if plan["behavior"] else statewise(plan, depth, sliced)
     older |= {f"Confine{i}": f"""def within{i} : KeptQ := within% "confined.json" {json.dumps(key)}
 theorem confined{i} : provesQ confining (boundAt% {i}) {table} within{i} = true := kernel_rfl%
@@ -833,6 +833,12 @@ class StateCheck(NamedTuple):
 
 
 def state_checks(plan: dict) -> dict[str, StateCheck]:
+    if plan.get("continuation"):
+        return {"Continuation": StateCheck("""def continuing : TemporalContext :=
+  continuingOf% (mappedOf% (steppedOf% context))
+def paths : Map Way := continuationWays%
+noncomputable def goes : V → Bool := ContinuationStatementV11.good continuing paths
+""", "w", "x", "goes")}
     if plan["behavior"] or not plan["holding"]:
         return {}
     keys = [json.dumps(key) for key in plan["holding"]]
@@ -864,6 +870,9 @@ def statewise(plan: dict, depth: int, sliced: bool) -> dict[str, str]:
 
 def joined(plan: dict, reached: str) -> str:
     """That each of them holds, from those checks. `reached` says that the table has every reachable state."""
+    if plan.get("continuation"):
+        return ("theorem continues : ContinuationStatementV11.Checked continuing := "
+                f"ContinuationStatementV11.checked (c := continuing) (ways := paths) {reached} w_\n")
     return "" if plan["behavior"] else "".join(JUDGED.format(i=i, reached=reached) for i in range(len(plan["holding"])))
 
 
@@ -979,7 +988,8 @@ def closure(plan: dict) -> tuple[str, dict[str, str], str]:
                                    f"(kernel_rfl% : t{at}.every (goodR {of} t) = true)\n")
         join += "".join(f"theorem m{at} : Refines {of} t t{at} := Refines.node m{at}0 "
                         f"(kernel_rfl% : goodR {of} t v{at} = true) m{at}1\n" for at in inner)
-    if any(plan[kind] for kind in ("temporal", "past", "branching", "chances", "confined", "behavior")):
+    if plan.get("continuation") or any(plan[kind] for kind in (
+            "temporal", "past", "branching", "chances", "confined", "behavior")):
         judges = judgements(plan, depth, sliced=False)
         join += joined(plan, "(reached_mem starts c)")
         if depth:
@@ -1461,7 +1471,7 @@ def histories : List PastInduct.Proof := sym% "sym.json" "proofs"
             # and no judged steps, no context.
             named = ("def _root_.context : Context := contextOf%\n" if plan["constrained"] else
                      "def _root_.program : Program := programOf%\n")
-            if plan["steps"] and not plan["constrained"]:
+            if (plan["steps"] or plan.get("continuation")) and not plan["constrained"]:
                 named += "def context : Context := ⟨program, []⟩\n"
             subject = subject.replace(whole, named).replace("def stepped", "def _root_.stepped")
             subject = subject.replace("def mapped", "def _root_.mapped")
@@ -1579,7 +1589,8 @@ def pinned(module: str, manifest: str) -> None:
 
 
 def attested(receipt: dict, inputs: dict[str, bytes], omissions: list | None = None,
-             inductive: dict | None = None, hidden: dict | None = None) -> None:
+             inductive: dict | None = None, hidden: dict | None = None,
+             continuation: list | None = None) -> None:
     """Bind the receipt to this request and the pinned sources of its claim and wrappers."""
     if receipt["request"] != inputs["request"].decode():
         raise Refusal("stale receipt")
@@ -1597,6 +1608,8 @@ def attested(receipt: dict, inputs: dict[str, bytes], omissions: list | None = N
         raise Refusal("expanded graph without a claim")
     if hidden is not None:
         pinned(*HIDDEN)
+    if continuation is not None:
+        pinned(*CONTINUATION)
 
 
 def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> dict:
@@ -1606,7 +1619,8 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
             (job / name).read_bytes() != data for name, data in inputs.items()):
         raise Refusal("evidence drift")
     packet = json.loads(raw)
-    attested(packet["receipt"], inputs, packet.get("omissions"), packet.get("inductive_"), packet.get("hidden"))
+    attested(packet["receipt"], inputs, packet.get("omissions"), packet.get("inductive_"),
+             packet.get("hidden"), packet.get("continuation"))
     if packet["strategy"] == "assumptions":
         return assumed(packet, inputs, scope_at(job))
     if packet["model"] != inputs["model"].decode() or packet["scope"] != json.loads(
@@ -1634,6 +1648,8 @@ def inspect_job(lean: Path, lib: Path, job: Path, inputs: dict[str, bytes]) -> d
         result["inductive"] = packet["inductive_"]
     if packet["hidden"] is not None:
         result["hidden"] = packet["hidden"]
+    if packet.get("continuation") is not None:
+        result["continuation"] = packet["continuation"]
     if packet["omissions"] is not None:
         # Each setting that was dropped unjudged, and why it is no part of the check. `scope` lists it as omitted.
         if not projected:
@@ -1887,16 +1903,40 @@ def progress(lean: Path, lib: Path, request: dict, digest: str, previous: dict) 
         return previous
     with tempfile.TemporaryDirectory() as directory:
         job = Path(directory)
-        inputs = progress_job(lean, lib, job, request, digest)
-        if not (job / "audited.json").exists():
-            return previous
-        result = json.loads((job / "audited.json").read_bytes())
-        attested(result["receipt"], inputs)
-        if (result["receipt"]["statement"] != "ProgressStatementV11.Claim"
-                or result["engine"] != "induction" or result["status"] != "verified-full" or "scope" in result
-                or result["progress"] != dict(request=digest, properties=wanted["properties"], strong=wanted["strong"])):
-            raise Refusal("progress obligation drift")
-        return result
+        begun = monotonic()
+        attempt = dict(status="unverified", reason="progress interrupted before a result")
+        try:
+            inputs = progress_job(lean, lib, job, request, digest)
+            if not (job / "audited.json").exists():
+                attempt = dict(status="unverified")
+                return previous
+            result = json.loads((job / "audited.json").read_bytes())
+            attested(result["receipt"], inputs)
+            if (result["receipt"]["statement"] != "ProgressStatementV11.Claim"
+                    or result["engine"] != "induction" or result["status"] != "verified-full" or "scope" in result
+                    or result["progress"] != dict(request=digest, properties=wanted["properties"], strong=wanted["strong"])):
+                raise Refusal("progress obligation drift")
+            attempt = result
+            return result
+        except STOPPED as error:
+            attempt = dict(status="unverified", reason=stopped(error))
+            raise
+        finally:
+            logged(lambda: progress_line(job, request["model"], digest, attempt, begun))
+
+
+def progress_line(job: Path, model: str, digest: str, attempt: dict, begun: float) -> dict:
+    """A separate attempt even when we return the earlier result. Only read the selector's note for logging."""
+    reason = attempt.get("reason", "-")
+    if attempt["status"] == "unverified" and reason == "-":
+        try:
+            reason = (job / "progress.log").read_text().strip()[:400]
+        except (OSError, ValueError):
+            reason = ""
+        reason = reason or "no fair progress certificate"
+    return dict(model=model, request=digest, route="progress", status=attempt["status"], reason=reason,
+                statement=attempt.get("receipt", {}).get("statement", "-"),
+                wall_s=round(monotonic() - begun, 1), **costs(job, progress=True))
 
 
 def check(request: dict, digest: str | None = None) -> dict:
@@ -1953,10 +1993,11 @@ def searched(lean: Path, lib: Path, request: dict, digest: str | None = None) ->
     """The finite route: what the engine proposes, or else a search."""
     routes: list[str] = []
     result = attempt(lean, lib, request, digest, routes=routes)
-    # The last route is that one if its proof failed, and also if the proposal did not end.
-    plain = routes[-1:] == ["orbit"] and unproved(result, ("resource timeout", "resource limit"))
+    # Continuation evidence accompanies the closure, so its route is still whole or slots.
+    optional = routes[-1:] == ["orbit"] or "continuation" in routes
+    plain = optional and unproved(result, ("resource timeout", "resource limit"))
     if plain:
-        # An older claim leaves the symmetry out, and may still have a proof.
+        # The safety proof can still succeed with the setting left open.
         result = attempt(lean, lib, request, digest, plain)
     found = request.get("engine")
     for words in ("chances", "branching", "past", "fair", "temporal"):
@@ -1995,6 +2036,21 @@ def logged(line: Callable[[], dict]) -> None:
             print(f"attempt log: {type(error).__name__}: {error}", file=sys.stderr)
 
 
+def selection_note(job: Path, properties: list[dict]) -> tuple[str, list[dict]] | None:
+    """A partial proof may carry a note about precisely the occurrences that are still open."""
+    try:
+        note = json.loads((job / "selection.json").read_bytes())
+        why, entries = note["why"], note["properties"]
+        if not isinstance(why, str) or not isinstance(entries, list):
+            return None
+        places = {(p["position"], p["index"]) for p in entries if "standing" in p}
+        if len(places) != len(entries) or properties and places != {(p["position"], p["index"]) for p in properties}:
+            return None
+        return why, properties or entries
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | None) -> str:
     """The attempt log can explain what a receipt leaves out. The receipt itself stays unchanged."""
     if result["status"] != "verified-projected" or result.get("reason") not in (None, "", "-"):
@@ -2008,8 +2064,7 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
         details.append(f"state count exceeds the finite replay limit of {request['limit']}")
     if rank := result.get("ranking"):
         details.append(f"only rankings@{rank['position']}[{rank['index']}] proved {rank['property']}")
-    # Prefer open occurrences in the checked result. The selector leaves a best-effort
-    # note when it falls back to a statement with no temporal receipt.
+    # Prefer open occurrences in the checked result over the selector's best-effort notes.
     properties = [entry for part in ("behavior", "temporal", "past", "branching", "chances", "confined")
                   for entry in result.get(part, {}).get("properties", []) if entry["open"]]
     if "properties" in names or "fairness" in names:
@@ -2018,18 +2073,16 @@ def attempt_reason(job: Path, request: dict, result: dict, proposed: Proposed | 
                 details.append("induction covers safety with no property ranking selected")
             elif not rank:
                 details.append("safety induction does not establish fair continuation")
+        elif note := selection_note(job, properties):
+            why, properties = note
+            details.append(why)
         elif not properties:
-            try:
-                selection = json.loads((job / "selection.json").read_bytes())
-                details.append(selection["why"])
-                properties = selection["properties"]
-            except (OSError, ValueError, KeyError, TypeError):
-                if names.isdisjoint({"properties", "refines"}):
-                    details.append("no standalone proof of fair continuation")
-                elif "properties" in names and isinstance(engine, dict) and "temporal" not in engine:
-                    details.append("no temporal answer supplied for replay")
-                else:
-                    details.append("no temporal proof selected for replay")
+            if names.isdisjoint({"properties", "refines"}):
+                details.append("no standalone proof of fair continuation")
+            elif "properties" in names and isinstance(engine, dict) and "temporal" not in engine:
+                details.append("no temporal answer supplied for replay")
+            else:
+                details.append("no temporal proof selected for replay")
     for entry in properties:
         standing = entry["standing"]
         if isinstance(standing, dict):
@@ -2084,6 +2137,8 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
             finally:
                 if routes is not None and (job / "orbit.begun").exists():
                     routes.append("orbit")
+                if routes is not None and (job / "continuation.begun").exists():
+                    routes.append("continuation")
             if routes is not None:
                 routes.append(json.loads((job / "plan.json").read_bytes())["route"])
             prove(lean, lib, job, inputs)
@@ -2108,17 +2163,34 @@ def attempt(lean: Path, lib: Path, request: dict, digest: str | None = None, pla
 STAGES = {"Propose": "proposal", "symhint": "proposal", "rankhint": "proposal", "pasthint": "proposal", "Audit": "audit"}
 
 
-def costs(job: Path) -> dict[str, dict]:
+def costs(job: Path, progress: bool = False) -> dict[str, dict]:
     """What the proposal, the replay in the kernel and the audit used, apart from each other. A measurement and no more:
     no result has it, because two runs of one request must agree."""
     total = {name: dict(processes=0, cpu_s=0.0, peak_mb=0.0) for name in ("proposal", "replay", "audit")}
-    log = job / "costs.jsonl"
-    for line in log.read_text().splitlines() if log.exists() else ():
-        cost = json.loads(line)
-        of = total[STAGES.get(cost["process"], "replay")]
+
+    def add(stage: str, cpu: float, peak: float) -> None:
+        of = total[stage]
         of["processes"] += 1
-        of["cpu_s"] = round(of["cpu_s"] + cost["cpu_s"], 2)
-        of["peak_mb"] = round(max(of["peak_mb"], cost["peak_mb"]))
+        of["cpu_s"] = round(of["cpu_s"] + cpu, 2)
+        of["peak_mb"] = round(max(of["peak_mb"], peak))
+
+    if progress:
+        # Auto uses v11_sym's per-process tally. The optional proposer has its own receipt.
+        for log in job.glob("*/stages.tsv"):
+            for line in log.read_text().splitlines():
+                name, seconds, peak = line.split("\t")
+                add("proposal" if name in ("writer", "progress_writer") else "audit" if name.endswith("Audit")
+                    else "replay", float(seconds), float(peak))
+            receipt = log.parent / "proposer/answer/receipt.json"
+            if receipt.exists():
+                row = json.loads(receipt.read_bytes())
+                if row.get("discovery_cpu_s", "-") != "-":
+                    add("proposal", float(row["discovery_cpu_s"]), float(row["peak_mb"]))
+    else:
+        log = job / "costs.jsonl"
+        for line in log.read_text().splitlines() if log.exists() else ():
+            cost = json.loads(line)
+            add(STAGES.get(cost["process"], "replay"), cost["cpu_s"], cost["peak_mb"])
     return total
 
 

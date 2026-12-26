@@ -41,12 +41,29 @@ model `o` gives the number `n` to `x`. `o` is `m` or the model from which `m` ge
 
 - `at_source` gives today's `Claim` on the graph as it is written, if its own number is one of these.
 - `exclusive`: no number is in both a safe claim and one of a failure.
-- Numbers below 0 are left out, since the parser has no such literal.
+- The claim requires a nonnegative lower endpoint, even for an `Int` constant.
 - What today's `Claim` does not check is named in `scope` here too: `inductive`, `expect`, `symmetry` and `step_properties` in the models above.
 
 For a model with step properties, or with the number in a type, the claim is `CountStatementV11.CountClaim` of `v11_family` instead. It says
 `StepStatementV11.Claim` for each number, so the step properties are in it. `targets.tsv` names what each result leaves out.
 `ddmin_protocol_singleton` leaves them out because its source does not get through `count_read` at default heartbeats.
+
+## Where signed intervals stop
+
+Both `NumberClaim.natural` and `CountClaim.natural` require `0 ≤ lo`. At the signed minimum that premise is false,
+even for a model that never uses the constant. Relaxing `domainOk` alone cannot produce either theorem. Of the
+[137 requests](../../../../../docs/research/2026-12-26-kernel-families.md) stopped there, zero advance and zero gain
+a proof from the literal lemma. This follows from the unchanged premises and driver, without a corpus rerun.
+
+`F0.V11.Number.closed_number` checks a literal across the signed 64-bit range for `Int`. A `Nat` still needs a proof of
+nonnegativity. Spock parses the signed minimum as a single literal, but parses `-1` as negation of `1`.
+A signed claim would need to specify how the replacement graph represents negatives and justify the connection to
+the parsed source. In particular, the positive magnitude of the signed minimum does not fit in an `Int`.
+
+After a claim decision, the constant pass would need to distinguish the resolved type before substituting a negative
+value. Its current shortcut accepts both types under a shared nonnegativity premise. The reader and certificate
+commands would also need signed endpoints and proofs over the entire requested interval. Every intermediate operation
+must still fit, including negation. A failed check cannot be repaired by dropping inputs from the interval.
 
 ## How it is proved
 
@@ -59,7 +76,8 @@ For a model with step properties, or with the number in a type, the claim is `Co
 
 For a `CountClaim`, `count_read` gives the program of each number, `count_lift` matches it with one lifted program (`NumberCount`), and `NumberStep`
 judges each step by `SymEdge` on pairs with one number. A range in the state type is one more invariant (`NumberType`), proved with the
-others. A choice from a range that ends at the number is followed by the rule `.range` of `v11_sym`.
+others. For a half-open type `0..N`, the reader stores the upper endpoint as `N - 1`. The proof checks `x < N` and shows that this
+agrees with `x <= N - 1` for every integer. A choice from a range that ends at the number is followed by the rule `.range` of `v11_sym`.
 
 ### Invariants derived from `init`
 
@@ -72,14 +90,22 @@ column `from_init` of the results counts them, and the certificate names them un
 
 Each of these ends as `open` or as an error, and nothing is proved:
 
-- a model without step properties that computes with the constant alone, such as `3 * T` or `N - 1`: the reader folds it, so the program changes its shape;
-- a type with a bound that is computed from the constant, such as `0..=N - 1` (`token_ring`), and a loss of a model with the constant in a type;
+- a model using the plain `NumberClaim` route that computes with the constant alone, such as `3 * T` or `N - 1`. The reader folds it, so the program changes its shape;
+- other computed type bounds such as `0..=2 * N`, and a loss of a model with the constant in a type;
 - a binder of a formula with the constant as a bound, such as `all i in 1..=N`. Only a choice of an action may have one;
 - state and step constraints, temporal properties and refinement;
 - a model whose name, or that of a model it extends, is also the name of a model in an imported file;
 - a constant with a value outside the model, more than one constant that varies, numbers below 0;
 - an invariant that is not inductive for all of the numbers. None is searched for but what `init` requires;
 - failures whose trace has another length for other numbers, such as those of `open_door` for 1 and 2 together. Ask for them one by one.
+
+The four [binding refusals](../../../../../docs/research/2026-12-26-kernel-families.md) all fail the `ownerOf` premise
+shared by both claims. In `barriers` and `ewd998`, the imported file has a model of the same name that also sets `N`.
+In `write_through_cache`, only the entry file sets `Q_LEN`, but `internal_memory` also declares `live` and `two_procs`.
+The premise requires a unique model name across the graph before inspecting its settings.
+
+Both `token_ring::six` requests now pass the type-bound check. Neither full interval satisfies the declared assumption
+`N <= M + 1`. With `M = 6`, the interval for `N` includes 8. With `N = 6`, the interval for `M` includes 1.
 
 ## Run it
 
@@ -93,6 +119,7 @@ no other, and then has these refused:
 - by the kernel: a good certificate for another source, another model or a wider domain, and that of `coffee_can` for five of those copies.
 
 A copy of `coffee_can` whose last step builds an equal state has to stay safe.
+For a field of type `0..STOCK`, starting at `STOCK - 1` must prove safe for every positive stock. Starting at `STOCK` must stay open.
 
 `just replay BUILD OUT LEAN DUMP SPOCK` also has the engine check the failing models at several of the numbers, and compares its trace with that of the
 claim. On GitHub, `just hosted <branch> number` in `v11_sym` runs `check`.
